@@ -8,6 +8,7 @@ use gpui::{
     App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, ScrollHandle,
     Styled, Window, div,
 };
+use std::time::Duration;
 
 /// Whether a list scrolled recently. The first offset seen is where it starts, not a scroll.
 #[derive(Debug, Default, Clone, Copy)]
@@ -23,6 +24,12 @@ impl ScrollShown {
         }
         self.moved_at
             .is_some_and(|t| now_ms - t < motion::LIST_THUMB_MS as f64)
+    }
+
+    /// How much longer the thumb shows.
+    fn left(&self, now_ms: f64) -> Duration {
+        let end = (self.moved_at).map_or(0., |t| t + motion::LIST_THUMB_MS as f64);
+        Duration::from_secs_f64((end - now_ms).max(0.) / 1000.)
     }
 }
 
@@ -61,15 +68,19 @@ pub fn thin_scroll(
 
 impl RenderOnce for ThinScroll {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let seen = window.use_keyed_state(self.id, cx, |_, _| ScrollShown::default());
+        let seen = window.use_keyed_state(self.id, cx, |_, _| {
+            <(ScrollShown, motion::Redraw)>::default()
+        });
         // The Hub is never zoomed: the handle's pixels are design px.
         let scrolled = -f32::from(self.handle.offset().y);
-        let shown = seen.update(cx, |s, _| s.observe(scrolled, motion::now_ms()));
+        let now = motion::now_ms();
+        let (shown, left, redraw) = seen.update(cx, |(s, redraw), _| {
+            (s.observe(scrolled, now), s.left(now), redraw.clone())
+        });
         if !shown {
             return self.wrap;
         }
-        // Frames until it goes.
-        window.request_animation_frame();
+        redraw.after(left, window, cx);
         let span = thumb_span(
             f32::from(self.handle.bounds().size.height),
             f32::from(self.handle.max_offset().height),

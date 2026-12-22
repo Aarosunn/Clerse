@@ -167,7 +167,7 @@ impl ThreadWindow {
         let content: AnyElement = match it {
             Item::User { blocks, attempts } => {
                 let bsize = size * TYPE_BUBBLE / TYPE_BODY;
-                let pill = self.attempts_beside(i, *attempts);
+                let pill = self.attempts_beside(i, attempts.as_ref());
                 let bubble = self.msg_editor(i, size).unwrap_or_else(|| {
                     let md = ui::markdown_arc(blocks.as_arc(), bsize)
                         .color(TEXT)
@@ -264,6 +264,27 @@ impl ThreadWindow {
                 CODE_TEXT,
             ))
             .into_any_element(),
+            Item::Question { question, options } => {
+                let rows = (options.iter().enumerate())
+                    .map(|(k, label)| {
+                        let n = k + 1;
+                        // The keys go to 9; what is past them is clicked.
+                        let key = if n < 10 { n.to_string() } else { String::new() };
+                        let click = self.emit_click(WinEvent::Answer(id, i, k));
+                        div()
+                            .debug_selector(move || format!("answer-{id}-{i}-{n}"))
+                            .child(ui::question_option(
+                                ("answer", k),
+                                key,
+                                label.clone(),
+                                k == 0,
+                                click,
+                            ))
+                            .into_any_element()
+                    })
+                    .collect();
+                ui::question_card(question, "", false, rows).into_any_element()
+            }
             Item::Permission(p) if p.is_question() => {
                 // Claude asks (UX page `.tq`): the answers stacked, a click is the answer's key.
                 let rows = p
@@ -387,8 +408,8 @@ impl ThreadWindow {
             };
             main = main.child(turn_time(t, big, hover));
         }
-        if let Item::User { attempts, .. } = it {
-            main = main.children(self.under_message(i, *attempts));
+        if matches!(it, Item::User { .. }) {
+            main = main.children(self.under_message(i));
         }
         if matches!(
             it,

@@ -18,6 +18,8 @@ path = "src/main.rs"
 # Dev only: `--replay <tape>` serves a recorded daemon session (clerse-tape) instead of a live daemon.
 # Off by default so the shipped app carries no replay code. `just replay <tape>` turns it on.
 replay = ["dep:clerse-tape"]
+# Measuring only: count heap allocations (`app::allocs`) for `CLERSE_FRAME_STATS`.
+perf-counters = []
 
 [dependencies]
 clerse-protocol.workspace = true

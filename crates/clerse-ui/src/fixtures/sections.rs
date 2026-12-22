@@ -218,7 +218,7 @@ pub(super) fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
 }
 
 /// An edit of three files as a CLI asks it whose input names none, covering more than the files.
-fn several_files_ask(
+pub(super) fn several_files_ask(
     node_id: clerse_protocol::NodeId,
     now: i64,
 ) -> clerse_protocol::PermissionRequest {
@@ -479,4 +479,134 @@ pub(super) fn canvas_tiles(variant: Tiles) -> (Scene, Option<Posed>) {
         ui.section_hold = landing::preview(s, held, under).map(|(s, _)| s);
     }
     (crate::derive::derive(&m, &ui, NOW).scene, posed)
+}
+
+/// D2: a chat of a Codex account as the app draws it, ending with a question of its last message.
+pub(super) fn canvas_codex() -> Scene {
+    use clerse_protocol::{
+        Call, CanvasLayout, Driver, Event, FilePatch, Node, NodeContent, NodeStatus, PatchHunk,
+        PlanTask, Project, Role, TaskStatus, ToolCall, ToolKind,
+    };
+    use serde_json::json;
+    const NOW: i64 = 1_764_200_000_000;
+    let node = |id, parent_id, role, content| Node {
+        id,
+        project_id: 1,
+        parent_id,
+        role,
+        status: NodeStatus::Done,
+        content,
+        account_id: 2,
+        claude_session_id: None,
+        x: 0.,
+        y: 0.,
+        created_at: NOW - 4 * 60_000,
+    };
+    let text = "The timeout is a setting now, and the tests pass.\n\nOne thing is yours to decide.";
+    let call = |id: &str, kind, name: &str, input, at: usize| ToolCall {
+        id: id.into(),
+        name: name.into(),
+        kind,
+        input,
+        result: Some(String::new()),
+        started_at: Some(NOW - 5_000),
+        finished_at: Some(NOW - 3_000),
+        text_offset: Some(at as u32),
+        ..Default::default()
+    };
+    let patch = |path: &str, lines: &[&str]| FilePatch {
+        path: path.into(),
+        hunks: vec![PatchHunk {
+            old_start: 12,
+            new_start: 12,
+            lines: lines.iter().map(|l| l.to_string()).collect(),
+        }],
+        ..Default::default()
+    };
+    let edit = ToolCall {
+        files: vec![
+            patch(
+                "src/settings.rs",
+                &["-timeout: u64,", "+timeout_secs: u64,"],
+            ),
+            patch("src/bridge.rs", &["+let limit = settings.timeout_secs;"]),
+        ],
+        ..call("e", ToolKind::Edit, "edit", json!({}), 0)
+    };
+    let options = [
+        "Deny the request",
+        "Ask again after a minute",
+        "Keep it waiting until I am back, and show it in the Hub",
+    ];
+    let question = json!({ "questions": [{
+        "question": "What should happen when nobody answers in time?",
+        "header": "",
+        "options": options.map(|o| json!({ "label": o })),
+    }]});
+    let reply = NodeContent {
+        text: text.into(),
+        tools: vec![
+            edit,
+            call(
+                "c",
+                ToolKind::Command,
+                "shell",
+                json!({"command": "cargo test"}),
+                0,
+            ),
+            call("q", ToolKind::Question, "question", question, text.len()),
+        ],
+        ..Default::default()
+    };
+    let prompt = NodeContent {
+        text: "Make the permission timeout a setting.".into(),
+        ..Default::default()
+    };
+    let nodes = [
+        node(1, None, Role::User, prompt),
+        node(2, Some(1), Role::Assistant, reply),
+    ];
+    let mut m = crate::state::Model::new("/w");
+    m.on_connected();
+    let mut codex = account(2, "Codex");
+    codex.driver = Driver::Codex;
+    codex.capabilities.plan = true;
+    let accounts = [account(1, "Claude Code"), codex];
+    m.on_response(&Call::AccountList {}, Ok(json!(accounts)));
+    let project = Project {
+        id: 1,
+        path: "/w".into(),
+        name: "clerse".into(),
+        ..Default::default()
+    };
+    m.on_response(&Call::ProjectList {}, Ok(json!([project])));
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    let task = |id: &str, subject: &str, status| PlanTask {
+        id: id.into(),
+        subject: subject.into(),
+        description: String::new(),
+        active_form: None,
+        status,
+    };
+    m.apply(Event::PlanUpdated {
+        node_id: 2,
+        tasks: vec![
+            task("1", "Add the setting", TaskStatus::Completed),
+            task("2", "Read it in the bridge", TaskStatus::Completed),
+            task("3", "Decide what a timeout does", TaskStatus::InProgress),
+        ],
+    });
+    let size = (440., 780.);
+    let saved = CanvasLayout {
+        sections: vec![crate::canvas::section::Home::new(size, true).layout(1, (200., 100.))],
+        ..Default::default()
+    };
+    m.on_response(&Call::CanvasGet { project_id: 1 }, Ok(json!(saved)));
+    m.select(Some(2));
+    let ui = crate::derive::UiState {
+        new_chat_size: Some(size),
+        zoom_percent: 100,
+        ..Default::default()
+    };
+    crate::derive::derive(&m, &ui, NOW).scene
 }

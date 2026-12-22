@@ -11,7 +11,7 @@
 
 use std::rc::Rc;
 
-use clerse_protocol::{NodeId, ViewState};
+use clerse_protocol::{NodeContent, NodeId, ToolCall, ViewState};
 use clerse_theme::components as ui;
 use clerse_theme::motion::FLASH_TOOL_MS;
 use clerse_theme::tokens::*;
@@ -23,10 +23,11 @@ use crate::app::workbench::{FlashAt, Workbench};
 use crate::canvas::scene::{Body, Item, Rect, ToolGroup, WinId};
 use crate::popups::after_close;
 
-/// One line of the panel: a read or search, or a file with every edit the group made to it.
+/// One line of the panel: a read or search, or a file with the edits its diff shows.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PanelRow {
-    /// The tool uses it stands for, each its place in the reply's `NodeContent::tools`. A click
+    /// The tool uses its View shows, each its place in the reply's `NodeContent::tools`: a file's
+    /// edits that applied (`NodeContent::diff_of`), the first one tried when none did. A click
     /// opens the first.
     pub uses: Vec<usize>,
     pub kind: String,
@@ -41,7 +42,7 @@ pub(crate) struct PanelRow {
 pub(crate) struct ToolsPanel {
     /// The thread window it hangs from.
     pub win: WinId,
-    /// The reply whose tools it lists, and the index of the group's first: what names the group.
+    /// The reply whose tools it lists, and the first use its first row shows: what names the group.
     pub node: NodeId,
     pub first: usize,
     pub rows: Vec<PanelRow>,
@@ -62,42 +63,43 @@ pub(crate) struct ToolsPopup {
 /// What a click on a finished group's line does.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum GroupOpen {
-    /// Edits of one file: its diff opens at once (the tool use of the first).
+    /// Edits of one file: its diff opens at once (one of the tool uses it shows).
     Diff(usize),
     /// The panel lists these.
     Panel(Vec<PanelRow>),
 }
 
-/// Decide what a click on group `g` opens (M32). `counts`: the lines tool use `i` added and
-/// removed. `None` for a group that still runs (its rows show in place) and for one use alone
-/// (it has no group).
-pub(crate) fn group_open(
-    g: &ToolGroup,
-    counts: impl Fn(usize) -> (usize, usize),
-) -> Option<GroupOpen> {
+/// Decide what a click on group `g` of reply `c` opens (M32). `None` for a group that still runs
+/// (its rows show in place) and for one use alone (it has no group).
+pub(crate) fn group_open(g: &ToolGroup, c: &NodeContent) -> Option<GroupOpen> {
     if g.state.busy() || g.rows.len() < 2 {
         return None;
     }
     let edits = g.rows[0].verb != "Read" && g.rows[0].verb != "Search";
+    let applied = |i: usize| c.tools.get(i).filter(|t| t.applied());
     let mut rows: Vec<PanelRow> = vec![];
+    // The edits that have their row already.
+    let mut seen: Vec<usize> = vec![];
     for r in &g.rows {
-        let lines = edits.then(|| counts(r.index));
-        let same = rows.iter_mut().find(|p| edits && p.target == r.target);
-        match (same, lines) {
-            (Some(p), Some((add, del))) => {
-                p.uses.push(r.index);
-                let (a, d) = p.counts.unwrap_or_default();
-                p.counts = Some((a + add, d + del));
-            }
-            _ => rows.push(PanelRow {
-                uses: vec![r.index],
-                kind: r.verb.clone(),
-                target: r.target.clone(),
-                time: r.time.clone().filter(|_| !edits),
-                counts: lines,
-                opens: r.opens,
-            }),
+        if seen.contains(&r.index) {
+            continue;
         }
+        let file = c.edits_with(r.index);
+        let opened = file.iter().copied().find(|&i| applied(i).is_some());
+        let uses = c.diff_of(opened.unwrap_or(r.index));
+        let counts = edits.then(|| {
+            let changed: Vec<&ToolCall> = uses.iter().filter_map(|&i| applied(i)).collect();
+            crate::derive::counts_of(&changed)
+        });
+        seen.extend(file);
+        rows.push(PanelRow {
+            uses,
+            kind: r.verb.clone(),
+            target: r.target.clone(),
+            time: r.time.clone().filter(|_| !edits),
+            counts,
+            opens: r.opens,
+        });
     }
     Some(match &rows[..] {
         [one] => GroupOpen::Diff(one.uses[0]),
@@ -135,13 +137,14 @@ impl Workbench {
         node: NodeId,
         cx: &mut Context<Self>,
     ) -> bool {
-        let tools = (self.live_ref())
-            .and_then(|l| Some(&l.model.nodes[l.model.index_of(node)?].content.tools));
-        let counts =
-            |i: usize| (tools.and_then(|t| t.get(i))).map_or((0, 0), crate::derive::line_counts);
-        let Some(open) =
-            (self.group_at(win, item, first).as_ref()).and_then(|g| group_open(g, counts))
-        else {
+        let reply =
+            (self.live_ref()).and_then(|l| Some(&l.model.nodes[l.model.index_of(node)?].content));
+        let open = self.group_at(win, item, first).and_then(|g| match reply {
+            Some(c) => group_open(&g, c),
+            // A fixture has the drawn rows only.
+            None => group_open(&g, &NodeContent::default()),
+        });
+        let Some(open) = open else {
             return false;
         };
         match open {
@@ -263,16 +266,16 @@ impl Workbench {
         };
         let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
         let (top, max_h) = ui::left_popup_place(chat);
-        let open = |index: usize| {
-            self.live_ref().is_some_and(|l| {
-                crate::viewer::find_tool(&l.model, p.node, index).is_some_and(|id| {
-                    (l.model.views.iter()).any(|v| v.id == id && v.state == ViewState::Open)
-                })
-            })
+        let model = self.live_ref().map(|l| &l.model);
+        let reply = model.and_then(|m| Some((m, &m.nodes[m.index_of(p.node)?])));
+        let open = |uses: &[usize]| {
+            reply
+                .and_then(|(m, n)| crate::viewer::holder(m, n, uses))
+                .is_some_and(|v| v.state == ViewState::Open)
         };
         let rows = (p.rows.iter())
             .map(|r| ui::ToolsRow {
-                open: r.uses.iter().any(|&t| open(t)),
+                open: open(&r.uses),
                 kind: r.kind.clone().into(),
                 target: r.target.clone().into(),
                 time: r.time.clone().map(Into::into),

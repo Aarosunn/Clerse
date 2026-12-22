@@ -2,6 +2,7 @@
 //! camera moves and selection changes; ADR 0004 "UI layers", layer 3), the key bindings and
 //! actions, the daemon socket client, route and UI-only state, chrome, switcher and stats.
 
+pub mod allocs;
 pub mod chrome;
 pub mod client;
 pub mod gpu;

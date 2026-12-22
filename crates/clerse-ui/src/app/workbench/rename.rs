@@ -4,7 +4,8 @@ use super::*;
 use crate::derive::TitleKey;
 use crate::undo::Local;
 
-/// The longest name kept (the page's `maxLength`; the daemon refuses longer chat titles).
+/// The longest name (the page's `maxLength`; the daemon refuses longer chat titles). The field
+/// takes no more; [`clean`] cuts a name that was longer before it was edited.
 const NAME_MAX: usize = 80;
 
 impl RenameField {
@@ -88,6 +89,8 @@ impl Workbench {
     ) {
         let input = cx.new(|cx| TextInput::new("", window, cx));
         input.update(cx, |i, _| {
+            // A list's or progress card's new item is no name.
+            i.limit = (!matches!(key, TitleKey::Step(_))).then_some(NAME_MAX);
             i.set_text(title);
             i.select_all();
         });
@@ -115,12 +118,13 @@ impl Workbench {
         &self,
         input: &Entity<TextInput>,
         at: Point<Pixels>,
+        window: &Window,
         cx: &App,
     ) -> bool {
         let crumb = (self.renaming.as_ref()).is_some_and(|f| f.at == FieldAt::Crumb);
         let zoom = if crumb { 1. } else { self.drawn_camera().zoom };
         let pad = px(8. * zoom);
-        input.read(cx).bounds.dilate(pad).contains(&at)
+        input.read(cx).on_screen(window).dilate(pad).contains(&at)
     }
 
     /// Close the open field with what is typed in it (a click away, a lost focus).
@@ -132,13 +136,47 @@ impl Workbench {
         self.finish_rename(typed, window, cx);
     }
 
-    /// Close the open field: `typed` is the text to save, `None` cancels (Esc).
+    /// The window, or the chat whose section, the open field is drawn in: it stays drawn off
+    /// screen too, as the field would lose its focus (which saves the name) with it.
+    pub(crate) fn renamed_in(&self) -> Option<WinId> {
+        let f = self.renaming.as_ref()?;
+        Some(match f.key {
+            TitleKey::ViewsWindow(chat, _) => chat as WinId,
+            _ => f.r.win,
+        })
+    }
+
+    /// Close the open field: `typed` is the text to save, `None` cancels (Esc). A name the daemon
+    /// holds cannot be saved while it is away: the field stays, with what was typed.
     pub(crate) fn finish_rename(
         &mut self,
         typed: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(f) = &self.renaming else {
+            return;
+        };
+        let own = matches!(f.key, TitleKey::Branch(_) | TitleKey::File(_));
+        let new = f.r.clone().finish(typed.as_deref()).is_some();
+        if new
+            && !own
+            && let Some(l) = self.live_ref()
+            && !l.model.connected
+            && l.title_key.values().any(|k| *k == f.key)
+        {
+            // Enter took the text out of the input.
+            let (input, text) = (f.input.clone(), typed.unwrap_or_default());
+            input.update(cx, |i, cx| {
+                i.set_text(text);
+                cx.notify();
+            });
+            if let Some(l) = self.live_mut() {
+                l.model.status = "not connected".into();
+                l.dirty = true;
+            }
+            return self.sync(cx);
+        }
         let Some(f) = self.renaming.take() else {
             return;
         };
@@ -192,7 +230,7 @@ fn clean(name: &str) -> String {
 
 /// Chat `root` is `name` from now on: its section, the crumb and the chat list show it (the title
 /// is the daemon's and comes back as `node_updated`). Named in its Chat tab (`at`), the tab
-/// stops saying "Chat" and follows. One undo step for both.
+/// stops saying "Chat" and follows, once the daemon has the name. One undo step for both.
 fn name_chat(l: &mut Live, root: NodeId, at: FieldAt, name: String) {
     let from = l.ui.named_tabs.get(&root).copied();
     let (what, to) = match at {
@@ -202,9 +240,8 @@ fn name_chat(l: &mut Live, root: NodeId, at: FieldAt, name: String) {
     let tab = Local::ChatTab { root, from, to };
     let label = format!("rename {what} to {name}");
     let said = format!("renamed to {name}: the section and its chat share the name (u undoes)");
-    let calls = (l.model).name_chat(&label, root, name, tab.clone());
+    let calls = (l.model).name_chat(&label, root, name, tab);
     if !calls.is_empty() {
-        l.ui.apply_name(tab);
         l.model.status = said;
         l.send_all(calls);
     }

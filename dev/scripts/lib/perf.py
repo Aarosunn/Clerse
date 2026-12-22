@@ -162,6 +162,18 @@ def gen_stream(out_path: Path) -> None:
             fh.write(json.dumps(obj, separators=(",", ":")) + "\n")
 
 
+# Work per frame, counted by the app (`app::stats::Counts`): unlike time, the same under any load.
+COUNTS = ("views", "layouts", "shapes", "primitives", "allocs")
+
+
+def _counts_per_frame(counts: dict | None) -> dict | None:
+    """Mean of each count per drawn frame."""
+    if not counts or not counts["draws"]["total"]:
+        return None
+    draws = counts["draws"]["total"]
+    return {k: round(counts[k]["total"] / draws, 2) for k in COUNTS}
+
+
 def _med(values: list[float | int | None], *, as_int: bool = False):
     clean = [v for v in values if v is not None]
     if not clean:
@@ -239,6 +251,9 @@ def aggregate(out_path: Path, specs: list[str]) -> None:
             "startup_ms": _med([r.get("startup_ms") for r in runs]),
             "gap_ms": gap_ms,
             "cpu_ms_per_frame": _med([r.get("cpu_ms_per_frame") for r in runs]),
+            "counts_per_frame": {
+                k: _med([(r.get("counts_per_frame") or {}).get(k) for r in runs]) for k in COUNTS
+            },
             "elapsed_s": _med([r.get("elapsed_s") for r in runs]),
         }
 
@@ -266,6 +281,16 @@ def aggregate(out_path: Path, specs: list[str]) -> None:
             f"{name:<10}  {_fmt_rss(s['ui_rss_kb']):<18}  {_fmt_rss(s['daemon_rss_kb']):<20}  "
             f"{_fmt_frame(s['frame_ms']):<28}  {startup:>10}"
         )
+    header = f"{'scenario':<10}  {'cpu_ms/frame':>12}  {'gap p50/p95':>14}  " + "  ".join(
+        f"{k + '/frame':>16}" for k in COUNTS
+    )
+    print(f"\n{header}\n{'-' * len(header)}")
+    for name in order:
+        s = scenarios[name]
+        gap = s["gap_ms"]
+        gaps = f"{gap['p50']:.1f} / {gap['p95']:.1f}" if gap else "-"
+        counts = "  ".join(f"{v if v is not None else '-':>16}" for v in s["counts_per_frame"].values())
+        print(f"{name:<10}  {s['cpu_ms_per_frame'] or 0:>12.2f}  {gaps:>14}  {counts}")
 
 
 def pack_run(
@@ -302,6 +327,7 @@ def pack_run(
             else None
         ),
         "cpu_ms_per_frame": stats.get("cpu_ms_per_frame"),
+        "counts_per_frame": _counts_per_frame(stats.get("counts")),
         "deltas": stats.get("deltas", 0),
         "elapsed_s": round(elapsed_s, 3),
     }

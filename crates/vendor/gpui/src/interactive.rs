@@ -602,6 +602,29 @@ pub enum PlatformInput {
 }
 
 impl PlatformInput {
+    /// The same event `by` further on.
+    pub(crate) fn moved(&self, by: Point<Pixels>) -> Self {
+        let mut event = self.clone();
+        match &mut event {
+            PlatformInput::MouseDown(event) => event.position += by,
+            PlatformInput::MouseUp(event) => event.position += by,
+            PlatformInput::MouseMove(event) => event.position += by,
+            PlatformInput::MouseExited(event) => event.position += by,
+            PlatformInput::ScrollWheel(event) => event.position += by,
+            PlatformInput::Pinch(event) => event.position += by,
+            PlatformInput::FileDrop(event) => match event {
+                FileDropEvent::Entered { position, .. }
+                | FileDropEvent::Pending { position }
+                | FileDropEvent::Submit { position } => *position += by,
+                FileDropEvent::Exited => {}
+            },
+            PlatformInput::KeyDown(_)
+            | PlatformInput::KeyUp(_)
+            | PlatformInput::ModifiersChanged(_) => {}
+        }
+        event
+    }
+
     pub(crate) fn mouse_event(&self) -> Option<&dyn Any> {
         match self {
             PlatformInput::KeyDown { .. } => None,

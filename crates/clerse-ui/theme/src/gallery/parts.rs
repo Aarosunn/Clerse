@@ -369,11 +369,12 @@ fn attempts_demo() -> Div {
     let pill = |id: &str, index, count, ran_tools| {
         div().flex().justify_end().child(attempts_pill(
             s(id),
-            Attempts {
+            &Attempts {
                 index,
                 count,
                 ran_tools,
                 branch: false,
+                names: vec![],
             },
             std::rc::Rc::new(|_, _, _| {}),
             None,
@@ -388,11 +389,12 @@ fn attempts_demo() -> Div {
         .child(pill("att-c", 2, 3, false))
         .child(div().flex().justify_end().child(attempts_pill(
             s("att-d"),
-            Attempts {
+            &Attempts {
                 index: 2,
                 count: 3,
                 ran_tools: false,
                 branch: true,
+                names: vec!["Table".into(), "Env".into()],
             },
             std::rc::Rc::new(|_, _, _| {}),
             Some(std::rc::Rc::new(|_, _, _| {})),

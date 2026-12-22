@@ -133,6 +133,7 @@ pub fn question_option(
         .child(
             text(TYPE_PERM, QUESTION_OPTION)
                 .min_w_0()
+                .whitespace_normal()
                 .group_hover("question-option", |s| s.text_color(color(CREAM)))
                 .child(label.into()),
         )
@@ -295,11 +296,29 @@ pub fn perm_file(
 }
 
 /// Claude asks a question (UX page `.tperm.tq`): the question, then its answers stacked, each
-/// a [`question_option`] row 3 px apart. The app's requests time out, so the countdown stays.
+/// a [`question_option`] row 3 px apart. The app's requests time out, so the countdown stays; one
+/// nobody waits for has none (`time_left` empty). A long question or answer wraps.
 pub fn question_card(question: &str, time_left: &str, soon: bool, rows: Vec<AnyElement>) -> Div {
     perm_place(
         perm_box()
-            .child(perm_header(question, "", time_left, soon))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(u(10.))
+                    .child(
+                        text(TYPE_PERM, PERM_CARD_TEXT)
+                            .debug_selector(|| "question-text".into())
+                            .flex_1()
+                            .min_w_0()
+                            .line_height(relative(PERM_LINE))
+                            .whitespace_normal()
+                            .child(SharedString::from(question.to_string())),
+                    )
+                    .when(!time_left.is_empty(), |d| {
+                        d.child(perm_time(time_left, soon).pt(u(PERM_TIME_DROP)))
+                    }),
+            )
             .child(div().flex().flex_col().gap(u(3.)).children(rows)),
     )
 }

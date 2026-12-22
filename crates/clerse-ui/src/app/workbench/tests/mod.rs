@@ -36,6 +36,7 @@ mod versions;
 mod views;
 mod views_windows;
 mod windows;
+mod work;
 
 fn open(scene: Scene, cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
@@ -109,9 +110,15 @@ fn land_rows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
 fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    // A menu unrolls on the wall clock, and its lower rows take no press until it is open.
-    if sel.starts_with("popover-row") {
-        std::thread::sleep(motion::MENU_IN.dur());
+    // A menu unrolls and the drawer slides out on the wall clock, and their rows take no press
+    // until they are open.
+    let opening = match sel {
+        _ if sel.starts_with("popover-row") => Some(motion::MENU_IN.dur()),
+        _ if sel.starts_with("add-row") => Some(motion::DRAWER_IN.dur()),
+        _ => None,
+    };
+    if let Some(opening) = opening {
+        std::thread::sleep(opening);
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
     }
@@ -188,6 +195,11 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     let mut calls = sent_all(wb, cx);
     calls.retain(|c| !matches!(c, Call::ChatGetMode { .. } | Call::AgentList { .. }));
     calls
+}
+
+fn draw(cx: &mut VisualTestContext) {
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
 }
 
 fn responses(calls: &[Call]) -> Vec<(String, Decision)> {

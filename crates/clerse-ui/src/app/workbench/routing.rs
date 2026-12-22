@@ -32,7 +32,12 @@ impl Workbench {
             held && matches!(key, "y" | "a" | "n" | "N" | "d")
         } else {
             // Stop answers no card: the guard against a stray decision key does not hold it back.
-            l.model.mode == Mode::Modal && key != "ctrl-c" && (held || l.guard.blocks(l.now_ms()))
+            // A held number would answer all the questions a reply left with the same one.
+            let digit = key.len() == 1 && key.as_bytes()[0].is_ascii_digit();
+            held && digit
+                || l.model.mode == Mode::Modal
+                    && key != "ctrl-c"
+                    && (held || l.guard.blocks(l.now_ms()))
         };
         if blocked {
             return false;
@@ -67,10 +72,19 @@ impl Workbench {
         if !self.note_saves.is_empty() {
             self.flush_note_saves(cx);
         }
+        let options = (self.live_ref())
+            .filter(|l| key.parse::<u8>().is_ok() && l.model.mode == Mode::Normal)
+            .and_then(|l| l.win_of_node.get(&l.model.selected?).copied())
+            .map(|w| self.controls.options(w));
         let Some(l) = self.live_mut() else {
             return;
         };
         let menu = l.model.view == View::Menu;
+        // A number may answer the question the selected reply left: that message goes out with
+        // the model and effort picked in its window.
+        if let Some(o) = options {
+            l.model.turn_options = o;
+        }
         let calls = l.model.key(key);
         l.send_all(calls);
         if !menu && l.model.view == View::Menu {

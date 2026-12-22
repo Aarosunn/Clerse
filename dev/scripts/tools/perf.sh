@@ -9,7 +9,7 @@
 #   long-chat  One chat with 400 messages, tool rows and code blocks; k/j scroll end -> top -> end.
 #   tiles-20   20 chat tiles with 10 open Views; middle-button pan across the canvas.
 #   stream     Live app + daemon streaming ~4000 tokens from clerse-fake-claude.
-#   drag       Pointer drags a window head across the canvas for ~5 s.
+#   drag       Live app + daemon, three chats with long replies; one is dragged across the canvas (~10 s).
 #
 # Output:
 #   - Writes <out.json> with per-scenario medians across PERF_RUNS (default 3) runs:
@@ -18,11 +18,15 @@
 #       frame_ms.{p50,p95,max,count} (render_ms spread + frame count from CLERSE_FRAME_STATS)
 #       startup_ms               (process start to first rendered frame, ms)
 #       gap_ms, cpu_ms_per_frame (additional FrameStats diagnostics)
-#   - Prints a one-line-per-scenario summary table to stdout.
+#       counts_per_frame         (views rendered, layouts, text shapes, primitives, allocations:
+#                                 unlike the times, they do not depend on the machine or its load)
+#   - Prints two tables to stdout, one line per scenario: times, then counts.
+#   dev/scripts/tools/perf-gate.sh compares such counts with a baseline, without a GPU or a daemon.
 #
 # Environment:
 #   PERF_RUNS       Runs per scenario for the median (default: 3).
-#   PERF_NO_BUILD   Set to 1 to skip `cargo build --release` when binaries already exist.
+#   PERF_NO_BUILD   Set to 1 to skip `cargo build --release` when binaries already exist (they
+#                   report 0 allocations unless built with `--features clerse-ui/perf-counters`).
 #   PERF_BUILD      Set to 1 to force `cargo build --release` even if binaries exist.
 #   PERF_CAP_RUN    Path to cap-run wrapper (auto-detected under .runs/bin/cap-run).
 #   CARGO_TARGET_DIR Target directory for release binaries (default: <repo>/.target).
@@ -85,7 +89,8 @@ fi
 
 if [ "$need_build" = 1 ] && [ "${PERF_NO_BUILD:-0}" != 1 ]; then
   echo "perf.sh: building release binaries (clerse-ui, clerse-daemon)..." >&2
-  build_cmd=(cargo build --manifest-path "$root/Cargo.toml" --release -j 6 -p clerse-ui -p clerse-daemon)
+  build_cmd=(cargo build --manifest-path "$root/Cargo.toml" --release -j 6 -p clerse-ui -p clerse-daemon
+    --features clerse-ui/perf-counters)
   if [ -n "$cap_build" ]; then
     "$cap_build" "${build_cmd[@]}"
   else

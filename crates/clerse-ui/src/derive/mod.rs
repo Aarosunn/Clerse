@@ -26,7 +26,7 @@ use crate::canvas::section::{self, Drawn, Home, Open};
 use crate::canvas::{layout, placement, views_window};
 use crate::chat::pane;
 use crate::markdown;
-use crate::state::{Mode, Model, is_question, is_task_tool, questions};
+use crate::state::{Left, Mode, Model, is_question, is_task_tool, leaves_question, questions};
 use crate::viewer;
 
 /// One canvas row: the chat's root, its root thread, and (branch thread, parent branch index) pairs.
@@ -370,9 +370,12 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     let docks = docked::docks(&model.nodes, &index, &threads, &map.groups, &map.stand_in);
     let swaps = docked::swaps(&docks, &threads, &ui.dock_pick);
     let docked_heads: BTreeSet<NodeId> = docks.iter().map(|k| k.head).collect();
+    // The docked branch of each of its nodes: a View stays its branch's while it is folded.
+    let mut folded: HashMap<NodeId, WinId> = HashMap::new();
     for k in &docks {
         for t in threads.iter().filter(|t| t.head == k.head) {
             for &i in &t.nodes {
+                folded.insert(model.nodes[i].id, k.head as WinId);
                 d.win_of_node.insert(model.nodes[i].id, k.owner as WinId);
                 d.hidden.insert(model.nodes[i].id);
             }
@@ -505,20 +508,27 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         })
         .collect();
 
-    // The branches' names, for the cards opened from them.
+    // The branches' names, for the cards opened from them: a folded one has no window.
+    let folded_names = (threads.iter())
+        .filter(|t| docked_heads.contains(&t.head))
+        .map(|t| (t.head as WinId, folded_branch(&ctx, t)));
     let branch_name: HashMap<WinId, String> = (chat_w.iter().flat_map(|(_, b)| b))
         .chain(&parked_w)
-        .filter_map(|w| {
-            let named = ui.titles.get(&TitleKey::Branch(w.id));
-            Some((w.id, named.or(w.branch.as_ref())?.clone()))
+        .filter_map(|w| Some((w.id, w.branch.clone()?)))
+        .chain(folded_names)
+        .map(|(id, word)| {
+            let named = ui.titles.get(&TitleKey::Branch(id));
+            (id, named.cloned().unwrap_or(word))
         })
         .collect();
+    // The chat or branch a message is in, folded or not.
+    let made_in = |d: &Derived, n: &NodeId| folded.get(n).or(d.win_of_node.get(n)).copied();
     for v in &model.views {
-        if let Some(win) = v.node_id.and_then(|n| d.win_of_node.get(&n))
+        if let Some(win) = v.node_id.and_then(|n| made_in(&d, &n))
             && let Some(&chat) = v.node_id.and_then(|n| chat_of.get(&n))
         {
-            let branch = (*win != chat as WinId)
-                .then(|| branch_name.get(win).cloned())
+            let branch = (win != chat as WinId)
+                .then(|| branch_name.get(&win).cloned())
                 .flatten();
             d.view_owners.insert(v.id, ViewOwner { chat, branch });
         }
@@ -698,8 +708,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     let own: HashSet<clerse_protocol::ViewId> = (model.views.iter())
         .filter(|v| !d.scene.views_lit && (viewer::drawn(v) || viewer::resting(v)))
         .filter(|v| {
-            let win = v.node_id.and_then(|n| d.win_of_node.get(&n));
-            win.is_some() && win == selected_win.as_ref()
+            let win = v.node_id.and_then(|n| made_in(&d, &n));
+            win.is_some() && win == selected_win
         })
         .map(|v| v.id)
         .collect();
@@ -761,18 +771,25 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             && let Some(&chat) = d.win_of_node.get(&n.id)
             && let Some(from_item) = icons_item(&d, chat, n.id)
         {
-            let slot = n.content.tools[..tool]
-                .iter()
-                .filter(|t| attach_kind(t.kind).is_some())
-                .count();
+            let slot = |tool: usize| {
+                n.content.tools[..tool]
+                    .iter()
+                    .filter(|t| attach_kind(t.kind).is_some())
+                    .count()
+            };
             if let Some(src) = d.scene.windows.iter_mut().find(|w| w.id == chat)
                 && let Body::Thread { items, .. } = &mut src.body
                 && let Some(Item::Assistant { attachments, .. }) = items.get_mut(from_item)
-                && let Some(a) = attachments.get_mut(slot)
             {
-                a.opens = Some(id);
-                a.active = true;
-                if linked.is_none() {
+                // A diff shows several edits of its file: the icon of each is open.
+                for i in n.content.diff_of(tool) {
+                    if let Some(a) = attachments.get_mut(slot(i)) {
+                        a.opens = Some(id);
+                        a.active = true;
+                    }
+                }
+                let slot = slot(tool);
+                if linked.is_none() && slot < attachments.len() {
                     d.scene.links.push(Link {
                         kind: LinkKind::Attachment,
                         from_win: chat,

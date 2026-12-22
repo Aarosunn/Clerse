@@ -157,14 +157,18 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// Cache key for the current composer's `/` rows: `(composer_win, commands_rev)`.
-    fn slash_rows_key(&self) -> (Option<u64>, u64) {
-        let rev = self.live_ref().map_or(0, |l| l.model.commands_rev());
-        (self.composer_win, rev)
+    /// Cache key for the current composer's `/` rows: `(composer_win, commands_rev, its CLI)`.
+    fn slash_rows_key(&self) -> (Option<u64>, u64, clerse_protocol::Driver) {
+        let win = self.composer_win;
+        let (rev, driver) = self.live_ref().map_or_else(Default::default, |l| {
+            let driver = win.map(|w| l.model.driver_of(w as NodeId));
+            (l.model.commands_rev(), driver)
+        });
+        (win, rev, driver.unwrap_or(clerse_protocol::Driver::Claude))
     }
 
     /// The `/` list's rows for the chat whose composer is showing (cached per
-    /// `(composer_win, commands_rev)` so keystrokes and frames don't rebuild all rows).
+    /// [`Self::slash_rows_key`] so keystrokes and frames don't rebuild all rows).
     fn ensure_slash_rows(&mut self) -> (u64, std::sync::Arc<[slash::Row]>) {
         let key = self.slash_rows_key();
         if let Some(cached) = &self.slash_rows_cache
@@ -172,11 +176,14 @@ impl Workbench {
         {
             return (cached.rev, cached.rows.clone());
         }
-        let commands = match (self.composer_win, self.live_ref()) {
-            (Some(win), Some(l)) => l.model.slash_commands(win as NodeId),
-            _ => &[],
+        let (commands, who) = match (self.composer_win, self.live_ref()) {
+            (Some(win), Some(l)) => (
+                l.model.slash_commands(win as NodeId),
+                l.model.agent_of(win as NodeId),
+            ),
+            _ => (&[][..], "Claude"),
         };
-        let rows: std::sync::Arc<[slash::Row]> = slash::slash_rows(commands).into();
+        let rows: std::sync::Arc<[slash::Row]> = slash::slash_rows(commands, key.2, who).into();
         let rev = self
             .slash_rows_cache
             .as_ref()
