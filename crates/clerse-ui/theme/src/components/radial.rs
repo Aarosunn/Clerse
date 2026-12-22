@@ -245,24 +245,41 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
             false => (RADIAL_BADGE, RADIAL_BADGE_TEXT),
         };
         let says = b.text.clone();
-        mono(9.5, ink)
+        // Its ring is a disc of its own under it: with a border the fill shows round the outside.
+        div()
             .debug_selector(move || format!("badge-{says}"))
-            .font_weight(gpui::FontWeight::BOLD)
             .absolute()
-            .top(u(-4.))
-            .right(u(-4.))
+            // 4 px out of the box inside the button's line, as on the page.
+            .top(u(FAN_BUTTON_LINE_W - 4.))
+            .right(u(FAN_BUTTON_LINE_W - 4.))
             .min_w(u(16.))
             .h(u(16.))
-            .px(u(3.))
+            .p(u(2.))
             .rounded(u(8.))
-            .border(u(2.))
-            .border_color(color(FAN_BADGE_LINE))
-            .bg(color(fill))
+            .bg(color(FAN_BADGE_LINE))
             .flex()
-            .items_center()
-            .justify_center()
-            .child(b.text)
+            .child(
+                mono(9.5, ink)
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .flex_1()
+                    .px(u(3.))
+                    .rounded(u(6.))
+                    .bg(color(fill))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(b.text),
+            )
     });
+    // gpui paints a border over what is in its box, so the button's line would cross the badge:
+    // the line is a child too, under the badge.
+    let edge = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .rounded_full()
+        .border(u(FAN_BUTTON_LINE_W));
     let (fill, line) = if b.lit {
         (FAN_BUTTON_ON, FAN_BUTTON_ON_LINE)
     } else {
@@ -275,8 +292,6 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
         .debug_selector(move || sel.to_string())
         .size(u(s))
         .rounded_full()
-        .border(u(FAN_BUTTON_LINE_W))
-        .border_color(color(line))
         .bg(color(fill))
         .shadow(vec![gpui::BoxShadow {
             color: color_a(FAN_BUTTON_SHADOW_A),
@@ -299,6 +314,7 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
                 })
         })
         .child(icon(b.icon, u(FAN_GLYPH * scale), color(TEXT)))
+        .child(edge.border_color(color(line)))
         .children(badge)
 }
 
