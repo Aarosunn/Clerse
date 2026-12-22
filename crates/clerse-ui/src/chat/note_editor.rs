@@ -132,13 +132,17 @@ impl Field {
 /// A new chat's box: type size and height (design px).
 const ROOMY_SIZE: f32 = 15.5;
 const ROOMY_MIN_H: f32 = 110.;
+/// The chat's message box with one line in it.
+const CHAT_MIN_H: f32 = 21.;
+/// How much a new chat's box grows after `/clear`, from one line of its own type.
+pub(crate) const ROOMY_GROWTH: f32 = ROOMY_MIN_H - ROOMY_SIZE * COMPOSER_LINE;
 
 /// Line height of a composer box, a multiple of its type size.
 pub const COMPOSER_LINE: f32 = 1.5;
 
 /// The chat composer's box: one row (`min-height: 21px`) to 110 px.
 pub fn chat_box() -> Field {
-    Field::composer(21., 110.)
+    Field::composer(CHAT_MIN_H, 110.)
 }
 
 /// The btw panel's box: three rows with its 11 px padding (`calc(3 * 1.5em + 16px)`, less the
@@ -165,7 +169,7 @@ pub struct NoteEditor {
     layout: Option<Layout>,
     /// The box of a chat with nothing in it yet: bigger type and a taller box
     /// ([`NoteEditor::set_roomy`]).
-    roomy: bool,
+    roomy: Option<f32>,
     /// A short field rather than a page ([`NoteEditor::field`]).
     field: Option<Field>,
     /// Shown while the text is empty.
@@ -273,7 +277,7 @@ impl NoteEditor {
             scroll_to_caret: false,
             layout: None,
             field: None,
-            roomy: false,
+            roomy: None,
             recalls: 0,
             placeholder: "Write a note".into(),
             _focus_watch,
@@ -309,8 +313,9 @@ impl NoteEditor {
     }
 
     /// A chat with nothing in it yet shows its message box roomier (UX page
-    /// `.cwin.empty textarea.cinput`: 15.5 px type, 110 px tall). Only a message box changes.
-    pub fn set_roomy(&mut self, on: bool, cx: &mut Context<Self>) {
+    /// `.cwin.empty textarea.cinput`: 15.5 px type, 110 px tall). `on`: how much of that height it has, 0..1 (after `/clear` it grows). Only a
+    /// message box changes.
+    pub fn set_roomy(&mut self, on: Option<f32>, cx: &mut Context<Self>) {
         if self.roomy != on && self.field.is_some_and(|f| f.enter == Enter::Send) {
             self.roomy = on;
             cx.notify();
@@ -901,10 +906,9 @@ impl Render for NoteEditor {
         let (size, line, min_h) = self
             .field
             .map_or((TYPE_BODY, 1.6, MIN_H), |f| (f.size, f.line, f.min_h));
-        let (size, min_h) = if self.roomy {
-            (ROOMY_SIZE, ROOMY_MIN_H)
-        } else {
-            (size, min_h)
+        let (size, min_h) = match self.roomy {
+            Some(grown) => (ROOMY_SIZE, ROOMY_MIN_H - ROOMY_GROWTH * (1. - grown)),
+            None => (size, min_h),
         };
         let context = match self.field.map(|f| f.enter) {
             Some(Enter::Save) => "TextInput NoteEditor NoteField",

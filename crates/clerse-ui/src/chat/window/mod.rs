@@ -765,7 +765,8 @@ impl ThreadWindow {
             &self.win.body,
             Body::Thread { items, composer: Composer::Full { .. } } if items.is_empty()
         );
-        input.update(cx, |e, cx| e.set_roomy(new_chat, cx));
+        let roomy = new_chat.then(|| self.box_glide());
+        input.update(cx, |e, cx| e.set_roomy(roomy, cx));
     }
 
     /// Keep the `/` list drawn for its closing fold: remember it while open, start the close

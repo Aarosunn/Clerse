@@ -112,6 +112,8 @@ impl ThreadWindow {
         // Rendered inside the canvas zoom scope; the window's own scale applies below.
         self.ensure_note(window, cx);
         self.ensure_about(cx);
+        // First the clock: all below is drawn for this moment.
+        self.step_mark();
         self.sync_new_chat_box(cx);
         self.composer_drawn = self.composer_view_drawn(cx);
         if self.me.is_none() {
@@ -134,7 +136,6 @@ impl ThreadWindow {
         }
         // A change played out before it shows (`hold`): draw every frame. Its end is timed from
         // when it started (`arm_hold`, called by the workbench), not from here.
-        self.step_mark();
         if self.holding() {
             window.request_animation_frame();
         }
