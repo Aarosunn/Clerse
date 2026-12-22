@@ -39,7 +39,7 @@ use crate::features::accounts::Cli;
 use crate::features::agent_tools;
 use crate::features::spawned::Calls;
 use clerse_protocol::{AttachmentInput, Capabilities, Driver, EndReason, Model, PermissionMode};
-use event::{AskId, DriverEvent};
+use event::{AskId, BackgroundLine, DriverEvent};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -93,6 +93,15 @@ pub(crate) trait Session {
     /// Ends one task in the background, by the CLI's id for it; [`DriverEvent::Background`] says when.
     /// It may have ended already.
     fn stop_task(&mut self, task: &str);
+    /// Ends all that its turns left running, for a session nobody goes on with, and says what became
+    /// of it. A process of its own takes all that with it: nothing to do, and nothing to say.
+    async fn end_left(&mut self) -> Vec<BackgroundLine> {
+        Vec::new()
+    }
+    /// Does something it left running go on, or may it, when the session is dropped?
+    fn leaves(&self) -> bool {
+        false
+    }
     /// Ends the conversation now, with everything it started. [`Self::next`] then says `Gone`.
     fn kill(&mut self);
     /// Ends the conversation when there is time: the CLI may end what it runs itself first.
@@ -261,6 +270,14 @@ impl AnySession {
 
     pub(crate) fn stop_task(&mut self, task: &str) {
         each!(self, s => s.stop_task(task));
+    }
+
+    pub(crate) async fn end_left(&mut self) -> Vec<BackgroundLine> {
+        each!(self, s => s.end_left().await)
+    }
+
+    pub(crate) fn leaves(&self) -> bool {
+        each!(self, s => s.leaves())
     }
 
     pub(crate) fn kill(&mut self) {

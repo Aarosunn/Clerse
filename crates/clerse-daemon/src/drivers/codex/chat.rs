@@ -41,7 +41,7 @@ use std::sync::Arc;
 use std::task::{Context, Waker};
 use std::time::Duration;
 use tokio::task::JoinSet;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep_until, timeout_at};
 
 /// How long a turn may take to end after a Stop: a little more than the request itself may take
 /// ([`Limits::stop`]).
@@ -52,6 +52,8 @@ const STOP_LIMIT: Duration = Duration::from_secs(6);
 const LOOK_EVERY: Duration = Duration::from_secs(5);
 /// How long after a Stop: a command mostly ends at once, and says so.
 const LOOK_AFTER_STOP: Duration = Duration::from_secs(3);
+/// How long the end of a conversation waits for the end of what it left running.
+const END_LIMIT: Duration = Duration::from_secs(10);
 
 /// The one place that says what Codex may do without asking. Only the mode the user picked for the
 /// chat gives more than reading.
@@ -457,10 +459,15 @@ impl CodexSession {
         }
     }
 
-    /// Reads what is there already. False: the thread is over, or something of it runs.
-    fn free(&mut self) -> bool {
+    /// Reads what is there already.
+    fn read_all(&mut self) {
         let mut now = Context::from_waker(Waker::noop());
         while self.gone.is_none() && pin!(self.read()).poll(&mut now).is_ready() {}
+    }
+
+    /// Reads what is there already. False: the thread is over, or something of it runs.
+    fn free(&mut self) -> bool {
+        self.read_all();
         self.gone.is_none()
             && self.phase == Phase::Idle
             && self.connection.ended().is_none()
@@ -1063,6 +1070,36 @@ impl Session for CodexSession {
         });
     }
 
+    /// Other chats have the same process, so each command is ended by itself, as a Stop on it does.
+    async fn end_left(&mut self) -> Vec<BackgroundLine> {
+        if self.thread.is_none() {
+            return Vec::new(); // whoever closed it had them ended
+        }
+        let until = Instant::now() + END_LIMIT;
+        // Those of a stopped turn are being ended already. One that could not be is a shell after that.
+        let ended = self.connection.commands_ended(&self.thread_id);
+        let _ = timeout_at(until, ended).await;
+        self.read_all();
+        for id in self.left.keys().cloned().collect::<Vec<_>>() {
+            self.stop_task(&id);
+        }
+        while self.gone.is_none() && self.left.values().any(|l| l.stop != Ending::No) {
+            if timeout_at(until, self.read()).await.is_err() {
+                break;
+            }
+        }
+        let background = |event: DriverEvent| match event {
+            DriverEvent::Background(line) => Some(line),
+            _ => None, // about a turn that is over
+        };
+        self.ready.drain(..).filter_map(background).collect()
+    }
+
+    fn leaves(&self) -> bool {
+        let runs = !self.left.is_empty() || self.connection.is_stopping(&self.thread_id);
+        self.gone.is_none() && runs
+    }
+
     /// Ends only this conversation: others live in the same process. Giving the thread up stops its
     /// turn, also one that starts later. But a Codex that does not answer a Stop would not hear that
     /// either, and the turn could go on unseen: then the process has to end.
@@ -1480,6 +1517,77 @@ mod tests {
         chat.over(143).await;
         let line = chat.hears(vec![asked()]).await;
         assert_eq!(line, ended(ShellStatus::Stopped, None));
+    }
+
+    /// Codex lives on with its other chats: what one of them left running is over with it, or is still
+    /// there to be stopped.
+    #[tokio::test(start_paused = true)]
+    async fn a_chat_nobody_goes_on_with_ends_what_it_left_running() {
+        let asked = (TERMINATE, json!({ "result": { "terminated": true } }));
+        let refused = (
+            TERMINATE,
+            json!({ "error": { "code": -32600, "message": "no" } }),
+        );
+        for (replies, ends) in [(vec![asked, listed(&[])], true), (vec![refused], false)] {
+            let mut chat = chat(Limits::default()).await;
+            assert!(!chat.session.leaves());
+            chat.leaves_one().await;
+            assert!(chat.session.leaves());
+            let (codex, session) = (&mut chat.codex, &mut chat.session);
+            let (lines, ()) = tokio::join!(session.end_left(), async {
+                for (method, reply) in replies {
+                    codex.serves(method, reply).await;
+                }
+            });
+            match &lines[..] {
+                [line] if ends => assert_eq!(*line, ended(ShellStatus::Stopped, None)),
+                [BackgroundLine::NotEnded { why, .. }] if !ends => {
+                    assert!(why.contains("may still run"), "{why}");
+                }
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(session.leaves(), !ends);
+        }
+        // Codex does not answer: nobody waits for ever, and nothing is said to be over.
+        let mut chat = chat(Limits::default()).await;
+        chat.leaves_one().await;
+        assert_eq!(chat.session.end_left().await, []);
+        assert!(chat.session.leaves());
+    }
+
+    /// The Stop of a turn ends its commands. One that could not be ended was in no list so far.
+    #[tokio::test]
+    async fn a_command_that_a_stop_could_not_end_is_left_running() {
+        let mut chat = chat(Limits::default()).await;
+        chat.runs("x").await;
+        let item = json!({ "type": "commandExecution", "id": "c", "command": "make",
+            "processId": "7" });
+        let started = json!({ "item": item });
+        chat.codex.tells("item/started", "t", started).await;
+        chat.session.interrupt();
+        chat.codex.serves("turn/interrupt", done()).await;
+        let end = turn("x", "interrupted");
+        chat.codex.tells("turn/completed", "t", end).await;
+        while !matches!(chat.next().await, DriverEvent::TurnEnd(_)) {}
+        let (codex, session) = (&mut chat.codex, &mut chat.session);
+        let (lines, ()) = tokio::join!(session.end_left(), async {
+            for _ in 0..2 {
+                let no = json!({ "error": { "code": -32600, "message": "no" } });
+                codex.serves(TERMINATE, no).await;
+            }
+        });
+        let is = (lines.first(), lines.last());
+        assert!(
+            matches!(
+                is,
+                (
+                    Some(BackgroundLine::Started { .. }),
+                    Some(BackgroundLine::NotEnded { .. })
+                )
+            ),
+            "{lines:?}"
+        );
+        assert!(session.leaves());
     }
 
     /// `background-terminals`: a turn leaves three commands running. One ends by itself with exit 3,

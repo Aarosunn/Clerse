@@ -623,25 +623,31 @@ impl Connection {
         self.shared.terminals(thread).await
     }
 
+    /// Are commands of the opened thread `thread` being ended?
+    pub fn is_stopping(&self, thread: &str) -> bool {
+        self.shared.state().is_stopping(thread)
+    }
+
+    /// Waits for that. Its chat was told of those that could not be ended.
+    pub async fn commands_ended(&self, thread: &str) {
+        loop {
+            let ended = self.shared.commands_ended.notified();
+            tokio::pin!(ended);
+            ended.as_mut().enable(); // before the look: an end in between must wake us
+            if !self.is_stopping(thread) {
+                return;
+            }
+            ended.await;
+        }
+    }
+
     /// Keeps the process until the commands of `thread`, whose chat was closed just now, are ended:
     /// this can be the last chat that holds it.
     pub fn outlive_commands(self: &Arc<Self>, thread: &str) {
-        if !self.shared.state().is_stopping(thread) {
-            return;
+        if self.is_stopping(thread) {
+            let (connection, thread) = (self.clone(), thread.to_owned());
+            (self.shared.runtime).spawn(async move { connection.commands_ended(&thread).await });
         }
-        let (connection, thread) = (self.clone(), thread.to_owned());
-        self.shared.runtime.spawn(async move {
-            let shared = &connection.shared;
-            loop {
-                let ended = shared.commands_ended.notified();
-                tokio::pin!(ended);
-                ended.as_mut().enable(); // before the look: an end in between must wake us
-                if !shared.state().is_stopping(&thread) {
-                    return;
-                }
-                ended.await;
-            }
-        });
     }
 
     /// Compacts the conversation, as a turn of its own.
@@ -885,16 +891,16 @@ impl Shared {
     /// what may run on: it has already heard that the turn is stopped.
     async fn end_commands(&self, thread: String, commands: Vec<RunningCommand>) {
         let ended = self.end_each(&thread, &commands).await;
+        let item = |id: &str| (thread.clone(), id.to_owned());
         let (left, slot) = {
             let mut state = self.state();
-            let mut left = Vec::new();
-            for command in commands {
-                // Gone from here: it reported its own end meanwhile, or the process is gone.
-                let item = (thread.clone(), command.item_id.clone());
-                if state.stopping.remove(&item) && !ended.contains(&command.item_id) {
-                    left.push(command);
-                }
+            for id in &ended {
+                state.stopping.remove(&item(id));
             }
+            // Gone from there: it reported its own end meanwhile, or the process is gone.
+            let left: Vec<_> = (commands.into_iter())
+                .filter(|c| state.stopping.contains(&item(&c.item_id)))
+                .collect();
             let slot = state.threads.get(&state.root(&thread)).cloned();
             if slot.is_some() {
                 state.leave_running(&thread, left.clone());
@@ -906,14 +912,24 @@ impl Shared {
             return;
         }
         eprintln!("clerse-daemon: warn: codex: ended commands may run on: {left:?}");
+        let told = slot.is_some();
         if let Some(slot) = slot {
             let routed = Routed {
-                thread_id: thread,
-                message: Message::StillRunning(left),
+                thread_id: thread.clone(),
+                message: Message::StillRunning(left.clone()),
             };
             // Not the reader: this may wait, and holds nobody back. A chat that does not read for
             // so long loses its place anyway.
             slot.queue(routed, self.link.limits.request).await;
+        }
+        // Only now: who waits for the end of this finds the word about it in the queue
+        // ([`Connection::commands_ended`]). A chat that was closed meanwhile has them ended again.
+        let mut state = self.state();
+        for id in &left {
+            let there = state.left_running.get(&thread);
+            if !told || there.is_some_and(|there| there.iter().any(|c| c.item_id == *id)) {
+                state.stopping.remove(&item(id));
+            }
         }
     }
 

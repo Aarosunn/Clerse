@@ -38,6 +38,9 @@
 //!   Codex does not end it for a `thread/unsubscribe`, only when its own process ends.
 //! - A shell is over when Codex says how it ended, or lists it no more. A Stop that Codex could not
 //!   carry out is told to the user (`BackgroundLine::NotEnded`), and ends nothing else.
+//! - When nobody goes on in a chat's session (it was an agent's, or its turn failed), each command it
+//!   left running is ended by itself (`CodexSession::end_left`). One that could not be ended stays a
+//!   shell that runs, with its thread: nothing is said to be over that may go on.
 //! - A Stop ends one chat's turn. The process is killed only if it did not answer the Stop
 //!   (`chat::CodexSession::kill`), and then its other chats say why they ended.
 //! - A chat goes on in its open thread, or in a fork cut at the turn it goes on from; never by

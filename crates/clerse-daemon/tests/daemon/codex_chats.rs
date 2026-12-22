@@ -4,8 +4,8 @@
 use crate::harness::*;
 use crate::spawned::{self, HOLD, Mcp, spawn_line};
 use clerse_protocol::{
-    Account, Allow, AllowRule, Driver, EndReason, Event, Node, NodeStatus, PermissionMode,
-    PermissionOutcome, Shell, ShellStatus, ToolCall, ToolKind,
+    Account, AgentStatus, Allow, AllowRule, Driver, EndReason, Event, Node, NodeStatus,
+    PermissionMode, PermissionOutcome, Shell, ShellStatus, ToolCall, ToolKind,
 };
 use serde_json::{Value, json};
 use std::ops::RangeInclusive;
@@ -1233,6 +1233,44 @@ async fn a_command_of_bypass_runs_on_in_auto_as_a_shell_and_can_be_stopped() {
     chat.got("thread/unsubscribe").await;
     let left = &chat.sent("thread/unsubscribe")[0];
     assert_eq!(left["threadId"], json!(reply.claude_session_id));
+}
+
+/// An agent gets no second message, and its Codex lives on with the other chats. Its command is ended
+/// before it is said to be over.
+#[tokio::test]
+async fn a_command_that_a_codex_agent_left_running_ends_with_the_agent() {
+    let input = json!({ "name": "Loop", "task": "loop", "account": 2 });
+    let lines = [init_line(), spawn_line("t1", input.clone())];
+    let env = spawned::chat(&lines, HOLD).await;
+    let bin = codex_bin(&env, &leaves_one_running(), "");
+    let mut c = env.client().await;
+    let account = json!({ "driver": "codex", "name": "Codex", "bin": bin });
+    let account = c.call("account.add", account).await["id"].as_i64().unwrap();
+    let (project, root) = c.setup(&env.proj()).await;
+    let reply = spawned::calls(&mut c, root, "go", 1).await;
+    let id = (Mcp::start(&env.argv(0)).await.spawn(&input).await).unwrap();
+    let agent = spawned::ended(&mut c, id).await;
+    assert_eq!(agent.status, AgentStatus::Done);
+    let mut chat = Chat {
+        env,
+        c,
+        account,
+        project,
+        root: reply,
+    };
+    let mut shells = chat.shells().await;
+    for _ in 0..500 {
+        if !shells.is_empty() && shells[0].status != ShellStatus::Running {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        shells = chat.shells().await;
+    }
+    let ended = chat.sent("thread/backgroundTerminals/terminate");
+    assert_eq!(ended.len(), 1, "before it is said to be over: {ended:?}");
+    assert_eq!(ended[0]["processId"], "80239");
+    let is: Vec<_> = shells.iter().map(|s| (&s.command[..], s.status)).collect();
+    assert_eq!(is, [(LEFT, ShellStatus::Stopped)]);
 }
 
 #[tokio::test]
