@@ -54,7 +54,7 @@ fake *args:
 
 # ---- Free dev scripts (fake Claude, headless; each script's header has the details) ----
 
-# end-to-end run of the app against fake Claude: `just e2e [out-dir]`
+# end-to-end run of the app against fake Claude: `just e2e [out-dir] [part...]`
 e2e *args:
     dev/scripts/test/e2e.sh "$@"
 
