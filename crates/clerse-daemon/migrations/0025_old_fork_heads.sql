@@ -9,6 +9,7 @@
 -- The SELECT reads `settings`, the table it inserts into: SQLite evaluates it in full before the
 -- first insert, so every fork is classified as the data stands now (marking one fork cannot turn
 -- a later sibling into a continuation). An existing mark is kept: this never loosens a mode.
+-- An unsent draft ranks after every sent sibling.
 INSERT OR IGNORE INTO settings (scope, key, value_json)
 SELECT 'window:' || n.id, 'permission_mode', '"ask"'
 FROM nodes n
@@ -19,11 +20,12 @@ WHERE n.parent_id IS NOT NULL
       -- An older candidate sibling that still existed when `n` was made.
       SELECT 1 FROM nodes s
       WHERE s.parent_id = n.parent_id
-        AND s.id < n.id
         AND json_extract(s.content_json, '$.resend_of') IS NULL
         AND NOT EXISTS (
             SELECT 1 FROM settings m
             WHERE m.scope = 'window:' || s.id AND m.key = 'permission_mode'
         )
-        AND (s.deleted_seq IS NULL OR s.deleted_seq >= n.id)
+        AND CASE WHEN s.deleted_seq IS NULL
+            THEN (s.status = 'draft', s.id) < (n.status = 'draft', n.id)
+            ELSE s.status != 'draft' AND s.id < n.id AND s.deleted_seq >= n.id END
   );

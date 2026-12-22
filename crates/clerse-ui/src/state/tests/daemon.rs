@@ -549,7 +549,9 @@ fn status_error_flag_and_turn_outcomes() {
         message: "cancelled".into(),
         reason: None,
     });
-    assert_eq!(m.status, "error: cancelled");
+    // The status line draws its own red "error" before it (`status_words`).
+    assert_eq!(m.status, "cancelled");
+    assert!(m.status_is_error());
     m.apply(Event::Error {
         node_id: Some(2),
         message: "cancelled".into(),

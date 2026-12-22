@@ -148,10 +148,34 @@ pub(crate) fn on_btw_result(app: &App, project_id: ProjectId, node: NodeId, tool
     });
 }
 
+/// A note taken off a plan for one turn.
+pub(crate) struct PlanNote {
+    /// The node whose plan it was on.
+    owner: NodeId,
+    lines: String,
+}
+
+impl PlanNote {
+    /// What Claude is told.
+    pub(crate) fn text(&self) -> String {
+        format!("{NOTE_HEAD}\n{}", self.lines)
+    }
+}
+
+/// Puts back a note whose turn never reached Claude: the next turn carries it.
+pub(crate) fn return_note(app: &App, note: &PlanNote) {
+    if let Err(e) = app.store.return_plan_note(note.owner, &note.lines) {
+        eprintln!(
+            "clerse-daemon: could not give the plan note back to node {}: {e}",
+            note.owner
+        );
+    }
+}
+
 /// Takes the note (if any) the next turn from `node` must carry; it is sent once.
-pub(crate) fn take_note(app: &App, node: NodeId) -> Option<String> {
+pub(crate) fn take_note(app: &App, node: NodeId) -> Option<PlanNote> {
     match app.store.take_plan_note(node) {
-        Ok(n) => n.map(|lines| format!("{NOTE_HEAD}\n{lines}")),
+        Ok(n) => n.map(|(owner, lines)| PlanNote { owner, lines }),
         Err(e) => {
             eprintln!("clerse-daemon: could not read the plan note at node {node}: {e}");
             None

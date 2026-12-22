@@ -5,6 +5,7 @@ use clerse_daemon::codex::connection::{Connection, Error, Limits, Message, Threa
 use clerse_daemon::codex::session::Session;
 use clerse_daemon::codex::translate::{AskId, Event, TurnEnd};
 use clerse_daemon::codex::wire::{Access, Answer, Input, Open, ThreadOptions, TurnStart};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -31,6 +32,16 @@ impl Fake {
             .env
             .extend(env.iter().map(|(k, v)| (k.into(), v.into())));
         Self { dir, launch }
+    }
+
+    /// Plays a script made in the test, for what no recording has.
+    fn script(entries: &[Value]) -> Self {
+        let mut fake = Self::new("approvals-edit", &[]);
+        let path = fake.dir.path().join("script.jsonl");
+        let lines: String = entries.iter().map(|e| format!("{e}\n")).collect();
+        std::fs::write(&path, lines).unwrap();
+        (fake.launch.env).push(("FAKE_CODEX_FIXTURE".into(), path.into()));
+        fake
     }
 
     async fn open(&self, limits: Limits) -> Arc<Connection> {
@@ -88,8 +99,10 @@ async fn turn(connection: &Connection, session: &mut Session, answers: &[Answer]
             && let AskId::Request(id) = &ask.id
         {
             let answer = answers.next().expect("an answer for each ask");
-            connection.answer(id, answer).await.unwrap();
-            assert_eq!(connection.answer(id, answer).await, Err(Error::AskGone));
+            let thread = session.thread_id();
+            connection.answer(thread, *id, answer).await.unwrap();
+            let again = connection.answer(thread, *id, answer).await;
+            assert_eq!(again, Err(Error::AskGone));
         }
         let ended = matches!(event, Event::TurnEnd { .. });
         seen.push(event);
@@ -112,7 +125,7 @@ fn text(events: &[Event]) -> String {
 async fn turns_asks_and_answers_go_through_a_process() {
     let fake = Fake::new("approvals-edit", &[]);
     let connection = fake.open(Limits::default()).await;
-    let (opened, mut session) = Session::open(connection.clone(), &Open::New, &options())
+    let (opened, mut session) = Session::open(&connection, &Open::New, &options())
         .await
         .unwrap();
     assert_eq!(opened.access, Some(Access::Auto));
@@ -132,11 +145,37 @@ async fn turns_asks_and_answers_go_through_a_process() {
     Arc::into_inner(connection).unwrap().close().await;
     let log = fake.log();
     assert!(log.ends_with("exit\n"), "it was not killed: {log}");
+}
+
+/// Runs itself again with keys in the environment, which a test cannot set for itself.
+#[tokio::test]
+async fn keys_in_our_environment_do_not_reach_codex() {
+    let keys = [
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        "CODEX_ACCESS_TOKEN",
+        "CLERSE_SOCKET",
+    ];
+    if std::env::var_os(keys[0]).is_none_or(|v| v != "from-the-test") {
+        let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+        again.args([
+            "--exact",
+            "codex::keys_in_our_environment_do_not_reach_codex",
+        ]);
+        let output = again.envs(keys.map(|k| (k, "from-the-test"))).output();
+        let output = output.unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
+        return;
+    }
+    let fake = Fake::new("approvals-edit", &[]);
+    drop(fake.open(Limits::default()).await);
+    let log = fake.log();
     let env = log.lines().find(|l| l.starts_with("env")).unwrap();
-    assert!(
-        !env.contains("CLERSE_") && !env.contains("OPENAI_"),
-        "{env}"
-    );
+    assert_eq!(env.trim(), "env");
 }
 
 #[tokio::test]
@@ -148,7 +187,7 @@ async fn an_ask_waits_for_the_user_however_long() {
         ..Limits::default()
     };
     let connection = fake.open(limits).await;
-    let (opened, mut session) = Session::open(connection.clone(), &Open::New, &options())
+    let (opened, mut session) = Session::open(&connection, &Open::New, &options())
         .await
         .unwrap();
     for _ in 0..2 {
@@ -177,7 +216,7 @@ async fn two_threads_share_a_process_and_a_child_goes_to_its_parent() {
     let fake = Fake::new("subagent-question", &[]);
     let connection = fake.open(Limits::default()).await;
     let options = options();
-    let open = || Session::open(connection.clone(), &Open::New, &options);
+    let open = || Session::open(&connection, &Open::New, &options);
     let (first, mut parent) = open().await.unwrap();
     let (second, mut asker) = open().await.unwrap();
     assert_ne!(first.thread_id, second.thread_id);
@@ -200,7 +239,7 @@ async fn two_threads_share_a_process_and_a_child_goes_to_its_parent() {
 async fn an_interrupt_ends_the_turn_and_stops_its_command() {
     let fake = Fake::new("interrupt-steer", &[]);
     let connection = fake.open(Limits::default()).await;
-    let (opened, mut session) = Session::open(connection.clone(), &Open::New, &options())
+    let (opened, mut session) = Session::open(&connection, &Open::New, &options())
         .await
         .unwrap();
     let thread = &opened.thread_id;
@@ -225,11 +264,89 @@ async fn an_interrupt_ends_the_turn_and_stops_its_command() {
     assert_eq!(text(&turn(&connection, &mut session, &[]).await), "ONE TWO");
 }
 
+/// The recorded ask, allowed; then a Stop and a closed chat while the command runs.
+#[tokio::test]
+async fn a_stop_ends_an_approved_command_even_if_the_chat_closes() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let path = path.join("../../dev/fixtures/codex/approvals-edit.jsonl");
+    let recording = std::fs::read_to_string(path).unwrap();
+    let recording: Vec<Value> = (recording.lines())
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let turns: Vec<_> = (0..recording.len())
+        .filter(|n| recording[*n]["msg"]["method"] == "turn/start")
+        .collect();
+    let resolved = (turns[2]..recording.len())
+        .find(|n| recording[*n]["msg"]["method"] == "serverRequest/resolved")
+        .unwrap();
+    let mut script = recording[..turns[0]].to_vec();
+    script.extend_from_slice(&recording[turns[2]..=resolved]);
+    let find = |method: &str| {
+        let entry = script.iter().find(|e| e["msg"]["method"] == method);
+        entry.unwrap()["msg"]["params"].clone()
+    };
+    let ask = find("item/commandExecution/requestApproval");
+    let turn_id = ask["turnId"].as_str().unwrap().to_owned();
+    let end =
+        json!({ "threadId": ask["threadId"], "turn": { "id": turn_id, "status": "interrupted" } });
+    // The list as in `interrupt-steer.jsonl`, with an older command of the user's.
+    let listed = json!([
+        { "itemId": "older", "processId": "11" },
+        { "itemId": ask["itemId"], "processId": "49248" },
+    ]);
+    for (dir, msg) in [
+        ("send", json!({ "id": 90, "method": "turn/interrupt" })),
+        ("recv", json!({ "id": 90, "result": {} })),
+        ("recv", json!({ "method": "turn/completed", "params": end })),
+        (
+            "send",
+            json!({ "id": 91, "method": "thread/backgroundTerminals/list" }),
+        ),
+        (
+            "recv",
+            json!({ "id": 91, "result": { "data": listed, "nextCursor": null } }),
+        ),
+    ] {
+        script.push(json!({ "dir": dir, "msg": msg }));
+    }
+
+    let fake = Fake::script(&script);
+    let connection = fake.open(Limits::default()).await;
+    let (opened, mut session) = Session::open(&connection, &Open::New, &options())
+        .await
+        .unwrap();
+    let thread = &opened.thread_id;
+    connection.start_turn(&say(thread)).await.unwrap();
+    let ask = loop {
+        if let Event::Ask(ask) = next(&mut session).await {
+            break ask;
+        }
+    };
+    let AskId::Request(ask) = ask.id else {
+        panic!("{ask:?}");
+    };
+    connection
+        .answer(thread, ask, &Answer::Allow)
+        .await
+        .unwrap();
+    while !matches!(next(&mut session).await, Event::AskGone(_)) {}
+    let (stopped, ()) = tokio::join!(connection.interrupt(thread, &turn_id), async {
+        drop(session);
+    });
+    stopped.unwrap();
+    fake.logged("backgroundTerminals/terminate").await;
+    Arc::into_inner(connection).unwrap().close().await;
+    let log = fake.log();
+    let ended: Vec<_> = log.lines().filter(|l| l.contains("/terminate")).collect();
+    assert!(ended.len() == 1 && ended[0].contains("49248"), "{ended:#?}");
+    assert!(!log.contains("backgroundTerminals/clean"));
+}
+
 #[tokio::test]
 async fn a_dead_process_ends_every_wait() {
     let fake = Fake::new("approvals-edit", &[("FAKE_CODEX_EXIT_ON", "turn/start")]);
     let connection = fake.open(Limits::default()).await;
-    let (opened, mut session) = Session::open(connection.clone(), &Open::New, &options())
+    let (opened, mut session) = Session::open(&connection, &Open::New, &options())
         .await
         .unwrap();
     let started = connection.start_turn(&say(&opened.thread_id)).await;
@@ -261,7 +378,7 @@ async fn a_silent_process_times_out_and_can_be_killed() {
         ..Limits::default()
     };
     let connection = fake.open(limits).await;
-    let (opened, mut session) = Session::open(connection.clone(), &Open::New, &options())
+    let (opened, mut session) = Session::open(&connection, &Open::New, &options())
         .await
         .unwrap();
     let id = connection
@@ -346,9 +463,7 @@ async fn models_limits_forks_and_refusals() {
         access: Access::Aside,
         ..options()
     };
-    let (opened, mut session) = Session::open(connection.clone(), &from, &aside)
-        .await
-        .unwrap();
+    let (opened, mut session) = Session::open(&connection, &from, &aside).await.unwrap();
     assert_eq!(opened.access, Some(Access::Aside));
     connection
         .start_turn(&say(&opened.thread_id))

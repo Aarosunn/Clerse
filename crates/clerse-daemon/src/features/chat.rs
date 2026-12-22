@@ -6,13 +6,13 @@
 //! soft: nothing here deletes a row.
 
 use crate::App;
-use crate::drivers::claude::{bad_request, describe_command, internal, setting_str};
+use crate::drivers::claude::{bad_request, claude_bin, describe_command, internal};
 use crate::features::{btw, collections};
 use clerse_protocol::{
     Author, ChatDescribed, CollectionId, EndReason, ErrorCode, Event, ItemState, Node, NodeId,
     NodeStatus, Project, ProjectId, ProjectPatch, Role, RpcError,
 };
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 const MAX_TITLE: usize = 80;
@@ -556,9 +556,7 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
     let _slot = DescribeSlot(app.clone(), chat_id);
 
     let (text, fallback) = btw::compose_prompt(&chain, fork.fork_idx, DESCRIBE_PROMPT);
-    let bin = setting_str(app, "claude_bin")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| app.claude_bin.clone());
+    let bin = claude_bin(app);
     let cmd_for = |resume: Option<&str>, at: Option<&str>| {
         describe_command(
             &bin,
