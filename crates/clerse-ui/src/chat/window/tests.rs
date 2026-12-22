@@ -582,7 +582,11 @@ fn the_kinds_differ_only_where_the_page_says(cx: &mut gpui::TestAppContext) {
         } else {
             WinEvent::Focus(1)
         };
-        assert!(told.borrow().contains(&want), "{:?}", told.borrow());
+        assert!(
+            told.borrow().contains(&want),
+            "{:?} {kind:?} {arrows:?}",
+            told.borrow()
+        );
     }
 }
 

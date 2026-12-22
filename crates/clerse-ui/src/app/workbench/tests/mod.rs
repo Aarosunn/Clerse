@@ -44,6 +44,7 @@ mod tips;
 mod versions;
 mod views;
 mod views_windows;
+mod window_head;
 mod windows;
 mod work;
 

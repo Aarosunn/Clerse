@@ -1,29 +1,28 @@
 //! Windows: the folder-tab window frame, its controls and scrollbar.
 
-use super::name_field::NAME_FIELD_PAD;
+use super::window_head::{Acts, Buttons, Does, Head};
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, px,
+    AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, MouseDownEvent,
+    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use std::rc::Rc;
 
 /// How a window's head is drawn: its tab's height and its controls.
 #[derive(Clone, Copy)]
 pub(super) struct HeadLook {
-    tab: f32,
-    pad_left: f32,
+    pub tab: f32,
+    pub pad_left: f32,
     /// Size of a control's glyph, the room between two, and from the last to the window's edge.
-    glyph: f32,
-    gap: f32,
+    pub glyph: f32,
+    pub gap: f32,
     right: f32,
     /// What the two usual glyphs take of the head, with a little air.
     keep: f32,
     /// The controls' colour.
-    ink: u32,
+    pub ink: u32,
     /// Padding and corner radius of each control's hover box (0: a bare glyph), and the room
     /// under the controls to the head's bottom (0: centred in the head).
     btn_pad: f32,
@@ -107,7 +106,7 @@ impl HeadLook {
     }
 
     /// A View card's head (UX `.tview .vhead`): 26 px buttons, 2 px apart, 8 px from the edge.
-    fn card() -> Self {
+    pub(super) fn card() -> Self {
         HeadLook {
             tab: VIEW_CARD_TAB_H,
             pad_left: 9.,
@@ -124,7 +123,7 @@ impl HeadLook {
     }
 
     /// The controls of a chat that is not the selected one are clay (see `CLAY_INK`).
-    fn clay(mut self, on: bool) -> Self {
+    pub(super) fn clay(mut self, on: bool) -> Self {
         if on {
             self.ink = CLAY_CONTROL;
         }
@@ -152,7 +151,7 @@ pub(super) const fn close_tip(view: bool) -> &'static str {
 }
 
 /// Which of a head's two buttons are drawn and what each says on hover.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct HeadButtons {
     pub fold: bool,
     /// It is folded: a square stands in the dash's place.
@@ -235,7 +234,7 @@ pub(super) fn controls(
 /// One control's box: a View card button's rounded hover box (`hit`), a chat's padded rounded
 /// box that fills on hover (UX page `.cwin-ctl button { padding: 4px; border-radius: 5px }`,
 /// `look.btn_pad`), or the bare glyph.
-fn ctl_box(look: HeadLook) -> Div {
+pub(super) fn ctl_box(look: HeadLook) -> Div {
     if let Some(size) = look.hit {
         return div()
             .size(u(size))
@@ -257,7 +256,7 @@ fn ctl_box(look: HeadLook) -> Div {
 /// A tab control keeps its press: the window under it would select on it, and a selected tab
 /// draws its controls bigger and elsewhere, so the release would miss and the first click do
 /// nothing (Verify A, B). The control acts on its click without selecting the window.
-fn keep_press(_: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App) {
+pub(super) fn keep_press(_: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App) {
     cx.stop_propagation();
 }
 
@@ -724,210 +723,6 @@ pub(super) fn window_body(fill: u32, k: f32) -> Div {
         .overflow_hidden()
 }
 
-impl WindowFrame {
-    /// The folder tab a window's head is: its title with what stands around it.
-    fn folder_head(&mut self, look: HeadLook, waiting: bool) -> impl IntoElement + use<> {
-        let full_tab = self.tile || self.expanded;
-        let card = self.viewer;
-        // A tile's (or expanded chat's) label is the same size selected or not; a chat's or
-        // branch's full tab is the big one selected or not (UX page `.play .ctab`).
-        let big = !full_tab && (self.selected || !self.viewer);
-        let tab = folder_tab(look.tab, self.selected)
-            .waiting(waiting)
-            .viewer(self.viewer)
-            .picked(self.picked)
-            .tile(full_tab)
-            .window(!full_tab && !card)
-            .clay(self.clay)
-            .card(card)
-            .own(self.own)
-            .pad_left(look.pad_left)
-            .when(!full_tab && !card, |t| t.pad_right(WINDOW_TAB_TAIL))
-            .gap(match (self.viewer, big) {
-                (false, true) => 11.,
-                (_, true) => 9.,
-                _ => 7.,
-            });
-        let tsize = if big { TYPE_WINDOW_TITLE } else { TYPE_LABEL };
-        let mut label = if card {
-            // A card's head is its file name alone, quiet mono.
-            let ink = if self.own {
-                VIEW_CARD_OWN_TEXT
-            } else {
-                VIEW_CARD_TAB_TEXT
-            };
-            mono(TYPE_MONO_SMALL, ink)
-                .font_weight(WEIGHT_MEDIUM)
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(self.title.clone())
-        } else {
-            title_text(tsize, &self.title)
-        };
-        if !card {
-            label = label.font_weight(WEIGHT_BOLD);
-        }
-        if self.clay {
-            label = label.text_color(color(CLAY_INK));
-        } else if !self.viewer {
-            // Cream on the brick tab and on the grey one (UX page `.ctab { color: var(--cream) }`).
-            label = label.text_color(color(CREAM));
-        }
-        let editing = self.title_field.is_some();
-        let title = match (
-            self.title_field.take(),
-            self.id.is_some(),
-            &self.on_title_dbl,
-        ) {
-            (Some(f), _, _) => div()
-                .ml(u(-NAME_FIELD_PAD))
-                .min_w_0()
-                .child(f)
-                .into_any_element(),
-            (None, true, Some(h)) => {
-                let h = h.clone();
-                label
-                    .id("win-title")
-                    .debug_selector(|| "win-title".to_string())
-                    .on_click(move |e, w, cx| {
-                        if e.click_count() == 2 {
-                            cx.stop_propagation();
-                            h(e, w, cx);
-                        }
-                    })
-                    .into_any_element()
-            }
-            _ => {
-                let sel = format!("tab-title-{}", self.title);
-                label.debug_selector(move || sel.clone()).into_any_element()
-            }
-        };
-        // A chat's or branch's age: quiet mono on the tab (UX page `.ctab span`, `.bw-meta[idle]`).
-        let age = (!self.viewer && self.pill.is_none())
-            .then(|| self.meta.clone())
-            .flatten();
-        let meta = if age.is_some() {
-            None
-        } else {
-            self.meta.as_ref()
-        };
-        if card {
-            // The curve takes the right end of the tab: the name stops before it.
-            // Whose card it is gives way first.
-            tab.pad_right(30.)
-                .gap(5.)
-                .child(title)
-                .children(self.meta.as_ref().map(|m| {
-                    let ink = if self.own {
-                        VIEW_CARD_OWN_OWNER
-                    } else {
-                        VIEW_CARD_OWNER
-                    };
-                    let owner = text_w(TYPE_VIEW_CARD_OWNER, ink, gpui::FontWeight::NORMAL)
-                        .debug_selector(|| "card-owner".to_string())
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .map(|mut d| {
-                            d.style().flex_shrink = Some(META_SHRINK);
-                            d
-                        })
-                        .child(m.clone());
-                    let tip = format!("Opened from {m}");
-                    owner.id("card-owner").tooltip(text_tip(tip))
-                }))
-        } else if editing {
-            tab.child(title)
-        } else {
-            tab.children(tab_label_with(
-                big,
-                self.lead,
-                (self.title.as_ref(), title),
-                meta.map(|m| m.as_ref()),
-                self.pill,
-                self.clay,
-            ))
-            .children(age.map(|m| {
-                mono(if full_tab { TYPE_TAB_META } else { TYPE_META }, TAB_AGE)
-                    .when(self.clay, |d| d.text_color(color(CLAY_INK)))
-                    .opacity(TAB_AGE_OPACITY)
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .map(|mut d| {
-                        d.style().flex_shrink = Some(META_SHRINK);
-                        d
-                    })
-                    .child(m)
-            }))
-            .children(self.time.as_ref().map(|t| {
-                let t = tab_time(big, t);
-                if self.clay {
-                    t.text_color(color(CLAY_INK))
-                } else {
-                    t
-                }
-            }))
-            .children(
-                self.on_from
-                    .clone()
-                    .filter(|_| self.id.is_some())
-                    .map(|(tip, h)| {
-                        let sel = format!("win-from-{}", self.id.clone().unwrap_or("frame".into()));
-                        div()
-                            .id("win-from")
-                            .opacity(self.label_opacity)
-                            .debug_selector(move || sel.clone())
-                            .flex_none()
-                            .h(u(18.))
-                            .px(u(6.))
-                            // 3 px after the title, whichever gap the tab has.
-                            .ml(u(if big { -7. } else { -4. }))
-                            .flex()
-                            .items_center()
-                            .rounded(u(6.))
-                            .bg(color_a(BRANCH_CHIP_FILL_A))
-                            .hover(|s| s.bg(color_a(BRANCH_CHIP_HOVER_A)))
-                            .cursor_pointer()
-                            .tooltip(text_tip(tip))
-                            .on_mouse_down(gpui::MouseButton::Left, keep_press)
-                            .on_click(move |e, w, cx| h(e, w, cx))
-                            .child(icon(Icon::ArrowUpLeft, u(12.), color(BRANCH_CHIP_ICON)))
-                    }),
-            )
-            .children(
-                self.cut_from
-                    .clone()
-                    .filter(|_| self.id.is_some())
-                    .map(|(label, tip)| {
-                        let sel = format!("win-cut-{}", self.id.clone().unwrap_or("frame".into()));
-                        mono(TYPE_TAB_META, CREAM)
-                            .font_weight(WEIGHT_SEMIBOLD)
-                            .id("win-cut")
-                            .opacity(self.label_opacity)
-                            .debug_selector(move || sel.clone())
-                            .min_w_0()
-                            .h(u(18.))
-                            .line_height(u(18.))
-                            .px(u(6.))
-                            // 4 px after the title, whichever gap the tab has.
-                            .ml(u(if big { -7. } else { -3. }))
-                            .rounded(u(6.))
-                            .bg(color_a(BRANCH_CHIP_FILL_A))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .tooltip(text_tip(tip))
-                            .child(label)
-                    }),
-            )
-        }
-    }
-}
-
 impl RenderOnce for WindowFrame {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let k = f32::from(window.rem_size()) / 16.;
@@ -964,101 +759,59 @@ impl RenderOnce for WindowFrame {
         } else {
             body.into_any_element()
         };
-        let pill = self
-            .mode_pill
-            .clone()
-            .filter(|_| self.show_controls && self.id.is_some());
         let named = self.show_controls && self.id.is_some();
+        let pill = (self.mode_pill.as_ref().filter(|_| named)).map(|m| m.0.clone());
         let chips: Vec<_> = (std::mem::take(&mut self.side_chips).into_iter())
             .filter(|_| named)
             .collect();
         let pill_w = pill
             .as_ref()
-            .map_or(0., |(p, _)| mode_pill_width(&p.label) + look.gap)
+            .map_or(0., |p| mode_pill_width(&p.label) + look.gap)
             + (chips.iter())
                 .map(|(c, _)| side_chip_width(&c.text) + look.gap)
                 .sum::<f32>();
-        let pill = pill.map(|(p, on)| {
-            mode_pill(
-                format!("win-mode-{}", self.id.clone().unwrap_or("frame".into())),
-                p.label,
-                p.tone,
-                Some(p.tip),
-                on,
-            )
-            .into_any_element()
-        });
-        let owner = self.on_owner.take().filter(|_| named).map(|(tip, h)| {
-            ctl_box(look)
-                .id("win-owner")
-                .debug_selector(|| "win-owner".to_string())
-                .group("win-owner")
-                .cursor_pointer()
-                .tooltip(text_tip(tip))
-                .on_mouse_down(gpui::MouseButton::Left, keep_press)
-                .on_click(move |e, w, cx| h(e, w, cx))
-                .child(
-                    icon(Icon::ArrowUpLeft, u(look.glyph), color(look.ink))
-                        .group_hover("win-owner", |s| s.text_color(color(TEXT))),
-                )
-                .into_any_element()
-        });
-        let has_owner = owner.is_some();
-        let lead: Vec<AnyElement> = (chips.into_iter())
-            .map(|(c, on)| side_chip(c, on))
-            .chain(pill)
-            .chain(owner)
-            .collect();
-        let lead = (!lead.is_empty()).then(|| {
-            div()
-                .flex()
-                .items_center()
-                .gap(u(look.gap))
-                .children(lead)
-                .into_any_element()
-        });
-        let ink = look.ink;
-        let isz = look.glyph;
-        let (chain_on, chain_off) = if card {
-            (VIEW_CHAIN_ON, VIEW_CHAIN_OFF)
-        } else {
-            (TEXT, ink)
-        };
-        let mut link_el = self.chain.filter(|_| self.id.is_some()).map(|on| {
-            ctl_box(look)
-                .id("win-link")
-                .debug_selector(|| "win-link".to_string())
-                .group("win-link")
-                .on_mouse_down(gpui::MouseButton::Left, keep_press)
-                .child(
-                    icon(
-                        Icon::Link,
-                        u(isz),
-                        color(if on { chain_on } else { chain_off }),
-                    )
-                    .when(!on, |i| {
-                        i.group_hover("win-link", |s| s.text_color(color(TEXT)))
-                    }),
-                )
-                .into_any_element()
-        });
-        let lead = if self.tiled_view {
-            link_el.take().or(lead)
-        } else {
-            lead
-        };
+        let has_owner = self.on_owner.is_some() && named;
+        let has_link = self.chain.is_some() && self.id.is_some();
         let view = self.loose || self.tiled_view;
         let fold = !self.expanded && !self.fixed && !self.loose;
         let arrows = !self.loose && !self.tiled_view;
+        let close = self
+            .on_close
+            .as_ref()
+            .filter(|_| self.id.is_some() && !self.tiled_view && !self.expanded)
+            .map(|c| c.0);
+        let acts = Acts::of(
+            &self.id,
+            Does {
+                tab: self.on_tab.take(),
+                tab_down: self.on_tab_down.take(),
+                head_down: self.on_head_down.take(),
+                title_dbl: self.on_title_dbl.take(),
+                from: self.on_from.as_ref().map(|f| f.1.clone()),
+                min: self.on_min.take(),
+                max: self.on_max.take(),
+                close: self.on_close.as_ref().map(|c| c.1.clone()),
+                owner: self.on_owner.as_ref().map(|o| o.1.clone()),
+                mode: self.mode_pill.as_ref().map(|m| m.1.clone()),
+                chips: chips.iter().map(|c| c.1.clone()).collect(),
+            },
+            window,
+            cx,
+        );
         let ctl = self.show_controls.then(|| {
-            controls(
-                lead,
-                th,
-                look,
-                &self.id,
-                &self.on_min,
-                &self.on_max,
-                HeadButtons {
+            let buttons = Buttons {
+                id: self.id.clone(),
+                card,
+                full: full_tab,
+                clay: self.clay,
+                chips: chips.iter().map(|c| c.0.clone()).collect(),
+                pill,
+                owner: (self.on_owner.take().filter(|_| named)).map(|o| o.0),
+                chain: self.chain.filter(|_| self.id.is_some()),
+                tiled_view: self.tiled_view,
+                close,
+                close_says: (self.head_tips).map_or(close_tip(view), |t| t.1),
+                shown: HeadButtons {
                     fold,
                     folded: self.folded,
                     arrows,
@@ -1067,45 +820,10 @@ impl RenderOnce for WindowFrame {
                         (None, tips) => tips,
                     },
                 },
-            )
+                acts: acts.clone(),
+            };
+            (div().absolute().top_0().left_0().right_0()).child(buttons.kept())
         });
-        let close = self
-            .on_close
-            .clone()
-            .filter(|_| self.id.is_some() && !self.tiled_view && !self.expanded);
-        let ctl = if !self.tiled_view {
-            match (ctl, link_el) {
-                (Some(c), Some(l)) => Some(c.child(l)),
-                (c, _) => c,
-            }
-        } else {
-            ctl
-        };
-        let close_says = (self.head_tips).map_or(close_tip(view), |t| t.1);
-        let ctl = match (ctl, &close) {
-            (Some(c), Some((i, h))) => {
-                let h = h.clone();
-                let sel = format!("win-close-{}", self.id.clone().unwrap_or("frame".into()));
-                Some(
-                    c.child(
-                        ctl_box(look)
-                            .id("win-close")
-                            .debug_selector(move || sel.clone())
-                            .group("win-close")
-                            .cursor_pointer()
-                            .tooltip(text_tip(close_says))
-                            .on_mouse_down(gpui::MouseButton::Left, keep_press)
-                            .on_click(move |e, w, cx| h(e, w, cx))
-                            .child(
-                                icon(*i, u(isz), color(ink))
-                                    .group_hover("win-close", |s| s.text_color(color(TEXT))),
-                            ),
-                    ),
-                )
-            }
-            (c, _) => c,
-        };
-        let has_link = self.chain.is_some() && self.id.is_some();
         let controls_keep = if !self.show_controls {
             0.
         } else if card {
@@ -1128,38 +846,34 @@ impl RenderOnce for WindowFrame {
             )
             .into_any_element()
         } else {
-            let drags = self.id.is_some() && self.on_head_down.is_some();
-            // A press on the tab itself, when it has its own handler, does not reach the head.
-            let tab = self.folder_head(look, waiting);
-            let tab = match self.on_tab_down.clone().filter(|_| drags) {
-                Some(down) => div()
-                    .debug_selector({
-                        let sel = format!("win-tab-{}", self.id.clone().unwrap_or("frame".into()));
-                        move || sel.clone()
-                    })
-                    .child(tab)
-                    .on_mouse_down(MouseButton::Left, move |e, w, cx| down(e, w, cx)),
-                None => div().child(tab),
+            let folder = Head {
+                id: self.id.clone(),
+                selected: self.selected,
+                card,
+                full: full_tab,
+                picked: self.picked,
+                own: self.own,
+                clay: self.clay,
+                waiting,
+                lead: self.lead,
+                title: self.title,
+                meta: self.meta,
+                pill: self.pill,
+                time: self.time,
+                from: self.on_from.map(|f| f.0),
+                cut_from: self.cut_from,
+                label_opacity: self.label_opacity,
+                acts,
             };
-            let head = tab_slot(
-                clickable_tab(tab, &self.id, &self.on_tab, drags),
-                controls_keep,
-                full_tab || card,
-            )
-            .when(card, |d| d.min_w(u(VIEW_CARD_TAB_MIN)));
-            // The slot spans from the left edge to the controls: the whole free head is the drag zone.
-            match self.on_head_down.clone().filter(|_| drags) {
-                Some(down) => head
-                    .id("win-head")
-                    .debug_selector({
-                        let sel = format!("win-head-{}", self.id.clone().unwrap_or("frame".into()));
-                        move || sel.clone()
-                    })
-                    .cursor(HitZone::Head.cursor())
-                    .on_mouse_down(MouseButton::Left, move |e, w, cx| down(e, w, cx))
-                    .into_any_element(),
-                None => head.into_any_element(),
-            }
+            // From the left edge to the controls: the whole free head is the drag zone.
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right(u(controls_keep))
+                .when(card, |d| d.min_w(u(VIEW_CARD_TAB_MIN)))
+                .child(folder.kept(self.title_field))
+                .into_any_element()
         };
         let scroll_v = self.floating_scroll_v.or_else(|| {
             self.scroll.map(|(t, h)| {
