@@ -45,6 +45,8 @@ pub(super) const FOLDER: &str = "this folder";
 const REST: &str = "the rest of this folder";
 /// The prints of the two: that of a file is never one of these.
 const LATE: &str = "not in time";
+/// Stands behind the name of a page that a command runs too.
+const RUN: &str = " (run as a script)";
 const TOO_FAR: &str = "too much to follow";
 /// A file changed less than this ago can change again without a new time on it: read each time.
 const SETTLED: Duration = Duration::from_secs(2);
@@ -145,7 +147,7 @@ impl OneRead {
 }
 
 /// Changes whenever the file does: nobody but root can set `changed` back.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Stamp {
     place: (u64, u64),
     size: u64,
@@ -361,15 +363,26 @@ fn look_with(
         }
         scripts.extend(named);
     }
-    for (path, why) in shelf.unseen {
+    for pages::Unseen { path, why, print } in shelf.unseen {
         let name = name(folder, &path);
-        look.prints.insert(name.clone(), why.clone());
+        look.prints.insert(name.clone(), print);
         look.settings.push(Found {
             kind: Kind::Page,
             content: Err(why),
             name,
         });
     }
+    // Of these the print is not one of all they hold.
+    let in_part = |f: &&Found| matches!(f.kind, Kind::Page | Kind::Tasks | Kind::Words);
+    let in_part: HashSet<_> = look
+        .settings
+        .iter()
+        .filter(in_part)
+        .map(|f| f.name.clone())
+        .collect();
+    let whole = look.settings.iter().map(|f| f.name.clone());
+    let whole: HashSet<_> = whole.filter(|name| !in_part.contains(name)).collect();
+    let mut done = HashSet::new();
     for script in scripts {
         if steps.is_stopped() {
             return look;
@@ -382,9 +395,15 @@ fn look_with(
             Way::Nothing => {} // it went just now
             Way::Unsure(unsure) => look.cannot(folder, Kind::Script, unsure),
             Way::To(path, meta) => {
-                let name = name(folder, &path);
-                if look.prints.contains_key(&name) {
-                    continue; // a settings file itself
+                let mut name = name(folder, &path);
+                if whole.contains(&name) || !done.insert(path.clone()) {
+                    continue;
+                }
+                if in_part.contains(&name) {
+                    name += RUN;
+                }
+                while look.prints.contains_key(&name) {
+                    name.push('\''); // a file can have any name, the one with RUN too
                 }
                 let (got, _) = read(&path, &meta, Kind::Script, 0);
                 look.prints.insert(name.clone(), got.print);
@@ -848,15 +867,20 @@ fn script(path: &Path, way: Way, data: bool) -> Option<Named> {
         }
         Way::To(real, meta) => (real, meta),
     };
-    let ending = path.extension().and_then(|e| e.to_str());
-    let is_data = ending.is_some_and(|e| DATA.contains(&e.to_ascii_lowercase().as_str()));
-    if is_data && !data && meta.mode() & 0o111 == 0 {
+    if !data && is_data(path, &meta) {
         return None;
     }
     // SAFETY: no arguments, cannot fail.
     let root = unsafe { libc::geteuid() } == 0;
     let of_the_system = meta.uid() == 0 && meta.mode() & 0o022 == 0;
     (root || !of_the_system).then_some(Ok(real))
+}
+
+/// Nothing runs it, by its name and rights.
+fn is_data(path: &Path, meta: &Metadata) -> bool {
+    let ending = path.extension().and_then(|e| e.to_str());
+    let is_one = ending.is_some_and(|e| DATA.contains(&e.to_ascii_lowercase().as_str()));
+    is_one && meta.mode() & 0o111 == 0
 }
 
 /// Programs that run what comes behind them: a file or another program.
@@ -2053,6 +2077,84 @@ mod tests {
         );
     }
 
+    /// The print of a page covers what it lets the model do, and that of `AGENTS.md` nothing. For the shell
+    /// that a hook starts it is a script like any other.
+    #[test]
+    fn a_page_that_a_hook_runs_counts_as_a_script_too() {
+        use std::os::unix::fs::PermissionsExt;
+        let front = "---\nallowed-tools: Read\n---\n";
+        for (driver, settings, page) in [
+            (Driver::Claude, SETTINGS, ".claude/commands/t.md"),
+            (Driver::Antigravity, ".agents/hooks.json", "AGENTS.md"),
+        ] {
+            let (_dir, d) = dir();
+            let as_script = format!("{page}{RUN}");
+            let hook =
+                serde_json::json!({"statusLine": {"command": format!("./{page} '{as_script}'")}});
+            write(&d, page, &format!("{front}echo 1"));
+            let run = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(d.join(page), run).unwrap();
+            let known = Known::default();
+            let quiet = prints(&known, &d, driver);
+            assert_eq!(names(&d, &quiet), [page], "nothing runs it");
+
+            write(&d, settings, &hook.to_string());
+            let first = prints(&known, &d, driver);
+            write(&d, page, &format!("{front}echo 2"));
+            let second = prints(&known, &d, driver);
+            assert_eq!(first[page], second[page]);
+            assert_ne!(first[&as_script], second[&as_script]);
+            assert_eq!(look(&d, driver).named, [as_script.as_str()]);
+
+            // One that has this name itself.
+            write(&d, &as_script, "echo 1");
+            let first = prints(&known, &d, driver);
+            assert_eq!(first.len(), second.len() + 1);
+            write(&d, &as_script, "echo 2");
+            assert_ne!(prints(&known, &d, driver), first);
+        }
+    }
+
+    /// Nobody is shown them, but the user's yes was not one to whatever comes there later.
+    #[test]
+    fn a_change_beyond_the_files_that_are_looked_at_asks_again() {
+        for (driver, folder, many) in [
+            (Driver::Claude, ".claude/skills/z", 5000),
+            (Driver::Antigravity, ".agents/z", 500),
+        ] {
+            let (_dir, d) = dir();
+            for i in 0..many {
+                write(
+                    &d,
+                    &format!("{}/a/{i}", folder.rsplit_once('/').unwrap().0),
+                    "",
+                );
+            }
+            let known = Known::default();
+            let prints = || prints(&known, &d, driver);
+            let mut before = prints();
+            let page = format!("{folder}/SKILL.md");
+            let says = "---\nallowed-tools: Bash\n---\n";
+            for text in [says, "---\nallowed-tools: Read\n---\n"] {
+                write(&d, &page, text);
+                let now = prints();
+                assert_ne!(now, before, "{driver:?} {text}");
+                assert_eq!(prints(), now, "and only then");
+                before = now;
+            }
+            if driver == Driver::Claude {
+                write(&d, &format!("{folder}/notes.txt"), "x");
+                assert_eq!(prints(), before, "no file that says anything");
+                write(&d, &format!("{folder}/.claude-plugin/plugin.json"), "{}");
+                let before = prints();
+                write(&d, &format!("{folder}/last.log"), "x");
+                assert_eq!(prints(), before, "a plugin writes that itself");
+                write(&d, &format!("{folder}/run.sh"), "x");
+                assert_ne!(prints(), before, "a plugin's program");
+            }
+        }
+    }
+
     #[test]
     #[ignore = "measures"]
     fn five_hundred_skills() {
@@ -2357,7 +2459,8 @@ mod tests {
             write(&d, &format!(".agents/{i:03}.md"), "x");
         }
         let look = look(&d, Driver::Antigravity);
-        assert!(look.prints[".agents"].contains("more files"));
+        let said = look.settings.iter().find(|f| f.name == ".agents").unwrap();
+        assert!(said.content.as_ref().unwrap_err().contains("more files"));
         assert_eq!(look.prints.len(), 501);
     }
 }

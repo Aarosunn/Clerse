@@ -8,15 +8,22 @@ use std::fs::DirEntry;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use sha2::{Digest, Sha256};
+
 use super::{
-    Kind, Named, Place, Roots, SERVERS, Steps, Unsure, Way, home, rules, script, text, way,
+    Kind, Named, Place, Roots, SERVERS, Stamp, Steps, Unsure, Way, hex, home, is_data, rules,
+    script, text, way,
 };
 
 /// Entries looked at for one folder. More is said on the card, so that nothing hides behind a crowd.
 const MAX_LOOKED_AT: usize = 5000;
 /// The same for Antigravity's, which are all shown.
 const MAX_SHOWN_FILES: usize = 500;
+/// So many more are not looked into, but a change of one is seen. A link can lead to a whole disk.
+const MAX_CROWD: usize = 20_000;
 const TOO_MANY: &str = "holds more files than are looked at: some can run commands too";
+const FAR_TOO_MANY: &str = "holds far more files than are looked at: some can run commands too, and a \
+                            change of the last ones does not ask again";
 /// What a front matter can set that runs and allows nothing, by its letters, small. Any other key counts:
 /// the four known ones that give a right (`hooks`, `allowed-tools`, `mcpServers`, `permissionMode`), and
 /// what a later CLI adds.
@@ -64,8 +71,67 @@ pub(super) struct Shelf {
     pub places: Vec<Place>,
     /// Programs and scripts of plugins.
     pub brought: Vec<Named>,
-    /// What is there and not looked into, with why.
-    pub unseen: Vec<(PathBuf, String)>,
+    /// What is there and not looked into.
+    pub unseen: Vec<Unseen>,
+}
+
+pub(super) struct Unseen {
+    pub path: PathBuf,
+    pub why: String,
+    pub print: String,
+}
+
+/// The entries of one folder: so many are looked at. Of the others none is read, but a change of a file
+/// among them is seen.
+struct Crowd {
+    left: usize,
+    beyond: usize,
+    print: Sha256,
+}
+
+impl Crowd {
+    fn new(left: usize) -> Self {
+        Self {
+            left,
+            beyond: 0,
+            print: Sha256::new(),
+        }
+    }
+
+    /// One more entry. True: it is one of the others.
+    fn is_over(&mut self) -> bool {
+        match self.left.checked_sub(1) {
+            Some(left) => self.left = left,
+            None => self.beyond += 1,
+        }
+        self.beyond > 0
+    }
+
+    fn is_full(&self) -> bool {
+        self.beyond > MAX_CROWD
+    }
+
+    fn add(&mut self, path: &Path, way: &Way) {
+        let print = match way {
+            Way::Nothing => return,
+            Way::To(_, meta) if meta.is_dir() => return, // what it holds comes by itself
+            Way::To(real, meta) => format!("{} {:?}", text(real), Stamp::of(meta)),
+            Way::Unsure(unsure) => unsure.print.clone(),
+        };
+        self.print.update(format!("{}\0{print}\0", text(path)));
+    }
+
+    fn unseen(self, path: PathBuf) -> Option<Unseen> {
+        let why = match self.is_full() {
+            true => FAR_TOO_MANY,
+            false => TOO_MANY,
+        };
+        (self.beyond > 0).then(|| Unseen {
+            path,
+            why: why.into(),
+            print: hex(&self.print.finalize()),
+        })
+    }
 }
 
 pub(super) fn shelf(steps: &Steps, folder: &Path, roots: &Roots) -> Shelf {
@@ -154,7 +220,8 @@ impl Shelf {
             Way::Unsure(unsure) => self.cannot(path, unsure),
             Way::To(real, _) if !real.starts_with(within) => {
                 let why = format!("is a link to {}, outside this folder", text(&real));
-                self.unseen.push((path, why));
+                let print = why.clone();
+                self.unseen.push(Unseen { path, why, print });
             }
             Way::To(ref real, _) => {
                 let is_json = |p: &Path| {
@@ -188,11 +255,11 @@ impl Shelf {
         let Some(real) = is_inside(&way_there) else {
             return self.own(folder, within, top, way_there, Kind::Own);
         };
-        let mut left = MAX_SHOWN_FILES;
+        let mut crowd = Crowd::new(MAX_SHOWN_FILES);
         let mut seen = HashSet::from([real.clone()]); // a link can lead back
         let path = top.clone();
         let mut next = VecDeque::from([Dir { path, real }]);
-        while let Some(dir) = next.pop_front() {
+        'all: while let Some(dir) = next.pop_front() {
             let entries = match list(steps, &dir.real) {
                 Ok(entries) => entries,
                 Err(e) => {
@@ -201,19 +268,23 @@ impl Shelf {
                 }
             };
             for name in entries.iter().map(DirEntry::file_name) {
-                if left == 0 {
-                    self.unseen.push((top, TOO_MANY.into()));
-                    return;
-                }
-                left -= 1;
                 let (path, way) = (dir.path.join(&name), way(steps, &dir.real, name.as_ref()));
+                let is_over = crowd.is_over();
+                if crowd.is_full() {
+                    break 'all;
+                }
+                if is_over {
+                    crowd.add(&path, &way);
+                }
                 match is_inside(&way) {
                     Some(real) if seen.insert(real.clone()) => next.push_back(Dir { path, real }),
                     Some(_) => {}
+                    None if is_over => {}
                     None => self.own(folder, within, path, way, Kind::Own),
                 }
             }
         }
+        self.unseen.extend(crowd.unseen(top));
     }
 
     /// Level by level, so that what lies deep never keeps out what lies in front.
@@ -228,12 +299,12 @@ impl Shelf {
             Way::Unsure(unsure) => return self.cannot(unsure.at.clone(), unsure),
         };
         let top = up.join(top);
-        let mut left = MAX_LOOKED_AT;
+        let mut crowd = Crowd::new(MAX_LOOKED_AT);
         // A link can lead back. The same folder counts again where its files mean something else.
         let mut seen = HashSet::from([(real.clone(), None)]);
         let path = top.clone();
         let mut next = VecDeque::from([(Dir { path, real }, None::<Dir>)]);
-        while let Some((dir, plugin)) = next.pop_front() {
+        'all: while let Some((dir, plugin)) = next.pop_front() {
             let entries = match list(steps, &dir.real) {
                 Ok(entries) => entries,
                 Err(e) => {
@@ -251,11 +322,10 @@ impl Shelf {
                 is_one.then(|| dir.clone())
             });
             for entry in entries {
-                if left == 0 {
-                    self.unseen.push((top, TOO_MANY.into()));
-                    return;
+                let is_over = crowd.is_over();
+                if crowd.is_full() {
+                    break 'all;
                 }
-                left -= 1;
                 let path = dir.path.join(entry.file_name());
                 let kind = match &plugin {
                     Some(plugin) => kind_in_plugin(&plugin.path, &path),
@@ -266,7 +336,22 @@ impl Shelf {
                 if is_other && entry.file_type().is_ok_and(|t| t.is_file()) {
                     continue;
                 }
-                let way = match way(steps, &dir.real, entry.file_name().as_ref()) {
+                let way = way(steps, &dir.real, entry.file_name().as_ref());
+                if is_over {
+                    let is_quiet = match &way {
+                        Way::To(_, meta) if meta.is_file() => {
+                            is_other || kind.is_none() && is_data(&path, meta)
+                        }
+                        _ => false,
+                    };
+                    if !is_quiet {
+                        crowd.add(&path, &way);
+                    }
+                    if !matches!(&way, Way::To(_, meta) if meta.is_dir()) {
+                        continue;
+                    }
+                }
+                let way = match way {
                     // Nothing in it can be looked at.
                     Way::Unsure(unsure) if unsure.at == dir.real => {
                         self.cannot(dir.path, unsure);
@@ -306,6 +391,7 @@ impl Shelf {
                 }
             }
         }
+        self.unseen.extend(crowd.unseen(top));
     }
 }
 
@@ -591,6 +677,18 @@ mod tests {
         "--- not a front matter\nhooks: 1\n---\n",
         "",
     ];
+
+    #[test]
+    fn a_crowd_has_an_end_and_the_card_says_so() {
+        let mut crowd = Crowd::new(2);
+        assert!(!crowd.is_over() && !crowd.is_over());
+        assert!(crowd.is_over(), "the third");
+        assert!((1..MAX_CROWD).all(|_| crowd.is_over() && !crowd.is_full()));
+        assert!(crowd.is_over() && crowd.is_full());
+        let unseen = crowd.unseen("a".into()).unwrap();
+        assert!(unseen.why.contains("does not ask again"));
+        assert!(Crowd::new(0).unseen("a".into()).is_none());
+    }
 
     #[test]
     fn an_ordinary_page_asks_nothing() {
