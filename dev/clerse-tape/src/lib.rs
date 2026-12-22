@@ -9,7 +9,8 @@
 //! ```
 //!
 //! `t` is milliseconds since the first message on the tape, `dir` is `c2d` (client to daemon)
-//! or `d2c` (daemon to client), `msg` is the original JSON message, unchanged.
+//! or `d2c` (daemon to client), `msg` is the original JSON message, unchanged but for
+//! what the files of a folder hold (`folder.get`): that can be a secret.
 //!
 //! - [`record`]: transparent proxy between a client and the real daemon, logging a tape.
 //! - [`serve`]: fake daemon that replays a tape (see `play.rs` for the matching rules).

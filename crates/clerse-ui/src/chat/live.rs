@@ -93,6 +93,20 @@ impl Live {
         tiled.map_or_else(|| crate::btw::root_of(&self.model, win), |d| d.layout.root)
     }
 
+    /// Whether a window is one of those [`Live::section_of`] puts into the section of `chat`.
+    pub fn in_section(&self, chat: NodeId) -> impl Fn(NodeId) -> bool + '_ {
+        let mut of: HashMap<NodeId, NodeId> = HashMap::new();
+        for d in &self.sections {
+            for win in [d.layout.root].iter().chain(&d.open.branches) {
+                of.entry(*win).or_insert(d.layout.root);
+            }
+        }
+        move |win| {
+            let tiled = of.get(&win).copied();
+            tiled.unwrap_or_else(|| crate::btw::root_of(&self.model, win)) == chat
+        }
+    }
+
     /// The chat of the section the selection is in.
     pub fn selected_section(&self) -> Option<NodeId> {
         let node = self.model.live_selected()?;

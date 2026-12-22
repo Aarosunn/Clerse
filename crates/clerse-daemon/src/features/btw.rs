@@ -246,12 +246,13 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
         effort,
     };
     // The mode of the window it was asked in: a branch without a reply of its own yet forks one of
-    // the chat it left. That window is gone for good: the default.
+    // the chat it left. For the CLI that answered, which is the branch's, not for the one of the reply
+    // it hangs under. That window is gone for good: the default.
     let asked_in = (a.node_id.map(|n| app.store.get_node(n)).transpose())
         .map_err(internal)?
         .flatten();
     let kept = match asked_in {
-        Some(n) => mode::for_account(&app.store, n.id, chain[fork].account_id)?,
+        Some(n) => mode::for_account(&app.store, n.id, a.account_id)?,
         None => Default::default(),
     };
     let session = match a.status {
@@ -983,5 +984,54 @@ mod tests {
         let now = app.store.get_aside(a.id).unwrap().unwrap();
         assert_eq!(now.branch_node_id, None);
         assert!(events.try_recv().is_err(), "nothing has happened");
+    }
+
+    /// The chat went from Codex to Claude, whose first reply still runs: the question was Claude's,
+    /// and its branch hangs under Codex's reply.
+    #[tokio::test]
+    async fn a_branch_takes_bypass_only_if_it_was_picked_for_the_cli_that_answered() {
+        use clerse_protocol::PermissionMode::{Auto, Bypass};
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("btw.db")).unwrap();
+        let app = App::for_test(store);
+        let codex = accounts::add(&app, Driver::Codex, "Codex".into(), None, None);
+        let codex = codex.unwrap().id;
+        // Answered, and not: then the branch asks again.
+        for status in [NodeStatus::Done, NodeStatus::Error] {
+            for (picked, kept) in [(codex, Auto), (FIRST_ACCOUNT, Bypass)] {
+                let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;
+                let node = |account, parent, role, status| {
+                    let content = NodeContent::default();
+                    (app.store)
+                        .insert_node_as(Some(account), p, parent, role, status, content)
+                        .unwrap()
+                };
+                let root = node(codex, None, Role::User, NodeStatus::Done);
+                let mut under = node(codex, Some(root.id), Role::Assistant, NodeStatus::Done);
+                under.claude_session_id = Some("s0".into());
+                app.store.save_node(&under).unwrap();
+                let next = node(FIRST_ACCOUNT, Some(under.id), Role::User, NodeStatus::Done);
+                let (reply, runs) = (Role::Assistant, NodeStatus::Streaming);
+                let runs = node(FIRST_ACCOUNT, Some(next.id), reply, runs).id;
+                let account = Some(FIRST_ACCOUNT);
+                let a = (app.store).insert_aside_as(account, p, Some(runs), Some(under.id), "why?");
+                let a = Aside {
+                    status,
+                    ..a.unwrap()
+                };
+                app.store.save_aside(&a).unwrap();
+                app.store.set_aside_session(a.id, "s1").unwrap();
+                mode::set_mode(&app, runs, Bypass, Some(picked)).unwrap();
+
+                let made = branch(&app, a.id).unwrap().branch_node_id.unwrap();
+                let made = app.store.get_node(made).unwrap().unwrap();
+                assert_eq!(made.account_id, FIRST_ACCOUNT);
+                let is = mode::for_account(&app.store, made.id, FIRST_ACCOUNT).unwrap();
+                assert_eq!(is, kept, "{status:?}, picked for {picked}");
+                if status == NodeStatus::Error {
+                    assert_eq!(made.content.permission_mode, Some(kept));
+                }
+            }
+        }
     }
 }

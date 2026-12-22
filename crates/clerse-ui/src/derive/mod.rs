@@ -319,6 +319,26 @@ pub struct Derived {
     pub sides: Sides,
 }
 
+/// How much work this thread did, for the tests that keep it small.
+#[cfg(test)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(crate) struct Work {
+    /// Bytes of messages parsed.
+    pub parsed: usize,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static WORK: std::cell::Cell<Work> = Default::default();
+}
+
+#[cfg(test)]
+pub(crate) fn worked(f: impl FnOnce(&mut Work)) {
+    let mut w = WORK.get();
+    f(&mut w);
+    WORK.set(w);
+}
+
 /// Window of an empty project: a "New chat" whose composer sends the first prompt (the model
 /// makes the root then). No node has id 0.
 pub const EMPTY_WIN: WinId = 0;

@@ -50,6 +50,85 @@ async fn a_reply_that_ended_just_before_the_claim_is_not_being_written() {
     send(Some(&reply)).unwrap();
 }
 
+fn send_from(node_id: NodeId) -> Request {
+    Request {
+        node_id,
+        prompt: Some("mine".into()),
+        resend: false,
+        new_window: None,
+        shell: None,
+        options: TurnOptions::default(),
+        attachments: vec![],
+    }
+}
+
+/// Two clients send one draft: the second looked before the first one's turn, and gets the window
+/// after it.
+#[tokio::test]
+async fn a_draft_is_sent_once() {
+    let (_dir, app, [_, reply, _, _]) = chat();
+    let project = app.store.get_node(reply).unwrap().unwrap().project_id;
+    let (done, content) = (NodeStatus::Done, NodeContent::default);
+    let draft = (app.store).insert_draft(
+        None,
+        project,
+        Some(reply),
+        content(),
+        Some(PermissionMode::Auto),
+    );
+    let draft = draft.unwrap().id;
+    let second = send_from(draft);
+    let (mut place, wrong) = find(&app, &second).unwrap();
+    let first = |n: &mut Node| {
+        n.content.text = "theirs".into();
+        n.status = done;
+    };
+    let (_, theirs) = (app.store.send_draft(draft, first, content()))
+        .unwrap()
+        .unwrap();
+    app.store
+        .save_node(&Node {
+            status: done,
+            ..theirs
+        })
+        .unwrap();
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    let mut told = plan(&app, &place, epoch, &second).unwrap();
+    let Err(e) = store(&app, &place, &mut told, vec![], &slot) else {
+        panic!("sent twice");
+    };
+    assert_eq!(e.code, ErrorCode::BadRequest);
+    let message = app.store.get_node(draft).unwrap().unwrap();
+    assert_eq!(message.content.text, "theirs");
+    assert_eq!(count(&app, draft), 2);
+}
+
+/// The same from a reply: the second message is a branch, as it would be a moment later, and not a turn
+/// in the chat's window that no Stop finds there.
+#[tokio::test]
+async fn a_send_from_a_reply_that_was_answered_meanwhile_is_a_branch() {
+    let (_dir, app, [.., answer]) = chat();
+    let project = app.store.get_node(answer).unwrap().unwrap().project_id;
+    let second = send_from(answer);
+    let (mut place, wrong) = find(&app, &second).unwrap();
+    assert!(place.head.is_some());
+    let theirs = app.store.insert_node(
+        project,
+        Some(answer),
+        Role::User,
+        NodeStatus::Done,
+        NodeContent::default(),
+    );
+    theirs.unwrap();
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    let mut told = plan(&app, &place, epoch, &second).unwrap();
+    let stored = store(&app, &place, &mut told, vec![], &slot).unwrap();
+    assert!(stored.user.content.branch_head);
+    let head = mode::window_head(&app.store, stored.assistant.id).unwrap();
+    assert_eq!(head, stored.user.id);
+    assert!(app.is_window_busy(head));
+}
+
 /// A turn that goes on in a session needs the last reply, not the chat: v0.1.0 read all of it
 /// twice for each turn, and the process stayed as large as that.
 #[tokio::test]

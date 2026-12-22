@@ -1319,3 +1319,31 @@ fn the_tab_of_a_tile_ends_before_the_mode_pill(cx: &mut TestAppContext) {
     let gap = f32::from(pill.left() - tab.right()) / zoom;
     assert!((gap - 20.).abs() < 1.5, "{gap}");
 }
+
+/// Asked for all windows at once or for one of them, the section is the same.
+#[gpui::test]
+fn the_windows_of_a_section_are_those_that_name_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let mut branch = node(3, Some(2), Role::User);
+    branch.content.branch_head = true;
+    let nodes = [
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        branch,
+        node(5, None, Role::User),
+    ];
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            (l.model).on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+        })
+    });
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        assert_eq!([1, 3, 5].map(|w| l.section_of(w)), [1, 1, 5]);
+        for (chat, win) in [1, 3, 5].iter().flat_map(|c| [1, 2, 3, 5].map(|w| (*c, w))) {
+            let named = l.section_of(win) == chat;
+            assert_eq!(l.in_section(chat)(win), named, "{win} in {chat}");
+        }
+    });
+}

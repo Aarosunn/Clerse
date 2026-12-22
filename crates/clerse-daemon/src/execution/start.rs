@@ -344,6 +344,14 @@ fn claim(
         // With `chat.clear`: a clear either finishes before the epoch is read, or finds this window
         // busy and refuses.
         let _clear_order = app.clear_changes();
+        if wrong.is_none()
+            && !place.resend
+            && !place.is_draft
+            && mode::has_continuation(&app.store, place.target.id)?
+        {
+            // Another message may have gone on from there, and been answered, since `find` looked.
+            place.head = None;
+        }
         let slot = app.claim_turn(place.head, max_turns(app))?;
         not_hidden(app, place.target.id)?; // `node.delete` finds the slot, or was first
         if place.target.status == NodeStatus::Streaming {

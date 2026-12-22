@@ -4,7 +4,7 @@
 //! first attempt, standing or not, keeps what belongs to the place: the window's mark, mode,
 //! `/clear` epoch and title.
 
-use super::{DbResult, Store, insert_node_on, mark_head_on, now_ms, save_node_on};
+use super::{DbResult, Store, insert_node_on, mark_head_on, now_ms, save_node_on, shells};
 use clerse_protocol::{
     AccountId, Node, NodeContent, NodeId, NodeStatus, PermissionMode, ProjectId, Role,
 };
@@ -68,7 +68,8 @@ impl Store {
     }
 
     /// A new message (with `resend_of` another attempt at that one, in whose place it stands) and
-    /// its reply, whose turn starts: both or none. `starts`: it starts a branch in that mode.
+    /// its reply, whose turn starts: both or none. `starts`: it starts a branch in that mode. If it
+    /// tells how a shell ended (`shell_id`), that one waits for it no longer.
     pub fn insert_turn(
         &self,
         account: AccountId,
@@ -93,13 +94,16 @@ impl Store {
         if let Some(mode) = starts {
             mark_head_on(&tx, message.id, mode)?;
         }
+        if let Some(shell) = message.content.shell_id {
+            shells::told_on(&tx, shell)?;
+        }
         let reply = reply_on(&tx, &message, reply)?;
         tx.commit()?;
         Ok((message, reply))
     }
 
     /// Draft `id` becomes the sent message that `f` makes of it, with its reply, whose turn starts:
-    /// both or none. `None`: there is no such node.
+    /// both or none. `None`: there is no such draft (any more): another send had it first.
     pub fn send_draft(
         &self,
         id: NodeId,
@@ -108,7 +112,8 @@ impl Store {
     ) -> DbResult<Option<(Node, Node)>> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        let Some(mut message) = self.node_on(&tx, id).optional()? else {
+        let draft = self.node_on(&tx, id).optional()?;
+        let Some(mut message) = draft.filter(|n| n.status == NodeStatus::Draft) else {
             return Ok(None);
         };
         f(&mut message);

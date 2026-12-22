@@ -2,7 +2,7 @@
 
 use super::{DbResult, Store, chat_of, enum_str};
 use clerse_protocol::{NodeId, Shell, ShellId, ShellStatus};
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -69,7 +69,13 @@ impl Store {
     }
 
     pub fn shell(&self, id: ShellId) -> DbResult<Option<Shell>> {
-        self.shell_where("id = ?1", id)
+        self.db()
+            .query_row(
+                &format!("SELECT {COLUMNS} FROM shells WHERE id = ?1"),
+                [id],
+                from_row,
+            )
+            .optional()
     }
 
     /// Every shell of the chat `chat_id`, oldest first.
@@ -135,26 +141,20 @@ impl Store {
 
     /// The model heard of the end of shell `id` in its own turn; `None`: it was told before.
     pub fn shell_heard(&self, id: ShellId) -> DbResult<Option<Shell>> {
-        self.shell_where("id = ?1 AND told = 0", id)?
-            .map_or(Ok(None), |_| self.set_told(id, "told = 1"))
+        self.set_told(id, "told = 1", "told = 0")
     }
 
     /// The user wants shell `id` told: only one that ended by itself, and only once. It waits
-    /// ([`Self::shells_to_tell`]) until [`Self::shell_told`] or [`Self::untell_shell`].
+    /// ([`Self::shells_to_tell`]) until the message that tells it is stored
+    /// ([`Self::insert_turn`]), or [`Self::untell_shell`].
     pub fn tell_shell(&self, id: ShellId) -> DbResult<Option<Shell>> {
-        let may = "id = ?1 AND told = 0 AND status IN ('done', 'failed')";
-        self.shell_where(may, id)?
-            .map_or(Ok(None), |_| self.set_told(id, "told = 1, tell_waits = 1"))
-    }
-
-    /// The turn that tells it has started.
-    pub fn shell_told(&self, id: ShellId) -> DbResult<Option<Shell>> {
-        self.set_told(id, "tell_waits = 0")
+        let may = "told = 0 AND status IN ('done', 'failed')";
+        self.set_told(id, "told = 1, tell_waits = 1", may)
     }
 
     /// It cannot be told.
     pub fn untell_shell(&self, id: ShellId) -> DbResult<Option<Shell>> {
-        self.set_told(id, "told = 0, tell_waits = 0")
+        self.set_told(id, "told = 0, tell_waits = 0", "TRUE")
     }
 
     /// Those the user wants told, oldest first.
@@ -179,23 +179,21 @@ impl Store {
         Ok(())
     }
 
-    fn shell_where(&self, condition: &str, id: ShellId) -> DbResult<Option<Shell>> {
+    /// In one statement: of two clients that ask at once, one finds that it `may`.
+    fn set_told(&self, id: ShellId, set: &str, may: &str) -> DbResult<Option<Shell>> {
         self.db()
             .query_row(
-                &format!("SELECT {COLUMNS} FROM shells WHERE {condition}"),
+                &format!("UPDATE shells SET {set} WHERE id = ?1 AND {may} RETURNING {COLUMNS}"),
                 [id],
                 from_row,
             )
             .optional()
     }
+}
 
-    fn set_told(&self, id: ShellId, set: &str) -> DbResult<Option<Shell>> {
-        self.db()
-            .query_row(
-                &format!("UPDATE shells SET {set} WHERE id = ?1 RETURNING {COLUMNS}"),
-                [id],
-                from_row,
-            )
-            .optional()
-    }
+/// The message that tells shell `id` is being stored, in the caller's transaction: a daemon that dies
+/// right after it does not tell it twice.
+pub(super) fn told_on(db: &Connection, id: ShellId) -> DbResult<()> {
+    db.execute("UPDATE shells SET tell_waits = 0 WHERE id = ?1", [id])?;
+    Ok(())
 }

@@ -1,7 +1,7 @@
 //! Storing the nodes of a new turn: the message, its attachments and the reply.
 
 use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes};
-use crate::errors::internal;
+use crate::errors::{bad_request, internal};
 use crate::features::attachments::base64_len;
 use crate::features::mode;
 use crate::features::plan::PlanNote;
@@ -190,7 +190,7 @@ fn send_draft(
     };
     let (n, reply) = (app.store.send_draft(target.id, sent, reply))
         .map_err(internal)?
-        .ok_or_else(|| internal("draft node vanished"))?;
+        .ok_or_else(|| bad_request("that draft was sent already"))?;
     app.emit(place.project.id, Event::NodeUpdated { node: n.clone() });
     Ok((n, reply))
 }
