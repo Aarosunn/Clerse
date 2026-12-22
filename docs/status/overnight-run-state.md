@@ -35,7 +35,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | P9 /clear keeps places (4 commits of `V-P9.md`) | todo | needs P1, P4 part 5 | |
 | P11c idle budget, folder question (4 commits of `V-P11c.md`) | todo | needs F2, P11b | one real Haiku check |
 | DA = D1 parts A, B, C; DB = D4-1, D5-1, D2-B, D2-F | todo | right after F1a, before F2; prompts ready (set the lane) | |
-| D4 second Claude account (5 parts), D5 move a chat (3), D6 agents on any model (7) | D4-1, D5-1 in the gate with DA's review fixes | L11, session | `V-D4.md`, `V-D5.md`, `V-D6.md`. ADR 0029 = D6. Tell F2 that `execution/history.rs` exists |
+| D4 second Claude account (5 parts), D5 move a chat (3), D6 agents on any model (7) | D4-1, D5-1 merged 01:58; D2 parts B and F (patch ready) after F1 | L11, session | `V-D4.md`, `V-D5.md`, `V-D6.md`. ADR 0029 = D6. Tell F2 that `execution/history.rs` exists |
 | BENCH scripts for 23 Dec 02:00 | running | session, L8 for a dry run | `.runs/tmp/BENCH/`: one command, no improvising |
 | FEEL tools and checklist for phase 4 | running | session, no compiling | `.runs/tmp/FEEL/`: compare.py, 5 packages |
 | P4a branches, daemon half | gate | L9, folder target-L6 (link target-L9) | xhigh review on claude2 after 06:12; hotspots `end_with`, `begin_turn`, `restore_attempt` (turn.rs), `delete_branch`, `stop_turns`, `answer_or_spawn`. For P4b: the UI must use `Node::is_branch`, `is_chat`, `toward_chat`, else archiving a first-message branch answers `bad_request`. For F2: `claim_turn` gives a `TurnSlot` guard, end turns through `end_with`. Known: the cost report counts a first-message branch as its own chat |
@@ -43,7 +43,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | P5a tab row, tab state (commits 1-2 of `V-P5.md`) | build | L7, session | prompt ready |
 | P5b agent windows (3-7) | todo | needs P1, P7a, F1 | the row stores Claude agents' conversations (`--forward-subagent-text`) |
 | P6 shells | todo | daemon half needs F1, F2; UI half needs P5 | one real Haiku run first: interrupt of a self-started turn, a failing shell, a shell ending inside a turn |
-| P10 usage per account, marks | written, compiling | L12, session | prompt ready (set the lane). Cost page marks need three new protocol fields |
+| P10 usage per account, marks; E2E part 1 (UI map) | gate | L12 | the usage page matches in layout. Cost page marks need three new protocol fields. Watch `a_long_canvas_list_scrolls_and_follows_the_cursor` (30 s). For V: the Hub's greys are still v0's (end of `.runs/tmp/FEEL/CHECKLIST.md`) |
 | P7b accounts and efforts in the picker | todo | needs F1a, P7a | prompt ready; its commit 1 is shared with P10 |
 | P11b newer data, backup, old daemon | writing | L14, claude2, resumes 06:12 | prompt ready; idle budget after F2, folder question after D1's shape is known |
 | F4 one window engine | merged | L4, claude2 | 50 of 50 canvas fixtures pixel-identical. P5/P6: set `pane`, fill `Body::Thread`, one `ThreadWindow` per agent or shell; `reply_rows` builds an agent's answer |

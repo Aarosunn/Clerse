@@ -138,10 +138,14 @@ async fn a_replayed_history_names_earlier_attachments_and_a_resend_reuses_them()
     // A resume miss only happens to a spawned `--resume`; this test needs the second turn to spawn.
     setting(&mut c, "max_live_processes", json!(0)).await;
     let (u1, a1) = c
-        .turn_with(root, "look", json!({"attachments": [image("shot.png")]}))
+        .turn_with(
+            root,
+            "look",
+            json!({"attachments": [image("shot.png"), file("early.txt", "what it says")]}),
+        )
         .await;
-    // Resume misses, so the history is replayed as text with the image's name, and the new turn's
-    // own attachment still rides as a block.
+    // Resume misses, so the history is replayed as text with the image's name and the file's text,
+    // and the new turn's own attachment still rides as a block.
     c.turn_with(
         a1,
         "and this",
@@ -149,7 +153,10 @@ async fn a_replayed_history_names_earlier_attachments_and_a_resend_reuses_them()
     )
     .await;
     let replay = last_stdin(&env);
-    assert!(replay.contains("[attached image: shot.png]"), "{replay}");
+    assert!(
+        replay.contains("[attached image: shot.png]\\n[attached file: early.txt]\\nwhat it says"),
+        "{replay}"
+    );
     assert!(replay.contains("n.txt"), "{replay}");
     // Resend of the first message: a new sibling user node with the same refs, bytes sent again.
     let started = c.call("turn.resend", json!({"node_id": u1})).await;
@@ -165,7 +172,7 @@ async fn a_replayed_history_names_earlier_attachments_and_a_resend_reuses_them()
     let refs = &started["user_node"]["content"]["attachments"];
     assert_eq!(
         (refs.as_array().unwrap().len(), &refs[0]["id"]),
-        (1, &json!(first_ref))
+        (2, &json!(first_ref))
     );
     let aid = started["assistant_node"]["id"].as_i64().unwrap();
     c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == aid))

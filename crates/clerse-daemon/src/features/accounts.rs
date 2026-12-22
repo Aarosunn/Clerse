@@ -16,7 +16,7 @@ const MAX_PATH: usize = 4096;
 pub(crate) struct Cli {
     pub account: AccountId,
     pub bin: PathBuf,
-    /// Its own settings folder; `None` = the CLI's default (or what the daemon inherited).
+    /// Its own settings folder; `None` = the CLI's default, whatever the daemon inherited.
     pub config_dir: Option<PathBuf>,
 }
 
