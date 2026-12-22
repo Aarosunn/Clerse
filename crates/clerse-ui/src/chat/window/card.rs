@@ -314,7 +314,6 @@ impl ThreadWindow {
                     size,
                     plan_rows,
                     mine.clone(),
-                    id as usize,
                     Rc::new(move |i, w, cx| on(WinEvent::ProgressItem(id, i), w, cx)),
                     input_el,
                 )

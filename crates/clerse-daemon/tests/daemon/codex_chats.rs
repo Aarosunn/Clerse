@@ -1118,24 +1118,48 @@ async fn a_subagents_run_is_a_chat_of_its_own() {
     assert_eq!(reply.content.tools.len(), 1, "only the agent's call");
 }
 
-/// `sleep 41` of `interrupt-steer`, which goes on after its turn. Made here: the turn ends by itself,
-/// and `terminate` answers as the schema has it. That the command's end comes then, and what it says,
-/// is recorded (after `clean`).
+/// The first turn of `background-terminals` with one of its three commands, `stop`: it goes on after the
+/// turn until `terminate` ends it. The recording begins with the turn, so the start of the process and
+/// of the thread is that of `interrupt-steer`.
 fn leaves_one_running() -> Vec<Value> {
-    let mut all = recorded("interrupt-steer", 0..=12);
-    let mut end = recorded("interrupt-steer", 18..=18).remove(0);
-    assert_eq!(end["msg"]["method"], "turn/completed");
-    end["msg"]["params"]["turn"]["status"] = json!("completed");
-    all.push(end);
-    let terminate = json!({ "id": 90, "method": "thread/backgroundTerminals/terminate" });
-    let reply = json!({ "id": 90, "result": { "terminated": true } });
-    all.push(json!({ "dir": "send", "msg": terminate }));
-    all.push(json!({ "dir": "recv", "msg": reply }));
-    let ended = recorded("interrupt-steer", 24..=24);
-    assert_eq!(ended[0]["msg"]["method"], "item/completed");
-    all.extend(ended);
+    let turn = recorded("background-terminals", 0..=89);
+    let start = recorded("interrupt-steer", 0..=5);
+    let of = |e: &Value| e["msg"]["params"]["threadId"].as_str().map(str::to_owned);
+    let thread = of(&turn[0]).unwrap();
+    let mut all = Vec::new();
+    for entry in start {
+        if entry["msg"]["method"] == "turn/start" {
+            break;
+        }
+        let text = entry.to_string();
+        let there = text.replace("00000000-0000-0000-0000-000000000051", &thread);
+        all.push(serde_json::from_str(&there).unwrap());
+    }
+    let others: Vec<_> = (turn.iter())
+        .filter(|e| e["msg"]["method"] == "item/started")
+        .map(|e| &e["msg"]["params"]["item"])
+        .filter(|i| i["type"] == "commandExecution")
+        .filter(|i| !i["command"].as_str().unwrap().contains(": stop;"))
+        .map(|i| i["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(others.len(), 2);
+    let terminate = (turn.iter())
+        .position(|e| e["msg"]["method"] == "thread/backgroundTerminals/terminate")
+        .unwrap();
+    let end = (turn.iter())
+        .position(|e| e["msg"]["method"] == "turn/completed")
+        .unwrap();
+    // The lists between them name the others too: the fake makes its own.
+    let kept = turn[..=end].iter().chain(&turn[terminate..=terminate + 2]);
+    let of_another = |e: &&Value| {
+        let text = e["msg"]["params"].to_string();
+        others.iter().any(|id| text.contains(id))
+    };
+    all.extend(kept.filter(|e| !of_another(e)).cloned());
     all
 }
+
+const LEFT: &str = ": stop; for i in $(seq 100); do echo stop $i; sleep 2; done; exit 0";
 
 impl Chat {
     async fn shells(&mut self) -> Vec<Shell> {
@@ -1171,7 +1195,7 @@ async fn a_command_of_bypass_runs_on_in_auto_as_a_shell_and_can_be_stopped() {
     let shell = &shells[0];
     assert_eq!(
         (shell.command.as_str(), shell.title.as_str(), shell.status),
-        ("sleep 41", "", ShellStatus::Running)
+        (LEFT, "", ShellStatus::Running)
     );
     assert_eq!(shell.parent_node_id, first);
     assert_eq!(shell.tool_call_id, reply.content.tools[0].id);
@@ -1200,8 +1224,11 @@ async fn a_command_of_bypass_runs_on_in_auto_as_a_shell_and_can_be_stopped() {
         (ShellStatus::Stopped, None)
     );
     let asked = chat.sent(terminate);
-    let named = json!({ "threadId": reply.claude_session_id, "processId": "29024" });
+    let named = json!({ "threadId": reply.claude_session_id, "processId": "80239" });
     assert_eq!(asked, [named]);
+    let output = json!({ "shell_id": shell.id });
+    let wrote: String = (1..=22).map(|i| format!("stop {i}\n")).collect();
+    assert_eq!(chat.c.call("shell.output", output).await["text"], wrote);
     // Its thread was open only for it.
     chat.got("thread/unsubscribe").await;
     let left = &chat.sent("thread/unsubscribe")[0];

@@ -377,10 +377,11 @@ pub(crate) fn output(app: &App, id: ShellId, from: u64) -> Result<ShellOutput, R
         return Ok(piece);
     }
     // The file is gone (or not there yet): the end of it is all there is, counted from its own start.
-    let from = usize::try_from(from)
-        .ok()
-        .filter(|&from| kept.is_char_boundary(from))
-        .unwrap_or(0);
+    // So who has read some of the file begins again, unless that was all.
+    let from = match kept.len() as u64 == from {
+        true => kept.len(),
+        false => 0,
+    };
     Ok(piece(&kept.as_bytes()[from..], from as u64, false, false))
 }
 
@@ -618,6 +619,15 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let kept = output(&app, id, 0).unwrap();
         assert_eq!((kept.text.as_str(), kept.end), ("hello\n", 6));
+        let from = |from| output(&app, id, from).unwrap();
+        assert_eq!(
+            (from(6).from, from(6).text.as_str()),
+            (6, ""),
+            "all was read"
+        );
+        for read in [2, 99] {
+            assert_eq!(from(read), kept, "another count than the file's");
+        }
         assert!(!get(&app, id).unwrap().waited, "its turn was over");
     }
 
