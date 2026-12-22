@@ -9,6 +9,8 @@ use clerse_protocol::{
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::time::Duration;
+use tokio::time::timeout;
 
 /// The recorded session.
 const ONE: &str = "00000000-0000-0000-0000-000000000628";
@@ -464,6 +466,73 @@ async fn after_a_restart_the_session_goes_on_and_a_branch_gets_the_history() {
         "{last}"
     );
     assert!(!last.contains("again"), "{last}");
+}
+
+/// A chat with one reply, "PINEAPPLE", in session [`ONE`]; the agy that is started next goes on with that
+/// session if asked to, and gives a new chat another one. Returns the reply.
+async fn answered_once(extra: &str) -> (Chat, i64) {
+    const TWO: &str = "00000000-0000-0000-0000-000000000002";
+    let mut chat = chat(&[start(), turn(ONE, 3, "PINEAPPLE")].concat()).await;
+    let first = chat.start().await;
+    chat.reply(first).await;
+    let as_two = |e: Value| serde_json::from_str(&e.to_string().replace(ONE, TWO)).unwrap();
+    let mut script: Vec<Value> = start().into_iter().map(as_two).collect();
+    script.extend(opens("session/resume", ONE));
+    script.extend([prompt(ONE, 4), text(ONE, "went on")]);
+    script.extend(turn(TWO, 5, "read it"));
+    agy_bin(&chat.env, &script, extra);
+    chat.restart().await;
+    (chat, first)
+}
+
+/// The reply `id` came from a new session that got the history.
+async fn read_the_history(chat: &mut Chat, id: i64) {
+    let node = chat.reply(id).await;
+    assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+    assert_eq!(node.content.text, "read it");
+    let prompts = chat.prompts();
+    let last = prompts.last().unwrap();
+    assert!(
+        last.contains("PINEAPPLE") && !last.contains("Bananas"),
+        "{last}"
+    );
+}
+
+/// Two messages from the same reply, the second while the first one's session is still being opened.
+#[tokio::test]
+async fn of_two_branches_at_once_one_has_the_session_and_the_other_the_history() {
+    for silent in ["", "FAKE_ACP_SILENT=session/resume"] {
+        let (mut chat, first) = answered_once(silent).await;
+        let one = chat.says(first, chat.account, "Bananas").await;
+        let two = chat.says(first, chat.account, "two").await;
+        read_the_history(&mut chat, two).await;
+        assert_eq!(chat.sent("session/resume").len(), 1);
+        if silent.is_empty() {
+            assert_eq!(chat.sent("session/new").len(), 2, "one of before");
+            // (Its event may have passed while the other one was waited for.)
+            let goes_on = async {
+                while chat.node(one).await.content.text != "went on" {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            };
+            timeout(Duration::from_secs(10), goes_on).await.unwrap();
+        }
+        assert_eq!(chat.node(one).await.status, NodeStatus::Streaming);
+    }
+}
+
+/// The session has a message whose reply never came to be stored with it: no other branch gets it.
+#[tokio::test]
+async fn a_daemon_that_ends_in_a_reply_leaves_no_session_to_go_on_with() {
+    let (mut chat, first) = answered_once("").await;
+    chat.says(first, chat.account, "Bananas").await;
+    chat.c
+        .wait_event(|e| matches!(e, Event::AssistantDelta { .. }))
+        .await;
+    chat.restart().await;
+    let branch = chat.says(first, chat.account, "two").await;
+    read_the_history(&mut chat, branch).await;
+    assert_eq!(chat.sent("session/resume").len(), 1);
 }
 
 #[tokio::test]

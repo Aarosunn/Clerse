@@ -352,6 +352,13 @@ fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
     let (mut place, wrong) = find(app, &asked)?;
     let (slot, epoch) = claim(app, &mut place, wrong)?; // any early return frees it
     let mut plan = plan(app, &place, epoch, &asked)?;
+    if let (Origin::Fork { .. }, Some(last)) = (&plan.origin, plan.last)
+        && !drivers::copies_sessions(plan.setup.cli.driver)
+        && !app.store.take_resume_point(last).map_err(internal)?
+    {
+        // Another branch from the same reply was faster and has the session: the history as text.
+        plan = self::plan(app, &place, epoch, &asked)?;
+    }
     let stored = store(app, &place, &mut plan, asked.attachments, &slot)?;
     Ok(launch(app, place, plan, stored, slot))
 }
@@ -577,8 +584,10 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         .flatten();
     let resume = match (history.session(tip.as_ref()), last) {
         (Some(sid), Some(last)) if !drivers::copies_sessions(cli.driver) => {
-            let goes_on = !place.resend && app.store.ends_session(&sid, last).map_err(internal)?;
-            goes_on.then_some(sid)
+            // Used up by the first message that went on from there, also one that failed
+            // (`begin_turn`): the session may hold that one.
+            let point = app.store.resume_point(last).map_err(internal)?;
+            (!place.resend && point.is_some()).then_some(sid)
         }
         (resume, _) => resume,
     };

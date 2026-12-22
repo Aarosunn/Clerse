@@ -650,13 +650,12 @@ impl Store {
             .flatten())
     }
 
-    /// Did nothing come after the reply `id` in the CLI's session `sid`?
-    pub fn ends_session(&self, sid: &str, id: NodeId) -> DbResult<bool> {
-        self.db().query_row(
-            "SELECT NOT EXISTS (SELECT 1 FROM nodes WHERE claude_session_id = ?1 AND id > ?2)",
-            params![sid, id],
-            |r| r.get(0),
-        )
+    /// Uses up the resume point of `id`: a session that is continued itself, not a copy of it, ends
+    /// there no longer. True: there was one, and nobody else has it.
+    pub fn take_resume_point(&self, id: NodeId) -> DbResult<bool> {
+        let sql = "UPDATE nodes SET last_message_uuid = NULL
+                   WHERE id = ?1 AND last_message_uuid IS NOT NULL";
+        Ok(self.db().execute(sql, [id])? == 1)
     }
 
     /// The largest cumulative `total_cost_usd` any node of session `sid` recorded. A session
