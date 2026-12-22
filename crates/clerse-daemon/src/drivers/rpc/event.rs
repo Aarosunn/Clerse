@@ -41,10 +41,10 @@ pub enum Event {
     },
     /// The conversation was compacted.
     Compacted,
-    /// The agent answers with this model from now on, although nobody asked for it.
+    /// The agent answers with this model from now on. Mostly nobody asked for it.
     Model(String),
-    /// The agent runs in this mode from now on, in its own word. It can allow more than the mode
-    /// that was asked for.
+    /// The agent runs in this mode from now on, in its own word: we changed it, or it did by
+    /// itself. It can allow more than the mode that was asked for, so check it.
     Mode(String),
     /// Always the whole list.
     Commands(Vec<SlashCommand>),
@@ -254,6 +254,8 @@ pub enum ChangeKind {
 #[serde(rename_all = "camelCase")]
 pub enum Status {
     Pending,
+    /// ACP writes it with an underscore.
+    #[serde(alias = "in_progress")]
     InProgress,
     Completed,
     Failed,

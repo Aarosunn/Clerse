@@ -27,8 +27,9 @@ pub fn scrub_claude_env(cmd: &mut tokio::process::Command) {
     drivers::claude::scrub_inherited_env(cmd);
 }
 
-/// Public for its end-to-end tests (`tests/daemon/codex.rs`): no part of the daemon uses it yet.
-pub use drivers::codex;
+/// Public for their end-to-end tests (`tests/daemon/{acp,codex}.rs`): no part of the daemon uses them
+/// yet.
+pub use drivers::{acp, codex};
 pub use features::clear::{TRANSCRIPTS_DIR_ENV, transcripts_dir};
 
 pub struct Config {
