@@ -6,15 +6,17 @@ mod cost;
 use super::Tx;
 use super::sh;
 use super::shell::icon_of;
+use crate::derive::agent_look;
 use crate::hub::live::{Click, SheetAction, SheetUi, UiAction, slider_value, track_fraction};
 use crate::hub::model::*;
+use clerse_protocol::AccountId;
 use clerse_theme::components::*;
 use clerse_theme::motion;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
 use gpui::{
     AnyElement, Bounds, Div, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, RenderOnce, ScrollHandle, SharedString,
+    MouseUpEvent, ParentElement, Pixels, RenderOnce, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder, relative,
 };
 use std::{cell::Cell, rc::Rc};
@@ -523,24 +525,49 @@ fn daemon(rows: &[(String, String)]) -> Div {
         }))
 }
 
-/// The Usage page (menu.js 739-746, menu.css 416-437; Claude only): one foldable provider header
-/// and its card of limit bars (or the empty notice).
-fn usage(page: &Usage, tx: &Tx) -> Div {
+/// The Usage page (menu.js 739-746, menu.css 416-437): a block per account, each a header that
+/// folds the card of limit bars (or the empty notice) under it.
+fn usage(accounts: &[Usage], tx: &Tx) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .debug_selector(|| "settings-usage".into())
+        .children(accounts.iter().flat_map(|a| {
+            let card = UsageFold {
+                account: a.account,
+                look: agent_look(a.driver),
+                shut: a.shut,
+                rows: a.rows.clone(),
+            };
+            [
+                usage_header(a, tx).into_any_element(),
+                card.into_any_element(),
+            ]
+        }))
+}
+
+/// An element id that is the account's own.
+fn of(name: &'static str, account: AccountId) -> (&'static str, u64) {
+    (name, account as u64)
+}
+
+fn usage_header(a: &Usage, tx: &Tx) -> Stateful<Div> {
+    let id = a.account;
     let chevron = turning_icon(
-        "settings-usage-chevron",
+        of("settings-usage-chevron", id),
         Icon::ChevronDown,
         13.,
         TEXT_HINT,
-        if page.shut {
+        if a.shut {
             -std::f32::consts::FRAC_PI_2
         } else {
             0.
         },
         motion::USAGE_CHEVRON,
     );
-    let header = div()
-        .id("settings-usage-header")
-        .debug_selector(|| "settings-usage-header".into())
+    div()
+        .id(of("settings-usage-header", id))
+        .debug_selector(move || format!("settings-usage-header-{id}"))
         .mt(u(10.))
         .mb(u(6.))
         .h(u(USAGE_HEADER_H))
@@ -550,50 +577,45 @@ fn usage(page: &Usage, tx: &Tx) -> Div {
         .items_center()
         .justify_between()
         .cursor_pointer()
-        .when(page.focused, |d| d.bg(color_a(PAGE_ROW_FOCUS_A)))
+        .when(a.focused, |d| d.bg(color_a(PAGE_ROW_FOCUS_A)))
         .hover(|s| s.bg(color_a(PAGE_ROW_FOCUS_A)))
-        .on_click(tx.on(Click::UsageFold))
+        .on_click(tx.on(Click::UsageFold(id)))
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(u(8.))
                 .child(chevron)
-                .child(icon(Icon::AgentClaude, u(15.), color(CLAUDE_BRAND)))
+                .child(agent_look(a.driver).colour_icon())
                 .child(
                     text_w(TYPE_LABEL, TEXT_SECONDARY, WEIGHT_MEDIUM)
                         .line_height(relative(HUB_LINE_HEIGHT))
-                        .child(sh(&page.provider)),
+                        .child(sh(&a.name)),
                 )
-                .children((!page.summary.is_empty()).then(|| {
-                    text_w(TYPE_META, TEXT_HINT, WEIGHT_MEDIUM)
+                .children((!a.summary.is_empty()).then(|| {
+                    // `.sum.cm-mono`.
+                    mono(TYPE_META, TEXT_HINT)
+                        .font_weight(WEIGHT_MEDIUM)
                         .line_height(relative(HUB_LINE_HEIGHT))
                         .ml(u(4.))
-                        .debug_selector(|| "settings-usage-summary".into())
-                        .child(sh(&page.summary))
+                        .debug_selector(move || format!("settings-usage-summary-{id}"))
+                        .child(sh(&a.summary))
                 })),
         )
-        .children((!page.updated.is_empty()).then(|| {
+        .children((!a.updated.is_empty()).then(|| {
             text(TYPE_META, TEXT_FAINT)
                 .line_height(relative(HUB_LINE_HEIGHT))
-                .debug_selector(|| "settings-usage-updated".into())
-                .child(sh(&page.updated))
-        }));
-    div()
-        .flex()
-        .flex_col()
-        .debug_selector(|| "settings-usage".into())
-        .child(header)
-        .child(UsageFold {
-            shut: page.shut,
-            rows: page.rows.clone(),
-        })
+                .debug_selector(move || format!("settings-usage-updated-{id}"))
+                .child(sh(&a.updated))
+        }))
 }
 
-/// The provider's card, folding smoothly between open and shut (`.cm-ufold`, menu.css 432-434:
+/// An account's card, folding smoothly between open and shut (`.cm-ufold`, menu.css 432-434:
 /// 260 ms height, 200 ms opacity). First drawn it is just open or shut.
 #[derive(IntoElement)]
 struct UsageFold {
+    account: AccountId,
+    look: AgentLook,
     shut: bool,
     rows: Vec<UsageRow>,
 }
@@ -601,12 +623,25 @@ struct UsageFold {
 impl RenderOnce for UsageFold {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
         let open = if self.shut { 0. } else { 1. };
-        let height = motion::glide("settings-usage-fold", open, motion::USAGE_FOLD, window, cx);
-        let fade = motion::glide("settings-usage-fade", open, motion::USAGE_FADE, window, cx);
+        let id = self.account;
+        let height = motion::glide(
+            of("settings-usage-fold", id),
+            open,
+            motion::USAGE_FOLD,
+            window,
+            cx,
+        );
+        let fade = motion::glide(
+            of("settings-usage-fade", id),
+            open,
+            motion::USAGE_FADE,
+            window,
+            cx,
+        );
         if height == 0. && fade == 0. {
             return div().into_any_element();
         }
-        let card = usage_card(&self.rows);
+        let card = usage_card(id, self.look, &self.rows);
         if height == 1. && fade == 1. {
             return card.into_any_element();
         }
@@ -624,16 +659,16 @@ impl RenderOnce for UsageFold {
     }
 }
 
-fn usage_card(rows: &[UsageRow]) -> Div {
+fn usage_card(id: AccountId, look: AgentLook, rows: &[UsageRow]) -> Div {
     let card = settings_card()
         .border_color(color(SHEET_CARD_BORDER))
-        .debug_selector(|| "settings-usage-card".into());
+        .debug_selector(move || format!("settings-usage-card-{id}"));
     if rows.is_empty() {
         return card.child(
             div()
                 .px(u(18.))
                 .py(u(16.))
-                .debug_selector(|| "settings-usage-empty".into())
+                .debug_selector(move || format!("settings-usage-empty-{id}"))
                 .child(
                     text(TYPE_LABEL, TEXT_HINT)
                         .line_height(relative(HUB_LINE_HEIGHT))
@@ -643,8 +678,6 @@ fn usage_card(rows: &[UsageRow]) -> Div {
     }
     let n = rows.len();
     card.children(rows.iter().enumerate().map(|(i, r)| {
-        let pct = r.percent.min(100);
-        let fill_w = USAGE_BAR_W * (pct as f32 / 100.);
         let row = div()
             .w_full()
             .h(u(USAGE_ROW_H))
@@ -652,7 +685,7 @@ fn usage_card(rows: &[UsageRow]) -> Div {
             .flex()
             .items_center()
             .justify_between()
-            .debug_selector(move || format!("settings-usage-row-{i}"))
+            .debug_selector(move || format!("settings-usage-row-{id}-{i}"))
             .child(
                 div()
                     .flex()
@@ -675,28 +708,14 @@ fn usage_card(rows: &[UsageRow]) -> Div {
                     .items_center()
                     .gap(u(26.))
                     .child(
-                        div()
-                            .w(u(USAGE_BAR_W))
-                            .h(u(USAGE_BAR_H))
-                            .rounded(u(USAGE_BAR_RADIUS))
-                            .bg(color(STATUS_RULE))
-                            .overflow_hidden()
-                            .debug_selector(move || format!("settings-usage-bar-{i}"))
-                            .when(pct > 0, |b| {
-                                b.child(
-                                    div()
-                                        .h_full()
-                                        .w(u(fill_w))
-                                        .rounded(u(USAGE_BAR_RADIUS))
-                                        .bg(color(ACCENT_OUTLINE)),
-                                )
-                            }),
+                        usage_bar(look, r.percent)
+                            .debug_selector(move || format!("settings-usage-bar-{id}-{i}")),
                     )
                     .child(
                         mono(TYPE_LABEL, TEXT)
                             .line_height(relative(HUB_LINE_HEIGHT))
                             .w(u(USAGE_PCT_W))
-                            .child(sh(&format!("{pct}%"))),
+                            .child(sh(&format!("{}%", r.percent))),
                     ),
             );
         if i + 1 < n {
@@ -718,7 +737,7 @@ fn right(s: &Settings, tx: &Tx, local: &SheetUi) -> Div {
     let body = match &s.page {
         Page::Daemon(rows) => daemon(rows),
         Page::Permissions(p) => permissions(p, tx, local),
-        Page::Usage(u_page) => usage(u_page, tx),
+        Page::Usage(accounts) => usage(accounts, tx),
         Page::Cost(c) => cost::cost(c, tx, local),
     };
     div()

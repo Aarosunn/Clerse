@@ -504,15 +504,18 @@ impl Workbench {
             WinEvent::Attempt(id, i, hit) => self.step_version(id, i, hit, cx),
             WinEvent::BranchPoint(id) => self.jump_to_branch_point(id, window, cx),
             WinEvent::VersionGrab(id, i, at) => self.grab_count(id, i, at, cx),
-            WinEvent::MessageGrab(id, i, at) => self.grab_version(id, i, at, cx),
+            WinEvent::MessageGrab(id, i, at) => self.grab_message(id, i, at, cx),
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
             WinEvent::Grab(id, at, n) => {
                 self.pick_view(id, cx);
-                self.grab_card(id, at, n)
+                match crate::viewer::view_of_win(id) {
+                    Some(v) => self.grab_card(v, at, n == 2, cx),
+                    None => self.win_drag = Some((id, at)),
+                }
             }
-            WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at),
+            WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at, cx),
             WinEvent::TabHold(id, at) => {
-                self.start_hold(id, clerse_theme::components::HitZone::Head, at)
+                self.start_hold(id, clerse_theme::components::HitZone::Head, at, cx)
             }
             WinEvent::ResetSize(id) => self.reset_size(id, cx),
             WinEvent::Minimise(id) => self.minimise(id, cx),

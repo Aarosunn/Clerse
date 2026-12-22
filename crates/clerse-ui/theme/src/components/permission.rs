@@ -194,6 +194,7 @@ fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
 /// stops, padded 11 13 with 9 px between its parts.
 fn perm_box() -> Div {
     div()
+        .debug_selector(|| "perm-card".into())
         .w_full()
         .px(u(13.))
         .py(u(11.))

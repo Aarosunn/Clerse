@@ -14,6 +14,7 @@ impl Model {
                 scope: "global".into(),
                 key: "model".into(),
             },
+            Call::AccountList {},
         ];
         if self.view == View::Menu {
             calls.push(Call::CollectionList {});
@@ -241,6 +242,7 @@ impl Model {
     pub(super) fn load_others(&mut self, cur: ProjectId) -> Vec<Call> {
         let ids: Vec<ProjectId> = self.projects.iter().map(|p| p.id).collect();
         self.menu_nodes.retain(|id, _| ids.contains(id));
+        self.menu_agents.retain(|id, _| ids.contains(id));
         ids.into_iter()
             .filter(|&id| id != cur)
             .flat_map(|id| {
@@ -468,6 +470,7 @@ impl Model {
             Call::NodeList { project_id } if Some(*project_id) == self.project => {
                 self.nodes = parse(value).unwrap_or_default();
                 self.reorder();
+                self.read_agents(*project_id);
                 let mut calls = vec![];
                 if let Some(n) = self.select_after_load.take() {
                     calls = self.open_node(n);
@@ -717,6 +720,7 @@ impl Model {
             Call::NodeList { project_id } => {
                 self.menu_nodes
                     .insert(*project_id, parse(value).unwrap_or_default());
+                self.read_agents(*project_id);
                 vec![]
             }
             Call::SettingsGet { scope, key } if key == FORK_HEADS_KEY => {
@@ -737,9 +741,15 @@ impl Model {
                 self.on_timeout = value.as_str().map(str::to_string);
                 vec![]
             }
+            Call::AccountList {} => {
+                // An answer that does not read keeps the accounts it had.
+                if let Some(accounts) = parse(value) {
+                    self.set_accounts(accounts);
+                }
+                vec![]
+            }
             Call::UsageLimits {} => {
-                let all: Vec<AccountUsage> = parse(value).unwrap_or_default();
-                self.claude_usage = all.into_iter().find(|u| u.account_id == FIRST_ACCOUNT);
+                self.usage = parse(value).unwrap_or_default();
                 vec![]
             }
             // The daemon stored a menu setting: show it.
@@ -981,10 +991,13 @@ impl Model {
             }
             Event::CollectionsUpdated { collections } => self.collections = collections,
             Event::AllowRulesUpdated { rules } => self.allow_rules = rules,
-            Event::UsageUpdated { usage } if usage.account_id == FIRST_ACCOUNT => {
-                self.claude_usage = Some(usage)
+            Event::UsageUpdated { usage } => {
+                match (self.usage.iter_mut()).find(|u| u.account_id == usage.account_id) {
+                    Some(u) => *u = usage,
+                    None => self.usage.push(usage),
+                }
             }
-            Event::UsageUpdated { .. } | Event::AccountsUpdated { .. } => {}
+            Event::AccountsUpdated { accounts } => self.set_accounts(accounts),
             Event::ProjectActivity {
                 project_id,
                 running_since,

@@ -128,8 +128,6 @@ pub struct Tiled {
     pub views: Vec<crate::canvas::views_window::ViewsWin>,
     /// Its minimised Views windows, a round symbol each (`views_window::symbol_rect`).
     pub symbols: Vec<crate::canvas::views_window::Symbol>,
-    /// Where a held tile or card would land: the see-through landing box.
-    pub mark: Option<Rect>,
 }
 
 /// Canvas-space rectangle (fixtures: CSS px of a 1600x1000 screen).

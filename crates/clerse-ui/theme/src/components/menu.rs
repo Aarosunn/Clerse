@@ -219,7 +219,10 @@ pub fn table_row(
         .flex()
         .justify_center()
         .children(lead.map(|i| {
-            let mark = matches!(i, Icon::AgentClaude | Icon::AgentCodex);
+            let mark = matches!(
+                i,
+                Icon::AgentClaude | Icon::AgentCodex | Icon::AgentAntigravity
+            );
             let c = match (mark, cursor) {
                 (true, true) => AGENT_MARK_ON_ACCENT,
                 (true, false) => TEXT_SECONDARY,

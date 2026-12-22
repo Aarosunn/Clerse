@@ -30,6 +30,7 @@ mod rename;
 mod requests;
 mod sections;
 mod stream;
+mod tab_row;
 mod tips;
 mod versions;
 mod views;
@@ -87,6 +88,21 @@ fn advance_chats(wb: &Entity<Workbench>, cx: &mut VisualTestContext, secs: f64) 
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
     }
+}
+
+/// Put every chat's rows in their places and draw. A row that just arrived rises on the wall
+/// clock, so where it was read and where it is pressed differ by how slow the run is.
+fn land_rows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update(cx, |t, cx| {
+        for w in t.windows.values() {
+            w.update(cx, |w, cx| {
+                w.land_rows();
+                cx.notify();
+            });
+        }
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
 }
 
 /// Click the centre of the element with debug selector `sel`.
