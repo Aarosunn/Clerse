@@ -10,7 +10,7 @@ use crate::client::run_daemon;
 use crate::record::{self, Direct, DirectTurn, chat_args};
 use crate::run::RealRun;
 use clerse_protocol::NodeStatus;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
 
@@ -84,8 +84,7 @@ async fn real_capture_subagent() {
     assert!(!sub.is_empty(), "no line has a parent_tool_use_id");
 }
 
-/// (b) `--permission-mode auto` through the daemon's own argv (the daemon cannot pass `auto`
-/// yet, C23): the init's `permissionMode`, and whether a Write and a Bash into the scratch
+/// (b) `--permission-mode auto` with the daemon's own argv: the init's `permissionMode`, and whether a Write and a Bash into the scratch
 /// project still reach the permission bridge (denied if they do).
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
@@ -119,8 +118,8 @@ async fn real_capture_permission_mode_auto() {
     assert_eq!(init.len(), 1);
 }
 
-/// (b) `--permission-mode plan` through the daemon (Plan is a mode it already passes): the
-/// init's `permissionMode` on this CLI.
+/// (b) `--permission-mode plan`, a mode the daemon has no name for (ADR 0023): the init's
+/// `permissionMode` on this CLI, and the model that answers.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_permission_mode_plan() {
@@ -128,17 +127,11 @@ async fn real_capture_permission_mode_plan() {
         return;
     };
     let proj = record::project(&run);
-    let (daemon, mut c) = run_daemon(&run).await;
-    let (_, root) = c.new_chat(&proj).await;
-    let reply = c
-        .send_with(
-            root,
-            "Reply with exactly the word OK and nothing else.",
-            json!({"permission_mode": "plan"}),
-        )
+    let mut p = Direct::spawn(&run, &proj, &chat_args("plan", run.model()));
+    p.send("Reply with exactly the word OK and nothing else.")
         .await;
-    let reply = c.ended(reply, TURN).await;
-    daemon.shutdown().await;
+    let turn = p.turn(TURN).await;
+    p.close().await;
     let saved = record::save(&run, 1, "mode_plan");
     run.record();
 
@@ -148,9 +141,9 @@ async fn real_capture_permission_mode_plan() {
         "init permissionMode",
         init.first().map(|i| &i["permissionMode"]),
     );
-    let reply = reply.unwrap_or_else(|| panic!("the turn did not end within {TURN:?}"));
-    fact("reply", (&reply.status, &reply.content.text));
-    assert_eq!(reply.status, NodeStatus::Done, "{reply:?}");
+    fact("result", turn.result.as_ref().map(|r| &r["result"]));
+    assert!(turn.ended, "no result within {TURN:?}");
+    assert_eq!(init.len(), 1);
 }
 
 /// `~/.claude/projects/<key>/` entries for `proj` (the CLI's transcripts of that project), to

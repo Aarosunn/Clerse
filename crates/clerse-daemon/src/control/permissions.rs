@@ -11,11 +11,12 @@
 use crate::App;
 use crate::data::store::now_ms;
 use clerse_protocol::{
-    AllowRule, AllowRuleId, DecidedPermission, Decision, ErrorCode, Event, Inbox, NodeId,
-    PermissionMode, PermissionOutcome, PermissionRequest, ProjectId, RpcError,
+    AllowRule, AllowRuleId, DecidedPermission, Decision, Driver, ErrorCode, Event, Inbox, NodeId,
+    PermissionMode, PermissionOutcome, PermissionRequest, ProjectId, RpcError, ToolKind,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
@@ -30,6 +31,8 @@ pub struct PermUpdate {
     pub tool_use_id: String,
     pub outcome: PermissionOutcome,
     pub resolved_at: i64,
+    /// What the user wrote with a deny.
+    pub message: Option<String>,
 }
 
 const DEFAULT_TIMEOUT_SECS: f64 = 60.0;
@@ -37,6 +40,8 @@ const DEFAULT_TIMEOUT_SECS: f64 = 60.0;
 #[derive(Default)]
 pub struct Permissions {
     inner: Mutex<Inner>,
+    /// The last ask's number: ids are ours, since a CLI may number its requests per process.
+    last_ask: AtomicU64,
     /// Held while a rule is changed and `allow_rules_updated` sent, so those events go out in
     /// the order the changes were stored. Taken before the store lock, never inside it.
     rule_changes: Mutex<()>,
@@ -50,7 +55,6 @@ struct Inner {
 struct Pending {
     req: PermissionRequest,
     /// The CLI's own id for the request: the one its process expects back on stdin.
-    /// `req.request_id` (what clients see and answer with) is namespaced per turn.
     cli_id: String,
     stdin: UnboundedSender<String>,
     /// The owning turn's channel for `PermUpdate`s.
@@ -120,27 +124,25 @@ pub fn inbox(app: &App, since: i64) -> Result<Inbox, RpcError> {
 
 /// What the turn runner got from a `can_use_tool` control request.
 pub struct Ask {
+    /// The CLI that asks: a rule is for one CLI's tool.
+    pub driver: Driver,
+    /// The CLI's own id for the request.
     pub request_id: String,
     pub tool_use_id: Option<String>,
     pub tool_name: String,
+    pub kind: ToolKind,
     pub input: Value,
     pub description: Option<String>,
     pub decision_reason: Option<String>,
     /// The CLI's `requires_user_interaction` flag on the raw request.
     pub requires_user_interaction: bool,
-    /// The permission mode of the turn that raised this request (ADR 0013). In Plan mode, a
-    /// remembered "allow always" is not applied and `allow_always` does not persist a rule
-    /// (review-4 #6). In Auto / Bypass, any request the CLI still sends goes through the bridge
-    /// normally (never auto-answered by the daemon).
+    /// The permission mode of the turn that asks: shown, never a reason to answer for the user.
     pub mode: PermissionMode,
 }
 
-/// An answer here is the user's input, not a policy: it must be asked every time. A plan is
-/// approved plan by plan: "allow always" on one must not approve every later plan unseen.
+/// An answer here is the user's input, not a policy: it must be asked every time.
 fn is_interactive(ask: &Ask) -> bool {
-    ask.requires_user_interaction
-        || ask.tool_name == "AskUserQuestion"
-        || ask.tool_name == "ExitPlanMode"
+    ask.requires_user_interaction || ask.kind == ToolKind::Question
 }
 
 const MAX_TIMEOUT_SECS: f64 = 86_400.0;
@@ -183,16 +185,14 @@ pub fn on_request(
     ask: Ask,
 ) {
     let interactive = is_interactive(&ask);
-    // Each `claude` process numbers its requests on its own (the fake does; the real CLI uses
-    // UUIDs), so two live turns could send the same id: clients see it prefixed with the node, and
-    // `Pending` keeps the CLI's id (ADR 0008). Also on the auto-allowed path.
-    let public_id = format!("{node_id}:{}", ask.request_id);
-    let plan_mode = ask.mode == PermissionMode::Plan;
+    // Ours, not the CLI's: each process numbers its requests on its own, so two live turns could
+    // send the same id (`Pending` keeps the CLI's). Also on the auto-allowed path.
+    let ask_no = app.perms.last_ask.fetch_add(1, Ordering::Relaxed) + 1;
+    let public_id = format!("{node_id}:{ask_no}");
     let remembered = !interactive
-        && !plan_mode
         && app
             .store
-            .is_always_allowed(project_id, &ask.tool_name)
+            .is_always_allowed(project_id, ask.driver, &ask.tool_name)
             // A rule that cannot be read is not applied: the request asks.
             .unwrap_or_else(|e| {
                 eprintln!("clerse-daemon: could not read the always-allowed tools: {e}");
@@ -206,6 +206,7 @@ pub fn on_request(
             ask.tool_use_id.clone(),
             PermissionOutcome::Allowed,
             now,
+            None,
         );
         app.emit(
             project_id,
@@ -216,6 +217,7 @@ pub fn on_request(
                 tool_use_id: ask.tool_use_id,
                 outcome: Some(PermissionOutcome::Allowed),
                 resolved_at: Some(now),
+                message: None,
             },
         );
         return;
@@ -233,7 +235,9 @@ pub fn on_request(
         request_id: public_id.clone(),
         project_id,
         node_id,
+        driver: ask.driver,
         tool_name: ask.tool_name,
+        kind: ask.kind,
         input: ask.input,
         tool_use_id: ask.tool_use_id,
         description: ask.description,
@@ -333,7 +337,8 @@ pub fn respond(
 ) -> Result<(), RpcError> {
     let outcome = match decision {
         Decision::Allow | Decision::AllowAlways => PermissionOutcome::Allowed,
-        Decision::Deny | Decision::Defer => PermissionOutcome::Denied,
+        Decision::Deny => PermissionOutcome::Denied,
+        Decision::Defer => PermissionOutcome::Deferred,
     };
     match resolve(
         app,
@@ -395,31 +400,34 @@ fn resolve(
     let line = match decision {
         Decision::Allow | Decision::AllowAlways => {
             // Stored before the allow goes out, so the turn's next request already finds it.
-            // Interactive requests and plan turns allow once without persisting a rule.
-            if decision == Decision::AllowAlways
-                && !p.interactive
-                && p.req.mode != PermissionMode::Plan
-            {
-                remember(app, p.req.project_id, &p.req.tool_name);
+            // Interactive requests allow once without persisting a rule.
+            if decision == Decision::AllowAlways && !p.interactive {
+                remember(app, &p.req);
             }
             allow_line(&p.cli_id, updated_input.unwrap_or(p.req.input.clone()))
         }
         Decision::Deny => deny_line(
             &p.cli_id,
-            custom_deny.as_deref().unwrap_or("User denied in Clerse"),
+            match (&custom_deny, p.req.kind) {
+                (Some(m), _) => m,
+                (None, ToolKind::Question) => "The user declined to answer",
+                (None, _) => "User denied in Clerse",
+            },
         ),
-        Decision::Defer => deny_line(&p.cli_id, "Deferred (not supported in v0)"),
+        Decision::Defer => deny_line(&p.cli_id, "The user put this off: go on without it for now"),
     };
     let reason = match (outcome, decision) {
         (PermissionOutcome::TimedOut, _) => "timed out".to_owned(),
         (_, Decision::Allow) => "allowed".to_owned(),
         (_, Decision::AllowAlways) => "allowed always".to_owned(),
-        (_, Decision::Deny) => custom_deny.unwrap_or_else(|| "denied".to_owned()),
+        (_, Decision::Deny) => custom_deny.clone().unwrap_or_else(|| "denied".to_owned()),
         (_, Decision::Defer) => "deferred".to_owned(),
     };
     let now = now_ms();
     // The turn hears first, so its node shows the outcome before the CLI's tool_result lands.
-    notify_turn(&p.turn, p.req.tool_use_id.clone(), outcome, now);
+    let message = custom_deny.filter(|_| outcome == PermissionOutcome::Denied);
+    let tool = p.req.tool_use_id.clone();
+    notify_turn(&p.turn, tool, outcome, now, message.clone());
     let out = if tell_cli {
         // Err means the process already exited; nothing left to tell it.
         let _ = p.stdin.send(line);
@@ -439,16 +447,21 @@ fn resolve(
             tool_use_id: p.req.tool_use_id,
             outcome: Some(outcome),
             resolved_at: Some(now),
+            message,
         },
     );
     out
 }
 
-/// Store "allow always" for `tool` in `project` and tell every client, unless a rule already
+/// Store "allow always" for what `req` asked and tell every client, unless a rule already
 /// covers it. A store error is logged: the answer itself (allow) still goes out.
-fn remember(app: &App, project: ProjectId, tool: &str) {
+fn remember(app: &App, req: &PermissionRequest) {
     let _order = app.perms.rule_changes();
-    match app.store.add_allow_rule(project, tool, now_ms()) {
+    let tool = &req.tool_name;
+    match app
+        .store
+        .add_allow_rule(req.project_id, req.driver, tool, req.kind, now_ms())
+    {
         Ok(true) => rules_changed(app),
         Ok(false) => {}
         Err(e) => eprintln!("clerse-daemon: could not remember {tool} as always allowed: {e}"),
@@ -514,6 +527,7 @@ fn notify_turn(
     tool_use_id: Option<String>,
     outcome: PermissionOutcome,
     resolved_at: i64,
+    message: Option<String>,
 ) {
     if let Some(tool_use_id) = tool_use_id {
         // Err: the turn is over; its end-of-turn sweep already marked the tool cancelled.
@@ -521,6 +535,7 @@ fn notify_turn(
             tool_use_id,
             outcome,
             resolved_at,
+            message,
         });
     }
 }
@@ -549,6 +564,7 @@ pub fn cancel_node(app: &Arc<App>, node_id: NodeId, reason: &str) {
                 tool_use_id: p.req.tool_use_id,
                 outcome: Some(PermissionOutcome::Cancelled),
                 resolved_at: Some(now_ms()),
+                message: None,
             },
         );
     }
@@ -653,9 +669,11 @@ mod tests {
 
     fn bash_ask(request_id: &str, mode: PermissionMode) -> Ask {
         Ask {
+            driver: Driver::Claude,
             request_id: request_id.into(),
             tool_use_id: Some(format!("tu_{request_id}")),
             tool_name: "Bash".into(),
+            kind: ToolKind::Command,
             input: json!({"command": "ls"}),
             description: None,
             decision_reason: None,
@@ -685,9 +703,9 @@ mod tests {
             asst,
             stdin_tx,
             turn_tx,
-            bash_ask("r1", PermissionMode::Ask),
+            bash_ask("r1", PermissionMode::Auto),
         );
-        let pub1 = format!("{asst}:r1");
+        let pub1 = app.perms.pending()[0].request_id.clone();
         on_timeout_expired(&app, asst, &pub1);
         tokio::time::timeout(Duration::from_millis(100), slot.notified())
             .await
@@ -712,9 +730,9 @@ mod tests {
             asst,
             stdin_tx,
             turn_tx,
-            bash_ask("r2", PermissionMode::Ask),
+            bash_ask("r2", PermissionMode::Auto),
         );
-        let pub2 = format!("{asst}:r2");
+        let pub2 = app.perms.pending()[0].request_id.clone();
         on_timeout_expired(&app, asst, &pub2);
         let line = stdin_rx
             .try_recv()
@@ -730,55 +748,8 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn allow_always_in_plan_turn_allows_once_without_persisting_a_rule() {
-        let (_dir, app, pid, _root, asst) = test_app();
-        let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (turn_tx, mut turn_rx) = tokio::sync::mpsc::unbounded_channel();
-        on_request(
-            &app,
-            pid,
-            asst,
-            stdin_tx,
-            turn_tx,
-            bash_ask("p1", PermissionMode::Plan),
-        );
-        let pub1 = format!("{asst}:p1");
-        assert_eq!(app.perms.pending()[0].mode, PermissionMode::Plan);
-
-        respond(&app, &pub1, Decision::AllowAlways, None, None).unwrap();
-        let line = stdin_rx.try_recv().expect("request itself is allowed");
-        assert!(line.contains("\"behavior\":\"allow\""), "{line}");
-        assert_eq!(
-            turn_rx.try_recv().unwrap().outcome,
-            PermissionOutcome::Allowed
-        );
-        assert!(
-            app.store.allow_rules().unwrap().is_empty(),
-            "allow_always in a plan turn must not persist a rule"
-        );
-
-        // A later normal turn in the same project must still prompt.
-        let (stdin_tx2, mut stdin_rx2) = tokio::sync::mpsc::unbounded_channel();
-        let (turn_tx2, _turn_rx2) = tokio::sync::mpsc::unbounded_channel();
-        on_request(
-            &app,
-            pid,
-            asst,
-            stdin_tx2,
-            turn_tx2,
-            bash_ask("a1", PermissionMode::Ask),
-        );
-        assert!(
-            stdin_rx2.try_recv().is_err(),
-            "normal turn must not auto-allow from plan-turn allow_always"
-        );
-        assert_eq!(app.perms.pending().len(), 1);
-        assert_eq!(app.perms.pending()[0].mode, PermissionMode::Ask);
-    }
-
-    /// C23d Invariant 6: under Auto or Bypass, any `control_request` the CLI still sends goes
-    /// through the permission bridge exactly as in Ask — never auto-answered by the daemon.
+    /// In either mode a `control_request` the CLI sends goes through the permission bridge, never
+    /// answered by the daemon for the user.
     #[tokio::test]
     async fn auto_and_bypass_control_requests_go_through_the_bridge() {
         let (_dir, app, pid, _root, asst) = test_app();
@@ -808,7 +779,7 @@ mod tests {
                 other => panic!("expected ControlRequest, got {other:?}"),
             }
 
-            let pub_id = format!("{asst}:{req_id}");
+            let pub_id = pending[0].request_id.clone();
             respond(&app, &pub_id, Decision::Deny, None, None).unwrap();
             let line = stdin_rx
                 .try_recv()

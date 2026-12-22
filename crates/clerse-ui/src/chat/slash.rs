@@ -22,7 +22,7 @@ use gpui::{Bounds, SharedString};
 /// Commands that only work in Claude's terminal UI (the artifact's `SLASH_NA`). The CLI's own
 /// `terminal_only` flags add to these; a name here is never a pass-through row even when the CLI
 /// lists it as an ordinary command (it lists `config` and `mcp`, which need its TUI).
-pub const TERMINAL_ONLY: [&str; 13] = [
+pub const TERMINAL_ONLY: [&str; 14] = [
     "login",
     "logout",
     "memory",
@@ -30,6 +30,7 @@ pub const TERMINAL_ONLY: [&str; 13] = [
     "doctor",
     "mcp",
     "permissions",
+    "plan",
     "resume",
     "hooks",
     "ide",
@@ -54,17 +55,15 @@ pub enum Native {
     Clear,
     Model,
     Effort,
-    Plan,
     Context,
     Usage,
 }
 
 impl Native {
     /// The shortcuts listed after the chat's own commands (`/clear` is listed first).
-    const AFTER: [Native; 5] = [
+    const AFTER: [Native; 4] = [
         Native::Model,
         Native::Effort,
-        Native::Plan,
         Native::Context,
         Native::Usage,
     ];
@@ -74,7 +73,6 @@ impl Native {
             Native::Clear => "clear",
             Native::Model => "model",
             Native::Effort => "effort",
-            Native::Plan => "plan",
             Native::Context => "context",
             Native::Usage => "usage",
         }
@@ -86,7 +84,6 @@ impl Native {
             Native::Clear => "clears this chat, fresh session",
             Native::Model => "opens the model picker",
             Native::Effort => "opens the effort picker",
-            Native::Plan => "switches Plan mode",
             Native::Context => "opens context",
             Native::Usage => "opens Settings › Usage",
         }
@@ -254,8 +251,8 @@ pub fn not_supported(name: &str) -> String {
     format!("/{name} is not supported in Clerse (it only works in the terminal)")
 }
 
-/// What the list box says for `/clear`, `/plan` or ctrl-l on an empty project's "New chat": the
-/// chat (its window, mode and session) starts with its first message.
+/// What the list box says for `/clear` on an empty project's "New chat": the chat (its window and
+/// session) starts with its first message.
 pub const SEND_FIRST: &str = "send a message first: the chat starts with it";
 
 /// What the list box says when the daemon refused `/clear` because a turn is running.
@@ -737,7 +734,7 @@ mod tests {
         m.shown.iter().map(|s| s.row.name.as_str()).collect()
     }
 
-    const NATIVES: [&str; 5] = ["model", "effort", "plan", "context", "usage"];
+    const NATIVES: [&str; 4] = ["model", "effort", "context", "usage"];
 
     #[test]
     fn before_any_process_the_list_is_clear_compact_the_shortcuts_then_terminal_only() {
@@ -747,9 +744,9 @@ mod tests {
         want.extend(TERMINAL_ONLY);
         assert_eq!(names(&rows), want);
         assert_eq!(rows[1].note, "sent to Claude");
-        assert_eq!(rows[6].note, "opens Settings › Usage");
+        assert_eq!(rows[5].note, "opens Settings › Usage");
         assert!(
-            rows[7..]
+            rows[6..]
                 .iter()
                 .all(|r| r.kind == RowKind::TerminalOnly && r.note == "not supported in Clerse")
         );
@@ -871,7 +868,7 @@ mod tests {
     #[test]
     fn enter_on_a_whole_command_runs_natives_explains_terminal_only_and_sends_the_rest() {
         let rows = slash_rows(&[cmd("simplify")]);
-        assert_eq!(run("/plan", &rows), Run::Native(Native::Plan));
+        assert_eq!(run("/model", &rows), Run::Native(Native::Model));
         assert_eq!(run("  /usage ", &rows), Run::Native(Native::Usage));
         assert_eq!(
             run("/vim", &rows),
@@ -879,14 +876,14 @@ mod tests {
                 "/vim is not supported in Clerse (it only works in the terminal)".into()
             )
         );
-        for sent in ["/foo", "/simplify", "/cost", "/plan now", "plan", "/", ""] {
+        for sent in ["/foo", "/simplify", "/cost", "/model now", "model", "/", ""] {
             assert_eq!(run(sent, &rows), Run::Send, "{sent:?}");
         }
         // Through the menu: the list is shut, so Enter is `slashRun`'s.
         let mut m = SlashMenu::default();
         assert_eq!(
-            m.key("enter", "/plan", &rows),
-            Some(Outcome::Native(Native::Plan))
+            m.key("enter", "/model", &rows),
+            Some(Outcome::Native(Native::Model))
         );
         assert_eq!(m.key("enter", "/foo", &rows), None);
         // "/vim" typed opens the list on its row; Esc shuts it, then Enter explains.
@@ -962,8 +959,8 @@ mod tests {
         );
         assert!(!m.is_open());
         // A picked shortcut runs; a picked terminal-only row explains.
-        m.update("/pl", 3, &rows);
-        assert_eq!(m.pick(0, "/pl", &rows), Outcome::Native(Native::Plan));
+        m.update("/mo", 3, &rows);
+        assert_eq!(m.pick(0, "/mo", &rows), Outcome::Native(Native::Model));
         assert!(!m.shows());
         m.update("/vi", 3, &rows);
         assert_eq!(m.key("enter", "/vi", &rows), Some(Outcome::Handled));

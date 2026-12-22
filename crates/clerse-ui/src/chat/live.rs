@@ -322,6 +322,7 @@ mod tests {
             role,
             status,
             content: NodeContent::default(),
+            account_id: 1,
             claude_session_id: None,
             x: 0.,
             y: 0.,
@@ -391,6 +392,7 @@ mod tests {
                 node_id: 2,
                 id: "bad".into(),
                 name: "Bash".into(),
+                kind: crate::fixtures::kind_of("Bash"),
                 input: json!({"command": "false"}),
                 started_at: None,
                 text_offset: None,
@@ -401,7 +403,7 @@ mod tests {
                 content: "Exit code 1".into(),
                 is_error: true,
                 finished_at: None,
-                patch: vec![],
+                files: vec![],
             },
         ] {
             l.on_incoming(Incoming::Msg(Box::new(ServerMsg::Event(Box::new(ev)))));

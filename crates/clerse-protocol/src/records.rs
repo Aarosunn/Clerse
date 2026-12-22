@@ -1,8 +1,8 @@
 //! Records and small shared types: what the daemon stores and both sides pass around.
 
+use crate::accounts::{Driver, first_account};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 pub type ProjectId = i64;
 pub type CollectionId = i64;
@@ -10,6 +10,7 @@ pub type NodeId = i64;
 pub type AttachmentId = i64;
 pub type AsideId = i64;
 pub type ViewId = i64;
+pub type AccountId = i64;
 
 /// Who wrote a title or description. The owner's text is never replaced by the agent's.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,7 +134,10 @@ pub struct Node {
     pub role: Role,
     pub status: NodeStatus,
     pub content: NodeContent,
-    /// Session id `claude` reported for this assistant turn; children resume from it.
+    /// The account that ran the turn (a user node: that was asked).
+    #[serde(default = "first_account")]
+    pub account_id: AccountId,
+    /// The CLI's session id for this assistant turn, in that account; children resume from it.
     pub claude_session_id: Option<String>,
     /// Reserved for manual positioning; v0 clients auto-layout and ignore these.
     pub x: f64,
@@ -150,6 +154,9 @@ pub struct NodeContent {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolCall>,
+    /// Assistant node: what the model thought, in the order it did (`capabilities.thinking`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thinking: Vec<Thinking>,
     /// Cost of THIS turn in USD: the CLI's `total_cost_usd` (cumulative per session, and a resumed
     /// session inherits its source's total) minus the total last seen for the source session.
     /// Rows written before the per-turn fix hold the cumulative total here.
@@ -180,18 +187,30 @@ pub struct NodeContent {
     /// HTTP status the CLI reported for a failed API call, for example 529.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_status: Option<u16>,
-    /// User node only: the sent user node this one asks again (retry, or edit-and-resend).
-    /// Set by `turn.resend`; absent on ordinary messages and deliberate forks.
+    /// User node only: this is a retry or an edit of a message, and here is the first attempt at
+    /// it (never another retry). Set by `turn.resend`; absent on the first attempt itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resend_of: Option<NodeId>,
+    /// User node only: another attempt at the same message stands in its place (ADR 0024). It and
+    /// what follows it are out of the window's line until `turn.restore`. Exactly one attempt at
+    /// a message is not replaced.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replaced: bool,
+    /// Head of a branch only: the message (its first attempt) it was made at, so that is one more
+    /// version of it. Absent on a branch made at the end of a chat, before anything followed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_of: Option<NodeId>,
     /// User node only: the effort level the turn asked for (`TurnOptions.effort`); absent when the
     /// client sent none. `model` on a user node likewise holds the model asked for, on an
     /// assistant node the model the CLI reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<Effort>,
-    /// User node only: the permission mode the turn ran in; absent when the turn ran in the
-    /// default `ask` mode without an explicit per-turn override.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// User node only: the permission mode the turn ran in; absent on a draft.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "some_mode"
+    )]
     pub permission_mode: Option<PermissionMode>,
     /// Assistant node: the CLI could not resume the parent's session ("No conversation found"), so
     /// the daemon ran the turn again once without `--resume`, replaying the history as text.
@@ -302,6 +321,9 @@ pub struct Aside {
     #[serde(default)]
     pub node_id: Option<NodeId>,
     pub question: String,
+    /// The account it was asked on: the one of the chat's last turn.
+    #[serde(default = "first_account")]
+    pub account_id: AccountId,
     /// `streaming`, `done` or `error` (never `draft`).
     pub status: NodeStatus,
     /// `text` = the answer; also `tools`, `cost_usd`, `model`, `error`, `end`.
@@ -626,86 +648,60 @@ pub enum ViewState {
     Unknown,
 }
 
-/// The CLI's `--effort` levels, in its own words.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Effort {
-    Low,
-    Medium,
-    High,
-    Xhigh,
-    Max,
-}
-
-impl Effort {
-    /// The value `claude --effort` takes.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Effort::Low => "low",
-            Effort::Medium => "medium",
-            Effort::High => "high",
-            Effort::Xhigh => "xhigh",
-            Effort::Max => "max",
-        }
-    }
-}
-
-/// How tool approvals work for a chat or branch window (ADR 0013). A closed list on purpose:
-/// no client string ever reaches `--permission-mode`, and `acceptEdits`, `dontAsk`, and
-/// `--dangerously-skip-permissions` are never representable.
+/// How tool approvals work for a chat or branch window (ADR 0023). A closed list on purpose:
+/// no client string ever reaches a CLI's flag, and `acceptEdits`, `dontAsk` and
+/// `--dangerously-skip-permissions` are never representable. `chat.set_mode` takes these two words
+/// only; where a client reads a mode, one it does not know (a newer daemon's) reads as `auto`,
+/// never as `bypass`.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionMode {
-    /// Every tool the user's own allow rules do not cover asks through the bridge (CLI `manual`).
-    /// The default for every new chat, branch, fork, retry, edit, and btw-branch.
+    /// The CLI approves safe actions itself; risky ones ask through the bridge. The default of
+    /// every new chat.
     #[default]
-    Ask,
-    /// The CLI's own classifier approves safe actions without asking the bridge; unsafe actions
-    /// still ask through the bridge (CLI `auto`). Only reaches the CLI from an explicit user pick
-    /// for that window (`chat.set_mode`).
     Auto,
-    /// The CLI plans (CLI `plan`). Recorded (`dev/fixtures/claude/plan.ndjson`): it runs no project
-    /// tools, but writes its own plan file under `~/.claude/plans/` without any permission
-    /// request (no card, no `permission` on that tool row), and the plan comes back as reply
-    /// text, not as an `ExitPlanMode` request.
-    Plan,
-    /// The CLI skips permission prompts (CLI `bypassPermissions`). Any `control_request` the CLI
-    /// still sends goes through the permission bridge normally. Only reaches the CLI from an
-    /// explicit user pick for that window (`chat.set_mode`).
+    /// The CLI skips its permission prompts; a request it still sends goes through the bridge like
+    /// any other. Only from the user's pick for that window (`chat.set_mode`) or for the chat a
+    /// new branch was made from; an agent never gets it from its parent (ADR 0023).
     Bypass,
 }
 
-impl PermissionMode {
-    /// The value `claude --permission-mode` takes.
-    pub fn cli_flag(self) -> &'static str {
-        match self {
-            PermissionMode::Ask => "manual",
-            PermissionMode::Auto => "auto",
-            PermissionMode::Plan => "plan",
-            PermissionMode::Bypass => "bypassPermissions",
-        }
-    }
+/// Reads a mode; one this build does not know is the default, `auto`.
+pub(crate) fn mode_or_auto<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<PermissionMode, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
+}
 
-    pub fn is_ask(&self) -> bool {
-        *self == PermissionMode::Ask
-    }
+/// [`mode_or_auto`] for an optional mode.
+fn some_mode<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PermissionMode>, D::Error> {
+    let v = Option::<Value>::deserialize(d)?;
+    Ok(v.map(|v| serde_json::from_value(v).unwrap_or_default()))
+}
+
+/// Reads a list of modes, leaving out the ones this build does not know.
+pub(crate) fn known_modes<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<PermissionMode>, D::Error> {
+    let all = Vec::<Value>::deserialize(d)?;
+    Ok((all.into_iter())
+        .filter_map(|v| serde_json::from_value(v).ok())
+        .collect())
 }
 
 /// What the user chose for one turn. Every field is optional: a client that sends none gets the
 /// old behaviour. Sits flat beside `node_id` and `prompt` in `turn.send`'s params.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct TurnOptions {
+    /// Who runs the turn. Absent = the account the chat last used, else [`FIRST_ACCOUNT`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<AccountId>,
     /// Model alias or full name for this turn. Overrides the `global/model` setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// Passed as `--effort`; absent = the CLI and the user's own settings decide.
+    /// One of the model's [`Model::efforts`]; absent = the CLI and the user's own settings decide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<Effort>,
-    /// Legacy per-turn override (ADR 0006 -> ADR 0013): only `ask` or `plan` is accepted on
-    /// `turn.send`. `auto` and `bypass` are rejected (`bad_request`); they may only be selected
-    /// for a window via `chat.set_mode`. When absent, the turn uses its window's stored mode.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub permission_mode: Option<PermissionMode>,
+    pub effort: Option<String>,
 }
 
 /// Why a turn ended. `content.error` keeps human-readable text for display only.
@@ -740,10 +736,62 @@ pub enum EndReason {
     Unknown,
 }
 
+/// One stretch of thinking in a reply, and where it falls: after the first `text_offset` bytes of
+/// `NodeContent.text` and the first `tools_before` tool calls.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+pub struct Thinking {
+    /// As the CLI gives it: for some models a summary, never the full reasoning.
+    pub text: String,
+    #[serde(default)]
+    pub text_offset: u32,
+    #[serde(default)]
+    pub tools_before: u32,
+    /// Unix ms (daemon clock): its first words.
+    pub started_at: i64,
+    /// Unix ms (daemon clock): the reply went on, or the turn ended. Absent while it thinks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<i64>,
+}
+
+/// What a tool does, whatever its CLI calls it: a client groups, words and draws a call by this,
+/// never by its name. A kind also promises where `ToolCall::input` holds what a client shows
+/// (a driver whose CLI names them otherwise puts them there): PROTOCOL.md, "ToolCall".
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolKind {
+    /// Runs a shell command.
+    Command,
+    /// Changes files.
+    Edit,
+    /// Reads a file.
+    Read,
+    /// Looks for files or text in them.
+    Search,
+    /// Reads or searches the web.
+    Web,
+    /// Starts an agent.
+    Agent,
+    /// Asks the user.
+    Question,
+    /// Anything else, a user's MCP tools included, and a kind this build does not know.
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+impl ToolKind {
+    fn is_other(&self) -> bool {
+        *self == ToolKind::Other
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct ToolCall {
     pub id: String,
+    /// The CLI's own name for the tool: to show, not to branch on.
     pub name: String,
+    #[serde(default, skip_serializing_if = "ToolKind::is_other")]
+    pub kind: ToolKind,
     pub input: Value,
     /// Tool output, truncated by the daemon. `None` while running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -761,16 +809,46 @@ pub struct ToolCall {
     /// Claude allow rules covered it), and for rows older than the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<ToolPermission>,
-    /// An edit's hunks with their places in the file, from the CLI's `structuredPatch`. Empty for
-    /// other tools, a new file, a failed edit, and a patch too large to keep.
+    /// The files an edit changed, once it did. Empty for other tools, while it runs, for a failed
+    /// edit, and when the CLI does not say.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub patch: Vec<PatchHunk>,
+    pub files: Vec<FilePatch>,
     /// Where the call falls in the reply: the length of `NodeContent.text` in UTF-8 bytes when the
     /// `tool_use` arrived. The text before it was written before the call, the rest after. Calls
     /// are stored in the order they arrived, so it never goes down along `NodeContent.tools`.
     /// `None` on rows older than the field: the order is unknown and clients draw the text first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_offset: Option<u32>,
+}
+
+/// What an edit did to one file.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+pub struct FilePatch {
+    /// As the CLI gives it: absolute, or relative to the workspace's folder.
+    pub path: String,
+    #[serde(default, skip_serializing_if = "FileChange::is_edited")]
+    pub change: FileChange,
+    /// Empty when the CLI gives none (Claude: a new file) or they are too large to keep.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hunks: Vec<PatchHunk>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FileChange {
+    #[default]
+    Edited,
+    Added,
+    Deleted,
+    /// A value this build does not know (a newer daemon).
+    #[serde(other)]
+    Unknown,
+}
+
+impl FileChange {
+    fn is_edited(&self) -> bool {
+        *self == FileChange::Edited
+    }
 }
 
 /// One hunk of an edit.
@@ -791,8 +869,10 @@ pub enum PermissionOutcome {
     Pending,
     /// `allow`, `allow_always`, or auto-allowed from "allow always" memory.
     Allowed,
-    /// `deny`, or `defer` (v0 treats it as deny).
+    /// `deny`.
     Denied,
+    /// `defer`: for the CLI a deny, for the user "not now".
+    Deferred,
     /// The deadline denied it.
     TimedOut,
     /// The turn ended or was stopped first.
@@ -810,16 +890,26 @@ pub struct ToolPermission {
     /// Unix ms: when it was answered. `None` while pending.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_at: Option<i64>,
+    /// What the user wrote with a deny (`permission.respond`'s `message`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
-/// A pending tool approval. `AskUserQuestion` arrives here too: `input.questions`
+/// A pending tool approval. A question arrives here too (`kind` `question`): `input.questions`
 /// holds the questions; answer with `allow` + `updated_input` carrying `answers`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct PermissionRequest {
+    /// The daemon's own id, `"<node_id>:<n>"`: opaque, and no CLI's.
     pub request_id: String,
     pub project_id: ProjectId,
     pub node_id: NodeId,
+    /// The CLI that asks: `tool_name` is its name for the tool.
+    #[serde(default)]
+    pub driver: Driver,
+    /// The CLI's own name for the tool: to show, not to branch on.
     pub tool_name: String,
+    #[serde(default, skip_serializing_if = "ToolKind::is_other")]
+    pub kind: ToolKind,
     pub input: Value,
     /// The `ToolCall.id` this request is for, when the CLI said (links the card to the tool row).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -834,9 +924,8 @@ pub struct PermissionRequest {
     pub requested_at: Option<i64>,
     /// Unix milliseconds; the daemon denies automatically after this.
     pub deadline_ms: i64,
-    /// The permission mode of the turn that raised this request (ADR 0013). Omitted when `ask`;
-    /// defaults to `ask` for rows stored before this field existed.
-    #[serde(default, skip_serializing_if = "PermissionMode::is_ask")]
+    /// The permission mode of the turn that asks.
+    #[serde(default, deserialize_with = "mode_or_auto")]
     pub mode: PermissionMode,
 }
 
@@ -884,35 +973,15 @@ pub type AllowRuleId = i64;
 pub struct AllowRule {
     pub id: AllowRuleId,
     pub project_id: ProjectId,
+    /// The CLI the tool belongs to: the same name in another CLI is another tool.
+    #[serde(default)]
+    pub driver: Driver,
     /// The whole tool, as the CLI names it ("Bash", "Edit", "mcp__x__y").
     pub tool: String,
+    #[serde(default, skip_serializing_if = "ToolKind::is_other")]
+    pub kind: ToolKind,
     /// Unix ms: when the answer was given.
     pub created_at: i64,
-}
-
-/// The `global` setting key holding the latest [`ClaudeUsage`] report (`settings.get`).
-pub const USAGE_CLAUDE_KEY: &str = "usage.claude";
-
-/// One rate-limit window from Claude's `rate_limit_event` (`unifiedWindows`).
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct UsageWindow {
-    /// 0.0–1.0 fraction reported by the CLI.
-    pub utilization: f64,
-    /// Unix ms, UTC: when this window resets (converted from the CLI's unix-seconds `resetsAt`).
-    pub resets_at: i64,
-    /// `"allowed"`, `"allowed_warning"`, `"rejected"`, or any other value the CLI sends.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub status: String,
-}
-
-/// Latest Claude Code plan usage (`settings.get global/usage.claude`, `Event::UsageUpdated`).
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
-pub struct ClaudeUsage {
-    /// Latest entry per window key (`"five_hour"`, `"seven_day"`, ...).
-    #[serde(default)]
-    pub windows: BTreeMap<String, UsageWindow>,
-    /// Unix ms, UTC (daemon clock): when the last `rate_limit_event` arrived.
-    pub received_at: i64,
 }
 
 /// Per-turn token counts persisted on an assistant node from Claude's `result.usage`.
@@ -1022,7 +1091,12 @@ pub struct CostModel {
 /// Aggregated API-equivalent spend returned by `usage.cost` over the requested local-day window.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct CostReport {
+    /// What the turns with a known cost add up to.
     pub total_usd: f64,
+    /// Turns and btws in the window whose cost is unknown (their `cost_usd` is absent): the CLI
+    /// gives none, or the turn ended before it said. `total_usd` is short by them.
+    #[serde(default)]
+    pub turns_without_cost: u32,
     /// One entry per local day in the window, oldest first (`days.len() == requested days`).
     #[serde(default)]
     pub days: Vec<CostDay>,
@@ -1080,8 +1154,9 @@ pub struct ContextUsage {
     pub max_tokens: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_compact_threshold: Option<u64>,
-    /// In the CLI's order; a client sorts.
-    pub categories: Vec<ContextCategory>,
+    /// In the CLI's order; a client sorts. `None`: the CLI gives totals only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Vec<ContextCategory>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -1233,6 +1308,7 @@ mod tests {
             role: Role::User,
             status: NodeStatus::Done,
             content: NodeContent::default(),
+            account_id: 1,
             claude_session_id: None,
             x: 0.0,
             y: 0.0,

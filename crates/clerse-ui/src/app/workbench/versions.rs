@@ -1,6 +1,6 @@
 //! Versions of a message (M52, M20, M21, M22, M23): folding a branch onto its message's switcher,
 //! pulling a version out of it, and the pointer drags that do it. The model of what is where is
-//! `derive::docked`; the calls are `Model::dock_branch`, `promote_attempt` and `reply_to_note`.
+//! `derive::docked`; the calls are `Model::dock_branch` and `reply_to_note`.
 
 use super::*;
 use crate::canvas::drag::at_pointer;
@@ -60,13 +60,6 @@ pub(crate) fn travelled(from: Point<Pixels>, to: Point<Pixels>) -> bool {
 }
 
 impl Workbench {
-    /// The window's turn runs (a version cannot be pulled out of an answer in progress).
-    fn running_win(&self, win: WinId) -> bool {
-        (self.scene.windows.iter())
-            .find(|w| w.id == win)
-            .is_some_and(|w| w.turn_time.is_some())
-    }
-
     /// The node a pill or a message of item `item` stands for.
     fn version_node(&self, win: WinId, item: usize) -> Option<clerse_protocol::NodeId> {
         let l = self.live_ref()?;
@@ -111,33 +104,19 @@ impl Workbench {
     }
 
     /// Pull the version shown on item `item` of `win` out of its switcher: a docked branch opens
-    /// as a tile, an attempt becomes a branch of its own (`branch.promote`).
+    /// as a tile, the chat's own line stays.
     pub(crate) fn pull_version(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
-        let running = self.running_win(win);
         let Some(user) = self.version_node(win, item) else {
             return;
         };
         let Some(l) = self.live_mut() else {
             return;
         };
-        let pull = pull_out(
-            &l.model.nodes,
-            &l.ui.fork_heads,
-            &l.docks,
-            &l.ui.dock_pick,
-            user,
-        );
+        let pull = pull_out(&l.model.nodes, &l.docks, &l.ui.dock_pick, user);
         match pull {
             Pull::Undock { head, on } => return self.undock_version(head, on, cx),
-            Pull::Promote(node) if !running => {
-                let calls = l.model.promote_attempt(node);
-                l.send_all(calls);
-            }
-            Pull::Promote(_) => {
-                l.model.status = "pull a version out once this answer finishes".into();
-            }
             Pull::OnlyVersion => {
-                l.model.status = "this is the message's only version: it stays in the chat; retry or edit it first".into();
+                l.model.status = "this is the chat's own version of the message: it stays in the chat; branch from it for another".into();
             }
         }
         l.dirty = true;

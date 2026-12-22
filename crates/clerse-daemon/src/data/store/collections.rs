@@ -1,4 +1,4 @@
-//! Collections (migration 0018): the Hub's named, ordered groups of workspaces.
+//! Collections: the Hub's named, ordered groups of workspaces.
 //!
 //! The Inbox ([`INBOX`]) is row 1: always first, never deleted or moved. `sort_order` orders
 //! every row, deleted ones too, as 0, 1, 2 ... with no gaps; a collection's `position` (its list

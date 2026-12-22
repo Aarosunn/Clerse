@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end run of the UI against the real daemon driving clerse-fake-claude (no quota):
 #   add project -> prompt typed in the composer, Enter sends -> permission card -> y -> the mode pill
-#   cycles -> `/` opens the composer's list, /plan runs and runs again -> b opens a branch draft, a
+#   switches -> `/` opens the composer's list, /model runs -> b opens a branch draft, a
 #   second prompt makes the branch a tile in the chat's section -> the pointer drags the gutter between
 #   chat and branch (the saved section keeps the chat's width) -> kill and restart the daemon -> the
 #   tree and the section come back -> o opens a View in the section's Views window -> the Views tab is
@@ -33,7 +33,7 @@
 # lock and $50 check, capped claude; run directly it refuses): the same flow with the real claude (haiku).
 # Steps that rest on the fake's fixed reply are adapted: the prompts say which tools to
 # use (Write, so a card appears; the task tools, so a plan is made), each real turn is waited out, titles
-# derived from those longer prompts are replaced by the fake run's (the pointer spots depend on them), /plan
+# derived from those longer prompts are replaced by the fake run's (the pointer spots depend on them), /model
 # is typed whole, the fake's argv log check becomes a new-session-id check, and the stages whose pointer spots
 # or asserted text come from fixture replies (subagent strip, retry / attempts, hide a reply) are skipped and
 # named in <out>/skipped.txt. The default (E2E_REAL unset) is unchanged.
@@ -69,14 +69,14 @@ fi
 skipped() { echo "$*" >>"$out/skipped.txt"; echo "e2e.sh: skipped with the real claude: $*" >&2; }
 [ -z "$real" ] || : >"$out/skipped.txt"
 p_hello=hello p_second=second p_plan=plan p_third=third p_fourth=fourth
-slash_plan=pl # the real CLI lists skills that start with `pl`, above /plan (list order), so type it whole
+slash_model=mo # the real CLI may list skills that start with `mo`, above /model (list order), so type it whole
 if [ -n "$real" ]; then
   p_hello="Use the Write tool to create note.txt containing the word hello, then say done."
   p_second="Use the Write tool to create second.txt containing the word two, then say done."
   p_plan="Call TaskCreate three times for tasks a, b and c, mark each completed with TaskUpdate, then say done."
   p_third="Reply with the single word third and use no tools."
   p_fourth="Reply with the single word fourth and use no tools."
-  slash_plan=plan
+  slash_model=model
 fi
 export FAKE_CLAUDE_DELAY_MS=${FAKE_CLAUDE_DELAY_MS:-40}
 export FAKE_CLAUDE_LOG=$work/fake.log
@@ -211,44 +211,41 @@ real_idle
   fail "real claude: note.txt was not written by the allowed Write: $(ls "$work/project")"
 sleep 2
 shot allowed                                      # card gone, turn done; the replayed deny.ndjson still reads "denied"
-# The mode pill in the chat's head (C23u, ADR 0013): clicks cycle ask -> auto -> plan -> bypass and the
-# daemon stores each (chat.get_mode); the pill shows the stored mode. A branch starts in ask.
+# The mode pill in the chat's head (C23u, ADR 0023): a click switches auto and bypass and the daemon
+# stores each (chat.get_mode); the pill shows the stored mode. A branch keeps its chat's.
 chat0=$(q node.list '{"project_id":1}' | jq '[.[] | select(.parent_id == null)][0].id')
 retitle "$chat0" hello
 mode_of() { q chat.get_mode "{\"node_id\":$1}" | jq -r .mode; }
 mode_is() { [ "$(mode_of "$1")" = "$2" ]; }
-[ "$(mode_of "$chat0")" = ask ] || fail "mode pill: a new chat did not start in ask: $(mode_of "$chat0")"
+[ "$(mode_of "$chat0")" = auto ] || fail "mode pill: a new chat did not start in auto: $(mode_of "$chat0")"
 pointer_start
-for m in auto plan bypass; do
-  pointer_click 1111 141                          # the pill, left of the head's controls (the right end of the pill, which grows to the left)
-  until_ok 5 mode_is "$chat0" "$m" || fail "mode pill: the click did not store $m (pill at 1111,141?): $(mode_of "$chat0")"
-  sleep 0.6                                       # the pill cycles from the mode the UI holds: let the answer/event reach it
-done
+pointer_click 1111 141                            # the pill, left of the head's controls (the right end of the pill, which grows to the left)
+until_ok 5 mode_is "$chat0" bypass || fail "mode pill: the click did not store bypass (pill at 1111,141?): $(mode_of "$chat0")"
+sleep 0.6                                         # the pill steps from the mode the UI holds: let the answer/event reach it
 pointer_hover 4 500
 sleep 1
 shot mode-bypass                                  # the brick pill: approvals off
-pointer_click 1111 141                            # bypass -> ask: the later steps run in ask again
-until_ok 5 mode_is "$chat0" ask || fail "mode pill: a fourth click did not come back to ask: $(mode_of "$chat0")"
+pointer_click 1111 141                            # bypass -> auto: the later steps run in auto again
+until_ok 5 mode_is "$chat0" auto || fail "mode pill: a second click did not come back to auto: $(mode_of "$chat0")"
 pointer_hover 4 500
-# The composer's `/` list (C20b): `/` opens it over the chat's composer; `/pl` + Enter runs the
-# lit /plan (chat.set_mode, nothing sent as a turn); typing /plan again puts the chat back in ask.
+# The composer's `/` list (C20b): `/` opens it over the chat's composer; `/mo` + Enter runs the
+# lit /model (its picker opens, nothing sent as a turn).
 keys -k Return -s 400 /
 sleep 1
 shot slash                                        # the / list over the chat's composer, /clear first
-keys "$slash_plan" -s 300 -k Return
-until_ok 5 mode_is "$chat0" plan || fail "slash: /pl + Enter did not store plan: $(mode_of "$chat0")"
-keys / -s 300 plan -s 300 -k Return
-until_ok 5 mode_is "$chat0" ask || fail "slash: /plan + Enter did not come back to ask: $(mode_of "$chat0")"
-keys -k Escape -s 300
+keys "$slash_model" -s 300 -k Return
+sleep 1
+shot slash-model                                  # the model picker, opened by /model
+keys -k Escape -s 300 -k Escape -s 300
 nodes_ok '[.[] | select(.role == "user")] | length == 1' ||
   fail "slash: a / command went out as a turn; nodes: $(nodes)"
 # Branch from the reply: the right hover radial and its New branch button are gone (the page hides them);
 # `b` on the cursor's reply opens the branch draft tile, and the node exists once its prompt is sent,
 # which the fork check below reads from node.list.
-# Fork isolation (ADR 0013, R-B3): the branch below is made from a Bypass parent and must still start in
-# ask and prompt. The pill clicks above already cover the UI path; the socket sets it here.
+# The branch below is made from a chat in Bypass and keeps that mode (ADR 0023); a request the CLI still
+# sends prompts all the same. The pill clicks above already cover the UI path; the socket sets it here.
 q chat.set_mode "{\"node_id\":$chat0,\"mode\":\"bypass\"}" >/dev/null
-until_ok 5 mode_is "$chat0" bypass || fail "fork isolation: could not put the chat in bypass: $(mode_of "$chat0")"
+until_ok 5 mode_is "$chat0" bypass || fail "branch mode: could not put the chat in bypass: $(mode_of "$chat0")"
 sleep 0.6                                         # let the mode event reach the UI before branching
 pointer_hover 422 520                             # the left zone first: btw history + Views (no btws or Views yet, so no counts)
 sleep 1
@@ -275,10 +272,11 @@ else
   until_ok 15 turn_ended_or_card || fail "the second prompt neither asked nor finished"
 fi
 branch0=$(q node.list '{"project_id":1}' | jq --arg t "$p_second" '[.[] | select(.role == "user" and .content.text == $t)][0].id')
-[ "$(mode_of "$branch0")" = ask ] || fail "fork isolation: a branch of a bypass chat did not start in ask: $(mode_of "$branch0")"
-mode_is "$chat0" bypass || fail "fork isolation: branching changed the parent's mode: $(mode_of "$chat0")"
-q chat.set_mode "{\"node_id\":$chat0,\"mode\":\"ask\"}" >/dev/null   # the later steps run in ask again
-until_ok 5 mode_is "$chat0" ask || fail "fork isolation: the chat did not come back to ask: $(mode_of "$chat0")"
+[ "$(mode_of "$branch0")" = bypass ] || fail "branch mode: a branch of a bypass chat is not in bypass: $(mode_of "$branch0")"
+q chat.set_mode "{\"node_id\":$chat0,\"mode\":\"auto\"}" >/dev/null   # the later steps run in auto again
+until_ok 5 mode_is "$chat0" auto || fail "branch mode: the chat did not come back to auto: $(mode_of "$chat0")"
+mode_is "$branch0" bypass || fail "branch mode: the chat's mode changed its branch's: $(mode_of "$branch0")"
+q chat.set_mode "{\"node_id\":$branch0,\"mode\":\"auto\"}" >/dev/null
 # Sections (C21-C23): the chat and its open branches are one tiled box, the branch a tile right of the chat.
 # Nothing about the box is saved until the owner arranges it: the first arrangement below saves it.
 none_saved() { q canvas.get '{"project_id":1}' | jq -e '(.sections // []) | length == 0' >/dev/null; }
@@ -868,15 +866,11 @@ agent_done() { agents_of | jq -e 'length == 1 and .[0].status == "done" and .[0]
 until_ok 30 agent_done || fail "agents: no finished subagent for chat 2 after the message; list: $(agents_of); nodes: $(nodes)"
 sleep 2
 shot agents                                       # chat 2 with its subagent strip above the head
-# Retry / edit attempts (C18, ADR 0016): the pointer on chat 2's last message ("agents") shows
-# retry / edit / copy under it (shot); retry asks it again: the daemon stores one sibling user node
-# with `resend_of` = that message and answers it. The window shows the new attempt in the old one's
-# place with the pill "2/2" under the message and no window opens for the old attempt (shot); the
-# pill's ‹ shows the first attempt and its answer again (shot), and sends nothing. (Pointer spots
-# are the message, its retry button and the pill's ‹ in the tidied shot's camera, whose fit takes in
-# chat 2's subagent strip: 13 px x 0.806 = 10.5 px lower than a fit without it. Tool rows now render
-# in turn order (before the final text), so the bottom-anchored list sits 10 px lower than when tools
-# came after the reply text.)
+# Retry (C18, ADR 0024): the pointer on chat 2's last message ("agents") shows retry / edit / copy /
+# branch under it (shot); retry asks it again: the daemon stores one sibling user node with
+# `resend_of` = that message and answers it. The window shows the new turn in the old one's place, no
+# window opens for the old one and no counter shows (shot); `turn.restore` of the old message brings
+# it back (shot). (Pointer spots are the message and its retry button in the tidied shot's camera.)
 agents_id=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text == "agents")][0].id')
 resent_once() { q node.list '{"project_id":1}' | jq -e --argjson a "$agents_id" '[.[] | select(.content.resend_of == $a)] | length == 1' >/dev/null; }
 # The message and the buttons under it are found on the screen: the thread is bottom-anchored, so where the
@@ -891,15 +885,17 @@ pointer_click $((agents_x - 45)) $((agents_y + 28))   # retry, the first of the 
 until_ok 15 resent_once || fail "attempts: retry did not resend \"agents\" (the buttons under the message at $agents_x,$agents_y); nodes: $(nodes)"
 until_ok 30 last_reply_done || fail "attempts: the new attempt's answer did not finish; nodes: $(nodes)"
 sleep 2
-shot retried                                      # the same window, the pill "2/2" under "agents", no new window
+shot retried                                      # the same window, the new turn in the old one's place
+stands() { q node.list '{"project_id":1}' | jq -e --argjson a "$1" '.[] | select(.id == $a) | (.content.replaced // false) | not' >/dev/null; }
+stands "$agents_id" && fail "attempts: the retry did not replace the first turn; nodes: $(nodes)"
 count=$(q node.list '{"project_id":1}' | jq length)
-word_spot 400x700+900+150 "agents" || fail "attempts: the retried \"agents\" message is not on the screen"
-pointer_click $((spot_x - 87)) "$spot_y"          # the pill's ‹ ("‹ 2/2 ›" stands left of the bubble, on its row; M18)
+q turn.restore "{\"node_id\":$agents_id}" >/dev/null
+until_ok 5 stands "$agents_id" || fail "attempts: turn.restore did not bring the first turn back; nodes: $(nodes)"
 sleep 1
 park
 sleep 0.5
-shot first-attempt                                # "1/2": the first attempt's answer again
-[ "$(q node.list '{"project_id":1}' | jq length)" = "$count" ] || fail "attempts: flipping sent something; nodes: $(nodes)"
+shot first-attempt                                # the first turn's answer again
+[ "$(q node.list '{"project_id":1}' | jq length)" = "$count" ] || fail "attempts: a restore ran something; nodes: $(nodes)"
 # Hide a reply (M25): the pointer on chat 2's earlier reply ("All 3 tasks done") shows copy / hide / edit
 # under it; hide (the middle one) sends `reply.update` hidden: the stored reply is marked `hidden` and its
 # text is kept (the window collapses it to a line; the shot shows that).

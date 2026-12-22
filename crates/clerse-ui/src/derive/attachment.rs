@@ -65,20 +65,17 @@ fn patch_rows(patch: &[clerse_protocol::PatchHunk]) -> Vec<DiffLine> {
 }
 
 pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
-    let kind = attach_kind(&t.name).unwrap_or(WinKind::File);
+    let kind = attach_kind(t.kind).unwrap_or(WinKind::File);
     let lines = |s: &str| s.lines().map(str::to_string).collect::<Vec<_>>();
     let (title, body) = match kind {
         WinKind::Diff => {
             let (old, new) = edit_strings(t);
-            let path = str_of(&t.input, "file_path");
-            let hunks = match t.name.as_str() {
-                _ if !t.patch.is_empty() => t.patch.len(),
-                "MultiEdit" => t
-                    .input
-                    .get("edits")
-                    .and_then(Value::as_array)
-                    .map_or(1, |e| e.len().max(1)),
-                _ => 1,
+            let path = edit_path(t);
+            // The CLI's patch when it gave one, else what the call asked for.
+            let patched: usize = t.files.iter().map(|f| f.hunks.len()).sum();
+            let hunks = match patched {
+                0 => (t.input.get("edits").and_then(Value::as_array)).map_or(1, |e| e.len().max(1)),
+                n => n,
             };
             let banner = if rejected(t) {
                 Some(DiffBanner {
@@ -97,14 +94,14 @@ pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
                 None
             };
             (
-                file_name(&path),
+                edit_target_of(&file_name(&path), t.files.len()),
                 Body::Unified {
-                    rows: if t.patch.is_empty() {
+                    rows: if patched == 0 {
                         unified(&old, &new)
                     } else {
-                        patch_rows(&t.patch)
+                        t.files.iter().flat_map(|f| patch_rows(&f.hunks)).collect()
                     },
-                    new_file: t.name == "Write" && t.patch.is_empty(),
+                    new_file: patched == 0 && writes_whole_file(t),
                     hunks,
                     path,
                     banner,
@@ -191,11 +188,11 @@ fn read_lines(result: &str) -> (u32, Vec<String>) {
     }
 }
 
-pub(crate) fn attach_kind(tool: &str) -> Option<WinKind> {
+pub(crate) fn attach_kind(tool: ToolKind) -> Option<WinKind> {
     match tool {
-        "Edit" | "Write" | "MultiEdit" => Some(WinKind::Diff),
-        "Bash" => Some(WinKind::Terminal),
-        "Read" => Some(WinKind::File),
+        ToolKind::Edit => Some(WinKind::Diff),
+        ToolKind::Command => Some(WinKind::Terminal),
+        ToolKind::Read => Some(WinKind::File),
         _ => None,
     }
 }
@@ -204,29 +201,47 @@ pub(crate) fn str_of(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-/// (old, new) text of an edit tool: Edit's strings, Write's content (all new), MultiEdit's edits
-/// joined.
+/// (old, new) text of an edit tool: see [`edit_pair`].
 pub(crate) fn edit_strings(t: &ToolCall) -> (String, String) {
-    edit_pair(&t.name, &t.input)
+    edit_pair(&t.input)
 }
 
-/// [`edit_strings`] for a tool's name and input (a permission request has no `ToolCall`).
-pub(crate) fn edit_pair(name: &str, input: &Value) -> (String, String) {
-    match name {
-        "Write" => (String::new(), str_of(input, "content")),
-        "MultiEdit" => {
-            let edits = input.get("edits").and_then(Value::as_array);
-            let join = |k: &str| {
-                edits
-                    .into_iter()
-                    .flatten()
-                    .map(|e| str_of(e, k))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            };
-            (join("old_string"), join("new_string"))
-        }
-        _ => (str_of(input, "old_string"), str_of(input, "new_string")),
+/// What an edit's input says it changes, by the keys it has: a whole file's `content` (all new),
+/// a list of `edits` (joined), or one `old_string` and `new_string`.
+pub(crate) fn edit_pair(input: &Value) -> (String, String) {
+    if input.get("content").is_some() {
+        return (String::new(), str_of(input, "content"));
+    }
+    if let Some(edits) = input.get("edits").and_then(Value::as_array) {
+        let join = |k: &str| {
+            let parts: Vec<String> = edits.iter().map(|e| str_of(e, k)).collect();
+            parts.join("\n")
+        };
+        return (join("old_string"), join("new_string"));
+    }
+    (str_of(input, "old_string"), str_of(input, "new_string"))
+}
+
+/// The edit made a file, or replaced all of one.
+pub(super) fn writes_whole_file(t: &ToolCall) -> bool {
+    t.input.get("content").is_some()
+        || (t.files.first()).is_some_and(|f| f.change == FileChange::Added)
+}
+
+/// The first file an edit names: the one it changed, else the one it asked for.
+fn edit_path(t: &ToolCall) -> String {
+    (t.files.first()).map_or_else(|| target(&t.input), |f| f.path.clone())
+}
+
+pub(super) fn edit_target(t: &ToolCall) -> String {
+    edit_target_of(&edit_path(t), t.files.len())
+}
+
+/// "a.rs", or "a.rs +2" when the edit changed two more files.
+fn edit_target_of(first: &str, files: usize) -> String {
+    match files {
+        0 | 1 => first.to_string(),
+        n => format!("{first} +{}", n - 1),
     }
 }
 

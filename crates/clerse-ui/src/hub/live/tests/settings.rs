@@ -46,9 +46,11 @@ fn with_rules() -> Live {
         (project(2, "dotfiles", 0), vec![]),
     ]);
     let rule = |id, project_id, tool: &str, created_at| AllowRule {
+        driver: clerse_protocol::Driver::Claude,
         id,
         project_id,
         tool: tool.into(),
+        kind: crate::fixtures::kind_of(tool),
         created_at,
     };
     l.allow_rules = vec![
@@ -130,6 +132,7 @@ fn the_permissions_page_is_the_timeout_its_choice_the_model_and_the_rules() {
     // The stored choice; any other tool gets the wrench.
     l.on_timeout = Some("stop".into());
     l.allow_rules[0].tool = "mcp__db__query".into();
+    l.allow_rules[0].kind = ToolKind::Other;
     let p = perms(&l, &st);
     assert_eq!(p.when_passes.selected, 1);
     assert_eq!(p.rules[0].glyph, Glyph::Wrench);
@@ -632,7 +635,7 @@ fn usage_page(l: &Live, st: &MenuState) -> Usage {
 /// state when no report has arrived.
 #[test]
 fn the_usage_page_shows_reported_windows_or_the_empty_state() {
-    use clerse_protocol::{ClaudeUsage, UsageWindow};
+    use clerse_protocol::{AccountUsage, UsageWindow};
     let mut l = live(vec![]);
     let st = opened(Section::Usage);
     let s = sheet(&l, &st);
@@ -646,34 +649,33 @@ fn the_usage_page_shows_reported_windows_or_the_empty_state() {
     assert!(empty.rows.is_empty());
     assert!(!empty.shut && !empty.focused);
 
-    let mut windows = std::collections::BTreeMap::new();
-    // NOW in live tests is 2025-11-24 16:00:00 UTC (Monday).
-    windows.insert(
-        "five_hour".into(),
+    let windows = vec![
+        // NOW in live tests is 2025-11-24 16:00:00 UTC (Monday).
         UsageWindow {
-            utilization: 0.344,
-            resets_at: NOW + 3 * 60 * MIN + 12 * MIN,
-            status: "allowed".into(),
+            id: "five_hour".into(),
+            label: "Current session".into(),
+            group: None,
+            used: 0.344,
+            resets_at: Some(NOW + 3 * 60 * MIN + 12 * MIN),
         },
-    );
-    windows.insert(
-        "seven_day".into(),
         UsageWindow {
-            utilization: 0.206,
-            resets_at: NOW + 7 * 24 * 60 * MIN - 7 * 60 * MIN, // Mon 9:00 UTC
-            status: "allowed".into(),
+            id: "seven_day".into(),
+            label: "This week".into(),
+            group: None,
+            used: 0.206,
+            resets_at: Some(NOW + 7 * 24 * 60 * MIN - 7 * 60 * MIN), // Mon 9:00 UTC
         },
-    );
-    // Extra windows the CLI sends (e.g. seven_day_overage_included) are not shown as rows.
-    windows.insert(
-        "seven_day_overage_included".into(),
+        // Extra windows the CLI sends (e.g. seven_day_overage_included) are not shown as rows.
         UsageWindow {
-            utilization: 0.5,
-            resets_at: NOW + 60 * MIN,
-            status: "allowed".into(),
+            id: "seven_day_overage_included".into(),
+            label: "This week, extra usage included".into(),
+            group: None,
+            used: 0.5,
+            resets_at: Some(NOW + 60 * MIN),
         },
-    );
-    l.claude_usage = Some(ClaudeUsage {
+    ];
+    l.claude_usage = Some(AccountUsage {
+        account_id: 1,
         windows,
         received_at: NOW - 2 * MIN,
     });
@@ -697,15 +699,9 @@ fn the_usage_page_shows_reported_windows_or_the_empty_state() {
     );
 
     // Edge cases: under an hour, exact hours, past reset, and out-of-range utilization.
-    let w = l
-        .claude_usage
-        .as_mut()
-        .unwrap()
-        .windows
-        .get_mut("five_hour")
-        .unwrap();
-    w.resets_at = NOW + 45 * MIN;
-    w.utilization = 1.4;
+    let w = &mut l.claude_usage.as_mut().unwrap().windows[0];
+    w.resets_at = Some(NOW + 45 * MIN);
+    w.used = 1.4;
     assert_eq!(
         (
             usage_page(&l, &st).rows[0].resets.as_str(),
@@ -713,15 +709,9 @@ fn the_usage_page_shows_reported_windows_or_the_empty_state() {
         ),
         ("Resets in 45 min", 100)
     );
-    let w = l
-        .claude_usage
-        .as_mut()
-        .unwrap()
-        .windows
-        .get_mut("five_hour")
-        .unwrap();
-    w.resets_at = NOW + 2 * 60 * MIN;
-    w.utilization = -0.2;
+    let w = &mut l.claude_usage.as_mut().unwrap().windows[0];
+    w.resets_at = Some(NOW + 2 * 60 * MIN);
+    w.used = -0.2;
     assert_eq!(
         (
             usage_page(&l, &st).rows[0].resets.as_str(),
@@ -729,15 +719,9 @@ fn the_usage_page_shows_reported_windows_or_the_empty_state() {
         ),
         ("Resets in 2 h", 0)
     );
-    let w = l
-        .claude_usage
-        .as_mut()
-        .unwrap()
-        .windows
-        .get_mut("five_hour")
-        .unwrap();
-    w.resets_at = NOW - 10_000;
-    w.utilization = 0.95;
+    let w = &mut l.claude_usage.as_mut().unwrap().windows[0];
+    w.resets_at = Some(NOW - 10_000);
+    w.used = 0.95;
     let u = usage_page(&l, &st);
     assert_eq!(
         (u.rows[0].resets.as_str(), u.rows[0].percent),
@@ -750,28 +734,28 @@ fn the_usage_page_shows_reported_windows_or_the_empty_state() {
 /// summary).
 #[test]
 fn expired_usage_windows_show_zero_percent_and_stale_reset_line() {
-    use clerse_protocol::{ClaudeUsage, UsageWindow};
+    use clerse_protocol::{AccountUsage, UsageWindow};
     let mut l = live(vec![]);
-    let mut windows = std::collections::BTreeMap::new();
     let five_end = NOW + 10 * MIN;
     let seven_end = NOW + 2 * 60 * MIN;
-    windows.insert(
-        "five_hour".into(),
+    let windows = vec![
         UsageWindow {
-            utilization: 0.95,
-            resets_at: five_end,
-            status: "allowed_warning".into(),
+            id: "five_hour".into(),
+            label: "Current session".into(),
+            group: None,
+            used: 0.95,
+            resets_at: Some(five_end),
         },
-    );
-    windows.insert(
-        "seven_day".into(),
         UsageWindow {
-            utilization: 0.62,
-            resets_at: seven_end,
-            status: "allowed".into(),
+            id: "seven_day".into(),
+            label: "This week".into(),
+            group: None,
+            used: 0.62,
+            resets_at: Some(seven_end),
         },
-    );
-    l.claude_usage = Some(ClaudeUsage {
+    ];
+    l.claude_usage = Some(AccountUsage {
+        account_id: 1,
         windows,
         received_at: NOW - 5 * MIN,
     });
@@ -832,26 +816,26 @@ fn expired_usage_windows_show_zero_percent_and_stale_reset_line() {
 /// folded shows percentages joined by ` · ` only when a report exists.
 #[test]
 fn the_usage_header_folds_by_keys_and_click_and_summarises_when_shut() {
-    use clerse_protocol::{ClaudeUsage, UsageWindow};
+    use clerse_protocol::{AccountUsage, UsageWindow};
     let mut l = live(vec![]);
-    let mut windows = std::collections::BTreeMap::new();
-    windows.insert(
-        "five_hour".into(),
+    let windows = vec![
         UsageWindow {
-            utilization: 0.34,
-            resets_at: NOW + 3 * 60 * MIN,
-            status: "allowed".into(),
+            id: "five_hour".into(),
+            label: "Current session".into(),
+            group: None,
+            used: 0.34,
+            resets_at: Some(NOW + 3 * 60 * MIN),
         },
-    );
-    windows.insert(
-        "seven_day".into(),
         UsageWindow {
-            utilization: 0.21,
-            resets_at: NOW + 24 * 60 * MIN,
-            status: "allowed".into(),
+            id: "seven_day".into(),
+            label: "This week".into(),
+            group: None,
+            used: 0.21,
+            resets_at: Some(NOW + 24 * 60 * MIN),
         },
-    );
-    l.claude_usage = Some(ClaudeUsage {
+    ];
+    l.claude_usage = Some(AccountUsage {
+        account_id: 1,
         windows,
         received_at: NOW,
     });
@@ -967,6 +951,7 @@ fn the_cost_page_renders_empty_populated_and_no_token_states_and_cycles_with_c()
     let total_usd: f64 = days.iter().map(|d| d.usd).sum(); // 29*10 + 10 = 300.0 -> avg = 10.0
     assert!((total_usd - 300.0).abs() < 1e-9);
     let report = CostReport {
+        turns_without_cost: 0,
         total_usd,
         days,
         tokens: Some(CostTokens {

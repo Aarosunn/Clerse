@@ -9,14 +9,16 @@
 //! A future client (C++/Quickshell, web) speaks exactly this; see `docs/spec/PROTOCOL.md`.
 //!
 //! Modules (all re-exported flat, so paths stay `clerse_protocol::X`):
-//! `records` = data types + `preorder`, `messages` = requests/responses/envelope,
+//! `records` = data types + `preorder`, `accounts` = accounts, models, limits, `messages` = requests/responses/envelope,
 //! `events` = server-pushed events, `paths` = socket and data dirs.
 
+mod accounts;
 mod events;
 mod messages;
 mod paths;
 mod records;
 
+pub use accounts::*;
 pub use events::*;
 pub use messages::*;
 pub use paths::*;
@@ -82,7 +84,8 @@ mod tests {
             r.call,
             Call::BranchCreate {
                 project_id: 1,
-                parent_id: None
+                parent_id: None,
+                message_id: None,
             }
         );
         let r = parse(json!({"id": 3, "method": "permission.respond",
@@ -177,21 +180,24 @@ mod tests {
     #[test]
     fn control_request_event_is_flat() {
         let ev = Event::ControlRequest(PermissionRequest {
+            driver: crate::Driver::Claude,
             request_id: "r1".into(),
             project_id: 1,
             node_id: 2,
             tool_name: "Write".into(),
+            kind: ToolKind::Edit,
             input: json!({"file_path": "a"}),
             description: None,
             decision_reason: None,
             requested_at: None,
             deadline_ms: 5,
             tool_use_id: None,
-            mode: PermissionMode::Ask,
+            mode: PermissionMode::Auto,
         });
         let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
         assert_eq!(v["event"], "control_request");
         assert_eq!(v["tool_name"], "Write");
+        assert_eq!(v["kind"], "edit");
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
     }
 
@@ -200,21 +206,23 @@ mod tests {
     #[test]
     fn a_permission_request_carries_when_it_was_asked() {
         let asked = PermissionRequest {
+            driver: crate::Driver::Claude,
             request_id: "4:1".into(),
             project_id: 1,
             node_id: 4,
             tool_name: "Bash".into(),
+            kind: ToolKind::Command,
             input: json!({"command": "ls"}),
             tool_use_id: None,
             description: None,
             decision_reason: None,
             requested_at: Some(1_000),
             deadline_ms: 61_000,
-            mode: PermissionMode::Ask,
+            mode: PermissionMode::Auto,
         };
         let v = serde_json::to_value(&asked).unwrap();
         assert_eq!(v["requested_at"], 1_000);
-        assert!(v.get("mode").is_none(), "default ask mode is omitted");
+        assert_eq!(v["mode"], "auto");
         assert_eq!(
             serde_json::from_value::<PermissionRequest>(v).unwrap(),
             asked
@@ -225,18 +233,22 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(old.requested_at, None);
-        assert_eq!(old.mode, PermissionMode::Ask);
-        let plan_req = PermissionRequest {
-            mode: PermissionMode::Plan,
+        assert_eq!(old.mode, PermissionMode::Auto);
+        let bypass = PermissionRequest {
+            mode: PermissionMode::Bypass,
             ..asked.clone()
         };
-        let pv = serde_json::to_value(&plan_req).unwrap();
-        assert_eq!(pv["mode"], "plan");
+        let mut v = serde_json::to_value(&bypass).unwrap();
+        assert_eq!(v["mode"], "bypass");
         assert_eq!(
-            serde_json::from_value::<PermissionRequest>(pv).unwrap(),
-            plan_req
+            serde_json::from_value::<PermissionRequest>(v.clone()).unwrap(),
+            bypass
         );
+        v["mode"] = json!("a_newer_mode");
+        let newer: PermissionRequest = serde_json::from_value(v).unwrap();
+        assert_eq!(newer.mode, PermissionMode::Auto);
         let unset = PermissionRequest {
+            driver: crate::Driver::Claude,
             requested_at: None,
             ..asked
         };
@@ -309,6 +321,96 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_says_what_it_does_and_which_files_it_changed() {
+        let call = ToolCall {
+            id: "t".into(),
+            name: "apply_patch".into(),
+            kind: ToolKind::Edit,
+            files: vec![
+                FilePatch {
+                    path: "/p/new.rs".into(),
+                    change: FileChange::Added,
+                    hunks: vec![],
+                },
+                FilePatch {
+                    path: "/p/a.rs".into(),
+                    change: FileChange::Edited,
+                    hunks: vec![PatchHunk {
+                        old_start: 1,
+                        new_start: 1,
+                        lines: vec!["-a".into(), "+b".into()],
+                    }],
+                },
+            ],
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&call).unwrap();
+        assert_eq!(v["kind"], "edit");
+        assert_eq!(
+            v["files"],
+            json!([{"path": "/p/new.rs", "change": "added"},
+                   {"path": "/p/a.rs", "hunks": [
+                       {"old_start": 1, "new_start": 1, "lines": ["-a", "+b"]}]}])
+        );
+        assert_eq!(serde_json::from_value::<ToolCall>(v).unwrap(), call);
+        // A kind and a change this build does not know; an "other" tool says nothing.
+        let newer: ToolCall = serde_json::from_value(json!({"id": "t", "name": "X", "input": {},
+            "kind": "teleport", "files": [{"path": "a", "change": "moved"}]}))
+        .unwrap();
+        assert_eq!(newer.kind, ToolKind::Other);
+        assert_eq!(newer.files[0].change, FileChange::Unknown);
+        let v = serde_json::to_value(ToolCall::default()).unwrap();
+        assert!(v.get("kind").is_none() && v.get("files").is_none());
+
+        let ev = Event::ToolOutput {
+            node_id: 1,
+            id: "t".into(),
+            text: "line\n".into(),
+        };
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(
+            v,
+            json!({"event": "tool_output", "node_id": 1, "id": "t", "text": "line\n"})
+        );
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+    }
+
+    #[test]
+    fn thinking_streams_by_stretch_and_is_kept_with_its_place() {
+        let ev = Event::ThinkingDelta {
+            node_id: 1,
+            index: 0,
+            text: "Let me".into(),
+            started_at: Some(5),
+        };
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(
+            v,
+            json!({"event": "thinking_delta", "node_id": 1, "index": 0, "text": "Let me",
+                   "started_at": 5})
+        );
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+        let content = NodeContent {
+            thinking: vec![Thinking {
+                text: "Let me".into(),
+                text_offset: 3,
+                tools_before: 1,
+                started_at: 5,
+                finished_at: None,
+            }],
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&content).unwrap();
+        assert_eq!(
+            v["thinking"],
+            json!([{"text": "Let me", "text_offset": 3, "tools_before": 1, "started_at": 5}])
+        );
+        assert_eq!(serde_json::from_value::<NodeContent>(v).unwrap(), content);
+        let none = serde_json::to_value(NodeContent::default()).unwrap();
+        assert!(none.get("thinking").is_none());
+    }
+
+    #[test]
     fn end_reason_unknown_values_do_not_break_a_node() {
         let c: NodeContent = serde_json::from_str(r#"{"end":"some_future_reason"}"#).unwrap();
         assert_eq!(c.end, Some(EndReason::Unknown));
@@ -337,6 +439,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(t.permission.unwrap().outcome, PermissionOutcome::TimedOut);
+        let deny = json!({"id": "t", "name": "X", "input": {}, "permission":
+            {"outcome": "denied", "requested_at": 1, "resolved_at": 2, "message": "use rg"}});
+        let t: ToolCall = serde_json::from_value(deny.clone()).unwrap();
+        let p = t.permission.clone().unwrap();
+        assert_eq!(
+            (p.outcome, p.message.as_deref()),
+            (PermissionOutcome::Denied, Some("use rg"))
+        );
+        assert_eq!(
+            serde_json::to_value(&t).unwrap()["permission"],
+            deny["permission"]
+        );
+        let t: ToolCall = serde_json::from_str(
+            r#"{"id":"t","name":"X","input":{},"permission":{"outcome":"deferred","requested_at":1}}"#,
+        )
+        .unwrap();
+        assert_eq!(t.permission.unwrap().outcome, PermissionOutcome::Deferred);
         let t: ToolCall = serde_json::from_str(
             r#"{"id":"t","name":"X","input":{},"permission":{"outcome":"later","requested_at":1}}"#,
         )
@@ -406,9 +525,9 @@ mod tests {
             node_id: 1,
             prompt: "hi".into(),
             options: TurnOptions {
+                account_id: Some(2),
                 model: Some("opus".into()),
-                effort: Some(Effort::Xhigh),
-                permission_mode: Some(PermissionMode::Plan),
+                effort: Some("xhigh".into()),
             },
             attachments: vec![],
         };
@@ -417,21 +536,16 @@ mod tests {
         let v: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(
             v["params"],
-            json!({"node_id": 1, "prompt": "hi", "model": "opus", "effort": "xhigh", "permission_mode": "plan"})
+            json!({"node_id": 1, "prompt": "hi", "account_id": 2, "model": "opus", "effort": "xhigh"})
         );
         assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), req);
-        // The effort list is closed: an unknown level is a parse error, not a CLI argument.
-        let bad: Result<Request, _> =
-            serde_json::from_value(json!({"id": 1, "method": "turn.send",
-            "params": {"node_id": 1, "prompt": "x", "effort": "ultra"}}));
-        assert!(bad.is_err());
-        // The mode list is closed (ADR 0013): only our four protocol names parse; raw CLI flags
-        // and banned modes never parse.
+        // The mode list is closed (ADR 0023): only our two names parse; raw CLI flags and banned
+        // modes never do.
         for (mode, ok) in [
-            ("ask", true),
             ("auto", true),
-            ("plan", true),
             ("bypass", true),
+            ("ask", false),
+            ("plan", false),
             ("bypassPermissions", false),
             ("acceptEdits", false),
             ("dontAsk", false),
@@ -440,14 +554,12 @@ mod tests {
             let r: Result<PermissionMode, _> = serde_json::from_value(json!(mode));
             assert_eq!(r.is_ok(), ok, "{mode}");
         }
-        assert_eq!(PermissionMode::default(), PermissionMode::Ask);
-        assert_eq!(PermissionMode::Ask.cli_flag(), "manual");
-        assert_eq!(PermissionMode::Auto.cli_flag(), "auto");
-        assert_eq!(PermissionMode::Plan.cli_flag(), "plan");
-        assert_eq!(PermissionMode::Bypass.cli_flag(), "bypassPermissions");
+        assert_eq!(PermissionMode::default(), PermissionMode::Auto);
+        let c: NodeContent = serde_json::from_str(r#"{"permission_mode":"newer"}"#).unwrap();
+        assert_eq!(c.permission_mode, Some(PermissionMode::Auto));
         // Effort on a node row.
         let c: NodeContent = serde_json::from_str(r#"{"effort":"max"}"#).unwrap();
-        assert_eq!(c.effort, Some(Effort::Max));
+        assert_eq!(c.effort.as_deref(), Some("max"));
         let empty = serde_json::to_string(&NodeContent::default()).unwrap();
         assert!(
             !empty.contains("effort")
@@ -559,6 +671,7 @@ mod tests {
                 ..Default::default()
             },
             created_at: 7,
+            account_id: 1,
             branch_node_id: Some(9),
         };
         let v = serde_json::to_value(&aside).unwrap();
@@ -795,17 +908,19 @@ mod tests {
         let r = parse(json!({"id": 2, "method": "inbox.list", "params": {}}));
         assert_eq!(r.call, Call::InboxList { since: 0 });
         let req = PermissionRequest {
+            driver: crate::Driver::Claude,
             request_id: "4:1".into(),
             project_id: 1,
             node_id: 4,
             tool_name: "Write".into(),
+            kind: ToolKind::Edit,
             input: json!({"file_path": "a"}),
             tool_use_id: None,
             description: None,
             decision_reason: None,
             requested_at: None,
             deadline_ms: 9,
-            mode: PermissionMode::Ask,
+            mode: PermissionMode::Auto,
         };
         let inbox = Inbox {
             pending: vec![req.clone()],
@@ -901,7 +1016,7 @@ mod tests {
             total_tokens: 10,
             max_tokens: 100,
             auto_compact_threshold: None,
-            categories: vec![ContextCategory {
+            categories: Some(vec![ContextCategory {
                 id: Some("skills".into()),
                 name: "Skills".into(),
                 tokens: 4,
@@ -910,7 +1025,7 @@ mod tests {
                     name: "x".into(),
                     tokens: 4,
                 }],
-            }],
+            }]),
         };
         let v = serde_json::to_value(&u).unwrap();
         assert!(v.get("auto_compact_threshold").is_none());
@@ -1175,9 +1290,11 @@ mod tests {
         }
         let ev = Event::AllowRulesUpdated {
             rules: vec![AllowRule {
+                driver: crate::Driver::Claude,
                 id: 4,
                 project_id: 2,
                 tool: "Bash".into(),
+                kind: ToolKind::Command,
                 created_at: 1_700,
             }],
         };
@@ -1185,73 +1302,10 @@ mod tests {
         assert_eq!(
             v,
             json!({"event": "allow_rules_updated", "rules": [
-                {"id": 4, "project_id": 2, "tool": "Bash", "created_at": 1_700}]})
+                {"id": 4, "project_id": 2, "driver": "claude", "tool": "Bash",
+                 "kind": "command", "created_at": 1_700}]})
         );
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
-    }
-
-    /// H7c: Claude plan usage (`global/usage.claude` and `usage_updated`) round-trips and ignores
-    /// unknown fields from a newer daemon.
-    #[test]
-    fn claude_usage_and_usage_updated_round_trip() {
-        let mut windows = std::collections::BTreeMap::new();
-        windows.insert(
-            "five_hour".into(),
-            UsageWindow {
-                utilization: 0.34,
-                resets_at: 1_800_000_000_000,
-                status: "allowed".into(),
-            },
-        );
-        windows.insert(
-            "seven_day".into(),
-            UsageWindow {
-                utilization: 0.21,
-                resets_at: 1_800_604_800_000,
-                status: "allowed_warning".into(),
-            },
-        );
-        let usage = ClaudeUsage {
-            windows,
-            received_at: 1_764_000_000_000,
-        };
-        let ev = Event::UsageUpdated {
-            usage: usage.clone(),
-        };
-        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
-        assert_eq!(
-            v,
-            json!({
-                "event": "usage_updated",
-                "usage": {
-                    "windows": {
-                        "five_hour": {
-                            "utilization": 0.34,
-                            "resets_at": 1_800_000_000_000_i64,
-                            "status": "allowed"
-                        },
-                        "seven_day": {
-                            "utilization": 0.21,
-                            "resets_at": 1_800_604_800_000_i64,
-                            "status": "allowed_warning"
-                        }
-                    },
-                    "received_at": 1_764_000_000_000_i64
-                }
-            })
-        );
-        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
-        // Unknown fields and omitted status read cleanly.
-        let extra = json!({
-            "windows": {
-                "five_hour": {"utilization": 0.5, "resets_at": 1000, "extra": true}
-            },
-            "received_at": 500,
-            "future_field": "ignored"
-        });
-        let parsed: ClaudeUsage = serde_json::from_value(extra).unwrap();
-        assert_eq!(parsed.received_at, 500);
-        assert_eq!(parsed.windows["five_hour"].status, "");
     }
 
     /// H7d: `usage.cost` request defaults/round-trip, `TurnUsage` extraction/omission on
@@ -1314,6 +1368,7 @@ mod tests {
 
         let report = CostReport {
             total_usd: 12.5,
+            turns_without_cost: 2,
             days: vec![CostDay {
                 day: "2026-12-08".into(),
                 usd: 12.5,

@@ -19,6 +19,7 @@ pub(crate) fn node(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {
         role,
         status: NodeStatus::Done,
         content: NodeContent::default(),
+        account_id: 1,
         claude_session_id: None,
         x: 0.0,
         y: 0.0,
@@ -75,6 +76,7 @@ fn aside(id: i64, node: Option<NodeId>, status: NodeStatus) -> Aside {
         status,
         content: Default::default(),
         created_at: id,
+        account_id: 1,
         branch_node_id: None,
     }
 }
@@ -98,10 +100,12 @@ fn press(m: &mut Model, keys: &[&str]) -> Vec<Call> {
 
 fn permission(id: &str, tool: &str, input: Value) -> PermissionRequest {
     PermissionRequest {
+        driver: clerse_protocol::Driver::Claude,
         request_id: id.into(),
         project_id: 1,
         node_id: 2,
         tool_name: tool.into(),
+        kind: crate::fixtures::kind_of(tool),
         input,
         description: None,
         decision_reason: None,

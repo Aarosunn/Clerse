@@ -64,12 +64,10 @@ async fn a_different_model_effort_or_mode_spawns_instead_of_reusing() {
         .turn_with(a3, "four", json!({"model": "opus", "effort": "low"}))
         .await;
     assert_eq!(spawns(&env), 3, "effort change: {}", env.log());
-    c.turn_with(
-        a4,
-        "five",
-        json!({"model": "opus", "effort": "low", "permission_mode": "plan"}),
-    )
-    .await;
+    c.call("chat.set_mode", json!({"node_id": a4, "mode": "bypass"}))
+        .await;
+    c.turn_with(a4, "five", json!({"model": "opus", "effort": "low"}))
+        .await;
     assert_eq!(spawns(&env), 4, "mode change: {}", env.log());
 }
 
