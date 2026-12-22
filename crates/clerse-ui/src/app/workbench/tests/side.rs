@@ -239,6 +239,17 @@ fn open_leaves_full_screen(cx: &mut TestAppContext) {
     assert_eq!(wb.read_with(cx, |t, _| t.side_list_owner()), None);
 }
 
+/// Agent 10 asks to run a command.
+fn asks() -> Incoming {
+    let ask = json!({
+        "request_id": "r1", "project_id": 1, "node_id": 2, "agent_id": 10, "allow": "always",
+        "tool_name": "Bash", "deadline_ms": 0, "input": {"command": "ls"},
+    });
+    let mut ask: PermissionRequest = serde_json::from_value(ask).unwrap();
+    ask.kind = crate::fixtures::kind_of("Bash");
+    Incoming::msg(ServerMsg::event(Event::ControlRequest(ask)))
+}
+
 /// An agent's question stands in its window and in the chat that started it; the first answer is
 /// for both.
 #[gpui::test]
@@ -246,14 +257,7 @@ fn one_answer_clears_both_cards(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
     wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
     settle(&wb, cx);
-    let ask = json!({
-        "request_id": "r1", "project_id": 1, "node_id": 2, "agent_id": 10, "allow": "always",
-        "tool_name": "Bash", "deadline_ms": 0, "input": {"command": "ls"},
-    });
-    let mut ask: PermissionRequest = serde_json::from_value(ask).unwrap();
-    ask.kind = crate::fixtures::kind_of("Bash");
-    let ask = Event::ControlRequest(ask);
-    incoming(&wb, cx, Incoming::msg(ServerMsg::event(ask)));
+    incoming(&wb, cx, asks());
     settle(&wb, cx);
     let cards = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
@@ -335,4 +339,125 @@ fn an_agents_window_is_moved_by_its_head(cx: &mut TestAppContext) {
         _ => false,
     });
     assert!(kept, "{stored:?}");
+}
+
+/// The no with a reason opens its box on the card that was clicked.
+#[gpui::test]
+fn a_no_with_a_reason_is_typed_where_it_was_clicked(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
+    wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+    incoming(&wb, cx, asks());
+    settle(&wb, cx);
+    let agents = side_win(SideKind::Agents, 10);
+    for (on, want) in [(Some(1), 1), (Some(agents), agents), (None, agents)] {
+        cx.update(|w, cx| {
+            wb.update(cx, |t, cx| {
+                t.cancel_perm_reply(w, cx);
+                t.start_perm_reply(on, w, cx);
+                assert_eq!(t.perm_reply.as_ref().map(|r| r.win), Some(want), "{on:?}");
+            })
+        });
+    }
+}
+
+type View = ((f32, f32), f32);
+
+fn view(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> View {
+    wb.read_with(cx, |t, _| {
+        let c = t.camera;
+        ((c.pan.x, c.pan.y), c.zoom)
+    })
+}
+
+fn near(a: View, b: View) -> bool {
+    (a.0.0 - b.0.0).abs() < 1. && (a.0.1 - b.0.1).abs() < 1. && (a.1 - b.1).abs() < 0.001
+}
+
+/// The view from before the list and the window is there again when both are gone, not sooner; one
+/// the user moved meanwhile stays.
+#[gpui::test]
+fn the_view_comes_back_when_list_and_window_are_gone(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
+    // The chat stands at the left edge, so the list needs room.
+    wb.update(cx, |t, _| t.camera.pan.x -= 380.);
+    for moved in [false, true] {
+        let before = view(&wb, cx);
+        open_list(&wb, cx, CHAT);
+        wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+        settle(&wb, cx);
+        let open = view(&wb, cx);
+        assert!(!near(open, before), "made room: {open:?}");
+        if moved {
+            wb.update(cx, |t, _| t.camera.pan.x += 40.);
+        }
+        dash(&wb, cx);
+        settle(&wb, cx);
+        assert!(!near(view(&wb, cx), before), "the list stands yet");
+        if moved {
+            wb.update(cx, |t, _| t.camera.pan.x += 40.);
+        }
+        open_list(&wb, cx, CHAT);
+        assert_eq!(near(view(&wb, cx), before), !moved, "moved: {moved}");
+    }
+}
+
+/// `/clear` takes the windows of the cleared chat's agents, not a branch's.
+#[gpui::test]
+fn a_clear_closes_the_agents_window(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader"), agent(11, 4, "Writer")], cx);
+    let branch = SideKey { owner: 3, ..CHAT };
+    wb.update(cx, |t, cx| {
+        t.open_side(branch, 11, cx);
+        t.open_side(CHAT, 10, cx);
+    });
+    settle(&wb, cx);
+    let gone = Event::ChatCleared {
+        node_id: 1,
+        session_epoch: 1,
+    };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(gone)));
+    settle(&wb, cx);
+    wb.read_with(cx, |t, _| {
+        let sides = &t.live_ref().unwrap().ui.sides;
+        assert_eq!(sides.get(CHAT), None);
+        assert!(sides.get(branch).is_some());
+    });
+}
+
+/// With the daemon's nodes for it, an agent's window is its conversation: each message is a stored
+/// one, so a reply there can be hidden. No chat of the project has them.
+#[gpui::test]
+fn an_agents_window_shows_its_own_messages(cx: &mut TestAppContext) {
+    let mut a = agent(10, 2, "Reader");
+    a.child_node_id = Some(50);
+    let (wb, cx) = open_with(vec![a], cx);
+    wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+    for (id, parent, role) in [(51, Some(50), Role::Assistant), (50, None, Role::User)] {
+        let mut n = node(id, parent, role);
+        n.content.text = format!("message {id}");
+        n.content.agent_id = Some(10);
+        let new = Event::NodeCreated { node: n };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(new)));
+    }
+    settle(&wb, cx);
+    let win = side_win(SideKind::Agents, 10);
+    wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        assert_eq!(l.node_of_item.get(&(win, 0)), Some(&50));
+        assert_eq!(l.node_of_item.get(&(win, 1)), Some(&51));
+        assert!(l.model.index_of(50).is_none() && l.model.selected == Some(2));
+    });
+    sent(&wb, cx);
+    wb.update(cx, |t, cx| t.hide_reply(win, 1, cx));
+    let hides = |c: &Call| {
+        matches!(
+            c,
+            Call::ReplyUpdate {
+                node_id: 51,
+                hidden: Some(true),
+                ..
+            }
+        )
+    };
+    assert!(sent(&wb, cx).iter().any(hides));
 }

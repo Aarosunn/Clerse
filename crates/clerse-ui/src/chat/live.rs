@@ -264,7 +264,9 @@ impl Live {
     /// item map of the last derive. One pass over the items for all windows.
     pub fn turn_times(&self) -> HashMap<WinId, Vec<TurnTime>> {
         let nodes: HashMap<NodeId, &clerse_protocol::Node> =
-            self.model.nodes.iter().map(|n| (n.id, n)).collect();
+            (self.model.nodes.iter().chain(&self.model.agent_nodes))
+                .map(|n| (n.id, n))
+                .collect();
         let mut last: HashMap<(WinId, NodeId), usize> = HashMap::new();
         for (&(w, item), &node) in &self.node_of_item {
             let Some(n) = nodes.get(&node) else {

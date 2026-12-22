@@ -459,6 +459,7 @@ impl Model {
             }
             Call::NodeList { project_id } if Some(*project_id) == self.project => {
                 self.nodes = parse(value).unwrap_or_default();
+                self.agent_nodes.clear();
                 self.reorder();
                 self.read_agents(*project_id);
                 let mut calls = vec![];
@@ -775,7 +776,10 @@ impl Model {
     pub fn apply(&mut self, event: Event) {
         match event {
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {
-                if Some(node.project_id) == self.project {
+                if Some(node.project_id) == self.project && node.content.agent_id.is_some() {
+                    // No chat of the project: nothing follows or selects it.
+                    self.upsert(node);
+                } else if Some(node.project_id) == self.project {
                     let id = node.id;
                     // A turn starting (its streaming reply appears): follow it, but only in
                     // Normal mode: not under the user's cursor while typing, nor away from a

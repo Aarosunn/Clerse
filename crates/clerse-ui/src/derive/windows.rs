@@ -496,7 +496,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
 }
 
 /// The rows of an agent's answer: its words, tool lines, plan and settled requests, in order.
-fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &Left) -> Vec<Item> {
+pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &Left) -> Vec<Item> {
     let model = ctx.model;
     let streaming = n.status == NodeStatus::Streaming;
     // M26: display-only reply edit; toggle back to original via `reply_show_orig`.

@@ -87,6 +87,7 @@ impl Workbench {
                     serial: self.side_list.serial,
                     closing: false,
                 });
+                self.keep_side_view();
                 self.pan_for_left_popup(key.owner as WinId);
             }
             (None, Some(s)) if !s.closing => {

@@ -280,6 +280,10 @@ pub struct Workbench {
     pub(crate) agents_expanded: Option<WinId>,
     /// How far (screen px) opening subagent panels moved the camera down; closing goes back.
     pub(crate) agents_pans: agents::AgentsPans,
+    /// The view before the agents and shells lists and windows (`popups::slide`).
+    pub(crate) side_view: Option<crate::popups::Slide>,
+    /// The agents or shells window that just opened: the camera shows it.
+    pub(crate) side_opened: Option<crate::state::side_windows::SideKey>,
     /// The slide that made room for the open left popup (`popups::slide`).
     pub(crate) left_slide: Option<crate::popups::Slide>,
     /// `--fixture canvas-agents`: glide for the open panel on the first canvas frame.
@@ -564,6 +568,8 @@ impl Workbench {
             agents_expanded: None,
             agents_pans: Default::default(),
             left_slide: None,
+            side_view: None,
+            side_opened: None,
             agents_on_open: false,
             expand_on_open: false,
             fixture_stats: None,
@@ -649,6 +655,7 @@ impl Render for Workbench {
         self.sync_side_list(cx);
         self.sync_btw_panel(cx);
         self.sync_tools_panel();
+        self.sync_side_view();
         self.sync_left_slide();
         self.sync_window_flash(cx);
         self.sync_radial(cx);

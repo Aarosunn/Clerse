@@ -8,7 +8,8 @@ use gpui::{
 };
 
 use super::{
-    ClickHandler, ItemHandler, PlanMark, mono, progress_mark, text, text_tip, text_w, turned_square,
+    ClickHandler, ItemHandler, PlanMark, mono, progress_mark, text, text_tip, text_w,
+    turning_square,
 };
 use crate::icons::{Icon, icon};
 use crate::motion::{self, Motion};
@@ -33,44 +34,6 @@ pub struct AgentTabView {
 
 const AGENT_EYE: f32 = 10.;
 const EYE_RADIUS: f32 = 2.5;
-const EYE_LOOK: Motion = Motion {
-    ms: 2600,
-    delay_ms: 0,
-    ease: motion::ease_look,
-};
-
-/// The running eye at phase `t` of its loop: (degrees turned, scale). UX `agLook`: it rests for
-/// an eighth of the loop, then turns a quarter over the next eighth; half way round it is 0.9.
-fn eye_pose(t: f32) -> (f32, f32) {
-    /// (loop fraction, degrees, scale) keyframes.
-    const KEYS: [(f32, f32, f32); 10] = [
-        (0., 0., 1.),
-        (0.12, 0., 1.),
-        (0.25, 90., 0.9),
-        (0.37, 90., 0.9),
-        (0.50, 180., 1.),
-        (0.62, 180., 1.),
-        (0.75, 270., 0.9),
-        (0.87, 270., 0.9),
-        (1., 360., 1.),
-        (1., 360., 1.),
-    ];
-    let t = t.clamp(0., 1.);
-    let i = KEYS
-        .iter()
-        .rposition(|k| k.0 <= t)
-        .unwrap_or(0)
-        .min(KEYS.len() - 3);
-    let (a, b) = (KEYS[i], KEYS[i + 1]);
-    let e = (EYE_LOOK.ease)((t - a.0) / (b.0 - a.0));
-    (a.1 + (b.1 - a.1) * e, a.2 + (b.2 - a.2) * e)
-}
-
-/// The cream rounded square of the eye at phase `t`, turned and scaled about its middle.
-fn turned_eye(t: f32) -> impl IntoElement {
-    let (deg, scale) = eye_pose(t);
-    turned_square(AGENT_EYE * scale, EYE_RADIUS * scale, deg, CREAM)
-}
 
 /// The bar's tooltip (UX `.ag-bar` title).
 pub const AGENT_BAR_TIP: &str = "Subagents";
@@ -80,11 +43,7 @@ pub const AGENT_BAR_TIP: &str = "Subagents";
 pub fn agent_bar(summary: &str, running: bool, open: bool, marks: &[PlanMark]) -> Stateful<Div> {
     let eye = div().flex_none().size(u(AGENT_EYE));
     let eye = if running {
-        // Quarter turns for as long as something runs (UX `agLook`); a square turned a quarter
-        // looks the same, so it is painted, turning, rather than laid out.
-        motion::pulse(eye, "agent-eye", EYE_LOOK, |eye, t| {
-            eye.child(turned_eye(t))
-        })
+        turning_square(AGENT_EYE, EYE_RADIUS, CREAM)
     } else {
         eye.rounded(u(EYE_RADIUS))
             .bg(color(AGENT_MUTE_INK))
@@ -401,21 +360,5 @@ pub fn agent_strip(bar: impl IntoElement, panel: Option<Div>, down: bool) -> Div
             .child(bar)
             .child(div().absolute().top_full().left_0().right_0().child(p)),
         (None, _) => strip.child(bar),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_eye_rests_then_turns_a_quarter_and_shrinks_on_the_odd_ones() {
-        assert_eq!(eye_pose(0.), (0., 1.));
-        assert_eq!(eye_pose(0.12), (0., 1.));
-        let (deg, scale) = eye_pose(0.3);
-        assert!((deg - 90.).abs() < 1e-3 && (scale - 0.9).abs() < 1e-3);
-        assert!((eye_pose(0.56).0 - 180.).abs() < 1e-3);
-        let (deg, scale) = eye_pose(1.);
-        assert!((deg - 360.).abs() < 1e-3 && (scale - 1.).abs() < 1e-3);
     }
 }

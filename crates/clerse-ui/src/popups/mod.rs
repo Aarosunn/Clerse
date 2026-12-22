@@ -8,7 +8,7 @@ mod tools_panel;
 mod views_list;
 
 pub(crate) use side_list::SideList;
-pub(crate) use slide::Slide;
+pub(crate) use slide::{Slide, cam_of};
 #[cfg(test)]
 pub(crate) use tools_panel::PanelRow;
 pub(crate) use tools_panel::ToolsPopup;

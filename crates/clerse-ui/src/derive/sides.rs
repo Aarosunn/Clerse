@@ -1,7 +1,7 @@
 //! The agents (and background shells) of each chat and branch, and the windows that show them
 //! (`chat::side`). An agent is listed in the window that shows the reply that started it: one of a
-//! replaced or cleared turn is not listed. The model has its record alone, no conversation of its
-//! own, so its window shows what it was asked, its last tool calls and what it answered.
+//! replaced or cleared turn is not listed. Its window shows its own conversation when the daemon
+//! keeps it, else what its record tells: what it was asked, its last tool calls, what it answered.
 
 use clerse_protocol::{Agent, AgentStatus, ToolCall};
 use clerse_theme::components::SideMark;
@@ -264,18 +264,26 @@ fn agent_entry(ctx: &Ctx, a: &Agent) -> Entry {
     }
 }
 
-/// The rows of agent `a` in window `id`, and its facts. `via`: whose agent it is, on the text box
-/// nobody types in.
-fn agent_body(
-    ctx: &Ctx,
-    d: &mut Derived,
-    id: WinId,
-    a: &Agent,
-    e: &Entry,
-    via: String,
-) -> (Body, Facts) {
-    let model = ctx.model;
-    let going = side::unfinished(e.mark);
+/// Agent `a`'s own conversation, as a chat shows one: its task, then each of its replies. Empty when
+/// none is known. Each row is noted as its message's, so copy, hide and edit work on it.
+fn conversation(ctx: &Ctx, d: &mut Derived, id: WinId, a: &Agent) -> Vec<Item> {
+    let mut items = vec![];
+    for n in ctx.model.conversation(a) {
+        let rows = match n.role {
+            Role::User => vec![Item::user(parsed(n.id, 0, &n.content.text, false))],
+            Role::Assistant => reply_rows(ctx, n, None, &Left::Words),
+            Role::Unknown => vec![],
+        };
+        for it in rows {
+            d.node_of_item.insert((id, items.len()), n.id);
+            items.push(it);
+        }
+    }
+    items
+}
+
+/// What the record of agent `a` alone tells: what it was asked, its last calls, what it answered.
+fn record(model: &Model, a: &Agent, mark: SideMark) -> Vec<Item> {
     // Parsed text is kept by node id: an agent's under its own, negated (no node has such).
     let text = |piece, s| parsed(-a.id, piece, s, false);
     let mut items = vec![Item::user(text(0, asked_of(model, a)))];
@@ -288,8 +296,8 @@ fn agent_body(
             stat: None,
             time: None,
             state: match i {
-                0 if e.mark == SideMark::Running => ToolState::Running,
-                0 if e.mark == SideMark::Asks => ToolState::Waiting,
+                0 if mark == SideMark::Running => ToolState::Running,
+                0 if mark == SideMark::Asks => ToolState::Waiting,
                 _ => ToolState::Done,
             },
             index: 0,
@@ -298,13 +306,32 @@ fn agent_body(
         }));
     }
     if let Some(answer) = answer_of(model, a) {
-        items.push(match e.mark {
+        items.push(match mark {
             SideMark::Failed => Item::Failed(first_line(answer)),
             _ => Item::reply(text(1, answer), vec![], false),
         });
     }
-    if e.mark == SideMark::Stopped {
+    if mark == SideMark::Stopped {
         items.push(Item::Stopped(None));
+    }
+    items
+}
+
+/// The rows of agent `a` in window `id`, and its facts. `via`: whose agent it is, on the text box
+/// nobody types in.
+fn agent_body(
+    ctx: &Ctx,
+    d: &mut Derived,
+    id: WinId,
+    a: &Agent,
+    e: &Entry,
+    via: String,
+) -> (Body, Facts) {
+    let model = ctx.model;
+    let going = side::unfinished(e.mark);
+    let mut items = conversation(ctx, d, id, a);
+    if items.is_empty() {
+        items = record(model, a, e.mark);
     }
     for r in agent_requests(model, a) {
         (d.request_of_item).insert((id, items.len()), r.request_id.clone());

@@ -253,6 +253,9 @@ pub struct Model {
     /// Current project's nodes in tree preorder; `depth[i]` belongs to `nodes[i]`.
     pub nodes: Vec<Node>,
     pub depth: Vec<usize>,
+    /// The messages of the agents' own chats (`content.agent_id`) that are known, by id. They are
+    /// in no chat of the project, so nothing that walks `nodes` sees them.
+    pub agent_nodes: Vec<Node>,
     pub selected: Option<NodeId>,
     /// The reply the selection just moved to by itself because its turn started (`follow_turn`):
     /// the view takes it (`Workbench::refresh`) and follows that reply's stream. A user move
@@ -461,6 +464,7 @@ impl Model {
             collections: vec![],
             project: None,
             nodes: vec![],
+            agent_nodes: vec![],
             depth: vec![],
             selected: None,
             followed: None,
@@ -745,6 +749,21 @@ impl Model {
     }
 
     // ---------- reading ----------
+
+    /// Message `id`, of a chat or of an agent's own.
+    pub fn message(&self, id: NodeId) -> Option<&Node> {
+        let mut all = self.nodes.iter().chain(&self.agent_nodes);
+        all.find(|n| n.id == id)
+    }
+
+    /// Agent `a`'s own conversation, oldest first; empty while the daemon keeps or sent none.
+    pub fn conversation(&self, a: &clerse_protocol::Agent) -> Vec<&Node> {
+        if a.child_node_id.is_none() {
+            return vec![];
+        }
+        let of = |n: &&Node| n.content.agent_id == Some(a.id) && !n.content.replaced;
+        self.agent_nodes.iter().filter(of).collect()
+    }
 
     pub fn index_of(&self, id: NodeId) -> Option<usize> {
         self.nodes.iter().position(|n| n.id == id)

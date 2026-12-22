@@ -374,7 +374,7 @@ impl Workbench {
     }
 
     /// What hung from a window that was just cleared closes: its open left list, its side question,
-    /// its subagents' tabs. Another window's stay, and so do all Views.
+    /// the windows of its agents and shells. Another window's stay, and so do all Views.
     pub(crate) fn close_after_clear(&mut self, cx: &mut Context<Self>) {
         let cleared = self.live_mut().map(|l| l.model.take_cleared());
         for head in cleared.unwrap_or_default() {
@@ -391,6 +391,7 @@ impl Workbench {
             if chat && l.model.agents_close(head).is_some() && self.expanded.is_none() {
                 self.agents_hide(win);
             }
+            self.forget_sides(head);
             cx.notify();
         }
     }

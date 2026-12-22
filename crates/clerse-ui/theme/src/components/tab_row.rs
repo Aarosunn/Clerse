@@ -415,7 +415,7 @@ fn row_tab(
         })
         .children(t.mark.map(|m| {
             // Above the tab's own shape, which is painted behind.
-            div().relative().child(side_mark(m, "mark", shown))
+            div().relative().child(side_mark(m, shown))
         }))
         .child(div().flex_1().min_w_0().flex().child(text))
         .when(bare, |d| d.child(x))

@@ -90,7 +90,7 @@ impl Workbench {
         // An open subagent panel moved the camera for itself: the one worth keeping is before it.
         // So did a left popup that slid the view.
         if self.agents_pans.holding((pan.0, pan.1, zoom))
-            || (self.left_slide).is_some_and(|s| s.back((pan, zoom)).is_some())
+            || (self.left_slide.or(self.side_view)).is_some_and(|s| s.back((pan, zoom)).is_some())
         {
             self.cam_pending = None;
             return;

@@ -261,11 +261,19 @@ impl Model {
     }
 
     pub(super) fn node_mut(&mut self, id: NodeId) -> Option<&mut Node> {
-        self.nodes.iter_mut().find(|n| n.id == id)
+        let mut all = self.nodes.iter_mut().chain(&mut self.agent_nodes);
+        all.find(|n| n.id == id)
     }
 
     /// Insert or replace a node, then restore preorder.
     pub(super) fn upsert(&mut self, node: Node) {
+        if node.content.agent_id.is_some() {
+            match self.agent_nodes.binary_search_by_key(&node.id, |n| n.id) {
+                Ok(i) => self.agent_nodes[i] = node,
+                Err(i) => self.agent_nodes.insert(i, node),
+            }
+            return;
+        }
         match self.index_of(node.id) {
             Some(i) => self.nodes[i] = node,
             None => self.nodes.push(node),

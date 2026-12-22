@@ -5,8 +5,8 @@ use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion;
 use gpui::{
-    AnyElement, Bounds, ElementId, IntoElement, ParentElement, PathBuilder, Pixels, Styled, canvas,
-    div, point, px,
+    AnyElement, Bounds, IntoElement, ParentElement, PathBuilder, Pixels, Styled, Window, div, live,
+    point, px,
 };
 
 /// How an agent or a shell stands.
@@ -31,9 +31,8 @@ impl SideMark {
 }
 
 /// The mark: a cream square that turns while it runs, else a sign (on brick when it is hot).
-/// `id`: unique among the marks of its parent. `lit`: on the shown tab, where a tick is paler.
-/// A running one repaints its window every frame (`motion::pulse`).
-pub fn side_mark(mark: SideMark, id: impl Into<ElementId>, lit: bool) -> AnyElement {
+/// `lit`: on the shown tab, where a tick is paler.
+pub fn side_mark(mark: SideMark, lit: bool) -> AnyElement {
     let disc = div()
         .flex_none()
         .size(u(SIDE_MARK))
@@ -43,15 +42,9 @@ pub fn side_mark(mark: SideMark, id: impl Into<ElementId>, lit: bool) -> AnyElem
         .justify_center();
     let sign = |s: &'static str, c: u32| text_w(TYPE_SIDE_MARK, c, WEIGHT_BOLD).child(s);
     match mark {
-        SideMark::Running => motion::pulse(disc, id, motion::EYE_TURN, |d, t| {
-            let deg = 360. * (motion::EYE_TURN.ease)(t);
-            d.child(turned_square(
-                SIDE_MARK_EYE,
-                SIDE_MARK_EYE_RADIUS,
-                deg,
-                CREAM,
-            ))
-        }),
+        SideMark::Running => disc
+            .child(turning_square(SIDE_MARK_EYE, SIDE_MARK_EYE_RADIUS, CREAM))
+            .into_any_element(),
         SideMark::Asks => disc
             .bg(color(BRICK))
             .child(sign("?", CREAM))

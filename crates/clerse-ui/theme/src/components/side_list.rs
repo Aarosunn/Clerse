@@ -5,7 +5,6 @@
 use super::views_list::list_head;
 use super::*;
 use crate::icons::{Icon, icon};
-use crate::motion;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -36,24 +35,22 @@ pub fn side_chip_width(text: &str) -> f32 {
         + text.chars().count() as f32 * TYPE_MONO_SMALL * 0.6
 }
 
-/// The chip; a click opens or closes the list. A running one repaints its window every frame.
+/// The chip; a click opens or closes the list.
 pub fn side_chip(c: SideChip, on_click: RingHandler) -> AnyElement {
     let (bg, ink) = match (c.hot, c.open) {
         (true, _) => (BRICK, CREAM),
         (_, true) => (SIDE_CHIP_ON, TEXT),
         _ => (SIDE_CHIP_BG, SIDE_CHIP_TEXT),
     };
-    let square = |deg: f32, ink: u32| {
-        turned_square(SIDE_CHIP_EYE, SIDE_CHIP_EYE_RADIUS, deg, ink).into_any_element()
-    };
-    let slot = div().flex_none().size(u(SIDE_CHIP_EYE));
     let eye = if c.running {
-        motion::pulse(slot, "side-chip-eye", motion::EYE_TURN, move |d, t| {
-            d.child(square(360. * (motion::EYE_TURN.ease)(t), CREAM))
-        })
+        turning_square(SIDE_CHIP_EYE, SIDE_CHIP_EYE_RADIUS, CREAM)
     } else {
-        let ink = if c.hot { CREAM } else { SIDE_CHIP_EYE_REST };
-        slot.child(square(0., ink)).into_any_element()
+        div()
+            .flex_none()
+            .size(u(SIDE_CHIP_EYE))
+            .rounded(u(SIDE_CHIP_EYE_RADIUS))
+            .bg(color(if c.hot { CREAM } else { SIDE_CHIP_EYE_REST }))
+            .into_any_element()
     };
     let (sel, group, hot) = (c.id.clone(), c.id.clone(), c.hot);
     div()
@@ -250,7 +247,7 @@ fn list_row(i: usize, r: SideRow, open: impl Fn(&mut Window, &mut App) + 'static
                 .flex()
                 .items_center()
                 .gap(u(ROW_GAP))
-                .child(side_mark(r.mark, "side-row-mark", false))
+                .child(side_mark(r.mark, false))
                 .child(
                     one_line(text_w(
                         VIEWS_ROW_TEXT,
@@ -322,7 +319,7 @@ pub fn side_facts(f: SideFacts) -> Div {
         .flex()
         .items_center()
         .gap(u(7.))
-        .child(side_mark(f.mark, "side-facts-mark", false))
+        .child(side_mark(f.mark, false))
         .child(
             line(if hot { SIDE_HOT_TEXT } else { TEXT })
                 .font_weight(WEIGHT_SEMIBOLD)

@@ -404,7 +404,7 @@ impl Workbench {
             })
         {
             cx.stop_propagation();
-            self.start_perm_reply(window, cx);
+            self.start_perm_reply(None, window, cx);
             return;
         }
         // Canvas `e`: rename the selected chat or branch (the same field a double click opens).

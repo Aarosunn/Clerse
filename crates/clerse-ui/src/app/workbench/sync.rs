@@ -129,6 +129,7 @@ impl Workbench {
             .find(|w| Some(w.id) == d.scene.selected)
             .and_then(|w| w.section);
         let now = (d.sections.iter()).find(|s| Some(s.id) == selected);
+        let mut tile_fit = false;
         if l.canvas_shown
             && let Some(s) = now
         {
@@ -145,6 +146,7 @@ impl Workbench {
                 self.section_fit = Some((placed.unwrap_or(f), true));
             } else if let Some(f) = section::refitted(&l.sections, s) {
                 self.section_fit = Some((f, false));
+                tile_fit = true;
             }
         }
         // The chat a branch was cut from by `/clear` closed: the branch has a section now, which
@@ -276,6 +278,10 @@ impl Workbench {
             .cursor
             .is_some_and(|(w, _)| !self.windows.contains_key(&w));
         self.scene = scene;
+        // A tile came or went: the camera leaves room for what stands beside it.
+        if tile_fit && let Some((f, keep)) = self.section_fit.take() {
+            self.section_fit = Some((self.box_with_sides(f), keep));
+        }
         if let Some(win) = hidden_sel {
             self.click_window(win, None, cx);
         }
@@ -343,7 +349,9 @@ impl Workbench {
             } else {
                 motion::BASE_MS
             };
+            let was = crate::popups::cam_of(self.target_camera());
             self.glide_to(pan, zoom, ms);
+            self.hold_side_view(was);
         }
     }
 
@@ -566,7 +574,8 @@ impl Workbench {
                                 let Some(nid) = l.node_of_item.get(&(id, i)).copied() else {
                                     return Default::default();
                                 };
-                                let Some(n) = node_at.get(&nid).map(|&k| &l.model.nodes[k]) else {
+                                let n = node_at.get(&nid).map(|&k| &l.model.nodes[k]);
+                                let Some(n) = n.or_else(|| l.model.message(nid)) else {
                                     return Default::default();
                                 };
                                 // One "edited" mark per reply, after its last words.
