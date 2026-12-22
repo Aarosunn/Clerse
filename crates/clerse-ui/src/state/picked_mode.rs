@@ -27,8 +27,9 @@ pub(super) struct Picked {
     due: std::collections::HashMap<NodeId, PermissionMode>,
     /// The nodes named by each `chat.set_mode` on its way.
     asked: Vec<NodeId>,
-    /// The turns that wait for one of those, at most one of a window.
-    held: Vec<Call>,
+    /// The turns that wait for one of those, at most one of a window, each with the node it was
+    /// asked for: known also when the workspace is not loaded any more.
+    held: Vec<(NodeId, Call)>,
 }
 
 impl Model {
@@ -52,6 +53,14 @@ impl Model {
     /// The user picked `mode` for the window of `node`. Its next turn waits for the answer.
     pub fn pick_mode(&mut self, node_id: NodeId, mode: PermissionMode) -> Vec<Call> {
         self.picked_mode.asked.push(node_id);
+        // A turn that waits for an older pick of this window waits for this one.
+        let mut held = std::mem::take(&mut self.picked_mode.held);
+        for (asked, _) in &mut held {
+            if self.one_window(*asked, node_id) {
+                *asked = node_id;
+            }
+        }
+        self.picked_mode.held = held;
         vec![Call::ChatSetMode { node_id, mode }]
     }
 
@@ -109,27 +118,29 @@ impl Model {
             self.status = "the message before this one is still on its way".into();
             return vec![];
         }
-        if self.mode_asked(node) {
-            self.picked_mode.held.push(call);
+        if let Some(asked) = self.mode_asked(node) {
+            self.picked_mode.held.push((asked, call));
             return vec![];
         }
         let due = (self.picked_mode.due.iter()).find(|(h, _)| self.one_window(**h, node));
         let Some((_, &mode)) = due else {
             return vec![call];
         };
-        self.picked_mode.held.push(call);
+        self.picked_mode.held.push((node, call));
         self.pick_mode(node, mode)
     }
 
     /// A turn of `node`'s window waits for its mode.
     pub(crate) fn turn_waits(&self, node: NodeId) -> bool {
-        let mut from = self.picked_mode.held.iter().filter_map(turn_from);
+        let held = self.picked_mode.held.iter();
+        let mut from = held.filter_map(|(_, call)| turn_from(call));
         from.any(|n| self.one_window(n, node))
     }
 
-    fn mode_asked(&self, node: NodeId) -> bool {
-        let mut asked = self.picked_mode.asked.iter();
-        asked.any(|&n| self.one_window(n, node))
+    /// The newest pick on its way for `node`'s window, by the node it named.
+    fn mode_asked(&self, node: NodeId) -> Option<NodeId> {
+        let mut asked = self.picked_mode.asked.iter().rev().copied();
+        asked.find(|&n| self.one_window(n, node))
     }
 
     fn one_window(&self, a: NodeId, b: NodeId) -> bool {
@@ -141,7 +152,7 @@ impl Model {
     /// newer pick for that window is still on its way.
     pub(super) fn mode_set(&mut self, node: NodeId) -> Vec<Call> {
         self.mode_answered(node);
-        if self.mode_asked(node) {
+        if self.mode_asked(node).is_some() {
             return vec![];
         }
         self.take_held(node)
@@ -158,7 +169,7 @@ impl Model {
     pub(super) fn modes_lost(&mut self) {
         self.picked_mode.asked.clear();
         let held = std::mem::take(&mut self.picked_mode.held);
-        self.give_back(held);
+        self.give_back(held.into_iter().map(|(_, call)| call).collect());
     }
 
     fn mode_answered(&mut self, node: NodeId) {
@@ -170,9 +181,9 @@ impl Model {
 
     fn take_held(&mut self, node: NodeId) -> Vec<Call> {
         let held = std::mem::take(&mut self.picked_mode.held);
-        let (out, rest) = (held.into_iter())
-            .partition(|c| turn_from(c).is_some_and(|n| self.one_window(n, node)));
+        let (out, rest): (Vec<_>, _) =
+            (held.into_iter()).partition(|(asked, _)| self.one_window(*asked, node));
         self.picked_mode.held = rest;
-        out
+        out.into_iter().map(|(_, call)| call).collect()
     }
 }

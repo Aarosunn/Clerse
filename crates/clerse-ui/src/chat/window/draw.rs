@@ -134,6 +134,7 @@ impl ThreadWindow {
         // Rendered inside the canvas zoom scope; the window's own scale applies below.
         self.ensure_note(window, cx);
         self.ensure_about(cx);
+        self.hold_picture(cx);
         // First the clock: all below is drawn for this moment.
         self.step_mark();
         self.sync_new_chat_box(cx);

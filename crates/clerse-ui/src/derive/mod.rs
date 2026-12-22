@@ -14,7 +14,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use clerse_protocol::{
     AgentStatus, Author, Driver, EndReason, FIRST_ACCOUNT, FileChange, FilePatch, Node, NodeId,
     NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, ProjectId, Role, SectionLayout,
-    SectionTile, TaskStatus, ToolCall, ToolKind, WindowKind,
+    SectionTile, TaskStatus, ToolCall, ToolKind, ToolStop, WindowKind,
 };
 use serde_json::Value;
 
@@ -544,7 +544,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         .map(|(ci, (_, main, branches))| {
             let mut win = |ti: Option<usize>| {
                 let mut w = thread_win(&ctx, &mut d, ti.map(|ti| threads[ti].head), ZERO);
-                w.section = ti.map(|_| layout::chat_section(ci));
+                // The empty workspace's "New chat" stands in its section as every chat does.
+                w.section = Some(layout::chat_section(ci));
                 w
             };
             let mut m = win(*main);

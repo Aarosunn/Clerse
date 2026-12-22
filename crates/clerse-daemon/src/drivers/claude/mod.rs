@@ -22,7 +22,7 @@ pub(crate) use command::{CONFIG_DIR_ENV, claude_bin, installed};
 #[cfg(test)]
 pub(crate) use lines::answer_line;
 pub(crate) use parser::{cut_middle, kept_output, truncate};
-pub(crate) use session::{ClaudeSession, Held};
+pub(crate) use session::{CHANGED_AT_START, ClaudeSession, Held};
 
 /// What `claude --effort` takes, lowest first.
 pub(crate) const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];

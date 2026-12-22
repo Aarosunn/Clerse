@@ -255,9 +255,6 @@ pub enum SideHit {
     Stop,
 }
 
-/// An image tab's bytes and the gpui image made from them.
-type Picture = (std::sync::Arc<[u8]>, std::sync::Arc<gpui::Image>);
-
 /// The "Add a step" input of a View's progress tab.
 struct StepSlot {
     input: Entity<TextInput>,
@@ -367,9 +364,8 @@ pub struct ThreadWindow {
     scroll_to: Cell<Option<usize>>,
     /// That scroll ended at the tail: the next draw follows it again.
     at_tail: Cell<bool>,
-    /// The decoded picture of an image card, kept while its bytes are the same `Arc`: gpui keys
-    /// its image cache by a hash of the bytes, which a rebuild per frame would recompute.
-    image: RefCell<Option<Picture>>,
+    /// The picture of an image card, once drawn.
+    picture: Option<picture::Shown>,
     /// The editor of a note card, made on first sight (`note`).
     note: Option<note::NoteSlot>,
     /// The "Add a step" input of a progress or list card, made on first sight.
@@ -671,7 +667,7 @@ impl ThreadWindow {
             list: Default::default(),
             scroll_to: Cell::new(None),
             at_tail: Cell::new(false),
-            image: Default::default(),
+            picture: None,
             note: None,
             step_input: None,
             dropping: false,
@@ -1069,6 +1065,7 @@ mod hold;
 mod list;
 mod message;
 mod note;
+mod picture;
 mod rows;
 mod side;
 use rows::RowId;

@@ -167,6 +167,33 @@ async fn a_crash_ends_the_shells_too_and_says_so() {
     command_gone(&cli, "crashed").await;
 }
 
+/// The same with a command the reply waits for: nothing of it was told but that it began.
+#[tokio::test]
+async fn a_crash_ends_the_command_that_ran_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let call = json!({"type": "assistant", "parent_tool_use_id": null, "session_id": "s", "message": {
+        "content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash",
+            "input": {"command": "cargo build"}}]}});
+    let fixture = dir.path().join("command.ndjson");
+    std::fs::write(&fixture, format!("{}\n{call}", init_line())).unwrap();
+    let fixture = fixture.to_str().unwrap().to_owned();
+    let env = Env::build(dir, &fixture, "FAKE_CLAUDE_HOLD=1").await;
+    let cli = env.dir.path().join("claude.sh");
+    give_command(&cli);
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.start(root, "build it").await.unwrap();
+    c.wait_event(|e| matches!(e, Event::ToolUse { .. })).await;
+    tokio::time::sleep(Duration::from_millis(500)).await; // the first look is after 0.1 s
+    let log = env.log();
+    let pid = log.lines().find_map(|l| l.strip_prefix("pid ")).unwrap();
+    let kill = std::process::Command::new("kill")
+        .args(["-9", pid])
+        .status();
+    assert!(kill.unwrap().success());
+    command_gone(&cli, "crashed").await;
+}
+
 #[tokio::test]
 async fn stop_sends_stop_task_and_gives_no_quiet_row() {
     let env = env(&["b1", "b2"], "resume", "").await;

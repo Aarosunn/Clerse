@@ -15,7 +15,10 @@ fn main() -> ExitCode {
         return clerse_daemon::relay_agent_tools();
     }
     match std::env::args_os().nth(1) {
-        None => daemon(),
+        None => {
+            clerse_daemon::memory::keep_little();
+            daemon()
+        }
         Some(arg) => answer(&arg.to_string_lossy()),
     }
 }

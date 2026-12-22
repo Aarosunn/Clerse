@@ -131,6 +131,7 @@ fn main() {
         .run(move |cx: &mut App| {
             clerse_theme::init(cx);
             clerse_theme::motion::follow_desktop(cx);
+            clerse_ui::app::memory::give_back(cx);
             // Opens at the mockups' 1600 x 1000; every screen fits any size down to the minimum
             // (`canvas::fit::{MIN_W, MIN_H}`).
             let (w, h) = (

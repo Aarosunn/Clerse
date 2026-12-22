@@ -18,8 +18,9 @@ pub(super) fn tool_row(
             .is_some_and(|p| p.outcome == PermissionOutcome::Pending);
     let running = t.result.is_none() && n.status == NodeStatus::Streaming && !waits;
     let (verb, target) = said(t);
-    let time = if t.result.is_none() && n.status != NodeStatus::Streaming {
-        Some("not run".into())
+    let stop = t.stop(n.status != NodeStatus::Streaming);
+    let time = if let Some(stop) = stop {
+        Some(stop_word(stop).into())
     } else if waits && t.result.is_none() {
         Some("waiting".into())
     } else if rejected(t) {
@@ -33,6 +34,8 @@ pub(super) fn tool_row(
         // A denied, deferred, timed-out, or replied-denied tool says so where its counts were (M37).
         stat: if let Some(why) = rejection_stat(t) {
             Some(why)
+        } else if stop.is_some() {
+            stat(&[t])
         } else if failed_edit(t) {
             Some(format!("did not apply \u{b7} {}", reason(t)))
         } else if t.kind == ToolKind::Command
@@ -51,11 +54,11 @@ pub(super) fn tool_row(
         },
         time,
         state: match (&t.result, t.is_error) {
+            _ if stop.is_some() => ToolState::Stopped,
             (_, true) => ToolState::Failed,
             (Some(_), _) => ToolState::Done,
-            (None, _) if n.status == NodeStatus::Streaming && waits => ToolState::Waiting,
-            (None, _) if n.status == NodeStatus::Streaming => ToolState::Running,
-            (None, _) => ToolState::Stopped,
+            (None, _) if waits => ToolState::Waiting,
+            (None, _) => ToolState::Running,
         },
         index,
         opens: attach_kind(t.kind).is_some(),
@@ -109,9 +112,17 @@ pub(crate) fn rejection_stat(t: &ToolCall) -> Option<String> {
     })
 }
 
+/// What stands in place of a stopped call's time.
+pub(super) fn stop_word(stop: ToolStop) -> &'static str {
+    match stop {
+        ToolStop::BeforeRun => "not run",
+        ToolStop::DuringRun => "stopped",
+    }
+}
+
 /// An edit tool that errored for a reason other than the user's denial: it changed nothing.
 pub(super) fn failed_edit(t: &ToolCall) -> bool {
-    t.kind == ToolKind::Edit && t.is_error && !rejected(t)
+    t.kind == ToolKind::Edit && t.is_error && !rejected(t) && t.stop(true).is_none()
 }
 
 /// The first line of a failed tool's result, cut to fit a row.
@@ -278,6 +289,7 @@ mod tests {
             input: serde_json::json!({}),
             result: None,
             is_error: false,
+            stopped: None,
             started_at: None,
             finished_at: None,
             permission: Some(ToolPermission {
@@ -318,25 +330,55 @@ mod tests {
         }
     }
 
+    /// A Stop, or the end of the CLI, is no failure of the tool, and one that never ran says so.
     #[test]
-    fn stopped_tool_without_result_says_not_run() {
+    fn a_stopped_tool_says_whether_it_ran() {
+        use PermissionOutcome::{Allowed, Cancelled};
         let n = reply(NodeStatus::Error, EndReason::Cancelled);
-        let t = ToolCall {
-            files: vec![],
-            id: "t1".into(),
-            name: "Bash".into(),
-            kind: crate::fixtures::kind_of("Bash"),
-            input: serde_json::json!({"command": "sleep 5"}),
-            result: None,
-            is_error: false,
-            started_at: Some(100),
-            finished_at: None,
-            permission: None,
-            text_offset: None,
-        };
-        let row = tool_row(&n, 0, &t, &[], 500);
-        assert_eq!(row.state, ToolState::Stopped);
-        assert_eq!(row.time.as_deref(), Some("not run"));
+        let (before, during) = (Some(ToolStop::BeforeRun), Some(ToolStop::DuringRun));
+        let refused = Some("The user doesn't want to proceed with this tool use.");
+        for (result, stopped, asked, says) in [
+            (refused, None, Some(Cancelled), "not run"),
+            (Some(""), during, Some(Cancelled), "not run"),
+            (Some(""), before, None, "not run"),
+            (None, None, Some(Cancelled), "not run"),
+            (Some(""), during, None, "stopped"),
+            (Some("12 passed in 0.12s"), during, Some(Allowed), "stopped"),
+            // Its CLI was killed, or died.
+            (None, None, Some(Allowed), "stopped"),
+            (None, None, None, "stopped"),
+        ] {
+            for (name, input) in [
+                (
+                    "Write",
+                    serde_json::json!({"file_path": "/p/a", "content": "a\n"}),
+                ),
+                ("Bash", serde_json::json!({"command": "pytest"})),
+            ] {
+                let t = ToolCall {
+                    name: name.into(),
+                    kind: crate::fixtures::kind_of(name),
+                    input,
+                    result: result.map(Into::into),
+                    is_error: result.is_some(),
+                    stopped,
+                    started_at: Some(100),
+                    finished_at: result.map(|_| 300),
+                    permission: asked.map(|outcome| clerse_protocol::ToolPermission {
+                        outcome,
+                        requested_at: 100,
+                        resolved_at: Some(300),
+                        message: None,
+                    }),
+                    ..Default::default()
+                };
+                let row = tool_row(&n, 0, &t, &[], 500);
+                let case = format!("{name} {result:?} {stopped:?} {asked:?}");
+                assert_eq!(row.state, ToolState::Stopped, "{case}");
+                assert_eq!(row.time.as_deref(), Some(says), "{case}");
+                assert_eq!(row.stat, stat(&[&t]), "{case}: no reason of a failure");
+            }
+        }
     }
 
     /// UX page: "12 passed · 3.2s". Not while it runs; a failed one says it in place of "Exit code".
@@ -423,6 +465,7 @@ mod tests {
             input: serde_json::json!({"command": "rm -rf /tmp/x"}),
             result: Some("denied".into()),
             is_error: true,
+            stopped: None,
             started_at: None,
             finished_at: None,
             permission: Some(clerse_protocol::ToolPermission {

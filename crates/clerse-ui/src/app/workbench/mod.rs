@@ -158,9 +158,10 @@ pub struct Workbench {
     /// Windows just cleared that had open branches, and until when those branches' lines take
     /// ([`Workbench::now_ms`]).
     pub(crate) cut_lines: HashMap<WinId, f64>,
-    /// Unsent composer text per window. The input follows the composer from window to window;
-    /// its text stays with the window it was typed in, whatever changed the scene.
-    pub(crate) drafts: HashMap<WinId, String>,
+    /// Unsent composer text and files per window. The input (and `Model::attachments`) follows the
+    /// composer from window to window; what is in it stays with the window it was put in, whatever
+    /// changed the scene.
+    pub(crate) drafts: HashMap<WinId, crate::chat::queue::Message>,
     /// The line whose draft is in the input now: a window's id, or that of the docked branch shown in
     /// place in it (`Live::line_in`).
     pub(crate) composer_win: Option<WinId>,

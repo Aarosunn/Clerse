@@ -13,7 +13,9 @@ type ParseKey = (NodeId, usize);
 
 struct ParseEntry {
     streaming: bool,
-    text: String,
+    /// Of the source, not the source: that is in the model, and most of it once more in `blocks`.
+    hash: u64,
+    len: usize,
     blocks: Blocks,
     seq: u64,
 }
@@ -24,6 +26,15 @@ struct ParseCache {
     visited: std::collections::HashSet<ParseKey>,
     total_bytes: usize,
     seq: u64,
+}
+
+/// Asked of every message on the canvas at each derive, so the fast one: it is only compared with the
+/// hash of an earlier text of the same piece.
+fn hash_of(text: &str) -> u64 {
+    use std::hash::Hasher;
+    let mut h = rustc_hash::FxHasher::default();
+    h.write(text.as_bytes());
+    h.finish()
 }
 
 impl ParseCache {
@@ -40,20 +51,21 @@ impl ParseCache {
         self.visited.insert(key);
         self.seq = self.seq.wrapping_add(1);
         let seq = self.seq;
+        let hash = hash_of(text);
         if let Some(e) = self.entries.get_mut(&key) {
             if e.streaming == streaming
-                && e.text == text
+                && (e.hash, e.len) == (hash, text.len())
                 && (!e.blocks.is_empty() || text.is_empty())
             {
                 e.seq = seq;
                 return e.blocks.clone();
             }
-            self.total_bytes = self.total_bytes.saturating_sub(e.text.len());
+            self.total_bytes = self.total_bytes.saturating_sub(e.len);
             e.streaming = streaming;
-            e.text = text.to_string();
+            (e.hash, e.len) = (hash, text.len());
             e.blocks = Blocks::from(markdown::parse(text, streaming));
             e.seq = seq;
-            self.total_bytes = self.total_bytes.saturating_add(e.text.len());
+            self.total_bytes = self.total_bytes.saturating_add(e.len);
             let out = e.blocks.clone();
             self.evict(max_entries, max_bytes, key);
             return out;
@@ -64,7 +76,8 @@ impl ParseCache {
             key,
             ParseEntry {
                 streaming,
-                text: text.to_string(),
+                hash,
+                len,
                 blocks: blocks.clone(),
                 seq,
             },
@@ -88,7 +101,7 @@ impl ParseCache {
                 break;
             };
             if let Some(old) = self.entries.remove(&k) {
-                self.total_bytes = self.total_bytes.saturating_sub(old.text.len());
+                self.total_bytes = self.total_bytes.saturating_sub(old.len);
             }
         }
     }
@@ -101,7 +114,7 @@ impl ParseCache {
         self.entries.retain(|k, e| {
             let keep = visited.contains(k);
             if keep {
-                bytes += e.text.len();
+                bytes += e.len;
             }
             keep
         });
@@ -203,5 +216,23 @@ mod tests {
         let (first, second) = (derive(), derive());
         let kept = |(a, b): (&Blocks, &Blocks)| std::sync::Arc::ptr_eq(&a.0, &b.0);
         assert!(first.iter().zip(&second).all(kept));
+    }
+
+    /// A reply is kept once here, as what it was parsed to: no copy of its source, no room for runs
+    /// that do not come.
+    #[test]
+    fn a_parsed_reply_has_no_copy_of_its_source_and_no_spare_room() {
+        let text = "A plain paragraph of some length, as most of a reply is, over a line or two. \
+                    It has a second sentence.\n\n- one item of a list\n- another item\n\n"
+            .repeat(20);
+        let mut c = ParseCache::default();
+        let (_, bytes) = crate::app::allocs::held(|| {
+            for id in 0..100 {
+                c.get_or_parse(id, 0, &text, false, PARSED_MAX_ENTRIES, PARSED_MAX_BYTES);
+            }
+        });
+        let each = bytes as f32 / 100. / text.len() as f32;
+        // Short items cost the most: 4.2 here. A copy of the source makes it 5.2, spare room 7.
+        assert!(each < 4.5, "{each} times its text");
     }
 }

@@ -231,6 +231,7 @@ pub const MENU: &[&str] = &[
     "hub-list-no-daemon-file",
     "hub-list-no-daemon-copy",
     "hub-list-no-daemon-rows",
+    "hub-list-put-aside",
     "hub-list-starting",
     "hub-list-old-daemon",
     "hub-list-old-daemon-rows",

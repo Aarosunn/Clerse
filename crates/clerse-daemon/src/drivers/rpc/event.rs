@@ -5,7 +5,7 @@
 
 use super::AskNumber;
 use super::message::lenient;
-use clerse_protocol::{EndReason, FilePatch, PatchHunk, ToolKind};
+use clerse_protocol::{EndReason, FilePatch, PatchHunk, ToolKind, ToolStop};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -139,7 +139,7 @@ impl ToolEnd {
             }
             ToolOutcome::Failed => (None, true),
             ToolOutcome::Declined => (Some("declined"), true),
-            ToolOutcome::Stopped => (Some("stopped"), true),
+            ToolOutcome::Stopped => (None, true), // [`Self::stopped`] says so
             ToolOutcome::Background => (Some("still running in the background"), false),
         };
         let parts = [
@@ -149,6 +149,10 @@ impl ToolEnd {
         ];
         let parts: Vec<_> = parts.into_iter().flatten().collect();
         (parts.join("\n"), is_error)
+    }
+
+    pub fn stopped(&self) -> Option<ToolStop> {
+        (self.outcome == ToolOutcome::Stopped).then_some(ToolStop::DuringRun)
     }
 }
 

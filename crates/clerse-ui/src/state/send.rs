@@ -68,18 +68,19 @@ impl Model {
         self.send()
     }
 
-    /// Send `text` as a turn on `node`, not on the selection (a held message, once the reply
-    /// it waited for is done). Offline, the text comes back as the prompt.
-    pub fn submit_to(&mut self, node: NodeId, text: &str) -> Vec<Call> {
+    /// Send `message` as a turn on `node`, not on the selection (a held message, once the reply
+    /// it waited for is done). Offline, it goes back to the box of its window.
+    pub fn submit_to(&mut self, node: NodeId, message: impl Into<Message>) -> Vec<Call> {
+        let message = message.into();
         if !self.connected {
-            self.restore_prompt(text);
+            self.returned.push((node, message));
             return vec![];
         }
         self.turn(Call::TurnSend {
             node_id: node,
-            prompt: text.into(),
+            prompt: message.text,
             options: self.turn_options.clone(),
-            attachments: vec![],
+            attachments: message.files,
         })
     }
 

@@ -212,7 +212,9 @@ pub enum Call {
     /// unknown project.
     #[serde(rename = "canvas.get")]
     CanvasGet { project_id: ProjectId },
-    /// → `null`. Replaces the project's canvas layout. `not_found` for an unknown project;
+    /// → `null`. Replaces the project's canvas layout. `conflict` when another connection has
+    /// stored one since this connection's last `canvas.get` or `canvas.set` of it (one that never
+    /// did either replaces what is there). `not_found` for an unknown project;
     /// `bad_request` for a non-finite number, a zoom <= 0, a negative window size, an `unknown`
     /// kind, more than 4096 windows or sections, duplicate section roots, or a section that is
     /// not well formed (ADR 0028; every check: PROTOCOL.md).
@@ -629,6 +631,9 @@ pub enum ErrorCode {
     /// The workspace's folder has its own Claude settings and the user has not said whether to
     /// use them: nothing was started or stored. `folder.get`, `folder.answer`, then send again.
     FolderQuestion,
+    /// Another connection has stored that canvas since this one last read or stored it: nothing was
+    /// stored. `canvas.get`, then the change again on top of it.
+    Conflict,
     /// A code this build does not know (a newer daemon): a failure; show `message`.
     #[serde(other)]
     Unknown,

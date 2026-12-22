@@ -441,7 +441,10 @@ impl Model {
     }
 
     /// `canvas.get`'s answer. One that does not read is no empty canvas: nothing is saved over it.
-    pub(super) fn layout_answered(&mut self, value: Value) {
+    /// A change that was refused because another window's came first goes on top of it, whole
+    /// sections and places apart ([`Placements`]), and is saved again. Not what this window changed
+    /// by itself: a tile the other layout lacks is drawn all the same, and stored with the next change.
+    pub(super) fn layout_answered(&mut self, value: Value) -> Vec<Call> {
         let layout = match value.is_null() {
             true => Some(CanvasLayout::default()),
             false => parse(value),
@@ -449,9 +452,61 @@ impl Model {
         if layout.is_none() {
             self.notice("the saved canvas could not be read: changes to it are not saved".into());
         }
-        self.layout_came |= layout != self.layout;
+        let mut next = layout.clone();
+        let derived = std::mem::take(&mut self.layout_derived);
+        if std::mem::take(&mut self.layout_refused)
+            && let Some(project) = self.project
+            && let (Some(theirs), Some(before), Some(own)) =
+                (&layout, &self.layout_stored, &self.layout)
+        {
+            let mut steps = own.clone();
+            steps.sections.retain_mut(|s| {
+                if derived.get(&s.root) != Some(s) {
+                    return true;
+                }
+                let was = before.sections.iter().find(|b| b.root == s.root);
+                was.map(|b| *s = b.clone()).is_some()
+            });
+            let own_change = Placements::between(project, before, &steps);
+            let mut on_top = own_change.applied(theirs, false);
+            if own.camera != before.camera {
+                on_top.camera = own.camera;
+            }
+            next = Some(on_top);
+        }
+        self.layout_came |= next != self.layout;
         self.layout_old = false;
-        self.layout = layout;
+        self.layout_stored = layout;
+        self.layout = next;
+        match (self.project, &self.layout) {
+            (Some(project_id), Some(layout)) if self.layout != self.layout_stored => {
+                let layout = layout.clone();
+                vec![Call::CanvasSet { project_id, layout }]
+            }
+            _ => vec![],
+        }
+    }
+
+    /// `call` was a `canvas.set` that came after another window's: not refused for good, it is done
+    /// again on top of that one.
+    pub(super) fn after_another_window(
+        &self,
+        call: &Call,
+        result: &Result<Value, RpcError>,
+    ) -> bool {
+        matches!(call, Call::CanvasSet { project_id, .. } if Some(*project_id) == self.project)
+            && matches!(result, Err(e) if e.code == ErrorCode::Conflict)
+    }
+
+    /// The layout to put this window's change on, once for all the changes that were on their way.
+    pub(super) fn read_layout_again(&mut self) -> Vec<Call> {
+        self.layout_refused = true;
+        match self.project {
+            Some(project_id) if !std::mem::replace(&mut self.layout_old, true) => {
+                vec![Call::CanvasGet { project_id }]
+            }
+            _ => vec![],
+        }
     }
 
     /// Save the canvas layout (the caller debounces: after a move, not per frame). It shows at
@@ -664,7 +719,30 @@ impl Model {
                 (self.layout.as_ref()).is_some_and(|l| l.sections.iter().any(|s| s.root == n.root))
             })
             .collect();
-        self.arrange(&[], &stored, None)
+        self.arrange_itself(&stored)
+    }
+
+    /// [`Model::arrange`] for what no step of the user changed. A section that has one on its way
+    /// counts as the user's still.
+    fn arrange_itself(&mut self, new: &[SectionLayout]) -> Vec<Call> {
+        let of = |l: &Option<CanvasLayout>, root| {
+            let sections = l.iter().flat_map(|l| &l.sections);
+            sections.into_iter().find(|s| s.root == root).cloned()
+        };
+        let own: Vec<SectionLayout> = (new.iter())
+            .filter(|n| {
+                let now = of(&self.layout, n.root);
+                now == of(&self.layout_stored, n.root)
+                    || now.as_ref() == self.layout_derived.get(&n.root)
+            })
+            .cloned()
+            .collect();
+        let calls = self.arrange(&[], new, None);
+        if !calls.is_empty() {
+            self.layout_derived
+                .extend(own.into_iter().map(|s| (s.root, s)));
+        }
+        calls
     }
 
     /// A View whose message was deleted belongs to a chat only by the stored section that has its
@@ -695,7 +773,7 @@ impl Model {
             .filter(|s| saved.sections.iter().all(|o| o.root != s.root))
             .cloned()
             .collect();
-        self.arrange(&[], &new, None)
+        self.arrange_itself(&new)
     }
 
     /// [`Model::act`] for a canvas move: `p` is what it changed, `set` its `canvas.set`.

@@ -113,7 +113,15 @@ mod tests {
         assert_eq!(at(&m, 5 * MIN), said(5));
         assert_eq!(at(&m, 7 * MIN + 1), said(7));
         let text = "a".to_string();
-        comes(&mut m, 8 * MIN, Event::AssistantDelta { node_id: 2, text });
+        comes(
+            &mut m,
+            8 * MIN,
+            Event::AssistantDelta {
+                node_id: 2,
+                text,
+                offset: None,
+            },
+        );
         assert_eq!(at(&m, 9 * MIN), None, "it goes with the next event");
         assert_eq!(at(&m, 13 * MIN), said(5));
         // Nothing is heard without a connection, so nothing is said.
@@ -163,7 +171,15 @@ mod tests {
         assert_eq!(at(&m, 7 * MIN), None);
         // So it does when it writes in its own chat, whose messages are not loaded.
         let text = "a".to_string();
-        comes(&mut m, 9 * MIN, Event::AssistantDelta { node_id: 90, text });
+        comes(
+            &mut m,
+            9 * MIN,
+            Event::AssistantDelta {
+                node_id: 90,
+                text,
+                offset: None,
+            },
+        );
         assert_eq!(at(&m, 13 * MIN), None);
         comes(
             &mut m,
@@ -203,12 +219,28 @@ mod tests {
         assert_eq!(at(&m, 5 * MIN), said);
         // The chat and another of its agents go on: this one is silent all the same.
         let text = "a".to_string();
-        comes(&mut m, 4 * MIN, Event::AssistantDelta { node_id: 2, text });
+        comes(
+            &mut m,
+            4 * MIN,
+            Event::AssistantDelta {
+                node_id: 2,
+                text,
+                offset: None,
+            },
+        );
         comes(&mut m, 4 * MIN, Event::AgentUpdated { agent: other });
         assert_eq!(at(&m, 5 * MIN), said);
         // It writes, it is reported on, or an agent of its own does something.
         let text = "a".to_string();
-        comes(&mut m, 5 * MIN, Event::AssistantDelta { node_id: 51, text });
+        comes(
+            &mut m,
+            5 * MIN,
+            Event::AssistantDelta {
+                node_id: 51,
+                text,
+                offset: None,
+            },
+        );
         assert_eq!(at(&m, 9 * MIN), None);
         for (from, agent) in [(9, outer), (14, under.clone())] {
             comes(&mut m, from * MIN, Event::AgentUpdated { agent });

@@ -516,6 +516,37 @@ async fn a_silent_process_times_out_and_can_be_killed() {
     assert!(exit.asked && exit.status.contains("signal: 9"), "{exit:?}");
 }
 
+/// The process dies by itself in the middle of a command.
+#[tokio::test]
+async fn a_crash_ends_the_command_that_ran() {
+    let mut fake = Fake::new("interrupt-steer", &[]);
+    let (cli, said) = (
+        fake.dir.path().join("codex.sh"),
+        fake.dir.path().join("pid"),
+    );
+    let script = format!(
+        "#!/bin/sh\nsetsid sleep 600 >/dev/null 2>&1 </dev/null &\necho $! > '{}'\nexec '{}' \"$@\"\n",
+        said.display(),
+        fake_codex().display()
+    );
+    std::fs::write(&cli, script).unwrap();
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake.launch.bin = cli;
+    let connection = fake.open(Limits::default()).await;
+    let (opened, mut session) = Session::open(&connection, &NEW, &options()).await.unwrap();
+    let turn = say(&opened.thread_id);
+    connection.start_turn(&turn).await.unwrap();
+    while !matches!(next(&mut session).await, Event::ToolStart(_)) {}
+    tokio::time::sleep(Duration::from_millis(500)).await; // the first look is after 0.1 s
+    let codex = connection.pid().unwrap().to_string();
+    let kill = std::process::Command::new("kill")
+        .args(["-9", &codex])
+        .status();
+    assert!(kill.unwrap().success());
+    let pid = std::fs::read_to_string(said).unwrap();
+    gone(pid.trim().parse().unwrap()).await;
+}
+
 /// A command in a session of its own ends with the process, asked to end or killed.
 #[tokio::test]
 async fn what_the_process_started_ends_with_it() {

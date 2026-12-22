@@ -61,6 +61,12 @@ impl TaffyLayoutEngine {
         }
     }
 
+    /// How many elements have room, laid out or not.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn room(&self) -> usize {
+        self.absolute_layout_bounds.capacity()
+    }
+
     pub fn clear(&mut self) {
         self.taffy.clear();
         self.absolute_layout_bounds.clear();

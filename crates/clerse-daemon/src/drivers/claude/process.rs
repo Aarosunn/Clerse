@@ -111,6 +111,19 @@ impl Live {
         self.tree.note();
     }
 
+    /// See [`KillTree::expect_change`], and the two after it.
+    pub(crate) fn expect_command(&mut self) {
+        self.tree.expect_change();
+    }
+
+    pub(crate) fn look_at(&self) -> Option<tokio::time::Instant> {
+        self.tree.look_at()
+    }
+
+    pub(crate) fn look(&mut self) {
+        self.tree.look();
+    }
+
     /// Asks the process to end by closing its stdin, so that it can end its commands itself; what is
     /// left after a moment is killed.
     pub(crate) async fn close(mut self) {

@@ -14,9 +14,13 @@ fn chips_ride_the_next_send_and_come_back_when_it_fails() {
     };
     assert_eq!(attachments, &vec![att("b.rs")]);
     assert!(m.attachments.is_empty(), "taken by the send");
-    // The daemon refused: prompt and chips are back for another try.
+    // The daemon refused: prompt and chips go back for another try.
     m.on_send_failed(&calls[0]);
-    assert_eq!((m.prompt.text.as_str(), m.attachments.len()), ("hi", 1));
+    let back = Message {
+        text: "hi".into(),
+        files: vec![att("b.rs")],
+    };
+    assert_eq!(m.returned, [(5, back)]);
 }
 
 #[test]
@@ -339,6 +343,109 @@ fn no_layout_is_saved_before_the_stored_one_is_in() {
         vec![],
         "unreadable is not empty"
     );
+}
+
+/// Two windows on one workspace: this one's change came after the other's. It is put on top of
+/// that, with all that was on its way, and its undo step stays.
+#[test]
+fn a_change_refused_after_another_windows_goes_on_top_of_it() {
+    let place = |id, x| clerse_protocol::WindowPlacement {
+        kind: clerse_protocol::WindowKind::Chat,
+        id,
+        x,
+        y: 0.,
+        w: 100.,
+        h: 100.,
+    };
+    let canvas = |windows: &[_], x| CanvasLayout {
+        camera: Some(clerse_protocol::Camera { x, y: 0., zoom: 1. }),
+        windows: windows.to_vec(),
+        ..Default::default()
+    };
+    let get = Call::CanvasGet { project_id: 1 };
+    let conflict = || Err(RpcError::new(ErrorCode::Conflict, ""));
+    let mut m = model();
+    m.on_response(&get, Ok(json!(canvas(&[place(1, 0.), place(2, 0.)], 0.))));
+    let moved = m.set_layout(canvas(&[place(1, 50.), place(2, 0.)], 0.), Some("move"));
+    let panned = m.set_layout(canvas(&[place(1, 50.), place(2, 0.)], 9.), None);
+    let status = m.status.clone();
+    assert_eq!(m.on_response(&moved[0], conflict()), vec![get.clone()]);
+    assert_eq!(m.on_response(&panned[0], conflict()), vec![], "asked once");
+    assert_eq!(m.status, status, "nothing to tell the user");
+
+    // The other window moved 2 and added 3.
+    let theirs = canvas(&[place(1, 0.), place(2, 70.), place(3, 0.)], 4.);
+    let both = canvas(&[place(1, 50.), place(2, 70.), place(3, 0.)], 9.);
+    let again = m.on_response(&get, Ok(json!(theirs)));
+    let set = |layout: &CanvasLayout| Call::CanvasSet {
+        project_id: 1,
+        layout: layout.clone(),
+    };
+    assert_eq!(again, vec![set(&both)]);
+    assert_eq!(m.layout, Some(both.clone()));
+    assert!(m.layout_came);
+    m.on_response(&again[0], Ok(json!(null)));
+    let back = canvas(&[place(1, 0.), place(2, 70.), place(3, 0.)], 9.);
+    assert_eq!(m.undo(), vec![set(&back)], "only this window's move");
+    // Read again without a change of its own: what is there, and nothing to save.
+    assert_eq!(m.on_response(&get, Ok(json!(theirs))), vec![]);
+    assert_eq!(m.layout, Some(theirs));
+}
+
+/// What a window stores by itself (a tile opened) comes from its copy of the layout: when that is
+/// old, the other window's arrangement stands. What its user did goes on top as before.
+#[test]
+fn a_window_nobody_touched_takes_nothing_back() {
+    let section = |w: f64, chat_w: f64| {
+        let home = crate::canvas::section::Home::new((860., 900.), false);
+        clerse_protocol::SectionLayout {
+            w,
+            chat_w,
+            ..home.layout(1, (0., 0.))
+        }
+    };
+    let canvas = |s: &clerse_protocol::SectionLayout, x| CanvasLayout {
+        camera: Some(clerse_protocol::Camera { x, y: 0., zoom: 1. }),
+        sections: vec![s.clone()],
+        ..Default::default()
+    };
+    let get = Call::CanvasGet { project_id: 1 };
+    let conflict = || Err(RpcError::new(ErrorCode::Conflict, ""));
+    let (stored, opened) = (section(800., 400.), section(900., 400.));
+    let theirs = canvas(&section(900., 300.), 5.);
+
+    let mut m = model();
+    m.on_response(&get, Ok(json!(canvas(&stored, 0.))));
+    let own = m.restore_sections(vec![opened.clone()]);
+    assert_eq!(own.len(), 1);
+    assert_eq!(m.on_response(&own[0], conflict()), vec![get.clone()]);
+    assert_eq!(m.on_response(&get, Ok(json!(theirs))), vec![]);
+    assert_eq!(m.layout, Some(theirs.clone()));
+
+    // The user resized it as well, before or after.
+    let resized = section(900., 500.);
+    for user_first in [true, false] {
+        let mut m = model();
+        m.on_response(&get, Ok(json!(canvas(&stored, 0.))));
+        let step = |m: &mut Model| m.arrange(&[], std::slice::from_ref(&resized), Some("resize"));
+        let sent = if user_first {
+            let sent = step(&mut m);
+            m.restore_sections(vec![section(950., 500.)]);
+            sent
+        } else {
+            let sent = m.restore_sections(vec![opened.clone()]);
+            step(&mut m);
+            sent
+        };
+        let own = m.layout.clone().unwrap().sections;
+        m.on_response(&sent[0], conflict());
+        let again = m.on_response(&get, Ok(json!(theirs)));
+        let [Call::CanvasSet { layout, .. }] = &again[..] else {
+            panic!("{again:?}")
+        };
+        assert_eq!(layout.sections, own);
+        assert_eq!(layout.camera, theirs.camera, "nobody moved it here");
+    }
 }
 
 #[test]

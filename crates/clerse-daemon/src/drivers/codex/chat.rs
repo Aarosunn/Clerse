@@ -522,6 +522,7 @@ impl CodexSession {
                 // Of a question that waits for the next message it is empty, and stays so.
                 let (output, is_error) = tool.result();
                 DriverEvent::ToolEnd(ToolEnd {
+                    stopped: tool.stopped(),
                     id: tool.id,
                     output,
                     is_error,
@@ -767,6 +768,7 @@ impl CodexSession {
                 let (content, is_error) = tool.result();
                 let line = AgentLine::ToolResult(SubagentToolResultLine {
                     parent_tool_use_id: call,
+                    stopped: tool.stopped(),
                     tool_use_id: tool.id,
                     content,
                     is_error,

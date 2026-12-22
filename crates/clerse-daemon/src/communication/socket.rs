@@ -10,10 +10,11 @@ use crate::features::{
 };
 use crate::{App, NO_PROJECT, execution, lock};
 use clerse_protocol::{
-    AwayTile, Call, CanvasLayout, DaemonVersion, Event, Outcome, PROTOCOL, ProjectId, Request,
-    Response, RpcError, SectionLayout, SectionTile, TileTree, encode, preorder,
+    AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Outcome, PROTOCOL, ProjectId,
+    Request, Response, RpcError, SectionLayout, SectionTile, TileTree, encode,
 };
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileTypeExt;
@@ -112,6 +113,7 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
     let mut buf = Vec::new();
     let mut sub = Sub {
         project: None,
+        canvases_seen: HashMap::new(),
         stop: false,
         rx: Some(app.events.subscribe()),
     };
@@ -127,7 +129,7 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
             line = read_line(&mut rd, &mut buf, MAX_LINE) => match line {
                 Line::Got(line) if line.trim().is_empty() => continue,
                 Line::Got(line) => match handle_line(&app, &line, &mut sub, &resp_tx) {
-                    Some(resp) => encode(&resp),
+                    Some(resp) => resp,
                     None => continue,
                 },
                 Line::TooLong => {
@@ -153,6 +155,8 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
             },
         };
         let written = wr.write_all(out.as_bytes()).await;
+        drop(out);
+        app.worked.notify_one();
         if sub.stop {
             app.stop.notify_one();
         }
@@ -205,6 +209,8 @@ pub(super) async fn read_line(
 /// `project_updated`, `collections_updated`); `events.subscribe` adds a workspace (see [`forwards`]).
 struct Sub {
     project: Option<ProjectId>,
+    /// Of `App::canvases_stored`, what it has read or stored itself.
+    canvases_seen: HashMap<ProjectId, u64>,
     /// `daemon.stop` was accepted: the daemon goes once the answer is written.
     stop: bool,
     /// `None` once the channel closed (the daemon is going away).
@@ -338,8 +344,18 @@ fn handle_line(
     line: &str,
     sub: &mut Sub,
     resp_tx: &tokio::sync::mpsc::UnboundedSender<String>,
-) -> Option<Response> {
-    match serde_json::from_str::<Request>(line) {
+) -> Option<String> {
+    let resp = match serde_json::from_str::<Request>(line) {
+        Ok(Request {
+            id,
+            call: Call::NodeList { project_id },
+        }) => match node_list(app, id, project_id) {
+            Ok(line) => return Some(line),
+            Err(e) => Some(Response {
+                id,
+                outcome: Outcome::Error(e),
+            }),
+        },
         Ok(Request {
             id,
             call: Call::ChatDescribe { node_id },
@@ -422,7 +438,8 @@ fn handle_line(
                 outcome: Outcome::Error(bad_request(format!("invalid request: {e}"))),
             })
         }
-    }
+    };
+    resp.map(|r| encode(&r))
 }
 
 /// `canvas.set` input: finite numbers, zoom > 0, sizes >= 0, known kinds, at most 4096 windows,
@@ -572,6 +589,96 @@ fn to_value<T: serde::Serialize>(v: T) -> Result<Value, RpcError> {
     serde_json::to_value(v).map_err(internal)
 }
 
+/// The whole answer to `node.list`, one line. It is by far the longest the daemon gives, so it is
+/// written message by message: as a list and then as a `Value` it took ten times its own size.
+fn node_list(app: &App, id: u64, project: ProjectId) -> Result<String, RpcError> {
+    let store = &app.store;
+    if store.get_project(project).map_err(internal)?.is_none() {
+        return Err(not_found(format!("no project {project}")));
+    }
+    let mut line = format!(r#"{{"id":{id},"result":["#).into_bytes();
+    let mut first = true;
+    store
+        .each_visible_node(project, |n| {
+            if !std::mem::take(&mut first) {
+                line.push(b',');
+            }
+            serde_json::to_writer(&mut line, &n).expect("protocol types always serialize");
+        })
+        .map_err(internal)?;
+    line.extend_from_slice(b"]}\n");
+    String::from_utf8(line).map_err(internal)
+}
+
+/// `canvas.get`: the connection has seen the canvas as it is now.
+fn canvas_get(app: &App, project: ProjectId, sub: &mut Sub) -> Result<CanvasLayout, RpcError> {
+    let stored = app.canvases_stored();
+    let layout = read_layout(app, project)?;
+    let times = stored.get(&project).copied().unwrap_or(0);
+    sub.canvases_seen.insert(project, times);
+    Ok(layout)
+}
+
+/// `canvas.set`: a layout is stored whole, so one made from an older one than is there would take
+/// back what another window did.
+fn canvas_set(
+    app: &App,
+    project: ProjectId,
+    layout: CanvasLayout,
+    sub: &mut Sub,
+) -> Result<(), RpcError> {
+    let mut stored = app.canvases_stored();
+    let times = stored.entry(project).or_default();
+    match sub.canvases_seen.get(&project) {
+        Some(seen) if seen != times => {
+            return Err(RpcError::new(
+                ErrorCode::Conflict,
+                "another window changed this canvas: read it again",
+            ));
+        }
+        Some(_) => {}
+        None => drop(read_layout(app, project)?), // so one that does not read is not lost
+    }
+    let layout = to_value(layout)?;
+    (app.store
+        .set_setting(&format!("project:{project}"), CANVAS, &layout))
+    .map_err(internal)?;
+    *times += 1;
+    sub.canvases_seen.insert(project, *times);
+    Ok(())
+}
+
+/// The setting a workspace's canvas is stored in.
+// ponytail: one row per project (`project:<id>/canvas_layout`), no table of its own: always read
+// and written whole.
+const CANVAS: &str = "canvas_layout";
+
+/// The stored canvas; an empty one when there is none, or when it does not read (`settings.set`
+/// can write the row, and an older version may have allowed more): that one is kept beside.
+fn read_layout(app: &App, project: ProjectId) -> Result<CanvasLayout, RpcError> {
+    let scope = format!("project:{project}");
+    let v = app.store.get_setting(&scope, CANVAS).map_err(internal)?;
+    let layout = v
+        .and_then(|v| serde_json::from_value::<CanvasLayout>(v).ok())
+        // One stored before that was refused may list a View in two sections.
+        .map(|mut l| {
+            l.one_place(&[]);
+            l
+        })
+        .filter(|l| check_layout(l).is_ok());
+    if let Some(l) = layout {
+        return Ok(l);
+    }
+    if (app
+        .store
+        .set_setting_aside(&scope, CANVAS, crate::data::store::now_ms()))
+    .map_err(internal)?
+    {
+        eprintln!("clerse-daemon: the canvas of workspace {project} does not read: kept beside");
+    }
+    Ok(CanvasLayout::default())
+}
+
 fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError> {
     let store = &app.store;
     let project_exists = |id: ProjectId| -> Result<(), RpcError> {
@@ -667,15 +774,6 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 .ok_or_else(|| not_found(format!("no node {node_id}")))?;
             let tasks = store.plan_at(node_id).map_err(internal)?;
             to_value(tasks.map(|p| p.0).unwrap_or_default())
-        }
-        Call::NodeList { project_id } => {
-            project_exists(project_id)?;
-            let nodes = store.list_visible_nodes(project_id).map_err(internal)?;
-            let ordered: Vec<_> = preorder(&nodes)
-                .into_iter()
-                .map(|(i, _)| &nodes[i])
-                .collect();
-            to_value(ordered)
         }
         Call::BranchCreate {
             project_id,
@@ -818,35 +916,14 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             permissions::restore_rule(app, rule_id)?;
             Ok(Value::Null)
         }
-        // ponytail: the layout is one settings row per project (`project:<id>/canvas_layout`),
-        // no table of its own: always read and written whole.
         Call::CanvasGet { project_id } => {
             project_exists(project_id)?;
-            let v = store
-                .get_setting(&format!("project:{project_id}"), "canvas_layout")
-                .map_err(internal)?;
-            to_value(
-                // `settings.set` can write the row around `canvas.set`: never hand out a bad one.
-                v.and_then(|v| serde_json::from_value::<CanvasLayout>(v).ok())
-                    // One stored before that was refused may list a View in two sections.
-                    .map(|mut l| {
-                        l.one_place(&[]);
-                        l
-                    })
-                    .filter(|l| check_layout(l).is_ok())
-                    .unwrap_or_default(),
-            )
+            to_value(canvas_get(app, project_id, sub)?)
         }
         Call::CanvasSet { project_id, layout } => {
             project_exists(project_id)?;
             check_layout(&layout)?;
-            store
-                .set_setting(
-                    &format!("project:{project_id}"),
-                    "canvas_layout",
-                    &to_value(layout)?,
-                )
-                .map_err(internal)?;
+            canvas_set(app, project_id, layout, sub)?;
             Ok(Value::Null)
         }
         Call::SettingsGet { scope, key } => Ok(store
@@ -943,6 +1020,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol: PROTOCOL,
             work: app.work(),
+            put_aside: (app.store.put_aside()).map(|p| p.display().to_string()),
         }),
         Call::DaemonStop { force } => {
             app.accept_stop(force)?;
@@ -955,13 +1033,14 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::ShellRunning {} => to_value(app.store.running_shells().map_err(internal)?),
         Call::ShellOutput { shell_id, from } => to_value(shells::output(app, shell_id, from)?),
         Call::ShellTell { shell_id } => to_value(shells::tell(app, shell_id)?),
-        Call::ChatDescribe { .. }
+        Call::NodeList { .. }
+        | Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
         | Call::ShellStop { .. }
         | Call::NodeDelete { .. }
         | Call::NodeRestore { .. }
         | Call::TurnRestore { .. } => {
-            unreachable!("handled asynchronously in handle_line")
+            unreachable!("handled in handle_line")
         }
     }
 }
@@ -980,6 +1059,38 @@ mod tests {
         assert!(!forwards(None, 5, &any));
         assert!(forwards(Some(5), 5, &any));
         assert!(!forwards(Some(5), 6, &any));
+    }
+
+    /// As a list of nodes and a `Value` of it, the answer took ten times its own size to make.
+    #[test]
+    fn the_answer_to_node_list_needs_little_more_than_its_own_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let project = store.add_project("/p", "p").unwrap().id;
+        for i in 0..300 {
+            let content = clerse_protocol::NodeContent {
+                text: format!("{i} {}", "word ".repeat(300)),
+                ..Default::default()
+            };
+            let (role, done) = (
+                clerse_protocol::Role::User,
+                clerse_protocol::NodeStatus::Done,
+            );
+            store
+                .insert_node(project, None, role, done, content)
+                .unwrap();
+        }
+        let app = App::for_test(store);
+        let (line, peak) = crate::memory::counted::peak(|| node_list(&app, 7, project).unwrap());
+        let answer: Response = serde_json::from_str(&line).unwrap();
+        let want = serde_json::to_value(app.store.list_visible_nodes(project).unwrap()).unwrap();
+        assert_eq!((answer.id, answer.outcome), (7, Outcome::Result(want)));
+        // A string that grows doubles: at the worst the old and the new one are there together.
+        assert!(peak < 3 * line.len() + 100_000, "{} -> {peak}", line.len());
+        assert_eq!(
+            node_list(&app, 7, 99).unwrap_err().code,
+            clerse_protocol::ErrorCode::NotFound
+        );
     }
 
     #[tokio::test]

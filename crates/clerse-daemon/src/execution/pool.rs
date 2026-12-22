@@ -366,13 +366,15 @@ async fn watch(
             match own_place(&app, &whose, apart) {
                 // No longer here: somebody asked for it.
                 Ok(place) if app.live.remove(id) => {
-                    if let Err(e) = start_own_turn(&app, whose, place, &woke, live) {
-                        eprintln!(
-                            "clerse-daemon: a turn of the CLI's own is lost: {}",
-                            e.message
-                        );
-                    }
-                    return;
+                    let Err((e, back)) = start_own_turn(&app, whose, place, &woke, live) else {
+                        return;
+                    };
+                    eprintln!(
+                        "clerse-daemon: a turn of the CLI's own is lost: {}",
+                        e.message
+                    );
+                    live = *back;
+                    break;
                 }
                 Ok(_) | Err(NoPlace::Busy) => {
                     // Not read meanwhile: what the CLI says is for who gets the session.
@@ -499,7 +501,7 @@ pub(crate) fn self_turn(session: &mut AnySession) {
 mod tests {
     use super::*;
     use crate::data::store::Store;
-    use crate::drivers::event::{Ask, AskId, BackgroundLine};
+    use crate::drivers::event::{Ask, AskId, BackgroundLine, End, TurnEnd};
     use crate::drivers::script::{self, Script};
     use crate::features::accounts::Cli;
     use clerse_protocol::{
@@ -924,6 +926,32 @@ mod tests {
         }
     }
 
+    /// Such a turn comes only while an agent works: it ends with the process.
+    #[tokio::test]
+    async fn an_agent_is_over_when_the_clis_own_turn_cannot_be_stored() {
+        let (_dir, app) = app(&[]);
+        let (message, tip) = chat(&app);
+        let (session, script) = script::session(1);
+        let mut live = live(&app, session);
+        live.agents = TurnAgents::new(1, tip);
+        let agent = live.agents.on_spawn("a", &serde_json::json!({}), 1);
+        live.agents.publish(&app, agent);
+        let whose = Parked {
+            tip,
+            project_id: 1,
+            chat_root: message,
+            setup: setup(PermissionMode::Auto),
+        };
+        park(&app, whose, live);
+        app.store.refuse_replies();
+        script.says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
+        until(|| !script.open()).await;
+        until(|| app.work().agents == 0).await;
+        let agents = crate::features::agents::list(&app, tip).unwrap();
+        assert_eq!(agents[0].status, AgentStatus::Stopped);
+        assert_eq!(app.work().turns, 0);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_retired_session_takes_no_turn_and_ends_with_its_last_task() {
         let (_dir, app) = app(&[]);
@@ -937,6 +965,50 @@ mod tests {
         assert!(script.open(), "its task goes on");
         script.says.send(over("a")).unwrap();
         until(|| !script.open() && tips(&app).is_empty()).await;
+    }
+
+    /// The process has the folder's hooks, and the user has said "no" to them meanwhile: it may end what
+    /// it does, and begins nothing.
+    #[tokio::test(start_paused = true)]
+    async fn after_a_no_to_the_folder_a_busy_process_starts_no_turn_of_its_own() {
+        use crate::features::folder;
+        use clerse_protocol::FolderChoice;
+        for (choice, begins) in [(FolderChoice::Yes, true), (FolderChoice::No, false)] {
+            let (_dir, app) = app(&[]);
+            let (_, tip) = chat(&app);
+            let mut script = parked(&app, tip, 1);
+            script.says.send(started("a")).unwrap();
+            script.says.send(started("b")).unwrap();
+            until(|| app.live.any_busy()).await;
+            folder::answer(&app, 1, choice, None).unwrap();
+            script.says.send(over("a")).unwrap();
+            script.says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let nodes = app.store.list_visible_nodes(1).unwrap();
+            assert_eq!(nodes.iter().any(|n| n.content.woken), begins);
+            if begins {
+                continue;
+            }
+            assert_eq!(script.stdin.try_recv().as_deref(), Ok("interrupt"));
+            script.says.send(turn_end()).unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            assert!(script.open(), "b goes on");
+            script.says.send(over("b")).unwrap();
+            until(|| !script.open() && tips(&app).is_empty()).await;
+        }
+    }
+
+    fn turn_end() -> DriverEvent {
+        DriverEvent::TurnEnd(TurnEnd {
+            end: End::Completed,
+            text: String::new(),
+            session_id: None,
+            usage: serde_json::Value::Null,
+            denied: 0,
+            cost_turn: None,
+            cost_session: None,
+            context_follows: false,
+        })
     }
 
     /// The CLI of account 1, which cannot be started, and its idle session.

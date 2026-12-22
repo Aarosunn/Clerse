@@ -28,6 +28,10 @@ pub struct DaemonVersion {
     pub protocol: u32,
     #[serde(flatten)]
     pub work: Work,
+    /// The daemon found a database it can't use (of a development build) and began an empty one:
+    /// the path it keeps the old one at. Only in the first answer after that start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub put_aside: Option<String>,
 }
 
 /// What a daemon works on now, in every workspace: what a stop would cut off. While there is any,
@@ -962,6 +966,10 @@ pub struct ToolCall {
     pub result: Option<String>,
     #[serde(default)]
     pub is_error: bool,
+    /// The CLI said that a Stop ended this call: `is_error` is true then, but nothing failed. To
+    /// ask how a call was stopped use [`ToolCall::stop`]: one whose CLI died has no such word.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<ToolStop>,
     /// Unix ms (daemon clock): when the `tool_use` arrived.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at: Option<i64>,
@@ -983,6 +991,17 @@ pub struct ToolCall {
     /// `None` on rows older than the field: the order is unknown and clients draw the text first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_offset: Option<u32>,
+}
+
+/// How far a call had come that did not end by itself.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolStop {
+    /// It never ran: it changed nothing.
+    BeforeRun,
+    /// It was cut off: what it had done by then stays done. Also a value this build does not know.
+    #[serde(other)]
+    DuringRun,
 }
 
 /// What an edit did to one file.
@@ -1218,7 +1237,8 @@ pub struct FolderSettings {
     /// Stands for all of this as it is now. `folder.answer` gives it back: a yes counts for no other.
     #[serde(default)]
     pub seen: String,
-    /// Those of the settings files that exist, relative to the folder; whole paths of those elsewhere.
+    /// Those of the settings files that exist, and the skills, commands and agents with rights of their
+    /// own; relative to the folder, whole paths of those elsewhere.
     /// Empty: nothing to ask.
     pub files: Vec<String>,
     /// The files that those name, in the same way: a change of one asks again too. What they hold is
@@ -1237,11 +1257,12 @@ pub struct FolderItem {
     pub kind: FolderItemKind,
     /// The file it is in, as in [`FolderSettings::files`].
     pub file: String,
-    /// Hook: its event and matcher. Server, variable, other setting: its name. Allow rule: empty.
+    /// Hook: its event and matcher. Server, variable, other setting: its name. Allow rule, whole
+    /// file: empty.
     pub name: String,
-    /// Hook: its command. Server: its command or address, then its other settings, a line each.
-    /// Allow rule: the rule. Other setting: its value as JSON. Variable: empty, a value is never
-    /// sent.
+    /// Hook: its command with its arguments, then its other settings, a line each (one that is no
+    /// command: as JSON). Server: its command or address, then its other settings. Allow rule: the
+    /// rule. Other setting: its value as JSON. Variable: empty, a value is not sent.
     pub text: String,
 }
 
@@ -1252,6 +1273,12 @@ pub enum FolderItemKind {
     Server,
     Allow,
     Env,
+    /// A skill, command or agent file that runs or allows something by itself, or a file of a plugin
+    /// that lies among the skills. Name: which (`Command t`). Text: the front matter if it gives a
+    /// right, then the commands that run when the file is opened, as they stand; a plugin's file whole.
+    Skill,
+    /// A file that the daemon cannot read as JSON, as it stands: the CLI may read it all the same.
+    Whole,
     /// Any other setting, also one this build does not know.
     #[serde(other)]
     Other,
@@ -1625,15 +1652,21 @@ pub struct ShellOutput {
 /// (creation order). A node whose parent is missing is treated as a root.
 /// Daemon uses it to order `node.list`; clients use it to keep order after events.
 pub fn preorder(nodes: &[Node]) -> Vec<(usize, usize)> {
+    let ids: Vec<_> = nodes.iter().map(|n| (n.id, n.parent_id)).collect();
+    preorder_of(&ids)
+}
+
+/// [`preorder`] of nodes given as `(id, parent)`.
+pub fn preorder_of(nodes: &[(NodeId, Option<NodeId>)]) -> Vec<(usize, usize)> {
     use std::collections::{HashMap, HashSet};
-    let ids: HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
+    let ids: HashSet<NodeId> = nodes.iter().map(|n| n.0).collect();
     let mut children: HashMap<Option<NodeId>, Vec<usize>> = HashMap::new();
     for (i, n) in nodes.iter().enumerate() {
-        let parent = n.parent_id.filter(|p| ids.contains(p));
+        let parent = n.1.filter(|p| ids.contains(p));
         children.entry(parent).or_default().push(i);
     }
     for list in children.values_mut() {
-        list.sort_by_key(|&i| nodes[i].id);
+        list.sort_by_key(|&i| nodes[i].0);
     }
     let mut out = Vec::with_capacity(nodes.len());
     let mut stack: Vec<(usize, usize)> = children
@@ -1645,7 +1678,7 @@ pub fn preorder(nodes: &[Node]) -> Vec<(usize, usize)> {
         .collect();
     while let Some((i, depth)) = stack.pop() {
         out.push((i, depth));
-        if let Some(kids) = children.get(&Some(nodes[i].id)) {
+        if let Some(kids) = children.get(&Some(nodes[i].0)) {
             stack.extend(kids.iter().rev().map(|&k| (k, depth + 1)));
         }
     }

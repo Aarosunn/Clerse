@@ -151,7 +151,8 @@ mod tests {
             ev,
             ServerMsg::event(Event::AssistantDelta {
                 node_id: 4,
-                text: "hi".into()
+                text: "hi".into(),
+                offset: None, // an older daemon's, and the recorded tapes'
             })
         );
     }
@@ -327,6 +328,18 @@ mod tests {
     }
 
     #[test]
+    fn how_a_call_was_stopped_is_omitted_when_it_was_not() {
+        let mut t: ToolCall = serde_json::from_str(r#"{"id":"t","name":"X","input":{}}"#).unwrap();
+        assert!(serde_json::to_value(&t).unwrap().get("stopped").is_none());
+        t.stopped = Some(ToolStop::BeforeRun);
+        assert_eq!(serde_json::to_value(&t).unwrap()["stopped"], "before_run");
+        // A value of a newer daemon: it may have run.
+        let read = |v| serde_json::from_value::<ToolStop>(v).unwrap();
+        assert_eq!(read("half_way".into()), ToolStop::DuringRun);
+        assert_eq!(read("during_run".into()), ToolStop::DuringRun);
+    }
+
+    #[test]
     fn a_tool_calls_place_in_the_text_is_optional_and_omitted_when_unknown() {
         let old: ToolCall = serde_json::from_str(r#"{"id":"t","name":"X","input":{}}"#).unwrap();
         assert_eq!(old.text_offset, None);
@@ -412,13 +425,14 @@ mod tests {
             node_id: 1,
             index: 0,
             text: "Let me".into(),
+            offset: Some(0),
             started_at: Some(5),
         };
         let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
         assert_eq!(
             v,
             json!({"event": "thinking_delta", "node_id": 1, "index": 0, "text": "Let me",
-                   "started_at": 5})
+                   "offset": 0, "started_at": 5})
         );
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
         let content = NodeContent {
@@ -1358,8 +1372,8 @@ mod tests {
         );
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
         assert_eq!(
-            serde_json::to_value(ErrorCode::FolderQuestion).unwrap(),
-            json!("folder_question")
+            serde_json::to_value([ErrorCode::FolderQuestion, ErrorCode::Conflict]).unwrap(),
+            json!(["folder_question", "conflict"])
         );
     }
 
@@ -1682,6 +1696,11 @@ mod tests {
         let read: DaemonVersion = serde_json::from_value(v.clone()).unwrap();
         assert_eq!((read.work.turns, read.work.agents), (1, 2));
         assert!(read.work.any());
+        assert_eq!(serde_json::to_value(read).unwrap(), v);
+        let v = json!({"version": "0.2.0", "protocol": 2, "put_aside": "/data/canvas.db.old",
+            "turns": 0, "asides": 0, "descriptions": 0, "shells": 0, "agents": 0});
+        let read: DaemonVersion = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(read.put_aside.as_deref(), Some("/data/canvas.db.old"));
         assert_eq!(serde_json::to_value(read).unwrap(), v);
     }
 

@@ -1,7 +1,7 @@
 //! Which tool uses of a reply one diff shows. The daemon (what a linked View sends) and the client
 //! (what it draws) must agree on it, so it lives here. Pure.
 
-use crate::{NodeContent, PermissionOutcome, ToolCall, ToolKind};
+use crate::{NodeContent, PermissionOutcome, ToolCall, ToolKind, ToolStop};
 
 /// A tool that keeps the task list: it draws no line of its own, so it stands between nothing.
 pub fn is_task_tool(name: &str) -> bool {
@@ -31,6 +31,24 @@ impl ToolCall {
             )
         );
         self.result.is_some() && !self.is_error && !refused
+    }
+
+    /// How far it had come when a Stop or the end of its CLI ended it. `None`: it ended by itself,
+    /// or still may. `reply_over`: its reply is not being written any more.
+    pub fn stop(&self, reply_over: bool) -> Option<ToolStop> {
+        let unfinished = reply_over && self.result.is_none();
+        match self.permission.as_ref().map(|p| p.outcome) {
+            // The request it waited on went with its turn. What the CLI then gives as its result is
+            // an error like any other.
+            Some(PermissionOutcome::Cancelled) if unfinished || self.is_error => {
+                Some(ToolStop::BeforeRun)
+            }
+            _ if !unfinished => self.stopped,
+            Some(PermissionOutcome::Allowed) => Some(ToolStop::DuringRun),
+            // A question of a CLI that ends its turn with one waits for the next message.
+            None if self.kind != ToolKind::Question => Some(ToolStop::DuringRun),
+            _ => Some(ToolStop::BeforeRun),
+        }
     }
 }
 

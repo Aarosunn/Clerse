@@ -257,6 +257,7 @@ fn stream(cx: &mut TestAppContext) {
         let delta = Event::AssistantDelta {
             node_id: 4,
             text: PIECES[i % PIECES.len()].into(),
+            offset: None,
         };
         incoming(&wb, cx, Incoming::msg(ServerMsg::event(delta)));
     });
@@ -371,6 +372,7 @@ fn a_silent_running_reply_has_a_quiet_line(cx: &mut TestAppContext) {
     let delta = || Event::AssistantDelta {
         node_id: 2,
         text: "a".into(),
+        offset: None,
     };
     incoming(&wb, cx, Incoming::msg(ServerMsg::event(delta())));
     let minutes = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: i64| {

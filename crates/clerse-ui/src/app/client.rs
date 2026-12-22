@@ -8,9 +8,11 @@
 //! stalled daemon ever freezes the window.
 
 use crate::state::no_daemon::{Age, NoDaemon, age_of};
-use clerse_protocol::{Call, ErrorCode, Outcome, Request, RpcError, ServerMsg, encode};
+use clerse_protocol::{
+    Call, DaemonVersion, ErrorCode, Node, Outcome, Request, RpcError, ServerMsg, encode,
+};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -18,11 +20,16 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub enum Incoming {
     /// Boxed: a `Node` inside an event made `ServerMsg` much larger than `Closed`.
     Msg(Box<ServerMsg>),
+    /// The answer to `node.list` with this request id. Megabytes for a canvas of many chats, so it is
+    /// read straight to what it is: as a [`ServerMsg`] every message is a tree of values first, and
+    /// what is kept of it lies scattered between the freed pieces of that.
+    Nodes(u64, Vec<Node>),
     /// The reader hit EOF or an error; the connection is gone.
     Closed(String),
 }
@@ -38,7 +45,11 @@ pub struct Conn {
     next_id: u64,
     /// Calls waiting for their response, by request id.
     pending: HashMap<u64, Call>,
+    /// Those of them that are `node.list`, for the reader thread.
+    lists: Lists,
 }
+
+type Lists = Arc<Mutex<HashSet<u64>>>;
 
 impl Conn {
     /// Write `call`; returns its request id (the response carries it back).
@@ -49,6 +60,11 @@ impl Conn {
             id,
             call: call.clone(),
         });
+        if matches!(call, Call::NodeList { .. })
+            && let Ok(mut lists) = self.lists.lock()
+        {
+            lists.insert(id);
+        }
         self.writer.write_all(line.as_bytes())?;
         self.pending.insert(id, call);
         Ok(id)
@@ -94,6 +110,9 @@ pub struct Finder {
     started: Option<Started>,
     /// Why ours did not start: it says more than that none runs, which is all a later try finds.
     failure: Option<String>,
+    /// What a daemon said it put aside ([`NoDaemon::PutAside`]): it says so once, so it is kept
+    /// until the user goes on.
+    put_aside: Option<String>,
     start_wait: Duration,
 }
 
@@ -106,6 +125,7 @@ impl Default for Finder {
             connected: false,
             started: None,
             failure: None,
+            put_aside: None,
             start_wait: START_WAIT,
         }
     }
@@ -132,6 +152,7 @@ impl Finder {
             self.may_start = true;
             self.replaced = false;
             self.failure = None;
+            self.put_aside = None;
         }
         let found = self.look(socket, end_work, start);
         self.may_end_work = matches!(found, Err(NoDaemon::Old { .. }));
@@ -150,8 +171,13 @@ impl Finder {
                 Some(link) => link,
                 None => continue,
             };
-            match link.age().map_err(Down)? {
+            let age = link.age().map_err(Down)?;
+            self.put_aside = link.put_aside.take().or(self.put_aside.take());
+            match age {
                 Age::Same => {
+                    if let Some(kept) = &self.put_aside {
+                        return Err(NoDaemon::PutAside(kept.clone()));
+                    }
                     self.may_start = false;
                     self.connected = true;
                     self.failure = None;
@@ -336,6 +362,8 @@ struct Link {
     reader: BufReader<UnixStream>,
     writer: UnixStream,
     next_id: u64,
+    /// [`DaemonVersion::put_aside`] of its answer.
+    put_aside: Option<String>,
 }
 
 impl Link {
@@ -346,6 +374,7 @@ impl Link {
             reader: BufReader::new(writer.try_clone()?),
             writer,
             next_id: 0,
+            put_aside: None,
         })
     }
 
@@ -375,8 +404,12 @@ impl Link {
 
     fn age(&mut self) -> Result<Age, String> {
         let answer = match self.ask(Call::DaemonVersion {})? {
-            Ok(v) => Ok(serde_json::from_value(v)
-                .map_err(|e| format!("clerse-daemon gives no readable version: {e}"))?),
+            Ok(v) => {
+                let mut version: DaemonVersion = serde_json::from_value(v)
+                    .map_err(|e| format!("clerse-daemon gives no readable version: {e}"))?;
+                self.put_aside = version.put_aside.take();
+                Ok(version)
+            }
             Err(e) => Err(e),
         };
         age_of(answer)
@@ -415,15 +448,18 @@ impl Link {
     fn run(self) -> std::io::Result<Connection> {
         self.writer.set_read_timeout(None)?;
         let (tx, rx) = unbounded();
+        let lists = Lists::default();
+        let asked = lists.clone();
         std::thread::spawn(move || {
-            let deliver = |msg| tx.unbounded_send(Incoming::msg(msg)).is_ok();
-            let reason = read_loop(self.reader, deliver);
+            let deliver = |msg| tx.unbounded_send(msg).is_ok();
+            let reason = read_loop(self.reader, &asked, deliver);
             let _ = tx.unbounded_send(Incoming::Closed(reason));
         });
         let conn = Conn {
             writer: self.writer,
             next_id: self.next_id,
             pending: HashMap::new(),
+            lists,
         };
         Ok((conn, rx))
     }
@@ -431,7 +467,11 @@ impl Link {
 
 /// Reads lines until EOF; returns why it stopped. `deliver` returning false
 /// (the window is gone) also stops it.
-fn read_loop(reader: BufReader<UnixStream>, mut deliver: impl FnMut(ServerMsg) -> bool) -> String {
+fn read_loop(
+    reader: BufReader<UnixStream>,
+    lists: &Lists,
+    mut deliver: impl FnMut(Incoming) -> bool,
+) -> String {
     for line in reader.lines() {
         let line = match line {
             Ok(l) => l,
@@ -440,7 +480,7 @@ fn read_loop(reader: BufReader<UnixStream>, mut deliver: impl FnMut(ServerMsg) -
         if line.trim().is_empty() {
             continue;
         }
-        match serde_json::from_str::<ServerMsg>(&line) {
+        match read(&line, lists) {
             Ok(msg) => {
                 if !deliver(msg) {
                     return "window closed".into();
@@ -451,6 +491,28 @@ fn read_loop(reader: BufReader<UnixStream>, mut deliver: impl FnMut(ServerMsg) -
         }
     }
     "socket closed".into()
+}
+
+fn read(line: &str, lists: &Lists) -> serde_json::Result<Incoming> {
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        id: u64,
+        result: Vec<Node>,
+    }
+    let listed =
+        response_id(line).is_some_and(|id| lists.lock().is_ok_and(|mut lists| lists.remove(&id)));
+    // One that is refused, or does not read as nodes, is an answer like any other.
+    if listed && let Ok(Answer { id, result }) = serde_json::from_str(line) {
+        return Ok(Incoming::Nodes(id, result));
+    }
+    serde_json::from_str(line).map(Incoming::msg)
+}
+
+/// The id of a response without reading the rest of it: the daemon writes it first.
+fn response_id(line: &str) -> Option<u64> {
+    let rest = line.strip_prefix(r#"{"id":"#)?;
+    let end = rest.find(|c: char| !c.is_ascii_digit())?;
+    rest[..end].parse().ok()
 }
 
 /// The empty file for what the daemon says about its start: it writes there only if it exists.
@@ -510,7 +572,7 @@ fn spawn_daemon(log: &Path, note: &Path) -> Result<Child, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clerse_protocol::{DaemonVersion, Event, PROTOCOL, Response, Work};
+    use clerse_protocol::{Event, PROTOCOL, Response, Work};
     use std::io::{BufRead, Write};
     use std::os::unix::net::UnixListener;
     use std::sync::mpsc;
@@ -573,6 +635,18 @@ mod tests {
         calls: mpsc::Sender<Call>,
         then: impl FnOnce() + Send + 'static,
     ) {
+        fake_daemon_with(socket, protocol, turns, calls, then, None);
+    }
+
+    /// `aside`: what it put aside, for its first answer.
+    fn fake_daemon_with(
+        socket: &Path,
+        protocol: Option<u32>,
+        turns: u32,
+        calls: mpsc::Sender<Call>,
+        then: impl FnOnce() + Send + 'static,
+        mut aside: Option<String>,
+    ) {
         let listener = UnixListener::bind(socket).unwrap();
         let path = socket.to_owned();
         let mut then = Some(then);
@@ -593,6 +667,7 @@ mod tests {
                                 version: env!("CARGO_PKG_VERSION").into(),
                                 protocol,
                                 work: work(turns),
+                                put_aside: aside.take(),
                             };
                             Outcome::Result(serde_json::to_value(v).unwrap())
                         }
@@ -670,6 +745,22 @@ mod tests {
                 (Ok(()), vec![VERSION, stop(restart), VERSION])
             );
         }
+    }
+
+    /// The daemon says it once; the app until the user goes on.
+    #[test]
+    fn data_that_was_put_aside_is_told_until_the_user_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("s.sock");
+        let (calls, _got) = mpsc::channel();
+        let kept = "/data/canvas.db.old".to_owned();
+        fake_daemon_with(&socket, Some(PROTOCOL), 0, calls, || {}, Some(kept.clone()));
+        let mut finder = Finder::default();
+        let mut find =
+            |pressed| (finder.find_with(&socket, pressed, |_| panic!("one runs"))).map(|_| ());
+        let told = Err(NoDaemon::PutAside(kept));
+        assert_eq!((find(false), find(false)), (told.clone(), told));
+        assert_eq!(find(true), Ok(()));
     }
 
     /// An installation whose daemon is older than its app: said, not restarted forever.
@@ -825,6 +916,7 @@ mod tests {
             let ev = Event::AssistantDelta {
                 node_id: 1,
                 text: "hi".into(),
+                offset: None,
             };
             s.write_all(encode(&ev).as_bytes()).unwrap();
         });
@@ -851,5 +943,27 @@ mod tests {
         assert!(matches!(next(&mut rx), Some(Incoming::Closed(_))));
         server.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The answer to `node.list` is never a tree of values (see [`Incoming::Nodes`]); any other
+    /// answer is, also a refusal of that call and a list that is empty of something else.
+    #[test]
+    fn a_list_of_nodes_is_read_as_nodes() {
+        let node = serde_json::json!({
+            "id": 7, "project_id": 1, "parent_id": null, "role": "user", "status": "done",
+            "content": {"text": "hi"}, "claude_session_id": null, "x": 0.0, "y": 0.0, "created_at": 0
+        });
+        let answer = |id, outcome| encode(&Response { id, outcome });
+        let lists = Lists::default();
+        lists.lock().unwrap().extend([4, 5]);
+        let ok = |v: serde_json::Value| Outcome::Result(v);
+
+        let line = answer(3, ok(serde_json::json!([])));
+        assert!(matches!(read(&line, &lists), Ok(Incoming::Msg(_))));
+        let line = answer(4, ok(serde_json::json!([node])));
+        assert!(matches!(read(&line, &lists), Ok(Incoming::Nodes(4, n)) if n[0].id == 7));
+        let line = answer(5, Outcome::Error(RpcError::new(ErrorCode::NotFound, "no")));
+        assert!(matches!(read(&line, &lists), Ok(Incoming::Msg(_))));
+        assert!(lists.lock().unwrap().is_empty());
     }
 }

@@ -8,17 +8,19 @@ use crate::drivers::event::{
     AgentLine, Ask, AskId, DriverEvent, End, ToolEnd, ToolStart, TurnEnd, Woke,
 };
 use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup, Stop};
+use crate::execution::history::Retry;
 use crate::execution::pool::{self, Live, Parked};
 use crate::execution::reply;
-use crate::features::agents::TurnAgents;
+use crate::features::agents::{CallOver, TurnAgents};
+use crate::features::attachments::check_attachments;
 use crate::features::plan::{self, PlanNote};
 use crate::features::shells::Running;
 use crate::features::spawned::{self, Calls, Spawned};
-use crate::features::{agent_tools, commands, context, folder, usage};
+use crate::features::{agent_tools, commands, context, folder, usage, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, Driver, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
-    PermissionOutcome, ProjectId, RpcError, ToolKind, ToolPermission, TurnUsage,
+    PermissionOutcome, ProjectId, RpcError, ToolKind, ToolPermission, TurnUsage, ViewId,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -108,9 +110,9 @@ pub(super) struct Turn {
     /// Set while the turn is over and its process is kept open for the context answer: when to
     /// give up on it ([`context::answer_wait`]).
     pub(super) ctx_deadline: Option<Instant>,
-    /// Set when the turn goes on from a session: its message with the history as text, sent once to
-    /// a new session if that one is gone.
-    pub(super) retry: Option<String>,
+    /// Set when the turn goes on from a session: what is sent once to a new session if that one is
+    /// gone.
+    pub(super) retry: Option<Retry>,
     pub(super) resume_miss: bool,
     /// Requests whose `tool_use` has not arrived yet, by `tool_use_id`: (requested_at, answer).
     /// Attached to the tool when it does (the CLI may ask first; parallel calls are unrecorded).
@@ -161,6 +163,7 @@ impl Turn {
     /// nothing else does. False: it is over instead.
     async fn folder_answered(&mut self) -> bool {
         let (app, cancel) = (self.app.clone(), self.cancel.clone());
+        let mut had_answer = false;
         loop {
             let mut answered = std::pin::pin!(app.folder_answered.notified());
             answered.as_mut().enable(); // before the look: an answer in between is not missed
@@ -173,6 +176,12 @@ impl Turn {
                         agent.folder_answered(&app);
                     }
                     return true;
+                }
+                // Not for the files as they are by now: a client took the question away.
+                Some(Ok(None)) if had_answer => {
+                    if let Some(agent) = &self.spawned {
+                        agent.asks_folder_again(&app);
+                    }
                 }
                 Some(Ok(None)) => {}
                 Some(Err(e)) => {
@@ -190,7 +199,7 @@ impl Turn {
                     self.fail(EndReason::Cancelled, "cancelled".into());
                     return false;
                 }
-                _ = answered => {}
+                _ = answered => had_answer = true,
             }
         }
     }
@@ -220,14 +229,14 @@ impl Turn {
         if idle.is_some()
             && let Some((text, cost_base)) = reuse.and_then(|r| r.stopped)
         {
-            self.retry = Some(std::mem::replace(&mut prompt.text, text));
+            self.retry = Some(Retry::Text(std::mem::replace(&mut prompt.text, text)));
             self.cost_base = cost_base;
         }
         self.run_once(idle, &origin, &prompt).await;
         // The parent's session is gone from the CLI's cache (our database is the source of truth):
         // ask again once with the history as text, and mark the node.
         if self.resume_miss
-            && let Some(text) = self.retry.take()
+            && let Some(retry) = self.retry.take()
         {
             self.resume_miss = false;
             // A stop asked while the first try was ending ("Deny and stop" at a timeout, the
@@ -236,6 +245,18 @@ impl Turn {
                 self.fail(EndReason::Cancelled, "cancelled".into());
                 return;
             }
+            let along = match retry {
+                Retry::Text(_) => vec![],
+                Retry::History { .. } => self.link_again(&mut prompt),
+            };
+            let Some(text) = retry.text(&self.app, along) else {
+                self.fail(
+                    EndReason::CliError,
+                    "the CLI no longer has this chat's session, and the chat could not be read"
+                        .into(),
+                );
+                return;
+            };
             self.cost_base = Some(0.0);
             self.node.content.resume_fallback = true;
             self.save();
@@ -245,6 +266,40 @@ impl Turn {
             prompt.text = text;
             self.run_once(None, &Origin::New, &prompt).await;
         }
+    }
+
+    /// The linked Views go with `prompt` again: the session that had them is gone. Without them
+    /// rather than no answer when they cannot be read or are too much for one message. All the
+    /// Views that `prompt` has then.
+    fn link_again(&self, prompt: &mut Prompt) -> Vec<ViewId> {
+        let Some(message) = self.node.parent_id else {
+            return vec![];
+        };
+        let (mut along, linked) = match views::linked_again(&self.app, message) {
+            Ok(found) => found,
+            Err(e) => {
+                let e = e.message;
+                eprintln!("clerse-daemon: node {message}: linked Views left out: {e}");
+                return vec![];
+            }
+        };
+        let all = prompt
+            .attachments
+            .iter()
+            .chain(linked.iter().map(|(_, a)| a));
+        match check_attachments(all) {
+            Ok(_) => {
+                for (view, a) in linked {
+                    along.push(view);
+                    prompt.attachments.push(a);
+                }
+            }
+            Err(e) => eprintln!(
+                "clerse-daemon: node {message}: linked Views left out: {}",
+                e.message
+            ),
+        }
+        along
     }
 
     /// Writes the turn that the CLI of `live` has started by itself.
@@ -374,8 +429,8 @@ impl Turn {
                     };
                     if stopping {
                         match &mut ev {
-                            // Nobody is asked about a turn that is being stopped.
-                            DriverEvent::Ask(_) => break Left::Stopped,
+                            // It crossed with the Stop: the CLI takes it back, and nobody is asked.
+                            DriverEvent::Ask(_) => continue,
                             // It failed before it heard of the Stop, or because of it.
                             DriverEvent::TurnEnd(t)
                                 if !matches!(t.end, End::Completed | End::Interrupted) =>
@@ -439,9 +494,10 @@ impl Turn {
             // It stays up for the next message from this node (idle timer, LRU cap), and for what it
             // runs in the background; after an error only for that: nobody stopped its agents.
             let failed = self.node.status == NodeStatus::Error && !stopped;
-            // It started with the folder's files as they were before an answer about them.
+            // It started with the folder's files as they were before an answer about them. The process,
+            // not this reply: that can be a turn of the CLI's own, long after the answer.
             let old_files = self.setup.cli.driver == Driver::Claude
-                && folder::answered_since(&self.app, self.project_id, self.node.created_at);
+                && folder::answered_since(&self.app, self.project_id, session.opened_at());
             let id = self.park(session, woken);
             if !still_current_epoch || failed || old_files {
                 self.app.live.expire(id);
@@ -651,12 +707,13 @@ impl Turn {
     }
 
     fn tool_end(&mut self, tool: ToolEnd) {
-        let (call, why) = (tool.id.clone(), tool.is_error.then(|| tool.output.clone()));
+        let call = tool.id.clone();
+        let over = CallOver::of(tool.is_error, tool.stopped, &tool.output);
         if let Some(calls) = &self.calls {
             calls.ended(&call);
         }
         reply::end_tool(&self.app, &mut self.node, tool);
-        self.agents.on_result(&self.app, &call, why);
+        self.agents.on_result(&self.app, &call, over);
         let task_tool = (self.node.content.tools.iter())
             .find(|t| t.id == call && t.name.starts_with("Task"))
             .cloned();
@@ -952,7 +1009,7 @@ mod tests {
     use crate::drivers::script;
     use crate::execution::start::{own_place, start_own_turn};
     use crate::features::accounts::Cli;
-    use clerse_protocol::{Allow, Decision, NodeContent, Role, ShellStatus};
+    use clerse_protocol::{Allow, Decision, NodeContent, Role, ShellStatus, ToolStop};
     use std::path::PathBuf;
     use std::time::Duration;
 
@@ -1432,6 +1489,26 @@ mod tests {
         }
     }
 
+    /// The process has the folder's files from before the answer, though the reply began after it (a turn
+    /// that the CLI started by itself).
+    #[tokio::test]
+    async fn a_process_from_before_an_answer_about_the_folder_takes_no_next_turn() {
+        for answered in [false, true] {
+            let (_dir, app, mut turn) = new_turn();
+            if answered {
+                let yes = clerse_protocol::FolderChoice::Yes;
+                folder::answer(&app, turn.project_id, yes, None).unwrap();
+                turn.node.created_at = crate::data::store::now_ms() + 1000;
+            }
+            let (session, script) = script::session(1);
+            script.says.send(completed(false)).unwrap();
+            let idle = Some(parked(&turn, session));
+            turn.run_once(idle, &Origin::New, &prompt()).await;
+            assert_eq!(turn.node.status, NodeStatus::Done);
+            assert_eq!(app.live.list().is_empty(), answered);
+        }
+    }
+
     /// The user deletes the branch between the look for a place and the storing.
     #[tokio::test]
     async fn a_turn_of_the_clis_own_is_not_stored_in_a_branch_that_was_deleted_meanwhile() {
@@ -1453,7 +1530,10 @@ mod tests {
         let place = own_place(&app, &whose, true).ok().expect("a branch");
         let deleted = crate::features::chat::delete_branch(&app, message).await;
         deleted.expect("it sees no turn there");
-        assert!(start_own_turn(&app, whose, place, &Woke::Unknown, live).is_err());
+        let lost = start_own_turn(&app, whose, place, &Woke::Unknown, live);
+        let (_, live) = lost.expect_err("its place is gone");
+        assert!(script.open());
+        drop(live);
         assert!(!script.open());
         assert_eq!(app.store.subtree(message).unwrap().len(), 2);
     }
@@ -1539,6 +1619,9 @@ mod tests {
         std::fs::write(&bin, cli).unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         (turn.setup.cli.bin, turn.setup.cwd) = (bin, dir.path().into());
+        // Of a folder that is no workspace nobody could have said yes to its settings.
+        let folder = dir.path().to_str().unwrap();
+        app.store.add_project(folder, "of this test").unwrap();
 
         let (session, script) = script::session(1);
         drop(script.stdin); // it takes no message any more
@@ -1633,6 +1716,39 @@ mod tests {
         script
     }
 
+    #[tokio::test]
+    async fn a_call_that_a_stop_cuts_off_is_stored_as_stopped() {
+        let (_dir, app, mut turn) = new_turn();
+        let mut events = app.events.subscribe();
+        let (session, script) = script::session(1);
+        stopped(&mut turn, session, script, async |cli| {
+            let start = ToolStart {
+                id: "t".into(),
+                name: "Bash".into(),
+                kind: ToolKind::Command,
+                input: serde_json::json!({"command": "sleep 60"}),
+            };
+            let end = ToolEnd {
+                id: "t".into(),
+                output: String::new(),
+                is_error: true,
+                stopped: Some(ToolStop::DuringRun),
+                files: vec![],
+            };
+            cli.says.send(DriverEvent::ToolStart(start)).unwrap();
+            cli.says.send(DriverEvent::ToolEnd(end)).unwrap();
+            cli.says.send(ended(End::Interrupted)).unwrap();
+        })
+        .await;
+        let stored = app.store.get_node(turn.node.id).unwrap().unwrap();
+        assert_eq!(stored.content.tools[0].stopped, Some(ToolStop::DuringRun));
+        let told = std::iter::from_fn(|| events.try_recv().ok()).any(|(_, e)| {
+            let during = Some(ToolStop::DuringRun);
+            matches!(&*e, Event::ToolResult { stopped, .. } if *stopped == during)
+        });
+        assert!(told);
+    }
+
     fn ended(end: End) -> DriverEvent {
         let DriverEvent::TurnEnd(t) = completed(false) else {
             unreachable!()
@@ -1696,7 +1812,7 @@ mod tests {
             (End::Completed, EndReason::Completed),
         ] {
             let (_dir, _app, mut turn) = new_turn();
-            turn.retry = Some("again".into());
+            turn.retry = Some(Retry::Text("again".into()));
             let (session, script) = script::session(1);
             stopped(&mut turn, session, script, async |cli| {
                 cli.says.send(ended(end)).unwrap();
@@ -1713,11 +1829,13 @@ mod tests {
         let (session, script) = script::session(1);
         let mut script = stopped(&mut turn, session, script, async |cli| {
             cli.says.send(bash_ask()).unwrap();
+            cli.says.send(ended(End::Interrupted)).unwrap();
         })
         .await;
         assert_eq!(turn.node.content.end, Some(EndReason::Cancelled));
-        assert!(app.perms.pending().is_empty() && !script.open());
-        assert_eq!(script.stdin.recv().await, None, "no answer was written");
+        assert!(app.perms.pending().is_empty());
+        assert!(script.open(), "what it runs in the background goes on");
+        assert!(script.stdin.try_recv().is_err(), "no answer was written");
     }
 
     #[tokio::test]

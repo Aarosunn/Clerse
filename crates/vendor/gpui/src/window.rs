@@ -808,7 +808,7 @@ pub struct Window {
     /// See [`Window::with_glyph_zoom`].
     glyph_zoom: f32,
     pub(crate) viewport_size: Size<Pixels>,
-    layout_engine: Option<TaffyLayoutEngine>,
+    pub(crate) layout_engine: Option<TaffyLayoutEngine>,
     pub(crate) root: Option<AnyView>,
     pub(crate) element_id_stack: SmallVec<[ElementId; 32]>,
     pub(crate) text_style_stack: Vec<TextStyleRefinement>,
@@ -871,6 +871,7 @@ pub struct Window {
     prompt: Option<RenderablePromptHandle>,
     pub(crate) client_inset: Option<Pixels>,
     pub(crate) counters: DrawCounters,
+    pub(crate) quiet: crate::quiet::QuietWatch,
     #[cfg(any(feature = "inspector", debug_assertions))]
     inspector: Option<Entity<Inspector>>,
 }
@@ -1267,6 +1268,7 @@ impl Window {
             prompt: None,
             client_inset: None,
             counters: DrawCounters::default(),
+            quiet: Default::default(),
             image_cache_stack: Vec::new(),
             #[cfg(any(feature = "inspector", debug_assertions))]
             inspector: None,
@@ -2050,6 +2052,7 @@ impl Window {
         self.invalidator.set_phase(DrawPhase::None);
         self.needs_present.set(true);
         self.watch_moving_layers(cx);
+        self.wait_for_quiet(cx);
         crate::marks::tell(&self.rendered_frame.marks, self.viewport_size);
 
         ArenaClearNeeded
@@ -3679,7 +3682,10 @@ impl Window {
                     })
                 }
                 FileDropEvent::Exited => {
-                    cx.active_drag.take();
+                    if cx.active_drag.take().is_some() {
+                        // A view that shows where the files would go hears of it by being drawn.
+                        self.refresh();
+                    }
                     PlatformInput::FileDrop(FileDropEvent::Exited)
                 }
             },

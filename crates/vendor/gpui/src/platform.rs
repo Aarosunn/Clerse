@@ -594,6 +594,9 @@ pub(crate) trait PlatformTextSystem: Send + Sync {
     fn scales_with_font_size(&self) -> bool {
         false
     }
+    /// Forgets the texts it has shaped and the pictures it has made of glyphs. Both are asked for
+    /// again only when they are in no frame and no atlas.
+    fn forget_shaped(&self) {}
 }
 
 pub(crate) struct NoopTextSystem;
@@ -1763,6 +1766,14 @@ impl Image {
     /// Use the GPUI `remove_asset` API to drop this image, if possible.
     pub fn remove_asset(self: Arc<Self>, cx: &mut App) {
         ImageSource::Image(self).remove_asset(cx);
+    }
+
+    /// Forgets the decoded image: its memory, and its place on the GPU in every window. Nothing may
+    /// show it any more, or it is decoded again.
+    pub fn free(self: Arc<Self>, cx: &mut App) {
+        if let Some(Ok(image)) = ImageSource::Image(self).take_asset(cx) {
+            cx.drop_image(image, None);
+        }
     }
 
     /// Convert the clipboard image to an `ImageData` object.

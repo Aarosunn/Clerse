@@ -3,15 +3,17 @@
 //! what was done as one line per tool call. Never in it: thinking and tool output.
 
 use crate::App;
+use crate::data::store::Step;
 use crate::drivers::claude::cut_middle;
 use crate::errors::internal;
+use crate::features::clear::epoch_suffix;
 use clerse_protocol::{
-    AccountId, AttachmentId, AttachmentKind, AttachmentRef, FileChange, FilePatch, Node,
-    NodeStatus, PermissionOutcome, Role, RpcError, ToolCall, ToolKind,
+    AccountId, AttachmentId, AttachmentKind, AttachmentRef, FileChange, FilePatch, Node, NodeId,
+    NodeStatus, PermissionOutcome, Role, RpcError, ToolCall, ToolKind, ToolStop, ViewId,
 };
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Bytes of history in one replay: about 100,000 tokens at 3 bytes each. One number for every
 /// model: it leaves more than half of the smallest context window seen (Codex, 258,400 tokens;
@@ -27,128 +29,214 @@ const MAX_LINE: usize = 200;
 const FIRST_CALLS: usize = 10;
 const LAST_CALLS: usize = 49;
 
-/// A chain of messages (root first) and what telling it needs.
+/// A chain of messages (root first) and what telling it needs. The messages themselves are read one
+/// at a time, when they are told: a long chat is many MB.
 pub(crate) struct Replay<'a> {
-    chain: &'a [Node],
+    chain: &'a [Step],
+    said: Box<dyn Said + 'a>,
     /// The workspace's folder: paths inside it are told relative to it.
     root: &'a Path,
     /// Who reads it: a reply by another account carries that account's name.
     account: AccountId,
     names: HashMap<AccountId, String>,
-    /// The first part of the text attachments, without those a linked View added.
-    texts: HashMap<AttachmentId, String>,
+    /// The Views that go with the new message once more: here they are only named.
+    along: Vec<ViewId>,
     budget: usize,
+}
+
+/// Where the messages of a chain are.
+trait Said {
+    fn node(&self, id: NodeId) -> Result<Option<Node>, RpcError>;
+    /// The first part of these text attachments.
+    fn texts(&self, ids: &[AttachmentId]) -> Result<HashMap<AttachmentId, String>, RpcError>;
+}
+
+impl Said for &App {
+    fn node(&self, id: NodeId) -> Result<Option<Node>, RpcError> {
+        self.store.get_node(id).map_err(internal)
+    }
+
+    fn texts(&self, ids: &[AttachmentId]) -> Result<HashMap<AttachmentId, String>, RpcError> {
+        // One character more than is told, so a longer text is known to be cut.
+        (self.store.attachment_texts(ids, MAX_ATTACHMENT + 1)).map_err(internal)
+    }
+}
+
+/// What a turn sends once more, to a new session, when the one it goes on from is gone.
+pub(crate) enum Retry {
+    Text(String),
+    /// `prompt` after the messages down to `last`. They are read only then: it almost never
+    /// happens, and a turn would carry up to [`BUDGET`] for as long as it runs.
+    History {
+        last: NodeId,
+        root: PathBuf,
+        account: AccountId,
+        prompt: String,
+    },
+}
+
+impl Retry {
+    /// `along`: the Views that go with it ([`Replay::along`]). `None`: the chat could not be read
+    /// (it says so in the log).
+    pub(crate) fn text(self, app: &App, along: Vec<ViewId>) -> Option<String> {
+        let (last, root, account, prompt) = match self {
+            Retry::Text(text) => return Some(text),
+            Retry::History {
+                last,
+                root,
+                account,
+                prompt,
+            } => (last, root, account, prompt),
+        };
+        let told = || {
+            let path = app.store.context(last).map_err(internal)?;
+            let epoch = path.last().map_or(0, |s| s.session_epoch);
+            Replay::load(app, &root, epoch_suffix(&path, epoch), account)?
+                .along(along)
+                .before(&prompt)
+        };
+        told()
+            .inspect_err(|e| eprintln!("clerse-daemon: node {last}: {}", e.message))
+            .ok()
+    }
 }
 
 impl<'a> Replay<'a> {
     pub(crate) fn load(
-        app: &App,
+        app: &'a App,
         root: &'a Path,
-        chain: &'a [Node],
+        chain: &'a [Step],
         account: AccountId,
     ) -> Result<Self, RpcError> {
         let names = app.store.accounts().map_err(internal)?;
-        let texts: Vec<AttachmentId> = (chain.iter())
-            .flat_map(|n| &n.content.attachments)
-            .filter(|a| a.kind != AttachmentKind::Image)
-            .map(|a| a.id)
-            .collect();
-        // One character more than is told, so a longer text is known to be cut.
-        let texts = (app.store)
-            .attachment_texts(&texts, MAX_ATTACHMENT + 1)
-            .map_err(internal)?;
         Ok(Self {
             chain,
+            said: Box::new(app),
             root,
             account,
             names: names.into_iter().map(|a| (a.id, a.name)).collect(),
-            texts,
+            along: vec![],
             budget: BUDGET,
         })
     }
 
-    /// The parent reply's session if this turn can resume it, and the turn's text: `prompt`, after
-    /// the history when a fresh session would not know it. A session belongs to the account that
-    /// made it: another account starts fresh.
-    pub(crate) fn plan_resume(&self, prompt: &str) -> (Option<String>, String) {
-        if let Some(parent) = self.chain.last()
-            && parent.role == Role::Assistant
-            && parent.status == NodeStatus::Done
-            && parent.account_id == self.account
-            && let Some(sid) = &parent.claude_session_id
-        {
-            return (Some(sid.clone()), prompt.to_owned());
-        }
+    /// Views `along` go with the new message. The text of every other one is told as it was sent,
+    /// also of one that is not linked any more: that means no news of it, not that it was never said.
+    pub(crate) fn along(self, along: Vec<ViewId>) -> Self {
+        Self { along, ..self }
+    }
+
+    /// The session of the parent reply `parent` (the chain's last) if this turn can resume it. A
+    /// session belongs to the account that made it: another account starts fresh.
+    pub(crate) fn session(&self, parent: Option<&Node>) -> Option<String> {
+        parent
+            .filter(|p| p.role == Role::Assistant && p.status == NodeStatus::Done)
+            .filter(|p| p.account_id == self.account)?
+            .claude_session_id
+            .clone()
+    }
+
+    /// The text of a turn that starts afresh: `prompt`, after the history when there is one.
+    pub(crate) fn afresh(&self, prompt: &str) -> Result<String, RpcError> {
         if !self.chain.iter().any(|n| n.role == Role::Assistant) {
-            return (None, prompt.to_owned());
+            return Ok(prompt.to_owned());
         }
-        (None, self.before(prompt))
+        self.before(prompt)
+    }
+
+    /// [`Self::before`] for later. `None`: there is nothing before.
+    pub(crate) fn again(&self, prompt: &str) -> Option<Retry> {
+        Some(Retry::History {
+            last: self.chain.last()?.id,
+            root: self.root.to_owned(),
+            account: self.account,
+            prompt: prompt.to_owned(),
+        })
     }
 
     /// The whole chain before `prompt`, for a session that has none of it.
-    pub(crate) fn before(&self, prompt: &str) -> String {
-        let said = self.messages(0);
+    pub(crate) fn before(&self, prompt: &str) -> Result<String, RpcError> {
+        let said = self.messages(0)?;
         if said.is_empty() {
-            return prompt.to_owned();
+            return Ok(prompt.to_owned());
         }
-        format!(
+        Ok(format!(
             "[Earlier conversation, replayed as text by Clerse: this session does not have it. \
 Lines starting with \"[tool]\" say what was already done; the files on disk are as those calls \
 left them. Do not write such lines yourself.]\n\n{said}[End of earlier conversation]\n\n{prompt}"
-        )
+        ))
     }
 
     /// The messages from `from` on before `prompt`, for a session that has the ones before.
-    pub(crate) fn since(&self, from: usize, prompt: &str) -> String {
-        let said = self.messages(from);
+    pub(crate) fn since(&self, from: usize, prompt: &str) -> Result<String, RpcError> {
+        let said = self.messages(from)?;
         if said.is_empty() {
-            return prompt.to_owned();
+            return Ok(prompt.to_owned());
         }
-        format!(
+        Ok(format!(
             "[The main chat has continued since your last reply. Lines starting with \"[tool]\" \
 say what was done there. Do not write such lines yourself.]\n\n{said}{prompt}"
-        )
+        ))
     }
 
     /// The messages from `from` on, within the budget: the first thing the user said always (it
     /// says what the chat is about), then whole messages from the newest backwards.
-    fn messages(&self, from: usize) -> String {
-        let said: Vec<(Role, String)> = (self.chain[from..].iter())
-            .filter_map(|n| Some((n.role, self.message(n)?)))
-            .collect();
-        let first = said.iter().position(|(role, _)| *role == Role::User);
-        let mut room = (self.budget).saturating_sub(first.map_or(0, |i| said[i].1.len()));
-        let mut newest = said.len();
-        while let Some(i) = newest.checked_sub(1) {
-            if Some(i) != first {
-                match room.checked_sub(said[i].1.len()) {
-                    Some(left) => room = left,
-                    None => break,
+    fn messages(&self, from: usize) -> Result<String, RpcError> {
+        let chain = &self.chain[from..];
+        let mut first = None;
+        for (i, s) in chain.iter().enumerate() {
+            if s.role == Role::User
+                && let Some(text) = self.message(s.id)?
+            {
+                first = Some((i, text));
+                break;
+            }
+        }
+        let first_at = first.as_ref().map(|(i, _)| *i);
+        let mut room = (self.budget).saturating_sub(first.as_ref().map_or(0, |(_, t)| t.len()));
+        let mut told: Vec<(usize, String)> = first.into_iter().collect();
+        let (mut left_out, mut oldest) = (0, 0);
+        for (i, s) in chain.iter().enumerate().rev() {
+            if Some(i) == first_at {
+                continue;
+            }
+            let Some(text) = self.message(s.id)? else {
+                continue;
+            };
+            match room.checked_sub(text.len()) {
+                Some(left) if left_out == 0 => {
+                    room = left;
+                    told.push((i, text));
                 }
-            }
-            newest = i;
-        }
-        let left_out = (0..newest).filter(|i| Some(*i) != first).count();
-        let mut out = String::new();
-        let mut told = false;
-        for (i, (_, text)) in said.iter().enumerate() {
-            if i >= newest || Some(i) == first {
-                out.push_str(text);
-            } else if !told {
-                told = true;
-                out.push_str(&format!("[{left_out} earlier messages left out]\n\n"));
+                _ => (left_out, oldest) = (left_out + 1, i),
             }
         }
-        out
+        if left_out > 0 {
+            told.push((
+                oldest,
+                format!("[{left_out} earlier messages left out]\n\n"),
+            ));
+        }
+        told.sort_unstable_by_key(|(i, _)| *i);
+        Ok(told.into_iter().map(|(_, text)| text).collect())
     }
 
     /// One message, as its sender wrote it (never the user's display edit, ADR 0019), with a blank
     /// line after it. `None`: there is nothing to tell.
-    fn message(&self, n: &Node) -> Option<String> {
+    fn message(&self, id: NodeId) -> Result<Option<String>, RpcError> {
+        let Some(n) = self.said.node(id)? else {
+            return Ok(None);
+        };
         let c = &n.content;
         if c.text.trim().is_empty() && c.tools.is_empty() && c.attachments.is_empty() {
-            return None;
+            return Ok(None);
         }
+        let texts: Vec<AttachmentId> = (c.attachments.iter())
+            .filter(|a| a.kind != AttachmentKind::Image)
+            .filter(|a| a.view_id.is_none_or(|v| !self.along.contains(&v)))
+            .map(|a| a.id)
+            .collect();
+        let texts = self.said.texts(&texts)?;
         let mut out = match (n.role, self.names.get(&n.account_id)) {
             (Role::User, _) => "User:".to_owned(),
             (_, Some(name)) if n.account_id != self.account => format!("Assistant ({name}):"),
@@ -190,7 +278,7 @@ say what was done there. Do not write such lines yourself.]\n\n{said}{prompt}"
         for a in &c.attachments {
             let name = one_line(&a.name);
             say(&format!("[attached {}: {name}]", kind_word(a)), false);
-            if let Some(text) = self.texts.get(&a.id) {
+            if let Some(text) = texts.get(&a.id) {
                 let end = text.floor_char_boundary(MAX_ATTACHMENT);
                 say(&text[..end], false);
                 if end < text.len() {
@@ -200,7 +288,7 @@ say what was done there. Do not write such lines yourself.]\n\n{said}{prompt}"
         }
         let mut out = cut_middle(out, MAX_MESSAGE, "[cut]");
         out.push_str("\n\n");
-        Some(out)
+        Ok(Some(out))
     }
 
     /// What one call of a reply did, in one line and by its kind (PROTOCOL.md says where each kind
@@ -266,6 +354,7 @@ say what was done there. Do not write such lines yourself.]\n\n{said}{prompt}"
 /// How a call ended, when it did not just work.
 fn ending(t: &ToolCall, reply: NodeStatus) -> String {
     let asked = t.permission.as_ref();
+    let over = reply != NodeStatus::Streaming;
     match asked.map(|p| p.outcome) {
         Some(PermissionOutcome::Denied) => match asked.and_then(|p| p.message.as_deref()) {
             Some(m) => format!(" (the user said no: {})", cut(&one_line(m), MAX_LINE / 2)),
@@ -273,13 +362,16 @@ fn ending(t: &ToolCall, reply: NodeStatus) -> String {
         },
         Some(PermissionOutcome::Deferred) => " (the user put it off)".into(),
         Some(PermissionOutcome::TimedOut) => " (the user did not answer)".into(),
-        _ if t.is_error => " (failed)".into(),
-        _ if t.result.is_some() || t.finished_at.is_some() => String::new(),
-        // A side question can be asked while the reply is still being written.
-        _ if reply == NodeStatus::Streaming => " (still running)".into(),
         // Asked at the end of a turn: the next message is the answer.
-        None if t.kind == ToolKind::Question => String::new(),
-        _ => " (stopped)".into(),
+        None if t.kind == ToolKind::Question && t.result.is_none() && over => String::new(),
+        _ => match t.stop(over) {
+            Some(ToolStop::BeforeRun) => " (stopped before it ran)".into(),
+            Some(ToolStop::DuringRun) => " (stopped while it ran)".into(),
+            None if t.is_error => " (failed)".into(),
+            None if t.result.is_some() => String::new(),
+            // A side question can be asked while the reply is still being written.
+            None => " (still running)".into(),
+        },
     }
 }
 
@@ -400,13 +492,43 @@ mod tests {
         call(ToolKind::Command, json!({"command": command}))
     }
 
+    /// Messages that are in no store: the id of one is its place.
+    #[derive(Default)]
+    struct Here<'a> {
+        chain: &'a [Node],
+        texts: HashMap<AttachmentId, String>,
+    }
+    impl Said for Here<'_> {
+        fn node(&self, id: NodeId) -> Result<Option<Node>, RpcError> {
+            Ok(self.chain.get(id as usize).cloned())
+        }
+        fn texts(&self, _: &[AttachmentId]) -> Result<HashMap<AttachmentId, String>, RpcError> {
+            Ok(self.texts.clone())
+        }
+    }
+
     fn replay(chain: &[Node]) -> Replay<'_> {
+        let steps: Vec<Step> = (chain.iter().zip(0..))
+            .map(|(n, id)| Step {
+                id,
+                first: id,
+                role: n.role,
+                status: n.status,
+                account_id: n.account_id,
+                session_epoch: 0,
+                has_session: false,
+            })
+            .collect();
         Replay {
-            chain,
+            chain: steps.leak(),
+            said: Box::new(Here {
+                chain,
+                texts: HashMap::new(),
+            }),
             root: Path::new("/w"),
             account: 1,
             names: HashMap::from([(1, "Claude".into()), (2, "Claude 2".into())]),
-            texts: HashMap::new(),
+            along: vec![],
             budget: BUDGET,
         }
     }
@@ -539,7 +661,7 @@ mod tests {
         );
         let mut t = ran("x");
         t.result = None;
-        assert_eq!(line(&t), "[tool] ran: x (stopped)");
+        assert_eq!(line(&t), "[tool] ran: x (stopped while it ran)");
         assert_eq!(
             replay(&[]).tool_line(&t, NodeStatus::Streaming),
             "[tool] ran: x (still running)"
@@ -579,7 +701,7 @@ mod tests {
             node(Role::Assistant, "", vec![ran("a"), ran("b")]),
         ];
         assert_eq!(
-            replay(&chain).messages(0),
+            replay(&chain).messages(0).unwrap(),
             "User: fix it\n\nAssistant:\n[tool] ran: a\n[tool] ran: b\n\n"
         );
     }
@@ -591,7 +713,9 @@ mod tests {
         tools[0].text_offset = Some("Lööking.".len() as u32);
         tools[1].text_offset = Some(text.len() as u32);
         assert_eq!(
-            replay(&[node(Role::Assistant, text, tools)]).messages(0),
+            replay(&[node(Role::Assistant, text, tools)])
+                .messages(0)
+                .unwrap(),
             "Assistant: Lööking.\n[tool] ran: early\nDone.\n[tool] ran: late\n[tool] ran: old row\n\n"
         );
     }
@@ -600,7 +724,9 @@ mod tests {
     fn many_calls_are_counted_in_the_middle() {
         let told = |n: usize| {
             let tools = (0..n).map(|i| ran(&format!("c{i}."))).collect();
-            replay(&[node(Role::Assistant, "", tools)]).messages(0)
+            replay(&[node(Role::Assistant, "", tools)])
+                .messages(0)
+                .unwrap()
         };
         assert_eq!(told(60).matches("[tool] ran").count(), 60);
         let t = told(100);
@@ -617,7 +743,7 @@ mod tests {
         other.account_id = 2;
         let chain = [user("a"), other, user("b"), reply("c")];
         assert_eq!(
-            replay(&chain).messages(0),
+            replay(&chain).messages(0).unwrap(),
             "User: a\n\nAssistant (Claude 2): hi\n\nUser: b\n\nAssistant: c\n\n"
         );
     }
@@ -642,9 +768,12 @@ mod tests {
             .collect();
         let chain = [n];
         let mut r = replay(&chain);
-        r.texts = HashMap::from([(1, "é".repeat(2001))]);
+        r.said = Box::new(Here {
+            chain: &chain,
+            texts: HashMap::from([(1, "é".repeat(2001))]),
+        });
         assert_eq!(
-            r.messages(0),
+            r.messages(0).unwrap(),
             format!(
                 "User: see\n[attached file: n1]\n{}\n[cut]\n[attached image: n2]\n[attached note: n3]\n\n",
                 "é".repeat(2000)
@@ -659,7 +788,7 @@ mod tests {
         chain.extend((0..10).map(|i| reply(&format!("n{i} {long}"))));
         let mut r = replay(&chain);
         r.budget = 3500;
-        let told = r.messages(0);
+        let told = r.messages(0).unwrap();
         assert!(
             told.starts_with(
                 "User: THE TASK\n\n[7 earlier messages left out]\n\nAssistant: n7 xxx"
@@ -674,7 +803,7 @@ mod tests {
         for pad in 0..4 {
             let text = format!("{}START {} END", "a".repeat(pad), "🦀".repeat(20_000));
             let chain = [user(&text)];
-            let told = replay(&chain).messages(0);
+            let told = replay(&chain).messages(0).unwrap();
             assert!(told.len() <= MAX_MESSAGE + 2, "{}", told.len());
             assert!(told.contains("START") && told.ends_with(" END\n\n"));
             assert_eq!(told.matches("🦀\n[cut]\n🦀").count(), 1);
@@ -694,7 +823,7 @@ mod tests {
         }];
         n.content.display_text = Some("the user's edit".into());
         let chain = [user("go"), n];
-        let told = replay(&chain).before("next");
+        let told = replay(&chain).before("next").unwrap();
         for gone in ["the output", "a secret thought", "the user's edit"] {
             assert!(!told.contains(gone), "{gone} in {told}");
         }
@@ -704,8 +833,8 @@ mod tests {
     #[test]
     fn nothing_said_is_just_the_prompt() {
         let chain = [user(" "), reply("")];
-        assert_eq!(replay(&chain).before("go"), "go");
-        assert_eq!(replay(&chain).since(1, "go"), "go");
+        assert_eq!(replay(&chain).before("go").unwrap(), "go");
+        assert_eq!(replay(&chain).since(1, "go").unwrap(), "go");
     }
 
     proptest! {
@@ -732,7 +861,7 @@ mod tests {
             let mut r = replay(&chain);
             r.budget = budget;
             let marker = "[99 earlier messages left out]\n\n".len();
-            prop_assert!(r.messages(0).len() <= budget + marker);
+            prop_assert!(r.messages(0).unwrap().len() <= budget + marker);
         }
     }
 }

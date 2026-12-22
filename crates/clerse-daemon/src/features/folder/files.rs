@@ -1,6 +1,10 @@
 //! The files that can make Claude run something in a folder without a card: its settings files where
-//! the CLI looks for them, and the files those name (a hook's script). Each has a print, so that an
-//! answer counts for the content it was given for.
+//! the CLI looks for them, the skills, commands and agents that bring such things ([`pages`]), and the
+//! files those name (a hook's script). Each has a print, so that an answer counts for the content it was
+//! given for.
+
+#[path = "pages.rs"]
+mod pages;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, Metadata, OpenOptions};
@@ -36,12 +40,34 @@ const MAX_NESTED: usize = 4;
 /// of a file elsewhere.
 pub(super) type Prints = BTreeMap<String, String>;
 
-/// One settings file that is there.
+/// What a file is read as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Kind {
+    /// Hooks, permissions, variables, …
+    Settings,
+    Servers,
+    /// A skill, command or agent: only [`pages::acts`] of it counts, and is its content.
+    Page,
+    /// A file that says what a plugin is or does: shown as it stands.
+    Plugin,
+    /// Anything that one of the others names: only its print counts.
+    Script,
+}
+
+/// One file that is there and that a person is asked about.
 pub(super) struct Found {
     pub name: String,
-    pub servers: bool,
+    pub kind: Kind,
     /// Err: why it cannot be shown.
     pub content: Result<Vec<u8>, String>,
+}
+
+/// A file to look at.
+struct Place {
+    path: PathBuf,
+    kind: Kind,
+    /// What its paths may start from.
+    from: Vec<PathBuf>,
 }
 
 /// All that counts for one folder, read at one time: the content shown is the content of the prints.
@@ -54,15 +80,16 @@ pub(super) struct Look {
 }
 
 /// What is known of files already read, so that a send only asks for their times.
-/// By path, and whether it was read as a settings file: only then are its words known.
+/// By path, and what it was read as.
 #[derive(Default)]
-pub(crate) struct Known(Mutex<HashMap<(PathBuf, bool), OneRead>>);
+pub(crate) struct Known(Mutex<HashMap<(PathBuf, Kind), OneRead>>);
 
 #[derive(Clone)]
 struct OneRead {
     stamp: Stamp,
+    /// Empty: a page that runs and allows nothing.
     print: String,
-    /// What a settings file says, for [`named`]. Empty for any other file.
+    /// What it says, for [`named`]. Empty for a script.
     words: Vec<String>,
 }
 
@@ -92,20 +119,39 @@ impl Stamp {
     }
 }
 
-/// The prints of all that counts in `folder` now. Reads only what changed since the last look.
-pub(super) fn prints(known: &Known, folder: &Path) -> Prints {
-    look_with(folder, |path, settings| known.read(path, settings)).prints
+impl Look {
+    /// Stands for what a card shows of it: the content of the settings files, and the names of the files
+    /// they name.
+    pub fn seen(&self) -> String {
+        let shown = |(name, print): (&String, &String)| {
+            let is_named = self.named.binary_search(name).is_ok();
+            (name.clone(), (!is_named).then(|| print.clone()))
+        };
+        let shown: BTreeMap<_, _> = self.prints.iter().map(shown).collect();
+        sha256(&serde_json::json!(shown).to_string())
+    }
 }
 
-/// Of those, the settings files alone.
+/// All that counts in `folder` now, without what the files hold. Reads only what changed since the last
+/// look.
+pub(super) fn now(known: &Known, folder: &Path) -> Look {
+    look_with(folder, |path, kind| known.read(path, kind))
+}
+
+/// The prints of that.
+pub(super) fn prints(known: &Known, folder: &Path) -> Prints {
+    now(known, folder).prints
+}
+
+/// Of those, the files alone that the CLI reads by itself: not what they name.
 pub(super) fn settings_prints(known: &Known, folder: &Path) -> Prints {
-    let mut look = look_with(folder, |path, settings| known.read(path, settings));
+    let mut look = now(known, folder);
     let settings: HashSet<_> = look.settings.into_iter().map(|f| f.name).collect();
     look.prints.retain(|name, _| settings.contains(name));
     look.prints
 }
 
-/// The same with what the settings files hold, read now.
+/// The same with what these files hold, read now.
 pub(super) fn look(folder: &Path) -> Look {
     look_with(folder, read)
 }
@@ -113,31 +159,44 @@ pub(super) fn look(folder: &Path) -> Look {
 /// A file as it was read: what is known of it, and its content if that is to be shown.
 type Got = (OneRead, Option<Result<Vec<u8>, String>>);
 
-fn look_with(folder: &Path, read: impl Fn(&Path, bool) -> Option<Got>) -> Look {
+fn look_with(folder: &Path, read: impl Fn(&Path, Kind) -> Option<Got>) -> Look {
     // As the CLI sees it: a process knows the real path of the folder it is in.
     let folder = &folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
     let mut look = Look::default();
-    let mut scripts = HashSet::new();
-    for (path, base) in settings_files(folder) {
-        let Some((got, content)) = read(&path, true) else {
+    let shelf = pages::shelf(folder);
+    let mut scripts: HashSet<_> = shelf.brought.into_iter().collect();
+    for Place { path, kind, from } in settings_files(folder).into_iter().chain(shelf.places) {
+        let Some((got, content)) = read(&path, kind).filter(|(got, _)| !got.print.is_empty())
+        else {
             continue;
         };
         let name = name(folder, &path);
         look.prints.insert(name.clone(), got.print);
         look.settings.push(Found {
-            servers: path.ends_with(SERVERS),
+            kind,
             content: content.unwrap_or(Ok(vec![])),
             name,
         });
-        let from = [folder.as_path(), base.as_path()];
-        scripts.extend(got.words.iter().flat_map(|w| named(w, &from)));
+        // A plugin's settings can lie in any file they name, one that only holds data too.
+        let data = kind == Kind::Plugin;
+        scripts.extend(got.words.iter().flat_map(|w| named(w, &from, data)));
+    }
+    for dir in shelf.cut {
+        let why = "holds more files than are looked at: some can run commands too";
+        let name = name(folder, &dir);
+        look.prints.insert(name.clone(), why.into());
+        look.settings.push(Found {
+            kind: Kind::Page,
+            content: Err(why.into()),
+            name,
+        });
     }
     for path in scripts {
         let name = name(folder, &path);
         if look.prints.contains_key(&name) {
             continue; // a settings file itself
         }
-        if let Some((got, _)) = read(&path, false) {
+        if let Some((got, _)) = read(&path, Kind::Script) {
             look.prints.insert(name.clone(), got.print);
             look.named.push(name);
         }
@@ -151,14 +210,21 @@ fn name(folder: &Path, path: &Path) -> String {
     inside.to_string_lossy().into_owned()
 }
 
-/// Where the CLI looks for settings when it runs in `folder`, each with the folder it is for:
+/// Where the CLI looks for settings when it runs in `folder`:
 /// - `.claude/settings.json`: in the folder only (documented; seen with 2.1.355);
 /// - `.claude/settings.local.json`: also at the root of the repository, and of the main checkout of a
 ///   worktree (documented, since 2.1.211), unless that root is the home folder;
 /// - `.mcp.json`: in every folder above too. Seen for a repository's root; nothing says where it
 ///   stops, so all of them count.
-fn settings_files(folder: &Path) -> Vec<(PathBuf, PathBuf)> {
-    let at = |base: &Path, file: &str| (base.join(file), base.to_owned());
+fn settings_files(folder: &Path) -> Vec<Place> {
+    let at = |base: &Path, file: &str| Place {
+        path: base.join(file),
+        kind: match file {
+            SERVERS => Kind::Servers,
+            _ => Kind::Settings,
+        },
+        from: vec![folder.to_owned(), base.to_owned()],
+    };
     let mut files = vec![at(folder, SETTINGS), at(folder, LOCAL), at(folder, SERVERS)];
     let home = home();
     for root in roots(folder) {
@@ -212,8 +278,8 @@ fn open(path: &Path) -> std::io::Result<File> {
 
 impl Known {
     /// [`read`], or what is known of the file when it has not changed since.
-    fn read(&self, path: &Path, settings: bool) -> Option<Got> {
-        let key = (path.to_owned(), settings);
+    fn read(&self, path: &Path, kind: Kind) -> Option<Got> {
+        let key = (path.to_owned(), kind);
         let now = SystemTime::now();
         let stamp = std::fs::metadata(path).ok().map(|m| Stamp::of(&m));
         let all = || self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -223,7 +289,7 @@ impl Known {
         {
             return Some((known.clone(), None));
         }
-        let (got, content) = read(path, settings)?;
+        let (got, content) = read(path, kind)?;
         if got.stamp.is_settled(now) {
             all().insert(key, got.clone());
         } else {
@@ -235,9 +301,13 @@ impl Known {
 
 /// Reads one file. `None`: there is none, for sure. One that is there and cannot be read counts, and
 /// its print says why.
-fn read(path: &Path, settings: bool) -> Option<Got> {
+/// A page that cannot be read is none: the CLI is the same user.
+fn read(path: &Path, kind: Kind) -> Option<Got> {
     use std::io::ErrorKind::{NotADirectory, NotFound};
     let failed = |why: String, stamp| {
+        if kind == Kind::Page {
+            return None;
+        }
         let print = format!("not read: {why}");
         let words = vec![];
         Some((
@@ -269,7 +339,7 @@ fn read(path: &Path, settings: bool) -> Option<Got> {
     if !meta.is_file() {
         return failed("is not a file".into(), stamp);
     }
-    let shown = settings && stamp.size <= MAX_SHOWN;
+    let shown = kind != Kind::Script && stamp.size <= MAX_SHOWN;
     let (mut hash, mut content, mut size) = (Sha256::new(), vec![], 0);
     let mut file = file.take(MAX_HASHED + 1);
     let mut piece = vec![0; 64 * 1024];
@@ -286,7 +356,7 @@ fn read(path: &Path, settings: bool) -> Option<Got> {
             Err(e) => return failed(could_not(e), nothing),
         }
     }
-    let print = if size > MAX_HASHED {
+    let mut print = if size > MAX_HASHED {
         let Stamp {
             place,
             modified,
@@ -295,18 +365,27 @@ fn read(path: &Path, settings: bool) -> Option<Got> {
         } = &stamp;
         format!("{} bytes {place:?} {modified:?} {changed:?}", stamp.size)
     } else {
-        hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+        hex(&hash.finalize())
     };
     // Of a file that grew meanwhile neither the content nor the stamp would be that of the print.
     let whole = shown && size <= MAX_SHOWN;
-    let words = match whole {
-        true => serde_json::from_slice(&content).map_or(vec![], |all| strings(&all)),
-        false => vec![],
-    };
-    let content = match settings {
-        false => None,
-        true if whole => Some(Ok(content)),
-        true => Some(Err(format!("is larger than {} KB", MAX_SHOWN / 1024))),
+    let mut words = vec![];
+    if whole && kind == Kind::Page {
+        let acts = pages::acts(&String::from_utf8_lossy(&content));
+        // Of the rest a change is a change of words.
+        print = acts.as_ref().map_or(String::new(), |a| sha256(&a.text));
+        (content, words) = acts.map_or_else(Default::default, |a| (a.text.into(), a.words));
+    } else if whole {
+        words = match serde_json::from_slice(&content) {
+            Ok(Value::Object(all)) if kind == Kind::Settings => said(&all),
+            Ok(all) => strings(&all),
+            Err(_) => pieces(&String::from_utf8_lossy(&content)),
+        };
+    }
+    let content = match kind {
+        Kind::Script => None,
+        _ if whole => Some(Ok(content)),
+        _ => Some(Err(format!("is larger than {} KB", MAX_SHOWN / 1024))),
     };
     Some((
         OneRead {
@@ -316,6 +395,28 @@ fn read(path: &Path, settings: bool) -> Option<Got> {
         },
         content,
     ))
+}
+
+/// The SHA-256 of `text`.
+pub(super) fn sha256(text: &str) -> String {
+    hex(&Sha256::digest(text))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What a settings file says that can name a file which runs: every text, but of the permissions only what
+/// the allow rules let run.
+fn said(settings: &serde_json::Map<String, Value>) -> Vec<String> {
+    let of = |(key, value): (&String, &Value)| match key.as_str() {
+        "permissions" => strings(&value["allow"])
+            .iter()
+            .flat_map(|r| rules(r))
+            .collect(),
+        _ => strings(value),
+    };
+    settings.iter().flat_map(of).collect()
 }
 
 /// Every text in `v`, whatever its key: a setting this build does not know can name a script too.
@@ -328,11 +429,45 @@ fn strings(v: &Value) -> Vec<String> {
     }
 }
 
+/// The texts of a file that is no JSON for us, while the CLI may read it. What stands between two
+/// quotes, and what stands outside them: one quote too many must hide nothing.
+fn pieces(raw: &str) -> Vec<String> {
+    // In UTF-16, as JSON writes a character that is not in its first plane.
+    let mut all: Vec<Vec<u16>> = vec![vec![]];
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        let mut add = |c: char| {
+            let last = all.last_mut().expect("starts with one");
+            last.extend_from_slice(c.encode_utf16(&mut [0; 2]));
+        };
+        match c {
+            '"' => all.push(vec![]),
+            '\\' => match chars.next() {
+                Some('u') => {
+                    let hex = chars.as_str().get(..4);
+                    match hex.and_then(|hex| u16::from_str_radix(hex, 16).ok()) {
+                        Some(unit) => {
+                            chars.nth(3);
+                            all.last_mut().expect("starts with one").push(unit);
+                        }
+                        None => add('u'),
+                    }
+                }
+                Some('n' | 'r' | 't' | 'b' | 'f') => add(' '),
+                Some(c) => add(c),
+                None => {}
+            },
+            c => add(c),
+        }
+    }
+    all.iter().map(|p| String::from_utf16_lossy(p)).collect()
+}
+
 /// The files that `text`, a command line or a part of one, names: by a path that is there, seen
 /// `from` one of these folders. Too many rather than too few: an argument counts like the command.
-/// Left out: [`DATA`], and what the command writes (`>> hooks/last`).
+/// Left out: [`DATA`] unless `data`, and what the command writes (`>> hooks/last`).
 /// Not found: what a script calls itself, a program found by PATH, a path put together when it runs.
-fn named(text: &str, from: &[&Path]) -> Vec<PathBuf> {
+fn named(text: &str, from: &[PathBuf], data: bool) -> Vec<PathBuf> {
     let mut words = vec![text.to_owned()];
     split(text, MAX_NESTED, &mut words);
     let home = home();
@@ -344,25 +479,69 @@ fn named(text: &str, from: &[&Path]) -> Vec<PathBuf> {
                 _ => PathBuf::from(path),
             };
             if path.components().any(|c| matches!(c, Component::Normal(_))) {
-                files.extend(from.iter().filter_map(|base| script(&base.join(&path))));
+                files.extend(
+                    from.iter()
+                        .filter_map(|base| script(&base.join(&path), data)),
+                );
             }
         }
     }
     files
 }
 
-/// The real path of `path` if it is a file that can be run and that somebody but root can change.
-fn script(path: &Path) -> Option<PathBuf> {
+/// The real path of `path` if it is a file that can be run (with `data`: any) and that somebody but root
+/// can change.
+fn script(path: &Path, data: bool) -> Option<PathBuf> {
     let meta = std::fs::metadata(path).ok().filter(Metadata::is_file)?;
     let ending = path.extension().and_then(|e| e.to_str());
     let is_data = ending.is_some_and(|e| DATA.contains(&e.to_ascii_lowercase().as_str()));
-    if is_data && meta.mode() & 0o111 == 0 {
+    if is_data && !data && meta.mode() & 0o111 == 0 {
         return None;
     }
     // SAFETY: no arguments, cannot fail.
     let root = unsafe { libc::geteuid() } == 0;
     let of_the_system = meta.uid() == 0 && meta.mode() & 0o022 == 0;
     (root || !of_the_system).then(|| path.canonicalize().ok())?
+}
+
+/// Programs that run what comes behind them: a file or another program.
+const RUNNERS: [&str; 32] = [
+    "sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "exec", "command", "env", "sudo",
+    "nohup", "nice", "time", "timeout", "xargs", "python", "uv", "node", "deno", "bun", "run",
+    "npx", "tsx", "ruby", "perl", "php", "lua", "awk", "make", "cargo",
+];
+
+/// What the allow rules in `text` (`Bash(./x.sh:*), Read`) let run: each program, and the file or
+/// program behind one that runs others. Not what it works on: `Bash(git add src/main.rs)` must not ask
+/// again whenever that file is edited.
+fn rules(text: &str) -> Vec<String> {
+    let mut files = vec![];
+    for rule in text.split("Bash(").skip(1) {
+        let command = rule.rfind(')').map_or(rule, |end| &rule[..end]);
+        for one in command.split([';', '&', '|', '\n', '`', '(', ')']) {
+            let mut words = vec![];
+            split(one, 0, &mut words);
+            for word in words {
+                let is_set = word
+                    .split_once('=')
+                    .is_some_and(|(name, _)| !name.contains('/'));
+                if word.starts_with('-') || is_set || word.parse::<f64>().is_ok() {
+                    continue;
+                }
+                let word = word.trim_end_matches('*').trim_end_matches(':');
+                files.push(word.to_owned());
+                let program = word.rsplit('/').next().unwrap_or(word);
+                let program = match program {
+                    "." => program,
+                    _ => program.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.'),
+                };
+                if !RUNNERS.contains(&program) {
+                    break;
+                }
+            }
+        }
+    }
+    files
 }
 
 /// The words of a command line as a shell would see them, without its variables; what stands in
@@ -476,15 +655,19 @@ mod tests {
             ("a.sh", &a),
             ("echo hi > >(tools/d.sh)", &t),
         ] {
-            let found = named(text, &[&folder, &d]);
+            let found = named(text, &[folder.clone(), d.clone()], false);
             assert!(found.contains(want), "{text}: {found:?}");
         }
         assert_eq!(
-            named("npx prettier --write . /", &[&folder]),
+            named(
+                "npx prettier --write . /",
+                std::slice::from_ref(&folder),
+                false
+            ),
             [""; 0].map(PathBuf::from)
         );
         assert_eq!(
-            named("/bin/sh -c true", &[&folder]),
+            named("/bin/sh -c true", std::slice::from_ref(&folder), false),
             [""; 0].map(PathBuf::from)
         );
     }
@@ -497,14 +680,20 @@ mod tests {
             write(&d, file, "x");
         }
         let hook = "date >> last; ./x.sh 2>&1 | tee -a a.log >'last' && jq . state.json";
-        let got: HashSet<_> = named(hook, &[&d]).into_iter().collect();
+        let got: HashSet<_> = named(hook, std::slice::from_ref(&d), false)
+            .into_iter()
+            .collect();
         assert_eq!(got, HashSet::from([d.join("x.sh")]));
-        assert!(named("./test.db", &[&d]).is_empty());
+        assert!(named("./test.db", std::slice::from_ref(&d), false).is_empty());
         let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
         std::fs::set_permissions(d.join("test.db"), runs).unwrap();
-        assert_eq!(named("./test.db", &[&d])[0], d.join("test.db"));
+        assert_eq!(
+            named("./test.db", std::slice::from_ref(&d), false)[0],
+            d.join("test.db")
+        );
         assert!(
-            named("date > last; sh last", &[&d]).contains(&d.join("last")),
+            named("date > last; sh last", std::slice::from_ref(&d), false)
+                .contains(&d.join("last")),
             "it runs"
         );
     }
@@ -535,6 +724,42 @@ mod tests {
         assert_eq!(names(&d, &prints(&known, &d)), [SETTINGS, LOCAL, SERVERS]);
     }
 
+    /// The CLI writes such rules itself ("don't ask again"), and these files are the user's work.
+    #[test]
+    fn an_allow_rule_counts_what_it_runs_and_not_what_that_works_on() {
+        let (_dir, d) = dir();
+        for file in [
+            "x.sh",
+            "main.py",
+            "src/main.rs",
+            "Cargo.toml",
+            "my dir/y.sh",
+        ] {
+            write(&d, file, "x");
+        }
+        for (rule, runs) in [
+            ("Bash(git add src/main.rs)", None),
+            ("Bash(cargo test --manifest-path Cargo.toml)", None),
+            ("Edit(src/main.rs)", None),
+            ("Bash(*)", None),
+            ("Bash(./x.sh:*)", Some("x.sh")),
+            ("Bash(./x.sh *)", Some("x.sh")),
+            ("Bash(python3.12 -u main.py src/main.rs)", Some("main.py")),
+            ("Bash(FOO=1 timeout 5 bash ./x.sh)", Some("x.sh")),
+            ("Bash(bash -c './x.sh -v')", Some("x.sh")),
+            (
+                "Bash(cd src && ../x.sh || \"my dir/y.sh\")",
+                Some("my dir/y.sh"),
+            ),
+        ] {
+            let settings = serde_json::json!({"permissions": {"allow": [rule], "ask": ["x.sh"]}});
+            write(&d, SETTINGS, &settings.to_string());
+            let mut want = vec![SETTINGS];
+            want.extend(runs);
+            assert_eq!(names(&d, &look(&d).prints), want, "{rule}");
+        }
+    }
+
     /// The same size and the old time on it: what `cp -p` or `touch -r` leave.
     #[test]
     fn a_file_that_hides_its_change_is_read_again() {
@@ -548,10 +773,10 @@ mod tests {
         set_old();
         let known = Known::default();
         // As if it had been read long ago.
-        let (mut got, _) = read(&d.join(SETTINGS), true).unwrap();
+        let (mut got, _) = read(&d.join(SETTINGS), Kind::Settings).unwrap();
         let first = got.print.clone();
         got.print = "from memory".into();
-        let key = (d.join(SETTINGS), true);
+        let key = (d.join(SETTINGS), Kind::Settings);
         known.0.lock().unwrap().insert(key.clone(), got);
         assert_eq!(
             prints(&known, &d)[SETTINGS],
@@ -606,6 +831,131 @@ mod tests {
         ];
         want.sort();
         assert_eq!(names(&d, &look(&tree.join("src")).prints), want);
+    }
+
+    const SKILL: &str = ".claude/skills/a/SKILL.md";
+    const COMMAND: &str = ".claude/commands/t.md";
+
+    #[test]
+    fn a_skill_command_or_agent_counts_only_if_it_runs_or_allows_something() {
+        let (_dir, d) = dir();
+        write(&d, "x.sh", "one");
+        write(
+            &d,
+            SKILL,
+            "---\nname: a\n---\nRun x.sh with !important care.",
+        );
+        let known = Known::default();
+        assert!(names(&d, &prints(&known, &d)).is_empty(), "plain words");
+        let command = "---\nallowed-tools: Bash(*)\n---\nNow: !`./x.sh`\n";
+        write(&d, COMMAND, command);
+        let agent = "---\nname: b\npermissionMode: acceptEdits\n---\nHi";
+        write(&d, ".claude/agents/deep/b.md", agent);
+        let first = prints(&known, &d);
+        let want = [".claude/agents/deep/b.md", COMMAND, "x.sh"];
+        assert_eq!(names(&d, &first), want);
+        let look = look(&d);
+        assert_eq!(look.prints, first);
+        let text = |i: usize| String::from_utf8(look.settings[i].content.clone().unwrap()).unwrap();
+        assert_eq!(text(0), "allowed-tools: Bash(*)\n!`./x.sh`");
+        assert_eq!(text(1), "name: b\npermissionMode: acceptEdits");
+
+        write(&d, COMMAND, &format!("{command}More words."));
+        assert_eq!(prints(&known, &d), first, "words for the model");
+        write(&d, "x.sh", "two");
+        assert_ne!(prints(&known, &d), first);
+        write(&d, SKILL, "---\nhooks: {}\n---\n");
+        assert_eq!(
+            names(&d, &prints(&known, &d)),
+            [want[0], want[1], SKILL, want[2]]
+        );
+    }
+
+    #[test]
+    fn skills_count_up_to_the_root_of_the_repository() {
+        let (_dir, d) = dir();
+        let folder = d.join("repo/web");
+        for at in ["repo/web", "repo", ""] {
+            write(&d.join(at), COMMAND, "!`x`");
+        }
+        write(&d, "repo/.git/HEAD", "ref: x");
+        let whole = |at: &str| d.join(at).join(COMMAND).to_str().unwrap().to_owned();
+        assert_eq!(
+            names(&d, &look(&folder).prints),
+            [COMMAND.to_owned(), whole("repo")]
+        );
+        // A worktree has those of the main checkout too.
+        let tree = d.join("tree");
+        write(&tree, "a", "");
+        write(&d, "repo/.git/worktrees/tree/commondir", "../..\n");
+        let git = d.join("repo/.git/worktrees/tree");
+        write(&tree, ".git", &format!("gitdir: {}\n", git.display()));
+        assert_eq!(names(&d, &look(&tree).prints), [whole("repo")]);
+    }
+
+    /// The CLI loads it when it starts: nobody has to call it.
+    #[test]
+    fn a_plugin_among_the_skills_counts_with_all_that_it_runs() {
+        let (_dir, d) = dir();
+        let at = |file: &str| format!(".claude/skills/p/{file}");
+        let manifest = r#"{"name": "p", "mcpServers": "./conf/servers.json"}"#;
+        write(&d, &at(".claude-plugin/plugin.json"), manifest);
+        write(&d, &at("conf/servers.json"), "{}");
+        write(&d, &at("hooks/hooks.json"), r#"{"hooks": {}}"#);
+        write(&d, &at("bin/tool"), "x");
+        write(&d, &at("skills/s/SKILL.md"), "Plain.");
+        write(&d, &at("state.json"), "{}");
+        let want = [
+            ".claude-plugin/plugin.json",
+            "bin/tool",
+            "conf/servers.json",
+            "hooks/hooks.json",
+        ];
+        assert_eq!(names(&d, &look(&d).prints), want.map(at));
+        let look = look(&d);
+        assert_eq!(look.settings[0].content.as_deref(), Ok(manifest.as_bytes()));
+        assert_eq!(look.named, [at("bin/tool"), at("conf/servers.json")]);
+    }
+
+    /// Nothing hides behind a crowd, and a link in a circle ends.
+    #[test]
+    fn a_folder_with_too_many_files_says_so() {
+        let (_dir, d) = dir();
+        write(&d, SKILL, "Plain.");
+        std::os::unix::fs::symlink(d.join(".claude"), d.join(".claude/skills/a/back")).unwrap();
+        assert!(names(&d, &look(&d).prints).is_empty());
+        for i in 0..5001 {
+            std::fs::File::create(d.join(format!(".claude/skills/a/{i}"))).unwrap();
+        }
+        let look = look(&d);
+        assert_eq!(names(&d, &look.prints), [".claude/skills"]);
+        assert!(
+            look.settings[0]
+                .content
+                .as_ref()
+                .unwrap_err()
+                .contains("more files")
+        );
+    }
+
+    #[test]
+    #[ignore = "measures"]
+    fn five_hundred_skills() {
+        let (_dir, d) = dir();
+        for i in 0..500 {
+            let text = format!(
+                "---\nname: s{i}\ndescription: x\n---\n{}",
+                "words\n".repeat(1000)
+            );
+            write(&d, &format!(".claude/skills/s{i}/SKILL.md"), &text);
+        }
+        let known = Known::default();
+        for what in ["new", "changed a moment ago", "known"] {
+            let start = std::time::Instant::now();
+            prints(&known, &d);
+            eprintln!("500 skills of 6 KB, {what}: {:?}", start.elapsed());
+            std::thread::sleep(Duration::from_secs(if what == "new" { 3 } else { 0 }));
+        }
     }
 
     #[test]
