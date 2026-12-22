@@ -80,6 +80,10 @@ pub struct Config {
 /// Workspace ids start at 1.
 pub(crate) const NO_PROJECT: ProjectId = 0;
 
+/// How many events a client may be behind before it misses one and is disconnected. A power of two:
+/// the channel rounds up to one.
+pub(crate) const EVENTS_KEPT: usize = if cfg!(test) { 64 } else { 4096 };
+
 /// State shared by every connection and turn.
 pub(crate) struct App {
     pub store: data::store::Store,
@@ -562,7 +566,7 @@ impl App {
             store,
             _data_lock: None,
             perms: control::permissions::Permissions::default(),
-            events: broadcast::channel(64).0,
+            events: broadcast::channel(EVENTS_KEPT).0,
             workspace_changes: Mutex::new(()),
             account_changes: Mutex::new(()),
             commands_changes: Mutex::new(()),
@@ -661,7 +665,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         store,
         _data_lock: Some(data_lock),
         perms: control::permissions::Permissions::default(),
-        events: broadcast::channel(4096).0,
+        events: broadcast::channel(EVENTS_KEPT).0,
         workspace_changes: Mutex::new(()),
         account_changes: Mutex::new(()),
         commands_changes: Mutex::new(()),
@@ -843,11 +847,11 @@ mod tests {
             Event::AsideDelta {
                 aside_id: 3,
                 text: "b".into(),
+                offset: None,
             },
         );
         app.emit(1, Event::NodeDeleted { node_id: 7 });
         for _ in 0..3 {
-                offset: None,
             assert!(events.try_recv().is_ok(), "every event is fanned out");
         }
         let kinds: Vec<String> = rusqlite::Connection::open(&db)

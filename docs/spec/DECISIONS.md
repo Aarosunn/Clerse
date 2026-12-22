@@ -45,7 +45,7 @@ The handoff (`design/HANDOFF.md`, removed 2026-12-08; its rules are in the `cler
 
 **Streaming.** Events mutate the model at once; `WinId` is the thread's head `NodeId`, so window entities survive re-derivation.
 
-**Known limits, on purpose.** Request keys act only on the card on screen, after a grace period, never while typing; a request for another project only raises the Waiting badge. One event subscription per connection: other projects' Hub rows show the last `node.list` snapshot. A client that lags the broadcast channel silently skips events (logged, no resync event); the UI re-lists on reconnect. Mockup data with no daemon source stays fixture-only.
+**Known limits, on purpose.** Request keys act only on the card on screen, after a grace period, never while typing; a request for another project only raises the Waiting badge. One event subscription per connection: other projects' Hub rows show the last `node.list` snapshot. A client that lags the broadcast channel misses events; since 2026-12-22 the daemon then disconnects it (logged) instead of saying nothing, and the UI connects again at once and re-lists, without a word unless that takes over a second. Mockup data with no daemon source stays fixture-only.
 
 Addendum 2026-11-29: the "waiting" highlight is a solid `tokens::WAITING` frame (`#C27A4E`), no glow; its border pulses `#D45A46` <-> `#5E2C25` over 1.8 s, solid with motion off.
 

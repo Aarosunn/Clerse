@@ -437,6 +437,9 @@ pub struct Model {
     pub daemon_paths: (String, String),
     /// The status text that is an error, if the current status is one.
     error_status: Option<String>,
+    /// Why the connection closed, for at most a second after that and until the workspace is read
+    /// again ([`Self::on_closed`]).
+    pub(super) closed: Option<String>,
     /// Why no daemon answers ([`Self::on_unreachable`]); None once connected.
     unreachable: Option<NoDaemon>,
     /// "Restart now" or "Try again" was pressed: the connection loop takes this before its next try.
@@ -602,6 +605,7 @@ impl Model {
             home,
             daemon_paths,
             error_status: None,
+            closed: None,
             unreachable: None,
             restart_daemon: false,
             status_node: None,

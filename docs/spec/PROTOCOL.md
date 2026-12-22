@@ -10,7 +10,7 @@ Source of truth: `crates/clerse-protocol/src/` (`records.rs`, `accounts.rs`, `me
 - The socket beside it, `clerse-agents.sock`, is not for clients: the CLIs that the daemon starts reach their agent tools there (ADR 0031), each with a key of its own.
 - One connection carries both directions: send requests any time, match responses by `id`; events arrive interleaved. A connection receives events from the moment it connects (see Events for which). The events a request caused follow its response, before anything about the next request, except `chat.describe` and `project.files`, which answer when done without blocking the connection.
 - Request line limit 32 MB: longer gets `bad_request` (`id` 0) and the connection is closed.
-- A client that falls far behind silently misses events: re-run `node.list` if you suspect a gap.
+- A client never misses an event without knowing: one that is so far behind that the daemon has dropped events it has not read yet (more than 4096, of all workspaces) is disconnected, a message half written included. It connects again, subscribes and reads its lists anew, as after any lost connection; an answer that did not come may still have been carried out. One that is let go of again and again waits longer each time (the app: at once, then 1, 2, 4 … 30 s, until a connection has held for a minute).
 
 ## Envelopes
 
