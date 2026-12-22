@@ -16,3 +16,18 @@ date,test,model,total_cost_usd
 2026-12-22,v0.2.0 PROBE add-dir instead of append; closing stdin with a shell running (3 processes),haiku,0.011316
 2026-12-22T07:03:56,real_capture_agent_of_an_agent,haiku,0.009774
 2026-12-22T07:04:23,real_capture_background_agent,haiku,0.004946
+2026-12-22,v0.2.0 PROBE P6 probe 1 (1 processes),haiku,0.007207
+2026-12-22,v0.2.0 PROBE P6 probe 2 (1 processes),haiku,0.007806
+2026-12-22,v0.2.0 PROBE P6 probe 3 (1 processes),haiku,0.007346
+2026-12-22,v0.2.0 PROBE P6 probe 4 (1 processes),haiku,0.005454
+2026-12-22T11:18:30,D6_spawn_agent,haiku,0.015372
+2026-12-22,v0.2.0 PROBE P6 probe 6 (1 processes),haiku,0.003836
+2026-12-22,v0.2.0 PROBE P6 probe 5 (1 processes),haiku,0.002342
+2026-12-22,v0.2.0 PROBE P6 probe 6 (1 processes),haiku,0.003835
+2026-12-22,v0.2.0 PROBE P6 probe 5 (1 processes),haiku,0.003834
+2026-12-22,v0.2.0 PROBE P6 probe 7 (1 processes),haiku,0.002343
+2026-12-22,v0.2.0 PROBE P6 probe 9 (1 processes),haiku,0.003836
+2026-12-22,v0.2.0 PROBE P6 probe 8 (1 processes),haiku,0.003835
+2026-12-22T11:35:36,D6_spawn_agent,haiku,0.012148
+2026-12-22T11:40:07,v0.2.0 P11c folder answer,haiku,0.015810
+2026-12-22,v0.2.0 PROBE P6 probe 10 (1 processes),haiku,0.014264

@@ -21,6 +21,7 @@
 //! is told as the real CLI does (recorded 2026-12-22, CLI 2.1.355): at once, and with a turn of the
 //! CLI's own as soon as none runs, which waits 5 s for an `interrupt`. `stop_task` ends one too,
 //! without a turn.
+//! `FAKE_BREAK` (a file): one line comes damaged, or the process dies there (`fake/damage.rs`).
 //! Protocol: read the prompt line, replay the fixture; after each `control_request` block until
 //! the matching `control_response` arrives; after `result` answer context requests and, like the
 //! real CLI (recorded: `multiturn.ndjson`), replay the fixture again for every further `user`
@@ -37,6 +38,9 @@ use std::collections::VecDeque;
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+#[path = "fake/damage.rs"]
+mod damage;
 
 const DEFAULT_FIXTURE: &str = include_str!("../../../../dev/fixtures/claude/deny.ndjson");
 
@@ -193,7 +197,7 @@ fn main() {
         std::process::exit(1);
     }
 
-    let mut out = std::io::stdout().lock();
+    let mut out = damage::Damaged::new(std::io::stdout().lock());
     let mut idle = std::env::var_os("FAKE_CLAUDE_IDLE_FIXTURE");
     let later = std::env::var_os("FAKE_CLAUDE_LATER_FIXTURE")
         .map(|p| std::fs::read_to_string(p).expect("read FAKE_CLAUDE_LATER_FIXTURE"));

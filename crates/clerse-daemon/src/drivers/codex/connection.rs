@@ -997,6 +997,7 @@ impl Shared {
             Incoming::Event { thread_id, event } => self.happened(thread_id, event).await,
             Incoming::RateLimits(limits) => self.merge_limits(limits),
             Incoming::Unreadable(id) => self.link.refuse_unread(id),
+            Incoming::UnreadReply(id) => self.link.replied_unread(&id),
             Incoming::Ignored => {}
         }
     }

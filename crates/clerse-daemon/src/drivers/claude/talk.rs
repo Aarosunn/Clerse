@@ -165,6 +165,8 @@ fn unsent(end: End) -> DriverEvent {
 mod tests {
     use super::*;
     use crate::drivers::event::BackgroundLine;
+    use crate::drivers::harm::{harmed, harms};
+    use proptest::prelude::*;
     use serde_json::{Value, json};
 
     /// A chat whose turn is over, with the background tasks `tasks` still running (run ids `r-…`).
@@ -472,5 +474,40 @@ mod tests {
         );
         c.send("two");
         assert_eq!(c.wrote(), ["user"]);
+    }
+
+    const RECORDED: &[&str] = &[
+        "agent_background",
+        "allow",
+        "ask",
+        "deny",
+        "mode_plan",
+        "subagent_forwarded",
+        "tasks_chat",
+    ];
+
+    proptest! {
+        /// Whatever happens to the lines of a turn before its `result`: nothing panics, and the turn ends.
+        #[test]
+        fn a_damaged_turn_still_ends(name in proptest::sample::select(RECORDED), harms in harms()) {
+            let path = format!("{}/../../dev/fixtures/claude/{name}.ndjson", env!("CARGO_MANIFEST_DIR"));
+            let text = std::fs::read_to_string(path).unwrap();
+            let is_end = |l: &&str| {
+                serde_json::from_str::<Value>(l).is_ok_and(|v| v["type"] == "result")
+            };
+            let end = text.lines().find(is_end).unwrap();
+            let lines: Vec<String> =
+                text.lines().take_while(|l| !is_end(l)).map(str::to_owned).collect();
+            let lines = harmed(lines, &harms);
+            let now = Instant::now();
+            let mut talk = Talk::new(true, now);
+            talk.send(lines::user_line(&json!("go")), now);
+            for line in &lines {
+                talk.read(line, now);
+            }
+            talk.read(end, now);
+            let ends = |e: &DriverEvent| matches!(e, DriverEvent::TurnEnd(_));
+            prop_assert!(talk.events.iter().any(ends));
+        }
     }
 }

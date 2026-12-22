@@ -1071,7 +1071,17 @@ impl Model {
                     None => self.usage.push(usage),
                 }
             }
-            Event::AccountsUpdated { accounts } => self.set_accounts(accounts),
+            Event::AccountsUpdated { accounts } => {
+                // Another folder is another login: what the old one used says nothing about it.
+                self.usage.retain(|u| {
+                    let folder = |all: &[Account]| {
+                        let a = all.iter().find(|a| a.id == u.account_id)?;
+                        Some(a.config_dir.clone())
+                    };
+                    folder(&self.accounts).is_none_or(|old| folder(&accounts) == Some(old))
+                });
+                self.set_accounts(accounts);
+            }
             Event::ProjectActivity {
                 project_id,
                 running_since,
