@@ -1847,6 +1847,10 @@ fn the_context_meters_bars_are_even(cx: &mut TestAppContext) {
         assert!(bars.len() >= 9, "{zoom}: {bars:?}");
         // The last one ends where the meter does.
         let whole = &bars[..bars.len() - 1];
+        // On whole pixels: what stands between two is rounded where it is drawn, each edge alone.
+        let on_pixels = |v: f32| (v - v.round()).abs() < 0.02;
+        let all_on = whole.iter().all(|b| on_pixels(b.0) && on_pixels(b.1));
+        assert!(all_on, "{zoom}: {bars:?}");
         assert!(whole.iter().all(|b| b.1 == whole[0].1), "{zoom}: {bars:?}");
         let gaps = whole.windows(2).map(|b| b[1].0 - b[0].0);
         let (least, most) = gaps.fold((f32::MAX, 0f32), |(a, b), g| (a.min(g), b.max(g)));
