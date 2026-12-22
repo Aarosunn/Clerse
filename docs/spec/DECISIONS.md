@@ -363,3 +363,14 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **Asked once.** A later change of the files is not asked about again; the card says so. Settings (Permissions) turns an answer round.
 - **Not for Codex:** its threads start read-only, so its config is not touched (ADR 0029).
 - Rejected: `--append-system-prompt-file CLAUDE.md` for "no" (does not follow `@import`s); asking again at each change of a file (the owner asked for once).
+
+## ADR 0034: `clerse` opens the folder it is started in
+2026-12-22 · accepted (v0.2.0 run; owner: "it shouldnt choose folder for v0.2.0 we just spawn it in this directory"). Replaces "launch always starts on the Hub" (2026-12-11).
+
+- **What:** a start in a folder shows that folder's canvas when the splash ends. The app sends `project.add`, which opens a known workspace, brings an archived one back and makes a new one: the same call as "Add workspace", no new protocol. A canvas without a chat has the keys in its text box. `clerse <folder>` does it for that folder.
+- **The folder as it is:** no jump up to the repository's root. A folder inside a workspace is a workspace of its own.
+- **No folder anybody chose:** started in the home folder itself or in `/` (the desktop entry), or in a folder that is gone, the app opens the Hub as before. Named (`clerse ~`), these two open like any folder. `--home` opens the Hub anywhere; dev scripts use it. So does `--replay`: a tape knows only its own folders.
+- **The splash covers it all:** it leaves once the workspace's chats and its canvas are there, so neither the Hub nor an empty canvas shows on the way. The daemon is asked beside the first frame, as before.
+- **When it fails:** without a daemon the empty canvas shows the Hub's words and button, and the folder opens once there is one. A folder removed after the start leads to the Hub, which says so.
+- **The command line:** `--help` and `--version` print and end; an unknown option, a second folder or a path that is no folder is one line on stderr and exit 2. None of them opens a window, starts a daemon or writes a file. `clerse-daemon` does the same.
+- Rejected: the repository's root (surprising in a monorepo, and the owner wants "this directory"); a new `project.open` call (`project.add` already does it).
