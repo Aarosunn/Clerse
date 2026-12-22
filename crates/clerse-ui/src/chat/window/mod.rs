@@ -30,7 +30,7 @@ use crate::chat::input::{Submitted, TextInput};
 use crate::chat::items::*;
 use crate::chat::live::TurnTime;
 use crate::chat::note_editor::NoteEditor;
-use crate::chat::pane::{Arrows, Look, Rows};
+use crate::chat::pane::{Arrows, Look, Rows, WindowKind};
 use crate::markdown::text_len;
 
 /// Where a line can attach, recorded in screen space each frame.
@@ -343,8 +343,16 @@ pub struct ThreadWindow {
     pub(super) dropping: bool,
     /// Incremented when this chat transitions from empty to non-empty (M9: 420 ms composer glide).
     pub(super) first_send_glide: u64,
-    /// Incremented when this chat transitions from non-empty to empty via `/clear` (M72: 600 ms composer glide).
-    pub(super) clear_glide: u64,
+    /// When the empty chat took a cleared thread's place (`now`'s clock): its box glides to the
+    /// middle and its question comes in from then on (`hold`).
+    pub(crate) cleared: Option<f64>,
+    /// The body's bounds this frame, for where the box starts from.
+    pub(super) body_at: Rc<Cell<Bounds<Pixels>>>,
+    /// Until when (`motion::now_ms`) the lines of branches just cut from this window take; set by
+    /// the workbench before it hands the window its empty thread.
+    pub lines_until: f64,
+    /// When this branch was cut from its message (`now`'s clock).
+    pub(crate) cut: Option<f64>,
     /// The `/` list as last drawn and when it stopped being wanted: it stays drawn while it
     /// folds away ([`SUGGEST_CLOSE_MS`](clerse_theme::tokens::SUGGEST_CLOSE_MS)).
     pub(super) suggest_ghost: Option<(crate::chat::slash::SuggestView, Option<std::time::Instant>)>,
@@ -593,7 +601,10 @@ impl ThreadWindow {
             step_input: None,
             dropping: false,
             first_send_glide: 0,
-            clear_glide: 0,
+            cleared: None,
+            body_at: Default::default(),
+            lines_until: 0.,
+            cut: None,
             send_recoil: 0,
             suggest_ghost: None,
             composer_drawn: None,
@@ -648,7 +659,7 @@ impl ThreadWindow {
     }
 
     /// Seconds on this window's clock (the reveal's and the mark's).
-    fn clock(&self) -> f64 {
+    pub(crate) fn clock(&self) -> f64 {
         let secs = self.born.elapsed().as_secs_f64();
         #[cfg(test)]
         let secs = secs + self.clock_skew;

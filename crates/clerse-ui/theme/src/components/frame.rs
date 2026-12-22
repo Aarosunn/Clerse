@@ -253,6 +253,7 @@ pub fn crumb(workspace: &str, thread: &str, branch: &str) -> Crumb {
         on_thread: None,
         open: false,
         field: None,
+        title_opacity: 1.,
     }
 }
 
@@ -275,6 +276,7 @@ pub struct Crumb {
     on_thread: Option<ThreadHandler>,
     open: bool,
     field: Option<NameField>,
+    title_opacity: f32,
 }
 
 /// A click on the crumb's chat title or its caret, with its click count (2 = double click).
@@ -299,6 +301,11 @@ impl Crumb {
     /// Edit the chat's name here: `field` in place of the title, growing with the text.
     pub fn title_field(mut self, field: Option<NameField>) -> Self {
         self.field = field;
+        self
+    }
+    /// How strongly the chat title shows (`/clear` fades one out and the next in).
+    pub fn title_opacity(mut self, o: f32) -> Self {
+        self.title_opacity = o;
         self
     }
     /// The chat title becomes a button with a caret (the chat switcher).
@@ -407,6 +414,7 @@ impl RenderOnce for Crumb {
                                     s.text_color(color(CRUMB_TITLE_HOVER))
                                 })
                                 .id("crumb-title")
+                                .opacity(self.title_opacity)
                                 .debug_selector(|| "crumb-title".into())
                                 .tooltip(text_tip(CRUMB_TITLE_TIP))
                                 .child(thread)
@@ -416,6 +424,7 @@ impl RenderOnce for Crumb {
                         .on_click(move |e, w, cx| f(e.click_count(), w, cx))
                         .into_any_element(),
                     None => text_w(TYPE_CRUMB, TEXT, WEIGHT_MEDIUM)
+                        .opacity(self.title_opacity)
                         .child(thread)
                         .into_any_element(),
                 })

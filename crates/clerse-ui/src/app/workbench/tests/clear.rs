@@ -95,19 +95,29 @@ fn stand(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Stand {
     })
 }
 
-/// REF `P9-clear`: camera and every rect are what they were, after each of the daemon's events.
+/// REF `P9-clear`: camera and every rect are what they were, after each of the daemon's events;
+/// also when the answer to `chat.clear`, which empties the chat too, comes before them.
 #[gpui::test]
 fn clear_moves_no_rect(cx: &mut TestAppContext) {
+    moves_no_rect(cx, [cut(3, false, 1), cut(5, true, 1), cleared(1)]);
+}
+
+#[gpui::test]
+fn clear_moves_no_rect_when_the_answer_comes_first(cx: &mut TestAppContext) {
+    moves_no_rect(cx, [cleared(1), cut(3, false, 1), cut(5, true, 1)]);
+}
+
+fn moves_no_rect(cx: &mut TestAppContext, events: [Event; 3]) {
     let (wb, cx) = open_family(cx);
     let before = stand(&wb, cx);
     assert_eq!(before.0.len(), 4, "chat, branch and two cards: {before:?}");
-    for e in [cut(3, false, 1), cut(5, true, 1), cleared(1)] {
+    for e in events {
         tell(&wb, cx, e.clone());
         assert_eq!(stand(&wb, cx), before, "after {e:?}");
     }
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(2));
-    draw(cx);
+    advance_chats(&wb, cx, 1.);
     assert_eq!(stand(&wb, cx), before);
     wb.read_with(cx, |t, _| {
         assert_eq!(t.scene.selected, Some(1));
@@ -301,4 +311,103 @@ fn a_clear_closes_what_hangs_from_that_window_only_and_once(cx: &mut TestAppCont
     };
     tell(&wb, cx, again);
     assert!(!btw(cx));
+}
+
+/// Moves the clocks of the windows on by `ms`, without a draw between.
+fn later(wb: &Entity<Workbench>, cx: &mut VisualTestContext, ms: f64) {
+    wb.update(cx, |t, cx| {
+        for w in t.windows.values() {
+            w.update(cx, |w, _| w.clock_skew += ms / 1e3);
+        }
+    });
+    draw(cx);
+}
+
+/// REF `P9-clear`: with an open branch the old thread, its title and the branch's old label last
+/// for the 700 ms its line takes; then the empty chat comes, its box from where the composer was.
+/// With motion off the first frame has the end state.
+#[gpui::test]
+fn a_clear_plays_out_and_with_motion_off_is_there_at_once(cx: &mut TestAppContext) {
+    plays_out(cx, [cut(3, false, 1), cleared(1)]);
+}
+
+#[gpui::test]
+fn a_clear_plays_out_when_the_answer_comes_first(cx: &mut TestAppContext) {
+    plays_out(cx, [cleared(1), cut(3, false, 1)]);
+}
+
+fn plays_out(cx: &mut TestAppContext, [first, second]: [Event; 2]) {
+    let (wb, cx) = open_family(cx);
+    let title =
+        |cx: &mut VisualTestContext| wb.read_with(cx, |t, cx| t.windows[&1].read(cx).clear_title());
+    let held = |cx: &mut VisualTestContext| wb.read_with(cx, |t, cx| t.held_titles(cx));
+    let shown = |cx: &mut VisualTestContext| {
+        ["win-from-frame-3", "win-cut-frame-3"].map(|s| cx.debug_bounds(s).is_some())
+    };
+    let box_top = |cx: &mut VisualTestContext| {
+        cx.update(|w, cx| f32::from(wb.read(cx).input.read(cx).on_screen(w).top()))
+    };
+    assert_eq!(shown(cx), [true, false]);
+    let foot = box_top(cx);
+    tell(&wb, cx, first);
+    tell(&wb, cx, second);
+    // The windows' clocks run on real time too, and a draw can be slow: each moment is set just
+    // before it is looked at. The branch was cut 300 ms from now.
+    wb.update(cx, |t, cx| {
+        for until in t.cut_lines.values_mut() {
+            *until = clerse_theme::motion::now_ms() + 700.;
+        }
+        t.windows[&3].update(cx, |w, _| w.cut = w.cut.map(|_| w.clock() + 0.3));
+        t.live_mut().unwrap().dirty = true;
+    });
+    if clerse_theme::motion::disabled() {
+        assert_eq!((shown(cx), title(cx)), ([false, true], None));
+        assert!(held(cx).is_empty());
+        let middle = box_top(cx);
+        later(&wb, cx, 1000.);
+        assert_eq!(box_top(cx), middle);
+        return;
+    }
+    let old = held(cx)[&1].clone();
+    assert_ne!(old.as_ref(), "New chat");
+    // The messages are gone after 260 ms; the thread is still the old one.
+    let clock = |cx: &mut VisualTestContext, ms| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        cx.run_until_parked();
+    };
+    clock(cx, 300);
+    later(&wb, cx, 300.);
+    assert_eq!(title(cx), Some((Some(old), 0.)));
+    assert_eq!(shown(cx), [true, false], "the label goes last");
+    clock(cx, 2000);
+    assert!(held(cx).is_empty(), "the empty chat is there");
+    wb.update(cx, |t, cx| {
+        t.windows[&1].update(cx, |w, _| w.cleared = w.cleared.map(|_| w.clock()))
+    });
+    assert!(matches!(title(cx), Some((None, o)) if o < 1.));
+    later(&wb, cx, 1000.);
+    assert_eq!(shown(cx), [false, true]);
+    assert_eq!(title(cx), None);
+    let middle = box_top(cx);
+    assert!(middle < foot - 100., "from {foot} to {middle}");
+}
+
+/// No open branch: nothing waits for a line.
+#[gpui::test]
+fn a_clear_without_an_open_branch_is_as_long_as_its_messages(cx: &mut TestAppContext) {
+    if clerse_theme::motion::disabled() {
+        return;
+    }
+    let (wb, cx) = open_family(cx);
+    tell(&wb, cx, cut(3, false, 1));
+    wb.update(cx, |t, _| t.cut_lines.clear());
+    tell(&wb, cx, cleared(1));
+    let holds =
+        |cx: &mut VisualTestContext| wb.read_with(cx, |t, cx| t.windows[&1].read(cx).in_hold());
+    assert!(holds(cx));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(18 + 260));
+    cx.run_until_parked();
+    assert!(!holds(cx));
 }

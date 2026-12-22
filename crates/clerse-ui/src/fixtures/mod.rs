@@ -608,7 +608,7 @@ fn canvas_cleared() -> Scene {
     }
     m.select(Some(1));
     let ui = crate::derive::UiState {
-        new_chat_size: Some((777., 874.)),
+        new_chat_size: Some((460., 640.)),
         zoom_percent: 76,
         ..Default::default()
     };
