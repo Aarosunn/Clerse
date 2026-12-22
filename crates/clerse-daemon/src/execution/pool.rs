@@ -755,6 +755,54 @@ mod tests {
         assert!(tips(&app).is_empty());
     }
 
+    /// The CLI starts a turn as one of ours begins in the window: ours gets the session if it takes it,
+    /// else the CLI's reply is a branch.
+    #[tokio::test(start_paused = true)]
+    async fn a_turn_of_the_clis_own_waits_for_the_windows_turn_to_take_its_session() {
+        for takes in [true, false] {
+            let (_dir, app) = app(&[]);
+            let project = app.store.add_project("/p", "p").unwrap().id;
+            let insert = |parent, role| {
+                let done = clerse_protocol::NodeStatus::Done;
+                let node = (app.store).insert_node(project, parent, role, done, Default::default());
+                node.unwrap().id
+            };
+            let root = insert(None, clerse_protocol::Role::User);
+            let tip = insert(Some(root), clerse_protocol::Role::Assistant);
+            let auto = setup(PermissionMode::Auto);
+            let whose = Parked {
+                tip,
+                project_id: project,
+                chat_root: root,
+                setup: auto.clone(),
+            };
+            let (session, script) = script::session(1);
+            park(&app, whose, live(&app, session));
+            let ours = app.claim_turn(Some(root), 1).unwrap();
+            script.says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let woken = || {
+                let nodes = app.store.list_visible_nodes(project).unwrap();
+                nodes.into_iter().find(|n| n.content.woken)
+            };
+            assert!(woken().is_none());
+            if takes {
+                assert!(Pool::take(&app, tip, &auto).await.is_some());
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            match woken() {
+                None => assert!(takes),
+                Some(n) => {
+                    assert!(!takes && n.content.branch_head);
+                    assert_eq!(n.parent_id, Some(tip));
+                    assert_eq!(n.content.text, "Claude went on by itself");
+                    assert_eq!(app.work().turns, 2, "it counts, but no limit holds it back");
+                }
+            }
+            drop(ours);
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_retired_session_takes_no_turn_and_ends_with_its_last_task() {
         let (_dir, app) = app(&[]);
