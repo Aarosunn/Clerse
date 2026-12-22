@@ -284,6 +284,9 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 14:47: S3 on main `b53f0ddc` (daemon at rest 2.9 MB; working 5.0, 20 tiles 5.0 MB: both over the goal, decide after tonight's numbers; the first frame after a pause is measured too). The first review findings are confirmed by reading; three builders fix them: FIXA (L4, a6e075679505140cb: the folder card), FIXU (L12, a59ffb0c668eb6192: messages lost, misplaced, doubled), FIXS (L11, a333b560a5abb0b97: `/clear`, store, layout). BN (a5fd5aa1d41a25231) adds "first action after a pause". "go on" after the reset holds for these four too.
 
+- 14:52: reviews A, B and D are done (findings with steps, fixes and tests: `.runs/tmp/REV2/{A,B,D}.md`), C still reads. FIXB started (L13, acda0121985c8e88b: Stop, crashes, what keeps running). FIXU also has: a message sent right after a Stop is put back unsent (`held.rs`), attachments do not follow a held message. Real runs to add after 16:12: FIXA's script (skills, agents, plugins, odd JSON in a folder), FIXB's recording (a Bash call that passes its timeout and goes to the background).
+- Full behaviour pass on `v020-C1` (14:10 to 14:47): 126 pass, 38 fail, 41 not automated (`.runs/tmp/ROWS-1410`); ROWS sorts them.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
