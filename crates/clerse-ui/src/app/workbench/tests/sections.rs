@@ -377,6 +377,18 @@ fn screen(wb: &Entity<Workbench>, cx: &mut VisualTestContext, (x, y): (f32, f32)
     })
 }
 
+/// Long enough on a frozen clock for the box to follow the pointer, and for a drop to land.
+fn settle(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        wb.update(cx, |t, cx| {
+            t.frozen_ms = Some(t.now_ms() + 400.);
+            cx.notify();
+        });
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+    }
+}
+
 /// The section itself has no fold and no minimise (v0.2.0): its tab row is its title only.
 #[gpui::test]
 fn the_section_has_no_fold_button(cx: &mut TestAppContext) {
@@ -385,7 +397,7 @@ fn the_section_has_no_fold_button(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("section-fold").is_none());
 }
 
-/// C34: a branch tile dragged by its head past 6 px shows the landing box; dropped on the
+/// C34: a branch tile dragged by its head past 5 px shows the landing box; dropped on the
 /// chat's left half it lands first beside the chat, in one save and the undo step "move a tile".
 #[gpui::test]
 fn a_tile_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppContext) {
@@ -401,14 +413,10 @@ fn a_tile_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppContext) {
     cx.simulate_mouse_down(grab, MouseButton::Left, m);
     cx.simulate_mouse_move(grab + point(px(2.), px(0.)), Some(MouseButton::Left), m);
     cx.run_until_parked();
-    wb.read_with(cx, |t, _| {
-        assert!(
-            t.live_ref().unwrap().ui.section_drop.is_none(),
-            "under 6 px: no drag"
-        )
-    });
+    wb.read_with(cx, |t, _| assert!(!t.in_hand(), "under 5 px: no drag"));
     cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
-    cx.run_until_parked();
+    settle(&wb, cx);
+    bounds(cx, "in-hand");
     let mark = bounds(cx, "landing-box");
     // The box is where tile 4 lands: where tile 3 stands now (first beside the chat).
     let want = screen(&wb, cx, (b3.x, b3.y));
@@ -435,17 +443,10 @@ fn a_tile_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppContext) {
     use clerse_protocol::SectionTile::Branch;
     assert_eq!(leaves, [Branch(4), Branch(3)]);
     assert!(rect_of(&wb, cx, 4).x < rect_of(&wb, cx, 3).x);
+    settle(&wb, cx);
     wb.read_with(cx, |t, _| {
-        assert!(
-            t.live_ref().unwrap().ui.section_drop.is_none(),
-            "the box goes on the release"
-        );
-        assert!(
-            t.scene
-                .sections
-                .iter()
-                .all(|s| s.tiled.as_ref().is_none_or(|t| t.mark.is_none()))
-        );
+        assert!(t.carrying.is_none(), "it stands in its place");
+        assert!(t.box_fade.is_none(), "the box is gone");
     });
     let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
     assert!(status.ends_with("moved (u undoes)"), "{status}");
@@ -455,6 +456,138 @@ fn a_tile_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppContext) {
         l.model.undo();
         assert_eq!(l.model.status, "undid move a tile");
     });
+}
+
+/// Esc, a lost release, a window that loses the focus, and a release over nothing (a gap, the open
+/// canvas) all send a held tile home: nothing is saved and there is no undo step.
+#[gpui::test]
+fn a_held_tile_goes_home_without_an_undo_step(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    with_branches(&wb, cx, &[3, 4]);
+    let undo = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let m = &t.live_ref().unwrap().model;
+            let next = m.undo.next(m.surface().unwrap(), true);
+            next.map(|e| e.label.clone())
+        })
+    };
+    let before = undo(&wb, cx);
+    sent(&wb, cx);
+    let (chat, own) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 4));
+    let m = Modifiers::default();
+    let grab = head_of(cx, 4).center();
+    let on_chat = screen(&wb, cx, (chat.x + 30., chat.y + chat.h / 2.));
+    let gap = screen(&wb, cx, (chat.x + chat.w + 5., chat.y + chat.h / 2.));
+    let away = screen(&wb, cx, (own.x + own.w + 90., own.y + 200.));
+    let left = Some(MouseButton::Left);
+    for how in ["esc", "lost", "focus", "gap", "away"] {
+        cx.simulate_mouse_move(grab, None, m);
+        cx.simulate_mouse_down(grab, MouseButton::Left, m);
+        cx.simulate_mouse_move(on_chat, left, m);
+        settle(&wb, cx);
+        assert!(wb.read_with(cx, |t, _| t.in_hand()), "{how}");
+        let mut to = on_chat;
+        match how {
+            "esc" => cx.simulate_keystrokes("escape"),
+            "lost" => cx.simulate_mouse_move(on_chat, None, m),
+            "focus" => cx.deactivate_window(),
+            "gap" => to = gap,
+            _ => to = away,
+        }
+        cx.run_until_parked();
+        cx.simulate_mouse_up(to, MouseButton::Left, m);
+        settle(&wb, cx);
+        assert!(wb.read_with(cx, |t, _| t.carrying.is_none()), "{how}");
+        assert!(stored(&sent(&wb, cx)).is_empty(), "{how}: nothing saved");
+        assert_eq!(undo(&wb, cx), before, "{how}: no undo step");
+        assert_eq!(rect_of(&wb, cx, 4), own, "{how}");
+        cx.update(|w, _| w.activate_window());
+        cx.run_until_parked();
+    }
+}
+
+/// A tab of a stack is pulled out as a miniature of its window; let go beside the chat it is a tile
+/// of its own ("unstack"), and the other window stays.
+#[gpui::test]
+fn a_tab_pulled_out_of_a_stack_becomes_a_window_of_its_own(cx: &mut TestAppContext) {
+    use crate::canvas::{drag, relax::Mover, views_window};
+    let (wb, cx) = open_with_views(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let d = l.sections[0].clone();
+            let mut s = d.layout.clone();
+            assert_eq!(views_window::add(&mut s, &d.open), 2);
+            let mover = Mover {
+                section: d.id,
+                dir: None,
+            };
+            drag::arrange_live(l, &d.layout, s, mover, "add a Views window");
+            l.dirty = true;
+        })
+    });
+    cx.run_until_parked();
+    sent(&wb, cx);
+    let views = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| -> Vec<i64> {
+        wb.read_with(cx, |t, _| {
+            let tiled = t.scene.sections.iter().filter_map(|s| s.tiled.as_ref());
+            tiled.flat_map(|s| s.views.iter().map(|v| v.id)).collect()
+        })
+    };
+    assert_eq!(views(&wb, cx), [2], "one tile, tab 2 in front");
+    let tab = bounds(cx, "views-tab-2").center();
+    let chat = rect_of(&wb, cx, 1);
+    let to = screen(&wb, cx, (chat.x + 30., chat.y + chat.h / 2.));
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(tab, None, m);
+    cx.simulate_mouse_down(tab, MouseButton::Left, m);
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
+    settle(&wb, cx);
+    assert_eq!(
+        views(&wb, cx),
+        [2],
+        "its window stays while the miniature is held"
+    );
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    settle(&wb, cx);
+    assert_eq!(views(&wb, cx), [2, 1]);
+    assert_eq!(stored(&sent(&wb, cx)).len(), 1);
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(status, "Views 2 has a place of its own (u undoes)");
+}
+
+/// The canvas zooms and pans while a tile is held: it stays at the pointer, and the place is the
+/// one under the pointer now.
+#[gpui::test]
+fn the_canvas_may_zoom_while_a_tile_is_held(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    with_branches(&wb, cx, &[3, 4]);
+    let chat = rect_of(&wb, cx, 1);
+    let m = Modifiers::default();
+    let grab = head_of(cx, 4).center();
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    let left = Some(MouseButton::Left);
+    let at = screen(&wb, cx, (chat.x + 30., chat.y + chat.h / 2.));
+    cx.simulate_mouse_move(at, left, m);
+    settle(&wb, cx);
+    // Now that point is the lower half of the chat, at another zoom.
+    wb.update(cx, |t, cx| {
+        t.camera.zoom = 0.5;
+        t.camera.pan.x = f32::from(at.x) - (chat.x + chat.w / 2.) * 0.5;
+        t.camera.pan.y = f32::from(at.y) - (chat.y + chat.h * 0.97) * 0.5;
+        cx.notify();
+    });
+    settle(&wb, cx);
+    let hand = bounds(cx, "in-hand");
+    assert!(hand.contains(&at), "{hand:?} at {at:?}");
+    let mark = bounds(cx, "landing-box");
+    assert!(mark.origin.y > screen(&wb, cx, (0., chat.y + chat.h * 0.3)).y);
+    cx.simulate_mouse_up(at, MouseButton::Left, m);
+    settle(&wb, cx);
+    let (c, b) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 4));
+    assert!(b.x == c.x && b.y > c.y, "under the chat: {b:?} {c:?}");
+    assert_eq!(stored(&sent(&wb, cx)).len(), 1);
 }
 
 /// The chat is the section's anchor, top left: its tab, dragged past the section's middle, moves
@@ -479,7 +612,7 @@ fn the_chat_tab_moves_the_section_and_never_the_chat_within_it(cx: &mut TestAppC
     });
 }
 
-/// V12: the Views window's tab dragged past 6 px dims the window, shows the blob and the landing
+/// V12: the Views window's tab dragged past 5 px lifts the window and shows the landing
 /// box; dropped on the chat's left half it lands first beside the chat, one save, undo "move a
 /// tile". A press that does not move changes nothing.
 #[gpui::test]
@@ -489,11 +622,6 @@ fn the_views_tab_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppCon
     with_branches(&wb, cx, &[3]);
     sent(&wb, cx);
     let chat = rect_of(&wb, cx, 1);
-    let views = |t: &Workbench| {
-        let s = t.scene.sections.iter().find_map(|s| s.tiled.as_ref());
-        s.and_then(|s| s.views.first().cloned())
-            .expect("a Views window")
-    };
     let m = Modifiers::default();
     let grab = bounds(cx, "views-win-tab").center();
     let to = screen(&wb, cx, (chat.x + 30., chat.y + chat.h / 2.));
@@ -508,16 +636,15 @@ fn the_views_tab_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppCon
     cx.simulate_mouse_down(grab, MouseButton::Left, m);
     cx.simulate_mouse_move(grab + point(px(2.), px(0.)), Some(MouseButton::Left), m);
     cx.run_until_parked();
-    wb.read_with(cx, |t, _| {
-        assert!(t.views_ghost().is_none(), "under 6 px: no drag");
-    });
+    wb.read_with(cx, |t, _| assert!(!t.in_hand(), "under 5 px: no drag"));
+    let full = bounds(cx, "views-win-tab").size;
     cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
-    cx.run_until_parked();
+    settle(&wb, cx);
     bounds(cx, "landing-box");
-    wb.read_with(cx, |t, _| {
-        assert!(views(t).held, "the window dims while its box shows");
-        assert!(t.views_ghost().is_some(), "the blob follows the pointer");
-    });
+    let tab = bounds(cx, "views-win-tab");
+    assert!(tab.contains(&to), "it hangs from the pointer: {tab:?}");
+    let part = tab.size.height / full.height;
+    assert!((part - 0.55).abs() < 0.03, "at 55 percent: {part}");
     assert!(
         stored(&sent(&wb, cx)).is_empty(),
         "nothing saved while held"
@@ -537,9 +664,8 @@ fn the_views_tab_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppCon
     use clerse_protocol::SectionTile::{Branch, Views};
     assert_eq!(leaves, [Views(1), Branch(3)]);
     wb.read_with(cx, |t, _| {
-        assert!(!views(t).held && t.views_ghost().is_none(), "the hold ends");
+        assert!(!t.in_hand(), "the drag ends");
         let l = t.live_ref().unwrap();
-        assert!(l.ui.section_drop.is_none());
         assert_eq!(l.model.status, "Views moved (u undoes)");
         let m = &l.model;
         let next = m.undo.next(m.surface().unwrap(), true);

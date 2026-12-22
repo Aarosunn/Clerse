@@ -1,5 +1,5 @@
 //! The workspace's saved canvas: a free window's drop is saved to the daemon
-//! (`canvas.set`) as an undoable action (a card's: `views::drag`) (sections: `canvas::drag`); the camera is saved a moment
+//! (`canvas.set`) as an undoable action (a card's: `canvas::carrying`; a section's: `canvas::drag`); the camera is saved a moment
 //! after it comes to rest and put back when the workspace opens. Impls on the workbench.
 
 use std::time::Duration;
@@ -14,15 +14,12 @@ use crate::canvas::{camera, placement};
 const CAMERA_SAVE_MS: u64 = 1000;
 
 impl Workbench {
-    /// A window drag ended: a card lands (`Workbench::drop_card`); any other window's spot (a
-    /// branch of a parked chat) becomes a saved placement (`u` puts the layout back).
+    /// A free window's drag ended: its spot (a branch of a parked chat) becomes a saved placement
+    /// (`u` puts the layout back).
     pub(crate) fn commit_drag(&mut self) {
         let Some((id, _)) = self.win_drag else {
             return;
         };
-        if crate::viewer::view_of_win(id).is_some() {
-            return self.drop_card(id);
-        }
         // A pinned file is not in the layout (it is not kept across launches): its drag stays.
         if id & crate::derive::pinned_win(0) != 0 {
             return;

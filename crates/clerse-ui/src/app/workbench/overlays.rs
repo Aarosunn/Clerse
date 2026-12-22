@@ -51,7 +51,6 @@ impl Workbench {
         if shown.moving {
             window.request_animation_frame();
         }
-        let rects = shown.rects;
         // Sections, Views windows and lines fade into and out of the focus stage.
         let (now, stage) = (
             self.now_ms(),
@@ -74,6 +73,7 @@ impl Workbench {
             })
         };
         let views = self.views_parts(cx);
+        let (hand, mark) = self.carry_frame(&shown, window, cx);
         let cam = self.drawn_camera();
         let scene = self.world_scene();
         let moving = self.glide.is_some() || shown.moving || self.stage_fade.running(now);
@@ -85,7 +85,7 @@ impl Workbench {
                 anchors: &self.anchors,
                 last: &self.last,
                 routes: &self.routes,
-                rects: &rects,
+                rects: &shown.rects,
                 look: &shown.look,
                 frames: &shown.frames,
                 flying: &shown.flying,
@@ -94,6 +94,8 @@ impl Workbench {
                 stage: self.stage_fade.value(self.now_ms()),
                 on_section,
                 views,
+                hand,
+                mark,
             },
             cam,
         );
@@ -156,7 +158,7 @@ impl Workbench {
             )
             .on_canvas(world)
             .on_canvas(zoom_capture)
-            .on_canvas(self.side_layer(c, &rects, window, cx))
+            .on_canvas(self.side_layer(c, &shown.rects, window, cx))
             .overlay({
                 let rail = ui::rail((self.scene.inbox > 0).then_some(self.scene.inbox))
                     .disconnected(offline)
@@ -233,7 +235,7 @@ impl Workbench {
                 }),
                 frozen: self.map_drag,
             };
-            for e in chrome::minimap(&self.scene, &rects, cam, c, pop, Some(on)) {
+            for e in chrome::minimap(&self.scene, &shown.rects, cam, c, pop, Some(on)) {
                 frame = frame.overlay(e);
             }
         }

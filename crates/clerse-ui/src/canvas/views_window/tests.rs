@@ -1,4 +1,5 @@
 use super::*;
+use crate::canvas::section::Drawn;
 use crate::canvas::section::solve;
 use crate::canvas::section::tests::{W1, drawn, open, with};
 
