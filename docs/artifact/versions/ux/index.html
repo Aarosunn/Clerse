@@ -5251,12 +5251,12 @@
   function forkPlace() { forks.forEach(S => { if (!S.el.isConnected || !S.el.offsetParent) return; const b = bubOf(S); let k = 0; for (let n = S.el.previousElementSibling; n !== b; n = n.previousElementSibling) k++;
     const t = b.offsetTop + Math.round((Math.min(b.offsetHeight, 44) - 26) / 2) + k * 26 + "px", l = Math.max(0, b.offsetLeft - S.el.offsetWidth - 6) + "px"; if (S.el.style.top !== t) S.el.style.top = t; if (S.el.style.left !== l) S.el.style.left = l; }); }   /* a function: the panes above call it before this line has run */
   const forkDraw = S => { const o = S.on, n = S.brs.length + 1, i = o ? S.brs.indexOf(o) + 1 : 0, name = k => k ? `the branch \u201c${brLabel(S.brs[k - 1])}\u201d` : "the chat's own line", go = (c, k, t, sign) => `<button type="button" class="${c}"${k < 0 || k >= n ? " disabled" : ""}>${sign}</button>`;
-    S.el.innerHTML = (o ? `<button type="button" class="ba-br" title="Open this branch in its own window" aria-label="Open this branch in its own window">${BR_ICON}</button>` : "") + go("ba-p", i - 1, "Previous", "&lsaquo;") + `<span class="ba-n" aria-live="polite">${i + 1}/${n}</span>` + go("ba-x", i + 1, "Next", "&rsaquo;");
+    S.el.innerHTML = go("ba-p", i - 1, "Previous", "&lsaquo;") + `<span class="ba-n" aria-live="polite">${i + 1}/${n}</span>` + go("ba-x", i + 1, "Next", "&rsaquo;");
     [["ba-p", i - 1, "Previous"], ["ba-x", i + 1, "Next"]].forEach(([c, k, t]) => { const b = S.el.querySelector("." + c); b.title = k < 0 || k >= n ? "" : "Show " + name(k); b.setAttribute("aria-label", b.title || t); });
     S.el.querySelector(".ba-n").title = `Shown: ${name(i)}. Drag this out to open ${o ? "it" : name(1)} in its own window`; S.el.classList.toggle("on", !!o); bubOf(S).classList.add("hasatt"); forkPlace(); };
   const chatStep = (title, back, again) => UNDO.push(title, () => chatsHere().includes(C) && back(), () => chatsHere().includes(C) && again());   /* an undo step that ends with its chat */
   const forkAt = b => { if (b._fork) return b._fork; const S = b._fork = { at: b, el: document.createElement("div"), brs: [], on: null, own: null }; S.own = heldBox(S); S.el.className = "batt"; S.el._S = S; endOf(b).after(S.el); forks.add(S);
-    S.el.addEventListener("click", ev => { const t = ev.target.closest("button"); if (!t) return; if (t.matches(".ba-br")) { openStep(S.on); return; } const i = S.on ? S.brs.indexOf(S.on) + 1 : 0, o = [null, ...S.brs][i + (t.matches(".ba-p") ? -1 : 1)]; if (flip(S, o)) say(o ? `the branch \u201c${brLabel(o)}\u201d: what you type goes to it` : "the chat's own line"); });
+    S.el.addEventListener("click", ev => { const t = ev.target.closest("button"); if (!t) return; const i = S.on ? S.brs.indexOf(S.on) + 1 : 0, o = [null, ...S.brs][i + (t.matches(".ba-p") ? -1 : 1)]; if (flip(S, o)) say(o ? `the branch \u201c${brLabel(o)}\u201d: what you type goes to it` : "the chat's own line"); });
     return S; };
   /* show o (a branch, or null: the own line) at S. false: not now */
   const flip = (S, o) => { if (S.on === o) return true; const P = paneOf(S.el); if (P.working()) { say("once this answer finishes"); return false; }
@@ -5280,7 +5280,6 @@
     if (S.brs.length) forkDraw(S); else { const b = bubOf(S); S.el.remove(); if (endOf(b) === b) b.classList.remove("hasatt"); S.at._fork = null; forks.delete(S); } posBranches(); o.pane.grow(); needRelax = true; selWin(o); return true; };
   const backIn = (o, shown) => dock(o) && (!shown || reveal(o.dock.el) && flip(o.dock, o));   /* undo of opening it: shown in place again if it was */
   const dockStep = o => { if (!dock(o)) return; chatStep("minimise a branch", () => undock(o), () => dock(o)); say(`${brLabel(o)} is behind the counter of its message (u undoes)`); };
-  const openStep = o => { if (!undock(o)) return; chatStep("open a branch", () => backIn(o, true), () => undock(o)); say(`${brLabel(o)} has its own window again (u undoes)`); };
   /* A new branch: an empty window with the message's text in its box, ready to change and send. The original stays in the chat. The Branch button and Ctrl + drag both make it here */
   const newBranch = m => { const b = makeBwin(m), i = b.pane.dInput; i.value = bText(m); b.pane.grow(); i.focus({ preventScroll: true }); i.setSelectionRange(i.value.length, i.value.length); posBranches(); const { rm, back } = cutBranch(b);
     say("a new branch: change the message and send it (u undoes)"); return { b, undo: rm, redo: back }; };
@@ -6350,7 +6349,6 @@
   .play .cwin .cwin-msgs > .batt { position: absolute; z-index: 2; margin: 0; align-self: auto; white-space: nowrap; }
   .play .cwin .cwin-msgs > .bubble.hasatt { max-width: calc(100% - 118px); }
   .play .cwin .cwin-msgs > .batt .ba-n { cursor: grab; border-radius: 6px; padding: 3px 0; touch-action: none; user-select: none; } .play .cwin .cwin-msgs > .batt .ba-n:hover { background: #2B2A29; color: var(--text); }
-  .play .cwin .cwin-msgs > .batt .ba-br { color: #9DB08C; } .play .cwin .batt .ba-br svg { width: 13px; height: 13px; }
   .play .bubble.bdraft { color: #8D8A85; font-style: italic; background: none; box-shadow: inset 0 0 0 1px #3B3634; }   /* a branch's message that is not sent yet, shown in place */
   .play .cdrag { opacity: .45 !important; }   /* the message being pulled out; over its opening animation too */
   .play .cwin-msgs > .mact:not(.ract) { transform: translateX(-28px); }   /* four buttons now: retry, edit, copy, branch */
