@@ -3,13 +3,18 @@
 //!
 //! What is shown is what is approved: every fact of an ask is in the card's input, its files or its
 //! details, and an ask that hides something can only be denied ([`Ask::can_allow`]).
+//!
+//! A question is no approval: it gets the text the user picked ([`choices`]), never an "allow".
+//! Where one approves something after all, it can only be declined ([`no_answer`]).
 
 use super::diff::file_patch;
 use super::translate::{Ask, AskKind, InputQuestion};
-use super::wire::ChangeKind;
+use super::wire::{Answer, ChangeKind};
+use crate::control::permissions::No;
 use crate::drivers::event::{self, AskId};
 use clerse_protocol::{Allow, ToolKind};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 /// The names that an allow rule is kept under, so they say all that it covers. In Auto Codex asks
 /// when something has to leave its sandbox, whatever tool that is: a rule named after the tool would
@@ -20,6 +25,17 @@ const EDITS: &str = "any edit outside the sandbox";
 /// Why a card has no "allow".
 const HIDDEN: &str =
     "Codex sent something with this that Clerse cannot show, so it can only be denied";
+
+const SECRET: &str = "asks for a secret: Clerse would store the answer; use Codex in a terminal";
+const UNCLEAR: &str = "Clerse cannot show all of this question, so it can only be declined";
+const APPROVES: &str = "a yes here runs a tool of an MCP server, and Codex does not say with what \
+input, so it can only be declined";
+
+/// Codex can ask for the approval of an MCP tool in the form of a question. Its id starts with
+/// this, and among its options are a yes for the session and one for good. Read in the binary of
+/// 0.179.0-alpha.5.1, never seen on the wire.
+const APPROVAL_ID: &str = "mcp_tool_call_approval";
+const LASTING_YES: [&str; 2] = ["Allow for this session", "Allow and don't ask me again"];
 
 /// `ask` for the permission bridge, under the number `id`; `agent`: the subagent that asks;
 /// `folder`: where the chat works.
@@ -120,10 +136,19 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
         // Codex has no such ask.
         AskKind::Tool { kind, name, input } => (Allow::No, kind, name, input, None, None),
         AskKind::Question(questions) => {
-            let questions: Vec<_> = questions.iter().map(question).collect();
-            let shown = json!({ "questions": questions });
+            let why = no_answer(&questions);
+            details.extend(why.map(str::to_owned));
+            let shown: Vec<_> = (questions.iter().zip(titles(&questions)))
+                .map(|(q, title)| question(q, title))
+                .collect();
+            let shown = json!({ "questions": shown });
+            let offer = if why.is_none() {
+                Allow::Once
+            } else {
+                Allow::No
+            };
             let kind = ToolKind::Question;
-            (Allow::No, kind, "question".to_owned(), shown, None, None)
+            (offer, kind, "question".to_owned(), shown, None, None)
         }
     };
     match cwd {
@@ -134,8 +159,14 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
     if !ask.details.is_null() {
         details.push(ask.details.to_string());
     }
-    let allow = if ask.can_allow { offer } else { Allow::No };
-    if allow == Allow::No && kind != ToolKind::Question {
+    // Codex takes no `Answer::Allow` for a question, so `can_allow` says nothing about one.
+    let question = kind == ToolKind::Question;
+    let allow = if ask.can_allow || question {
+        offer
+    } else {
+        Allow::No
+    };
+    if allow == Allow::No && !question {
         details.insert(0, HIDDEN.into());
     }
     // Last, and named: they are the model's words, not ours.
@@ -155,13 +186,75 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
     }
 }
 
-fn question(q: &InputQuestion) -> Value {
+/// Why these questions can only be declined, if so.
+fn no_answer(questions: &[InputQuestion]) -> Option<&'static str> {
+    let any = |f: fn(&InputQuestion) -> bool| questions.iter().any(f);
+    let lasting =
+        |q: &InputQuestion| (q.options.iter()).any(|o| LASTING_YES.contains(&o.label.as_str()));
+    let ids: HashSet<_> = questions.iter().map(|q| &q.id).collect();
+    if any(|q| q.is_secret) {
+        Some(SECRET)
+    } else if any(|q| q.id.starts_with(APPROVAL_ID)) || questions.iter().any(lasting) {
+        Some(APPROVES)
+    } else if ids.len() != questions.len()
+        || questions.is_empty()
+        || any(|q| q.question.trim().is_empty() || (q.options.is_empty() && !q.is_other))
+    {
+        Some(UNCLEAR)
+    } else {
+        None
+    }
+}
+
+/// The questions as they are shown. An answer names its question by this text, so each is another:
+/// the second of two that are the same ends in " (2)".
+fn titles(questions: &[InputQuestion]) -> Vec<String> {
+    let mut titles = Vec::new();
+    for q in questions {
+        let again = (2..).map(|n| format!("{} ({n})", q.question));
+        let mut names = std::iter::once(q.question.clone()).chain(again);
+        titles.extend(names.find(|name| !titles.contains(name)));
+    }
+    titles
+}
+
+/// What the user picked, for Codex. `input` is the ask's input with their `answers` by question
+/// text. `None` if one has no answer, or one that was not to be chosen.
+pub(super) fn choices(questions: &[InputQuestion], input: &Value) -> Option<Answer> {
+    if no_answer(questions).is_some() {
+        return None;
+    }
+    let picked = questions.iter().zip(titles(questions)).map(|(q, title)| {
+        let said = input["answers"][title].as_str()?;
+        let offered = q.options.iter().any(|o| o.label == said);
+        let typed = q.is_other && !said.trim().is_empty();
+        (offered || typed).then(|| (q.id.clone(), vec![said.to_owned()]))
+    });
+    picked.collect::<Option<_>>().map(Answer::Choices)
+}
+
+/// What Codex reads after a no: its answer to an ask has no place for words. `None`: the no alone
+/// says it. `by_agent`: a subagent asked, and the one that started it reads this.
+pub(super) fn words(no: No, by_agent: bool) -> Option<String> {
+    let that = match by_agent {
+        true => "what one of your agents asked for",
+        false => "that",
+    };
+    match no {
+        No::Because(words) => Some(format!("The user said no to {that}: {words}")),
+        No::PutOff => Some(format!("The user put off {that}: go on without it for now")),
+        // Of a deadline Codex would hear that the user said something.
+        No::Plain | No::Unanswered | No::TimedOut => None,
+    }
+}
+
+fn question(q: &InputQuestion, title: String) -> Value {
     let options = q.options.iter();
     let options: Vec<_> = options
         .map(|o| json!({ "label": o.label, "description": o.description }))
         .collect();
     json!({
-        "question": q.question,
+        "question": title,
         "header": q.header,
         "options": options,
         "multiSelect": q.multiple,
@@ -337,6 +430,133 @@ mod tests {
             let says = hides.details.first().is_some_and(|d| d == HIDDEN);
             assert_eq!(says, kind != Question, "{name}");
         }
+    }
+
+    /// As Codex sends them.
+    fn asked(questions: Value) -> Vec<InputQuestion> {
+        serde_json::from_value(questions).unwrap()
+    }
+
+    #[test]
+    fn a_secret_question_can_only_be_denied() {
+        let ab = json!([{ "label": "A", "description": "a" }, { "label": "B", "description": "" }]);
+        let q = |id: &str, more: Value| {
+            let mut q = json!({ "id": id, "question": "Which?", "header": "H", "options": ab });
+            q.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            q
+        };
+        let approval = "mcp_tool_call_approval_call-1";
+        let lasting = json!([{ "label": "Allow for this session", "description": "" }]);
+        for (questions, why) in [
+            (json!([q("a", json!({}))]), None),
+            (json!([q("a", json!({ "isSecret": false }))]), None),
+            (json!([q("a", json!({})), q("b", json!({}))]), None),
+            (
+                json!([q("a", json!({ "options": null, "isOther": true }))]),
+                None,
+            ),
+            (json!([q("a", json!({ "isSecret": true }))]), Some(SECRET)),
+            // We cannot read whether it is one.
+            (json!([q("a", json!({ "isSecret": "no" }))]), Some(SECRET)),
+            (
+                json!([q("a", json!({})), q("b", json!({ "isSecret": true }))]),
+                Some(SECRET),
+            ),
+            (json!([q(approval, json!({}))]), Some(APPROVES)),
+            (
+                json!([q("a", json!({ "options": lasting }))]),
+                Some(APPROVES),
+            ),
+            (json!([]), Some(UNCLEAR)),
+            (json!([q("a", json!({ "options": null }))]), Some(UNCLEAR)),
+            (json!([q("a", json!({ "question": " " }))]), Some(UNCLEAR)),
+            (json!([q("a", json!({})), q("a", json!({}))]), Some(UNCLEAR)),
+        ] {
+            let list = asked(questions.clone());
+            let ask = shown(AskKind::Question(list.clone()), false);
+            let offer = if why.is_none() {
+                Allow::Once
+            } else {
+                Allow::No
+            };
+            assert_eq!(ask.allow, offer, "{questions}");
+            assert_eq!(ask.details, Vec::from_iter(why), "{questions}");
+            // The bridge refuses it first; this is the driver's own look.
+            let input = json!({ "answers": { "Which?": "A", "Which? (2)": "B" } });
+            assert_eq!(
+                choices(&list, &input).is_none(),
+                why.is_some(),
+                "{questions}"
+            );
+        }
+    }
+
+    #[test]
+    fn answers_go_back_by_question_id() {
+        let options = json!([{ "label": "A", "description": "a" }]);
+        let questions = asked(json!([
+            { "id": "x", "question": "Which?", "header": "H", "options": options },
+            { "id": "y", "question": "Which?", "header": "", "options": [], "isOther": true },
+        ]));
+        let ask = shown(AskKind::Question(questions.clone()), false);
+        assert_eq!(
+            ask.input,
+            json!({ "questions": [
+                { "question": "Which?", "header": "H", "options": options, "multiSelect": false },
+                { "question": "Which? (2)", "header": "", "options": [], "multiSelect": false },
+            ]})
+        );
+        let say = |answers: Value| choices(&questions, &json!({ "answers": answers }));
+        let picked = [("x", "A"), ("y", "my own")];
+        let picked = picked.map(|(id, said)| (id.to_owned(), vec![said.to_owned()]));
+        assert_eq!(
+            say(json!({ "Which?": "A", "Which? (2)": "my own" })),
+            Some(Answer::Choices(picked.into()))
+        );
+        for wrong in [
+            json!(null),
+            json!({ "Which?": "A" }),
+            json!({ "Which?": "A", "Which? (2)": " " }),
+            json!({ "Which?": "A", "Which? (2)": ["x"] }),
+            // Not one of its options, and it takes no other.
+            json!({ "Which?": "B", "Which? (2)": "x" }),
+        ] {
+            assert_eq!(say(wrong.clone()), None, "{wrong}");
+        }
+        assert_eq!(choices(&questions, &Value::Null), None);
+    }
+
+    #[test]
+    fn a_no_is_passed_on_in_the_users_words() {
+        let because = || No::Because("too big".into());
+        for (no, by_agent, says) in [
+            (because(), false, Some("The user said no to that: too big")),
+            (
+                because(),
+                true,
+                Some("The user said no to what one of your agents asked for: too big"),
+            ),
+            (
+                No::PutOff,
+                false,
+                Some("The user put off that: go on without it for now"),
+            ),
+            (No::Plain, false, None),
+            (No::Unanswered, false, None),
+            (No::TimedOut, true, None),
+        ] {
+            assert_eq!(words(no, by_agent).as_deref(), says);
+        }
+    }
+
+    /// A text that already ends in a number is not taken for the second of two.
+    #[test]
+    fn every_question_has_a_text_of_its_own() {
+        let list = ["a", "a (2)", "a", "a"].map(|q| json!({ "id": "i", "question": q }));
+        let titles = titles(&asked(json!(list)));
+        assert_eq!(titles, ["a", "a (2)", "a (3)", "a (4)"]);
     }
 
     #[test]
