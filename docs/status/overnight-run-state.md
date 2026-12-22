@@ -41,7 +41,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | F6 motion base | merged | L6, claude2 | not watched in motion yet: phase V. `app/` and `chat/window/` still use `motion/old.rs` |
 | CAP recordings for the drivers | done | session, Sonnet | `.runs/tmp/CAP/FINDINGS.md` + recordings; F2, D1, D2, P6 read it, it wins over DRIVERS.md |
 | RES speed research | done | session, Sonnet | `.runs/tmp/RES/speed.md`; input for F5 and phase 4. gpui 0.3.0 exists: backport pieces, no upgrade in this run |
-| P11a fixes without protocol | merged | L2, session | find `claude` and six bugs done. The gpui panic fix has no test and was never reproduced. **Logo not reproduced** in headless: P10 looks again; the owner may have to say which logo and where |
+| P11a fixes without protocol | merged | L2, session | find `claude` and six bugs done. The gpui panic fix has no test and was never reproduced. Logo not reproduced in headless; the owner checks it at the end |
 | D1a Codex below the trait | merged | L7, session | branch squashed (`v020-L7b`): an early commit held private bits of the recordings. Not reviewed yet: `Shared::route`, `forget_thread` (who owns an ask), `supervise`, with D2 |
 | REF artifact recordings | done | session, Sonnet | `.runs/tmp/REF/INDEX.md`; for P1-P9 and V |
 | P1-P11 | todo | | split below |
@@ -106,8 +106,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   whole part before compiling, clippy and full tests only in the gate (V-COMMON's last section). **claude2 first whenever it has quota**:
   at 01:11 E2E, D3a, RD1b, RP3, CLEAN; then P4, P10, reviews of F1a and F5. Its week renews 03:00.
 
-- Logo: likeliest the Hub's top bar or the rail; both draw the mark as a path and the word as an svg. Asked the owner which place it was. Without an
-  answer P10 draws the resting marks as svg.
+- Logo (owner, 2026-12-22): leave it, the owner checks it again at the end. **For the owner's report**: name the places to look at (Hub top bar, rail,
+  empty chat, taskbar).
 - **For the owner's report**: a v0.1.0 daemon has no stop call, so before the first v0.2.0 start: `pkill -x clerse-daemon`.
 
 ## Facts that later rows need
