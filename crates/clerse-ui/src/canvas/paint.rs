@@ -642,6 +642,10 @@ fn in_hand(
     })
     .debug_selector(|| "in-hand".into())
     .opacity(h.pose.opacity)
+    // A window in the hand covers what it is over; a miniature lets the wheel through to it.
+    .when(!h.small, |d| {
+        d.on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+    })
     .child(ZoomScope {
         scale: s,
         glyphs: None,
