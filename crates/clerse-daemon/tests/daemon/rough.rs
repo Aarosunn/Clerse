@@ -228,6 +228,66 @@ async fn killed_after_a_clear_and_an_undo() {
     assert_eq!(after.content.session_epoch, 1);
 }
 
+/// A CLI is stopped (SIGSTOP) while what it started is looked up, and then killed. The daemon that dies
+/// between the two must not leave it stopped, which would be for ever.
+#[tokio::test]
+async fn killed_while_it_ends_its_clis() {
+    let state = |pid: i32| {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        stat.rsplit(") ").next().and_then(|s| s.chars().next())
+    };
+    let pids = |env: &Env, file: &str, before: &str| -> Vec<i32> {
+        let text = std::fs::read_to_string(env.dir.path().join(file)).unwrap_or_default();
+        let pids = text.lines().filter_map(|l| l.strip_prefix(before));
+        pids.filter_map(|pid| pid.trim().parse().ok()).collect()
+    };
+    let env = chat(&[init_line(), text_start_line()], HOLD).await;
+    give_command(&env.dir.path().join("claude.sh"));
+    let mut daemon = Daemon::new(env).await;
+    let (project, _) = (daemon.env.client().await).setup(&daemon.env.proj()).await;
+    let mut hits = 0;
+    for round in 0..6 {
+        let mut c = daemon.env.client().await;
+        for _ in 0..2 {
+            let root = c.new_chat(project).await;
+            c.start(root, "one").await.unwrap();
+        }
+        until("they all run", || {
+            pids(&daemon.env, "fake.log", "pid ").len() >= 2 * (round + 1)
+        })
+        .await;
+        let clis = pids(&daemon.env, "fake.log", "pid ");
+        // It ends them all, one after the other.
+        let id = daemon.child.id().unwrap() as i32;
+        // SAFETY: plain system calls, on a child that is not waited for yet.
+        unsafe { libc::kill(id, libc::SIGTERM) };
+        while daemon.child.try_wait().unwrap().is_none() {
+            if clis.iter().any(|cli| state(*cli) == Some('T')) {
+                unsafe { libc::kill(id, libc::SIGKILL) };
+                hits += 1;
+                break;
+            }
+        }
+        daemon.child.wait().await.unwrap();
+        no_cli_left(&daemon.env).await;
+        let commands = pids(&daemon.env, "claude.sh.commands", "");
+        assert!(commands.len() >= 2 * (round + 1));
+        until("no command is stopped", || {
+            commands.iter().all(|c| state(*c) != Some('T'))
+        })
+        .await;
+        for command in commands {
+            // Of this test: one whose CLI ended by itself goes on.
+            let comm = std::fs::read_to_string(format!("/proc/{command}/comm"));
+            if comm.is_ok_and(|name| name == "sleep\n") {
+                unsafe { libc::kill(command, libc::SIGKILL) };
+            }
+        }
+        daemon.child = Daemon::spawn(&daemon.env).await;
+    }
+    assert!(hits > 0, "the moment was never met");
+}
+
 /// The call and the Stop come on two connections at the same moment, in whichever order.
 #[tokio::test]
 async fn a_stop_that_crosses_the_start_of_an_agent_leaves_none_running() {
