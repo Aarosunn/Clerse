@@ -130,7 +130,7 @@ impl Model {
             pending: self.permissions.clone(),
             timeout_secs: self.timeout_secs,
             model: self.model_name.clone(),
-            connected: self.connected,
+            connected: !self.is_away(),
             unreachable: self.unreachable.clone(),
             now_ms,
             home: self.home.clone(),
@@ -325,6 +325,8 @@ impl Model {
                 Call::ProjectUpdate { .. } => vec![call],
                 // The sidebar's name field (its move and delete go through `Do`).
                 Call::CollectionAdd { .. } => vec![call],
+                // Settings > Usage: a name, or a new account.
+                Call::AccountUpdate { .. } | Call::AccountAdd { .. } => vec![call],
                 Call::ChatUpdate {
                     by: clerse_protocol::Author::Owner,
                     ..

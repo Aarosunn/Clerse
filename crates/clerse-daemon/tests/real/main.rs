@@ -12,6 +12,7 @@
 //! the same pattern and save each process's stdout as a fixture (`record.rs`), sanitized
 //! (`fixture.rs`).
 
+mod accounts;
 mod captures;
 mod client;
 mod fixture;

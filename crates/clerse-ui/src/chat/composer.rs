@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use clerse_protocol::{AccountId, Call, NodeId};
+use clerse_protocol::{AccountId, Call, Driver, FIRST_ACCOUNT, NodeId};
 use clerse_theme::components::ComposerHit;
 use gpui::{Context, KeyDownEvent, Window};
 
@@ -29,6 +29,17 @@ fn mode_in(l: &crate::chat::live::Live, win: WinId) -> Option<clerse_protocol::P
 
 /// Maximum prompts kept in a chat's Up/Down [`SentHistory`] (matches `NoteBuffer::HISTORY`).
 pub const MAX_SENT_HISTORY: usize = 200;
+
+/// What the `/` list of a composer is made from: while this is the same, so are its rows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SlashRowsKey {
+    win: Option<WinId>,
+    /// `Model::commands_rev`.
+    rev: u64,
+    /// Whose commands: the account the next turn runs on, and its CLI.
+    account: AccountId,
+    driver: Driver,
+}
 
 /// Per-chat sent message history walked with Up / Down (M68). Pure: restores the unsent draft
 /// when walking back down past the newest sent message.
@@ -172,14 +183,18 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// Cache key for the current composer's `/` rows: `(composer_win, commands_rev, its CLI)`.
-    fn slash_rows_key(&self) -> (Option<u64>, u64, clerse_protocol::Driver) {
-        let win = self.composer_win;
-        let (rev, driver) = self.live_ref().map_or_else(Default::default, |l| {
-            let driver = win.map(|w| l.model.driver_of(w as NodeId));
-            (l.model.commands_rev(), driver)
+    /// The cache key of the current composer's `/` rows.
+    fn slash_rows_key(&self) -> SlashRowsKey {
+        let account = self.composer_win.map_or(FIRST_ACCOUNT, |w| self.runs_on(w));
+        let (rev, driver) = self.live_ref().map_or((0, Driver::Claude), |l| {
+            (l.model.commands_rev(), l.model.cli_of(account).0)
         });
-        (win, rev, driver.unwrap_or(clerse_protocol::Driver::Claude))
+        SlashRowsKey {
+            win: self.composer_win,
+            rev,
+            account,
+            driver,
+        }
     }
 
     /// The `/` list's rows for the chat whose composer is showing (cached per
@@ -193,12 +208,13 @@ impl Workbench {
         }
         let (commands, who) = match (self.composer_win, self.live_ref()) {
             (Some(win), Some(l)) => (
-                l.model.slash_commands(win as NodeId),
-                l.model.agent_of(win as NodeId),
+                l.model.slash_commands(win as NodeId, key.account),
+                l.model.cli_of(key.account).1,
             ),
             _ => (&[][..], "Claude"),
         };
-        let rows: std::sync::Arc<[slash::Row]> = slash::slash_rows(commands, key.2, who).into();
+        let rows: std::sync::Arc<[slash::Row]> =
+            slash::slash_rows(commands, key.driver, who).into();
         let rev = self
             .slash_rows_cache
             .as_ref()
@@ -233,10 +249,14 @@ impl Workbench {
         }
         self.ask_files_soon(cx);
         if self.slash.kind() == Some(slash::Kind::Slash)
-            && let (Some(win), Some(l)) = (self.composer_win, self.live_mut())
-            && let Some(ask) = l.model.commands_request(win as NodeId)
+            && let Some(win) = self.composer_win
         {
-            l.send_all(vec![ask]);
+            let account = self.runs_on(win);
+            if let Some(l) = self.live_mut()
+                && let Some(ask) = l.model.commands_request(win as NodeId, account)
+            {
+                l.send_all(vec![ask]);
+            }
         }
         if self.slash.version() != before {
             self.sync(cx);
@@ -453,16 +473,18 @@ impl Workbench {
         }
     }
 
-    /// The account that window `win`'s next turn runs on.
-    fn next_account(&self, win: WinId) -> Option<AccountId> {
-        let picked = (self.controls.options(self.live_ref()?.line_in(win))).account_id;
-        Some(picked.unwrap_or_else(|| self.own(win, "").account))
+    /// The account the next turn of line `line` runs on: the picked one, else its last message's.
+    fn runs_on(&self, line: WinId) -> AccountId {
+        self.controls.options(line).account_id.unwrap_or_else(|| {
+            let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
+            self.own(win, "").account
+        })
     }
 
-    /// The permission modes of that account; `None` without a daemon.
+    /// The CLI that window `win`'s next turn runs on, and its permission modes; `None` without a daemon.
     pub(crate) fn modes(&self, win: WinId) -> Option<Modes> {
-        let accounts = &self.live_ref()?.model.accounts;
-        Some(Modes::of(accounts, self.next_account(win)?))
+        let l = self.live_ref()?;
+        Some(Modes::of(&l.model.accounts, self.runs_on(l.line_in(win))))
     }
 
     fn has_bypass(&self, win: WinId) -> bool {
@@ -471,9 +493,8 @@ impl Workbench {
 
     /// Why the next message of the composer on screen takes no image. `None`: it does.
     fn no_images(&self) -> Option<String> {
-        let l = self.live_ref()?;
-        let account = self.next_account(l.win_of_line(self.composer_win?))?;
-        lacks(&l.model.accounts, account, Lack::Images)
+        let accounts = &self.live_ref()?.model.accounts;
+        lacks(accounts, self.runs_on(self.composer_win?), Lack::Images)
     }
 
     /// Ask the daemon (`chat.set_mode`, named by the shown chain's tip: the daemon resolves the

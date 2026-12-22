@@ -445,10 +445,15 @@ pub enum Call {
         tz_offset_min: i32,
     },
     /// → `SlashCommand[]`: the slash commands and skills reported by the latest `system:init`
-    /// (enriched by `commands_changed` when seen) of `node_id`'s chat. Empty before any process
-    /// has run for that chat. `not_found` for an unknown node.
+    /// (enriched by `commands_changed` when seen) of `node_id`'s chat on account `account_id`
+    /// (absent: `node_id`'s own), since each login has its own commands. Empty before any process
+    /// of that account has run for that chat. `not_found` for an unknown node or account.
     #[serde(rename = "chat.commands")]
-    ChatCommands { node_id: NodeId },
+    ChatCommands {
+        node_id: NodeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account_id: Option<AccountId>,
+    },
     /// → [`DaemonVersion`](crate::DaemonVersion). A client asks it first: a daemon older than the
     /// call answers `bad_request` (unknown method), which says the same as another `protocol`.
     #[serde(rename = "daemon.version")]

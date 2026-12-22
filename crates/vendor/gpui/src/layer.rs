@@ -48,6 +48,7 @@
 
 use crate::{
     AnyElement, App, Bounds, ContentMask, CursorStyle, DispatchPhase, DispatchTree, DrawOrder, DrawPhase,
+    ElementStateKey,
     EntityId, Frame, GlobalElementId, HitTest, HitboxBehavior, LineLayouts, MouseMoveEvent, Pixels,
     PlatformInput, Point, Scene, Size, TextStyle, Window, point, px, size,
 };
@@ -79,6 +80,8 @@ pub(crate) struct Layer {
     scene: OnceCell<Rc<Scene>>,
     /// The text of this render, for the next one to find.
     text: RefCell<LineLayouts>,
+    /// The number of its list of element states ([`Window::states_list`]).
+    states_list: u64,
     /// Something in the view is drawn above the whole window.
     has_popups: bool,
 }
@@ -137,6 +140,14 @@ struct LayerKey {
     fit: Option<Fit>,
 }
 
+/// What an element used while it was laid out in the frame around its layer. The layer has to know
+/// it too: later frames place the layer and use none of it themselves.
+#[derive(Default)]
+pub(crate) struct Used {
+    states: Vec<ElementStateKey>,
+    entities: FxHashSet<EntityId>,
+}
+
 /// How a layer as large as its content lies in the layout around it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Fit {
@@ -191,7 +202,7 @@ impl Window {
         cx: &mut App,
         render: impl FnOnce(&mut Window, &mut App) -> AnyElement,
     ) -> Option<AnyElement> {
-        self.prepaint_layer(id, view, bounds, None, false, cx, |origin, window, cx| {
+        self.prepaint_layer(id, view, bounds, None, None, cx, |origin, window, cx| {
             window.counters.views += 1;
             let mut element = render(window, cx);
             element.layout_as_root(bounds.size.into(), window, cx);
@@ -200,7 +211,23 @@ impl Window {
         })
     }
 
-    /// The same for a layer as large as its content, which lies as `fit` says. `prepaint` makes the
+    /// Runs `layout` and says what it used, for [`Self::prepaint_fitting`].
+    pub(crate) fn noting_use<R>(
+        &mut self,
+        cx: &mut App,
+        layout: impl FnOnce(&mut Self, &mut App) -> R,
+    ) -> (R, Used) {
+        // Under a number of its own, so that states used before in this frame are noted too.
+        let list = self.new_states_list();
+        let around = mem::replace(&mut self.states_list, list);
+        let before = self.next_frame.accessed_element_states.len();
+        let (result, entities) = cx.detect_accessed_entities(|cx| layout(self, cx));
+        self.states_list = around;
+        let states = self.next_frame.accessed_element_states[before..].to_vec();
+        (result, Used { states, entities })
+    }
+
+    /// As [`Self::prepaint_cached_view`], for a layer as large as its content, which lies as `fit` says. `prepaint` makes the
     /// content and prepaints it at the place it is given.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepaint_fitting(
@@ -209,11 +236,11 @@ impl Window {
         view: EntityId,
         bounds: Bounds<Pixels>,
         fit: Fit,
-        changed: bool,
+        fresh: Option<Used>,
         cx: &mut App,
         prepaint: impl FnOnce(Point<Pixels>, &mut Window, &mut App) -> AnyElement,
     ) -> Option<AnyElement> {
-        self.prepaint_layer(id, view, bounds, Some(fit), changed, cx, prepaint)
+        self.prepaint_layer(id, view, bounds, Some(fit), fresh, cx, prepaint)
     }
 
     fn layer_key(&self, size: Size<Pixels>, fit: Option<Fit>) -> LayerKey {
@@ -234,7 +261,7 @@ impl Window {
         view: EntityId,
         bounds: Bounds<Pixels>,
         fit: Option<Fit>,
-        changed: bool,
+        fresh: Option<Used>,
         cx: &mut App,
         prepaint: impl FnOnce(Point<Pixels>, &mut Window, &mut App) -> AnyElement,
     ) -> Option<AnyElement> {
@@ -245,7 +272,7 @@ impl Window {
         // A view around it can change it in this very draw.
         let notified = self.invalidator.take_view(view);
         let changed =
-            changed || notified || self.refreshing || self.dirty_views.contains(&view);
+            fresh.is_some() || notified || self.refreshing || self.dirty_views.contains(&view);
 
         self.with_element_state::<CachedView, _>(id, |cached, window| {
             let mut text = LineLayouts::default();
@@ -274,7 +301,9 @@ impl Window {
                     .append(&mut cached.take_accessed_states());
             }
 
+            let states_list = window.new_states_list();
             let mut layer = Layer {
+                states_list,
                 frame: RefCell::new(Frame::new(DispatchTree::new(
                     cx.keymap.clone(),
                     cx.actions.clone(),
@@ -283,10 +312,19 @@ impl Window {
                 text: RefCell::new(text),
                 has_popups: false,
             };
-            let (element, accessed_entities) = window.within_layer(&layer, |window| {
+            let (element, mut accessed_entities) = window.within_layer(&layer, |window| {
                 cx.detect_accessed_entities(|cx| prepaint(origin, window, cx))
             });
             let frame = layer.frame.get_mut();
+            if let Some(mut used) = fresh {
+                for key in &used.states {
+                    if let Some(state) = window.element_states.get_mut(key) {
+                        state.held += 1;
+                    }
+                }
+                frame.accessed_element_states.append(&mut used.states);
+                accessed_entities.extend(used.entities);
+            }
             if frame.focus.is_some() {
                 window.next_frame.focus = frame.focus;
             }
@@ -379,7 +417,13 @@ impl Window {
             return self.paint_cached_view(id, None, cx);
         }
         self.text_system().note_lines();
+        let fields = self.next_frame.input_handlers.len();
         self.paint_cached_view(id, element, cx);
+        debug_assert_eq!(
+            fields,
+            self.next_frame.input_handlers.len(),
+            "a text field in a kept element would get no keys in later frames"
+        );
         self.with_element_state::<CachedView, _>(id, |cached, window| {
             let cached = cached.expect("it was just painted");
             (window.text_system()).copy_noted_lines(&mut cached.layer.text.borrow_mut());
@@ -542,10 +586,12 @@ impl Window {
         self.content_mask_stack.push(UNCLIPPED);
         let opacity = mem::replace(&mut self.element_opacity, 1.);
         let in_layer = mem::replace(&mut self.in_layer, true);
+        let states_list = mem::replace(&mut self.states_list, layer.states_list);
         let mark_depth = mem::take(&mut self.mark_depth);
         let result = f(self);
         self.mark_depth = mark_depth;
         self.in_layer = in_layer;
+        self.states_list = states_list;
         self.element_opacity = opacity;
         self.content_mask_stack.pop();
         self.swap_frame(layer);

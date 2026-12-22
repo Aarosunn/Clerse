@@ -586,6 +586,36 @@ async fn a_daemon_that_ends_in_a_reply_leaves_no_session_to_go_on_with() {
     assert_eq!(chat.sent("session/resume").len(), 1);
 }
 
+/// One process has all chats of a login, so it is not idle while one of them works: no other chat's
+/// session is closed to save memory, which would save none.
+#[tokio::test]
+async fn an_idle_chat_keeps_its_session_while_another_one_works_in_the_process() {
+    const TWO: &str = "00000000-0000-0000-0000-000000000002";
+    let mut reply = opened();
+    reply["sessionId"] = json!(TWO);
+    let mut script = [start(), turn(ONE, 3, "one")].concat();
+    let mut new = send_new();
+    new["msg"]["id"] = json!(50);
+    script.extend([new, recv(json!({ "id": 50, "result": reply }))]);
+    script.extend([prompt(TWO, 4), text(TWO, "works")]);
+    script.extend(turn(ONE, 5, "again"));
+    let mut chat = chat(&script).await;
+    let first = chat.start().await;
+    chat.reply(first).await;
+    let other = chat.c.new_chat(chat.project).await;
+    let works = chat.says(other, chat.account, "two").await;
+    let is_text =
+        |e: &Event| matches!(e, Event::AssistantDelta { node_id, .. } if *node_id == works);
+    chat.c.wait_event(is_text).await;
+    let none = json!({ "scope": "global", "key": "live_memory_mb", "value": 0 });
+    chat.c.call("settings.set", none).await;
+    let next = chat.says(first, chat.account, "go on").await;
+    let node = chat.reply(next).await;
+    assert_eq!(node.content.text, "again", "{:?}", node.content.error);
+    assert_eq!(chat.sent("session/close").len(), 0);
+    assert_eq!(chat.sent("session/resume").len(), 0);
+}
+
 /// The setting of the mode, and what agy says before its reply to that.
 fn mode_set(session: &str, before: &[Value]) -> Vec<Value> {
     let mut options = opened()["configOptions"].take();

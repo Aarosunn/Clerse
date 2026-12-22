@@ -136,7 +136,7 @@ async fn a_replayed_history_names_earlier_attachments_and_a_resend_reuses_them()
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     // A resume miss only happens to a spawned `--resume`; this test needs the second turn to spawn.
-    setting(&mut c, "max_live_processes", json!(0)).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
     let (u1, a1) = c
         .turn_with(
             root,

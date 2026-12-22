@@ -355,8 +355,17 @@ async fn a_daemon_shutdown_mid_btw_keeps_its_streamed_text() {
     let a = c
         .call("aside.ask", json!({"node_id": root, "prompt": "what?"}))
         .await;
-    c.wait_event(|e| matches!(e, Event::AsideDelta { text, .. } if text == "lo"))
-        .await;
+    let lo = |e: &Event| matches!(e, Event::AsideDelta { text, .. } if text == "lo");
+    let Event::AsideDelta { offset, .. } = c.wait_event(lo).await else {
+        unreachable!()
+    };
+    // A client that connects now sees as much, and can tell that the next piece follows on it.
+    let list = c.call("aside.list", json!({"project_id": pid})).await;
+    assert_eq!(
+        list[0]["content"]["text"], "Let me look.\n\nHello",
+        "{list}"
+    );
+    assert_eq!(offset, Some(17), "the text before it");
     drop(c);
     env.restart().await;
     let mut c = env.client().await;

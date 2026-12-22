@@ -21,7 +21,7 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
     // First: why it asks again.
     let mut parts: Vec<FolderPart> = (f.changed.iter())
         .map(|what| FolderPart {
-            label: plain_line(&format!("Since your yes: {what}")).into(),
+            label: plain_line(&format!("Why it asks again: {what}")).into(),
             text: None,
         })
         .collect();
@@ -98,7 +98,7 @@ fn question(hooks: usize, servers: usize, rules: usize, skills: usize, unread: b
         some(hooks, "hook"),
         some(servers, "MCP server"),
         some(rules, "allow rule"),
-        some(skills, "skill, command or agent file").map(|s| format!("{s} with rights")),
+        some(skills, "skill, command, agent or workflow file").map(|s| format!("{s} with rights")),
     ];
     let all: Vec<_> = all.into_iter().flatten().collect();
     let runs = match (hooks + servers, skills) {
@@ -199,7 +199,7 @@ mod tests {
         assert_eq!(c.parts[0].text.as_ref().unwrap().as_ref(), text);
         assert_eq!(
             c.question.as_ref(),
-            "Use them? 1 skill, command or agent file with rights. \
+            "Use them? 1 skill, command, agent or workflow file with rights. \
              What such a file runs or allows gets no card."
         );
     }
@@ -239,8 +239,8 @@ mod tests {
         assert_eq!(
             got,
             [
-                "Since your yes: ci/x\u{fffd}.sh changed",
-                "Since your yes: /r/.mcp.json is new",
+                "Why it asks again: ci/x\u{fffd}.sh changed",
+                "Why it asks again: /r/.mcp.json is new",
                 "Names these files. What they hold is not shown here",
             ]
         );

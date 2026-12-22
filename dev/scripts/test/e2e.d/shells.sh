@@ -45,6 +45,7 @@ until_ok 15 last_reply_done || fail "the turn did not end while its shells run"
 s1=$(shells | jq '.[0].id') s2=$(shells | jq '.[1].id')
 keys -k Escape
 wait_ui '.typing == null' || fail "Esc did not leave the composer"
+park  # else the pointer may rest on the line, and its tooltip covers the words read below
 wait_still
 line=$(ui_names "/tool-$chat0-[0-9]+-0\$" | head -1)
 [ -n "$line" ] || fail "no line of the first command: $(ui_names "^$w0/")"

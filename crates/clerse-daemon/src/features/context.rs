@@ -28,14 +28,20 @@ use tokio::time::timeout;
 
 /// A snapshot younger than this is not asked for again.
 const FRESH_MS: i64 = 30_000;
-/// `global/context_by_resume` (true or absent): ask about a chat without a process in a new one that
-/// resumes its session. Off until it is known that this costs nothing and leaves the session as it
-/// is (ADR 0033).
+/// `global/context_by_resume` (false or absent): `false` asks nothing about a chat without a process.
+/// Else a new one resumes its session only for the question. Seen with the real CLI (2.1.355): no
+/// cost, the transcript as it was, no new file, an answer after 0.4 s (ADR 0033).
 const BY_RESUME: &str = "context_by_resume";
 /// Largest raw answer stored per node; above it only the totals and category rows are kept.
 const MAX_STORED_BYTES: usize = 256 * 1024;
 
 pub const SETTING_KEY: &str = "context_usage";
+/// In the stored value: see [`resumed_as`]. Not there: the chat's own process has said it.
+const RESUMED: &str = "resumed";
+/// Beside it: when a process started for the question gave no answer (unix ms).
+const FAILED_KEY: &str = "context_failed";
+/// How long no other process is started for that reply then.
+const TRY_AGAIN_MS: i64 = 60 * 60_000;
 
 pub fn setting_scope(node_id: NodeId) -> String {
     format!("node:{node_id}")
@@ -133,9 +139,19 @@ pub(crate) fn answer_wait(completed: bool) -> Duration {
     Duration::from_secs(if completed { 3 } else { 1 })
 }
 
-/// Keeps what the CLI said about the window after `node_id` and tells the clients.
-pub(crate) fn keep(app: &App, project_id: ProjectId, node_id: NodeId, now: ContextNow) {
-    let stored = raw_to_store(now.raw, now_ms());
+/// Keeps what the CLI said about the window after `node_id` and tells the clients. `resumed`: what a
+/// process started for the question had resumed ([`resumed_as`]).
+pub(crate) fn keep(
+    app: &App,
+    project_id: ProjectId,
+    node_id: NodeId,
+    now: ContextNow,
+    resumed: Option<Value>,
+) {
+    let mut stored = raw_to_store(now.raw, now_ms());
+    if let Some(resumed) = resumed {
+        stored[RESUMED] = resumed;
+    }
     if let Err(e) = (app.store).set_setting(&setting_scope(node_id), SETTING_KEY, &stored) {
         eprintln!("clerse-daemon: could not save context usage for node {node_id}: {e}");
         return;
@@ -173,8 +189,8 @@ pub(crate) fn refresh(app: &Arc<App>, node_id: NodeId) -> Result<Option<ContextU
     }
     let asking = Asking(app.clone(), node_id);
     app.spawn(async move {
-        if let Some(now) = ask(&asking.0, &node).await {
-            keep(&asking.0, node.project_id, node.id, now);
+        if let Some((now, resumed)) = ask(&asking.0, &node).await {
+            keep(&asking.0, node.project_id, node.id, now, resumed);
         }
     });
     Ok(stored)
@@ -197,25 +213,54 @@ impl Drop for Asking {
     }
 }
 
-/// `None`: the last snapshot stays the newest.
-async fn ask(app: &Arc<App>, node: &Node) -> Option<ContextNow> {
+/// The answer and, from a process started for it, what that resumed. `None`: the last snapshot stays
+/// the newest.
+async fn ask(app: &Arc<App>, node: &Node) -> Option<(ContextNow, Option<Value>)> {
     let cli = accounts::cli(app, node.account_id).ok()?;
     if cli.driver != Driver::Claude {
         return None; // Codex says it with each reply
     }
     let (tell, answer) = oneshot::channel();
     if app.live.ask(&cli, Some(node.id), Question::Context(tell)) {
-        return timeout(IDLE_LIMIT, answer).await.ok()?.ok();
+        return Some((timeout(IDLE_LIMIT, answer).await.ok()?.ok()?, None));
     }
     let by_resume = app.store.get_setting("global", BY_RESUME).ok().flatten();
-    if by_resume != Some(Value::Bool(true)) {
+    if by_resume == Some(Value::Bool(false)) {
         return None;
     }
     let (setup, origin) = resumed(app, node)
         .inspect_err(|e| eprintln!("clerse-daemon: node {}: {}", node.id, e.message))
         .ok()??;
+    // Without a process nothing changes what fills the window: one answer holds, first of all that
+    // of the chat's own process, which has all that the chat has.
+    let resumed = resumed_as(&setup, &origin);
+    let scope = setting_scope(node.id);
+    let known = |key| app.store.get_setting(&scope, key).ok().flatten();
+    let number = known(SETTING_KEY).filter(|s| normalise(s, node.id).is_some());
+    if number.is_some_and(|s| s[RESUMED].is_null() || s[RESUMED] == resumed) {
+        return None;
+    }
+    let failed = known(FAILED_KEY).and_then(|at| at.as_i64());
+    if failed.is_some_and(|at| (0..TRY_AGAIN_MS).contains(&(now_ms() - at))) {
+        return None;
+    }
     let asked = drivers::ask_once(app, &setup, &origin, Question::Context);
-    timeout(START_LIMIT, asked).await.ok()?
+    let Some(now) = timeout(START_LIMIT, asked).await.ok().flatten() else {
+        let kept = (app.store).set_setting(&scope, FAILED_KEY, &now_ms().into());
+        kept.unwrap_or_else(|e| eprintln!("clerse-daemon: node {}: {e}", node.id));
+        return None;
+    };
+    Some((now, Some(resumed)))
+}
+
+/// What the answer of a process started for the question holds for: this account and model, and the
+/// session up to this message. A new reply, a compaction or a changed message has another.
+fn resumed_as(setup: &Setup, origin: &Origin) -> Value {
+    let (session, at) = match origin {
+        Origin::New => (None, None),
+        Origin::Fork { session_id, at } => (Some(session_id), at.as_ref()),
+    };
+    json!({"account": setup.cli.account, "model": setup.model, "session": session, "at": at})
 }
 
 /// A process that has the conversation up to `node`, for questions only. `None`: that has no session

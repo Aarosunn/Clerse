@@ -49,10 +49,12 @@ fn side_questions_arm_ask_list_delete_and_branch() {
     m.apply(Event::AsideDelta {
         aside_id: 5,
         text: "ab".into(),
+        offset: None,
     });
     m.apply(Event::AsideDelta {
         aside_id: 5,
         text: "c".into(),
+        offset: None,
     });
     assert_eq!(m.asides[0].content.text, "abc");
     // Finishing shows the answer on the status line once.
@@ -1106,27 +1108,45 @@ fn a_chats_slash_commands_are_read_once_by_its_root_and_kept_fresh_by_events() {
     };
     let mut m = model();
     assert!(
-        m.slash_commands(3).is_empty(),
+        m.slash_commands(3, 1).is_empty(),
         "nothing before the daemon says"
     );
-    // Asked by the chat's root, from any window in it, once.
-    let ask = Call::ChatCommands { node_id: 1 };
-    assert_eq!(m.commands_request(3), Some(ask.clone()));
-    assert_eq!(m.commands_request(2), None);
-    m.on_response(&ask, Ok(json!([cmd("simplify")])));
-    assert_eq!(m.slash_commands(4), &[cmd("simplify")]);
+    // Asked by the chat's root, from any window in it, once for each account.
+    let ask = |account| Call::ChatCommands {
+        node_id: 1,
+        account_id: Some(account),
+    };
+    assert_eq!(m.commands_request(3, 1), Some(ask(1)));
+    assert_eq!(m.commands_request(2, 1), None);
+    m.on_response(&ask(1), Ok(json!([cmd("simplify")])));
+    assert_eq!(m.slash_commands(4, 1), &[cmd("simplify")]);
     m.apply(Event::ChatCommandsUpdated {
         node_id: 1,
+        account_id: 1,
         commands: vec![cmd("verify")],
     });
-    assert_eq!(m.slash_commands(1), &[cmd("verify")]);
+    assert_eq!(m.slash_commands(1, 1), &[cmd("verify")]);
+    // What another account has there is its own.
+    assert!(m.slash_commands(1, 2).is_empty());
+    assert_eq!(m.commands_request(1, 2), Some(ask(2)));
+    m.apply(Event::ChatCommandsUpdated {
+        node_id: 1,
+        account_id: 2,
+        commands: vec![cmd("work")],
+    });
+    assert_eq!(m.slash_commands(1, 2), &[cmd("work")]);
+    assert_eq!(m.slash_commands(1, 1), &[cmd("verify")]);
     // A lost socket: the stored list shows until the new socket's read answers.
     m.on_disconnected("gone");
-    assert_eq!(m.commands_request(3), None, "not while disconnected");
+    assert_eq!(m.commands_request(3, 1), None, "not while disconnected");
     m.on_connected();
-    assert_eq!(m.slash_commands(2), &[cmd("verify")]);
-    assert_eq!(m.commands_request(3), Some(ask));
-    assert_eq!(m.commands_request(99), None, "an unknown node has no chat");
+    assert_eq!(m.slash_commands(2, 1), &[cmd("verify")]);
+    assert_eq!(m.commands_request(3, 1), Some(ask(1)));
+    assert_eq!(
+        m.commands_request(99, 1),
+        None,
+        "an unknown node has no chat"
+    );
 }
 
 // ---------- @file completion (C22u) ----------
@@ -1430,12 +1450,37 @@ fn a_messages_chat_is_found_in_any_order() {
         node(10, Some(9), Role::Assistant),
         node(20, Some(19), Role::User), // its parent is not loaded
     ];
+    let mut m = Model::new("/w");
     for _ in 0..2 {
+        m.nodes = nodes.clone(); // the places kept from the order before count no more
         for id in [1, 2, 3, 9, 10] {
-            assert_eq!(chat_root(&nodes, id), Some(1), "message {id}");
+            assert_eq!(m.root_of(id), Some(1), "message {id}");
         }
-        assert_eq!(chat_root(&nodes, 20), None);
-        assert_eq!(chat_root(&nodes, 99), None);
+        assert_eq!(m.root_of(20), None);
+        assert_eq!(m.root_of(99), None);
         nodes.reverse();
     }
+}
+
+/// A reply sends many versions of itself: each takes its place, and the order holds, also once a
+/// message moved under another one.
+#[test]
+fn a_new_version_of_a_message_keeps_the_order() {
+    let mut m = two_chats();
+    let order = |m: &Model| m.nodes.iter().map(|n| n.id).collect::<Vec<_>>();
+    let before = order(&m);
+    let last = m.nodes.len() - 1;
+    let mut new = m.nodes[last].clone();
+    new.content.text = "a new version".into();
+    m.apply(Event::NodeUpdated { node: new.clone() });
+    assert_eq!(order(&m), before);
+    assert_eq!(m.nodes[last].content.text, "a new version");
+    new.parent_id = Some(m.nodes[0].id);
+    m.apply(Event::NodeUpdated { node: new.clone() });
+    let at = m.index_of(new.id).unwrap();
+    assert_eq!(m.nodes[at].parent_id, new.parent_id);
+    let sorted: Vec<_> = (clerse_protocol::preorder(&m.nodes).iter())
+        .map(|&(i, _)| i)
+        .collect();
+    assert_eq!(sorted, (0..m.nodes.len()).collect::<Vec<_>>());
 }

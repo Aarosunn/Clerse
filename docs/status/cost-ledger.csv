@@ -32,3 +32,13 @@ date,test,model,total_cost_usd
 2026-12-22T11:40:07,v0.2.0 P11c folder answer,haiku,0.015810
 2026-12-22,v0.2.0 PROBE P6 probe 10 (1 processes),haiku,0.014264
 2026-12-22T12:30:25,real/checks.py,haiku,0.000000
+2026-12-22,v0.2.0 PROBE RFIX F7 (1 processes),haiku,0.014514
+2026-12-22T16:14:04,v0.2.0 P11d folder question 2 (3 processes),haiku,0.007300
+2026-12-22T16:15:17,v0.2.0 FIXA folder question 3 (2 processes),haiku,0.009600
+2026-12-22T16:15:29,v0.2.0 FRESH context by resume,haiku,0.004875
+2026-12-22T16:15:35,v0.2.0 FIXB command moved to the background,haiku,0.002283
+2026-12-22T16:17:30,v0.2.0 P11d folder question 2 again (3 processes),haiku,0.005800
+2026-12-22T16:21:05,real/checks.py,haiku,0.011856
+2026-12-22T16:35:59,real_two_logins_answer_each_on_its_own,haiku,0.007358
+2026-12-22T16:36:00,real_capture_not_logged_in,haiku,0.000000
+2026-12-22T16:46:30,v0.2.0 FRESH context by resume 2 (no hooks),haiku,0.002443

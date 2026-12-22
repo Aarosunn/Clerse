@@ -22,7 +22,7 @@ use crate::control::permissions::{Say, Verdict};
 use crate::drivers::codex::asks::{choices, words};
 use crate::drivers::event::{AskId, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd};
 use crate::drivers::rpc::event::usage;
-use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop};
+use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop, Users};
 use crate::features::accounts::Cli;
 use crate::features::attachments::text_block;
 use clerse_protocol::{AttachmentKind, EndReason, PermissionMode, ToolKind};
@@ -125,6 +125,8 @@ pub(crate) struct AcpSession {
     work: JoinSet<Done>,
     /// The chats hold the process: it ends with the last one of them.
     connection: Arc<Connection>,
+    /// This chat is one of the process's.
+    user: Users,
 }
 
 pub(super) fn launch(app: &App, cli: &Cli) -> Launch {
@@ -176,6 +178,7 @@ impl AcpSession {
             ready: VecDeque::new(),
             gone: None,
             work: JoinSet::new(),
+            user: connection.users.clone(),
             connection,
         };
         let open = match origin {
@@ -745,6 +748,10 @@ impl Session for AcpSession {
 
     fn pid(&self) -> Option<u32> {
         self.connection.pid()
+    }
+
+    fn users(&self) -> Option<Users> {
+        Some(self.user.clone())
     }
 }
 

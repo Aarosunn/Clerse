@@ -60,6 +60,10 @@ by `dev/scripts/tools/perf-gate.sh`):
   between two device pixels, by which taffy rounds what is in it. For this, layers inside a layer
   are taken over as well (they were rendered with it), `DispatchTree::nodes_in_view` finds their
   nodes, and a kept part takes its lines of text along (`LineLayouts`, `TakenLines`).
+  Such a part is laid out in the frame around it, then painted into its layer. What the layout used
+  (element states, entities) goes on the layer's list too (`Window::noting_use`), and a state goes
+  when it is on no list any more (`ElementStateBox::held`). Else the next frame, which only places
+  the layer, drops them: a press, a scroll position or the focus was lost.
   A reply that grows laid out all of its paragraphs again for each word, a scroll all that show.
 - `src/bounds_tree.rs`: `insert_span` gives a layer as many draw orders as it has.
 - `src/window.rs`: element states live in the window, not in the frame, and go when a frame that

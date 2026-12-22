@@ -20,6 +20,7 @@ use super::wire::{
     ASK_MODE, Access, Agent, AgentRequest, Answer, Incoming, Input, Open, Opened, RequestId,
     RpcError, SessionOptions, Setting, Settings, Update, VERSION, parse_line, parse_unread, prompt,
 };
+use crate::drivers::Users;
 use crate::drivers::rpc::inbox::{Inbox, Slot, inbox};
 use crate::drivers::rpc::link::{Link, Peer, Running, start};
 use crate::drivers::rpc::message::REFUSED;
@@ -121,6 +122,7 @@ pub struct Connection {
     shared: Arc<Shared>,
     process: Running,
     agent: Agent,
+    pub(crate) users: Users,
 }
 
 impl Connection {
@@ -141,6 +143,7 @@ impl Connection {
             shared,
             process,
             agent,
+            users: Users::default(),
         })
     }
 
@@ -693,6 +696,7 @@ pub(super) mod tests {
             shared,
             process: Running::nothing(),
             agent: Agent::parse(&agent).unwrap(),
+            users: Users::default(),
         };
         Played {
             connection: Arc::new(connection),

@@ -242,6 +242,14 @@ pub fn section_chat<'a>(node: impl Fn(NodeId) -> Option<&'a Node>, root: NodeId)
     at
 }
 
+/// See `NodeContent.replayed`.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Replayed {
+    /// How many of the older messages did not fit, so the session was not told them.
+    #[serde(default)]
+    pub left_out: u32,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct NodeContent {
     /// Prompt (user node) or all assistant text of the turn (assistant node). Where a tool call
@@ -326,6 +334,11 @@ pub struct NodeContent {
     /// the daemon ran the turn again once without `--resume`, replaying the history as text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resume_fallback: bool,
+    /// Assistant node: the turn began in a session that had nothing of the chat (another account
+    /// goes on, the session was lost, or the last reply failed), so what was said before went along
+    /// as text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replayed: Option<Replayed>,
     /// User node only: what was attached to the message (refs, never the bytes; fetch with
     /// `attachment.get`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1226,10 +1239,10 @@ pub struct FolderAnswered {
 }
 
 /// What a workspace's folder brings along for Claude (`folder.get`), as it is now: its
-/// `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json`, those of the folders above
-/// that the CLI uses here too, and the files these name (a hook's script). For Antigravity: `AGENTS.md`,
-/// `GEMINI.md`, all in `.agents/`, `.gemini/settings.json` and `.mcp.json`, of the folder and those above
-/// up to the root of the repository.
+/// `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json` and scheduled tasks, those of the
+/// folders above that the CLI uses here too, and the files these name (a hook's script). For Antigravity:
+/// `AGENTS.md`, `GEMINI.md`, all in `.agents/`, `.gemini/settings.json` and `.mcp.json`, of the folder and
+/// those above up to the root of the repository.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FolderSettings {
     pub project_id: ProjectId,
@@ -1238,14 +1251,16 @@ pub struct FolderSettings {
     /// The answer that counts for the files as they are now. `None`: there is something to ask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude: Option<FolderChoice>,
-    /// What is different since the last yes, a line each (`".mcp.json is new"`): why it is asked again.
+    /// What is different since the last yes, or since the record that a yes was just given to, a line each
+    /// (`".mcp.json is new"`): why it is asked again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<String>,
-    /// Stands for all of this as it is now. `folder.answer` gives it back: a yes counts for no other.
+    /// Stands for all of this as it is now; what it holds is the daemon's affair. `folder.answer` gives it
+    /// back: a yes counts for no other.
     #[serde(default)]
     pub seen: String,
-    /// Those of the settings files that exist, and the skills, commands and agents with rights of their
-    /// own; relative to the folder, whole paths of those elsewhere.
+    /// Those of the settings files that exist, and the skills, commands, agents and workflows with rights of
+    /// their own; relative to the folder, whole paths of those elsewhere.
     /// Empty: nothing to ask.
     pub files: Vec<String>,
     /// The files that those name, in the same way: a change of one asks again too. What they hold is
@@ -1280,7 +1295,7 @@ pub enum FolderItemKind {
     Server,
     Allow,
     Env,
-    /// A skill, command or agent file that runs or allows something by itself, or a file of a plugin
+    /// A skill, command, agent or workflow file that runs or allows something by itself, or one of a plugin
     /// that lies among the skills. Name: which (`Command t`). Text: the front matter if it gives a
     /// right, then the commands that run when the file is opened, as they stand; a plugin's file whole.
     Skill,

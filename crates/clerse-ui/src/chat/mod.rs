@@ -25,4 +25,5 @@ pub mod window;
 pub mod work;
 
 mod composer;
+pub(crate) use composer::SlashRowsKey;
 pub use composer::{CACHE_RESET_CUE, SentHistory};

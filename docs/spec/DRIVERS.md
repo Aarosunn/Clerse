@@ -2,11 +2,36 @@
 
 Research and proposal of 2026-12-21: what must change so that a chat can run on another account or another agent CLI. The v0.2.0 run built most of it since.
 
-**Where it stands (2026-12-22).** Where this document and the code differ, the code and its ADR win; "Today" below is how it was when the row was written, and line numbers have moved: search for the name.
+**Where it stands (2026-12-22).** The table says what Claude and Codex do now. Sections 1 to 5 are the proposal as it was written: "Today" there means 2026-12-21, before the run. Where the proposal and the code differ, the code and its ADR win.
 
 - Built: the driver interface (`Session` in `crates/clerse-daemon/src/drivers/mod.rs`, which also says how to add a CLI), accounts (ADR 0025), Codex chats (ADR 0029), Antigravity chats, basics only (ADR 0035; against a fake agent, no real turn has run yet), agents and background shells as records (ADR 0026), `spawn_agent` (ADR 0031), usage per account (ADR 0033).
 - Recorded with the real CLIs: Codex in `dev/fixtures/codex/` (its `README.md` says what each file shows and what is missing), Claude's interrupt, own turns and forwarded agents in `dev/fixtures/claude/`, agy's start without a prompt in `dev/fixtures/agy/`.
 - What the recordings showed differently from the text below: Codex saves a folder it opens as trusted in the user's config; it asks questions in normal mode as an `agentMessage` with `questions`, and the turn then ends; `gpt-6-luna` keeps no plan list; its interrupt leaves a running command alive in the background; an ephemeral fork needs `excludeTurns: true`. A running Claude takes an interrupt, another mode and another model without a restart, sends its thinking as text only with `--thinking-display summarized`, and starts a paid turn by itself when a background shell ends.
+
+**What is built for Claude and Codex** (§ = the proposal's section below)
+
+| § | Feature | Now |
+|---|---|---|
+| 4.1 | Text, thinking | Both stream and are kept in the reply (`content.thinking`, ADR 0025). The app does not show the thinking yet |
+| 4.1 | Tool rows, diffs | Every tool call has a `kind` and the UI draws by it; an edit can hold several files |
+| 4.1 | Live command output | Codex; Claude sends it at the end |
+| 4.2 | Questions, plan | Both. A Codex question in normal mode ends the turn; the answer is the next message |
+| 4.3 | Permissions | Auto and Bypass only (ADR 0023). Codex Auto = sandbox, and you get a card when something has to leave it (ADR 0029). "Always allow" is per CLI |
+| 4.4 | Stop | The CLI's own stop; the process is killed only if it does not answer (Claude 3 s, Codex 6 s) |
+| 4.4 | Steer | Not offered. Used once: to pass on the words of a deny to Codex |
+| 4.5 | Retry, edit, branch | A fork at the right point; if that fails, the history as text |
+| 4.5 | Another account in a chat | The history as text, at most 300,000 bytes, with one line per tool call |
+| 4.5 | `/compact` | Claude: sent as text. Codex: its own call |
+| 4.6 | Slash commands, skills | Claude's own list. Codex: only Clerse's commands and `/compact`; its skills are not listed |
+| 4.6 | Instruction files | No notice when a folder has only `CLAUDE.md` and the chat runs on Codex |
+| 4.6 | Attachments | Text and images on both |
+| 4.7 | Side question | Both, without approvals; on Codex read-only and without MCP servers |
+| 4.7 | Agents, `spawn_agent` | Both (ADR 0026, 0031) |
+| 4.7 | Background commands | Both, with output and Stop (ADR 0026, 0029) |
+| 4.8 | Models and efforts | Per account (`account.list`). Claude's list is fixed in the code, Codex's comes from Codex. Another model or effort starts a new Claude process |
+| 4.8 | Limits, context | Per account, asked for when somebody looks (ADR 0033). Codex gives totals only |
+| 4.8 | Cost | Claude in dollars; Codex: unknown, tokens only |
+| 4.8 | Process pool | Claude: one process per chat or branch; Codex: one per account. Idle ones share 4096 MB for at most 3600 s |
 
 **How to read the marks.** **[V]** = verified: read in the installed CLI's own output, its official docs, or our code. **[U]** = unverified when this was written; the test is named (T1, T2...). No prompt had been sent to any model then, so **[V] means "documented or declared", not "seen running"**; §6 says which tests ran since.
 
@@ -28,7 +53,7 @@ Words used here: a **driver** is the code that talks to one CLI. An **account** 
 
 **Hard.**
 1. **Permissions mean different things.** Claude asks per tool. Codex and agy run commands inside a sandbox and ask mostly when a command must leave it. The same card, and the same "always allow", then carry more risk (§4.3).
-2. **Switching a chat to another driver loses detail.** We replay the history as plain text. Tool calls and attached files are not replayed today (§4.5).
+2. **Switching a chat to another driver loses detail.** We replay the history as plain text: tool calls as one line each, without their output, and attached text cut (§4.5).
 3. **The process pool assumes one process per chat.** Codex and agy hold many chats in one process, so killing the process to stop one chat would stop the others (§4.8).
 4. **`spawn_agent` "returns at once"** leaves a question: how does the parent get the answer? (§4.7)
 
@@ -151,25 +176,25 @@ The trait arrived with Codex: `Session` and `AnySession` in `drivers/mod.rs`, ev
 
 ### 4.1 Talking: text, thinking, tools, diffs
 
-**Streaming text.** *Today:* `parse_block_delta` (`drivers/claude/parser.rs:187`) becomes `assistant_delta`. *Change:* the new drivers send the same event. Protocol and UI: nothing.
+**Streaming text.** *Today:* `parse_block_delta` (`drivers/claude/parser.rs`) becomes `assistant_delta`. *Change:* the new drivers send the same event. Protocol and UI: nothing.
 
-**Thinking.** *Today:* not parsed; `CliEvent` (`drivers/claude/parser.rs:12`) has no thinking event. *Codex:* `item/reasoning/summaryTextDelta`, and raw `textDelta` where the model supports it. *agy:* `agent_thought_chunk`. *Change:* new event `thinking_delta`, and one collapsed row in the UI. If a driver sends none, there is no row.
+**Thinking.** *Today:* not parsed; `CliEvent` (`drivers/claude/parser.rs`) has no thinking event. *Codex:* `item/reasoning/summaryTextDelta`, and raw `textDelta` where the model supports it. *agy:* `agent_thought_chunk`. *Change:* new event `thinking_delta`, and one collapsed row in the UI. If a driver sends none, there is no row.
 
-**Tool rows.** *Today:* the UI recognises Claude's names ("Bash", "Edit"...) in `crates/clerse-ui/src/derive/items.rs:154-186`, `:410`, `:726` and `derive/windows.rs:587`. This is the main place where the UI is tied to Claude. *Codex:* typed items: `commandExecution`, `fileChange`, `mcpToolCall`, `webSearch`. *agy:* `tool_call` with a `kind` (read, edit, execute, search, fetch, other). *Change:* add `kind` to tool events and match on it; for old rows without it, derive it from the name. Unknown kinds use the existing plain row.
+**Tool rows.** *Today:* the UI recognises Claude's names ("Bash", "Edit"...) in `crates/clerse-ui/src/derive/items.rs` and `derive/windows.rs`. This is the main place where the UI is tied to Claude. *Codex:* typed items: `commandExecution`, `fileChange`, `mcpToolCall`, `webSearch`. *agy:* `tool_call` with a `kind` (read, edit, execute, search, fetch, other). *Change:* add `kind` to tool events and match on it; for old rows without it, derive it from the name. Unknown kinds use the existing plain row.
 
-**Diffs.** *Today:* `patch_hunks` (`drivers/claude/parser.rs:636`) reads Claude's ready-made hunks. *Codex:* a unified diff per file; one item may hold several files. *agy:* path, old text, new text; we compute the hunks. *Change:* each driver produces our `PatchHunk`, and one tool row must accept several files.
+**Diffs.** *Today:* `patch_hunks` (`drivers/claude/parser.rs`) reads Claude's ready-made hunks. *Codex:* a unified diff per file; one item may hold several files. *agy:* path, old text, new text; we compute the hunks. *Change:* each driver produces our `PatchHunk`, and one tool row must accept several files.
 
 **Command output while running.** Codex streams it (`item/commandExecution/outputDelta`). agy updates the tool call. Claude sends it at the end. *Change:* optional `tool_output` event; without it the row waits, as today.
 
 ### 4.2 Questions and plan
 
-**Questions to the user.** *Today:* `AskUserQuestion` arrives as a permission request (`is_interactive`, `control/permissions.rs:137`). *Codex:* `item/tool/requestUserInput`: 1-3 questions with options. It is experimental, and the switch for using it in normal mode is "under development", off [V: `codex features list`]. *agy:* `elicitation/create` forms, if we announce support at start. *Change:* a neutral `Question` ask. *Without it:* the agent asks in plain text and the user replies normally.
+**Questions to the user.** *Today:* `AskUserQuestion` arrives as a permission request (`is_interactive`, `control/permissions.rs`). *Codex:* `item/tool/requestUserInput`: 1-3 questions with options. It is experimental, and the switch for using it in normal mode is "under development", off [V: `codex features list`]. *agy:* `elicitation/create` forms, if we announce support at start. *Change:* a neutral `Question` ask. *Without it:* the agent asks in plain text and the user replies normally.
 
-**Plan checklist.** *Today:* built from TaskCreate and TaskUpdate (`features/plan.rs:22`). *Codex:* `turn/plan/updated` sends the whole list with the same three states. *agy:* ACP has a `plan` update that also sends the whole list; whether agy uses it is unknown [U, T7]. *Change:* the driver sends the whole list, and Claude's driver does its own merging. *Without it:* the plan box stays hidden.
+**Plan checklist.** *Today:* built from TaskCreate and TaskUpdate (`features/plan.rs`). *Codex:* `turn/plan/updated` sends the whole list with the same three states. *agy:* ACP has a `plan` update that also sends the whole list; whether agy uses it is unknown [U, T7]. *Change:* the driver sends the whole list, and Claude's driver does its own merging. *Without it:* the plan box stays hidden.
 
 ### 4.3 Permissions
 
-*Today:* every request goes through `on_request` (`control/permissions.rs:174`) and `respond` (`:303`). `allow_line` and `deny_line` (`:533`, `:541`) write Claude's own format. *Change for all:* move those two into the driver, so that the bridge only decides allow or deny.
+*Today:* every request goes through `on_request` (`control/permissions.rs`) and `respond`. `allow_line` and `deny_line` write Claude's own format. *Change for all:* move those two into the driver, so that the bridge only decides allow or deny.
 
 | Mode | Claude | Codex | agy |
 |---|---|---|---|
@@ -196,7 +221,7 @@ Details that matter:
 
 ### 4.5 History: retry, edit, branch, switch, clear, compact
 
-**Retry and edit.** *Today:* `resend_turn` (`drivers/claude/turn.rs:365`) makes a sibling and resumes at the parent's saved uuid. The new turn takes the old one's place in the window and `turn.restore` swaps them back (ADR 0024). *Codex:* `thread/fork` with `lastTurnId` or `beforeTurnId`. *agy:* `session/fork` with the vendor field `_meta.jetbrains.air.fork.messageId`, which cuts after the whole turn [V: changelog 1.5.28]. *Change:* store a neutral resume point per reply. *If the fork fails:* start fresh and replay from the DAG, as today. Files on disk are never rolled back by any of them.
+**Retry and edit.** *Today:* `resend_turn` (`execution/start.rs`) makes a sibling and resumes at the parent's saved uuid. The new turn takes the old one's place in the window and `turn.restore` swaps them back (ADR 0024). *Codex:* `thread/fork` with `lastTurnId` or `beforeTurnId`. *agy:* `session/fork` with the vendor field `_meta.jetbrains.air.fork.messageId`, which cuts after the whole turn [V: changelog 1.5.28]. *Change:* store a neutral resume point per reply. *If the fork fails:* start fresh and replay from the DAG, as today. Files on disk are never rolled back by any of them.
 
 **Branches.** Ours, with the same fork call. A turn still in progress cannot be the fork point on Codex [V]; agy: [U, T9].
 
@@ -210,7 +235,7 @@ Switching back later can resume the old native session, but it lacks the turns m
 
 ### 4.6 Input: commands, skills, MCP, instructions, files
 
-**Slash commands.** *Today:* the list comes from Claude's init line (`features/commands.rs:29`); the UI has fixed "native" and "terminal only" lists (`crates/clerse-ui/src/chat/slash.rs:22`). *agy:* `available_commands_update`. *Codex:* no list. *Change:* the fixed lists move behind the driver. Our own commands (`/clear`, `/model`, `/effort`, `/context`, `/usage`) work everywhere. For Codex, show ours, `/compact` and its skills.
+**Slash commands.** *Today:* the list comes from Claude's init line (`features/commands.rs`); the UI has fixed "native" and "terminal only" lists (`crates/clerse-ui/src/chat/slash.rs`). *agy:* `available_commands_update`. *Codex:* no list. *Change:* the fixed lists move behind the driver. Our own commands (`/clear`, `/model`, `/effort`, `/context`, `/usage`) work everywhere. For Codex, show ours, `/compact` and its skills.
 
 **Skills.** *Codex:* `skills/list`; a skill is sent as `$name` plus a skill input block. *agy:* reads `.agents/skills/`. *Change:* the driver turns `/name` into the native form. Skills in `.claude/skills/` are not shared automatically. Do not copy files for the user.
 
@@ -218,11 +243,11 @@ Switching back later can resume the old native session, but it lacks the turns m
 
 **Project instruction files.** Claude reads CLAUDE.md, and AGENTS.md only when there is no CLAUDE.md. Codex reads AGENTS.md; its `project_doc_fallback_filenames` setting can name CLAUDE.md; limit 32 KiB [V: [docs](https://learn.chatgpt.com/docs/agent-configuration/agents-md.md)]. agy reads AGENTS.md, GEMINI.md and `.agents/rules/` [V: [rules](https://antigravity.google/docs/rules)]. *Consequence:* **in a project with only CLAUDE.md, Codex and agy start without the project's rules.** *Change:* show a small notice in the chat. Best fix, by the user: put the rules in AGENTS.md and make CLAUDE.md import it.
 
-**Attachments.** *Today:* `user_content` (`drivers/claude/turn.rs:281`) builds text, image and PDF blocks. *Codex:* image by URL or local path; no PDF type. *agy:* images, PDF, audio, video. *Change:* the driver converts. For a PDF on Codex, pass the file path as text and say so on the chip. Notes and chain links are text we add: nothing changes.
+**Attachments.** *Today:* `user_content` (`drivers/claude/lines.rs`) builds text, image and PDF blocks. *Codex:* image by URL or local path; no PDF type. *agy:* images, PDF, audio, video. *Change:* the driver converts. For a PDF on Codex, pass the file path as text and say so on the chip. Notes and chain links are text we add: nothing changes.
 
 ### 4.7 Side work: btw, subagents, background shells
 
-**btw.** *Today:* a forked one-shot with no approvals (`features/btw.rs:33`, ADR 0007). *Codex:* `thread/fork` with `ephemeral: true`, sandbox `read-only`, approval `never`. *agy:* `session/fork`, and the daemon refuses every request; commands inside agy's sandbox could still run. *Change:* the driver offers "ask aside". Until T9 passes, agy uses text replay for btw.
+**btw.** *Today:* a forked one-shot with no approvals (`features/btw.rs`, ADR 0007). *Codex:* `thread/fork` with `ephemeral: true`, sandbox `read-only`, approval `never`. *agy:* `session/fork`, and the daemon refuses every request; commands inside agy's sandbox could still run. *Change:* the driver offers "ask aside". Until T9 passes, agy uses text replay for btw.
 
 **Native subagents** (the CLI starts its own). *Today:* each is an `Agent` record with a chat of its own, made of ordinary nodes (ADR 0026, `features/agents.rs`). *Claude:* `--forward-subagent-text` gives their task, text and thinking, whole messages only. *Codex:* a child is a thread of its own whose events reach our connection unasked, deltas too [V, T4]; its task does not. *agy:* the parent's tool row only, although their permission requests are forwarded. A driver tells them as `DriverEvent::Agent`. *Without it:* the record and an empty reply. Permission cards say which agent asks.
 
@@ -247,23 +272,23 @@ Use the **MCP server for all three**: one piece of code, and no experimental fea
 
 ### 4.8 Model, usage, cost, titles, resume, pool
 
-**Model and effort picker.** *Today:* the model is a free string (`check_model`, `drivers/claude/turn.rs:303`); effort is a fixed list (`crates/clerse-protocol/src/records.rs:576`). *Codex:* `model/list` gives models with their effort levels. *agy:* session options `model` and `thought_level`. *Change:* an entry = driver + account + model + its efforts, as the artifact draws it. Effort becomes a string chosen from the model's list: the Codex catalogue already has `ultra` and `persistent` [V: `codex debug models --bundled`]. The artifact's four levels for Codex and agy are sample data. If the list cannot be read, show the last saved one.
+**Model and effort picker.** *Today:* the model is a free string (`check_model`, `execution/start.rs`); effort is a fixed list (`crates/clerse-protocol/src/records.rs`). *Codex:* `model/list` gives models with their effort levels. *agy:* session options `model` and `thought_level`. *Change:* an entry = driver + account + model + its efforts, as the artifact draws it. Effort becomes a string chosen from the model's list: the Codex catalogue already has `ultra` and `persistent` [V: `codex debug models --bundled`]. The artifact's four levels for Codex and agy are sample data. If the list cannot be read, show the last saved one.
 
-**Usage limits.** *Today:* `features/usage.rs:33` stores one record under `usage.claude`. *Codex:* `account/rateLimits/read` and `updated`; percent 0-100, reset time in **seconds**; ours is 0-1 and milliseconds. *agy:* `agy usage --json`, with weekly and 5-hour limits per model group; it sends no push, so read it after a turn. *Change:* one record per account with a list of named windows. If missing, show "no data", never 0 %.
+**Usage limits.** *Today:* `features/usage.rs` stores one record under `usage.claude`. *Codex:* `account/rateLimits/read` and `updated`; percent 0-100, reset time in **seconds**; ours is 0-1 and milliseconds. *agy:* `agy usage --json`, with weekly and 5-hour limits per model group; it sends no push, so read it after a turn. *Change:* one record per account with a list of named windows. If missing, show "no data", never 0 %.
 
 **Cost.** *Codex:* tokens only. *Change:* cost becomes "unknown" (null) instead of 0, so that totals are not silently wrong. Show tokens for those chats. On a subscription, dollars are an estimate anyway.
 
-**Context meter.** *Today:* `features/context.rs:31` asks Claude for categories. *Codex:* `thread/tokenUsage/updated`, with the window size. *agy:* `usage_update` with used and size. *Change:* categories become optional, and the popup then shows one bar.
+**Context meter.** *Today:* `features/context.rs` asks Claude for categories. *Codex:* `thread/tokenUsage/updated`, with the window size. *agy:* `usage_update` with used and size. *Change:* categories become optional, and the popup then shows one bar.
 
-**Session titles.** Ours, cut from the first message (`features/chat.rs:727`). Nothing changes; ignore the CLIs' titles. "Describe" is a one-shot on the chat's own driver.
+**Session titles.** Ours, cut from the first message (`features/chat.rs`). Nothing changes; ignore the CLIs' titles. "Describe" is a one-shot on the chat's own driver.
 
 **Resume after a crash.** The DAG survives; each driver resumes by saved id. If the id is gone, replay. A turn that was running is marked interrupted, as today. Read the saved history from our DAG, not from `session/load`, which would send it all again.
 
 **Errors.** Codex sends typed errors (limit reached, overloaded, context full, signed out). Map them to our end reasons. For "signed out", show the command to run in a terminal. Clerse never handles a login.
 
-**Process pool.** *Today:* one parked process per chat (`Key`, `execution/pool.rs:36`), up to 3, for 600 s. *Change:* the pool counts *connections* for Codex and agy: one process per account, closed when no chat used it for the idle time. Memory per process: [U, T11]. A crash of a shared process ends several turns at once, and each chat must say so. If that hurts, agy has `--process-per-session`.
+**Process pool.** *Today:* one parked process per chat (`Key`, `execution/pool.rs`), up to 3, for 600 s. *Change:* the pool counts *connections* for Codex and agy: one process per account, closed when no chat used it for the idle time. Memory per process: [U, T11]. A crash of a shared process ends several turns at once, and each chat must say so. If that hurts, agy has `--process-per-session`.
 
-**Environment.** `scrub_env` (`drivers/claude/command.rs:238`) removes Claude's keys. Each driver needs its own list so that the user's own login is used: Codex `OPENAI_API_KEY`, `CODEX_ACCESS_TOKEN`; agy `GEMINI_API_KEY`, `GOOGLE_API_KEY` [names seen in docs or binary; full lists U]. The daemon sets `CLAUDE_CONFIG_DIR` or `CODEX_HOME` from the account and never opens those folders.
+**Environment.** `scrub_env` (`drivers/process.rs`) removes Claude's keys. Each driver needs its own list so that the user's own login is used: Codex `OPENAI_API_KEY`, `CODEX_ACCESS_TOKEN`; agy `GEMINI_API_KEY`, `GOOGLE_API_KEY` [names seen in docs or binary; full lists U]. The daemon sets `CLAUDE_CONFIG_DIR` or `CODEX_HOME` from the account and never opens those folders.
 
 ## 5. Protocol and database changes
 
@@ -333,10 +358,12 @@ Use an empty git repo at `/tmp/drv`. Replace `TID` / `SID` with the id from the 
 
 ## 7. Decisions for the owner
 
+Built as recommended, unless the row says otherwise: 1, 3, 4, 6, 7, 8 (ADR 0023, 0025, 0029, 0031), 10, 12. Row 11: thinking is received and kept, the row is not drawn yet.
+
 | # | Question | Recommendation |
 |---|---|---|
 | 1 | Codex or agy first? | Codex (§1), after T4 passes |
-| 2 | Does a switched chat stay in the same window? | Yes, with a thin divider line "now on Codex" |
+| 2 | Does a switched chat stay in the same window? | Yes, with a thin divider line "now on Codex" (built without the line) |
 | 3 | Modes: is ADR 0023 (Auto and Bypass only) final for all drivers? | Yes; it is also the simplest mapping |
 | 4 | Codex Auto: you approve sandbox exits, or a second model does? | You do |
 | 5 | Bypass on agy: leave out, or an ADR for the banned flag? | Leave out at first |

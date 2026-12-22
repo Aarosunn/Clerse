@@ -557,6 +557,44 @@ mod tests {
         }
     }
 
+    /// It started in the foreground. In the CLI's schema; nobody has recorded it.
+    #[test]
+    fn a_task_that_is_moved_to_the_background_is_told_as_started_there_once() {
+        for (kind, is_shell) in [("local_bash", true), ("local_agent", false)] {
+            let mut c = Chat::new(&[]);
+            c.send("two");
+            c.says(init());
+            c.says(
+                json!({"type": "system", "subtype": "task_started", "task_id": "m",
+                "tool_use_id": "toolu_2", "is_backgrounded": false, "task_type": kind,
+                "description": "Build"}),
+            );
+            let started = |c: &mut Chat| -> Vec<_> {
+                (c.told().into_iter())
+                    .filter_map(|e| match e {
+                        DriverEvent::Background(BackgroundLine::Started { task, shell }) => {
+                            Some((task, shell))
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            };
+            assert!(started(&mut c).is_empty(), "the reply waits for it");
+            let moved = json!({"type": "system", "subtype": "task_updated", "task_id": "m",
+                "patch": {"is_backgrounded": true}});
+            c.says(moved.clone());
+            c.says(moved);
+            let shell = is_shell.then(|| ("toolu_2".to_owned(), "Build".to_owned()));
+            assert_eq!(started(&mut c), [("m".to_owned(), shell)]);
+            assert_eq!(c.talk.agents_open(), !is_shell);
+            c.says(result(None));
+            c.told();
+            c.ends("m");
+            let ends = |e: &DriverEvent| matches!(e, DriverEvent::Background(BackgroundLine::Ended { task, .. }) if task == "m");
+            assert_eq!(c.told().iter().filter(|e| ends(e)).count(), 1);
+        }
+    }
+
     /// The one in the background waits for it, and so works on (`TurnAgents::works_on`).
     #[test]
     fn what_an_agent_of_a_background_agent_asks_can_be_answered_after_the_turn() {

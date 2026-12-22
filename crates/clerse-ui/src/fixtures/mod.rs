@@ -196,6 +196,8 @@ pub const DEV: &[&str] = &[
     "canvas-shell-ask",
     // F9: that chat as one of Codex's, from Bypass to Auto while two of them run.
     "canvas-shell-rights",
+    // D5: a chat that Codex goes on with, not all of it told, and then Claude again.
+    "canvas-other-agent",
     // C19u: canvas-1 whose chats show the description row: the main chat's empty and being
     // written (main.rs opens its field), one chat has the owner's text, one Claude's.
     "canvas-description",
@@ -286,6 +288,8 @@ pub const MENU: &[&str] = &[
     "hub-settings-usage-folded",
     "hub-settings-usage-empty",
     "hub-settings-usage-accounts",
+    "hub-settings-add-account",
+    "hub-settings-rename-account",
     // Cost (H7d): 30-day Claude spend and empty state.
     "hub-settings-cost",
     "hub-settings-cost-empty",
@@ -463,6 +467,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-agents-any-model" => sides::scene(&sides::any_model()),
         "canvas-shell-tabs" | "canvas-shell-ask" => sides::scene(&shells::model()),
         "canvas-shell-rights" => sides::scene(&shells::old_rights()),
+        "canvas-other-agent" => sides::scene(&sides::other_agent()),
         "canvas-tiles" => canvas_tiles(Tiles::Plain).0,
         "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting).0,
         "canvas-codex-ask" => canvas_tiles(Tiles::Ask).0,
