@@ -894,7 +894,8 @@ pub fn pushed(
         .collect()
 }
 
-/// `layout` with sections `new` stored, each in the place of the one its chat had.
+/// `layout` with sections `new` stored, each in the place of the one its chat had. Their cards are
+/// in no other section from then on.
 pub fn store(layout: &CanvasLayout, new: &[SectionLayout]) -> CanvasLayout {
     let mut out = layout.clone();
     for s in new {
@@ -903,6 +904,8 @@ pub fn store(layout: &CanvasLayout, new: &[SectionLayout]) -> CanvasLayout {
             None => out.sections.push(s.clone()),
         }
     }
+    let new: Vec<NodeId> = new.iter().map(|s| s.root).collect();
+    out.one_place(&new);
     out
 }
 

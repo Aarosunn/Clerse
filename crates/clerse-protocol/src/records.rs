@@ -527,6 +527,22 @@ pub struct CanvasLayout {
     pub sections: Vec<SectionLayout>,
 }
 
+impl CanvasLayout {
+    /// Each View has its card in one section: of several that list it, the sections of chats
+    /// `first` keep it, else the first one does.
+    pub fn one_place(&mut self, first: &[NodeId]) {
+        let mut order: Vec<&mut SectionLayout> = self.sections.iter_mut().collect();
+        order.sort_by_key(|s| !first.contains(&s.root));
+        let mut taken = std::collections::HashSet::new();
+        for s in order {
+            for w in &mut s.windows {
+                w.cards.retain(|c| !taken.contains(c));
+            }
+            taken.extend(s.windows.iter().flat_map(|w| w.cards.iter().copied()));
+        }
+    }
+}
+
 /// A chat's section: the box on the canvas that tiles the chat, its open branches, its agents and
 /// shells windows and its Views windows. Two split trees side by side: the left column with the
 /// chat on top ([`SectionLayout::col`]) and the tiles right of it ([`SectionLayout::tree`]).
