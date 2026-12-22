@@ -48,7 +48,7 @@ wait_ui '.typing == null' || fail "Esc did not leave the composer"
 wait_still
 line=$(ui_names "/tool-$chat0-[0-9]+-0\$" | head -1)
 [ -n "$line" ] || fail "no line of the first command: $(ui_names "^$w0/")"
-until_ok 10 reads "$line" 'running .. background' || fail "the command's line does not say that it runs"
+until_ok $patience reads "$line" 'running .. background' || fail "the command's line does not say that it runs"
 open_fan() { pointer_hover $(at "$w0" 0 0.5 -16 0) && wait_for radial-shells; }
 open_fan || fail "fan: no Shells button left of the chat"
 wait_rest radial-shells
@@ -57,36 +57,36 @@ shot fan
 click_on radial-shells
 wait_for side-row-1 || fail "the Shells button did not open the list of two"
 wait_still
-reads side-panel '2 running' || fail "the list does not say \"2 running\""
+until_ok $patience reads side-panel '2 running' || fail "the list does not say \"2 running\""
 shot list
 
 # A row opens the shell's window: what it wrote, then what it writes. Stop ends it; nothing else is stopped.
 click_on side-row-0
 shell_win() { ui_jq -r '.windows[] | select(.kind == "Shell") | .mark'; }
 one_shell_win() { [ "$(shell_win | wc -l)" = 1 ]; }
-until_ok 5 one_shell_win || fail "the row did not open one window: $(ui_jq -c .windows)"
+until_ok $patience one_shell_win || fail "the row did not open one window: $(ui_jq -c .windows)"
 sw=$(shell_win)
 wait_still
-until_ok 10 reads "$sw" 'said by b[1l]' || fail "the window does not show what the command wrote"
+until_ok $patience reads "$sw" 'said by b[1l]' || fail "the window does not show what the command wrote"
 printf 'second line arrives\n' >>"$live_work/tasks/b1.output"
-until_ok 10 reads "$sw" 'second line arrives' || fail "the window does not show what the command wrote since"
+until_ok $patience reads "$sw" 'second line arrives' || fail "the window does not show what the command wrote since"
 shot window
 click_on "$sw/shell-stop"
-until_ok 10 shell_is "$s1" stopped || fail "Stop did not end the shell: $(shells)"
+until_ok $patience shell_is "$s1" stopped || fail "Stop did not end the shell: $(shells)"
 shell_is "$s2" running || fail "Stop ended the other shell too: $(shells)"
 wait_gone "$sw/shell-stop" || fail "Stop still shows on a shell that was stopped"
-until_ok 10 reads "$sw" 'stopped' || fail "the window does not say that the shell was stopped"
+until_ok $patience reads "$sw" 'stopped' || fail "the window does not say that the shell was stopped"
 shot stopped
 click_on side-close
 wait_gone side-panel || fail "the x did not close the list"
 click_on "$sw/win-close-frame-${sw#win-}"
 no_shell_win() { [ -z "$(shell_win)" ]; }
-until_ok 5 no_shell_win || fail "the x did not close the shell's window"
+until_ok $patience no_shell_win || fail "the x did not close the shell's window"
 wait_still
 
 # The other one ends by itself: a quiet line offers to tell Claude. Once: the answer comes, the message is not drawn.
 echo 0 >"$live_work/tasks/b2.tmp" && mv "$live_work/tasks/b2.tmp" "$live_work/tasks/b2.end"
-until_ok 10 shell_is "$s2" done || fail "the second shell did not end by itself: $(shells)"
+until_ok $patience shell_is "$s2" done || fail "the second shell did not end by itself: $(shells)"
 wait_for "tell-$s2" 10 || fail "no \"Tell Claude\" for the shell that ended by itself"
 [ -z "$(ui_names "tell-$s1\$")" ] || fail "\"Tell Claude\" for the shell the user stopped"
 wait_still
@@ -123,7 +123,7 @@ wait_still
 keys u
 wait_for question-sheet || fail "u did not ask about the running shell"
 shot question
-reads question-sheet '1 command still runs' || fail "the question does not say how many run"
+until_ok $patience reads question-sheet '1 command still runs' || fail "the question does not say how many run"
 has_branch() { nodes_ok "any(.[]; .id == $branch1)"; }
 keys -k Escape
 wait_gone question-sheet || fail "Esc did not close the question"
@@ -132,16 +132,16 @@ keys u
 wait_for question-sheet || fail "u did not ask a second time"
 click_on question-sheet/shells-leave
 branch_gone() { ! has_branch; }
-until_ok 10 branch_gone || fail "\"leave them running\" did not delete the branch: $(nodes)"
+until_ok $patience branch_gone || fail "\"leave them running\" did not delete the branch: $(nodes)"
 third_runs || fail "deleting the branch stopped its shell: $(q shell.running '{}')"
 [ "$(last_reply)" = "$reply1" ] || fail "more than the branch was deleted: $(nodes)"
 wait_gone question-sheet || fail "the question stayed after its answer"
 wait_still
 click_on rail-Settings
 wait_for "settings-shell-$s3" || fail "Settings, Daemon does not list the shell of the deleted branch"
-until_ok 5 reads "settings-shell-$s3" 'branch was deleted' || fail "Settings does not say that its branch is gone"
+until_ok $patience reads "settings-shell-$s3" 'branch was deleted' || fail "Settings does not say that its branch is gone"
 shot settings
 click_on "settings-shell-stop-$s3"
 none_runs() { [ "$(q shell.running '{}')" = "[]" ]; }
-until_ok 10 none_runs || fail "Stop in Settings did not end the shell: $(q shell.running '{}')"
+until_ok $patience none_runs || fail "Stop in Settings did not end the shell: $(q shell.running '{}')"
 wait_gone "settings-shell-$s3" || fail "Settings still lists the stopped shell"
