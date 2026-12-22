@@ -794,3 +794,62 @@ fn the_agents_fixture_opens_with_its_list_in_sight(cx: &mut TestAppContext) {
     let left: f32 = row.left().into();
     assert!(left >= canvas.x, "{row:?} in {canvas:?}");
 }
+
+/// UX page `winDrag` on `.bw-head`: a tab holds the whole window, the shown one and a hidden one.
+/// The release of the drag shows no other tab.
+#[gpui::test]
+fn an_agents_window_is_moved_by_any_of_its_tabs(cx: &mut TestAppContext) {
+    let agents = vec![agent(10, 2, "Reader"), agent(11, 2, "Writer")];
+    let (wb, cx) = open_with(agents, cx);
+    wb.update(cx, |t, cx| t.open_all_sides(CHAT, cx));
+    settle(&wb, cx);
+    let shown = tabs(&wb, cx, CHAT).unwrap().1;
+    let win = side_win(SideKind::Agents, shown);
+    let x = |id: WinId, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            t.scene.windows.iter().find(|w| w.id == id).unwrap().rect.x
+        })
+    };
+    let (m, left) = (Modifiers::default(), MouseButton::Left);
+    for (tab, right) in [("agent-tab-10", true), ("agent-tab-11", false)] {
+        // Onto the far side of the branch, then of what is left of it.
+        let to = wb.read_with(cx, |t, _| {
+            let r = t.scene.windows.iter().find(|w| w.id == 3).unwrap().rect;
+            let (c, k) = (t.camera, if right { 0.85 } else { 0.15 });
+            point(
+                px(c.pan.x + (r.x + r.w * k) * c.zoom),
+                px(c.pan.y + (r.y + r.h / 2.) * c.zoom),
+            )
+        });
+        let from = cx.debug_bounds(tab).unwrap().center();
+        cx.simulate_mouse_down(from, left, m);
+        cx.simulate_mouse_move(from + point(px(3.), px(0.)), left, m);
+        assert!(!wb.read_with(cx, |t, _| t.in_hand()), "3 px are a click");
+        for k in 1..=6 {
+            cx.simulate_mouse_move(from + (to - from) * (k as f32 / 6.), left, m);
+            draw(cx);
+        }
+        assert!(wb.read_with(cx, |t, _| t.in_hand()), "{tab}");
+        cx.simulate_mouse_up(to, left, m);
+        settle(&wb, cx);
+        assert_eq!(x(win, cx) > x(3, cx), right, "{tab}");
+        assert_eq!(tabs(&wb, cx, CHAT).unwrap().1, shown);
+        wb.update(cx, |t, _| t.carrying = None);
+    }
+}
+
+/// UX page `syncBr`: the crumb's last word is the window with the colour.
+#[gpui::test]
+fn the_crumb_names_the_selected_agent(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
+    let last = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.scene.crumb.last().unwrap().text.clone())
+    };
+    assert_eq!(last(cx), "main");
+    wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+    settle(&wb, cx);
+    assert_eq!(last(cx), "Reader");
+    wb.update(cx, |t, cx| t.click_window(1, None, cx));
+    settle(&wb, cx);
+    assert_eq!(last(cx), "main");
+}

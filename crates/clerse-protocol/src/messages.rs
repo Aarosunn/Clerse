@@ -372,7 +372,8 @@ pub enum Call {
     /// → [`Account`](crate::Account): one more login of a CLI. `config_dir` (absolute) is the
     /// CLI's own settings folder for it: the user signs in there with the CLI itself. `bin`: a
     /// path or a name on `PATH`. `bad_request`: an unknown driver, an empty or too long name, a
-    /// relative folder; `already_exists`: another account of that driver has the folder.
+    /// folder that is relative or has a `..`; `already_exists`: another account of that driver has
+    /// the folder (without one: the CLI's default folder).
     #[serde(rename = "account.add")]
     AccountAdd {
         driver: Driver,
@@ -383,8 +384,9 @@ pub enum Call {
         config_dir: Option<String>,
     },
     /// → [`Account`](crate::Account). Sets what is given; `""` clears `bin` or `config_dir` (the
-    /// default again). A running turn is not touched; the next one starts a new process. Errors
-    /// as `account.add`, and `not_found`.
+    /// default again). A running turn is not touched; the next one starts a new process. Another
+    /// folder is another login: the account's limits are forgotten. Errors as `account.add`, and
+    /// `not_found`.
     #[serde(rename = "account.update")]
     AccountUpdate {
         account_id: AccountId,

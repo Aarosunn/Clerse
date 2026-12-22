@@ -58,6 +58,7 @@ async fn accounts_are_listed_added_and_changed_and_survive_a_restart() {
     };
     assert_eq!(accounts.len(), 2, "an unsubscribed client hears of it");
 
+    let home = directories::BaseDirs::new().unwrap().home_dir().to_owned();
     // Refused, and nothing is stored.
     for (params, code) in [
         (json!({"driver": "claude", "name": "  "}), "bad_request"),
@@ -71,9 +72,27 @@ async fn accounts_are_listed_added_and_changed_and_survive_a_restart() {
             "bad_request",
         ),
         (
+            json!({"driver": "claude", "name": "X", "config_dir": "~/.claude-2"}),
+            "bad_request",
+        ),
+        (
+            json!({"driver": "claude", "name": "X", "config_dir": format!("{folder}/../claude-2")}),
+            "bad_request",
+        ),
+        (
             json!({"driver": "claude", "name": "X", "config_dir": folder}),
             "already_exists",
         ),
+        (
+            json!({"driver": "claude", "name": "X", "config_dir": format!("{folder}/./")}),
+            "already_exists",
+        ),
+        // Account 1 again, under its folder's name and without one.
+        (
+            json!({"driver": "claude", "name": "X", "config_dir": home.join(".claude")}),
+            "already_exists",
+        ),
+        (json!({"driver": "claude", "name": "X"}), "already_exists"),
     ] {
         let e = c.try_call("account.add", params.clone()).await.unwrap_err();
         assert_eq!(e.0, code, "{params}");
@@ -97,6 +116,25 @@ async fn accounts_are_listed_added_and_changed_and_survive_a_restart() {
     let mut c = env.client().await;
     let all = c.call("account.list", json!({})).await;
     assert_eq!(all[1], changed);
+}
+
+#[tokio::test]
+async fn a_new_folder_forgets_the_old_logins_limits() {
+    let env = Env::new("model_fable_turn").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.turn(root, "hi").await;
+    let limits = c.call("usage.limits", json!({})).await;
+    assert_eq!(limits[0]["account_id"], 1, "{limits}");
+    let folder = env.dir.path().join("other").to_string_lossy().into_owned();
+
+    c.call("account.update", json!({"account_id": 1, "name": "Mine"}))
+        .await;
+    assert_eq!(c.call("usage.limits", json!({})).await, limits);
+    let moved = json!({"account_id": 1, "config_dir": format!("{folder}/")});
+    let moved = c.call("account.update", moved).await;
+    assert_eq!(moved["config_dir"], folder, "one spelling is stored");
+    assert_eq!(c.call("usage.limits", json!({})).await, json!([]));
 }
 
 #[tokio::test]

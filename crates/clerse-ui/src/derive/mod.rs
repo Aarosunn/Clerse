@@ -986,10 +986,13 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let chat = (d.scene.windows.iter())
             .find(|c| w.kind == WinKind::Thread && c.kind == WinKind::Thread && c.id == root)
             .unwrap_or(w);
-        d.scene.crumb.push(crumb(&chat.title, false, true));
-        d.scene
-            .crumb
-            .push(crumb(w.branch.as_deref().unwrap_or_default(), true, false));
+        // An agent's or shell's window with the colour is what is selected: its name stands there.
+        let side = (d.scene.windows.iter())
+            .find(|w| w.side.head.as_ref().is_some_and(|h| h.lit))
+            .map(|w| w.title.as_str());
+        let last = side.or(w.branch.as_deref()).unwrap_or_default();
+        let named = [crumb(&chat.title, false, true), crumb(last, true, false)];
+        d.scene.crumb.extend(named);
     } else if let Some(s) = model.selected {
         // Folded sections hide their windows, but the selected chat's breadcrumb stays visible
         // (UX `canvas-tiles-folded`: `clerse / <chat title> / main`).
