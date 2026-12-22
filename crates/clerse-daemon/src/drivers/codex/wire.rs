@@ -8,10 +8,11 @@
 //! that it could not be read, and then the ask can only be denied.
 
 use super::command::path_text;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::PathBuf;
 
 /// Reads any JSON value; one that does not fit `T` becomes `T::default()`.
@@ -86,6 +87,8 @@ pub enum Incoming {
     },
     /// Of the account, not of a thread.
     RateLimits(RateLimits),
+    /// Codex waits for an answer to something we could not read.
+    Unreadable(RequestId),
     /// Known not to matter, unknown, or broken.
     Ignored,
 }
@@ -106,7 +109,7 @@ struct Envelope {
 
 pub fn parse_line(line: &[u8]) -> Incoming {
     let Ok(m) = serde_json::from_slice::<Envelope>(line) else {
-        return Incoming::Ignored;
+        return unread_request(line).map_or(Incoming::Ignored, Incoming::Unreadable);
     };
     match (m.id, m.method) {
         (Some(id), Some(method)) => Incoming::Request {
@@ -120,6 +123,41 @@ pub fn parse_line(line: &[u8]) -> Incoming {
         (None, Some(method)) => notification(&method, m.params).unwrap_or(Incoming::Ignored),
         (None, None) => Incoming::Ignored,
     }
+}
+
+/// The id of a request in a line that cannot be read as a whole: cut off, or nested too deep.
+/// Codex writes the id before the long part (recorded: `method`, `id`, `params`).
+pub(super) fn unread_request(line: &[u8]) -> Option<RequestId> {
+    #[derive(Default)]
+    struct Head {
+        method: bool,
+        id: Option<RequestId>,
+    }
+    impl<'de> Visitor<'de> for &mut Head {
+        type Value = ();
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a message")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut fields: A) -> Result<(), A::Error> {
+            while let Some(name) = fields.next_key::<String>()? {
+                match name.as_str() {
+                    "id" => self.id = fields.next_value()?,
+                    name => {
+                        self.method |= name == "method";
+                        // Skips any depth.
+                        fields.next_value::<IgnoredAny>()?;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+    let mut head = Head::default();
+    // An error only says where the readable part ends; what came before it counts.
+    let _ = serde_json::Deserializer::from_slice(line).deserialize_map(&mut head);
+    head.id.filter(|_| head.method)
 }
 
 /// What happened in a thread.
@@ -309,6 +347,14 @@ pub struct TurnError {
     pub additional_details: Option<String>,
 }
 
+impl Turn {
+    /// Is this the end of the turn `running`? An id we cannot read (empty) is taken for it: a
+    /// chat must never go on "working" for that.
+    pub fn ends(&self, running: &str) -> bool {
+        self.id == running || self.id.is_empty() || running.is_empty()
+    }
+}
+
 /// One step of a turn. `id` is the call's id; asks and deltas name it.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(
@@ -425,9 +471,10 @@ pub enum Item {
 #[serde(rename_all = "camelCase")]
 pub enum AgentActivity {
     Started,
+    /// Its parent wrote to it, so it works again.
+    Interacted,
     Completed,
     Interrupted,
-    /// Includes `interacted`: the parent wrote to it.
     #[default]
     Other,
 }

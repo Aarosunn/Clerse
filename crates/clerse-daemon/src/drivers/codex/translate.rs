@@ -8,12 +8,12 @@
 //! - an ask that does not show all it would allow says so ([`Ask::can_allow`]);
 //! - a subagent is a thread of its own: its events come wrapped in [`Event::Child`].
 
-use super::connection::{Message, Routed};
+use super::connection::{AskNumber, Message, Routed};
 use super::diff::{FilePatch, asked_patches, file_patches};
 use super::wire::{
     AgentActivity, CommandAction, CommandAskKind, FileChange, InputOption, InputQuestion, Item,
-    PlanStep, RateLimits, RequestId, ServerRequest, Shown, Status, ThreadEvent, TokenUsage, Tokens,
-    Turn, TurnError,
+    PlanStep, RateLimits, ServerRequest, Shown, Status, ThreadEvent, TokenUsage, Tokens, Turn,
+    TurnError,
 };
 use crate::drivers::claude::truncate;
 use serde_json::{Value, json};
@@ -53,6 +53,8 @@ pub enum Event {
     Warning(String),
     /// The turn goes on: Codex tries the request again by itself.
     Retrying(Failure),
+    /// A subagent works. Can come again for the same one: its parent wrote to it. After a chat was
+    /// reopened, a child's events can also come without it.
     ChildStart {
         child_id: String,
         name: String,
@@ -122,7 +124,7 @@ pub enum ToolOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum AskId {
     /// Answered through `Connection::answer`.
-    Request(RequestId),
+    Request(AskNumber),
     /// A question in a message: the user's next message is the answer.
     Message(String),
 }
@@ -236,18 +238,9 @@ pub fn limit_windows(limits: &RateLimits) -> impl Iterator<Item = LimitWindow> +
         })
 }
 
-/// Terminals an interrupted turn left running (Codex stops the turn, not its commands).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Leftovers {
-    pub thread_id: String,
-    /// The `processId`s Codex gave them.
-    pub terminals: Vec<String>,
-}
-
 pub struct Translator {
     root: String,
     threads: HashMap<String, Thread>,
-    leftovers: Vec<Leftovers>,
 }
 
 impl Translator {
@@ -255,7 +248,6 @@ impl Translator {
         Self {
             root: thread_id.into(),
             threads: HashMap::new(),
-            leftovers: Vec::new(),
         }
     }
 
@@ -268,14 +260,9 @@ impl Translator {
         }
         let thread = self.threads.get_mut(&thread_id).expect("just inserted");
         match message {
-            Message::Ask(id, request) => thread.ask(id, request, out),
+            Message::Ask(ask, request) => thread.ask(ask, request, out),
+            Message::AskGone(ask) => thread.ask_gone(ask, out),
             Message::Event(event) => thread.event(event, out),
-        }
-        if !thread.leftover_terminals.is_empty() {
-            self.leftovers.push(Leftovers {
-                thread_id: thread_id.clone(),
-                terminals: std::mem::take(&mut thread.leftover_terminals),
-            });
         }
         if thread_id != self.root {
             for event in out.range_mut(from..) {
@@ -287,17 +274,12 @@ impl Translator {
             }
         }
     }
-
-    /// What the messages so far ask the caller to stop; empty after the call.
-    pub fn take_leftovers(&mut self) -> Vec<Leftovers> {
-        std::mem::take(&mut self.leftovers)
-    }
 }
 
 struct OpenTool {
     id: String,
-    /// A command's terminal.
-    terminal: Option<String>,
+    /// It can outlive the turn.
+    command: bool,
     /// An edit's files: Codex's ask for it does not repeat them.
     changes: Vec<FileChange>,
 }
@@ -312,11 +294,11 @@ struct Thread {
     streamed: Vec<String>,
     /// The thought being streamed: its item, whether it is the summary, its paragraph.
     thought: Option<(String, bool, i64)>,
-    asks: Vec<RequestId>,
+    /// Unanswered asks, with the tool call each is about.
+    asks: Vec<(AskNumber, Option<String>)>,
     /// Token count of the thread when the turn began, and now.
     base: Option<Tokens>,
     total: Option<Tokens>,
-    leftover_terminals: Vec<String>,
 }
 
 impl Thread {
@@ -359,10 +341,8 @@ impl Thread {
                     out.push_back(Event::Retrying(failure(error)));
                 }
             }
-            ThreadEvent::RequestResolved(id) => {
-                self.asks.retain(|a| *a != id);
-                out.push_back(Event::AskGone(AskId::Request(id)));
-            }
+            // The connection knows which ask it was, and sends `Message::AskGone`.
+            ThreadEvent::RequestResolved(_) => {}
             ThreadEvent::Warning(message) => out.push_back(Event::Warning(message)),
             ThreadEvent::ModelRerouted { to } => out.push_back(Event::Model(to)),
         }
@@ -370,16 +350,15 @@ impl Thread {
 
     fn turn_end(&mut self, turn: Turn, out: &mut VecDeque<Event>) {
         // The end of a turn that is not the running one says nothing about the running one.
-        if self.turn.as_ref().is_some_and(|now| *now != turn.id) {
+        if self.turn.as_ref().is_some_and(|now| !turn.ends(now)) {
             return;
         }
         self.turn = None;
         let interrupted = turn.status == Status::Interrupted;
         for tool in std::mem::take(&mut self.open) {
-            let running = tool.terminal.is_some() && !interrupted;
-            if interrupted {
-                self.leftover_terminals.extend(tool.terminal);
-            }
+            // One that still waits for the user has not begun.
+            let waits = (self.asks.iter()).any(|(_, about)| about.as_ref() == Some(&tool.id));
+            let running = tool.command && !waits && !interrupted;
             self.closed.push(tool.id.clone());
             out.push_back(Event::ToolEnd(ToolEnd {
                 id: tool.id,
@@ -394,7 +373,7 @@ impl Thread {
             }));
         }
         let gone = self.asks.drain(..);
-        out.extend(gone.map(|id| Event::AskGone(AskId::Request(id))));
+        out.extend(gone.map(|(ask, _)| Event::AskGone(AskId::Request(ask))));
         self.streamed.clear();
         self.thought = None;
 
@@ -516,11 +495,13 @@ impl Thread {
                 agent_path,
                 model,
             } => match kind {
-                AgentActivity::Started => out.push_back(Event::ChildStart {
-                    child_id,
-                    name: agent_path.rsplit('/').next().unwrap_or("").to_owned(),
-                    model,
-                }),
+                AgentActivity::Started | AgentActivity::Interacted => {
+                    out.push_back(Event::ChildStart {
+                        child_id,
+                        name: agent_path.rsplit('/').next().unwrap_or("").to_owned(),
+                        model,
+                    })
+                }
                 AgentActivity::Completed | AgentActivity::Interrupted => {
                     out.push_back(Event::ChildEnd {
                         child_id,
@@ -549,7 +530,12 @@ impl Thread {
         out.push_back(Event::ToolEnd(tool_end(open, item)));
     }
 
-    fn ask(&mut self, id: RequestId, request: ServerRequest, out: &mut VecDeque<Event>) {
+    fn ask_gone(&mut self, ask: AskNumber, out: &mut VecDeque<Event>) {
+        self.asks.retain(|(a, _)| *a != ask);
+        out.push_back(Event::AskGone(AskId::Request(ask)));
+    }
+
+    fn ask(&mut self, ask: AskNumber, request: ServerRequest, out: &mut VecDeque<Event>) {
         let mut can_allow = request.can_allow();
         let (tool_id, what) = match request {
             ServerRequest::Command(a) => (
@@ -603,9 +589,9 @@ impl Thread {
             // Has no thread, so the connection has already refused it.
             ServerRequest::Unsupported { .. } => return,
         };
-        self.asks.push(id.clone());
+        self.asks.push((ask, tool_id.clone()));
         out.push_back(Event::Ask(Ask {
-            id: AskId::Request(id),
+            id: AskId::Request(ask),
             tool_id,
             can_allow,
             what,
@@ -639,18 +625,15 @@ fn message_question(id: String, questions: Vec<super::wire::AsyncQuestion>) -> A
 
 /// The row of a tool item; `None` for items that are not tools.
 fn tool_start(item: &Item) -> Option<(ToolStart, OpenTool)> {
-    let mut terminal = None;
     let mut edits: &[FileChange] = &[];
     let (id, kind, name, input) = match item {
         Item::CommandExecution {
             id,
             command,
             cwd,
-            process_id,
             command_actions,
             ..
         } => {
-            terminal = process_id.clone();
             let mut input = json!({ "command": command, "cwd": cwd });
             if let [action] = &command_actions[..] {
                 input["script"] = json!(action.command);
@@ -676,7 +659,7 @@ fn tool_start(item: &Item) -> Option<(ToolStart, OpenTool)> {
                 input: arguments.clone(),
                 files: Vec::new(),
             };
-            return Some((start, open_tool(id, None, &[])));
+            return Some((start, open_tool(item, id, &[])));
         }
         Item::CollabAgentToolCall {
             id, tool, prompt, ..
@@ -709,13 +692,13 @@ fn tool_start(item: &Item) -> Option<(ToolStart, OpenTool)> {
         input,
         files: file_patches(edits),
     };
-    Some((start, open_tool(id, terminal, edits)))
+    Some((start, open_tool(item, id, edits)))
 }
 
-fn open_tool(id: &str, terminal: Option<String>, changes: &[FileChange]) -> OpenTool {
+fn open_tool(item: &Item, id: &str, changes: &[FileChange]) -> OpenTool {
     OpenTool {
         id: id.to_owned(),
-        terminal,
+        command: matches!(item, Item::CommandExecution { .. }),
         changes: changes.to_vec(),
     }
 }
