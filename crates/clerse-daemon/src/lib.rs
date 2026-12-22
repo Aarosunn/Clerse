@@ -758,11 +758,11 @@ pub async fn run(config: Config) -> io::Result<()> {
 
 /// What an event carries that has a row of its own: (the object, its field). Logged as well, every
 /// change of a reply would keep all of the reply so far once more, and every click on a View its
-/// picture.
+/// picture or file.
 const STORED_ELSEWHERE: [(&str, &str); 8] = [
     ("/node", "content"),
     ("/aside", "content"),
-    ("/view/item", "data"),
+    ("/view", "item"),
     ("/view", "call"),
     ("", "text"),
     ("", "input"),
