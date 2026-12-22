@@ -269,6 +269,7 @@ impl Workbench {
                 if let Some(n) = last.and_then(|c| l.node_of_item.get(&c).copied()) {
                     l.model.select(Some(n));
                     l.dirty = true;
+                    self.clicked = true;
                     cx.notify();
                 }
             }
@@ -283,8 +284,8 @@ impl Workbench {
     }
 
     /// Window `w` follows its tail again: the selection followed a turn that just started onto
-    /// its reply. Stopped, as for any turn, by the user scrolling the window or by the next
-    /// `scroll_to` (j/k, a click on a message).
+    /// its reply. Stopped, as for any turn, by the user scrolling the window or by a `scroll_to`
+    /// (j/k, a jump) that leaves its end.
     pub(crate) fn follow_tail(&mut self, w: WinId, cx: &mut Context<Self>) {
         if let Some(e) = self.windows.get(&w) {
             e.update(cx, |t, _| t.follow_tail = true);

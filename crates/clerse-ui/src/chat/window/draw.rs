@@ -142,6 +142,7 @@ impl ThreadWindow {
             window.request_animation_frame();
         }
 
+        self.follow_tail |= self.at_tail.take();
         // Follow the tail: applied during this frame's layout, so no frame lags behind.
         // To a card's start the list scrolls itself (`thread_list`).
         if self.follow_tail && self.first_card().is_none() {

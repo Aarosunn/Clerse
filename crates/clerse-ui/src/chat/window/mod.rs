@@ -350,6 +350,8 @@ pub struct ThreadWindow {
     list: RefCell<list::ThreadList>,
     /// The item the next draw scrolls to: the list's child it becomes is known only then.
     scroll_to: Cell<Option<usize>>,
+    /// That scroll ended at the tail: the next draw follows it again.
+    at_tail: Cell<bool>,
     /// The decoded picture of an image card, kept while its bytes are the same `Arc`: gpui keys
     /// its image cache by a hash of the bytes, which a rebuild per frame would recompute.
     image: RefCell<Option<Picture>>,
@@ -552,7 +554,7 @@ impl ThreadWindow {
         }
     }
     /// The user has scrolled to offset `y`: near the end the window follows its tail from now on.
-    pub(super) fn user_scrolled(&mut self, y: gpui::Pixels) {
+    pub(crate) fn user_scrolled(&mut self, y: gpui::Pixels) {
         let max = self.scroll.max_offset().height;
         self.follow_tail = near_end(y, max, self.follow_slack());
         self.card_first = false;
@@ -565,7 +567,8 @@ impl ThreadWindow {
         let shown = self.follow_tail && self.card_first;
         shown.then(|| items.iter().position(is_card)).flatten()
     }
-    /// Scroll item `i` into view; the window stops following its tail.
+    /// Scroll item `i` into view; the window stops following its tail, unless that is where the
+    /// item is.
     pub fn scroll_to_item(&mut self, i: usize) {
         self.follow_tail = false;
         self.scroll_to.set(Some(i));
@@ -651,6 +654,7 @@ impl ThreadWindow {
             window_h: 0.,
             list: Default::default(),
             scroll_to: Cell::new(None),
+            at_tail: Cell::new(false),
             image: Default::default(),
             note: None,
             step_input: None,

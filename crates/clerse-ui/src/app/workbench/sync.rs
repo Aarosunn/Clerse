@@ -290,6 +290,7 @@ impl Workbench {
             l.model.followed = None;
         }
         self.cursor = d.cursor;
+        let clicked = std::mem::take(&mut self.clicked);
         // The selection following a turn onto its reply marks nothing (only j / k does).
         if followed {
             self.cursor_shown = false;
@@ -333,7 +334,7 @@ impl Workbench {
         {
             if followed {
                 self.follow_tail(w, cx);
-            } else {
+            } else if !clicked {
                 self.scroll_to(w, i, cx);
             }
         }
