@@ -194,30 +194,10 @@ impl Model {
         }
     }
 
-    /// Each text goes to the box of its own window ([`Self::returned`]); an edit is an armed edit
-    /// again, as after any refusal, while the box has room for one.
+    /// None of these was sent.
     pub(super) fn give_back(&mut self, calls: Vec<Call>) {
         for call in calls {
-            match call {
-                Call::TurnSend {
-                    node_id,
-                    prompt,
-                    attachments,
-                    ..
-                } => {
-                    if !self.unanswer(node_id, &prompt) {
-                        self.returned.push((node_id, prompt));
-                    }
-                    self.attachments.extend(attachments);
-                }
-                Call::TurnResend {
-                    node_id,
-                    prompt: Some(prompt),
-                } if self.resend.is_some() || !self.prompt.text.is_empty() => {
-                    self.returned.push((node_id, prompt));
-                }
-                other => self.on_send_failed(&other),
-            }
+            self.on_send_failed(&call);
         }
     }
 }

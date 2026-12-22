@@ -161,22 +161,39 @@ impl Model {
                 node_id, prompt, ..
             } if self.unanswer(*node_id, prompt) => {}
             Call::TurnSend {
+                node_id,
                 prompt,
                 attachments,
                 ..
-            } => self.back_in_box(prompt, attachments.clone()),
+            } => self.returned.push((
+                *node_id,
+                Message {
+                    text: prompt.clone(),
+                    files: attachments.clone(),
+                },
+            )),
             // The btw panel (or the composer, if no panel asked it) takes it back:
             // `btw::return_refused_ask`. Never straight into the chat's composer.
             Call::AsideAsk { node_id, prompt } => {
                 self.refused_ask = Some((*node_id, prompt.clone()));
             }
             // An edit the daemon refused (`busy`) or never got stays an edit: the next Enter must
-            // resend it, not send it as a follow-up at the end of the thread.
+            // resend it, not send it as a follow-up at the end of the thread. Only one at a time, and
+            // only in its own chat's box: else its text waits there like any other.
+            Call::TurnResend {
+                node_id,
+                prompt: Some(prompt),
+            } if self.resend.is_some()
+                || !self.prompt.text.is_empty()
+                || !(self.live_selected()).is_some_and(|s| self.same_window(s, *node_id)) =>
+            {
+                self.returned.push((*node_id, prompt.as_str().into()));
+            }
             Call::TurnResend {
                 node_id,
                 prompt: Some(prompt),
             } => {
-                self.restore_prompt(prompt);
+                self.prompt.set(prompt);
                 self.resend = Some(*node_id);
                 self.enter_mode(Mode::Insert);
             }
@@ -197,26 +214,16 @@ impl Model {
         }
     }
 
-    /// The message of an empty project goes back into the box: its chat was not made, or nobody
-    /// knows.
+    /// The message of an empty project goes back into the box, when that project is open: its chat
+    /// was not made, or nobody knows.
     fn first_message_back(&mut self) {
-        if let Some(m) = self.first_message.take() {
-            self.back_in_box(&m.prompt, m.attachments);
-        }
-    }
-
-    /// A message that was not sent, with its attachments, each unless the user has newer ones.
-    fn back_in_box(&mut self, prompt: &str, attachments: Vec<AttachmentInput>) {
-        self.restore_prompt(prompt);
-        if self.attachments.is_empty() {
-            self.attachments = attachments;
-        }
-    }
-
-    /// Put a refused prompt back, unless the user already typed a newer draft.
-    pub fn restore_prompt(&mut self, prompt: &str) {
-        if self.prompt.text.is_empty() {
-            self.prompt.set(prompt);
+        self.first_returned.extend(self.first_message.take());
+        let here = |m: &mut picked_mode::FirstMessage| Some(m.project) == self.project;
+        let back: Vec<_> = self.first_returned.extract_if(.., here).collect();
+        for m in back {
+            self.prompt
+                .set(&Message::in_front(&m.prompt, &self.prompt.text));
+            self.attachments.splice(0..0, m.attachments);
         }
     }
 
@@ -409,6 +416,9 @@ impl Model {
         self.nodes_of = Some(project_id);
         self.reorder();
         self.first_mode_moves();
+        if self.first_message.is_none() {
+            self.first_message_back();
+        }
         self.read_agents(project_id);
         let mut calls = vec![];
         if let Some(n) = self.select_after_load.take() {

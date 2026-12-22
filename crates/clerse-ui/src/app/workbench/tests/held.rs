@@ -32,7 +32,7 @@ fn done() -> Event {
 }
 
 fn held(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
-    wb.read_with(cx, |t, _| t.queue.paragraphs(1).to_vec())
+    wb.read_with(cx, |t, _| t.queue.paragraphs(1))
 }
 
 #[gpui::test]
@@ -231,7 +231,7 @@ fn a_closed_chat_does_not_send_its_held_text(cx: &mut TestAppContext) {
     turn_ends(&wb, cx, done());
     assert_eq!(sent(&wb, cx), vec![]);
     assert!(held(&wb, cx).is_empty());
-    let kept = wb.read_with(cx, |t, _| t.drafts.get(&1).cloned());
+    let kept = wb.read_with(cx, |t, _| t.drafts.get(&1).map(|d| d.text.clone()));
     assert!(
         kept.as_deref() == Some("held") || box_text(&wb, cx) == "held",
         "{kept:?}"
@@ -495,4 +495,162 @@ fn a_held_message_waits_while_another_workspace_is_open(cx: &mut TestAppContext)
         "{calls:?}"
     );
     assert!(held(&wb, cx).is_empty());
+}
+
+/// A chat beside [`busy_live`]'s: 10 asks, 11 answers.
+fn second_chat(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for (id, parent, role) in [(10, None, Role::User), (11, Some(10), Role::Assistant)] {
+            let node = node(id, parent, role);
+            l.model.apply(Event::NodeCreated { node });
+        }
+        l.dirty = true;
+    });
+    draw(cx);
+}
+
+/// Goes to the chat of `node`, its text box open.
+fn go_to(wb: &Entity<Workbench>, cx: &mut VisualTestContext, node: i64) {
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| l.model.select(Some(node)))
+    });
+    draw(cx);
+}
+
+fn answer(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    call: &Call,
+    result: Result<serde_json::Value, clerse_protocol::ErrorCode>,
+) {
+    let result = result.map_err(|code| clerse_protocol::RpcError::new(code, "no"));
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let next = l.model.on_response(call, result);
+            l.send_all(next);
+        })
+    });
+    draw(cx);
+}
+
+fn turns(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+    let mut calls = sent(wb, cx);
+    calls.retain(|c| matches!(c, Call::TurnSend { .. }));
+    calls
+}
+
+fn attach(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str) {
+    let a = clerse_protocol::AttachmentInput {
+        kind: clerse_protocol::AttachmentKind::File,
+        name: name.into(),
+        media_type: None,
+        data: name.into(),
+    };
+    wb.update_in(cx, |t, w, cx| t.with_live(w, cx, |l| l.model.attach(a)));
+    draw(cx);
+}
+
+/// The names of the files over the text box, and of those a turn carries.
+fn files(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
+    wb.read_with(cx, |t, _| {
+        (t.live_ref().unwrap().model.attachments.iter())
+            .map(|a| a.name.clone())
+            .collect()
+    })
+}
+
+fn files_of(turn: &Call) -> Vec<&str> {
+    let Call::TurnSend { attachments, .. } = turn else {
+        panic!("{turn:?}")
+    };
+    attachments.iter().map(|a| a.name.as_str()).collect()
+}
+
+/// REV2 D3: a held message the daemon refuses goes to the box of its own chat, in front of what is
+/// typed there, with its files; not to the chat that is selected by now.
+#[gpui::test]
+fn a_refused_held_message_goes_back_to_its_own_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    second_chat(&wb, cx);
+    attach(&wb, cx, "a.rs");
+    cx.simulate_input("delete the old files");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("typed in A");
+    go_to(&wb, cx, 11);
+    cx.simulate_input("typed in B");
+    turn_ends(&wb, cx, done());
+    let turn = turns(&wb, cx).remove(0);
+    answer(&wb, cx, &turn, Err(clerse_protocol::ErrorCode::Busy));
+    assert_eq!(box_text(&wb, cx), "typed in B");
+    assert!(files(&wb, cx).is_empty());
+    go_to(&wb, cx, 2);
+    assert_eq!(box_text(&wb, cx), "delete the old files\n\ntyped in A");
+    assert_eq!(files(&wb, cx), ["a.rs"]);
+}
+
+/// The same while its workspace is not even open: it waits for it.
+#[gpui::test]
+fn a_refused_message_of_another_workspace_waits_for_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("go on");
+    cx.simulate_keystrokes("enter");
+    let turn = turns(&wb, cx).remove(0);
+    let open = |cx: &mut VisualTestContext, project_id, nodes: serde_json::Value| {
+        wb.update(cx, |t, _| {
+            drop(t.live_mut().unwrap().model.open_project(project_id))
+        });
+        answer(&wb, cx, &Call::NodeList { project_id }, Ok(nodes));
+    };
+    let mut other = node(20, None, Role::User);
+    other.project_id = 2;
+    open(cx, 2, json!([other]));
+    answer(&wb, cx, &turn, Err(clerse_protocol::ErrorCode::Busy));
+    assert_eq!(box_text(&wb, cx), "");
+    let there = [node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
+    open(cx, 1, json!(there));
+    assert_eq!(box_text(&wb, cx), "go on");
+}
+
+/// REV2 D3: a refused edit was kept where nobody saw it when something was typed meanwhile, and the
+/// next Enter sent the draft in the edited message's place.
+#[gpui::test]
+fn a_refused_edit_over_a_draft_is_text_and_no_edit(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("typed");
+    let edit = Call::TurnResend {
+        node_id: 1,
+        prompt: Some("edited".into()),
+    };
+    answer(&wb, cx, &edit, Err(clerse_protocol::ErrorCode::Busy));
+    assert_eq!(box_text(&wb, cx), "edited\n\ntyped");
+    let armed = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.resend);
+    assert_eq!(armed, None);
+}
+
+/// REV2 D15: the files go with the message they were put on.
+#[gpui::test]
+fn files_go_with_their_message_and_stay_with_their_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    second_chat(&wb, cx);
+    attach(&wb, cx, "a.rs");
+    cx.simulate_input("why does this look wrong?");
+    cx.simulate_keystrokes("enter");
+    assert!(files(&wb, cx).is_empty(), "held with its message");
+    turn_ends(&wb, cx, done());
+    let turn = turns(&wb, cx).remove(0);
+    assert_eq!(files_of(&turn), ["a.rs"]);
+    // Put on in this chat, not sent: another chat does not get it.
+    attach(&wb, cx, "b.rs");
+    go_to(&wb, cx, 11);
+    assert!(files(&wb, cx).is_empty());
+    assert!(wb.read_with(cx, |t, _| t.controls.chips.is_empty()));
+    cx.simulate_input("hello");
+    cx.simulate_keystrokes("enter");
+    assert!(files_of(&turns(&wb, cx).remove(0)).is_empty());
+    go_to(&wb, cx, 2);
+    assert_eq!(files(&wb, cx), ["b.rs"]);
+    assert_eq!(wb.read_with(cx, |t, _| t.controls.chips.len()), 1);
 }

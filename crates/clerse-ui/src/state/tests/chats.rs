@@ -14,9 +14,13 @@ fn chips_ride_the_next_send_and_come_back_when_it_fails() {
     };
     assert_eq!(attachments, &vec![att("b.rs")]);
     assert!(m.attachments.is_empty(), "taken by the send");
-    // The daemon refused: prompt and chips are back for another try.
+    // The daemon refused: prompt and chips go back for another try.
     m.on_send_failed(&calls[0]);
-    assert_eq!((m.prompt.text.as_str(), m.attachments.len()), ("hi", 1));
+    let back = Message {
+        text: "hi".into(),
+        files: vec![att("b.rs")],
+    };
+    assert_eq!(m.returned, [(5, back)]);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Key and wheel routing into the model and the views.
 
 use super::*;
+use crate::chat::queue::Message;
 
 /// The window is under the width where the Hub's sidebar shows icons unless the user opens it
 /// (the reducer's `MenuState::narrow`; the view decides the same from the same width).
@@ -212,10 +213,18 @@ impl Workbench {
         if let Some(text) = l.model.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
-        if !l.model.prompt.text.is_empty() && input.read(cx).text().is_empty() {
+        // A description to edit does not go over a draft.
+        if !l.model.prompt.text.is_empty()
+            && (input.read(cx).text().is_empty() || l.model.desc_armed.is_none())
+        {
             let text = l.model.prompt.take();
+            let typed = input.read(cx).text().to_string();
+            if !typed.is_empty() {
+                // A refused edit in front of a newer draft: the two together are no edit.
+                l.model.resend = None;
+            }
             input.update(cx, |i, cx| {
-                i.fill(text);
+                i.fill(Message::in_front(&text, &typed));
                 cx.notify();
             });
         }
