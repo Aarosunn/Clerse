@@ -85,6 +85,7 @@ Do not build until asked; keep the seam.
 - Agent-to-agent and chat-to-chat messages (a chat's own agents answer it once, ADR 0031): the `events` table takes any kind.
 - Plugin host: new protocol methods only; nothing reserved.
 - Other clients (Quickshell/C++, web) and a Windows transport: the socket protocol is the only contract.
+- Thinking in the chat: the daemon sends and keeps it, the app does not draw it.
 - Terminal, Read mode (cut, in git history), messaging a subagent, a branch line following a scrolled-away message, the Hub's Files and Columns views, fallback tool row, long-output tail, plan approval card, plan auto-update.
 
 ## 10. Rules for Claude accounts
