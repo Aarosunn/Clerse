@@ -70,14 +70,16 @@ impl Model {
         // An automatic one is given back as such, or the daemon would never better it: cleared
         // first, since an agent's never replaces the owner's.
         let undo = if was.is_some_and(|c| c.title_by == Some(Agent)) && !old.is_empty() {
-            vec![title(String::new(), old_tab, Owner), title(old, None, Agent)]
+            vec![
+                title(String::new(), old_tab, Owner),
+                title(old, None, Agent),
+            ]
         } else {
             vec![title(old, old_tab, Owner)]
         };
         let redo = vec![title(name, tab, Owner)];
         if let Some(s) = self.surface() {
-            self.undo
-                .push(s, Entry::new(label, undo, redo.clone()));
+            self.undo.push(s, Entry::new(label, undo, redo.clone()));
         }
         redo
     }

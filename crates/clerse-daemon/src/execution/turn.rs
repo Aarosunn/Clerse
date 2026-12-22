@@ -283,7 +283,10 @@ impl Turn {
                 return vec![];
             }
         };
-        let all = prompt.attachments.iter().chain(linked.iter().map(|(_, a)| a));
+        let all = prompt
+            .attachments
+            .iter()
+            .chain(linked.iter().map(|(_, a)| a));
         match check_attachments(all) {
             Ok(_) => {
                 for (view, a) in linked {

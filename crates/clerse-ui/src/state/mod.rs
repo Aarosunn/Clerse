@@ -13,8 +13,8 @@ use clerse_protocol::{
     Account, AccountUsage, AllowRule, Aside, AsideId, AttachmentId, AttachmentInput, Call,
     CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event,
     FolderAnswered, Inbox, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
-    PlanTask, Project, ProjectId, Role, RpcError, Thinking, ToolCall, ToolKind, ToolPermission,
-    SectionLayout, TurnOptions, TurnStarted, preorder,
+    PlanTask, Project, ProjectId, Role, RpcError, SectionLayout, Thinking, ToolCall, ToolKind,
+    ToolPermission, TurnOptions, TurnStarted, preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
