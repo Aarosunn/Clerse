@@ -16,19 +16,19 @@ Research and proposal of 2026-12-21: what must change so that a chat can run on 
 | 4.1 | Tool rows, diffs | Every tool call has a `kind` and the UI draws by it; an edit can hold several files |
 | 4.1 | Live command output | Codex; Claude sends it at the end |
 | 4.2 | Questions, plan | Both. A Codex question in normal mode ends the turn; the answer is the next message |
-| 4.3 | Permissions | Auto and Bypass only (ADR 0023). Codex Auto = sandbox, and you get a card when something has to leave it (ADR 0029). "Always allow" is per CLI |
+| 4.3 | Permissions | Auto and Bypass only; Bypass holds for the CLI it was picked for (ADR 0023). Codex Auto = sandbox, and you get a card when something has to leave it (ADR 0029). "Always allow" is per CLI |
 | 4.4 | Stop | The CLI's own stop; the process is killed only if it does not answer (Claude 3 s, Codex 6 s) |
 | 4.4 | Steer | Not offered. Used once: to pass on the words of a deny to Codex |
 | 4.5 | Retry, edit, branch | A fork at the right point; if that fails, the history as text |
-| 4.5 | Another account in a chat | The history as text, at most 300,000 bytes, with one line per tool call |
+| 4.5 | Another account in a chat | The history as text, at most 300,000 bytes, with one line per tool call. The chat says how many older messages did not fit |
 | 4.5 | `/compact` | Claude: sent as text. Codex: its own call |
 | 4.6 | Slash commands, skills | Claude's own list. Codex: only Clerse's commands and `/compact`; its skills are not listed |
 | 4.6 | Instruction files | No notice when a folder has only `CLAUDE.md` and the chat runs on Codex |
 | 4.6 | Attachments | Text and images on both |
-| 4.7 | Side question | Both, without approvals; on Codex read-only and without MCP servers |
+| 4.7 | Side question | Both, without approvals, on the account of the newest message; on Codex read-only and without MCP servers |
 | 4.7 | Agents, `spawn_agent` | Both (ADR 0026, 0031) |
 | 4.7 | Background commands | Both, with output and Stop (ADR 0026, 0029) |
-| 4.8 | Models and efforts | Per account (`account.list`). Claude's list is fixed in the code, Codex's comes from Codex. Another model or effort starts a new Claude process |
+| 4.8 | Models and efforts | Per account (`account.list`). Both come from the CLI: Claude is asked when somebody looks (ADR 0025), Codex says them once a chat opens. Another model or effort starts a new Claude process |
 | 4.8 | Limits, context | Per account, asked for when somebody looks (ADR 0033). Codex gives totals only |
 | 4.8 | Cost | Claude in dollars; Codex: unknown, tokens only |
 | 4.8 | Process pool | Claude: one process per chat or branch; Codex: one per account. Idle ones share 4096 MB for at most 3600 s |
