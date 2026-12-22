@@ -281,17 +281,7 @@ impl ThreadWindow {
                     .children(self.to_end())
                     .children(full.then(|| self.plan_overlay(items)).flatten()),
             )
-            // The messages run on under the box's branch tab, up to the box itself.
-            .children(foot.map(|f| {
-                match full {
-                    true => div()
-                        .relative()
-                        .mt(u(-COMPOSER_TAB_H))
-                        .child(f)
-                        .into_any_element(),
-                    false => f,
-                }
-            }))
+            .children(foot)
             .into_any_element()
     }
 }
