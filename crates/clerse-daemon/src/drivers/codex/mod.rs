@@ -4,7 +4,9 @@
 //! `command` builds the process (environment, version) · `wire` is the message types ·
 //! `connection` owns the process and routes messages by thread · `translate` turns one thread's
 //! messages into neutral events (`docs/spec/DRIVERS.md` §3), with `diff` for its patches ·
-//! `session` joins the two for one chat · `shared` gives the chats of one login the same process.
+//! `session` joins the two for one chat · `shared` gives the chats of one login the same process ·
+//! `chat` is what the daemon's turns use, with `asks` for what the user is asked and `images` for
+//! what goes to Codex as a file.
 //!
 //! Rules that must hold:
 //! - Every ask has a number of our own, unique in the daemon, tied to its thread and process.
@@ -14,13 +16,17 @@
 //!   (`Ask::can_allow`) and not sent (`Session::answer`), whoever asks for it.
 //! - The access of a chat is what we asked for, checked in Codex's own words before anything is
 //!   sent, or there is no chat (`Error::OtherRights`). A new thread is opened read-only and gets its
-//!   access after that (`Open::request` says why).
+//!   access after that (`Open::request` says why). Which access that is, only `chat::access` says.
 //! - A turn that nobody follows is stopped: its chat closed, or it is a subagent's and its parent's
 //!   turn is over.
 //! - Stop ends every command the turn started, approved ones too, and nothing else (older commands
 //!   of the thread go only if Codex cannot end single ones).
 //! - That cleanup is the connection's, and does not depend on anybody reading events. What it could
 //!   not end is told to the chat (`Event::StillRunning`).
+//! - A Stop ends one chat's turn. The process is killed only if it did not answer the Stop
+//!   (`chat::CodexSession::kill`), and then its other chats say why they ended.
+//! - A chat goes on in its open thread, or in a fork cut at the turn it goes on from; never by
+//!   `thread/resume`. If Codex refuses the fork, a new thread gets the history as text, once.
 //!
 //! Not proven, because only a real Codex can show it:
 //! - that it takes our error reply as a refusal;
@@ -35,7 +41,10 @@
 //! - that commands end with the process, and that a resumed thread sends refused asks again;
 //! - that the folder stays unmarked after the first message of a widened thread, and that edits work
 //!   in it without an ask (nothing was sent when that was tried);
-//! - that MCP tools cannot act in an `Access::Aside` thread;
+//! - that `enabled: false` for a server, and `apps` and `plugins` off, leave a side question's thread
+//!   without MCP tools (`Connection::servers_on` looks, and refuses the thread if not), and what
+//!   `mcpServerStatus/list` says of a server that is off;
+//! - how Codex refuses a fork of a thread it does not have (we take any refusal);
 //! - that a `turn/start` without a reply in time does not run later: do not blindly send it again.
 //!
 //! Wire format checked against 0.179.0-alpha.5.1: recordings and pinned schema in
@@ -45,15 +54,23 @@
 
 use clerse_protocol::{Capabilities, PermissionMode};
 
-pub mod command;
-pub mod connection;
+mod asks;
+mod chat;
+pub(crate) mod command;
+mod connection;
 mod diff;
-pub mod session;
-pub mod shared;
+mod images;
+#[cfg(test)]
+mod process_tests;
+mod session;
+pub(crate) mod shared;
 #[cfg(test)]
 mod tests;
-pub mod translate;
-pub mod wire;
+mod translate;
+mod wire;
+
+pub(crate) use chat::CodexSession;
+pub(crate) use images::remove_old_images;
 
 /// What Clerse gets out of Codex.
 pub(crate) fn capabilities() -> Capabilities {

@@ -39,7 +39,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | BENCH scripts for the first benchmark | written, dry runs only | L8, `.runs/tmp/BENCH/README.md` | no real frame time yet. **22 Dec about 21:00: trial build, then `prepare.sh <main>`** (two full release builds, up to 90 min each; must end before 01:50). Night command in the README (sets the performance profile and puts the old one back). Two patches to look at: `tools-120hz.patch`, `wheel.patch` |
 | FEEL tools and checklist for phase V | ready | `.runs/tmp/FEEL/` | `compare.py` (names a late, slow, linear or wrong move), `record-app.sh <action>` (81 of 160 actions have a line, 71 to write), `CHECKLIST.md` (156 behaviours in 5 packages split by file). Seen: the chat's tab is 28 px too wide. Needs from the UI map: `opacity`, unclipped `bounds`, `cam`. Timings only with a release build in the quiet window |
 | P4a branches, daemon half | merged 02:18 | L9, folder target-L6 (link target-L9) | xhigh review on claude2 after 06:12; hotspots `end_with`, `begin_turn`, `restore_attempt` (turn.rs), `delete_branch`, `stop_turns`, `answer_or_spawn`. For P4b: the UI must use `Node::is_branch`, `is_chat`, `toward_chat`, else archiving a first-message branch answers `bad_request`. For F2: `claim_turn` gives a `TurnSlot` guard, end turns through `end_with`. Known: the cost report counts a first-message branch as its own chat |
-| P4b branches, UI half (4-9) | commit 4 (`758e84c4`, one branch rule; P9 may start) in the gate as L9; 5-9 in work, L1, session | needs P4a, P1 | one real run needed: can the CLI fork a chat while it runs; from P1: dragging the counter on the chat's own line opens the first folded branch, ctrl-dragging your message makes a new branch (artifact; main does neither) |
+| P4b branches, UI half (4-9) | commit 4 (`758e84c4`, one branch rule; P9 may start) on main 04:01; 5 and 6 (`ae526ddc`) in the gate as L6; 7-9 in work, L1, session | needs P4a, P1 | one real run needed: can the CLI fork a chat while it runs; from P1: dragging the counter on the chat's own line opens the first folded branch, ctrl-dragging your message makes a new branch (artifact; main does neither) |
 | P5a tab row, tab state (commits 1-2 of `V-P5.md`) | build | L7, session | prompt ready |
 | P5b agent windows (3-7) | todo | needs P1, P7a, F1 | the row stores Claude agents' conversations (`--forward-subagent-text`) |
 | P6 shells | todo | daemon half needs F1, F2; UI half needs P5 | one real Haiku run first: interrupt of a self-started turn, a failing shell, a shell ending inside a turn |
@@ -178,6 +178,18 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - `dev/fixtures/tapes/fork.ndjson` is older than `branch_head`: its branch replays as part of the chat. Re-record it with the other tapes.
 - 03:46: this account is at 91% of its 5-hour window (renews 05:20). Nothing new starts before that; D1 (L7) and P4b (L1) go on and commit what is green.
+
+- 04:01: hidden reply's line in full screen fixed and on main; E2E reruns `attempts`. D1 part E (`ddc2c08c`) in the gate as L9; when it is on main the orchestrator runs turns 1 and 2 of `.runs/tmp/D1/REAL.md` through `real-codex`; part F in work on L7.
+- Codex security review (claude2, xhigh) must cover D1 part E too: hotspots `access()`, `send`, `open_thread`, `trusted_folders`, `withdraw`.
+
+- 04:10: D1 part E on main. Real Codex, turns 1, 2 and 4 of REAL.md (3 turns, 6 processes used of 40 / 60): an edit in the folder runs with no card; a command outside it is stopped by the sandbox; when Codex asks to leave the sandbox a card without Allow appears, Deny arrives, nothing is written; no folder was newly trusted; 9 models known. Open: 3 (image), 5 (mode change), 6 to 9 (after part F). Script: `.runs/tmp/D1/real.py <daemon>`, `ASK=1` for the ask.
+- A command the sandbox stops shows no card by itself: the model decides whether to ask.
+- In the gate: L6 (P4b 5 and 6), L11 behind it (D1 part F, `4e1d8cda`). In work: P4b 7 to 9 (L1), D1 part G (L7), E2E rows (L3). This account was at 96% at 04:10: if the session stops, go on from here at 05:20.
+
+- 04:12: D1 part G done (`cb040e09`), in the gate as L7, behind L11. Then real turns 10 and 12 of REAL.md BEFORE any other btw on Codex (are the user's servers really off?), then 3, 5 to 9, 11, 13. Security review must cover `turn_servers_off`, `servers_on`, `deaf`.
+- For the owner: the wording of the Hard rules in `CLAUDE.md` for Codex (which binary, which variables are removed, what Bypass means) is ready in `.runs/tmp/D1/CLAUDE.md.patch` and NOT applied: hard rules change only by the owner. Its layout and env lines go with row C.
+
+- 04:16: L6 (P4b 5, 6) and L11 (D1 F) on main. Real Codex turns 10 to 12 done with part G's daemon (9 of 40 turns, 17 of 60 processes): with the owner's own config a normal thread has 124 server and app tools, a side question 0; asked for a file it writes nothing. Left to it: Codex's own web search and image tool (for the security review: is that right for a side question?). A server given with `-c` on Codex's command line makes a btw fail ("invalid transport"): Clerse never does that. Open of REAL.md: 3, 5, 6 to 9, 13.
 
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear

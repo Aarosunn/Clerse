@@ -10,17 +10,22 @@
 //! error, which we expect Codex to take as a refusal.
 //!
 //! A turn that nobody follows is stopped here: its chat closed, or the turn of its parent is over.
-//! Then Codex may unload the thread. A thread that opens with other rights than asked for is given
-//! up before anything is sent to it.
+//! Then Codex may unload the thread. A thread that opens with other rights than asked for, or marks
+//! a folder as trusted in the user's Codex config, is given up before anything is sent to it. A Codex
+//! that does not serve `config/read` cannot be asked for the latter: its threads open without that
+//! check, and the log says so once per process.
+//!
+//! The sandbox holds Codex's commands, not the tools of MCP servers. So a side question gets a thread
+//! with every such server turned off, and none at all if Codex still names a tool of one.
 //!
 //! Codex stops a turn, not its commands. The reader keeps the commands of each running turn, and
 //! ends them when it sees that the turn was interrupted: nobody has to read events for that. The
 //! chat is told which ones may run on ([`Message::StillRunning`]).
 
-use super::command::Launch;
+use super::command::{Launch, path_text};
 use super::translate::{DEFAULT_LIMIT, LimitWindow, limit_windows};
 use super::wire::{
-    Answer, Incoming, Input, Item, Model, Open, Opened, RateLimits, RequestId, Rights,
+    Access, Answer, Incoming, Input, Item, Model, Open, Opened, RateLimits, RequestId, Rights,
     ServerRequest, Status, ThreadEvent, ThreadOptions, Turn, TurnStart, parse_line, parse_unread,
     same_turn,
 };
@@ -28,9 +33,9 @@ use crate::drivers::rpc::inbox::{Inbox, Slot, inbox};
 use crate::drivers::rpc::link::{Link, Peer, Running, start};
 use crate::drivers::rpc::message::REFUSED;
 use serde::Deserialize;
-use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard};
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard, Once};
 use tokio::runtime::Handle;
 use tokio::sync::{oneshot, watch};
 use tokio::time::timeout;
@@ -244,6 +249,8 @@ struct Shared {
     link: Link,
     state: Mutex<State>,
     windows: watch::Sender<Vec<LimitWindow>>,
+    /// Done when the log says that Codex does not tell which folders it trusts.
+    unchecked: Once,
     /// A chat can be dropped where there is none.
     runtime: Handle,
 }
@@ -270,6 +277,7 @@ impl Connection {
     }
 
     /// Ends the process: closes its stdin, then kills what is left after [`Limits::stop`].
+    #[allow(dead_code)] // The tests end a process in order with it.
     pub async fn close(self) {
         self.process.close().await;
     }
@@ -292,13 +300,22 @@ impl Connection {
     /// Opens a thread. Its messages, and those of its subagents, go to the returned
     /// [`ThreadEvents`] from the first one on.
     ///
-    /// [`Error::OtherRights`] if Codex does not give exactly the access asked for.
+    /// [`Error::OtherRights`] if Codex does not give exactly the access asked for, or if a new thread
+    /// marks a folder as trusted: that would let the folder's own settings change later chats.
     pub async fn open_thread(
         &self,
         open: &Open,
         options: &ThreadOptions,
     ) -> Result<(Opened, ThreadEvents), Error> {
-        let (method, params) = open.request(options);
+        let trusted = match open {
+            Open::New { .. } => self.trusted_folders(options).await?,
+            Open::Resume { .. } | Open::Fork { .. } => None, // these never mark one (recorded)
+        };
+        let mut asked = options.clone();
+        if options.access == Access::Aside {
+            self.turn_servers_off(&mut asked).await?;
+        }
+        let (method, params) = open.request(&asked);
         let limits = &self.shared.link.limits;
         let (slot, messages) = inbox(limits.queue);
         let mut events = ThreadEvents {
@@ -327,12 +344,85 @@ impl Connection {
             }
             None => Rights::opened(&reply),
         };
-        let differs = options.access.differs(&rights);
+        let mut differs = options.access.differs(&rights);
+        if let Some(before) = trusted {
+            let now = self.trusted_folders(options).await?.unwrap_or_default();
+            let marked = now.difference(&before);
+            differs.extend(marked.map(|f| format!("it now trusts {f} in your Codex settings")));
+        }
+        if options.access == Access::Aside {
+            differs.extend(self.servers_on(&opened.thread_id).await?);
+        }
         if !differs.is_empty() {
             return Err(Error::OtherRights(differs));
         }
         opened.access = Some(options.access);
         Ok((opened, events))
+    }
+
+    /// The user's Codex config as it holds in a folder. It can have keys of theirs: take what is
+    /// needed, never log or keep it.
+    async fn config(&self, options: &ThreadOptions) -> Result<Value, Error> {
+        let params = json!({ "cwd": path_text(&options.cwd) });
+        let mut reply = self.request("config/read", params).await?;
+        Ok(take(&mut reply, "config"))
+    }
+
+    /// Asks for a thread without the tools of MCP servers, the user's own and those of apps and
+    /// plugins. Whether that worked, [`Self::servers_on`] says.
+    async fn turn_servers_off(&self, options: &mut ThreadOptions) -> Result<(), Error> {
+        let config = match self.config(options).await {
+            Ok(config) => config,
+            Err(e) if e.not_served() => Value::Null,
+            Err(e) => return Err(e),
+        };
+        let servers = config["mcp_servers"].as_object().into_iter().flatten();
+        let off: Map<_, _> = servers
+            .map(|(name, _)| (name.clone(), json!({ "enabled": false })))
+            .collect();
+        let more = json!({ "apps": false, "plugins": false });
+        options.config.insert("mcp_servers".into(), off.into());
+        options.config.insert("features".into(), more);
+        Ok(())
+    }
+
+    /// What a thread has of MCP servers, in words. Empty: no tool, and none to come.
+    async fn servers_on(&self, thread: &str) -> Result<Vec<String>, Error> {
+        let params = json!({ "threadId": thread, "detail": "toolsAndAuthOnly" });
+        let servers = match self.shared.list("mcpServerStatus/list", params).await {
+            Ok(servers) => servers,
+            Err(e) if e.not_served() => {
+                return Ok(vec!["it does not say which MCP servers it uses".into()]);
+            }
+            Err(e) => return Err(e),
+        };
+        // With an error instead of tools it may be starting.
+        let off = |s: &Value| {
+            s["tools"].as_object().is_some_and(Map::is_empty) && s["toolsError"].is_null()
+        };
+        let on = servers.iter().filter(|s| !off(s));
+        Ok(on
+            .map(|s| format!("the MCP server {} is on", s["name"]))
+            .collect())
+    }
+
+    /// The folders the user's Codex config trusts. `None`: this Codex cannot say.
+    async fn trusted_folders(
+        &self,
+        options: &ThreadOptions,
+    ) -> Result<Option<BTreeSet<String>>, Error> {
+        let config = match self.config(options).await {
+            Ok(config) => config,
+            Err(e) if e.not_served() => {
+                let what = "cannot check that a new chat leaves its folder untrusted";
+                self.shared.unchecked.call_once(|| warn(what, &e));
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        };
+        let folders = config["projects"].as_object().into_iter().flatten();
+        let trusted = folders.filter(|(_, folder)| folder["trust_level"] == "trusted");
+        Ok(Some(trusted.map(|(path, _)| path.clone()).collect()))
     }
 
     /// Sends a user message; returns the turn's id.
@@ -360,6 +450,7 @@ impl Connection {
     }
 
     /// Adds a message to the running turn. Refused if `turn_id` is not running any more.
+    #[allow(dead_code)] // Until a deny can say why.
     pub async fn steer(&self, thread: &str, turn_id: &str, input: &[Input]) -> Result<(), Error> {
         let params = json!({ "threadId": thread, "expectedTurnId": turn_id, "input": input });
         self.request("turn/steer", params).await.map(drop)
@@ -375,6 +466,7 @@ impl Connection {
     }
 
     /// Compacts the conversation, as a turn of its own.
+    #[allow(dead_code)] // Until `/compact` works with Codex.
     pub async fn compact(&self, thread: &str) -> Result<(), Error> {
         let params = json!({ "threadId": thread });
         let method = "thread/compact/start";
@@ -418,6 +510,7 @@ impl Connection {
     }
 
     /// Asks for the account's usage; the answer also arrives at [`Self::limits`].
+    #[allow(dead_code)] // Until Codex's usage is shown.
     pub async fn read_limits(&self) -> Result<Vec<LimitWindow>, Error> {
         let mut reply = self.request("account/rateLimits/read", Value::Null).await?;
         let mut all = vec![take(&mut reply, "rateLimits")];
@@ -433,6 +526,7 @@ impl Connection {
     }
 
     /// The account's usage windows, kept up to date by Codex during turns. Empty: not known yet.
+    #[allow(dead_code)] // Until Codex's usage is shown.
     pub fn limits(&self) -> watch::Receiver<Vec<LimitWindow>> {
         self.shared.windows.subscribe()
     }
@@ -504,6 +598,7 @@ impl Shared {
             link,
             state: Mutex::default(),
             windows: watch::Sender::new(Vec::new()),
+            unchecked: Once::new(),
             runtime: Handle::current(),
         }
     }
@@ -859,10 +954,9 @@ fn warn(what: &str, error: &Error) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::session::Session;
     use super::super::translate::Event;
-    use super::super::wire::Access;
     use super::*;
     use crate::drivers::rpc::inbox::Patience;
     use crate::drivers::rpc::link;
@@ -905,54 +999,54 @@ mod tests {
     }
 
     /// A connection whose Codex is played by the test.
-    struct Played {
-        connection: Connection,
+    pub(in super::super) struct Played {
+        pub connection: Arc<Connection>,
         lines: mpsc::Receiver<String>,
         refused: mpsc::UnboundedReceiver<String>,
     }
 
-    const SOON: Duration = Duration::from_secs(10);
+    pub(in super::super) const SOON: Duration = Duration::from_secs(10);
 
-    fn play(limits: Limits, places: usize) -> Played {
+    pub(in super::super) fn play(limits: Limits, places: usize) -> Played {
         let (link, written) = Link::new(NAME, false, limits, places);
         let connection = Connection {
             shared: Arc::new(Shared::new(link)),
             process: Running::nothing(),
         };
         Played {
-            connection,
+            connection: Arc::new(connection),
             lines: written.lines,
             refused: written.refusals,
         }
     }
 
     impl Played {
-        async fn says(&self, message: Value) {
+        pub async fn says(&self, message: Value) {
             let line = message.to_string();
             self.connection.shared.receive(line.as_bytes()).await;
         }
 
         /// A notification or request of `thread`.
-        async fn tells(&self, method: &str, thread: &str, mut params: Value) {
+        pub async fn tells(&self, method: &str, thread: &str, mut params: Value) {
             params["threadId"] = json!(thread);
             self.says(json!({ "method": method, "params": params }))
                 .await;
         }
 
-        async fn asks(&self, id: i64, thread: &str) {
+        pub async fn asks(&self, id: i64, thread: &str) {
             let params = json!({ "threadId": thread, "itemId": "i", "command": "ls" });
             let method = "item/commandExecution/requestApproval";
             self.says(json!({ "id": id, "method": method, "params": params }))
                 .await;
         }
 
-        async fn sent(&mut self) -> Value {
+        pub async fn sent(&mut self) -> Value {
             let line = timeout(SOON, self.lines.recv()).await.expect("a line");
             serde_json::from_str(&line.unwrap()).unwrap()
         }
 
         /// Takes the next request, checks it and answers it.
-        async fn serves(&mut self, method: &str, reply: Value) -> Value {
+        pub async fn serves(&mut self, method: &str, reply: Value) -> Value {
             let sent = self.sent().await;
             assert_eq!(sent["method"], method, "{sent}");
             let mut reply = reply;
@@ -961,7 +1055,7 @@ mod tests {
             sent["params"].clone()
         }
 
-        async fn opens(&mut self, thread: &str) -> ThreadEvents {
+        pub async fn opens(&mut self, thread: &str) -> ThreadEvents {
             let settings = settings(json!({ "type": "workspaceWrite" }));
             self.opens_as(thread, Access::Auto, settings)
                 .await
@@ -969,8 +1063,8 @@ mod tests {
                 .unwrap()
         }
 
-        /// Opens a new thread, and returns what was sent for it. `settings`: what Codex reports
-        /// after a change (`null`: nothing).
+        /// Opens a new thread, and returns what was sent for it, but for the looks at the config
+        /// and the MCP servers. `settings`: what Codex reports after a change (`null`: nothing).
         async fn opens_as(
             &mut self,
             thread: &str,
@@ -1009,12 +1103,15 @@ mod tests {
                 for line in lines {
                     shared.receive(line.to_string().as_bytes()).await;
                 }
-                all.push(sent);
+                let looks = ["config/read", "mcpServerStatus/list"];
+                if !looks.iter().any(|m| sent["method"] == *m) {
+                    all.push(sent);
+                }
             }
         }
 
         /// Nothing is sent for a while.
-        async fn is_quiet(&mut self) {
+        pub async fn is_quiet(&mut self) {
             let line = timeout(Duration::from_millis(50), self.lines.recv()).await;
             assert!(line.is_err(), "{line:?}");
         }
@@ -1029,7 +1126,7 @@ mod tests {
         }
     }
 
-    fn done() -> Value {
+    pub(in super::super) fn done() -> Value {
         json!({ "result": {} })
     }
 
@@ -1072,7 +1169,7 @@ mod tests {
         json!({ "item": { "type": "commandExecution", "id": id, "processId": terminal } })
     }
 
-    fn turn(id: &str, status: &str) -> Value {
+    pub(in super::super) fn turn(id: &str, status: &str) -> Value {
         json!({ "turn": { "id": id, "status": status } })
     }
 
@@ -1674,5 +1771,31 @@ mod tests {
         }
         let end = timeout(SOON, reader).await.expect("it is dropped").unwrap();
         assert_eq!(end, ThreadEnd::TooSlow);
+    }
+
+    #[tokio::test]
+    async fn a_codex_that_cannot_say_which_folders_it_trusts_is_logged() {
+        let mut codex = play(Limits::default(), 8);
+        codex.opens("t").await;
+        assert!(!codex.connection.shared.unchecked.is_completed());
+        while codex.sent().await["method"] != "thread/unsubscribe" {}
+
+        let connection = codex.connection.clone();
+        let opening = tokio::spawn(async move {
+            let options = ThreadOptions {
+                cwd: "/p".into(),
+                model: None,
+                effort: None,
+                access: Access::Auto,
+                config: Default::default(),
+            };
+            let new = Open::New { ephemeral: false };
+            connection.open_thread(&new, &options).await.map(drop)
+        });
+        let unknown = json!({ "error": { "code": -32601, "message": "?" } });
+        codex.serves("config/read", unknown).await;
+        assert_eq!(codex.sent().await["method"], "thread/start", "it goes on");
+        assert!(codex.connection.shared.unchecked.is_completed());
+        opening.abort();
     }
 }

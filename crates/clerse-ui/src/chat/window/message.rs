@@ -221,9 +221,12 @@ impl ThreadWindow {
                 if meta.hidden {
                     let on = self.on_event.clone();
                     let after_bubble = i > 0 && matches!(items[i - 1], Item::User { .. });
+                    // As wide as the text column, like every other row: in full screen the line's
+                    // own "as wide as the list" comes out as nothing.
                     return ui::hidden_reply_line(i, after_bubble, move |w, cx| {
                         on(WinEvent::ReplyUnhide(id, i), w, cx)
                     })
+                    .when_some(column, |d, c| d.w(u(c)))
                     .into_any_element();
                 }
                 if let Some(ed) = self.msg_editor(i, size) {

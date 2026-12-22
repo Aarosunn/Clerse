@@ -705,6 +705,10 @@ fn in_short(evs: &[DriverEvent]) -> String {
                     End::SessionGone => "gone",
                 },
                 DriverEvent::SelfTurn => "self-turn",
+                // Claude has none of these.
+                DriverEvent::ToolOutput { .. } => "output",
+                DriverEvent::AskGone(_) => "ask gone",
+                DriverEvent::Warning(_) => "warning",
                 DriverEvent::Commands(_) | DriverEvent::Limits(_) | DriverEvent::ResumeAt(_) => {
                     return None;
                 }

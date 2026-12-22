@@ -33,6 +33,11 @@ pub(crate) fn installed() -> PathBuf {
     }
 }
 
+/// The Codex on this computer, if there is one.
+pub(crate) fn found() -> Option<PathBuf> {
+    Some(installed()).filter(|bin| bin.is_file())
+}
+
 /// How to start the Codex of one account.
 #[derive(Debug, Clone)]
 pub struct Launch {

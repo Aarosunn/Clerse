@@ -24,6 +24,8 @@ pub enum Event {
     TextStart,
     Text(String),
     Thinking(String),
+    /// A message or a thought is whole.
+    BlockEnd,
     ToolStart(ToolStart),
     ToolOutput {
         id: String,
@@ -50,8 +52,10 @@ pub enum Event {
     Model(String),
     /// The agent runs in this mode from now on, in its own word. It can allow more than the mode
     /// that was asked for.
+    #[allow(dead_code)] // The ACP driver uses it.
     Mode(String),
     /// Always the whole list.
+    #[allow(dead_code)] // The ACP driver uses it.
     Commands(Vec<SlashCommand>),
     /// The agent works although nobody sent a message, e.g. because a background task ended. In place
     /// of a [`Event::TurnStart`], once until the next turn. What it does and says then is reported
@@ -190,6 +194,7 @@ pub enum AskKind {
         meta: Value,
     },
     /// Use a tool that is none of the above.
+    #[allow(dead_code)] // The ACP driver uses it.
     Tool {
         kind: ToolKind,
         name: String,
@@ -366,8 +371,10 @@ pub struct InputOption {
 /// (`docs/spec/DRIVERS.md` §4.3), so `acceptForSession` and the like are never sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
+    #[allow(dead_code)] // Until Codex's cards offer it.
     Allow,
     Deny,
     /// Question id → chosen labels or typed text.
+    #[allow(dead_code)] // Until Codex's cards offer it.
     Choices(BTreeMap<String, Vec<String>>),
 }
