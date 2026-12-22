@@ -1287,6 +1287,27 @@ fn a_reason_for_a_no_that_was_lost_is_there_again_only_if_the_request_still_wait
     }
 }
 
+/// The meter kept the number of the reply before it: the event that says it is stored was missed.
+#[test]
+fn the_context_of_a_reply_that_ended_in_a_gap_is_read_with_the_reload() {
+    let list = Call::NodeList { project_id: 1 };
+    let mut m = model();
+    let mut nodes = vec![
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        node(3, Some(2), Role::User),
+        node(4, Some(3), Role::Assistant),
+    ];
+    nodes[3].status = NodeStatus::Streaming;
+    let none = m.on_response(&list, Ok(json!(nodes)));
+    assert!(none.is_empty(), "{none:?}");
+    m.on_closed("socket closed");
+    m.on_connected();
+    nodes[3].status = NodeStatus::Done;
+    let usage = Call::ContextUsage { node_id: 4 };
+    assert_eq!(m.on_response(&list, Ok(json!(nodes))), [usage]);
+}
+
 /// REV2 D13: a list that is refused, or does not read, is not an empty canvas.
 #[test]
 fn a_list_that_does_not_read_keeps_what_is_shown_and_is_asked_once_more() {

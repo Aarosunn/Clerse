@@ -546,7 +546,8 @@ impl Model {
 
     /// These are the nodes of a project now: of the open one, or of another for the menu.
     fn list_nodes(&mut self, project_id: ProjectId, nodes: Vec<Node>) -> Vec<Call> {
-        if !self.listed.contains(&Call::NodeList { project_id }) {
+        let first = !self.listed.contains(&Call::NodeList { project_id });
+        if first {
             // From before this connection. The nodes tell until the next change.
             self.activity.remove(&project_id);
         }
@@ -557,6 +558,10 @@ impl Model {
             return vec![];
         }
         self.reloaded();
+        let mut calls = match first && self.nodes_of == Some(project_id) {
+            true => self.context_of_ended(&nodes),
+            false => vec![],
+        };
         self.nodes = nodes;
         self.nodes_of = Some(project_id);
         self.reorder();
@@ -566,9 +571,8 @@ impl Model {
             self.first_message_back();
         }
         self.read_agents(project_id);
-        let mut calls = vec![];
         if let Some(n) = self.select_after_load.take() {
-            calls = self.open_node(n);
+            calls.extend(self.open_node(n));
             // If a card has the keys, it is the one on screen (y / a / n answer it).
             self.show_front();
         }
@@ -583,6 +587,19 @@ impl Model {
         }
         calls.extend(self.plan_calls());
         calls
+    }
+
+    /// How full the chats are whose replies ended while nobody listened: `nodes` have them ended, and
+    /// no event will say it.
+    fn context_of_ended(&self, nodes: &[Node]) -> Vec<Call> {
+        let over = |n: &Node| n.role == Role::Assistant && n.status != NodeStatus::Streaming;
+        let known: HashSet<NodeId> = (self.nodes.iter().filter(|n| over(n)))
+            .map(|n| n.id)
+            .collect();
+        (nodes.iter())
+            .filter(|n| over(n) && !known.contains(&n.id))
+            .map(|n| Call::ContextUsage { node_id: n.id })
+            .collect()
     }
 
     /// `call`'s answer, with the undo entry it carried, already settled ([`Undo::answered`]).
