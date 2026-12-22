@@ -403,7 +403,27 @@ const LIST_ARCHIVED: [(&str, &str, u32, i64); 4] = [
 
 const LIST_COLLECTIONS: [&str; 6] = ["Inbox", "Clerse", "Desktop", "School", "Career", "Learning"];
 
-/// A canvas with `chats` root messages, the newest `ago` minutes before `now`, a minute apart.
+/// The message that starts a chat.
+fn chat_node(id: i64, project_id: i64, text: &str, created_at: i64) -> Node {
+    Node {
+        id,
+        project_id,
+        parent_id: None,
+        role: Role::User,
+        status: NodeStatus::Done,
+        content: NodeContent {
+            text: text.into(),
+            ..Default::default()
+        },
+        account_id: 1,
+        claude_session_id: None,
+        x: 0.,
+        y: 0.,
+        created_at,
+    }
+}
+
+/// A canvas with `chats` root messages, the newest at `at`, a minute apart.
 fn canvas(l: &mut Live, name: &str, chats: u32, at: i64, c: CollectionId, state: ItemState) {
     let id = l.projects.len() as i64 + 1;
     let first = l.nodes.values().map(Vec::len).sum::<usize>() as i64 + 1;
@@ -417,21 +437,9 @@ fn canvas(l: &mut Live, name: &str, chats: u32, at: i64, c: CollectionId, state:
         restored_at: None,
     });
     let nodes = (0..chats as i64)
-        .map(|k| Node {
-            id: first + k,
-            project_id: id,
-            parent_id: None,
-            role: Role::User,
-            status: NodeStatus::Done,
-            content: NodeContent {
-                text: format!("chat {k} in {name}"),
-                ..Default::default()
-            },
-            account_id: 1,
-            claude_session_id: None,
-            x: 0.,
-            y: 0.,
-            created_at: at - k * MIN,
+        .map(|k| {
+            let text = format!("chat {k} in {name}");
+            chat_node(first + k, id, &text, at - k * MIN)
         })
         .collect();
     l.nodes.insert(id, nodes);
@@ -613,41 +621,10 @@ fn data() -> Live {
         data_dir: "~/.local/share/clerse".into(),
         ..Live::default()
     };
-    let mut node_id = 0;
-    let mut add = |l: &mut Live, name: &str, chats: u32, c: CollectionId, state: ItemState| {
-        let id = l.projects.len() as i64 + 1;
-        l.projects.push(Project {
-            id,
-            path: format!("/home/me/Dev/{name}"),
-            name: name.into(),
-            created_at: NOW - 30 * 24 * HOUR,
-            collection_id: c,
-            state,
-            restored_at: None,
-        });
-        // One root message per chat, the newest an hour apart per canvas.
-        let nodes = (0..chats)
-            .map(|k| {
-                node_id += 1;
-                Node {
-                    id: node_id,
-                    project_id: id,
-                    parent_id: None,
-                    role: Role::User,
-                    status: NodeStatus::Done,
-                    content: NodeContent {
-                        text: format!("chat {k} in {name}"),
-                        ..Default::default()
-                    },
-                    account_id: 1,
-                    claude_session_id: None,
-                    x: 0.,
-                    y: 0.,
-                    created_at: NOW - id * HOUR - k as i64 * 60_000,
-                }
-            })
-            .collect();
-        l.nodes.insert(id, nodes);
+    // The newest chat an hour apart per canvas.
+    let add = |l: &mut Live, name: &str, chats, c, state| {
+        let at = NOW - (l.projects.len() as i64 + 1) * HOUR;
+        canvas(l, name, chats, at, c, state);
     };
     for (i, (coll, canvases)) in FILED.iter().enumerate() {
         let c = i as CollectionId + 1;
@@ -994,23 +971,9 @@ fn waiting_data() -> Live {
         let project_id = l.projects.iter().find(|p| p.name == canvas).unwrap().id;
         // The chat the request is in: a root with its title.
         let node_id = 1_000 + i as i64;
-        l.nodes.entry(project_id).or_default().push(Node {
-            id: node_id,
-            project_id,
-            parent_id: None,
-            role: Role::User,
-            status: NodeStatus::Done,
-            content: NodeContent {
-                text: chat.into(),
-                title: Some(chat.into()),
-                ..Default::default()
-            },
-            account_id: 1,
-            claude_session_id: None,
-            x: 0.,
-            y: 0.,
-            created_at: NOW - 40 * 24 * HOUR,
-        });
+        let mut node = chat_node(node_id, project_id, chat, NOW - 40 * 24 * HOUR);
+        node.content.title = Some(chat.into());
+        l.nodes.entry(project_id).or_default().push(node);
         l.pending.push(PermissionRequest {
             driver: clerse_protocol::Driver::Claude,
             request_id: format!("w{i}"),
