@@ -195,6 +195,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 05:23: this account's window renewed (week 34%). Started: D2 parts C to E (xhigh, L7, `V-D2.l7.prompt.md`), P9 (L1, `V-P9.l1`), P5b (L5, `V-P5b.l5`), P3b (L11, `V-P3b.l11`). E2E still runs its rows (L3). Next free builder: P6 daemon half once P11b is through (both in `pool.rs`), P6 UI after P5b's engine. claude2 from 06:12: its four jobs, then reviews one at a time: Codex security, F2, P4.
 
+- 05:25: all 13 real Codex checks of REAL.md done (19 of 40 turns, 22 of 60 processes), all as expected: image, restart (goes on by fork), mode change (new thread), btw, describe, branch of a btw, Stop in 0.3 s with the other chat running on and no command left, killed process (turn ends `crashed`, no command left, next message works), unknown fork refused. Script `.runs/tmp/D1/real2.py`.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
