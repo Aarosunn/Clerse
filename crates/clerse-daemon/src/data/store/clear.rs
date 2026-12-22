@@ -290,7 +290,7 @@ impl Store {
     }
 
     /// Detach the visible branch whose head is `id` into its own root chat (`parent_id = NULL`,
-    /// every attempt at its first message), with `content.detached_from = cleared`, the head of the
+    /// every attempt at its first message; [`Store::context`] still finds what was above it), with `content.detached_from = cleared`, the head of the
     /// window that was cleared. A docked one had no window and gets none: it becomes a closed chat
     /// (`off_canvas`). Returns the nodes that changed, none if `id` is missing or deleted.
     pub fn detach_branch_to_root(&self, id: NodeId, cleared: NodeId) -> DbResult<Vec<Node>> {
@@ -301,6 +301,10 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         let left = chat_of(&tx, id)?;
+        tx.execute(
+            "UPDATE nodes SET made_from = parent_id WHERE id = ?1 AND parent_id IS NOT NULL",
+            [id],
+        )?;
         for &a in &attempts {
             tx.execute("UPDATE nodes SET parent_id = NULL WHERE id = ?1", [a])?;
         }
@@ -493,9 +497,23 @@ impl Store {
             }
         }
 
-        // Index nodes by id, messages by their attempts, and build each node's children as the
-        // window rule sees them (visible and directly deleted, by id).
-        let by_id: HashMap<NodeId, &MiniNode> = rows.iter().map(|n| (n.id, n)).collect();
+        // What an unsent branch goes on from, by the branch: the reply above it, or the one that was
+        // there before a `/clear` (then in another chat, which may be deleted).
+        let mut goes_on_from: HashMap<NodeId, (u32, String)> = HashMap::new();
+        {
+            let mut stmt = db.prepare(
+                "SELECT d.id, p.session_epoch, p.claude_session_id
+                 FROM nodes d JOIN nodes p ON p.id = COALESCE(d.parent_id, d.made_from)
+                 WHERE d.status = 'draft' AND p.claude_session_id IS NOT NULL",
+            )?;
+            for row in stmt.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))? {
+                let (draft, from) = row?;
+                goes_on_from.insert(draft, from);
+            }
+        }
+
+        // Index messages by their attempts, and build each node's children as the window rule sees
+        // them (visible and directly deleted, by id).
         let mut attempts: HashMap<NodeId, Vec<&MiniNode>> = HashMap::new();
         for n in &rows {
             attempts.entry(n.message).or_default().push(n);
@@ -573,11 +591,10 @@ impl Store {
             }
             if !found
                 && head.status == NodeStatus::Draft
-                && let Some(parent) = head.parent_id.and_then(|p| by_id.get(&p))
-                && parent.session_epoch == cur_epoch
-                && let Some(sid) = &parent.session_id
+                && let Some((epoch, sid)) = goes_on_from.get(&head.id)
+                && *epoch == cur_epoch
             {
-                // Unsent draft branch waiting to resume its parent's session.
+                // Unsent draft branch waiting to resume that session.
                 active.insert(sid.clone());
             }
         }
@@ -1432,5 +1449,37 @@ mod tests {
             assert_eq!(context_of(&store, a3), (1, vec![b.u2, b.a2, u3, a3]));
             assert_eq!(sessions(&store), set(&["s1", "s4", "s5"]), "{status:?}");
         }
+    }
+
+    /// A branch that `/clear` cut loose still goes on with what it was made from: the sweep keeps
+    /// that session while the branch is not sent, also when the old chat is deleted.
+    #[test]
+    fn an_unsent_branch_cut_loose_keeps_the_session_it_goes_on_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("cut.db")).unwrap();
+        let proj = store.add_project("/tmp/cut", "cut").unwrap().id;
+        let root = at(&store, proj, None, Role::User, 0, None);
+        let reply = at(&store, proj, Some(root), Role::Assistant, 0, Some("s0"));
+        let (user, draft) = (Role::User, NodeStatus::Draft);
+        let branch = at_status(&store, proj, Some(reply), user, draft, 0, None);
+        (store.set_setting(
+            &format!("window:{branch}"),
+            "permission_mode",
+            &json!("auto"),
+        ))
+        .unwrap();
+        (store.clear_window(root, 1, "/tmp/cut", &[(1, "s0".into())], 1_000)).unwrap();
+        store.detach_branch_to_root(branch, root).unwrap();
+
+        let ids =
+            |steps: Vec<crate::data::store::Step>| steps.iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(ids(store.path(branch).unwrap()), [branch]);
+        assert_eq!(ids(store.context(branch).unwrap()), [root, reply, branch]);
+        store.soft_delete_node(root).unwrap();
+        assert_eq!(sessions(&store), set(&["s0"]));
+        // Deleted for good, the old chat is nobody's context any more.
+        store.purge_deleted(i64::MAX).unwrap();
+        assert_eq!(ids(store.context(branch).unwrap()), [branch]);
+        assert_eq!(sessions(&store), set(&[]));
     }
 }

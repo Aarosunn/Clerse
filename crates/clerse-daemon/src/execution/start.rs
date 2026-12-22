@@ -346,7 +346,7 @@ struct Place {
     project: Project,
     /// Root of its chat.
     root: NodeId,
-    /// The messages before the new one, from the root.
+    /// The messages before the new one ([`crate::data::store::Store::context`]).
     chain: Vec<Step>,
     /// The window it goes on in, by its head; `None`: it starts one.
     head: Option<NodeId>,
@@ -390,7 +390,7 @@ fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), Rp
         crate::features::chat::restore_on_send(app, &project)?;
     }
     let is_draft = !resend && target.role == Role::User && target.status == NodeStatus::Draft;
-    let mut chain = app.store.path(target.id).map_err(internal)?;
+    let mut chain = app.store.context(target.id).map_err(internal)?;
     if resend || is_draft {
         chain.pop();
     }
@@ -588,15 +588,15 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
     };
 
     // Linked Views missing from this epoch's context or changed since it last got them: with the
-    // client's own attachments they must fit one message's limits. `windows` keeps the full chain so
-    // a View linked to the chat root stays linked after `/clear`, while `epoch_chain` makes the
+    // client's own attachments they must fit one message's limits. `windows` goes up to the chat's
+    // root so a View linked to that stays linked after `/clear`, while `epoch_chain` makes the
     // fresh session receive it.
     let linked = if place.resend {
         vec![]
     } else {
         // By first attempts: what is linked to a message stays linked to its retry.
-        let mut windows: Vec<NodeId> = place.chain.iter().map(|s| s.first).collect();
-        windows.push(target.content.resend_of.unwrap_or(target.id));
+        let path = app.store.path(target.id).map_err(internal)?;
+        let windows: Vec<NodeId> = path.iter().map(|s| s.first).collect();
         crate::features::views::linked_context(app, project.id, &windows, epoch_chain)?
     };
     if !linked.is_empty() {

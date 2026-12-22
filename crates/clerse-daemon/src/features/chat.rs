@@ -647,7 +647,7 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
 fn describe_chain(app: &Arc<App>, chat_id: NodeId) -> Result<Option<Vec<Step>>, RpcError> {
     let epoch = app.store.window_epoch(chat_id).map_err(internal)?;
     if let Some(tip) = app.store.line_tip(chat_id).map_err(internal)? {
-        let chain = app.store.path(tip).map_err(internal)?;
+        let chain = app.store.context(tip).map_err(internal)?;
         let epoch_chain = crate::features::clear::epoch_suffix(&chain, epoch);
         if btw::fork_point(epoch_chain).is_some() {
             return Ok(Some(epoch_chain.to_vec()));
@@ -662,7 +662,7 @@ fn describe_chain(app: &Arc<App>, chat_id: NodeId) -> Result<Option<Vec<Step>>, 
             && n.claude_session_id.is_some()
             && !app.store.is_hidden(n.id).map_err(internal)?
         {
-            let chain = app.store.path(n.id).map_err(internal)?;
+            let chain = app.store.context(n.id).map_err(internal)?;
             let chain = crate::features::clear::epoch_suffix(&chain, epoch);
             return Ok(Some(chain.to_vec()));
         }

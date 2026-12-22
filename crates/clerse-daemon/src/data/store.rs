@@ -776,6 +776,7 @@ impl Store {
              UPDATE asides SET branch_node_id = NULL WHERE branch_node_id IN purge;
              UPDATE views SET node_id = NULL WHERE node_id IN purge;
              UPDATE views SET linked_id = NULL WHERE linked_id IN purge;
+             UPDATE nodes SET made_from = NULL WHERE made_from IN purge;
              UPDATE nodes SET agent_id = NULL WHERE id IN purge;
              DELETE FROM agents WHERE parent_node_id IN purge OR chat_id IN purge;
              UPDATE agents SET child_node_id = NULL WHERE child_node_id IN purge;
@@ -799,7 +800,28 @@ impl Store {
     /// The messages from the root of the tree down to `id`, itself included; none when there is no
     /// such node. No message is read.
     pub fn path(&self, id: NodeId) -> DbResult<Vec<Step>> {
+        self.path_on(&self.db(), id)
+    }
+
+    /// What was said before `id` and with it: [`Self::path`], and for a chat that `/clear` made of
+    /// a branch what that branch was made from. Only for what the CLI is told: the chat itself
+    /// begins at its root.
+    pub fn context(&self, id: NodeId) -> DbResult<Vec<Step>> {
         let db = self.db();
+        let mut chain = self.path_on(&db, id)?;
+        while let Some(root) = chain.first() {
+            let above: Option<NodeId> = db
+                .prepare_cached("SELECT made_from FROM nodes WHERE id = ?1")?
+                .query_row([root.first], |r| r.get(0))?;
+            let Some(above) = above else {
+                break;
+            };
+            chain.splice(0..0, self.path_on(&db, above)?);
+        }
+        Ok(chain)
+    }
+
+    fn path_on(&self, db: &Connection, id: NodeId) -> DbResult<Vec<Step>> {
         let mut stmt = db.prepare_cached(PATH_STEP)?;
         let mut path = Vec::new();
         let mut next = Some(id);
