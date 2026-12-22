@@ -787,6 +787,7 @@ fn agent_started(id: &str) -> DriverEvent {
         description: None,
         subagent_type: None,
         task_type: None,
+        background: false,
     }))
 }
 
