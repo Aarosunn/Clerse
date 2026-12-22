@@ -11,8 +11,9 @@ use std::collections::{HashMap, HashSet};
 use clerse_protocol::{Account, TurnOptions};
 use clerse_theme::components::{FileChip, PickAt, PickerView};
 
-use super::picker::{self, Now, Own, Picker, effort_label};
+use super::picker::{self, Now, Own, Picker};
 use crate::canvas::scene::WinId;
+use crate::derive::effort_label;
 
 /// The `+` menu's rows (artifact `#pop-plus`), in order: the label and its small note.
 /// `AttachRow` is what the workbench does for each.

@@ -65,9 +65,12 @@ pub(super) fn lists(ctx: &Ctx, d: &Derived, roots: impl Iterator<Item = NodeId>)
 /// user, and their rows.
 type Started = (u8, Vec<Entry>);
 
-/// Agent `a` of the chat whose agents are `all`, `depth` agents under one the chat started. `look`:
-/// the CLI that runs them.
-fn started(ctx: &Ctx, all: &[Agent], a: &Agent, look: AgentLook, depth: usize) -> Started {
+/// Agent `a` of the chat whose agents are `all`, `depth` agents under one the chat started. `by`: the
+/// CLI of who started it, which runs it too unless the daemon does, on an account of its own.
+fn started(ctx: &Ctx, all: &[Agent], a: &Agent, by: AgentLook, depth: usize) -> Started {
+    let accounts = &ctx.model.accounts;
+    let own = accounts.iter().find(|x| Some(x.id) == a.account_id);
+    let look = own.map_or(by, |x| agent_look(x.driver));
     let own = agent_entry(ctx, a, look, depth);
     let under: Vec<Started> = (all.iter().filter(|c| c.parent_agent_id == Some(a.id)))
         .map(|c| started(ctx, all, c, look, depth + 1))
@@ -225,7 +228,8 @@ fn asked_of<'a>(model: &'a Model, a: &'a Agent) -> &'a str {
 
 /// What agent `a` answered, once it is over: the last it said in its own chat, when that is known.
 /// What its call returned stands in only for one that has no chat, or that failed (the error): with
-/// a chat it is the CLI's words to the model ("launched", "delivered as a message"), no answer.
+/// a chat it is the CLI's words to the model ("launched", "delivered as a message"), no answer. The
+/// call of one that the daemon runs returned only its number.
 fn answer_of<'a>(model: &'a Model, a: &Agent) -> Option<&'a str> {
     if a.status == AgentStatus::Running {
         return None;
@@ -235,6 +239,7 @@ fn answer_of<'a>(model: &'a Model, a: &Agent) -> Option<&'a str> {
         .map(|n| n.content.text.as_str());
     let returned = || {
         let told = a.child_node_id.is_none() || a.status == AgentStatus::Failed;
+        let told = told && a.account_id.is_none();
         let result = call_of(model, a)?.result.as_deref();
         result.filter(|r| told && !r.trim().is_empty())
     };
@@ -266,6 +271,24 @@ fn agent_mark(model: &Model, a: &Agent) -> SideMark {
         AgentStatus::Running if a.stuck.is_some() => SideMark::Stuck,
         AgentStatus::Running => SideMark::Running,
     }
+}
+
+/// The model that `a` runs on, with its account if it has one of its own ("Opus 5.5 \u{b7} Claude 2").
+fn model_of(model: &Model, a: &Agent) -> Option<String> {
+    let name = model_display(&model.accounts, a.model.as_deref()?);
+    Some(match a.account_id {
+        Some(account) => with_account(&model.accounts, account, name),
+        None => name,
+    })
+}
+
+/// The same with its effort, if that is known ("Opus 5.5 \u{b7} Claude 2 Medium").
+fn runs_on(model: &Model, a: &Agent) -> Option<String> {
+    let name = model_of(model, a)?;
+    Some(match &a.effort {
+        Some(effort) => format!("{name} {}", effort_label(effort)),
+        None => name,
+    })
 }
 
 fn first_line(s: &str) -> String {
@@ -307,10 +330,7 @@ fn agent_entry(ctx: &Ctx, a: &Agent, look: AgentLook, depth: usize) -> Entry {
         true => format!("{} \u{b7} {mins}m", tools(a.tool_call_count)),
         false => format!("{mins}m"),
     };
-    let whose = a
-        .model
-        .as_deref()
-        .map(|m| model_display(&model.accounts, m));
+    let whose = runs_on(model, a);
     Entry {
         id: a.id,
         depth,
@@ -414,15 +434,13 @@ fn agent_body(
             ctx.now_ms,
         )));
     }
-    let label = a
-        .model
-        .as_deref()
-        .map(|m| model_display(&model.accounts, m));
     let mut nums = format!("{} \u{b7} {}m", tools(a.tool_call_count), e.mins);
-    if let Some(m) = &label {
+    if let Some(m) = runs_on(model, a) {
         nums = format!("{nums} \u{b7} {m}");
     }
-    let composer = off_box(via, going, label.unwrap_or_else(|| "Model".into()));
+    // Without the effort: the box is narrow, and `nums` has it.
+    let label = model_of(model, a).unwrap_or_else(|| "Model".into());
+    let composer = off_box(via, going, label);
     let facts = AgentFacts {
         task: first_line(asked_of(model, a)),
         mark: e.mark,
@@ -490,4 +508,48 @@ fn shell_body(model: &Model, s: &Shell, e: &Entry) -> (Body, Facts) {
     };
     let composer = Composer::Absent;
     (Body::Thread { items, composer }, Facts::Shell(facts))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clerse_protocol::Event;
+    use clerse_theme::icons::Icon;
+
+    /// The rows of the first chat's list of agents: whose each is, and what it says.
+    fn rows(model: &Model) -> HashMap<SideId, (Icon, String, String)> {
+        let d = derive(model, &UiState::default(), 0);
+        let key = SideKey {
+            kind: SideKind::Agents,
+            owner: 1,
+        };
+        (d.sides[&key].iter().cloned())
+            .map(|e| {
+                let (icon, whose) = e.whose.unwrap();
+                (e.id, (icon, whose, e.now))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_agent_on_an_account_of_its_own_is_named_by_that() {
+        let rows = rows(&crate::fixtures::sides::any_model());
+        let whose = |id: SideId| (rows[&id].0, &rows[&id].1[..]);
+        let two = "Opus 5.5 \u{b7} Claude 2 Medium";
+        assert_eq!(whose(1), (Icon::AgentClaude, two));
+        assert_eq!(whose(4), (Icon::AgentCodex, "GPT-5.6 Sol Extra high"));
+        assert_eq!(whose(3), (Icon::AgentClaude, "Haiku 5.5"), "its chat's");
+        // What an agent starts in its own CLI runs there too.
+        assert_eq!(whose(6), (Icon::AgentCodex, "GPT-5.6 Terra"));
+    }
+
+    /// The call returned at once: what it says is for the model, whatever became of the agent.
+    #[test]
+    fn a_failed_agent_does_not_answer_with_what_its_call_returned() {
+        let mut model = crate::fixtures::sides::any_model();
+        let mut reply = model.message(2).unwrap().clone();
+        reply.content.tools[3].result = Some(r#"{"agent":4,"status":"running"}"#.into());
+        model.apply(Event::NodeUpdated { node: reply });
+        assert_eq!(rows(&model)[&4].2, "Failed");
+    }
 }
