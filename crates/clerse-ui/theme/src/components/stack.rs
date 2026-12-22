@@ -177,7 +177,7 @@ impl RenderOnce for TabStack {
                 );
             } else {
                 root = root.child(
-                    window_body(false, WINDOW, zoom)
+                    window_body(WINDOW, zoom)
                         .absolute()
                         .top(u(top + h))
                         .left_0()

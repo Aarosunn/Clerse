@@ -401,9 +401,16 @@ pub fn diff_split(rows: Vec<DiffLine>) -> Vec<Div> {
         .collect()
 }
 
-/// The rows of an edit stacked (a narrow View): one full-width row each, in order.
+/// The rows of an edit for one column: each removed line, then the added line it sits beside in
+/// two (UX page `.tview.narrow .dl2`), an unchanged line once.
+fn stacked_rows(rows: Vec<DiffLine>) -> impl Iterator<Item = DiffLine> {
+    let once = |r: &DiffLine| r.kind != DiffKind::Context;
+    (pair_rows(rows).into_iter()).flat_map(move |(l, r)| l.into_iter().chain(r.filter(once)))
+}
+
+/// The rows of an edit stacked (a narrow View): one full-width row each.
 pub fn diff_stacked(rows: Vec<DiffLine>) -> Vec<Div> {
-    rows.into_iter()
+    stacked_rows(rows)
         .map(|l| {
             if l.kind == DiffKind::Gap {
                 return diff_gap(l.text);
@@ -440,6 +447,23 @@ mod split_tests {
         let p = pair_rows(rows);
         let shape: Vec<_> = p.iter().map(|(a, b)| (a.is_some(), b.is_some())).collect();
         assert_eq!(shape, [(true, true), (true, true), (true, false)]);
+        // In one column the pairs stay together.
+        let rows = [
+            l(1, Context),
+            l(2, Removed),
+            l(3, Removed),
+            l(2, Added),
+            l(4, Context),
+        ];
+        let order: Vec<_> = stacked_rows(rows.into()).map(|r| (r.n, r.kind)).collect();
+        let want = [
+            (1, Context),
+            (2, Removed),
+            (2, Added),
+            (3, Removed),
+            (4, Context),
+        ];
+        assert_eq!(order, want);
         // Pure addition: blank old side.
         let p = pair_rows(vec![l(1, Added)]);
         assert!(p[0].0.is_none() && p[0].1.is_some());

@@ -105,15 +105,9 @@ pub(crate) fn fan_badges(
     [count(views), count(btws)]
 }
 
-/// The edge of the bump: the window's own border colour (waiting, selected, or plain).
-pub(crate) fn edge_line(selected: bool, waiting: bool) -> u32 {
-    if waiting {
-        WAITING
-    } else if selected {
-        SELECTED_BODY_BORDER
-    } else {
-        WINDOW_HAIRLINE
-    }
+/// The edge of the bump: the window's own border colour (waiting or plain).
+pub(crate) fn edge_line(waiting: bool) -> u32 {
+    if waiting { WAITING } else { WINDOW_HAIRLINE }
 }
 
 // ---------------------------------------------------------------- hover
@@ -363,7 +357,7 @@ impl Workbench {
                 .windows
                 .iter()
                 .any(|w| w.id == id && w.status == TabStatus::Waiting);
-            let edge = edge_line(self.scene.selected == Some(id), waiting);
+            let edge = edge_line(waiting);
             let buttons = self.fan_buttons(l, id, cx);
             let at = fan_anchor(*r);
             out.push(
@@ -601,9 +595,8 @@ mod tests {
 
     #[test]
     fn the_bump_edge_takes_the_windows_border_colour() {
-        assert_eq!(edge_line(false, false), WINDOW_HAIRLINE);
-        assert_eq!(edge_line(true, false), SELECTED_BODY_BORDER);
-        assert_eq!(edge_line(true, true), WAITING, "waiting wins");
+        assert_eq!(edge_line(false), WINDOW_HAIRLINE);
+        assert_eq!(edge_line(true), WAITING);
     }
 
     // ---------------------------------------------------------------- through gpui

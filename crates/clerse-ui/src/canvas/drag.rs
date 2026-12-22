@@ -134,8 +134,8 @@ impl SectionHold {
                 let title = (f.x + d.0, f.y + d.1 - SECTION_TAB);
                 let (x, y) = keep_reachable(title, f.w, view);
                 SectionLayout {
-                    x: f64::from(x),
-                    y: f64::from(y + SECTION_TAB),
+                    x: s.x + f64::from(x - f.x),
+                    y: s.y + f64::from(y + SECTION_TAB - f.y),
                     ..s.clone()
                 }
             }
@@ -553,7 +553,8 @@ mod tests {
     #[test]
     fn a_grown_section_pushes_its_neighbour() {
         let a = drawn(0, 1, &[], 0., 0.);
-        let b = drawn(1, 20, &[], a.layout.w + 80., 0.);
+        // From chat to chat: each stands alone, 14 inside its layout.
+        let b = drawn(1, 20, &[], a.layout.w + 80. - 28., 0.);
         let far = drawn(2, 30, &[], 0., 5000.);
         let grown = section::drag_edges(&a.layout, (100., 0.));
         let mover = Mover {

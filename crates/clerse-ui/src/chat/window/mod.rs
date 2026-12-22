@@ -314,6 +314,8 @@ pub struct ThreadWindow {
     pub expanded: Option<crate::canvas::scene::Rect>,
     /// Tiled in its chat's section (`WinView::tile`).
     pub tile: bool,
+    /// See `WinView::quiet`.
+    pub quiet: bool,
     /// The canvas is in the focus stage (`WinView::staged`).
     pub staged: bool,
     /// Its opacity on the way into or out of the focus stage (`draw`).
@@ -518,8 +520,8 @@ impl ThreadWindow {
             self.staged = v.staged;
             changed = true;
         }
-        if self.tile != v.tile {
-            self.tile = v.tile;
+        if (self.tile, self.quiet) != (v.tile, v.quiet) {
+            (self.tile, self.quiet) = (v.tile, v.quiet);
             changed = true;
         }
         if (self.selected, self.cursor) != (selected, cursor) {
@@ -639,6 +641,7 @@ impl ThreadWindow {
             pictures: None,
             expanded: None,
             tile: false,
+            quiet: false,
             staged: false,
             stage: clerse_theme::motion::Tween::at_rest(1.),
             entered: None,
