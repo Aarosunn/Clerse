@@ -137,9 +137,21 @@ pub struct Direct {
 
 impl Direct {
     pub fn spawn(run: &RealRun, cwd: &Path, args: &[String]) -> Direct {
+        Direct::start(run, cwd, args, None)
+    }
+
+    /// With `folder` as the CLI's settings folder, so with the login that is in it, or with none.
+    pub fn spawn_in(run: &RealRun, cwd: &Path, args: &[String], folder: &Path) -> Direct {
+        Direct::start(run, cwd, args, Some(folder))
+    }
+
+    fn start(run: &RealRun, cwd: &Path, args: &[String], folder: Option<&Path>) -> Direct {
         let mut cmd = tokio::process::Command::new(run.claude_bin());
         cmd.args(args);
         clerse_daemon::scrub_claude_env(&mut cmd);
+        if let Some(folder) = folder {
+            cmd.env("CLAUDE_CONFIG_DIR", folder);
+        }
         cmd.current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -448,7 +448,7 @@ impl Translator {
                     End::SessionGone
                 } else {
                     End::Failed {
-                        reason: classify(is_error, api_status),
+                        reason: classify(is_error, api_status, &text),
                         api_status,
                         message: if text.is_empty() {
                             "claude reported an error".into()

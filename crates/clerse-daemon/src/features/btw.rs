@@ -637,7 +637,12 @@ impl Attempt<'_> {
             }) if self.can_retry => AttemptOutcome::ResumeMiss,
             Ok(turn) => {
                 sink.on_denials(turn.denied);
-                AttemptOutcome::Done(answered(turn, said, self.cost_base))
+                let mut data = answered(turn, said, self.cost_base);
+                if data.end == EndReason::Auth {
+                    let hint = |said| accounts::not_signed_in(self.app, &self.setup.cli, said);
+                    data.error = data.error.map(hint);
+                }
+                AttemptOutcome::Done(data)
             }
             Err(why) => AttemptOutcome::Done(AttemptData {
                 text: said,

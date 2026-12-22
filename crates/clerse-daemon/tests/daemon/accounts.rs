@@ -161,6 +161,34 @@ async fn each_account_keeps_its_own_commands() {
     assert_eq!(e.0, "not_found");
 }
 
+/// A turn and a side question on a login that is not there say which command helps, first.
+#[tokio::test]
+async fn an_account_without_a_login_says_how_to_sign_in() {
+    let said = "Not logged in \u{b7} Please run /login";
+    let refused = json!({"type": "result", "is_error": true, "result": said, "session_id": "s"});
+    let env = Env::synthetic(&[init_line(), refused.to_string()]).await;
+    let mut c = env.client().await;
+    let (second, folder) = second_account(&env, &mut c).await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let send = json!({"node_id": root, "prompt": "hi", "account_id": second});
+    let started = c.call("turn.send", send).await;
+    let id = started["assistant_node"]["id"].as_i64().unwrap();
+    c.finished(id).await;
+    let nodes = c.nodes(pid).await;
+    let reply = nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(reply.content.end, Some(EndReason::Auth));
+    let hint = format!(
+        "Second is not signed in. In a terminal: CLAUDE_CONFIG_DIR='{folder}' claude auth login"
+    );
+    let want = format!("{hint}\n{said}");
+    assert_eq!(reply.content.error.as_deref(), Some(want.as_str()));
+
+    let ask = json!({"node_id": id, "prompt": "and now?"});
+    let aside = c.call("aside.ask", ask).await["id"].as_i64().unwrap();
+    let aside = c.aside_done(aside).await;
+    assert_eq!(aside["content"]["error"], want, "{aside}");
+}
+
 #[tokio::test]
 async fn a_new_folder_forgets_the_old_logins_limits() {
     let env = Env::new("model_fable_turn").await;

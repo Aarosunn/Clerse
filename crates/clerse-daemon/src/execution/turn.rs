@@ -14,7 +14,7 @@ use crate::features::agents::TurnAgents;
 use crate::features::plan::{self, PlanNote};
 use crate::features::shells::Running;
 use crate::features::spawned::{self, Calls, Spawned};
-use crate::features::{agent_tools, commands, context, usage};
+use crate::features::{accounts, agent_tools, commands, context, usage};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
@@ -593,6 +593,14 @@ impl Turn {
                 return Then::Leave;
             }
             End::SessionGone => (EndReason::CliError, None, Some(turn.text.clone())),
+            End::Failed {
+                reason: EndReason::Auth,
+                api_status,
+                message,
+            } => {
+                let message = accounts::not_signed_in(&self.app, &self.setup.cli, message);
+                (EndReason::Auth, api_status, Some(message))
+            }
             End::Failed {
                 reason,
                 api_status,
