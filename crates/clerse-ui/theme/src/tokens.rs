@@ -1156,6 +1156,17 @@ pub const STACK_ROW_FREE: f32 = 22.;
 /// A tab's x (`.tf-x`).
 pub const STACK_X: f32 = 18.;
 pub const STACK_X_HOVER_BG: u32 = 0x45403D;
+/// The mark of an agent or a shell (`.ag-mk`): its disc, the turning square of a running one, and
+/// the colours of a finished one (on the shown tab, elsewhere) and of a stopped one.
+pub const SIDE_MARK: f32 = 15.;
+pub const SIDE_MARK_EYE: f32 = 8.;
+pub const SIDE_MARK_EYE_RADIUS: f32 = 2.5;
+pub const TYPE_SIDE_MARK: f32 = 10.5;
+pub const SIDE_DONE_SHOWN: u32 = 0xA9C9A4;
+pub const SIDE_DONE: u32 = 0x8FB98A;
+pub const SIDE_STOPPED: u32 = 0x8D8A85;
+/// What is stuck, asks or failed, as text (`.hot`).
+pub const SIDE_HOT_TEXT: u32 = 0xE8A48F;
 /// A minimised window's round symbol (`.vsym`): from the section's right edge and above its top,
 /// the gap between two, its fill in a selected section and in another.
 pub const SYMBOL: f32 = 24.;

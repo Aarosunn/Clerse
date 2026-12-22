@@ -51,17 +51,63 @@ fn section_demo(r: R) -> Div {
 /// Three Views windows that share a place: the second shows, the third holds cards of the
 /// selected window.
 fn views_stack_demo() -> impl IntoElement {
-    let tab = |id, label: &'static str, shown, own| ViewsTab {
+    let tab = |id, label: &'static str, shown, own| RowTab {
         id,
         label: label.into(),
         shown,
         own,
+        mark: None,
+        tip: None,
     };
-    views_window(2, "", (400., 110.), ViewsTone::Rest, |_, _, _| {}).tabs(vec![
+    views_window(2, "", (400., 110.), TabTone::Rest, |_, _, _| {}).tabs(vec![
         tab(1, "Views \u{b7} 2", false, false),
         tab(2, "Refs \u{b7} 3", true, false),
         tab(3, "Views 3 \u{b7} 1", false, true),
     ])
+}
+
+/// An agents window: a row of tabs as the head of a window, one for each state an agent can be in.
+/// `few`: one agent, whose tab stands alone in the row.
+fn tab_row_demo(few: bool) -> impl IntoElement {
+    let tab = |id, label: &'static str, mark, shown| RowTab {
+        id,
+        label: label.into(),
+        shown,
+        own: false,
+        mark: Some(mark),
+        tip: Some(format!("{label}: its state").into()),
+    };
+    let tabs = if few {
+        vec![tab(1, "Reviewer", SideMark::Running, true)]
+    } else {
+        vec![
+            tab(1, "Reviewer", SideMark::Running, false),
+            tab(2, "Tester", SideMark::Stuck, false),
+            tab(3, "Explorer", SideMark::Done, true),
+            tab(4, "Planner", SideMark::Asks, false),
+            tab(5, "Writer", SideMark::Stopped, false),
+        ]
+    };
+    let tone = if few {
+        TabTone::Selected
+    } else {
+        TabTone::Rest
+    };
+    window_frame(few, "")
+        .id(if few {
+            "gallery-agent"
+        } else {
+            "gallery-agents"
+        })
+        .tile(true)
+        .tab_row(tab_row(
+            "agent-tab",
+            tone,
+            tabs,
+            "Close this tab",
+            |_, _, _| {},
+        ))
+        .child(div())
 }
 
 /// A Views list in the left popup shell on a chat at `chat` (design px).
@@ -590,12 +636,15 @@ pub(super) fn parts_page() -> impl IntoElement {
             1,
             "Views \u{b7} 2",
             (160., 130.),
-            ViewsTone::Selected,
+            TabTone::Selected,
             |_, _, _| {},
         )))
         .child(at((1446., 800., 60., 70.)).child(landing_box()))
         .child(at((40., 1180., 260., 16.)).child(caption("Views windows in one place; symbols")))
         .child(at((40., 1206., 400., 110.)).child(views_stack_demo()))
+        .child(at((40., 1336., 400., 16.)).child(caption("agents window: a tab each, in a window's head")))
+        .child(at((40., 1362., 640., 100.)).child(tab_row_demo(false)))
+        .child(at((700., 1362., 300., 100.)).child(tab_row_demo(true)))
         .child(at((480., 1240., 24., 24.)).child(
             views_symbol(1, symbol_tip("Views 4", 3), |_, _| {}).own(true),
         ))
