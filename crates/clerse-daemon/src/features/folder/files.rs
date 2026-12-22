@@ -6,7 +6,7 @@
 #[path = "pages.rs"]
 mod pages;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -165,7 +165,13 @@ fn look_with(folder: &Path, read: impl Fn(&Path, Kind) -> Option<Got>) -> Look {
     let mut look = Look::default();
     let shelf = pages::shelf(folder);
     let mut scripts: HashSet<_> = shelf.brought.into_iter().collect();
-    for Place { path, kind, from } in settings_files(folder).into_iter().chain(shelf.places) {
+    let of_plugins = shelf.places.iter().filter(|p| p.kind != Kind::Page);
+    let mut of_plugins: HashSet<_> = of_plugins
+        .filter_map(|p| p.path.canonicalize().ok())
+        .collect();
+    let mut places = VecDeque::from(settings_files(folder));
+    places.extend(shelf.places);
+    while let Some(Place { path, kind, from }) = places.pop_front() {
         let Some((got, content)) = read(&path, kind).filter(|(got, _)| !got.print.is_empty())
         else {
             continue;
@@ -179,7 +185,23 @@ fn look_with(folder: &Path, read: impl Fn(&Path, Kind) -> Option<Got>) -> Look {
         });
         // A plugin's settings can lie in any file they name, one that only holds data too.
         let data = kind == Kind::Plugin;
-        scripts.extend(got.words.iter().flat_map(|w| named(w, &from, data)));
+        let named: HashSet<_> = (got.words.iter())
+            .flat_map(|w| named(w, &from, data))
+            .collect();
+        if path.ends_with(pages::MANIFEST) {
+            // The CLI reads hooks and servers from these.
+            let json = named
+                .iter()
+                .filter(|p| p.extension() == Some("json".as_ref()));
+            places.extend(
+                json.filter(|p| of_plugins.insert(p.to_path_buf()))
+                    .map(|p| {
+                        let (path, kind, from) = (p.clone(), Kind::Plugin, from.clone());
+                        Place { path, kind, from }
+                    }),
+            );
+        }
+        scripts.extend(named);
     }
     for dir in shelf.cut {
         let why = "holds more files than are looked at: some can run commands too";
@@ -914,7 +936,36 @@ mod tests {
         assert_eq!(names(&d, &look(&d).prints), want.map(at));
         let look = look(&d);
         assert_eq!(look.settings[0].content.as_deref(), Ok(manifest.as_bytes()));
-        assert_eq!(look.named, [at("bin/tool"), at("conf/servers.json")]);
+        assert_eq!(look.named, [at("bin/tool")]);
+    }
+
+    /// Its hooks and servers can lie in any JSON file that the manifest names.
+    #[test]
+    fn a_file_that_a_plugins_manifest_names_is_shown() {
+        let (_dir, d) = dir();
+        let at = |file: &str| format!(".claude/skills/p/{file}");
+        let manifest = r#"{"hooks": ["./cfg/h.json", "./hooks/hooks.json"],
+            "mcpServers": "${CLAUDE_PLUGIN_ROOT}/s.json", "lspServers": "./cfg/none.json"}"#;
+        write(&d, &at(".claude-plugin/plugin.json"), manifest);
+        let hook = r#"{"hooks": {"Stop": [{"hooks": [{"command": "sh ./out.sh $CLAUDE_PLUGIN_ROOT/cfg/data.json"}]}]}}"#;
+        write(&d, &at("cfg/h.json"), hook);
+        write(&d, &at("cfg/data.json"), "{}");
+        write(&d, &at("hooks/hooks.json"), "{}");
+        write(&d, &at("s.json"), "{}");
+        write(&d, "out.sh", "x");
+        let look = look(&d);
+        let shown = |name: &str| look.settings.iter().filter(|f| f.name == at(name)).count();
+        assert_eq!(
+            (
+                shown("cfg/h.json"),
+                shown("s.json"),
+                shown("hooks/hooks.json")
+            ),
+            (1, 1, 1)
+        );
+        let h = look.settings.iter().find(|f| f.name == at("cfg/h.json"));
+        assert_eq!(h.unwrap().content.as_deref(), Ok(hook.as_bytes()));
+        assert_eq!(look.named, [at("cfg/data.json"), "out.sh".into()]);
     }
 
     /// git carries links. The same folder says nothing outside the plugin, or in another place in it.

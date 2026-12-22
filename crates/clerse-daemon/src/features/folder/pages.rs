@@ -46,6 +46,9 @@ const HARMLESS: [&str; 29] = [
     "paths",
 ];
 
+/// Says what a plugin is, and names the files that say the rest.
+pub(super) const MANIFEST: &str = ".claude-plugin/plugin.json";
+
 /// What lies in the `.claude` folders that the CLI reads for `folder`.
 #[derive(Default)]
 pub(super) struct Shelf {
