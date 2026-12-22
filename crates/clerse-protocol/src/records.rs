@@ -32,6 +32,10 @@ pub struct DaemonVersion {
     /// the path it keeps the old one at. Only in the first answer after that start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub put_aside: Option<String>,
+    /// Its program file is another one by now: Clerse was installed again, maybe with the same
+    /// release (a development build). An app that starts goes on with the new one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replaced: bool,
 }
 
 /// What a daemon works on now, in every workspace: what a stop would cut off. While there is any,

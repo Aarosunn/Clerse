@@ -31,6 +31,7 @@ mod lock;
 #[doc(hidden)]
 pub mod log;
 pub mod memory;
+mod program;
 
 use clerse_protocol::{
     AgentStatus, ErrorCode, Event, NodeId, NodeStatus, ProjectId, RpcError, Work,
@@ -159,6 +160,8 @@ pub(crate) struct App {
     pub transcripts_dir: PathBuf,
     /// The daemon's own folder: the database's.
     pub data_dir: PathBuf,
+    /// The file it was started from, if the system says.
+    pub(crate) program: Option<program::Program>,
     /// Connections, turns and timers, so shutdown can stop them all (and kill `claude`).
     tasks: Mutex<JoinSet<()>>,
 }
@@ -565,6 +568,7 @@ impl App {
         Arc::new(Self {
             store,
             _data_lock: None,
+            program: None,
             perms: control::permissions::Permissions::default(),
             events: broadcast::channel(EVENTS_KEPT).0,
             workspace_changes: Mutex::new(()),
@@ -668,6 +672,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     let app = Arc::new(App {
         store,
         _data_lock: Some(data_lock),
+        program: program::Program::this(),
         perms: control::permissions::Permissions::default(),
         events: broadcast::channel(EVENTS_KEPT).0,
         workspace_changes: Mutex::new(()),

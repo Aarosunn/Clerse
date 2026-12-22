@@ -1713,11 +1713,13 @@ mod tests {
         let read: DaemonVersion = serde_json::from_value(v.clone()).unwrap();
         assert_eq!((read.work.turns, read.work.agents), (1, 2));
         assert!(read.work.any());
-        assert_eq!(serde_json::to_value(read).unwrap(), v);
-        let v = json!({"version": "0.2.0", "protocol": 2, "put_aside": "/data/canvas.db.old",
+        assert_eq!(serde_json::to_value(&read).unwrap(), v);
+        assert!(!read.replaced, "an older one does not say");
+        let v = json!({"version": "0.2.0", "protocol": 2, "put_aside": "/data/canvas.db.old", "replaced": true,
             "turns": 0, "asides": 0, "descriptions": 0, "shells": 0, "agents": 0});
         let read: DaemonVersion = serde_json::from_value(v.clone()).unwrap();
         assert_eq!(read.put_aside.as_deref(), Some("/data/canvas.db.old"));
+        assert!(read.replaced);
         assert_eq!(serde_json::to_value(read).unwrap(), v);
     }
 

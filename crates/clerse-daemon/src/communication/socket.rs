@@ -1071,6 +1071,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             protocol: PROTOCOL,
             work: app.work(),
             put_aside: (app.store.put_aside()).map(|p| p.display().to_string()),
+            replaced: (app.program.as_ref()).is_some_and(|p| p.replaced()),
         }),
         Call::DaemonStop { force } => {
             app.accept_stop(force)?;
