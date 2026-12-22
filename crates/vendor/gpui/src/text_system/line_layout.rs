@@ -799,6 +799,29 @@ mod tests {
         assert_eq!(cache.lines_shaped(), 3);
     }
 
+    /// What the system has installed joins the app's own fonts when a character is not theirs, and
+    /// what was set before stays as it was.
+    #[test]
+    fn system_fonts_are_taken_when_a_character_needs_them() {
+        let system = CosmicTextSystem::new();
+        let geist = &include_bytes!("../../../../clerse-ui/theme/assets/fonts/Geist-Regular.ttf")[..];
+        system.add_fonts(vec![geist.into()]).unwrap();
+        let sans = system.font_id(&crate::font("Geist")).unwrap();
+        let line = |text: &str| {
+            let run = FontRun {
+                len: text.len(),
+                font_id: sans,
+            };
+            format!("{:?}", system.layout_line(text, px(13.), &[run]))
+        };
+        let before = line("Connecting to the daemon");
+        assert!(!system.has_system_fonts(), "not needed yet");
+        line("\u{2603}");
+        assert!(system.has_system_fonts());
+        assert_eq!(line("Connecting to the daemon"), before);
+        assert_eq!(system.font_id(&crate::font("Geist")).unwrap(), sans);
+    }
+
     /// A line put together from words shaped before is the line a new text system shapes, also
     /// after so much text that words were dropped in between.
     #[test]

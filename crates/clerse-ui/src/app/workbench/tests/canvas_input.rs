@@ -608,6 +608,34 @@ fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
     );
 }
 
+/// Start-up: the splash covers all, and until it is on screen (the frame after a new window's first
+/// drawing) nothing else is built. Then the rest is, without being asked. Without a splash the first
+/// frame has everything.
+#[gpui::test]
+fn the_splashs_first_frame_is_it_alone(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    // Whether the chat was drawn, or shown again, since this was asked last.
+    let mut chats = 0;
+    let mut built = |cx: &mut VisualTestContext| {
+        let c = cx.update(|w, _| w.draw_counters());
+        c.views + c.reused_views > std::mem::replace(&mut chats, c.views + c.reused_views)
+    };
+    assert!(built(cx), "no splash: at once");
+    wb.update(cx, |t, cx| {
+        t.live_mut().unwrap().model.loaded = false;
+        t.show_splash(cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(wb.read_with(cx, |t, _| t.splash.is_some()));
+    assert!(!built(cx), "the splash alone");
+    cx.next_frame();
+    assert!(!built(cx), "still, in the frame that is shown first");
+    cx.next_frame();
+    assert!(built(cx), "then the rest");
+    assert!(wb.read_with(cx, |t, _| t.splash.is_some()), "under it");
+}
+
 /// The splash waits for the project list, but not once there is no daemon to send one: it would
 /// cover the reason.
 #[gpui::test]

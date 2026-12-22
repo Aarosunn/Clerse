@@ -26,6 +26,16 @@ Input and text:
   listener no name is made. A layer keeps its marks and
   passes them on from where it stands.
 
+Start (release, busy machine: 165 to 82 ms from process start to the first picture given to the screen):
+
+- `src/platform/linux/text_system.rs`: the system's fonts are read on a thread, and join the app's own
+  when a text needs a family or a character those lack (`take_system_fonts`). 0.2.2 reads them all first.
+- `src/platform/linux/wayland/client.rs`: the GPU is opened on a thread beside the rest of the set-up.
+- `src/platform/blade/{blade_context,blade_renderer}.rs`: the shaders are parsed on that thread, and compiled
+  side by side while the first frame is laid out (`Compiling`).
+- `src/platform/linux/wayland/window.rs`: a window begins opaque with server decorations, as `Window::new` asks
+  for right after. It began transparent, so the shaders were compiled twice.
+
 Drawing (why and how: the head of `src/layer.rs`; measured by `dev/scripts/tools/perf.sh`, guarded
 by `dev/scripts/tools/perf-gate.sh`):
 
