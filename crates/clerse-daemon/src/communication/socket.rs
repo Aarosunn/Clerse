@@ -1012,7 +1012,10 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 .map_err(internal)?;
             to_value(report)
         }
-        Call::ChatCommands { node_id } => to_value(commands::list(app, node_id)?),
+        Call::ChatCommands {
+            node_id,
+            account_id,
+        } => to_value(commands::list(app, node_id, account_id)?),
         Call::ChatSetMode { node_id, mode } => to_value(mode::set_mode(app, node_id, mode)?),
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
         Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),

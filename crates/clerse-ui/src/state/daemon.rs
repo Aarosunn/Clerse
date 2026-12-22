@@ -243,6 +243,10 @@ impl Model {
             Call::ProjectAdd { .. } => {
                 menu_live::add_answered(&mut self.menu, call);
             }
+            Call::AccountAdd { .. } => {
+                let why = "No answer from the daemon. Try again.".to_string();
+                menu_live::account_answered(&mut self.menu, Some(why));
+            }
             _ => {}
         }
     }
@@ -520,6 +524,13 @@ impl Model {
             Err(e)
                 if matches!(call, Call::CollectionAdd { .. })
                     && matches!(e.code, ErrorCode::AlreadyExists | ErrorCode::BadRequest) =>
+            {
+                return vec![];
+            }
+            // The form that sent it says why and keeps what was typed.
+            Err(e)
+                if matches!(call, Call::AccountAdd { .. })
+                    && menu_live::account_answered(&mut self.menu, Some(e.message.clone())) =>
             {
                 return vec![];
             }
@@ -973,9 +984,12 @@ impl Model {
                 }
                 vec![]
             }
-            Call::ChatCommands { node_id } => {
+            Call::ChatCommands {
+                node_id,
+                account_id: Some(account),
+            } => {
                 if let Some(c) = parse::<Vec<clerse_protocol::SlashCommand>>(value) {
-                    self.remember_commands(*node_id, c);
+                    self.remember_commands((*node_id, *account), c);
                 }
                 vec![]
             }
@@ -1026,6 +1040,10 @@ impl Model {
             }
             Call::SettingsGet { scope, key } if scope == "global" && key == ON_TIMEOUT => {
                 self.on_timeout = value.as_str().map(str::to_string);
+                vec![]
+            }
+            Call::AccountAdd { .. } => {
+                menu_live::account_answered(&mut self.menu, None);
                 vec![]
             }
             Call::AccountList {} => {
@@ -1370,8 +1388,12 @@ impl Model {
             Event::NodeDeleted { node_id } => self.drop_subtree(node_id),
             Event::ViewUpdated { view } => self.upsert_view(view),
             Event::ViewDeleted { view_id } => self.views.retain(|v| v.id != view_id),
-            Event::ChatCommandsUpdated { node_id, commands } => {
-                self.remember_commands(node_id, commands);
+            Event::ChatCommandsUpdated {
+                node_id,
+                account_id,
+                commands,
+            } => {
+                self.remember_commands((node_id, account_id), commands);
             }
             // Only for a chat of the open project: a late event of the one left behind would
             // keep a running agent (and the clock) alive.

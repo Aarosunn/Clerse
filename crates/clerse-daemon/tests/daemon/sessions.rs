@@ -490,8 +490,12 @@ async fn chat_commands_are_captured_from_init_and_survive_reconnect_and_restart(
             .wait_event(|e| matches!(e, Event::ChatCommandsUpdated { .. } | Event::Result { .. }))
             .await;
         match ev {
-            Event::ChatCommandsUpdated { node_id, commands } => {
-                assert_eq!(node_id, root);
+            Event::ChatCommandsUpdated {
+                node_id,
+                account_id,
+                commands,
+            } => {
+                assert_eq!((node_id, account_id), (root, 1));
                 saw_updated.push(commands);
             }
             Event::Result { .. } => break,
