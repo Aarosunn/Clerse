@@ -816,6 +816,76 @@ async fn bypass_reaches_the_cli_only_via_chat_set_mode_for_that_window() {
     );
 }
 
+/// No client can set the mode of an agent's own chat, nor get round that by a branch made in it.
+#[tokio::test]
+async fn the_mode_of_an_agents_own_chat_cannot_be_set() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "start an agent").await;
+    c.call("chat.set_mode", json!({"node_id": root, "mode": "bypass"}))
+        .await;
+    // Nothing writes an agent's own chat yet: this is the one its driver would store.
+    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
+    db.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+    db.execute(
+        "INSERT INTO agents (project_id, chat_id, parent_node_id, tool_call_id, status, info_json, started_at)
+         VALUES (?1, ?2, ?3, 't1', 'done', '{}', 1)",
+        [pid, root, reply],
+    )
+    .unwrap();
+    let agent = db.last_insert_rowid();
+    let add = |parent: Option<i64>, role: &str| {
+        db.execute(
+            "INSERT INTO nodes (project_id, parent_id, role, status, content_json, created_at, updated_at, account_id, agent_id)
+             SELECT project_id, ?1, ?2, 'done', '{}', 1, 1, account_id, ?3 FROM nodes WHERE id = ?4",
+            rusqlite::params![parent, role, agent, root],
+        )
+        .unwrap();
+        db.last_insert_rowid()
+    };
+    let first = add(None, "user");
+    let said = add(Some(first), "assistant");
+    let branch = c
+        .call(
+            "branch.create",
+            json!({"project_id": pid, "parent_id": said}),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let listed: Vec<_> = c.nodes(pid).await.iter().map(|n| n.id).collect();
+    assert_eq!(listed, [root, reply], "no chat of the project");
+
+    let stored = || -> Vec<(String, String)> {
+        (db.prepare(
+            "SELECT scope, value_json FROM settings WHERE key = 'permission_mode' ORDER BY scope",
+        ))
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+    };
+    let before = stored();
+    for (node, mode) in [
+        (first, "bypass"),
+        (said, "bypass"),
+        (branch, "bypass"),
+        (first, "auto"),
+    ] {
+        let err = c
+            .try_call("chat.set_mode", json!({"node_id": node, "mode": mode}))
+            .await
+            .unwrap_err();
+        assert_eq!(err.0, wire_code(ErrorCode::BadRequest));
+        assert!(err.1.contains("belongs to an agent"), "{}", err.1);
+        let read = c.call("chat.get_mode", json!({"node_id": node})).await;
+        assert_eq!(read["mode"], "auto");
+    }
+    assert_eq!(stored(), before);
+}
+
 /// The mode the turn of message `id` ran in.
 async fn ran_in(c: &mut Client, pid: i64, id: i64) -> clerse_protocol::PermissionMode {
     let nodes = c.nodes(pid).await;

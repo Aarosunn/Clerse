@@ -2,7 +2,7 @@
 
 use super::{DbResult, Store, enum_str, to_json};
 use clerse_protocol::{Agent, AgentId, AgentStatus, NodeId, PlanTask};
-use rusqlite::{Row, params};
+use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -47,6 +47,17 @@ fn from_row(r: &Row) -> DbResult<Agent> {
 }
 
 impl Store {
+    /// The reply that started agent `id`.
+    pub fn agent_parent(&self, id: AgentId) -> DbResult<Option<NodeId>> {
+        self.db()
+            .query_row(
+                "SELECT parent_node_id FROM agents WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
     /// Stores `a` as it is now, by the tool call that started it (its `id` is ignored); returns
     /// its id. `native_id`: what its CLI calls it.
     pub fn save_agent(&self, a: &Agent, native_id: Option<&str>) -> DbResult<AgentId> {
@@ -175,7 +186,12 @@ mod tests {
             ..Default::default()
         };
         let child = reply(&s, p, None, own(Some(0.5)));
-        reply(&s, p, Some(child), own(None));
+        // A message sent in it belongs to the agent too, marked by the caller or not.
+        let next = reply(&s, p, Some(child), NodeContent::default());
+        assert_eq!(
+            s.get_node(next).unwrap().unwrap().content.agent_id,
+            Some(id)
+        );
 
         assert_eq!(
             s.get_node(child).unwrap().unwrap().content.agent_id,

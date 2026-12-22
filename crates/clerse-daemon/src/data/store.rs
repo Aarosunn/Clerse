@@ -270,7 +270,8 @@ impl Store {
     }
 
     /// A new node on `account`; `None` = its parent's. With `content.resend_of` (any attempt at
-    /// the message) it is a new attempt, and stands in the message's place.
+    /// the message) it is a new attempt, and stands in the message's place. What is added to an
+    /// agent's own chat (a message, a branch, an attempt) belongs to that agent too.
     pub fn insert_node_as(
         &self,
         account: Option<AccountId>,
@@ -292,6 +293,14 @@ impl Store {
             let first = attempts::first_attempt(&db, of)?;
             attempts::replace_all(&db, first)?;
             content.resend_of = Some(first);
+        }
+        if let (None, Some(beside)) = (content.agent_id, parent_id.or(content.resend_of)) {
+            content.agent_id = db
+                .query_row("SELECT agent_id FROM nodes WHERE id = ?1", [beside], |r| {
+                    r.get(0)
+                })
+                .optional()?
+                .flatten();
         }
         db.execute(
             "INSERT INTO nodes (project_id, parent_id, role, status, content_json, created_at, updated_at, session_epoch, account_id, resend_of, agent_id)
