@@ -11,7 +11,8 @@
 //! So a renderer can keep built rows: walk the ids near the view (`heights::Plan` names them),
 //! reuse what it kept under `(id, version)`, build the rest, drop ids no longer listed. Two things
 //! are not in the version, because they are not the row's content:
-//! - what every row shares: `heights::Basis` (zoom, width, type size). A new basis drops all.
+//! - what every row shares: `heights::Basis` (zoom, width, type size). A new
+//!   width or type size drops all; another zoom keeps the heights, scaled.
 //! - passing state, which few rows have at a time: hover and its buttons, the j / k mark, the copy
 //!   tick, an open editor, the flash after a jump, a reply being revealed, a row arriving or
 //!   leaving (`hold`), a permission card's reason box. A row in such a state is built every frame.

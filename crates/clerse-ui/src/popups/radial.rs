@@ -529,6 +529,7 @@ impl Workbench {
                     .h(gpui::px(c.y + c.h))
                     .child(crate::canvas::paint::ZoomScope {
                         scale: cam.zoom,
+                        glyphs: Some(self.picture_zoom()),
                         child: Some(world.into_any_element()),
                     }),
             )

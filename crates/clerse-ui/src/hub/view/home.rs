@@ -1,7 +1,7 @@
 //! Home (main card): the location's title, the list's head and the list.
 use super::Tx;
 use super::sh;
-use super::table::ws_table;
+use super::table::{button_of, ws_table};
 use crate::hub::model::*;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
@@ -48,6 +48,11 @@ pub fn main(h: &Home, w: f32, tx: &Tx) -> AnyElement {
         .flex()
         .flex_col()
         .child(title(h).debug_selector(|| "hub-title".into()))
+        .children(h.notice.as_ref().map(|n| {
+            hub_notice(&n.message, n.sub.as_deref(), button_of(n, Some(tx)))
+                .mt(u(20.))
+                .debug_selector(|| "hub-notice".into())
+        }))
         // menu.js sets the head's top margin to 28 inline (the stylesheet's 24 is overridden).
         .child(div().mt(u(28.)).mb(u(5.)).child(head(&h.table_head)))
         .child(ws_table(&h.table, h.empty.as_ref(), w, Some(tx)))

@@ -867,6 +867,8 @@ pub const WAIT_W: f32 = 800.;
 pub const WAIT_TOP: f32 = 72.;
 pub const WAIT_ROW_H: f32 = 48.;
 pub const WAIT_CODE_LINE: f32 = 20.;
+/// Why it asks, above the code box (`.wr-q`).
+pub const TYPE_WAIT_REASON: f32 = 13.5;
 
 // C0: shared canvas pieces (docs/artifact/index.html)
 /// Left popups (`.vlib`, `.cside`, `.tpanel`): fill (`#221E1D`), the dark their joins fade into

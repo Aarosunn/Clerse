@@ -53,6 +53,9 @@ fn access(purpose: &Purpose) -> Access {
     }
 }
 
+/// Why a yes was not said.
+const GONE: &str = "Codex no longer asked this";
+
 /// The message that is a command: Codex compacts the conversation, in a turn of its own.
 const COMPACT: &str = "/compact";
 
@@ -76,8 +79,14 @@ enum Done {
         n: u64,
         reply: Result<Option<String>, Error>,
     },
-    /// With what did not go as the user said.
+    /// With what did not go as it should.
     Answered(Option<String>),
+    /// A yes that did not get there: [`DriverEvent::YesNotSaid`].
+    NotSaid {
+        ask: AskId,
+        told_no: bool,
+        why: String,
+    },
     Interrupted(Result<(), Error>),
     Asked,
 }
@@ -246,6 +255,9 @@ impl CodexSession {
         match done {
             Done::Started { n, reply } if n == self.sent => self.replied(reply),
             Done::Answered(Some(warning)) => self.warn(warning),
+            Done::NotSaid { ask, told_no, why } => {
+                (self.ready).push_back(DriverEvent::YesNotSaid { ask, told_no, why });
+            }
             Done::Interrupted(Err(e)) => {
                 self.deaf |= matches!(e, Error::TimedOut { .. });
                 self.warn(format!("Codex did not take a Stop: {e}"));
@@ -621,26 +633,36 @@ impl CodexSession {
         let no = (answer != Answer::Deny).then(|| say(Answer::Deny));
         let said = say(answer);
         self.work.spawn(async move {
-            // After any other error the ask is still open.
-            let open = |said: Result<(), Error>| {
-                (said.err()).filter(|e| !matches!(e, Error::AskGone | Error::Closed(_)))
+            let could_not = |e| format!("Codex could not take a no: {e}");
+            let Some(no) = no else {
+                return Done::Answered(match (said.await, words) {
+                    (Ok(()), Some(words)) => words.await,
+                    (Ok(()) | Err(Error::AskGone | Error::Closed(_)), _) => None,
+                    (Err(e), _) => Some(could_not(e)),
+                });
             };
-            let said = said.await;
-            if let (Ok(()), Some(words)) = (&said, words) {
-                return Done::Answered(words.await);
-            }
-            let Some(mut e) = open(said) else {
-                return Done::Answered(None);
+            let (told_no, why) = match said.await {
+                Ok(()) => return Done::Answered(None),
+                Err(Error::AskGone | Error::Closed(_)) => (false, GONE.to_owned()),
+                // The ask is still open.
+                Err(e) => match no.await {
+                    Ok(()) => (
+                        true,
+                        format!("Codex could not take the yes; it was told no: {e}"),
+                    ),
+                    Err(Error::AskGone | Error::Closed(_)) => (false, GONE.to_owned()),
+                    Err(e) => (false, could_not(e)),
+                },
             };
-            if let Some(no) = no {
-                let Some(again) = open(no.await) else {
-                    let why = "Codex could not take the answer; it was told no";
-                    return Done::Answered(Some(format!("{why}: {e}")));
-                };
-                e = again;
-            }
-            Done::Answered(Some(format!("Codex could not take a no: {e}")))
+            Done::NotSaid { ask, told_no, why }
         });
+    }
+
+    /// The bridge has said yes to `ask`, and nothing of it goes to Codex: `told_no`, or nothing at
+    /// all. Said before what is in `ready`: that can be the same ask with another change.
+    fn yes_not_said(&mut self, ask: AskId, told_no: bool, why: &str) {
+        let why = why.to_owned();
+        (self.ready).push_front(DriverEvent::YesNotSaid { ask, told_no, why });
     }
 }
 
@@ -661,7 +683,8 @@ impl Session for CodexSession {
         if !self.free() {
             return Err(NotSent);
         }
-        self.ready.clear(); // about the turn before
+        // About the turn before. But what became of a yes still has to be said.
+        (self.ready).retain(|e| matches!(e, DriverEvent::YesNotSaid { .. }));
         self.said.clear();
         (self.stop_wanted, self.stopping, self.deaf) = (false, false, false);
         match Images::write(&self.app.data_dir, &prompt.attachments) {
@@ -709,26 +732,28 @@ impl Session for CodexSession {
     /// what Codex asked: it cannot be told to do something else instead. A question gets what the
     /// user picked, or a no.
     fn answer(&mut self, verdict: Verdict) {
-        if self.stopping {
-            return;
-        }
         let ask = verdict.ask();
-        let Some(open) = self.asks.get(&ask) else {
-            return;
-        };
-        let (answer, words) = match verdict.into_say() {
-            Say::Allow { input } => {
+        let open = self.asks.get(&ask).filter(|_| !self.stopping);
+        let (answer, words) = match (verdict.into_say(), open) {
+            (Say::Allow { .. }, None) => {
+                let stopped = "the turn was being stopped";
+                let why = if self.stopping { stopped } else { GONE };
+                return self.yes_not_said(ask, false, why);
+            }
+            (Say::Deny(_), None) => return,
+            (Say::Allow { input }, Some(open)) => {
                 let answer = match (&open.questions, input) {
                     (None, None) => Some(Answer::Allow),
                     (Some(questions), Some(input)) => asks::choices(questions, &input),
                     (None, Some(_)) | (Some(_), None) => None,
                 };
                 if answer.is_none() {
-                    self.warn("this is no answer to what Codex asked; it was told no".into());
+                    let why = "this is no answer to what Codex asked; it was told no";
+                    self.yes_not_said(ask, true, why);
                 }
                 (answer.unwrap_or(Answer::Deny), None)
             }
-            Say::Deny(no) => (Answer::Deny, asks::words(no, open.by_agent)),
+            (Say::Deny(no), Some(open)) => (Answer::Deny, asks::words(no, open.by_agent)),
         };
         self.reply(ask, answer, words);
     }
@@ -949,6 +974,17 @@ mod tests {
             }
         }
 
+        /// The user's yes to `asked` did not get there: was Codex told no?
+        async fn yes_not_said(&mut self, asked: AskId) -> &'static str {
+            match self.next().await {
+                DriverEvent::YesNotSaid { ask, told_no, why } => {
+                    assert_eq!((ask, why.contains("it was told no")), (asked, told_no));
+                    if told_no { "told no" } else { "gone" }
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+
         fn deny(&mut self, ask: AskId, no: No) {
             self.session.answer(Verdict::for_test(ask, Say::Deny(no)));
         }
@@ -1081,10 +1117,11 @@ mod tests {
             (Allow::Always, &json!("ls"))
         );
         chat.allow(ask.id);
-        chat.allow(ask.id);
+        chat.allow(ask.id); // the bridge gives no second one
         chat.session.refuse(ask.id, "no");
         let end = turn("x", "completed");
         assert_eq!(chat.codex.sent().await, decision(5, "accept"));
+        assert_eq!(chat.yes_not_said(ask.id).await, "gone");
         // Codex confirms it: the card is gone already.
         let resolved = json!({ "requestId": 5 });
         chat.codex
@@ -1099,6 +1136,7 @@ mod tests {
         let ask = chat.ask().await;
         assert_eq!(chat.next().await, DriverEvent::AskGone(ask.id));
         chat.allow(ask.id); // a late click
+        assert_eq!(chat.yes_not_said(ask.id).await, "gone");
         chat.codex.tells("turn/completed", "t", end).await;
         assert_eq!(chat.next().await, DriverEvent::ResumeAt("x".into()));
         assert_eq!(chat.ends().await.end, End::Completed);
@@ -1125,15 +1163,12 @@ mod tests {
         assert_eq!((ask.kind, ask.allow), (ToolKind::Edit, Allow::No));
         chat.allow(ask.id);
         assert_eq!(chat.codex.sent().await, decision(5, "decline"));
-        let DriverEvent::Warning(said) = chat.next().await else {
-            panic!("a warning");
-        };
-        assert!(said.contains("it was told no"), "{said}");
+        assert_eq!(chat.yes_not_said(ask.id).await, "told no");
         chat.codex.is_quiet().await;
     }
 
     /// Between the click and the moment the answer is written Codex sends the change again. The
-    /// chat has not read that yet, but a yes would be for it.
+    /// chat has not read that yet, but a yes would be for it. It is asked anew, with what it is now.
     #[tokio::test]
     async fn a_yes_that_waits_to_be_sent_is_only_for_what_was_shown() {
         let changes = |line: &str| {
@@ -1147,9 +1182,9 @@ mod tests {
         let item = json!({ "type": "fileChange", "id": "e", "changes": changes("b") });
         let over = ("item/completed", json!({ "item": item }));
         for (meanwhile, heard) in [
-            (updated("b"), "accept"),
-            (updated("evil"), "decline"),
-            (over, "decline"),
+            (updated("b"), Some("accept")),
+            (updated("evil"), None),
+            (over, Some("decline")),
         ] {
             let mut chat = chat_with_queue(Limits::default(), 1).await;
             chat.runs("x").await;
@@ -1171,18 +1206,68 @@ mod tests {
             let (method, params) = meanwhile;
             chat.codex.tells(method, "t", params).await;
             assert_eq!(chat.codex.sent().await["method"], "model/list");
-            assert_eq!(chat.codex.sent().await, decision(5, heard));
+            if let Some(heard) = heard {
+                assert_eq!(chat.codex.sent().await, decision(5, heard));
+            }
             chat.codex.is_quiet().await;
-            let told_no = loop {
-                match timeout(Duration::from_millis(50), chat.session.next()).await {
-                    Ok(Ok(DriverEvent::Warning(said))) => break said.contains("it was told no"),
-                    Ok(Ok(_)) => {}
-                    Ok(Err(gone)) => panic!("{gone:?}"),
-                    Err(_) => break false,
-                }
-            };
-            assert_eq!(told_no, heard == "decline");
+            if heard == Some("accept") {
+                let more = timeout(Duration::from_millis(50), chat.session.next()).await;
+                assert!(more.is_err(), "{more:?}");
+                continue;
+            }
+            let told = if heard.is_some() { "told no" } else { "gone" };
+            assert_eq!(chat.yes_not_said(ask.id).await, told);
+            if heard.is_none() {
+                let again = chat.ask().await;
+                assert_eq!(again.files[0].hunks[0].lines, ["-a", "+evil"]);
+                assert_eq!((again.allow, again.tool_id), (ask.allow, ask.tool_id));
+                chat.allow(again.id);
+                assert_eq!(chat.codex.sent().await, decision(5, "accept"));
+            }
         }
+    }
+
+    /// Codex changes an edit while its card is open: that card goes, and a new one shows the change.
+    /// A yes to the old one says nothing to Codex.
+    #[tokio::test]
+    async fn an_edit_that_changes_is_asked_again() {
+        let mut chat = chat(Limits::default()).await;
+        chat.runs("x").await;
+        let changes = |line: &str| json!([{ "path": "/q/x", "kind": { "type": "add" }, "diff": format!("{line}\n") }]);
+        let item = json!({ "type": "fileChange", "id": "e", "changes": changes("a") });
+        let started = json!({ "item": item });
+        chat.codex.tells("item/started", "t", started).await;
+        let method = "item/fileChange/requestApproval";
+        let params = json!({ "threadId": "t", "itemId": "e" });
+        let ask = json!({ "id": 5, "method": method, "params": params });
+        chat.codex.says(ask).await;
+        assert!(matches!(chat.next().await, DriverEvent::ToolStart(_)));
+        let mut shown = chat.ask().await;
+        for line in ["b", "c"] {
+            let params = json!({ "itemId": "e", "changes": changes(line) });
+            chat.codex
+                .tells("item/fileChange/patchUpdated", "t", params)
+                .await;
+            assert_eq!(chat.next().await, DriverEvent::AskGone(shown.id));
+            // The answer to the card before crosses with the new one, and is told of first.
+            chat.allow(shown.id);
+            assert_eq!(chat.yes_not_said(shown.id).await, "gone");
+            shown = chat.ask().await;
+            assert_eq!(shown.files[0].hunks[0].lines, [format!("+{line}")]);
+        }
+        chat.codex.is_quiet().await;
+        chat.allow(shown.id);
+        assert_eq!(chat.codex.sent().await, decision(5, "accept"));
+        // It was answered: what still comes of it asks nobody.
+        let params = json!({ "itemId": "e", "changes": changes("d") });
+        chat.codex
+            .tells("item/fileChange/patchUpdated", "t", params)
+            .await;
+        chat.codex
+            .tells("warning", "t", json!({ "message": "m" }))
+            .await;
+        assert!(matches!(chat.next().await, DriverEvent::Warning(_)));
+        chat.codex.is_quiet().await;
     }
 
     #[tokio::test]
@@ -1195,7 +1280,7 @@ mod tests {
         chat.session
             .answer(Verdict::for_test(ask, Say::Allow { input }));
         assert_eq!(chat.codex.sent().await, decision(5, "decline"));
-        assert!(matches!(chat.next().await, DriverEvent::Warning(_)));
+        assert_eq!(chat.yes_not_said(ask).await, "told no");
     }
 
     #[tokio::test]
@@ -1223,7 +1308,7 @@ mod tests {
             assert_eq!(ask.allow, Allow::Once);
             chat.session.answer(Verdict::for_test(ask.id, say));
             if warned {
-                assert!(matches!(chat.next().await, DriverEvent::Warning(_)));
+                assert_eq!(chat.yes_not_said(ask.id).await, "told no");
             }
             let sent = chat.codex.sent().await;
             assert_eq!(sent, json!({ "id": 5, "result": heard }));
@@ -1404,6 +1489,7 @@ mod tests {
             );
             assert!(why.contains(says), "{why}");
             chat.allow(ask);
+            assert_eq!(chat.yes_not_said(ask).await, "gone");
             let stop = chat.codex.serves("turn/interrupt", done()).await;
             assert_eq!(
                 (&stop["threadId"], &stop["turnId"]),
@@ -1501,6 +1587,7 @@ mod tests {
         chat.codex.is_quiet().await;
         let end = turn("x", "interrupted");
         chat.codex.tells("turn/completed", "t", end).await;
+        assert_eq!(chat.yes_not_said(ask).await, "gone");
         assert_eq!(chat.next().await, DriverEvent::AskGone(ask));
         while !matches!(chat.next().await, DriverEvent::TurnEnd(_)) {}
         let mut refused = chat.codex.refusals();

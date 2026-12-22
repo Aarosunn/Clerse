@@ -13,6 +13,8 @@ pub struct DrawCounters {
     pub layouts: u64,
     /// Lines of text shaped (the cache of shaped lines did not have them).
     pub shapes: u64,
+    /// Pictures of glyphs made (no text had that glyph at that size before).
+    pub glyphs: u64,
     /// Shapes, glyphs and images put into the scene.
     pub primitives: u64,
 }

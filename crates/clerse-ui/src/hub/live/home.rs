@@ -177,7 +177,18 @@ pub(super) fn home(cx: &Ctx, cur: bool) -> Home {
             groups,
         },
         empty: (n == 0).then(|| empty(cx, collection)),
+        notice: no_daemon(cx).filter(|_| n > 0),
     }
+}
+
+/// Why there is no daemon to list the canvases.
+fn no_daemon(cx: &Ctx) -> Option<Empty> {
+    cx.live.unreachable.as_ref().map(|no| Empty {
+        message: s(no.title()),
+        sub: Some(no.why()),
+        new_canvas: None,
+        restart: no.button().map(s),
+    })
 }
 
 /// Why the list is empty: no daemon to list the canvases; else (menu.js `homeScreen`, first match)
@@ -190,11 +201,8 @@ fn empty(cx: &Ctx, collection: Option<&Collection>) -> Empty {
         new_canvas: None,
         restart: None,
     };
-    if let Some(no) = &cx.live.unreachable {
-        return Empty {
-            restart: no.can_restart().then(|| s("Restart now")),
-            ..says(s(no.title()), Some(&no.why()))
-        };
+    if let Some(why) = no_daemon(cx) {
+        return why;
     }
     let filtering = cx.s.filter.as_deref().is_some_and(|f| !f.is_empty());
     if let Some(c) = collection

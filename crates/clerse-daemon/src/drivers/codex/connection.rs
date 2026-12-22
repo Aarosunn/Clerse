@@ -61,7 +61,8 @@ pub enum Message {
     Event(ThreadEvent),
     /// Codex waits for [`Connection::answer`] with this number.
     Ask(AskNumber, ServerRequest),
-    /// The ask needs no answer any more. Also follows our own answer.
+    /// The ask needs no answer any more, or goes on under another number ([`State::ask_again`]).
+    /// Also follows our own answer.
     AskGone(AskNumber),
     /// The turn was stopped, but these commands of it (item ids) could not be ended.
     StillRunning(Vec<String>),
@@ -75,26 +76,16 @@ struct OpenAsk {
     /// The opened thread it went to.
     root: String,
     request: ServerRequest,
-    /// What the edit it is about would change, when it came: what its card shows.
-    edit: Option<Vec<FileChange>>,
     /// Kept until Codex confirms, to tell the chat which ask that was.
     answered: bool,
 }
 
 impl OpenAsk {
-    /// Would an allow be for what the card shows? An edit's change is not in its ask, and Codex can
-    /// send another one while the user decides, or while the answer waits to be sent.
-    fn still_as_shown(&self, turns: &HashMap<String, RunningTurn>) -> bool {
+    /// The edit it asks about. What that changes is not in the ask itself.
+    fn edit(&self) -> Option<&str> {
         match &self.request {
-            ServerRequest::FileChange(ask) => {
-                self.edit.is_some() && self.edit.as_ref() == edit(turns, &self.from, &ask.item_id)
-            }
-            // The card is made from the request alone.
-            ServerRequest::Command(_)
-            | ServerRequest::Permissions(_)
-            | ServerRequest::UserInput(_)
-            | ServerRequest::Elicitation(_)
-            | ServerRequest::Unsupported { .. } => true,
+            ServerRequest::FileChange(ask) => Some(&ask.item_id),
+            _ => None,
         }
     }
 }
@@ -233,6 +224,25 @@ impl State {
             _ => {}
         }
         Vec::new()
+    }
+
+    /// Codex now says that the edit `item` changes something else than before. A yes to what a card
+    /// showed must not count for that, also not one that is on its way. So every ask about it that
+    /// has no answer yet goes on under a new number, and is asked again. Returns both numbers.
+    fn ask_again(
+        &mut self,
+        thread_id: &str,
+        item: &str,
+    ) -> Vec<(AskNumber, AskNumber, ServerRequest)> {
+        let about =
+            |ask: &OpenAsk| !ask.answered && ask.from == thread_id && ask.edit() == Some(item);
+        let asks: Vec<_> = self.asks.extract_if(|_, ask| about(ask)).collect();
+        let renew = |(old, ask): (AskNumber, OpenAsk)| {
+            let (new, request) = (AskNumber::next(), ask.request.clone());
+            self.asks.insert(new, ask);
+            (old, new, request)
+        };
+        asks.into_iter().map(renew).collect()
     }
 
     /// The turns (thread, turn) that run in an opened thread and its subagents, to be stopped.
@@ -529,7 +539,7 @@ impl Connection {
     /// [`Error::AskGone`] and [`Error::Closed`] the ask is still open. Cancel safe.
     ///
     /// It cannot tell whether a card could show all that `Allow` allows: call `Session::answer`.
-    /// Here is only looked whether that is still the same, with nothing between this and sending.
+    /// That it is still the same, `ask` says by itself ([`State::ask_again`]).
     pub(super) async fn answer(
         &self,
         thread: &str,
@@ -545,7 +555,8 @@ impl Connection {
             let State { asks, turns, .. } = &mut *state;
             let open = (asks.get_mut(&ask)).filter(|o| o.root == thread && !o.answered);
             if let Some(open) = open {
-                if *answer == Answer::Allow && !open.still_as_shown(turns) {
+                let over = |item| edit(turns, &open.from, item).is_none();
+                if *answer == Answer::Allow && open.edit().is_some_and(over) {
                     return Err(Error::WrongAnswer);
                 }
                 let result = open.request.result(answer).ok_or(Error::WrongAnswer)?;
@@ -855,12 +866,7 @@ impl Shared {
             let root = state.root(&from);
             let slot = state.threads.get(&root).cloned();
             if slot.is_some() {
-                let edit = match &request {
-                    ServerRequest::FileChange(ask) => edit(&state.turns, &from, &ask.item_id),
-                    _ => None,
-                };
                 let open = OpenAsk {
-                    edit: edit.cloned(),
                     id: id.clone(),
                     from: from.clone(),
                     root,
@@ -893,11 +899,20 @@ impl Shared {
         let turn_over = matches!(event, ThreadEvent::TurnCompleted(_));
         let mut asks;
         let mut stop = Vec::new();
-        let (root, slot, message) = {
+        let (root, slot, messages) = {
             let mut state = self.state();
             let root = state.root(&thread_id);
             state.note_child(&root, &event);
+            let changed = match &event {
+                ThreadEvent::ItemStarted(Item::FileChange { id, changes, .. })
+                | ThreadEvent::PatchUpdated {
+                    item_id: id,
+                    changes,
+                } => (edit(&state.turns, &thread_id, id) != Some(changes)).then(|| id.clone()),
+                _ => None,
+            };
             asks = state.note(&thread_id, &event);
+            let again = changed.map(|item| state.ask_again(&thread_id, &item));
             if matches!(event, ThreadEvent::TurnStarted { .. }) {
                 state.starting.remove(&thread_id);
                 if state.unfollowed(&thread_id, &root) {
@@ -932,15 +947,23 @@ impl Shared {
                     });
                 }
             }
-            let message = match event {
-                ThreadEvent::RequestResolved(id) => (state.asks)
-                    .extract_if(|_, ask| ask.id == id)
-                    .map(|(ask, _)| Message::AskGone(ask))
-                    .next(),
-                event => Some(Message::Event(event)),
-            };
+            let mut messages = Vec::new();
+            match event {
+                ThreadEvent::RequestResolved(id) => messages.extend(
+                    (state.asks)
+                        .extract_if(|_, ask| ask.id == id)
+                        .map(|(ask, _)| Message::AskGone(ask))
+                        .next(),
+                ),
+                event => messages.push(Message::Event(event)),
+            }
+            // The card goes, the edit changes, and the new card shows that.
+            for (old, new, request) in again.into_iter().flatten() {
+                messages.insert(0, Message::AskGone(old));
+                messages.push(Message::Ask(new, request));
+            }
             let slot = state.threads.get(&root).cloned();
-            (root, slot, message)
+            (root, slot, messages)
         };
         for id in asks {
             self.link.refuse(id, REFUSED, "the turn is over");
@@ -949,8 +972,10 @@ impl Shared {
         if turn_over {
             self.leave(&root);
         }
-        if let (Some(slot), Some(message)) = (slot, message) {
-            self.deliver(slot, thread_id, message).await;
+        if let Some(slot) = slot {
+            for message in messages {
+                (self.deliver(slot.clone(), thread_id.clone(), message)).await;
+            }
         }
     }
 
@@ -1463,7 +1488,7 @@ pub(super) mod tests {
             (Some(good.clone()), None, true),
             (None, None, false),
             (Some(json!({})), None, false),
-            // It changed after the user had seen it.
+            // It changed after the user had seen it: another ask.
             (Some(good), Some(updated), false),
         ] {
             let mut codex = play(Limits::default(), 8);
@@ -1490,9 +1515,19 @@ pub(super) mod tests {
                 assert!(ask.can_allow);
                 let method = "item/fileChange/patchUpdated";
                 codex.tells(method, "t", later).await;
-                let warning = json!({ "message": "m" });
-                codex.tells("warning", "t", warning).await;
-                timeout(SOON, chat.next()).await.unwrap().unwrap();
+                let gone = timeout(SOON, chat.next()).await.unwrap().unwrap();
+                assert_eq!(gone, Event::AskGone(ask.id));
+                let connection = &codex.connection;
+                for answer in [Answer::Allow, Answer::Deny] {
+                    let old = chat.answer(connection, ask.id, answer).await;
+                    assert_eq!(old, Err(Error::AskGone));
+                }
+                let again = timeout(SOON, chat.next()).await.unwrap().unwrap();
+                let Event::Ask(again) = again else {
+                    panic!("{again:?}");
+                };
+                assert!(again.can_allow && again.what != ask.what);
+                continue;
             }
             let ask = ask.id;
             let connection = &codex.connection;

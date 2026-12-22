@@ -807,6 +807,19 @@ impl Path<Pixels> {
         }
     }
 
+    /// Clerse: the same path `by` further on, for one that is cut into triangles once and painted
+    /// in many places or frames.
+    pub fn moved(&self, by: Point<Pixels>) -> Self {
+        let mut path = self.clone();
+        path.bounds.origin = path.bounds.origin + by;
+        path.start = path.start + by;
+        path.current = path.current + by;
+        for vertex in &mut path.vertices {
+            vertex.xy_position = vertex.xy_position + by;
+        }
+        path
+    }
+
     /// Scale this path by the given factor.
     pub fn scale(&self, factor: f32) -> Path<ScaledPixels> {
         Path {

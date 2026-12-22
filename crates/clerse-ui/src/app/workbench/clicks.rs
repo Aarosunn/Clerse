@@ -492,6 +492,7 @@ impl Workbench {
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
             WinEvent::Mode(id) => self.step_mode(id, window, cx),
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
+            WinEvent::AskMore(id, i) => self.show_all_of_ask(id, i, cx),
             WinEvent::Answer(id, i, k) => self.click_answer(id, i, k, window, cx),
             WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
             WinEvent::Edit(id, i) => self.start_msg_edit(id, i, window, cx),
@@ -741,6 +742,25 @@ impl Workbench {
             return;
         }
         self.model_key(key, false, window, cx);
+    }
+
+    /// The request card at (`win`, `item`) shows all of its change, until it is answered. The window
+    /// stays where it is: at its end, the click would take the user past what they opened.
+    fn show_all_of_ask(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let Some(id) = l.request_of_item.get(&(win, item)).cloned() else {
+            return;
+        };
+        let waits = |id: &String| l.model.permissions.iter().any(|p| p.request_id == *id);
+        l.ui.asks_open.retain(waits);
+        l.ui.asks_open.insert(id);
+        l.dirty = true;
+        if let Some(w) = self.windows.get(&win) {
+            w.update(cx, |t, _| t.follow_tail = false);
+        }
+        cx.notify();
     }
 
     /// A click on answer `k` of the question the reply at (`win`, `item`) left. The message goes

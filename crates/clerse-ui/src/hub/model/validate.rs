@@ -73,7 +73,7 @@ impl Home {
                 self.empty
             ));
         }
-        if let Some(e) = &self.empty {
+        for e in self.empty.iter().chain(&self.notice) {
             filled("empty message", &e.message)?;
         }
         self.table.validate("home table")

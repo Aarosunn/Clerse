@@ -23,6 +23,8 @@ use clerse_protocol::{
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 const MAX_RECENT_TOOLS: usize = 3;
 const MAX_TOOL_LABEL_CHARS: usize = 120;
@@ -39,6 +41,35 @@ pub(crate) struct TurnAgents {
     by_native: HashMap<String, String>,
     /// The calls whose agents are over with their turn: later lines about them change nothing.
     over: HashSet<String>,
+    counted: Counted,
+}
+
+/// How many of a process's agents run, as counted in [`App::agents_running`]. Taken out of it when
+/// dropped: nobody waits for what no process runs.
+#[derive(Default)]
+struct Counted {
+    all: Arc<AtomicU32>,
+    mine: u32,
+}
+
+impl Counted {
+    fn set(&mut self, all: &Arc<AtomicU32>, n: u32) {
+        all.fetch_add(n, Ordering::SeqCst); // first, so that nobody sees too few
+        let was = std::mem::replace(
+            self,
+            Self {
+                all: all.clone(),
+                mine: n,
+            },
+        );
+        drop(was);
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.all.fetch_sub(self.mine, Ordering::SeqCst);
+    }
 }
 
 struct Entry {
@@ -316,6 +347,7 @@ impl TurnAgents {
             by_call: HashMap::new(),
             by_native: HashMap::new(),
             over: HashSet::new(),
+            counted: Counted::default(),
         }
     }
 
@@ -854,6 +886,10 @@ impl TurnAgents {
         let Some(agent) = changed else {
             return;
         };
+        let running = (self.by_call.values())
+            .filter(|e| e.agent.status == AgentStatus::Running)
+            .count();
+        self.counted.set(&app.agents_running, running as u32);
         let Some(e) = self.by_call.get_mut(&agent.tool_call_id) else {
             return;
         };

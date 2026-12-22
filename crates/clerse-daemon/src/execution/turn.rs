@@ -4,7 +4,7 @@
 use crate::control::permissions::{self, Asks, PermUpdate};
 use crate::data::store::{cancel_pending, now_ms};
 use crate::drivers::event::{
-    AgentLine, Ask, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd,
+    AgentLine, Ask, AskId, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd,
 };
 use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup, Stop};
 use crate::execution::pool::{self, Live, Parked};
@@ -152,6 +152,8 @@ enum Left {
     Free,
     /// The turn is over, and its session must not go on.
     Spent,
+    /// The reply cannot be saved: going on would only lose more of it.
+    Unsaved,
     /// The CLI could not be asked to stop, or did not in time: the turn ends with its process.
     Stopped,
     /// The session ended in the turn.
@@ -168,7 +170,7 @@ impl Turn {
             Some(tip) => {
                 let cancel = self.cancel.clone();
                 tokio::select! {
-                    s = self.app.live.take_wait(tip, &self.setup) => s,
+                    s = pool::Pool::take_wait(&self.app, tip, &self.setup) => s,
                     _ = cancel.notified() => {
                                         self.fail(EndReason::Cancelled, "cancelled".into());
                         return;
@@ -253,6 +255,9 @@ impl Turn {
         // Set once the CLI was told of a Stop: when it must have ended the turn.
         let mut stop_by: Option<Instant> = None;
         let left = loop {
+            if !finished && self.app.store.unsaved(self.node.id).is_some() {
+                break Left::Unsaved;
+            }
             tokio::select! {
                 biased;
                 // The first Stop is enough: more of them do not make the CLI faster.
@@ -332,6 +337,10 @@ impl Turn {
             session.kill();
             session.ended().await; // the slot is free only once its process is dead
             self.fail(EndReason::Cancelled, "cancelled".into());
+        } else if left == Left::Unsaved {
+            session.kill();
+            session.ended().await;
+            self.fail_unsaved();
         } else if left == Left::Gone {
             let gone = session.ended().await;
             self.fail(gone.reason, gone.message);
@@ -396,6 +405,7 @@ impl Turn {
             DriverEvent::ToolEnd(tool) => self.tool_end(tool),
             DriverEvent::Ask(ask) => self.ask(ask),
             DriverEvent::AskGone(ask) => permissions::withdraw(&self.app, ask),
+            DriverEvent::YesNotSaid { ask, told_no, why } => self.yes_not_said(ask, told_no, &why),
             DriverEvent::Agent(line) => {
                 // A request that came before the agent's call belongs to that one.
                 let asked = match &line {
@@ -478,6 +488,17 @@ impl Turn {
         }
     }
 
+    /// The call `ask` was about does not say "allowed" any more.
+    fn yes_not_said(&mut self, ask: AskId, told_no: bool, why: &str) {
+        match self.asks.yes_not_said(ask, told_no, why) {
+            Some((node, update)) if node == self.node.id => self.apply_permission(update),
+            Some((node, update)) if !self.agents.answer_tool(&self.app, &update) => {
+                reply::answer_late(&self.app, node, &update);
+            }
+            _ => {}
+        }
+    }
+
     fn ask(&mut self, a: Ask) {
         // Mark the tool pending before the bridge can answer, so updates arrive in order.
         if let Some(tid) = &a.tool_id
@@ -487,7 +508,8 @@ impl Turn {
             self.early.insert(tid.clone(), (now_ms(), None));
         }
         let agent = (self.agents).asking(a.tool_id.as_deref(), a.agent.as_deref());
-        let ask = permissions::Ask::new(a, self.setup.cli.driver, self.mode, agent);
+        let driver = self.setup.cli.driver;
+        let ask = permissions::Ask::new(a, driver, self.mode, agent, &self.setup.cwd);
         self.asks.ask(self.project_id, self.node.id, ask);
     }
 
@@ -533,6 +555,9 @@ impl Turn {
         };
         self.stamp_finished();
         self.save();
+        if !is_error && self.fail_unsaved() {
+            return Then::Leave;
+        }
         match reason {
             EndReason::Completed => self.agents.turn_over(&self.app, AgentStatus::Done),
             EndReason::Cancelled => self.agents.turn_over(&self.app, AgentStatus::Stopped),
@@ -623,6 +648,17 @@ impl Turn {
         }
     }
 
+    /// Ends the turn as failed if its last save did not work. The client has what was said; the
+    /// store writes it once it can.
+    fn fail_unsaved(&mut self) -> bool {
+        let why = self.app.store.unsaved(self.node.id);
+        let failed = why.is_some();
+        if let Some(why) = why {
+            self.fail(EndReason::NotSaved, why);
+        }
+        failed
+    }
+
     fn fail(&mut self, reason: EndReason, msg: String) {
         eprintln!(
             "clerse-daemon: turn for node {} failed: {msg}",
@@ -673,10 +709,8 @@ impl Turn {
     /// Turn over: answers already sent but not yet applied land first, then anything still
     /// pending was never answered and becomes `cancelled`.
     fn settle_permissions(&mut self, why: &str) {
-        // The verdicts with them are dropped: there is no turn any more to say them in.
-        for decided in self.asks.turn_over(why) {
-            let Some(u) = decided.update else { continue };
-            self.apply_permission(u);
+        for update in self.asks.turn_over(why) {
+            self.apply_permission(update);
         }
         self.early.clear();
         cancel_pending(&mut self.node.content);
@@ -801,6 +835,64 @@ mod tests {
             cancel: Arc::new(Notify::new()),
         };
         (dir, app, turn)
+    }
+
+    /// The driver could not say a yes that the call already shows as given.
+    #[tokio::test]
+    async fn a_yes_that_was_not_said_leaves_the_call() {
+        let (_dir, app, mut turn) = new_turn();
+        turn.handle(DriverEvent::ToolStart(ToolStart {
+            id: "e".into(),
+            name: "edit".into(),
+            kind: ToolKind::Edit,
+            input: Default::default(),
+        }));
+        let ask = |turn: &mut Turn| {
+            let id = AskId::next();
+            turn.handle(DriverEvent::Ask(Ask {
+                id,
+                tool_id: Some("e".into()),
+                agent: None,
+                tool: "edit".into(),
+                kind: ToolKind::Edit,
+                input: Default::default(),
+                files: vec![],
+                details: vec![],
+                description: None,
+                reason: None,
+                allow: Allow::Always,
+            }));
+            id
+        };
+        let not_said = |turn: &mut Turn, ask, told_no| {
+            let why = "why".to_owned();
+            turn.handle(DriverEvent::YesNotSaid { ask, told_no, why });
+            let tool = &turn.node.content.tools[0];
+            tool.permission.as_ref().unwrap().outcome
+        };
+        let first = ask(&mut turn);
+        assert_eq!(
+            not_said(&mut turn, first, false),
+            PermissionOutcome::Cancelled
+        );
+        // Asked about again: the first answer says nothing of it any more.
+        let second = ask(&mut turn);
+        assert_eq!(not_said(&mut turn, first, true), PermissionOutcome::Pending);
+        assert_eq!(not_said(&mut turn, second, true), PermissionOutcome::Denied);
+        assert_eq!(app.perms.pending().len(), 2);
+
+        // A click that crosses with the end of the turn.
+        let third = ask(&mut turn);
+        let id = format!("{}:{third}", turn.node.id);
+        permissions::respond(&app, &id, Decision::Allow, None, None).unwrap();
+        turn.settle_permissions("turn ended");
+        let tool = &turn.node.content.tools[0];
+        let outcome = tool.permission.as_ref().unwrap().outcome;
+        assert_eq!(outcome, PermissionOutcome::Cancelled);
+        // No yes reached the CLI, so the list of what was decided has none.
+        let decided = permissions::inbox(&app, 0).unwrap().decided;
+        let yes = |d: &clerse_protocol::DecidedPermission| d.outcome == PermissionOutcome::Allowed;
+        assert!(!decided.iter().any(yes), "{decided:?}");
     }
 
     #[tokio::test]
@@ -962,6 +1054,10 @@ mod tests {
 
     /// A session that calls a tool, asks for it, and then says `last` when told to.
     fn asking() -> (script::ScriptSession, script::Script) {
+        asking_with(bash_ask())
+    }
+
+    fn asking_with(ask: DriverEvent) -> (script::ScriptSession, script::Script) {
         let (session, script) = script::session(1);
         let call = ToolStart {
             id: "t1".into(),
@@ -970,7 +1066,7 @@ mod tests {
             input: serde_json::json!({"command": "ls"}),
         };
         script.says.send(DriverEvent::ToolStart(call)).unwrap();
-        script.says.send(bash_ask()).unwrap();
+        script.says.send(ask).unwrap();
         (session, script)
     }
 
@@ -1016,6 +1112,46 @@ mod tests {
         }
     }
 
+    /// The driver finds out after the turn that its yes did not get there: the idle session still
+    /// says it, and the stored reply is corrected.
+    #[tokio::test]
+    async fn a_yes_that_was_not_said_is_corrected_after_the_turn_too() {
+        let (_dir, app, mut turn) = new_turn();
+        let bash = bash_ask();
+        let DriverEvent::Ask(Ask { id: ask, .. }) = bash else {
+            unreachable!()
+        };
+        let (session, script) = asking_with(bash);
+        let node_id = turn.node.id;
+        let outcome = || {
+            let node = app.store.get_node(node_id).unwrap().unwrap();
+            (node.content.tools.first()?.permission.as_ref()).map(|p| p.outcome)
+        };
+        let user = async {
+            while app.perms.pending().is_empty() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            let id = app.perms.pending()[0].request_id.clone();
+            permissions::respond(&app, &id, Decision::Allow, None, None).unwrap();
+            while outcome() != Some(PermissionOutcome::Allowed) {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            script.says.send(completed(false)).unwrap();
+        };
+        let (idle, prompt) = (parked(&turn, session), prompt());
+        tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
+        assert_eq!(app.live.list().len(), 1);
+        let (told_no, why) = (true, "why".into());
+        let late = DriverEvent::YesNotSaid { ask, told_no, why };
+        script.says.send(late).unwrap();
+        while outcome() != Some(PermissionOutcome::Denied) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let decided = permissions::inbox(&app, 0).unwrap().decided;
+        assert_eq!(decided.len(), 1);
+        assert_eq!(decided[0].outcome, PermissionOutcome::Denied);
+    }
+
     #[tokio::test]
     async fn a_session_that_ends_in_a_turn_fails_it_in_the_drivers_words() {
         let (_dir, app, mut turn) = new_turn();
@@ -1029,6 +1165,51 @@ mod tests {
         assert_eq!(node.content.end, Some(EndReason::Crashed));
         assert_eq!(node.content.error.as_deref(), Some("the script is over"));
         assert_eq!(node.content.text, "half", "what it said is kept");
+    }
+
+    /// The disk is full: the reply ends with the reason, in the middle or with its last word, and
+    /// is written once there is room.
+    #[tokio::test]
+    async fn a_reply_that_cannot_be_saved_ends_with_the_reason() {
+        for at_the_end in [false, true] {
+            let (dir, app, mut turn) = new_turn();
+            let mut events = app.events.subscribe();
+            let (session, script) = script::session(1);
+            let long = "x".repeat(20_000);
+            script.says.send(DriverEvent::Text(long.clone())).unwrap();
+            let next = if at_the_end {
+                completed(true)
+            } else {
+                DriverEvent::BlockEnd
+            };
+            script.says.send(next).unwrap();
+            app.store.fill_disk(true);
+            let (idle, prompt) = (Some(parked(&turn, session)), prompt());
+            turn.run_once(idle, &Origin::New, &prompt).await;
+
+            assert!(!script.open(), "its process does not go on");
+            let id = turn.node.id;
+            let node = app.store.get_node(id).unwrap().unwrap();
+            assert_eq!(node.status, NodeStatus::Error);
+            assert_eq!(node.content.end, Some(EndReason::NotSaved));
+            assert_eq!(node.content.text, long);
+            let why = node.content.error.unwrap();
+            assert!(why.contains("is full"), "{why}");
+            assert!(why.contains(&*dir.path().to_string_lossy()), "{why}");
+            assert_eq!(app.store.running_since(turn.project_id).unwrap(), None);
+            let told = std::iter::from_fn(|| events.try_recv().ok())
+                .any(|(_, e)| matches!(&*e, Event::Error { message, .. } if *message == why));
+            assert!(told);
+
+            // Any later save takes it along.
+            app.store.fill_disk(false);
+            let other = app.store.get_node(turn.chat_root).unwrap().unwrap();
+            app.store.save_node(&other).unwrap();
+            assert_eq!(app.store.unsaved(id), None);
+            let node = app.store.get_node(id).unwrap().unwrap();
+            assert_eq!(node.status, NodeStatus::Error);
+            assert_eq!(node.content.text, long);
+        }
     }
 
     /// Runs a turn in `session` that is stopped once the CLI has said "half", and then goes on as

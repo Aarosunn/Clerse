@@ -239,10 +239,7 @@ fn daemon_page(cx: &Ctx) -> Daemon {
         })
         .collect();
     let rows = [
-        (
-            "Status",
-            s(if live.connected { "Running" } else { "Stopped" }),
-        ),
+        ("Status", s(daemon_state(live).1)),
         ("Canvases and chats", daemon_counts(cx)),
         ("Socket", live.socket.clone()),
         ("Data", live.data_dir.clone()),

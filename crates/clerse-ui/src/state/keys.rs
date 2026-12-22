@@ -267,8 +267,8 @@ impl Model {
             }
             Action::RestartDaemon => {
                 self.restart_daemon = true;
-                if let Some(NoDaemon::Old { restarting, .. }) = &mut self.unreachable {
-                    *restarting = true;
+                if let Some(no) = &mut self.unreachable {
+                    no.press();
                 }
                 vec![]
             }

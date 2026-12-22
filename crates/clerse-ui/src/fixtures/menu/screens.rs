@@ -101,6 +101,7 @@ pub(super) fn home() -> Home {
             groups,
         },
         empty: None,
+        notice: None,
     }
 }
 

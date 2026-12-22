@@ -22,8 +22,9 @@ impl Workbench {
         self.scene.windows.iter().find(|w| w.id == id)?.side.key()
     }
 
-    /// `--fixture canvas-agent-tabs`: the first chat's agents, a tab each, and their list; `full`:
-    /// the list alone, in the chat in full screen.
+    /// `--fixture canvas-agent-tabs`: the first chat's agents, a tab each, and their list (the
+    /// opening fit comes after it, so the canvas has not made room for it); `full`: the chat in
+    /// full screen, its list one click on the chip away.
     pub fn show_sides(&mut self, full: bool, cx: &mut Context<Self>) {
         let key = SideKey {
             kind: SideKind::Agents,
