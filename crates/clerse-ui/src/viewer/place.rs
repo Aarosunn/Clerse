@@ -44,9 +44,32 @@ fn update(id: ViewId, place: Option<ViewPlace>, link: Option<NodeId>) -> Call {
     }
 }
 
-/// View `id` goes to `to` (`None`: into its chat's Views window, linked to `chat`; `Some`: loose
-/// there, unlinked when it leaves the window, its link kept when it only moves), as undo step
-/// `label`. Nothing when the View is gone or already there.
+/// The calls that take View `id` back from `to`, and there (`None`: into its chat's Views window,
+/// linked to `chat`; `Some`: loose there, unlinked when it leaves the window, its link kept when
+/// it only moves). `None` when the View is gone or already there.
+pub fn step(
+    model: &Model,
+    id: ViewId,
+    to: Option<Rect>,
+    chat: NodeId,
+) -> Option<(Vec<Call>, Vec<Call>)> {
+    let v = model.views.iter().find(|v| v.id == id)?;
+    let (place, link) = (v.place, v.linked_id);
+    let to = to.map(place_of);
+    let new_link = match (place, to) {
+        (_, None) => Some(chat),
+        (None, Some(_)) => None,
+        (Some(_), Some(_)) => link,
+    };
+    (to != place).then(|| {
+        (
+            vec![update(id, place, link)],
+            vec![update(id, to, new_link)],
+        )
+    })
+}
+
+/// [`step`] as undo step `label`.
 pub fn put(
     model: &mut Model,
     id: ViewId,
@@ -54,22 +77,15 @@ pub fn put(
     chat: NodeId,
     label: &str,
 ) -> Vec<Call> {
-    let Some(v) = model.views.iter().find(|v| v.id == id) else {
-        return vec![];
-    };
-    let (place, link) = (v.place, v.linked_id);
-    let to = to.map(place_of);
-    if to == place {
-        return vec![];
+    match step(model, id, to, chat) {
+        Some((undo, redo)) => model.act(label, undo, redo),
+        None => vec![],
     }
-    let new_link = match (place, to) {
-        (_, None) => Some(chat),
-        (None, Some(_)) => None,
-        (Some(_), Some(_)) => link,
-    };
-    let undo = update(id, place, link);
-    let redo = update(id, to, new_link);
-    model.act(label, vec![undo], vec![redo])
+}
+
+/// New View `id` stands loose at `r`.
+pub fn loose_at(id: ViewId, r: Rect) -> Call {
+    update(id, Some(place_of(r)), None)
 }
 
 /// The rect a card pulled out to `at` gets: its own size, at least [`LOOSE_MIN`].

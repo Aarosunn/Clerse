@@ -11,7 +11,7 @@ const FIRST_PROMPT_BELOW: f32 = 26.;
 
 /// An empty thread's middle: the idling mark (the page's brick and cream) and the question,
 /// centred in the space the messages will fill.
-fn first_prompt(mark: clerse_theme::mark::Mark) -> gpui::Div {
+fn first_prompt(mark: gpui::AnyElement) -> gpui::Div {
     div()
         .flex_1()
         .flex()

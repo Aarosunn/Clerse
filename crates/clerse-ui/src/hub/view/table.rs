@@ -3,6 +3,7 @@
 use super::{RowDrag, Tx};
 use crate::canvas::fit::{ColFit, hub_columns};
 use crate::chat::items::dot_state;
+use crate::derive::agent_look;
 use crate::hub::live::Click;
 use crate::hub::model::{Cell, Empty, WsRow, WsTable};
 use clerse_theme::Icon;
@@ -153,7 +154,10 @@ pub fn ws_table(t: &WsTable, empty: Option<&Empty>, w: f32, tx: Option<&Tx>) -> 
                 .filter(|(i, _)| shown(*i))
                 .map(|(_, c)| c)
                 .collect();
-            let row = ui::hub_row(look(r, t.quiet), Icon::AgentClaude, &cols, cells);
+            let others = (r.cursor && !r.others.is_empty())
+                .then(|| ui::agents_pill(r.others.iter().map(|&d| agent_look(d)).collect()));
+            let lead = agent_look(r.agent).icon();
+            let row = ui::hub_row(look(r, t.quiet), lead, others, &cols, cells);
             out = match tx {
                 Some(tx) => {
                     let hit = ui::hit(("ws-row", index)).on_click(tx.on(Click::Row(index)));
@@ -192,6 +196,8 @@ mod tests {
     fn row(cursor: bool, marked: bool) -> WsRow {
         WsRow {
             name: "a".into(),
+            agent: Default::default(),
+            others: vec![],
             collection: "Inbox".into(),
             threads: 1,
             last_active: "now".into(),

@@ -87,6 +87,7 @@ impl Model {
             return vec![Call::ChatUpdate {
                 node_id,
                 title: None,
+                tab_named: None,
                 description: Some(text.trim().to_owned()),
                 by: clerse_protocol::Author::Owner,
                 collection: None,
@@ -141,6 +142,7 @@ impl Model {
                     project_id,
                     parent_id: None,
                     message_id: None,
+                    options: Default::default(),
                 }]
             }
         }
@@ -212,6 +214,7 @@ impl Model {
             project_id,
             parent_id: None,
             message_id: Some(id),
+            options: Default::default(),
         }]
     }
 
@@ -225,6 +228,7 @@ impl Model {
             project_id,
             parent_id: None,
             message_id: None,
+            options: Default::default(),
         }]
     }
 
@@ -252,6 +256,7 @@ impl Model {
             project_id,
             parent_id: sel,
             message_id: None,
+            options: Default::default(),
         }]
     }
 }

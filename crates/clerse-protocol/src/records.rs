@@ -11,6 +11,25 @@ pub type AttachmentId = i64;
 pub type AsideId = i64;
 pub type ViewId = i64;
 pub type AccountId = i64;
+pub type AgentId = i64;
+pub type ShellId = i64;
+
+/// Raised with every change of the protocol that a client or daemon of the other side of it would
+/// get wrong (a renamed field, a call that means something else); not for an addition.
+/// 1 was v0.1.0, which had no `daemon.version`.
+pub const PROTOCOL: u32 = 2;
+
+/// Answer to `daemon.version`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct DaemonVersion {
+    /// The daemon's release, `"0.2.0"`: for display.
+    pub version: String,
+    /// Its [`PROTOCOL`]: another number than the client's own = do not go on with this daemon.
+    pub protocol: u32,
+    /// How many turns run now, in every workspace: what a stop would cut off.
+    #[serde(default)]
+    pub turns: u32,
+}
 
 /// Who wrote a title or description. The owner's text is never replaced by the agent's.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +130,9 @@ pub struct Collection {
 pub enum Role {
     User,
     Assistant,
+    /// A value this build does not know (a newer daemon): show nothing for the node.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,6 +145,9 @@ pub enum NodeStatus {
     Done,
     /// Turn failed, or the daemon died mid-turn. See `content.error`.
     Error,
+    /// A value this build does not know (a newer daemon): neither running nor failed.
+    #[serde(other)]
+    Unknown,
 }
 
 /// One message in the conversation DAG. A turn is a user node plus its assistant child.
@@ -144,6 +169,29 @@ pub struct Node {
     pub y: f64,
     /// Unix milliseconds, UTC.
     pub created_at: i64,
+}
+
+/// What a message is the start of. Ask them of its first attempt (`content.resend_of`): that one
+/// keeps what belongs to the message's place.
+impl Node {
+    /// It heads a branch: a window made from a message or a reply of another one. `/clear` of that
+    /// window makes it a chat of its own (`content.detached_from_clear`).
+    pub fn is_branch(&self) -> bool {
+        self.content.branch_head && !self.content.detached_from_clear
+    }
+
+    /// It heads a chat. Not every root does: a branch made at a chat's first message has nothing
+    /// above it either.
+    pub fn is_chat(&self) -> bool {
+        self.parent_id.is_none() && !self.is_branch()
+    }
+
+    /// The next node on the way to the head of the chat this one is in; `None`: it is that head.
+    pub fn toward_chat(&self) -> Option<NodeId> {
+        (self.parent_id)
+            .or(self.content.resend_of)
+            .or(self.content.branch_of.filter(|_| self.is_branch()))
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -196,6 +244,16 @@ pub struct NodeContent {
     /// a message is not replaced.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replaced: bool,
+    /// User node: nobody wrote this message, it tells the CLI how that background shell ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_id: Option<ShellId>,
+    /// On every node of an agent's own chat, branches made in it too: that agent. Such a chat is no
+    /// chat of the project: `node.list` leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<AgentId>,
+    /// It was made as the head of a branch: a window beside another one. Ask [`Node::is_branch`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub branch_head: bool,
     /// Head of a branch only: the message (its first attempt) it was made at, so that is one more
     /// version of it. Absent on a branch made at the end of a chat, before anything followed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -227,6 +285,10 @@ pub struct NodeContent {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_by: Option<Author>,
+    /// The user named this chat or branch in its own tab, which shows the title from then on
+    /// (before: "Chat" or "Branch"). `chat.clear` resets it with the title.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tab_named: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -276,12 +338,16 @@ pub enum AttachmentKind {
     File,
     Diff,
     Note,
+    /// A value this build does not know (a newer daemon): read as a file, refused when sent.
+    #[serde(other)]
+    Unknown,
 }
 
 /// What a client sends with `turn.send`. `data` is standard padded base64 for `image`, UTF-8 text
 /// for every other kind. The client reads the bytes itself; the daemon never opens a user path.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct AttachmentInput {
+    #[serde(deserialize_with = "known_kind")]
     pub kind: AttachmentKind,
     /// Display name: "shot.png", "src/store.rs", "Note: retry idea".
     pub name: String,
@@ -289,6 +355,16 @@ pub struct AttachmentInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_type: Option<String>,
     pub data: String,
+}
+
+/// Reading a node takes a kind it does not know; sending one is refused.
+fn known_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<AttachmentKind, D::Error> {
+    match AttachmentKind::deserialize(d)? {
+        AttachmentKind::Unknown => Err(serde::de::Error::custom(
+            "an attachment's kind is image, file, diff or note",
+        )),
+        kind => Ok(kind),
+    }
 }
 
 /// What the DAG records on the user node: small, never the bytes.
@@ -352,6 +428,10 @@ pub struct View {
     /// Where a loose View sits on the canvas. `None` = inside its chat's Views window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<ViewPlace>,
+    /// The tool call `item` shows, while the reply that made it is in a deleted branch and so in
+    /// no `node.list`: the card keeps its content. Read from the DAG each time, never stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<ToolCall>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -895,12 +975,41 @@ pub struct ToolPermission {
     pub message: Option<String>,
 }
 
+/// What a client may offer for a request beside Deny.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Allow {
+    /// This one time (`allow`).
+    Once,
+    /// This one time, or this tool from now on (`allow_always`).
+    Always,
+    /// Nothing: the CLI did not say clearly what it wants. Also how a value this build does not
+    /// know reads, and a missing one: never as more.
+    #[default]
+    #[serde(other)]
+    No,
+}
+
+impl Allow {
+    /// `true`: a client may offer `d`.
+    pub fn takes(self, d: Decision) -> bool {
+        match d {
+            Decision::Allow => self != Self::No,
+            Decision::AllowAlways => self == Self::Always,
+            Decision::Deny | Decision::Defer => true,
+        }
+    }
+}
+
 /// A pending tool approval. A question arrives here too (`kind` `question`): `input.questions`
 /// holds the questions; answer with `allow` + `updated_input` carrying `answers`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct PermissionRequest {
     /// The daemon's own id, `"<node_id>:<n>"`: opaque, and no CLI's.
     pub request_id: String,
+    /// The agent that asks; absent when the reply itself does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<AgentId>,
     pub project_id: ProjectId,
     pub node_id: NodeId,
     /// The CLI that asks: `tool_name` is its name for the tool.
@@ -910,7 +1019,18 @@ pub struct PermissionRequest {
     pub tool_name: String,
     #[serde(default, skip_serializing_if = "ToolKind::is_other")]
     pub kind: ToolKind,
+    /// What a client may offer; `permission.respond` refuses an allow on `No`.
+    #[serde(default)]
+    pub allow: Allow,
     pub input: Value,
+    /// What an edit would change, when the input does not say it (one Codex patch can change
+    /// several files). A client names every file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FilePatch>,
+    /// What else an allow covers (another folder, a host, more rights), one line each. A client
+    /// shows every line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub details: Vec<String>,
     /// The `ToolCall.id` this request is for, when the CLI said (links the card to the tool row).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_use_id: Option<String>,
@@ -960,15 +1080,15 @@ pub enum Decision {
     /// Allow, and auto-allow this tool in this project from now on: an [`AllowRule`], kept
     /// until it is removed (ADR 0012).
     AllowAlways,
-    /// Phase 2. v0 treats it as deny with a message.
+    /// Not now: the CLI is told to go on without it.
     Defer,
 }
 
 pub type AllowRuleId = i64;
 
 /// An "always allowed" tool (`allow_rule.*`): `permission.respond allow_always` made it, and
-/// every later request for `tool` in `project_id` is allowed without asking (never a question,
-/// a plan approval, or a request in a plan turn). Kept across restarts until removed.
+/// every later request for `tool` in `project_id` is allowed without asking (never one whose
+/// [`Allow`] is less than `Always`). Kept across restarts until removed.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct AllowRule {
     pub id: AllowRuleId,
@@ -1214,55 +1334,108 @@ pub struct SlashCommand {
     pub terminal_only: bool,
 }
 
-/// Lifecycle state of a subagent spawned by an `Agent` tool call.
+/// How an agent stands.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum SubagentStatus {
+pub enum AgentStatus {
     Running,
     Done,
     Failed,
+    /// Ended from outside: by the user, with a stopped turn, or with the daemon.
+    Stopped,
     /// A value this build does not know (a newer daemon).
     #[serde(other)]
     Unknown,
 }
 
-/// One subagent spawned during a chat turn (`subagent.list`, `subagent_updated`).
-/// Claude reports the subagent's model (`message.model` / `tool_use_result.resolvedModel`),
-/// never its effort level (verified on CLI 2.1.339, `dev/fixtures/claude/subagent.ndjson`).
+/// A child chat: an agent that a tool call of a reply started (ADR 0026).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct Subagent {
-    /// The parent turn's `Agent` `tool_use_id` (unique per spawn).
-    pub tool_use_id: String,
-    /// The CLI's `task_id` / `agent_id` when reported (`task_started` / `tool_use_result.agentId`).
+pub struct Agent {
+    pub id: AgentId,
+    pub project_id: ProjectId,
+    /// First message of the chat it was started in.
+    pub chat_id: NodeId,
+    /// The reply that started it, by its tool call `tool_call_id` (kind `agent`).
+    pub parent_node_id: NodeId,
+    pub tool_call_id: String,
+    /// First message of the agent's own chat (its nodes carry `content.agent_id`), when the daemon
+    /// keeps its conversation; absent, this record is all there is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task_id: Option<String>,
-    /// The assistant node whose turn spawned this subagent, when known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub node_id: Option<NodeId>,
-    /// Short task label from the spawn input (`description`) or `task_started`.
+    pub child_node_id: Option<NodeId>,
+    /// Its task in a few words; empty until known.
     pub description: String,
-    /// Agent type (e.g. `"general-purpose"`, `"Explore"`, `"Plan"`), when reported.
+    /// The CLI's kind of agent (`"general-purpose"`, `"Explore"`), when it says one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub subagent_type: Option<String>,
-    /// Resolved model reported by the CLI (falling back to the requested `input.model` until the
-    /// first subagent message arrives). Effort is never reported by the CLI and is omitted here.
+    pub agent_type: Option<String>,
+    /// The model that answers; the one asked for until its first line. No CLI reports the effort
+    /// of its own agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    pub status: SubagentStatus,
-    /// Total tool calls made by this subagent.
+    pub status: AgentStatus,
+    /// Why it cannot go on by itself, while it runs; absent when it can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuck: Option<String>,
     #[serde(default)]
     pub tool_call_count: u32,
-    /// Up to the last 3 tool calls, newest first, each a short one-line label (e.g. `"Read a.txt"`).
+    /// Up to the last 3 tool calls, newest first, each a short line (`"Read a.txt"`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_tools: Vec<String>,
-    /// The subagent's own `TaskCreate` / `TaskUpdate` steps, if any (never mixed into `plan.get`).
+    /// Its own plan, never mixed into the chat's (`plan.get`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<PlanTask>,
-    /// Unix ms (daemon clock) when the subagent was spawned.
     pub started_at: i64,
-    /// Unix ms (daemon clock) when the subagent finished or failed. `None` while running.
+    /// `None` while it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<i64>,
+}
+
+/// How a background shell stands.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ShellStatus {
+    Running,
+    /// It ended by itself, exit 0.
+    Done,
+    /// It ended by itself with another exit code, or one nobody told us.
+    Failed,
+    /// Ended from outside: by the user, or with the process it ran in.
+    Stopped,
+    /// A value this build does not know (a newer daemon).
+    #[serde(other)]
+    Unknown,
+}
+
+/// A command a reply left running in the background (ADR 0026). It outlives its turn. Its output
+/// is not in the record.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Shell {
+    pub id: ShellId,
+    pub project_id: ProjectId,
+    /// First message of the chat it is in.
+    pub chat_id: NodeId,
+    /// The reply that started it, by its tool call `tool_call_id` (kind `command`): it belongs to
+    /// that reply's window.
+    pub parent_node_id: NodeId,
+    pub tool_call_id: String,
+    pub command: String,
+    /// The CLI's few words for it; may be empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    pub status: ShellStatus,
+    /// Absent while it runs, when it was stopped, and when the CLI did not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    pub started_at: i64,
+    /// `None` while it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
+    /// It ended while the turn that started it still ran: that reply was waiting for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waited: bool,
+    /// The CLI has its result, or gets it as soon as the running turn ends. A shell that ended by
+    /// itself and is not told waits for the user's word: no CLI reacts to one unasked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub told: bool,
 }
 
 /// Tree preorder of `nodes`: `(index into nodes, depth)`. Siblings and roots sort by id
@@ -1333,5 +1506,31 @@ mod tests {
             .map(|(i, d)| (nodes[i].id, d))
             .collect();
         assert_eq!(order, vec![(1, 0), (2, 1), (3, 2), (4, 2), (5, 0), (9, 0)]);
+    }
+
+    #[test]
+    fn a_root_made_as_a_branch_is_no_chat_until_a_clear_detaches_it() {
+        let branch = |id, parent, of| {
+            let mut n = node(id, parent);
+            n.content.branch_head = true;
+            n.content.branch_of = of;
+            n
+        };
+        let mut retry = node(4, None);
+        retry.content.resend_of = Some(3);
+        let mut detached = branch(6, None, Some(3));
+        detached.content.detached_from_clear = true;
+        // (node, is_branch, is_chat, toward_chat)
+        for (n, is_branch, is_chat, up) in [
+            (node(1, None), false, true, None),
+            (node(2, Some(1)), false, false, Some(1)),
+            (branch(3, None, Some(1)), true, false, Some(1)),
+            (retry, false, true, Some(3)),
+            (branch(5, Some(2), None), true, false, Some(2)),
+            (detached, false, true, None),
+        ] {
+            let got = (n.is_branch(), n.is_chat(), n.toward_chat());
+            assert_eq!(got, (is_branch, is_chat, up), "node {}", n.id);
+        }
     }
 }

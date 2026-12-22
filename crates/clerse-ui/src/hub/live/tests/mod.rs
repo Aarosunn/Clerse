@@ -58,11 +58,15 @@ fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> 
         request_id: id.into(),
         project_id: project,
         node_id: node,
+        agent_id: None,
+        allow: clerse_protocol::Allow::Always,
         tool_name: tool.into(),
         kind: crate::fixtures::kind_of(tool),
         input,
         description: None,
         decision_reason: None,
+        files: vec![],
+        details: vec![],
         // Asked 19 s ago with the default 60 s timeout: 41 s left.
         requested_at: Some(NOW - 19_000),
         deadline_ms: NOW + 41_000,
@@ -76,6 +80,7 @@ fn live(ps: Vec<(Project, Vec<Node>)>) -> Live {
     let mut l = Live {
         connected: true,
         now_ms: NOW,
+        accounts: vec![crate::fixtures::account(1, "Claude Code")],
         collections: vec![Collection {
             id: INBOX,
             name: "Inbox".into(),

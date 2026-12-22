@@ -73,6 +73,7 @@ fn with_view(m: &mut Model, tools: &[(NodeId, usize)]) {
                 state: clerse_protocol::ViewState::Open,
                 item,
                 place: None,
+                call: None,
                 created_at: 0,
                 updated_at: 0,
             },
@@ -157,6 +158,7 @@ fn a_chat_shows_the_root_nodes_title_and_description_and_is_renamable() {
     assert_eq!(
         win(&d, 1).about,
         Some(About {
+            agent: "Claude".into(),
             text: "Why the tape replay drops lines".into(),
             by_agent: true,
             rewriting: false,
@@ -167,6 +169,7 @@ fn a_chat_shows_the_root_nodes_title_and_description_and_is_renamable() {
     assert_eq!(
         win(&d, 5).about,
         Some(About {
+            agent: "Claude".into(),
             text: "Working on: prompt 5".into(),
             by_agent: false,
             rewriting: false,
@@ -181,7 +184,13 @@ fn a_chat_shows_the_root_nodes_title_and_description_and_is_renamable() {
     let d = run(&model(chain()), &UiState::default());
     assert_eq!(win(&d, 1).title, "prompt 1");
     assert_eq!(items(&d, 1).len(), 4);
-    assert_eq!(win(&d, 1).about, Some(About::default()));
+    assert_eq!(
+        win(&d, 1).about,
+        Some(About {
+            agent: "Claude".into(),
+            ..Default::default()
+        })
+    );
 }
 
 #[test]
@@ -650,11 +659,15 @@ fn request(id: &str, project: i64, node: NodeId, tool: &str, input: Value) -> Pe
         request_id: id.into(),
         project_id: project,
         node_id: node,
+        agent_id: None,
+        allow: clerse_protocol::Allow::Always,
         tool_name: tool.into(),
         kind: clerse_ui::fixtures::kind_of(tool),
         input,
         description: None,
         decision_reason: None,
+        files: vec![],
+        details: vec![],
         requested_at: None,
         deadline_ms: NOW + 41_000,
         tool_use_id: None,
@@ -698,6 +711,19 @@ fn pending_request_is_a_card_in_its_thread() {
         ]
     );
     assert_eq!(d.request_of_item[&(5, it.len() - 1)], "r1");
+    // The card offers no more than the request takes.
+    for (allow, keys) in [
+        (clerse_protocol::Allow::Once, "yndr"),
+        (clerse_protocol::Allow::No, "ndr"),
+    ] {
+        m.permissions[0].allow = allow;
+        let d = run(&m, &UiState::default());
+        let Some(Item::Permission(card)) = items(&d, 5).last() else {
+            panic!("no card")
+        };
+        let got: String = card.options.iter().map(|o| o.key.as_str()).collect();
+        assert_eq!(got, keys);
+    }
     assert_eq!(win(&d, 5).status, TabStatus::Waiting);
     assert_eq!(win(&d, 1).status, TabStatus::Idle("4 min ago".into()));
     assert_eq!(d.scene.inbox, 1);
@@ -1075,6 +1101,7 @@ fn a_held_section_moves_its_tiles_by_one_delta() {
                 data: None,
             },
             place: None,
+            call: None,
             created_at: 0,
             updated_at: 0,
         },
@@ -1282,9 +1309,14 @@ fn two_hundred_nodes_twenty_forks_derive_fast() {
     }
     let m = model(nodes);
     let ui = UiState::default();
-    let start = std::time::Instant::now();
+    // The fastest of five: one run also counts the times another process had the processor.
+    let took = (0..5).map(|_| {
+        let start = std::time::Instant::now();
+        std::hint::black_box(derive(&m, &ui, NOW));
+        start.elapsed()
+    });
+    let took = took.min().unwrap();
     let d = derive(&m, &ui, NOW);
-    let took = start.elapsed();
     d.scene.validate().unwrap();
     assert_eq!(threads(&d).len(), 21);
     assert!(took.as_millis() < 50, "{took:?}");
@@ -1754,7 +1786,8 @@ fn rows_of(body: &Body) -> Vec<&str> {
 }
 
 /// V1: two edits of one file are one View whose item is the newer edit: the daemon answers the
-/// second `view.create` with the same View, and its event replaces the card's diff.
+/// second `view.create` with the same View, and its event replaces the card's diff. Edits with
+/// nothing between them are one line in the chat and one diff (artifact `editLines`).
 #[test]
 fn a_newer_edit_of_a_file_replaces_the_diff_in_its_one_card() {
     let mut nodes = chain();
@@ -1785,6 +1818,12 @@ fn a_newer_edit_of_a_file_replaces_the_diff_in_its_one_card() {
         .filter(|w| w.kind == WinKind::Diff)
         .count();
     assert_eq!(cards, 1, "one card");
+    assert_eq!(rows_of(&win(&d, view1()).body), ["first", "second"]);
+    // With words between them each has its own line, and the newer one's diff is its own.
+    m.nodes[3].content.text = "First. Then.".into();
+    m.nodes[3].content.tools[0].text_offset = Some(6);
+    m.nodes[3].content.tools[1].text_offset = Some(12);
+    let d = run(&m, &UiState::default());
     assert_eq!(rows_of(&win(&d, view1()).body), ["second"]);
 }
 
@@ -1836,7 +1875,7 @@ fn pill(d: &Derived, win: WinId, node: NodeId) -> Option<clerse_theme::component
         .unwrap()
         .0;
     match &items(d, win)[i] {
-        Item::User { attempts, .. } => *attempts,
+        Item::User { attempts, .. } => attempts.clone(),
         other => panic!("{other:?}"),
     }
 }
@@ -1923,6 +1962,7 @@ fn views_made_inside_a_hidden_attempt_leave_from_the_message_it_shares() {
             data: None,
         },
         place: None,
+        call: None,
         created_at: 0,
         updated_at: 0,
     };
@@ -2159,24 +2199,26 @@ fn the_chat_cleared_event_empties_the_window_until_the_next_message() {
 /// C.agTop`): the section keeps its box, the chat starts under the strip.
 #[test]
 fn a_chats_subagent_strip_takes_room_inside_its_section() {
-    use clerse_protocol::{Subagent, SubagentStatus};
+    use clerse_protocol::{Agent, AgentStatus};
     use clerse_ui::canvas::layout::MAIN;
     let mut m = model(chain());
     let before = run(&m, &UiState::default());
     let frame = |d: &Derived| d.scene.sections.iter().find(|s| s.id >= MAIN).unwrap().rect;
     assert!(win(&before, 1).agents.is_none());
 
-    m.apply(Event::SubagentUpdated {
-        chat_root: 1,
-        node_id: Some(2),
-        agent: Subagent {
-            tool_use_id: "t".into(),
-            task_id: None,
-            node_id: Some(2),
+    m.apply(Event::AgentUpdated {
+        agent: Agent {
+            id: 1,
+            project_id: 1,
+            chat_id: 1,
+            parent_node_id: 2,
+            tool_call_id: "t".into(),
+            child_node_id: None,
             description: "scan".into(),
-            subagent_type: None,
+            agent_type: None,
             model: None,
-            status: SubagentStatus::Running,
+            status: AgentStatus::Running,
+            stuck: None,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],
@@ -2431,4 +2473,189 @@ fn live_events_place_a_tool_call_among_the_words() {
     let d = run(&m, &UiState::default());
     let got: Vec<_> = items(&d, 1)[3..].iter().map(said).collect();
     assert_eq!(got, ["First.", "[$]", "Done."]);
+}
+
+fn edits(
+    path: &str,
+    change: clerse_protocol::FileChange,
+    added: usize,
+) -> clerse_protocol::FilePatch {
+    clerse_protocol::FilePatch {
+        path: path.into(),
+        change,
+        hunks: vec![clerse_protocol::PatchHunk {
+            old_start: 1,
+            new_start: 1,
+            lines: (0..added).map(|i| format!("+{i}")).collect(),
+        }],
+    }
+}
+
+fn ask_card(req: PermissionRequest) -> clerse_ui::canvas::scene::PermissionCard {
+    let mut m = model(chain());
+    m.apply(Event::ControlRequest(req));
+    let d = run(&m, &UiState::default());
+    let Some(Item::Permission(card)) = items(&d, 1).last() else {
+        panic!("no card")
+    };
+    card.clone()
+}
+
+/// What the user is shown is what is approved: a file past the preview's room is still named, with
+/// how much of it is not shown.
+#[test]
+fn every_file_of_an_edit_ask_is_named() {
+    use clerse_protocol::FileChange::{Added, Deleted, Edited};
+    let mut req = request("r1", 1, 4, "Edit", json!({}));
+    req.driver = clerse_protocol::Driver::Codex;
+    req.tool_name = "edits outside this folder".into();
+    req.files = vec![
+        edits("a.rs", Edited, 7),
+        edits("/x/b.rs", Added, 5),
+        edits("c.rs", Deleted, 0),
+        edits("d\u{202e}sr.rs\n", Edited, 3),
+    ];
+    let card = ask_card(req);
+    assert_eq!(
+        (card.title.as_str(), card.command.as_str()),
+        ("Codex wants to edit", "4 files")
+    );
+    let files: Vec<_> = (card.files.iter())
+        .map(|f| (f.path.as_str(), f.change, f.added, f.rows.len(), f.more))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("a.rs", None, 7, 7, 0),
+            ("/x/b.rs", Some("new"), 5, 2, 3),
+            ("c.rs", Some("deleted"), 0, 0, 0),
+            ("d\u{fffd}sr.rs\u{fffd}", None, 3, 0, 3),
+        ]
+    );
+    assert!(card.preview.is_empty());
+    // The rule is named by what it covers, never "edits".
+    let always = card.options.iter().find(|o| o.key == "a").unwrap();
+    assert_eq!(always.label, "always allow edits outside this folder");
+}
+
+/// Claude's input says what its card shows: same words, nothing added.
+#[test]
+fn a_claude_card_is_unchanged() {
+    let input = json!({"file_path": "a.rs", "old_string": "x", "new_string": "y"});
+    let card = ask_card(request("r1", 1, 4, "Edit", input));
+    assert_eq!(
+        (card.title.as_str(), card.command.as_str()),
+        ("Claude wants to edit", "a.rs")
+    );
+    assert_eq!((card.preview.len(), card.preview_more), (2, 0));
+    assert!(card.files.is_empty() && card.details.is_empty());
+    let labels: Vec<_> = card.options.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["allow once", "always allow edits", "reject", "defer"]
+    );
+}
+
+/// [`chain`] in a chat of a Codex account that keeps plans.
+fn codex_model(mut nodes: Vec<Node>) -> Model {
+    for n in &mut nodes {
+        n.account_id = 2;
+    }
+    let mut m = model(nodes);
+    let mut codex = clerse_ui::fixtures::account(2, "Work");
+    codex.driver = clerse_protocol::Driver::Codex;
+    codex.capabilities.plan = true;
+    let claude = clerse_ui::fixtures::account(1, "Claude Code");
+    let asks = m.on_response(&Call::AccountList {}, Ok(json!([claude, codex])));
+    // The nodes came first: only now is it known that this chat may have a plan.
+    assert_eq!(asks, [Call::PlanGet { node_id: 4 }]);
+    m
+}
+
+fn one_task(node_id: NodeId) -> Event {
+    Event::PlanUpdated {
+        node_id,
+        tasks: vec![clerse_protocol::PlanTask {
+            id: "1".into(),
+            subject: "step".into(),
+            description: String::new(),
+            active_form: None,
+            status: clerse_protocol::TaskStatus::Pending,
+        }],
+    }
+}
+
+#[test]
+fn a_plan_without_task_lines_is_shown() {
+    let mut m = codex_model(chain());
+    m.apply(one_task(2));
+    let d = run(&m, &UiState::default());
+    // After the words of the reply whose turn made it.
+    let at = items(&d, 1).iter().position(|i| matches!(i, Item::Plan(_)));
+    assert_eq!(at.map(|i| d.node_of_item[&(1, i)]), Some(2));
+    assert_eq!(at, Some(2));
+}
+
+#[test]
+fn claudes_plan_card_stays_where_it_was() {
+    // A plan in a window without Task lines is one from before a `/clear` or a fork.
+    let mut m = model(chain());
+    m.apply(one_task(4));
+    let d = run(&m, &UiState::default());
+    assert!(!items(&d, 1).iter().any(|i| matches!(i, Item::Plan(_))));
+}
+
+#[test]
+fn an_answered_question_shows_the_choice() {
+    let ask = ToolCall {
+        id: "q".into(),
+        name: "question".into(),
+        kind: clerse_protocol::ToolKind::Question,
+        input: json!({"questions": [{"question": "Which DB?", "options":
+            [{"label": "SQLite"}, {"label": "Post\u{200b}gres"}]}]}),
+        result: Some(String::new()),
+        ..Default::default()
+    };
+    // The newest reply asks: the card is the last item, its call draws no line.
+    let mut nodes = chain();
+    nodes[3].content.tools = vec![ask.clone()];
+    let d = run(&codex_model(nodes), &UiState::default());
+    assert_eq!(items(&d, 1).len(), 5);
+    let card = Item::Question {
+        question: "Which DB?".into(),
+        options: vec!["SQLite".into(), "Post\u{fffd}gres".into()],
+    };
+    assert_eq!(items(&d, 1).last(), Some(&card));
+    // A message after it: what it picked, or what was asked when it says something else.
+    for (said, verb, target) in [
+        ("SQLite", "You chose:", "SQLite"),
+        ("neither", "Asked:", "Which DB?"),
+    ] {
+        let mut nodes = chain();
+        nodes[1].content.tools = vec![ask.clone()];
+        nodes[2].content.text = said.into();
+        let d = run(&codex_model(nodes), &UiState::default());
+        assert!(!items(&d, 1).contains(&card));
+        let row = items(&d, 1).iter().find_map(|i| match i {
+            Item::Tool(r) => Some((r.verb.as_str(), r.target.as_str())),
+            _ => None,
+        });
+        assert_eq!(row, Some((verb, target)));
+    }
+}
+
+#[test]
+fn codex_chats_do_not_name_claude() {
+    let mut m = codex_model(chain());
+    let agent = |m: &Model| {
+        let d = run(m, &UiState::default());
+        win(&d, 1).about.as_ref().unwrap().agent.clone()
+    };
+    assert_eq!(agent(&m), "Codex");
+    m.edit_reply_display(4, None, "mine".into());
+    assert!(!m.status.contains("Claude"), "{}", m.status);
+    // One this build does not know goes by its account's name.
+    m.accounts[1].driver = clerse_protocol::Driver::Unknown;
+    assert_eq!(agent(&m), "Work");
+    assert_eq!(agent(&model(chain())), "Claude");
 }

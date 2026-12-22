@@ -491,6 +491,7 @@ impl Workbench {
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
             WinEvent::Mode(id) => self.step_mode(id, window, cx),
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
+            WinEvent::Answer(id, i, k) => self.click_answer(id, i, k, window, cx),
             WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
             WinEvent::Edit(id, i) => self.start_msg_edit(id, i, window, cx),
             WinEvent::Retry(id, i) => self.retry_message(id, i, cx),
@@ -504,15 +505,18 @@ impl Workbench {
             WinEvent::Attempt(id, i, hit) => self.step_version(id, i, hit, cx),
             WinEvent::BranchPoint(id) => self.jump_to_branch_point(id, window, cx),
             WinEvent::VersionGrab(id, i, at) => self.grab_count(id, i, at, cx),
-            WinEvent::MessageGrab(id, i, at) => self.grab_version(id, i, at, cx),
+            WinEvent::MessageGrab(id, i, at) => self.grab_message(id, i, at, cx),
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
             WinEvent::Grab(id, at, n) => {
                 self.pick_view(id, cx);
-                self.grab_card(id, at, n)
+                match crate::viewer::view_of_win(id) {
+                    Some(v) => self.grab_card(v, at, n == 2, cx),
+                    None => self.win_drag = Some((id, at)),
+                }
             }
-            WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at),
+            WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at, cx),
             WinEvent::TabHold(id, at) => {
-                self.start_hold(id, clerse_theme::components::HitZone::Head, at)
+                self.start_hold(id, clerse_theme::components::HitZone::Head, at, cx)
             }
             WinEvent::ResetSize(id) => self.reset_size(id, cx),
             WinEvent::Minimise(id) => self.minimise(id, cx),
@@ -714,19 +718,48 @@ impl Workbench {
         self.model_key(key, false, window, cx);
     }
 
+    /// A click on answer `k` of the question the reply at (`win`, `item`) left. The message goes
+    /// out with the model and effort that window has picked, as one typed there would.
+    fn click_answer(
+        &mut self,
+        win: WinId,
+        item: usize,
+        k: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = self
+            .live_ref()
+            .and_then(|l| l.node_of_item.get(&(win, item)));
+        let Some(node) = at.copied() else {
+            return;
+        };
+        let options = self.controls.options(win);
+        self.with_live(window, cx, |l| {
+            l.model.turn_options = options;
+            let calls = l.model.answer_question(node, k);
+            l.send_all(calls);
+            l.dirty = true;
+        });
+    }
+
     /// Open the inline deny-reason box inside the front Bash permission card (M36).
     pub(crate) fn start_perm_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((win, request_id)) = self.live_ref().and_then(|l| {
+        let Some((win, request_id, who)) = self.live_ref().and_then(|l| {
             let req = l.model.front()?;
             if req.kind != clerse_protocol::ToolKind::Command {
                 return None;
             }
             let win = l.win_of_node.get(&req.node_id).copied()?;
-            Some((win, req.request_id.clone()))
+            Some((
+                win,
+                req.request_id.clone(),
+                crate::derive::agent_name(req.driver),
+            ))
         }) else {
             return;
         };
-        let input = cx.new(|cx| TextInput::new("Tell Claude why", window, cx));
+        let input = cx.new(|cx| TextInput::new(&format!("Tell {who} why"), window, cx));
         let focus = input.read(cx).focus.clone();
         let _sub = cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
             t.submit_perm_reply(e.0.clone(), w, cx);

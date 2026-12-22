@@ -2,7 +2,7 @@
 
 use crate::canvas::scene::*;
 use crate::markdown::{self, paragraph};
-use clerse_protocol::ToolKind;
+use clerse_protocol::{Account, AccountId, Driver, ToolKind};
 
 pub fn names() -> &'static [&'static str] {
     &["canvas-1", "canvas-2", "canvas-3", "canvas-4", "canvas-5"]
@@ -22,6 +22,20 @@ pub fn kind_of(name: &str) -> ToolKind {
     }
 }
 
+/// A Claude account with no models and no abilities given, for scenes and tests.
+pub fn account(id: AccountId, name: &str) -> Account {
+    Account {
+        id,
+        driver: Driver::Claude,
+        name: name.into(),
+        bin: None,
+        config_dir: None,
+        cli_version: None,
+        capabilities: Default::default(),
+        models: vec![],
+    }
+}
+
 /// Every valid `--fixture` name: scenes plus the theme gallery pages.
 pub fn all_names() -> Vec<&'static str> {
     let mut v = names().to_vec();
@@ -34,7 +48,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 43] = [
+pub const DEV: [&str; 45] = [
     "canvas-md",
     // The look of a chat beside the UX page: your bubble, a reply, tool lines running / done /
     // failed, stopped and failed turns, a question card.
@@ -90,12 +104,15 @@ pub const DEV: [&str; 43] = [
     "canvas-tiles",
     // C22: that section while a branch waits on a permission request: brick outline, amber dot.
     "canvas-tiles-waiting",
+    // D2: its chat asks to edit several files, with what else the answer covers.
+    "canvas-codex-ask",
+    // D2: a Codex chat: a command, an edit of two files, its plan, and the question it ends with.
+    "canvas-codex",
     // F3: that section with a branch put under the chat, in the left column.
     "canvas-tiles-column",
     // C34: its last branch held by its head over the chat: the landing box first beside it.
     "canvas-tiles-drag",
-    // V12: its Views window held by the tab over the chat: dimmed, the landing box first beside
-    // the chat (the blob at the pointer is the workbench's, so a shot does not show it).
+    // V12: its Views window held by the tab over the chat, the landing box first beside the chat.
     "canvas-tiles-views",
     // C19u: canvas-1 whose chats show the description row: the main chat's empty and being
     // written (main.rs opens its field), one chat has the owner's text, one Claude's.
@@ -120,7 +137,7 @@ pub const DEV: [&str; 43] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 40] = [
+pub const MENU: [&str; 43] = [
     "menu-1",
     "misc-7",
     // The live Hub's sidebar (H2b): `menu::hub`.
@@ -148,6 +165,8 @@ pub const MENU: [&str; 40] = [
     "hub-list-archived",
     // An archive taken back with `u` (H8b).
     "hub-list-undone",
+    // The marks of more than one agent (P10): `menu::hub`.
+    "hub-list-agents",
     // Dragging rows onto a collection (H4b): `menu::hub`.
     "hub-list-drag",
     "hub-list-dropped",
@@ -158,6 +177,7 @@ pub const MENU: [&str; 40] = [
     // Waiting (H6): `menu::hub`.
     "hub-waiting",
     "hub-waiting-open",
+    "hub-waiting-files",
     "hub-waiting-keys",
     "hub-waiting-empty",
     // The settings sheet (H7a): Daemon, Permissions, and Daemon in a narrow window (shoot it at
@@ -168,10 +188,11 @@ pub const MENU: [&str; 40] = [
     // Permissions (H7b): its choice open, and no always-allowed tool.
     "hub-settings-dropdown",
     "hub-settings-norules",
-    // Usage (H7c): both bars, folded header, and empty state.
+    // Usage (H7c): both bars, folded header, and empty state; several accounts (P10).
     "hub-settings-usage",
     "hub-settings-usage-folded",
     "hub-settings-usage-empty",
+    "hub-settings-usage-accounts",
     // Cost (H7d): 30-day Claude spend and empty state.
     "hub-settings-cost",
     "hub-settings-cost-empty",
@@ -263,6 +284,15 @@ pub fn btw_rows() -> Vec<crate::btw::HistoryRow> {
     ]
 }
 
+/// What fixture `name` shows in the hand (`Workbench::show_carried`).
+pub fn carried(name: &str) -> Option<sections::Posed> {
+    match name {
+        "canvas-tiles-drag" => canvas_tiles(Tiles::Drag).1,
+        "canvas-tiles-views" => canvas_tiles(Tiles::Views).1,
+        _ => None,
+    }
+}
+
 pub fn load(name: &str) -> Option<Scene> {
     let mut scene = match name {
         "canvas-1" => canvas_1(),
@@ -334,11 +364,13 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-views-stack" => views::views_window(views::Look::Stack),
         "canvas-views-lit" => views::views_window(views::Look::Lit),
         "canvas-views-loose" => views::views_window(views::Look::Loose),
-        "canvas-tiles" => canvas_tiles(Tiles::Plain),
-        "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting),
-        "canvas-tiles-column" => canvas_tiles(Tiles::Column),
-        "canvas-tiles-drag" => canvas_tiles(Tiles::Drag),
-        "canvas-tiles-views" => canvas_tiles(Tiles::Views),
+        "canvas-tiles" => canvas_tiles(Tiles::Plain).0,
+        "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting).0,
+        "canvas-codex-ask" => canvas_tiles(Tiles::Ask).0,
+        "canvas-codex" => canvas_codex(),
+        "canvas-tiles-column" => canvas_tiles(Tiles::Column).0,
+        "canvas-tiles-drag" => canvas_tiles(Tiles::Drag).0,
+        "canvas-tiles-views" => canvas_tiles(Tiles::Views).0,
         "splash" => splash(),
         _ => perf::load(name)?,
     };
@@ -350,7 +382,7 @@ pub fn load(name: &str) -> Option<Scene> {
 /// (`chat::agents::Book`): a done, a failed and a running one (oldest first), the running one's tab open.
 fn canvas_agents() -> Scene {
     use crate::chat::agents::{AgentHit, Book};
-    use clerse_protocol::{PlanTask, Subagent, SubagentStatus, TaskStatus};
+    use clerse_protocol::{Agent, AgentStatus, PlanTask, TaskStatus};
     let now = 1_000_000;
     let task = |subject: &str, status| PlanTask {
         id: subject.into(),
@@ -359,37 +391,35 @@ fn canvas_agents() -> Scene {
         active_form: None,
         status,
     };
-    let agent = |id: &str, label: &str, status, calls, started_ago: i64| Subagent {
-        tool_use_id: id.into(),
-        task_id: None,
-        node_id: None,
+    let agent = |id: &str, label: &str, status, calls, started_ago: i64| Agent {
+        id: id.as_bytes()[0].into(),
+        project_id: 1,
+        chat_id: 1,
+        parent_node_id: 2,
+        tool_call_id: id.into(),
+        child_node_id: None,
         description: label.into(),
-        subagent_type: None,
+        agent_type: None,
         model: Some("claude-sonnet-5-5".into()),
         status,
+        stuck: None,
         tool_call_count: calls,
         recent_tools: vec![],
         steps: vec![],
         started_at: now - started_ago,
-        ended_at: (status != SubagentStatus::Running).then_some(now - started_ago + 40_000),
+        ended_at: (status != AgentStatus::Running).then_some(now - started_ago + 40_000),
     };
     let mut done = agent(
         "a",
         "Survey permission call sites",
-        SubagentStatus::Done,
+        AgentStatus::Done,
         11,
         90_000,
     );
     done.steps = ["List call sites", "Group by tool", "Write summary"]
         .map(|t| task(t, TaskStatus::Completed))
         .to_vec();
-    let mut running = agent(
-        "b",
-        "Draft timeout tests",
-        SubagentStatus::Running,
-        4,
-        12_000,
-    );
+    let mut running = agent("b", "Draft timeout tests", AgentStatus::Running, 4, 12_000);
     running.recent_tools = vec![
         "Edit crates/clerse-daemon/src/permissions.rs".into(),
         "Grep \"timeout\" in crates/clerse-daemon".into(),
@@ -404,7 +434,7 @@ fn canvas_agents() -> Scene {
     let failed = agent(
         "c",
         "Trace the restart path",
-        SubagentStatus::Failed,
+        AgentStatus::Failed,
         2,
         60_000,
     );
@@ -429,6 +459,7 @@ fn canvas_description() -> Scene {
     let mut scene = canvas_1();
     let about = |text: &str, by_agent| About {
         text: text.into(),
+        agent: "Claude".into(),
         by_agent,
         rewriting: false,
     };
@@ -708,6 +739,8 @@ fn canvas_l3b() -> Scene {
                 seconds_left: 9,
                 preview: vec![],
                 preview_more: 0,
+                files: vec![],
+                details: vec![],
                 options: vec![
                     PermOption {
                         key: "y".into(),
@@ -750,6 +783,10 @@ fn canvas_attempts(docked: bool) -> Scene {
                         count: 3,
                         ran_tools: true,
                         branch: docked,
+                        names: vec![
+                            "Try a table keyed by tool".into(),
+                            "Read it from the environment".into(),
+                        ],
                     }),
                 },
                 asst(
@@ -827,6 +864,8 @@ fn canvas_look() -> Scene {
                     ],
                     preview: vec![],
                     preview_more: 0,
+                    files: vec![],
+                    details: vec![],
                 }),
             ];
         }
@@ -1260,7 +1299,7 @@ pub mod menu;
 mod parts;
 pub(crate) use parts::*;
 mod perf;
-mod sections;
+pub mod sections;
 use sections::*;
 mod views;
 

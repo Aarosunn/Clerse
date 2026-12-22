@@ -1,6 +1,7 @@
 //! Home: the shell and the canvas rows.
 
 use super::*;
+use clerse_protocol::FIRST_ACCOUNT;
 
 /// The Hub screen: the list of one location. `cur`: no sheet is up, so the list has the
 /// cursor.
@@ -55,10 +56,38 @@ pub(super) fn pill(busy: Busy, now_ms: i64) -> (Dot, String) {
     }
 }
 
+/// The agents a workspace's replies came from, the newest reply's first, each once however many
+/// accounts it has. A reply of an account not in the list names no agent.
+pub fn agents_of(nodes: &[Node], accounts: &[Account]) -> Vec<Driver> {
+    let mut newest: Vec<(Driver, (i64, NodeId))> = vec![];
+    for n in nodes.iter().filter(|n| n.role == Role::Assistant) {
+        let Some(a) = accounts.iter().find(|a| a.id == n.account_id) else {
+            continue;
+        };
+        let at = (n.created_at, n.id);
+        match newest.iter_mut().find(|(d, _)| *d == a.driver) {
+            Some((_, t)) => *t = at.max(*t),
+            None => newest.push((a.driver, at)),
+        }
+    }
+    newest.sort_by_key(|&(_, at)| std::cmp::Reverse(at));
+    newest.into_iter().map(|(d, _)| d).collect()
+}
+
+/// The agent of a workspace without a reply: the first account's.
+fn first_agent(live: &Live) -> Driver {
+    (live.accounts.iter())
+        .find(|a| a.id == FIRST_ACCOUNT)
+        .map_or(Driver::Claude, |a| a.driver)
+}
+
 /// The row of canvas `w`. `marked`: picked (a mark or the live range); `cut`: waiting for `p`.
 pub(super) fn ws_row(cx: &Ctx, w: &Ws, cursor: bool, marked: bool, cut: bool) -> WsRow {
+    let agents = cx.live.agents.get(&w.p.id).map_or(&[][..], Vec::as_slice);
     WsRow {
         name: w.p.name.clone(),
+        agent: (agents.first().copied()).unwrap_or_else(|| first_agent(cx.live)),
+        others: agents.iter().skip(1).copied().collect(),
         // Named by the daemon's list; "—" until it has come (or for an id it does not have).
         collection: cx
             .live

@@ -137,10 +137,7 @@ impl ThreadWindow {
         if self.holding() {
             window.request_animation_frame();
         }
-        // The mark at the thread's end works for as long as the turn runs.
-        if self.step_mark() {
-            window.request_animation_frame();
-        }
+        self.step_mark();
 
         // Follow the tail: applied during this frame's layout, so no frame lags behind.
         if self.follow_tail {
@@ -425,21 +422,9 @@ impl ThreadWindow {
             .into_iter()
             .map(move |(z, h)| h.debug_selector(move || format!("resize-{id}-{z:?}")))
         });
-        let (bar, follow) = self
-            .pill_bar(rect.h / win_scale, zoom * win_scale, window, cx)
-            .unzip();
-        if let Some(bar) = bar {
-            frame = frame.floating_scroll_v(bar);
-        }
-        let (bar_h, follow_h) = self
-            .pill_bar_h(rect.w / win_scale, zoom * win_scale, window, cx)
-            .unzip();
-        if let Some(bar_h) = bar_h {
-            frame = frame.floating_scroll_h(bar_h);
-        }
+        let size = (rect.w / win_scale, rect.h / win_scale);
+        frame = frame.floating_scroll_v(self.pill_bars(size, zoom * win_scale, window, cx));
         outer
-            .children(follow)
-            .children(follow_h)
             .child(scaled(frame.child(body).into_any_element()))
             .children(handles.into_iter().flatten())
             .children(self.agents())

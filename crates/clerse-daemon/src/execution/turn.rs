@@ -1,0 +1,1012 @@
+//! One running turn: reads what the CLI says, keeps the assistant node and the clients up to date,
+//! and parks or ends the process.
+
+use crate::control::permissions::{self, Decided, PermUpdate};
+use crate::data::store::{cancel_pending, end_thinking, now_ms};
+use crate::drivers::event::{
+    AgentLine, Ask, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd,
+};
+use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup};
+use crate::execution::pool::{self, Parked};
+use crate::features::agents::TurnAgents;
+use crate::features::plan::PlanNote;
+use crate::features::{commands, context, usage};
+use crate::{App, TurnSlot};
+use clerse_protocol::{
+    AgentStatus, AttachmentId, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
+    PermissionOutcome, ProjectId, RpcError, Thinking, ToolCall, ToolKind, ToolPermission,
+    TurnUsage,
+};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{Notify, mpsc};
+use tokio::time::Instant;
+
+/// What this turn cost. `reported` is the CLI's own figure for it (`turn_cost_usd`). A `result`
+/// without one only has `total_cost_usd`, which is cumulative for the session: the turn then cost
+/// `total - base`, `base` being the total last seen for the session we resumed (0 for a fresh
+/// one). `None` = unknown, never 0: no figure at all, a session whose total we never saw, or a
+/// total below its base (the resumed process started its total again: CLI 2.1.353, a btw forked
+/// from a live chat).
+pub(crate) fn per_turn_cost(
+    reported: Option<f64>,
+    total: Option<f64>,
+    base: Option<f64>,
+) -> Option<f64> {
+    reported.or_else(|| Some(total? - base?).filter(|c| *c >= 0.0))
+}
+
+/// A stop was asked for and not seen yet (`App::cancel_turns` stores a `notify_one` permit when
+/// no loop is waiting): take it, without waiting.
+fn stop_pending(cancel: &Notify) -> bool {
+    let stop = std::pin::pin!(cancel.notified());
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    stop.poll(&mut cx).is_ready()
+}
+
+/// A stop that arrives after the turn's `result` (the loop is only waiting for the context answer)
+/// must not rewrite a finished, saved turn as cancelled; it still kills the process.
+fn cancel_cancels(finished: bool) -> bool {
+    !finished
+}
+
+pub(super) struct Turn {
+    /// Cumulative session total the resumed session started from; see `per_turn_cost`.
+    pub(super) cost_base: Option<f64>,
+    /// The plan note this turn's message carries, and its attachment: given back if the CLI
+    /// never starts the turn ([`Turn::return_plan_note`]).
+    pub(super) plan_note: Option<(AttachmentId, PlanNote)>,
+    /// What the turn runs with; `mode` is the one in its purpose.
+    pub(super) setup: Setup,
+    pub(super) mode: PermissionMode,
+    /// The idle session that produced the parent node, to continue in if it is still there.
+    pub(super) reuse_tip: Option<NodeId>,
+    /// Held from the `result` until the process is parked or killed (see `pool::Pool::take_wait`).
+    pub(super) settling: Option<pool::Settling>,
+    /// Where the conversation can be forked: the node's resume point, once its turn is completed.
+    pub(super) resume_at: Option<String>,
+    pub(super) app: Arc<App>,
+    pub(super) project_id: ProjectId,
+    /// Root node of the chat this turn belongs to (for per-chat slash commands).
+    pub(super) chat_root: NodeId,
+    /// Head node of the window this turn belongs to (checked before parking in case `chat.clear`
+    /// ran while the process was settling for its context answer).
+    pub(super) window_head: NodeId,
+    /// The assistant node being filled.
+    pub(super) node: Node,
+    /// Dropped at `result` (not process exit) so a client reacting to `Result` isn't told `busy`.
+    pub(super) slot: Option<TurnSlot>,
+    /// Notified by `turn.cancel`.
+    pub(super) cancel: Arc<Notify>,
+    /// What the bridge (`control/permissions.rs`) decided about this turn's asks. `perm_tx` is
+    /// cloned into each request; the turn keeps one so the channel never closes under `select!`.
+    pub(super) perm_tx: mpsc::UnboundedSender<Decided>,
+    pub(super) perm_rx: mpsc::UnboundedReceiver<Decided>,
+    /// Set while the turn is over and its process is kept open for the context answer: when to
+    /// give up on it (`context::ANSWER_WAIT_SECS`).
+    pub(super) ctx_deadline: Option<Instant>,
+    /// Set when the turn goes on from a session: its message with the history as text, sent once to
+    /// a new session if the CLI says that one is gone.
+    pub(super) retry: Option<String>,
+    pub(super) resume_miss: bool,
+    /// Requests whose `tool_use` has not arrived yet, by `tool_use_id`: (requested_at, answer).
+    /// Attached to the tool when it does (the CLI may ask first; parallel calls are unrecorded).
+    pub(super) early: HashMap<String, (i64, Option<PermUpdate>)>,
+    /// The agents this turn started. A `can_use_tool` for one of their tools never attaches to a
+    /// tool of `self.node`, so it must not stay parked in `early`.
+    pub(super) agents: TurnAgents,
+}
+
+/// What the turn does after an event.
+enum Then {
+    /// Reads on.
+    Read,
+    /// Is over; the process is still going to say something about it.
+    Settle,
+    /// Is over, and nothing more is expected.
+    Leave,
+    /// Is over, and the CLI has started one of its own.
+    Woken,
+}
+
+impl Turn {
+    /// Goes on in the idle session of `reuse_tip` if there is one; otherwise opens one at `origin`.
+    pub(super) async fn run(mut self, origin: Origin, mut prompt: Prompt) {
+        let idle = match self.reuse_tip {
+            // A Stop during the wait (up to 3 s for the previous turn's context answer) ends the
+            // turn at once, without touching the process (review-7 #3).
+            Some(tip) => {
+                let cancel = self.cancel.clone();
+                tokio::select! {
+                    s = self.app.live.take_wait(tip, &self.setup) => s,
+                    _ = cancel.notified() => {
+                        permissions::cancel_node(&self.app, self.node.id, "turn cancelled");
+                        self.fail(EndReason::Cancelled, "cancelled".into());
+                        return;
+                    }
+                }
+            }
+            None => None,
+        };
+        self.run_once(idle, &origin, &prompt).await;
+        // The parent's session is gone from the CLI's cache (our database is the source of truth):
+        // ask again once with the history as text, and mark the node.
+        if self.resume_miss
+            && let Some(text) = self.retry.take()
+        {
+            self.resume_miss = false;
+            // A stop asked while the first try was ending ("Deny and stop" at a timeout, the
+            // user's Stop) was meant for this turn: end it, and start no new process.
+            if stop_pending(&self.cancel) {
+                self.fail(EndReason::Cancelled, "cancelled".into());
+                return;
+            }
+            self.cost_base = Some(0.0);
+            self.node.content.resume_fallback = true;
+            self.save();
+            self.emit(Event::NodeUpdated {
+                node: self.node.clone(),
+            });
+            prompt.text = text;
+            self.run_once(None, &Origin::New, &prompt).await;
+        }
+    }
+
+    async fn run_once(&mut self, idle: Option<AnySession>, origin: &Origin, prompt: &Prompt) {
+        let cancel = self.cancel.clone();
+        // An idle one may have ended, or have begun to work by itself, a moment ago.
+        let idle = idle.and_then(|mut s| s.send(prompt, &self.setup).ok().map(|()| s));
+        let reused = idle.is_some();
+        let opened = match idle {
+            Some(s) => Ok(s),
+            None => tokio::select! {
+                biased;
+                _ = cancel.notified() => Err(Gone {
+                    reason: EndReason::Cancelled,
+                    message: "cancelled".into(),
+                }),
+                s = AnySession::open(&self.app, &self.setup, origin) => s.map(|mut s| {
+                    let _ = s.send(prompt, &self.setup); // if it has ended already, `next` says so
+                    s
+                }),
+            },
+        };
+        let mut session = match opened {
+            Ok(s) => s,
+            Err(gone) => return self.fail(gone.reason, gone.message),
+        };
+        eprintln!(
+            "clerse-daemon: turn for node {} {} (pid {:?})",
+            self.node.id,
+            if reused {
+                "continues a live process"
+            } else {
+                "started"
+            },
+            session.pid()
+        );
+        // `usable`: nothing ended the session or gave a reason to.
+        let (mut finished, mut cancelled, mut usable) = (false, false, true);
+        loop {
+            tokio::select! {
+                biased;
+                _ = cancel.notified() => {
+                    cancelled = cancel_cancels(finished);
+                    usable = false;
+                    session.kill();
+                    break;
+                }
+                // Before the CLI, so a user's answer is on the node before the tool's result.
+                Some(decided) = self.perm_rx.recv() => {
+                    if let Some(u) = decided.update {
+                        self.apply_permission(u);
+                    }
+                    if let Some(verdict) = decided.verdict {
+                        session.answer(verdict);
+                    }
+                }
+                // The CLI did not say in time what fills its window: the turn is saved already.
+                _ = tokio::time::sleep_until(self.ctx_deadline.unwrap_or_else(Instant::now)),
+                    if self.ctx_deadline.is_some() => break,
+                said = session.next() => {
+                    let Ok(ev) = said else {
+                        usable = false;
+                        break;
+                    };
+                    match self.handle(ev) {
+                        Then::Read => {}
+                        Then::Settle => finished = true,
+                        Then::Leave => {
+                            finished = true;
+                            break;
+                        }
+                        Then::Woken => {
+                            usable = false;
+                            pool::self_turn(&mut session);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let why = if cancelled {
+            "turn cancelled"
+        } else {
+            "turn ended"
+        };
+        permissions::cancel_node(&self.app, self.node.id, why);
+
+        if cancelled {
+            session.ended().await; // the slot is free only once its process is dead
+            self.fail(EndReason::Cancelled, "cancelled".into());
+        } else if !finished {
+            let gone = session.ended().await;
+            self.fail(gone.reason, gone.message);
+        } else if self.node.status == NodeStatus::Done && usable {
+            // Do not park a session from a superseded `/clear` epoch (a clear may have landed
+            // during the brief context-answer settling window after `result` freed the slot).
+            let still_current_epoch = self.app.store.window_epoch(self.window_head).ok()
+                == Some(self.node.content.session_epoch);
+            if still_current_epoch {
+                // It stays up for the next message from this node (idle timer, LRU cap).
+                let whose = Parked {
+                    tip: self.node.id,
+                    project_id: self.project_id,
+                    chat_root: self.chat_root,
+                    setup: self.setup.clone(),
+                };
+                pool::park(&self.app, whose, session);
+            } else {
+                drop(session);
+            }
+        } else {
+            drop(session); // an error result, a resume miss, a kill: its process dies
+        }
+        self.settling = None; // after the park, so a waiting turn finds the session
+    }
+
+    fn handle(&mut self, ev: DriverEvent) -> Then {
+        match ev {
+            DriverEvent::Opened { session_id } => self.node.claude_session_id = Some(session_id),
+            DriverEvent::Model(m) => self.node.content.model = Some(m),
+            DriverEvent::TextStart => {
+                self.end_thinking();
+                // Separate text blocks (e.g. before and after a tool call), in the stream too.
+                if !self.node.content.text.is_empty() {
+                    self.push_text("\n\n".into());
+                }
+            }
+            DriverEvent::Text(t) => self.push_text(t),
+            DriverEvent::Thinking(t) => self.push_thinking(t),
+            DriverEvent::BlockEnd => {
+                self.end_thinking();
+                self.save();
+            }
+            DriverEvent::ToolStart(tool) => self.tool_start(tool),
+            DriverEvent::ToolEnd(tool) => self.tool_end(tool),
+            DriverEvent::Ask(ask) => self.ask(ask),
+            DriverEvent::Agent(line) => {
+                if let AgentLine::ToolUse(l) = &line {
+                    self.early.remove(&l.tool_use_id);
+                }
+                let changed = self.agents.on_line(&line, &self.setup.cwd, now_ms());
+                self.agents.publish(&self.app, changed);
+            }
+            DriverEvent::Commands(line) => {
+                commands::record(&self.app, self.project_id, self.chat_root, &line);
+            }
+            DriverEvent::Limits(windows) => {
+                usage::record(&self.app, self.setup.cli.account, windows);
+            }
+            DriverEvent::Context(now) => {
+                if let Some(now) = now {
+                    self.store_context(now);
+                }
+                if self.ctx_deadline.take().is_some() {
+                    return Then::Leave;
+                }
+            }
+            DriverEvent::ResumeAt(at) => self.resume_at = Some(at),
+            DriverEvent::TurnEnd(end) => return self.turn_end(end),
+            DriverEvent::SelfTurn => return Then::Woken,
+        }
+        Then::Read
+    }
+
+    fn tool_start(&mut self, tool: ToolStart) {
+        self.end_thinking();
+        let started_at = Some(now_ms());
+        // A request that came before this call: record it (and its answer) now.
+        let permission = self
+            .early
+            .remove(&tool.id)
+            .map(|(requested_at, answer)| ToolPermission {
+                outcome: answer
+                    .as_ref()
+                    .map_or(PermissionOutcome::Pending, |u| u.outcome),
+                requested_at,
+                resolved_at: answer.as_ref().map(|u| u.resolved_at.max(requested_at)),
+                message: answer.and_then(|u| u.message),
+            });
+        let text_offset = u32::try_from(self.node.content.text.len()).ok();
+        self.node.content.tools.push(ToolCall {
+            id: tool.id.clone(),
+            name: tool.name.clone(),
+            kind: tool.kind,
+            input: tool.input.clone(),
+            started_at,
+            permission,
+            text_offset,
+            ..Default::default()
+        });
+        self.save();
+        self.emit(Event::ToolUse {
+            node_id: self.node.id,
+            id: tool.id.clone(),
+            name: tool.name,
+            kind: tool.kind,
+            input: tool.input.clone(),
+            started_at,
+            text_offset,
+        });
+        if tool.kind == ToolKind::Agent {
+            let agent = self.agents.on_spawn(&tool.id, &tool.input, now_ms());
+            self.agents.publish(&self.app, agent);
+        }
+    }
+
+    fn tool_end(&mut self, tool: ToolEnd) {
+        let id = self.node.id;
+        let now = now_ms();
+        let mut finished_at = Some(now);
+        let mut task_tool = None;
+        if let Some(t) = (self.node.content.tools.iter_mut()).find(|t| t.id == tool.id) {
+            // now_ms is wall-clock and can step back; never show a negative duration.
+            let done = now.max(t.started_at.unwrap_or(now));
+            finished_at = Some(done);
+            t.result = Some(tool.output.clone());
+            t.is_error = tool.is_error;
+            t.files = tool.files.clone();
+            t.finished_at = finished_at;
+            task_tool = t.name.starts_with("Task").then(|| t.clone());
+        }
+        self.save();
+        self.emit(Event::ToolResult {
+            node_id: id,
+            tool_use_id: tool.id.clone(),
+            content: tool.output,
+            is_error: tool.is_error,
+            finished_at,
+            files: tool.files,
+        });
+        let agent = (self.agents).on_spawn_tool_result(&tool.id, tool.is_error, now_ms());
+        self.agents.publish(&self.app, agent);
+        if let Some(t) = task_tool {
+            crate::features::plan::on_result(&self.app, self.project_id, id, &t);
+        }
+    }
+
+    fn ask(&mut self, a: Ask) {
+        // Mark the tool pending before the bridge can answer, so updates arrive in order.
+        if let Some(t) = a
+            .tool_id
+            .as_deref()
+            .and_then(|tid| self.node.content.tools.iter_mut().find(|t| t.id == tid))
+        {
+            t.permission = Some(ToolPermission {
+                outcome: PermissionOutcome::Pending,
+                requested_at: now_ms(),
+                resolved_at: None,
+                message: None,
+            });
+            self.save();
+        } else if let Some(tid) = a.tool_id.clone()
+            && !self.agents.made(&tid)
+        {
+            self.early.insert(tid, (now_ms(), None));
+        }
+        let ask = permissions::Ask {
+            id: a.id,
+            driver: self.setup.cli.driver,
+            agent_id: (self.agents).asking(a.tool_id.as_deref(), a.agent.as_deref()),
+            tool_use_id: a.tool_id,
+            tool_name: a.tool,
+            kind: a.kind,
+            input: a.input,
+            description: a.description,
+            decision_reason: a.reason,
+            allow: a.allow,
+            mode: self.mode,
+        };
+        permissions::on_request(
+            &self.app,
+            self.project_id,
+            self.node.id,
+            self.perm_tx.clone(),
+            ask,
+        );
+    }
+
+    fn turn_end(&mut self, turn: TurnEnd) -> Then {
+        let id = self.node.id;
+        let (reason, api_status, error) = match turn.end {
+            // Not this turn's end: `run` asks once more, in a new session.
+            End::SessionGone if self.retry.is_some() => {
+                self.resume_miss = true;
+                return Then::Leave;
+            }
+            End::SessionGone => (EndReason::CliError, None, Some(turn.text.clone())),
+            End::Failed {
+                reason,
+                api_status,
+                message,
+            } => (reason, api_status, Some(message)),
+            End::Completed => (EndReason::Completed, None, None),
+        };
+        let is_error = error.is_some();
+        let cost_usd = per_turn_cost(turn.cost_turn, turn.cost_session, self.cost_base);
+        let c = &mut self.node.content;
+        c.end = Some(reason);
+        c.api_status = api_status;
+        if c.text.is_empty() && !is_error {
+            c.text = turn.text.clone();
+        }
+        c.session_cost_usd = turn.cost_session;
+        c.cost_usd = cost_usd;
+        c.usage = TurnUsage::from_cli_usage(&turn.usage);
+        if is_error {
+            c.error = error;
+        }
+        if turn.session_id.is_some() {
+            self.node.claude_session_id = turn.session_id.clone();
+        }
+        self.node.status = if is_error {
+            NodeStatus::Error
+        } else {
+            NodeStatus::Done
+        };
+        self.stamp_finished();
+        self.save();
+        let agents = if is_error {
+            AgentStatus::Failed
+        } else {
+            AgentStatus::Done
+        };
+        self.agents.settle(&self.app, agents);
+        if !is_error {
+            // Before the slot is free: the next turn from this node reads it.
+            if let Some(at) = &self.resume_at
+                && let Err(e) = self.app.store.set_resume_point(id, at)
+            {
+                eprintln!("clerse-daemon: could not save resume point for node {id}: {e}");
+            }
+            crate::features::chat::on_turn_completed(&self.app, self.window_head);
+        }
+        if turn.context_follows {
+            // Also before the slot is free: the next turn from this node waits for this process.
+            self.settling = Some(pool::Pool::settling(&self.app, id));
+            self.ctx_deadline =
+                Some(Instant::now() + Duration::from_secs(context::ANSWER_WAIT_SECS));
+        }
+        self.end_with(Event::Result {
+            node_id: id,
+            text: turn.text,
+            cost_usd,
+            session_id: turn.session_id,
+            usage: turn.usage,
+            is_error,
+            reason: Some(reason),
+        });
+        if turn.context_follows {
+            Then::Settle // The turn is saved: a missing answer costs only the snapshot.
+        } else {
+            Then::Leave
+        }
+    }
+
+    /// Keep what the CLI said about this node's context window and tell clients.
+    fn store_context(&self, now: ContextNow) {
+        let id = self.node.id;
+        let stored = context::raw_to_store(now.raw, now_ms());
+        if let Err(e) =
+            self.app
+                .store
+                .set_setting(&context::setting_scope(id), context::SETTING_KEY, &stored)
+        {
+            eprintln!("clerse-daemon: could not save context usage for node {id}: {e}");
+            return;
+        }
+        self.emit(Event::ContextUsage {
+            node_id: id,
+            total_tokens: now.used,
+            max_tokens: now.max,
+        });
+    }
+
+    fn push_text(&mut self, t: String) {
+        self.node.content.text.push_str(&t);
+        // Not saved per delta (backend item 11): the store keeps the text in memory for reads and
+        // the row is written at block end, on tools and when the turn ends.
+        self.app
+            .store
+            .append_live_text(self.node.id, &t, &self.node.content.text);
+        self.emit(Event::AssistantDelta {
+            node_id: self.node.id,
+            text: t,
+        });
+    }
+
+    /// A turn that ends before the CLI reported a session never told Claude anything: the plan
+    /// note goes back to the plan for the next turn, and off the message, so a retry (which
+    /// sends the message's own attachments again) carries it once.
+    fn return_plan_note(&mut self) {
+        if self.node.claude_session_id.is_some() {
+            return;
+        }
+        let (Some((attachment, note)), Some(user)) = (self.plan_note.take(), self.node.parent_id)
+        else {
+            return;
+        };
+        crate::features::plan::return_note(&self.app, &note);
+        let patched = self.app.store.patch_node(user, |n| {
+            n.content.attachments.retain(|a| a.id != attachment);
+            Ok::<(), RpcError>(())
+        });
+        match patched {
+            Ok(Some(Ok(node))) => self.emit(Event::NodeUpdated { node }),
+            Ok(_) => {}
+            Err(e) => eprintln!("clerse-daemon: could not save node {user}: {e}"),
+        }
+    }
+
+    /// More thinking: onto the open stretch, else a new one where the reply stands now.
+    fn push_thinking(&mut self, t: String) {
+        let id = self.node.id;
+        let c = &mut self.node.content;
+        let new = c.thinking.last().is_none_or(|s| s.finished_at.is_some());
+        if new {
+            c.thinking.push(Thinking {
+                text_offset: u32::try_from(c.text.len()).unwrap_or(u32::MAX),
+                tools_before: u32::try_from(c.tools.len()).unwrap_or(u32::MAX),
+                started_at: now_ms(),
+                ..Default::default()
+            });
+        }
+        let index = c.thinking.len() - 1;
+        let open = &mut c.thinking[index];
+        open.text.push_str(&t);
+        let started_at = new.then_some(open.started_at);
+        self.app.store.append_live_thinking(id, index, &t, open);
+        self.emit(Event::ThinkingDelta {
+            node_id: id,
+            index: u32::try_from(index).unwrap_or(u32::MAX),
+            text: t,
+            started_at,
+        });
+    }
+
+    /// The reply went on, or ended: the open stretch of thinking is over.
+    fn end_thinking(&mut self) {
+        end_thinking(&mut self.node.content, now_ms());
+    }
+
+    fn fail(&mut self, reason: EndReason, msg: String) {
+        eprintln!(
+            "clerse-daemon: turn for node {} failed: {msg}",
+            self.node.id
+        );
+        self.node.status = NodeStatus::Error;
+        self.node.content.error = Some(msg.clone());
+        self.node.content.end = Some(reason);
+        self.stamp_finished();
+        self.save();
+        let agents = match reason {
+            EndReason::Cancelled => AgentStatus::Stopped,
+            _ => AgentStatus::Failed,
+        };
+        self.agents.settle(&self.app, agents);
+        self.return_plan_note();
+        self.end_with(Event::Error {
+            node_id: Some(self.node.id),
+            message: msg,
+            reason: Some(reason),
+        });
+    }
+
+    /// The turn is over: free its slot and say so with `ended` and the final node.
+    fn end_with(&mut self, ended: Event) {
+        // A `node.delete` or `turn.restore` that waits for the slot goes on after these events:
+        // an update sent after `node_deleted` would bring the node back in the clients.
+        let app = self.app.clone();
+        let _order = app.clear_changes();
+        // Before the events: a client reacting to them must not be told `busy`.
+        self.slot = None;
+        self.emit(ended);
+        self.emit(Event::NodeUpdated {
+            node: self.node.clone(),
+        });
+    }
+
+    /// The bridge answered a request for one of this turn's tools. A tool the node does not have
+    /// (a subagent's) is ignored: the request itself still worked as before.
+    fn apply_permission(&mut self, u: PermUpdate) {
+        if let Some(t) = self
+            .node
+            .content
+            .tools
+            .iter_mut()
+            .find(|t| t.id == u.tool_use_id)
+            && let Some(p) = &mut t.permission
+        {
+            p.outcome = u.outcome;
+            p.resolved_at = Some(u.resolved_at.max(p.requested_at));
+            p.message = u.message;
+            self.save();
+        } else if let Some(e) = self.early.get_mut(&u.tool_use_id) {
+            e.1 = Some(u);
+        }
+    }
+
+    /// Turn over: answers already sent but not yet applied land first, then anything still
+    /// pending was never answered and becomes `cancelled`.
+    fn settle_permissions(&mut self) {
+        // The verdicts with them are dropped: there is no turn any more to say them in.
+        while let Ok(decided) = self.perm_rx.try_recv() {
+            let Some(u) = decided.update else { continue };
+            self.apply_permission(u);
+        }
+        self.early.clear();
+        cancel_pending(&mut self.node.content);
+    }
+
+    /// Daemon clock, clamped so `finished_at >= created_at` even if the wall clock stepped back.
+    fn stamp_finished(&mut self) {
+        self.end_thinking();
+        self.settle_permissions();
+        self.node.content.finished_at = Some(now_ms().max(self.node.created_at));
+    }
+
+    fn save(&self) {
+        if let Err(e) = self.app.store.save_node(&self.node) {
+            eprintln!("clerse-daemon: could not save node {}: {e}", self.node.id);
+        }
+    }
+
+    fn emit(&self, ev: Event) {
+        self.app.emit(self.project_id, ev);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::drivers::Purpose;
+    use crate::drivers::event::{AskId, SubagentToolUseLine};
+    use crate::drivers::script;
+    use crate::features::accounts::Cli;
+    use clerse_protocol::{Allow, Decision, Driver, NodeContent, Role};
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_stop_that_lands_after_the_result_does_not_turn_a_done_turn_into_cancelled() {
+        // After `result` the loop keeps waiting for the context answer, so a
+        // `turn.cancel` that took the Notify just before its slot dropped is seen by the cancel arm.
+        assert!(cancel_cancels(false), "a stop before the result cancels");
+        assert!(
+            !cancel_cancels(true),
+            "a stop after the result is only a kill"
+        );
+    }
+
+    #[test]
+    fn a_stop_asked_while_the_first_try_ended_skips_the_resume_retry() {
+        // Hfix: "Deny and stop" (a withheld timeout) or the user's Stop can land after the first
+        // try's loop ended on its resume miss, before the retry starts: its permit is waiting.
+        let n = Notify::new();
+        assert!(!stop_pending(&n), "no stop: the retry runs");
+        n.notify_one();
+        assert!(
+            stop_pending(&n),
+            "a stop asked meanwhile ends the turn instead"
+        );
+        assert!(!stop_pending(&n), "the stop is taken once");
+    }
+
+    /// A turn that has just been stored, in a chat of its own.
+    fn new_turn() -> (tempfile::TempDir, Arc<App>, Turn) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let proj = store.add_project("/tmp/subagent-early", "demo").unwrap();
+        let app = App::for_test(store);
+        let root = app
+            .store
+            .insert_node(
+                proj.id,
+                None,
+                Role::User,
+                NodeStatus::Done,
+                NodeContent::default(),
+            )
+            .unwrap();
+        let asst = app
+            .store
+            .insert_node(
+                proj.id,
+                Some(root.id),
+                Role::Assistant,
+                NodeStatus::Streaming,
+                NodeContent::default(),
+            )
+            .unwrap();
+        let (perm_tx, perm_rx) = mpsc::unbounded_channel();
+        let turn = Turn {
+            cost_base: Some(0.0),
+            plan_note: None,
+            setup: Setup {
+                cli: Cli {
+                    account: 1,
+                    driver: Default::default(),
+                    bin: PathBuf::from("claude"),
+                    config_dir: None,
+                },
+                cwd: PathBuf::from(&proj.path),
+                model: None,
+                effort: None,
+                purpose: Purpose::Chat {
+                    mode: Default::default(),
+                },
+                chat_key: String::new(),
+            },
+            mode: Default::default(),
+            reuse_tip: None,
+            settling: None,
+            resume_at: None,
+            perm_tx,
+            perm_rx,
+            ctx_deadline: None,
+            retry: None,
+            resume_miss: false,
+            early: HashMap::new(),
+            agents: TurnAgents::new(proj.id, asst.id),
+            app: app.clone(),
+            project_id: proj.id,
+            chat_root: root.id,
+            window_head: root.id,
+            node: asst,
+            slot: None,
+            cancel: Arc::new(Notify::new()),
+        };
+        (dir, app, turn)
+    }
+
+    #[tokio::test]
+    async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() {
+        let (_dir, app, mut turn) = new_turn();
+
+        // Case 1: SubagentToolUse arrives before CanUseTool -> must not park in `early`, while
+        // the permission bridge still receives the request normally.
+        turn.handle(DriverEvent::Agent(AgentLine::ToolUse(Box::new(
+            SubagentToolUseLine {
+                parent_tool_use_id: "toolu_agent_1".into(),
+                tool_use_id: "toolu_sub_1".into(),
+                name: "Bash".into(),
+                input: serde_json::json!({"command": "ls"}),
+                model: None,
+                agent_id: None,
+                subagent_type: None,
+                task_description: None,
+            },
+        ))));
+        turn.handle(DriverEvent::Ask(Ask {
+            id: AskId::next(),
+            tool_id: Some("toolu_sub_1".into()),
+            agent: None,
+            tool: "Bash".into(),
+            kind: ToolKind::Command,
+            input: serde_json::json!({"command": "ls"}),
+            description: None,
+            reason: None,
+            allow: Allow::Always,
+        }));
+        assert!(
+            !turn.early.contains_key("toolu_sub_1"),
+            "subagent tool must not be parked in early: {:?}",
+            turn.early
+        );
+        assert!(
+            app.perms.pending().iter().any(|r| {
+                r.tool_use_id.as_deref() == Some("toolu_sub_1") && r.agent_id.is_some()
+            }),
+            "permission bridge must still receive the subagent request, and which agent asks"
+        );
+
+        // Case 2: CanUseTool arrives before SubagentToolUse -> SubagentToolUse evicts it.
+        turn.handle(DriverEvent::Ask(Ask {
+            id: AskId::next(),
+            tool_id: Some("toolu_sub_2".into()),
+            agent: None,
+            tool: "Bash".into(),
+            kind: ToolKind::Command,
+            input: serde_json::json!({"command": "pwd"}),
+            description: None,
+            reason: None,
+            allow: Allow::Always,
+        }));
+        turn.handle(DriverEvent::Agent(AgentLine::ToolUse(Box::new(
+            SubagentToolUseLine {
+                parent_tool_use_id: "toolu_agent_1".into(),
+                tool_use_id: "toolu_sub_2".into(),
+                name: "Bash".into(),
+                input: serde_json::json!({"command": "pwd"}),
+                model: None,
+                agent_id: None,
+                subagent_type: None,
+                task_description: None,
+            },
+        ))));
+        assert!(
+            !turn.early.contains_key("toolu_sub_2"),
+            "subagent tool should be evicted from early: {:?}",
+            turn.early
+        );
+        assert!(
+            app.perms
+                .pending()
+                .iter()
+                .any(|r| r.tool_use_id.as_deref() == Some("toolu_sub_2")),
+            "permission bridge must still hold the subagent request after eviction from early"
+        );
+
+        // Case 3: Any unmatched early entry is dropped at turn end by `settle_permissions`.
+        turn.early.insert("toolu_orphan".into(), (100, None));
+        turn.settle_permissions();
+        assert!(turn.early.is_empty());
+    }
+
+    fn prompt() -> Prompt {
+        Prompt {
+            text: "hi".into(),
+            attachments: vec![],
+        }
+    }
+
+    fn completed(context_follows: bool) -> DriverEvent {
+        DriverEvent::TurnEnd(TurnEnd {
+            end: End::Completed,
+            text: "done".into(),
+            session_id: None,
+            usage: serde_json::Value::Null,
+            denied: 0,
+            cost_turn: None,
+            cost_session: None,
+            context_follows,
+        })
+    }
+
+    fn bash_ask() -> DriverEvent {
+        DriverEvent::Ask(Ask {
+            id: AskId::next(),
+            tool_id: Some("t1".into()),
+            agent: None,
+            tool: "Bash".into(),
+            kind: ToolKind::Command,
+            input: serde_json::json!({"command": "ls"}),
+            description: None,
+            reason: None,
+            allow: Allow::Always,
+        })
+    }
+
+    /// A session that calls a tool, asks for it, and then says `last` when told to.
+    fn asking() -> (AnySession, script::Script) {
+        let (session, script) = script::session(1);
+        let call = ToolStart {
+            id: "t1".into(),
+            name: "Bash".into(),
+            kind: ToolKind::Command,
+            input: serde_json::json!({"command": "ls"}),
+        };
+        script.says.send(DriverEvent::ToolStart(call)).unwrap();
+        script.says.send(bash_ask()).unwrap();
+        (AnySession::Script(session), script)
+    }
+
+    #[tokio::test]
+    async fn only_the_bridge_answers_an_ask_and_its_outcome_is_on_the_node_first() {
+        for by_rule in [false, true] {
+            let (_dir, app, mut turn) = new_turn();
+            let (session, mut script) = asking();
+            if by_rule {
+                (app.store)
+                    .add_allow_rule(
+                        turn.project_id,
+                        Driver::Claude,
+                        "Bash",
+                        ToolKind::Command,
+                        1,
+                    )
+                    .unwrap();
+            }
+            let node_id = turn.node.id;
+            let user = async {
+                if !by_rule {
+                    while app.perms.pending().is_empty() {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                    assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
+                    assert!(script.stdin.try_recv().is_err(), "nobody has answered yet");
+                    let id = app.perms.pending()[0].request_id.clone();
+                    permissions::respond(&app, &id, Decision::Allow, None, None).unwrap();
+                } else {
+                    assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
+                }
+                let said = script.stdin.recv().await;
+                assert_eq!(said.as_deref(), Some("Allow { input: None }"));
+                let node = app.store.get_node(node_id).unwrap().unwrap();
+                let outcome = node.content.tools[0].permission.as_ref().unwrap().outcome;
+                assert_eq!(outcome, PermissionOutcome::Allowed);
+                script.says.send(completed(false)).unwrap();
+            };
+            let prompt = prompt();
+            tokio::join!(turn.run_once(Some(session), &Origin::New, &prompt), user);
+            assert_eq!(turn.node.status, NodeStatus::Done);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_that_ends_in_a_turn_fails_it_in_the_drivers_words() {
+        let (_dir, app, mut turn) = new_turn();
+        let (session, script) = script::session(1);
+        script.says.send(DriverEvent::Text("half".into())).unwrap();
+        drop(script.says);
+        let idle = Some(AnySession::Script(session));
+        turn.run_once(idle, &Origin::New, &prompt()).await;
+        let node = app.store.get_node(turn.node.id).unwrap().unwrap();
+        assert_eq!(node.status, NodeStatus::Error);
+        assert_eq!(node.content.end, Some(EndReason::Crashed));
+        assert_eq!(node.content.error.as_deref(), Some("the script is over"));
+        assert_eq!(node.content.text, "half", "what it said is kept");
+    }
+
+    #[tokio::test]
+    async fn a_stop_with_an_open_ask_ends_the_session_and_answers_nothing() {
+        let (_dir, app, mut turn) = new_turn();
+        let (session, mut script) = script::session(1);
+        script.says.send(bash_ask()).unwrap();
+        let cancel = turn.cancel.clone();
+        let stop = async {
+            while app.perms.pending().is_empty() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            cancel.notify_one();
+        };
+        let idle = Some(AnySession::Script(session));
+        let prompt = prompt();
+        tokio::join!(turn.run_once(idle, &Origin::New, &prompt), stop);
+        assert_eq!(turn.node.content.end, Some(EndReason::Cancelled));
+        assert!(app.perms.pending().is_empty());
+        assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
+        assert_eq!(script.stdin.recv().await, None, "no answer was written");
+    }
+
+    #[tokio::test]
+    async fn a_finished_session_is_parked_unless_it_starts_a_turn_of_its_own() {
+        for woken in [false, true] {
+            let (_dir, app, mut turn) = new_turn();
+            let (session, script) = script::session(1);
+            script.says.send(completed(true)).unwrap();
+            let last = if woken {
+                DriverEvent::SelfTurn
+            } else {
+                DriverEvent::Context(None)
+            };
+            script.says.send(last).unwrap();
+            let idle = Some(AnySession::Script(session));
+            turn.run_once(idle, &Origin::New, &prompt()).await;
+            assert_eq!(turn.node.status, NodeStatus::Done, "{woken}");
+            assert_eq!(app.live.list().is_empty(), woken);
+            assert_eq!(script.open(), !woken);
+        }
+    }
+}

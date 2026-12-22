@@ -4,8 +4,8 @@
 use clerse_protocol::{
     AccountId, Aside, AsideId, Attachment, AttachmentId, AttachmentInput, AttachmentRef,
     CollectionId, FIRST_ACCOUNT, ItemState, Node, NodeContent, NodeId, NodeStatus,
-    PermissionOutcome, PlanTask, Project, ProjectId, ProjectPatch, Role, Thinking, View, ViewId,
-    ViewItem, ViewState,
+    PermissionOutcome, PlanTask, Project, ProjectId, ProjectPatch, Role, Thinking, ToolCall, View,
+    ViewId, ViewItem, ViewState,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
@@ -14,6 +14,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 mod accounts;
+mod agents;
 mod allow_rules;
 mod attempts;
 mod clear;
@@ -280,7 +281,9 @@ impl Store {
     }
 
     /// A new node on `account`; `None` = its parent's. With `content.resend_of` (any attempt at
-    /// the message) it is a new attempt, and stands in the message's place.
+    /// the message) it is a new attempt, and stands in the message's place. What is added to an
+    /// agent's own chat (a message, an attempt, a branch, one beside its first message too)
+    /// belongs to that agent too.
     pub fn insert_node_as(
         &self,
         account: Option<AccountId>,
@@ -303,9 +306,20 @@ impl Store {
             attempts::replace_all(&db, first)?;
             content.resend_of = Some(first);
         }
+        if let (None, Some(beside)) = (
+            content.agent_id,
+            parent_id.or(content.resend_of).or(content.branch_of),
+        ) {
+            content.agent_id = db
+                .query_row("SELECT agent_id FROM nodes WHERE id = ?1", [beside], |r| {
+                    r.get(0)
+                })
+                .optional()?
+                .flatten();
+        }
         db.execute(
-            "INSERT INTO nodes (project_id, parent_id, role, status, content_json, created_at, updated_at, session_epoch, account_id, resend_of)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9)",
+            "INSERT INTO nodes (project_id, parent_id, role, status, content_json, created_at, updated_at, session_epoch, account_id, resend_of, agent_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10)",
             params![
                 project_id,
                 parent_id,
@@ -315,7 +329,8 @@ impl Store {
                 now,
                 content.session_epoch as i64,
                 account_id,
-                content.resend_of
+                content.resend_of,
+                content.agent_id
             ],
         )?;
         let id = db.last_insert_rowid();
@@ -514,7 +529,8 @@ impl Store {
         Ok(n.map(|n| self.overlay(n)))
     }
 
-    /// The project's nodes minus deleted branches (a stamped node and its whole subtree).
+    /// The project's nodes minus deleted branches (a stamped node and its whole subtree) and the
+    /// chats of its agents.
     /// Unordered; callers order with `clerse_protocol::preorder`.
     pub fn list_visible_nodes(&self, project_id: ProjectId) -> DbResult<Vec<Node>> {
         let db = self.db();
@@ -522,7 +538,7 @@ impl Store {
             "WITH RECURSIVE gone(id) AS (
                  SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
                  UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)
-             {NODE_SELECT} WHERE project_id = ?1 AND id NOT IN gone"
+             {NODE_SELECT} WHERE project_id = ?1 AND agent_id IS NULL AND id NOT IN gone"
         ))?;
         stmt.query_map([project_id], node_from_row)?
             .map(|n| n.map(|n| self.overlay(n)))
@@ -611,7 +627,9 @@ impl Store {
         tx.execute(
             "WITH RECURSIVE sub(id) AS (
                  SELECT id FROM nodes WHERE deleted_at < ?1
-                 UNION SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id)
+                 UNION SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id
+                 UNION SELECT n.id FROM sub JOIN agents a ON a.parent_node_id = sub.id
+                                        JOIN nodes n ON n.agent_id = a.id)
              INSERT INTO purge SELECT id FROM sub",
             [cutoff],
         )?;
@@ -628,9 +646,10 @@ impl Store {
              UPDATE asides SET branch_node_id = NULL WHERE branch_node_id IN purge;
              UPDATE views SET node_id = NULL WHERE node_id IN purge;
              UPDATE views SET linked_id = NULL WHERE linked_id IN purge;
+             UPDATE nodes SET agent_id = NULL WHERE id IN purge;
              DELETE FROM agents WHERE parent_node_id IN purge OR chat_id IN purge;
              UPDATE agents SET child_node_id = NULL WHERE child_node_id IN purge;
-             DELETE FROM shells WHERE node_id IN purge OR window_id IN purge;",
+             DELETE FROM shells WHERE parent_node_id IN purge OR chat_id IN purge;",
         )?;
         tx.execute("DELETE FROM views WHERE deleted_at < ?1", [cutoff])?;
         let asides = tx.execute(
@@ -664,6 +683,13 @@ impl Store {
                 .collect::<DbResult<_>>()?
         };
         for mut n in stuck.iter().cloned() {
+            // It thought until the daemon died, some time after this: not until now.
+            let last_saved =
+                self.db()
+                    .query_row("SELECT updated_at FROM nodes WHERE id = ?1", [n.id], |r| {
+                        r.get(0)
+                    })?;
+            end_thinking(&mut n.content, last_saved);
             n.status = NodeStatus::Error;
             n.content.error = Some("daemon restarted mid-turn".into());
             n.content.end = Some(clerse_protocol::EndReason::DaemonRestarted);
@@ -736,6 +762,28 @@ impl Store {
                     data: r.get(4)?,
                 },
             ))
+        })?
+        .collect()
+    }
+
+    /// The first `chars` characters of the text attachments among `ids`, without those a linked
+    /// View added ([`Self::view_attachments`]) and without pictures.
+    pub fn attachment_texts(
+        &self,
+        ids: &[AttachmentId],
+        chars: usize,
+    ) -> DbResult<HashMap<AttachmentId, String>> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT id, substr(data, 1, ?2) FROM attachments
+             WHERE view_id IS NULL AND kind != 'image'
+               AND id IN (SELECT value FROM json_each(?1))",
+        )?;
+        stmt.query_map(params![to_json(&ids), chars as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?))
         })?
         .collect()
     }
@@ -1007,6 +1055,7 @@ impl Store {
             state,
             item,
             place: None,
+            call: None,
             created_at: now,
             updated_at: now,
         })
@@ -1014,13 +1063,18 @@ impl Store {
 
     /// A View that is not deleted.
     pub fn get_view(&self, id: ViewId) -> DbResult<Option<View>> {
-        self.db()
+        let db = self.db();
+        let mut view = db
             .query_row(
                 &format!("{VIEW_SELECT} WHERE id = ?1 AND deleted_at IS NULL"),
                 [id],
                 view_from_row,
             )
-            .optional()
+            .optional()?;
+        if let Some(v) = &mut view {
+            v.call = hidden_call(&db, &v.item)?;
+        }
+        Ok(view)
     }
 
     /// Oldest first, deleted ones left out.
@@ -1029,13 +1083,22 @@ impl Store {
         let mut stmt = db.prepare(&format!(
             "{VIEW_SELECT} WHERE project_id = ?1 AND deleted_at IS NULL ORDER BY id"
         ))?;
-        stmt.query_map([project_id], view_from_row)?.collect()
+        stmt.query_map([project_id], view_from_row)?
+            .map(|v| {
+                let mut v = v?;
+                v.call = hidden_call(&db, &v.item)?;
+                Ok(v)
+            })
+            .collect()
     }
 
-    /// Writes the mutable fields (link, state, item, place) and stamps `updated_at` on `v`.
+    /// Writes the mutable fields (link, state, item, place) and stamps `updated_at` on `v`, and
+    /// the `call` its item has now.
     pub fn save_view(&self, v: &mut View) -> DbResult<()> {
         v.updated_at = now_ms();
-        self.db().execute(
+        let db = self.db();
+        v.call = hidden_call(&db, &v.item)?;
+        db.execute(
             "UPDATE views SET linked_id = ?2, state = ?3, item_json = ?4, place_json = ?5,
                     updated_at = ?6 WHERE id = ?1",
             params![
@@ -1120,13 +1183,31 @@ impl Store {
 const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, content_json,
     claude_session_id, x, y, created_at, session_epoch,
     (SELECT we.session_epoch FROM window_epochs we WHERE we.window_head = nodes.id), account_id,
-    resend_of, replaced FROM nodes";
+    resend_of, replaced, agent_id FROM nodes";
 
 const ASIDE_SELECT: &str = "SELECT id, project_id, node_id, status, question, content_json,
     created_at, branch_node_id, account_id FROM asides";
 
 const VIEW_SELECT: &str = "SELECT id, project_id, node_id, linked_id, state, item_json,
     created_at, updated_at, place_json FROM views";
+
+/// [`View::call`]: the tool call `item` shows, when its reply is in a deleted branch.
+fn hidden_call(db: &Connection, item: &ViewItem) -> DbResult<Option<ToolCall>> {
+    let (Some(node), Some(call)) = (item.node_id, &item.tool_use_id) else {
+        return Ok(None);
+    };
+    if !is_hidden_db(db, node)? {
+        return Ok(None);
+    }
+    let node = db
+        .query_row(
+            &format!("{NODE_SELECT} WHERE id = ?1"),
+            [node],
+            node_from_row,
+        )
+        .optional()?;
+    Ok(node.and_then(|n| n.content.tools.into_iter().find(|t| t.id == *call)))
+}
 
 fn view_from_row(r: &Row) -> DbResult<View> {
     let bad = |i: usize, e: serde_json::Error| {
@@ -1145,6 +1226,7 @@ fn view_from_row(r: &Row) -> DbResult<View> {
         place: place
             .map(|p| serde_json::from_str(&p).map_err(|e| bad(8, e)))
             .transpose()?,
+        call: None, // the caller's (`hidden_call`)
         created_at: r.get(6)?,
         updated_at: r.get(7)?,
     })
@@ -1206,6 +1288,23 @@ pub fn cancel_pending(c: &mut NodeContent) {
     {
         p.outcome = PermissionOutcome::Cancelled;
         p.resolved_at = Some(now.max(p.requested_at));
+    }
+}
+
+/// The chat `node` is in, by its head ([`Node::toward_chat`]).
+fn chat_of(db: &Connection, node: NodeId) -> DbResult<NodeId> {
+    let mut stmt = db.prepare(&format!("{NODE_SELECT} WHERE id = ?1"))?;
+    let mut at = node;
+    while let Some(up) = stmt.query_row([at], node_from_row)?.toward_chat() {
+        at = up;
+    }
+    Ok(at)
+}
+
+/// The open stretch of thinking, if there is one, is over since `at`.
+pub fn end_thinking(c: &mut NodeContent, at: i64) {
+    if let Some(open) = (c.thinking.last_mut()).filter(|t| t.finished_at.is_none()) {
+        open.finished_at = Some(at.max(open.started_at));
     }
 }
 
@@ -1341,6 +1440,7 @@ fn node_from_row(r: &Row) -> DbResult<Node> {
     content.window_session_epoch = r.get::<_, Option<i64>>(11)?.map(|v| v as u32);
     content.resend_of = r.get(13)?;
     content.replaced = r.get(14)?;
+    content.agent_id = r.get(15)?;
     Ok(Node {
         id: r.get(0)?,
         project_id: r.get(1)?,

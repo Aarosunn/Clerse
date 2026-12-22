@@ -5,13 +5,12 @@
 
 use super::*;
 
-pub const PERF: [&str; 3] = ["perf-long-chat", "perf-tiles-20", "perf-drag"];
+pub const PERF: [&str; 2] = ["perf-long-chat", "perf-tiles-20"];
 
 pub(super) fn load(name: &str) -> Option<Scene> {
     match name {
         "perf-long-chat" => Some(perf_long_chat()),
         "perf-tiles-20" => Some(perf_tiles_20()),
-        "perf-drag" => Some(perf_drag()),
         _ => None,
     }
 }
@@ -253,74 +252,6 @@ fn perf_tiles_20() -> Scene {
         sections,
         windows,
         links,
-    );
-    sc.selected = Some(1);
-    sc
-}
-
-/// Clean canvas with a chat window positioned at a known centered rect so `dev/scripts/tools/perf.sh`
-/// can grab its head and drag it smoothly across the canvas for 5 seconds.
-fn perf_drag() -> Scene {
-    let chat_rect = r(480.0, 140.0, 520.0, 620.0);
-    let view_rect = r(1040.0, 180.0, 380.0, 360.0);
-    let chat = Win {
-        id: 1,
-        section: Some(1),
-        kind: WinKind::Thread,
-        title: "Drag target chat".into(),
-        meta: None,
-        status: TabStatus::Idle("2 m ago".into()),
-        turn_time: None,
-        mode: None,
-        folded: false,
-        stack: None,
-        dimmed: false,
-        clay: false,
-        own: false,
-        scroll_end: true,
-        picked: false,
-        linked: false,
-        about: None,
-        agents: None,
-        scale: 1.0,
-        branch: Some("main".into()),
-        pane: Some(crate::chat::pane::WindowKind::Chat),
-        rect: chat_rect,
-        body: thread(
-            vec![
-                user("Move this window around the canvas to measure drag frame time."),
-                tool(
-                    "Read",
-                    "crates/clerse-ui/src/canvas/drag.rs",
-                    Some("120 lines"),
-                ),
-                asst(
-                    vec![
-                        s("Dragging the head moves the window and updates its section frame in "),
-                        c("canvas::drag"),
-                        s("."),
-                    ],
-                    vec![att(WinKind::Diff, Some(2), true)],
-                ),
-            ],
-            main_composer(),
-        ),
-    };
-    let diff = make_view(2, 1, 0, view_rect);
-    let mut sc = scene(
-        vec![
-            crumb("clerse", false, false),
-            crumb("Drag benchmark", false, true),
-            crumb("main", true, false),
-        ],
-        vec![sec(
-            1,
-            "Drag target chat",
-            Some(2),
-            r(456.0, 104.0, 988.0, 680.0),
-        )],
-        vec![chat, diff],
-        vec![attach(1, 2, Some(0), 2)],
     );
     sc.selected = Some(1);
     sc

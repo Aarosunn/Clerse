@@ -560,6 +560,85 @@ fn a_view_tiles_in_its_section_and_a_free_one_dropped_on_it_rejoins(cx: &mut Tes
     assert_eq!(rect_of(&wb, cx, v), r);
 }
 
+/// View 2 stands loose under the section, whose Views window has View 1, and is dragged onto that
+/// window. `gone`: its message was deleted meanwhile. Returns the calls of the drop, unanswered.
+fn drop_loose_card(
+    cx: &mut TestAppContext,
+    gone: bool,
+) -> (Entity<Workbench>, &mut VisualTestContext, Vec<Call>) {
+    let (wb, cx) = open_with_views(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let f = wb.read_with(cx, |t, _| {
+        let tiled = t.scene.sections.iter().find(|s| s.tiled.is_some());
+        tiled.unwrap().rect
+    });
+    let mut v = a_view(2, tool_item(&wb, cx, 1));
+    v.place = Some(clerse_protocol::ViewPlace {
+        x: f.x as f64,
+        y: (f.y + f.h + 150.) as f64,
+        w: 420.,
+        h: 300.,
+    });
+    view_answer(&wb, cx, v.clone());
+    if gone {
+        v.node_id = Some(99);
+        view_answer(&wb, cx, v);
+    }
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera.zoom = 0.4;
+        t.camera.pan = point(80. - f.x * 0.4, 80. - f.y * 0.4);
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    sent(&wb, cx);
+    let at = super::windows::head_of(cx, crate::viewer::view_win(2)).center();
+    let on = rect_of(&wb, cx, crate::viewer::view_win(1));
+    let to = super::sections::screen(&wb, cx, (on.x + on.w / 2., on.y + on.h * 0.9));
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(at, None, m);
+    cx.simulate_mouse_down(at, MouseButton::Left, m);
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    super::sections::settle(&wb, cx);
+    let calls = sent(&wb, cx);
+    (wb, cx, calls)
+}
+
+fn tiles_view_2(calls: &[Call]) -> bool {
+    (calls.iter()).any(|c| {
+        matches!(
+            c,
+            Call::ViewUpdate {
+                view_id: 2,
+                tile: true,
+                ..
+            }
+        )
+    })
+}
+
+/// A loose card stays its chat's when its message is deleted: it still tiles there.
+#[gpui::test]
+fn a_loose_card_whose_message_is_gone_still_tiles(cx: &mut TestAppContext) {
+    let (_wb, _cx, calls) = drop_loose_card(cx, true);
+    assert!(tiles_view_2(&calls), "{calls:?}");
+}
+
+/// A loose card dropped on a Views window is a tile at once, not when the daemon answers.
+#[gpui::test]
+fn a_loose_card_dropped_on_a_views_window_tiles_before_the_answer(cx: &mut TestAppContext) {
+    let (wb, cx, calls) = drop_loose_card(cx, false);
+    assert!(tiles_view_2(&calls), "{calls:?}");
+    let (tiled, linked) = wb.read_with(cx, |t, _| {
+        let w = (t.scene.windows.iter()).find(|w| w.id == crate::viewer::view_win(2));
+        let v = (t.live_ref().unwrap().model.views.iter()).find(|v| v.id == 2);
+        (w.unwrap().section.is_some(), v.unwrap().linked_id)
+    });
+    assert_eq!((tiled, linked), (true, Some(1)));
+}
+
 /// V5, V6 (UX `winMin`, the `.vpanel` tab's double-click): the Views window's `-` minimises it
 /// with its cards (one `canvas.set`, undo "minimise Views", `u` brings it back at its
 /// size); a double-click on its tab renames it, and the name is stored with the section.

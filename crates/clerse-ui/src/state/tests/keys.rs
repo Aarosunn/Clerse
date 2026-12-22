@@ -46,6 +46,7 @@ fn b_branches_from_the_selected_node_and_enters_insert() {
             project_id: 1,
             parent_id: Some(3),
             message_id: None,
+            options: Default::default(),
         }]
     );
     let mut draft = node(9, Some(3), Role::User);
@@ -122,6 +123,7 @@ fn capital_e_edits_the_chats_description_in_the_composer() {
         vec![Call::ChatUpdate {
             node_id: root,
             title: None,
+            tab_named: None,
             description: Some("new words".into()),
             by: clerse_protocol::Author::Owner,
             collection: None,
@@ -199,6 +201,7 @@ fn prompt_in_empty_project_creates_a_root_then_sends() {
             project_id: 1,
             parent_id: None,
             message_id: None,
+            options: Default::default(),
         }]
     );
     let next = m.on_response(&calls[0], Ok(json!(node(1, None, Role::User))));
@@ -287,6 +290,22 @@ fn permission_keys_map_to_decisions() {
         });
         assert_eq!(m.mode, Mode::Normal);
         assert!(m.permissions.is_empty());
+    }
+}
+
+/// A request that takes no "always", or no allow at all, is not answered by those keys.
+#[test]
+fn keys_answer_no_more_than_the_request_takes() {
+    use clerse_protocol::Allow;
+    for (allow, dead) in [(Allow::Once, "a"), (Allow::No, "ya")] {
+        let mut m = model();
+        let mut ask = permission("r1", "Write", json!({"file_path": "x"}));
+        ask.allow = allow;
+        m.apply(Event::ControlRequest(ask));
+        for key in dead.chars() {
+            assert!(m.key(&key.to_string()).is_empty(), "{allow:?} {key}");
+        }
+        assert_eq!(m.key("n").len(), 1, "{allow:?}: a deny always works");
     }
 }
 

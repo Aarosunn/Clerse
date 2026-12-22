@@ -12,7 +12,8 @@
 //! `FAKE_CLAUDE_HOLD` (set: a fixture that ends without `result` keeps the process up until stdin
 //! closes, as a CLI still thinking; unset, it exits 2 like a crashed one).
 //! `FAKE_CLAUDE_IDLE_FIXTURE` (ndjson written once, 400 ms after the first context answer, with no
-//! user message pending: output of an idle process, e.g. `bg_idle.ndjson`).
+//! user message pending: output of an idle process, e.g. `bg_idle.ndjson`; with
+//! `FAKE_CLAUDE_CONTEXT=silent`: at once, instead of that answer).
 //! Protocol: read the prompt line, replay the fixture; after each `control_request` block until
 //! the matching `control_response` arrives; after `result` answer context requests and, like the
 //! real CLI (recorded: `multiturn.ndjson`), replay the fixture again for every further `user`
@@ -132,9 +133,11 @@ fn main() {
                         if r["type"] == "user" {
                             continue 'turns; // the next message of this session
                         }
-                        if r["request"]["subtype"] != "get_context_usage"
-                            || ctx.as_deref() == Some("silent")
-                        {
+                        if r["request"]["subtype"] != "get_context_usage" {
+                            continue;
+                        }
+                        if ctx.as_deref() == Some("silent") {
+                            wake(&mut idle, &mut out); // while the daemon still waits for the answer
                             continue;
                         }
                         let reply = match &ctx {
@@ -152,11 +155,9 @@ fn main() {
                         writeln!(out, "{reply}")
                             .and_then(|_| out.flush())
                             .expect("stdout");
-                        if let Some(p) = idle.take() {
+                        if idle.is_some() {
                             std::thread::sleep(Duration::from_millis(400));
-                            for l in std::fs::read_to_string(p).expect("idle fixture").lines() {
-                                let _ = writeln!(out, "{l}").and_then(|_| out.flush());
-                            }
+                            wake(&mut idle, &mut out);
                         }
                     }
                     log("exit"); // stdin closed: the daemon is done with this process
@@ -171,5 +172,13 @@ fn main() {
         // Fixture without a result line: exit like a crashed CLI would.
         eprintln!("fake-claude: fixture ended without a result");
         std::process::exit(2);
+    }
+}
+
+/// Writes the idle fixture, once: a turn nobody sent for.
+fn wake(idle: &mut Option<std::ffi::OsString>, out: &mut impl Write) {
+    let Some(p) = idle.take() else { return };
+    for l in std::fs::read_to_string(p).expect("idle fixture").lines() {
+        let _ = writeln!(out, "{l}").and_then(|_| out.flush());
     }
 }

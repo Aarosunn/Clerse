@@ -652,11 +652,11 @@ fn allow_rule_undo_redo_not_found_is_a_quiet_no_op() {
     assert!(m.error_status.is_some());
 }
 
-/// H7c: Settings > Usage loads `usage.limits` when the Hub opens (or connects on it) and
-/// replaces it from `usage_updated`; no report or an unreadable answer shows empty, and another
-/// account's limits are not mixed in.
+/// H7c, P10: Settings > Usage loads `usage.limits` when the Hub opens (or connects on it), every
+/// account's; `usage_updated` replaces one account's limits and leaves the others; no report or
+/// an unreadable answer shows empty.
 #[test]
-fn the_hub_loads_and_updates_claude_usage() {
+fn the_hub_loads_every_accounts_usage_and_an_update_changes_only_its_own() {
     use clerse_protocol::{AccountUsage, UsageWindow};
     let get = Call::UsageLimits {};
     let mut m = Model::new("/");
@@ -665,37 +665,30 @@ fn the_hub_loads_and_updates_claude_usage() {
     for calls in [m.on_connected(), m.menu_refresh()] {
         assert!(calls.contains(&get));
     }
-    let windows = vec![UsageWindow {
-        id: "five_hour".into(),
-        label: "Current session".into(),
-        group: None,
-        used: 0.34,
-        resets_at: Some(1_800_000_000_000),
-    }];
-    let report = AccountUsage {
-        account_id: 1,
-        windows,
-        received_at: 1_764_000_000_000,
+    let report = |account_id, received_at| AccountUsage {
+        account_id,
+        windows: vec![UsageWindow {
+            id: "five_hour".into(),
+            label: "Current session".into(),
+            group: None,
+            used: 0.34,
+            resets_at: Some(1_800_000_000_000),
+        }],
+        received_at,
     };
-    m.on_response(&get, Ok(json!([report])));
-    assert_eq!(m.menu_live(0).claude_usage.as_ref(), Some(&report));
+    m.on_response(&get, Ok(json!([report(1, 10)])));
+    assert_eq!(m.menu_live(0).usage, [report(1, 10)]);
+    // An account's first report joins the others; its next one replaces it alone.
+    for at in [20, 30] {
+        m.apply(Event::UsageUpdated {
+            usage: report(2, at),
+        });
+        assert_eq!(m.menu_live(0).usage, [report(1, 10), report(2, at)]);
+    }
     for nothing in [json!([]), Value::Null] {
         m.on_response(&get, Ok(nothing));
-        assert_eq!(m.menu_live(0).claude_usage, None);
+        assert!(m.menu_live(0).usage.is_empty());
     }
-    m.apply(Event::UsageUpdated {
-        usage: AccountUsage {
-            account_id: 2,
-            ..report.clone()
-        },
-    });
-    assert_eq!(m.menu_live(0).claude_usage, None);
-    let mut next = report.clone();
-    next.received_at += 60_000;
-    m.apply(Event::UsageUpdated {
-        usage: next.clone(),
-    });
-    assert_eq!(m.menu_live(0).claude_usage.as_ref(), Some(&next));
 }
 
 /// H7d: Settings > Cost requests `usage.cost` with the model's local UTC offset when the Hub
@@ -740,6 +733,7 @@ fn the_menu_sends_project_and_owner_chat_updates_and_keeps_archived_ones() {
     let chat = |by| Call::ChatUpdate {
         node_id: 1,
         title: None,
+        tab_named: None,
         description: None,
         by,
         collection: Some("Work".into()),
@@ -1432,4 +1426,37 @@ fn a_project_added_elsewhere_appears_in_the_open_hub() {
         project: project(3, "elsewhere"),
     });
     assert!(listed(&m));
+}
+
+/// P10: the Hub reads a workspace's agents when its nodes come in, when the accounts change and,
+/// for the one on the canvas, when it opens.
+#[test]
+fn the_hub_reads_each_workspaces_agents_from_its_replies() {
+    let mut m = menu_model();
+    let agents = |m: &Model, p: ProjectId| m.menu_live(0).agents.get(&p).cloned();
+    // The nodes came before the accounts.
+    assert_eq!(agents(&m, 2), Some(vec![]));
+    let mut other = crate::fixtures::account(2, "Another CLI");
+    other.driver = Driver::Unknown;
+    let accounts = vec![crate::fixtures::account(1, "Claude Code"), other];
+    m.on_response(&Call::AccountList {}, Ok(json!(accounts)));
+    assert_eq!(agents(&m, 1), Some(vec![Driver::Claude]));
+    assert_eq!(agents(&m, 2), Some(vec![Driver::Claude]));
+    let by_other = |id, project_id| Node {
+        project_id,
+        account_id: 2,
+        created_at: 10,
+        ..node(id, None, Role::Assistant)
+    };
+    m.on_response(
+        &Call::NodeList { project_id: 2 },
+        Ok(json!([by_other(12, 2)])),
+    );
+    assert_eq!(agents(&m, 2), Some(vec![Driver::Unknown]));
+    // A turn on the canvas shows the next time the Hub opens.
+    m.apply(Event::NodeCreated {
+        node: by_other(20, 1),
+    });
+    m.menu_refresh();
+    assert_eq!(agents(&m, 1), Some(vec![Driver::Unknown, Driver::Claude]));
 }

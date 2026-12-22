@@ -128,8 +128,6 @@ pub struct Tiled {
     pub views: Vec<crate::canvas::views_window::ViewsWin>,
     /// Its minimised Views windows, a round symbol each (`views_window::symbol_rect`).
     pub symbols: Vec<crate::canvas::views_window::Symbol>,
-    /// Where a held tile or card would land: the see-through landing box.
-    pub mark: Option<Rect>,
 }
 
 /// Canvas-space rectangle (fixtures: CSS px of a 1600x1000 screen).
@@ -199,6 +197,60 @@ pub struct Win {
 }
 
 impl Win {
+    /// Whether the window looks the same as `other`, wherever on the canvas either stands: one
+    /// that is only moved need not be drawn again.
+    pub fn looks_like(&self, other: &Win) -> bool {
+        // By name, so a new field has to be thought of here.
+        let Win {
+            id,
+            section,
+            kind,
+            title,
+            meta,
+            status,
+            turn_time,
+            mode,
+            folded,
+            stack,
+            dimmed,
+            clay,
+            own,
+            scroll_end,
+            picked,
+            linked,
+            scale,
+            branch,
+            pane,
+            rect,
+            body,
+            about,
+            agents,
+        } = self;
+        *id == other.id
+            && *section == other.section
+            && *kind == other.kind
+            && *title == other.title
+            && *meta == other.meta
+            && *status == other.status
+            && *turn_time == other.turn_time
+            && *mode == other.mode
+            && *folded == other.folded
+            && *stack == other.stack
+            && *dimmed == other.dimmed
+            && *clay == other.clay
+            && *own == other.own
+            && *scroll_end == other.scroll_end
+            && *picked == other.picked
+            && *linked == other.linked
+            && *scale == other.scale
+            && *branch == other.branch
+            && *pane == other.pane
+            && (rect.w, rect.h) == (other.rect.w, other.rect.h)
+            && *body == other.body
+            && *about == other.about
+            && *agents == other.agents
+    }
+
     /// A chat's own window (its main chain, or the empty project's "New chat"), not a branch or
     /// a View: only a chat goes full screen (C12).
     pub fn is_chat(&self) -> bool {
@@ -233,11 +285,13 @@ impl Win {
 }
 
 /// What a chat's description row says (artifact `.cdesc`, only the owner
-/// writes it, unless the owner asks Claude to).
+/// writes it, unless the owner asks the chat's agent to).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct About {
     /// The stored description; empty: no row.
     pub text: String,
+    /// Who writes one when asked: "Claude".
+    pub agent: String,
     /// Claude wrote it (the owner pressed "Let Claude write it").
     pub by_agent: bool,
     /// A `chat.describe` is out: nothing shown changes until it answers.
@@ -351,16 +405,16 @@ pub enum Body {
         before: Vec<DiffLine>,
         after: Vec<DiffLine>,
     },
-    /// One edit: path header, then its removed and added rows drawn side by side (old left, new
-    /// right), each numbered from 1 in its own text (the file is not read). `banner` is set when
-    /// the edit did not apply.
+    /// One file's edits: path header, then the removed and added rows drawn side by side (old left,
+    /// new right), under their numbers in the file where the CLI gave them, else numbered from 1
+    /// in the edit's own text. `banner` is set when the edit did not apply.
     Unified {
         path: String,
         rows: Vec<DiffLine>,
         banner: Option<DiffBanner>,
         /// The edit writes a whole new file (a Write): its head says so.
         new_file: bool,
-        /// How many separate changes the edit holds (a MultiEdit has several): "hunk 1 of n".
+        /// How many separate changes the edits hold (a MultiEdit has several): "hunk 1 of n".
         hunks: usize,
     },
     /// A file's lines under their numbers, in `lang`'s colours; `first` is the first line's
@@ -586,6 +640,12 @@ pub enum Item {
     Failed(String),
     /// An inline approval card.
     Permission(PermissionCard),
+    /// A question a finished reply left (`state::Left`): no CLI waits, an option is the next
+    /// message.
+    Question {
+        question: String,
+        options: Vec<String>,
+    },
     /// One line of a background command's output.
     Output(String),
 }
@@ -752,6 +812,25 @@ pub struct PermissionCard {
     pub preview: Vec<DiffLine>,
     /// Rows left out of `preview`.
     pub preview_more: usize,
+    /// The files of an edit whose input does not name them, every one; empty for Claude, whose
+    /// one file is `command` and `preview`.
+    pub files: Vec<AskFile>,
+    /// What else an allow covers, one line each.
+    pub details: Vec<String>,
+}
+
+/// One file an edit request would change.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AskFile {
+    pub path: String,
+    /// "new" or "deleted".
+    pub change: Option<&'static str>,
+    pub added: usize,
+    pub removed: usize,
+    /// Its first rows, as long as the card has room for them.
+    pub rows: Vec<DiffLine>,
+    /// Rows left out of `rows`.
+    pub more: usize,
 }
 
 impl PermissionCard {
@@ -914,9 +993,25 @@ mod tests {
     /// Owner 2026-12-20 (5.png): the page has no "Add a description" line and no note; the row
     /// is the description alone, whoever wrote it and whether Claude is rewriting it.
     #[test]
+    fn a_window_that_only_moved_looks_the_same_and_a_resized_one_does_not() {
+        let scene = fixtures::load("canvas-1").unwrap();
+        let win = &scene.windows[0];
+        let mut other = win.clone();
+        other.rect.x += 10.;
+        other.rect.y -= 10.;
+        assert!(win.looks_like(&other));
+        other.rect.w += 1.;
+        assert!(!win.looks_like(&other));
+        other.rect = win.rect;
+        other.title.push('!');
+        assert!(!win.looks_like(&other));
+    }
+
+    #[test]
     fn the_description_row_is_the_description_alone_and_absent_without_one() {
         let about = |text: &str, by_agent, rewriting| About {
             text: text.into(),
+            agent: "Claude".into(),
             by_agent,
             rewriting,
         };

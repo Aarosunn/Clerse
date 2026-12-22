@@ -86,7 +86,8 @@ fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppCon
 }
 
 /// `5fc18a02`: a branch's model picker hangs over the Views window beside it, whole and on top: the
-/// part past the branch's edge takes the press, not the View card under it.
+/// part past the branch's edge takes the press, not the View card under it. A guard: the app's
+/// popover never had the page's bug, so this passed before that change too.
 #[gpui::test]
 fn a_branchs_model_picker_hangs_over_the_views_beside_it(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-tiles").unwrap(), cx);
@@ -153,6 +154,41 @@ fn the_context_meter_opens_the_panel_above_the_box_and_a_press_outside_closes_it
     assert_eq!(wb.read_with(cx, |t, _| t.controls.open), None);
 }
 
+/// A chat that was only moved is not rendered, and its context panel still opens by its meter.
+#[gpui::test]
+fn the_context_panel_opens_where_a_pan_left_the_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    // From the meter to the panel's close button, in the first frame that has the panel.
+    let opened = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("ctrl-g");
+        let meter = cx.debug_bounds("composer-context").unwrap();
+        let close = cx.debug_bounds("ctx-close").expect("the panel is drawn");
+        (close.right() - meter.right(), close.bottom() - meter.top())
+    };
+    let before = opened(cx);
+    cx.simulate_keystrokes("ctrl-g");
+    assert_eq!(wb.read_with(cx, |t, _| t.controls.open), None);
+    let meter = cx.debug_bounds("composer-context").unwrap();
+    let views = cx.update(|w, _| w.draw_counters().views);
+    wb.update(cx, |t, cx| {
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera.pan.x += 60.;
+        t.camera.pan.y -= 40.;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(views, cx.update(|w, _| w.draw_counters().views));
+    let moved = cx.debug_bounds("composer-context").unwrap().origin - meter.origin;
+    assert_eq!(moved, point(px(60.), px(-40.)));
+    let after = opened(cx);
+    // The panel drops 4 px into place while it fades in.
+    assert!((after.0 - before.0).abs() < px(1.), "{before:?} {after:?}");
+    assert!((after.1 - before.1).abs() < px(6.), "{before:?} {after:?}");
+}
+
 #[gpui::test]
 fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -200,6 +236,7 @@ fn the_first_click_on_an_unselected_branch_bin_deletes_it(cx: &mut TestAppContex
             project_id: 1,
             parent_id: Some(2),
             message_id: None,
+            options: Default::default(),
         };
         l.model
             .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
@@ -293,6 +330,29 @@ fn a_picture_chip_has_a_thumbnail_made_once_and_freed_with_it(cx: &mut TestAppCo
     assert_eq!(chip_names(&wb, cx), ["broken.png"]);
     assert_eq!(wb.read_with(cx, |t, _| t.thumbs.len()), 1);
     assert!(freed.upgrade().is_none(), "nothing holds the picture");
+}
+
+/// Many pictures at once are decoded two at a time, each in its turn.
+#[gpui::test]
+fn pictures_are_decoded_two_at_a_time(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let mut png = std::io::Cursor::new(vec![]);
+    image::RgbImage::new(64, 40)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    wb.update(cx, |t, cx| {
+        for i in 0..5 {
+            let name = format!("{i}.png");
+            let a = crate::chat::attach::image_input(&name, "image/png", png.get_ref()).unwrap();
+            t.live_mut().unwrap().model.attach(a);
+        }
+        t.sync_chips(cx);
+        let making = t.thumbs.iter().filter(|t| t.making.is_some()).count();
+        assert_eq!((t.thumbs.len(), making), (5, crate::chat::thumbs::AT_ONCE));
+    });
+    let marks: Vec<_> = chips(&wb, cx).into_iter().map(|c| c.mark).collect();
+    let made = |m: &ChipMark| matches!(m, ChipMark::Picture(Some(_)));
+    assert!(marks.len() == 5 && marks.iter().all(made), "{marks:?}");
 }
 
 #[gpui::test]

@@ -10,8 +10,8 @@
 //! `"end"`; control chords are `"ctrl-n"` etc.
 
 use clerse_protocol::{
-    AccountUsage, AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout, Collection,
-    CostReport, Decision, EndReason, ErrorCode, Event, FIRST_ACCOUNT, Inbox, Node, NodeId,
+    Account, AccountUsage, AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout,
+    Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event, Inbox, Node, NodeId,
     NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError,
     Thinking, ToolCall, ToolKind, ToolPermission, TurnStarted, ViewId, preorder,
 };
@@ -138,7 +138,12 @@ pub struct Question {
 }
 
 pub fn questions(req: &PermissionRequest) -> Vec<Question> {
-    let Some(list) = req.input.get("questions").and_then(Value::as_array) else {
+    questions_in(&req.input)
+}
+
+/// The questions in a `question` call's input.
+fn questions_in(input: &Value) -> Vec<Question> {
+    let Some(list) = input.get("questions").and_then(Value::as_array) else {
         return vec![];
     };
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
@@ -260,6 +265,8 @@ pub struct Model {
     /// AskUserQuestion: highlighted option, and answers so far (question → label).
     pub option_cursor: usize,
     answers: Map<String, Value>,
+    /// The options picked so far on the card of a question a reply left (`answer`).
+    picks: Option<(NodeId, Vec<usize>)>,
     pub status: String,
     /// The configured model (`settings.get global/model`), if any.
     pub model_name: Option<String>,
@@ -288,7 +295,7 @@ pub struct Model {
     /// Bumped whenever `commands` changes (answer, event, or project switch), so the composer's
     /// `/` list only rebuilds and re-filters when the commands actually changed.
     commands_rev: u64,
-    /// Each chat's subagents (`subagent.list`, then `subagent_updated`) and its strip's state.
+    /// Each chat's subagents (`agent.list`, then `agent_updated`) and its strip's state.
     agents: crate::chat::agents::Book,
     /// Side questions of the open project, newest first (`aside.list`, then events). The daemon
     /// keeps them across restarts; they are not nodes.
@@ -374,6 +381,9 @@ pub struct Model {
     /// each time it opens (events arrive for the current project only).
     pub menu_nodes: HashMap<ProjectId, Vec<Node>>,
     menu_forks: HashMap<ProjectId, BTreeSet<NodeId>>,
+    /// Which agents each project's replies came from (`hub::live::Live::agents`): read when its
+    /// nodes or the accounts come in and when the menu opens, not when it is drawn.
+    menu_agents: HashMap<ProjectId, Vec<Driver>>,
     /// The selection each workspace had when it was left: put back on return, with its camera,
     /// so actions on "the selected message" never land on a chat off screen.
     left_selection: HashMap<ProjectId, NodeId>,
@@ -390,6 +400,9 @@ pub struct Model {
     /// `view.create` calls the daemon refused since the view last took this count: each one's
     /// View will never arrive, so the spot waiting for it is dropped (`views::PendingViews`).
     pub views_refused: usize,
+    /// The Views that answered `view.create` calls since the view last took them. The daemon may
+    /// have handed back one that stood already, out of sight (`views::window::reveal`).
+    pub views_made: Vec<clerse_protocol::ViewId>,
     /// Replies moved into a note View whose `view.create` has not answered: the reply and the
     /// note's text. The answer gives the View its id, which the one undo step needs (M23).
     pub reply_notes: Vec<(NodeId, String)>,
@@ -410,9 +423,12 @@ pub struct Model {
     pub allow_rules: Vec<AllowRule>,
     /// `global/permission_on_timeout`, read when the Hub opens; None = the daemon default.
     pub on_timeout: Option<String>,
-    /// The first account's limits: `usage.limits`, read when the Hub opens and updated live by
-    /// `usage_updated`.
-    pub claude_usage: Option<AccountUsage>,
+    /// Every account, by id: `account.list`, asked on every connect, then `accounts_updated`.
+    /// Empty until the daemon first answers; kept while disconnected.
+    pub accounts: Vec<Account>,
+    /// The limits of each account that has reported any: `usage.limits`, read when the Hub opens,
+    /// each account's updated live by `usage_updated`.
+    pub usage: Vec<AccountUsage>,
     /// `usage.cost`, read when the Hub opens.
     pub cost_report: Option<CostReport>,
 }
@@ -445,6 +461,7 @@ impl Model {
             question_answers: HashMap::new(),
             option_cursor: 0,
             answers: Map::new(),
+            picks: None,
             status: "connecting to daemon…".into(),
             model_name: None,
             context: Default::default(),
@@ -492,12 +509,14 @@ impl Model {
             prefs: None,
             menu_nodes: HashMap::new(),
             menu_forks: HashMap::new(),
+            menu_agents: HashMap::new(),
             left_selection: HashMap::new(),
             timeout_secs: None,
             select_after_load: None,
             menu_list_pending: false,
             pick_folder: false,
             views_refused: 0,
+            views_made: vec![],
             reply_notes: Vec::new(),
             clipboard: None,
             tz: Default::default(),
@@ -505,7 +524,8 @@ impl Model {
             activity: HashMap::new(),
             allow_rules: vec![],
             on_timeout: None,
-            claude_usage: None,
+            accounts: vec![],
+            usage: vec![],
             cost_report: None,
         }
     }
@@ -663,6 +683,25 @@ impl Model {
         Some(Call::ChatCommands { node_id: root })
     }
 
+    /// The CLI the chat of `node` runs on. Until the accounts are known it is taken for Claude.
+    pub fn driver_of(&self, node: NodeId) -> Driver {
+        self.account_of(node).map_or(Driver::Claude, |a| a.driver)
+    }
+
+    /// What the user calls who answers in the chat of `node`: "Claude", "Codex", else the
+    /// account's own name.
+    pub fn agent_of(&self, node: NodeId) -> &str {
+        match (self.driver_of(node), self.account_of(node)) {
+            (Driver::Unknown, Some(a)) => &a.name,
+            (d, _) => crate::derive::agent_name(d),
+        }
+    }
+
+    fn account_of(&self, node: NodeId) -> Option<&Account> {
+        let id = self.nodes.get(self.index_of(node)?)?.account_id;
+        self.accounts.iter().find(|a| a.id == id)
+    }
+
     /// Revision of `commands`: unchanged while no chat's command list changed.
     pub fn commands_rev(&self) -> u64 {
         self.commands_rev
@@ -744,11 +783,11 @@ impl Model {
     }
 }
 
+pub use answer::{Left, leaves_question};
+
 /// Claude's plan tools: the daemon builds the plan from them; the plan card stands
 /// in for their tool lines.
-pub fn is_task_tool(name: &str) -> bool {
-    matches!(name, "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet")
-}
+pub use clerse_protocol::is_task_tool;
 
 /// Settings key holding a project's fork heads (scope `project:<id>`).
 pub const FORK_HEADS_KEY: &str = "ui.fork_heads";
@@ -783,6 +822,7 @@ fn method_name(call: &Call) -> String {
 
 mod about;
 mod agents;
+mod answer;
 pub use about::{DESCRIPTION_MAX, edited};
 mod chats;
 pub(crate) use chats::{ADD_VIEWS_WINDOW, chat_root};
@@ -790,6 +830,7 @@ mod daemon;
 mod keys;
 mod nav;
 mod send;
+pub mod side_windows;
 
 #[cfg(test)]
 pub(crate) mod tests;

@@ -6,7 +6,7 @@ fi
 export FAKE_CLAUDE_FIXTURE=$fixtures/plan_tasks.ndjson
 # The subagent strip (C24b): one plan turn, then the daemon starts again on the real subagent capture (an `Agent` spawn
 # whose own lines carry `parent_tool_use_id`).
-agents_of() { q subagent.list "{\"node_id\":$chat0}"; }
+agents_of() { q agent.list "{\"node_id\":$chat0}"; }
 none_listed() { [ "$(agents_of | jq length)" = 0 ]; }
 seed_and_restart() {
   seed_chat "$p_third" || return
@@ -20,7 +20,7 @@ open_canvas || fail "the canvas did not open from the Hub"
 full_screen "$chat0" || fail "the chat's arrows did not expand it"
 w0=win-$chat0
 
-# A message in the chat, and the daemon's list for it has one finished agent (`subagent.list`). The strip stands above
+# A message in the chat, and the daemon's list for it has one finished agent (`agent.list`). The strip stands above
 # the chat's head; the UI only ever reads this list, so nothing else is sent.
 send agents
 agent_done() { agents_of | jq -e 'length == 1 and .[0].status == "done" and .[0].tool_call_count > 0' >/dev/null; }

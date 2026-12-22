@@ -193,6 +193,8 @@ pub(crate) fn perm_card() -> Item {
         ],
         preview: vec![],
         preview_more: 0,
+        files: vec![],
+        details: vec![],
     })
 }
 

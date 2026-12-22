@@ -116,10 +116,11 @@ impl Store {
         let total_usd: f64 = day_buckets.iter().map(|d| d.usd).sum();
 
         // Turns that ran and never told what they cost. One that is still running, or that never
-        // started, owes nothing.
+        // started, owes nothing; an agent's cost is in the turn that started it.
         let turns_without_cost = db.query_row(
             "SELECT COUNT(*) FROM (
-               SELECT content_json, status, created_at FROM nodes WHERE role = 'assistant'
+               SELECT content_json, status, created_at FROM nodes
+               WHERE role = 'assistant' AND agent_id IS NULL
                UNION ALL
                SELECT content_json, status, created_at FROM asides)
              WHERE created_at >= ?1 AND created_at < ?2
@@ -207,14 +208,17 @@ impl Store {
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
 
-        // 4. By chat (its first message's first attempt, ADR 0024) and rolled up by canvas
+        // 4. By chat (its first message's first attempt, ADR 0024; an agent's chat counts to the
+        // one it was started in) and rolled up by canvas
         // (project_id). Anchored `btw` asides join their anchor chat's canonical root with the
         // aside's own `project_id`; unanchored asides (`node_id IS NULL`) still roll into their
         // canvas below.
         let by_chat = {
             let mut stmt = db.prepare(
                 "WITH RECURSIVE tree(id, project_id, root_id, parent_id, resend_of, deleted_at) AS (
-                   SELECT id, project_id, COALESCE(resend_of, id), parent_id, resend_of, deleted_at
+                   SELECT id, project_id,
+                          COALESCE((SELECT chat_id FROM agents a WHERE a.id = agent_id), resend_of, id),
+                          parent_id, resend_of, deleted_at
                    FROM nodes WHERE parent_id IS NULL
                    UNION ALL
                    SELECT n.id, n.project_id, t.root_id, n.parent_id, n.resend_of,

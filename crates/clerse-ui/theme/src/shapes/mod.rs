@@ -622,7 +622,7 @@ mod g3_tests {
 
     #[test]
     fn a_left_popout_is_the_rail_drawer_mirrored_onto_its_rect() {
-        let o = side_popout(bx(0., 20., 300., 100.), px(18.), px(20.), Side::Left);
+        let o = side_popout(bx(0., 20., 300., 100.), px(18.), px(20.));
         let (lo, hi) = o.extent();
         assert!(
             lo.x.abs() < 0.5 && (hi.x - 300.).abs() < 0.5,

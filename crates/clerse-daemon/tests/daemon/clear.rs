@@ -190,14 +190,10 @@ async fn chat_clear_clears_the_replaced_attempts_too() {
     let resent = c.call("turn.resend", json!({"node_id": root})).await;
     let retry = resent["user_node"]["id"].as_i64().unwrap();
     let tip = resent["assistant_node"]["id"].as_i64().unwrap();
-    // One window: while the retry's turn runs, a clear or a restore by any of its nodes waits.
-    for (method, node) in [
-        ("chat.clear", tip),
-        ("chat.clear", first),
-        ("turn.restore", root),
-    ] {
-        let err = c.try_call(method, json!({"node_id": node})).await;
-        assert_eq!(err.unwrap_err().0, "busy", "{method} {node}");
+    // One window: while the retry's turn runs, a clear by any of its nodes waits.
+    for node in [tip, first] {
+        let err = c.try_call("chat.clear", json!({"node_id": node})).await;
+        assert_eq!(err.unwrap_err().0, "busy", "{node}");
     }
     finish(&mut c, tip).await;
 
@@ -690,4 +686,44 @@ async fn a_restore_after_clear_resumes_the_newer_lines_post_clear_session() {
     );
     assert!(tasks.ends_with("-e1"), "{tasks}");
     check_modes(&mut c, "old line sent", &[(old_b, "bypass"), (a3, "auto")]).await;
+}
+
+/// What hung off the cleared messages is a chat from then on: also a branch made at the chat's
+/// first message, which has no parent among them. A branch beside the first message after the
+/// clear starts without context, as that message did.
+#[tokio::test]
+async fn a_branch_detached_by_clear_is_a_chat() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "first").await;
+    let mut heads = vec![];
+    for at in [json!({"message_id": root}), json!({"parent_id": a1})] {
+        let mut p = at;
+        p["project_id"] = json!(pid);
+        let b = c.call("branch.create", p).await["id"].as_i64().unwrap();
+        c.turn(b, "aside").await;
+        heads.push(b);
+    }
+    c.call("chat.clear", json!({"node_id": root})).await;
+    let nodes = c.nodes(pid).await;
+    for &b in &heads {
+        let n = nodes.iter().find(|n| n.id == b).unwrap();
+        assert!(n.is_chat() && n.content.detached_from_clear, "{n:?}");
+        // So it takes what only a chat has.
+        c.call(
+            "chat.update",
+            json!({"node_id": b, "state": "archived", "by": "owner"}),
+        )
+        .await;
+    }
+
+    let (fresh, _) = c.turn_with(a1, "after the clear", json!({})).await;
+    let beside = c
+        .call(
+            "branch.create",
+            json!({"project_id": pid, "message_id": fresh}),
+        )
+        .await;
+    assert_eq!(beside["content"]["session_epoch"], 1, "{beside}");
 }

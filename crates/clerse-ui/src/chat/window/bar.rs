@@ -7,7 +7,6 @@ use clerse_theme::components::{
 };
 use clerse_theme::motion;
 use clerse_theme::tokens::SCROLL_INSET;
-use std::cell::Cell;
 use std::time::Instant;
 
 /// Duration of a smooth track-click page glide (C38).
@@ -19,10 +18,20 @@ pub(super) struct PillBar {
     state: ScrollbarState,
     /// The offset (design px) seen last, to light the pill when the list scrolls.
     seen: Option<f32>,
-    /// The window's origin along this axis (screen px) as last painted.
-    origin: Rc<Cell<f32>>,
     /// Active smooth paging glide: `(from_offset, to_offset, started_at)`.
     glide: Option<(f32, f32, Instant)>,
+    redraw: motion::Redraw,
+}
+
+/// A pill ready to be painted, and its geometry while its thumb is dragged.
+type Pill = (AnyElement, Option<ScrollbarGeom>);
+
+/// `p` along the axis, screen px.
+fn along(axis: ScrollAxis, p: gpui::Point<gpui::Pixels>) -> f32 {
+    match axis {
+        ScrollAxis::Vertical => p.y.into(),
+        ScrollAxis::Horizontal => p.x.into(),
+    }
 }
 
 impl PillBar {
@@ -104,42 +113,79 @@ impl ThreadWindow {
         }
     }
 
-    /// The vertical floating pill for this frame.
-    pub(super) fn pill_bar(
+    /// The floating pills beside the right edge and below the bottom edge of a window of `size`
+    /// design px, at `k` screen px per design px (C38). They have to be drawn after the list: they
+    /// are built once it is laid out and scrolled for this frame, so they stand right at once.
+    pub(super) fn pill_bars(
         &mut self,
-        height: f32,
+        size: (f32, f32),
         k: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<(ui::FloatingScrollbar, impl IntoElement + use<>)> {
-        self.axis_pill_bar(ScrollAxis::Vertical, height, k, window, cx)
+    ) -> impl IntoElement + use<> {
+        for axis in [ScrollAxis::Vertical, ScrollAxis::Horizontal] {
+            if let Some((at, running)) = self.pill_slot(axis).step_glide() {
+                self.pill_scroll_to(axis, at, k, cx);
+                if running {
+                    window.request_animation_frame();
+                }
+            }
+        }
+        let (view, dragged) = (cx.entity().downgrade(), cx.entity().downgrade());
+        gpui::canvas(
+            move |bounds, window, cx| {
+                let mut held = None;
+                let mut pill = |axis, span| {
+                    view.update(cx, |t, cx| t.pill(axis, span, k, bounds.origin, window, cx))
+                        .ok()
+                        .flatten()
+                        .map(|(pill, geom)| {
+                            held = held.or(geom.map(|geom| (axis, geom)));
+                            pill
+                        })
+                };
+                let pills = [
+                    pill(ScrollAxis::Vertical, size.1),
+                    pill(ScrollAxis::Horizontal, size.0),
+                ];
+                if pills.iter().all(Option::is_none) {
+                    return None;
+                }
+                let mut pills = div()
+                    .w(bounds.size.width)
+                    .h(bounds.size.height)
+                    .children(pills.into_iter().flatten())
+                    .into_any_element();
+                pills.layout_as_root(bounds.size.into(), window, cx);
+                pills.prepaint_at(bounds.origin, window, cx);
+                Some((pills, held))
+            },
+            move |_, pills, window, cx| {
+                let Some((mut pills, held)) = pills else {
+                    return;
+                };
+                pills.paint(window, cx);
+                if let Some((axis, geom)) = held {
+                    Self::follow_thumb(dragged, axis, geom, k, window);
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
     }
 
-    /// The horizontal floating pill for this frame (C38).
-    pub(super) fn pill_bar_h(
-        &mut self,
-        width: f32,
-        k: f32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<(ui::FloatingScrollbar, impl IntoElement + use<>)> {
-        self.axis_pill_bar(ScrollAxis::Horizontal, width, k, window, cx)
-    }
-
-    fn axis_pill_bar(
+    /// The pill for where the list stands now, in a window whose top left corner is at `origin`.
+    fn pill(
         &mut self,
         axis: ScrollAxis,
         span: f32,
         k: f32,
+        origin: gpui::Point<gpui::Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<(ui::FloatingScrollbar, impl IntoElement + use<>)> {
-        if let Some((at, running)) = self.pill_slot(axis).step_glide() {
-            self.pill_scroll_to(axis, at, k, cx);
-            if running {
-                window.request_animation_frame();
-            }
-        }
+    ) -> Option<Pill> {
         let (geom, offset) = self.pill_geom(axis, span, k)?;
         let now = now_ms();
         let slot = self.pill_slot(axis);
@@ -150,9 +196,8 @@ impl ThreadWindow {
         let opacity = slot.state.opacity(now);
         let active = slot.state.dragging || slot.state.hovered;
         let dragging = slot.state.dragging;
-        let origin = slot.origin.clone();
-        if opacity > 0. {
-            window.request_animation_frame();
+        if let Some(left) = slot.state.next_draw(now) {
+            slot.redraw.after(left, window, cx);
         }
         let prefix = match axis {
             ScrollAxis::Vertical => "cwsb-v",
@@ -161,16 +206,12 @@ impl ThreadWindow {
         let id = (prefix, self.win.id as usize);
         let weak = cx.entity().downgrade();
         let (down, hover) = (weak.clone(), weak.clone());
-        let coord = move |p: gpui::Point<gpui::Pixels>| match axis {
-            ScrollAxis::Vertical => f32::from(p.y),
-            ScrollAxis::Horizontal => f32::from(p.x),
-        };
         let mut bar = floating_scrollbar(id, axis, geom)
             .opacity(opacity)
             .active(active)
             .dragging(dragging)
             .on_thumb_down(move |e, _, cx| {
-                let pos = coord(e.position) / k;
+                let pos = along(axis, e.position) / k;
                 down.update(cx, |t, cx| {
                     let cur = t.pill_offset(axis, k);
                     let s = t.pill_slot(axis);
@@ -190,11 +231,9 @@ impl ThreadWindow {
             });
         // A hidden track takes no press: the section gutter beside the window stays usable.
         if opacity > 0. {
-            let page = weak.clone();
-            let origin_p = origin.clone();
             bar = bar.on_track_down(move |e, _, cx| {
-                let at = (coord(e.position) - origin_p.get()) / k - SCROLL_INSET;
-                page.update(cx, |t, cx| {
+                let at = along(axis, e.position - origin) / k - SCROLL_INSET;
+                weak.update(cx, |t, cx| {
                     let cur = t.pill_offset(axis, k);
                     if let Some(to) = geom.page_offset(cur, at) {
                         let s = t.pill_slot(axis);
@@ -209,43 +248,36 @@ impl ThreadWindow {
                 .ok();
             });
         }
-        let follow = gpui::canvas(
-            move |b, _, _| {
-                origin.set(match axis {
-                    ScrollAxis::Vertical => f32::from(b.origin.y),
-                    ScrollAxis::Horizontal => f32::from(b.origin.x),
+        Some((bar.into_any_element(), dragging.then_some(geom)))
+    }
+
+    /// While the thumb is held, the list follows the pointer anywhere in the window.
+    fn follow_thumb(
+        view: gpui::WeakEntity<Self>,
+        axis: ScrollAxis,
+        geom: ScrollbarGeom,
+        k: f32,
+        window: &mut Window,
+    ) {
+        // The closed hand stays while the pointer strays off the thin thumb.
+        window.set_window_cursor_style(gpui::CursorStyle::ClosedHand);
+        let moved = view.clone();
+        window.on_mouse_event(move |e: &gpui::MouseMoveEvent, _, _, cx| {
+            let pos = along(axis, e.position) / k;
+            moved
+                .update(cx, |t, cx| {
+                    if let Some(to) = t.pill_slot(axis).state.drag_to(geom, pos) {
+                        t.pill_scroll_to(axis, to, k, cx);
+                    }
                 })
-            },
-            move |_, _, window, _| {
-                if !dragging {
-                    return;
-                }
-                // The closed hand stays while the pointer strays off the thin thumb.
-                window.set_window_cursor_style(gpui::CursorStyle::ClosedHand);
-                let moved = weak.clone();
-                window.on_mouse_event(move |e: &gpui::MouseMoveEvent, _, _, cx| {
-                    let pos = coord(e.position) / k;
-                    moved
-                        .update(cx, |t, cx| {
-                            if let Some(to) = t.pill_slot(axis).state.drag_to(geom, pos) {
-                                t.pill_scroll_to(axis, to, k, cx);
-                            }
-                        })
-                        .ok();
-                });
-                let released = weak.clone();
-                window.on_mouse_event(move |_: &gpui::MouseUpEvent, _, _, cx| {
-                    released
-                        .update(cx, |t, cx| {
-                            t.pill_slot(axis).state.end_drag(now_ms());
-                            cx.notify();
-                        })
-                        .ok();
-                });
-            },
-        )
-        .absolute()
-        .size_full();
-        Some((bar, follow))
+                .ok();
+        });
+        window.on_mouse_event(move |_: &gpui::MouseUpEvent, _, _, cx| {
+            view.update(cx, |t, cx| {
+                t.pill_slot(axis).state.end_drag(now_ms());
+                cx.notify();
+            })
+            .ok();
+        });
     }
 }

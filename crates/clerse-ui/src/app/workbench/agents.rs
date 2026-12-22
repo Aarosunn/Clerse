@@ -1,7 +1,7 @@
 //! A chat's subagent strip (artifact `agToggle`, `agShow`, `agQuiet`): its clicks, the camera
 //! glide that keeps the opened panel in view, and closing the tabs when a chat goes full screen
 //! or comes back. Read only: the model keeps what was done with the strip; nothing is sent (the
-//! one `subagent.list` read is asked for in `refresh`).
+//! one `agent.list` read is asked for in `refresh`).
 
 use super::*;
 use crate::app::chrome;

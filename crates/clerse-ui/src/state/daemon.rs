@@ -14,6 +14,7 @@ impl Model {
                 scope: "global".into(),
                 key: "model".into(),
             },
+            Call::AccountList {},
         ];
         if self.view == View::Menu {
             calls.push(Call::CollectionList {});
@@ -51,7 +52,7 @@ impl Model {
         self.modes_asked.clear();
         // So may the chats' slash commands: read again when a composer next needs them.
         self.commands_asked.clear();
-        // And their subagents (the daemon may have restarted: its lists start empty).
+        // And their agents.
         self.agents.forget_asked();
         // The Hub's adds in flight died with the socket too, and so did any undo or redo step
         // no connection drained (`on_lost` gives up the drained ones first).
@@ -133,6 +134,9 @@ impl Model {
     pub fn on_send_failed(&mut self, call: &Call) {
         match call {
             Call::TurnSend {
+                node_id, prompt, ..
+            } if self.unanswer(*node_id, prompt) => {}
+            Call::TurnSend {
                 prompt,
                 attachments,
                 ..
@@ -195,6 +199,7 @@ impl Model {
             self.nodes.clear();
             self.asides.clear();
             self.views.clear();
+            self.views_made.clear();
             self.plans.clear();
             self.context.clear();
             self.modes.clear();
@@ -241,6 +246,7 @@ impl Model {
     pub(super) fn load_others(&mut self, cur: ProjectId) -> Vec<Call> {
         let ids: Vec<ProjectId> = self.projects.iter().map(|p| p.id).collect();
         self.menu_nodes.retain(|id, _| ids.contains(id));
+        self.menu_agents.retain(|id, _| ids.contains(id));
         ids.into_iter()
             .filter(|&id| id != cur)
             .flat_map(|id| {
@@ -294,7 +300,11 @@ impl Model {
         // An undo or redo the daemon refused left the stack (no half state); one whose target
         // is already gone (`not_found`) says so (UX page `UNDO.run`).
         // A refused action left it too: it did not happen, so `u` must not take it back.
-        let step = carried.is_some_and(|k| k.kind == crate::undo::Kind::Step);
+        let step = (carried.as_ref()).is_some_and(|k| k.kind == crate::undo::Kind::Step);
+        if result.is_ok() {
+            self.local_steps
+                .extend(carried.as_ref().and_then(|k| k.local.clone()));
+        }
         let refused = self.undo.take_refused();
         if step && matches!(&result, Err(e) if e.code == ErrorCode::NotFound) {
             if let Some(what) = refused {
@@ -468,6 +478,7 @@ impl Model {
             Call::NodeList { project_id } if Some(*project_id) == self.project => {
                 self.nodes = parse(value).unwrap_or_default();
                 self.reorder();
+                self.read_agents(*project_id);
                 let mut calls = vec![];
                 if let Some(n) = self.select_after_load.take() {
                     calls = self.open_node(n);
@@ -548,6 +559,7 @@ impl Model {
                 if let Some(v) = parse::<clerse_protocol::View>(value) {
                     if matches!(call, Call::ViewCreate { .. }) {
                         self.reply_note_made(&v);
+                        self.views_made.push(v.id);
                     }
                     self.upsert_view(v);
                 }
@@ -686,10 +698,10 @@ impl Model {
                 }
                 vec![]
             }
-            // Only for a chat of the open project, as `Event::SubagentUpdated`: an answer that
+            // Only for a chat of the open project, as `Event::AgentUpdated`: an answer that
             // arrives after a project switch would keep a running agent (and the clock) alive.
-            Call::SubagentList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
-                if let Some(list) = parse::<Vec<clerse_protocol::Subagent>>(value) {
+            Call::AgentList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
+                if let Some(list) = parse::<Vec<clerse_protocol::Agent>>(value) {
                     self.agents.replace(*node_id, list);
                 }
                 vec![]
@@ -717,6 +729,7 @@ impl Model {
             Call::NodeList { project_id } => {
                 self.menu_nodes
                     .insert(*project_id, parse(value).unwrap_or_default());
+                self.read_agents(*project_id);
                 vec![]
             }
             Call::SettingsGet { scope, key } if key == FORK_HEADS_KEY => {
@@ -737,9 +750,21 @@ impl Model {
                 self.on_timeout = value.as_str().map(str::to_string);
                 vec![]
             }
+            Call::AccountList {} => {
+                // An answer that does not read keeps the accounts it had.
+                if let Some(accounts) = parse(value) {
+                    self.set_accounts(accounts);
+                }
+                // Which chats may have a plan is the accounts' to say, and the nodes may have
+                // come before them.
+                let mut calls = self.plan_calls();
+                calls.retain(
+                    |c| matches!(c, Call::PlanGet { node_id } if !self.plans.contains_key(node_id)),
+                );
+                calls
+            }
             Call::UsageLimits {} => {
-                let all: Vec<AccountUsage> = parse(value).unwrap_or_default();
-                self.claude_usage = all.into_iter().find(|u| u.account_id == FIRST_ACCOUNT);
+                self.usage = parse(value).unwrap_or_default();
                 vec![]
             }
             // The daemon stored a menu setting: show it.
@@ -981,10 +1006,13 @@ impl Model {
             }
             Event::CollectionsUpdated { collections } => self.collections = collections,
             Event::AllowRulesUpdated { rules } => self.allow_rules = rules,
-            Event::UsageUpdated { usage } if usage.account_id == FIRST_ACCOUNT => {
-                self.claude_usage = Some(usage)
+            Event::UsageUpdated { usage } => {
+                match (self.usage.iter_mut()).find(|u| u.account_id == usage.account_id) {
+                    Some(u) => *u = usage,
+                    None => self.usage.push(usage),
+                }
             }
-            Event::UsageUpdated { .. } | Event::AccountsUpdated { .. } => {}
+            Event::AccountsUpdated { accounts } => self.set_accounts(accounts),
             Event::ProjectActivity {
                 project_id,
                 running_since,
@@ -1000,13 +1028,13 @@ impl Model {
             }
             // Only for a chat of the open project: a late event of the one left behind would
             // keep a running agent (and the clock) alive.
-            Event::SubagentUpdated {
-                chat_root, agent, ..
-            } => {
-                if self.nodes.iter().any(|n| n.id == chat_root) {
-                    self.agents.update(chat_root, agent);
+            Event::AgentUpdated { agent } => {
+                if self.nodes.iter().any(|n| n.id == agent.chat_id) {
+                    self.agents.update(agent);
                 }
             }
+            // Nothing shows background shells yet.
+            Event::ShellUpdated { .. } => {}
             // Both name a window head, which is its own window's head.
             Event::ChatModeUpdated { node_id, mode } => {
                 self.remember_window(node_id, node_id);

@@ -30,11 +30,13 @@ mod rename;
 mod requests;
 mod sections;
 mod stream;
+mod tab_row;
 mod tips;
 mod versions;
 mod views;
 mod views_windows;
 mod windows;
+mod work;
 
 fn open(scene: Scene, cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
@@ -89,13 +91,34 @@ fn advance_chats(wb: &Entity<Workbench>, cx: &mut VisualTestContext, secs: f64) 
     }
 }
 
+/// Put every chat's rows in their places and draw. A row that just arrived rises on the wall
+/// clock, so where it was read and where it is pressed differ by how slow the run is.
+fn land_rows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update(cx, |t, cx| {
+        for w in t.windows.values() {
+            w.update(cx, |w, cx| {
+                w.land_rows();
+                cx.notify();
+            });
+        }
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
 /// Click the centre of the element with debug selector `sel`.
 fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    // A menu unrolls on the wall clock, and its lower rows take no press until it is open.
-    if sel.starts_with("popover-row") {
-        std::thread::sleep(motion::MENU_IN.dur());
+    // A menu unrolls and the drawer slides out on the wall clock, and their rows take no press
+    // until they are open.
+    let opening = match sel {
+        _ if sel.starts_with("popover-row") => Some(motion::MENU_IN.dur()),
+        _ if sel.starts_with("add-row") => Some(motion::DRAWER_IN.dur()),
+        _ => None,
+    };
+    if let Some(opening) = opening {
+        std::thread::sleep(opening);
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
     }
@@ -140,11 +163,15 @@ fn request(id: &str, project: i64) -> Incoming {
         request_id: id.into(),
         project_id: project,
         node_id: 2,
+        agent_id: None,
+        allow: clerse_protocol::Allow::Always,
         tool_name: "Bash".into(),
         kind: crate::fixtures::kind_of("Bash"),
         input: json!({"command": "ls"}),
         description: None,
         decision_reason: None,
+        files: vec![],
+        details: vec![],
         requested_at: None,
         deadline_ms: 0,
         tool_use_id: None,
@@ -163,11 +190,16 @@ fn sent_all(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
 }
 
 /// What the owner's actions sent since the last call: without the `chat.get_mode` and
-/// `subagent.list` reads a window makes when it first shows (they have their own tests).
+/// `agent.list` reads a window makes when it first shows (they have their own tests).
 fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     let mut calls = sent_all(wb, cx);
-    calls.retain(|c| !matches!(c, Call::ChatGetMode { .. } | Call::SubagentList { .. }));
+    calls.retain(|c| !matches!(c, Call::ChatGetMode { .. } | Call::AgentList { .. }));
     calls
+}
+
+fn draw(cx: &mut VisualTestContext) {
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
 }
 
 fn responses(calls: &[Call]) -> Vec<(String, Decision)> {
@@ -234,6 +266,7 @@ fn a_view(id: i64, item: clerse_protocol::ViewItem) -> clerse_protocol::View {
         state: clerse_protocol::ViewState::Open,
         item,
         place: None,
+        call: None,
         created_at: 0,
         updated_at: 0,
     }

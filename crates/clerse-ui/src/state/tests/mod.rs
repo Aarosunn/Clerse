@@ -4,6 +4,7 @@ use serde_json::json;
 
 mod about;
 mod agents;
+mod answer;
 mod attempts;
 mod chats;
 mod daemon;
@@ -104,11 +105,15 @@ fn permission(id: &str, tool: &str, input: Value) -> PermissionRequest {
         request_id: id.into(),
         project_id: 1,
         node_id: 2,
+        agent_id: None,
+        allow: clerse_protocol::Allow::Always,
         tool_name: tool.into(),
         kind: crate::fixtures::kind_of(tool),
         input,
         description: None,
         decision_reason: None,
+        files: vec![],
+        details: vec![],
         requested_at: None,
         deadline_ms: 0,
         tool_use_id: None,

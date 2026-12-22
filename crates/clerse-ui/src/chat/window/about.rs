@@ -34,7 +34,7 @@ impl ThreadWindow {
                 ui::about_form(
                     editor.clone().into_any_element(),
                     KEYS,
-                    "Let Claude write it",
+                    &format!("Let {} write it", about.agent),
                     Rc::new(self.emit_ring(WinEvent::AboutHand(id))),
                 )
                 .into_any_element(),

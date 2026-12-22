@@ -25,10 +25,8 @@ use crate::App;
 use crate::data::store::{ReplacedSession, Store, now_ms};
 use crate::drivers::claude::{internal, not_found, not_hidden};
 use crate::features::mode;
-use clerse_protocol::{
-    AccountId, ChatCleared, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError,
-};
-use std::collections::{HashMap, HashSet};
+use clerse_protocol::{ChatCleared, Driver, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError};
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -316,8 +314,9 @@ pub(crate) struct SweepReport {
 }
 
 /// Run one retention sweep over `replaced_sessions` at `now` (unix ms UTC). `root` is the
-/// transcripts root of the CLI's default folder; an account with its own folder has its transcripts
-/// in that folder's `projects`. Removes rows whose transcript was deleted or was
+/// transcripts root of the CLI's default folder; the session of an account with its own folder is in
+/// the `projects` of the one it had at the `/clear`. Sessions of other CLIs than Claude are left
+/// alone: their files are theirs, and elsewhere. Removes rows whose transcript was deleted or was
 /// already gone; keeps everything else.
 pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> SweepReport {
     let mut report = SweepReport::default();
@@ -331,15 +330,6 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
     if rows.is_empty() {
         return report;
     }
-    let folders: HashMap<AccountId, PathBuf> = match store.accounts() {
-        Ok(all) => (all.into_iter())
-            .filter_map(|a| Some((a.id, Path::new(&a.config_dir?).join("projects"))))
-            .collect(),
-        Err(e) => {
-            eprintln!("clerse-daemon: transcript sweep could not read the accounts: {e}");
-            return report;
-        }
-    };
     let current = match store.current_window_sessions() {
         Ok(c) => c,
         Err(e) => {
@@ -348,6 +338,9 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
         }
     };
     for row in rows {
+        if row.driver != Driver::Claude {
+            continue;
+        }
         if row.replaced_at.saturating_add(RETENTION_MS) > now {
             report.skipped_retention += 1;
             continue;
@@ -361,8 +354,8 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
             continue;
         }
         let key = cwd_key(&row.cwd);
-        let root = folders.get(&row.account_id).map_or(root, PathBuf::as_path);
-        match delete_transcript_in(root, &key, &row.session_id) {
+        let own = (row.config_dir.as_ref()).map(|d| Path::new(d).join("projects"));
+        match delete_transcript_in(own.as_deref().unwrap_or(root), &key, &row.session_id) {
             DeleteOutcome::Deleted => {
                 if let Err(e) = store.remove_replaced_session(row.id) {
                     eprintln!(
@@ -441,7 +434,7 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
 
     // Evict any idle live process parked for this window (ADR 0009 / 0015). Snapshot first so the
     // pool mutex and store mutex are never nested.
-    for (id, tip, _) in app.live.idle_modes() {
+    for (id, tip, _) in app.live.list() {
         if mode::window_head(&app.store, tip).ok() == Some(head) {
             app.live.expire(id);
         }
@@ -474,7 +467,8 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
         .map_err(internal)?;
 
     // P15: detach visible branches hanging off this window's cleared messages as their own root
-    // chats labelled `detached_from_clear = true` (sub-branches stay under their branch).
+    // chats labelled `detached_from_clear = true` (sub-branches stay under their branch). One made
+    // at the first message of the chat, or after an earlier `/clear`, has no parent among them.
     let window_ids: HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
     let epoch_ids: HashSet<NodeId> = epoch_nodes.iter().map(|n| n.id).collect();
     let visible = app
@@ -484,7 +478,8 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
     let branch_heads: Vec<NodeId> = visible
         .iter()
         .filter(|n| {
-            n.parent_id.is_some_and(|p| epoch_ids.contains(&p))
+            let made_at = n.content.branch_of.filter(|_| n.is_branch());
+            (n.parent_id.into_iter().chain(made_at)).any(|id| epoch_ids.contains(&id))
                 && !window_ids.contains(&n.id)
                 && n.content.resend_of.is_none()
         })
@@ -505,16 +500,19 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
             let before = (
                 n.content.title.clone(),
                 n.content.title_by,
+                n.content.tab_named,
                 n.content.description.clone(),
                 n.content.described_by,
             );
             n.content.title = None;
             n.content.title_by = None;
+            n.content.tab_named = false;
             n.content.description = None;
             n.content.described_by = None;
             head_meta_changed = (
                 n.content.title.clone(),
                 n.content.title_by,
+                n.content.tab_named,
                 n.content.description.clone(),
                 n.content.described_by,
             ) != before;
@@ -962,7 +960,7 @@ mod tests {
     }
 
     #[test]
-    fn sweep_looks_in_the_folder_of_the_account_that_made_the_session() {
+    fn sweep_looks_in_the_folder_the_account_had_when_the_session_was_replaced() {
         let guard = TranscriptsEnvGuard::new();
         let store = test_store(guard.temp_path());
         let own = guard.temp_path().join("second");
@@ -981,10 +979,47 @@ mod tests {
         store
             .record_replaced_session(second, UUID_A, cwd, 1_000)
             .unwrap();
+        // The account has another folder since then: the transcript is still in the first one.
+        let moved = guard.temp_path().join("moved");
+        std::fs::create_dir_all(moved.join("projects").join(cwd_key(cwd))).unwrap();
+        let mut account = store.account(second).unwrap().unwrap();
+        account.config_dir = Some(moved.to_string_lossy().into_owned());
+        store.save_account(&account).unwrap();
         let report = sweep_replaced_sessions(&store, &guard.root(), 1_000 + RETENTION_MS);
         assert_eq!(report.deleted, 1);
         assert!(!second_file.exists(), "the second account's transcript");
         assert!(first_file.exists(), "not the first account's");
+    }
+
+    #[test]
+    fn the_sweep_ignores_codex_sessions() {
+        let guard = TranscriptsEnvGuard::new();
+        let store = test_store(guard.temp_path());
+        let own = guard.temp_path().join("codex");
+        let add = |config_dir| {
+            let row = crate::data::store::AccountRow {
+                id: 0,
+                driver: Driver::Codex,
+                name: "Codex".into(),
+                bin: None,
+                config_dir,
+            };
+            store.add_account(&row).unwrap()
+        };
+        let cwd = "/tmp/proj";
+        // The same ids as files where a Claude session would be.
+        let files = [
+            write_transcript(&guard.root(), cwd, UUID_A),
+            write_transcript(&own.join("projects"), cwd, UUID_B),
+        ];
+        let with_folder = Some(own.to_string_lossy().into_owned());
+        for (account, id) in [(add(None), UUID_A), (add(with_folder), UUID_B)] {
+            (store.record_replaced_session(account, id, cwd, 1_000)).unwrap();
+        }
+        let report = sweep_replaced_sessions(&store, &guard.root(), 1_000 + RETENTION_MS);
+        assert_eq!((report.deleted, report.already_gone), (0, 0));
+        assert!(files.iter().all(|f| f.exists()));
+        assert_eq!(store.list_replaced_sessions().unwrap().len(), 2);
     }
 
     #[test]

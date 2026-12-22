@@ -56,7 +56,7 @@ fn pill(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
         let w = t.scene.windows.iter().find(|w| w.id == 1)?;
         match &w.body {
             Body::Thread { items, .. } => match items.first() {
-                Some(Item::User { attempts, .. }) => attempts.map(|a| a.label()),
+                Some(Item::User { attempts, .. }) => attempts.as_ref().map(|a| a.label()),
                 _ => None,
             },
             _ => None,
@@ -168,6 +168,7 @@ fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) 
         project_id: 1,
         parent_id: None,
         message_id: Some(1),
+        options: Default::default(),
     };
     assert_eq!(sent(&wb, cx), vec![made.clone()]);
     let mut head = node(5, None, Role::User);
@@ -508,6 +509,7 @@ fn an_edited_first_message_keeps_the_chats_title_in_the_switcher_and_crumb(
                 project_id: 1,
                 parent_id: Some(4),
                 message_id: None,
+                options: Default::default(),
             };
             l.model
                 .on_response(&made, Ok(json!(node(5, Some(4), Role::User))));
