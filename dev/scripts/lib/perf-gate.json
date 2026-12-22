@@ -72,16 +72,16 @@
   "waiting": {
     "draws": 120,
     "views": 0,
-    "reused_views": 600,
-    "layouts": 3720,
+    "reused_views": 0,
+    "layouts": 0,
     "shapes": 0,
     "glyphs": 0
   },
   "working": {
     "draws": 120,
     "views": 0,
-    "reused_views": 600,
-    "layouts": 3720,
+    "reused_views": 0,
+    "layouts": 0,
     "shapes": 0,
     "glyphs": 0
   },
