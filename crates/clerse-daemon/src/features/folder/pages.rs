@@ -75,10 +75,12 @@ pub(super) fn shelf(folder: &Path, roots: &Roots) -> Shelf {
     shelf
 }
 
-/// What Antigravity reads for `folder`. `AGENTS.md`, `GEMINI.md`, `.agents/rules/` and `.agents/skills/` are
-/// documented; which file holds its hooks, plugins and servers is not known to us, so all of `.agents/`
-/// counts, and `.gemini/settings.json` and `.mcp.json` as a guess (ADR 0035). Nothing of the home folder:
-/// that is the user's own, and `.gemini` there holds the login.
+/// Where Antigravity looks for hooks, servers, plugins, rules and skills (its own guide).
+const OWN_FOLDERS: [&str; 4] = [".agents", ".agent", "_agents", "_agent"];
+
+/// What Antigravity reads for `folder`: `AGENTS.md`, `GEMINI.md` and all that lies in [`OWN_FOLDERS`];
+/// `.gemini/settings.json` and `.mcp.json` are a guess (ADR 0035). Nothing of the home folder: that is the
+/// user's own, and `.gemini` there holds the login.
 pub(super) fn own_shelf(folder: &Path, roots: &Roots) -> Shelf {
     let mut shelf = Shelf::default();
     let root = roots.top.as_ref();
@@ -93,7 +95,9 @@ pub(super) fn own_shelf(folder: &Path, roots: &Roots) -> Shelf {
             let way = way(&up, name.as_ref());
             shelf.own(folder, within, up.join(name), way, kind);
         }
-        shelf.fill_own(folder, &up, within);
+        for name in OWN_FOLDERS {
+            shelf.fill_own(folder, &up, within, name);
+        }
     }
     shelf
 }
@@ -149,7 +153,15 @@ impl Shelf {
                 let why = format!("is a link to {}, outside this folder", text(&real));
                 self.unseen.push((path, why));
             }
-            Way::To(..) => {
+            Way::To(ref real, _) => {
+                let is_json = |p: &Path| {
+                    let ending = p.extension();
+                    ending.is_some_and(|e| e.eq_ignore_ascii_case("json"))
+                };
+                let kind = match kind {
+                    Kind::Own if !is_json(&path) && !is_json(real) => Kind::Free,
+                    kind => kind,
+                };
                 let mut from = vec![folder.to_owned()];
                 from.extend(path.parent().map(Path::to_owned));
                 self.places.push(Place {
@@ -162,14 +174,14 @@ impl Shelf {
         }
     }
 
-    /// All that lies in `.agents` of `up`, level by level.
-    fn fill_own(&mut self, folder: &Path, up: &Path, within: &Path) {
-        let top = up.join(".agents");
+    /// All that lies in the folder `name` of `up`, level by level.
+    fn fill_own(&mut self, folder: &Path, up: &Path, within: &Path, name: &str) {
+        let top = up.join(name);
         let is_inside = |way: &Way| match way {
             Way::To(real, meta) if meta.is_dir() && real.starts_with(within) => Some(real.clone()),
             _ => None,
         };
-        let way_there = way(up, ".agents".as_ref());
+        let way_there = way(up, name.as_ref());
         let Some(real) = is_inside(&way_there) else {
             return self.own(folder, within, top, way_there, Kind::Own);
         };
@@ -218,7 +230,7 @@ impl Shelf {
         let top = up.join(top);
         let mut left = MAX_LOOKED_AT;
         // A link can lead back. The same folder counts again where its files mean something else.
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::from([(real.clone(), None)]);
         let path = top.clone();
         let mut next = VecDeque::from([(Dir { path, real }, None::<Dir>)]);
         while let Some((dir, plugin)) = next.pop_front() {
