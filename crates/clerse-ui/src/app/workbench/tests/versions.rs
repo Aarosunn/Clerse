@@ -124,6 +124,17 @@ fn dock_calls(calls: &[Call]) -> Vec<(i64, bool)> {
         .collect()
 }
 
+/// Just under the chat's section (window px): near it, so what is let go there gets a place under
+/// the chat. Further out it goes home.
+fn under_chat(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Point<Pixels> {
+    let chat = rect_of(wb, cx, 1);
+    wb.read_with(cx, |t, _| {
+        let c = t.camera;
+        let (x, y) = (chat.x + chat.w / 2., chat.y + chat.h + 60.);
+        point(px(c.pan.x + x * c.zoom), px(c.pan.y + y * c.zoom))
+    })
+}
+
 /// Press at `at`, move by `by` with the button held, release; `m` is held throughout.
 fn drag(cx: &mut VisualTestContext, at: Point<Pixels>, by: Point<Pixels>, m: Modifiers) {
     cx.simulate_mouse_move(at, None, m);
@@ -232,8 +243,12 @@ fn dragging_the_counter_out_opens_the_docked_branch(cx: &mut TestAppContext) {
     // A click on the counter is not a drag.
     click(cx, at);
     assert!(sent(&wb, cx).is_empty());
-    // Out of the window: the branch shown is a tile again.
+    // Far from the section there is no place for it: it goes home.
     drag(cx, at, point(px(900.), px(300.)), Modifiers::default());
+    assert!(sent(&wb, cx).is_empty());
+    // Out of the window: the branch shown is a tile again.
+    let to = under_chat(&wb, cx);
+    drag(cx, at, to - at, Modifiers::default());
     assert_eq!(dock_calls(&sent(&wb, cx)), [(5, false)]);
 }
 
@@ -247,7 +262,7 @@ fn ctrl_dragging_your_message_opens_the_docked_branch_it_shows(cx: &mut TestAppC
     let row = cx.debug_bounds(sel(format!("msg-1-{ask}"))).unwrap();
     // On the bubble, at the row's right end: the switcher stands in the middle, left of it.
     let row = point(row.right() - px(20.), row.center().y);
-    let out = point(px(700.), px(300.));
+    let out = under_chat(&wb, cx) - row;
     // Without ctrl the drag does nothing.
     drag(cx, row, out, Modifiers::default());
     assert!(sent(&wb, cx).is_empty());
@@ -371,13 +386,7 @@ fn drop_counter(cx: &mut TestAppContext, own: bool) {
         .debug_bounds(sel(format!("att-1-{ask}-count")))
         .expect("the counter")
         .center();
-    // Just under the chat's section: near it, so its lower half counts.
-    let chat = rect_of(&wb, cx, 1);
-    let to = wb.read_with(cx, |t, _| {
-        let c = t.camera;
-        let (x, y) = (chat.x + chat.w / 2., chat.y + chat.h + 60.);
-        point(px(c.pan.x + x * c.zoom), px(c.pan.y + y * c.zoom))
-    });
+    let to = under_chat(&wb, cx);
     drag(cx, count, to - count, Modifiers::default());
     assert_eq!(dock_calls(&sent(&wb, cx)), [(5, false)]);
     docked(&wb, cx, false);
