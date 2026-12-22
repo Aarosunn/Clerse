@@ -72,6 +72,20 @@ fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppCon
     });
     // By mouse: the label opens it, a row picks.
     click_on(cx, "composer-model");
+    // `.cpop { bottom: 48px }`, once it has come in: clear of the send button.
+    draw(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    draw(cx);
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let panel = cx.debug_bounds("picker-panel").unwrap();
+    let foot = cx.debug_bounds("composer-box").unwrap().bottom() - panel.bottom();
+    assert!(
+        (f32::from(foot) / zoom - 48.).abs() < 1.5,
+        "{foot} at {zoom}"
+    );
+    let button = cx.debug_bounds("composer-stop").unwrap();
+    assert!(panel.bottom() < button.top());
     assert_eq!(
         wb.read_with(cx, |t, _| t.controls.open),
         Some((Menu::Model, 1))
@@ -1790,6 +1804,164 @@ fn the_context_after_a_failed_reply_falls_back_to_the_last_whole_one(cx: &mut Te
     calls.retain(|c| matches!(c, Call::ContextRefresh { .. } | Call::ContextUsage { .. }));
     let own = Call::ContextRefresh { node_id: failed };
     assert_eq!(calls, [own, Call::ContextUsage { node_id: whole }]);
+}
+
+/// index.html `.cmeter`, `ctxMeter`: the meter fills to the very share, glides there, and a branch
+/// shows what it began with, in grey, before its first message has an answer.
+#[gpui::test]
+fn the_context_meter_shows_the_share_and_what_a_branch_began_with(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(2300.), px(1000.)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let mut head = node(3, Some(2), Role::User);
+        head.content.branch_head = true;
+        l.model.nodes.push(head);
+        l.dirty = true;
+    });
+    let meters = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let meter = |w: &Win| match &w.body {
+                Body::Thread {
+                    composer:
+                        Composer::Full {
+                            context_tokens,
+                            context_fill,
+                            context_base,
+                            ..
+                        },
+                    ..
+                } => Some((context_tokens.clone(), *context_fill, *context_base)),
+                _ => None,
+            };
+            (t.scene.windows.iter())
+                .filter_map(meter)
+                .collect::<Vec<_>>()
+        })
+    };
+    draw(cx);
+    // The windows have come in.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    draw(cx);
+    let unknown = (String::new(), 0., None);
+    assert_eq!(meters(cx), [unknown.clone(), unknown]);
+    // The lit part, in device pixels.
+    let lit = |cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds("composer-context").unwrap();
+        let ink = clerse_theme::tokens::color(clerse_theme::tokens::TEXT);
+        let of_meter = |l: &&String| l.contains(&format!("{ink:?}")) && l.contains("quad");
+        let scale = cx.update(|w, _| w.scale_factor());
+        (cx.scene().iter().filter(of_meter))
+            .filter_map(|l| {
+                let mut words = l.split([' ', 'x']).map(|v| v.parse::<f32>().ok());
+                let [x, y, w, _] = std::array::from_fn(|_| words.next().flatten());
+                let p = gpui::point(px(x? / scale + 0.1), px(y? / scale + 0.1));
+                at.contains(&p).then_some(w?)
+            })
+            .next()
+    };
+    assert_eq!(lit(cx), None, "nothing is known");
+    let usage = |total_tokens| clerse_protocol::ContextUsage {
+        node_id: 2,
+        captured_at: 0,
+        model: "m".into(),
+        total_tokens,
+        max_tokens: 1_000_000,
+        auto_compact_threshold: None,
+        categories: None,
+    };
+    let told = |cx: &mut VisualTestContext, total: u64| {
+        wb.update(cx, |t, cx| {
+            let l = t.live_mut().unwrap();
+            l.model.context.insert(2, usage(total));
+            l.dirty = true;
+            cx.notify();
+        });
+        draw(cx);
+    };
+    told(cx, 500_000);
+    let half = |base| ("500k".to_string(), 0.5, base);
+    assert_eq!(meters(cx), [half(None), half(Some(0.5))]);
+    if !clerse_theme::motion::disabled() {
+        let start = lit(cx).unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        draw(cx);
+        assert!(start < lit(cx).unwrap(), "it glides");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        draw(cx);
+    }
+    let full = lit(cx).unwrap();
+    told(cx, 250_000);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    draw(cx);
+    let quarter = lit(cx).unwrap();
+    assert!((full - 2. * quarter).abs() < 0.1, "{full} {quarter}");
+}
+
+/// The bars of the context meter are as wide as each other at every zoom, as on the page.
+#[gpui::test]
+fn the_context_meters_bars_are_even(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    let track = clerse_theme::tokens::color(clerse_theme::tokens::METER_TRACK);
+    let track = format!("{track:?}");
+    let track = track.split(" a:").next().unwrap();
+    for zoom in [1., 0.9, 0.7565, 0.556, 0.4] {
+        wb.update(cx, |t, cx| {
+            t.camera.zoom = zoom;
+            cx.notify();
+        });
+        draw(cx);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        draw(cx);
+        let at = cx.debug_bounds("composer-context").unwrap();
+        let scale = cx.update(|w, _| w.scale_factor());
+        // "x y wxh ..." in device pixels.
+        let bars: Vec<(f32, f32)> = (cx.scene().iter())
+            .filter(|l| l.contains("quad") && l.contains(track))
+            .filter_map(|l| {
+                let mut words = l.split([' ', 'x']).map(|v| v.parse::<f32>().ok());
+                let [x, y, w, _] = std::array::from_fn(|_| words.next().flatten());
+                let p = gpui::point(px(x? / scale), px(y? / scale));
+                at.contains(&p).then_some((x?, w?))
+            })
+            .collect();
+        assert!(bars.len() >= 9, "{zoom}: {bars:?}");
+        // The last one ends where the meter does.
+        let whole = &bars[..bars.len() - 1];
+        // On whole pixels: what stands between two is rounded where it is drawn, each edge alone.
+        let on_pixels = |v: f32| (v - v.round()).abs() < 0.02;
+        let all_on = whole.iter().all(|b| on_pixels(b.0) && on_pixels(b.1));
+        assert!(all_on, "{zoom}: {bars:?}");
+        assert!(whole.iter().all(|b| b.1 == whole[0].1), "{zoom}: {bars:?}");
+        let gaps = whole.windows(2).map(|b| b[1].0 - b[0].0);
+        let (least, most) = gaps.fold((f32::MAX, 0f32), |(a, b), g| (a.min(g), b.max(g)));
+        assert!(most - least <= 1., "{zoom}: {bars:?}");
+    }
+}
+
+/// index.html `textarea.cinput { caret-color: #E0A08C }`.
+#[gpui::test]
+fn the_message_boxs_caret_has_the_accent(cx: &mut TestAppContext) {
+    let (_wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(2300.), px(1000.)));
+    let carets = |cx: &mut VisualTestContext| {
+        draw(cx);
+        let ink = clerse_theme::tokens::color(clerse_theme::tokens::ACCENT_TEXT);
+        let ink = format!("{ink:?}");
+        // But for the alpha: the window still fades in.
+        let ink = ink.split(" a:").next().unwrap();
+        (cx.scene().iter()).filter(|l| l.contains(ink)).count()
+    };
+    cx.update(|w, _| w.activate_window());
+    let before = carets(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("a");
+    assert_eq!(carets(cx), before + 1);
 }
 
 /// The composer's buttons are kept while a reply streams above them. A press on one is still a click

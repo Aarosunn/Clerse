@@ -32,8 +32,9 @@ const NAME_W: f32 = 180.;
 const MARK: f32 = 15.;
 /// `.mrow { gap }`: between a row's name and its mark.
 const MARK_GAP: f32 = 22.;
-/// How far the box stands above the model name.
-const ABOVE: f32 = 4.;
+/// How far the box stands above the model name: 48 px above the text box's bottom edge
+/// (`.cpop { bottom: 48px }`), clear of the send button.
+const ABOVE: f32 = 10.;
 /// `.mlev { opacity }`.
 const DIM: f32 = 0.4;
 
@@ -165,7 +166,9 @@ impl RenderOnce for ModelPicker {
             models(&view, &on),
             levels(&view, &on).opacity(light),
         ];
-        let panel = panel_box(id, open).children(columns);
+        let panel = panel_box(id, open)
+            .debug_selector(|| "picker-panel".into())
+            .children(columns);
         let panel = unroll(panel, view.rows.height(), fade);
         let backdrop = on.map(|f| backdrop(move |w, cx| f(ComposerHit::Dismiss, w, cx), window));
         let marker = div().absolute().left_0().top(u(-ABOVE)).child(

@@ -161,7 +161,7 @@ impl ThreadWindow {
     }
 
     /// Make `new` the thread shown, with what changes about following its tail and the composer.
-    fn swap_win(&mut self, new: &Win) {
+    pub(super) fn swap_win(&mut self, new: &Win) {
         // A turn that starts in an existing window follows its tail like a new one.
         // Sending re-follows too: a new user message at the end, even before the reply starts.
         if (streaming(&new.body) && !streaming(&self.win.body)) || sent(&self.win.body, &new.body) {
@@ -172,11 +172,10 @@ impl ThreadWindow {
         if !asks.is_empty() && asks != asked(&self.win.body) {
             (self.follow_tail, self.card_first) = (true, true);
         }
-        if sent(&self.win.body, &new.body) {
-            self.send_recoil += 1;
-        }
         if asks_first(&self.win) && !asks_first(new) {
-            self.first_send_glide += 1;
+            self.sends = (self.sends.0 + 1, Some(SendMove::Glide));
+        } else if sent(&self.win.body, &new.body) {
+            self.sends = (self.sends.0 + 1, Some(SendMove::Recoil));
         } else if !asks_first(&self.win) && asks_first(new) {
             self.cleared = Some(self.clock());
         }
