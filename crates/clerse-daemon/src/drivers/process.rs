@@ -420,10 +420,15 @@ mod tests {
             let (mut child, started) = child("wait").await;
             let mut tree = KillTree::new(&child);
             tree.note();
-            // The shell of the first two ends: its `sleep` has another parent now.
-            let [shell, left, stays] = started[..] else {
-                panic!("three");
+            // The shell with a `sleep` below it ends: that has another parent then.
+            let below = |of: &Proc| {
+                let child = |p: &&Proc| row(p.pid).unwrap().parent == of.pid;
+                started.iter().find(child).copied()
             };
+            let two = started.iter().find_map(|p| Some((*p, below(p)?)));
+            let (shell, left) = two.expect("a shell and its command");
+            let other = started.iter().find(|p| **p != shell && **p != left);
+            let stays = *other.unwrap();
             shell.signal(libc::SIGKILL);
             all_gone(&[shell]).await;
             tree.note();

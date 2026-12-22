@@ -1369,7 +1369,9 @@ mod tests {
         };
         let send = |ends: Option<&Node>| {
             let (mut place, wrong) = find(&app, &asked).unwrap();
-            ends.map(|reply| app.store.save_node(reply).unwrap());
+            if let Some(reply) = ends {
+                app.store.save_node(reply).unwrap();
+            }
             let (_slot, epoch) = claim(&app, &mut place, wrong).unwrap();
             plan(&app, &place, epoch, &asked).map(|_| ())
         };
