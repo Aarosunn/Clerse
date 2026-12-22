@@ -123,11 +123,11 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-note"));
-    // `--fixture canvas-agent-tabs`, `-full`, `canvas-shell-tabs`, `-ask`: a live model without
-    // a daemon, its agents or shells open.
+    // `--fixture canvas-agent-tabs`, `-full`, `canvas-agents-any-model`, `canvas-shell-tabs`,
+    // `-ask`: a live model without a daemon, its agents or shells open.
     let sides = (args.iter().position(|a| a == "--fixture"))
         .and_then(|i| args.get(i + 1))
-        .filter(|n| n.starts_with("canvas-agent-tabs") || n.starts_with("canvas-shell-"))
+        .filter(|n| n.starts_with("canvas-agent") || n.starts_with("canvas-shell-"))
         .cloned();
     // `--fixture canvas-tiles-drag`, `canvas-tiles-views`: a tile in the hand.
     let carried = (args.iter().position(|a| a == "--fixture"))
@@ -227,7 +227,10 @@ fn main() {
                                 wb.show_shells(sides.as_deref() == Some("canvas-shell-ask"), cx);
                                 return wb;
                             }
-                            let model = fixtures::sides::model();
+                            let model = match sides.as_deref() {
+                                Some("canvas-agents-any-model") => fixtures::sides::any_model(),
+                                _ => fixtures::sides::model(),
+                            };
                             let mut wb = Workbench::with_model(model, window, cx);
                             wb.show_sides(sides.is_some_and(|n| n.ends_with("-full")));
                             wb

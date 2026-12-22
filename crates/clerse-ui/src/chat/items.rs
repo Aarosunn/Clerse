@@ -26,8 +26,10 @@ pub enum ToolClick {
     Minimise,
     /// The `+` beside minimised lines' time: bring them all back.
     Restore,
-    /// The plan card's Dismiss, or the quiet Progress note that stands for it.
+    /// The quiet Progress note: unfold the plan's card, or go to the View it is pinned to.
     Plan,
+    /// The plan card's Dismiss.
+    DismissPlan,
     /// "also edited in X" on an edit row (M55): go to that window.
     Window(WinId),
     /// The plan card's "Pin to View" button: open or show the chat's Progress tab.
@@ -63,13 +65,15 @@ fn tool_mark(s: crate::canvas::scene::ToolState) -> ui::ToolMark {
 
 /// The tool lines of a thread item. `key` tells this item's
 /// lines apart from the others'; `on` is the live click handler (none: lines are plain);
-/// `can_open`: a single line may open its attachment window (canvas only).
+/// `can_open`: a single line may open its attachment window (canvas only). `lit`: the panel of
+/// this line is open.
 pub fn tool_view(
     it: &Item,
     size: f32,
     key: &str,
     on: Option<ToolHandler>,
     can_open: bool,
+    lit: bool,
 ) -> AnyElement {
     let note = |stat: &Option<String>, time: &Option<String>| {
         [stat.as_deref(), time.as_deref()]
@@ -137,7 +141,7 @@ pub fn tool_view(
                 .into_any_element(),
         )
     };
-    let one = |r: &crate::canvas::scene::ToolRow, wrench: bool| {
+    let one = |r: &crate::canvas::scene::ToolRow, wrench: Option<u32>| {
         let row = ui::tool_row_warned(
             size,
             wrench,
@@ -157,7 +161,7 @@ pub fn tool_view(
         Item::Tool(r) if r.verb == "You chose:" => ui::text(size, TEXT_SECONDARY)
             .child(SharedString::from(format!("{} {}", r.verb, r.target)))
             .into_any_element(),
-        Item::Tool(r) => one(r, true),
+        Item::Tool(r) => one(r, Some(TEXT_HINT)),
         Item::ToolGroup(g) => {
             let mark = g.warn.as_ref().map(|tip| {
                 ui::warn_mark(size)
@@ -171,12 +175,13 @@ pub fn tool_view(
             });
             let head = ui::tool_row_warned(
                 size,
-                true,
+                Some(if lit { ACCENT_TEXT } else { TEXT_HINT }),
                 [&g.lead, &g.rest, &note(&g.stat, &None)],
                 dash(format!("tools-min-{key}"), !g.state.busy()),
                 tool_mark(g.state),
                 mark,
-            );
+            )
+            .when(lit, |d| d.bg(color(WINDOW_RAISED)));
             let head = line(
                 head,
                 format!("tools-{key}"),
@@ -191,30 +196,12 @@ pub fn tool_view(
                     .flex()
                     .flex_col()
                     .gap(u(1.))
-                    .children(g.rows.iter().map(|r| one(r, false)))
+                    .children(g.rows.iter().map(|r| one(r, None)))
             });
             div().w_full().child(head).children(rows).into_any_element()
         }
-        Item::Plan(steps) => {
-            let done = steps
-                .iter()
-                .filter(|s| s.state == crate::canvas::scene::PlanState::Done)
-                .count();
-            let note = ui::plan_note(size, done, steps.len());
-            div().flex().child(note).into_any_element()
-        }
-        Item::PlanNote { done, total } => {
-            let note = ui::plan_note(size, *done, *total);
-            let Some(on) = on else {
-                return div().flex().child(note).into_any_element();
-            };
-            let note = note
-                .id(SharedString::from(format!("plan-note-{key}")))
-                .debug_selector(|| "plan-note".to_string())
-                .cursor_pointer()
-                .hover(|s| s.bg(color(ATTACH_OPEN)))
-                .on_click(move |_, w, cx| on(ToolClick::Plan, w, cx));
-            div().flex().child(note).into_any_element()
+        Item::Plan(_) | Item::PlanNote { .. } => {
+            plan_line(size, it.plan_note().unwrap_or_default(), key, on)
         }
         // "stopped · 12s", small and right-aligned like a turn's time (UX page `.tdur.stopped`).
         Item::Stopped(t) => ui::stopped_row(size, t.as_deref()).into_any_element(),
@@ -660,6 +647,26 @@ pub fn turn_time_room(big: bool) -> (f32, f32) {
         TYPE_TOOL_LINE / TYPE_TURN_TIME
     };
     (TURN_TIME_ROOM * k, TURN_TIME_DROP * k)
+}
+
+/// The Progress note on a line of its own; a click on it (`on`) shows the plan.
+fn plan_line(
+    size: f32,
+    (done, total): (usize, usize),
+    key: &str,
+    on: Option<ToolHandler>,
+) -> AnyElement {
+    let note = ui::plan_note(size, done, total);
+    let Some(on) = on else {
+        return div().flex().child(note).into_any_element();
+    };
+    let note = note
+        .id(SharedString::from(format!("plan-note-{key}")))
+        .debug_selector(|| "plan-note".to_string())
+        .cursor_pointer()
+        .hover(|s| s.bg(color(ATTACH_OPEN)))
+        .on_click(move |_, w, cx| on(ToolClick::Plan, w, cx));
+    div().flex().child(note).into_any_element()
 }
 
 /// How long a finished turn took, right-aligned in the room under its reply

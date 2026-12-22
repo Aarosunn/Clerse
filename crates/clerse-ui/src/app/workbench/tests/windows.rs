@@ -138,10 +138,10 @@ fn the_crumb_owns_its_clicks_over_a_window_under_it(cx: &mut TestAppContext) {
     });
 }
 
-/// Verify C: a turn's status ("streaming…", "new branch #n") shows only in its own window,
+/// Verify C: words about one chat ("a new branch: …") show only in its own window,
 /// not in the composer of the chat it forks from.
 #[gpui::test]
-fn a_turn_status_shows_only_in_its_own_window(cx: &mut TestAppContext) {
+fn words_about_one_chat_show_only_in_its_own_window(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     let status_of = |cx: &mut VisualTestContext, id: WinId| {
         cx.update(|w, _| w.refresh());
@@ -154,8 +154,8 @@ fn a_turn_status_shows_only_in_its_own_window(cx: &mut TestAppContext) {
         let l = t.live_mut().unwrap();
         let made = Call::BranchCreate {
             project_id: 1,
-            parent_id: Some(2),
-            message_id: None,
+            parent_id: None,
+            message_id: Some(1),
             options: Default::default(),
         };
         l.model
@@ -164,7 +164,7 @@ fn a_turn_status_shows_only_in_its_own_window(cx: &mut TestAppContext) {
     });
     assert_eq!(
         status_of(cx, 3).as_deref(),
-        Some("new branch #3 — type a prompt, Enter sends")
+        Some("a new branch: change the message and send it (u undoes)")
     );
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();

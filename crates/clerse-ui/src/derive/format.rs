@@ -66,6 +66,18 @@ pub fn with_account(accounts: &[Account], account: AccountId, name: String) -> S
     }
 }
 
+/// An effort level in words: the page's names, else the CLI's own word.
+pub fn effort_label(level: &str) -> String {
+    match level {
+        "xhigh" => "Extra high".into(),
+        _ => {
+            let mut rest = level.chars();
+            let first = rest.next().map(|c| c.to_uppercase().to_string());
+            first.unwrap_or_default() + rest.as_str()
+        }
+    }
+}
+
 /// `s` on one line, cut to `n` characters at a word end and ended with "…" (UX page `short`).
 fn short(s: &str, n: usize) -> String {
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");

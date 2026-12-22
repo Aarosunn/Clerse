@@ -382,63 +382,13 @@ impl Store {
         parent_id: Option<NodeId>,
         role: Role,
         status: NodeStatus,
-        mut content: NodeContent,
+        content: NodeContent,
     ) -> DbResult<Node> {
-        let now = now_ms();
         let mut db = self.db();
-        let db = db.transaction()?;
-        let account_id = match (account, parent_id) {
-            (Some(a), _) => a,
-            (None, Some(p)) => account_of(&db, p)?,
-            (None, None) => FIRST_ACCOUNT,
-        };
-        if let Some(of) = content.resend_of {
-            let first = attempts::first_attempt(&db, of)?;
-            attempts::replace_all(&db, first)?;
-            content.resend_of = Some(first);
-        }
-        if let (None, Some(beside)) = (
-            content.agent_id,
-            parent_id.or(content.resend_of).or(content.branch_of),
-        ) {
-            content.agent_id = db
-                .query_row("SELECT agent_id FROM nodes WHERE id = ?1", [beside], |r| {
-                    r.get(0)
-                })
-                .optional()?
-                .flatten();
-        }
-        db.execute(
-            "INSERT INTO nodes (project_id, parent_id, role, status, content_json, created_at, updated_at, session_epoch, account_id, resend_of, agent_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                project_id,
-                parent_id,
-                enum_str(&role),
-                enum_str(&status),
-                to_json(&content),
-                now,
-                content.session_epoch as i64,
-                account_id,
-                content.resend_of,
-                content.agent_id
-            ],
-        )?;
-        let id = db.last_insert_rowid();
-        db.commit()?;
-        Ok(Node {
-            id,
-            project_id,
-            parent_id,
-            role,
-            status,
-            content,
-            account_id,
-            claude_session_id: None,
-            x: 0.0,
-            y: 0.0,
-            created_at: now,
-        })
+        let tx = db.transaction()?;
+        let node = insert_node_on(&tx, account, project_id, parent_id, role, status, content)?;
+        tx.commit()?;
+        Ok(node)
     }
 
     /// Writes the mutable fields (status, content, account, session id) of `node`. If that fails it
@@ -849,6 +799,7 @@ impl Store {
             name: a.name.clone(),
             media_type: a.media_type.clone(),
             size,
+            view_id,
         })
     }
 
@@ -909,7 +860,7 @@ impl Store {
     pub fn get_attachment(&self, id: AttachmentId) -> DbResult<Option<Attachment>> {
         self.db()
             .query_row(
-                "SELECT id, kind, name, media_type, size, data FROM attachments WHERE id = ?1",
+                "SELECT id, kind, name, media_type, size, data, view_id FROM attachments WHERE id = ?1",
                 [id],
                 |r| {
                     let kind: String = r.get(1)?;
@@ -927,6 +878,7 @@ impl Store {
                             name: r.get(2)?,
                             media_type: r.get(3)?,
                             size: r.get::<_, i64>(4)? as u64,
+                            view_id: r.get(6)?,
                         },
                         data: r.get(5)?,
                     })
@@ -1444,6 +1396,69 @@ fn chat_of(db: &Connection, node: NodeId) -> DbResult<NodeId> {
             (None, None) => return Ok(at),
         };
     }
+}
+
+/// [`Store::insert_node_as`] in the caller's transaction.
+fn insert_node_on(
+    db: &Connection,
+    account: Option<AccountId>,
+    project_id: ProjectId,
+    parent_id: Option<NodeId>,
+    role: Role,
+    status: NodeStatus,
+    mut content: NodeContent,
+) -> DbResult<Node> {
+    let now = now_ms();
+    let account_id = match (account, parent_id) {
+        (Some(a), _) => a,
+        (None, Some(p)) => account_of(db, p)?,
+        (None, None) => FIRST_ACCOUNT,
+    };
+    if let Some(of) = content.resend_of {
+        let first = attempts::first_attempt(db, of)?;
+        attempts::replace_all(db, first)?;
+        content.resend_of = Some(first);
+    }
+    if let (None, Some(beside)) = (
+        content.agent_id,
+        parent_id.or(content.resend_of).or(content.branch_of),
+    ) {
+        content.agent_id = db
+            .query_row("SELECT agent_id FROM nodes WHERE id = ?1", [beside], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .flatten();
+    }
+    db.execute(
+        "INSERT INTO nodes (project_id, parent_id, role, status, content_json, created_at, updated_at, session_epoch, account_id, resend_of, agent_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            project_id,
+            parent_id,
+            enum_str(&role),
+            enum_str(&status),
+            to_json(&content),
+            now,
+            content.session_epoch as i64,
+            account_id,
+            content.resend_of,
+            content.agent_id
+        ],
+    )?;
+    Ok(Node {
+        id: db.last_insert_rowid(),
+        project_id,
+        parent_id,
+        role,
+        status,
+        content,
+        account_id,
+        claude_session_id: None,
+        x: 0.0,
+        y: 0.0,
+        created_at: now,
+    })
 }
 
 /// The open stretch of thinking, if there is one, is over since `at`.

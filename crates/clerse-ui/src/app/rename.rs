@@ -36,10 +36,10 @@ impl Rename {
     }
 }
 
-/// Not folded tabs or stack members. Which windows can be renamed at all is decided by
+/// Not a minimised card's tab or a stack's member. Which windows can be renamed at all is decided by
 /// `derive`, which gives only those a title key.
 pub fn can_rename(w: &Win) -> bool {
-    !w.folded && w.stack.is_none()
+    (!w.folded || w.pane.is_some()) && w.stack.is_none()
 }
 
 #[cfg(test)]

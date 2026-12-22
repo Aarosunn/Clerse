@@ -647,6 +647,7 @@ mod tests {
                 name: "f".into(),
                 media_type: None,
                 size: 3,
+                view_id: None,
             },
             data: "abc".into(),
         };
@@ -656,6 +657,11 @@ mod tests {
             json!({"id": 1, "kind": "file", "name": "f", "size": 3, "data": "abc"})
         );
         assert_eq!(serde_json::from_value::<Attachment>(v).unwrap(), a);
+        let mut linked = a.attachment;
+        linked.view_id = Some(4);
+        let v = serde_json::to_value(&linked).unwrap();
+        assert_eq!(v["view_id"], 4);
+        assert_eq!(serde_json::from_value::<AttachmentRef>(v).unwrap(), linked);
     }
 
     #[test]

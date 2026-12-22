@@ -359,7 +359,9 @@ fn a_card_lights_its_window_and_the_chat_lights_its_cards(cx: &mut TestAppContex
 
 /// [`open_with_views`] with View 1 made in branch 31 of the chat (31 asks, 32 answers), its reply
 /// selected.
-fn open_with_branch_card(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+pub(super) fn open_with_branch_card(
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_with_views(cx);
     let branch = |id, parent, role| {
         wb.read_with(cx, |t, _| {

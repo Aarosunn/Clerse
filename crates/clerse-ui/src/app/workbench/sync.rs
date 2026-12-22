@@ -21,6 +21,28 @@ fn follow_target(l: &Live, win: WinId, rect: Rect, section: Option<Rect>) -> Tar
 }
 
 impl Live {
+    /// A folded chat that is written in, or that a left popup opens from, unfolds first (UX page
+    /// `unfoldFirst`): both belong to what the fold hides.
+    fn unfold_asked(&mut self) {
+        if self.ui.folded_chats.is_empty() {
+            return;
+        }
+        let m = &self.model;
+        let chat = match (
+            m.side_list(),
+            m.left_popup.is_some() || m.mode == Mode::Insert,
+        ) {
+            (Some(key), _) => Some(key.owner),
+            (None, true) => (m.selected)
+                .and_then(|n| self.win_of_node.get(&n))
+                .map(|w| *w as NodeId),
+            (None, false) => None,
+        };
+        if let Some(chat) = chat {
+            self.ui.folded_chats.remove(&chat);
+        }
+    }
+
     /// The first chat of a workspace whose "New chat" the user had arranged takes its box over,
     /// as on the page where both are one window. A chat with a stored place keeps it.
     fn hand_over_new_chat_box(&mut self) {
@@ -69,7 +91,7 @@ impl Live {
 
 impl Workbench {
     /// Camera, wheel, drag and the canvas toggles act only while the canvas is shown, so its
-    /// pan, zoom and parked windows are as they were after a round trip through the menu.
+    /// pan, zoom and folded chats are as they were after a round trip through the menu.
     pub(crate) fn on_canvas(&self) -> bool {
         self.view() == View::Canvas
     }
@@ -100,6 +122,7 @@ impl Workbench {
             return;
         }
         l.dirty = false;
+        l.unfold_asked();
         l.hand_over_new_chat_box();
         let t = std::time::Instant::now();
         l.ui.reply_editing = (self.msg_edit.as_ref())
@@ -136,7 +159,13 @@ impl Workbench {
             && let Some(s) = now
         {
             // A chat came or went: keep the zoom. A tile did: fit anew.
-            if let Some(f) = section::chats_changed(&l.sections, &d.sections, s, &l.closed_chats) {
+            let left = l.model.left;
+            let shown = section::chats_changed(&l.sections, &d.sections, s, &l.closed_chats, left);
+            if let Some(f) = shown {
+                // The answer may be here before the next frame: the wait for it is over too.
+                if l.model.left.take().is_some() {
+                    self.keep_camera = false;
+                }
                 // Only a chat that just appeared is placed: closing one moves no other, a
                 // reopened one goes back to its row, and the "New chat" window (shown once the
                 // last chat closed) is no chat, so no place of its own is stored.
@@ -491,7 +520,8 @@ impl Workbench {
         // A status pinned to a node (its turn) shows only in that node's window.
         let (status, status_win) = match &self.source {
             Source::Live(l) => (
-                Some((l.model.status.clone(), l.model.status_is_error())),
+                (!l.model.status.is_empty())
+                    .then(|| (l.model.status.clone(), l.model.status_is_error())),
                 l.model
                     .status_scope()
                     .map(|n| l.win_of_node.get(&n).copied()),
@@ -508,13 +538,13 @@ impl Workbench {
         let on_event: EventHandler = Rc::new(move |ev, w, cx| {
             this.update(cx, |t, cx| t.win_event(ev, w, cx)).ok();
         });
-        let open_chat_count = self
-            .scene
-            .windows
-            .iter()
-            .filter(|w| w.is_own_chat() && w.id != crate::derive::EMPTY_WIN)
-            .count();
-        let can_close_chat = open_chat_count >= 2;
+        // The last chat has no x (UX page: `chats.length > 1`). A branch cut loose is no chat of
+        // its own there, but its x is the only way to put it away.
+        let open = |own: fn(&crate::canvas::scene::Win) -> bool| {
+            let of = |w: &&_| own(w) && w.id != crate::derive::EMPTY_WIN;
+            self.scene.windows.iter().filter(of).count()
+        };
+        let (chats, own_chats) = (open(|w| w.is_chat()), open(|w| w.is_own_chat()));
         // Looked up per item below: built once per sync, not searched per item per window.
         let (mut turn_times, node_at) = match &self.source {
             Source::Live(l) => (
@@ -587,6 +617,25 @@ impl Workbench {
                 }
                 _ => None,
             };
+            let can_close_chat = match v.win.is_chat() {
+                true => chats >= 2,
+                false => own_chats >= 2,
+            };
+            // The line whose panel is open stays lit (UX page `.tsel`).
+            let panel = self.tools.panel.as_ref().filter(|p| p.win == id);
+            let lit_line = panel.and_then(|p| {
+                let (Source::Live(l), Body::Thread { items, .. }) = (&self.source, &v.win.body)
+                else {
+                    return None;
+                };
+                items.iter().enumerate().position(|(i, it)| {
+                    let Item::ToolGroup(g) = it else {
+                        return false;
+                    };
+                    l.node_of_item.get(&(id, i)) == Some(&p.node)
+                        && g.rows.iter().any(|r| r.index == p.first)
+                })
+            });
             let turn_times = turn_times.remove(&id).unwrap_or_default();
             let queue = self.queue.paragraphs(line).to_vec();
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
@@ -727,6 +776,10 @@ impl Workbench {
                 }
                 if t.has_bypass != has_bypass {
                     t.has_bypass = has_bypass;
+                    changed = true;
+                }
+                if t.lit_line != lit_line {
+                    t.lit_line = lit_line;
                     changed = true;
                 }
                 if t.can_close_chat != can_close_chat {

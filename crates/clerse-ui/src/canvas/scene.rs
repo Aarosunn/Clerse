@@ -57,7 +57,6 @@ impl Scene {
     /// Window `w` is a chat or branch tiled in its chat's section.
     pub fn tiled(&self, w: &Win) -> bool {
         w.kind == WinKind::Thread
-            && !w.folded
             && (self.sections.iter()).any(|s| Some(s.id) == w.section && s.tiled.is_some())
     }
 
@@ -162,7 +161,7 @@ pub struct Win {
     /// A chat's stored permission mode (the pill in its head) and the CLI it holds for; `None` on
     /// every other window.
     pub mode: Option<(clerse_protocol::PermissionMode, clerse_protocol::Driver)>,
-    /// Only the tab shows (parked and context items).
+    /// A chat folded to its head and a strip of its body, or a minimised pinned file's tab.
     pub folded: bool,
     /// Member of a stack of same-kind windows (experiment folders). Stack order is back to
     /// front in `Scene::windows` order; the last member is the front one with a body.
@@ -645,8 +644,10 @@ pub enum Item {
 /// time and mark sit at the text's right end (`.ptail`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct After {
-    /// The Progress note that stands for a dismissed plan card: done of total.
+    /// The Progress note: done of total.
     pub plan: Option<(usize, usize)>,
+    /// The plan whose card floats over the chat, unless it was dismissed or pinned to a View.
+    pub card: Option<Vec<PlanStep>>,
     /// Minimised finished tool lines, in order: each an `Item::Tool` or `Item::ToolGroup`.
     pub tools: Vec<Item>,
 }
@@ -667,7 +668,20 @@ impl Item {
     pub fn plan_note(&self) -> Option<(usize, usize)> {
         match self {
             Item::PlanNote { done, total } => Some((*done, *total)),
+            Item::Plan(steps) => {
+                let done = steps.iter().filter(|s| s.state == PlanState::Done);
+                Some((done.count(), steps.len()))
+            }
             Item::Assistant { after, .. } => after.plan,
+            _ => None,
+        }
+    }
+
+    /// The plan whose card floats over the chat, on the item that has its Progress note.
+    pub fn plan_card(&self) -> Option<&[PlanStep]> {
+        match self {
+            Item::Plan(steps) => Some(steps),
+            Item::Assistant { after, .. } => after.card.as_deref(),
             _ => None,
         }
     }

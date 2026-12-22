@@ -90,8 +90,8 @@ impl Model {
     pub(super) fn turn_started(&mut self, id: NodeId) {
         if self.live_selected().is_none_or(|s| self.same_window(s, id)) {
             self.follow_turn(id);
-            self.status = "streaming…".into();
-            self.scope_status(id);
+            // What was said before the turn is over; that it runs, the chat shows.
+            self.status.clear();
         }
     }
 

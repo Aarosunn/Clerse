@@ -132,7 +132,7 @@ pub enum WinEvent {
     Select(WinId),
     /// Mouse down on message `item`: the message cursor goes there (j / k).
     Message(WinId, usize),
-    /// The `–` control, or a click on a parked tab: park / unpark (p).
+    /// The `–` control, or the square it is on a folded chat: fold / unfold (p).
     Park(WinId),
     /// The maximise control of a branch or View, or a double click on the tab: focus stage (z).
     Focus(WinId),
@@ -316,8 +316,15 @@ pub struct ThreadWindow {
     pub staged: bool,
     /// Its opacity on the way into or out of the focus stage (`draw`).
     stage: clerse_theme::motion::Tween,
-    /// How it last came onto the canvas or unfolded: (folded, entry, when).
-    entered: Option<(bool, clerse_theme::motion::Entry, f64)>,
+    /// How it last came onto the canvas or, a pinned file, unfolded: (folded, entry, when).
+    pub(crate) entered: Option<(bool, clerse_theme::motion::Entry, f64)>,
+    /// When a View card's body last came in again (`light`).
+    swapped: Option<f64>,
+    /// How strongly a chat's content shows on the way into its fold and back (`draw`).
+    unfold: clerse_theme::motion::Tween,
+    /// The window's height (design px) when it last stood open: its content keeps that while it
+    /// fades into the fold.
+    open_h: f32,
     /// Status line on the full composer's mode row (live mode): text, is-error.
     pub status: Option<(String, bool)>,
     /// UI-only composer state (model label, open popover); full composer only.
@@ -332,7 +339,7 @@ pub struct ThreadWindow {
     pill: bar::PillBar,
     pill_h: bar::PillBar,
     /// Whether the floating top-right plan pill dropdown is expanded (M41).
-    plan_open: bool,
+    pub(crate) plan_open: bool,
     anchors: Anchors,
     /// Streaming windows stick to the bottom until the user scrolls them.
     pub follow_tail: bool,
@@ -408,8 +415,10 @@ pub struct ThreadWindow {
     pub perm_reply: Option<Entity<TextInput>>,
     /// Per-item reply metadata (hidden / edited / showing original) parallel to `items` (M25, M26).
     pub reply_meta: Vec<ReplyMeta>,
-    /// Whether this root chat can show its close button (M7: only when 2+ root chats are open).
+    /// Whether this root chat can show its close button (M7: only when 2+ are open).
     pub can_close_chat: bool,
+    /// The tool line whose panel is open.
+    pub(crate) lit_line: Option<usize>,
     /// Where the pictures of its sent messages are made and kept.
     pub(crate) pictures: Option<Entity<crate::chat::pictures::SentPictures>>,
     /// The account it runs on has a Bypass mode for its pill to go to.
@@ -638,6 +647,9 @@ impl ThreadWindow {
             staged: false,
             stage: clerse_theme::motion::Tween::at_rest(1.),
             entered: None,
+            swapped: None,
+            unfold: clerse_theme::motion::Tween::at_rest(1.),
+            open_h: 0.,
             status: None,
             composer_ui: None,
             turn_times: vec![],
@@ -679,6 +691,7 @@ impl ThreadWindow {
             perm_reply: None,
             reply_meta: vec![],
             can_close_chat: false,
+            lit_line: None,
             has_bypass: true,
             branch_from: None,
             pulled: None,
@@ -1015,11 +1028,11 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         Item::Tool(_)
         | Item::ToolGroup(_)
         | Item::ToolsFolded(_)
+        | Item::Plan(_)
         | Item::PlanNote { .. }
         | Item::Stopped(_)
         | Item::Failed(_)
         | Item::ShellEnded { .. } => 1,
-        Item::Plan(p) => p.len() + 2,
         Item::Permission(_) => 4,
         Item::Question { options, .. } => options.len() + 2,
         Item::Output { line, .. } => line.chars().count() / chars_per_line + 1,

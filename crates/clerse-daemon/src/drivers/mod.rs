@@ -36,6 +36,8 @@
 use crate::App;
 use crate::control::permissions::Verdict;
 use crate::features::accounts::Cli;
+use crate::features::agent_tools;
+use crate::features::spawned::Calls;
 use clerse_protocol::{AttachmentInput, Capabilities, Driver, EndReason, Model, PermissionMode};
 use event::{AskId, DriverEvent};
 use std::path::PathBuf;
@@ -98,6 +100,11 @@ pub(crate) trait Session {
     fn fits(was: &Setup, wanted: &Setup) -> bool;
     /// Sessions in one process have the same.
     fn pid(&self) -> Option<u32>;
+    /// Where its turns note what they call of the agent tools; `None`: its CLI has them not, or only for
+    /// show.
+    fn agent_calls(&self) -> Option<&Arc<Calls>> {
+        None
+    }
 }
 
 /// What came of [`Session::interrupt`].
@@ -120,6 +127,8 @@ pub(crate) struct Setup {
     pub purpose: Purpose,
     /// Names what a CLI keeps for a whole chat (Claude's task list).
     pub chat_key: String,
+    /// Its CLI gets the agent tools, if its driver has a way to give them ([`agent_tools::give`]).
+    pub agent_tools: bool,
 }
 
 /// What a session is for, which says who decides about its tools.
@@ -210,7 +219,9 @@ impl AnySession {
     ) -> Result<AnySession, Gone> {
         match setup.cli.driver {
             Driver::Claude => {
-                claude::ClaudeSession::open(setup, origin).map(|s| AnySession::Claude(Box::new(s)))
+                let tools = agent_tools::give(app, setup);
+                claude::ClaudeSession::open(setup, origin, tools)
+                    .map(|s| AnySession::Claude(Box::new(s)))
             }
             Driver::Codex => (codex::CodexSession::open(app, setup, origin).await)
                 .map(|s| AnySession::Codex(Box::new(s))),
@@ -261,5 +272,9 @@ impl AnySession {
 
     pub(crate) fn pid(&self) -> Option<u32> {
         each!(self, s => s.pid())
+    }
+
+    pub(crate) fn agent_calls(&self) -> Option<&Arc<Calls>> {
+        each!(self, s => s.agent_calls())
     }
 }

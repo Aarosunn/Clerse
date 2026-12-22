@@ -102,6 +102,7 @@ impl ThreadWindow {
             .into_any_element(),
         };
         let state = FullComposer {
+            fill: self.look().map_or(WINDOW, |l| l.fill),
             busy: typable && (self.win.status.live() || self.win.status == TabStatus::Waiting),
             branch: branch.clone().into(),
             mode: mode.clone().into(),
@@ -195,9 +196,7 @@ impl ThreadWindow {
     /// M41/M42): its head folds and unfolds the steps.
     fn plan_overlay(&self, items: &[Item]) -> Option<gpui::Div> {
         items.iter().enumerate().rev().find_map(|(i, it)| {
-            let Item::Plan(steps) = it else {
-                return None;
-            };
+            let steps = it.plan_card()?;
             let (me, id) = (self.me.clone(), self.win.id);
             let (on_pin, on_x) = (self.on_event.clone(), self.on_event.clone());
             let card = ui::plan_float(
@@ -220,7 +219,7 @@ impl ThreadWindow {
                         on_pin(WinEvent::Tool(id, i, ToolClick::PinPlan), w, cx)
                     }),
                     on_dismiss: Rc::new(move |w, cx| {
-                        on_x(WinEvent::Tool(id, i, ToolClick::Plan), w, cx)
+                        on_x(WinEvent::Tool(id, i, ToolClick::DismissPlan), w, cx)
                     }),
                 },
             );

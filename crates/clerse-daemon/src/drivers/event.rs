@@ -4,7 +4,9 @@
 //! does outside a turn is only [`DriverEvent::OwnTurn`] or [`DriverEvent::SelfTurn`]: its text, tools
 //! and asks belong to no node.
 
-use clerse_protocol::{EndReason, FilePatch, ShellStatus, TaskStatus, ToolKind, UsageWindow};
+use clerse_protocol::{
+    Allow, EndReason, FilePatch, ShellStatus, TaskStatus, ToolKind, UsageWindow,
+};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -152,7 +154,21 @@ pub(crate) struct Ask {
     pub description: Option<String>,
     pub reason: Option<String>,
     /// What the CLI takes for an answer.
-    pub allow: clerse_protocol::Allow,
+    pub allow: Allow,
+}
+
+/// How a line of [`Ask::details`] begins that says how far an "always" reaches. No line that has a
+/// CLI's or a model's words begins with them.
+pub(crate) const ALWAYS_COVERS: &str = "\"always\" covers ";
+
+impl Ask {
+    /// No rule answers it and none is made from it, and its card says nothing of one.
+    pub(crate) fn without_rules(&mut self) {
+        if self.allow == Allow::Always {
+            self.allow = Allow::Once;
+            self.details.retain(|line| !line.starts_with(ALWAYS_COVERS));
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]

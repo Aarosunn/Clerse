@@ -271,6 +271,9 @@ pub struct Model {
     /// (`select`: j/k, a click) drops it, and moving onto a streaming reply never sets it, so
     /// that move only scrolls to the reply.
     pub followed: Option<NodeId>,
+    /// The chat closed last while the selection was in it: once it is gone the camera goes to the
+    /// chat the selection went to. Closing any other chat leaves the camera where it is.
+    pub left: Option<NodeId>,
     pub mode: Mode,
     pub view: View,
     /// Where `tab` in the menu goes back to.
@@ -490,6 +493,7 @@ impl Model {
             depth: vec![],
             selected: None,
             followed: None,
+            left: None,
             mode: Mode::Normal,
             view: View::Canvas,
             view_before_menu: View::Canvas,
