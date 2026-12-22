@@ -85,6 +85,7 @@ pub fn model() -> Model {
         project_id: 1,
         chat_id: 1,
         parent_node_id: if id == 5 { 4 } else { 2 },
+        parent_agent_id: None,
         tool_call_id: call.into(),
         child_node_id: None,
         description: name.into(),
@@ -103,6 +104,7 @@ pub fn model() -> Model {
             task("Add a fake clock", TaskStatus::InProgress),
             task("Run the suite", TaskStatus::Pending),
         ],
+        answer: None,
         started_at: now - minutes * 60_000,
         ended_at: (status != AgentStatus::Running).then_some(now),
     };

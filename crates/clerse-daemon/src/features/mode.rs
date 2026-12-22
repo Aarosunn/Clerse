@@ -300,6 +300,7 @@ mod tests {
                 project_id: pid,
                 chat_id: chat,
                 parent_node_id: parent,
+                parent_agent_id: None,
                 tool_call_id: "t".into(),
                 child_node_id: None,
                 description: String::new(),
@@ -310,6 +311,7 @@ mod tests {
                 tool_call_count: 0,
                 recent_tools: vec![],
                 steps: vec![],
+                answer: None,
                 started_at: 1,
                 ended_at: None,
             };

@@ -1398,6 +1398,9 @@ pub struct Agent {
     /// The reply that started it, by its tool call `tool_call_id` (kind `agent`). Of an agent that
     /// another agent started: the reply in that one's own chat; `chat_id` is the outer chat.
     pub parent_node_id: NodeId,
+    /// The agent whose reply that is, when another agent started it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_agent_id: Option<AgentId>,
     pub tool_call_id: String,
     /// First message of the agent's own chat (its nodes carry `content.agent_id`), when the daemon
     /// keeps its conversation; absent, this record is all there is.
@@ -1424,6 +1427,10 @@ pub struct Agent {
     /// Its own plan, never mixed into the chat's (`plan.get`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<PlanTask>,
+    /// The first line of the last it said, cut to a short one; absent while it runs, and when it
+    /// said nothing or its daemon ended before it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
     pub started_at: i64,
     /// `None` while it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]

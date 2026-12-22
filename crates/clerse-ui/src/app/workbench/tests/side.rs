@@ -18,6 +18,7 @@ fn agent(id: i64, parent: i64, name: &str) -> Agent {
         project_id: 1,
         chat_id: 1,
         parent_node_id: parent,
+        parent_agent_id: None,
         tool_call_id: format!("t{id}"),
         child_node_id: None,
         description: name.into(),
@@ -28,6 +29,7 @@ fn agent(id: i64, parent: i64, name: &str) -> Agent {
         tool_call_count: 3,
         recent_tools: vec!["Read a.txt".into()],
         steps: vec![],
+        answer: None,
         started_at: id,
         ended_at: None,
     }

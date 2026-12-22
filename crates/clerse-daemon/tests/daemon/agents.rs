@@ -267,6 +267,10 @@ async fn a_recorded_agent_of_an_agent_has_its_own_chat() {
     assert_eq!([outer.status, inner.status], [AgentStatus::Done; 2]);
     let [_, run] = chat_of(&mut c, outer).await;
     assert_eq!((inner.parent_node_id, inner.chat_id), (run.id, root));
+    let starters = [outer.parent_agent_id, inner.parent_agent_id];
+    assert_eq!(starters, [None, Some(outer.id)]);
+    let answers = [outer.answer.as_deref(), inner.answer.as_deref()];
+    assert_eq!(answers, [Some("156"); 2]);
     // What it handed back is what it says, and no tool call.
     let report = "156\n\nAnswered by the haiku subagent";
     assert!(run.content.text.starts_with(report), "{run:?}");
@@ -308,6 +312,7 @@ async fn an_agent_in_the_background_goes_on_after_its_turn_and_ends_with_its_ans
     let (_env, mut c, reply) = in_background(&lines[over.unwrap() + 1..]).await;
     let agent = agents(&mut c, reply).await.remove(0);
     assert_eq!((agent.status, agent.ended_at), (AgentStatus::Running, None));
+    assert_eq!(agent.answer, None);
     let [_, run] = chat_of(&mut c, &agent).await;
     assert_eq!(run.status, NodeStatus::Streaming);
 
@@ -315,6 +320,7 @@ async fn an_agent_in_the_background_goes_on_after_its_turn_and_ends_with_its_ans
         .await;
     let agent = agents(&mut c, reply).await.remove(0);
     assert_eq!(agent.status, AgentStatus::Done);
+    assert_eq!(agent.answer.as_deref(), Some("DONE"));
     let [_, run] = chat_of(&mut c, &agent).await;
     assert_eq!(
         (run.content.text.as_str(), run.status),
