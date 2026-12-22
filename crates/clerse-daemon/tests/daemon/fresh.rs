@@ -5,11 +5,15 @@ use crate::harness::{Client, Env, assistant_text_line, init_line, result_line, s
 use clerse_protocol::{AccountUsage, Event};
 use serde_json::{Value, json};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 const CONTEXT_SAMPLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../dev/fixtures/claude/context_usage.json"
 );
+
+/// How long a test waits for something: less than the harness, whose failure has no log.
+const LIMIT: Duration = Duration::from_secs(8);
 
 /// A daemon whose CLI says about its limits and its context what is in the files `usage.json` and
 /// `context.json`, once they are there.
@@ -27,8 +31,26 @@ async fn env() -> Env {
     Env::build(dir, &fixture, &extra).await
 }
 
+/// Puts `text` in the CLI's file `name` in one step: a fake that reads half an answer dies of it.
+fn says(env: &Env, name: &str, text: &str) {
+    let new = env.dir.path().join(format!("{name}.new"));
+    std::fs::write(&new, text).unwrap();
+    std::fs::rename(new, env.dir.path().join(name)).unwrap();
+}
+
 fn says_usage(env: &Env, answer: Value) {
-    std::fs::write(env.dir.path().join("usage.json"), answer.to_string()).unwrap();
+    says(env, "usage.json", &answer.to_string());
+}
+
+fn says_context(env: &Env) {
+    let sample = std::fs::read_to_string(CONTEXT_SAMPLE).unwrap();
+    says(env, "context.json", &sample);
+}
+
+/// A pause in a wait for `what` that began at `since`; fails with the CLI's log when that is too long.
+async fn pause(env: &Env, since: Instant, what: &str) {
+    assert!(since.elapsed() < LIMIT, "no {what}:\n{}", env.log());
+    tokio::time::sleep(Duration::from_millis(5)).await;
 }
 
 fn percent(used: u32) -> Value {
@@ -84,7 +106,7 @@ async fn two_that_look_at_once_ask_once_in_a_process_that_ends() {
         if !Path::new(&format!("/proc/{pid}")).exists() {
             break;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(!Path::new(&format!("/proc/{pid}")).exists(), "it has ended");
     let unknown = a.try_call("usage.refresh", json!({"account_id": 9})).await;
@@ -172,25 +194,23 @@ async fn an_idle_chat_says_its_context_now() {
     let (_, root) = c.setup(&env.proj()).await;
     let id = c.turn(root, "one").await;
     let node = json!({"node_id": id});
-    // It could not say it at the turn's end.
-    while times_asked(&env, "get_context_usage") == 0 {
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    // It could not say it at the turn's end. While that question is open no second one is asked; it
+    // ends without an answer, and then one is.
+    let since = Instant::now();
+    while times_asked(&env, "get_context_usage") < 2 {
+        assert_eq!(c.call("context.refresh", node.clone()).await, Value::Null);
+        pause(&env, since, "second question").await;
     }
-    std::fs::copy(CONTEXT_SAMPLE, env.dir.path().join("context.json")).unwrap();
-    // While the turn's own question is open no second one is asked.
-    let told = async {
-        loop {
-            assert_eq!(c.call("context.refresh", node.clone()).await, Value::Null);
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            if times_asked(&env, "get_context_usage") > 1 {
-                break;
-            }
-        }
-        c.wait_event(|e| matches!(e, Event::ContextUsage { .. }))
-            .await
-    };
-    let Event::ContextUsage { node_id, .. } = told.await else {
-        unreachable!()
+    // Only now: the turn's own question must not find it, or there would be nothing left to ask.
+    says_context(&env);
+    let since = Instant::now();
+    while c.call("context.refresh", node.clone()).await == Value::Null {
+        pause(&env, since, "answer").await;
+    }
+    let told = c.wait_event(|e| matches!(e, Event::ContextUsage { .. }));
+    let told = tokio::time::timeout(LIMIT, told).await;
+    let Ok(Event::ContextUsage { node_id, .. }) = told else {
+        panic!("no event:\n{}", env.log())
     };
     assert_eq!(node_id, id);
     // It is from just now, so it is not asked for again.
@@ -211,12 +231,12 @@ async fn a_chat_without_a_process_is_asked_by_resuming_it_only_if_that_is_on() {
     let id = c.turn(root, "one").await;
     drop(c);
     env.restart().await;
-    std::fs::copy(CONTEXT_SAMPLE, env.dir.path().join("context.json")).unwrap();
+    says_context(&env);
     let mut c = env.client().await;
     c.call("events.subscribe", json!({"project_id": 1})).await;
     let node = json!({"node_id": id});
     c.call("context.refresh", node.clone()).await;
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(spawns(&env), 1);
 
     setting(&mut c, "context_by_resume", json!(true)).await;
