@@ -284,9 +284,11 @@ impl Model {
                 vec![]
             }
             Action::RestartDaemon => {
-                self.restart_daemon = true;
-                if let Some(no) = &mut self.unreachable {
-                    no.press();
+                if let Some(no) = &mut self.unreachable
+                    && let Some(press) = no.offers()
+                {
+                    no.pressed(press);
+                    self.pressed = Some(press);
                 }
                 vec![]
             }
