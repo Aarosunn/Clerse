@@ -35,12 +35,15 @@
 //! **Animations.** What only paints and never changes the layout ([`crate::live`]) is not part of
 //! the finished scene: the layer keeps its painter and its place in the drawing order, and calls it
 //! in each frame. The working mark of a chat then costs two paths, not a render of the chat.
+//! A painter that asks for the next frame marks no view as changed. If nothing else has changed by
+//! then, that frame is the last one with only the painters run again ([`Window::draw_live`]):
+//! nothing is rendered or laid out, and hitboxes, listeners and focus stay as they are.
 //!
 //! **Not kept.** A view with an open popup (`deferred`) is rendered in every frame: the popup is
 //! placed against the window's edges. One with a tooltip is rendered again when it moves.
 
 use crate::{
-    AnyElement, App, Bounds, ContentMask, CursorStyle, DispatchPhase, DispatchTree, DrawOrder,
+    AnyElement, App, Bounds, ContentMask, CursorStyle, DispatchPhase, DispatchTree, DrawOrder, DrawPhase,
     EntityId, Frame, GlobalElementId, HitTest, HitboxBehavior, LineLayouts, MouseMoveEvent, Pixels,
     PlatformInput, Point, Scene, Size, TextStyle, Window, point, px, size,
 };
@@ -88,7 +91,7 @@ pub(crate) struct PlacedLayer {
     hitboxes: usize,
 }
 
-/// Something in a layer that is painted anew in every frame ([`crate::live`]).
+/// Something that is painted anew in every frame ([`crate::live`]).
 #[derive(Clone)]
 pub(crate) struct LivePaint {
     paint: Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>,
@@ -289,12 +292,9 @@ impl Window {
             drop(painted);
             window.place_marks(&cached, opacity);
             if let Some(lifted) = lifted {
-                // A painter that asks for the next frame asks for one of the view around this one.
-                let own = window.rendered_entity_stack.pop();
                 for painter in live {
-                    window.place_live(painter, cached.offset, lifted, opacity, cx);
+                    window.place_live(painter, cached.offset, lifted, opacity);
                 }
-                window.rendered_entity_stack.extend(own);
             }
             ((), cached)
         })
@@ -323,7 +323,6 @@ impl Window {
         &mut self,
         bounds: Bounds<Pixels>,
         paint: Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>,
-        cx: &mut App,
     ) {
         let clip = self.content_mask();
         let visible = bounds.intersect(&clip.bounds);
@@ -338,35 +337,67 @@ impl Window {
             opacity: self.element_opacity(),
             order: self.next_frame.scene.reserve(visible),
         };
-        self.place_live(painter, Point::default(), 0, 1., cx);
+        self.place_live(painter, Point::default(), 0, 1.);
     }
 
-    /// Paints with `painter`, or hands it on to the layer around: moved by `offset`, drawn
-    /// `lifted` orders later and faded by `opacity`.
+    /// Hands `painter` to the frame or layer around: moved by `offset`, drawn `lifted` orders later
+    /// and faded by `opacity`.
     fn place_live(
         &mut self,
         mut painter: LivePaint,
         offset: Point<Pixels>,
         lifted: DrawOrder,
         opacity: f32,
-        cx: &mut App,
     ) {
         painter.bounds.origin += offset;
         painter.clip.bounds.origin += offset;
         painter.clip = painter.clip.intersect(&self.content_mask());
         painter.order += lifted;
         painter.opacity *= opacity;
-        if self.in_layer {
-            self.next_frame.live.push(painter);
+        self.next_frame.live.push(painter);
+    }
+
+    /// Runs the painters of the frame being drawn; what they paint goes to a scene of its own.
+    pub(crate) fn run_live_painters(&mut self, cx: &mut App) {
+        self.live_asks.set(false);
+        if self.next_frame.live.is_empty() {
             return;
         }
-        self.next_frame.scene.push_reserved(painter.order);
-        self.content_mask_stack.push(painter.clip);
-        let around = mem::replace(&mut self.element_opacity, painter.opacity);
-        (painter.paint)(painter.bounds, self, cx);
-        self.element_opacity = around;
-        self.content_mask_stack.pop();
-        self.next_frame.scene.pop_layer();
+        let painters = mem::take(&mut self.next_frame.live);
+        let frame = &mut self.next_frame;
+        mem::swap(&mut frame.scene, &mut frame.live_scene);
+        self.painting_live = true;
+        for painter in &painters {
+            self.next_frame.scene.push_reserved(painter.order);
+            self.content_mask_stack.push(painter.clip.clone());
+            let around = mem::replace(&mut self.element_opacity, painter.opacity);
+            (painter.paint)(painter.bounds, self, cx);
+            self.element_opacity = around;
+            self.content_mask_stack.pop();
+            self.next_frame.scene.pop_reserved();
+        }
+        self.painting_live = false;
+        let frame = &mut self.next_frame;
+        mem::swap(&mut frame.scene, &mut frame.live_scene);
+        frame.live = painters;
+    }
+
+    /// Draws the last frame again with only its live painters run anew, if one of them asked for
+    /// that and nothing has changed since. Says whether it did.
+    pub(crate) fn draw_live(&mut self, cx: &mut App) -> bool {
+        if !self.live_asks.get() || self.invalidator.is_dirty() {
+            return false;
+        }
+        mem::swap(&mut self.rendered_frame, &mut self.next_frame);
+        self.invalidator.set_phase(DrawPhase::Paint);
+        self.run_live_painters(cx);
+        self.invalidator.set_phase(DrawPhase::None);
+        self.next_frame.join_scenes();
+        mem::swap(&mut self.rendered_frame, &mut self.next_frame);
+        self.counters.draws += 1;
+        self.counters.primitives += self.rendered_frame.scene.len() as u64;
+        self.needs_present.set(true);
+        true
     }
 
     /// How far `view` stands from where it was last rendered, if it is a cached view or inside one.
@@ -614,6 +645,35 @@ impl Window {
 }
 
 impl Frame {
+    /// Finishes the scene. If the live painters asked for another frame (`again`), what stands
+    /// still is kept apart, for the frames in which only they run ([`Window::draw_live`]).
+    pub(crate) fn finish_scene(&mut self, again: bool) {
+        if !again {
+            self.scene.take_painted(&mut self.live_scene);
+            self.scene.finish();
+            return;
+        }
+        self.scene.finish_layer();
+        // Nothing else holds it: the scene it was joined into has been cleared.
+        match self.still.as_mut().and_then(Rc::get_mut) {
+            Some(still) => mem::swap(&mut self.scene, still),
+            None => self.still = Some(Rc::new(mem::take(&mut self.scene))),
+        }
+        self.join_scenes();
+    }
+
+    /// Makes the scene from what stands still and what the live painters painted.
+    fn join_scenes(&mut self) {
+        self.scene.clear();
+        if let Some(still) = self.still.clone() {
+            let everywhere = UNCLIPPED.scale(1.).bounds;
+            let lifted = (self.scene).insert_layer(still, Point::default(), everywhere, 1.);
+            debug_assert_eq!(lifted.unwrap_or(0), 0, "the painters' places are those in it");
+        }
+        self.scene.take_painted(&mut self.live_scene);
+        self.scene.finish();
+    }
+
     /// The painted layers from back to front, each with the number of listeners behind it.
     fn painted_layers(&self) -> Vec<(PlacedLayer, usize)> {
         self.painted_layers
