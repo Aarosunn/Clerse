@@ -1,30 +1,31 @@
 //! Codex's per-file diffs as our [`PatchHunk`]s.
 
 use super::wire::{ChangeKind, FileChange, Shown};
-use clerse_protocol::PatchHunk;
+use crate::drivers::rpc::event::{AskedPatch, MAX_PATCH_BYTES};
+use clerse_protocol::{self as protocol, FilePatch, PatchHunk};
 
-/// Above this, one tool call's hunks are not kept (the same limit as the Claude driver's).
-const MAX_PATCH_BYTES: usize = 64 * 1024;
-
-/// What one tool call does to one file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FilePatch {
-    pub path: String,
-    pub kind: ChangeKind,
-    /// `None`: the diff could not be read or is too large, so it must not be shown as "no change".
-    pub hunks: Option<Vec<PatchHunk>>,
-}
-
+/// The files an edit has changed. Without hunks where we have none to show.
 pub(super) fn file_patches(changes: &[FileChange]) -> Vec<FilePatch> {
-    patches_within(MAX_PATCH_BYTES, changes)
+    (patches_within(MAX_PATCH_BYTES, changes).into_iter())
+        .map(|patch| FilePatch {
+            path: patch.path,
+            change: match patch.kind {
+                ChangeKind::Add => protocol::FileChange::Added,
+                ChangeKind::Delete => protocol::FileChange::Deleted,
+                ChangeKind::Update { .. } => protocol::FileChange::Edited,
+                ChangeKind::Unknown => protocol::FileChange::Unknown,
+            },
+            hunks: patch.hunks.unwrap_or_default(),
+        })
+        .collect()
 }
 
 /// Whatever their size: the user decides on them.
-pub(super) fn asked_patches(changes: &[FileChange]) -> Vec<FilePatch> {
+pub(super) fn asked_patches(changes: &[FileChange]) -> Vec<AskedPatch> {
     patches_within(usize::MAX, changes)
 }
 
-fn patches_within(mut left: usize, changes: &[FileChange]) -> Vec<FilePatch> {
+fn patches_within(mut left: usize, changes: &[FileChange]) -> Vec<AskedPatch> {
     (changes.iter())
         .map(|change| {
             let size = match &change.diff {
@@ -35,7 +36,7 @@ fn patches_within(mut left: usize, changes: &[FileChange]) -> Vec<FilePatch> {
             if fits {
                 left -= size;
             }
-            FilePatch {
+            AskedPatch {
                 path: change.path.clone(),
                 kind: change.kind.clone(),
                 hunks: fits.then(|| hunks(change)).flatten(),
@@ -204,7 +205,8 @@ mod tests {
         let big = change(ChangeKind::Add, &"x".repeat(MAX_PATCH_BYTES + 1));
         let small = change(UPDATE, "@@ -1 +1 @@\n-a\n+b\n");
         let patches = file_patches(&[big, small]);
-        assert_eq!(patches[0].hunks, None);
-        assert_eq!(patches[1].hunks.as_ref().unwrap().len(), 1);
+        assert_eq!(patches[0].hunks, []);
+        assert_eq!(patches[0].change, protocol::FileChange::Added);
+        assert_eq!(patches[1].hunks.len(), 1);
     }
 }
