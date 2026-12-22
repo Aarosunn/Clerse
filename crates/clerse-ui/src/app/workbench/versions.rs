@@ -8,7 +8,7 @@ use crate::canvas::carrying::{Pull, Pulled};
 use crate::canvas::scene::{TabStatus, WinKind};
 use crate::canvas::section;
 use crate::chat::pane::WindowKind;
-use crate::derive::{can_dock, pull_out};
+use crate::derive::{branch_name, can_dock, pull_out};
 
 /// Why the version shown cannot be pulled out.
 const OWN: &str = "this is the chat's own version of the message: it stays in the chat; branch from it for another";
@@ -29,7 +29,7 @@ impl Workbench {
             return false;
         }
         let n = l.model.nodes.iter().find(|n| n.id == head);
-        let name = n.map(|n| l.ui.branch_name(n)).unwrap_or_default();
+        let name = n.map(branch_name).unwrap_or_default();
         if running {
             l.model.status = "minimise the branch once this answer finishes".into();
         } else if !can_dock(&l.model.nodes, head) {

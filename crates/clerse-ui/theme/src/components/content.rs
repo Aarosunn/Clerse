@@ -512,14 +512,14 @@ fn bubble_box(content: impl IntoElement, size: f32, mark: Option<MessageMark>) -
 pub const UNSENT_TIP: &str = "Not sent yet: type the message below";
 
 /// The first message of a branch before it is sent, where a counter shows it in place
-/// (`.bdraft`): dimmed italic in a thin line, no fill. `bubble` is the message's own.
+/// (`.bdraft`): dimmed, in a thin line, no fill. The page's is italic too; Geist has no italic face
+/// here (see the text element above). `bubble` is the message's own.
 pub fn bubble_unsent(bubble: Div) -> Stateful<Div> {
     bubble
         .bg(gpui::transparent_black())
         .border_1()
         .border_color(color(UNSENT_LINE))
         .text_color(color(UNSENT_TEXT))
-        .italic()
         .id("unsent")
         .debug_selector(|| "unsent".into())
         .tooltip(text_tip(UNSENT_TIP))

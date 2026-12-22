@@ -84,12 +84,6 @@ impl Entry {
         }
     }
 
-    /// The step also does `l` in the UI, beside its calls.
-    pub fn and_local(mut self, l: Local) -> Self {
-        self.local = Some(l);
-        self
-    }
-
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -107,12 +101,6 @@ pub enum Local {
         from: Option<String>,
         to: Option<String>,
     },
-    /// Whether the Chat tab of chat `root` shows the chat's name (`UiState::named_tabs`).
-    ChatTab {
-        root: NodeId,
-        from: Option<u32>,
-        to: Option<u32>,
-    },
 }
 
 impl Local {
@@ -128,11 +116,6 @@ impl Local {
                 key: key.clone(),
                 from: to.clone(),
                 to: from.clone(),
-            },
-            Local::ChatTab { root, from, to } => Local::ChatTab {
-                root: *root,
-                from: *to,
-                to: *from,
             },
         }
     }

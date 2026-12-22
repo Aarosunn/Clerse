@@ -93,11 +93,6 @@ impl Model {
         Some(self.turns_out.remove(i))
     }
 
-    /// A `turn.send` / `turn.resend` written and not answered yet goes from a node `hit` takes.
-    pub(crate) fn turn_out_from(&self, hit: impl Fn(NodeId) -> bool) -> bool {
-        self.turns_out.iter().any(|o| hit(o.from))
-    }
-
     /// The connection wrote a call as request `req`: the undo entry its `token` carries is
     /// answered by that id ([`Model::on_answer`]), whatever other call equals it.
     pub fn on_sent(&mut self, req: u64, token: Option<Token>) {

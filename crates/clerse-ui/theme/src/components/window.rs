@@ -142,13 +142,12 @@ pub(super) const fn fold_expand_tips(view: bool) -> (&'static str, &'static str)
     }
 }
 
-/// The close control's tooltip, by its glyph: x closes a chat (`.ccls`) or a View (`.tv-x`), the
-/// bin deletes a branch (`.bw-del`).
-pub(super) const fn close_tip(glyph: Icon, view: bool) -> &'static str {
-    match (glyph, view) {
-        (Icon::Trash2, _) => "Delete this branch (u undoes)",
-        (_, true) => "Close this View (u undoes)",
-        _ => "Close this chat (u undoes)",
+/// The close control's tooltip: x closes a chat (`.ccls`) or a View (`.tv-x`).
+pub(super) const fn close_tip(view: bool) -> &'static str {
+    if view {
+        "Close this View (u undoes)"
+    } else {
+        "Close this chat (u undoes)"
     }
 }
 
@@ -943,7 +942,7 @@ impl RenderOnce for WindowFrame {
                             .debug_selector(move || sel.clone())
                             .group("win-close")
                             .cursor_pointer()
-                            .tooltip(text_tip(close_tip(*i, self.loose || self.tiled_view)))
+                            .tooltip(text_tip(close_tip(self.loose || self.tiled_view)))
                             .on_mouse_down(gpui::MouseButton::Left, keep_press)
                             .on_click(move |e, w, cx| h(e, w, cx))
                             .child(
@@ -1088,12 +1087,8 @@ mod tests {
     fn head_buttons_carry_the_pages_titles() {
         assert_eq!(fold_expand_tips(false), ("Fold", "Expand"));
         assert_eq!(fold_expand_tips(true).0, "Minimise to its tab");
-        assert_eq!(close_tip(Icon::X, false), "Close this chat (u undoes)");
-        assert_eq!(close_tip(Icon::X, true), "Close this View (u undoes)");
-        assert_eq!(
-            close_tip(Icon::Trash2, false),
-            "Delete this branch (u undoes)"
-        );
+        assert_eq!(close_tip(false), "Close this chat (u undoes)");
+        assert_eq!(close_tip(true), "Close this View (u undoes)");
     }
 
     /// Artifact `bFlashW`: the body's ring stands 5 px outside it on every side, square at the

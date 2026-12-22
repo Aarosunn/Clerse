@@ -11,7 +11,7 @@ pub(super) fn view_window(
     rect: Rect,
 ) -> Win {
     use clerse_protocol::ViewKind;
-    let (kind, _, mut body) = viewer::item_window_cached(model, v.id, &v.item, &ui.image_cache);
+    let (kind, _, mut body) = viewer::view_window(model, v, &ui.image_cache);
     let checklist = matches!(v.item.kind, ViewKind::Progress | ViewKind::List);
     if checklist {
         body = viewer::progress_body(model, v);
@@ -305,7 +305,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
                 let docks = docked::docks_on(ctx.docks, on);
                 let pick = docked::picked(ctx.docks, &ctx.ui.dock_pick, on);
                 let mut a = docked::pill(&docks, pick)?;
-                let name = |d: &&Dock| ctx.ui.branch_name(&model.nodes[ctx.index[&d.head]]);
+                let name = |d: &&Dock| branch_name(&model.nodes[ctx.index[&d.head]]);
                 a.names = docks.iter().map(name).map(Into::into).collect();
                 Some((a, on))
             })
@@ -405,19 +405,17 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         items.push(Item::Permission(card(model, req, front, ctx.now_ms)));
     }
 
-    let key = TitleKey::Branch(id);
-    if is_branch {
-        d.title_key.insert(id, key.clone());
+    if let Some(h) = head.filter(|_| is_branch) {
+        d.title_key.insert(id, TitleKey::Branch(h));
     }
     if let Some(root) = chat_root {
         d.title_key.insert(id, TitleKey::Chat(root.id));
     }
-    let stored = ctx
-        .ui
-        .titles
-        .get(&key)
-        .cloned()
-        .or_else(|| chat_root.and_then(|n| n.content.title.clone()));
+    let named = head_node.and_then(tab_name);
+    let stored = match chat_root {
+        Some(n) => n.content.title.clone(),
+        None => named.cloned(),
+    };
     // An empty branch is named like its slug ("branch"); only a chat starts as "New chat".
     let unnamed = if is_branch {
         slug("")
@@ -441,10 +439,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         "main".to_string()
     } else {
         slug(
-            ctx.ui
-                .titles
-                .get(&key)
-                .map(String::as_str)
+            (named.map(String::as_str))
                 .or(first_msg.as_deref())
                 .unwrap_or(&title),
         )

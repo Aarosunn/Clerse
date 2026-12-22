@@ -178,17 +178,15 @@ pub(crate) fn line(
     out
 }
 
-impl UiState {
-    /// What branch `head` is called: the name it was given, else its first message.
-    pub(crate) fn branch_name(&self, head: &Node) -> String {
-        let given = self.titles.get(&TitleKey::Branch(head.id as WinId));
-        let named = given.or(head.content.title.as_ref()).cloned();
-        named.unwrap_or_else(|| match title_of(&head.content.text) {
-            t if t.is_empty() => "New branch".into(),
-            t => t,
-        })
-    }
+/// What branch `head` is called: its title, else its first message.
+pub(crate) fn branch_name(head: &Node) -> String {
+    (head.content.title.clone()).unwrap_or_else(|| match title_of(&head.content.text) {
+        t if t.is_empty() => "New branch".into(),
+        t => t,
+    })
+}
 
+impl UiState {
     /// Flip the counters node `id` is behind, so that it is drawn (UX `reveal`): the branches it is
     /// in stand in place, and nothing stands in the place of what is around it in its own line.
     /// `line`: the line it is in, by its window id. True when something changed.

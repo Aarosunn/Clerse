@@ -328,7 +328,7 @@ impl Workbench {
                     l.ui.unsent.insert(head, text.trim().into());
                 }
                 let n = l.model.nodes.iter().find(|n| n.id == head);
-                let name = n.map(|n| l.ui.branch_name(n)).unwrap_or_default();
+                let name = n.map(crate::derive::branch_name).unwrap_or_default();
                 format!("the branch \u{201c}{name}\u{201d}: what you type goes to it")
             }
         };

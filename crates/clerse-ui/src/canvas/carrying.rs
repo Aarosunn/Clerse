@@ -891,7 +891,7 @@ fn pull_out(l: &mut Live, what: &Pull) -> Option<Comes> {
         // It stays picked: undo of this shows it in place again.
         Pull::Undock { head } => {
             let n = l.model.nodes.iter().find(|n| n.id == *head);
-            let name = n.map(|n| l.ui.branch_name(n)).unwrap_or_default();
+            let name = n.map(crate::derive::branch_name).unwrap_or_default();
             let calls = l.model.dock_branch(*head, false, &name);
             (calls, Comes::Branch(*head))
         }

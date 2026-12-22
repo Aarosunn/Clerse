@@ -64,13 +64,8 @@ pub struct UiState {
     pub win_min: BTreeSet<WinId>,
     /// The selected View (clicked last), drawn with the lighter tab.
     pub view_sel: Option<clerse_protocol::ViewId>,
-    /// Names the user gave renamable windows, by a key that outlives window ids (`TitleKey`).
-    /// In memory only: the DAG holds no titles. Applied in `derive`, so every view shows them.
+    /// Names the user gave pinned files (`TitleKey::File`). In memory only, as the pins are.
     pub titles: HashMap<TitleKey, String>,
-    /// The chats (root nodes) named in their own Chat tab, which shows the name from then on
-    /// instead of "Chat", and the `/clear` epoch it was in: a cleared chat's tab says "Chat"
-    /// again. In memory, as a branch's name is.
-    pub named_tabs: HashMap<NodeId, u32>,
     /// A new chat's size (`layout::default_chat_size` of the canvas at the home zoom), kept
     /// current by the workbench; `None` until the canvas is measured (the 860 x 900 caps).
     pub new_chat_size: Option<(f32, f32)>,
@@ -126,17 +121,7 @@ impl UiState {
         }
         match l {
             crate::undo::Local::Title { key, to, .. } => set(&mut self.titles, key, to),
-            crate::undo::Local::ChatTab { root, to, .. } => set(&mut self.named_tabs, root, to),
             crate::undo::Local::Kids { .. } => {}
-        }
-    }
-
-    /// The tile of the window renamed by `key` shows its name, not its kind's word: the user
-    /// named it there. `epoch`: the `/clear` epoch it is in.
-    pub fn names_tab(&self, key: &TitleKey, epoch: u32) -> bool {
-        match key {
-            TitleKey::Chat(root) => self.named_tabs.get(root) == Some(&epoch),
-            _ => self.titles.contains_key(key),
         }
     }
 
@@ -180,9 +165,9 @@ impl UiState {
 /// Never a position, so closing others cannot move it. A View has no title of its own.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TitleKey {
-    /// A chat (root node id): its title lives in the daemon (`chat.update`), not in `titles`.
+    /// A chat or a branch, by its first node: its title is the daemon's (`chat.update`).
     Chat(NodeId),
-    Branch(WinId),
+    Branch(NodeId),
     File(String),
     /// Not a title: the field of a progress or list card that adds one of your own steps.
     Step(clerse_protocol::ViewId),
@@ -190,6 +175,12 @@ pub enum TitleKey {
     ViewsWindow(NodeId, clerse_protocol::ViewsWindowId),
     /// A View card: its name is its item's title (`view.update`).
     Card(clerse_protocol::ViewId),
+}
+
+/// The name the user gave chat or branch `head` in its own tab, which shows it from then on; before,
+/// the tab says "Chat" or "Branch".
+pub fn tab_name(head: &Node) -> Option<&String> {
+    (head.content.title.as_ref()).filter(|_| head.content.tab_named)
 }
 
 /// A pinned local file, read once when pinned.
@@ -552,8 +543,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         .filter_map(|w| Some((w.id, w.branch.clone()?)))
         .chain(folded_names)
         .map(|(id, word)| {
-            let named = ui.titles.get(&TitleKey::Branch(id));
-            (id, named.cloned().unwrap_or(word))
+            let named = index.get(&(id as NodeId)).map(|&i| &model.nodes[i]);
+            (id, named.and_then(tab_name).cloned().unwrap_or(word))
         })
         .collect();
     // The chat or branch a message is in, folded or not.
@@ -1080,25 +1071,6 @@ pub(crate) fn attempts_of(nodes: &[Node], first: NodeId) -> Vec<NodeId> {
     }
 }
 
-/// True when `hit` takes a node in the subtree of any of `tops` (themselves included): e.g. a
-/// streaming one, a turn still runs there (perhaps waiting for an approval).
-pub(crate) fn any_under(nodes: &[Node], tops: &[NodeId], hit: impl Fn(&Node) -> bool) -> bool {
-    let mut kids: HashMap<NodeId, Vec<&Node>> = HashMap::new();
-    for n in nodes {
-        if let Some(p) = n.parent_id {
-            kids.entry(p).or_default().push(n);
-        }
-    }
-    let mut stack: Vec<&Node> = nodes.iter().filter(|n| tops.contains(&n.id)).collect();
-    while let Some(n) = stack.pop() {
-        if hit(n) {
-            return true;
-        }
-        stack.extend(kids.get(&n.id).into_iter().flatten());
-    }
-    false
-}
-
 mod attachment;
 mod attempts;
 mod context;
@@ -1113,6 +1085,7 @@ use attempts::AttemptGroups;
 pub use attempts::FLIP_REFUSED;
 pub use context::{LINKED_ROW, context_data};
 pub(crate) use docked::Stretch;
+pub(crate) use docked::branch_name;
 pub use docked::{Dock, can_dock, pull_out};
 pub use format::*;
 pub use items::branch_point;

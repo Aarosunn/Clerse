@@ -458,8 +458,14 @@ impl Workbench {
                 .filter(|(cw, _)| shown && *cw == id)
                 .map(|(_, i)| i);
             let input = full.then(|| self.input.clone());
-            let named = self.live_ref().is_some_and(|l| {
-                (l.title_key.get(&id)).is_some_and(|k| l.ui.names_tab(k, l.epoch(id)))
+            // Its tile shows its name, not its kind's word: the user named it there.
+            let named = self.live_ref().is_some_and(|l| match l.title_key.get(&id) {
+                Some(crate::derive::TitleKey::Chat(n) | crate::derive::TitleKey::Branch(n)) => {
+                    (node_at.get(n))
+                        .is_some_and(|&i| crate::derive::tab_name(&l.model.nodes[i]).is_some())
+                }
+                Some(k) => l.ui.titles.contains_key(k),
+                None => false,
             });
             let rename = self
                 .renaming
