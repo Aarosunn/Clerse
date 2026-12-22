@@ -288,7 +288,7 @@ pub struct Model {
     /// Bumped whenever `commands` changes (answer, event, or project switch), so the composer's
     /// `/` list only rebuilds and re-filters when the commands actually changed.
     commands_rev: u64,
-    /// Each chat's subagents (`subagent.list`, then `subagent_updated`) and its strip's state.
+    /// Each chat's subagents (`agent.list`, then `agent_updated`) and its strip's state.
     agents: crate::chat::agents::Book,
     /// Side questions of the open project, newest first (`aside.list`, then events). The daemon
     /// keeps them across restarts; they are not nodes.

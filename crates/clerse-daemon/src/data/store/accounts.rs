@@ -18,14 +18,19 @@ pub struct AccountRow {
 const ACCOUNT_SELECT: &str = "SELECT id, driver, name, bin, config_dir FROM accounts";
 
 fn from_row(r: &Row) -> DbResult<AccountRow> {
-    let driver: String = r.get(1)?;
     Ok(AccountRow {
         id: r.get(0)?,
-        driver: serde_json::from_value(Value::String(driver)).unwrap_or(Driver::Unknown),
+        driver: driver(r, 1)?,
         name: r.get(2)?,
         bin: r.get(3)?,
         config_dir: r.get(4)?,
     })
+}
+
+/// The driver in column `i`.
+pub(super) fn driver(r: &Row, i: usize) -> DbResult<Driver> {
+    let name = Value::String(r.get(i)?);
+    Ok(serde_json::from_value(name).unwrap_or(Driver::Unknown))
 }
 
 impl Store {

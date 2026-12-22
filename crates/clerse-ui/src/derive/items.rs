@@ -113,7 +113,7 @@ pub(super) fn card(
     // The page's lower-case wording (UX page `.tperm-keys`): an edit is "always allow edits"
     // and "reject", a command "always allow Bash", "deny" and "deny and tell Claude why".
     let always = format!("always allow {}", req.tool_name);
-    let options = match req.kind {
+    let mut options = match req.kind {
         ToolKind::Command => vec![
             opt("y", "allow once", true),
             opt("a", &always, false),
@@ -134,6 +134,11 @@ pub(super) fn card(
             opt("d", "defer", false),
         ],
     };
+    options.retain(|o| match o.key.as_ref() {
+        "y" => req.allow.takes(clerse_protocol::Decision::Allow),
+        "a" => req.allow.takes(clerse_protocol::Decision::AllowAlways),
+        _ => true,
+    });
     PermissionCard {
         title,
         command,

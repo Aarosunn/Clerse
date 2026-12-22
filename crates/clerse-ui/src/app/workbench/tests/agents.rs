@@ -1,18 +1,22 @@
 //! A chat's subagent strip (C24b): shown above its head, its tabs and detail, clear finished,
-//! quiet in full screen. Read only: the only call it makes is the first `subagent.list`.
+//! quiet in full screen. Read only: the only call it makes is the first `agent.list`.
 use super::*;
 use crate::canvas::scene::{Win, WinKind};
-use clerse_protocol::{Subagent, SubagentStatus};
+use clerse_protocol::{Agent, AgentStatus};
 
-fn agent(id: &str, status: SubagentStatus, started_at: i64) -> Subagent {
-    Subagent {
-        tool_use_id: id.into(),
-        task_id: None,
-        node_id: Some(2),
+fn agent(id: &str, status: AgentStatus, started_at: i64) -> Agent {
+    Agent {
+        id: id.as_bytes()[0].into(),
+        project_id: 1,
+        chat_id: 1,
+        parent_node_id: 2,
+        tool_call_id: id.into(),
+        child_node_id: None,
         description: format!("task {id}"),
-        subagent_type: None,
+        agent_type: None,
         model: Some("claude-haiku".into()),
         status,
+        stuck: None,
         tool_call_count: 3,
         recent_tools: vec!["Read a.txt".into()],
         steps: vec![],
@@ -43,8 +47,8 @@ fn the_camera_follows_a_chat_with_its_strip(cx: &mut TestAppContext) {
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         l.model.on_response(
-            &Call::SubagentList { node_id: 1 },
-            Ok(json!([agent("a", SubagentStatus::Running, 1)])),
+            &Call::AgentList { node_id: 1 },
+            Ok(json!([agent("a", AgentStatus::Running, 1)])),
         );
         l.dirty = true;
     });
@@ -68,8 +72,8 @@ fn a_new_branch_is_shown_with_its_parent_chats_strip(cx: &mut TestAppContext) {
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         l.model.on_response(
-            &Call::SubagentList { node_id: 1 },
-            Ok(json!([agent("a", SubagentStatus::Running, 1)])),
+            &Call::AgentList { node_id: 1 },
+            Ok(json!([agent("a", AgentStatus::Running, 1)])),
         );
         l.dirty = true;
     });
@@ -119,7 +123,7 @@ fn the_strip_stands_above_the_head_and_its_tabs_open_pick_clear_and_quiet(cx: &m
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.run_until_parked();
     assert!(
-        sent_all(&wb, cx).contains(&Call::SubagentList { node_id: 1 }),
+        sent_all(&wb, cx).contains(&Call::AgentList { node_id: 1 }),
         "the chat's first sight reads its subagents"
     );
     assert!(win(&wb, cx).agents.is_none(), "no agent, no strip");
@@ -129,10 +133,10 @@ fn the_strip_stands_above_the_head_and_its_tabs_open_pick_clear_and_quiet(cx: &m
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         l.model.on_response(
-            &Call::SubagentList { node_id: 1 },
+            &Call::AgentList { node_id: 1 },
             Ok(json!([
-                agent("a", SubagentStatus::Running, 1),
-                agent("b", SubagentStatus::Done, 2)
+                agent("a", AgentStatus::Running, 1),
+                agent("b", AgentStatus::Done, 2)
             ])),
         );
         l.dirty = true;
@@ -201,7 +205,7 @@ fn the_strip_stands_above_the_head_and_its_tabs_open_pick_clear_and_quiet(cx: &m
     );
     assert!(
         sent_all(&wb, cx).is_empty(),
-        "the strip sends nothing, not even another subagent.list"
+        "the strip sends nothing, not even another agent.list"
     );
 }
 
@@ -213,10 +217,10 @@ fn open_with_agents(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualT
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         l.model.on_response(
-            &Call::SubagentList { node_id: 1 },
+            &Call::AgentList { node_id: 1 },
             Ok(json!([
-                agent("a", SubagentStatus::Running, 1),
-                agent("b", SubagentStatus::Done, 2)
+                agent("a", AgentStatus::Running, 1),
+                agent("b", AgentStatus::Done, 2)
             ])),
         );
         l.dirty = true;

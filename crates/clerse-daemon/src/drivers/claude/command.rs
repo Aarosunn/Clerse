@@ -116,8 +116,8 @@ fn entrypoint_label(over: Option<std::ffi::OsString>) -> std::ffi::OsString {
 /// any built-in tool not named here does not exist for Claude. The btw passes the same list so
 /// its prompt prefix (and cache) matches the chat's. `ToolSearch` must stay: the Task tools are
 /// deferred and loaded through it. `WebFetch` is kept although 2.1.333 does not expose it (harmless).
-/// `AskUserQuestion` reaches the user through the permission bridge (`ask.ndjson`,
-/// `control/permissions.rs` `is_interactive`); in a btw (`--permission-prompts none`) it is refused.
+/// `AskUserQuestion` reaches the user through the permission bridge (`ask.ndjson`); in a btw
+/// (`--permission-prompts none`) it is refused.
 const TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,\
 ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion";
 

@@ -58,6 +58,8 @@ fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> 
         request_id: id.into(),
         project_id: project,
         node_id: node,
+        agent_id: None,
+        allow: clerse_protocol::Allow::Always,
         tool_name: tool.into(),
         kind: crate::fixtures::kind_of(tool),
         input,

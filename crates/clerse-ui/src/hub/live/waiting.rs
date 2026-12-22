@@ -522,12 +522,12 @@ fn decide(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     };
     let home = live.home.as_deref();
     let (decision, word, said) = match key {
-        "y" if !limited(r) => (
+        "y" if !limited(r) && r.allow.takes(Decision::Allow) => (
             Decision::Allow,
             "Allowed once",
             format!("Allowed once: {}", name(r, home)),
         ),
-        "a" if !limited(r) => (
+        "a" if !limited(r) && r.allow.takes(Decision::AllowAlways) => (
             Decision::AllowAlways,
             "Allowed always",
             format!(

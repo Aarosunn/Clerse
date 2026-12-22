@@ -52,7 +52,7 @@ impl Model {
         self.modes_asked.clear();
         // So may the chats' slash commands: read again when a composer next needs them.
         self.commands_asked.clear();
-        // And their subagents (the daemon may have restarted: its lists start empty).
+        // And their agents.
         self.agents.forget_asked();
         // The Hub's adds in flight died with the socket too, and so did any undo or redo step
         // no connection drained (`on_lost` gives up the drained ones first).
@@ -689,10 +689,10 @@ impl Model {
                 }
                 vec![]
             }
-            // Only for a chat of the open project, as `Event::SubagentUpdated`: an answer that
+            // Only for a chat of the open project, as `Event::AgentUpdated`: an answer that
             // arrives after a project switch would keep a running agent (and the clock) alive.
-            Call::SubagentList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
-                if let Some(list) = parse::<Vec<clerse_protocol::Subagent>>(value) {
+            Call::AgentList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
+                if let Some(list) = parse::<Vec<clerse_protocol::Agent>>(value) {
                     self.agents.replace(*node_id, list);
                 }
                 vec![]
@@ -1013,13 +1013,13 @@ impl Model {
             }
             // Only for a chat of the open project: a late event of the one left behind would
             // keep a running agent (and the clock) alive.
-            Event::SubagentUpdated {
-                chat_root, agent, ..
-            } => {
-                if self.nodes.iter().any(|n| n.id == chat_root) {
-                    self.agents.update(chat_root, agent);
+            Event::AgentUpdated { agent } => {
+                if self.nodes.iter().any(|n| n.id == agent.chat_id) {
+                    self.agents.update(agent);
                 }
             }
+            // Nothing shows background shells yet.
+            Event::ShellUpdated { .. } => {}
             // Both name a window head, which is its own window's head.
             Event::ChatModeUpdated { node_id, mode } => {
                 self.remember_window(node_id, node_id);

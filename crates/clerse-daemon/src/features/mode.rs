@@ -8,12 +8,12 @@
 //!
 //! A new chat is in `Auto`. A new branch (`branch.create`, `aside.branch`, a `turn.send` on a node
 //! that already has a continuation) keeps the mode of its chat's window; a retry or an edit stays
-//! in its window. An agent that gets a chat of its own never takes `Bypass` from its parent
-//! (ADR 0023).
+//! in its window. An agent that gets a chat of its own never takes `Bypass` from its parent, no
+//! client can change that chat's mode, and it never reads wider than its parent's (ADR 0023).
 
 use crate::App;
 use crate::data::store::Store;
-use crate::drivers::claude::{internal, not_found, not_hidden};
+use crate::drivers::claude::{bad_request, internal, not_found, not_hidden};
 use clerse_protocol::{ChatMode, Event, Node, NodeId, PermissionMode, RpcError};
 use serde_json::json;
 use std::sync::Arc;
@@ -84,14 +84,26 @@ pub(crate) fn window_head(store: &Store, node_id: NodeId) -> Result<NodeId, RpcE
 }
 
 /// Read the stored permission mode for window `head`. Missing or unrecognized values always fall
-/// back to the default, `Auto`: never to `Bypass`.
+/// back to the default, `Auto`: never to `Bypass`. An agent's own chat is in `Bypass` only while
+/// the chat that started it is too.
 pub(crate) fn get_for_head(store: &Store, head: NodeId) -> Result<PermissionMode, RpcError> {
     let stored = store
         .get_setting(&scope(head), SETTING_KEY)
         .map_err(internal)?;
-    Ok(stored
+    let mode = stored
         .and_then(|v| serde_json::from_value::<PermissionMode>(v).ok())
-        .unwrap_or_default())
+        .unwrap_or_default();
+    if mode == PermissionMode::default() {
+        return Ok(mode);
+    }
+    let node = store.get_node(head).map_err(internal)?;
+    let Some(agent) = node.and_then(|n| n.content.agent_id) else {
+        return Ok(mode);
+    };
+    match store.agent_parent(agent).map_err(internal)? {
+        Some(parent) => of_window(store, parent),
+        None => Ok(PermissionMode::default()),
+    }
 }
 
 /// `chat.get_mode`: current permission mode of the window `node_id` belongs to.
@@ -111,6 +123,7 @@ pub(crate) fn get_mode(app: &App, node_id: NodeId) -> Result<ChatMode, RpcError>
 
 /// `chat.set_mode`: set the permission mode for the window `node_id` belongs to, evict any idle
 /// live process for that window whose mode now differs, and emit `chat_mode_updated` on change.
+/// Refused for an agent's own chat: the user picks a mode for a chat they talk to.
 pub(crate) fn set_mode(
     app: &Arc<App>,
     node_id: NodeId,
@@ -122,6 +135,11 @@ pub(crate) fn set_mode(
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no node {node_id}")))?;
     not_hidden(app, node_id)?;
+    if node.content.agent_id.is_some() {
+        return Err(bad_request(
+            "this chat belongs to an agent: its permission mode cannot be changed",
+        ));
+    }
 
     let _order = app.mode_changes();
     let head = window_head(&app.store, node_id)?;
@@ -263,6 +281,56 @@ mod tests {
         set_mode(&app, r, PermissionMode::Auto).unwrap();
         assert_eq!(get_mode(&app, b_tip).unwrap().mode, PermissionMode::Bypass);
         assert_eq!(get_mode(&app, a2).unwrap().mode, PermissionMode::Auto);
+    }
+
+    /// Whatever is stored for an agent's own chat, it is in `Bypass` only while every chat above
+    /// it is.
+    #[test]
+    fn an_agents_chat_never_reads_wider_than_the_chat_that_started_it() {
+        use PermissionMode::{Auto, Bypass};
+        let (_dir, app, pid) = test_app();
+        let s = &app.store;
+        let chat = add_node(&app, pid, None, Role::User, NodeStatus::Done, None);
+        // An agent of `parent`, with a chat of its own; its first message.
+        let agent_chat = |parent: NodeId| {
+            let agent = clerse_protocol::Agent {
+                id: 0,
+                project_id: pid,
+                chat_id: chat,
+                parent_node_id: parent,
+                tool_call_id: "t".into(),
+                child_node_id: None,
+                description: String::new(),
+                agent_type: None,
+                model: None,
+                status: clerse_protocol::AgentStatus::Running,
+                stuck: None,
+                tool_call_count: 0,
+                recent_tools: vec![],
+                steps: vec![],
+                started_at: 1,
+                ended_at: None,
+            };
+            let content = NodeContent {
+                agent_id: Some(s.save_agent(&agent, None).unwrap().id),
+                ..Default::default()
+            };
+            (s.insert_node(pid, None, Role::User, NodeStatus::Done, content))
+                .unwrap()
+                .id
+        };
+        let child = agent_chat(chat);
+        let grandchild = agent_chat(child);
+        let read = || [child, grandchild].map(|id| get_mode(&app, id).unwrap().mode);
+
+        set_mode(&app, chat, Bypass).unwrap();
+        assert_eq!(read(), [Auto, Auto], "it takes no mode from its parent");
+        mark_window_head(s, grandchild, Bypass).unwrap();
+        assert_eq!(read(), [Auto, Auto], "capped by its own parent, an agent");
+        mark_window_head(s, child, Bypass).unwrap();
+        assert_eq!(read(), [Bypass, Bypass]);
+        set_mode(&app, chat, Auto).unwrap();
+        assert_eq!(read(), [Auto, Auto], "the user took it back");
     }
 
     #[test]

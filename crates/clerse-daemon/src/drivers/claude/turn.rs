@@ -5,16 +5,18 @@
 use super::command::{command, spawn_error, warn_unlisted};
 use super::parser::{CliEvent, is_resume_miss, parse_line};
 use crate::control::permissions::{self, Ask, PermUpdate};
-use crate::data::store::{cancel_pending, now_ms};
+use crate::data::store::{cancel_pending, end_thinking, now_ms};
 use crate::execution::history::Replay;
 use crate::execution::pool::{self, Key, Live};
+use crate::features::agents::{self, TurnAgents};
 use crate::features::plan::PlanNote;
 use crate::features::{accounts, clear, context, mode};
 use crate::{App, STOP_WAIT, TurnSlot};
 use clerse_protocol::{
-    AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Driver, EndReason, ErrorCode,
-    Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, ProjectId, Role, RpcError,
-    Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted,
+    AgentStatus, Allow, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Driver,
+    EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionMode,
+    PermissionOutcome, ProjectId, Role, RpcError, Thinking, ToolCall, ToolKind, ToolPermission,
+    TurnOptions, TurnStarted,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -317,25 +319,34 @@ pub fn start_turn(
         node_id,
         Some(prompt),
         false,
-        false,
+        None,
         options,
         attachments.into_iter().zip(sizes).collect(),
     )
 }
 
-/// Start a turn as a brand-new branch window under `parent_id` (used by `aside.branch`'s re-ask
-/// fallback).
+/// Start a turn as a brand-new branch window in `mode` under `parent_id` (used by `aside.branch`'s
+/// re-ask fallback).
 pub(crate) fn start_branch_turn(
     app: &Arc<App>,
     parent_id: NodeId,
     prompt: String,
     options: TurnOptions,
+    mode: PermissionMode,
 ) -> Result<TurnStarted, RpcError> {
     check_prompt(&prompt)?;
     if let Some(m) = &options.model {
         check_model(m)?;
     }
-    begin_turn(app, parent_id, Some(prompt), false, true, options, vec![])
+    begin_turn(
+        app,
+        parent_id,
+        Some(prompt),
+        false,
+        Some(mode),
+        options,
+        vec![],
+    )
 }
 
 /// `effort` as `--effort` takes it: one word (the CLI itself knows which ones a model has).
@@ -381,7 +392,7 @@ pub fn resend_turn(
         node_id,
         prompt,
         true,
-        false,
+        None,
         TurnOptions::default(),
         vec![],
     )
@@ -436,12 +447,13 @@ fn wrong_target(target: &Node, resend: bool) -> Option<RpcError> {
 
 /// Shared by send and resend. `resend`: `node_id` is a sent user node and `prompt` defaults to its
 /// text; otherwise `node_id` is a draft user node or an assistant node and `prompt` is set.
+/// `new_window`: the turn starts a branch of its own in this mode, whatever follows `node_id`.
 fn begin_turn(
     app: &Arc<App>,
     node_id: NodeId,
     prompt: Option<String>,
     resend: bool,
-    force_new_window: bool,
+    new_window: Option<PermissionMode>,
     mut options: TurnOptions,
     // New attachments with their decoded sizes; a resend ignores them and reuses the original's.
     new_atts: Vec<(AttachmentInput, u64)>,
@@ -469,7 +481,7 @@ fn begin_turn(
     let mut chain = app.store.ancestors(target.id).map_err(internal)?;
     let root = root_of(app, target.id)?;
     let is_draft_prelim = target.role == Role::User && target.status == NodeStatus::Draft;
-    let creates_new_window = force_new_window
+    let creates_new_window = new_window.is_some()
         || (wrong.is_none()
             && !resend
             && !is_draft_prelim
@@ -539,7 +551,10 @@ fn begin_turn(
         (prompt, Some(target.id), None, is_draft)
     };
     // The window's mode; a branch made by this turn keeps the mode of the window it leaves.
-    let mode = mode::of_window(&app.store, target.id)?;
+    let mode = match new_window {
+        Some(mode) => mode,
+        None => mode::of_window(&app.store, target.id)?,
+    };
 
     if let Some(e) = &options.effort {
         check_effort(e)?;
@@ -880,7 +895,7 @@ fn begin_turn(
         reply_model_seen: false,
         tools_checked: false,
         early: HashMap::new(),
-        subagent_tools: std::collections::HashSet::new(),
+        agents: TurnAgents::new(project.id, assistant.id),
         app: app.clone(),
         project_id: project.id,
         chat_root: root,
@@ -891,7 +906,7 @@ fn begin_turn(
         slot: Some(slot),
     };
     let run = AbortOnDrop(tokio::spawn(turn.run(cmd, cli.bin, content)));
-    app.spawn(supervise(app.clone(), project.id, root, assistant.id, run));
+    app.spawn(supervise(app.clone(), project.id, assistant.id, run));
     Ok(TurnStarted {
         user_node: user,
         assistant_node: assistant,
@@ -900,17 +915,11 @@ fn begin_turn(
 
 /// Waits for the turn task. If it panicked, the node must not stay `streaming` forever
 /// (`Turn`'s drop already freed its slot and killed the process group while unwinding).
-async fn supervise(
-    app: Arc<App>,
-    project_id: ProjectId,
-    chat_root: NodeId,
-    node_id: NodeId,
-    mut run: AbortOnDrop,
-) {
+async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut run: AbortOnDrop) {
     let Err(e) = (&mut run.0).await else { return };
     eprintln!("clerse-daemon: turn task for node {node_id} died: {e}");
     permissions::cancel_node(&app, node_id, "turn ended");
-    crate::features::subagents::settle_turn(&app, project_id, chat_root, node_id, true);
+    agents::settle(&app, node_id, AgentStatus::Failed);
     let Ok(Some(mut n)) = app.store.get_node(node_id) else {
         return;
     };
@@ -922,6 +931,7 @@ async fn supervise(
     n.content.error = Some(msg.clone());
     n.content.end = Some(EndReason::Internal);
     cancel_pending(&mut n.content);
+    end_thinking(&mut n.content, now_ms());
     n.content.finished_at = Some(now_ms().max(n.created_at));
     if let Err(e) = app.store.save_node(&n) {
         eprintln!("clerse-daemon: could not save node {node_id}: {e}");
@@ -994,9 +1004,9 @@ struct Turn {
     /// Requests whose `tool_use` has not arrived yet, by `tool_use_id`: (requested_at, answer).
     /// Attached to the tool when it does (the CLI may ask first; parallel calls are unrecorded).
     early: HashMap<String, (i64, Option<PermUpdate>)>,
-    /// `tool_use_id`s seen on `SubagentToolUse` in this turn: their `can_use_tool` never attaches
-    /// to a top-level tool on `self.node`, so they must not stay parked in `early`.
-    subagent_tools: std::collections::HashSet<String>,
+    /// The agents this turn started. A `can_use_tool` for one of their tools never attaches to a
+    /// tool of `self.node`, so it must not stay parked in `early`.
+    agents: TurnAgents,
 }
 
 impl Turn {
@@ -1254,14 +1264,8 @@ impl Turn {
                     text_offset,
                 });
                 if kind == ToolKind::Agent {
-                    crate::features::subagents::on_spawn(
-                        &self.app,
-                        self.project_id,
-                        self.chat_root,
-                        id,
-                        &tid,
-                        &input,
-                    );
+                    let agent = self.agents.on_spawn(&tid, &input, now_ms());
+                    self.agents.publish(&self.app, agent);
                 }
             }
             CliEvent::ToolResult {
@@ -1299,13 +1303,8 @@ impl Turn {
                     finished_at,
                     files,
                 });
-                crate::features::subagents::on_spawn_tool_result(
-                    &self.app,
-                    self.project_id,
-                    self.chat_root,
-                    &tool_use_id,
-                    is_error,
-                );
+                let agent = (self.agents).on_spawn_tool_result(&tool_use_id, is_error, now_ms());
+                self.agents.publish(&self.app, agent);
                 if let Some(t) = task_tool {
                     crate::features::plan::on_result(&self.app, self.project_id, id, &t);
                 }
@@ -1313,6 +1312,7 @@ impl Turn {
             CliEvent::CanUseTool(a) => {
                 let ask = Ask {
                     driver: Driver::Claude,
+                    agent_id: (self.agents).asking(a.tool_use_id.as_deref(), a.agent_id.as_deref()),
                     request_id: a.request_id,
                     tool_use_id: a.tool_use_id.clone(),
                     tool_name: a.tool_name,
@@ -1320,7 +1320,11 @@ impl Turn {
                     input: a.input,
                     description: a.description,
                     decision_reason: a.decision_reason,
-                    requires_user_interaction: a.requires_user_interaction,
+                    allow: if a.requires_user_interaction || a.kind == ToolKind::Question {
+                        Allow::Once
+                    } else {
+                        Allow::Always
+                    },
                     mode: self.key.mode,
                 };
                 // Mark the tool pending before the bridge can answer, so updates arrive in order.
@@ -1337,7 +1341,7 @@ impl Turn {
                     });
                     self.save();
                 } else if let Some(tid) = a.tool_use_id.clone()
-                    && !self.subagent_tools.contains(&tid)
+                    && !self.agents.made(&tid)
                 {
                     self.early.insert(tid, (now_ms(), None));
                 }
@@ -1369,68 +1373,36 @@ impl Turn {
                 crate::features::usage::record(&self.app, self.key.cli.account, windows);
             }
             CliEvent::SubagentToolUse(line) => {
-                self.subagent_tools.insert(line.tool_use_id.clone());
                 self.early.remove(&line.tool_use_id);
-                crate::features::subagents::on_subagent_tool_use(
-                    &self.app,
-                    self.project_id,
-                    self.chat_root,
-                    id,
-                    &self.key.cwd,
-                    &line,
-                );
+                let root = Some(self.key.cwd.as_path());
+                let agent = self.agents.on_subagent_tool_use(&line, root, now_ms());
+                self.agents.publish(&self.app, agent);
             }
             CliEvent::SubagentToolResult(line) => {
-                crate::features::subagents::on_subagent_tool_result(
-                    &self.app,
-                    self.project_id,
-                    self.chat_root,
-                    &line,
-                );
+                let agent = self.agents.on_subagent_tool_result(&line);
+                self.agents.publish(&self.app, agent);
             }
             CliEvent::TaskStarted(line) => {
-                crate::features::subagents::on_task_started(
-                    &self.app,
-                    self.project_id,
-                    self.chat_root,
-                    id,
-                    &line,
-                );
+                let agent = self.agents.on_task_started(&line, now_ms());
+                self.agents.publish(&self.app, agent);
             }
             CliEvent::TaskProgress(line) => {
-                crate::features::subagents::on_task_progress(
-                    &self.app,
-                    self.project_id,
-                    self.chat_root,
-                    &line,
-                );
+                let agent = self.agents.on_task_progress(&line);
+                self.agents.publish(&self.app, agent);
             }
             CliEvent::TaskUpdated {
                 task_id, status, ..
             } => {
-                crate::features::subagents::on_task_updated(
-                    &self.app,
-                    self.project_id,
-                    self.chat_root,
-                    &task_id,
-                    status.as_deref(),
-                );
+                let agent = (self.agents).on_task_updated(&task_id, status.as_deref(), now_ms());
+                self.agents.publish(&self.app, agent);
             }
             CliEvent::TaskNotification(line) => {
-                crate::features::subagents::on_task_notification(
-                    &self.app,
-                    self.project_id,
-                    self.chat_root,
-                    &line,
-                );
+                let agent = self.agents.on_task_notification(&line, now_ms());
+                self.agents.publish(&self.app, agent);
             }
             CliEvent::SubagentResult(line) => {
-                crate::features::subagents::on_subagent_result(
-                    &self.app,
-                    self.project_id,
-                    self.chat_root,
-                    &line,
-                );
+                let agent = self.agents.on_subagent_result(&line, now_ms());
+                self.agents.publish(&self.app, agent);
             }
             CliEvent::Result {
                 text,
@@ -1489,13 +1461,12 @@ impl Turn {
                 };
                 self.stamp_finished();
                 self.save();
-                crate::features::subagents::settle_turn(
-                    &self.app,
-                    self.project_id,
-                    self.chat_root,
-                    id,
-                    is_error,
-                );
+                let agents = if is_error {
+                    AgentStatus::Failed
+                } else {
+                    AgentStatus::Done
+                };
+                self.agents.settle(&self.app, agents);
                 // Before the slot is free: the next turn from this node reads it.
                 if !is_error
                     && let Some(u) = &self.last_uuid
@@ -1620,11 +1591,7 @@ impl Turn {
 
     /// The reply went on, or ended: the open stretch of thinking is over.
     fn end_thinking(&mut self) {
-        if let Some(open) = self.node.content.thinking.last_mut()
-            && open.finished_at.is_none()
-        {
-            open.finished_at = Some(now_ms().max(open.started_at));
-        }
+        end_thinking(&mut self.node.content, now_ms());
     }
 
     fn fail(&mut self, reason: EndReason, msg: String) {
@@ -1637,13 +1604,11 @@ impl Turn {
         self.node.content.end = Some(reason);
         self.stamp_finished();
         self.save();
-        crate::features::subagents::settle_turn(
-            &self.app,
-            self.project_id,
-            self.chat_root,
-            self.node.id,
-            true,
-        );
+        let agents = match reason {
+            EndReason::Cancelled => AgentStatus::Stopped,
+            _ => AgentStatus::Failed,
+        };
+        self.agents.settle(&self.app, agents);
         self.return_plan_note();
         self.end_with(Event::Error {
             node_id: Some(self.node.id),
@@ -1893,7 +1858,7 @@ mod tests {
             reply_model_seen: false,
             tools_checked: false,
             early: HashMap::new(),
-            subagent_tools: std::collections::HashSet::new(),
+            agents: TurnAgents::new(proj.id, asst.id),
             app: app.clone(),
             project_id: proj.id,
             chat_root: root.id,
@@ -1929,6 +1894,7 @@ mod tests {
                 description: None,
                 decision_reason: None,
                 requires_user_interaction: false,
+                agent_id: None,
             }),
             &stdin_tx,
         );
@@ -1938,11 +1904,10 @@ mod tests {
             turn.early
         );
         assert!(
-            app.perms
-                .pending()
-                .iter()
-                .any(|r| r.tool_use_id.as_deref() == Some("toolu_sub_1")),
-            "permission bridge must still receive the subagent request"
+            app.perms.pending().iter().any(|r| {
+                r.tool_use_id.as_deref() == Some("toolu_sub_1") && r.agent_id.is_some()
+            }),
+            "permission bridge must still receive the subagent request, and which agent asks"
         );
 
         // Case 2: CanUseTool arrives before SubagentToolUse -> SubagentToolUse evicts it.
@@ -1956,6 +1921,7 @@ mod tests {
                 description: None,
                 decision_reason: None,
                 requires_user_interaction: false,
+                agent_id: None,
             }),
             &stdin_tx,
         );

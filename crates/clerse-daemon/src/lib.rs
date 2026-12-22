@@ -12,7 +12,7 @@ mod drivers;
 mod execution;
 mod features;
 
-use clerse_protocol::{ErrorCode, Event, NodeId, ProjectId, RpcError};
+use clerse_protocol::{AgentStatus, ErrorCode, Event, NodeId, ProjectId, RpcError};
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -77,10 +77,10 @@ pub(crate) struct App {
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
     /// Chats currently running a one-shot `chat.describe` aside (ADR 0014).
     pub(crate) describing: Mutex<std::collections::HashSet<NodeId>>,
+    /// `daemon.stop`: wakes [`run`].
+    pub(crate) stop: Notify,
     /// Idle persistent `claude` processes (P1, ADR 0009); running turns hold theirs themselves.
     pub(crate) live: execution::pool::Pool,
-    /// Per-chat subagents tracked during this daemon's lifetime (`subagent.list`, `subagent_updated`).
-    pub(crate) subagents: features::subagents::Subagents,
     pub claude_bin: PathBuf,
     /// The running Codex processes, one per login.
     pub(crate) codex: drivers::codex::shared::Connections,
@@ -289,6 +289,20 @@ impl App {
         self.turns().iter().any(|t| t.window_head == Some(head))
     }
 
+    pub(crate) fn running_turns(&self) -> u32 {
+        self.turns().len() as u32
+    }
+
+    /// True while a turn, a side question or a description runs.
+    pub(crate) fn is_busy(&self) -> bool {
+        fn any<T>(m: &Mutex<T>, empty: impl Fn(&T) -> bool) -> bool {
+            !empty(&m.lock().unwrap_or_else(|e| e.into_inner()))
+        }
+        any(&self.turns, |t| t.is_empty())
+            || any(&self.asides, |a| a.is_empty())
+            || any(&self.describing, |d| d.is_empty())
+    }
+
     /// Stop the turn of window `head`, or every running turn when `None`. Returns `true` if at
     /// least one turn slot was found and notified. Always succeeds; the turn task does the cleanup.
     /// The slot stays taken until the turn drops its [`TurnSlot`].
@@ -365,8 +379,8 @@ impl App {
             turn_ended: Notify::new(),
             asides: Mutex::new(Default::default()),
             describing: Mutex::new(Default::default()),
+            stop: Notify::new(),
             live: Default::default(),
-            subagents: Default::default(),
             claude_bin: PathBuf::new(),
             codex: Default::default(),
             transcripts_dir: PathBuf::new(),
@@ -385,6 +399,11 @@ pub struct Handle {
 }
 
 impl Handle {
+    /// Waits until a client asks the daemon to stop (`daemon.stop`).
+    pub async fn stop_asked(&self) {
+        self.app.stop.notified().await;
+    }
+
     /// Stop accepting, drop every connection and turn (killing any `claude` child), remove the socket.
     pub async fn shutdown(self) {
         self.accept.abort();
@@ -429,8 +448,8 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 turn_ended: Notify::new(),
                 asides: Mutex::new(Default::default()),
                 describing: Mutex::new(Default::default()),
+                stop: Notify::new(),
                 live: Default::default(),
-                subagents: Default::default(),
                 claude_bin: config.claude_bin,
                 codex: Default::default(),
                 transcripts_dir: config.transcripts_dir,
@@ -481,6 +500,8 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
     if failed > 0 {
         eprintln!("clerse-daemon: marked {failed} interrupted turn(s) as error");
     }
+    let now = data::store::now_ms();
+    (store.end_agents(None, AgentStatus::Stopped, now)).map_err(io::Error::other)?;
     let failed = store.fail_streaming_asides().map_err(io::Error::other)?;
     if failed > 0 {
         eprintln!("clerse-daemon: marked {failed} interrupted side question(s) as error");
@@ -509,7 +530,7 @@ pub(crate) fn private(path: &std::path::Path, mode: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// Run until SIGINT/SIGTERM.
+/// Run until SIGINT, SIGTERM or a client's `daemon.stop`.
 pub async fn run(config: Config) -> io::Result<()> {
     let socket = config.socket.clone();
     let handle = start(config).await?;
@@ -518,6 +539,7 @@ pub async fn run(config: Config) -> io::Result<()> {
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         _ = term.recv() => {}
+        _ = handle.stop_asked() => {}
     }
     eprintln!("clerse-daemon: shutting down");
     handle.shutdown().await;

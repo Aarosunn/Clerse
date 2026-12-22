@@ -55,6 +55,8 @@ CREATE TABLE nodes (
     -- in the message's place (`nodes_standing`), the others are `replaced`.
     resend_of         INTEGER NULL REFERENCES nodes(id),
     replaced          INTEGER NOT NULL DEFAULT 0,
+    -- On every node of an agent's own chat (ADR 0026): not listed among the project's chats.
+    agent_id          INTEGER NULL REFERENCES agents(id),
     x                 REAL    NOT NULL DEFAULT 0,
     y                 REAL    NOT NULL DEFAULT 0,
     created_at        INTEGER NOT NULL,
@@ -67,6 +69,7 @@ CREATE TABLE nodes (
 CREATE INDEX nodes_by_project ON nodes(project_id);
 CREATE INDEX nodes_by_parent ON nodes(parent_id);
 CREATE INDEX nodes_by_session ON nodes(claude_session_id);
+CREATE INDEX nodes_by_agent ON nodes(agent_id) WHERE agent_id IS NOT NULL;
 CREATE INDEX nodes_by_first_attempt ON nodes(COALESCE(resend_of, id));
 CREATE UNIQUE INDEX nodes_standing ON nodes(COALESCE(resend_of, id)) WHERE replaced = 0;
 
@@ -161,7 +164,8 @@ CREATE TABLE window_epochs (
 -- CLI sessions a `/clear` replaced; their transcripts go after the retention time.
 CREATE TABLE replaced_sessions (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    account_id  INTEGER NOT NULL DEFAULT 1 REFERENCES accounts(id), -- whose folder holds it
+    account_id  INTEGER NOT NULL DEFAULT 1 REFERENCES accounts(id),
+    config_dir  TEXT    NULL,              -- the account's folder at the `/clear`: it holds it
     session_id  TEXT    NOT NULL,
     cwd         TEXT    NOT NULL,
     replaced_at INTEGER NOT NULL,
@@ -178,7 +182,7 @@ CREATE TABLE agents (
     tool_call_id   TEXT    NOT NULL,       -- its tool call in that reply
     child_node_id  INTEGER NULL REFERENCES nodes(id), -- first message of its own chat, if it has one
     native_id      TEXT    NULL,           -- the CLI's id for it
-    status         TEXT    NOT NULL,       -- running | done | failed
+    status         TEXT    NOT NULL,       -- running | done | failed | stopped
     info_json      TEXT    NOT NULL,       -- the rest of `Agent`
     started_at     INTEGER NOT NULL,
     ended_at       INTEGER NULL,
@@ -186,23 +190,25 @@ CREATE TABLE agents (
 );
 CREATE INDEX agents_by_chat ON agents(chat_id);
 
--- Commands left running in the background by a reply (ADR 0026).
+-- Commands left running in the background by a reply (ADR 0026). Row P6 fills it.
 CREATE TABLE shells (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    project_id   INTEGER NOT NULL REFERENCES projects(id),
-    window_id    INTEGER NOT NULL REFERENCES nodes(id), -- head of the chat window it belongs to
-    node_id      INTEGER NOT NULL REFERENCES nodes(id), -- the reply that started it
-    tool_call_id TEXT    NOT NULL,
-    native_id    TEXT    NULL,             -- the CLI's id for it
-    command      TEXT    NOT NULL,
-    title        TEXT    NOT NULL,
-    status       TEXT    NOT NULL,         -- running | done | failed | stopped
-    exit_code    INTEGER NULL,
-    output_file  TEXT    NULL,             -- where the CLI writes its output
-    tail         TEXT    NOT NULL DEFAULT '', -- the end of the output, kept when it ended
-    told         INTEGER NOT NULL DEFAULT 0,  -- 1: Claude was given the result
-    started_at   INTEGER NOT NULL,
-    ended_at     INTEGER NULL,
-    UNIQUE (node_id, tool_call_id)
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id     INTEGER NOT NULL REFERENCES projects(id),
+    chat_id        INTEGER NOT NULL REFERENCES nodes(id), -- first message of the chat it is in
+    parent_node_id INTEGER NOT NULL REFERENCES nodes(id), -- the reply that started it
+    tool_call_id   TEXT    NOT NULL,       -- its tool call in that reply
+    native_id      TEXT    NULL,           -- the CLI's id for it
+    command        TEXT    NOT NULL,
+    title          TEXT    NOT NULL,       -- the CLI's few words for it
+    status         TEXT    NOT NULL,       -- running | done | failed | stopped
+    exit_code      INTEGER NULL,
+    output_file    TEXT    NULL,           -- where the CLI writes its output
+    tail           TEXT    NOT NULL DEFAULT '', -- the end of the output, kept when it ended
+    waited         INTEGER NOT NULL DEFAULT 0, -- 1: its turn still ran when it ended
+    told           INTEGER NOT NULL DEFAULT 0, -- 1: the CLI has the result, or gets it next
+    tell_waits     INTEGER NOT NULL DEFAULT 0, -- 1: told, but only once the running turn ends
+    started_at     INTEGER NOT NULL,
+    ended_at       INTEGER NULL,
+    UNIQUE (parent_node_id, tool_call_id)
 );
-CREATE INDEX shells_by_window ON shells(window_id);
+CREATE INDEX shells_by_chat ON shells(chat_id);

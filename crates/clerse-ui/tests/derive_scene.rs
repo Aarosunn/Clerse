@@ -651,6 +651,8 @@ fn request(id: &str, project: i64, node: NodeId, tool: &str, input: Value) -> Pe
         request_id: id.into(),
         project_id: project,
         node_id: node,
+        agent_id: None,
+        allow: clerse_protocol::Allow::Always,
         tool_name: tool.into(),
         kind: clerse_ui::fixtures::kind_of(tool),
         input,
@@ -699,6 +701,19 @@ fn pending_request_is_a_card_in_its_thread() {
         ]
     );
     assert_eq!(d.request_of_item[&(5, it.len() - 1)], "r1");
+    // The card offers no more than the request takes.
+    for (allow, keys) in [
+        (clerse_protocol::Allow::Once, "yndr"),
+        (clerse_protocol::Allow::No, "ndr"),
+    ] {
+        m.permissions[0].allow = allow;
+        let d = run(&m, &UiState::default());
+        let Some(Item::Permission(card)) = items(&d, 5).last() else {
+            panic!("no card")
+        };
+        let got: String = card.options.iter().map(|o| o.key.as_str()).collect();
+        assert_eq!(got, keys);
+    }
     assert_eq!(win(&d, 5).status, TabStatus::Waiting);
     assert_eq!(win(&d, 1).status, TabStatus::Idle("4 min ago".into()));
     assert_eq!(d.scene.inbox, 1);
@@ -2167,24 +2182,26 @@ fn the_chat_cleared_event_empties_the_window_until_the_next_message() {
 /// C.agTop`): the section keeps its box, the chat starts under the strip.
 #[test]
 fn a_chats_subagent_strip_takes_room_inside_its_section() {
-    use clerse_protocol::{Subagent, SubagentStatus};
+    use clerse_protocol::{Agent, AgentStatus};
     use clerse_ui::canvas::layout::MAIN;
     let mut m = model(chain());
     let before = run(&m, &UiState::default());
     let frame = |d: &Derived| d.scene.sections.iter().find(|s| s.id >= MAIN).unwrap().rect;
     assert!(win(&before, 1).agents.is_none());
 
-    m.apply(Event::SubagentUpdated {
-        chat_root: 1,
-        node_id: Some(2),
-        agent: Subagent {
-            tool_use_id: "t".into(),
-            task_id: None,
-            node_id: Some(2),
+    m.apply(Event::AgentUpdated {
+        agent: Agent {
+            id: 1,
+            project_id: 1,
+            chat_id: 1,
+            parent_node_id: 2,
+            tool_call_id: "t".into(),
+            child_node_id: None,
             description: "scan".into(),
-            subagent_type: None,
+            agent_type: None,
             model: None,
-            status: SubagentStatus::Running,
+            status: AgentStatus::Running,
+            stuck: None,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],

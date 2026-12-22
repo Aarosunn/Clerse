@@ -214,9 +214,8 @@ pub enum Call {
     CanvasGet { project_id: ProjectId },
     /// → `null`. Replaces the project's canvas layout. `not_found` for an unknown project;
     /// `bad_request` for a non-finite number, a zoom <= 0, a negative window size, an `unknown`
-    /// kind, more than 4096 windows or sections, duplicate section roots, non-positive section
-    /// size, duplicate tiles, shares outside (0, 1), more than 256 tiles, or an invalid
-    /// `views_name`.
+    /// kind, more than 4096 windows or sections, duplicate section roots, or a section that is
+    /// not well formed (ADR 0028; every check: PROTOCOL.md).
     #[serde(rename = "canvas.set")]
     CanvasSet {
         project_id: ProjectId,
@@ -401,10 +400,21 @@ pub enum Call {
     /// has run for that chat. `not_found` for an unknown node.
     #[serde(rename = "chat.commands")]
     ChatCommands { node_id: NodeId },
-    /// → `Subagent[]`: subagents spawned in `node_id`'s chat during this daemon's lifetime,
-    /// oldest first. Empty when none have run. `not_found` for an unknown node.
-    #[serde(rename = "subagent.list")]
-    SubagentList { node_id: NodeId },
+    /// → [`DaemonVersion`](crate::DaemonVersion). A client asks it first: a daemon older than the
+    /// call answers `bad_request` (unknown method), which says the same as another `protocol`.
+    #[serde(rename = "daemon.version")]
+    DaemonVersion {},
+    /// → `null`, then the daemon stops as on SIGTERM and its socket goes. `busy` while a turn or a
+    /// side question runs, unless `force`: then they end as when it is killed.
+    #[serde(rename = "daemon.stop")]
+    DaemonStop {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        force: bool,
+    },
+    /// → `Agent[]`: every agent started in `node_id`'s chat, oldest first. `not_found` for an
+    /// unknown node.
+    #[serde(rename = "agent.list")]
+    AgentList { node_id: NodeId },
     /// → [`ChatDescribed`]. Runs a one-shot no-tools aside turn over `node_id`'s chat session to
     /// write a one-sentence description (at most 200 characters), stores it on the chat's root
     /// node with `described_by = agent` and emits `node_updated` when changed (ADR 0014).
@@ -549,7 +559,7 @@ pub enum ErrorCode {
     Internal,
     /// The Inbox stays first: it cannot be deleted or moved, and nothing moves before it.
     InboxLocked,
-    /// Another collection already has exactly that name.
+    /// Another collection already has that name, or another account that folder.
     AlreadyExists,
     /// A code this build does not know (a newer daemon): a failure; show `message`.
     #[serde(other)]
