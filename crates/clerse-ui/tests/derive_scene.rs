@@ -1282,9 +1282,14 @@ fn two_hundred_nodes_twenty_forks_derive_fast() {
     }
     let m = model(nodes);
     let ui = UiState::default();
-    let start = std::time::Instant::now();
+    // The fastest of five: one run also counts the times another process had the processor.
+    let took = (0..5).map(|_| {
+        let start = std::time::Instant::now();
+        std::hint::black_box(derive(&m, &ui, NOW));
+        start.elapsed()
+    });
+    let took = took.min().unwrap();
     let d = derive(&m, &ui, NOW);
-    let took = start.elapsed();
     d.scene.validate().unwrap();
     assert_eq!(threads(&d).len(), 21);
     assert!(took.as_millis() < 50, "{took:?}");
