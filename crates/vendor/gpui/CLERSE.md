@@ -21,7 +21,7 @@ Input and text:
   clipped without the "…" (cutting inside the measure instead leaves whatever the last sizing probe
   asked for). Drop with a release that ellipsizes in flex rows.
 - `src/marks.rs` (new), `src/elements/div.rs`, `src/window.rs`: `debug_selector` names elements in every
-  build once `on_marks` has set a listener, which gets each drawn frame's names and boxes (0.2.2 keeps
+  build once `on_marks` has set a listener, which gets each drawn frame's names, boxes and opacities (0.2.2 keeps
   them in test builds only). `CLERSE_UI_MAP` uses it so scripts find buttons by name. Without a
   listener no name is made. A layer keeps its marks and
   passes them on from where it stands.
