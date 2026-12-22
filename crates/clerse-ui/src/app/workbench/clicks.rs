@@ -614,6 +614,9 @@ impl Workbench {
         if let ToolClick::TellShell(id) = c {
             return self.tell_shell(id, cx);
         }
+        if let ToolClick::StopShell(id) = c {
+            return self.stop_shell(id, cx);
+        }
         let Source::Live(l) = &mut self.source else {
             return;
         };

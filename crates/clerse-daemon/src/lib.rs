@@ -641,7 +641,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     });
     features::clear::sweep_now(&app);
     features::clear::spawn_hourly_sweep(&app);
-    drivers::codex::remove_old_images(&app);
+    drivers::codex::remove_old_files(&app);
     features::accounts::add_found_codex(&app);
     features::accounts::tell_codex(&app);
     use communication::{agent_socket, socket};
