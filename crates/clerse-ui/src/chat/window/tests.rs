@@ -406,3 +406,98 @@ fn input_during_a_clear_hold_is_dropped_and_the_hold_ends_without_a_draw(
         "after the hold, item clicks go through again"
     );
 }
+
+/// What a window told the workbench, and the window drawn alone in a 900 x 900 app window.
+type Told = Rc<RefCell<Vec<WinEvent>>>;
+
+fn draw_alone(
+    win: Win,
+    cx: &mut gpui::TestAppContext,
+) -> (Told, Entity<ThreadWindow>, &mut gpui::VisualTestContext) {
+    let told: Told = Default::default();
+    let log = told.clone();
+    let (t, cx) = cx.add_window_view(|_, _| {
+        ThreadWindow::new(
+            win,
+            Default::default(),
+            Rc::new(move |e, _, _| log.borrow_mut().push(e)),
+        )
+    });
+    cx.simulate_resize(gpui::size(px(900.), px(900.)));
+    cx.run_until_parked();
+    (told, t, cx)
+}
+
+/// A drawn element by a selector made at run time.
+fn found(cx: &mut gpui::VisualTestContext, sel: String) -> Option<Bounds<Pixels>> {
+    cx.debug_bounds(Box::leak(sel.into_boxed_str()))
+}
+
+/// A thread of one message of yours and its reply, as window 1.
+fn one_turn(chat: bool) -> Win {
+    let mut windows = crate::fixtures::load("canvas-1")
+        .unwrap()
+        .windows
+        .into_iter();
+    let mut w = windows.find(|w| w.id == 1).unwrap();
+    let Body::Thread { items, .. } = &mut w.body else {
+        panic!("window 1 is a chat");
+    };
+    items.truncate(2);
+    assert!(matches!(
+        items[..],
+        [Item::User { .. }, Item::Assistant { .. }]
+    ));
+    w.chat = chat;
+    w
+}
+
+/// A chat and a branch differ in these and nothing else that a click can reach: the buttons
+/// under a message of yours, the mark of a picked message, the body's fill, what the arrows do.
+#[gpui::test]
+fn a_chat_and_a_branch_differ_only_where_the_page_says(cx: &mut gpui::TestAppContext) {
+    use clerse_theme::components::MessageMark::{Bar, Outline};
+    let cases = [
+        (true, WINDOW, (Some(Bar), None), [true; 4]),
+        (
+            false,
+            BRANCH_WINDOW,
+            (Some(Outline), Some(Outline)),
+            [false, false, true, true],
+        ),
+    ];
+    for (chat, fill, marks, buttons) in cases {
+        let (told, t, cx) = draw_alone(one_turn(chat), cx);
+        t.update(cx, |t, _| {
+            assert_eq!(t.fill(), fill);
+            let mut at = |i| {
+                t.cursor = Some(i);
+                t.mark(i)
+            };
+            assert_eq!((at(0), at(1)), marks, "chat: {chat}");
+            t.cursor = None;
+        });
+        let mine = found(cx, "msg-1-0".into()).expect("your message is drawn");
+        cx.simulate_mouse_move(mine.center(), None, gpui::Modifiers::default());
+        cx.run_until_parked();
+        let drawn =
+            ["retry", "edit", "copy", "branch"].map(|b| found(cx, format!("{b}-1-0")).is_some());
+        assert_eq!(drawn, buttons, "chat: {chat}");
+        let reply = found(cx, "reply-1-1".into()).expect("the reply is drawn");
+        cx.simulate_mouse_move(reply.center(), None, gpui::Modifiers::default());
+        cx.run_until_parked();
+        let drawn = ["rcopy", "rhide", "redit"].map(|b| found(cx, format!("{b}-1-1")).is_some());
+        assert_eq!(drawn, [true; 3], "chat: {chat}");
+        let arrows = cx
+            .debug_bounds("win-max-frame-1")
+            .expect("the arrows are drawn");
+        told.borrow_mut().clear();
+        cx.simulate_click(arrows.center(), gpui::Modifiers::default());
+        let want = if chat {
+            WinEvent::Expand(1)
+        } else {
+            WinEvent::Focus(1)
+        };
+        assert!(told.borrow().contains(&want), "{:?}", told.borrow());
+    }
+}
