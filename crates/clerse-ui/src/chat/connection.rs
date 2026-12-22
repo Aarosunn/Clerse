@@ -10,7 +10,6 @@ use gpui::{Context, Task, Window};
 use super::live::unix_ms;
 use crate::app::client::{Finder, Incoming};
 use crate::app::workbench::Workbench;
-use crate::state::NoDaemon;
 
 /// Deltas applied in one go at most (a long backlog still lets frames through).
 const MAX_BATCH: usize = 256;
@@ -23,33 +22,30 @@ fn is_delta(m: &Incoming) -> bool {
 
 /// Connects (starting the daemon if none runs, replacing an older one: [`Finder`]), pumps messages
 /// into the model, and tries again every second after the daemon goes away. On reconnect the model
-/// reloads the tree. Until then the first failure stays on screen: why the daemon did not start
-/// says more than the "can't reach" of each later try.
+/// reloads the tree.
 pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
     cx.spawn_in(window, async move |this, cx| {
         let socket = socket_path();
         let mut finder = Finder::default();
-        let mut failure: Option<String> = None;
         loop {
             let path = socket.clone();
-            let restart = this.update(cx, |v, _| {
+            let pressed = this.update(cx, |v, _| {
                 v.live_mut()
                     .is_some_and(|l| std::mem::take(&mut l.model.restart_daemon))
             });
-            let Ok(restart) = restart else {
+            let Ok(pressed) = pressed else {
                 return; // window closed
             };
             let (back, result) = cx
                 .background_executor()
                 .spawn(async move {
-                    let result = finder.find(&path, restart);
+                    let result = finder.find(&path, pressed);
                     (finder, result)
                 })
                 .await;
             finder = back;
             match result {
                 Ok((conn, mut rx)) => {
-                    failure = None;
                     let ok = this.update_in(cx, |v, window, cx| {
                         v.with_live(window, cx, |l| {
                             l.conn = Some(conn);
@@ -101,13 +97,6 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                     }
                 }
                 Err(no) => {
-                    let no = match no {
-                        NoDaemon::Down(why) => NoDaemon::Down(failure.get_or_insert(why).clone()),
-                        other => {
-                            failure = None;
-                            other
-                        }
-                    };
                     let ok = this.update_in(cx, |v, window, cx| {
                         v.with_live(window, cx, |l| l.model.on_unreachable(no));
                     });

@@ -100,18 +100,19 @@ impl Pool {
     }
 
     /// [`Self::take`], first waiting for a turn that is just finishing with that session.
-    pub(crate) async fn take_wait(&self, tip: NodeId, wanted: &Setup) -> Option<Live> {
+    pub(crate) async fn take_wait(app: &App, tip: NodeId, wanted: &Setup) -> Option<Live> {
+        let pool = &app.live;
         loop {
-            let changed = self.changed.notified();
+            let changed = pool.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable(); // before the checks: a change in between must wake us
             // Asked before the pool is: a turn parks its session first and then stops settling.
-            let settling = self
+            let settling = pool
                 .settling
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .contains(&tip);
-            if let Some(w) = self.take(tip, wanted).await {
+            if let Some(w) = Self::take(app, tip, wanted).await {
                 return Some(w);
             }
             if !settling {
@@ -122,16 +123,28 @@ impl Pool {
     }
 
     /// The idle session that last produced `tip`, if it can run a turn as `wanted` and still lives.
-    async fn take(&self, tip: NodeId, wanted: &Setup) -> Option<Live> {
+    async fn take(app: &App, tip: NodeId, wanted: &Setup) -> Option<Live> {
+        /// Given up on (a Stop) with the session already on its way, it is over like any other.
+        struct Coming<'a>(&'a App, oneshot::Receiver<Live>);
+        impl Drop for Coming<'_> {
+            fn drop(&mut self) {
+                self.1.close();
+                if let Ok(mut live) = self.1.try_recv() {
+                    drop(live.session);
+                    live.agents.settle(self.0, AgentStatus::Stopped);
+                }
+            }
+        }
         let entry = {
-            let mut idle = self.idle();
+            let mut idle = app.live.idle();
             let i = (idle.iter())
                 .position(|p| p.tip == tip && !p.retired && drivers::fits(&p.setup, wanted))?;
             idle.remove(i)
         };
         let (tx, rx) = oneshot::channel();
+        let mut coming = Coming(app, rx);
         entry.give_back.send(tx).ok()?;
-        rx.await.ok() // Err: it ended just now
+        (&mut coming.1).await.ok() // Err: it ended just now
     }
 
     /// Ends the least recently used sessions until at most `cap` processes are idle (the cap was
@@ -440,16 +453,62 @@ mod tests {
         let (_dir, app) = app(&[]);
         let script = parked(&app, 7, 1);
         let auto = setup(PermissionMode::Auto);
-        assert!(app.live.take(8, &auto).await.is_none());
+        assert!(Pool::take(&app, 8, &auto).await.is_none());
         let bypass = setup(PermissionMode::Bypass);
-        assert!(app.live.take(7, &bypass).await.is_none());
+        assert!(Pool::take(&app, 7, &bypass).await.is_none());
         assert_eq!(tips(&app), [7], "asking for something else leaves it there");
 
-        let live = app.live.take(7, &auto).await.expect("it is there");
+        let live = Pool::take(&app, 7, &auto).await.expect("it is there");
         assert!(tips(&app).is_empty() && script.open());
-        assert!(app.live.take(7, &auto).await.is_none(), "only once");
+        assert!(Pool::take(&app, 7, &auto).await.is_none(), "only once");
         drop(live);
         assert!(!script.open());
+    }
+
+    /// The turn that asked was stopped just when the session was on its way to it.
+    #[tokio::test]
+    async fn a_session_nobody_receives_is_over_with_its_agents() {
+        let (_dir, app) = app(&[]);
+        let project = app.store.add_project("/p", "p").unwrap().id;
+        let reply = (app.store)
+            .insert_node(
+                project,
+                None,
+                clerse_protocol::Role::Assistant,
+                clerse_protocol::NodeStatus::Done,
+                Default::default(),
+            )
+            .unwrap()
+            .id;
+        let (session, script) = script::session(1);
+        let mut live = live(&app, session);
+        live.agents = TurnAgents::new(project, reply);
+        let agent = live.agents.on_spawn("a", &serde_json::json!({}), 1);
+        live.agents.publish(&app, agent);
+        assert_eq!(app.work().agents, 1);
+        let auto = setup(PermissionMode::Auto);
+        let whose = Parked {
+            tip: reply,
+            project_id: project,
+            chat_root: reply,
+            setup: auto.clone(),
+        };
+        park(&app, whose, live);
+        {
+            let mut asked = std::pin::pin!(Pool::take(&app, reply, &auto));
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(asked.as_mut().poll(&mut cx).is_pending());
+            // One task: the pool's runs only while this one waits, and then hands it over.
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            assert!(script.open(), "it is on its way");
+            assert_eq!(app.work().agents, 1);
+        }
+        assert!(!script.open());
+        assert!(!app.work().any());
+        let agents = app.store.agents(reply).unwrap();
+        assert_eq!(agents[0].status, AgentStatus::Stopped);
     }
 
     #[tokio::test]
@@ -519,7 +578,7 @@ mod tests {
         let settling = Pool::settling(&app, 5);
         let waits = {
             let (app, auto) = (app.clone(), auto.clone());
-            tokio::spawn(async move { app.live.take_wait(5, &auto).await.is_some() })
+            tokio::spawn(async move { Pool::take_wait(&app, 5, &auto).await.is_some() })
         };
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert!(!waits.is_finished());
@@ -531,7 +590,7 @@ mod tests {
         let settling = Pool::settling(&app, 6);
         let waits = {
             let app = app.clone();
-            tokio::spawn(async move { app.live.take_wait(6, &auto).await.is_none() })
+            tokio::spawn(async move { Pool::take_wait(&app, 6, &auto).await.is_none() })
         };
         drop(settling);
         assert!(waits.await.unwrap());
@@ -624,7 +683,7 @@ mod tests {
         let (id, ..) = app.live.list()[0];
         app.live.expire(id);
         let auto = setup(PermissionMode::Auto);
-        assert!(app.live.take(1, &auto).await.is_none());
+        assert!(Pool::take(&app, 1, &auto).await.is_none());
         assert!(script.open(), "its task goes on");
         script.says.send(over("a")).unwrap();
         until(|| !script.open() && tips(&app).is_empty()).await;

@@ -454,7 +454,8 @@ pub enum Action {
     /// The folder picker for a new workspace (the view's `ctrl-o`); the Hub stays open, as it
     /// does for `ctrl-o` pressed there.
     PickFolder,
-    /// Stop the old daemon with what it runs, and start this version's.
+    /// The button beside the reason there is no daemon: stop the old one with what it runs, or try
+    /// to start ours again.
     RestartDaemon,
     /// Waiting's `c`: put this text on the clipboard (the request as asked, not as laid out).
     Copy(String),

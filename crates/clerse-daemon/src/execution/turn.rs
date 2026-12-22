@@ -170,7 +170,7 @@ impl Turn {
             Some(tip) => {
                 let cancel = self.cancel.clone();
                 tokio::select! {
-                    s = self.app.live.take_wait(tip, &self.setup) => s,
+                    s = pool::Pool::take_wait(&self.app, tip, &self.setup) => s,
                     _ = cancel.notified() => {
                                         self.fail(EndReason::Cancelled, "cancelled".into());
                         return;

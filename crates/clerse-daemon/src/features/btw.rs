@@ -70,6 +70,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     // Take a slot (a mutex, not `busy`: a btw never waits for a turn).
     let cancel = Arc::new(Notify::new());
     let mut running = app.asides.lock().unwrap_or_else(|e| e.into_inner());
+    app.not_stopping()?;
     if running.len() >= MAX_RUNNING {
         return Err(RpcError::new(
             ErrorCode::Busy,
@@ -857,6 +858,7 @@ impl Run {
             a.status = NodeStatus::Error;
             a.content.end = Some(EndReason::NotSaved);
             a.content.error = Some(self.app.store.why_unsaved(&e));
+            save_running(&self.app, a); // so that it reads as ended until it can be written
         }
         self.app
             .emit(a.project_id, Event::AsideUpdated { aside: a.clone() });

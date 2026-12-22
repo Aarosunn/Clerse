@@ -9,8 +9,8 @@ use crate::features::{
 };
 use crate::{App, NO_PROJECT, execution, lock};
 use clerse_protocol::{
-    AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Outcome, PROTOCOL, ProjectId,
-    Request, Response, RpcError, SectionLayout, SectionTile, SplitDir, TileTree, encode, preorder,
+    AwayTile, Call, CanvasLayout, DaemonVersion, Event, Outcome, PROTOCOL, ProjectId, Request,
+    Response, RpcError, SectionLayout, SectionTile, SplitDir, TileTree, encode, preorder,
 };
 use serde_json::{Value, json};
 use std::fs::File;
@@ -49,7 +49,7 @@ pub async fn claim(path: &Path) -> io::Result<File> {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 format!(
-                    "{} exists and is not a socket; not removing it",
+                    "{} is in the way (it is not a socket): move it away, then try again.",
                     path.display()
                 ),
             ));
@@ -58,25 +58,37 @@ pub async fn claim(path: &Path) -> io::Result<File> {
             return Err(in_use());
         }
         // Nobody answers: a stale file from a daemon that crashed.
-        std::fs::remove_file(path)?;
+        std::fs::remove_file(path).map_err(|e| lock::named(path, e))?;
     }
     Ok(lock)
 }
 
 /// Bind the claimed path: from here on clients connect.
 pub fn listen(path: &Path) -> io::Result<UnixListener> {
-    let listener = UnixListener::bind(path)
-        .map_err(|e| io::Error::new(e.kind(), format!("cannot bind {}: {e}", path.display())))?;
+    let listener = UnixListener::bind(path).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!("Clerse can't listen on {}: {e}", path.display()),
+        )
+    })?;
     crate::private(path, 0o600)?;
     Ok(listener)
 }
 
 pub async fn accept_loop(app: Arc<App>, listener: UnixListener) {
+    let mut said = None;
     loop {
         match listener.accept().await {
-            Ok((stream, _)) => app.spawn(serve(app.clone(), stream)),
+            Ok((stream, _)) => {
+                said = None;
+                app.spawn(serve(app.clone(), stream));
+            }
             Err(e) => {
-                eprintln!("clerse-daemon: accept failed: {e}");
+                // Once, not ten times a second for as long as it lasts (too many open files, say).
+                if said != Some(e.kind()) {
+                    eprintln!("clerse-daemon: accept failed, trying on: {e}");
+                    said = Some(e.kind());
+                }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
         }
@@ -906,15 +918,10 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::DaemonVersion {} => to_value(DaemonVersion {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol: PROTOCOL,
-            work: app.work().map_err(internal)?,
+            work: app.work(),
         }),
         Call::DaemonStop { force } => {
-            if !force && app.work().map_err(internal)?.any() {
-                return Err(RpcError::new(
-                    ErrorCode::Busy,
-                    "something still runs (daemon.version says what)",
-                ));
-            }
+            app.accept_stop(force)?;
             sub.stop = true;
             Ok(Value::Null)
         }

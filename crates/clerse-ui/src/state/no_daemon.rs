@@ -8,18 +8,23 @@ use clerse_protocol::{DaemonVersion, ErrorCode, PROTOCOL, RpcError, Work};
 pub enum NoDaemon {
     /// None answers, or it did not start: the reason.
     Down(String),
+    /// Ours is on its way for longer than usual: what it says it does, if anything.
+    Starting(Option<String>),
     /// An older one still works. `restarting`: the user asked not to wait for it.
     Old { work: Work, restarting: bool },
     /// v0.1.0's, which a client can't stop.
     BeforeVersions,
-    /// A newer one: this window is the old part.
-    Newer,
+    /// A newer one. `replaced`: this window worked with an older one before, so it is the old part;
+    /// else the installation is.
+    Newer { replaced: bool },
 }
 
 impl NoDaemon {
     pub fn title(&self) -> &'static str {
         match self {
             NoDaemon::Down(_) => "Your canvases can't be opened",
+            NoDaemon::Starting(_) => "Opening your canvases",
+            NoDaemon::Newer { replaced: false } => "A newer Clerse still runs",
             _ => "Clerse was updated",
         }
     }
@@ -27,6 +32,10 @@ impl NoDaemon {
     pub fn why(&self) -> String {
         match self {
             NoDaemon::Down(why) => why.clone(),
+            NoDaemon::Starting(None) => {
+                "This takes longer than usual. They show as soon as they are ready.".into()
+            }
+            NoDaemon::Starting(Some(doing)) => format!("{doing}. This can take a while."),
             NoDaemon::Old {
                 restarting: true, ..
             } => "Restarting…".into(),
@@ -35,21 +44,34 @@ impl NoDaemon {
                 windows and run `pkill -x clerse-daemon` (it saves and exits); this window then \
                 goes on."
                 .into(),
-            NoDaemon::Newer => {
+            NoDaemon::Newer { replaced: true } => {
                 "A newer version is running. Close this window and start Clerse again.".into()
             }
+            NoDaemon::Newer { replaced: false } => "This is an older version. Install the newer \
+                one again, or close its windows and run `pkill -x clerse-daemon` (it saves and \
+                exits); this window then goes on."
+                .into(),
         }
     }
 
-    /// "Restart now" is offered.
-    pub fn can_restart(&self) -> bool {
-        matches!(
-            self,
+    /// The button beside the reason.
+    pub fn button(&self) -> Option<&'static str> {
+        match self {
+            NoDaemon::Down(_) => Some("Try again"),
             NoDaemon::Old {
-                restarting: false,
-                ..
-            }
-        )
+                restarting: false, ..
+            } => Some("Restart now"),
+            _ => None,
+        }
+    }
+
+    /// That button was pressed: what shows until the next try has ended.
+    pub fn press(&mut self) {
+        match self {
+            NoDaemon::Down(_) => *self = NoDaemon::Starting(None),
+            NoDaemon::Old { restarting, .. } => *restarting = true,
+            _ => {}
+        }
     }
 }
 

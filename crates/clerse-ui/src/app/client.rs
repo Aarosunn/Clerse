@@ -16,7 +16,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
@@ -67,7 +67,7 @@ impl Conn {
 
 type Connection = (Conn, UnboundedReceiver<Incoming>);
 
-/// How long a daemon we started may take to answer.
+/// How long a daemon we started may take to answer before the app says that it takes long.
 const START_WAIT: Duration = Duration::from_secs(3);
 /// How long after ours exited another app's daemon may take to answer: two apps opened together
 /// both start one, and the second to claim the socket exits.
@@ -79,12 +79,22 @@ const STOP_WAIT: Duration = Duration::from_secs(10);
 
 /// Finds the daemon to work with, across the tries of the connection loop.
 pub struct Finder {
-    /// Start one if nobody listens: at the app's start, and once an old one is out of the way.
-    /// Not when a daemon just went away: that may be the user's doing.
+    /// Start one if nobody listens: at the app's start, once an old one is out of the way, and when
+    /// the user says to. Not when a daemon just went away: that may be the user's doing.
     may_start: bool,
     /// An old daemon was stopped for ours. Done once per app: if the one we start is old too, the
     /// two would take turns forever.
     replaced: bool,
+    /// "Restart now" was offered: pressed, it ends what the old daemon still does. No other button
+    /// may.
+    may_end_work: bool,
+    /// This app has worked with a daemon.
+    connected: bool,
+    /// Ours, not answering yet.
+    started: Option<Started>,
+    /// Why ours did not start: it says more than that none runs, which is all a later try finds.
+    failure: Option<String>,
+    start_wait: Duration,
 }
 
 impl Default for Finder {
@@ -92,39 +102,67 @@ impl Default for Finder {
         Finder {
             may_start: true,
             replaced: false,
+            may_end_work: false,
+            connected: false,
+            started: None,
+            failure: None,
+            start_wait: START_WAIT,
         }
     }
 }
 
 impl Finder {
     /// Connect to a daemon of this version, starting it if need be. An older one is stopped first,
-    /// if it is idle or the user said to (`restart`); a newer one never. Blocks up to seconds. A
-    /// daemon that refuses to start (data of a newer Clerse, say) gives its own reason.
-    pub fn find(&mut self, socket: &Path, restart: bool) -> Result<Connection, NoDaemon> {
-        self.find_with(socket, restart, start_daemon)
+    /// if it is idle or the user said to; a newer one never. `pressed`: the button beside the
+    /// reason given last ([`NoDaemon::button`]). Blocks up to seconds. A daemon that takes long to
+    /// start is looked at again by the next try; one that refuses to (data of a newer Clerse, say)
+    /// gives its own reason.
+    pub fn find(&mut self, socket: &Path, pressed: bool) -> Result<Connection, NoDaemon> {
+        self.find_with(socket, pressed, start_daemon)
     }
 
     fn find_with(
         &mut self,
         socket: &Path,
-        restart: bool,
-        start: impl Fn(&Path) -> Result<Link, String>,
+        pressed: bool,
+        start: impl Fn(&Path) -> Result<Started, String>,
+    ) -> Result<Connection, NoDaemon> {
+        let end_work = pressed && self.may_end_work;
+        if pressed {
+            self.may_start = true;
+            self.replaced = false;
+            self.failure = None;
+        }
+        let found = self.look(socket, end_work, start);
+        self.may_end_work = matches!(found, Err(NoDaemon::Old { .. }));
+        found
+    }
+
+    fn look(
+        &mut self,
+        socket: &Path,
+        end_work: bool,
+        start: impl Fn(&Path) -> Result<Started, String>,
     ) -> Result<Connection, NoDaemon> {
         use NoDaemon::Down;
         loop {
-            let mut link = match Link::open(socket) {
-                Ok(link) => link,
-                Err(_) if std::mem::take(&mut self.may_start) => start(socket).map_err(Down)?,
-                Err(e) => return Err(Down(cant_reach(socket, &e))),
+            let mut link = match self.open(socket, &start)? {
+                Some(link) => link,
+                None => continue,
             };
             match link.age().map_err(Down)? {
                 Age::Same => {
                     self.may_start = false;
+                    self.connected = true;
+                    self.failure = None;
                     return link.run().map_err(|e| Down(cant_reach(socket, &e)));
                 }
+                // Its end is the user's doing: then ours starts, unless this window is the old part.
                 Age::Newer => {
-                    self.may_start = false;
-                    return Err(NoDaemon::Newer);
+                    self.may_start = !self.connected;
+                    return Err(NoDaemon::Newer {
+                        replaced: self.connected,
+                    });
                 }
                 Age::BeforeVersions => {
                     self.may_start = true;
@@ -132,98 +170,165 @@ impl Finder {
                 }
                 Age::Older { .. } if self.replaced => {
                     return Err(Down(
-                        "the installed clerse-daemon is older than this app: install Clerse again"
+                        "The installed clerse-daemon is older than this app: install Clerse again."
                             .into(),
                     ));
                 }
                 // The daemon says whether it is idle.
                 Age::Older { work } => {
                     self.may_start = true;
-                    if !link.stop(restart).map_err(Down)? {
+                    if !link.stop(end_work).map_err(Down)? {
                         return Err(NoDaemon::Old {
                             work,
                             restarting: false,
                         });
                     }
-                    wait_gone(socket).map_err(Down)?;
+                    if !link.ended() {
+                        return Err(Down(
+                            "The old version was told to stop and has not ended yet.".into(),
+                        ));
+                    }
                     self.replaced = true;
                 }
             }
         }
     }
+
+    /// Whoever listens on `socket`. `None`: nobody did, and ours was started.
+    fn open(
+        &mut self,
+        socket: &Path,
+        start: impl Fn(&Path) -> Result<Started, String>,
+    ) -> Result<Option<Link>, NoDaemon> {
+        let error = match Link::open(socket) {
+            Ok(link) => {
+                self.started = None;
+                return Ok(Some(link));
+            }
+            Err(e) => e,
+        };
+        let failed = if let Some(ours) = &mut self.started {
+            match ours.wait(socket, self.start_wait) {
+                Answer::Link(link) => {
+                    self.started = None;
+                    return Ok(Some(link));
+                }
+                Answer::NotYet => return Err(NoDaemon::Starting(ours.says())),
+                Answer::Ended(why) => why,
+            }
+        } else if std::mem::take(&mut self.may_start) {
+            match start(socket) {
+                Ok(ours) => {
+                    self.started = Some(ours);
+                    return Ok(None);
+                }
+                Err(why) => why,
+            }
+        } else {
+            let why = (self.failure.clone()).unwrap_or_else(|| cant_reach(socket, &error));
+            return Err(NoDaemon::Down(why));
+        };
+        self.started = None;
+        self.failure = Some(failed.clone());
+        Err(NoDaemon::Down(failed))
+    }
 }
 
 fn cant_reach(socket: &Path, e: &std::io::Error) -> String {
-    format!("can't reach clerse-daemon at {}: {e}", socket.display())
-}
-
-/// Wait until nobody listens on `socket`.
-fn wait_gone(socket: &Path) -> Result<(), String> {
-    let until = Instant::now() + STOP_WAIT;
-    while UnixStream::connect(socket).is_ok() {
-        if Instant::now() > until {
-            return Err("the old clerse-daemon does not stop".into());
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+    match e.kind() {
+        NotFound | ConnectionRefused => {
+            "The part of Clerse that runs in the background (clerse-daemon) has stopped.".into()
         }
-        std::thread::sleep(Duration::from_millis(20));
+        _ => format!("Can't reach clerse-daemon at {}: {e}", socket.display()),
     }
-    Ok(())
 }
 
-/// Start this version's daemon and connect to it.
-fn start_daemon(socket: &Path) -> Result<Link, String> {
+/// A daemon this app started that has not answered yet.
+struct Started {
+    child: Option<Child>,
+    since: Instant,
+    /// Where it writes what it does, and why it gives up (`clerse_daemon::log::tell_starter`). A
+    /// file of this app's own: the log is shared, and on a disk that may be full.
+    note: PathBuf,
+    log: PathBuf,
+}
+
+enum Answer {
+    Link(Link),
+    NotYet,
+    Ended(String),
+}
+
+impl Started {
+    /// Wait for it to answer, up to `patience` after its start. Later calls only look.
+    fn wait(&mut self, socket: &Path, patience: Duration) -> Answer {
+        let mut until = self.since + patience;
+        let mut ended = None;
+        // A new daemon answers within tens of milliseconds: ask soon, then ever less often.
+        let mut wait = Duration::from_millis(2);
+        loop {
+            if let Ok(link) = Link::open(socket) {
+                return Answer::Link(link);
+            }
+            if ended.is_none()
+                && let Some(Ok(Some(status))) = self.child.as_mut().map(Child::try_wait)
+            {
+                ended = Some(status);
+                until = Instant::now() + OTHER_WAIT;
+            }
+            if Instant::now() > until {
+                return match ended {
+                    Some(status) => Answer::Ended(self.why_it_ended(status)),
+                    None => Answer::NotYet,
+                };
+            }
+            std::thread::sleep(wait);
+            wait = (wait * 2).min(Duration::from_millis(100));
+        }
+    }
+
+    /// What it says it does.
+    fn says(&self) -> Option<String> {
+        let text = std::fs::read(&self.note).ok()?;
+        let text = String::from_utf8_lossy(&text).trim().to_owned();
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// The reason it gave, if it ended by its own decision (not, say, in a panic); else where to look.
+    fn why_it_ended(&self, status: ExitStatus) -> String {
+        (self.says().filter(|_| status.code() == Some(1))).unwrap_or_else(|| {
+            format!(
+                "clerse-daemon stopped at its start ({status}). {} may say why.",
+                self.log.display()
+            )
+        })
+    }
+}
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.note);
+        // Reap it when it exits so it doesn't linger as a zombie while we run.
+        if let Some(mut child) = self.child.take() {
+            std::thread::spawn(move || child.wait());
+        }
+    }
+}
+
+/// Start this version's daemon.
+fn start_daemon(socket: &Path) -> Result<Started, String> {
     let log = clerse_protocol::data_dir().join("daemon.log");
-    let mut daemon = spawn_daemon(&log)?;
-    let answer = first_answer(&mut daemon, socket, &log);
-    // Reap it when it exits so it doesn't linger as a zombie while we run.
-    std::thread::spawn(move || daemon.wait());
-    answer
-}
-
-/// Connect to the daemon just started, or say why it does not answer.
-fn first_answer(daemon: &mut Child, socket: &Path, log: &Path) -> Result<Link, String> {
-    let mut until = Instant::now() + START_WAIT;
-    let mut ended = None;
-    // A new daemon answers within tens of milliseconds: ask soon, then ever less often.
-    let mut wait = Duration::from_millis(2);
-    loop {
-        let error = match Link::open(socket) {
-            Ok(link) => return Ok(link),
-            Err(e) => e,
-        };
-        if ended.is_none()
-            && let Ok(Some(status)) = daemon.try_wait()
-        {
-            ended = Some(status);
-            until = until.min(Instant::now() + OTHER_WAIT);
-        }
-        if Instant::now() > until {
-            return Err(match ended {
-                Some(status) => why_it_ended(log, status),
-                None => cant_reach(socket, &error),
-            });
-        }
-        std::thread::sleep(wait);
-        wait = (wait * 2).min(Duration::from_millis(100));
-    }
-}
-
-/// The last line a daemon that exited at start wrote, if it is the daemon's own message (not, say,
-/// the end of a panic); else where to look.
-fn why_it_ended(log: &Path, status: ExitStatus) -> String {
-    let text = std::fs::read(log).unwrap_or_default();
-    String::from_utf8_lossy(&text)
-        .lines()
-        .rfind(|l| !l.trim().is_empty())
-        .filter(|l| l.starts_with("clerse-daemon: "))
-        .map_or_else(
-            || {
-                format!(
-                    "clerse-daemon stopped at start ({status}), see {}",
-                    log.display()
-                )
-            },
-            str::to_owned,
-        )
+    let mut note = socket.as_os_str().to_owned();
+    note.push(format!(".start.{}", std::process::id()));
+    let note = PathBuf::from(note);
+    new_note(&note).map_err(|e| format!("Clerse can't write {}: {e}", note.display()))?;
+    Ok(Started {
+        child: Some(spawn_daemon(&log, &note)?),
+        since: Instant::now(),
+        note,
+        log,
+    })
 }
 
 /// A connection the app has not gone on with yet: questions are asked and answered in turn.
@@ -282,10 +387,27 @@ impl Link {
         match self.ask(Call::DaemonStop { force })? {
             Ok(_) => Ok(true),
             Err(e) if e.code == ErrorCode::Busy => Ok(false),
-            Err(e) => Err(format!(
-                "the old clerse-daemon does not stop: {}",
-                e.message
-            )),
+            Err(e) => Err(format!("The old version does not stop: {}", e.message)),
+        }
+    }
+
+    /// Wait until the daemon has closed this connection, as one that stops does. Not until nobody
+    /// listens on its socket: the next daemon may do so already. False: it takes too long.
+    fn ended(mut self) -> bool {
+        let until = Instant::now() + STOP_WAIT;
+        let mut line = Vec::new();
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() || self.writer.set_read_timeout(Some(left)).is_err() {
+                return false;
+            }
+            line.clear();
+            match self.reader.read_until(b'\n', &mut line) {
+                Ok(0) => return true,
+                Ok(_) => {} // an event
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(_) => return true,
+            }
         }
     }
 
@@ -331,33 +453,44 @@ fn read_loop(reader: BufReader<UnixStream>, mut deliver: impl FnMut(ServerMsg) -
     "socket closed".into()
 }
 
-/// The daemon's log, private and empty. A file, not a pipe: the daemon outlives this app, and
-/// writing to a pipe nobody reads would block or end it. Appending, so a daemon still writing to
-/// it carries on at the new end.
+/// The empty file for what the daemon says about its start: it writes there only if it exists.
+fn new_note(path: &Path) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    }
+    let mut new = OpenOptions::new();
+    new.write(true).create(true).truncate(true).mode(0o600);
+    new.open(path).map(drop)
+}
+
+/// The daemon's log, private. A file, not a pipe: the daemon outlives this app, and writing to a
+/// pipe nobody reads would block or end it. The daemon keeps it short, so it has to read it too.
 fn open_log(path: &Path) -> std::io::Result<File> {
     if let Some(dir) = path.parent() {
         DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     }
-    let log = OpenOptions::new()
+    OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .mode(0o600)
-        .open(path)?;
-    log.set_len(0)?;
-    Ok(log)
+        .open(path)
 }
 
 /// Start `clerse-daemon` from next to our own binary (dev builds and installs
-/// put them side by side), else from PATH, its messages going to `log`. Detached into its own
-/// process group so it outlives this window and a Ctrl-C in our terminal.
-fn spawn_daemon(log: &Path) -> Result<Child, String> {
+/// put them side by side), else from PATH, its messages going to `log`, and those about its start to
+/// `note` too. Detached into its own process group so it outlives this window and a Ctrl-C in our
+/// terminal.
+fn spawn_daemon(log: &Path, note: &Path) -> Result<Child, String> {
     let beside = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|d| d.join("clerse-daemon")))
         .filter(|p| p.exists());
     let program = beside.unwrap_or_else(|| "clerse-daemon".into());
-    let messages = open_log(log).map_err(|e| format!("can't write {}: {e}", log.display()))?;
+    let messages =
+        open_log(log).map_err(|e| format!("Clerse can't write {}: {e}", log.display()))?;
     super::gpu::own_environment(&mut Command::new(&program))
+        .env("CLERSE_START_NOTE", note)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(messages)
@@ -366,11 +499,11 @@ fn spawn_daemon(log: &Path) -> Result<Child, String> {
         .map_err(|e| match e.kind() {
             // `cargo run -p clerse-ui` builds only this binary, not the daemon beside it.
             std::io::ErrorKind::NotFound => {
-                "clerse-daemon not found next to clerse or on PATH — run `cargo build` \
-                 (builds every binary), then restart"
+                "clerse-daemon is missing: it belongs beside clerse or on PATH. Install Clerse again \
+                 (from a checkout: `cargo build` builds both)."
                     .to_string()
             }
-            _ => format!("can't start {}: {e}", program.display()),
+            _ => format!("Clerse can't start {}: {e}", program.display()),
         })
 }
 
@@ -382,18 +515,41 @@ mod tests {
     use std::os::unix::net::UnixListener;
     use std::sync::mpsc;
 
-    /// `script` run as the daemon, its messages in `<dir>/daemon.log`, asked on a socket nobody
-    /// serves.
-    fn start_error(dir: &Path, script: &str) -> String {
+    /// `script` run as the daemon; `$NOTE` is where it says what it does.
+    fn script(dir: &Path, script: &str) -> Started {
+        let note = dir.join("note");
         let log = dir.join("daemon.log");
-        let mut daemon = Command::new("sh")
-            .args(["-c", script])
-            .stderr(open_log(&log).unwrap())
-            .spawn()
-            .unwrap();
-        first_answer(&mut daemon, &dir.join("s.sock"), &log)
-            .err()
-            .expect("nobody listens")
+        Started {
+            child: Some(
+                Command::new("sh")
+                    .args(["-c", script])
+                    .env("NOTE", &note)
+                    .stderr(open_log(&log).unwrap())
+                    .spawn()
+                    .unwrap(),
+            ),
+            since: Instant::now(),
+            note,
+            log,
+        }
+    }
+
+    /// `finder`'s tries until `is` says that what it finds is what the test waits for.
+    fn until(
+        finder: &mut Finder,
+        socket: &Path,
+        is: impl Fn(&Result<(), NoDaemon>) -> bool,
+    ) -> Result<(), NoDaemon> {
+        let give_up = Instant::now() + Duration::from_secs(30);
+        loop {
+            let found =
+                (finder.find_with(socket, false, |_| panic!("started unasked"))).map(|_| ());
+            if is(&found) {
+                return found;
+            }
+            assert!(Instant::now() < give_up, "{found:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn work(turns: u32) -> Work {
@@ -406,8 +562,20 @@ mod tests {
     /// A daemon of protocol `protocol` (None: v0.1.0's, which knows neither call) with `turns`
     /// running, served until it is told to stop. Every call it gets goes to `calls`.
     fn fake_daemon(socket: &Path, protocol: Option<u32>, turns: u32, calls: mpsc::Sender<Call>) {
+        fake_daemon_then(socket, protocol, turns, calls, || {});
+    }
+
+    /// `then`: what happens once it no longer listens, before it is over.
+    fn fake_daemon_then(
+        socket: &Path,
+        protocol: Option<u32>,
+        turns: u32,
+        calls: mpsc::Sender<Call>,
+        then: impl FnOnce() + Send + 'static,
+    ) {
         let listener = UnixListener::bind(socket).unwrap();
         let path = socket.to_owned();
+        let mut then = Some(then);
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
@@ -438,6 +606,7 @@ mod tests {
                     stream.write_all(answer.as_bytes()).unwrap();
                     if stops {
                         std::fs::remove_file(&path).unwrap();
+                        (then.take().unwrap())();
                         return;
                     }
                 }
@@ -459,11 +628,13 @@ mod tests {
         fake_daemon(&socket, protocol, turns, tx.clone());
         let start = |socket: &Path| {
             fake_daemon(socket, Some(started), 0, tx.clone());
-            Link::open(socket).map_err(|e| e.to_string())
+            Ok(script(dir.path(), "exit 0"))
         };
-        let found = Finder::default()
-            .find_with(&socket, restart, start)
-            .map(|_| ());
+        let mut finder = Finder {
+            may_end_work: true,
+            ..Finder::default()
+        };
+        let found = finder.find_with(&socket, restart, start).map(|_| ());
         (found, calls.try_iter().collect())
     }
 
@@ -483,7 +654,10 @@ mod tests {
         let same = Some(PROTOCOL);
         assert_eq!(found(same, 2, true, PROTOCOL), (Ok(()), vec![VERSION]));
         let newer = found(Some(PROTOCOL + 1), 0, true, PROTOCOL);
-        assert_eq!(newer, (Err(NoDaemon::Newer), vec![VERSION]));
+        assert_eq!(
+            newer,
+            (Err(NoDaemon::Newer { replaced: false }), vec![VERSION])
+        );
         let first = found(None, 0, true, PROTOCOL);
         assert_eq!(first, (Err(NoDaemon::BeforeVersions), vec![VERSION]));
         assert_eq!(
@@ -510,22 +684,119 @@ mod tests {
     fn a_daemon_that_refuses_to_start_gives_its_reason() {
         let dir = tempfile::tempdir().unwrap();
         let dir = dir.path().join("data"); // made by `open_log`
-        let refused = "echo 'clerse-daemon: an older line' >&2; \
-                       echo 'clerse-daemon: this data was upgraded' >&2; exit 1";
-        assert_eq!(
-            start_error(&dir, refused),
-            "clerse-daemon: this data was upgraded"
-        );
-        // Not its own message: where to look. The line of the start before is gone.
-        let said = start_error(&dir, "echo 'note: run with RUST_BACKTRACE=1' >&2; exit 101");
+        let start_error = |run: &str| {
+            let find =
+                Finder::default().find_with(&dir.join("s.sock"), false, |_| Ok(script(&dir, run)));
+            match find.map(|_| ()) {
+                Err(NoDaemon::Down(why)) => why,
+                other => panic!("{other:?}"),
+            }
+        };
+        let refused = "echo 'this data was upgraded' >$NOTE; exit 1";
+        assert_eq!(start_error(refused), "this data was upgraded");
+        // Not its own decision: what it was doing is no reason. Where to look.
+        let said = start_error("echo 'Copying' >$NOTE; exit 101");
         assert!(said.contains("exit status: 101"), "{said}");
         assert!(said.contains("daemon.log"), "{said}");
-        assert!(start_error(&dir, "exit 1").contains("daemon.log"));
+        assert!(start_error("exit 1").contains("daemon.log"));
+        assert!(!dir.join("note").exists());
 
         use std::os::unix::fs::PermissionsExt;
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(mode(&dir.join("daemon.log")), 0o600);
+    }
+
+    /// A start that copies a large database: said while it lasts, then its reason, which stays until
+    /// the user has it tried again.
+    #[test]
+    fn a_slow_start_is_told_then_its_failure_and_the_next_one_only_when_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("s.sock");
+        let gate = dir.path().join("gate");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&gate)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let slow = "echo Copying >$NOTE; read x <gate; echo 'the disk is full' >$NOTE; exit 1";
+        let mut finder = Finder {
+            start_wait: Duration::ZERO,
+            ..Finder::default()
+        };
+        let first = finder.find_with(&socket, false, |_| {
+            let run = format!("cd '{}'; {slow}", dir.path().display());
+            Ok(script(dir.path(), &run))
+        });
+        assert!(matches!(first.map(|_| ()), Err(NoDaemon::Starting(_))));
+        let copies = Err(NoDaemon::Starting(Some("Copying".into())));
+        until(&mut finder, &socket, |f| *f == copies).unwrap_err();
+        std::fs::write(&gate, "go\n").unwrap();
+        let full = Err(NoDaemon::Down("the disk is full".into()));
+        until(&mut finder, &socket, |f| *f == full).unwrap_err();
+        until(&mut finder, &socket, |f| *f == full).unwrap_err();
+
+        let (tx, _calls) = mpsc::channel();
+        let again = finder.find_with(&socket, true, |socket| {
+            fake_daemon(socket, Some(PROTOCOL), 0, tx.clone());
+            Ok(script(dir.path(), "exit 0"))
+        });
+        assert_eq!(again.map(|_| ()), Ok(()));
+    }
+
+    /// "Try again" was pressed for another reason than an old daemon's work: that goes on.
+    #[test]
+    fn only_restart_now_ends_what_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("s.sock");
+        let (tx, calls) = mpsc::channel();
+        fake_daemon(&socket, OLD, 1, tx);
+        let mut finder = Finder::default();
+        let mut press = || {
+            let found = finder.find_with(&socket, true, |_| Err("no".into()));
+            found.map(|_| ())
+        };
+        assert!(matches!(press(), Err(NoDaemon::Old { .. })));
+        assert_eq!(press(), Err(NoDaemon::Down("no".into())), "it was ended");
+        let calls: Vec<_> = calls.try_iter().collect();
+        assert_eq!(calls, [VERSION, stop(false), VERSION, stop(true)]);
+    }
+
+    /// Another updated app was faster: its daemon listens before the old one is over.
+    #[test]
+    fn the_daemon_that_took_over_is_not_taken_for_the_old_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("s.sock");
+        let (tx, calls) = mpsc::channel();
+        let next = (socket.clone(), tx.clone());
+        fake_daemon_then(&socket, OLD, 0, tx, move || {
+            fake_daemon(&next.0, Some(PROTOCOL), 0, next.1);
+        });
+        let found = Finder::default().find_with(&socket, false, |_| panic!("one runs"));
+        assert_eq!(found.map(|_| ()), Ok(()));
+        let calls: Vec<_> = calls.try_iter().collect();
+        assert_eq!(calls, [VERSION, stop(false), VERSION]);
+    }
+
+    /// Found by an app that has worked with a daemon, a newer one means that its window is old;
+    /// else that an older version was installed.
+    #[test]
+    fn a_newer_daemon_means_an_old_window_or_an_old_installation() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, _calls) = mpsc::channel();
+        let [ours, newer] = ["ours", "newer"].map(|n| dir.path().join(n));
+        fake_daemon(&ours, Some(PROTOCOL), 0, tx.clone());
+        fake_daemon(&newer, Some(PROTOCOL + 1), 0, tx);
+        let mut finder = Finder::default();
+        let mut find = |socket: &Path| {
+            let found = finder.find_with(socket, false, |_| panic!("one runs"));
+            found.map(|_| ())
+        };
+        assert_eq!(find(&newer), Err(NoDaemon::Newer { replaced: false }));
+        assert_eq!(find(&ours), Ok(()));
+        assert_eq!(find(&newer), Err(NoDaemon::Newer { replaced: true }));
     }
 
     #[test]

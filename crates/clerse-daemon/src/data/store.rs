@@ -2,8 +2,8 @@
 //! always-allowed tools.
 
 use clerse_protocol::{
-    AccountId, Aside, AsideId, Attachment, AttachmentId, AttachmentInput, AttachmentRef,
-    CollectionId, FIRST_ACCOUNT, ItemState, Node, NodeContent, NodeId, NodeStatus,
+    AccountId, Agent, AgentId, Aside, AsideId, Attachment, AttachmentId, AttachmentInput,
+    AttachmentRef, CollectionId, FIRST_ACCOUNT, ItemState, Node, NodeContent, NodeId, NodeStatus,
     PermissionOutcome, PlanTask, Project, ProjectId, ProjectPatch, Role, Thinking, ToolCall, View,
     ViewId, ViewItem, ViewState,
 };
@@ -87,6 +87,15 @@ pub struct Store {
     /// drops it. Only touched while `conn` is held by
     /// readers and `save_node`, so a read never sees a row older than a dropped entry.
     live_text: Mutex<HashMap<NodeId, LiveText>>,
+    late: Mutex<Late>,
+}
+
+/// Btws and agents whose last save failed, as they should have been: reads give these, and the next
+/// save that works writes them. Touched like `live_text`: while `conn` is held.
+#[derive(Default)]
+struct Late {
+    asides: HashMap<AsideId, Aside>,
+    agents: HashMap<AgentId, Agent>,
 }
 
 /// What came since a node's last save: each part whole, not only the new piece.
@@ -121,20 +130,23 @@ impl Store {
         // A refused file keeps its bytes: closing it must not write a leftover `-wal` into it.
         conn.set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
         refuse_foreign(&conn, path)?;
-        let version = refuse_newer(&conn, migrations.len())?;
+        let version = refuse_newer(&conn, path, migrations.len())?;
         conn.set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         // WAL lets a second reader (sqlite3 CLI while debugging) look while the daemon writes.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?; // safe with WAL
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         if (1..migrations.len()).contains(&version) {
+            crate::log::tell_starter("Copying your canvases before an upgrade");
             backup::before_migration(&conn, path, version)?;
+            crate::log::tell_starter("Upgrading your canvases");
         }
         migrate(&conn, migrations)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         Ok(Store {
             conn: Mutex::new(conn),
             live_text: Mutex::default(),
+            late: Mutex::default(),
         })
     }
 
@@ -145,6 +157,27 @@ impl Store {
 
     fn live(&self) -> MutexGuard<'_, HashMap<NodeId, LiveText>> {
         self.live_text.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn late(&self) -> MutexGuard<'_, Late> {
+        self.late.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A save worked: write what could not be written before. Call with `conn` held as `db`.
+    fn save_late(&self, db: &Connection) {
+        self.live().retain(|_, l| match l {
+            // Not one that goes on since: its own next save has more.
+            LiveText {
+                unsaved: Some(u),
+                text: None,
+                thinking: None,
+            } => save_node_on(db, &u.node).is_err(),
+            _ => true,
+        });
+        let mut late = self.late();
+        late.asides.retain(|_, a| save_aside_on(db, a).is_err());
+        late.agents
+            .retain(|_, a| agents::write_late(db, a).is_err());
     }
 
     /// `delta` was added to streaming node `id`, whose text is now `whole`: kept in memory until
@@ -174,6 +207,14 @@ impl Store {
             let saved = (self.get_node(id)).and_then(|n| n.map_or(Ok(()), |n| self.save_node(&n)));
             done = done.and(saved);
         }
+        let db = self.db();
+        let late = self.late();
+        for a in late.asides.values() {
+            done = done.and(save_aside_on(&db, a));
+        }
+        for a in late.agents.values() {
+            done = done.and(agents::write_late(&db, a));
+        }
         done
     }
 
@@ -188,7 +229,7 @@ impl Store {
         why_unsaved(&self.db(), e)
     }
 
-    /// The disk has no room for anything more, or has again.
+    /// The disk has no room for a row that grows, or has again.
     #[cfg(test)]
     pub(crate) fn fill_disk(&self, full: bool) {
         // SQLite takes the size the file has for a limit below that.
@@ -405,19 +446,10 @@ impl Store {
     pub fn save_node(&self, node: &Node) -> DbResult<()> {
         let db = self.db();
         let saved = save_node_on(&db, node);
-        let mut live = self.live();
         match &saved {
             Ok(()) => {
-                live.remove(&node.id);
-                live.retain(|_, l| match l {
-                    // Not one that goes on since: its own next save has more.
-                    LiveText {
-                        unsaved: Some(u),
-                        text: None,
-                        thinking: None,
-                    } => save_node_on(&db, &u.node).is_err(),
-                    _ => true,
-                });
+                self.live().remove(&node.id);
+                self.save_late(&db);
             }
             Err(e) => {
                 let unsaved = Some(Unsaved {
@@ -428,7 +460,7 @@ impl Store {
                     unsaved,
                     ..Default::default()
                 };
-                live.insert(node.id, whole);
+                self.live().insert(node.id, whole);
             }
         }
         saved
@@ -1056,23 +1088,39 @@ impl Store {
             .unwrap_or(false))
     }
 
-    /// Writes the mutable fields (status, content) of `a`.
+    /// Writes the mutable fields (status, content) of `a`. If that fails it is kept in memory and
+    /// written with the next save that works, like a node.
     pub fn save_aside(&self, a: &Aside) -> DbResult<()> {
-        self.db().execute(
-            "UPDATE asides SET status = ?2, content_json = ?3, updated_at = ?4 WHERE id = ?1",
-            params![a.id, enum_str(&a.status), to_json(&a.content), now_ms()],
-        )?;
-        Ok(())
+        let db = self.db();
+        let saved = save_aside_on(&db, a);
+        if saved.is_ok() {
+            self.late().asides.remove(&a.id);
+            self.save_late(&db);
+        } else {
+            self.late().asides.insert(a.id, a.clone());
+        }
+        saved
+    }
+
+    /// `a` as it should have been saved last. Call with `conn` held.
+    fn overlay_aside(&self, mut a: Aside) -> Aside {
+        if let Some(late) = self.late().asides.get(&a.id) {
+            a.status = late.status;
+            a.content.clone_from(&late.content);
+        }
+        a
     }
 
     pub fn get_aside(&self, id: AsideId) -> DbResult<Option<Aside>> {
-        self.db()
+        let db = self.db();
+        let a = db
             .query_row(
                 &format!("{ASIDE_SELECT} WHERE id = ?1 AND status != 'internal'"),
                 [id],
                 aside_from_row,
             )
-            .optional()
+            .optional()?;
+        Ok(a.map(|a| self.overlay_aside(a)))
     }
 
     /// Newest first, deleted and internal ones left out.
@@ -1081,7 +1129,9 @@ impl Store {
         let mut stmt = db.prepare(&format!(
             "{ASIDE_SELECT} WHERE project_id = ?1 AND deleted_at IS NULL AND status != 'internal' ORDER BY id DESC"
         ))?;
-        stmt.query_map([project_id], aside_from_row)?.collect()
+        stmt.query_map([project_id], aside_from_row)?
+            .map(|a| a.map(|a| self.overlay_aside(a)))
+            .collect()
     }
 
     /// Stamps `deleted_at`; false when it already was.
@@ -1429,18 +1479,29 @@ fn schema_version(conn: &Connection) -> DbResult<i64> {
 
 /// Refuse, untouched, a database that has run migrations this build does not have: its queries
 /// could fail on the newer schema or write rows the newer version misreads. Else its version.
-fn refuse_newer(conn: &Connection, known: usize) -> DbResult<usize> {
+fn refuse_newer(conn: &Connection, path: &Path, known: usize) -> DbResult<usize> {
     let version = schema_version(conn)?;
     if let Ok(v) = usize::try_from(version)
         && v <= known
     {
         return Ok(v);
     }
+    let part = |p: &Path| p.file_name().unwrap_or_default().display().to_string();
+    let back = backup::newest(path, known).map_or_else(String::new, |copy| {
+        format!(
+            " Or go back to the copy made before the upgrade: move {db}, {db}-wal and {db}-shm out \
+             of {}, then copy {} to {db}.",
+            path.parent().unwrap_or(path).display(),
+            part(&copy),
+            db = part(path),
+        )
+    });
     Err(rusqlite::Error::SqliteFailure(
         rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA),
         Some(format!(
-            "this data was upgraded by a newer Clerse (schema {version}, this version knows \
-             {known}); install that version or restore your copy"
+            "{} was upgraded by a newer Clerse (schema {version}, this version knows {known}). \
+             Install that version again.{back}",
+            path.display()
         )),
     ))
 }
@@ -1489,6 +1550,14 @@ fn migrate(conn: &Connection, migrations: &[&str]) -> DbResult<()> {
 }
 
 const PROJECT_COLS: &str = "id, path, name, created_at, collection_id, state, restored_at";
+
+fn save_aside_on(db: &Connection, a: &Aside) -> DbResult<()> {
+    db.execute(
+        "UPDATE asides SET status = ?2, content_json = ?3, updated_at = ?4 WHERE id = ?1",
+        params![a.id, enum_str(&a.status), to_json(&a.content), now_ms()],
+    )?;
+    Ok(())
+}
 
 fn why_unsaved(db: &Connection, e: &rusqlite::Error) -> String {
     let file = db.path().unwrap_or_default();
@@ -1605,6 +1674,7 @@ fn to_json<T: serde::Serialize>(v: &T) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clerse_protocol::AgentStatus;
 
     fn note_item() -> ViewItem {
         ViewItem {
@@ -1670,6 +1740,68 @@ mod tests {
             Some("t199")
         );
         assert!(s.patch_node(999, |_| Ok::<(), ()>(())).unwrap().is_none());
+    }
+
+    /// A btw and an agent that end while nothing can be written: read as over, and written later.
+    #[test]
+    fn what_could_not_be_saved_is_read_as_it_should_be_and_saved_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let s = Store::open(&path).unwrap();
+        let p = s.add_project("/p", "p").unwrap().id;
+        let reply = s
+            .insert_node(
+                p,
+                None,
+                Role::Assistant,
+                NodeStatus::Done,
+                Default::default(),
+            )
+            .unwrap();
+        let mut btw = s.insert_aside(p, Some(reply.id), None, "why?").unwrap();
+        let mut agent = Agent {
+            id: 0,
+            project_id: p,
+            chat_id: 0,
+            parent_node_id: reply.id,
+            tool_call_id: "a".into(),
+            child_node_id: None,
+            description: "x".into(),
+            agent_type: None,
+            model: None,
+            status: AgentStatus::Running,
+            stuck: None,
+            tool_call_count: 0,
+            recent_tools: vec![],
+            steps: vec![],
+            started_at: 1,
+            ended_at: None,
+        };
+        agent = s.save_agent(&agent, None).unwrap();
+        let raw = rusqlite::Connection::open(&path).unwrap();
+        for table in ["asides", "agents"] {
+            let full = format!(
+                "CREATE TRIGGER {table}_full BEFORE UPDATE ON {table}
+                 BEGIN SELECT RAISE(ABORT, 'full'); END"
+            );
+            raw.execute_batch(&full).unwrap();
+        }
+        btw.status = NodeStatus::Done;
+        btw.content.text = "because".into();
+        assert!(s.save_aside(&btw).is_err());
+        (agent.status, agent.ended_at) = (AgentStatus::Done, Some(2));
+        s.save_agent(&agent, None).unwrap();
+        assert_eq!(s.get_aside(btw.id).unwrap().unwrap(), btw);
+        assert_eq!(s.list_asides(p).unwrap(), [btw.clone()]);
+        assert_eq!(s.agents(reply.id).unwrap(), [agent.clone()]);
+
+        raw.execute_batch("DROP TRIGGER asides_full; DROP TRIGGER agents_full")
+            .unwrap();
+        s.save_node(&reply).unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.get_aside(btw.id).unwrap().unwrap(), btw);
+        assert_eq!(s.agents(reply.id).unwrap(), [agent]);
     }
 
     #[test]

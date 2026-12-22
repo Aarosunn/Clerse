@@ -25,6 +25,7 @@ async fn main() {
     };
     if let Err(e) = run(config).await {
         eprintln!("clerse-daemon: {e}");
+        clerse_daemon::log::tell_starter(&e.to_string());
         std::process::exit(1);
     }
 }
