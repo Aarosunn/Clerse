@@ -266,7 +266,12 @@ pub struct ContextMeter {
     pub warn: bool,
     /// "11.8k"; empty while not known.
     pub label: SharedString,
+    /// Its panel is open: the number is bright, as under the pointer ([`METER_GROUP`]).
+    pub open: bool,
 }
+
+/// The hover group a [`ContextMeter`] brightens its number with.
+pub const METER_GROUP: &str = "context-meter";
 
 impl RenderOnce for ContextMeter {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -300,12 +305,11 @@ impl RenderOnce for ContextMeter {
         .flex_none()
         .w(u(METER_W))
         .h(u(METER_H));
-        div()
-            .flex()
-            .items_center()
-            .gap(u(9.))
-            .child(bars)
-            .child(mono(TYPE_KEYCAP, ink(TEXT_HINT)).child(self.label))
+        div().flex().items_center().gap(u(9.)).child(bars).child(
+            mono(TYPE_KEYCAP, if self.open { TEXT } else { ink(TEXT_HINT) })
+                .group_hover(METER_GROUP, |s| s.text_color(color(TEXT)))
+                .child(self.label),
+        )
     }
 }
 

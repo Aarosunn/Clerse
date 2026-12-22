@@ -112,6 +112,7 @@ impl ThreadWindow {
                 inherited: *context_base,
                 warn: context.warn,
                 label: context_tokens.clone().into(),
+                open: false,
             },
             model: model.clone().into(),
             effort: "".into(),

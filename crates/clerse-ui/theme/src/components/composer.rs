@@ -615,7 +615,7 @@ fn probe(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
 impl RenderOnce for Composer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let suggesting = self.suggest.is_some();
-        let Some(st) = self.full else {
+        let Some(mut st) = self.full else {
             let (h, pl, size, send) = if self.large {
                 (50., 16., TYPE_BODY, (32., 16., 8.))
             } else {
@@ -706,17 +706,19 @@ impl RenderOnce for Composer {
                 st.context.label
             )
         };
+        let ctx_open = matches!(&self.menu, Some((ComposerMenu::Context, _, _)));
+        st.context.open = ctx_open;
         let meter = clickable(
             div()
                 .flex_none()
                 .p(u(3.))
                 .m(u(-3.))
-                .rounded(u(5.))
+                .group(METER_GROUP)
                 .child(st.context),
             "composer-context",
             ComposerHit::Context,
             &on,
-            |s| s.bg(color(hover_fill(PILL))),
+            |s| s,
         );
         let meter = div()
             .id("composer-context-tip")
@@ -748,7 +750,6 @@ impl RenderOnce for Composer {
             None => send,
         };
         let typing = st.mode.as_ref() == "insert";
-        let ctx_open = matches!(&self.menu, Some((ComposerMenu::Context, _, _)));
         // Where the box and the meter were last drawn: the context panel stands above the box,
         // 40 px past the meter's right edge (page `ctxPlace`).
         let geo = window
