@@ -164,6 +164,23 @@ fn selected_body() -> Div {
                 )
                 .into_any_element(),
             ),
+        ))
+        // A change with rows left out: a click on the last line shows them.
+        .child(permission_card(
+            "Claude wants to edit",
+            "src/settings.rs",
+            "41 s left",
+            perm_options(),
+            Some(
+                diff_preview(
+                    vec![
+                        diff_line(1, "pub timeout: u64,", DiffKind::Removed),
+                        diff_line(1, "/// Seconds before denying.", DiffKind::Added),
+                    ],
+                    Some(diff_more("gallery-diff-more", 4, |_, _, _| {}).into_any_element()),
+                )
+                .into_any_element(),
+            ),
         ));
     div()
         .size_full()
@@ -368,7 +385,7 @@ fn canvas_page() -> impl IntoElement {
                             .text("control_request already carries the tool name, so each pending entry can look up its own deadline. I'd keep one default and let a few tools override it."),
                     )
                     .into_any_element(),
-                tool_row(TYPE_TOOL_LINE, true, ["Edit", "src/settings.rs", "+22 \u{2212}4"], None, ToolMark::Done, 0)
+                tool_row(TYPE_TOOL_LINE, true, ["Edit", "src/settings.rs", "+22 \u{2212}4"], None, ToolMark::Done)
                     .into_any_element(),
                 tool_row_warned(
                     TYPE_TOOL_LINE,
@@ -376,7 +393,6 @@ fn canvas_page() -> impl IntoElement {
                     ["Edit", "views/input.rs", "+2 \u{2212}4"],
                     None,
                     ToolMark::Done,
-                    1,
                     Some(also_edited_line(TYPE_TOOL_LINE, "also edited in Per-tool timeouts").into_any_element()),
                 )
                 .into_any_element(),
@@ -386,7 +402,6 @@ fn canvas_page() -> impl IntoElement {
                     ["Edited 2 files", "", "+24 \u{2212}8"],
                     None,
                     ToolMark::Done,
-                    2,
                     Some(warn_mark(TYPE_TOOL_LINE).into_any_element()),
                 )
                 .into_any_element(),

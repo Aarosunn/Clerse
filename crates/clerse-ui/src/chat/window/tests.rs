@@ -50,7 +50,6 @@ impl gpui::Render for Row {
             ],
             None,
             ui::ToolMark::Failed,
-            0,
         ))
     }
 }
@@ -127,9 +126,8 @@ fn a_new_permission_card_refollows() {
         whole: false,
         seconds_left: 0,
         options: vec![],
-        preview: vec![],
-        preview_more: 0,
-        files: vec![],
+        files: Default::default(),
+        open: false,
         details: vec![],
     });
     let base = crate::fixtures::load("canvas-1").unwrap().windows[0].clone();
@@ -157,6 +155,18 @@ fn a_new_permission_card_refollows() {
     t.follow_tail = false;
     apply(&mut t, vec![card.clone(), Item::Stopped(None)]);
     assert!(!t.follow_tail, "no new card");
+    // The next one to answer comes in the place of the last.
+    let Item::Permission(mut next) = card else {
+        unreachable!()
+    };
+    next.seconds_left = 9;
+    apply(&mut t, vec![Item::Permission(next.clone())]);
+    assert!(!t.follow_tail, "the clock ran on");
+    next.command = "ls".into();
+    apply(&mut t, vec![Item::Permission(next)]);
+    assert!(t.follow_tail && t.first_card() == Some(0));
+    t.user_scrolled(px(0.));
+    assert_eq!(t.first_card(), None, "the user scrolls it");
 }
 
 /// Review 5: a reply that runs a tool between two pieces of text is one turn streaming
@@ -525,14 +535,17 @@ fn a_shell_is_lines_of_output_and_nothing_else(cx: &mut gpui::TestAppContext) {
     let lines = 60;
     shell.body = Body::Thread {
         items: (0..lines)
-            .map(|i| Item::Output(format!("line {i}")))
+            .map(|n| Item::Output {
+                n,
+                line: format!("line {n}").into(),
+            })
             .collect(),
         composer: Composer::Absent,
     };
     let (_, t, cx) = draw_alone(shell, cx);
     assert!(found(cx, "composer-attach".into()).is_none());
     t.update(cx, |t, _| {
-        assert_eq!(t.rows.ids().len(), lines);
+        assert_eq!(t.rows.ids().len() as u64, lines);
         assert!(matches!(t.work, crate::chat::work::Work::Still));
         // One plain line each, and the padding: nothing between or after them.
         let line = clerse_theme::tokens::CODE_SIZE * clerse_theme::tokens::CODE_LINE;
@@ -544,7 +557,7 @@ fn a_shell_is_lines_of_output_and_nothing_else(cx: &mut gpui::TestAppContext) {
 }
 
 /// A request card alone, `1` wide.
-struct Ask(crate::canvas::scene::PermissionCard, f32);
+struct Ask(crate::canvas::scene::PermissionCard, f32, Rc<Cell<bool>>);
 
 impl gpui::Render for Ask {
     fn render(
@@ -552,7 +565,9 @@ impl gpui::Render for Ask {
         _: &mut gpui::Window,
         _: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
-        let preview = crate::chat::items::perm_preview(&self.0);
+        let clicked = self.2.clone();
+        let on_more = Rc::new(move |_: &mut gpui::Window, _: &mut gpui::App| clicked.set(true));
+        let preview = crate::chat::items::perm_preview(&self.0, "0", on_more);
         gpui::div()
             .w(gpui::px(self.1))
             .child(clerse_theme::components::permission_card_with(
@@ -575,12 +590,11 @@ fn a_whole_command_takes_the_rows_it_needs(cx: &mut gpui::TestAppContext) {
             whole: true,
             seconds_left: 0,
             options: vec![],
-            preview: vec![],
-            preview_more: 0,
-            files: vec![],
+            files: Default::default(),
+            open: false,
             details: vec![],
         };
-        let (_, cx) = cx.add_window_view(|_, _| Ask(card, 420.));
+        let (_, cx) = cx.add_window_view(|_, _| Ask(card, 420., Rc::default()));
         cx.run_until_parked();
         let card = cx.debug_bounds("perm-card").expect("the card");
         let whole = cx.debug_bounds("perm-whole").expect("the command");
@@ -603,7 +617,6 @@ fn the_card_draws_every_detail_and_every_file(cx: &mut gpui::TestAppContext) {
         added: 0,
         removed: 0,
         rows: vec![],
-        more: 0,
     };
     let card = crate::canvas::scene::PermissionCard {
         title: "Codex wants to edit".into(),
@@ -611,12 +624,11 @@ fn the_card_draws_every_detail_and_every_file(cx: &mut gpui::TestAppContext) {
         whole: false,
         seconds_left: 0,
         options: vec![],
-        preview: vec![],
-        preview_more: 0,
-        files: vec![file("a.rs"), file(&"a long folder/".repeat(12))],
+        open: false,
+        files: vec![file("a.rs"), file(&"a long folder/".repeat(12))].into(),
         details: vec!["short".into(), "opens a folder for writing ".repeat(12)],
     };
-    let (_, cx) = cx.add_window_view(|_, _| Ask(card, 420.));
+    let (_, cx) = cx.add_window_view(|_, _| Ask(card, 420., Rc::default()));
     cx.run_until_parked();
     let short = cx.debug_bounds("perm-detail-0").expect("first detail");
     let long = cx.debug_bounds("perm-detail-1").expect("second detail");
@@ -630,4 +642,63 @@ fn the_card_draws_every_detail_and_every_file(cx: &mut gpui::TestAppContext) {
     );
     assert!(a.top() >= long.bottom() && b.top() >= a.bottom());
     assert!(b.size.height > a.size.height * 2., "its whole path: {b:?}");
+}
+
+/// A line of a change is never cut off at the card's edge, and a click opens the rows left out.
+#[gpui::test]
+fn the_card_shows_every_line_of_a_change(cx: &mut gpui::TestAppContext) {
+    use crate::canvas::scene::{AskFile, DiffKind, DiffLine, PermissionCard};
+    let draw = |cx: &mut gpui::TestAppContext, lines: Vec<String>, open| {
+        let row = |(i, text)| DiffLine {
+            number: i as u32 + 1,
+            new_number: None,
+            text,
+            kind: DiffKind::Added,
+        };
+        let file = AskFile {
+            path: "a.rs".into(),
+            change: None,
+            added: lines.len(),
+            removed: 0,
+            rows: lines.into_iter().enumerate().map(row).collect(),
+        };
+        let card = PermissionCard {
+            title: "Codex wants to edit".into(),
+            command: "1 file".into(),
+            whole: false,
+            seconds_left: 0,
+            options: vec![],
+            files: [file].into(),
+            open,
+            details: vec![],
+        };
+        let clicked = Rc::<Cell<bool>>::default();
+        let (_, cx) = cx.add_window_view(|_, _| Ask(card, 420., clicked.clone()));
+        cx.run_until_parked();
+        let height = cx
+            .debug_bounds("perm-file-0")
+            .expect("the file")
+            .size
+            .height;
+        let more = cx.debug_bounds("ask-more-0-0");
+        if let Some(more) = more {
+            cx.simulate_click(more.center(), gpui::Modifiers::default());
+        }
+        (height, more.is_some(), clicked.get())
+    };
+    let one = draw(cx, vec!["a".into()], false);
+    assert!(!one.1, "nothing is left out");
+    // Behind 300 spaces, and in one word without a place to break it.
+    let far = draw(cx, vec![format!("a{}b();", " ".repeat(300))], false);
+    let word = draw(cx, vec!["x".repeat(300)], false);
+    assert!(
+        far.0 > one.0 * 2. && word.0 > one.0 * 2.,
+        "{far:?} {word:?}"
+    );
+    let many = |n: usize| (0..n).map(|i| i.to_string()).collect::<Vec<_>>();
+    let nine = draw(cx, many(9), false);
+    let cut = draw(cx, many(40), false);
+    assert!(!nine.1 && cut.1 && cut.2, "a click on the rest is told");
+    let open = draw(cx, many(40), true);
+    assert!(!open.1 && open.0 > nine.0 * 3., "{open:?} after {nine:?}");
 }

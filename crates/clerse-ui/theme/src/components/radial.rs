@@ -246,7 +246,9 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
             true => (BRICK, CREAM),
             false => (RADIAL_BADGE, RADIAL_BADGE_TEXT),
         };
+        let says = b.text.clone();
         mono(9.5, ink)
+            .debug_selector(move || format!("badge-{says}"))
             .font_weight(gpui::FontWeight::BOLD)
             .absolute()
             .top(u(-4.))

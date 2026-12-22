@@ -20,7 +20,7 @@ pub(super) enum Change {
 
 fn finished_tool(it: &Item) -> bool {
     match it {
-        Item::Tool(r) => !r.state.busy(),
+        Item::Tool(r) => r.over(),
         Item::ToolGroup(g) => !g.state.busy(),
         _ => false,
     }
@@ -164,19 +164,20 @@ impl ThreadWindow {
     fn swap_win(&mut self, new: &Win) {
         // A turn that starts in an existing window follows its tail like a new one.
         // Sending re-follows too: a new user message at the end, even before the reply starts.
-        // So does a new permission card, so its Allow / Deny are not left under the composer.
-        if (streaming(&new.body) && !streaming(&self.win.body))
-            || sent(&self.win.body, &new.body)
-            || cards(&new.body) > cards(&self.win.body)
-        {
+        if (streaming(&new.body) && !streaming(&self.win.body)) || sent(&self.win.body, &new.body) {
             self.follow_tail = true;
+        }
+        // So does a card that comes, or that is the next one to answer: it shows from its start.
+        let asks = asked(&new.body);
+        if !asks.is_empty() && asks != asked(&self.win.body) {
+            (self.follow_tail, self.card_first) = (true, true);
         }
         if sent(&self.win.body, &new.body) {
             self.send_recoil += 1;
         }
-        if is_empty_thread(&self.win.body) && !is_empty_thread(&new.body) {
+        if asks_first(&self.win) && !asks_first(new) {
             self.first_send_glide += 1;
-        } else if !is_empty_thread(&self.win.body) && is_empty_thread(&new.body) {
+        } else if !asks_first(&self.win) && asks_first(new) {
             self.cleared = Some(self.clock());
         }
         self.win = Rc::new(new.clone());
@@ -392,6 +393,7 @@ mod tests {
             state,
             opens: false,
             also: None,
+            shell: None,
         })
     }
 

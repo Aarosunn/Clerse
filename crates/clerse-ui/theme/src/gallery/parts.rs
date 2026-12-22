@@ -110,21 +110,26 @@ fn tab_row_demo(few: bool) -> impl IntoElement {
         .child(div())
 }
 
-/// The list of a chat's agents, with one of each state.
+/// The list of a chat's agents, with one of each state, and two started by another one.
 fn side_list_demo() -> Div {
-    let row = |mark, name: &str, now: &str, on| SideRow {
+    let row = |depth, mark, name: &str, now: &str, on| SideRow {
+        depth,
         mark,
         name: s(name),
         icon: Some((Icon::AgentClaude, s("Haiku 5.5"))),
         now: s(now),
         nums: s("4 tools \u{b7} 2m"),
         on,
+        mono: false,
+        stop: false,
     };
     let rows = vec![
-        row(SideMark::Asks, "Tester", "Run cargo test", false),
-        row(SideMark::Running, "Reviewer", "Read src/clock.rs", true),
-        row(SideMark::Done, "Explorer", "Three call sites", false),
-        row(SideMark::Failed, "Writer", "No such file", false),
+        row(0, SideMark::Asks, "Tester", "Run cargo test", false),
+        row(0, SideMark::Running, "Reviewer", "Read src/clock.rs", true),
+        row(1, SideMark::Running, "Counter", "Grep \"sleep\"", false),
+        row(2, SideMark::Done, "Adder", "156", false),
+        row(0, SideMark::Done, "Explorer", "Three call sites", false),
+        row(0, SideMark::Failed, "Writer", "No such file", false),
     ];
     let words = SideWords {
         title: "Agents",
@@ -450,6 +455,16 @@ fn attempts_demo() -> Div {
         .child((div().flex().justify_end()).child(bubble_unsent(unsent)))
 }
 
+/// The files of a sent message over its text: a picture's kept place, a file.
+fn sent_files_demo() -> Div {
+    let files = [
+        sent_picture(s("shot.png"), None, (120., 72.)).into_any_element(),
+        sent_file(s("notes.md"), Icon::File).into_any_element(),
+    ];
+    let said = (div().child(sent_files(files))).child(text(14., TEXT).child("What is wrong here?"));
+    bubble_fit(said, 14., None)
+}
+
 /// Retry / edit / copy / branch under a stand-in bubble (copy just used: its tick), reply actions
 /// (copy / hide / edit), and the bubble's edit form around a stand-in editor.
 fn message_actions_demo() -> Div {
@@ -478,6 +493,38 @@ fn message_actions_demo() -> Div {
             14.,
             std::rc::Rc::new(|_, _, _| {}),
         ))
+}
+
+/// The model picker on its second account, the cursor in the levels: the shown account has fewer
+/// models than the first, so its column ends in blanks.
+fn model_picker_demo() -> impl IntoElement {
+    let account = |look, name: &'static str, models: &[&'static str]| PickerAccount {
+        look,
+        name: name.into(),
+        models: models.iter().map(|m| (*m).into()).collect(),
+    };
+    let rows = PickerRows {
+        accounts: vec![
+            account(
+                AgentLook::Claude,
+                "Claude",
+                &["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"],
+            ),
+            account(AgentLook::Codex, "Codex", &["GPT-5.6 Sol", "GPT-5.6 Terra"]),
+        ],
+        levels: ["Low", "Medium", "High", "Max"].map(Into::into).to_vec(),
+        level_rows: 4,
+        account: Some(0),
+        model: Some(0),
+        level: Some(2),
+        effort: "High".into(),
+    };
+    let view = PickerView {
+        rows: std::sync::Arc::new(rows),
+        shown: 1,
+        cursor: PickAt::Level(1),
+    };
+    model_picker(text(TYPE_LABEL, TEXT).child("Opus 5.5"), Some(view), None)
 }
 
 /// The mode pill: auto quiet, bypass = approvals off.
@@ -519,6 +566,48 @@ fn about_demo() -> impl IntoElement {
         ))
 }
 
+/// A background command: the head of its window while it runs and once it failed, the button back to
+/// the end of its output, the quiet lines about one that ended, and a question over everything.
+fn shells_demo() -> impl IntoElement {
+    let facts = |mark, state, time, stop: bool| {
+        let stop = stop.then(|| quiet_button("gallery-stop", "Stop", SIDE_NOTE).into_any_element());
+        shell_facts(s("$ npm run dev"), mark, s(state), time, stop)
+    };
+    let going = RunTime::Going(std::rc::Rc::new(|| 63), |secs| format!("{secs}s"));
+    let answers = vec![question_answer("gallery-answer", "Keep the branch").into_any_element()];
+    div()
+        .flex()
+        .flex_col()
+        .gap(u(10.))
+        .child(facts(SideMark::Running, "Running", going, true))
+        .child(facts(
+            SideMark::Failed,
+            "Failed, exit 1",
+            RunTime::Over(s("2s")),
+            false,
+        ))
+        .child(shell_news(
+            1.,
+            "npm test finished, exit 0",
+            quiet_button("gallery-tell", "Tell Claude", SHELL_TELL),
+        ))
+        .child(shell_news(
+            1.,
+            "npm test finished, exit 0",
+            shell_told(1., "told Claude"),
+        ))
+        .child(
+            div()
+                .relative()
+                .h(u(40.))
+                .child(to_end_button("\u{2193} 3 new lines")),
+        )
+        .child(question_sheet(
+            "2 commands still run in this branch.",
+            answers,
+        ))
+}
+
 pub(super) fn parts_page() -> impl IntoElement {
     div()
         .relative()
@@ -549,6 +638,8 @@ pub(super) fn parts_page() -> impl IntoElement {
             "under your message: retry / edit / copy, and the edit form",
         )))
         .child(at((40., 316., 340., 190.)).child(message_actions_demo()))
+        .child(at((1060., 1484., 480., 16.)).child(caption("background commands (shells)")))
+        .child(at((1060., 1510., 480., 380.)).child(shells_demo()))
         .child(at((640., 800., 400., 16.)).child(caption(
             "expanded window + floating pill scrollbars (right & bottom)",
         )))
@@ -625,6 +716,10 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((40., 1336., 400., 16.)).child(caption("agents window: a tab each, in a window's head")))
         .child(at((40., 1362., 640., 100.)).child(tab_row_demo(false)))
         .child(at((700., 1362., 300., 100.)).child(tab_row_demo(true)))
+        .child(at((600., 1484., 160., 16.)).child(caption("sent files")))
+        .child(at((600., 1510., 300., 170.)).child(sent_files_demo()))
+        .child(at((40., 1484., 300., 16.)).child(caption("model picker: accounts, models, levels")))
+        .child(at((40., 1724., 100., 20.)).child(model_picker_demo()))
         .child(at((356., 640., 280., 16.)).child(caption("agents: list, chips, facts")))
         .child(at((356., 660., 272., 230.)).child(side_list_demo()))
         .child(at((1030., 1336., 420., 24.)).child(side_chips_demo()))

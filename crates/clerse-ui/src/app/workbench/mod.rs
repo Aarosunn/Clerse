@@ -40,6 +40,7 @@ use crate::chat::splash::{Splash, SplashPhase};
 use crate::chat::stream::Stream;
 use crate::chat::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
+use crate::state::shells::ShellAnswer;
 use crate::state::{Mode, Model, View};
 pub(crate) use about::{AboutEdit, AboutEnd};
 
@@ -176,6 +177,9 @@ pub struct Workbench {
     /// The cursor's mark shows while the last move was j / k (ux.html `.msel`): a click on a
     /// message or a turn the selection followed moves the cursor without one.
     pub(crate) cursor_shown: bool,
+    /// The selection that comes next was made by a click on a window: what was clicked is in view
+    /// already, so its text stays where it is.
+    pub(crate) clicked: bool,
     pub(crate) drag: Option<Point<Pixels>>,
     /// A free window grabbed by its tab: its id and the last pointer position.
     pub(crate) win_drag: Option<(WinId, Point<Pixels>)>,
@@ -261,6 +265,8 @@ pub struct Workbench {
     pub(crate) note_timer: Option<Task<()>>,
     /// The thumbnails of the composer's picture chips (`chat::thumbs`).
     pub(crate) thumbs: Vec<crate::chat::thumbs::Thumb>,
+    /// The pictures of the messages on screen (`chat::pictures`).
+    pub(crate) pictures: Entity<crate::chat::pictures::SentPictures>,
     /// The pending `@word` files ask (`ask_files_soon`): one at a time, replaced per change.
     pub(crate) files_timer: Option<Task<()>>,
     /// The window of a new empty note: its editor takes the keyboard when it appears.
@@ -284,6 +290,8 @@ pub struct Workbench {
     pub(crate) expanded: Option<crate::canvas::expand::Expand>,
     /// `--fixture canvas-expanded`: expand the selected chat on the first canvas frame.
     pub(crate) expand_on_open: bool,
+    /// `--fixture canvas-agent-tabs`: the first chat's agents and their list open then.
+    pub(crate) sides_on_open: bool,
     /// The view before the agents and shells lists and windows (`popups::slide`).
     pub(crate) side_view: Option<crate::popups::Slide>,
     /// The row of tabs of each open agents or shells window.
@@ -315,6 +323,7 @@ impl Workbench {
             cx,
         );
         this.cursor = cursor;
+        this.controls.set_accounts(&crate::fixtures::accounts());
         this.fixture_stats = super::stats::FrameStats::from_env();
         if this.fixture_stats.is_some() {
             this._tasks.push(cx.spawn_in(window, async move |wb, cx| {
@@ -474,6 +483,11 @@ impl Workbench {
             t.model_key("enter", false, w, cx);
         })
         .detach();
+        let pictures = cx.new(|_| crate::chat::pictures::SentPictures::default());
+        cx.subscribe(&pictures, |t, _, _: &crate::chat::pictures::Wanted, cx| {
+            t.sync_pictures(cx)
+        })
+        .detach();
         // Derive on notify, before the frame: a derive inside `render` notifies the cached
         // window views mid-draw, which gpui marks but schedules no frame for, so a turn's end
         // stayed unpainted until the next input. Notifies made during a draw do not reach
@@ -515,6 +529,7 @@ impl Workbench {
             hidden: HashSet::new(),
             cursor: None,
             cursor_shown: false,
+            clicked: false,
             drag: None,
             win_drag: None,
             win_hold: None,
@@ -563,6 +578,7 @@ impl Workbench {
             note_saves: Default::default(),
             note_timer: None,
             thumbs: vec![],
+            pictures,
             files_timer: None,
             focus_note: None,
             btw: Default::default(),
@@ -578,6 +594,7 @@ impl Workbench {
             side_rows: HashMap::new(),
             side_opened: None,
             expand_on_open: false,
+            sides_on_open: false,
             fixture_stats: None,
         }
     }
@@ -991,6 +1008,7 @@ impl Render for Workbench {
             .children(menu)
             .children(adding.then(|| self.add_project_overlay(win_h)))
             .children(help.then(|| self.help_overlay(cx)))
+            .children(self.shell_ask_overlay(win_h, cx))
             .children(splash)
             .children(fade)
             .children(hold_cursor)

@@ -1497,6 +1497,7 @@ mod tests {
                 json!({"node_id": 10}),
                 Call::ShellList { node_id: 10 },
             ),
+            ("shell.running", json!({}), Call::ShellRunning {}),
             (
                 "shell.output",
                 json!({"shell_id": 3, "from": 7}),
@@ -1613,7 +1614,15 @@ mod tests {
         // A newer daemon may say more.
         let v = json!({"version": "0.3.0", "protocol": 3, "since": "later"});
         let v: DaemonVersion = serde_json::from_value(v).unwrap();
-        assert_eq!((v.version.as_str(), v.protocol, v.turns), ("0.3.0", 3, 0));
+        assert_eq!((v.version.as_str(), v.protocol), ("0.3.0", 3));
+        assert!(!v.work.any());
+        // What runs stands beside the version.
+        let v = json!({"version": "0.2.0", "protocol": 2,
+            "turns": 1, "asides": 0, "descriptions": 0, "shells": 0, "agents": 2});
+        let read: DaemonVersion = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!((read.work.turns, read.work.agents), (1, 2));
+        assert!(read.work.any());
+        assert_eq!(serde_json::to_value(read).unwrap(), v);
     }
 
     #[test]
@@ -1630,16 +1639,20 @@ mod tests {
             project_id: 1,
             chat_id: 10,
             parent_node_id: 11,
+            parent_agent_id: None,
             tool_call_id: "toolu_1".into(),
             child_node_id: None,
             description: "Read files".into(),
             agent_type: None,
             model: None,
+            account_id: None,
+            effort: None,
             status: AgentStatus::Running,
             stuck: None,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],
+            answer: None,
             started_at: 1000,
             ended_at: None,
         };
@@ -1664,9 +1677,13 @@ mod tests {
 
         let ev = Event::AgentUpdated {
             agent: Agent {
+                parent_agent_id: Some(2),
                 child_node_id: Some(40),
+                answer: Some("Two files, no notes".into()),
                 agent_type: Some("general-purpose".into()),
                 model: Some("claude-haiku-5-5".into()),
+                account_id: Some(2),
+                effort: Some("low".into()),
                 status: AgentStatus::Done,
                 tool_call_count: 2,
                 recent_tools: vec!["Read a.txt".into(), "Glob *".into()],
@@ -1684,6 +1701,8 @@ mod tests {
         let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
         assert_eq!(v["event"], "agent_updated");
         assert_eq!(v["agent"]["child_node_id"], 40);
+        assert_eq!(v["agent"]["parent_agent_id"], 2);
+        assert_eq!(v["agent"]["answer"], "Two files, no notes");
         assert_eq!(v["agent"]["status"], "done");
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
     }

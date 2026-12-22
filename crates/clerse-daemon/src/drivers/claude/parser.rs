@@ -169,7 +169,27 @@ pub(crate) struct AskLine {
     pub requires_user_interaction: bool,
     /// The CLI's id of the agent that asks; `None` for the reply itself.
     pub agent_id: Option<String>,
+    /// What else the request says, by the names it has there.
+    pub unknown: Vec<(String, Value)>,
 }
+
+/// The parts of a `can_use_tool` that [`AskLine`] has or that say nothing about what is asked: the
+/// tool's name once more, what Claude would remember for an "always" (Clerse has its own rules), of
+/// which sort its reason is, and that it offers the Auto mode.
+const ASK_PARTS: &[&str] = &[
+    "subtype",
+    "tool_use_id",
+    "tool_name",
+    "display_name",
+    "input",
+    "description",
+    "decision_reason",
+    "decision_reason_type",
+    "permission_suggestions",
+    "auto_mode_offered",
+    "requires_user_interaction",
+    "agent_id",
+];
 
 /// The CLI's texts for a `--resume` / `--resume-session-at` it cannot satisfy: the session is gone,
 /// or the uuid is not in it (recorded: `gone.ndjson`, `gone_uuid.ndjson`).
@@ -537,6 +557,10 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                         .as_bool()
                         .unwrap_or(false),
                     agent_id: s(&r["agent_id"]).filter(|a| !a.is_empty()),
+                    unknown: (r.as_object().into_iter().flatten())
+                        .filter(|(name, v)| !v.is_null() && !ASK_PARTS.contains(&name.as_str()))
+                        .map(|(name, v)| (name.clone(), v.clone()))
+                        .collect(),
                 }));
             } else {
                 out.push(CliEvent::OtherControl { request_id });
@@ -1218,6 +1242,28 @@ mod tests {
         };
         assert_eq!(agent(l(r#","agent_id":"a9c""#)).as_deref(), Some("a9c"));
         assert_eq!(agent(l("")), None);
+        // What a newer CLI says beside that is kept by its name.
+        let unknown = |l: String| match parse_line(&l).pop() {
+            Some(CliEvent::CanUseTool(a)) => a.unknown,
+            other => panic!("{other:?}"),
+        };
+        let more = r#","blocked_path":"/etc/x","permission_suggestions":[],"later":null,
+            "decision_reason_type":"subcommandResults","auto_mode_offered":true"#
+            .replace('\n', "");
+        assert_eq!(
+            unknown(l(&more)),
+            [("blocked_path".to_owned(), "/etc/x".into())]
+        );
+        for recorded in ["ask", "deny"] {
+            let path = format!(
+                "{}/../../dev/fixtures/claude/{recorded}.ndjson",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let text = std::fs::read_to_string(path).unwrap();
+            let asks = text.lines().filter(|l| l.contains(r#""can_use_tool""#));
+            let asks: Vec<_> = asks.map(|l| unknown(l.to_owned())).collect();
+            assert_eq!(asks, [vec![]], "{recorded}");
+        }
     }
 
     #[test]

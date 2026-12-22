@@ -13,7 +13,7 @@ use crate::drivers::event::{
     AgentLine, Said, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
     TaskNotificationLine, TaskProgressLine, TaskStartedLine, ToolEnd, ToolStart,
 };
-use crate::errors::{internal, not_found};
+use crate::errors::{bad_request, internal, not_found};
 use crate::execution::reply;
 use crate::execution::start::root_of;
 use clerse_protocol::{
@@ -23,9 +23,11 @@ use clerse_protocol::{
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 const MAX_RECENT_TOOLS: usize = 3;
-const MAX_TOOL_LABEL_CHARS: usize = 120;
+const MAX_LINE_CHARS: usize = 120;
 
 /// The agents a turn started, and those in the background that earlier turns of its session did.
 /// It goes with the session: while that is parked, the pool has it.
@@ -39,6 +41,35 @@ pub(crate) struct TurnAgents {
     by_native: HashMap<String, String>,
     /// The calls whose agents are over with their turn: later lines about them change nothing.
     over: HashSet<String>,
+    counted: Counted,
+}
+
+/// How many of a process's agents run, as counted in [`App::agents_running`]. Taken out of it when
+/// dropped: nobody waits for what no process runs.
+#[derive(Default)]
+struct Counted {
+    all: Arc<AtomicU32>,
+    mine: u32,
+}
+
+impl Counted {
+    fn set(&mut self, all: &Arc<AtomicU32>, n: u32) {
+        all.fetch_add(n, Ordering::SeqCst); // first, so that nobody sees too few
+        let was = std::mem::replace(
+            self,
+            Self {
+                all: all.clone(),
+                mine: n,
+            },
+        );
+        drop(was);
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.all.fetch_sub(self.mine, Ordering::SeqCst);
+    }
 }
 
 struct Entry {
@@ -171,7 +202,10 @@ fn finish(reply: &mut Node, status: AgentStatus, error: Option<&str>) {
 
 impl Entry {
     /// Stores `agent`, the entry's as it is now, and its chat.
-    fn write(&mut self, app: &App, agent: Agent) -> DbResult<Agent> {
+    fn write(&mut self, app: &App, mut agent: Agent) -> DbResult<Agent> {
+        agent.answer = (self.chat.as_ref())
+            .filter(|_| agent.status != AgentStatus::Running)
+            .and_then(|chat| last_words(&chat.reply.content));
         if agent.id != 0 && self.filed_under != agent.parent_node_id {
             app.store.refile_agent(agent.id, agent.parent_node_id)?;
         }
@@ -294,18 +328,40 @@ pub(crate) fn format_tool_label(name: &str, input: &Value, project_root: Option<
         Some(a) if !a.is_empty() => format!("{name} {a}"),
         _ => name.to_owned(),
     };
-    let single_line: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    short_line(&raw)
+}
+
+/// `s` on one line, cut to [`MAX_LINE_CHARS`].
+fn short_line(s: &str) -> String {
+    let single_line: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut chars = single_line.chars();
-    let prefix: String = chars.by_ref().take(MAX_TOOL_LABEL_CHARS).collect();
+    let prefix: String = chars.by_ref().take(MAX_LINE_CHARS).collect();
     if chars.next().is_some() {
         let trimmed: String = prefix
             .chars()
-            .take(MAX_TOOL_LABEL_CHARS.saturating_sub(1))
+            .take(MAX_LINE_CHARS.saturating_sub(1))
             .collect();
         format!("{}…", trimmed.trim_end())
     } else {
         prefix
     }
+}
+
+/// The first line of the last an agent said: of its words after its last tool call, or of those
+/// before that call when none came after it.
+fn last_words(reply: &NodeContent) -> Option<String> {
+    let mut rest = reply.text.as_str();
+    let cuts = (reply.tools.iter().rev()).filter_map(|t| t.text_offset);
+    for at in cuts.map(|at| at as usize).chain([0]) {
+        let Some((before, said)) = rest.split_at_checked(at) else {
+            continue;
+        };
+        if let Some(line) = said.lines().find(|l| !l.trim().is_empty()) {
+            return Some(short_line(line));
+        }
+        rest = before;
+    }
+    None
 }
 
 impl TurnAgents {
@@ -316,6 +372,7 @@ impl TurnAgents {
             by_call: HashMap::new(),
             by_native: HashMap::new(),
             over: HashSet::new(),
+            counted: Counted::default(),
         }
     }
 
@@ -361,16 +418,20 @@ impl TurnAgents {
                     project_id: self.project_id,
                     chat_id: 0,
                     parent_node_id: self.node_id,
+                    parent_agent_id: None, // the store's too
                     tool_call_id: tool_use_id.to_owned(),
                     child_node_id: None,
                     description: String::new(),
                     agent_type: None,
                     model: None,
+                    account_id: None,
+                    effort: None,
                     status: AgentStatus::Running,
                     stuck: None,
                     tool_call_count: 0,
                     recent_tools: Vec::new(),
                     steps: Vec::new(),
+                    answer: None, // `Entry::write` reads it from its chat
                     started_at: now_ms,
                     ended_at: None,
                 },
@@ -854,6 +915,10 @@ impl TurnAgents {
         let Some(agent) = changed else {
             return;
         };
+        let running = (self.by_call.values())
+            .filter(|e| e.agent.status == AgentStatus::Running)
+            .count();
+        self.counted.set(&app.agents_running, running as u32);
         let Some(e) = self.by_call.get_mut(&agent.tool_call_id) else {
             return;
         };
@@ -936,6 +1001,17 @@ pub(crate) fn settle(app: &App, node_id: NodeId, status: AgentStatus) {
     }
 }
 
+/// Err for a node of an agent's own chat: it has its one task from the chat that started it, and
+/// takes no order from a client, least of all a wider mode (ADR 0031). It can be stopped, and read.
+pub(crate) fn refuse_agents_chat(node: &Node) -> Result<(), RpcError> {
+    match node.content.agent_id {
+        Some(_) => Err(bad_request(
+            "this chat belongs to an agent: it cannot be changed",
+        )),
+        None => Ok(()),
+    }
+}
+
 /// `agent.list`: every agent of `node_id`'s chat, oldest first.
 pub(crate) fn list(app: &App, node_id: NodeId) -> Result<Vec<Agent>, RpcError> {
     let root = root_of(app, node_id)?;
@@ -958,6 +1034,30 @@ mod tests {
     use super::*;
     use crate::data::store::Store;
     use clerse_protocol::{NodeStatus, Role, TaskStatus};
+
+    #[test]
+    fn an_agents_answer_is_the_first_line_of_its_last_words() {
+        let said = |text: &str, calls: &[u32]| {
+            last_words(&NodeContent {
+                text: text.into(),
+                tools: (calls.iter())
+                    .map(|&at| ToolCall {
+                        text_offset: Some(at),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+        };
+        let is = |s: &str| Some(s.to_owned());
+        assert_eq!(said("Let me see.\n\nThree.\nMore", &[4, 11]), is("Three."));
+        assert_eq!(said("One.\n\nTwo.", &[]), is("One."));
+        // It ended on a call: what it said before that.
+        assert_eq!(said("Let me see.\n\nWriting", &[11, 20, 20]), is("Writing"));
+        assert_eq!(said(" \n", &[0]), None);
+        let long = said(&"word ".repeat(100), &[]).unwrap();
+        assert!(long.chars().count() <= MAX_LINE_CHARS && long.ends_with('…'));
+    }
     use serde_json::json;
 
     fn turn() -> TurnAgents {

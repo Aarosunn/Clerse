@@ -12,9 +12,9 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use clerse_protocol::{
-    Author, Driver, EndReason, FileChange, FilePatch, Node, NodeId, NodeStatus, PermissionOutcome,
-    PermissionRequest, PlanTask, ProjectId, Role, SectionLayout, SectionTile, TaskStatus, ToolCall,
-    ToolKind, WindowKind,
+    Author, Driver, EndReason, FIRST_ACCOUNT, FileChange, FilePatch, Node, NodeId, NodeStatus,
+    PermissionOutcome, PermissionRequest, PlanTask, ProjectId, Role, SectionLayout, SectionTile,
+    TaskStatus, ToolCall, ToolKind, WindowKind,
 };
 use serde_json::Value;
 
@@ -50,6 +50,8 @@ pub struct UiState {
     /// Plan cards the user dismissed, by the reply that carries the list. ponytail: a newer list
     /// lives in a newer reply, so it shows again; per-chat memory if that annoys.
     pub plan_hidden: BTreeSet<NodeId>,
+    /// Edit requests whose card shows all of the change, by request id.
+    pub asks_open: BTreeSet<String>,
     /// Free windows dragged now (pinned files, a parked chat's branches): top-left in canvas px, by
     /// window id. In memory only (a branch's spot is saved, a pinned file stays here); a zoom reset
     /// clears it.
@@ -1208,6 +1210,7 @@ pub(crate) fn attempts_of(nodes: &[Node], first: NodeId) -> Vec<NodeId> {
     }
 }
 
+mod ask;
 mod attachment;
 mod attempts;
 mod context;
@@ -1215,9 +1218,11 @@ mod docked;
 mod format;
 mod items;
 mod parse_cache;
+mod shells;
 mod sides;
 mod tool_rows;
 mod windows;
+pub(crate) use ask::*;
 pub(crate) use attachment::*;
 use attempts::AttemptGroups;
 pub use attempts::FLIP_REFUSED;
@@ -1229,9 +1234,12 @@ pub use format::*;
 pub(crate) use items::*;
 pub use items::{CUT_TIP, branch_point};
 use parse_cache::{parsed, sweep_parsed};
+pub use shells::command_line;
+pub(crate) use shells::{run_time, shell_ran, shell_word};
 pub(crate) use sides::agent_text;
 pub use sides::{SideSel, Sides};
 pub(crate) use tool_rows::*;
+pub(crate) use windows::written;
 pub(crate) use windows::*;
 
 #[cfg(test)]

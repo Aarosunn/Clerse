@@ -41,38 +41,38 @@ ui_unknown() {
   { echo "drive: \"$1\" $why; the names there are:"; ui_names | sed 's/^/  /'; } >&2
 }
 
-# wait_for NAME [seconds (5)]: until it shows; past the time it fails with the names there are.
+# wait_for NAME [seconds (DRIVE_WAIT, 5)]: until it shows; past the time it fails with the names there are.
 wait_for() {
   local i
-  for i in $(seq $((${2:-5} * 20))); do ui_box "$1" >/dev/null && return 0; sleep 0.05; done
+  for i in $(seq $((${2:-${DRIVE_WAIT:-5}} * 20))); do ui_box "$1" >/dev/null && return 0; sleep 0.05; done
   ui_unknown "$1"
   return 1
 }
 
-# wait_gone NAME [seconds (5)]: until it does not show any more.
+# wait_gone NAME [seconds (DRIVE_WAIT, 5)]: until it does not show any more.
 wait_gone() {
   local i rc
-  for i in $(seq $((${2:-5} * 20))); do
+  for i in $(seq $((${2:-${DRIVE_WAIT:-5}} * 20))); do
     rc=0; ui_box "$1" >/dev/null || rc=$?
     [ "$rc" != 1 ] || return 0
     sleep 0.05
   done
-  echo "drive: \"$1\" still shows after ${2:-5} s" >&2
+  echo "drive: \"$1\" still shows after ${2:-${DRIVE_WAIT:-5}} s" >&2
   return 1
 }
 
-# wait_ui <jq filter> [seconds (5)]: until the filter holds for the map.
+# wait_ui <jq filter> [seconds (DRIVE_WAIT, 5)]: until the filter holds for the map.
 wait_ui() {
   local i
-  for i in $(seq $((${2:-5} * 20))); do ui_is "$1" && return 0; sleep 0.05; done
-  echo "drive: not so after ${2:-5} s: $1; there is: $(ui_jq -c '{view, moving, zoom, windows}')" >&2
+  for i in $(seq $((${2:-${DRIVE_WAIT:-5}} * 20))); do ui_is "$1" && return 0; sleep 0.05; done
+  echo "drive: not so after ${2:-${DRIVE_WAIT:-5}} s: $1; there is: $(ui_jq -c '{view, moving, zoom, windows}')" >&2
   return 1
 }
 
-# wait_still [seconds (10)]: until no glide or fade runs and what is on the canvas has kept its place for 0.3 s.
+# wait_still [seconds (DRIVE_STILL, 10)]: until no glide or fade runs and what is on the canvas has kept its place for 0.3 s.
 wait_still() {
   local i was='' now same=0
-  for i in $(seq $((${1:-10} * 10))); do
+  for i in $(seq $((${1:-${DRIVE_STILL:-10}} * 10))); do
     now=$(ui_jq -c 'select(.moving | not)
       | [.view, .zoom, [.marks[] | select(.path | test("^(chat-section|win)-")) | [.x, .y, .w, .h]]]' 2>/dev/null)
     if [ -n "$now" ] && [ "$now" = "$was" ]; then same=$((same + 1)); else same=0; fi
@@ -80,7 +80,7 @@ wait_still() {
     was=$now
     sleep 0.1
   done
-  echo "drive: the canvas did not come to rest in ${1:-10} s" >&2
+  echo "drive: the canvas did not come to rest in ${1:-${DRIVE_STILL:-10}} s" >&2
   return 1
 }
 
@@ -93,7 +93,7 @@ at() {
     '{ printf "%d %d\n", $1 + $3 * fx + dx, $2 + $4 * fy + dy }' <<<"$box"
 }
 
-# wait_rest NAME [seconds (10)]: until it shows, no glide or fade runs and it has kept its place for 0.2 s.
+# wait_rest NAME [seconds (DRIVE_STILL, 10)]: until it shows, no glide or fade runs and it has kept its place for 0.2 s.
 # An app that is behind (a loaded machine) also looks at rest: after a gesture or a key, wait for what it must change.
 wait_rest() {
   local i was='' now same=0

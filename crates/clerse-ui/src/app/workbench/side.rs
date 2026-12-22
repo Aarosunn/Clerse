@@ -3,7 +3,7 @@
 //! stands is its section's layout. Taking a tab or the window away is one undo step of both.
 //! Artifact: `agTabs`, `agOpen`, `agFold`, `agClose`.
 
-use clerse_protocol::{NodeId, SectionLayout};
+use clerse_protocol::{Call, NodeId, SectionLayout};
 use clerse_theme::components::TabRowHit;
 
 use super::*;
@@ -22,20 +22,53 @@ impl Workbench {
         self.scene.windows.iter().find(|w| w.id == id)?.side.key()
     }
 
-    /// `--fixture canvas-agent-tabs`: the first chat's agents, a tab each, and their list (the
-    /// opening fit comes after it, so the canvas has not made room for it); `full`: the chat in
-    /// full screen, its list one click on the chip away.
-    pub fn show_sides(&mut self, full: bool, cx: &mut Context<Self>) {
-        let key = SideKey {
-            kind: SideKind::Agents,
-            owner: 1,
-        };
+    /// `--fixture canvas-agent-tabs`: the first chat's agents, a tab each, and their list; `full`:
+    /// the chat in full screen, its list one click on the chip away. On the first canvas frame, as
+    /// [`Self::show_expanded`]: the canvas makes room for what opens from the camera it has.
+    pub fn show_sides(&mut self, full: bool) {
         if full {
             self.show_expanded();
         } else {
-            self.open_all_sides(key, cx);
-            self.toggle_side_list(key, cx);
+            self.sides_on_open = true;
         }
+    }
+
+    /// `--fixture canvas-shell-tabs`: the first chat's shells, a tab each with its output, and their
+    /// list; `ask`: the question before the branch of the two that run goes.
+    pub fn show_shells(&mut self, ask: bool, cx: &mut Context<Self>) {
+        let key = SideKey {
+            kind: SideKind::Shells,
+            owner: 1,
+        };
+        self.open_all_sides(key, cx);
+        self.toggle_side_list(key, cx);
+        self.with_shells(cx, |m| {
+            if ask {
+                let shells = vec![1, 2];
+                m.shell_ask = Some(crate::state::shells::ShellAsk { shells, back: true });
+            }
+            crate::fixtures::shells::write_output(m)
+        });
+    }
+
+    /// The first canvas frame of `--fixture canvas-agent-tabs`. It opens after this frame, which is
+    /// being drawn.
+    pub(crate) fn sides_opened(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.sides_on_open) {
+            return;
+        }
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            let key = SideKey {
+                kind: SideKind::Agents,
+                owner: 1,
+            };
+            this.update(cx, |t, cx| {
+                t.open_all_sides(key, cx);
+                t.toggle_side_list(key, cx);
+            })
+            .ok();
+        });
     }
 
     /// The windows of every tab that is open, the hidden ones too: each keeps its scroll.
@@ -80,6 +113,15 @@ impl Workbench {
             SideHit::Tab(TabRowHit::Hold(at)) => {
                 self.select_side(key, cx);
                 self.carry_side(key, at, cx);
+            }
+            SideHit::Stop => {
+                if let Some(id) = self
+                    .live_ref()
+                    .and_then(|l| l.ui.sides.get(key))
+                    .map(|t| t.shown)
+                {
+                    self.stop_shell(id, cx);
+                }
             }
             SideHit::Dash => self.side_step(key, |s| s.minimise(key), cx),
             SideHit::Close => self.side_step(key, |s| s.close(key), cx),
@@ -136,6 +178,17 @@ impl Workbench {
         cx.notify();
     }
 
+    /// The agent that tool use `t` of the reply `node` started, a chat's reply or an agent's, and
+    /// the list it is in: its window is the one of whoever shows the reply.
+    pub(crate) fn agent_of_tool(&self, node: NodeId, t: usize) -> Option<(SideKey, SideId)> {
+        let l = self.live_ref()?;
+        let call = l.model.message(node)?.content.tools.get(t)?;
+        let id = l.model.agent_of_call(node, &call.id)?.id;
+        let mut lists = l.sides.iter().filter(|(k, _)| k.kind == SideKind::Agents);
+        let (key, _) = lists.find(|(_, list)| list.iter().any(|e| e.id == id))?;
+        Some((*key, id))
+    }
+
     /// Row `tab` of list `key`: it has a tab at the end of its owner's window, shown and selected;
     /// one that is there already is lit. Full screen ends first; the list stays.
     pub(crate) fn open_side(&mut self, key: SideKey, tab: SideId, cx: &mut Context<Self>) {
@@ -152,6 +205,9 @@ impl Workbench {
             .unwrap_or_default();
         l.model.status = match opened {
             Opened::Already => format!("{name} is shown already"),
+            _ if key.kind == SideKind::Shells => {
+                format!("{name}: its output, as it comes. Closing it does not stop it")
+            }
             _ => format!("{name}: {what}"),
         };
         self.select_side(key, cx);
@@ -256,6 +312,9 @@ impl Workbench {
         let said = match (&name, minimised) {
             (Some(n), true) => format!("{n} minimised: the list opens it again (u undoes)"),
             (Some(n), false) => format!("{n} closed: the list opens it again (u undoes)"),
+            (None, true) if key.kind == SideKind::Shells => {
+                format!("{many} window minimised: its list opens it again where it was (u undoes)")
+            }
             (None, true) => format!(
                 "{many} window minimised into the {many} chip: its list opens it again where it was (u undoes)"
             ),
@@ -281,6 +340,54 @@ impl Workbench {
         l.model.status = said;
         l.dirty = true;
         cx.notify();
+    }
+
+    /// The user ends shell `id`. No undo step: what it did cannot be taken back.
+    pub(crate) fn stop_shell(&mut self, id: SideId, cx: &mut Context<Self>) {
+        self.with_shells(cx, |m| m.stop_shell(id));
+    }
+
+    /// The model is told how shell `id` ended.
+    pub(crate) fn tell_shell(&mut self, id: SideId, cx: &mut Context<Self>) {
+        self.with_shells(cx, |m| m.tell_shell(id));
+    }
+
+    pub(crate) fn with_shells(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut crate::state::Model) -> Vec<Call>,
+    ) {
+        if let Some(l) = self.live_mut() {
+            let calls = f(&mut l.model);
+            l.send_all(calls);
+            l.dirty = true;
+            cx.notify();
+        }
+    }
+
+    /// Once a second: the output of the shells whose tab shows is read on, and the running times
+    /// that are not drawn by themselves are drawn again. Nothing is derived for a time.
+    pub(crate) fn tick_shells(&mut self, cx: &mut Context<Self>) {
+        let shown: Vec<SideId> = (self.scene.windows.iter())
+            .filter_map(|w| w.side.head.as_ref())
+            .filter(|h| h.key.kind == SideKind::Shells)
+            .map(|h| h.shown)
+            .collect();
+        let listed = (self.side_list_owner()).is_some_and(|k| k.kind == SideKind::Shells);
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let calls = l.model.shells_read(&shown);
+        let running = !calls.is_empty();
+        if running {
+            l.send_all(calls);
+        }
+        if l.model.wants_running_shells() {
+            l.send_all(vec![Call::ShellRunning {}]);
+        }
+        if running || listed {
+            cx.notify();
+        }
     }
 
     /// Window `owner` was cleared, and with it all that its agents and shells were started for:
@@ -313,7 +420,7 @@ impl Workbench {
         };
         let known = |id: SideId| match step.key.kind {
             SideKind::Agents => l.model.agent(id).is_some(),
-            SideKind::Shells => false,
+            SideKind::Shells => l.model.shell(id).is_some(),
         };
         if back {
             l.ui.sides.undo(step, known);

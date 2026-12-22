@@ -7,7 +7,8 @@ use clerse_theme::components::ComposerHit;
 use gpui::{Context, KeyDownEvent, Window};
 
 use super::slash::{self, Native, Outcome};
-use crate::app::ui_state::{AttachRow, LEFT, Menu, UiAction, popover_key};
+use crate::app::picker::Own;
+use crate::app::ui_state::{AttachRow, Hit, Menu, UiAction, popover_key};
 use crate::app::workbench::{Source, Workbench};
 use crate::canvas::scene::{Body, Composer, WinId};
 use crate::state::{Mode, View};
@@ -129,21 +130,23 @@ impl Workbench {
             }
             return;
         };
-        if let Some((win, model)) = self.composer_now() {
-            let a = self.controls.hit(h, win, &model);
+        if let Some((win, own)) = self.composer_now() {
+            let a = self.controls.hit(h, win, own);
             self.ui_action(a, window, cx);
         }
     }
 
     /// ctrl-m / ctrl-u: open (or close) a popover on the composer that is showing.
     pub(crate) fn open_menu(&mut self, m: Menu, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((win, model)) = self.composer_now() else {
+        let Some((win, own)) = self.composer_now() else {
             return;
         };
-        let a = match m {
-            Menu::Model => self.controls.toggle_model(win, &model),
-            Menu::Attach | Menu::Context => UiAction::Toggle(m, win, 0),
+        let h = match m {
+            Menu::Model => Hit::Model,
+            Menu::Attach => Hit::Attach,
+            Menu::Context => Hit::Context,
         };
+        let a = self.controls.hit(h, win, own);
         if m == Menu::Context {
             self.fetch_context(win);
         }
@@ -251,6 +254,14 @@ impl Workbench {
     pub fn show_plus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_composer(window, cx);
         self.open_menu(Menu::Attach, window, cx);
+    }
+
+    /// `--fixture picker-accounts`: the model picker open, its second account shown.
+    pub fn show_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_composer(window, cx);
+        self.open_menu(Menu::Model, window, cx);
+        let second = clerse_theme::components::PickAt::Account(1);
+        self.ui_action(UiAction::PickRow(second), window, cx);
     }
 
     /// `--fixture canvas-mention`: the composer has the keys and `@` typed, and the daemon's
@@ -410,10 +421,10 @@ impl Workbench {
             }
             Native::Model => self.open_menu(Menu::Model, window, cx),
             Native::Effort => {
-                if let Some((win, _)) = self.composer_now() {
-                    // The picker with its effort column selected, on the chat's level.
-                    let at = LEFT + self.controls.effort_row(win);
-                    self.ui_action(UiAction::Toggle(Menu::Model, win, at), window, cx);
+                if let Some((win, own)) = self.composer_now() {
+                    // The picker with the cursor on the chat's level.
+                    let levels = true;
+                    self.ui_action(UiAction::TogglePicker { win, own, levels }, window, cx);
                 }
             }
             Native::Context => self.open_menu(Menu::Context, window, cx),
@@ -430,20 +441,44 @@ impl Workbench {
         }
     }
 
+    /// The permission modes of the account that window `win`'s next turn runs on.
+    pub(crate) fn has_bypass(&self, win: WinId) -> bool {
+        let Some(l) = self.live_ref() else {
+            return true;
+        };
+        let account = (self.controls.options(l.line_in(win)).account_id)
+            .unwrap_or_else(|| self.own(win, "").account);
+        super::mode::has_bypass(&l.model.accounts, account)
+    }
+
     /// Ask the daemon (`chat.set_mode`, named by the shown chain's tip: the daemon resolves the
     /// window) for the mode after the stored one of window `win`'s daemon window.
     /// Nothing changes here: the pill shows the new mode when the daemon's answer and its
     /// `chat_mode_updated` event arrive.
     pub(crate) fn step_mode(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
+        let bypass = self.has_bypass(win);
         self.with_live(window, cx, |l| {
-            if let Some(&dw) = l.daemon_window.get(&win) {
-                let mode = super::mode::next(l.model.permission_mode(dw.head));
+            if let Some(&dw) = l.daemon_window.get(&win)
+                && let Some(mode) = super::mode::next(l.model.permission_mode(dw.head), bypass)
+            {
                 l.send_all(vec![Call::ChatSetMode {
                     node_id: dw.tip,
                     mode,
                 }]);
             }
         });
+    }
+
+    /// Line `line` moved to another account: if that has no Bypass and the chat is in it, the chat
+    /// goes to Auto now, before its next turn.
+    fn leave_bypass(&mut self, line: WinId, window: &mut Window, cx: &mut Context<Self>) {
+        let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
+        let mode = self
+            .live_ref()
+            .and_then(|l| Some(l.model.permission_mode(l.daemon_window.get(&win)?.head)));
+        if mode == Some(clerse_protocol::PermissionMode::Bypass) && !self.has_bypass(win) {
+            self.step_mode(win, window, cx);
+        }
     }
 
     /// Opening the context panel: if the daemon's snapshot for this thread's last finished reply
@@ -478,17 +513,29 @@ impl Workbench {
         }
     }
 
-    /// The full composer on screen: its line and the scene's model label.
-    pub(crate) fn composer_now(&self) -> Option<(WinId, String)> {
+    /// The full composer on screen: its line, and what that runs on while nothing was picked.
+    pub(crate) fn composer_now(&self) -> Option<(WinId, Own)> {
         let win = self.composer_win?;
         let at = self.live_ref().map_or(win, |l| l.win_of_line(win));
-        let composer = match &self.scene.windows.iter().find(|w| w.id == at)?.body {
-            Body::Thread { composer, .. } => composer.clone(),
-            _ => return None,
-        };
-        match composer {
-            Composer::Full { model, .. } => Some((win, model)),
-            Composer::Compact { .. } | Composer::Absent => None,
+        match &self.scene.windows.iter().find(|w| w.id == at)?.body {
+            Body::Thread {
+                composer: Composer::Full { model, .. },
+                ..
+            } => Some((win, self.own(at, model))),
+            _ => None,
+        }
+    }
+
+    /// What the line shown in window `win` runs on while nothing was picked: the account of its last
+    /// message, and `label`, its composer's in the scene.
+    pub(crate) fn own(&self, win: WinId, label: &str) -> Own {
+        let account = self.live_ref().and_then(|l| {
+            let tip = l.model.index_of(l.daemon_window.get(&win)?.tip)?;
+            Some(l.model.nodes[tip].account_id)
+        });
+        Own {
+            account: account.unwrap_or(clerse_protocol::FIRST_ACCOUNT),
+            label: label.to_string(),
         }
     }
 
@@ -500,6 +547,7 @@ impl Workbench {
                 l.model.view != View::Menu
                     && matches!(l.model.mode, Mode::Normal | Mode::Insert)
                     && !l.model.help
+                    && l.model.shell_ask.is_none()
             }
             None => true,
         }
@@ -509,25 +557,28 @@ impl Workbench {
     /// the input if it had them. Sends nothing.
     pub fn ui_action(&mut self, a: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         // An attach row closes the menu, then does its thing.
-        let pick = self.controls.attach_pick(a);
+        let pick = self.controls.attach_pick(&a);
         let a = if pick.is_some() { UiAction::Close } else { a };
         let was_open = self.controls.open.is_some();
         if !was_open {
-            if matches!(a, UiAction::Toggle(..)) && !self.can_open_popover() {
+            if matches!(a, UiAction::Toggle(..) | UiAction::TogglePicker { .. })
+                && !self.can_open_popover()
+            {
                 return;
             }
             self.refocus_input = self.input.read(cx).focus.is_focused(window);
         }
-        let prev_model = match self.controls.open {
-            Some((Menu::Model, w)) => Some((w, self.controls.options(w))),
-            _ => None,
-        };
+        let before =
+            (self.controls.picking()).map(|(w, own)| (w, own.clone(), self.controls.now(w, own)));
         self.controls.apply(a);
-        if let Some((w, old_opts)) = prev_model
-            && self.controls.options(w) != old_opts
-            && !self.window_is_empty(w)
-        {
-            self.controls.set_cache_reset(w, true);
+        if let Some((w, own, before)) = before {
+            let now = self.controls.now(w, &own);
+            if now != before && !self.window_is_empty(w) {
+                self.controls.set_cache_reset(w, true);
+            }
+            if now.account != before.account {
+                self.leave_bypass(w, window, cx);
+            }
         }
         let open = self.controls.open.is_some();
         if open && !was_open {

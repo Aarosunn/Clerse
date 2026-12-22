@@ -70,8 +70,16 @@ by `dev/scripts/tools/perf-gate.sh`):
   element had at the hover, so it could float over nothing until the pointer moved.
 - `src/window.rs`: `use_asset` draws every view again that asked for the asset while it loaded, not
   only the first; the others were drawn by chance in 0.2.2, whenever they moved.
+- `src/platform/blade/blade_atlas.rs`: a removed texture takes its waiting uploads with it, and is destroyed
+  (`free_removed`, called by `blade_renderer.rs`) only when the GPU has finished the last frame that shows it. In
+  0.2.2 an image dropped (`App::drop_image`) before its upload made the next frame panic, and one dropped while a
+  frame with it was on the GPU could hang the GPU, and with it the app. `Window::drop_image` (`src/window.rs`)
+  also asks for a draw, because a window that is not dirty presents its last scene again after input, and
+  that scene may name the texture. Cached views are kept: whoever drops an image a view shows notifies the view.
 - `src/color.rs` and the three shader files: `pattern_dots`, a background of round dots, so that
   the canvas's grid is one quad (macOS and Windows not compiled here).
+- `src/scene.rs`, `Path::moved`: a path cut into triangles once is painted at another place without lyon
+  (the theme's `shapes::kept`).
 - `src/draw_counters.rs` (new), `Window::draw_counters`: how many views were rendered or reused,
   elements laid out, lines shaped and primitives painted since the window opened.
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text) and

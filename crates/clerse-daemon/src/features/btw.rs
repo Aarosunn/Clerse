@@ -11,6 +11,7 @@ use crate::errors::{bad_request, internal, not_found};
 use crate::execution::history::Replay;
 use crate::execution::start::{check_model, check_prompt, task_list_id};
 use crate::execution::turn::per_turn_cost;
+use crate::features::agents::refuse_agents_chat;
 use crate::features::{accounts, mode, usage};
 use clerse_protocol::{
     AccountId, Aside, AsideId, Driver, EndReason, ErrorCode, Event, FIRST_ACCOUNT, Node,
@@ -41,6 +42,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no node {node_id}")))?;
     crate::execution::start::not_hidden(app, node_id)?;
+    refuse_agents_chat(&node)?;
     let project = app
         .store
         .get_project(node.project_id)
@@ -70,6 +72,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     // Take a slot (a mutex, not `busy`: a btw never waits for a turn).
     let cancel = Arc::new(Notify::new());
     let mut running = app.asides.lock().unwrap_or_else(|e| e.into_inner());
+    app.not_stopping()?;
     if running.len() >= MAX_RUNNING {
         return Err(RpcError::new(
             ErrorCode::Busy,
@@ -197,6 +200,7 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
         .map_err(internal)?
         .flatten()
         .ok_or_else(|| bad_request("the btw's chat node is gone"))?;
+    refuse_agents_chat(&node)?;
     let mut chain = app.store.ancestors(node.id).map_err(internal)?;
     chain.push(node);
     let epoch = chain.last().expect("pushed").content.session_epoch;
@@ -614,6 +618,7 @@ impl Attempt<'_> {
                 | DriverEvent::ResumeAt(_)
                 | DriverEvent::ToolOutput { .. }
                 | DriverEvent::AskGone(_)
+                | DriverEvent::YesNotSaid { .. }
                 | DriverEvent::Warning(_)
                 | DriverEvent::Background(_)
                 | DriverEvent::OwnTurn { .. }
@@ -851,7 +856,13 @@ impl Run {
         if a.status == NodeStatus::Error {
             a.content.error = Some(error.unwrap_or_else(|| "side question failed".into()));
         }
-        save_running(&self.app, a);
+        if let Err(e) = self.app.store.save_aside(a) {
+            eprintln!("clerse-daemon: could not save aside {}: {e}", a.id);
+            a.status = NodeStatus::Error;
+            a.content.end = Some(EndReason::NotSaved);
+            a.content.error = Some(self.app.store.why_unsaved(&e));
+            save_running(&self.app, a); // so that it reads as ended until it can be written
+        }
         self.app
             .emit(a.project_id, Event::AsideUpdated { aside: a.clone() });
     }

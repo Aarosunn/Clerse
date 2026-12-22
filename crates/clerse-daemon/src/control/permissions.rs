@@ -19,13 +19,18 @@ use clerse_protocol::{
     RpcError, ToolKind,
 };
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::mpsc::error::SendError;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// How often a pending request's timer reads the wall clock.
 const CLOCK_CHECK: Duration = Duration::from_secs(1);
+
+/// Requests of one session that may wait for the user at once: each is a card and a timer. More than
+/// a user can read, and more than many agents at work have together.
+const MAX_OPEN: usize = 100;
 
 /// What the bridge tells the turn that owns the node, so the turn writes it onto the `ToolCall`
 /// itself (the turn rewrites all of `content_json` on every save; the bridge must not write it).
@@ -67,11 +72,17 @@ pub(crate) enum No {
     PutOff,
     /// Nobody answered before the deadline.
     TimedOut,
+    /// Not asked: [`MAX_OPEN`] others wait.
+    TooMany,
 }
 
 impl Verdict {
     pub(crate) fn ask(&self) -> AskId {
         self.ask
+    }
+
+    pub(crate) fn is_yes(&self) -> bool {
+        matches!(self.say, Say::Allow { .. })
     }
 
     pub(crate) fn into_say(self) -> Say {
@@ -102,7 +113,21 @@ pub(crate) struct Asks {
     app: Arc<App>,
     tx: UnboundedSender<Decided>,
     rx: UnboundedReceiver<Decided>,
+    /// All of them, answered or not: a yes can turn out later not to have been said.
+    asked: HashMap<AskId, Asked>,
 }
+
+/// What a request was about.
+#[derive(Clone)]
+struct Asked {
+    project_id: ProjectId,
+    /// The reply it was asked in. Its answer can come when another one runs.
+    node_id: NodeId,
+    tool_use_id: Option<String>,
+}
+
+/// Why a request ends with its session.
+const ENDED: &str = "its process has ended";
 
 impl Asks {
     pub(crate) fn new(app: &Arc<App>) -> Self {
@@ -111,10 +136,17 @@ impl Asks {
             app: app.clone(),
             tx,
             rx,
+            asked: HashMap::new(),
         }
     }
 
-    pub(crate) fn ask(&self, project_id: ProjectId, node_id: NodeId, ask: Ask) {
+    pub(crate) fn ask(&mut self, project_id: ProjectId, node_id: NodeId, ask: Ask) {
+        let asked = Asked {
+            project_id,
+            node_id,
+            tool_use_id: ask.tool_use_id.clone(),
+        };
+        self.asked.insert(ask.id, asked);
         on_request(&self.app, project_id, node_id, self.tx.clone(), ask);
     }
 
@@ -123,16 +155,50 @@ impl Asks {
         self.rx.recv().await
     }
 
-    /// The turn is over: what was decided for it and not taken yet. Its open requests are dropped,
-    /// `why` says it to the clients. Those of agents that work on stay, decided or not.
-    pub(crate) fn turn_over(&mut self, why: &str) -> Vec<Decided> {
+    /// The turn is over: what was decided for its calls and not taken yet. There is no turn any more
+    /// to say a yes in. Its open requests are dropped, `why` says it to the clients. Those of agents
+    /// that work on stay, decided or not.
+    pub(crate) fn turn_over(&mut self, why: &str) -> Vec<PermUpdate> {
         self.drop_open(why, |p| !p.outlives);
         let decided: Vec<_> = std::iter::from_fn(|| self.rx.try_recv().ok()).collect();
         let (stay, over): (Vec<_>, _) = decided.into_iter().partition(|d| d.outlives);
         for d in stay {
             let _ = self.tx.send(d); // to whoever has the session then
         }
-        over
+        let mut updates = vec![];
+        for d in over {
+            updates.extend(d.update);
+            if let Some(yes) = d.verdict.filter(Verdict::is_yes) {
+                let late = self.yes_not_said(yes.ask, false, "the turn was over");
+                updates.extend(late.map(|(_, update)| update));
+            }
+        }
+        updates
+    }
+
+    /// The CLI never heard the yes to `ask`, which was told as allowed: says to the clients, and to
+    /// the list of what was decided, what came of it instead. `told_no`: the CLI heard a no; else it
+    /// heard nothing. Returns the same for the call the ask was about, with the reply it was asked
+    /// in; not if that call was asked about again since: then it already says how that stands.
+    pub(crate) fn yes_not_said(
+        &self,
+        ask: AskId,
+        told_no: bool,
+        why: &str,
+    ) -> Option<(NodeId, PermUpdate)> {
+        let asked = self.asked.get(&ask)?;
+        eprintln!(
+            "clerse-daemon: warn: node {}: a yes was not said: {why}",
+            asked.node_id
+        );
+        let outcome = match told_no {
+            true => PermissionOutcome::Denied,
+            false => PermissionOutcome::Cancelled,
+        };
+        let update = not_said(&self.app, ask, asked, outcome, why)?;
+        let again = (self.asked.iter())
+            .any(|(other, a)| *other > ask && a.tool_use_id.as_ref() == Some(&update.tool_use_id));
+        (!again).then_some((asked.node_id, update))
     }
 
     fn drop_open(&self, why: &str, which: impl Fn(&Pending) -> bool) {
@@ -147,7 +213,14 @@ impl Asks {
 
 impl Drop for Asks {
     fn drop(&mut self) {
-        self.drop_open("its process has ended", |_| true);
+        self.drop_open(ENDED, |_| true);
+        self.rx.close(); // from here on `resolve` sees that nobody hears it
+        while let Ok(decided) = self.rx.try_recv() {
+            if let Some(yes) = decided.verdict.filter(Verdict::is_yes) {
+                // The call was marked with the session's end.
+                let _ = self.yes_not_said(yes.ask, false, ENDED);
+            }
+        }
     }
 }
 
@@ -203,12 +276,17 @@ pub fn inbox(app: &App, since: i64) -> Result<Inbox, RpcError> {
         .store
         .resolved_permissions(since, 200)
         .map_err(internal)?;
+    // Newest first: of two answers to one request the later one holds ([`Asks::yes_not_said`]).
+    let mut seen = HashSet::new();
     let decided = rows
         .into_iter()
         .filter_map(|(q, r)| {
             let Ok(Event::ControlRequest(request)) = serde_json::from_str(&q) else {
                 return None;
             };
+            if !seen.insert(request.request_id.clone()) {
+                return None;
+            }
             let Ok(Event::PermissionResolved {
                 reason,
                 outcome: Some(outcome),
@@ -350,11 +428,6 @@ pub(crate) fn on_request(
             resolved_at: now,
             message: None,
         });
-        let _ = turn.send(Decided {
-            update,
-            verdict: Some(verdict),
-            outlives: ask.outlives,
-        });
         app.emit(
             project_id,
             Event::PermissionResolved {
@@ -367,7 +440,17 @@ pub(crate) fn on_request(
                 message: None,
             },
         );
+        let _ = turn.send(Decided {
+            update,
+            verdict: Some(verdict),
+            outlives: ask.outlives,
+        });
         return;
+    }
+
+    let of_this = |p: &&Pending| p.turn.same_channel(&turn);
+    if app.perms.lock().pending.values().filter(of_this).count() >= MAX_OPEN {
+        return refuse(app, project_id, public_id, &turn, ask);
     }
 
     let secs = timeout_secs(
@@ -414,6 +497,45 @@ pub(crate) fn on_request(
         if wait_for_deadline(deadline_ms, now_ms, open).await {
             on_timeout_expired(&timer_app, node_id, &public_id);
         }
+    });
+}
+
+/// No to a request that gets no card: too many of its session wait.
+fn refuse(
+    app: &App,
+    project_id: ProjectId,
+    request_id: String,
+    turn: &UnboundedSender<Decided>,
+    ask: Ask,
+) {
+    let now = now_ms();
+    let outcome = PermissionOutcome::Denied;
+    let update = (ask.tool_use_id.clone()).map(|tool_use_id| PermUpdate {
+        tool_use_id,
+        outcome,
+        resolved_at: now,
+        message: None,
+    });
+    app.emit(
+        project_id,
+        Event::PermissionResolved {
+            request_id,
+            allowed: false,
+            reason: format!("{MAX_OPEN} requests of this chat already wait"),
+            tool_use_id: ask.tool_use_id,
+            outcome: Some(outcome),
+            resolved_at: Some(now),
+            message: None,
+        },
+    );
+    let verdict = Verdict {
+        ask: ask.id,
+        say: Say::Deny(No::TooMany),
+    };
+    let _ = turn.send(Decided {
+        update,
+        verdict: Some(verdict),
+        outlives: ask.outlives,
     });
 }
 
@@ -599,33 +721,43 @@ fn resolve(
     } else {
         (None, Some(verdict))
     };
-    // Err: the turn is over; its end-of-turn sweep already marked the tool cancelled, and there is
-    // nobody left to tell.
-    let _ = p.turn.send(Decided {
-        update,
-        verdict,
-        outlives: p.outlives,
-    });
-    let out = match withheld {
-        None => Resolved::Sent,
-        Some(verdict) => Resolved::Withheld {
-            turn: p.turn,
-            verdict,
-        },
-    };
+    // Before the session hears it: if the CLI cannot be told, that is said after this
+    // ([`Asks::yes_not_said`]), and the last one holds.
     app.emit(
         p.req.project_id,
         Event::PermissionResolved {
             request_id: request_id.into(),
             allowed,
             reason,
-            tool_use_id: p.req.tool_use_id,
+            tool_use_id: p.req.tool_use_id.clone(),
             outcome: Some(outcome),
             resolved_at: Some(now),
             message,
         },
     );
-    out
+    let decided = Decided {
+        update,
+        verdict,
+        outlives: p.outlives,
+    };
+    if let Err(SendError(lost)) = p.turn.send(decided)
+        && lost.verdict.is_some_and(|v| v.is_yes())
+    {
+        // The session is over, and has marked the call itself.
+        let asked = Asked {
+            project_id: p.req.project_id,
+            node_id: p.req.node_id,
+            tool_use_id: p.req.tool_use_id,
+        };
+        let _ = not_said(app, p.ask, &asked, PermissionOutcome::Cancelled, ENDED);
+    }
+    match withheld {
+        None => Resolved::Sent,
+        Some(verdict) => Resolved::Withheld {
+            turn: p.turn,
+            verdict,
+        },
+    }
 }
 
 /// Store "allow always" for what `req` asked and tell every client, unless a rule already
@@ -713,6 +845,35 @@ pub(crate) fn withdraw(app: &App, ask: AskId) {
         outlives: p.outlives,
     });
     tell_cancelled(app, p.req, "no longer asked");
+}
+
+/// Says that the yes to `ask` came to `outcome` instead. Returns the same for the call it was about.
+fn not_said(
+    app: &App,
+    ask: AskId,
+    asked: &Asked,
+    outcome: PermissionOutcome,
+    why: &str,
+) -> Option<PermUpdate> {
+    let now = now_ms();
+    app.emit(
+        asked.project_id,
+        Event::PermissionResolved {
+            request_id: public_id(asked.node_id, ask),
+            allowed: false,
+            reason: why.into(),
+            tool_use_id: asked.tool_use_id.clone(),
+            outcome: Some(outcome),
+            resolved_at: Some(now),
+            message: None,
+        },
+    );
+    (asked.tool_use_id.clone()).map(|tool_use_id| PermUpdate {
+        tool_use_id,
+        outcome,
+        resolved_at: now,
+        message: None,
+    })
 }
 
 fn tell_cancelled(app: &App, req: PermissionRequest, reason: &str) {
@@ -882,6 +1043,34 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_flood_of_requests_is_refused_past_a_limit() {
+        let (_dir, app, pid, _root, asst) = test_app();
+        let (tx, mut turn) = unbounded_channel();
+        let ask = |n: usize| bash_ask(&n.to_string(), PermissionMode::Auto);
+        for n in 0..10_000 {
+            on_request(&app, pid, asst, tx.clone(), ask(n));
+        }
+        assert_eq!(app.perms.pending().len(), MAX_OPEN);
+        let mut refused = 0;
+        while let Ok(decided) = turn.try_recv() {
+            assert_eq!(decided.update.unwrap().outcome, PermissionOutcome::Denied);
+            let say = decided.verdict.unwrap().into_say();
+            assert_eq!(say, Say::Deny(No::TooMany));
+            refused += 1;
+        }
+        assert_eq!(refused, 10_000 - MAX_OPEN);
+
+        // Another chat is not held up, and a place that is free again is used.
+        let first = app.perms.pending()[0].request_id.clone();
+        let (other, _turn) = unbounded_channel();
+        on_request(&app, pid, asst, other, ask(10_000));
+        assert_eq!(app.perms.pending().len(), MAX_OPEN + 1);
+        respond(&app, &first, Decision::Deny, None, None).unwrap();
+        on_request(&app, pid, asst, tx, ask(10_001));
+        assert_eq!(app.perms.pending().len(), MAX_OPEN + 1);
+    }
+
     /// In either mode a `control_request` the CLI sends goes through the permission bridge, never
     /// answered by the daemon for the user.
     #[tokio::test]
@@ -1039,7 +1228,7 @@ mod tests {
     async fn an_agents_request_outlives_the_turn_and_ends_with_the_session() {
         let (_dir, app, pid, _root, asst) = test_app();
         let mut asks = Asks::new(&app);
-        let ask = |request: &str, outlives| {
+        let mut ask = |request: &str, outlives| {
             let ask = Ask {
                 outlives,
                 ..bash_ask(request, PermissionMode::Auto)
@@ -1064,7 +1253,13 @@ mod tests {
         assert!(of("tu_agent's second").is_some());
         let decided = asks.decided().await.unwrap();
         assert!(decided.verdict.is_some(), "still to be said to the CLI");
+        // The session is over before anybody takes this one: it was never said.
+        let second = of("tu_agent's second").unwrap();
+        respond(&app, &second, Decision::Allow, None, None).unwrap();
         drop(asks);
         assert!(app.perms.pending().is_empty());
+        let decided = inbox(&app, 0).unwrap().decided;
+        let ids: Vec<_> = decided.iter().map(|d| &d.request.request_id).collect();
+        assert_eq!(ids, [&answered]);
     }
 }

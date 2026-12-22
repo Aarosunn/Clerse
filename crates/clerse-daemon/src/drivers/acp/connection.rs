@@ -183,7 +183,7 @@ impl Connection {
         }
         let (method, params) = open.request(options);
         let limits = &self.shared.link.limits;
-        let (slot, messages) = inbox(limits.queue);
+        let (slot, messages) = inbox(limits);
         let mut events = SessionEvents {
             session_id: String::new(),
             messages,
@@ -385,6 +385,7 @@ impl Peer for Shared {
     }
 
     async fn receive(self: &Arc<Self>, line: &[u8]) {
+        self.link.reads(line.len());
         self.take_in(parse_line(line)).await;
     }
 

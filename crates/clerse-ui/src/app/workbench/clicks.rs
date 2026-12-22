@@ -1,5 +1,6 @@
 //! Clicks: rail, drawer, crumb, windows, attachments and the buttons under items.
 
+use crate::state::side_windows::{SideKey, SideKind};
 use clerse_theme::motion::FLASH_TOOL_MS;
 
 use super::*;
@@ -268,6 +269,7 @@ impl Workbench {
                 if let Some(n) = last.and_then(|c| l.node_of_item.get(&c).copied()) {
                     l.model.select(Some(n));
                     l.dirty = true;
+                    self.clicked = true;
                     cx.notify();
                 }
             }
@@ -282,8 +284,8 @@ impl Workbench {
     }
 
     /// Window `w` follows its tail again: the selection followed a turn that just started onto
-    /// its reply. Stopped, as for any turn, by the user scrolling the window or by the next
-    /// `scroll_to` (j/k, a click on a message).
+    /// its reply. Stopped, as for any turn, by the user scrolling the window or by a `scroll_to`
+    /// (j/k, a jump) that leaves its end.
     pub(crate) fn follow_tail(&mut self, w: WinId, cx: &mut Context<Self>) {
         if let Some(e) = self.windows.get(&w) {
             e.update(cx, |t, _| t.follow_tail = true);
@@ -491,6 +493,7 @@ impl Workbench {
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
             WinEvent::Mode(id) => self.step_mode(id, window, cx),
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
+            WinEvent::AskMore(id, i) => self.show_all_of_ask(id, i, cx),
             WinEvent::Answer(id, i, k) => self.click_answer(id, i, k, window, cx),
             WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
             WinEvent::Edit(id, i) => self.start_msg_edit(id, i, window, cx),
@@ -585,6 +588,9 @@ impl Workbench {
         if let ToolClick::Window(w) = c {
             return self.go_to_window(w, cx);
         }
+        if let ToolClick::TellShell(id) = c {
+            return self.tell_shell(id, cx);
+        }
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -644,6 +650,15 @@ impl Workbench {
         if let ToolClick::Open(t) = c
             && canvas
         {
+            let call = (l.model.message(node)).and_then(|n| n.content.tools.get(t));
+            let shell = call.and_then(|c| l.model.shell_of_call(node, &c.id));
+            if let Some(id) = shell.map(|s| s.id) {
+                let (kind, owner) = (SideKind::Shells, win as NodeId);
+                return self.open_side(SideKey { kind, owner }, id, cx);
+            }
+            if let Some((key, agent)) = self.agent_of_tool(node, t) {
+                return self.open_side(key, agent, cx);
+            }
             self.open_tool(node, t, cx);
             return self.flash_window(FlashAt::Tool(node, t), FLASH_TOOL_MS, cx);
         }
@@ -731,6 +746,25 @@ impl Workbench {
             return;
         }
         self.model_key(key, false, window, cx);
+    }
+
+    /// The request card at (`win`, `item`) shows all of its change, until it is answered. The window
+    /// stays where it is: at its end, the click would take the user past what they opened.
+    fn show_all_of_ask(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let Some(id) = l.request_of_item.get(&(win, item)).cloned() else {
+            return;
+        };
+        let waits = |id: &String| l.model.permissions.iter().any(|p| p.request_id == *id);
+        l.ui.asks_open.retain(waits);
+        l.ui.asks_open.insert(id);
+        l.dirty = true;
+        if let Some(w) = self.windows.get(&win) {
+            w.update(cx, |t, _| t.follow_tail = false);
+        }
+        cx.notify();
     }
 
     /// A click on answer `k` of the question the reply at (`win`, `item`) left. The message goes

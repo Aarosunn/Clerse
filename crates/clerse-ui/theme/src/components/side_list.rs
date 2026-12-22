@@ -89,14 +89,20 @@ pub fn side_chip(c: SideChip, on_click: RingHandler) -> AnyElement {
 /// One row of the list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SideRow {
+    /// How many steps it is set in: it was started by the last row above it with one less.
+    pub depth: usize,
     pub mark: SideMark,
     pub name: SharedString,
+    /// The name is a command.
+    pub mono: bool,
     /// Whose it is, and what its tooltip says.
     pub icon: Option<(Icon, SharedString)>,
     /// What it does, why it stands still, or how it ended.
     pub now: SharedString,
     /// "8 tools \u{b7} 12m".
     pub nums: SharedString,
+    /// It has a button that stops it.
+    pub stop: bool,
     /// Its tab is the shown one of the open window.
     pub on: bool,
 }
@@ -105,6 +111,7 @@ pub struct SideRow {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SideListHit {
     Row(usize),
+    Stop(usize),
     All,
     Close,
 }
@@ -169,8 +176,10 @@ pub fn side_list(
             .child(text(TYPE_META, TEXT_PLACEHOLDER).child(words.note))
             .children(all)
     });
-    let list =
-        (rows.into_iter().enumerate()).map(|(i, r)| list_row(i, r, hit(SideListHit::Row(i))));
+    let list = (rows.into_iter().enumerate()).map(|(i, r)| {
+        let (open, stop) = (hit(SideListHit::Row(i)), hit(SideListHit::Stop(i)));
+        list_row(i, r, open, stop)
+    });
     div()
         .flex()
         .flex_col()
@@ -209,11 +218,17 @@ pub fn side_list(
         ))
 }
 
-/// How far a row's lines under its name are set in: under the name, past the mark.
+/// How far a row's lines under its name are set in: under the name, past the mark. Also one step
+/// of [`SideRow::depth`]: its mark stands under the name of the one that started it.
 const ROW_INSET: f32 = SIDE_MARK + ROW_GAP;
 const ROW_GAP: f32 = 7.;
 
-fn list_row(i: usize, r: SideRow, open: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
+fn list_row(
+    i: usize,
+    r: SideRow,
+    open: impl Fn(&mut Window, &mut App) + 'static,
+    stop: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
     let one_line = |d: Div| {
         d.min_w_0()
             .overflow_hidden()
@@ -228,14 +243,34 @@ fn list_row(i: usize, r: SideRow, open: impl Fn(&mut Window, &mut App) + 'static
             .child(icon(i, u(14.), color(SIDE_NOTE)))
             .tooltip(text_tip(tip))
     });
+    let ink = match r.mark {
+        _ if quiet => SIDE_NOTE,
+        m if r.mono && m.hot() => SIDE_HOT_TEXT,
+        _ => TEXT,
+    };
+    let name = match r.mono {
+        true => (mono(TYPE_LABEL, ink).font_weight(WEIGHT_MEDIUM)).line_height(u(SHELL_LIST_LINE)),
+        false => text_w(VIEWS_ROW_TEXT, ink, WEIGHT_SEMIBOLD),
+    };
+    let stop = r.stop.then(|| {
+        quiet_button(format!("side-stop-{i}"), "Stop", SIDE_NOTE)
+            .mt(u(-2.))
+            .mr(u(-4.))
+            .on_click(move |_, w, cx| {
+                cx.stop_propagation();
+                stop(w, cx)
+            })
+    });
+    let lines = div().flex_1().min_w_0().flex().flex_col().gap(u(2.));
     div()
         .id(("side-row", i))
         .debug_selector(move || format!("side-row-{i}"))
         .flex()
         .flex_none()
-        .flex_col()
-        .gap(u(2.))
-        .px(u(8.))
+        .items_start()
+        .gap(u(8.))
+        .pl(u(8. + r.depth as f32 * ROW_INSET))
+        .pr(u(8.))
         .py(u(7.))
         .rounded(u(8.))
         .cursor_pointer()
@@ -243,37 +278,34 @@ fn list_row(i: usize, r: SideRow, open: impl Fn(&mut Window, &mut App) + 'static
         .when(!r.on, |d| d.hover(|s| s.bg(color(SIDE_ROW_HOVER))))
         .on_click(move |_, w, cx| open(w, cx))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(u(ROW_GAP))
-                .child(side_mark(r.mark, false))
+            lines
                 .child(
-                    one_line(text_w(
-                        VIEWS_ROW_TEXT,
-                        if quiet { SIDE_NOTE } else { TEXT },
-                        WEIGHT_SEMIBOLD,
-                    ))
-                    .flex_1()
-                    .child(r.name),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(u(ROW_GAP))
+                        .child(side_mark(r.mark, false))
+                        .child(one_line(name).flex_1().child(r.name))
+                        .children(whose),
                 )
-                .children(whose),
+                .children((!r.now.is_empty()).then(|| {
+                    let ink = if r.mark.hot() {
+                        SIDE_HOT_TEXT
+                    } else {
+                        SIDE_NOTE
+                    };
+                    one_line(text(TYPE_LABEL, ink))
+                        .when(r.mono, |d| d.line_height(u(SHELL_LIST_LINE)))
+                        .pl(u(ROW_INSET))
+                        .child(r.now)
+                }))
+                .children((!r.nums.is_empty()).then(|| {
+                    text(TYPE_META, TEXT_PLACEHOLDER)
+                        .pl(u(ROW_INSET))
+                        .child(r.nums)
+                })),
         )
-        .children((!r.now.is_empty()).then(|| {
-            let ink = if r.mark.hot() {
-                SIDE_HOT_TEXT
-            } else {
-                SIDE_NOTE
-            };
-            one_line(text(TYPE_LABEL, ink))
-                .pl(u(ROW_INSET))
-                .child(r.now)
-        }))
-        .child(
-            text(TYPE_META, TEXT_PLACEHOLDER)
-                .pl(u(ROW_INSET))
-                .child(r.nums),
-        )
+        .children(stop)
         .into_any_element()
 }
 

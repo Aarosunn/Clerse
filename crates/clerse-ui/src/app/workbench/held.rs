@@ -152,7 +152,7 @@ impl Workbench {
             .nodes
             .iter()
             .filter(|n| {
-                n.role == clerse_protocol::Role::User
+                crate::derive::written(n)
                     && n.status != clerse_protocol::NodeStatus::Draft
                     && !n.content.text.trim().is_empty()
                     && l.win_of_node.get(&n.id) == Some(&key)

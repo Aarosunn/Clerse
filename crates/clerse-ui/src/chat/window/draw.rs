@@ -112,6 +112,8 @@ impl ThreadWindow {
         // Rendered inside the canvas zoom scope; the window's own scale applies below.
         self.ensure_note(window, cx);
         self.ensure_about(cx);
+        // First the clock: all below is drawn for this moment.
+        self.step_mark();
         self.sync_new_chat_box(cx);
         self.composer_drawn = self.composer_view_drawn(cx);
         if self.me.is_none() {
@@ -136,15 +138,17 @@ impl ThreadWindow {
         }
         // A change played out before it shows (`hold`): draw every frame. Its end is timed from
         // when it started (`arm_hold`, called by the workbench), not from here.
-        self.step_mark();
         if self.holding() {
             window.request_animation_frame();
         }
 
+        self.follow_tail |= self.at_tail.take();
         // Follow the tail: applied during this frame's layout, so no frame lags behind.
-        if self.follow_tail {
+        // To a card's start the list scrolls itself (`thread_list`).
+        if self.follow_tail && self.first_card().is_none() {
             self.scroll.scroll_to_bottom();
         }
+        self.read_output();
         if !cx.has_active_drag() && self.dropping {
             self.dropping = false;
         }
@@ -179,8 +183,7 @@ impl ThreadWindow {
             // propagation (gpui div.rs:2417), so stop it here, above the body. The body has
             // already scrolled (bubble phase), so back at the bottom re-arms follow-tail.
             .on_scroll_wheel(cx.listener(|t, _, _, cx| {
-                let max = t.scroll.max_offset().height;
-                t.follow_tail = near_end(t.scroll.offset().y, max, px(FOLLOW_SLACK));
+                t.user_scrolled(t.scroll.offset().y);
                 cx.stop_propagation();
             }))
             .on_mouse_down(MouseButton::Left, self.emit_down(WinEvent::Select(id)));
@@ -366,9 +369,9 @@ impl ThreadWindow {
                 });
             }
         }
-        if let Some(mode) = w.mode.filter(|_| look.is_some_and(|l| l.mode_pill)) {
+        if let Some((mode, driver)) = w.mode.filter(|_| look.is_some_and(|l| l.mode_pill)) {
             frame = frame.mode_pill(
-                crate::chat::mode::pill(mode),
+                crate::chat::mode::pill(mode, driver, self.has_bypass),
                 self.emit_ring(WinEvent::Mode(id)),
             );
         }

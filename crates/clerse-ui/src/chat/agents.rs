@@ -39,6 +39,11 @@ impl Book {
         self.chats.values().flatten().find(|a| a.id == id)
     }
 
+    /// The agent that the call `call` of the reply `node` started.
+    pub fn of_call(&self, node: NodeId, call: &str) -> Option<&Agent> {
+        (self.chats.values().flatten()).find(|a| a.parent_node_id == node && a.tool_call_id == call)
+    }
+
     /// A lost socket: every shown chat is read again.
     pub fn forget_asked(&mut self) {
         self.asked.clear();
@@ -98,16 +103,20 @@ mod tests {
             project_id: 1,
             chat_id: 1,
             parent_node_id: 2,
+            parent_agent_id: None,
             tool_call_id: id.into(),
             child_node_id: None,
             description: format!("task {id}"),
             agent_type: None,
             model: Some("claude-haiku".into()),
+            account_id: None,
+            effort: None,
             status,
             stuck: None,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],
+            answer: None,
             started_at,
             ended_at: None,
         }

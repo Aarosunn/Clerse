@@ -37,7 +37,7 @@ reads() { # reads <name> <regex>: the text drawn in what shows of <name>
 chip=agents-chip-$chat0
 wait_for "$chip" || fail "agents: no chip in the chat's head"
 wait_still
-until_ok 10 reads "$chip" '1 done' || fail "agents: the chip does not count one finished agent; it reads: $read_text"
+until_ok $patience reads "$chip" '1 done' || fail "agents: the chip does not count one finished agent; it reads: $read_text"
 click_on "$chip"
 wait_for side-row-0 || fail "agents: the chip did not open the list"
 wait_still
@@ -46,7 +46,7 @@ shot agents-list                                   # the list on the chat's left
 click_on side-row-0
 agent_win() { ui_jq -r '.windows[] | select(.kind == "Agent") | .mark'; }
 one_agent_win() { [ "$(agent_win | wc -l)" = 1 ]; }
-until_ok 5 one_agent_win || fail "agents: the row did not open one window: $(ui_jq -c .windows)"
+until_ok $patience one_agent_win || fail "agents: the row did not open one window: $(ui_jq -c .windows)"
 wait_still
 agent_id=$(agents_of | jq '.[0].id')
 aw=$(agent_win)
@@ -56,15 +56,15 @@ stored=$(q agent.nodes "{\"agent_id\":$agent_id}")
 rows_drawn() { [ "$(ui_names "^$aw/(msg|reply)-[0-9]+-[0-9]+\$" | wc -l)" -ge "$(jq length <<<"$stored")" ]; }
 [ "$(jq length <<<"$stored")" -ge 2 ] || fail "agents: the daemon has no conversation of the agent: $stored"
 jq -e '.[0].content.text | startswith("First create one task")' <<<"$stored" >/dev/null || fail "agents: its first message is not its task: $stored"
-until_ok 5 rows_drawn || fail "agents: the window does not show the agent's messages: $(ui_names "^$aw/")"
-until_ok 10 reads "$aw" 'create one task' || fail "agents: the window does not show the task; it reads: $read_text"
-reads "$aw" 'a\.txt.*' || fail "agents: the window does not show what the agent read; it reads: $read_text"
+until_ok $patience rows_drawn || fail "agents: the window does not show the agent's messages: $(ui_names "^$aw/")"
+until_ok $patience reads "$aw" 'create one task' || fail "agents: the window does not show the task; it reads: $read_text"
+until_ok $patience reads "$aw" 'a\.txt.*' || fail "agents: the window does not show what the agent read; it reads: $read_text"
 shot agent-window                                  # the agent's conversation beside the chat
 click_on side-close
 wait_gone side-panel || fail "agents: the x did not close the list"
 click_on "$aw/win-close-frame-${aw#win-}"
 no_agent_win() { [ -z "$(agent_win)" ]; }
-until_ok 5 no_agent_win || fail "agents: the x did not close the agent's window: $(ui_jq -c .windows)"
+until_ok $patience no_agent_win || fail "agents: the x did not close the agent's window: $(ui_jq -c .windows)"
 wait_still
 full_screen "$chat0" || fail "the chat's arrows did not expand it"
 shot agents-closed                                 # only the chat again, in full screen
@@ -97,7 +97,7 @@ wait_still
 shot retried                                       # the same window, the new turn in the old one's place
 count=$(list | jq length)
 q turn.restore "{\"node_id\":$agents_id}" >/dev/null
-until_ok 5 stands "$agents_id" || fail "attempts: turn.restore did not bring the first turn back"
+until_ok $patience stands "$agents_id" || fail "attempts: turn.restore did not bring the first turn back"
 park
 wait_still
 shot first-attempt                                 # the first turn's answer again
@@ -118,10 +118,10 @@ wait_for "$hide" || fail "hide: no buttons under the reply with the pointer on i
 sleep 0.4
 shot reply-hover                                   # copy / hide / edit under the reply's text
 click_on "$hide"
-until_ok 5 hidden_are '["All 3 tasks"]' || fail "hide: the reply's hide button did not mark it hidden; hidden: $(hidden_replies)"
+until_ok $patience hidden_are '["All 3 tasks"]' || fail "hide: the reply's hide button did not mark it hidden; hidden: $(hidden_replies)"
 wait_for "$w0/hidden-reply-${reply##*-}" || fail "hide: the window does not show the reply as one line"
 wait_still
 shot reply-hidden                                  # the reply is one line now
 undo_until hidden_are '[]' || fail "hide: u did not show the reply again; hidden: $(hidden_replies)"
 shown_again() { [ "$(height_of "$reply")" -ge "$full_height" ]; }
-until_ok 5 shown_again || fail "hide: the reply is not drawn whole again"
+until_ok $patience shown_again || fail "hide: the reply is not drawn whole again"

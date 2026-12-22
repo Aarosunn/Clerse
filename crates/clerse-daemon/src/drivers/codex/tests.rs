@@ -1,11 +1,13 @@
 //! The pure layers on real recordings (`dev/fixtures/codex/`), on broken input, and against the
 //! pinned schema. The process side is in `process_tests.rs`.
 
+use super::asks::present;
 use super::connection::{AskNumber, Message, Routed};
 use super::translate::{
     Ask, AskKind, Event, FailureKind, ToolEnd, ToolOutcome, ToolStart, Translator, TurnEnd, usage,
 };
 use super::wire::*;
+use crate::drivers::event::AskId;
 use crate::drivers::rpc::message;
 use clerse_protocol::{EndReason, ToolKind};
 use serde_json::{Map, Value, json};
@@ -864,9 +866,10 @@ fn an_ask_that_hides_something_can_only_be_denied() {
             true,
             json!({ "command": "ls", "kind": null, "environmentId": "local" }),
         ),
+        // Elsewhere: the card says where.
         (
             command,
-            false,
+            true,
             json!({ "command": "ls", "environmentId": "elsewhere" }),
         ),
         // Nothing in the ask says what the input is.
@@ -967,6 +970,151 @@ fn an_ask_that_hides_something_can_only_be_denied() {
         assert_eq!(request.result(&Answer::Allow).is_some(), allow, "{fields}");
         assert!(request.result(&Answer::Deny).is_some(), "{fields}");
     }
+}
+
+/// A part of an ask that we do not know is on its card by name, and no rule covers it.
+#[test]
+fn a_part_of_an_ask_that_is_not_known_is_shown_and_allowed_once() {
+    let command = "item/commandExecution/requestApproval";
+    let edit = "item/fileChange/requestApproval";
+    let ask = |change: Value, method: &str, fields: Value| {
+        let mut params = json!({ "itemId": "e" });
+        if method == command {
+            params = json!({ "itemId": "e", "command": "ls", "cwd": "/p" });
+        }
+        (params.as_object_mut().unwrap()).extend(fields.as_object().unwrap().clone());
+        let mut file = json!({ "path": "/a", "kind": { "type": "add" }, "diff": "x\n" });
+        (file.as_object_mut().unwrap()).extend(change.as_object().unwrap().clone());
+        let item = json!({ "type": "fileChange", "id": "e", "changes": [file] });
+        let sent = [("item/started", json!({ "item": item })), (method, params)];
+        let events = feed(&mut Translator::new("t"), &sent);
+        let mut shown = present(AskId::next(), asks(&events)[0].clone(), None, "/p");
+        // How far an "always" reaches stands on the card that offers one.
+        let reach = |line: &String| line.starts_with("\"always\" covers");
+        let offered = shown.allow == clerse_protocol::Allow::Always;
+        assert_eq!(shown.details.iter().any(reach), offered);
+        shown.details.retain(|line| !reach(line));
+        (shown.allow, shown.details)
+    };
+    let not_known = |part: &str| vec![format!("Clerse does not know this part: {part}")];
+    use clerse_protocol::Allow::{Always, Once};
+    for (change, method, fields, offer, details) in [
+        (json!({}), command, json!({}), Always, vec![]),
+        (
+            json!({}),
+            command,
+            json!({ "elevated": null, "environmentId": "local", "turnId": "x" }),
+            Always,
+            vec![],
+        ),
+        (
+            json!({}),
+            command,
+            json!({ "elevated": { "user": "root" } }),
+            Once,
+            not_known(r#"elevated = {"user":"root"}"#),
+        ),
+        (
+            json!({}),
+            command,
+            json!({ "environmentId": "elsewhere" }),
+            Once,
+            vec![r#"not on this computer, but in the environment "elsewhere""#.to_owned()],
+        ),
+        (
+            json!({}),
+            command,
+            json!({ "networkApprovalContext": { "host": "h", "protocol": "tcp", "port": 22 } }),
+            Once,
+            [
+                vec!["for the command: ls".to_owned()],
+                not_known("networkApprovalContext.port = 22"),
+            ]
+            .concat(),
+        ),
+        (json!({}), edit, json!({}), Always, vec![]),
+        (
+            json!({}),
+            edit,
+            json!({ "sticky": true }),
+            Once,
+            not_known("sticky = true"),
+        ),
+        (
+            json!({ "owner": "root", "note": null }),
+            edit,
+            json!({}),
+            Once,
+            not_known(r#"/a: owner = "root""#),
+        ),
+        (
+            json!({ "kind": { "type": "add", "mode": "0755" } }),
+            edit,
+            json!({}),
+            Once,
+            not_known(r#"/a: kind.mode = "0755""#),
+        ),
+    ] {
+        let of = format!("{method} {fields} {change}");
+        assert_eq!(ask(change, method, fields), (offer, details), "{of}");
+    }
+}
+
+/// Every field of an ask in the pinned schema is read, or left out by name; the recorded asks have
+/// no other.
+#[test]
+fn no_field_of_a_real_ask_is_unknown() {
+    for (name, method, unknown) in [
+        (
+            "CommandExecutionRequestApprovalParams",
+            "item/commandExecution/requestApproval",
+            &["environmentId"][..],
+        ),
+        (
+            "FileChangeRequestApprovalParams",
+            "item/fileChange/requestApproval",
+            &[],
+        ),
+        (
+            "PermissionsRequestApprovalParams",
+            "item/permissions/requestApproval",
+            &["environmentId"],
+        ),
+        (
+            "ToolRequestUserInputParams",
+            "item/tool/requestUserInput",
+            &[],
+        ),
+        (
+            "McpServerElicitationRequestParams",
+            "mcpServer/elicitation/request",
+            // Signed by the user's device: never one we allow.
+            &["challenge", "environmentId"],
+        ),
+    ] {
+        let path = fixtures().join(format!("schema/{name}.json"));
+        let schema: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let forms = schema["oneOf"].as_array().into_iter().flatten();
+        let fields = std::iter::once(&schema)
+            .chain(forms)
+            .filter_map(|s| s["properties"].as_object());
+        let params: Map<_, _> = fields
+            .flatten()
+            .map(|(k, _)| (k.clone(), json!("x")))
+            .collect();
+        let ask = request(method, Value::Object(params));
+        let mut found: Vec<_> = ask.unknown().keys().cloned().collect();
+        found.sort();
+        assert_eq!(found, unknown, "{name}");
+    }
+    let mut recorded = 0;
+    for message in received("approvals-edit") {
+        if let Incoming::Request { request, .. } = parse(&message) {
+            assert_eq!(request.unknown(), Map::new());
+            recorded += 1;
+        }
+    }
+    assert_eq!(recorded, 2, "all that the recordings have");
 }
 
 #[test]

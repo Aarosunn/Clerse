@@ -213,10 +213,46 @@ pub fn hub_empty(message: &str, sub: Option<&str>, button: Option<AnyElement>) -
         .children(sub.map(|s| {
             text(TYPE_EMPTY_SUB, TEXT_HINT)
                 .line_height(gpui::relative(HUB_LINE_HEIGHT))
+                .whitespace_normal() // a reason can be several lines
+                .w_full()
+                .text_center()
                 .mb(u(10.))
                 .child(sh(s))
         }))
         .children(button)
+}
+
+/// What is wrong, above a Hub list that has rows: the words of [`hub_empty`] in a box, the button at
+/// its right.
+pub fn hub_notice(message: &str, sub: Option<&str>, button: Option<AnyElement>) -> Div {
+    let sh = |s: &str| SharedString::from(s.to_string());
+    let line = |size, tint, s: &str| {
+        text(size, tint)
+            .line_height(gpui::relative(HUB_LINE_HEIGHT))
+            .whitespace_normal()
+            .child(sh(s))
+    };
+    div()
+        .w_full()
+        .py(u(12.))
+        .px(u(14.))
+        .flex()
+        .items_center()
+        .gap(u(16.))
+        .rounded(u(10.))
+        .border_1()
+        .border_color(color(STATUS_RULE))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(u(2.))
+                .child(line(TYPE_BODY, TEXT, message))
+                .children(sub.map(|s| line(TYPE_EMPTY_SUB, TEXT_SECONDARY, s))),
+        )
+        .children(button.map(|b| div().flex_none().child(b)))
 }
 
 /// A one-line text that ends in an ellipsis when its cell is narrower than it.

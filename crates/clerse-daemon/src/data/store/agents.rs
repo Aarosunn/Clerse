@@ -1,8 +1,8 @@
 //! Child chats: the agents replies started (table `agents`, ADR 0026).
 
 use super::{DbResult, NODE_SELECT, Store, chat_of, enum_str, node_from_row, to_json};
-use clerse_protocol::{Agent, AgentId, AgentStatus, Node, NodeId, PlanTask};
-use rusqlite::{OptionalExtension, Row, params};
+use clerse_protocol::{AccountId, Agent, AgentId, AgentStatus, Node, NodeId, PlanTask};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -13,14 +13,18 @@ struct Info {
     description: String,
     agent_type: Option<String>,
     model: Option<String>,
+    account_id: Option<AccountId>,
+    effort: Option<String>,
     stuck: Option<String>,
     tool_call_count: u32,
     recent_tools: Vec<String>,
     steps: Vec<PlanTask>,
+    answer: Option<String>,
 }
 
 const COLUMNS: &str = "id, project_id, chat_id, parent_node_id, tool_call_id, child_node_id, \
-                       status, info_json, started_at, ended_at";
+                       status, info_json, started_at, ended_at, \
+                       (SELECT n.agent_id FROM nodes n WHERE n.id = agents.parent_node_id)";
 
 fn from_row(r: &Row) -> DbResult<Agent> {
     let status: String = r.get(6)?;
@@ -31,19 +35,64 @@ fn from_row(r: &Row) -> DbResult<Agent> {
         project_id: r.get(1)?,
         chat_id: r.get(2)?,
         parent_node_id: r.get(3)?,
+        parent_agent_id: r.get(10)?,
         tool_call_id: r.get(4)?,
         child_node_id: r.get(5)?,
         description: info.description,
         agent_type: info.agent_type,
         model: info.model,
+        account_id: info.account_id,
+        effort: info.effort,
         status: serde_json::from_value(Value::String(status)).unwrap_or(AgentStatus::Unknown),
         stuck: info.stuck,
         tool_call_count: info.tool_call_count,
         recent_tools: info.recent_tools,
         steps: info.steps,
+        answer: info.answer,
         started_at: r.get(8)?,
         ended_at: r.get(9)?,
     })
+}
+
+fn info(a: &Agent) -> String {
+    to_json(&Info {
+        description: a.description.clone(),
+        agent_type: a.agent_type.clone(),
+        model: a.model.clone(),
+        account_id: a.account_id,
+        effort: a.effort.clone(),
+        stuck: a.stuck.clone(),
+        tool_call_count: a.tool_call_count,
+        recent_tools: a.recent_tools.clone(),
+        steps: a.steps.clone(),
+        answer: a.answer.clone(),
+    })
+}
+
+/// `now`, a change that could not be written, filed where the stored `row` of the same agent is.
+fn filed(now: &Agent, row: &Agent) -> Agent {
+    Agent {
+        chat_id: row.chat_id,
+        parent_node_id: row.parent_node_id,
+        parent_agent_id: row.parent_agent_id,
+        ..now.clone()
+    }
+}
+
+/// Writes what changes of the stored agent `a`.
+pub(super) fn write_late(db: &Connection, a: &Agent) -> DbResult<()> {
+    db.execute(
+        "UPDATE agents SET child_node_id = ?2, status = ?3, info_json = ?4, ended_at = ?5
+         WHERE id = ?1",
+        params![
+            a.id,
+            a.child_node_id,
+            enum_str(&a.status),
+            info(a),
+            a.ended_at
+        ],
+    )?;
+    Ok(())
 }
 
 impl Store {
@@ -59,19 +108,12 @@ impl Store {
     }
 
     /// Stores `a` as it is now, by the tool call that started it, and returns the record. The store
-    /// gives `id` and `chat_id`, the caller's are ignored: a new one is filed under the chat its
-    /// reply is in now (`/clear` can make a branch a chat of its own while its turn runs), and
-    /// [`Store::detach_branch_to_root`] moves it. `native_id`: what its CLI calls it.
+    /// gives `id`, `chat_id` and `parent_agent_id`, the caller's are ignored: a new one is filed
+    /// under the chat its reply is in now (`/clear` can make a branch a chat of its own while its
+    /// turn runs), and [`Store::detach_branch_to_root`] moves it. `native_id`: what its CLI calls
+    /// it. A change that cannot be written is kept in memory for the next save that works, like a
+    /// node's.
     pub fn save_agent(&self, a: &Agent, native_id: Option<&str>) -> DbResult<Agent> {
-        let info = to_json(&Info {
-            description: a.description.clone(),
-            agent_type: a.agent_type.clone(),
-            model: a.model.clone(),
-            stuck: a.stuck.clone(),
-            tool_call_count: a.tool_call_count,
-            recent_tools: a.recent_tools.clone(),
-            steps: a.steps.clone(),
-        });
         let db = self.db();
         let sql = format!(
             "INSERT INTO agents (project_id, chat_id, parent_node_id, tool_call_id, child_node_id,
@@ -88,7 +130,7 @@ impl Store {
             0 => chat_of(&db, a.parent_node_id)?,
             _ => a.chat_id,
         };
-        db.query_row(
+        let saved = db.query_row(
             &sql,
             params![
                 a.project_id,
@@ -98,12 +140,26 @@ impl Store {
                 a.child_node_id,
                 native_id,
                 enum_str(&a.status),
-                info,
+                info(a),
                 a.started_at,
                 a.ended_at
             ],
             from_row,
-        )
+        );
+        match saved {
+            Ok(saved) => {
+                self.late().agents.remove(&saved.id);
+                self.save_late(&db);
+                Ok(saved)
+            }
+            Err(e) if a.id != 0 => {
+                eprintln!("clerse-daemon: could not save agent {}: {e}", a.id);
+                self.late().agents.insert(a.id, a.clone());
+                let row = format!("SELECT {COLUMNS} FROM agents WHERE id = ?1");
+                Ok(filed(a, &db.query_row(&row, [a.id], from_row)?))
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Files agent `id` under another reply: the one that turned out to have started it.
@@ -141,7 +197,15 @@ impl Store {
         let mut stmt = db.prepare(&format!(
             "SELECT {COLUMNS} FROM agents WHERE chat_id = ?1 ORDER BY id"
         ))?;
-        stmt.query_map([chat_id], from_row)?.collect()
+        let late = self.late();
+        stmt.query_map([chat_id], from_row)?
+            .map(|a| {
+                a.map(|a| match late.agents.get(&a.id) {
+                    Some(now) => filed(now, &a),
+                    None => a,
+                })
+            })
+            .collect()
     }
 
     /// Ends the agents that still run, of the reply `node` (and those they started) or, at start-up
@@ -196,16 +260,20 @@ mod tests {
             project_id: 1,
             chat_id,
             parent_node_id,
+            parent_agent_id: None,
             tool_call_id: call.into(),
             child_node_id: None,
             description: String::new(),
             agent_type: None,
             model: None,
+            account_id: None,
+            effort: None,
             status: AgentStatus::Running,
             stuck: Some("no answer".into()),
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],
+            answer: None,
             started_at: 1,
             ended_at: None,
         }
@@ -228,7 +296,11 @@ mod tests {
         };
         let parent = reply(&s, p, None, cost(1.0));
         let chat = root(&s, parent);
-        let a = agent(chat, parent, "t1");
+        let a = Agent {
+            account_id: Some(2),
+            effort: Some("low".into()),
+            ..agent(chat, parent, "t1")
+        };
         let id = s.save_agent(&a, Some("thread-1")).unwrap().id;
         let own = |usd| NodeContent {
             cost_usd: usd,
@@ -286,10 +358,10 @@ mod tests {
             s.get_node(head).unwrap().unwrap().parent_id,
         );
         let mut under = head;
-        let mut made = vec![];
+        let mut made: Vec<i64> = vec![];
         for call in ["outer", "middle", "inner"] {
             let a = s.save_agent(&agent(0, under, call), None).unwrap();
-            assert_eq!(a.chat_id, chat);
+            assert_eq!((a.chat_id, a.parent_agent_id), (chat, made.last().copied()));
             let own = NodeContent {
                 agent_id: Some(a.id),
                 cost_usd: Some(1.0),
@@ -308,6 +380,10 @@ mod tests {
         assert_eq!(by_chat, [(chat, 3.0)]);
 
         s.detach_branch_to_root(branch.unwrap(), chat).unwrap();
+        let starters: Vec<_> = (s.agents(branch.unwrap()).unwrap().iter())
+            .map(|a| a.parent_agent_id)
+            .collect();
+        assert_eq!(starters, [None, Some(made[0]), Some(made[1])]);
         let ids = |list: Vec<Agent>| list.iter().map(|a| a.id).collect::<Vec<_>>();
         assert_eq!(ids(s.agents(branch.unwrap()).unwrap()), made);
         assert_eq!(ids(s.agents(chat).unwrap()), [other]);

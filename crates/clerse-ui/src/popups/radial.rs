@@ -133,6 +133,7 @@ impl Workbench {
         // controls popover, the launch splash) takes the pointer: no fan opens, and an open one
         // closes.
         let modal = l.model.help
+            || l.model.shell_ask.is_some()
             || self.add_open
             || self.switcher.is_some()
             || self.controls.open.is_some()
@@ -441,7 +442,9 @@ impl Workbench {
             badge: badges[0].and_then(Badge::count),
             on_click: act(|t, w, win, cx| t.ring_collection(w, win, cx)),
         }];
-        out.extend(crate::chat::side::LISTED.map(|kind| {
+        let kinds = (crate::chat::side::FAN.into_iter())
+            .filter(|k| *k == SideKind::Agents || l.model.has_shells(id as NodeId));
+        out.extend(kinds.map(|kind| {
             let this = this.clone();
             let key = SideKey {
                 kind,
@@ -456,9 +459,9 @@ impl Workbench {
                     SideKind::Shells => Icon::SquareTerminal,
                 },
                 lit: self.side_list_owner() == Some(key),
-                badge: Badge::count(of.len()).map(|b| Badge {
-                    hot: of.iter().any(|e| e.mark.hot()),
-                    ..b
+                badge: crate::chat::side::badge(kind, of).map(|(text, hot)| Badge {
+                    text: text.into(),
+                    hot,
                 }),
                 on_click: Rc::new(move |_, cx| {
                     this.update(cx, |t, cx| t.toggle_side_list(key, cx)).ok();
@@ -1251,6 +1254,7 @@ mod tests {
         wb.update(cx, |t, _| t.live_mut().unwrap().model.asides.push(aside(7)));
         cx.simulate_keystrokes("B");
         redraw(cx);
+        settle_popup(cx);
         let mode = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
             wb.read_with(cx, |t, _| t.live_ref().unwrap().model.btw_mode())
         };

@@ -404,9 +404,8 @@ pub enum Call {
     /// call answers `bad_request` (unknown method), which says the same as another `protocol`.
     #[serde(rename = "daemon.version")]
     DaemonVersion {},
-    /// → `null`, then the daemon stops as on SIGTERM and its socket goes. `busy` while a turn or a
-    /// side question runs, or a command in the background, unless `force`: then they end as when
-    /// it is killed.
+    /// → `null`, then the daemon stops as on SIGTERM and its socket goes. `busy` while anything runs
+    /// ([`Work`](crate::Work)), unless `force`: then it ends as when the daemon is killed.
     #[serde(rename = "daemon.stop")]
     DaemonStop {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -425,6 +424,10 @@ pub enum Call {
     /// chat, oldest first, ended ones too. `not_found` for an unknown node.
     #[serde(rename = "shell.list")]
     ShellList { node_id: NodeId },
+    /// → [`Shell`](crate::Shell)`[]`: every one that runs, in any project, oldest first; also
+    /// those whose chat or branch was deleted, which no other list has.
+    #[serde(rename = "shell.running")]
+    ShellRunning {},
     /// → [`ShellOutput`](crate::ShellOutput): what it wrote after byte `from` (0, or the `end` of the
     /// last answer). No event tells of output: ask while somebody looks. `not_found`.
     #[serde(rename = "shell.output")]

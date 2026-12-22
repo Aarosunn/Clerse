@@ -71,7 +71,11 @@ pub enum ComposerHit {
     Context,
     /// A row of the open popover.
     Pick(usize),
-    /// A click outside the open popover.
+    /// A row of the open model picker.
+    Picker(PickAt),
+    /// The pointer came onto a row of the open model picker.
+    PickerHover(PickAt),
+    /// A click outside the open popover or picker.
     Dismiss,
     /// Row `i` of the suggestion list (the `/` menu).
     Suggest(usize),
@@ -81,7 +85,6 @@ pub enum ComposerHit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ComposerMenu {
     Attach,
-    Model,
     Context,
 }
 
@@ -137,12 +140,13 @@ pub struct Composer {
     large: bool,
     on_hit: Option<HitHandler>,
     menu: Option<(ComposerMenu, Vec<PopoverRow>, usize)>,
+    picker: Option<PickerView>,
     context: Option<ContextData>,
     queue: Vec<SharedString>,
     chips: Vec<FileChip>,
     cue: Option<SharedString>,
     suggest: Option<(AnyElement, Point<f32>)>,
-    empty: bool,
+    empty: Option<f32>,
     off: bool,
 }
 
@@ -155,19 +159,21 @@ impl Composer {
             large: false,
             on_hit: None,
             menu: None,
+            picker: None,
             context: None,
             queue: vec![],
             chips: vec![],
             cue: None,
             suggest: None,
-            empty: false,
+            empty: None,
             off: false,
         }
     }
     /// The box of a chat with nothing in it yet (UX page `.cwin.empty .ccomposer`): a card with
-    /// all four corners round, more padding and a shadow, and no branch tab (full only).
-    pub fn empty(mut self) -> Self {
-        self.empty = true;
+    /// all four corners round, more padding and a shadow, and no branch tab (full only). `grown`:
+    /// how far its corners and padding are on their way from a thread's box, 0..1 (1: at rest).
+    pub fn empty(mut self, grown: f32) -> Self {
+        self.empty = Some(grown);
         self
     }
     /// The box of a window nobody types in (UX page `.ccomposer.off`): words and controls at half
@@ -184,12 +190,13 @@ impl Composer {
             large: false,
             on_hit: None,
             menu: None,
+            picker: None,
             context: None,
             queue: vec![],
             chips: vec![],
             cue: None,
             suggest: None,
-            empty: false,
+            empty: None,
             off: false,
         }
     }
@@ -218,6 +225,11 @@ impl Composer {
     /// An open popover under `at` (full only): its rows and cursor row.
     pub fn menu(mut self, at: ComposerMenu, rows: Vec<PopoverRow>, cursor: usize) -> Self {
         self.menu = Some((at, rows, cursor));
+        self
+    }
+    /// The open model picker (full only).
+    pub fn picker(mut self, view: Option<PickerView>) -> Self {
+        self.picker = view;
         self
     }
     /// Proportional segments for the Context popover bar (M61).
@@ -522,6 +534,15 @@ const COMPOSER_PAD_X: f32 = 18.;
 const COMPOSER_PAD_TOP: f32 = 17.;
 const COMPOSER_PAD_BOTTOM: f32 = 14.;
 const COMPOSER_GAP: f32 = 15.;
+const COMPOSER_RADIUS: f32 = 14.;
+/// The same of the box of a chat with nothing in it (`.cwin.empty .ccomposer`).
+const EMPTY_PAD_X: f32 = 20.;
+const EMPTY_PAD_TOP: f32 = 18.;
+const EMPTY_PAD_BOTTOM: f32 = 15.;
+const EMPTY_RADIUS: f32 = 18.;
+/// How much its padding adds to the box's height ([`Composer::empty`]).
+pub const EMPTY_COMPOSER_GROWTH: f32 =
+    EMPTY_PAD_TOP + EMPTY_PAD_BOTTOM - COMPOSER_PAD_TOP - COMPOSER_PAD_BOTTOM;
 
 /// Tray lines shown before "+N more".
 const QUEUE_LINES: usize = 3;
@@ -720,38 +741,23 @@ impl RenderOnce for Composer {
             meter_at.right() + u(CTX_FROM_METER).to_pixels(rem),
             box_at.top() - u(CTX_ABOVE_BOX).to_pixels(rem),
         );
-        let (plus, meter, model) = match self.menu {
-            Some((at, rows, cursor)) => {
-                let pop = |anchor: AnyElement, id: &'static str| {
-                    // The attach rows carry a hint on the right: a little wider.
-                    let w = match at {
-                        ComposerMenu::Attach => ATTACH_MENU_W,
-                        ComposerMenu::Context | ComposerMenu::Model => 200.,
-                    };
-                    let mut p = popover(id, anchor, rows.clone(), cursor).width(w);
-                    if at == ComposerMenu::Attach {
-                        p = p.nudge(ATTACH_MENU_NUDGE.0, ATTACH_MENU_NUDGE.1);
-                    }
-                    if at == ComposerMenu::Model {
-                        // Models and Effort, then the levels beside them.
-                        p = p.columns(rows.len() - 5).width(186.);
-                    }
-                    if let Some(h) = &on {
-                        let (a, b) = (h.clone(), h.clone());
-                        p = p
-                            .on_pick(move |i, w, cx| a(ComposerHit::Pick(i), w, cx))
-                            .on_dismiss(move |w, cx| b(ComposerHit::Dismiss, w, cx));
-                    }
-                    p.into_any_element()
-                };
-                match at {
-                    ComposerMenu::Attach => (pop(plus, "composer-attach-menu"), meter, model),
-                    ComposerMenu::Model => (plus, meter, pop(model, "composer-model-menu")),
-                    // The context panel is not a list: it is drawn after the box (below).
-                    ComposerMenu::Context => (plus, meter, model),
+        let model = model_picker(model, self.picker, on.clone());
+        let plus = match self.menu {
+            Some((ComposerMenu::Attach, rows, cursor)) => {
+                // The rows carry a hint on the right: a little wider.
+                let mut p = popover("composer-attach-menu", plus, rows, cursor)
+                    .width(ATTACH_MENU_W)
+                    .nudge(ATTACH_MENU_NUDGE.0, ATTACH_MENU_NUDGE.1);
+                if let Some(h) = &on {
+                    let (a, b) = (h.clone(), h.clone());
+                    p = p
+                        .on_pick(move |i, w, cx| a(ComposerHit::Pick(i), w, cx))
+                        .on_dismiss(move |w, cx| b(ComposerHit::Dismiss, w, cx));
                 }
+                p.into_any_element()
             }
-            None => (plus, meter, model),
+            // The context panel is not a list: it is drawn after the box (below).
+            Some((ComposerMenu::Context, ..)) | None => plus,
         };
         let mode = st.mode.clone();
         let mode_tip = match mode.as_ref() {
@@ -784,12 +790,12 @@ impl RenderOnce for Composer {
             .child(model)
             .child(gap(18.))
             .child(send);
-        let empty = self.empty;
-        let (pad_x, pad_top, pad_bottom) = if empty {
-            (20., 18., 15.)
-        } else {
-            (COMPOSER_PAD_X, COMPOSER_PAD_TOP, COMPOSER_PAD_BOTTOM)
-        };
+        let empty = self.empty.is_some();
+        let grown = self.empty.unwrap_or(0.);
+        let way = |from: f32, to: f32| from + (to - from) * grown;
+        let pad_x = way(COMPOSER_PAD_X, EMPTY_PAD_X);
+        let pad_top = way(COMPOSER_PAD_TOP, EMPTY_PAD_TOP);
+        let pad_bottom = way(COMPOSER_PAD_BOTTOM, EMPTY_PAD_BOTTOM);
         let status = st.status.filter(|_| !suggesting && !empty);
         div()
             .w_full()
@@ -820,14 +826,20 @@ impl RenderOnce for Composer {
                     .pb(u(pad_bottom))
                     .map(|d| {
                         if empty {
-                            d.rounded(u(18.)).shadow(vec![gpui::BoxShadow {
-                                color: color_a(COMPOSER_EMPTY_SHADOW_A),
-                                offset: gpui::point(gpui::px(0.), gpui::px(8.)),
-                                blur_radius: gpui::px(26.),
-                                spread_radius: gpui::px(0.),
-                            }])
+                            // The branch tab stood on the top left corner: it was square.
+                            let corners = d.rounded(u(way(COMPOSER_RADIUS, EMPTY_RADIUS)));
+                            corners.rounded_tl(u(way(0., EMPTY_RADIUS))).shadow(vec![
+                                gpui::BoxShadow {
+                                    color: color_a(COMPOSER_EMPTY_SHADOW_A),
+                                    offset: gpui::point(gpui::px(0.), gpui::px(8.)),
+                                    blur_radius: gpui::px(26.),
+                                    spread_radius: gpui::px(0.),
+                                },
+                            ])
                         } else {
-                            d.rounded_tr(u(14.)).rounded_br(u(14.)).rounded_bl(u(14.))
+                            d.rounded_tr(u(COMPOSER_RADIUS))
+                                .rounded_br(u(COMPOSER_RADIUS))
+                                .rounded_bl(u(COMPOSER_RADIUS))
                         }
                     })
                     .bg(color(if typing { PILL_FOCUS } else { PILL }))
@@ -845,6 +857,10 @@ impl RenderOnce for Composer {
                     }))
                     .child(
                         div()
+                            // Not shrinkable: where the layout sums this box from estimates (a
+                            // new chat's centred column), a text taller than this least height
+                            // made the box 8 px too tall.
+                            .flex_none()
                             .min_h(u(21.))
                             .when(off, |d| d.opacity(COMPOSER_OFF_OPACITY))
                             .font_family(ui_font())

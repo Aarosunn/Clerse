@@ -20,7 +20,7 @@ use std::fs::File;
 use std::io;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -40,6 +40,8 @@ const USER_FIRST: Duration = Duration::from_millis(500);
 pub(crate) struct Shells {
     /// How to end each that runs: whoever holds its session gets the CLI's id for it.
     running: Mutex<HashMap<ShellId, (mpsc::UnboundedSender<String>, String)>>,
+    /// How many run, those that could not be stored too.
+    count: AtomicU32,
     /// Held while a shell is told, so that it is told once.
     telling: Mutex<()>,
 }
@@ -50,7 +52,7 @@ impl Shells {
     }
 
     pub(crate) fn count(&self) -> u32 {
-        self.running().len() as u32
+        self.count.load(Ordering::SeqCst)
     }
 }
 
@@ -77,6 +79,7 @@ pub(crate) struct Running {
 }
 
 struct Task {
+    is_shell: bool,
     /// `None`: an agent, or a shell that could not be stored.
     shell: Option<ShellId>,
     parent: NodeId,
@@ -116,9 +119,11 @@ impl Running {
     ) {
         match line {
             BackgroundLine::Started { task, shell } => {
+                let is_shell = shell.is_some();
                 let shell =
                     shell.and_then(|(call, title)| self.start(&task, call, title, reply, tools));
                 let new = Task {
+                    is_shell,
                     shell,
                     parent: reply,
                     output: None,
@@ -126,6 +131,9 @@ impl Running {
                 };
                 if self.tasks.insert(task, new).is_none_or(|t| t.over) {
                     self.busy.0.fetch_add(1, Ordering::SeqCst);
+                    if is_shell {
+                        self.app.shells.count.fetch_add(1, Ordering::SeqCst);
+                    }
                 }
             }
             BackgroundLine::Output { task, path } => {
@@ -214,6 +222,9 @@ impl Running {
 impl Task {
     fn end(&mut self, app: &App, status: ShellStatus, exit_code: Option<i32>, waited: bool) {
         self.over = true;
+        if self.is_shell {
+            app.shells.count.fetch_sub(1, Ordering::SeqCst);
+        }
         let Some(id) = self.shell else { return };
         app.shells.running().remove(&id);
         let end = ShellEnd {
@@ -570,6 +581,21 @@ mod tests {
         let refused = tell(&app, shells[0].id).unwrap_err();
         assert_eq!(refused.code, ErrorCode::BadRequest, "nothing to tell");
         assert_eq!(stop(&app, shells[0].id), Ok(()), "nothing happens");
+    }
+
+    /// An update must not end it because the disk was full when it started.
+    #[test]
+    fn a_shell_that_could_not_be_stored_counts_as_running() {
+        let (dir, app, _root, reply) = chat();
+        let db = rusqlite::Connection::open(dir.path().join("clerse.db")).unwrap();
+        let full = "CREATE TRIGGER t BEFORE INSERT ON shells BEGIN SELECT RAISE(ABORT, 'x'); END";
+        db.execute_batch(full).unwrap();
+        let mut running = Running::new(&app, 1);
+        start(&mut running, "b1", reply);
+        assert!(list(&app, reply).unwrap().is_empty());
+        assert_eq!(app.work().shells, 1);
+        drop(running);
+        assert!(!app.work().any());
     }
 
     /// Only its task knew of the agents earlier turns had left in the session.

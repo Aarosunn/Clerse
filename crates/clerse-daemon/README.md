@@ -8,6 +8,7 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 |---|---|
 | `lib.rs` | `Config`, `start`/`run`/`Handle::shutdown`, shared `App` state, `emit` (persist + broadcast), `emit_to_all` (events about no one project) |
 | `communication/socket.rs` | socket bind (`<socket>.lock` flock, stale-socket check), one task per connection, request → handler dispatch |
+| `communication/agent_socket.rs`, `features/agent_tools.rs` | the tools a chat's CLI gets to start agents (ADR 0031): a second socket (`clerse-agents.sock`), a key per CLI session, `clerse-daemon agent-tools` (the relay a CLI starts), and the MCP messages themselves |
 | `execution/pool.rs` | persistent `claude` processes (ADR 0009): `Live` (child + stdin/stdout tasks), `Pool` (idle, LRU cap, idle timer, settle wait) |
 | `drivers/claude/` | `command.rs` (command builder + env scrub), `parser.rs` (`parse_line`: stdout → `CliEvent`), `turn.rs` (`start_turn`, `Turn` runner) |
 | `control/permissions.rs` | pending approvals, deadline timer (and what a timeout does: deny, or deny and stop the turn), always-allowed tools (stored, ADR 0012), control_response lines |
@@ -46,7 +47,7 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
   exits without "recovering" a running daemon's `streaming` nodes.
 - **The data can't be used** (a newer Clerse upgraded it, or it is not ours): the daemon exits with the
   reason before it listens, and leaves the file as it is - `refuse_newer`, `refuse_foreign` in
-  `data/store.rs`. The app shows the last line of `daemon.log`.
+  `data/store.rs`. The app shows it: it passes a file in `CLERSE_START_NOTE` (`log::tell_starter`).
 - **`claude` exits without `result`**: node `error` with exit status + last 2 KB of stderr.
 - **Daemon killed mid-turn**: child dies with us (`kill_on_drop`); on next start every `streaming`
   node becomes `error` "daemon restarted mid-turn" — `Store::fail_streaming_nodes`.
@@ -60,8 +61,8 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
   Compare raw output to `parse_line` tests in `drivers/claude/parser.rs`.
 
 ## Debugging
-- Daemon logs go to stderr; a daemon the app started writes them to `<data_dir>/daemon.log` (emptied
-  at each start). The DB is plain SQLite: `sqlite3 <data_dir>/canvas.db 'select kind,
+- Daemon logs go to stderr; a daemon the app started writes them to `<data_dir>/daemon.log` (cut
+  to its newest half at 1 MB, `log.rs`). The DB is plain SQLite: `sqlite3 <data_dir>/canvas.db 'select kind,
   payload_json from events order by id desc limit 20'`.
 - Drive it by hand: `CLERSE_SOCKET=/tmp/c.sock CLERSE_DATA_DIR=/tmp/cd
   CLERSE_CLAUDE_BIN=.target/debug/clerse-fake-claude cargo run -p clerse-daemon`, then

@@ -21,7 +21,8 @@
 
 use super::*;
 
-/// (node id, or `-(index + 1)` without one; kind tag; nth item of that kind in the node).
+/// (node id, or `-(index + 1)` without one, or the number of a line of output; kind tag; nth item of
+/// that kind in the node).
 pub(super) type RowId = (i64, u8, usize);
 
 /// Stable identity per item: the same reply keeps its id when tool lines fold or unfold.
@@ -31,6 +32,10 @@ pub(super) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>])
         .iter()
         .enumerate()
         .map(|(i, it)| {
+            // A line of output keeps its number while older ones go.
+            if let Item::Output { n, .. } = it {
+                return (*n as i64, 3, 0);
+            }
             let node = nodes.get(i).copied().flatten().unwrap_or(-(i as i64) - 1);
             let tag = match it {
                 Item::User { .. } => 0,

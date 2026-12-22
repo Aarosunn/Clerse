@@ -182,19 +182,28 @@ pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
 }
 
 /// The name the composer's model button shows when the user has not picked a model, as the page
-/// spells it ("Opus 5.5"): the model setting (what the next turn is sent with), else the model of
-/// the newest reply on this thread, else the newest reply anywhere. With none of them the model is
-/// not known yet, so the button says only "Model".
-pub(super) fn thread_model_label(
-    visible: &[&Node],
-    setting: Option<&str>,
-    anywhere: Option<String>,
-) -> String {
-    setting
-        .map(str::to_string)
-        .or_else(|| visible.iter().rev().find_map(|n| n.content.model.clone()))
-        .or(anywhere)
-        .map_or_else(|| "Model".into(), |m| model_display(&m))
+/// spells it ("Opus 5.5"): what the next turn on the thread's account is sent with, so the model
+/// setting (it is Claude's), else the model of the account's newest reply on this thread, else of
+/// its newest reply anywhere. With none of them the model is not known yet: "Model", or the name of
+/// a CLI that is not Claude. A later account of the same CLI is named too.
+fn thread_model_label(model: &Model, visible: &[&Node]) -> String {
+    let account = visible.last().map_or(FIRST_ACCOUNT, |n| n.account_id);
+    let own = model.accounts.iter().find(|a| a.id == account);
+    let claude = own.is_none_or(|a| a.driver == Driver::Claude);
+    let said = |n: &Node| {
+        (n.account_id == account)
+            .then(|| n.content.model.clone())
+            .flatten()
+    };
+    let raw = (model.model_name.clone().filter(|_| claude))
+        .or_else(|| visible.iter().rev().find_map(|n| said(n)))
+        .or_else(|| model.nodes.iter().rev().find_map(said));
+    let name = match (raw, own) {
+        (Some(raw), _) => model_display(&model.accounts, &raw),
+        (None, Some(a)) if !claude => return a.name.clone(),
+        (None, _) => "Model".into(),
+    };
+    with_account(&model.accounts, account, name)
 }
 
 /// The `/clear` epoch of the daemon window with head `head`: a thread's messages from before it
@@ -221,10 +230,15 @@ pub(super) fn seen_of(model: &Model, index: &HashMap<NodeId, usize>, t: &Thread)
     t.nodes.iter().copied().filter(seen).collect()
 }
 
+/// A user node that is somebody's message.
+pub(crate) fn written(n: &Node) -> bool {
+    n.role == Role::User && n.content.shell_id.is_none()
+}
+
 /// The first message among `visible`, cut to a title.
 fn first_message(visible: &[&Node]) -> Option<String> {
     (visible.iter())
-        .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
+        .find(|n| written(n) && !n.content.text.trim().is_empty())
         .map(|n| title_of(&n.content.text))
 }
 
@@ -320,6 +334,9 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         starts.extend(s.instead_of.map(|on| (at, on)));
         at += s.nodes.len();
     }
+    let mut news = shells::news(model, &visible_nodes);
+    news.sort_by_key(|(at, _)| *at);
+    let mut news = news.into_iter().peekable();
     // Where the last stretch begins: what is above it waits for nothing.
     let live_from = at - line.last().map_or(0, |s| s.nodes.len());
     for (i, &n) in visible_nodes.iter().enumerate() {
@@ -332,12 +349,17 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             items.push(it);
         };
         match n.role {
+            // Nobody wrote it: a shell's end was told (its quiet line says so).
+            Role::User if !written(n) => {}
             Role::User => {
                 let unsent = n.content.text.is_empty() && !instead.is_empty();
                 if !n.content.text.is_empty() || unsent {
-                    let blocks = match unsent {
-                        true => unsent_text(ctx, n),
-                        false => asked(n),
+                    let (blocks, files) = match unsent {
+                        true => (unsent_text(ctx, n), vec![]),
+                        false => (
+                            parsed(n.id, 0, &n.content.text, false),
+                            n.content.attachments.clone(),
+                        ),
                     };
                     instead.push(ctx.groups.origin(n.id));
                     let (attempts, on) = counters(&std::mem::take(&mut instead));
@@ -346,6 +368,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
                     }
                     let it = Item::User {
                         blocks,
+                        files,
                         attempts,
                         unsent,
                     };
@@ -375,6 +398,9 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         if let Some(it) = ended_row(n) {
             push(&mut items, it);
         }
+        while let Some((_, it)) = news.next_if(|(at, _)| *at == i) {
+            push(&mut items, it);
+        }
     }
     // A branch in place that shows nothing (it was cleared) still needs its counter.
     instead.extend(starts.into_iter().map(|(_, on)| on));
@@ -385,6 +411,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         d.node_of_item.insert((id, items.len()), head.id);
         items.push(Item::User {
             blocks: unsent_text(ctx, head),
+            files: vec![],
             attempts,
             unsent: true,
         });
@@ -402,7 +429,13 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         d.request_of_item
             .insert((id, items.len()), req.request_id.clone());
         let front = model.front_request() == Some(req.request_id.as_str());
-        items.push(Item::Permission(card(model, req, front, ctx.now_ms)));
+        items.push(Item::Permission(card(
+            model,
+            req,
+            front,
+            ctx.ui.asks_open.contains(&req.request_id),
+            ctx.now_ms,
+        )));
     }
 
     if let Some(h) = head.filter(|_| is_branch) {
@@ -451,7 +484,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         chat_root,
         &visible_nodes,
         &branch,
-        items.is_empty(),
+        items.is_empty() && kind.look().asks_first,
     );
     Win {
         id,
@@ -471,7 +504,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             .find(|n| n.status == NodeStatus::Streaming)
             .map(|n| format_duration(ctx.now_ms - n.created_at)),
         // The empty project's placeholder has no daemon window to hold a mode.
-        mode: session_head.map(|h| model.permission_mode(h)),
+        mode: session_head.map(|h| (model.permission_mode(h), model.driver_of(h))),
         folded: false,
         stack: None,
         dimmed: false,
@@ -527,6 +560,10 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         .iter()
         .filter(|r| Some(r.project_id) == model.project && r.node_id == n.id)
         .collect();
+    let root = model.root_of(n.id);
+    let shells: Vec<_> = (root.map_or(&[][..], |r| model.shells_of(r)).iter())
+        .filter(|s| s.parent_node_id == n.id)
+        .collect();
     let pinned = plan.is_some() && viewer::plan_pinned(model, n.id);
     reply_items(
         n,
@@ -536,7 +573,9 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         pinned,
         &mine,
         &model.question_answers,
+        |t| t.kind == ToolKind::Agent && model.agent_of_call(n.id, &t.id).is_some(),
         left,
+        &shells,
         ctx.now_ms,
     )
 }
@@ -563,27 +602,6 @@ fn ended_row(n: &Node) -> Option<Item> {
     })
 }
 
-/// The text of a message of yours, its attached files (refs from the daemon) named above it (M27).
-fn asked(n: &Node) -> Blocks {
-    let body = parsed(n.id, 0, &n.content.text, false);
-    if n.content.attachments.is_empty() {
-        body
-    } else {
-        let names: Vec<_> = n
-            .content
-            .attachments
-            .iter()
-            .map(|a| a.name.as_str())
-            .collect();
-        let mut combined = markdown::paragraph(vec![markdown::Inline::plain(format!(
-            "Attached: {}",
-            names.join(", ")
-        ))]);
-        combined.extend(body.iter().cloned());
-        Blocks::from(combined)
-    }
-}
-
 /// The text box under a thread: what its session runs on and how full it is.
 fn composer(
     ctx: &Ctx,
@@ -592,7 +610,7 @@ fn composer(
     chat_root: Option<&Node>,
     nodes: &[&Node],
     branch: &str,
-    empty: bool,
+    asks_first: bool,
 ) -> Composer {
     let model = ctx.model;
     // The daemon's snapshot at the end of the thread's last finished turn (exact total and
@@ -610,10 +628,10 @@ fn composer(
             .sum()
     });
     let selected = ctx.selected_win == Some(id);
-    let label = thread_model_label(nodes, model.model_name.as_deref(), model.model_label());
+    let label = thread_model_label(model, nodes);
     Composer::Full {
         branch: branch.to_string(),
-        placeholder: if empty {
+        placeholder: if asks_first {
             "How can I help you today?".into()
         } else {
             "Reply, or press / for commands".into()
@@ -650,18 +668,24 @@ fn about(
     nodes: &[&Node],
     empty: bool,
 ) -> Option<About> {
+    let said: Vec<&str> = (nodes.iter())
+        .filter(|n| n.role == Role::User)
+        .map(|n| n.content.text.as_str())
+        .collect();
     if let Some(root) = chat_root.filter(|_| !empty) {
+        let stored = root.content.description.clone().unwrap_or_default();
+        let by_agent = root.content.described_by == Some(Author::Agent);
+        // `/clear` cut this branch loose: its line stays what it was until someone writes one.
+        let unwritten = kind == pane::WindowKind::Detached
+            && by_agent
+            && is_first_message(&stored, &root.content.text);
         Some(About {
-            text: root.content.description.clone().unwrap_or_default(),
+            text: (unwritten.then(|| working_on(&said)).flatten()).unwrap_or(stored),
             agent: model.agent_of(root.id).into(),
-            by_agent: root.content.described_by == Some(Author::Agent),
+            by_agent,
             rewriting: model.rewriting(root.id),
         })
     } else if kind == pane::WindowKind::Branch {
-        let said: Vec<&str> = (nodes.iter())
-            .filter(|n| n.role == Role::User)
-            .map(|n| n.content.text.as_str())
-            .collect();
         working_on(&said).map(|text| About {
             text,
             agent: nodes.first().map_or("", |n| model.agent_of(n.id)).into(),

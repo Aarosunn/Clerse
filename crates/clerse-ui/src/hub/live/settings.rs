@@ -192,7 +192,7 @@ pub(super) fn settings(cx: &Ctx) -> Settings {
     let (live, st) = (cx.live, cx.s);
     let section = st.sheet.section;
     let (subtitle, page) = match section {
-        Section::Daemon => (String::new(), Page::Daemon(daemon_rows(cx))),
+        Section::Daemon => (String::new(), Page::Daemon(daemon_page(cx))),
         Section::Permissions => (
             s("How long Claude waits, and what it can do without asking."),
             Page::Permissions(Box::new(permissions(live, st))),
@@ -226,23 +226,47 @@ pub(super) fn settings(cx: &Ctx) -> Settings {
     }
 }
 
-/// The Daemon page's card (menu.js 738-740): what the sidebar's daemon card sums up, in full.
-fn daemon_rows(cx: &Ctx) -> Vec<(String, String)> {
+/// The Daemon page: what the sidebar's daemon card sums up, in full (menu.js 738-740), and every
+/// command that runs in the background.
+fn daemon_page(cx: &Ctx) -> Daemon {
     let live = cx.live;
-    [
-        (
-            "Status",
-            s(if live.connected { "Running" } else { "Stopped" }),
-        ),
+    let shells = (live.shells.iter())
+        .map(|s| RunningShell {
+            id: s.id,
+            command: crate::derive::command_line(s),
+            place: shell_place(live, s),
+            time: crate::derive::run_time((live.now_ms - s.started_at) / 1000),
+        })
+        .collect();
+    let rows = [
+        ("Status", s(daemon_state(live).1)),
         ("Canvases and chats", daemon_counts(cx)),
         ("Socket", live.socket.clone()),
         ("Data", live.data_dir.clone()),
     ]
     .map(|(l, v)| (s(l), v))
-    .into()
+    .into();
+    Daemon { rows, shells }
 }
 
-/// The Permissions page (menu.js `makePerms`): the timeout, what a timeout does and the model,
+/// The canvas and chat of a running shell; a chat or branch can be gone while it runs on.
+fn shell_place(live: &Live, shell: &clerse_protocol::Shell) -> String {
+    let project = live.projects.iter().find(|p| p.id == shell.project_id);
+    let canvas = project.map_or("a deleted canvas", |p| p.name.as_str());
+    let Some(nodes) = live.nodes.get(&shell.project_id) else {
+        return canvas.into();
+    };
+    let has = |id| nodes.iter().find(|n| n.id == id);
+    let chat = match (has(shell.chat_id), has(shell.parent_node_id)) {
+        (Some(chat), Some(_)) => (chat.content.title.clone())
+            .unwrap_or_else(|| crate::derive::title_of(&chat.content.text)),
+        (Some(_), None) => "its branch was deleted".into(),
+        (None, _) => "its chat was deleted".into(),
+    };
+    format!("{canvas} \u{b7} {chat}")
+}
+
+/// The Permissions page (menu.js `makePerms`): the timeout and what a timeout does,
 /// then the always-allowed tools the daemon keeps. misc-7's toggles and per-tool timeouts have no
 /// backend and are gone (never invented). The focus mark shows only while the keys are
 /// on the page.
@@ -268,7 +292,6 @@ fn permissions(live: &Live, st: &MenuState) -> Permissions {
             focused: row == Some(ROW_WHEN),
             open: st.sheet.when,
         },
-        model: None,
         rules: rule_rows(live, st, row),
     }
 }
@@ -843,7 +866,7 @@ pub(super) fn settings_keys() -> KeysSheet {
 /// ctrl-h and ctrl-l, caught before every other key while the sheet shows (menu.js `onKey`): the
 /// keys go to the section list or the page. A page that has no rows stays where it is, and
 /// ctrl-l on the page does nothing. Leaving the page drops what it had open (see
-/// [`MenuState::drop_open_controls`]).
+/// [`MenuState::drop_open_choice`]).
 pub(super) fn focus_sheet(st: &mut MenuState, page: bool) {
     if page {
         if st.sheet.section.has_rows() && st.sheet.zone != SheetZone::Page {
@@ -852,11 +875,11 @@ pub(super) fn focus_sheet(st: &mut MenuState, page: bool) {
         }
     } else {
         st.sheet.zone = SheetZone::Nav;
-        st.drop_open_controls();
+        st.drop_open_choice();
     }
 }
 
-/// A key on the sheet (after an open dropdown or the model field took theirs).
+/// A key on the sheet (after an open field took its own).
 pub(super) fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     // `d d` needs its two presses in a row; a removed rule's collapse ends with any key.
     let armed = st.armed.take();
@@ -959,10 +982,6 @@ fn permissions_key(
                 v + TIMEOUT_STEP
             };
             Some(timeout_set(v.clamp(*SLIDER.start(), *SLIDER.end())))
-        }
-        "m" => {
-            st.ui.apply(UiAction::Open);
-            None
         }
         "enter" if st.row == ROW_WHEN => {
             st.sheet.when = Some(when_index(live));

@@ -388,27 +388,40 @@ impl ThreadWindow {
             from.y -= px(moved);
             self.scroll.set_offset(from);
         }
+        let card = self.first_card();
         let show = self.scroll_to.take();
-        let at = list.heights.offset(
+        let mut at = list.heights.offset(
             frame,
-            match show {
+            match (card, show) {
+                (Some(i), _) => Goal::Start(i),
                 _ if self.follow_tail => Goal::Tail,
-                Some(i) => Goal::Show(i, from.y.into()),
-                None => Goal::Stay(from.y.into()),
+                (_, Some(i)) => Goal::Show(i, from.y.into()),
+                (_, None) => Goal::Stay(from.y.into()),
             },
         );
+        // The last message in view is the end: what is left below it is the mark.
+        let tail = list.heights.offset(frame, Goal::Tail);
+        let to_tail = card.is_none() && show.is_some() && at <= tail + frame.pad_bottom;
+        if to_tail {
+            at = tail;
+            self.at_tail.set(true);
+            self.scroll.scroll_to_bottom();
+        }
         let block_gap = size * MD_BLOCK_GAP * k;
         if self.zoom_rests {
             list.rest(basis, frame, at, items, block_gap);
         }
-        let plan = list.heights.plan(frame, at, show, |i| match &items[i] {
-            Item::User { blocks, .. } | Item::Assistant { blocks, .. } => blocks.len().max(1),
-            _ => 1,
-        });
+        let plan = list
+            .heights
+            .plan(frame, at, card.or(show), |i| match &items[i] {
+                Item::User { blocks, .. } | Item::Assistant { blocks, .. } => blocks.len().max(1),
+                _ => 1,
+            });
         let tops = list.heights.tops(frame, at);
         let margin = frame.view * OVERDRAW;
 
-        let draw = |i: usize, md: Option<MdSpan>| self.item(items, i, big, column, md);
+        let draw =
+            |i: usize, md: Option<MdSpan>, drawn: bool| self.item(items, i, big, column, md, drawn);
         let (planned, blanks) = list.rows(
             (basis, frame),
             &plan,
@@ -417,23 +430,35 @@ impl ThreadWindow {
             self.rows.ids(),
             block_gap,
         );
-        let mut rows: Vec<AnyElement> = (planned.into_iter().enumerate())
-            .map(|(child, row)| match row {
+        let mut rows: Vec<AnyElement> = vec![];
+        for row in planned {
+            let el = match row {
                 Row::Item(i, md) => {
-                    list.built.push((child, self.rows.ids()[i]));
-                    if show == Some(i) {
-                        self.scroll.scroll_to_item(child);
+                    if card == Some(i) {
+                        // The list goes to this mark, not to the card: that would be under the fade
+                        // at the list's top. It takes no room: as far up as the first message
+                        // stands from the top, and as far down again.
+                        self.scroll.scroll_to_top_of_item(rows.len());
+                        let mark = div()
+                            .flex_none()
+                            .mt(u(-pads.top))
+                            .mb(u(pads.top - pads.gap));
+                        rows.push(mark.into_any_element());
+                    } else if show == Some(i) && !to_tail {
+                        self.scroll.scroll_to_item(rows.len());
                     }
+                    list.built.push((rows.len(), self.rows.ids()[i]));
                     self.held_row(
                         i,
                         &items[i],
                         big,
-                        self.arriving(i, &items[i], big, draw(i, md)),
+                        self.arriving(i, &items[i], big, draw(i, md, true)),
                     )
                 }
                 Row::Blank(h) => div().flex_none().h(px(h)).into_any_element(),
-            })
-            .collect();
+            };
+            rows.push(el);
+        }
         // The mark at the end, left-aligned under the last message.
         rows.push(
             div()
@@ -455,7 +480,7 @@ impl ThreadWindow {
                     // Nothing of it is near: blocks with a known height stand in as a blank.
                     let nowhere = (f32::INFINITY, f32::INFINITY);
                     let md = list.md_span(basis, key, &items[i], block_gap, nowhere, -1.);
-                    (key, draw(i, md))
+                    (key, draw(i, md, false))
                 })
                 .collect();
             let pad_x = px((pads.left + pads.right) * k);

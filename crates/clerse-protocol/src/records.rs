@@ -26,12 +26,30 @@ pub struct DaemonVersion {
     pub version: String,
     /// Its [`PROTOCOL`]: another number than the client's own = do not go on with this daemon.
     pub protocol: u32,
-    /// How many turns run now, in every workspace: what a stop would cut off.
-    #[serde(default)]
+    #[serde(flatten)]
+    pub work: Work,
+}
+
+/// What a daemon works on now, in every workspace: what a stop would cut off. While there is any,
+/// `daemon.stop` is `busy`.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct Work {
     pub turns: u32,
-    /// How many commands run in the background: they end with the daemon too.
-    #[serde(default)]
+    /// Side questions (btw).
+    pub asides: u32,
+    /// Chats Claude writes a description of.
+    pub descriptions: u32,
+    /// Commands in the background.
     pub shells: u32,
+    /// Agents: of a turn, and those that work on in the background after theirs.
+    pub agents: u32,
+}
+
+impl Work {
+    pub fn any(&self) -> bool {
+        *self != Self::default()
+    }
 }
 
 /// Who wrote a title or description. The owner's text is never replaced by the agent's.
@@ -853,6 +871,8 @@ pub enum EndReason {
     DaemonRestarted,
     /// The turn task panicked.
     Internal,
+    /// The reply could not be written to the database (the disk is full, say): `error` says why.
+    NotSaved,
     /// Never written. What a client reads for a value added after it was built; without this,
     /// a new reason would make an older client fail to parse the whole Node.
     #[serde(other)]
@@ -1401,6 +1421,9 @@ pub struct Agent {
     /// The reply that started it, by its tool call `tool_call_id` (kind `agent`). Of an agent that
     /// another agent started: the reply in that one's own chat; `chat_id` is the outer chat.
     pub parent_node_id: NodeId,
+    /// The agent whose reply that is, when another agent started it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_agent_id: Option<AgentId>,
     pub tool_call_id: String,
     /// First message of the agent's own chat (its nodes carry `content.agent_id`), when the daemon
     /// keeps its conversation; absent, this record is all there is.
@@ -1411,10 +1434,16 @@ pub struct Agent {
     /// The CLI's kind of agent (`"general-purpose"`, `"Explore"`), when it says one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_type: Option<String>,
-    /// The model that answers; the one asked for until its first line. No CLI reports the effort
-    /// of its own agents.
+    /// The model that answers; the one asked for until its first line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The account it runs on, when the daemon runs it (`spawn_agent`, ADR 0031); absent, it runs
+    /// inside the CLI of the reply that started it, on that one's account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<AccountId>,
+    /// The effort it was started with, if one was asked for. No CLI reports that of its own agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     pub status: AgentStatus,
     /// Why it cannot go on by itself, while it runs; absent when it can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1427,6 +1456,10 @@ pub struct Agent {
     /// Its own plan, never mixed into the chat's (`plan.get`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<PlanTask>,
+    /// The first line of the last it said, cut to a short one; absent while it runs, and when it
+    /// said nothing or its daemon ended before it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
     pub started_at: i64,
     /// `None` while it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]

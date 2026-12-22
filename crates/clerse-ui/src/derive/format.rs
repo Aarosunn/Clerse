@@ -1,7 +1,7 @@
 //! Text formatting: token counts, durations, relative times, crumbs, model names.
 
 use super::*;
-use clerse_protocol::Driver;
+use clerse_protocol::{Account, AccountId, Driver};
 use clerse_theme::components::AgentLook;
 
 /// How the CLI an account runs is drawn: the one place that knows.
@@ -14,33 +14,56 @@ pub fn agent_look(driver: Driver) -> AgentLook {
 }
 
 /// The name the composer shows for a model, as the page spells it ("Sonnet 5.5"), from whatever the
-/// daemon or the settings hold: a picker alias ("sonnet"), or a claude id ("claude-sonnet-5-5",
-/// "claude-opus-4-1-20250805", "claude-sonnet-4-6[1m]"). An alias gets its picker row's name; an id
-/// gets its family and its own version. Anything else ("default", a name this app does not know)
-/// is shown as it is.
-pub fn model_display(raw: &str) -> String {
-    use crate::app::ui_state::{MODEL_ALIASES, MODELS};
-    let lower = raw.trim().to_ascii_lowercase();
-    let id = lower.split('[').next().unwrap_or("");
-    let parts: Vec<&str> = id
-        .split(['-', ' ', '.'])
-        .filter(|p| !p.is_empty())
-        .collect();
-    let Some(family) = MODEL_ALIASES.iter().position(|a| parts.contains(a)) else {
-        return raw.trim().to_string();
+/// daemon or the settings hold: the id of a model some account lists ("sonnet", its listed name), or
+/// a claude id ("claude-sonnet-5-5", "claude-opus-4-1-20250805", "claude-sonnet-4-6[1m]": its family
+/// and its own version). Anything else ("default", a name no account lists) is shown as it is.
+pub fn model_display(accounts: &[Account], raw: &str) -> String {
+    let raw = raw.trim();
+    let id = raw.split('[').next().unwrap_or(raw);
+    let listed = |id: &str| {
+        (accounts.iter().flat_map(|a| &a.models))
+            .find(|m| m.id.eq_ignore_ascii_case(id))
+            .map(|m| m.name.clone())
+    };
+    if let Some(name) = listed(id) {
+        return name;
+    }
+    let lower = id.to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("claude-") else {
+        return raw.to_string();
+    };
+    let is_word = |p: &&str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphabetic());
+    let Some(family) = rest.split('-').find(is_word) else {
+        return raw.to_string();
     };
     // Version digits: short numbers only (a date like 20250805 is not one), the first two.
-    let digits: Vec<&str> = parts
-        .iter()
-        .copied()
-        .filter(|p| p.len() <= 2 && p.bytes().all(|b| b.is_ascii_digit()))
+    let digits: Vec<&str> = rest
+        .split('-')
+        .filter(|p| (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
         .take(2)
         .collect();
-    if digits.is_empty() {
-        return MODELS[family].to_string();
+    if digits.is_empty()
+        && let Some(name) = listed(family)
+    {
+        return name;
     }
-    let name = MODELS[family].split(' ').next().unwrap_or(MODELS[family]);
-    format!("{name} {}", digits.join("."))
+    let mut name = family[..1].to_ascii_uppercase() + &family[1..];
+    if !digits.is_empty() {
+        name = format!("{name} {}", digits.join("."));
+    }
+    name
+}
+
+/// What a chat on `account` shows for the model called `name`: with the account's own name behind it
+/// when another account of the same CLI comes first ("Opus 5.5 \u{b7} Claude 2").
+pub fn with_account(accounts: &[Account], account: AccountId, name: String) -> String {
+    let own = accounts.iter().find(|a| a.id == account);
+    match own {
+        Some(a) if accounts.iter().any(|b| b.driver == a.driver && b.id < a.id) => {
+            format!("{name} \u{b7} {}", a.name)
+        }
+        _ => name,
+    }
 }
 
 /// `s` on one line, cut to `n` characters at a word end and ended with "…" (UX page `short`).
@@ -96,6 +119,16 @@ pub fn working_on(messages: &[&str]) -> Option<String> {
         out += &format!(" \u{b7} {} turns, latest: {}", said.len(), short(last, 60));
     }
     Some(out.chars().take(200).collect())
+}
+
+/// Whether `stored` is what the daemon gave a branch by itself: its first message, on one line and
+/// cut at the end. (Claude's words, asked for, or the owner's are something else.)
+pub(super) fn is_first_message(stored: &str, first: &str) -> bool {
+    let first = first.split_whitespace().collect::<Vec<_>>().join(" ");
+    match stored.strip_suffix('\u{2026}') {
+        Some(cut) => !cut.is_empty() && first.starts_with(cut),
+        None => stored == first,
+    }
 }
 
 /// A context window: "1M", "200k".
@@ -177,6 +210,8 @@ mod tests {
 
     #[test]
     fn a_model_shows_the_pages_display_name_not_its_id() {
+        let accounts = [crate::fixtures::account(1, "Claude")];
+        let model_display = |raw: &str| super::model_display(&accounts, raw);
         assert_eq!(model_display("claude-sonnet-5-5"), "Sonnet 5.5");
         assert_eq!(model_display("claude-opus-5-5"), "Opus 5.5");
         assert_eq!(model_display("claude-fable-5-2"), "Fable 5.2");
@@ -199,6 +234,19 @@ mod tests {
         );
         assert_eq!(model_display("claude-3-5-haiku-20241022"), "Haiku 3.5");
         assert_eq!(model_display("default"), "default", "unknown words stay");
+        assert_eq!(model_display("gpt-5.6-sol"), "gpt-5.6-sol");
+        // Before the accounts are in, a claude id still reads.
+        assert_eq!(super::model_display(&[], "claude-opus-5-5"), "Opus 5.5");
+    }
+
+    #[test]
+    fn only_a_later_account_of_the_same_cli_is_named_beside_the_model() {
+        let accounts = crate::fixtures::accounts();
+        let label = |id| with_account(&accounts, id, "M".into());
+        assert_eq!(label(1), "M");
+        assert_eq!(label(2), "M \u{b7} Claude 2");
+        assert_eq!(label(4), "M", "the only Codex");
+        assert_eq!(label(9), "M", "an account that is gone");
     }
 
     #[test]
@@ -213,6 +261,22 @@ mod tests {
         );
         assert_eq!(working_on(&[]), None);
         assert_eq!(working_on(&["  "]), None);
+    }
+
+    #[test]
+    fn a_stored_first_message_is_told_from_a_written_description() {
+        let first = "Try a table  keyed by tool,\nnot one number";
+        assert!(is_first_message(
+            "Try a table keyed by tool, not one number",
+            first
+        ));
+        assert!(is_first_message("Try a table keyed by tool\u{2026}", first));
+        assert!(
+            !is_first_message("Try a table", first),
+            "not cut, so written"
+        );
+        assert!(!is_first_message("Timeouts by tool\u{2026}", first));
+        assert!(!is_first_message("\u{2026}", first));
     }
 
     #[test]

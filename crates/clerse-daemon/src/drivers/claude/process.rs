@@ -6,13 +6,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 pub(crate) struct Live {
     child: Child,
     group: KillGroup,
     /// Lines for the process's stdin (a task writes them, so a stalled process cannot block us).
-    pub tx: mpsc::UnboundedSender<Line>,
+    tx: mpsc::UnboundedSender<Line>,
+    sent: u64,
+    /// How many of them the process took. Closed once it takes no more.
+    pub taken: watch::Receiver<u64>,
     /// Stdout lines; closed (`None`) once the process's stdout ends.
     pub lines: mpsc::UnboundedReceiver<String>,
     tail: Arc<Mutex<Vec<u8>>>,
@@ -45,11 +48,13 @@ impl Live {
             }
         }));
         let (tx, mut rx) = mpsc::unbounded_channel::<Line>();
+        let (took, taken) = watch::channel(0);
         let writer = AbortOnDrop(tokio::spawn(async move {
             while let Some(line) = rx.recv().await {
                 if stdin.write_all(line.as_str().as_bytes()).await.is_err() {
                     break;
                 }
+                took.send_modify(|n| *n += 1);
             }
         }));
         // Stdout is read by a task, not by whoever holds the process now: an idle process's
@@ -67,12 +72,22 @@ impl Live {
             child,
             group,
             tx,
+            sent: 0,
+            taken,
             lines,
             tail,
             stderr_task,
             _writer: writer,
             _pump: pump,
         })
+    }
+
+    /// Writes `line` after those before it. Returns its number: [`Self::taken`] gets there once the
+    /// process has it.
+    pub(crate) fn write(&mut self, line: Line) -> u64 {
+        let _ = self.tx.send(line); // Err: it takes no more, which `taken` says
+        self.sent += 1;
+        self.sent
     }
 
     pub(crate) fn pid(&self) -> Option<u32> {

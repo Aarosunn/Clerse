@@ -73,7 +73,7 @@ impl Home {
                 self.empty
             ));
         }
-        if let Some(e) = &self.empty {
+        for e in self.empty.iter().chain(&self.notice) {
             filled("empty message", &e.message)?;
         }
         self.table.validate("home table")
@@ -123,9 +123,6 @@ impl Overlay {
                     }
                     if p.when_passes.focused {
                         row.push(p.when_passes.label.clone());
-                    }
-                    if let Some(m) = p.model.as_ref().filter(|m| m.focused) {
-                        row.push(m.label.clone());
                     }
                     row.extend(p.rules.iter().filter(|r| r.focused).map(|r| r.tool.clone()));
                 } else if let Page::Usage(blocks) = &s.page {

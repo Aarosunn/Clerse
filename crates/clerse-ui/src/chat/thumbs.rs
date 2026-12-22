@@ -91,15 +91,7 @@ impl Workbench {
     /// `--fixture canvas-chips`: the composer carries a file, two pictures and one that cannot be
     /// read.
     pub fn show_chips(&mut self, cx: &mut Context<Self>) {
-        let picture = |w, h| {
-            let px = |x, y| image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, 120]);
-            let mut png = std::io::Cursor::new(vec![]);
-            image::RgbImage::from_fn(w, h, px)
-                .write_to(&mut png, image::ImageFormat::Png)
-                .ok()?;
-            let a = attach::image_input("", "image/png", png.get_ref()).ok()?;
-            attach::thumbnail(&a.data).map(Arc::new)
-        };
+        let picture = |w, h| attach::thumbnail(&crate::fixtures::picture(w, h)).map(Arc::new);
         let chip = |name: &'static str, mark| FileChip {
             name: name.into(),
             mark,

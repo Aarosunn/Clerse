@@ -13,6 +13,10 @@ impl ThreadWindow {
     /// words; the words fade in by themselves, `chat::reveal`).
     pub(super) fn arriving(&self, i: usize, it: &Item, big: bool, el: AnyElement) -> AnyElement {
         use clerse_theme::motion;
+        // It comes many lines at a time.
+        if matches!(it, Item::Output { .. }) {
+            return el;
+        }
         let Some(k) = self.rows.ids().get(i) else {
             return el;
         };
@@ -157,6 +161,7 @@ impl ThreadWindow {
         big: bool,
         column: Option<f32>,
         md: Option<super::list::MdSpan>,
+        drawn: bool,
     ) -> AnyElement {
         let it = &items[i];
         let last = i + 1 == items.len();
@@ -167,6 +172,7 @@ impl ThreadWindow {
         let content: AnyElement = match it {
             Item::User {
                 blocks,
+                files,
                 attempts,
                 unsent,
             } => {
@@ -177,13 +183,24 @@ impl ThreadWindow {
                         .color(if *unsent { UNSENT_TEXT } else { TEXT })
                         .line(BUBBLE_LINE)
                         .id(("md", i));
+                    let said = match files.is_empty() {
+                        true => md.into_any_element(),
+                        false => {
+                            let pictures = self.pictures.as_ref();
+                            let files = crate::chat::pictures::sent_files(files, pictures, drawn);
+                            div().child(files).child(md).into_any_element()
+                        }
+                    };
                     let fit = match (&pill, column) {
                         // Beside its switcher the bubble keeps 118 px of the column clear (UX
                         // page `.bubble.hasatt { max-width: calc(100% - 118px) }`).
-                        (Some(_), Some(c)) => {
-                            ui::bubble_capped(md, bsize, self.mark(i), (c - ATTEMPTS_ROOM).max(40.))
-                        }
-                        _ => ui::bubble_fit(md, bsize, self.mark(i)),
+                        (Some(_), Some(c)) => ui::bubble_capped(
+                            said,
+                            bsize,
+                            self.mark(i),
+                            (c - ATTEMPTS_ROOM).max(40.),
+                        ),
+                        _ => ui::bubble_fit(said, bsize, self.mark(i)),
                     }
                     .child(self.drawn_probe(i));
                     let bubble = match unsent {
@@ -249,7 +266,8 @@ impl ThreadWindow {
             | Item::Plan(_)
             | Item::PlanNote { .. }
             | Item::Stopped(_)
-            | Item::Failed(_) => {
+            | Item::Failed(_)
+            | Item::ShellEnded { .. } => {
                 let on = self.on_event.clone();
                 let handler: ToolHandler =
                     Rc::new(move |c, w, cx| on(WinEvent::Tool(id, i, c), w, cx));
@@ -261,9 +279,9 @@ impl ThreadWindow {
                     true,
                 )
             }
-            Item::Output(line) => ui::output_row(&syntax_runs(
-                crate::viewer::highlight::output(line),
-                CODE_TEXT,
+            Item::Output { line, .. } => ui::output_row(&syntax_runs(
+                crate::viewer::highlight::shell_output(line),
+                SHELL_TEXT,
             ))
             .into_any_element(),
             Item::Question { question, options } => {
@@ -326,6 +344,8 @@ impl ThreadWindow {
             }
             Item::Permission(p) => {
                 let command = if p.whole { "" } else { &p.command };
+                let on_more = Rc::new(self.emit_ring(WinEvent::AskMore(id, i)));
+                let facts = perm_preview(p, &format!("{id}-{i}"), on_more);
                 // A click on a decision is its key (`WinEvent::Decide`): the workbench sends it
                 // through the same grace period and "card on screen" rule as the keyboard.
                 let buttons = p
@@ -367,7 +387,7 @@ impl ThreadWindow {
                         command,
                         &ui::perm_timeout_label(p.seconds_left),
                         ui::perm_timeout_soon(p.seconds_left),
-                        perm_preview(p),
+                        facts,
                         input.clone().into_any_element(),
                         move |w, cx| on_back(WinEvent::PermReplyBack(id), w, cx),
                         move |w, cx| on_send(WinEvent::PermReplySend(id), w, cx),
@@ -380,7 +400,7 @@ impl ThreadWindow {
                         &ui::perm_timeout_label(p.seconds_left),
                         ui::perm_timeout_soon(p.seconds_left),
                         buttons,
-                        perm_preview(p),
+                        facts,
                     )
                     .into_any_element()
                 }

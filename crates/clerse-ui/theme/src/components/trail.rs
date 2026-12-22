@@ -173,7 +173,13 @@ pub fn tool_tail(k: f32, time: &str, mark: ToolMark, unfold: AnyElement) -> Div 
         .when(!time.is_empty(), |d| {
             d.child(mono(TOOL_TAIL_TYPE * k, TEXT_HINT).child(SharedString::from(time.to_string())))
         })
-        .child(status_glyph(TOOL_TAIL_TYPE * k, k, mark))
+        .child(match mark {
+            // One left running in the background.
+            ToolMark::Running => (div().flex().justify_center())
+                .w(u(TOOL_TAIL_MARK_W * k))
+                .child(super::content::tool_spinner(k)),
+            m => status_glyph(TOOL_TAIL_TYPE * k, k, m),
+        })
 }
 
 /// The `+` of a [`tool_tail`] (`.tunfold`): hidden until the pointer is on the tail, filled under

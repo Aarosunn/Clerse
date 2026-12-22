@@ -2,6 +2,7 @@
 //! and around it (the collections workspaces are grouped in).
 
 pub mod accounts;
+pub mod agent_tools;
 pub mod agents;
 pub mod attachments;
 pub mod btw;

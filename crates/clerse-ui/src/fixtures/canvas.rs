@@ -854,18 +854,18 @@ pub(super) fn canvas_5() -> Scene {
 /// Canvas 1 with each permission mode in its head pill (C23u): its three chats are on auto, and the
 /// diff window's place holds a fourth chat that bypasses approvals (the brick pill).
 pub(super) fn canvas_modes() -> Scene {
-    use clerse_protocol::PermissionMode as P;
+    use clerse_protocol::{Driver, PermissionMode as P};
     let mut scene = canvas_1();
     let survive = scene.windows.iter().find(|w| w.id == 2).cloned();
     for w in scene.windows.iter_mut().filter(|w| w.id <= 3) {
-        w.mode = Some(P::Auto);
+        w.mode = Some((P::Auto, Driver::Claude));
     }
     if let (Some(w), Some(base)) = (scene.windows.iter_mut().find(|w| w.id == 7), survive) {
         *w = Win {
             id: 7,
             section: w.section,
             title: "Cleanup pass".into(),
-            mode: Some(P::Bypass),
+            mode: Some((P::Bypass, Driver::Claude)),
             rect: w.rect,
             branch: None,
             pane: Some(crate::chat::pane::WindowKind::Branch),
@@ -919,7 +919,9 @@ pub(super) fn canvas_panes() -> Scene {
                     "test result: ok. 2 passed; 0 failed",
                 ];
                 w.body = thread(
-                    out.map(|l| Item::Output(l.into())).to_vec(),
+                    (out.into_iter().zip(0..))
+                        .map(|(l, n)| Item::Output { n, line: l.into() })
+                        .collect(),
                     Composer::Absent,
                 );
             }

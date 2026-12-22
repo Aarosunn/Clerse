@@ -14,8 +14,9 @@
 use crate::App;
 use crate::data::store::Store;
 use crate::drivers::Purpose;
-use crate::errors::{bad_request, internal, not_found};
+use crate::errors::{internal, not_found};
 use crate::execution::start::not_hidden;
+use crate::features::agents::refuse_agents_chat;
 use clerse_protocol::{ChatMode, Event, Node, NodeId, PermissionMode, RpcError};
 use serde_json::json;
 use std::sync::Arc;
@@ -137,11 +138,7 @@ pub(crate) fn set_mode(
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no node {node_id}")))?;
     not_hidden(app, node_id)?;
-    if node.content.agent_id.is_some() {
-        return Err(bad_request(
-            "this chat belongs to an agent: its permission mode cannot be changed",
-        ));
-    }
+    refuse_agents_chat(&node)?;
 
     let _order = app.mode_changes();
     let head = window_head(&app.store, node_id)?;
@@ -300,16 +297,20 @@ mod tests {
                 project_id: pid,
                 chat_id: chat,
                 parent_node_id: parent,
+                parent_agent_id: None,
                 tool_call_id: "t".into(),
                 child_node_id: None,
                 description: String::new(),
                 agent_type: None,
                 model: None,
+                account_id: None,
+                effort: None,
                 status: clerse_protocol::AgentStatus::Running,
                 stuck: None,
                 tool_call_count: 0,
                 recent_tools: vec![],
                 steps: vec![],
+                answer: None,
                 started_at: 1,
                 ended_at: None,
             };

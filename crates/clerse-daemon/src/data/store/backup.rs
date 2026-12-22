@@ -21,7 +21,8 @@ pub(super) fn before_migration(conn: &Connection, path: &Path, version: usize) -
             rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
                 Some(format!(
-                    "can't copy {} before upgrading it, so it was not upgraded: {e}",
+                    "Clerse could not copy {} before upgrading it, so it was not upgraded: {e}. If \
+                     the disk is full, make room, then try again.",
                     path.display()
                 )),
             )
@@ -54,17 +55,31 @@ fn write(conn: &Connection, tmp: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// The copy to go back to with a build that knows schema `known`: the last of the newest it can read.
+pub(super) fn newest(path: &Path, known: usize) -> Option<PathBuf> {
+    let of = |v| {
+        let copies = (1..).map(move |n| named(path, v, n));
+        copies.take_while(|c| c.exists()).last()
+    };
+    (1..=known).rev().find_map(of)
+}
+
+/// The `n`th copy of `path` at schema `version`.
+fn named(path: &Path, version: usize, n: usize) -> PathBuf {
+    let n = match n {
+        1 => String::new(),
+        n => format!(".{n}"),
+    };
+    beside(path, &format!(".v{version}{n}.bak"))
+}
+
 /// Give the finished copy its name. A copy equal to the one before is dropped: a migration that
 /// fails is tried again at every start, and must not fill the disk.
 fn keep(tmp: &Path, path: &Path, version: usize) -> Result<(), Box<dyn Error>> {
     let mut last: Option<PathBuf> = None;
     let mut n = 1;
     let name = loop {
-        let end = match n {
-            1 => format!(".v{version}.bak"),
-            n => format!(".v{version}.{n}.bak"),
-        };
-        let name = beside(path, &end);
+        let name = named(path, version, n);
         if !name.try_exists()? {
             break name;
         }
@@ -190,6 +205,28 @@ mod tests {
                 ("canvas.db.v1.bak".to_owned(), 1, 1),
             ]
         );
+    }
+
+    /// The refusal of upgraded data names the copy with the most in it.
+    #[test]
+    fn the_older_version_names_the_last_copy_it_can_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("canvas.db");
+        drop(Store::open_with(&path, &[MIGRATIONS[0], NEXT]).unwrap());
+        let refused = || match Store::open(&path) {
+            Err(e) => e.to_string(),
+            Ok(_) => panic!("newer data was opened"),
+        };
+        assert!(!refused().contains(".bak"), "{}", refused());
+        for copy in ["v1.bak", "v1.2.bak", "v2.bak"] {
+            fs::write(dir.path().join(format!("canvas.db.{copy}")), "").unwrap();
+        }
+        let said = refused();
+        assert!(
+            said.contains("copy canvas.db.v1.2.bak to canvas.db."),
+            "{said}"
+        );
+        assert!(said.contains(dir.path().to_str().unwrap()), "{said}");
     }
 
     #[test]

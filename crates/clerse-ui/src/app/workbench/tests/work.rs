@@ -26,6 +26,14 @@ fn count(
     cx: &mut VisualTestContext,
     mut frame: impl FnMut(usize, &mut VisualTestContext),
 ) {
+    if clerse_theme::motion::disabled() {
+        // What still fades is over, and nothing starts to by the clock while this counts.
+        clerse_theme::motion::hold_clock(clerse_theme::motion::now_ms() + 60_000.);
+        cx.update(|w, _| w.refresh());
+        for _ in 0..3 {
+            cx.next_frame();
+        }
+    }
     let before = cx.update(|w, _| Counts::read(w));
     for i in 0..FRAMES {
         frame(i, cx);

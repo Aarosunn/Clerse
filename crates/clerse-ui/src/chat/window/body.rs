@@ -1,4 +1,4 @@
-//! A thread's body: its rows above the composer, or the first-prompt screen.
+//! A thread's body: its rows above the composer, or a new chat's first-prompt screen.
 
 use super::*;
 
@@ -85,9 +85,12 @@ impl ThreadWindow {
             return None;
         };
         let typable = self.look().is_some_and(Look::typable);
-        let slot: AnyElement = match self.input.as_ref().filter(|_| typable) {
-            Some(i) => i.clone().into_any_element(),
-            None => ui::text(
+        let slot: AnyElement = match (self.input.as_ref().filter(|_| typable), &self.draft) {
+            (Some(i), _) => i.clone().into_any_element(),
+            (None, Some(text)) => ui::text(TYPE_BODY, TEXT)
+                .child(text.clone())
+                .into_any_element(),
+            (None, None) => ui::text(
                 TYPE_BODY,
                 if typable {
                     TEXT_PLACEHOLDER
@@ -106,7 +109,8 @@ impl ThreadWindow {
             context_label: context_tokens.clone().into(),
             model: model.clone().into(),
             effort: "".into(),
-            quiet: self.muted || !typable,
+            // One window has the colour.
+            quiet: !self.selected || self.muted || !typable,
             status: self.status.clone().map(|(s, e)| (s.into(), e)),
         };
         let on = self.on_event.clone();
@@ -131,7 +135,11 @@ impl ThreadWindow {
             composer_w,
             move |h, w, cx| on(WinEvent::Composer(h), w, cx),
         );
-        let composer = if new_chat { composer.empty() } else { composer };
+        let composer = if new_chat {
+            composer.empty(self.box_glide())
+        } else {
+            composer
+        };
         let composer = if typable { composer } else { composer.off() };
         let composer = composer.queue(
             self.queue
@@ -146,8 +154,9 @@ impl ThreadWindow {
         Some(self.glide(el, new_chat))
     }
 
-    /// How far the box of a chat just cleared is on its way from the foot to the middle, 0..1.
-    fn box_glide(&self) -> f32 {
+    /// How far the box of a chat just cleared is on its way from the foot to the middle, 0..1: its
+    /// place, width, height and corners all go by this (page: one `animate` call).
+    pub(super) fn box_glide(&self) -> f32 {
         (self.since_clear(self.now)).map_or(1., |ms| clerse_theme::motion::CLEAR_COMPOSER.at(ms))
     }
 
@@ -157,6 +166,7 @@ impl ThreadWindow {
             FromFoot {
                 body: self.body_at.clone(),
                 left: 1. - self.box_glide(),
+                growth: crate::chat::note_editor::ROOMY_GROWTH + ui::EMPTY_COMPOSER_GROWTH,
                 child: el.into_any_element(),
             }
             .into_any_element()
@@ -232,11 +242,11 @@ impl ThreadWindow {
         let items = &*self.revealed_items(items);
         let full = matches!(composer, Composer::Full { .. });
         let messages = self.rows_are(Rows::Messages);
-        let new_chat = full && items.is_empty() && self.look().is_some_and(Look::typable);
+        let new_chat = full && asks_first(&self.win);
         // The front window of a stack reads at main-thread size too (canvas-2).
         let big = full || !self.stack_back.is_empty();
         let (foot, below) = self.foot(composer, new_chat, big);
-        // A thread with nothing in it yet asks what we are working on (owner's preview, after
+        // A chat with nothing in it yet asks what we are working on (owner's preview, after
         // Claude's first-prompt screen); the prompt and composer sit centred together.
         if new_chat {
             return div()
@@ -268,6 +278,8 @@ impl ThreadWindow {
                     .min_h_0()
                     .child(self.thread_list(items, big, column).size_full())
                     .when(messages, |d| d.child(ui::list_fade(fill)))
+                    .when(!messages, |d| d.bg(color(SHELL_SURFACE)))
+                    .children(self.to_end())
                     .children(full.then(|| self.plan_overlay(items)).flatten()),
             )
             .children(foot)
@@ -294,6 +306,8 @@ struct FromFoot {
     body: Rc<Cell<Bounds<Pixels>>>,
     /// How much of the way is left, 0..1.
     left: f32,
+    /// How much taller the box gets on its way (design px).
+    growth: f32,
     child: AnyElement,
 }
 
@@ -332,8 +346,12 @@ impl gpui::Element for FromFoot {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let foot = self.body.get().bottom() - window.rem_size() * (COMPOSER_BELOW / 16.);
-        let down = (foot - bounds.bottom()) * self.left;
+        let px = window.rem_size() / 16.;
+        let foot = self.body.get().bottom() - px * COMPOSER_BELOW;
+        // The body centres the box and what is above it, so what the box still has to grow puts
+        // half of that below where it stands now: the way ends there.
+        let end = bounds.bottom() + px * (self.growth * self.left / 2.);
+        let down = end + (foot - end) * self.left - bounds.bottom();
         window.with_element_offset(gpui::point(gpui::px(0.), down), |w| {
             self.child.prepaint(w, cx)
         });

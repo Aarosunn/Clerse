@@ -230,8 +230,9 @@ nodes() { q node.list "{\"project_id\":${1:-1}}" | jq -c '[.[] | {id, parent_id,
 nodes_ok() { q node.list "{\"project_id\":${2:-1}}" | jq -e "$1" >/dev/null 2>&1; }
 pending_is() { [ "$(q events.subscribe '{"project_id":1}' | jq 'length')" = "$1" ]; }
 projects_are() { [ "$(q project.list '{}' | jq length)" = "$1" ]; }
-# root_id [n]: id of the nth (default 1st) chat root of project 1.
-root_id() { q node.list '{"project_id":1}' | jq ".[] | select(.parent_id == null) | .id" | sed -n "${1:-1}p"; }
+# root_id [n]: id of the nth (default 1st) chat root of project 1; nothing while there is no such project
+# (node.list answers with an error then, and q prints null).
+root_id() { q node.list '{"project_id":1}' | jq ".[]? | select(.parent_id == null) | .id" | sed -n "${1:-1}p"; }
 # user_count / streaming_count: counts over project 1.
 user_count() { q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .status != "draft")] | length'; }
 streaming_is0() { [ "$(streaming_count)" = 0 ]; }

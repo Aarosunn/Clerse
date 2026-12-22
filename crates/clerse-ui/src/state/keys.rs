@@ -78,6 +78,7 @@ impl Model {
             },
             Call::InboxList { since: 0 },
             Call::AllowRuleList {},
+            Call::ShellRunning {},
             Call::SettingsGet {
                 scope: "global".into(),
                 key: ON_TIMEOUT.into(),
@@ -143,6 +144,7 @@ impl Model {
             usage: self.usage.clone(),
             agents: self.menu_agents.clone(),
             cost_report: self.cost_report.clone(),
+            shells: self.running_shells.clone(),
         }
     }
 
@@ -265,8 +267,8 @@ impl Model {
             }
             Action::RestartDaemon => {
                 self.restart_daemon = true;
-                if let Some(NoDaemon::Old { restarting, .. }) = &mut self.unreachable {
-                    *restarting = true;
+                if let Some(no) = &mut self.unreachable {
+                    no.press();
                 }
                 vec![]
             }
@@ -323,6 +325,7 @@ impl Model {
                 {
                     vec![call]
                 }
+                Call::ShellStop { shell_id } => self.stop_shell(*shell_id),
                 _ => vec![],
             },
         }
@@ -330,7 +333,7 @@ impl Model {
 
     pub(super) fn leave_menu(&mut self, to: View) {
         // Nothing open on a sheet keeps the keys once the Hub is gone.
-        self.menu.drop_open_controls();
+        self.menu.drop_open_choice();
         self.menu.layer = Layer::None;
         self.menu.alone = false;
         self.menu.editing = Editing::None;

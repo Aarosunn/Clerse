@@ -668,6 +668,7 @@ fn question(field: Field, message: Option<String>) -> InputQuestion {
     let option = |label: &str| InputOption {
         label: label.to_owned(),
         description: String::new(),
+        rest: Default::default(),
     };
     let (options, multiple) = match &field.kind {
         FieldKind::Bool => (vec![option(YES), option(NO)], false),
@@ -693,6 +694,7 @@ fn question(field: Field, message: Option<String>) -> InputQuestion {
         is_secret: false,
         multiple,
         options,
+        rest: Default::default(),
     }
 }
 
