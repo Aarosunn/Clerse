@@ -2,13 +2,13 @@
 use crate::Inspector;
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
-    AsyncWindowContext, AvailableSpace, Background, BorderStyle, Bounds, BoxShadow, Capslock,
+    AsyncWindowContext, AvailableSpace, Background, BorderStyle, Bounds, BoxShadow, CachedView, Capslock,
     Context, Corners, CursorStyle, Decorations, DevicePixels, DispatchActionListener,
     DispatchNodeId, DispatchTree, DisplayId, DrawCounters, Edges, Effect, Entity, EntityId, EventEmitter,
     FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, InputHandler, IsZero,
     KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
-    LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
-    MouseMoveEvent, MouseUpEvent, Path, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
+    Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
+    MouseMoveEvent, MouseUpEvent, PaintedLayer, Path, Pixels, PlacedLayer, PlatformAtlas, PlatformDisplay, PlatformInput,
     PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, PromptButton, PromptLevel, Quad,
     Render, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge,
     SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow,
@@ -25,8 +25,6 @@ use core_video::pixel_buffer::CVPixelBuffer;
 use derive_more::{Deref, DerefMut};
 use futures::FutureExt;
 use futures::channel::oneshot;
-use itertools::FoldWhile::{Continue, Done};
-use itertools::Itertools;
 use parking_lot::RwLock;
 use raw_window_handle::{HandleError, HasDisplayHandle, HasWindowHandle};
 use refineable::Refineable;
@@ -37,11 +35,12 @@ use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
     cmp,
+    collections::hash_map,
     fmt::{Debug, Display},
     hash::{Hash, Hasher},
     marker::PhantomData,
     mem,
-    ops::{DerefMut, Range},
+    ops::DerefMut,
     rc::Rc,
     sync::{
         Arc, Weak,
@@ -658,26 +657,28 @@ pub(crate) struct DeferredDraw {
     parent_node: DispatchNodeId,
     element_id_stack: SmallVec<[ElementId; 32]>,
     text_style_stack: Vec<TextStyleRefinement>,
-    element: Option<AnyElement>,
+    element: AnyElement,
     absolute_offset: Point<Pixels>,
-    prepaint_range: Range<PrepaintStateIndex>,
-    paint_range: Range<PaintIndex>,
 }
 
 pub(crate) struct Frame {
     pub(crate) focus: Option<FocusId>,
     pub(crate) window_active: bool,
-    pub(crate) element_states: FxHashMap<(GlobalElementId, TypeId), ElementStateBox>,
-    accessed_element_states: Vec<(GlobalElementId, TypeId)>,
-    pub(crate) mouse_listeners: Vec<Option<AnyMouseListener>>,
+    /// The keys of the element states used while drawing this frame.
+    pub(crate) accessed_element_states: Vec<ElementStateKey>,
+    pub(crate) mouse_listeners: Vec<AnyMouseListener>,
     pub(crate) dispatch_tree: DispatchTree,
     pub(crate) scene: Scene,
     pub(crate) hitboxes: Vec<Hitbox>,
     pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
     pub(crate) deferred_draws: Vec<DeferredDraw>,
-    pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
-    pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
+    pub(crate) input_handlers: Vec<PlatformInputHandler>,
+    pub(crate) tooltip_requests: Vec<TooltipRequest>,
     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
+    /// The cached views in this frame, in the order they were prepainted.
+    pub(crate) layers: Vec<PlacedLayer>,
+    /// Those of them that were painted, in that order.
+    pub(crate) painted_layers: Vec<PaintedLayer>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -687,25 +688,19 @@ pub(crate) struct Frame {
     pub(crate) tab_stops: TabStopMap,
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct PrepaintStateIndex {
+type ElementStateKey = (GlobalElementId, TypeId);
+
+/// The number of no frame, for an element state that is not in use.
+const NEVER: u64 = u64::MAX;
+
+/// How much a frame held before a part of the prepaint that may have to be undone.
+struct PrepaintStateIndex {
     hitboxes_index: usize,
     tooltips_index: usize,
     deferred_draws_index: usize,
     dispatch_tree_index: usize,
     accessed_element_states_index: usize,
-    line_layout_index: LineLayoutIndex,
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct PaintIndex {
-    scene_index: usize,
-    mouse_listeners_index: usize,
-    input_handlers_index: usize,
-    cursor_styles_index: usize,
-    accessed_element_states_index: usize,
-    tab_handle_index: usize,
-    line_layout_index: LineLayoutIndex,
+    layers_index: usize,
 }
 
 impl Frame {
@@ -713,7 +708,6 @@ impl Frame {
         Frame {
             focus: None,
             window_active: false,
-            element_states: FxHashMap::default(),
             accessed_element_states: Vec::new(),
             mouse_listeners: Vec::new(),
             dispatch_tree,
@@ -724,6 +718,8 @@ impl Frame {
             input_handlers: Vec::new(),
             tooltip_requests: Vec::new(),
             cursor_styles: Vec::new(),
+            layers: Vec::new(),
+            painted_layers: Vec::new(),
 
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds: FxHashMap::default(),
@@ -738,7 +734,6 @@ impl Frame {
     }
 
     pub(crate) fn clear(&mut self) {
-        self.element_states.clear();
         self.accessed_element_states.clear();
         self.mouse_listeners.clear();
         self.dispatch_tree.clear();
@@ -746,6 +741,8 @@ impl Frame {
         self.input_handlers.clear();
         self.tooltip_requests.clear();
         self.cursor_styles.clear();
+        self.layers.clear();
+        self.painted_layers.clear();
         self.hitboxes.clear();
         self.window_control_hitboxes.clear();
         self.deferred_draws.clear();
@@ -759,59 +756,10 @@ impl Frame {
         }
     }
 
-    pub(crate) fn cursor_style(&self, window: &Window) -> Option<CursorStyle> {
-        self.cursor_styles
-            .iter()
-            .rev()
-            .fold_while(None, |style, request| match request.hitbox_id {
-                None => Done(Some(request.style)),
-                Some(hitbox_id) => Continue(
-                    style.or_else(|| hitbox_id.is_hovered(window).then_some(request.style)),
-                ),
-            })
-            .into_inner()
-    }
-
-    pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {
-        let mut set_hover_hitbox_count = false;
-        let mut hit_test = HitTest::default();
-        for hitbox in self.hitboxes.iter().rev() {
-            let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
-            if bounds.contains(&position) {
-                hit_test.ids.push(hitbox.id);
-                if !set_hover_hitbox_count
-                    && hitbox.behavior == HitboxBehavior::BlockMouseExceptScroll
-                {
-                    hit_test.hover_hitbox_count = hit_test.ids.len();
-                    set_hover_hitbox_count = true;
-                }
-                if hitbox.behavior == HitboxBehavior::BlockMouse {
-                    break;
-                }
-            }
-        }
-        if !set_hover_hitbox_count {
-            hit_test.hover_hitbox_count = hit_test.ids.len();
-        }
-        hit_test
-    }
-
     pub(crate) fn focus_path(&self) -> SmallVec<[FocusId; 8]> {
         self.focus
             .map(|focus_id| self.dispatch_tree.focus_path(focus_id))
             .unwrap_or_default()
-    }
-
-    pub(crate) fn finish(&mut self, prev_frame: &mut Self) {
-        for element_state_key in &self.accessed_element_states {
-            if let Some((element_state_key, element_state)) =
-                prev_frame.element_states.remove_entry(element_state_key)
-            {
-                self.element_states.insert(element_state_key, element_state);
-            }
-        }
-
-        self.scene.finish();
     }
 }
 
@@ -843,6 +791,14 @@ pub struct Window {
     pub(crate) image_cache_stack: Vec<AnyImageCache>,
     pub(crate) rendered_frame: Frame,
     pub(crate) next_frame: Frame,
+    element_states: FxHashMap<ElementStateKey, ElementStateBox>,
+    /// The states used by what is drawn anew in this frame, as of its last render: those not used
+    /// again go when the frame is done.
+    pub(crate) released_element_states: Vec<ElementStateKey>,
+    /// Set while drawing when a layer stands elsewhere than in the frame before.
+    pub(crate) layers_moved: bool,
+    /// When a layer last moved; `None` once the one under the pointer was rendered in place.
+    pub(crate) layers_moved_at: Option<Instant>,
     next_hitbox_id: HitboxId,
     pub(crate) next_tooltip_id: TooltipId,
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
@@ -851,7 +807,9 @@ pub struct Window {
     focus_listeners: SubscriberSet<(), AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SubscriberSet<(), AnyObserver>,
     default_prevented: bool,
-    mouse_position: Point<Pixels>,
+    pub(crate) mouse_position: Point<Pixels>,
+    /// The mouse button that is held down, as far as this window saw.
+    pub(crate) pressed_button: Option<MouseButton>,
     mouse_hit_test: HitTest,
     modifiers: Modifiers,
     capslock: Capslock,
@@ -899,9 +857,10 @@ struct PendingInput {
 }
 
 pub(crate) struct ElementStateBox {
-    pub(crate) inner: Box<dyn Any>,
-    #[cfg(debug_assertions)]
-    pub(crate) type_name: &'static str,
+    /// `None` at first, and while the state is in use.
+    pub(crate) inner: Option<Box<dyn Any>>,
+    /// The number of the frame that last used it.
+    last_used: u64,
 }
 
 fn default_bounds(display_id: Option<DisplayId>, cx: &mut App) -> Bounds<Pixels> {
@@ -1024,14 +983,9 @@ impl Window {
             let next_frame_callbacks = next_frame_callbacks.clone();
             let last_input_timestamp = last_input_timestamp.clone();
             move |request_frame_options| {
-                let next_frame_callbacks = next_frame_callbacks.take();
-                if !next_frame_callbacks.is_empty() {
+                if !next_frame_callbacks.borrow().is_empty() {
                     handle
-                        .update(&mut cx, |_, window, cx| {
-                            for callback in next_frame_callbacks {
-                                callback(window, cx);
-                            }
-                        })
+                        .update(&mut cx, |_, window, cx| window.run_next_frame_callbacks(cx))
                         .log_err();
                 }
 
@@ -1227,6 +1181,10 @@ impl Window {
             requested_autoscroll: None,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
+            element_states: FxHashMap::default(),
+            released_element_states: Vec::new(),
+            layers_moved: false,
+            layers_moved_at: None,
             next_frame_callbacks,
             next_hitbox_id: HitboxId(0),
             next_tooltip_id: TooltipId::default(),
@@ -1236,6 +1194,7 @@ impl Window {
             focus_lost_listeners: SubscriberSet::new(),
             default_prevented: true,
             mouse_position,
+            pressed_button: None,
             mouse_hit_test: HitTest::default(),
             modifiers,
             capslock,
@@ -1303,7 +1262,7 @@ impl ContentMask<Pixels> {
 }
 
 impl Window {
-    fn mark_view_dirty(&mut self, view_id: EntityId) {
+    pub(crate) fn mark_view_dirty(&mut self, view_id: EntityId) {
         // Mark ancestor views as dirty. If already in the `dirty_views` set, then all its ancestors
         // should already be dirty.
         for view_id in self
@@ -1390,9 +1349,25 @@ impl Window {
             return;
         }
 
-        self.focus = Some(handle.id);
+        let previous = self.focus.replace(handle.id);
         self.clear_pending_keystrokes();
-        self.refresh();
+        self.redraw_focus(previous);
+    }
+
+    /// Redraws the views the focus leaves and enters. Other cached views stay as they are: what a
+    /// view shows may only depend on the focus of its own elements.
+    fn redraw_focus(&mut self, previous: Option<FocusId>) {
+        if !self.invalidator.not_drawing() {
+            return;
+        }
+        for focus in [previous, self.focus].into_iter().flatten() {
+            match self.rendered_frame.dispatch_tree.view_of_focus(focus) {
+                Some(view) => self.mark_view_dirty(view),
+                // On something that was not drawn yet, or is gone.
+                None => self.refresh(),
+            }
+        }
+        self.invalidator.set_dirty(true);
     }
 
     /// Remove focus from all elements within this context's window.
@@ -1401,8 +1376,8 @@ impl Window {
             return;
         }
 
-        self.focus = None;
-        self.refresh();
+        let previous = self.focus.take();
+        self.redraw_focus(previous);
     }
 
     /// Blur the window and don't allow anything in it to be focused again.
@@ -1642,6 +1617,12 @@ impl Window {
         AsyncWindowContext::new_context(cx.to_async(), self.handle)
     }
 
+    pub(crate) fn run_next_frame_callbacks(&mut self, cx: &mut App) {
+        for callback in self.next_frame_callbacks.take() {
+            callback(self, cx);
+        }
+    }
+
     /// Schedule the given closure to be run directly after the current frame is rendered.
     pub fn on_next_frame(&self, callback: impl FnOnce(&mut Window, &mut App) + 'static) {
         RefCell::borrow_mut(&self.next_frame_callbacks).push(Box::new(callback));
@@ -1841,7 +1822,7 @@ impl Window {
         f: impl FnOnce(&GlobalElementId, &mut Self) -> R,
     ) -> R {
         self.element_id_stack.push(element_id);
-        let global_id = GlobalElementId(self.element_id_stack.clone());
+        let global_id = GlobalElementId::new(&self.element_id_stack);
         let result = f(&global_id, self);
         self.element_id_stack.pop();
         result
@@ -1928,23 +1909,18 @@ impl Window {
         self.invalidator.set_dirty(false);
         self.requested_autoscroll = None;
 
-        // Restore the previously-used input handler.
-        if let Some(input_handler) = self.platform_window.take_input_handler() {
-            self.rendered_frame.input_handlers.push(Some(input_handler));
-        }
+        self.take_back_input_handler();
         self.draw_roots(cx);
         self.dirty_views.clear();
         self.next_frame.window_active = self.active.get();
 
         // Register requested input handler with the platform window.
-        if let Some(input_handler) = self.next_frame.input_handlers.pop() {
-            self.platform_window
-                .set_input_handler(input_handler.unwrap());
-        }
+        self.hand_over_input_handler();
 
         self.layout_engine.as_mut().unwrap().clear();
         self.text_system().finish_frame();
-        self.next_frame.finish(&mut self.rendered_frame);
+        self.drop_released_element_states();
+        self.next_frame.scene.finish();
         self.counters.draws += 1;
         self.counters.primitives += self.next_frame.scene.len() as u64;
 
@@ -1988,8 +1964,32 @@ impl Window {
         self.refreshing = false;
         self.invalidator.set_phase(DrawPhase::None);
         self.needs_present.set(true);
+        self.watch_moving_layers(cx);
 
         ArenaClearNeeded
+    }
+
+    /// Drops the element states that this frame drew without. Those of a cached view that was not
+    /// rendered are not looked at: only what is drawn anew can stop using a state.
+    fn drop_released_element_states(&mut self) {
+        let mut released = mem::take(&mut self.released_element_states);
+        released.append(&mut self.rendered_frame.accessed_element_states);
+        while let Some(key) = released.pop() {
+            let is_view = key.1 == TypeId::of::<CachedView>();
+            if let hash_map::Entry::Occupied(entry) = self.element_states.entry(key)
+                && entry.get().last_used != self.counters.draws
+            {
+                let state = entry.remove().inner;
+                if is_view
+                    && let Some(state) = state
+                    && let Ok(view) = state.downcast::<Option<CachedView>>()
+                    && let Some(view) = *view
+                {
+                    released.append(&mut view.take_accessed_states());
+                }
+            }
+        }
+        self.released_element_states = released;
     }
 
     fn record_entities_accessed(&mut self, cx: &mut App) {
@@ -2100,15 +2100,7 @@ impl Window {
     fn prepaint_tooltip(&mut self, cx: &mut App) -> Option<AnyElement> {
         // Use indexing instead of iteration to avoid borrowing self for the duration of the loop.
         for tooltip_request_index in (0..self.next_frame.tooltip_requests.len()).rev() {
-            let Some(Some(tooltip_request)) = self
-                .next_frame
-                .tooltip_requests
-                .get(tooltip_request_index)
-                .cloned()
-            else {
-                log::error!("Unexpectedly absent TooltipRequest");
-                continue;
-            };
+            let tooltip_request = self.next_frame.tooltip_requests[tooltip_request_index].clone();
             let mut element = tooltip_request.tooltip.view.clone().into_any();
             let mouse_position = tooltip_request.tooltip.mouse_position;
             let tooltip_size = element.layout_as_root(AvailableSpace::min_size(), self, cx);
@@ -2180,18 +2172,11 @@ impl Window {
                 .dispatch_tree
                 .set_active_node(deferred_draw.parent_node);
 
-            let prepaint_start = self.prepaint_index();
-            if let Some(element) = deferred_draw.element.as_mut() {
-                self.with_rendered_view(deferred_draw.current_view, |window| {
-                    window.with_absolute_element_offset(deferred_draw.absolute_offset, |window| {
-                        element.prepaint(window, cx)
-                    });
-                })
-            } else {
-                self.reuse_prepaint(deferred_draw.prepaint_range.clone());
-            }
-            let prepaint_end = self.prepaint_index();
-            deferred_draw.prepaint_range = prepaint_start..prepaint_end;
+            self.with_rendered_view(deferred_draw.current_view, |window| {
+                window.with_absolute_element_offset(deferred_draw.absolute_offset, |window| {
+                    deferred_draw.element.prepaint(window, cx)
+                });
+            });
         }
         assert_eq!(
             self.next_frame.deferred_draws.len(),
@@ -2208,136 +2193,30 @@ impl Window {
 
         let mut deferred_draws = mem::take(&mut self.next_frame.deferred_draws);
         for deferred_draw_ix in deferred_draw_indices {
-            let mut deferred_draw = &mut deferred_draws[*deferred_draw_ix];
+            let deferred_draw = &mut deferred_draws[*deferred_draw_ix];
             self.element_id_stack
                 .clone_from(&deferred_draw.element_id_stack);
             self.next_frame
                 .dispatch_tree
                 .set_active_node(deferred_draw.parent_node);
 
-            let paint_start = self.paint_index();
-            if let Some(element) = deferred_draw.element.as_mut() {
-                self.with_rendered_view(deferred_draw.current_view, |window| {
-                    element.paint(window, cx);
-                })
-            } else {
-                self.reuse_paint(deferred_draw.paint_range.clone());
-            }
-            let paint_end = self.paint_index();
-            deferred_draw.paint_range = paint_start..paint_end;
+            self.with_rendered_view(deferred_draw.current_view, |window| {
+                deferred_draw.element.paint(window, cx);
+            });
         }
         self.next_frame.deferred_draws = deferred_draws;
         self.element_id_stack.clear();
     }
 
-    pub(crate) fn prepaint_index(&self) -> PrepaintStateIndex {
+    fn prepaint_index(&self) -> PrepaintStateIndex {
         PrepaintStateIndex {
             hitboxes_index: self.next_frame.hitboxes.len(),
             tooltips_index: self.next_frame.tooltip_requests.len(),
             deferred_draws_index: self.next_frame.deferred_draws.len(),
             dispatch_tree_index: self.next_frame.dispatch_tree.len(),
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
-            line_layout_index: self.text_system.layout_index(),
+            layers_index: self.next_frame.layers.len(),
         }
-    }
-
-    pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
-        self.next_frame.hitboxes.extend(
-            self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
-                .iter()
-                .cloned(),
-        );
-        self.next_frame.tooltip_requests.extend(
-            self.rendered_frame.tooltip_requests
-                [range.start.tooltips_index..range.end.tooltips_index]
-                .iter_mut()
-                .map(|request| request.take()),
-        );
-        self.next_frame.accessed_element_states.extend(
-            self.rendered_frame.accessed_element_states[range.start.accessed_element_states_index
-                ..range.end.accessed_element_states_index]
-                .iter()
-                .map(|(id, type_id)| (GlobalElementId(id.0.clone()), *type_id)),
-        );
-        self.text_system
-            .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
-
-        let reused_subtree = self.next_frame.dispatch_tree.reuse_subtree(
-            range.start.dispatch_tree_index..range.end.dispatch_tree_index,
-            &mut self.rendered_frame.dispatch_tree,
-            self.focus,
-        );
-
-        if reused_subtree.contains_focus() {
-            self.next_frame.focus = self.focus;
-        }
-
-        self.next_frame.deferred_draws.extend(
-            self.rendered_frame.deferred_draws
-                [range.start.deferred_draws_index..range.end.deferred_draws_index]
-                .iter()
-                .map(|deferred_draw| DeferredDraw {
-                    current_view: deferred_draw.current_view,
-                    parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
-                    element_id_stack: deferred_draw.element_id_stack.clone(),
-                    text_style_stack: deferred_draw.text_style_stack.clone(),
-                    priority: deferred_draw.priority,
-                    element: None,
-                    absolute_offset: deferred_draw.absolute_offset,
-                    prepaint_range: deferred_draw.prepaint_range.clone(),
-                    paint_range: deferred_draw.paint_range.clone(),
-                }),
-        );
-    }
-
-    pub(crate) fn paint_index(&self) -> PaintIndex {
-        PaintIndex {
-            scene_index: self.next_frame.scene.len(),
-            mouse_listeners_index: self.next_frame.mouse_listeners.len(),
-            input_handlers_index: self.next_frame.input_handlers.len(),
-            cursor_styles_index: self.next_frame.cursor_styles.len(),
-            accessed_element_states_index: self.next_frame.accessed_element_states.len(),
-            tab_handle_index: self.next_frame.tab_stops.paint_index(),
-            line_layout_index: self.text_system.layout_index(),
-        }
-    }
-
-    pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
-        self.next_frame.cursor_styles.extend(
-            self.rendered_frame.cursor_styles
-                [range.start.cursor_styles_index..range.end.cursor_styles_index]
-                .iter()
-                .cloned(),
-        );
-        self.next_frame.input_handlers.extend(
-            self.rendered_frame.input_handlers
-                [range.start.input_handlers_index..range.end.input_handlers_index]
-                .iter_mut()
-                .map(|handler| handler.take()),
-        );
-        self.next_frame.mouse_listeners.extend(
-            self.rendered_frame.mouse_listeners
-                [range.start.mouse_listeners_index..range.end.mouse_listeners_index]
-                .iter_mut()
-                .map(|listener| listener.take()),
-        );
-        self.next_frame.accessed_element_states.extend(
-            self.rendered_frame.accessed_element_states[range.start.accessed_element_states_index
-                ..range.end.accessed_element_states_index]
-                .iter()
-                .map(|(id, type_id)| (GlobalElementId(id.0.clone()), *type_id)),
-        );
-        self.next_frame.tab_stops.replay(
-            &self.rendered_frame.tab_stops.insertion_history
-                [range.start.tab_handle_index..range.end.tab_handle_index],
-        );
-
-        self.text_system
-            .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
-        self.next_frame.scene.replay(
-            range.start.scene_index..range.end.scene_index,
-            &self.rendered_frame.scene,
-        );
     }
 
     /// Push a text style onto the stack, and call a function with that style active.
@@ -2387,7 +2266,7 @@ impl Window {
         let id = TooltipId(post_inc(&mut self.next_tooltip_id.0));
         self.next_frame
             .tooltip_requests
-            .push(Some(TooltipRequest { id, tooltip }));
+            .push(TooltipRequest { id, tooltip });
         id
     }
 
@@ -2480,10 +2359,15 @@ impl Window {
             self.next_frame
                 .dispatch_tree
                 .truncate(index.dispatch_tree_index);
-            self.next_frame
-                .accessed_element_states
-                .truncate(index.accessed_element_states_index);
-            self.text_system.truncate_layouts(index.line_layout_index);
+            self.next_frame.layers.truncate(index.layers_index);
+            // Used by nothing until it is asked for again.
+            let undone = &mut self.next_frame.accessed_element_states;
+            for key in undone.drain(index.accessed_element_states_index..) {
+                if let Some(state) = self.element_states.get_mut(&key) {
+                    state.last_used = NEVER;
+                }
+                self.released_element_states.push(key);
+            }
         }
         result
     }
@@ -2647,71 +2531,33 @@ impl Window {
     {
         self.invalidator.debug_assert_paint_or_prepaint();
 
-        let key = (GlobalElementId(global_id.0.clone()), TypeId::of::<S>());
-        self.next_frame
-            .accessed_element_states
-            .push((GlobalElementId(key.0.clone()), TypeId::of::<S>()));
-
-        if let Some(any) = self
-            .next_frame
+        // Frames are counted when they are done, so this is the number of the one being drawn.
+        let frame = self.counters.draws;
+        let key = (global_id.clone(), TypeId::of::<S>());
+        let slot = self
             .element_states
-            .remove(&key)
-            .or_else(|| self.rendered_frame.element_states.remove(&key))
-        {
-            let ElementStateBox {
-                inner,
-                #[cfg(debug_assertions)]
-                type_name,
-            } = any;
-            // Using the extra inner option to avoid needing to reallocate a new box.
-            let mut state_box = inner
-                .downcast::<Option<S>>()
-                .map_err(|_| {
-                    #[cfg(debug_assertions)]
-                    {
-                        anyhow::anyhow!(
-                            "invalid element state type for id, requested {:?}, actual: {:?}",
-                            std::any::type_name::<S>(),
-                            type_name
-                        )
-                    }
-
-                    #[cfg(not(debug_assertions))]
-                    {
-                        anyhow::anyhow!(
-                            "invalid element state type for id, requested {:?}",
-                            std::any::type_name::<S>(),
-                        )
-                    }
-                })
-                .unwrap();
-
-            let state = state_box.take().expect(
-                "reentrant call to with_element_state for the same state type and element id",
-            );
-            let (result, state) = f(Some(state), self);
-            state_box.replace(state);
-            self.next_frame.element_states.insert(
-                key,
-                ElementStateBox {
-                    inner: state_box,
-                    #[cfg(debug_assertions)]
-                    type_name,
-                },
-            );
-            result
-        } else {
-            let (result, state) = f(None, self);
-            self.next_frame.element_states.insert(
-                key,
-                ElementStateBox {
-                    inner: Box::new(Some(state)),
-                    #[cfg(debug_assertions)]
-                    type_name: std::any::type_name::<S>(),
-                },
-            );
-            result
+            .entry(key.clone())
+            .or_insert_with(|| ElementStateBox {
+                inner: None,
+                last_used: NEVER,
+            });
+        if slot.last_used != frame {
+            slot.last_used = frame;
+            self.next_frame.accessed_element_states.push(key.clone());
         }
+        // The box holds an option so that it can be used again for the new state.
+        let mut state_box = match slot.inner.take() {
+            Some(state) => state
+                .downcast::<Option<S>>()
+                .expect("the key of an element state holds its type"),
+            None => Box::new(None),
+        };
+        let (result, state) = f(state_box.take(), self);
+        *state_box = Some(state);
+        if let Some(slot) = self.element_states.get_mut(&key) {
+            slot.inner = Some(state_box);
+        }
+        result
     }
 
     /// A variant of `with_element_state` that allows the element's id to be optional. This is a convenience
@@ -2779,10 +2625,8 @@ impl Window {
             element_id_stack: self.element_id_stack.clone(),
             text_style_stack: self.text_style_stack.clone(),
             priority,
-            element: Some(element),
+            element,
             absolute_offset,
-            prepaint_range: PrepaintStateIndex::default()..PrepaintStateIndex::default(),
-            paint_range: PaintIndex::default()..PaintIndex::default(),
         });
     }
 
@@ -3423,7 +3267,7 @@ impl Window {
             let cx = self.to_async(cx);
             self.next_frame
                 .input_handlers
-                .push(Some(PlatformInputHandler::new(cx, Box::new(input_handler))));
+                .push(PlatformInputHandler::new(cx, Box::new(input_handler)));
         }
     }
 
@@ -3438,13 +3282,13 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
 
-        self.next_frame.mouse_listeners.push(Some(Box::new(
+        self.next_frame.mouse_listeners.push(Box::new(
             move |event: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
                 if let Some(event) = event.downcast_ref() {
                     handler(event, phase, window, cx)
                 }
             },
-        )));
+        ));
     }
 
     /// Register a key event listener on the window for the next frame. The type of event
@@ -3681,8 +3525,16 @@ impl Window {
             PlatformInput::KeyDown(_) | PlatformInput::KeyUp(_) => event,
         };
 
-        if let Some(any_mouse_event) = event.mouse_event() {
-            self.dispatch_mouse_event(any_mouse_event, cx);
+        match &event {
+            PlatformInput::MouseMove(event) => self.pressed_button = event.pressed_button,
+            PlatformInput::MouseDown(event) => self.pressed_button = Some(event.button),
+            PlatformInput::MouseUp(_) => self.pressed_button = None,
+            _ => {}
+        }
+
+        if event.mouse_event().is_some() {
+            self.settle_layer_under_pointer(&event, cx);
+            self.dispatch_mouse_event(&event, cx);
         } else if let Some(any_key_event) = event.keyboard_event() {
             self.dispatch_key_event(any_key_event, cx);
         }
@@ -3693,7 +3545,7 @@ impl Window {
         }
     }
 
-    fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
+    fn dispatch_mouse_event(&mut self, event: &PlatformInput, cx: &mut App) {
         let hit_test = self.rendered_frame.hit_test(self.mouse_position());
         if hit_test != self.mouse_hit_test {
             self.mouse_hit_test = hit_test;
@@ -3702,42 +3554,28 @@ impl Window {
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         if self.is_inspector_picking(cx) {
-            self.handle_inspector_mouse_event(event, cx);
+            if let Some(event) = event.mouse_event() {
+                self.handle_inspector_mouse_event(event, cx);
+            }
             // When inspector is picking, all other mouse handling is skipped.
             return;
         }
 
-        let mut mouse_listeners = mem::take(&mut self.rendered_frame.mouse_listeners);
-
         // Capture phase, events bubble from back to front. Handlers for this phase are used for
         // special purposes, such as detecting events outside of a given Bounds.
-        for listener in &mut mouse_listeners {
-            let listener = listener.as_mut().unwrap();
-            listener(event, DispatchPhase::Capture, self, cx);
-            if !cx.propagate_event {
-                break;
-            }
-        }
+        self.call_mouse_listeners(event, DispatchPhase::Capture, cx);
 
         // Bubble phase, where most normal handlers do their work.
         if cx.propagate_event {
-            for listener in mouse_listeners.iter_mut().rev() {
-                let listener = listener.as_mut().unwrap();
-                listener(event, DispatchPhase::Bubble, self, cx);
-                if !cx.propagate_event {
-                    break;
-                }
-            }
+            self.call_mouse_listeners(event, DispatchPhase::Bubble, cx);
         }
 
-        self.rendered_frame.mouse_listeners = mouse_listeners;
-
         if cx.has_active_drag() {
-            if event.is::<MouseMoveEvent>() {
+            if matches!(event, PlatformInput::MouseMove(_)) {
                 // If this was a mouse move event, redraw the window so that the
                 // active drag can follow the mouse cursor.
                 self.refresh();
-            } else if event.is::<MouseUpEvent>() {
+            } else if matches!(event, PlatformInput::MouseUp(_)) {
                 // If this was a mouse up event, cancel the active drag and redraw
                 // the window.
                 cx.active_drag = None;

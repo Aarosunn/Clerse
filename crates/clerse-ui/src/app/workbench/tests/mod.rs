@@ -92,9 +92,15 @@ fn advance_chats(wb: &Entity<Workbench>, cx: &mut VisualTestContext, secs: f64) 
 fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    // A menu unrolls on the wall clock, and its lower rows take no press until it is open.
-    if sel.starts_with("popover-row") {
-        std::thread::sleep(motion::base());
+    // A menu unrolls and the drawer slides out on the wall clock, and their rows take no press
+    // until they are open.
+    let opening = match sel {
+        _ if sel.starts_with("popover-row") => Some(motion::base()),
+        _ if sel.starts_with("add-row") => Some(motion::dur(motion::DRAWER_IN_MS)),
+        _ => None,
+    };
+    if let Some(opening) = opening {
+        std::thread::sleep(opening);
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
     }

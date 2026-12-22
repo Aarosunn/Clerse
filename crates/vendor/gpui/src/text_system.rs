@@ -28,7 +28,7 @@ use std::{
     cmp,
     fmt::{Debug, Display, Formatter},
     hash::{Hash, Hasher},
-    ops::{Deref, DerefMut, Range},
+    ops::{Deref, DerefMut},
     sync::Arc,
 };
 
@@ -348,16 +348,8 @@ impl WindowTextSystem {
         self.line_layout_cache.lines_shaped()
     }
 
-    pub(crate) fn layout_index(&self) -> LineLayoutIndex {
-        self.line_layout_cache.layout_index()
-    }
-
-    pub(crate) fn reuse_layouts(&self, index: Range<LineLayoutIndex>) {
-        self.line_layout_cache.reuse_layouts(index)
-    }
-
-    pub(crate) fn truncate_layouts(&self, index: LineLayoutIndex) {
-        self.line_layout_cache.truncate_layouts(index)
+    pub(crate) fn swap_layouts(&self, layouts: &mut LineLayouts) {
+        self.line_layout_cache.swap(layouts)
     }
 
     /// Shape the given line, at the given font_size, for painting to the screen.
