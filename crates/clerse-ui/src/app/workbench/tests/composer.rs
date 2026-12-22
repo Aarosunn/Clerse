@@ -365,6 +365,12 @@ fn a_bypass_chat_goes_to_auto_with_an_account_that_has_no_bypass(cx: &mut TestAp
     sent(&wb, cx);
     pick_model(&wb, cx, 3, PickAt::Model(0));
     assert_eq!(sent(&wb, cx), vec![], "Codex has it too");
+    let next = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).next_cli);
+    assert_eq!(
+        next,
+        Some(clerse_protocol::Driver::Codex),
+        "its pill says what auto is there"
+    );
     pick_model(&wb, cx, 1, PickAt::Model(0));
     let auto = Call::ChatSetMode {
         node_id: 2,

@@ -425,6 +425,8 @@ pub struct ThreadWindow {
     pub(crate) pictures: Option<Entity<crate::chat::pictures::SentPictures>>,
     /// The account it runs on has a Bypass mode for its pill to go to.
     pub has_bypass: bool,
+    /// The CLI its next turn runs on, a picked account's too; `None`: as the scene says (a fixture).
+    pub next_cli: Option<clerse_protocol::Driver>,
     /// A branch's chip tooltip ("Show the message this branch forks"): the chip shows when it is set (M51).
     pub branch_from: Option<String>,
     /// The message being pulled out of the window: drawn faint meanwhile.
@@ -690,6 +692,7 @@ impl ThreadWindow {
             can_close_chat: false,
             lit_line: None,
             has_bypass: true,
+            next_cli: None,
             branch_from: None,
             pulled: None,
             drawn_at: Default::default(),
@@ -1027,6 +1030,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::Quiet(_)
         | Item::Failed(_)
         | Item::Woken(_)
+        | Item::NowOn(_)
         | Item::ShellEnded { .. }
         | Item::ShellRights { .. } => 1,
         Item::Permission(_) => 4,

@@ -28,7 +28,7 @@ pub(super) const FIRST_RULE: usize = 2;
 pub const WHEN: [(&str, &str, &str); 2] = [
     (
         "Deny and keep going",
-        "Claude carries on without it.",
+        "The agent carries on without it.",
         "continue",
     ),
     (
@@ -238,7 +238,7 @@ pub(super) fn settings(cx: &Ctx) -> Settings {
     let (subtitle, page) = match section {
         Section::Daemon => (String::new(), Page::Daemon(daemon_page(cx))),
         Section::Permissions => (
-            s("How long Claude waits, and what it can do without asking."),
+            s("How long an agent waits, and what it can do without asking."),
             Page::Permissions(Box::new(permissions(live, st))),
         ),
         Section::Usage => (
