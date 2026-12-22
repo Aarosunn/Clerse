@@ -99,6 +99,26 @@ async fn accounts_are_listed_added_and_changed_and_survive_a_restart() {
     assert_eq!(all[1], changed);
 }
 
+#[tokio::test]
+async fn nothing_can_be_sent_to_codex_yet() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let codex: Account = serde_json::from_value(
+        c.call("account.add", json!({"driver": "codex", "name": "Codex"}))
+            .await,
+    )
+    .unwrap();
+    let (pid, root) = c.setup(&env.proj()).await;
+    let nodes = c.nodes(pid).await.len();
+    let send = json!({"node_id": root, "prompt": "x", "account_id": codex.id});
+    let (code, message) = c.try_call("turn.send", send).await.unwrap_err();
+    assert_eq!(
+        (code.as_str(), message.as_str()),
+        ("bad_request", "Codex is not ready yet")
+    );
+    assert_eq!(c.nodes(pid).await.len(), nodes, "nothing is stored");
+}
+
 /// A chat stays on the account it last used; changing it starts a fresh session there with the
 /// history as text, because a session belongs to the account that made it.
 #[tokio::test]

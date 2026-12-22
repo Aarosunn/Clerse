@@ -1310,6 +1310,7 @@ fn open_row(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> (WaitOp
 
 #[gpui::test]
 fn the_bar_is_drawn_its_share_of_the_sheet_wide(cx: &mut TestAppContext) {
+    let opened = std::time::Instant::now();
     let (_, cx) = open_waiting(cx);
     // The sheet grows to its width as it pops in.
     settle(cx, clerse_theme::motion::WAIT_IN.ms);
@@ -1318,10 +1319,15 @@ fn the_bar_is_drawn_its_share_of_the_sheet_wide(cx: &mut TestAppContext) {
     assert_eq!(sheet.size.width, px(waiting::width(f32::from(win.width))));
     let track = cx.debug_bounds("wait-bar").expect("track");
     assert_eq!(track.size.width, sheet.size.width - px(2.));
-    // Half the span left: half the track, less at most the second it drains (1/60 of it).
+    // Half the span left: half the track, less what drained since (1/60 of it a second, by the real
+    // clock: a busy machine needs seconds to get here).
     let fill = f32::from(cx.debug_bounds("wait-bar-fill").expect("fill").size.width);
     let share = fill / f32::from(track.size.width);
-    assert!((0.47..=0.505).contains(&share), "{share}");
+    let least = 0.5 - opened.elapsed().as_secs_f32() / 60. - 0.013;
+    assert!(
+        (least..=0.505).contains(&share),
+        "{share}, at least {least}"
+    );
 }
 
 /// menu.css `.ch`: the buttons 28 tall, 8 apart; "open thread" at the row's right end.

@@ -680,6 +680,7 @@ mod tests {
                 data: None,
             },
             place: None,
+            call: None,
             created_at: 0,
             updated_at: 0,
         }
@@ -1402,6 +1403,7 @@ mod tests {
                 project_id: 1,
                 parent_id: Some(2),
                 message_id: None,
+                options: Default::default(),
             };
             l.model
                 .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));

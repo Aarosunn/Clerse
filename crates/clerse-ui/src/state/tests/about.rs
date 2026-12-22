@@ -28,6 +28,7 @@ fn saving_sends_chat_update_as_the_owner_and_nothing_when_unchanged() {
         vec![Call::ChatUpdate {
             node_id: root,
             title: None,
+            tab_named: None,
             description: Some("about the daemon".into()),
             by: Author::Owner,
             collection: None,
