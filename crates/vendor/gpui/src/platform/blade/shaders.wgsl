@@ -1004,6 +1004,7 @@ struct PathRasterizationVertex {
     st_position: vec2<f32>,
     color: Background,
     bounds: Bounds,
+    clip: Bounds,
 }
 
 var<storage, read> b_path_vertices: array<PathRasterizationVertex>;
@@ -1024,7 +1025,7 @@ fn vs_path_rasterization(@builtin(vertex_index) vertex_id: u32) -> PathRasteriza
     out.position = to_device_position_impl(v.xy_position);
     out.st_position = v.st_position;
     out.vertex_id = vertex_id;
-    out.clip_distances = distance_from_clip_rect_impl(v.xy_position, v.bounds);
+    out.clip_distances = distance_from_clip_rect_impl(v.xy_position, v.clip);
     return out;
 }
 

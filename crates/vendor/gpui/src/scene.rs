@@ -967,6 +967,32 @@ where
     }
 }
 
+impl Path<ScaledPixels> {
+    /// Clerse: every pixel the path may colour. A pixel counts by its middle, so the soft pixels at
+    /// an edge are lost where a path is cut at its own bounds; the mask cuts as it does elsewhere.
+    pub(crate) fn drawn_area(&self) -> Bounds<ScaledPixels> {
+        let corner = self.bounds.bottom_right();
+        let from = self.bounds.origin.map(|v| v.floor());
+        let whole = Bounds::from_corners(from, corner.map(|v| v.ceil()));
+        whole.intersect(&self.content_mask.bounds)
+    }
+}
+
+/// Clerse: areas that hold all of `paths`, which were painted into one picture, and do not overlap:
+/// a pixel copied twice from there would show a see-through path twice as strong.
+pub(crate) fn copied_areas(paths: &[Path<ScaledPixels>]) -> Vec<Bounds<ScaledPixels>> {
+    let mut areas: Vec<Bounds<ScaledPixels>> = Vec::with_capacity(paths.len());
+    for path in paths {
+        let mut area = path.drawn_area();
+        // What it joins with may reach over others.
+        while let Some(i) = areas.iter().position(|other| other.intersects(&area)) {
+            area = area.union(&areas.swap_remove(i));
+        }
+        areas.push(area);
+    }
+    areas
+}
+
 impl From<Path<ScaledPixels>> for Primitive {
     fn from(path: Path<ScaledPixels>) -> Self {
         Primitive::Path(path)
@@ -988,5 +1014,46 @@ impl PathVertex<Pixels> {
             st_position: self.st_position,
             content_mask: self.content_mask.scale(factor),
         }
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+    use crate::{ScaledPixels as Px, size};
+
+    fn path(x: f32, y: f32, w: f32, h: f32, clip: f32) -> Path<Px> {
+        let mut path = Path::new(point(crate::px(0.), crate::px(0.))).scale(1.);
+        path.bounds = Bounds::new(point(Px(x), Px(y)), size(Px(w), Px(h)));
+        path.content_mask.bounds = Bounds::new(point(Px(0.), Px(0.)), size(Px(clip), Px(clip)));
+        path
+    }
+
+    #[test]
+    fn a_path_reaches_to_whole_pixels_but_not_over_its_mask() {
+        let area = |p: Path<Px>| {
+            let (at, to) = (p.drawn_area().origin, p.drawn_area().bottom_right());
+            [at.x.0, at.y.0, to.x.0, to.y.0]
+        };
+        assert_eq!(area(path(2.3, 4., 5.3, 2., 100.)), [2., 4., 8., 6.]);
+        assert_eq!(area(path(2.3, 4.6, 5.3, 2., 7.5)), [2., 4., 7.5, 7.]);
+    }
+
+    #[test]
+    fn no_pixel_is_copied_twice() {
+        // Two that share a pixel column once rounded, one that only their union meets, one apart.
+        let paths = [
+            path(0.2, 0., 4.2, 10., 100.),
+            path(3., 12., 3., 3., 100.),
+            path(4.6, 0., 4., 14., 100.),
+            path(20., 20., 5., 5., 100.),
+        ];
+        let areas = copied_areas(&paths);
+        assert_eq!(areas.len(), 2);
+        for path in &paths {
+            let area = path.drawn_area();
+            assert!(areas.iter().any(|a| area.is_contained_within(a)));
+        }
+        assert!(!areas[0].intersects(&areas[1]));
     }
 }
