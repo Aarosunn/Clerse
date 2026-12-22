@@ -359,6 +359,9 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             d.node_of_item.insert((id, items.len()), n.id);
             items.push(it);
         };
+        if let Some(words) = now_on(ctx, n, visible_nodes.get(i + 1).copied()) {
+            push(&mut items, Item::NowOn(words));
+        }
         match n.role {
             Role::User if n.content.woken => {
                 push(&mut items, Item::Woken(plain_line(&n.content.text)));
@@ -530,15 +533,22 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             .find(|n| n.status == NodeStatus::Streaming)
             .map(|n| format_duration(ctx.now_ms - n.created_at)),
         // The empty project's placeholder has no daemon window: its mode is the UI's until then.
-        mode: Some(session_head.map_or_else(
+        mode: Some(daemon.map_or_else(
             || (model.first_mode(), Driver::Claude),
-            |h| (model.permission_mode(h), model.driver_of(h)),
+            |w| (model.permission_mode(w.head), model.driver_of(w.tip)),
         )),
         // Live threads grow at the bottom: show the newest part.
         scroll_end: true,
         branch: Some(branch),
         pane: Some(kind),
-        about: about(model, kind, chat_root, &visible_nodes, items.is_empty()),
+        about: about(
+            model,
+            kind,
+            chat_root,
+            line.first().map_or(&[][..], chain),
+            &visible_nodes,
+            items.is_empty(),
+        ),
         ..Win::new(
             id,
             WinKind::Thread,
@@ -547,6 +557,29 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             Body::Thread { items, composer },
         )
     }
+}
+
+/// What the line above message `n` says when another account answers it than gave the reply before
+/// it in the chat, wherever that stands: a branch can start with it. After a `/clear` nothing was
+/// carried over, so nothing is said. `next`: what follows `n` on screen.
+fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
+    let (model, sent) = (ctx.model, n.status != NodeStatus::Draft);
+    let before = &model.nodes[*ctx.index.get(&n.parent_id?)?];
+    let goes_on = before.content.session_epoch == n.content.session_epoch;
+    if n.role != Role::User || !sent || !goes_on || before.account_id == n.account_id {
+        return None;
+    }
+    let account = model.accounts.iter().find(|a| a.id == n.account_id);
+    let name = account.map_or_else(|| "another agent".into(), |a| plain_line(&a.name));
+    let reply = next.filter(|r| r.parent_id == Some(n.id));
+    let left_out = reply
+        .and_then(|r| r.content.replayed)
+        .map_or(0, |r| r.left_out);
+    Some(match left_out {
+        0 => format!("now on {name}"),
+        1 => format!("now on {name} \u{b7} 1 older message left out"),
+        k => format!("now on {name} \u{b7} {k} older messages left out"),
+    })
 }
 
 /// The rows of an agent's answer: its words, tool lines, plan and settled requests, in order.
@@ -702,11 +735,13 @@ fn agents_a_stop_ends(model: &Model, nodes: &[&Node]) -> usize {
     model.agents_of(root).iter().filter(running).count()
 }
 
-/// The row above the messages: a chat's description, or what a branch works on.
+/// The row above the messages: a chat's description, or what a branch works on. `own`: every node of
+/// the chat itself.
 fn about(
     model: &Model,
     kind: pane::WindowKind,
     chat_root: Option<&Node>,
+    own: &[usize],
     nodes: &[&Node],
     empty: bool,
 ) -> Option<About> {
@@ -721,9 +756,16 @@ fn about(
         let unwritten = kind == pane::WindowKind::Detached
             && by_agent
             && is_first_message(&stored, &root.content.text);
+        // As `chat.describe`: the session of the last finished reply is asked.
+        let has_session = |n: &&Node| {
+            n.role == Role::Assistant
+                && n.status == NodeStatus::Done
+                && n.claude_session_id.is_some()
+        };
+        let writer = own.iter().map(|&i| &model.nodes[i]).rfind(has_session);
         Some(About {
             text: (unwritten.then(|| working_on(&said)).flatten()).unwrap_or(stored),
-            agent: model.agent_of(root.id).into(),
+            agent: model.agent_of(writer.unwrap_or(root).id).into(),
             by_agent,
             rewriting: model.rewriting(root.id),
         })

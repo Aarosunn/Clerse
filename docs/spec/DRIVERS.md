@@ -29,7 +29,7 @@ Words used here: a **driver** is the code that talks to one CLI. An **account** 
 
 **Hard.**
 1. **Permissions mean different things.** Claude asks per tool. Codex and agy run commands inside a sandbox and ask mostly when a command must leave it. The same card, and the same "always allow", then carry more risk (§4.3).
-2. **Switching a chat to another driver loses detail.** We replay the history as plain text. Tool calls and attached files are not replayed today (§4.5).
+2. **Switching a chat to another driver loses detail.** We replay the history as plain text: tool calls as one line each, without their output, and attached text cut (§4.5).
 3. **The process pool assumes one process per chat.** Codex and agy hold many chats in one process, so killing the process to stop one chat would stop the others (§4.8).
 4. **`spawn_agent` "returns at once"** leaves a question: how does the parent get the answer? (§4.7)
 

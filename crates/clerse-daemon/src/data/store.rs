@@ -336,14 +336,29 @@ impl Store {
 
     /// The plan at `node`: (tasks, note) of the nearest ancestor-or-self with a row.
     pub fn plan_at(&self, node: NodeId) -> DbResult<Option<(Vec<PlanTask>, Option<String>)>> {
-        Ok(plan_at(&self.db(), node)?.map(|(_, tasks, note)| (tasks, note)))
+        Ok(plan_at(&self.db(), node, None)?.map(|(_, tasks, note)| (tasks, note)))
     }
 
-    /// The note of the plan at `node` (nearest ancestor-or-self row) and the node that row is of;
-    /// cleared as it is read.
-    pub fn take_plan_note(&self, node: NodeId) -> DbResult<Option<(NodeId, String)>> {
+    /// [`Self::plan_at`], but only as far up as every reply is `account`'s: the plan that agent made
+    /// itself since it last took over the chat.
+    pub fn own_plan_at(
+        &self,
+        node: NodeId,
+        account: AccountId,
+    ) -> DbResult<Option<(Vec<PlanTask>, Option<String>)>> {
+        let plan = plan_at(&self.db(), node, Some(account))?;
+        Ok(plan.map(|(_, tasks, note)| (tasks, note)))
+    }
+
+    /// The note of `account`'s own plan at `node` ([`Self::own_plan_at`]) and the node that row is
+    /// of; cleared as it is read.
+    pub fn take_plan_note(
+        &self,
+        node: NodeId,
+        account: AccountId,
+    ) -> DbResult<Option<(NodeId, String)>> {
         let db = self.db();
-        let Some((owner, _, Some(note))) = plan_at(&db, node)? else {
+        let Some((owner, _, Some(note))) = plan_at(&db, node, Some(account))? else {
             return Ok(None);
         };
         db.execute("UPDATE plans SET note = NULL WHERE node_id = ?1", [owner])?;
@@ -361,7 +376,8 @@ impl Store {
 
     /// Under one lock: read the plan at `node`, let `f` change it, and when `f` says it did,
     /// store it as `node`'s own row and return it. A node's first row starts from the plan it
-    /// inherited, without the ancestor's note.
+    /// inherited, without the ancestor's note, and never from another agent's: task 1 of this one
+    /// is not task 1 of that.
     pub fn update_plan(
         &self,
         node: NodeId,
@@ -373,7 +389,11 @@ impl Store {
                 r.get(0)
             })
             .optional()?;
-        let mut tasks = plan_at(&db, node)?.map(|p| p.1).unwrap_or_default();
+        let account = db.query_row("SELECT account_id FROM nodes WHERE id = ?1", [node], |r| {
+            r.get(0)
+        })?;
+        let inherited = plan_at(&db, node, Some(account))?;
+        let mut tasks = inherited.map(|p| p.1).unwrap_or_default();
         let mut note = own.flatten();
         if !f(&mut tasks, &mut note) {
             return Ok(None);
@@ -1563,17 +1583,19 @@ fn aside_from_row(r: &Row) -> DbResult<Aside> {
 /// (row's node, tasks, note) of the nearest ancestor-or-self of `node` with a plan row.
 type PlanRow = (NodeId, Vec<PlanTask>, Option<String>);
 
-fn plan_at(db: &Connection, node: NodeId) -> DbResult<Option<PlanRow>> {
+fn plan_at(db: &Connection, node: NodeId, account: Option<AccountId>) -> DbResult<Option<PlanRow>> {
     db.query_row(
         "WITH RECURSIVE up(id, epoch, depth) AS (
-             SELECT id, session_epoch, 0 FROM nodes WHERE id = ?1
+             SELECT id, session_epoch, 0 FROM nodes
+             WHERE id = ?1 AND (?2 IS NULL OR role = 'user' OR account_id = ?2)
              UNION ALL SELECT p.id, p.session_epoch, up.depth + 1
              FROM nodes c JOIN up ON c.id = up.id
              JOIN nodes p ON p.id = c.parent_id
-             WHERE p.session_epoch = up.epoch)
+             WHERE p.session_epoch = up.epoch
+               AND (?2 IS NULL OR p.role = 'user' OR p.account_id = ?2))
          SELECT pl.node_id, pl.tasks_json, pl.note FROM plans pl JOIN up ON pl.node_id = up.id
          ORDER BY up.depth LIMIT 1",
-        [node],
+        params![node, account],
         |r| {
             let json: String = r.get(1)?;
             let tasks = serde_json::from_str(&json).map_err(|e| {

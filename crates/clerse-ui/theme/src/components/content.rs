@@ -881,6 +881,32 @@ pub fn failed_retry(size: f32) -> Div {
         .child(mono(12. * k, TEXT_PROSE).child("Retry"))
 }
 
+/// The line above the first message that another account answers ("now on Codex"): thin and quiet,
+/// nothing to click.
+pub fn account_line(k: f32, words: impl Into<SharedString>) -> Div {
+    let rule = || {
+        div()
+            .flex_1()
+            .min_w(u(12.))
+            .h(gpui::px(1.))
+            .bg(color(WINDOW_HAIRLINE))
+    };
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(u(10.))
+        .min_h(u(SHELL_ROW_H))
+        .child(rule())
+        .child(
+            text(TYPE_LABEL * k, TEXT_HINT)
+                .min_w_0()
+                .truncate()
+                .child(words.into()),
+        )
+        .child(rule())
+}
+
 /// "stopped · 12s" under a reply cut off by Stop: small, right-aligned, like the turn's time
 /// (UX page `.tdur.stopped`: 11.5 px mono, warmed `#B8ABA5`). It tucks up under the reply
 /// (`.tdur { margin: -18px 0 -8px; padding: 8px 0 }`): the margins sit inside the item's row,
