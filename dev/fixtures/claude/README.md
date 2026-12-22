@@ -101,6 +101,7 @@ written to its stdin besides the first message.
 | `interrupt_agents` | 0.014264 | sent: an interrupt at the init of the turn the CLI starts for the end of one of three background agents, 5 s later a yes to the request the first one waited with. The interrupt ends both others, the one that asks and the one whose `sleep 80` runs (`killed`, `stopped`, the command too), before the turn does (`aborted_streaming`); the yes did nothing. `background_tasks_changed` lists what is still open before each turn |
 | `own_turn_interrupted` | 0.007346 | sent: an interrupt at the init of the turn the CLI starts for an agent's end, 5 s later a message. The turn ends with its `origin`; the message is answered, and the agent's answer is known |
 | `own_turn_first` | 0.005454 | sent: a message as a background `sleep` ended. The CLI's own turn comes first, with its `origin`, then ours without one |
+| `not_logged_in` | 0 | a message sent with an empty config folder: nobody is signed in there. No request goes out; a `<synthetic>` message with `error: authentication_failed`, then a result with `is_error: true`, `subtype: "success"`, no `api_error_status`, and the text "Not logged in · Please run /login" |
 
 The two below were recorded at 16:15 by probes of the review (daemon-like argv; the second one's log
 had both directions, with `<redacted>` for the signatures of thoughts: only the lines received are here).
