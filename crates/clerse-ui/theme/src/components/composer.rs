@@ -565,7 +565,8 @@ fn mode_tag(mode: &str) -> Div {
 const CTX_FROM_METER: f32 = 40.;
 const CTX_ABOVE_BOX: f32 = 10.;
 
-/// Where the composer's box and its context meter were last drawn, shared with the probes.
+/// Where the composer's box and its context meter were when the view they are in was last
+/// rendered, shared with the probes.
 #[derive(Clone, Default)]
 struct Geo {
     boxed: Rc<Cell<Bounds<Pixels>>>,
@@ -712,7 +713,8 @@ impl RenderOnce for Composer {
             .use_keyed_state("composer-geo", cx, |_, _| Geo::default())
             .read(cx)
             .clone();
-        let (box_at, meter_at) = (geo.boxed.get(), geo.meter.get());
+        let moved = window.cached_view_offset(window.current_view());
+        let (box_at, meter_at) = (geo.boxed.get() + moved, geo.meter.get() + moved);
         let rem = window.rem_size();
         let ctx_at = gpui::point(
             meter_at.right() + u(CTX_FROM_METER).to_pixels(rem),

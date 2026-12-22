@@ -153,6 +153,41 @@ fn the_context_meter_opens_the_panel_above_the_box_and_a_press_outside_closes_it
     assert_eq!(wb.read_with(cx, |t, _| t.controls.open), None);
 }
 
+/// A chat that was only moved is not rendered, and its context panel still opens by its meter.
+#[gpui::test]
+fn the_context_panel_opens_where_a_pan_left_the_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    // From the meter to the panel's close button, in the first frame that has the panel.
+    let opened = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("ctrl-g");
+        let meter = cx.debug_bounds("composer-context").unwrap();
+        let close = cx.debug_bounds("ctx-close").expect("the panel is drawn");
+        (close.right() - meter.right(), close.bottom() - meter.top())
+    };
+    let before = opened(cx);
+    cx.simulate_keystrokes("ctrl-g");
+    assert_eq!(wb.read_with(cx, |t, _| t.controls.open), None);
+    let meter = cx.debug_bounds("composer-context").unwrap();
+    let views = cx.update(|w, _| w.draw_counters().views);
+    wb.update(cx, |t, cx| {
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera.pan.x += 60.;
+        t.camera.pan.y -= 40.;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(views, cx.update(|w, _| w.draw_counters().views));
+    let moved = cx.debug_bounds("composer-context").unwrap().origin - meter.origin;
+    assert_eq!(moved, point(px(60.), px(-40.)));
+    let after = opened(cx);
+    // The panel drops 4 px into place while it fades in.
+    assert!((after.0 - before.0).abs() < px(1.), "{before:?} {after:?}");
+    assert!((after.1 - before.1).abs() < px(6.), "{before:?} {after:?}");
+}
+
 #[gpui::test]
 fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
