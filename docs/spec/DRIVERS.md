@@ -194,10 +194,7 @@ Details that matter:
 
 **Branches.** Ours, with the same fork call. A turn still in progress cannot be the fork point on Codex [V]; agy: [U, T9].
 
-**Switching account or driver in a chat.** *Today:* `plan_resume` (`drivers/claude/turn.rs:869`) falls back to `replay_text` (`:894`), which sends the whole chain as plain text. *Change:* reuse it, with three fixes:
-1. Resume only if driver *and* account match the node that holds the session.
-2. Add one short line per tool call ("edited src/a.rs"), or the new agent will not know what was done.
-3. Trim to the new model's context size. Nothing trims today, so a long chat can fail on its first message.
+**Switching account or driver in a chat.** `plan_resume` (`execution/history.rs`) resumes only on the account that made the session; otherwise the chain goes as text, with one short line per tool call ("[tool] edited src/a.rs"), or the new agent would not know what was done. It is trimmed to one budget that fits every model (ADR 0025).
 
 Switching back later can resume the old native session, but it lacks the turns made elsewhere. The simple, correct rule: always replay after a switch. A replay costs a full uncached read; the artifact's cache hint in the picker already shows this.
 

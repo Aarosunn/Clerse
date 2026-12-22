@@ -6,14 +6,15 @@ use super::command::{command, spawn_error, warn_unlisted};
 use super::parser::{CliEvent, is_resume_miss, parse_line};
 use crate::control::permissions::{self, Ask, PermUpdate};
 use crate::data::store::{cancel_pending, now_ms};
+use crate::execution::history::Replay;
 use crate::execution::pool::{self, Key, Live};
 use crate::features::plan::PlanNote;
 use crate::features::{accounts, clear, context, mode};
 use crate::{App, STOP_WAIT, TurnSlot};
 use clerse_protocol::{
-    AccountId, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Driver, EndReason,
-    ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, ProjectId, Role,
-    RpcError, Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted,
+    AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Driver, EndReason, ErrorCode,
+    Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, ProjectId, Role, RpcError,
+    Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -568,7 +569,8 @@ fn begin_turn(
     // `epoch_chain` is empty so the next turn starts fresh with no `--resume` and no replayed
     // pre-clear messages.
     let epoch_chain = clear::epoch_suffix(&chain, epoch);
-    let (resume, prompt_to_send) = plan_resume(&epoch_chain, account, &prompt);
+    let history = Replay::load(app, Path::new(&project.path), &epoch_chain, account)?;
+    let (resume, prompt_to_send) = history.plan_resume(&prompt);
     // Where in that session the parent's turn ended (None for rows from before ADR 0009).
     let resume_at = match (&resume, epoch_chain.last()) {
         (Some(_), Some(p)) => app.store.resume_point(p.id).map_err(internal)?,
@@ -854,10 +856,7 @@ fn begin_turn(
             None,
         );
         cmd.env(TASK_LIST_ENV, &task_list);
-        (
-            cmd,
-            user_content(&replay_text(&epoch_chain, &prompt), &atts),
-        )
+        (cmd, user_content(&history.before(&prompt), &atts))
     });
 
     let (perm_tx, perm_rx) = mpsc::unbounded_channel();
@@ -937,62 +936,6 @@ async fn supervise(
 pub(crate) fn setting_str(app: &App, key: &str) -> Option<String> {
     let v = app.store.get_setting("global", key).ok().flatten()?;
     v.as_str().filter(|s| !s.is_empty()).map(str::to_owned)
-}
-
-/// Resume the parent assistant's session if we can; otherwise start fresh, replaying the
-/// ancestor chain as plain text when there is history the new process would not know about.
-/// `chain` = the new user node's ancestors, root first. A session belongs to the account that made
-/// it: another account starts fresh.
-fn plan_resume(chain: &[Node], account: AccountId, prompt: &str) -> (Option<String>, String) {
-    let prompt = prompt.to_owned();
-    if let Some(parent) = chain.last()
-        && parent.role == Role::Assistant
-        && parent.status == NodeStatus::Done
-        && parent.account_id == account
-        && let Some(sid) = &parent.claude_session_id
-    {
-        return (Some(sid.clone()), prompt);
-    }
-    if !chain.iter().any(|n| n.role == Role::Assistant) {
-        return (None, prompt);
-    }
-    (None, replay_text(chain, &prompt))
-}
-
-fn kind_word(a: &AttachmentRef) -> &'static str {
-    match a.kind {
-        AttachmentKind::Image => "image",
-        AttachmentKind::File => "file",
-        AttachmentKind::Diff => "diff",
-        AttachmentKind::Note => "note",
-    }
-}
-
-/// The chain as plain text before `prompt`, for a process that cannot resume the session.
-pub(crate) fn replay_text(chain: &[Node], prompt: &str) -> String {
-    // ponytail: replays the whole chain uncompressed; a long history can blow the context
-    // window. Upgrade path: summarise or trim old turns.
-    let mut text = String::from(
-        "[Earlier conversation, replayed by Clerse because the original session could not be resumed]\n\n",
-    );
-    for n in chain {
-        if n.content.text.trim().is_empty() {
-            continue;
-        }
-        let who = if n.role == Role::User {
-            "User"
-        } else {
-            "Assistant"
-        };
-        text.push_str(&format!("{who}: {}\n\n", n.content.text));
-        // ponytail: names only; the bytes are not replayed. Upgrade: re-send them as blocks.
-        for a in &n.content.attachments {
-            text.push_str(&format!("[attached {}: {}]\n", kind_word(a), a.name));
-        }
-    }
-    text.push_str("[End of earlier conversation]\n\n");
-    text.push_str(prompt);
-    text
 }
 
 // ---------- turn runner ----------

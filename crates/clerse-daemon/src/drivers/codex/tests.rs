@@ -415,6 +415,34 @@ fn a_command_that_outlives_a_finished_turn_is_in_the_background() {
     }
 }
 
+/// The same rules as the connection's, which ends the commands (its test
+/// `a_stop_finds_the_commands_of_its_turn_however_it_was_announced`).
+#[test]
+fn a_command_belongs_to_the_turn_that_a_stop_would_end_it_with() {
+    let start = |id: Value| ("turn/started", json!({ "turn": { "id": id } }));
+    let command = json!({ "type": "commandExecution", "id": "c", "command": "make" });
+    let run = || ("item/started", json!({ "item": command }));
+    let stop = || {
+        let turn = json!({ "turn": { "id": "x", "status": "interrupted" } });
+        ("turn/completed", turn)
+    };
+    let row = "start Command shell";
+    for messages in [
+        vec![run(), start(json!("x")), stop()],
+        vec![start(json!("x")), run(), start(json!("x")), stop()],
+        vec![start(json!("x")), run(), start(json!(1)), stop()],
+    ] {
+        let mut shown = show(&feed(&mut Translator::new("t"), &messages));
+        shown.retain(|line| line != "turn");
+        assert_eq!(shown, [row, "end Stopped \"\"", "Interrupted"]);
+    }
+    // The end of the turn before was lost: its command is not stopped with this one.
+    let messages = [start(json!("w")), run(), start(json!("x")), stop()];
+    let shown = show(&feed(&mut Translator::new("t"), &messages));
+    let background = "end Background \"\"";
+    assert_eq!(shown, ["turn", row, background, "turn", "Interrupted"]);
+}
+
 #[test]
 fn a_subagent_the_parent_writes_to_works_again() {
     let activity = json!({ "item": { "type": "subAgentActivity", "kind": "interacted",
@@ -521,6 +549,17 @@ fn an_ask_that_hides_something_can_only_be_denied() {
         (
             command,
             true,
+            json!({ "command": "ls", "kind": null, "environmentId": "local" }),
+        ),
+        (
+            command,
+            false,
+            json!({ "command": "ls", "environmentId": "elsewhere" }),
+        ),
+        // Nothing in the ask says what the input is.
+        (
+            command,
+            false,
             json!({ "command": "y", "kind": "writeStdin" }),
         ),
         (command, true, json!({ "networkApprovalContext": host })),
@@ -563,6 +602,33 @@ fn an_ask_that_hides_something_can_only_be_denied() {
         (server, false, json!({ "mode": "form" })),
         (
             server,
+            true,
+            json!({ "mode": "form", "message": "m", "requestedSchema": { "type": "object",
+                "$schema": "s", "properties": {}, "required": [], "additionalProperties": false } }),
+        ),
+        (
+            server,
+            false,
+            json!({ "mode": "openai/form", "message": "m",
+                "requestedSchema": { "properties": {}, "fields": ["name"] } }),
+        ),
+        (
+            server,
+            false,
+            json!({ "mode": "form", "message": ["m"], "title": "t" }),
+        ),
+        (
+            server,
+            false,
+            json!({ "mode": "form", "message": "m", "description": 1 }),
+        ),
+        (
+            server,
+            false,
+            json!({ "mode": "form", "message": "m", "url": 1 }),
+        ),
+        (
+            server,
             false,
             json!({ "mode": "form", "message": "m",
             "requestedSchema": { "properties": ["name"] } }),
@@ -599,7 +665,7 @@ fn an_ask_shows_what_it_is_about() {
     };
     let command = "item/commandExecution/requestApproval";
     let input = json!({ "itemId": "i", "kind": "writeStdin", "command": "y" });
-    let (_, AskKind::Command { input, .. }) = what(command, input) else {
+    let (false, AskKind::Command { input, .. }) = what(command, input) else {
         panic!("not a command");
     };
     assert!(input);
@@ -662,6 +728,26 @@ fn a_request_that_cannot_be_read_still_has_its_id() {
     let cut = &line(r#""id":7,"#)[..60];
     assert_eq!(unread_request(cut.as_bytes()), Some(seven()));
     assert_eq!(unread_request(br#"{"id":7,"result":{"x":"#), None);
+}
+
+/// Without it the chat would go on "working".
+#[test]
+fn the_end_of_a_turn_that_cannot_be_read_still_arrives() {
+    let deep = format!("{}{}", "[".repeat(300), "]".repeat(300));
+    let line = |method: &str| {
+        format!(r#"{{"method":"{method}","params":{{"threadId":"t","turn":{{"items":{deep}}}}}}}"#)
+    };
+    let end = Incoming::Event {
+        thread_id: "t".into(),
+        event: ThreadEvent::TurnCompleted(Turn::default()),
+    };
+    let whole = line("turn/completed");
+    assert_eq!(parse_line(whole.as_bytes()), end);
+    assert_eq!(parse_unread(&whole.as_bytes()[..80]), end);
+    // Cut before it says whose turn it is; or not a turn's end.
+    assert_eq!(parse_unread(&whole.as_bytes()[..50]), Incoming::Ignored);
+    let other = line("item/completed");
+    assert_eq!(parse_line(other.as_bytes()), Incoming::Ignored);
 }
 
 /// Must a damaged copy of a message we route still be routed? Yes if what says where it belongs

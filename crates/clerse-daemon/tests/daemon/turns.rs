@@ -196,7 +196,8 @@ async fn spawn_failure_errors_node_and_next_turn_replays_history() {
     for part in [
         "Earlier conversation",
         "User: remember 42",
-        "Assistant: clerse-ok",
+        "Assistant:\\n[tool] ran: ",
+        "clerse-ok",
         "User: and then?",
         "retry",
     ] {

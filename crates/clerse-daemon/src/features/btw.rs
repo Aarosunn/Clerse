@@ -8,8 +8,9 @@ use crate::data::store::now_ms;
 use crate::drivers::claude::{
     AbortOnDrop, CliEvent, KillGroup, STDERR_TAIL_BYTES, TASK_LIST_ENV, aside_command, bad_request,
     check_model, check_prompt, classify, internal, not_found, parse_line, per_turn_cost,
-    replay_text, setting_str, spawn_error, task_list_id,
+    setting_str, spawn_error, task_list_id,
 };
+use crate::execution::history::Replay;
 use crate::features::accounts::{self, Cli};
 use crate::features::mode;
 use clerse_protocol::{
@@ -57,7 +58,8 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     if crate::features::plan::has_plan(app, node_id) {
         ask_prompt.push_str(crate::features::plan::BTW_HINT);
     }
-    let (text, fallback) = compose_prompt(&epoch_chain, fork.fork_idx, &ask_prompt);
+    let history = Replay::load(app, Path::new(&project.path), &epoch_chain, fork.account)?;
+    let (text, fallback) = compose_prompt(&history, fork.fork_idx, &ask_prompt);
 
     let cli = accounts::cli(app, fork.account)?;
     // The parent chat's task list: a btw's TaskUpdate changes the real plan (ADR 0010). Before
@@ -380,44 +382,17 @@ pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Node]) -> Result<ForkContext
     })
 }
 
-/// Build `(stdin_text, fallback_replay_text)` for an aside process over `chain`: resumes at
-/// `fork_idx` with any later nodes appended as plain text, or replays the chain as text when
-/// there is nothing to resume (or when `--resume` misses). Never changes what main turns send.
+/// Build `(stdin_text, fallback_replay_text)` for an aside process: resumes at `fork_idx` with any
+/// later messages as text, or gets the whole chain as text when there is nothing to resume (or when
+/// `--resume` misses). Never changes what main turns send.
 pub(crate) fn compose_prompt(
-    chain: &[Node],
+    history: &Replay,
     fork_idx: Option<usize>,
     prompt: &str,
 ) -> (String, String) {
     match fork_idx {
-        Some(i) => {
-            let tail: String = chain[i + 1..]
-                .iter()
-                .filter(|n| !n.content.text.trim().is_empty())
-                .map(|n| {
-                    let who = if n.role == Role::User {
-                        "User"
-                    } else {
-                        "Assistant"
-                    };
-                    format!("{who}: {}\n\n", n.content.text)
-                })
-                .collect();
-            let fallback = replay_text(chain, prompt);
-            let text = if tail.is_empty() {
-                prompt.to_owned()
-            } else {
-                format!("[The main chat has continued since your last reply]\n\n{tail}{prompt}")
-            };
-            (text, fallback)
-        }
-        None => {
-            let text = if chain.iter().any(|n| !n.content.text.trim().is_empty()) {
-                replay_text(chain, prompt)
-            } else {
-                prompt.to_owned()
-            };
-            (text, String::new())
-        }
+        Some(i) => (history.since(i + 1, prompt), history.before(prompt)),
+        None => (history.before(prompt), String::new()),
     }
 }
 

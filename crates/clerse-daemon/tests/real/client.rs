@@ -9,6 +9,7 @@ use clerse_daemon::{Config, Handle, start};
 use clerse_protocol::{Aside, Event, Node, NodeStatus, Outcome, Request, ServerMsg, encode};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::path::Path;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
@@ -17,7 +18,8 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
 /// Starts the run's daemon (socket and DB in the run's dir, `claude` = the run's capped wrapper),
 /// connects, checks that no `global/claude_bin` setting would run `claude` without that wrapper,
-/// and sets the run's model as `global/model`.
+/// gives account 1 the login this process has (see [`own_login`]), and sets the run's model as
+/// `global/model`.
 pub async fn run_daemon(run: &RealRun) -> (Handle, Client) {
     let socket = run.dir().join("run/clerse.sock");
     let daemon = start(Config {
@@ -39,12 +41,24 @@ pub async fn run_daemon(run: &RealRun) -> (Handle, Client) {
         bin.is_null(),
         "global/claude_bin is {bin}: it would run claude without the run's cap"
     );
+    if let Some(login) = own_login(std::env::var_os("CLAUDE_CONFIG_DIR")) {
+        c.call("account.update", login).await;
+    }
     c.call(
         "settings.set",
         json!({"scope": "global", "key": "model", "value": run.model()}),
     )
     .await;
     (daemon, c)
+}
+
+/// The `account.update` that keeps a real run on the login of the shell that started it. The daemon
+/// itself ignores an inherited `CLAUDE_CONFIG_DIR` (ADR 0025), so without this the run would spend
+/// on the CLI's default login. Only the path is handed on; nothing in the folder is read.
+fn own_login(config_dir: Option<OsString>) -> Option<Value> {
+    let dir = config_dir.filter(|d| !d.is_empty())?;
+    let dir = (dir.into_string()).expect("CLAUDE_CONFIG_DIR is UTF-8: refusing another login");
+    Some(json!({"account_id": 1, "config_dir": dir}))
 }
 
 pub struct Client {
@@ -215,4 +229,14 @@ impl Client {
         .ok()
         .flatten()
     }
+}
+
+#[test]
+fn a_real_run_keeps_the_login_it_was_started_with() {
+    assert_eq!(
+        own_login(Some("/x/.claude-2".into())),
+        Some(json!({"account_id": 1, "config_dir": "/x/.claude-2"}))
+    );
+    assert_eq!(own_login(Some("".into())), None);
+    assert_eq!(own_login(None), None, "the CLI's default folder");
 }
