@@ -8,7 +8,7 @@
 //! that it could not be read, and then the ask can only be denied.
 
 use super::command::path_text;
-use serde::de::{DeserializeOwned, IgnoredAny, MapAccess, Visitor};
+use serde::de::{DeserializeOwned, DeserializeSeed, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -109,7 +109,7 @@ struct Envelope {
 
 pub fn parse_line(line: &[u8]) -> Incoming {
     let Ok(m) = serde_json::from_slice::<Envelope>(line) else {
-        return unread_request(line).map_or(Incoming::Ignored, Incoming::Unreadable);
+        return parse_unread(line);
     };
     match (m.id, m.method) {
         (Some(id), Some(method)) => Incoming::Request {
@@ -125,7 +125,69 @@ pub fn parse_line(line: &[u8]) -> Incoming {
     }
 }
 
-/// The id of a request in a line that cannot be read as a whole: cut off, or nested too deep.
+/// What a line was that cannot be read as a whole: cut off, or nested too deep. A request still
+/// needs its answer. The end of a turn must reach the chat, or it would go on "working": it comes
+/// as an empty [`Turn`], which ends whatever turn runs.
+pub(super) fn parse_unread(line: &[u8]) -> Incoming {
+    if let Some(id) = unread_request(line) {
+        return Incoming::Unreadable(id);
+    }
+    if text_at(line, &["method"]).as_deref() == Some("turn/completed")
+        && let Some(thread_id) = text_at(line, &["params", "threadId"])
+    {
+        let event = ThreadEvent::TurnCompleted(Turn::default());
+        return Incoming::Event { thread_id, event };
+    }
+    Incoming::Ignored
+}
+
+/// The text at `path`, if it stands before the part of `line` that cannot be read. Skips any depth.
+fn text_at(line: &[u8], path: &[&str]) -> Option<String> {
+    struct Find<'a> {
+        path: &'a [&'a str],
+        found: &'a mut Option<String>,
+    }
+    impl<'de> DeserializeSeed<'de> for Find<'_> {
+        type Value = ();
+
+        fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+            d.deserialize_map(self)
+        }
+    }
+    impl<'de> Visitor<'de> for Find<'_> {
+        type Value = ();
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("an object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut fields: A) -> Result<(), A::Error> {
+            while let Some(name) = fields.next_key::<String>()? {
+                match self.path {
+                    [last] if name == *last => *self.found = Some(fields.next_value()?),
+                    [first, rest @ ..] if name == *first => {
+                        let found = &mut *self.found;
+                        fields.next_value_seed(Find { path: rest, found })?;
+                    }
+                    _ => {
+                        fields.next_value::<IgnoredAny>()?;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+    let mut found = None;
+    let find = Find {
+        path,
+        found: &mut found,
+    };
+    // An error only says where the readable part ends; what came before it counts.
+    let _ = find.deserialize(&mut serde_json::Deserializer::from_slice(line));
+    found
+}
+
+/// The id of a request in a line that cannot be read as a whole.
 /// Codex writes the id before the long part (recorded: `method`, `id`, `params`).
 pub(super) fn unread_request(line: &[u8]) -> Option<RequestId> {
     #[derive(Default)]
@@ -348,11 +410,16 @@ pub struct TurnError {
 }
 
 impl Turn {
-    /// Is this the end of the turn `running`? An id we cannot read (empty) is taken for it: a
-    /// chat must never go on "working" for that.
+    /// Is this the end of the turn `running`?
     pub fn ends(&self, running: &str) -> bool {
-        self.id == running || self.id.is_empty() || running.is_empty()
+        same_turn(&self.id, running)
     }
+}
+
+/// Do two messages mean the same turn? An id we could not read, or do not know yet (empty), is
+/// taken for it: a chat must never go on "working" for that, and a stop must not miss a command.
+pub(super) fn same_turn(a: &str, b: &str) -> bool {
+    a == b || a.is_empty() || b.is_empty()
 }
 
 /// One step of a turn. `id` is the call's id; asks and deltas name it.
@@ -503,8 +570,9 @@ pub struct FileChange {
     pub path: String,
     #[serde(default, deserialize_with = "lenient")]
     pub kind: ChangeKind,
-    #[serde(default, deserialize_with = "lenient")]
-    pub diff: String,
+    /// Not lenient: the user decides on it.
+    #[serde(default)]
+    pub diff: Shown<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -513,7 +581,8 @@ pub enum ChangeKind {
     Add,
     Delete,
     Update {
-        #[serde(default, deserialize_with = "lenient")]
+        /// Not lenient: with a target we cannot read, the change is [`ChangeKind::Unknown`].
+        #[serde(default)]
         move_path: Option<String>,
     },
     #[default]
@@ -641,6 +710,9 @@ pub struct CommandAsk {
     pub command: Shown<String>,
     #[serde(default)]
     pub cwd: Shown<String>,
+    /// Where it would run: `local` (recorded).
+    #[serde(default)]
+    pub environment_id: Shown<String>,
     /// Set when the ask is about reaching a host.
     #[serde(default)]
     pub network_approval_context: Shown<NetworkContext>,
@@ -730,13 +802,13 @@ pub struct ElicitationAsk {
     pub server_name: String,
     #[serde(default, deserialize_with = "lenient")]
     pub mode: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub message: String,
+    #[serde(default)]
+    pub message: Shown<String>,
     /// `openai/userVerification` has these two instead of a message.
-    #[serde(default, deserialize_with = "lenient")]
-    pub title: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub description: String,
+    #[serde(default)]
+    pub title: Shown<String>,
+    #[serde(default)]
+    pub description: Shown<String>,
     #[serde(default)]
     pub url: Shown<String>,
     #[serde(default)]
@@ -748,28 +820,30 @@ pub struct ElicitationAsk {
 
 impl ElicitationAsk {
     pub fn text(&self) -> String {
-        let parts = match self.message.is_empty() {
-            false => vec![&self.message],
-            true => vec![&self.title, &self.description],
-        };
-        let parts: Vec<_> = (parts.into_iter())
-            .filter(|p| !p.is_empty())
-            .map(String::as_str)
+        let parts: Vec<_> = ([&self.message, &self.title, &self.description].into_iter())
+            .filter_map(|part| match part {
+                Shown::Is(text) if !text.is_empty() => Some(text.as_str()),
+                _ => None,
+            })
             .collect();
         parts.join("\n")
     }
 
-    /// Does its form ask for nothing but a yes?
+    /// Does its form ask for nothing but a yes? A key we do not know could be a field.
     fn no_fields(&self) -> bool {
-        match &self.requested_schema {
-            Value::Null => true,
-            Value::Object(schema) => match schema.get("properties") {
-                Some(Value::Object(fields)) => fields.is_empty(),
-                None | Some(Value::Null) => schema.keys().all(|k| k == "type" || k == "$schema"),
-                Some(_) => false,
-            },
+        let schema = match &self.requested_schema {
+            Value::Null => return true,
+            Value::Object(schema) => schema,
+            _ => return false,
+        };
+        schema.iter().all(|(key, value)| match key.as_str() {
+            "type" => value == "object",
+            "$schema" => value.is_string(),
+            "properties" => value.is_null() || value.as_object().is_some_and(Map::is_empty),
+            "required" => value.as_array().is_some_and(Vec::is_empty),
+            "additionalProperties" => *value == Value::Bool(false),
             _ => false,
-        }
+        })
     }
 }
 
@@ -814,14 +888,23 @@ impl ServerRequest {
     }
 
     /// Can [`Answer::Allow`] be sent? Only if we can show what it allows. An MCP form with fields
-    /// needs values we have no UI for.
+    /// needs values we have no UI for; an ask about input for a running command has no field for
+    /// that input. What an edit changes is not in its ask: `Session::answer` also checks that.
     pub fn can_allow(&self) -> bool {
         match self {
             Self::Command(a) => {
                 let named = matches!(&a.command, Shown::Is(c) if !c.trim().is_empty())
                     || matches!(a.network_approval_context, Shown::Is(_));
+                let new_command =
+                    matches!(a.kind, Shown::Absent | Shown::Is(CommandAskKind::Command));
+                let here = match &a.environment_id {
+                    Shown::Absent => true,
+                    Shown::Is(place) => place == "local",
+                    Shown::Unreadable => false,
+                };
                 named
-                    && a.kind.readable()
+                    && new_command
+                    && here
                     && a.command.readable()
                     && a.network_approval_context.readable()
                     && a.cwd.readable()
@@ -839,7 +922,11 @@ impl ServerRequest {
                     "form" | "openai/form" | "openaiForm" => a.no_fields(),
                     _ => false,
                 };
-                whole && !a.server_name.is_empty() && !a.text().is_empty()
+                let texts = [&a.message, &a.title, &a.description, &a.url];
+                whole
+                    && texts.into_iter().all(Shown::readable)
+                    && !a.server_name.is_empty()
+                    && !a.text().is_empty()
             }
             Self::UserInput(_) | Self::Unsupported { .. } => false,
         }

@@ -873,6 +873,7 @@ dependencies = [
  "directories",
  "ignore",
  "libc",
+ "proptest",
  "rusqlite",
  "serde",
  "serde_json",
