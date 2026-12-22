@@ -491,6 +491,10 @@ impl Workbench {
         };
         let shown = self.cursor_shown;
         self.sync_chips(cx);
+        self.sync_pictures(cx);
+        if let Source::Live(l) = &self.source {
+            self.controls.set_accounts(&l.model.accounts);
+        }
         let this = cx.entity().downgrade();
         let on_event: EventHandler = Rc::new(move |ev, w, cx| {
             this.update(cx, |t, cx| t.win_event(ev, w, cx)).ok();
@@ -560,15 +564,16 @@ impl Workbench {
                     composer: Composer::Full { model, .. },
                     ..
                 } if full => {
-                    if let Source::Live(l) = &self.source {
-                        self.controls.seed(
-                            line,
-                            &l.model.inherited_options(line as clerse_protocol::NodeId),
-                        );
+                    if let Source::Live(l) = &self.source
+                        && !self.controls.chosen(line)
+                    {
+                        // From its last message: a chat may have changed its model on the way.
+                        let tip = l.daemon_window.get(&id).map_or(line as NodeId, |w| w.tip);
+                        self.controls.seed(line, l.model.inherited_options(tip));
                     }
                     Some(ComposerView {
                         suggest: self.slash.view(),
-                        ..self.controls.composer(line, model)
+                        ..self.controls.composer(line, self.own(id, model))
                     })
                 }
                 _ => None,
@@ -578,6 +583,7 @@ impl Workbench {
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
             let anchors = self.anchors.clone();
             let on = on_event.clone();
+            let pictures = self.pictures.clone();
             // Another tab of its agents window was there: this one does not come in.
             let stood =
                 (v.win.side.key().filter(|_| !self.windows.contains_key(&id))).is_some_and(|k| {
@@ -592,6 +598,7 @@ impl Workbench {
                 .or_insert_with(|| {
                     cx.new(|_| {
                         let mut t = ThreadWindow::new(v.win.clone(), anchors, on);
+                        t.pictures = Some(pictures);
                         t.tab_row = tab_row;
                         if stood {
                             t.stand();
@@ -636,6 +643,7 @@ impl Workbench {
                     ),
                     _ => None,
                 };
+            let has_bypass = v.win.mode.is_none() || self.has_bypass(id);
             let branch_from =
                 crate::derive::branch_point(&self.scene.windows, &self.scene.links, id)
                     .map(|b| b.2);
@@ -706,6 +714,10 @@ impl Workbench {
                 }
                 if t.branch_from != branch_from {
                     t.branch_from = branch_from;
+                    changed = true;
+                }
+                if t.has_bypass != has_bypass {
+                    t.has_bypass = has_bypass;
                     changed = true;
                 }
                 if t.can_close_chat != can_close_chat {

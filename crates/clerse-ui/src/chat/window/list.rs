@@ -343,7 +343,8 @@ impl ThreadWindow {
         let margin = frame.view * OVERDRAW;
         let block_gap = size * MD_BLOCK_GAP * k;
 
-        let draw = |i: usize, md: Option<MdSpan>| self.item(items, i, big, column, md);
+        let draw =
+            |i: usize, md: Option<MdSpan>, drawn: bool| self.item(items, i, big, column, md, drawn);
         let (planned, blanks) = list.rows(
             (basis, frame),
             &plan,
@@ -363,7 +364,7 @@ impl ThreadWindow {
                         i,
                         &items[i],
                         big,
-                        self.arriving(i, &items[i], big, draw(i, md)),
+                        self.arriving(i, &items[i], big, draw(i, md, true)),
                     )
                 }
                 Row::Blank(h) => div().flex_none().h(px(h)).into_any_element(),
@@ -385,7 +386,7 @@ impl ThreadWindow {
         list.basis = Some(basis);
         let beside = (!plan.measure.is_empty()).then(|| {
             let batch = (plan.measure.iter())
-                .map(|&i| (self.rows.ids()[i], draw(i, None)))
+                .map(|&i| (self.rows.ids()[i], draw(i, None, false)))
                 .collect();
             let pad_x = px((pads.left + pads.right) * k);
             measure_beside(batch, basis, pad_x, list.found.clone())

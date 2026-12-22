@@ -94,8 +94,8 @@ fn the_model_button_shows_the_chosen_effort(cx: &mut TestAppContext) {
     );
     // The model list's Effort row opens the levels; "Extra high" is the fourth.
     click_on(cx, "composer-model");
-    click_on(cx, "popover-row-4");
-    click_on(cx, "popover-row-8");
+    click_on(cx, "picker-effort-0");
+    click_on(cx, "picker-level-3");
     redraw(cx);
     wb.read_with(cx, |t, cx| {
         let shown = t.windows[&1].read(cx).composer_ui.clone().unwrap();

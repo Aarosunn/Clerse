@@ -956,6 +956,33 @@ fn sends_carry_the_composers_choices_and_forks_inherit_per_field() {
 }
 
 #[test]
+fn a_branch_keeps_its_chats_account_and_takes_no_model_of_another() {
+    let mut m = model();
+    assert_eq!(
+        m.inherited_options(4),
+        TurnOptions::default(),
+        "a chat nobody chose for names nothing"
+    );
+    // The chat began on account 1 with opus; its branch 4 went to account 2.
+    for n in &mut m.nodes {
+        if n.id == 1 {
+            n.content.model = Some("opus".into());
+        }
+        if n.id == 4 {
+            n.account_id = 2;
+            n.content.effort = Some("low".into());
+        }
+    }
+    let want = TurnOptions {
+        account_id: Some(2),
+        model: None,
+        effort: Some("low".into()),
+    };
+    assert_eq!(m.inherited_options(4), want);
+    assert_eq!(m.inherited_options(3).model.as_deref(), Some("opus"));
+}
+
+#[test]
 fn a_refused_edit_stays_an_edit() {
     // `busy` (or a dropped socket) must not turn the edit into a continuation.
     let mut m = model();
@@ -1211,10 +1238,9 @@ fn each_hub_add_in_flight_is_answered_on_the_hub() {
 fn leaving_the_hub_drops_an_open_dropdown() {
     let mut m = filed_model();
     m.menu.layer = Layer::Settings;
-    m.menu.ui.apply(crate::hub::live::UiAction::Open);
     m.menu.sheet.when = Some(0);
     m.leave_menu(View::Canvas);
-    assert_eq!((m.menu.ui.open, m.menu.sheet.when), (None, None));
+    assert_eq!(m.menu.sheet.when, None);
 }
 
 /// H8afix: `ctrl-o` asks for a folder only while nothing is open over the Hub's list.

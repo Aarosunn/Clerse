@@ -3,6 +3,8 @@
 
 use base64::Engine;
 use clerse_protocol::{AttachmentInput, AttachmentKind};
+use clerse_theme::tokens::SENT_PICTURE;
+use image::imageops::FilterType;
 use std::path::Path;
 
 /// The daemon's limits (`PROTOCOL.md`); checked here too so the chip can say why at once.
@@ -93,6 +95,49 @@ const THUMB_PX: u32 = 2 * clerse_theme::tokens::CHIP_THUMB as u32;
 /// the square (CSS `object-fit: cover`) and turned as its camera says; `None` when it cannot be
 /// read. Slow for a big photo: call it off the UI thread.
 pub fn thumbnail(data: &str) -> Option<gpui::RenderImage> {
+    let (whole, turn) = decoded(data)?;
+    // Only the middle square is scaled: scaled whole, a thin picture would grow without bound.
+    let (w, h) = (whole.width(), whole.height());
+    let side = w.min(h);
+    let small = whole
+        .crop_imm((w - side) / 2, (h - side) / 2, side, side)
+        .resize_exact(THUMB_PX, THUMB_PX, FilterType::Triangle);
+    Some(turned(small, turn))
+}
+
+/// The picture in `data` for a message that was sent, whole, and the size it is drawn at (design
+/// px): its own, or as much smaller as fits [`SENT_PICTURE`]. In pixels at most twice that, for a
+/// 2x screen. `None` and slow as [`thumbnail`] is.
+pub fn picture(data: &str) -> Option<(gpui::RenderImage, (f32, f32))> {
+    use image::metadata::Orientation as O;
+    let (whole, turn) = decoded(data)?;
+    let (w, h) = (whole.width(), whole.height());
+    let on_side = matches!(
+        turn,
+        O::Rotate90 | O::Rotate270 | O::Rotate90FlipH | O::Rotate270FlipH
+    );
+    let swap = |(a, b): (f32, f32)| if on_side { (b, a) } else { (a, b) };
+    let size = fit(swap((w as f32, h as f32)));
+    let (sw, sh) = swap(size);
+    let (pw, ph) = (
+        ((2. * sw).round() as u32).min(w),
+        ((2. * sh).round() as u32).min(h),
+    );
+    let small = match (pw, ph) == (w, h) {
+        true => whole,
+        false => whole.resize_exact(pw.max(1), ph.max(1), FilterType::Triangle),
+    };
+    Some((turned(small, turn), size))
+}
+
+/// A `w` x `h` picture scaled down, never up, to fit [`SENT_PICTURE`]; a thin one keeps a pixel.
+fn fit((w, h): (f32, f32)) -> (f32, f32) {
+    let k = (SENT_PICTURE.0 / w).min(SENT_PICTURE.1 / h).min(1.);
+    ((w * k).max(1.), (h * k).max(1.))
+}
+
+/// The picture in an image attachment's base64, and how its camera says to turn it.
+fn decoded(data: &str) -> Option<(image::DynamicImage, image::metadata::Orientation)> {
     use image::ImageDecoder;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
@@ -102,21 +147,17 @@ pub fn thumbnail(data: &str) -> Option<gpui::RenderImage> {
         .ok()?
         .into_decoder()
         .ok()?;
-    let turn = decoder.orientation();
-    let whole = image::DynamicImage::from_decoder(decoder).ok()?;
-    // Only the middle square is scaled: scaled whole, a thin picture would grow without bound.
-    let (w, h) = (whole.width(), whole.height());
-    let side = w.min(h);
-    let mut small = whole
-        .crop_imm((w - side) / 2, (h - side) / 2, side, side)
-        .resize_exact(THUMB_PX, THUMB_PX, image::imageops::FilterType::Triangle);
-    if let Ok(turn) = turn {
-        small.apply_orientation(turn);
-    }
+    let turn = (decoder.orientation()).unwrap_or(image::metadata::Orientation::NoTransforms);
+    Some((image::DynamicImage::from_decoder(decoder).ok()?, turn))
+}
+
+/// `small` turned and ready to draw.
+fn turned(mut small: image::DynamicImage, turn: image::metadata::Orientation) -> gpui::RenderImage {
+    small.apply_orientation(turn);
     let mut pixels = small.into_rgba8();
     // gpui takes blue first.
     pixels.pixels_mut().for_each(|p| p.0.swap(0, 2));
-    Some(gpui::RenderImage::new(vec![image::Frame::new(pixels)]))
+    gpui::RenderImage::new(vec![image::Frame::new(pixels)])
 }
 
 /// Add `a` to `list`: `Ok(false)` when it is a copy (same [`key`]),
@@ -193,7 +234,7 @@ mod tests {
     }
 
     /// A `w` x `h` PNG, red on its left quarter and blue elsewhere, as an attachment's base64.
-    fn picture(w: u32, h: u32) -> String {
+    fn red_and_blue(w: u32, h: u32) -> String {
         let px = |x, _| {
             image::Rgb(if x < w / 4 {
                 [255u8, 0, 0]
@@ -215,7 +256,7 @@ mod tests {
         // In the third the red ends just where the square begins: none of it bleeds in. The last
         // is as thin as it gets.
         for (w, h) in [(300, 100), (12, 4), (400, 200), (1, 100_000)] {
-            let t = thumbnail(&picture(w, h)).unwrap();
+            let t = thumbnail(&red_and_blue(w, h)).unwrap();
             let side = gpui::DevicePixels(THUMB_PX as i32);
             assert_eq!(t.size(0), gpui::size(side, side), "{w} x {h}");
             // Blue comes first; the red quarter is cut off.
@@ -228,6 +269,27 @@ mod tests {
     fn a_broken_picture_has_no_thumbnail() {
         assert!(thumbnail("iVBORw==").is_none(), "a header only");
         assert!(thumbnail("not base64").is_none());
+        assert!(picture("iVBORw==").is_none() && picture("not base64").is_none());
+    }
+
+    #[test]
+    fn a_sent_picture_is_whole_no_bigger_than_it_is_and_within_its_box() {
+        let device = |w: i32, h: i32| gpui::size(gpui::DevicePixels(w), gpui::DevicePixels(h));
+        for ((w, h), size, pixels) in [
+            // A small one stays as it is; a wide and a tall one shrink to the box, sharp at 2x.
+            ((64, 40), (64., 40.), device(64, 40)),
+            ((880, 440), (220., 110.), device(440, 220)),
+            ((200, 640), (50., 160.), device(100, 320)),
+            // Between once and twice the box: no pixel is made up.
+            ((352, 176), (220., 110.), device(352, 176)),
+            ((1, 81_920), (1., 160.), device(1, 320)),
+        ] {
+            let (p, drawn) = picture(&red_and_blue(w, h)).unwrap();
+            assert_eq!((drawn, p.size(0)), (size, pixels), "{w} x {h}");
+        }
+        // Whole: the red left quarter is there (blue comes first).
+        let (p, _) = picture(&red_and_blue(400, 200)).unwrap();
+        assert_eq!(p.as_bytes(0).unwrap()[..4], [0, 0, 255, 255]);
     }
 
     #[test]

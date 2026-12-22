@@ -586,9 +586,11 @@ impl From<std::sync::Arc<[Block]>> for Blocks {
 pub enum Item {
     /// A message from the user. `attempts`: the `‹ n/N ›` counters beside it when branches are
     /// docked on it (ADR 0024; this is the version shown), outer first. `unsent`: the text of a
-    /// branch that has no message yet, shown in place.
+    /// branch that has no message yet, shown in place. `files`: what was attached to it, over its
+    /// text.
     User {
         blocks: Blocks,
+        files: Vec<clerse_protocol::AttachmentRef>,
         attempts: Vec<clerse_theme::components::Attempts>,
         unsent: bool,
     },
@@ -675,6 +677,7 @@ impl Item {
     pub fn user(blocks: impl Into<Blocks>) -> Item {
         Item::User {
             blocks: blocks.into(),
+            files: vec![],
             attempts: vec![],
             unsent: false,
         }
