@@ -169,7 +169,12 @@ pub fn message_actions_of(
 }
 
 /// Copy, hide, edit under an assistant reply (no branch button).
-pub fn reply_actions(id: impl Into<SharedString>, copied: bool, on: ReplyActionHandler) -> Div {
+pub fn reply_actions(
+    id: impl Into<SharedString>,
+    copied: bool,
+    actions: &[ReplyAction],
+    on: ReplyActionHandler,
+) -> Div {
     let id: SharedString = id.into();
     let button = |a: ReplyAction| {
         let on = on.clone();
@@ -201,7 +206,7 @@ pub fn reply_actions(id: impl Into<SharedString>, copied: bool, on: ReplyActionH
     div()
         .flex()
         .gap(u(MSG_ACTION_GAP))
-        .children(ReplyAction::ALL.map(button))
+        .children(actions.iter().copied().map(button))
 }
 
 /// How the edit form was left by a button.

@@ -1,0 +1,293 @@
+//! The agents and shells windows (`chat::side`, `state::side_windows`): what a press on a chip, a
+//! row of the list, a tab or a control does. Which tabs are open is the UI's; where the window
+//! stands is its section's layout. Taking a tab or the window away is one undo step of both.
+//! Artifact: `agTabs`, `agOpen`, `agFold`, `agClose`.
+
+use clerse_protocol::{NodeId, SectionLayout};
+use clerse_theme::components::TabRowHit;
+
+use super::*;
+use crate::canvas::landing::Held;
+use crate::canvas::scene::Rect;
+use crate::canvas::section;
+use crate::chat::side::{side_win, words};
+use crate::chat::window::SideHit;
+use crate::derive::SideSel;
+use crate::state::side_windows::{Opened, SideId, SideKey, SideKind, Step};
+use crate::undo::Local;
+
+impl Workbench {
+    /// The agents or shells window that scene window `id` is.
+    pub(crate) fn side_key(&self, id: WinId) -> Option<SideKey> {
+        self.scene.windows.iter().find(|w| w.id == id)?.side.key()
+    }
+
+    /// `--fixture canvas-agent-tabs`: the first chat's agents, a tab each, and their list; `full`:
+    /// the list alone, in the chat in full screen.
+    pub fn show_sides(&mut self, full: bool, cx: &mut Context<Self>) {
+        let key = SideKey {
+            kind: SideKind::Agents,
+            owner: 1,
+        };
+        if full {
+            self.show_expanded();
+        } else {
+            self.open_all_sides(key, cx);
+            self.toggle_side_list(key, cx);
+        }
+    }
+
+    /// The windows of every tab that is open, the hidden ones too: each keeps its scroll.
+    pub(crate) fn side_tabs(&self) -> Vec<WinId> {
+        let Some(l) = self.live_ref() else {
+            return vec![];
+        };
+        (l.ui.sides.iter())
+            .flat_map(|(k, w)| w.tabs.iter().map(move |t| side_win(k.kind, *t)))
+            .collect()
+    }
+
+    /// The name of tab `id` of `key`.
+    fn side_name(&self, key: SideKey, id: SideId) -> String {
+        (self.live_ref())
+            .and_then(|l| l.sides.get(&key)?.iter().find(|e| e.id == id))
+            .map(|e| e.name.clone())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn side_event(&mut self, id: WinId, hit: SideHit, cx: &mut Context<Self>) {
+        if let SideHit::List(kind) = hit {
+            let owner = id as NodeId;
+            return self.toggle_side_list(SideKey { kind, owner }, cx);
+        }
+        let Some(key) = self.side_key(id) else {
+            return;
+        };
+        match hit {
+            SideHit::List(_) => {}
+            SideHit::Tab(TabRowHit::Show(tab)) => {
+                if let Some(l) = self.live_mut() {
+                    l.ui.sides.open(key, tab);
+                }
+                self.select_side(key, cx);
+            }
+            SideHit::Tab(TabRowHit::Close(tab)) => {
+                self.side_step(key, |s| s.close_tab(key, tab), cx);
+            }
+            // Its tabs have no name of the user's.
+            SideHit::Tab(TabRowHit::Rename(_)) => {}
+            SideHit::Tab(TabRowHit::Hold(at)) => {
+                self.select_side(key, cx);
+                self.carry_side(key, at, cx);
+            }
+            SideHit::Dash => self.side_step(key, |s| s.minimise(key), cx),
+            SideHit::Close => self.side_step(key, |s| s.close(key), cx),
+            SideHit::Owner => self.go_to_window(key.owner as WinId, cx),
+            SideHit::Fit => {
+                self.select_side(key, cx);
+                let at = self.scene.windows.iter().find(|w| w.id == id);
+                if let Some(r) = at.map(|w| w.rect) {
+                    self.fit_side(r, cx);
+                }
+            }
+        }
+    }
+
+    /// The window of `key` is held at screen point `at`: a drag moves its tile.
+    pub(crate) fn carry_side(&mut self, key: SideKey, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let root = self.live_ref().and_then(|l| l.model.root_of(key.owner));
+        if let Some(root) = root {
+            self.start_carry(Held::Tile(key.tile()), root, at, None, cx);
+        }
+    }
+
+    /// The camera shows `r` whole.
+    fn fit_side(&mut self, r: Rect, cx: &mut Context<Self>) {
+        self.section_fit = Some((r, false));
+        cx.notify();
+    }
+
+    /// Window `key` takes the colour. Its owner is the selected chat or branch: what is typed goes
+    /// there.
+    pub(crate) fn select_side(&mut self, key: SideKey, cx: &mut Context<Self>) {
+        let owner = key.owner as WinId;
+        let selected = (self.live_ref())
+            .and_then(|l| l.win_of_node.get(&l.model.selected?))
+            .copied();
+        if selected != Some(owner) {
+            self.click_window(owner, None, cx);
+        }
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        l.ui.views_sel = None;
+        l.ui.side_sel = Some(SideSel {
+            key,
+            over: Some(owner),
+        });
+        l.dirty = true;
+        cx.notify();
+    }
+
+    /// Row `tab` of list `key`: it has a tab at the end of its owner's window, shown and selected;
+    /// one that is there already is lit. Full screen ends first; the list stays.
+    pub(crate) fn open_side(&mut self, key: SideKey, tab: SideId, cx: &mut Context<Self>) {
+        self.leave_full_screen(cx);
+        let name = self.side_name(key, tab);
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let opened = l.ui.sides.open(key, tab);
+        let what = (l.sides.get(&key).into_iter().flatten())
+            .find(|e| e.id == tab)
+            .map(|e| e.now.clone())
+            .unwrap_or_default();
+        l.model.status = match opened {
+            Opened::Already => format!("{name} is shown already"),
+            _ => format!("{name}: {what}"),
+        };
+        self.select_side(key, cx);
+        if opened == Opened::Already {
+            let win = side_win(key.kind, tab);
+            self.flash_window(FlashAt::Window(win), clerse_theme::motion::FLASH_MS, cx);
+            self.reveal_side(win);
+        }
+    }
+
+    /// Every row of list `key` has a tab.
+    pub(crate) fn open_all_sides(&mut self, key: SideKey, cx: &mut Context<Self>) {
+        self.leave_full_screen(cx);
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let all: Vec<SideId> = (l.sides.get(&key).into_iter().flatten())
+            .map(|e| e.id)
+            .collect();
+        l.ui.sides.open_all(key, &all);
+        l.model.status = format!(
+            "{} {} in one window, a tab each",
+            all.len(),
+            words(key.kind).many
+        );
+        self.select_side(key, cx);
+    }
+
+    /// Full screen ends, and the open list stands beside its chat again.
+    fn leave_full_screen(&mut self, cx: &mut Context<Self>) {
+        if self.expanded_win().is_none() {
+            return;
+        }
+        let list = self.live_ref().and_then(|l| l.model.left_popup);
+        self.put_back(cx);
+        if let Some(l) = self.live_mut() {
+            l.model.left_popup = list;
+        }
+    }
+
+    /// The camera goes to window `win` when a part of it is out of sight.
+    fn reveal_side(&mut self, win: WinId) {
+        let (Some(c), Some(r)) = (
+            self.last_canvas,
+            (self.scene.windows.iter())
+                .find(|w| w.id == win)
+                .map(|w| w.rect),
+        ) else {
+            return;
+        };
+        let cam = self.target_camera();
+        let (x, y) = (cam.pan.x + r.x * cam.zoom, cam.pan.y + r.y * cam.zoom);
+        let (w, h) = (r.w * cam.zoom, r.h * cam.zoom);
+        let seen = x >= c.x && y >= c.y && x + w <= c.x + c.w && y + h <= c.y + c.h;
+        if !seen {
+            self.section_fit = Some((r, false));
+        }
+    }
+
+    /// `take` closes or minimises something of window `key`: one undo step, with the section's
+    /// change when the window goes. A closed one forgets its place, a minimised one keeps it.
+    fn side_step(
+        &mut self,
+        key: SideKey,
+        take: impl FnOnce(&mut crate::state::side_windows::SideWindows) -> Option<Step>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let Some(step) = take(&mut l.ui.sides) else {
+            return;
+        };
+        let name = step.tab().map(|t| self.side_name(key, t));
+        let label = step.label(name.as_deref().unwrap_or_default());
+        let (many, minimised) = (words(key.kind).many, step.minimises());
+        let said = match (&name, minimised) {
+            (Some(n), true) => format!("{n} minimised: the list opens it again (u undoes)"),
+            (Some(n), false) => format!("{n} closed: the list opens it again (u undoes)"),
+            (None, true) => format!(
+                "{many} window minimised into the {many} chip: its list opens it again where it was (u undoes)"
+            ),
+            (None, false) => {
+                format!("{many} window closed: the list opens it again (u undoes)")
+            }
+        };
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let forget = !step.folds();
+        let local = Local::Side { step, back: false };
+        if l.ui.sides.get(key).is_none() {
+            if l.ui.side_sel.is_some_and(|s| s.key == key) {
+                l.ui.side_sel = None;
+            }
+            let (drawn, new) = without(&l.sections, key, forget);
+            let calls = l.model.arrange_local(&drawn, &new, &label, local);
+            l.send_all(calls);
+        } else {
+            l.model.act_local(&label, local);
+        }
+        l.model.status = said;
+        l.dirty = true;
+        cx.notify();
+    }
+
+    /// An undo (`back`) or redo of [`Self::side_step`] hands its part back.
+    pub(crate) fn apply_side(&mut self, step: &Step, back: bool) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let known = |id: SideId| match step.key.kind {
+            SideKind::Agents => l.model.agent(id).is_some(),
+            SideKind::Shells => false,
+        };
+        if back {
+            l.ui.sides.undo(step, known);
+        } else {
+            l.ui.sides.redo(step);
+        }
+        l.dirty = true;
+    }
+}
+
+/// Every section as drawn, and the one with the window of `key` as it is without it; `forget`:
+/// its place too.
+fn without(
+    sections: &[section::Drawn],
+    key: SideKey,
+    forget: bool,
+) -> (Vec<SectionLayout>, Vec<SectionLayout>) {
+    let drawn: Vec<SectionLayout> = sections.iter().map(|s| s.layout.clone()).collect();
+    let tile = key.tile();
+    let new = (sections.iter())
+        .filter(|s| s.open.agents.contains(&tile))
+        .map(|s| {
+            let mut open = s.open.clone();
+            open.agents.retain(|t| *t != tile);
+            let mut new = section::settle(&s.layout, &s.home, &open);
+            if forget {
+                section::forget(&mut new, tile);
+            }
+            new
+        })
+        .collect();
+    (drawn, new)
+}

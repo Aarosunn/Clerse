@@ -67,6 +67,7 @@ mod tests {
             linked: false,
             about: None,
             agents: None,
+            side: Default::default(),
             scale: 1.0,
             branch: branch.map(str::to_string),
             pane: (kind == WinKind::Thread).then_some(match branch {
