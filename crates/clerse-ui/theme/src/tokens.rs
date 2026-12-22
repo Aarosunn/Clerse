@@ -1207,11 +1207,14 @@ pub const TYPE_VIEW_CARD_OWNER: f32 = 11.;
 pub const SEND_QUIET: u32 = 0x3A3836;
 pub const SEND_QUIET_INK: u32 = 0xC9C7C2;
 /// A window lit after a jump to it (ux.html `.bflash`): a branch's fill, ring and body ring
-/// (brick 16 %, 30 %, 50 %), a View card's one patch (12 %).
+/// (brick 16 %, 30 %, 50 %); a View card's fill (30 %), its 2 px line and the 8 px ring (28 %) behind
+/// that (`bFlashM`).
 pub const FLASH_FILL: u32 = 0xB4473A29;
 pub const FLASH_RING: u32 = 0xB4473A4D;
 pub const FLASH_BODY_RING: u32 = 0xB4473A80;
-pub const FLASH_CARD: u32 = 0xB4473A1F;
+pub const FLASH_CARD: u32 = 0xB4473A4D;
+pub const FLASH_CARD_LINE: u32 = 0xD0604F;
+pub const FLASH_CARD_RING: u32 = 0xB4473A47;
 /// What the pointer carries (`winDrag`: `DSMALL`, `.held`): its size and opacity in the hand.
 pub const HELD_SCALE: f32 = 0.55;
 pub const HELD_OPACITY: f32 = 0.9;

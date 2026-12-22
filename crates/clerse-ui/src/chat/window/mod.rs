@@ -317,7 +317,9 @@ pub struct ThreadWindow {
     /// Its opacity on the way into or out of the focus stage (`draw`).
     stage: clerse_theme::motion::Tween,
     /// How it last came onto the canvas or, a pinned file, unfolded: (folded, entry, when).
-    entered: Option<(bool, clerse_theme::motion::Entry, f64)>,
+    pub(crate) entered: Option<(bool, clerse_theme::motion::Entry, f64)>,
+    /// When a View card's body last came in again (`light`).
+    swapped: Option<f64>,
     /// How strongly a chat's content shows on the way into its fold and back (`draw`).
     unfold: clerse_theme::motion::Tween,
     /// The window's height (design px) when it last stood open: its content keeps that while it
@@ -638,6 +640,7 @@ impl ThreadWindow {
             staged: false,
             stage: clerse_theme::motion::Tween::at_rest(1.),
             entered: None,
+            swapped: None,
             unfold: clerse_theme::motion::Tween::at_rest(1.),
             open_h: 0.,
             status: None,

@@ -12,6 +12,15 @@ impl Render for ThreadWindow {
         let now = clerse_theme::components::now_ms();
         let folded = self.win.folded;
         let entry = self.look().map_or(Entry::Card, |l| l.entry);
+        // A card's flash runs for as long as its class would; a branch's until it has faded. A card
+        // then comes in once more: on the page its opening animation, which the flash stood in for,
+        // plays again (`.tfloat`, `.bflash`).
+        if self.lit.is_some_and(|_| self.lit_strength(now) <= 0.) {
+            self.lit = None;
+            if self.win.pane.is_none() {
+                self.entered = Some((folded, Entry::Card, now));
+            }
+        }
         match self.entered {
             None => self.entered = Some((folded, entry, now)),
             Some((was, ..)) if was != folded && self.look().is_none() => {
@@ -34,10 +43,6 @@ impl Render for ThreadWindow {
         };
         let rest = self.rest_opacity();
         self.stage.head_for(rest, now, fade, motion::ease_css);
-        // A card's flash runs for as long as its class would; a branch's until it has faded.
-        if self.lit.is_some_and(|_| self.lit_strength(now) <= 0.) {
-            self.lit = None;
-        }
         let open = if folded { 0. } else { 1. };
         let fade = motion::WINDOW_FOLD_FADE.dur();
         self.unfold.head_for(open, now, fade, motion::ease_css);
@@ -88,9 +93,22 @@ impl ThreadWindow {
         }
     }
 
-    /// Light the window after a jump to it; a jump while it is lit starts over.
+    /// Light the window after a jump to it; a jump while it is lit starts over. A card asked for by
+    /// the line of its tool shows its content anew (UX page `openFloat`, `vwShow`).
     pub(crate) fn light(&mut self, hold_ms: u64) {
-        self.lit = Some((clerse_theme::components::now_ms(), hold_ms));
+        let now = clerse_theme::components::now_ms();
+        self.lit = Some((now, hold_ms));
+        if self.win.pane.is_none() && hold_ms == motion::FLASH_TOOL_MS {
+            self.swapped = Some(now);
+        }
+    }
+
+    /// How strongly a card's body shows at `now`.
+    pub(crate) fn body_in(&self, now: f64) -> f32 {
+        match self.swapped {
+            Some(at) if !motion::disabled() => motion::CARD_SWAP.at((now - at) as f32),
+            _ => 1.,
+        }
     }
 
     /// How strongly the window is lit at `now`.
@@ -306,6 +324,7 @@ impl ThreadWindow {
         let has_colour = (self.selected && !self.muted) || side.is_some_and(|h| h.lit);
         let mut frame = ui::window_frame(has_colour, title)
             .lit(self.lit_strength(clerse_theme::components::now_ms()))
+            .body_in(self.body_in(clerse_theme::components::now_ms()))
             .id(("frame", id as usize))
             .folded(w.folded)
             .expanded(self.expanded.is_some())
