@@ -697,6 +697,9 @@ impl Connection {
                 let result = open.request.result(answer).ok_or(Error::WrongAnswer)?;
                 open.answered = true;
                 place.send(json!({ "id": open.id, "result": result }));
+                if *answer != Answer::Deny {
+                    link.command_changes(); // it may be one that is allowed
+                }
                 return Ok(());
             }
         }
@@ -1077,6 +1080,11 @@ impl Shared {
             if state.narrow.contains(&thread_id) {
                 return;
             }
+        }
+        if let ThreadEvent::ItemStarted(Item::CommandExecution { .. })
+        | ThreadEvent::ItemCompleted(Item::CommandExecution { .. }) = &event
+        {
+            self.link.command_changes();
         }
         let turn_over = matches!(event, ThreadEvent::TurnCompleted(_));
         let mut asks;
