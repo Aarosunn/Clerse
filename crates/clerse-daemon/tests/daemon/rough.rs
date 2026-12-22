@@ -179,6 +179,32 @@ async fn killed_while_shells_run_in_a_chat_and_in_a_deleted_branch() {
     assert!(c.nodes(1).await.iter().any(|n| n.id == branch));
 }
 
+/// Ending a CLI stops it first and kills it a moment later: a daemon that dies in between leaves none
+/// stopped for good.
+#[tokio::test]
+async fn killed_while_it_ends_its_clis() {
+    let mut daemon = Daemon::new(chat(&[init_line()], HOLD).await).await;
+    let mut c = daemon.env.client().await;
+    let (pid, mut root) = c.setup(&daemon.env.proj()).await;
+    setting(&mut c, "max_concurrent_turns", json!(12)).await;
+    for _ in 0..12 {
+        c.start(root, "one").await.unwrap();
+        root = c.new_chat(pid).await;
+    }
+    let pids = || -> Vec<i32> {
+        let log = std::fs::read_to_string(daemon.env.dir.path().join("fake.log"));
+        let log = log.unwrap_or_default();
+        let pids = log.lines().filter_map(|l| l.strip_prefix("pid "));
+        pids.map(|pid| pid.parse().unwrap()).collect()
+    };
+    until("they all run", || pids().len() == 12).await;
+    for pid in pids() {
+        // SAFETY: a plain system call, to a process this test's daemon has started.
+        unsafe { libc::kill(pid, libc::SIGSTOP) };
+    }
+    daemon.dies_and_returns(&[]).await;
+}
+
 /// A chat that has called `spawn_agent` once, on a second account whose agents run until stopped.
 async fn chat_with_an_agent() -> (Env, Value) {
     let task = json!({"name": "n", "task": "t", "account": 2});

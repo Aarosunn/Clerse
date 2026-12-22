@@ -358,7 +358,7 @@ fn finish_command(mut cmd: Command, cwd: &Path) -> Command {
     );
     // Own process group, so a turn's whole process tree can be killed at once (`KillTree`).
     #[cfg(unix)]
-    cmd.process_group(0);
+    crate::drivers::process::own_group(&mut cmd);
     cmd.current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

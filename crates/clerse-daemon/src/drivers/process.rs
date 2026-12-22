@@ -55,13 +55,31 @@ fn scrub_env(cmd: &mut Command, inherited: impl Iterator<Item = std::ffi::OsStri
     }
 }
 
+/// Makes the child of `cmd` the leader of its own group, as [`KillTree`] needs it, and one that never
+/// stays stopped for good: if this process dies (SIGKILL, out of memory) between the stop and the kill of
+/// [`KillTree::kill`], the system continues the child, which then finds its stdin closed and ends. Seen
+/// 2026-12-22: without it such a CLI is left behind, stopped, until the next start of the system.
+/// A child that runs does not notice the signal, so it may also come at the end of a mere thread.
+pub(crate) fn own_group(cmd: &mut Command) {
+    cmd.process_group(0);
+    #[cfg(target_os = "linux")]
+    // SAFETY: between fork and exec only this one system call is made, which allocates nothing.
+    unsafe {
+        cmd.pre_exec(|| {
+            // Refused, the child is as it was without it.
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGCONT);
+            Ok(())
+        });
+    }
+}
+
 /// A child process and everything it started, all killed when this is dropped (turn end, cancel, panic,
 /// eviction, shutdown). Its process group is not enough: `claude` runs each command in a session of its
 /// own (measured 2026-12-22), so its descendants are looked up, by parent, right before the kill: once
 /// their parent is dead nothing says whose they were. A process that has left the tree by then
 /// (`setsid x &`, whose shell has ended) is not found and lives on.
 ///
-/// The child has to be the leader of its own group (`process_group(0)`). Where there is no `/proc`
+/// The child has to be the leader of its own group ([`own_group`]). Where there is no `/proc`
 /// (macOS: `rows` and `row` below would ask libproc), only the group is killed.
 ///
 /// Keep it before the [`tokio::process::Child`] in a struct: that one kills the child when dropped, and
