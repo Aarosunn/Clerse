@@ -16,6 +16,7 @@
 //! the last of it ends, and only its own end, "Stop" on a shell or the daemon's end stops that.
 
 use crate::App;
+use crate::control::paths;
 use crate::control::permissions::{self, Asks};
 use crate::drivers::event::DriverEvent;
 use crate::drivers::{self, AnySession, Purpose, Setup};
@@ -313,7 +314,8 @@ async fn watch(
                     agents.on_event(&app, line, &whose.setup.cwd, None);
                 }
                 // Only an agent asks now. The request is of the last reply's window.
-                Ok(DriverEvent::Ask(ask)) => {
+                Ok(DriverEvent::Ask(mut ask)) => {
+                    paths::look(&mut ask, &whose.setup.cwd).await;
                     if let Some(tool) = &ask.tool_id {
                         agents.ask_tool(&app, tool);
                     }
@@ -325,7 +327,7 @@ async fn watch(
                     let driver = whose.setup.cli.driver;
                     let ask = permissions::Ask {
                         outlives: true,
-                        ..permissions::Ask::new(ask, driver, mode, agent, &whose.setup.cwd)
+                        ..permissions::Ask::new(ask, driver, mode, agent)
                     };
                     asks.ask(whose.project_id, whose.tip, ask);
                 }

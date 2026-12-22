@@ -10,12 +10,11 @@
 use super::diff::file_patch;
 use super::translate::{Ask, AskKind, InputQuestion};
 use super::wire::{Answer, ChangeKind};
-use crate::control::{paths, permissions::No};
+use crate::control::permissions::No;
 use crate::drivers::event::{self, AskId};
-use clerse_protocol::{Allow, FileChange, ToolKind};
+use clerse_protocol::{Allow, ToolKind};
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::path::Path;
 
 /// The names that an allow rule is kept under, so they say all that it covers. In Auto Codex asks
 /// when something has to leave its sandbox, whatever tool that is: a rule named after the tool would
@@ -42,6 +41,7 @@ const LASTING_YES: [&str; 2] = ["Allow for this session", "Allow and don't ask m
 /// `folder`: where the chat works.
 pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) -> event::Ask {
     let mut files = Vec::new();
+    let mut moves_to = Vec::new();
     let mut details = Vec::new();
     // `offer`: what an ask of this kind takes if nothing of it is hidden.
     let (offer, kind, tool, input, cwd, reason) = match ask.what {
@@ -93,8 +93,7 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
                 } = &file.kind
                 {
                     details.push(format!("moves {} to {to}", file.path));
-                    let there = paths::facts(to, Path::new(folder), FileChange::Added);
-                    details.extend(there.into_iter().map(|fact| format!("{to}: {fact}")));
+                    moves_to.push(to.clone());
                 }
             }
             let offer = match &grant_root {
@@ -186,6 +185,7 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
         kind,
         input,
         files,
+        moves_to,
         details,
         description: None,
         reason: None,
@@ -612,24 +612,7 @@ mod tests {
         ] {
             assert_eq!(shown(what, true).details, details);
         }
-        // A move over a file that is there.
-        let there = tempfile::NamedTempFile::new().unwrap();
-        let to = there.path().to_str().unwrap().to_owned();
-        let update = ChangeKind::Update {
-            move_path: Some(to.clone()),
-        };
-        let moved = AskKind::Edit {
-            files: vec![patch("/q/a", update)],
-            reason: None,
-            grant_root: None,
-        };
-        assert_eq!(
-            shown(moved, true).details,
-            [
-                format!("moves /q/a to {to}"),
-                format!("{to}: replaces the whole file: 0 bytes are in it now"),
-            ]
-        );
+        assert_eq!(shown(edit(None), true).moves_to, ["/q/b"]);
         let files = shown(edit(None), true).files;
         let files: Vec<_> = files.iter().map(|f| (&f.path[..], f.change)).collect();
         use clerse_protocol::FileChange::{Added, Edited};
