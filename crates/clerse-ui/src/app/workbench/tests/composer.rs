@@ -211,14 +211,6 @@ fn the_context_panel_opens_where_a_pan_left_the_chat(cx: &mut TestAppContext) {
     assert!((after.1 - before.1).abs() < px(6.), "{before:?} {after:?}");
 }
 
-#[gpui::test]
-fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAppContext) {
-    let (wb, cx) = open_live(cx);
-    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    camera_saved(&wb, cx);
-    click_on(cx, "composer-model");
-    click_on(cx, "picker-model-0");
-    click_on(cx, "composer-attach");
 /// A row with more inside than there is room for: the panel grows down to its chat's foot and
 /// scrolls from there, so that the last line can be reached.
 #[gpui::test]
@@ -274,6 +266,14 @@ fn the_context_panel_ends_at_its_chats_foot_and_scrolls(cx: &mut TestAppContext)
     );
 }
 
+#[gpui::test]
+fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    camera_saved(&wb, cx);
+    click_on(cx, "composer-model");
+    click_on(cx, "picker-model-0");
+    click_on(cx, "composer-attach");
     click_on(cx, "popover-row-3");
     cx.simulate_keystrokes("escape");
     assert!(sent(&wb, cx).is_empty(), "the popovers sent nothing");

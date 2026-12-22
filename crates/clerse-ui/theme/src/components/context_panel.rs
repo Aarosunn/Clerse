@@ -213,8 +213,8 @@ impl RenderOnce for ContextPanel {
                 })
         };
         let head = div()
-            .flex()
             .flex_none()
+            .flex()
             .items_center()
             .gap(u(8.))
             .mb(u(8.))
@@ -233,8 +233,8 @@ impl RenderOnce for ContextPanel {
             )
             .child(close);
         let sum = div()
-            .flex()
             .flex_none()
+            .flex()
             .justify_between()
             .items_baseline()
             .mb(u(8.))
@@ -256,8 +256,8 @@ impl RenderOnce for ContextPanel {
 
         let row_color = |i: usize| d.rows.get(i).map_or(CTX_TRACK, |r| r.color);
         let bar = div()
-            .flex()
             .flex_none()
+            .flex()
             .h(u(10.))
             .rounded(u(5.))
             .overflow_hidden()
@@ -409,13 +409,13 @@ impl RenderOnce for ContextPanel {
                 div().flex_none().child(head).children(items)
             });
 
-        let dim = (!d.dim.is_empty()).then(|| {
         // Grown downward its bottom no longer meets the button (page `:has(.cx-row.open)::after`).
         let arrow = open.is_empty().then(arrow);
+        let dim = (!d.dim.is_empty()).then(|| {
             div()
-                .mt(u(6.))
                 .debug_selector(|| "ctx-dim".into())
                 .flex_none()
+                .mt(u(6.))
                 .pt(u(6.))
                 .border_t_1()
                 .border_color(color(ROW_DIVIDER))
@@ -576,9 +576,9 @@ pub struct ContextPopup {
     data: ContextData,
     open: bool,
     at: Point<Pixels>,
-    on_close: Option<CloseFn>,
     /// The chat's foot (window px): it grows no further down.
     foot: Pixels,
+    on_close: Option<CloseFn>,
 }
 
 pub fn context_popup(
@@ -592,19 +592,19 @@ pub fn context_popup(
         data,
         open,
         at,
-        on_close: None,
         foot: Pixels::MAX,
+        on_close: None,
     }
 }
 
 impl ContextPopup {
-    /// The close button and a press outside call this.
     /// Where the chat ends (window px): a panel its rows would take past it scrolls inside.
     pub fn foot(mut self, y: Pixels) -> Self {
         self.foot = y;
         self
     }
 
+    /// The close button and a press outside call this.
     pub fn on_close(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_close = Some(Rc::new(f));
         self
