@@ -116,44 +116,40 @@ pub(super) fn menu_page() -> impl IntoElement {
         400.,
         TYPE_BODY,
     ));
-    let atoms = spaced(
-        "toggle, slider, meter, badge, dots, keycaps",
-        300.,
-        10.,
-    )
-    .child(
-        row()
-            .gap(u(14.))
-            .child(toggle(true))
-            .child(toggle(false))
-            .child(badge(1))
-            .child(badge(12)),
-    )
-    .child(
-        row()
-            .gap(u(12.))
-            .child(slider(0.45, 170.))
-            .child(mono(TYPE_LABEL, TEXT).child("60 s")),
-    )
-    .child(meter(0.06, None, "11.8k"))
-    .child(meter(0.5, Some(0.2), "100k"))
-    .child(meter(0.8, None, "160k"))
-    .child(
-        row()
-            .gap(u(14.))
-            .child(dot(DotState::Waiting))
-            .child(dot(DotState::Running))
-            .child(dot(DotState::Idle))
-            .child(dot(DotState::Done)),
-    )
-    .child(
-        row()
-            .gap(u(4.))
-            .child(kbd("j"))
-            .child(kbd("k"))
-            .child(kbd("space"))
-            .child(kbd("ctrl r")),
-    );
+    let atoms = spaced("toggle, slider, meter, badge, dots, keycaps", 300., 10.)
+        .child(
+            row()
+                .gap(u(14.))
+                .child(toggle(true))
+                .child(toggle(false))
+                .child(badge(1))
+                .child(badge(12)),
+        )
+        .child(
+            row()
+                .gap(u(12.))
+                .child(slider(0.45, 170.))
+                .child(mono(TYPE_LABEL, TEXT).child("60 s")),
+        )
+        .child(meter(0.06, None, "11.8k"))
+        .child(meter(0.5, Some(0.2), "100k"))
+        .child(meter(0.8, None, "160k"))
+        .child(
+            row()
+                .gap(u(14.))
+                .child(dot(DotState::Waiting))
+                .child(dot(DotState::Running))
+                .child(dot(DotState::Idle))
+                .child(dot(DotState::Done)),
+        )
+        .child(
+            row()
+                .gap(u(4.))
+                .child(kbd("j"))
+                .child(kbd("k"))
+                .child(kbd("space"))
+                .child(kbd("ctrl r")),
+        );
 
     let settings = group(
         "sheet with one settings card: focused row (outline), plain row",
