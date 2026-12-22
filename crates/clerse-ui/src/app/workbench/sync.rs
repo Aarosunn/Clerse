@@ -159,7 +159,13 @@ impl Workbench {
             && let Some(s) = now
         {
             // A chat came or went: keep the zoom. A tile did: fit anew.
-            if let Some(f) = section::chats_changed(&l.sections, &d.sections, s, &l.closed_chats) {
+            let left = l.model.left;
+            let shown = section::chats_changed(&l.sections, &d.sections, s, &l.closed_chats, left);
+            if let Some(f) = shown {
+                // The answer may be here before the next frame: the wait for it is over too.
+                if l.model.left.take().is_some() {
+                    self.keep_camera = false;
+                }
                 // Only a chat that just appeared is placed: closing one moves no other, a
                 // reopened one goes back to its row, and the "New chat" window (shown once the
                 // last chat closed) is no chat, so no place of its own is stored.
