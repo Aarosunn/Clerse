@@ -329,6 +329,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 18:40: **the owner: slower until about 20:00, then look at reliability, speed and cleanup and ramp up by what that shows.** Until then no new builder and no new job on claude2; the per-chat derive (`v020-H4`) and the window shadow (`v020-S2b-shadow2`) stop after their current step; the folder findings (`v020-FIXJ`), today's new screens (`v020-V8`) and the cleanup (`v020-C2`) go on, merges too. On main `4f84b9dd` (2987 tests): J1, J3 to J6, daemon files split, error texts, batch guard; behaviour pass 164 of 164 on `bfbe2645`. In the check: a growing reply parses only its end (`1a300184`).
 
+- 18:42: **the owner: pause nothing, finish what is close and important; yes to the three drawing limits of the window shadow** (tiles-20 batches 1560 -> 1920, large-views batches 1080 -> 1242, large-views primitives 7755 -> 8355). Shadow (`v020-S2b-shadow2`) and per-chat derive (`v020-H4`) go on. Main `407e19a8`: a growing reply parses only its end. In the check: `61dee547`, the last findings of REV2/J.md. Look at reliability, speed and cleanup at 20:00 as asked.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
