@@ -210,6 +210,10 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - 06:24: D2 part D on main and right against the real Codex: a no with words and "put off" reach the running turn (`turn/steer` after `decline`), `/compact` ends by itself in 3 s and the chat still remembers, also after a restart of the daemon. Codex offers no plan tool on gpt-6-luna nor gpt-6.1-terra, so its plan is only tested with hand-written data. 7 more real turns used: 35 of 40, keep the last 5 for the security review and D6.
 - Claude2 since 06:12: P11b, P7b, D3a, and RSEC1 (security review of the Codex driver at `26b132b6`, prompt `V-RSEC1`). RP5a's findings: `.runs/reviews/RP5a.md`, with P5b.
 
+- 06:33: row D2 complete, part E in the gate (L7). E2E complete, in the gate (L3): e2e 7 of 7 twice in 1:01, rows 163 of 164 (the one fixed), break 16 of 18. Its agent goes on with **S1**: zoom hangs with two long replies on screen, CPU at rest, a held chat stops over the crumb bar, `long_thread` (daemon gives no answer in 5 s at turn 191 and more).
+- `e7e7e537` does not build: skip it in a bisect. Not run yet with the new scripts: `--real`, `shot.sh` and `perf-run.sh` with `virtual-input.py`.
+- P11b has L12's build folder (now `target-L14`) and compiles on claude2.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
