@@ -4,8 +4,8 @@
 //! first attempt, standing or not, keeps what belongs to the place: the window's mark, mode,
 //! `/clear` epoch and title.
 
-use super::{DbResult, Store, now_ms};
-use clerse_protocol::{Node, NodeId};
+use super::{DbResult, Store, insert_node_on, now_ms};
+use clerse_protocol::{AccountId, Node, NodeContent, NodeId, NodeStatus, ProjectId, Role};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// `?1`'s first attempt, itself for a message asked once (and for a reply).
@@ -55,6 +55,29 @@ impl Store {
             .query_row(STANDING, [id], |r| r.get(0))
             .optional()?;
         Ok(standing.unwrap_or(id))
+    }
+
+    /// A new attempt at a message (`message.resend_of`, in whose place it stands) and its reply, whose
+    /// turn starts: both or none.
+    pub fn insert_attempt(
+        &self,
+        account: AccountId,
+        project_id: ProjectId,
+        parent_id: Option<NodeId>,
+        message: NodeContent,
+        reply: NodeContent,
+    ) -> DbResult<(Node, Node)> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let insert = |account, parent, role, status, content| {
+            insert_node_on(&tx, account, project_id, parent, role, status, content)
+        };
+        let done = NodeStatus::Done;
+        let message = insert(Some(account), parent_id, Role::User, done, message)?;
+        let (parent, runs) = (Some(message.id), NodeStatus::Streaming);
+        let reply = insert(None, parent, Role::Assistant, runs, reply)?;
+        tx.commit()?;
+        Ok((message, reply))
     }
 
     /// Put attempt `id` in its message's place. The nodes that changed: the one it replaces, then

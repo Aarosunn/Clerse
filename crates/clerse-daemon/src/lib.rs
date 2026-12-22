@@ -98,6 +98,10 @@ pub(crate) struct App {
     mode_changes: Mutex<()>,
     /// See [`App::clear_changes`].
     clear_changes: Mutex<()>,
+    /// Held by `turn.restore`, `node.delete` and `node.restore`, which undo each other, also while
+    /// one waits for a turn to stop: they are done in the order they were asked for, so the last one
+    /// holds. Taken before `clear_changes`.
+    pub(crate) undo_order: tokio::sync::Mutex<()>,
     /// The last `project_activity` value sent per workspace (absent: none sent, reads as
     /// `None`). Held while one is worked out and sent, so a workspace's go out in order.
     activity: Mutex<std::collections::HashMap<ProjectId, Option<i64>>>,
@@ -528,6 +532,7 @@ impl App {
             commands_changes: Mutex::new(()),
             mode_changes: Mutex::new(()),
             clear_changes: Mutex::new(()),
+            undo_order: Default::default(),
             activity: Mutex::new(Default::default()),
             turns: Mutex::new(Default::default()),
             turn_ended: Notify::new(),
@@ -620,6 +625,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         commands_changes: Mutex::new(()),
         mode_changes: Mutex::new(()),
         clear_changes: Mutex::new(()),
+        undo_order: Default::default(),
         activity: Mutex::new(Default::default()),
         turns: Mutex::new(Default::default()),
         turn_ended: Notify::new(),

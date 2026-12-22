@@ -269,8 +269,9 @@ fn spawn_async_response<F>(
     });
 }
 
-/// [`spawn_async_response`] for a request that only waits when a turn has to stop first. Else it is
-/// done here and now, so the connection's next request finds it done, as with any other.
+/// [`spawn_async_response`] for a request that only waits when a turn has to stop first, or for one
+/// before it that does ([`App::undo_order`]). Else it is done here and now, so the connection's next
+/// request finds it done, as with any other.
 fn answer_or_spawn<F>(
     app: &Arc<App>,
     id: u64,
@@ -394,6 +395,15 @@ fn handle_line(
             answer_or_spawn(app, id, resp_tx, async move {
                 chat::delete_branch(&app_c, node_id).await?;
                 Ok(Value::Null)
+            })
+        }
+        Ok(Request {
+            id,
+            call: Call::NodeRestore { node_id },
+        }) => {
+            let app_c = app.clone();
+            answer_or_spawn(app, id, resp_tx, async move {
+                to_value(chat::restore_branch(&app_c, node_id).await?)
             })
         }
         Ok(req) => Some(Response {
@@ -674,7 +684,6 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 .collect();
             to_value(ordered)
         }
-        Call::NodeRestore { node_id } => to_value(chat::restore_branch(app, node_id)?),
         Call::BranchCreate {
             project_id,
             parent_id,
@@ -957,6 +966,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         | Call::ProjectFiles { .. }
         | Call::ShellStop { .. }
         | Call::NodeDelete { .. }
+        | Call::NodeRestore { .. }
         | Call::TurnRestore { .. } => {
             unreachable!("handled asynchronously in handle_line")
         }
