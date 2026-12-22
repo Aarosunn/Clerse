@@ -516,6 +516,40 @@ async fn a_silent_process_times_out_and_can_be_killed() {
     assert!(exit.asked && exit.status.contains("signal: 9"), "{exit:?}");
 }
 
+/// A command in a session of its own ends with the process, asked to end or killed.
+#[tokio::test]
+async fn what_the_process_started_ends_with_it() {
+    for kill in [false, true] {
+        let mut fake = Fake::new("approvals-edit", &[]);
+        let (cli, said) = (
+            fake.dir.path().join("codex.sh"),
+            fake.dir.path().join("pid"),
+        );
+        let script = format!(
+            "#!/bin/sh\nsetsid sleep 600 >/dev/null 2>&1 </dev/null &\necho $! > '{}'\nexec '{}' \"$@\"\n",
+            said.display(),
+            fake_codex().display()
+        );
+        std::fs::write(&cli, script).unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fake.launch.bin = cli;
+        let connection = fake.open(Limits::default()).await;
+        if kill {
+            connection.kill();
+        } else {
+            Arc::into_inner(connection).unwrap().close().await;
+        }
+        let pid = std::fs::read_to_string(said).unwrap();
+        let stat = format!("/proc/{}/stat", pid.trim());
+        let gone = || std::fs::read_to_string(&stat).map_or(true, |s| s.contains(") Z "));
+        let until = Instant::now() + LIMIT;
+        while !gone() {
+            assert!(Instant::now() < until, "it lives on, killed: {kill}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_chat_that_stops_reading_does_not_block_the_others() {
     let fake = Fake::new("subagent-question", &[]);
