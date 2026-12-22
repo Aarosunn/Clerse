@@ -412,6 +412,25 @@ async fn reply_display_edit_sets_and_clears_without_changing_original_text() {
     .await;
 }
 
+/// What the app sends to undo a rename: the title is the daemon's again, to better at a turn's end.
+#[tokio::test]
+async fn an_automatic_title_given_back_is_bettered_again() {
+    let env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "Please help me fix the timeout?").await;
+    for (title, by) in [("Mine", "owner"), ("", "owner"), ("Please help", "agent")] {
+        let named = json!({"node_id": root, "title": title, "by": by});
+        c.call("chat.update", named).await;
+    }
+    c.turn(a1, "more").await;
+    let nodes = c.nodes(pid).await;
+    let head = &nodes.iter().find(|n| n.id == root).unwrap().content;
+    assert_eq!(head.title_by, Some(clerse_protocol::Author::Agent));
+    let title = head.title.as_deref().unwrap();
+    assert!(title.starts_with("Fix the timeout"), "{title}");
+}
+
 #[tokio::test]
 async fn auto_names_for_chat_and_branch_and_owner_rename_always_wins() {
     let env = Env::new("resume").await;
