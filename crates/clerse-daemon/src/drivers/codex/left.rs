@@ -90,7 +90,9 @@ impl Output {
         crate::create_private_dir(folder, 0o700)?;
         static LAST: AtomicU64 = AtomicU64::new(0);
         let n = LAST.fetch_add(1, Ordering::Relaxed);
-        let path = folder.join(format!("{PREFIX}{}-{n}.output", now_ms()));
+        // The process too: tests of several processes share a folder.
+        let (ms, pid) = (now_ms(), std::process::id());
+        let path = folder.join(format!("{PREFIX}{ms}-{pid}-{n}.output"));
         let file = private_file(&path)?;
         Ok(Self {
             path,

@@ -125,7 +125,7 @@ impl Live {
             },
             conn: None,
             guard: ModalGuard::default(),
-            started: Instant::now(),
+            started: clerse_theme::motion::now(),
             dirty: true,
             node_of_item: Default::default(),
             win_of_node: Default::default(),
@@ -152,7 +152,7 @@ impl Live {
 
     /// Monotonic clock for the modal guard.
     pub fn now_ms(&self) -> u64 {
-        self.started.elapsed().as_millis() as u64
+        clerse_theme::motion::since(self.started).as_millis() as u64
     }
 
     /// Tell the guard what is in front, so its grace period starts when the request appears.

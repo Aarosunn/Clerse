@@ -642,12 +642,13 @@ mod tests {
         wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox))
     }
 
-    /// Draw once the fan's open motion has run: its buttons fly out over real time (gpui
-    /// animations read the wall clock), and one still at zero is not drawn.
+    /// Draw once the fan's open motion has run: its buttons fly out, and one still at zero is
+    /// not drawn.
     fn settle(cx: &mut VisualTestContext) {
-        std::thread::sleep(std::time::Duration::from_millis(
-            clerse_theme::components::fan_duration_ms(3, false) + 30,
-        ));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(
+                clerse_theme::components::fan_duration_ms(3, false) + 30,
+            ));
         redraw(cx);
     }
 
@@ -656,12 +657,13 @@ mod tests {
         cx.run_until_parked();
     }
 
-    /// Draw once a left popup has opened: it wipes in over real time (gpui animations read the
-    /// wall clock), and until then its rows are partly clipped, so a click on one can miss.
+    /// Draw once a left popup has opened: it wipes in, and until then its rows are partly
+    /// clipped, so a click on one can miss.
     fn settle_popup(cx: &mut VisualTestContext) {
-        std::thread::sleep(std::time::Duration::from_millis(
-            clerse_theme::motion::LEFT_POPUP_IN.ms + 30,
-        ));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(
+                clerse_theme::motion::LEFT_POPUP_IN.ms + 30,
+            ));
         redraw(cx);
     }
 
@@ -1004,7 +1006,7 @@ mod tests {
                 t.controls.open = on.then_some((crate::app::ui_state::Menu::Model, 1))
             }),
             ("splash", |t, on| {
-                t.splash = on.then(|| crate::chat::splash::Splash::new(std::time::Instant::now()))
+                t.splash = on.then(|| crate::chat::splash::Splash::new(clerse_theme::motion::now()))
             }),
         ];
         for (what, set) in overlays {
@@ -1227,7 +1229,7 @@ mod tests {
             l.model.asides.insert(0, a);
             l.dirty = true;
         });
-        redraw(cx);
+        settle_popup(cx);
         let pin = cx
             .debug_bounds("btw-pin")
             .expect("pin shown when done")
