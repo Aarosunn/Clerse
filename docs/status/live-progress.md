@@ -16,8 +16,6 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
 22. **Branches share the project's files**: two branches that both edit code can collide (noted with the owner, 2026-12-21; later).
 
 ## Owner's review of `ux` and the Feature map (remove a line when the owner has checked it)
-- The section keeps its width when something opens; a dragged edge moves only the window beside it
-- Views windows stack with tabs (Add > View makes a tab; drag one out to stand beside)
 - Branches: only the Branch button or Ctrl + drag makes one, empty with your message in its box; `<1/2>` flips or drags one out; you
   continue what you see; retry and edit replace, `u` brings back; the arrow lights the message
 - Accounts in the model picker, agents on any model (side chat)
