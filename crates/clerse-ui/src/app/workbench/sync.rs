@@ -151,6 +151,9 @@ impl Workbench {
                 tile_fit = true;
             }
         }
+        if self.keep_camera {
+            self.section_fit = None;
+        }
         // The chat a branch was cut from by `/clear` closed: the branch has a section now, which
         // goes under the others as a new chat's does, selected or not.
         if l.canvas_shown {
@@ -169,7 +172,7 @@ impl Workbench {
         }
         // What is open now is what the section is from here on: a stored one is stored again (no
         // undo step), so the next launch finds it as it was left.
-        let held = l.ui.section_hold.is_some();
+        let held = l.ui.section_hold.is_some() || !l.ui.peeked.is_empty();
         if l.canvas_shown && !held {
             let changed: Vec<SectionLayout> = (d.sections.iter())
                 .filter(|s| {
@@ -349,7 +352,8 @@ impl Workbench {
         let t = follow_target(l, sel, r, section);
         // A window held by the pointer: the camera does not chase it (`Follow::track`). Nor in
         // full screen: the camera stays where the expand put it (artifact `refill`, a no-op).
-        let held = self.win_hold.is_some() || self.in_hand();
+        let still = std::mem::take(&mut self.keep_camera);
+        let held = self.win_hold.is_some() || self.in_hand() || still;
         let Source::Live(l) = &mut self.source else {
             return;
         };

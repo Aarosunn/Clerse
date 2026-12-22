@@ -103,4 +103,4 @@ Not allowed:
 - Background shells die with their parked process; the task list is per chat, not per branch.
 - A crash loses streaming text since the last save; soft-deleted branches and btws are never purged.
 - A multi-select question takes one answer; Usage and Cost are Claude only.
-- Unix socket: Linux and macOS only. After an update an old daemon runs until stopped.
+- Unix socket: Linux and macOS only. After an update the app stops an older daemon once it is idle, or when the user says so (ADR 0027).

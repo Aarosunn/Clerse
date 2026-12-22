@@ -431,11 +431,12 @@ impl Handle {
     }
 }
 
-/// Bind the socket, open the DB, recover from a crash, and start serving in the background.
+/// Claim the socket, open the DB, recover from a crash, and start serving in the background.
 pub async fn start(config: Config) -> io::Result<Handle> {
-    // Socket first: a second daemon must fail here, before it can touch (and "recover") the DB
-    // of a running one.
-    let (listener, lock) = communication::socket::bind(&config.socket).await?;
+    // Claimed first: a second daemon must fail here, before it can touch (and "recover") the DB
+    // of a running one. Listening last: a client that connects has a daemon with its data open,
+    // never one about to refuse it.
+    let lock = communication::socket::claim(&config.socket).await?;
     if std::env::var_os(drivers::claude::CONFIG_DIR_ENV).is_some_and(|v| !v.is_empty()) {
         eprintln!(
             "clerse-daemon: {} is set here but not used: account 1 has the CLI's default folder \
@@ -444,49 +445,43 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         );
     }
     let data_dir = (config.db_path.parent()).map_or_else(PathBuf::new, PathBuf::from);
-    match open_store(&config) {
-        Ok(store) => {
-            let app = Arc::new(App {
-                store,
-                perms: control::permissions::Permissions::default(),
-                events: broadcast::channel(4096).0,
-                workspace_changes: Mutex::new(()),
-                account_changes: Mutex::new(()),
-                commands_changes: Mutex::new(()),
-                mode_changes: Mutex::new(()),
-                clear_changes: Mutex::new(()),
-                activity: Mutex::new(Default::default()),
-                turns: Mutex::new(Default::default()),
-                turn_ended: Notify::new(),
-                asides: Mutex::new(Default::default()),
-                describing: Mutex::new(Default::default()),
-                stop: Notify::new(),
-                live: Default::default(),
-                claude_bin: config.claude_bin,
-                codex_bin: config.codex_bin,
-                codex: Default::default(),
-                transcripts_dir: config.transcripts_dir,
-                data_dir,
-                tasks: Mutex::new(JoinSet::new()),
-            });
-            features::clear::sweep_now(&app);
-            features::clear::spawn_hourly_sweep(&app);
-            drivers::codex::remove_old_images(&app);
-            features::accounts::add_found_codex(&app);
-            features::accounts::tell_codex(&app);
-            let accept = tokio::spawn(communication::socket::accept_loop(app.clone(), listener));
-            Ok(Handle {
-                app,
-                accept,
-                socket: config.socket,
-                _lock: lock,
-            })
-        }
-        Err(e) => {
-            let _ = std::fs::remove_file(&config.socket);
-            Err(e)
-        }
-    }
+    let store = open_store(&config)?;
+    let listener = communication::socket::listen(&config.socket)?;
+    let app = Arc::new(App {
+        store,
+        perms: control::permissions::Permissions::default(),
+        events: broadcast::channel(4096).0,
+        workspace_changes: Mutex::new(()),
+        account_changes: Mutex::new(()),
+        commands_changes: Mutex::new(()),
+        mode_changes: Mutex::new(()),
+        clear_changes: Mutex::new(()),
+        activity: Mutex::new(Default::default()),
+        turns: Mutex::new(Default::default()),
+        turn_ended: Notify::new(),
+        asides: Mutex::new(Default::default()),
+        describing: Mutex::new(Default::default()),
+        stop: Notify::new(),
+        live: Default::default(),
+        claude_bin: config.claude_bin,
+        codex_bin: config.codex_bin,
+        codex: Default::default(),
+        transcripts_dir: config.transcripts_dir,
+        data_dir,
+        tasks: Mutex::new(JoinSet::new()),
+    });
+    features::clear::sweep_now(&app);
+    features::clear::spawn_hourly_sweep(&app);
+    drivers::codex::remove_old_images(&app);
+    features::accounts::add_found_codex(&app);
+    features::accounts::tell_codex(&app);
+    let accept = tokio::spawn(communication::socket::accept_loop(app.clone(), listener));
+    Ok(Handle {
+        app,
+        accept,
+        socket: config.socket,
+        _lock: lock,
+    })
 }
 
 fn open_store(config: &Config) -> io::Result<data::store::Store> {

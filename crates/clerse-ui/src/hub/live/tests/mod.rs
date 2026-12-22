@@ -1,5 +1,6 @@
 use super::*;
 use crate::fixtures::menu as menu_fixtures;
+use crate::state::NoDaemon;
 use clerse_protocol::{Collection, CollectionId, INBOX, NodeContent};
 
 mod added;

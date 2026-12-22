@@ -137,6 +137,39 @@ fn a_retried_first_message_is_followed_from_its_chat() {
 }
 
 #[test]
+fn why_the_daemon_did_not_start_shows_until_one_answers() {
+    let mut m = Model::new("/w");
+    let down = NoDaemon::Down("newer data".into());
+    m.on_unreachable(down.clone());
+    assert_eq!(m.status, "newer data");
+    assert!(m.status_is_error());
+    assert_eq!(m.menu_live(0).unreachable, Some(down));
+    m.on_connected();
+    assert!(!m.status_is_error());
+    assert_eq!(m.menu_live(0).unreachable, None);
+}
+
+/// "Restart now" is pressed once: it goes at once, and stays away while the try under way still
+/// finds the old daemon busy.
+#[test]
+fn restart_now_is_taken_by_the_next_try() {
+    let old = NoDaemon::Old {
+        turns: 1,
+        restarting: false,
+    };
+    let mut m = Model::new("/w");
+    m.on_unreachable(old.clone());
+    let offered = |m: &Model| m.menu_live(0).unreachable.unwrap().can_restart();
+    assert!(offered(&m));
+    assert_eq!(m.perform(Action::RestartDaemon), vec![]);
+    assert!(m.restart_daemon && !offered(&m));
+    m.on_unreachable(old);
+    assert!(!offered(&m));
+    m.on_connected();
+    assert!(!m.restart_daemon);
+}
+
+#[test]
 fn send_when_disconnected_keeps_the_prompt() {
     let mut m = model();
     press(&mut m, &["enter"]);

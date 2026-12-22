@@ -192,26 +192,26 @@ pub fn arrange(
     mover: Mover,
     label: &str,
 ) -> Vec<Call> {
-    let (drawn, new) = moves(sections, was, changed, mover);
+    let (drawn, new) = moves(sections, std::slice::from_ref(was), vec![changed], mover);
     model.arrange(&drawn, &new, Some(label))
 }
 
-/// Every section as it was before the gesture, and the sections `changed` moves: itself and what
-/// it pushes ([`arrange`]).
+/// Every section as it was before the gesture (`was`: those that change), and the sections that
+/// `changed` moves: themselves and what they push ([`arrange`]).
 pub fn moves(
     sections: &[Drawn],
-    was: &SectionLayout,
-    changed: SectionLayout,
+    was: &[SectionLayout],
+    changed: Vec<SectionLayout>,
     mover: Mover,
 ) -> (Vec<SectionLayout>, Vec<SectionLayout>) {
-    let mut new = section::pushed(sections, Some(&changed), Some(mover));
-    new.push(changed);
-    let drawn = (sections.iter())
-        .map(|s| match s.layout.root == was.root {
-            true => was.clone(),
-            false => s.layout.clone(),
-        })
-        .collect();
+    let mut new = section::pushed(sections, &changed, Some(mover));
+    for c in changed {
+        if new.iter().all(|n| n.root != c.root) {
+            new.push(c);
+        }
+    }
+    let before = |s: &SectionLayout| was.iter().find(|w| w.root == s.root).unwrap_or(s).clone();
+    let drawn = sections.iter().map(|s| before(&s.layout)).collect();
     (drawn, new)
 }
 
@@ -567,14 +567,27 @@ mod tests {
             dir: None,
         };
         let all = [a, b.clone(), far];
-        assert!(section::pushed(&all, None, None).is_empty(), "80 is clear");
-        let moved = section::pushed(&all, Some(&grown), Some(mover));
+        assert!(section::pushed(&all, &[], None).is_empty(), "80 is clear");
+        let moved = section::pushed(&all, std::slice::from_ref(&grown), Some(mover));
         assert_eq!(
             moved,
             [SectionLayout {
                 x: b.layout.x + 100.,
-                ..b.layout
+                ..b.layout.clone()
             }]
         );
+        // The neighbour changed in the same step: it is pushed as it is now.
+        let less = SectionLayout {
+            h: b.layout.h - 50.,
+            ..b.layout.clone()
+        };
+        let was = [all[0].layout.clone(), b.layout.clone()];
+        let (drawn, new) = moves(&all, &was, vec![grown.clone(), less.clone()], mover);
+        let pushed = SectionLayout {
+            x: b.layout.x + 100.,
+            ..less
+        };
+        assert_eq!(new, [pushed, grown]);
+        assert_eq!(drawn.len(), 3);
     }
 }

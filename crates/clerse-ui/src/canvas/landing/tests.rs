@@ -288,3 +288,76 @@ fn a_symbol_takes_a_card() {
         "the window it left empty is gone"
     );
 }
+
+/// `end` of `cardDrag`: the stack a card left shows its window again, but not when the card went
+/// into the tab it opened there.
+#[test]
+fn a_stack_keeps_an_opened_tab_only_with_the_card_in_it() {
+    let mut d = stacked();
+    d.open.views.push(31);
+    d.layout.windows[2].cards.push(31);
+    let d = drawn(&d.layout, &d.open);
+    let mut opened = d.clone();
+    opened.layout = tab_back(&d.layout, 1, &d.home, &d.open);
+    assert_eq!(solve(&opened.layout).tiles[0].0, W1);
+    let left = |t| {
+        let (s, _) = preview(&opened, Held::Card(31), t, &[]).unwrap();
+        left_stack(s, 3, 31, &d.home, &d.open).stacks[0].shown
+    };
+    assert_eq!(left(Target::CardBeside(1, 10, TileSide::Right)), 1);
+    assert_eq!(left(Target::NewWindow), 3);
+}
+
+/// Only a tab that does not show opens, and only where its row can be seen.
+#[test]
+fn a_hidden_tab_is_found_under_the_pointer() {
+    let d = stacked();
+    let now = solve(&d.layout);
+    let t = now.tile(SectionTile::Views(3)).unwrap();
+    let place = |id, x| {
+        let r = Rect {
+            x,
+            y: t.y + 3.,
+            w: 100.,
+            h: 23.,
+        };
+        (id, r)
+    };
+    let end = t.x + t.w - VIEWS_WIN_TAB_KEEP;
+    let row = [place(3, t.x), place(1, t.x + 130.), place(2, end - 50.)];
+    let at = |x| hidden_tab(&d, &now, row.into_iter(), (x, t.y + 10.));
+    assert_eq!(at(t.x + 50.), None, "it shows");
+    assert_eq!(at(t.x + 150.), Some(1));
+    assert_eq!((at(end - 10.), at(end + 10.)), (Some(2), None));
+}
+
+/// `cardOut` / `cardIn`: a card that crosses is in one section after it. The window it leaves empty
+/// goes, one in a stack leaves its place to the other tab, and the new section opens a window for
+/// it.
+#[test]
+fn a_card_that_crosses_is_in_the_other_section_only() {
+    let cards = |s: &SectionLayout| -> Vec<ViewId> {
+        s.windows.iter().flat_map(|w| w.cards.clone()).collect()
+    };
+    let from = with(&open(&[], &[10]));
+    let to = with(&open(&[3], &[]));
+    let at = (to.frame().x + 40., to.frame().y + 40.);
+    let now = solve(&to.layout);
+    let t = target(&to, &now, Held::Card(10), &[], at);
+    assert_eq!(t, Some(Target::NewWindow));
+    let (there, rect) = preview(&to, Held::Card(10), Target::NewWindow, &[]).unwrap();
+    assert!(rect.is_some_and(|r| r.w > 0.));
+    let left = without(&from, &from.layout, 10);
+    assert_eq!((cards(&left), cards(&there)), (vec![], vec![10]));
+    assert!(section::has(&from.layout, W1) && !section::has(&left, W1));
+    assert!(left.w < from.layout.w, "only the chat is left");
+
+    let d = stacked();
+    let shown = d.layout.stacks[0].shown;
+    let v = windows::find(&d.layout, shown).unwrap().cards[0];
+    let left = without(&d, &d.layout, v);
+    let mut open = d.open.clone();
+    open.views.retain(|o| *o != v);
+    let next = windows::top(&left, &open, shown);
+    assert!(next != shown && section::has(&left, SectionTile::Views(next)));
+}

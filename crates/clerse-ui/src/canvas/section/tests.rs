@@ -700,3 +700,34 @@ fn a_new_chat_is_placed_120_under_the_lowest_one_at_the_left_edge() {
     assert_eq!((got.x, got.y), (300., 1020.));
     assert_eq!(below(&new, std::slice::from_ref(&new)), None);
 }
+
+/// A card is in one section (`canvas.set` refuses it in two): the one stored last has it, and an
+/// older step done again leaves it in one.
+#[test]
+fn a_stored_section_takes_its_cards_out_of_the_others() {
+    let with = |root, cards: &[i64], x| SectionLayout {
+        windows: vec![clerse_protocol::ViewsWindow {
+            id: 1,
+            cards: cards.to_vec(),
+            ..Default::default()
+        }],
+        ..home().layout(root, (x, 0.))
+    };
+    let cards = |l: &CanvasLayout| -> Vec<Vec<i64>> {
+        let of = |s: &SectionLayout| s.windows.iter().flat_map(|w| w.cards.clone()).collect();
+        l.sections.iter().map(of).collect()
+    };
+    let one = store(&CanvasLayout::default(), &[with(1, &[], 0.)]);
+    let two = store(&one, &[with(2, &[7, 8], 2000.)]);
+    let step = crate::undo::Placements::between(1, &one, &two);
+    let over = store(&two, &[with(1, &[7], 0.)]);
+    assert_eq!(cards(&over), [vec![7], vec![8]]);
+    assert_eq!(cards(&step.applied(&over, false)), [vec![], vec![7, 8]]);
+
+    let mut old = CanvasLayout {
+        sections: vec![with(1, &[7], 0.), with(2, &[7, 8], 2000.)],
+        ..Default::default()
+    };
+    old.one_place(&[]);
+    assert_eq!(cards(&old), [vec![7], vec![8]]);
+}

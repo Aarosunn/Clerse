@@ -132,6 +132,8 @@ pub enum Click {
     Daemon,
     /// "New": a new workspace, from the folder picker.
     New,
+    /// The empty list's "Restart now", while an older daemon still works.
+    RestartDaemon,
     /// The pointer moved (3 px or more) while the keyboard's focus mark shows: hide it.
     Pointer,
     /// A press on the list's card: the list has the keys.
@@ -253,6 +255,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             toggle(st);
             None
         }
+        Click::RestartDaemon => Some(Action::RestartDaemon),
         Click::New => can_add(st).then_some(Action::PickFolder),
         Click::Nav(_)
         | Click::Collection(_)

@@ -84,6 +84,9 @@ pub const DEV: &[&str] = &[
     // C10: two derived chats, before and after dropping the top chat onto the bottom one.
     "canvas-push",
     "canvas-push-after",
+    // P3b: two chats; the Views window of the second holds a card of a branch of the first and one
+    // of a closed chat.
+    "canvas-card-abroad",
     // C16: canvas-1 with its chat's btw history open, one row expanded.
     "canvas-btw",
     // C23u: canvas-1 with a chat per permission mode (the head pills).
@@ -141,7 +144,7 @@ pub const DEV: &[&str] = &[
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 43] = [
+pub const MENU: [&str; 45] = [
     "menu-1",
     "misc-7",
     // The live Hub's sidebar (H2b): `menu::hub`.
@@ -156,6 +159,8 @@ pub const MENU: [&str; 43] = [
     "hub-list-collection",
     "hub-list-archive",
     "hub-list-empty",
+    "hub-list-no-daemon",
+    "hub-list-old-daemon",
     "hub-list-filter",
     "hub-list-filter-open",
     "hub-list-narrow",
@@ -229,7 +234,7 @@ pub fn views_rows() -> Vec<crate::viewer::CollectionRow> {
         view,
         name: name.into(),
         state,
-        window: None,
+        place: None,
         asleep: false,
     })
     .collect()
@@ -364,6 +369,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-branches" => canvas_branches(),
         "canvas-views-window" => views::views_window(views::Look::Three),
         "canvas-views-two" => views::views_window(views::Look::Two),
+        "canvas-card-abroad" => canvas_card_abroad(),
         "canvas-views-stack" => views::views_window(views::Look::Stack),
         "canvas-views-lit" => views::views_window(views::Look::Lit),
         "canvas-views-loose" => views::views_window(views::Look::Loose),

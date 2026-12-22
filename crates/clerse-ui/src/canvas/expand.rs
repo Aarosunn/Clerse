@@ -235,9 +235,9 @@ impl Workbench {
         });
     }
 
-    /// A camera move of full screen's: no fit or follow after it; scroll offsets follow the zoom
+    /// A camera move to a place: no fit or follow after it; scroll offsets follow the zoom
     /// at once when the glide landed at once (motion off).
-    fn glide_camera(&mut self, pan: (f32, f32), zoom: f32, cx: &mut Context<Self>) {
+    pub(crate) fn glide_camera(&mut self, pan: (f32, f32), zoom: f32, cx: &mut Context<Self>) {
         self.camera_auto = false;
         let from = self.camera.zoom;
         self.glide_eased(pan, zoom, clerse_theme::motion::CAM_GO.ms, Ease::Cubic);

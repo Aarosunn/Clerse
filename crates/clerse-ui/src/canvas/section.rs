@@ -857,15 +857,15 @@ pub fn frame(s: &SectionLayout) -> Rect {
 }
 
 /// The sections of `all` that must move so no two boxes are closer than `relax::GAP`, at their
-/// new places, when `changed` is how one of them is now. `mover` never yields.
+/// new places, when `changed` is how some of them are now. `mover` never yields.
 pub fn pushed(
     all: &[Drawn],
-    changed: Option<&SectionLayout>,
+    changed: &[SectionLayout],
     mover: Option<Mover>,
 ) -> Vec<SectionLayout> {
-    let now = |d: &Drawn| match changed {
-        Some(c) if c.root == d.layout.root => c.clone(),
-        _ => d.layout.clone(),
+    let now = |d: &Drawn| {
+        let c = changed.iter().find(|c| c.root == d.layout.root);
+        c.unwrap_or(&d.layout).clone()
     };
     let boxes: Vec<ChatSection> = (all.iter())
         .map(|d| ChatSection {
@@ -885,7 +885,8 @@ pub fn pushed(
         .collect()
 }
 
-/// `layout` with sections `new` stored, each in the place of the one its chat had.
+/// `layout` with sections `new` stored, each in the place of the one its chat had. Their cards are
+/// in no other section from then on.
 pub fn store(layout: &CanvasLayout, new: &[SectionLayout]) -> CanvasLayout {
     let mut out = layout.clone();
     for s in new {
@@ -894,6 +895,8 @@ pub fn store(layout: &CanvasLayout, new: &[SectionLayout]) -> CanvasLayout {
             None => out.sections.push(s.clone()),
         }
     }
+    let new: Vec<NodeId> = new.iter().map(|s| s.root).collect();
+    out.one_place(&new);
     out
 }
 
