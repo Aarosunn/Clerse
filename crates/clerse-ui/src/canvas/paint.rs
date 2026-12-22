@@ -516,15 +516,13 @@ fn paint_stream(window: &mut Window, origin: Point<Pixels>, zoom: f32, lit: &[Li
     while step * (thin as f32) < 8. {
         thin *= 2;
     }
-    let (fresh, old) = (gpui::rgb(STREAM_FRESH), gpui::rgb(ACCENT));
+    let brick = gpui::rgb(BRICK);
     for c in lit.iter().filter(|c| c.i % thin == 0 && c.j % thin == 0) {
         let d = ((STREAM_DOT_MIN + (STREAM_DOT_MAX - STREAM_DOT_MIN) * c.glow) * zoom).max(1.);
-        let mix = |a: f32, b: f32| a + (b - a) * c.age;
+        // One colour: age fades it through the opacity alone.
         let colour = gpui::Rgba {
-            r: mix(fresh.r, old.r),
-            g: mix(fresh.g, old.g),
-            b: mix(fresh.b, old.b),
             a: STREAM_ALPHA * c.glow.powf(0.7),
+            ..brick
         };
         let corner = point(
             px(c.i as f32 * step - d / 2.),
