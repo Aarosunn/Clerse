@@ -1011,14 +1011,10 @@ pub const MSG_EDIT_SAVE_HOVER: u32 = 0xFFF3DC;
 pub const MSG_EDIT_SAVE_TEXT: u32 = 0x201C1B;
 
 /// Permission mode pill (`.cwin-ctl button.pmode`): the quiet look (`#262524` / `#A9A7A2`,
-/// hover `#302E2D` / [`TEXT`]), plan (`#1F3036` / `#9CCBD8`, hover `#263B42`), and approvals
-/// off (Bypass: [`BRICK`] / [`CREAM`], hover `#C6523F`).
+/// hover `#302E2D` / [`TEXT`]), and approvals off (Bypass: [`BRICK`] / [`CREAM`], hover `#C6523F`).
 pub const MODE_PILL_BG: u32 = 0x292423;
 pub const MODE_PILL_TEXT: u32 = 0xACA69F;
 pub const MODE_PILL_HOVER: u32 = 0x322D2B;
-pub const MODE_PILL_PLAN_BG: u32 = 0x1F3036;
-pub const MODE_PILL_PLAN_TEXT: u32 = 0x9CCBD8;
-pub const MODE_PILL_PLAN_HOVER: u32 = 0x263B42;
 pub const MODE_PILL_OFF_HOVER: u32 = 0xC6523F;
 /// Geometry (design px): height, side padding, the mode dot.
 pub const MODE_PILL_H: f32 = 22.;
@@ -1481,9 +1477,6 @@ mod tests {
             ("MODE_PILL_BG", MODE_PILL_BG, 0x292423),
             ("MODE_PILL_TEXT", MODE_PILL_TEXT, 0xACA69F),
             ("MODE_PILL_HOVER", MODE_PILL_HOVER, 0x322D2B),
-            ("MODE_PILL_PLAN_BG", MODE_PILL_PLAN_BG, 0x1F3036),
-            ("MODE_PILL_PLAN_TEXT", MODE_PILL_PLAN_TEXT, 0x9CCBD8),
-            ("MODE_PILL_PLAN_HOVER", MODE_PILL_PLAN_HOVER, 0x263B42),
             ("BRICK", BRICK, 0xB4473A),
             ("CREAM", CREAM, 0xF1E3C8),
             ("MODE_PILL_OFF_HOVER", MODE_PILL_OFF_HOVER, 0xC6523F),

@@ -71,7 +71,11 @@ pub enum ComposerHit {
     Context,
     /// A row of the open popover.
     Pick(usize),
-    /// A click outside the open popover.
+    /// A row of the open model picker.
+    Picker(PickAt),
+    /// The pointer came onto a row of the open model picker.
+    PickerHover(PickAt),
+    /// A click outside the open popover or picker.
     Dismiss,
     /// Row `i` of the suggestion list (the `/` menu).
     Suggest(usize),
@@ -81,7 +85,6 @@ pub enum ComposerHit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ComposerMenu {
     Attach,
-    Model,
     Context,
 }
 
@@ -137,6 +140,7 @@ pub struct Composer {
     large: bool,
     on_hit: Option<HitHandler>,
     menu: Option<(ComposerMenu, Vec<PopoverRow>, usize)>,
+    picker: Option<PickerView>,
     context: Option<ContextData>,
     queue: Vec<SharedString>,
     chips: Vec<FileChip>,
@@ -155,6 +159,7 @@ impl Composer {
             large: false,
             on_hit: None,
             menu: None,
+            picker: None,
             context: None,
             queue: vec![],
             chips: vec![],
@@ -184,6 +189,7 @@ impl Composer {
             large: false,
             on_hit: None,
             menu: None,
+            picker: None,
             context: None,
             queue: vec![],
             chips: vec![],
@@ -218,6 +224,11 @@ impl Composer {
     /// An open popover under `at` (full only): its rows and cursor row.
     pub fn menu(mut self, at: ComposerMenu, rows: Vec<PopoverRow>, cursor: usize) -> Self {
         self.menu = Some((at, rows, cursor));
+        self
+    }
+    /// The open model picker (full only).
+    pub fn picker(mut self, view: Option<PickerView>) -> Self {
+        self.picker = view;
         self
     }
     /// Proportional segments for the Context popover bar (M61).
@@ -720,38 +731,23 @@ impl RenderOnce for Composer {
             meter_at.right() + u(CTX_FROM_METER).to_pixels(rem),
             box_at.top() - u(CTX_ABOVE_BOX).to_pixels(rem),
         );
-        let (plus, meter, model) = match self.menu {
-            Some((at, rows, cursor)) => {
-                let pop = |anchor: AnyElement, id: &'static str| {
-                    // The attach rows carry a hint on the right: a little wider.
-                    let w = match at {
-                        ComposerMenu::Attach => ATTACH_MENU_W,
-                        ComposerMenu::Context | ComposerMenu::Model => 200.,
-                    };
-                    let mut p = popover(id, anchor, rows.clone(), cursor).width(w);
-                    if at == ComposerMenu::Attach {
-                        p = p.nudge(ATTACH_MENU_NUDGE.0, ATTACH_MENU_NUDGE.1);
-                    }
-                    if at == ComposerMenu::Model {
-                        // Models and Effort, then the levels beside them.
-                        p = p.columns(rows.len() - 5).width(186.);
-                    }
-                    if let Some(h) = &on {
-                        let (a, b) = (h.clone(), h.clone());
-                        p = p
-                            .on_pick(move |i, w, cx| a(ComposerHit::Pick(i), w, cx))
-                            .on_dismiss(move |w, cx| b(ComposerHit::Dismiss, w, cx));
-                    }
-                    p.into_any_element()
-                };
-                match at {
-                    ComposerMenu::Attach => (pop(plus, "composer-attach-menu"), meter, model),
-                    ComposerMenu::Model => (plus, meter, pop(model, "composer-model-menu")),
-                    // The context panel is not a list: it is drawn after the box (below).
-                    ComposerMenu::Context => (plus, meter, model),
+        let model = model_picker(model, self.picker, on.clone());
+        let plus = match self.menu {
+            Some((ComposerMenu::Attach, rows, cursor)) => {
+                // The rows carry a hint on the right: a little wider.
+                let mut p = popover("composer-attach-menu", plus, rows, cursor)
+                    .width(ATTACH_MENU_W)
+                    .nudge(ATTACH_MENU_NUDGE.0, ATTACH_MENU_NUDGE.1);
+                if let Some(h) = &on {
+                    let (a, b) = (h.clone(), h.clone());
+                    p = p
+                        .on_pick(move |i, w, cx| a(ComposerHit::Pick(i), w, cx))
+                        .on_dismiss(move |w, cx| b(ComposerHit::Dismiss, w, cx));
                 }
+                p.into_any_element()
             }
-            None => (plus, meter, model),
+            // The context panel is not a list: it is drawn after the box (below).
+            Some((ComposerMenu::Context, ..)) | None => plus,
         };
         let mode = st.mode.clone();
         let mode_tip = match mode.as_ref() {

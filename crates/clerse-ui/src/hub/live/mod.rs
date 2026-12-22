@@ -335,7 +335,7 @@ impl MenuState {
     /// Close the dropdowns and drop a half-typed model: what a key could still be going to while the
     /// keys have moved elsewhere (to the section list, under the keys sheet, off a closed sheet).
     pub fn drop_open_controls(&mut self) {
-        self.ui.apply(UiAction::Close);
+        self.ui.close();
         self.sheet.when = None;
         if self.editing == Editing::Model {
             self.editing = Editing::None;

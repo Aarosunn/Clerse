@@ -1,32 +1,19 @@
-//! UI-only control state: the composer's popovers (model picker, attach menu) and the per-thread
-//! choices they make. Pure (no gpui): the views keep one `Controls` and change it only through
+//! UI-only control state: the composer's popovers (model picker: `picker`; attach menu) and the
+//! per-thread choices they make. Pure (no gpui): the views keep one `Controls` and change it only through
 //! `apply`, from keys and clicks alike.
 //!
-//! Nothing here is persisted. A thread's choices (model, effort, permission mode) leave through
+//! Nothing here is persisted. A thread's choices (account, model, effort) leave through
 //! `Controls::options`, which the workbench hands to the model at send time: they ride the
 //! turn (`turn.send`), and the daemon keeps them on the user node (ADR 0006).
 
 use std::collections::{HashMap, HashSet};
 
-use clerse_protocol::TurnOptions;
-use clerse_theme::components::FileChip;
+use clerse_protocol::{Account, TurnOptions};
+use clerse_theme::components::{FileChip, PickAt, PickerView};
 
+use super::picker::{self, Now, Own, Picker, effort_label};
 use crate::canvas::scene::WinId;
 
-/// The model picker's rows (owner's list; the daemon has no model list).
-pub const MODELS: [&str; 4] = ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"];
-/// What `--model` gets for each row of `MODELS`. UNVERIFIED: that every alias is one the CLI knows
-/// ("fable" especially); an unknown one comes back as a typed API error on the turn.
-pub const MODEL_ALIASES: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
-/// The effort levels (owner's list), one `--effort` level each (`EFFORT_LEVELS`).
-pub const EFFORTS: [&str; 5] = ["Low", "Medium", "High", "Extra high", "Max"];
-pub const EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
-const DEFAULT_EFFORT: usize = 2;
-/// The model picker is one flat list of rows, drawn as two columns: the models then the "Effort"
-/// row (the left column, `LEFT` rows), then the levels (the right column). The cursor and `Pick`
-/// index that flat list.
-pub const LEFT: usize = MODELS.len() + 1;
-const EFFORT_ROW: usize = MODELS.len();
 /// The `+` menu's rows (artifact `#pop-plus`), in order: the label and its small note.
 /// `AttachRow` is what the workbench does for each.
 pub const ATTACH: [(&str, &str); 4] = [
@@ -63,21 +50,32 @@ pub enum Menu {
     Context,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UiAction {
-    /// Open `menu` on thread `win` with the cursor on row `start`; the same one again closes it.
-    Toggle(Menu, WinId, usize),
+    /// Open `menu` (a list, not the model picker) on thread `win`; the same one again closes it.
+    Toggle(Menu, WinId),
+    /// Open the model picker on thread `win`, which runs on `own` while nothing was picked; again
+    /// closes it. `levels`: with the cursor in the levels.
+    TogglePicker {
+        win: WinId,
+        own: Own,
+        levels: bool,
+    },
     Close,
-    /// Cursor down (+) / up (-), clamped to its column.
+    /// Cursor down (+) / up (-) in its list or column.
     Move(i32),
-    /// Model picker: l (+1) from the Effort row steps into the levels, h (-1) back out.
+    /// Model picker: a column right (+1) or left (-1).
     Side(i32),
     /// Esc: out of the levels back to the Effort row, else close.
     Back,
     /// Enter: choose the cursor row.
     Choose,
-    /// A clicked row.
+    /// A clicked row of a list.
     Pick(usize),
+    /// A clicked row of the model picker.
+    PickRow(PickAt),
+    /// The pointer came onto a row of the model picker.
+    Point(PickAt),
 }
 
 /// A click on a composer control (sending is not UI-only: the view handles it as Enter).
@@ -89,6 +87,9 @@ pub enum Hit {
     Context,
     /// A row of the open popover.
     Pick(usize),
+    /// A row of the open model picker: clicked, or under the pointer.
+    PickRow(PickAt),
+    Point(PickAt),
     /// A click outside the open popover.
     Dismiss,
 }
@@ -99,8 +100,10 @@ pub struct ComposerView {
     pub model: String,
     /// The effort level this thread sends with, if one was chosen or inherited ("High").
     pub effort: Option<String>,
-    /// The popover open on it: which one, its rows, the cursor row.
+    /// The list open on it: which one, its rows, the cursor row.
     pub menu: Option<(Menu, Vec<Row>, usize)>,
+    /// The model picker open on it.
+    pub picker: Option<PickerView>,
     /// The attachments the next message carries (mirrors `Model::attachments`).
     pub chips: Vec<FileChip>,
     /// Cache-reset cue shown after a model/effort change until the next send (M63).
@@ -125,10 +128,12 @@ pub struct Controls {
     /// The open popover and the thread whose composer it belongs to.
     pub open: Option<(Menu, WinId)>,
     pub cursor: usize,
-    /// Index into `MODELS` chosen per thread.
-    model: HashMap<WinId, usize>,
-    /// Index into `EFFORTS` chosen per thread (default High).
-    effort: HashMap<WinId, usize>,
+    /// While `open` is the model picker.
+    picker: Option<Picker>,
+    /// Every account with its models, as the daemon lists them ([`Controls::set_accounts`]).
+    accounts: Vec<Account>,
+    /// What was picked (or inherited) per thread, by id: a list can change under it.
+    choice: HashMap<WinId, TurnOptions>,
     /// Windows showing the cache-reset cue until their next send (M63).
     cache_reset: HashSet<WinId>,
     /// The attachment chips, set by the workbench from the model before it draws.
@@ -137,74 +142,99 @@ pub struct Controls {
 
 fn len(m: Menu) -> usize {
     match m {
-        Menu::Model => LEFT + EFFORTS.len(),
         Menu::Attach => ATTACH.len(),
-        Menu::Context => 1,
+        Menu::Model | Menu::Context => 1,
     }
 }
 
 impl Controls {
     pub fn apply(&mut self, a: UiAction) {
         match a {
-            UiAction::Toggle(m, w, _) if self.open == Some((m, w)) => self.open = None,
-            UiAction::Toggle(m, w, start) => {
+            UiAction::Toggle(m, w) if self.open == Some((m, w)) => self.close(),
+            UiAction::Toggle(m, w) => {
+                self.close();
                 self.open = Some((m, w));
-                self.cursor = start.min(len(m) - 1);
+                self.cursor = 0;
             }
-            UiAction::Close => self.open = None,
-            UiAction::Move(d) => {
-                if let Some((m, _)) = self.open {
-                    // The picker's two columns are separate lists for j / k.
-                    let (first, end) = match m {
-                        Menu::Model if self.cursor >= LEFT => (LEFT, len(m)),
-                        Menu::Model => (0, LEFT),
-                        Menu::Attach | Menu::Context => (0, len(m)),
-                    };
-                    self.cursor =
-                        (self.cursor as i32 + d).clamp(first as i32, end as i32 - 1) as usize;
+            UiAction::TogglePicker { win, own, levels } => {
+                let again = self.open == Some((Menu::Model, win));
+                self.close();
+                if !again {
+                    let choice = self.choice.get(&win);
+                    self.picker = Picker::open(&self.accounts, own, choice, levels);
+                    self.open = self.picker.is_some().then_some((Menu::Model, win));
                 }
             }
-            UiAction::Side(d) => {
-                if let Some((Menu::Model, w)) = self.open {
-                    if d > 0 && self.cursor == EFFORT_ROW {
-                        self.cursor = LEFT + self.effort_row(w);
-                    } else if d < 0 && self.cursor >= LEFT {
-                        self.cursor = EFFORT_ROW;
+            UiAction::Close => self.close(),
+            _ => match self.open {
+                Some((Menu::Model, w)) => self.picker_step(w, a),
+                Some((m, _)) => match a {
+                    UiAction::Move(d) => {
+                        let last = len(m) as i32 - 1;
+                        self.cursor = (self.cursor as i32 + d).clamp(0, last) as usize;
                     }
+                    UiAction::Back => self.close(),
+                    // Attach rows are run by the workbench (`attach_pick`), not here.
+                    _ => {}
+                },
+                None => {}
+            },
+        }
+    }
+
+    fn close(&mut self) {
+        self.open = None;
+        self.picker = None;
+    }
+
+    /// `a` in the picker open on thread `win`.
+    fn picker_step(&mut self, win: WinId, a: UiAction) {
+        let Some(p) = &mut self.picker else {
+            return;
+        };
+        let old = self.choice.get(&win);
+        let chosen = match a {
+            UiAction::PickRow(at) => p.pick(at, &self.accounts, old),
+            UiAction::Choose => p.enter(&self.accounts, old),
+            UiAction::Point(at) => return p.point(at),
+            UiAction::Move(d) => return p.step(d),
+            UiAction::Side(d) => return p.side(d),
+            UiAction::Back => {
+                if !p.back() {
+                    self.close();
                 }
+                return;
             }
-            UiAction::Back => match self.open {
-                Some((Menu::Model, _)) if self.cursor >= LEFT => self.cursor = EFFORT_ROW,
-                _ => self.open = None,
-            },
-            UiAction::Choose => self.apply(UiAction::Pick(self.cursor)),
-            UiAction::Pick(i) => match self.open {
-                Some((Menu::Model, w)) if i < MODELS.len() => {
-                    self.model.insert(w, i);
-                    self.open = None;
-                }
-                // The Effort row opens its levels; a level is chosen.
-                Some((Menu::Model, w)) if i == EFFORT_ROW => {
-                    self.cursor = LEFT + self.effort_row(w)
-                }
-                Some((Menu::Model, w)) if i < LEFT + EFFORTS.len() => {
-                    self.effort.insert(w, i - LEFT);
-                    self.open = None;
-                }
-                // Attach rows are run by the workbench (`attach_pick`), not here.
-                _ => {}
-            },
+            _ => return,
+        };
+        if let Some(options) = chosen {
+            self.choice.insert(win, options);
+            self.close();
+        }
+    }
+
+    /// The accounts as the daemon has them now. An open picker follows them.
+    pub fn set_accounts(&mut self, accounts: &[Account]) {
+        if self.accounts == accounts {
+            return;
+        }
+        let old = std::mem::replace(&mut self.accounts, accounts.to_vec());
+        if accounts.is_empty() && self.picker.is_some() {
+            self.close();
+        }
+        if let (Some(p), Some((_, w))) = (&mut self.picker, self.open) {
+            p.follow(&old, accounts, self.choice.get(&w));
         }
     }
 
     /// The attach row action `a` picks, if the attach menu is open and `a` picks a row. The caller
     /// closes the menu and runs the row.
-    pub fn attach_pick(&self, a: UiAction) -> Option<AttachRow> {
+    pub fn attach_pick(&self, a: &UiAction) -> Option<AttachRow> {
         let (Menu::Attach, _) = self.open? else {
             return None;
         };
         let i = match a {
-            UiAction::Pick(i) => i,
+            UiAction::Pick(i) => *i,
             UiAction::Choose => self.cursor,
             _ => return None,
         };
@@ -213,8 +243,7 @@ impl Controls {
 
     /// Drop per-window choices for windows that no longer exist.
     pub fn retain(&mut self, mut keep: impl FnMut(WinId) -> bool) {
-        self.model.retain(|&w, _| keep(w));
-        self.effort.retain(|&w, _| keep(w));
+        self.choice.retain(|&w, _| keep(w));
         self.cache_reset.retain(|&w| keep(w));
     }
 
@@ -230,75 +259,70 @@ impl Controls {
     /// What thread `win` sends with its next turn: only what the user (or `seed`) chose, so an
     /// untouched thread sends nothing and the daemon's defaults apply.
     pub fn options(&self, win: WinId) -> TurnOptions {
-        TurnOptions {
-            account_id: None,
-            model: self.model.get(&win).map(|&i| MODEL_ALIASES[i].to_string()),
-            effort: self.effort.get(&win).map(|&i| EFFORT_LEVELS[i].to_string()),
-        }
+        self.choice.get(&win).cloned().unwrap_or_default()
+    }
+
+    /// Something was picked or inherited for thread `win`.
+    pub fn chosen(&self, win: WinId) -> bool {
+        self.choice.contains_key(&win)
     }
 
     /// First sight of thread `win`: show (and so resend) the choice its nearest ancestor turn
     /// carried (ADR 0006: a fork inherits). A thread that already has a choice is left alone.
-    pub fn seed(&mut self, win: WinId, inherited: &TurnOptions) {
-        if self.model.contains_key(&win) || self.effort.contains_key(&win) {
-            return;
-        }
-        if let Some(i) = inherited
-            .model
-            .as_deref()
-            .and_then(|m| MODEL_ALIASES.iter().position(|a| *a == m))
-        {
-            self.model.insert(win, i);
-        }
-        if let Some(i) = inherited
-            .effort
-            .as_deref()
-            .and_then(|e| EFFORT_LEVELS.iter().position(|l| *l == e))
-        {
-            self.effort.insert(win, i);
+    pub fn seed(&mut self, win: WinId, inherited: TurnOptions) {
+        if !self.chosen(win) && inherited != TurnOptions::default() {
+            self.choice.insert(win, inherited);
         }
     }
 
-    /// The model label of thread `win`: its own choice, else `default` (the global setting).
-    pub fn model_label(&self, win: WinId, default: &str) -> String {
-        self.model
-            .get(&win)
-            .map_or_else(|| default.to_string(), |&i| MODELS[i].to_string())
+    /// What thread `win`'s next turn runs on; `own`: what it runs on unless something was picked.
+    pub fn now(&self, win: WinId, own: &Own) -> Now {
+        Now::of(&self.accounts, own, self.choice.get(&win))
     }
 
-    /// Index into `EFFORTS` that thread `win` shows as chosen.
-    pub fn effort_row(&self, win: WinId) -> usize {
-        self.effort.get(&win).copied().unwrap_or(DEFAULT_EFFORT)
+    /// The thread the picker is open on, and what that runs on unless something was picked.
+    pub fn picking(&self) -> Option<(WinId, &Own)> {
+        let (_, w) = self.open?;
+        Some((w, &self.picker.as_ref()?.own))
     }
 
-    /// Row of `MODELS` that thread `win` shows as chosen, if its label is one of them.
-    pub fn model_row(&self, win: WinId, default: &str) -> Option<usize> {
-        let label = self.model_label(win, default);
-        MODELS.iter().position(|m| *m == label)
+    /// The open model picker, as it is drawn.
+    pub fn picker(&self) -> Option<PickerView> {
+        self.picker.as_ref().map(Picker::view)
     }
 
-    /// Open the model picker on `win` (cursor on its current model), or close it.
-    pub fn toggle_model(&self, win: WinId, default: &str) -> UiAction {
-        UiAction::Toggle(Menu::Model, win, self.model_row(win, default).unwrap_or(0))
+    /// The model label of thread `win`.
+    pub fn model_label(&self, win: WinId, own: &Own) -> String {
+        picker::label(&self.accounts, own, self.choice.get(&win))
     }
 
     /// The action a composer click on thread `win` asks for.
-    pub fn hit(&self, h: Hit, win: WinId, default_model: &str) -> UiAction {
+    pub fn hit(&self, h: Hit, win: WinId, own: Own) -> UiAction {
         match h {
-            Hit::Attach => UiAction::Toggle(Menu::Attach, win, 0),
-            Hit::Model => self.toggle_model(win, default_model),
-            Hit::Context => UiAction::Toggle(Menu::Context, win, 0),
+            Hit::Attach => UiAction::Toggle(Menu::Attach, win),
+            Hit::Model => UiAction::TogglePicker {
+                win,
+                own,
+                levels: false,
+            },
+            Hit::Context => UiAction::Toggle(Menu::Context, win),
             Hit::Pick(i) => UiAction::Pick(i),
+            Hit::PickRow(at) => UiAction::PickRow(at),
+            Hit::Point(at) => UiAction::Point(at),
             Hit::Dismiss => UiAction::Close,
         }
     }
 
-    /// Thread `win`'s composer: `default_model` is what the scene says.
-    pub fn composer(&self, win: WinId, default_model: &str) -> ComposerView {
+    /// Thread `win`'s composer.
+    pub fn composer(&self, win: WinId, own: &Own) -> ComposerView {
+        let effort = self.choice.get(&win).and_then(|c| c.effort.as_deref());
         ComposerView {
-            model: self.model_label(win, default_model),
-            effort: self.effort.get(&win).map(|&i| EFFORTS[i].to_string()),
-            menu: self.menu(win, default_model),
+            model: self.model_label(win, own),
+            effort: effort.map(effort_label),
+            menu: self.menu(win),
+            picker: self
+                .picker()
+                .filter(|_| self.open == Some((Menu::Model, win))),
             chips: self.chips.clone(),
             cue: self
                 .cache_reset
@@ -309,42 +333,14 @@ impl Controls {
         }
     }
 
-    /// The open popover on `win`, if any: which one, its rows and the cursor row.
-    pub fn menu(&self, win: WinId, default_model: &str) -> Option<(Menu, Vec<Row>, usize)> {
+    /// The list open on `win`, if any: which one, its rows and the cursor row.
+    pub fn menu(&self, win: WinId) -> Option<(Menu, Vec<Row>, usize)> {
         let (m, w) = self.open?;
         if w != win {
             return None;
         }
         let rows = match m {
-            Menu::Model => {
-                let chosen = self.model_row(win, default_model);
-                let row = |label, hint, selected| Row {
-                    label,
-                    hint,
-                    selected,
-                    disabled: false,
-                };
-                let mut rows: Vec<Row> = MODELS
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &label)| row(label, None, chosen == Some(i)))
-                    .collect();
-                // Only what was chosen (or inherited) is shown as set: an untouched thread sends no
-                // `--effort`, so the CLI's own default runs.
-                let set = self.effort.get(&win).copied();
-                rows.push(row(
-                    "Effort",
-                    Some(set.map_or("default", |i| EFFORTS[i])),
-                    false,
-                ));
-                rows.extend(
-                    EFFORTS
-                        .iter()
-                        .enumerate()
-                        .map(|(i, &label)| row(label, None, set == Some(i))),
-                );
-                rows
-            }
+            Menu::Model => return None,
             // Display-only: the view fills the rows from the scene's breakdown.
             Menu::Context => vec![],
             Menu::Attach => ATTACH
@@ -378,161 +374,328 @@ pub fn popover_key(key: &str) -> Option<UiAction> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixtures::accounts;
 
-    #[test]
-    fn the_model_picker_changes_one_threads_label() {
+    /// Controls that know the page's four accounts.
+    fn controls() -> Controls {
         let mut c = Controls::default();
-        assert_eq!(c.model_label(1, "Opus 5.5"), "Opus 5.5");
-        // Opens on the current model.
-        c.apply(c.toggle_model(1, "Opus 5.5"));
-        assert_eq!(c.open, Some((Menu::Model, 1)));
-        assert_eq!(c.cursor, 1);
-        let (_, rows, _) = c.menu(1, "Opus 5.5").unwrap();
-        assert!(rows[1].selected && !rows[0].selected);
-        assert_eq!(c.menu(2, "Opus 5.5"), None, "only on its own thread");
-        // j j Enter: Haiku for thread 1 only; the popover closes.
-        for k in ["j", "j", "enter"] {
-            c.apply(popover_key(k).unwrap());
-        }
-        assert_eq!(c.open, None);
-        assert_eq!(c.model_label(1, "Opus 5.5"), "Haiku 5.5");
-        assert_eq!(c.model_label(2, "Opus 5.5"), "Opus 5.5");
-        // A click picks too.
-        c.apply(c.toggle_model(2, "default"));
-        assert_eq!(c.cursor, 0, "an unknown default starts at the top");
-        c.apply(UiAction::Pick(2));
-        assert_eq!(c.model_label(2, "default"), "Sonnet 5.5");
+        c.set_accounts(&accounts());
+        c
     }
 
-    #[test]
-    fn the_effort_levels_are_a_second_column_h_and_l_move_between() {
-        let mut c = Controls::default();
-        c.apply(c.toggle_model(1, "Opus 5.5"));
-        let (_, rows, _) = c.menu(1, "Opus 5.5").unwrap();
-        assert_eq!(rows.len(), LEFT + EFFORTS.len());
-        assert_eq!(
-            (rows[EFFORT_ROW].label, rows[EFFORT_ROW].hint),
-            ("Effort", Some("default"))
-        );
-        // The cursor still lands on High when stepping in (the usual level), but none is lit.
-        assert!(!rows[LEFT + 2].selected);
-        let key = |c: &mut Controls, k| c.apply(popover_key(k).unwrap());
-        // j stops at the Effort row; l there steps in on the chosen level, and j / k stay in it.
-        for _ in 0..9 {
-            key(&mut c, "j");
-        }
-        assert_eq!(c.cursor, EFFORT_ROW);
-        key(&mut c, "h");
-        assert_eq!(c.cursor, EFFORT_ROW, "h in the left column does nothing");
-        key(&mut c, "l");
-        assert_eq!(c.cursor, LEFT + 2);
-        for _ in 0..9 {
-            key(&mut c, "k");
-        }
-        assert_eq!(c.cursor, LEFT, "k stays in the levels");
-        // Esc steps back out first, then closes.
-        key(&mut c, "escape");
-        assert_eq!((c.open.is_some(), c.cursor), (true, EFFORT_ROW));
-        // Enter on Effort steps in too; Enter on a level picks it for this thread only.
-        key(&mut c, "enter");
-        key(&mut c, "j");
-        key(&mut c, "j");
-        key(&mut c, "enter");
-        assert_eq!((c.open, c.effort_row(1), c.effort_row(2)), (None, 4, 2));
-        assert_eq!(
-            c.model_label(1, "Opus 5.5"),
-            "Opus 5.5",
-            "the model is untouched"
-        );
-        // A click on a level picks it; Esc with the picker on its models closes it.
-        c.apply(c.toggle_model(1, "Opus 5.5"));
-        c.apply(UiAction::Pick(LEFT));
-        assert_eq!((c.open, c.effort_row(1)), (None, 0));
-        c.apply(c.toggle_model(1, "Opus 5.5"));
-        key(&mut c, "escape");
-        assert_eq!(c.open, None);
+    fn own(label: &str) -> Own {
+        Own::first(label)
     }
 
+    /// Open the picker on `win`, which runs on `label` of account 1 until something is picked.
+    fn open(c: &mut Controls, win: WinId, label: &str) {
+        c.apply(c.hit(Hit::Model, win, own(label)));
+        assert_eq!(c.open, Some((Menu::Model, win)));
+    }
+
+    fn key(c: &mut Controls, k: &str) {
+        c.apply(popover_key(k).unwrap());
+    }
+
+    fn keys(c: &mut Controls, ks: &str) {
+        ks.split(' ').for_each(|k| key(c, k));
+    }
+
+    /// The open picker: (the account shown, the cursor).
+    fn at(c: &Controls) -> (usize, PickAt) {
+        let v = c.picker().expect("the picker is open");
+        (v.shown, v.cursor)
+    }
+
+    fn picked(account: i64, model: &str, effort: Option<&str>) -> TurnOptions {
+        TurnOptions {
+            account_id: Some(account),
+            model: Some(model.into()),
+            effort: effort.map(Into::into),
+        }
+    }
+
+    use PickAt::{Account as Acct, Effort, Level, Model as Mod};
+
     #[test]
-    fn choices_leave_as_turn_options_only_once_made_and_forks_are_seeded_and_never_carry_a_mode() {
-        let mut c = Controls::default();
+    fn the_picker_opens_on_the_chats_model_and_a_pick_is_that_chats_alone() {
+        let mut c = controls();
+        assert_eq!(c.model_label(1, &own("Opus 5.5")), "Opus 5.5");
+        open(&mut c, 1, "Opus 5.5");
+        assert_eq!(at(&c), (0, Mod(1)));
+        let v = c.composer(1, &own("Opus 5.5")).picker.unwrap();
+        assert_eq!((v.rows.account, v.rows.model), (Some(0), Some(1)));
+        assert_eq!(c.composer(2, &own("Opus 5.5")).picker, None);
+        keys(&mut c, "j j enter");
+        assert_eq!(c.open, None);
+        assert_eq!(c.options(1), picked(1, "haiku", None));
+        assert_eq!(c.model_label(1, &own("Opus 5.5")), "Haiku 5.5");
         assert_eq!(
-            c.options(1),
+            c.options(2),
             TurnOptions::default(),
             "untouched sends nothing"
         );
-        // Haiku (row 3), Max (level 4).
-        c.apply(c.toggle_model(1, "x"));
-        c.apply(UiAction::Pick(3));
-        c.apply(c.toggle_model(1, "x"));
-        c.apply(UiAction::Pick(LEFT + 4));
+        // A click picks too; a model no account lists starts at the top.
+        open(&mut c, 2, "Model");
+        assert_eq!(at(&c), (0, Mod(0)));
+        c.apply(UiAction::PickRow(Mod(2)));
+        assert_eq!(c.model_label(2, &own("Model")), "Sonnet 5.5");
+        // The label again closes it.
+        open(&mut c, 2, "Model");
+        c.apply(c.hit(Hit::Model, 2, own("Model")));
+        assert_eq!((c.open, c.composer(2, &own("")).picker), (None, None));
+    }
+
+    #[test]
+    fn a_click_on_an_account_shows_its_models_and_chooses_nothing() {
+        let mut c = controls();
+        open(&mut c, 1, "Opus 5.5");
+        c.apply(UiAction::Point(Acct(1)));
         assert_eq!(
-            c.options(1),
-            TurnOptions {
-                account_id: None,
-                model: Some("haiku".into()),
-                effort: Some("max".into()),
-            }
+            at(&c),
+            (0, Mod(1)),
+            "the pointer over an account does nothing"
         );
-        // Another thread is untouched, then seeded from an ancestor's turn; a chosen one is not.
-        assert_eq!(c.options(2), TurnOptions::default());
-        let inherited = TurnOptions {
-            account_id: None,
-            model: Some("opus".into()),
-            effort: Some("low".into()),
+        c.apply(UiAction::PickRow(Acct(1)));
+        assert_eq!(at(&c), (1, Acct(1)));
+        assert_eq!(c.options(1), TurnOptions::default());
+        // Both Claude accounts have an "opus": the check stays with the chat's own account.
+        let rows = c.picker().unwrap().rows;
+        assert_eq!((rows.account, rows.model), (Some(0), Some(1)));
+        c.apply(UiAction::PickRow(Mod(1)));
+        assert_eq!(c.options(1), picked(2, "opus", None));
+        let label = "Opus 5.5 \u{b7} Claude 2";
+        assert_eq!(c.model_label(1, &own("Opus 5.5")), label);
+        open(&mut c, 1, "Opus 5.5");
+        assert_eq!(at(&c), (1, Mod(1)), "opens on its own account");
+    }
+
+    #[test]
+    fn an_untouched_chat_of_a_later_account_finds_its_row_by_its_label() {
+        let mut c = controls();
+        let own = Own {
+            account: 2,
+            label: "Opus 5.5 \u{b7} Claude 2".into(),
         };
-        c.seed(2, &inherited);
-        assert_eq!(c.options(2), inherited);
-        assert_eq!(c.model_label(2, "x"), "Opus 5.5");
-        assert_eq!(c.effort_row(2), 0);
-        c.seed(1, &inherited);
-        assert_eq!(c.options(1).model.as_deref(), Some("haiku"));
-        // A model the picker has no row for seeds nothing.
-        c.seed(
-            3,
-            &TurnOptions {
-                account_id: None,
-                model: Some("claude-x".into()),
-                ..Default::default()
-            },
+        c.apply(c.hit(Hit::Model, 1, own.clone()));
+        assert_eq!(at(&c), (1, Mod(1)));
+        // Only its account was inherited: the scene's label stays.
+        let inherited = TurnOptions {
+            account_id: Some(2),
+            ..Default::default()
+        };
+        c.seed(1, inherited);
+        assert_eq!(c.model_label(1, &own), own.label);
+        // A rename shows.
+        c.seed(3, picked(2, "opus", None));
+        let mut renamed = accounts();
+        renamed[1].name = "Work".into();
+        c.set_accounts(&renamed);
+        assert_eq!(c.model_label(3, &own), "Opus 5.5 \u{b7} Work");
+    }
+
+    #[test]
+    fn the_rows_are_the_same_for_every_account_shown_and_the_levels_the_own_models() {
+        let mut c = controls();
+        open(&mut c, 1, "Opus 5.5");
+        let rows = c.picker().unwrap().rows;
+        let five = ["Low", "Medium", "High", "Extra high", "Max"];
+        for i in 0..4 {
+            c.apply(UiAction::PickRow(Acct(i)));
+            let v = c.picker().unwrap();
+            assert!(
+                std::sync::Arc::ptr_eq(&v.rows, &rows),
+                "nothing is made again"
+            );
+            assert_eq!(v.rows.levels, five.map(gpui::SharedString::from));
+        }
+        assert_eq!((rows.level_rows, rows.effort.as_ref()), (5, "default"));
+        // Codex has four levels, and the box keeps five rows for them.
+        c.apply(UiAction::PickRow(Mod(0)));
+        open(&mut c, 1, "Opus 5.5");
+        let rows = c.picker().unwrap().rows;
+        assert_eq!((rows.levels.len(), rows.level_rows), (4, 5));
+    }
+
+    #[test]
+    fn an_effort_the_new_model_lacks_becomes_its_highest() {
+        let mut c = controls();
+        open(&mut c, 1, "Opus 5.5");
+        c.apply(UiAction::PickRow(Level(4)));
+        assert_eq!(c.open, None);
+        let max = TurnOptions {
+            effort: Some("max".into()),
+            ..Default::default()
+        };
+        assert_eq!(c.options(1), max, "the model is untouched");
+        assert_eq!(c.model_label(1, &own("Opus 5.5")), "Opus 5.5");
+        open(&mut c, 1, "Opus 5.5");
+        c.apply(UiAction::PickRow(Acct(3)));
+        c.apply(UiAction::PickRow(Mod(0)));
+        assert_eq!(c.options(1), picked(4, "gpt-5.6-sol", Some("xhigh")));
+        assert_eq!(
+            c.composer(1, &own("")).effort.as_deref(),
+            Some("Extra high")
         );
-        assert_eq!(c.options(3), TurnOptions::default());
+    }
+
+    #[test]
+    fn a_model_without_levels_sends_none_and_effort_cannot_be_entered() {
+        let mut list = accounts();
+        list[3].models[0].efforts.clear();
+        let mut c = Controls::default();
+        c.set_accounts(&list);
+        c.seed(1, picked(1, "opus", Some("high")));
+        open(&mut c, 1, "x");
+        c.apply(UiAction::PickRow(Acct(3)));
+        c.apply(UiAction::PickRow(Mod(0)));
+        assert_eq!(c.options(1), picked(4, "gpt-5.6-sol", None));
+        open(&mut c, 1, "x");
+        c.apply(UiAction::PickRow(Effort));
+        assert_eq!(at(&c), (3, Effort));
+        key(&mut c, "l");
+        assert_eq!(at(&c), (3, Effort));
+    }
+
+    #[test]
+    fn an_account_whose_models_are_not_known_can_be_picked() {
+        // Codex says its models once one of its chats ran.
+        let mut list = accounts();
+        list[3].models.clear();
+        let mut c = Controls::default();
+        c.set_accounts(&list);
+        open(&mut c, 1, "Opus 5.5");
+        let rows = c.picker().unwrap().rows;
+        assert_eq!(rows.accounts[3].models, ["Default"]);
+        c.apply(UiAction::PickRow(Acct(3)));
+        c.apply(UiAction::PickRow(Mod(0)));
+        let codex = TurnOptions {
+            account_id: Some(4),
+            ..Default::default()
+        };
+        assert_eq!(c.options(1), codex);
+        assert_eq!(c.model_label(1, &own("Opus 5.5")), "Codex");
+    }
+
+    #[test]
+    fn the_keys_go_round_a_column_and_step_between_the_three() {
+        let mut c = controls();
+        open(&mut c, 1, "Fable 5.2");
+        let mut go = |ks: &str, want| {
+            keys(&mut c, ks);
+            assert_eq!(at(&c), want, "after {ks}");
+        };
+        go("k", (0, Effort));
+        go("j", (0, Mod(0)));
+        go("l", (0, Mod(0)));
+        // The accounts: each shows its models at once.
+        go("h", (0, Acct(0)));
+        go("h", (0, Acct(0)));
+        go("k", (3, Acct(3)));
+        go("j", (0, Acct(0)));
+        go("j j", (2, Acct(2)));
+        go("enter", (2, Mod(0)));
+        go("up", (2, Effort));
+        go("left", (2, Acct(2)));
+        go("right", (2, Mod(0)));
+        // Effort leads into the levels, on High while none was picked.
+        go("j j", (2, Effort));
+        go("enter", (2, Level(2)));
+        go("j j j", (2, Level(0)));
+        go("k", (2, Level(4)));
+        go("h", (2, Effort));
+        go("l", (2, Level(4)));
+        go("escape", (2, Effort));
+        key(&mut c, "escape");
+        assert_eq!(c.open, None);
+        assert_eq!(c.options(1), TurnOptions::default());
+        assert_eq!(popover_key("x"), None, "other keys are swallowed");
+    }
+
+    #[test]
+    fn the_pointer_moves_the_cursor_over_models_effort_and_levels() {
+        let mut c = controls();
+        open(&mut c, 1, "Fable 5.2");
+        for to in [Mod(2), Effort, Level(3)] {
+            c.apply(UiAction::Point(to));
+            assert_eq!(at(&c), (0, to));
+        }
+        assert_eq!(c.options(1), TurnOptions::default());
+    }
+
+    #[test]
+    fn an_open_picker_follows_its_rows_when_the_accounts_change() {
+        let mut c = controls();
+        open(&mut c, 1, "Opus 5.5");
+        c.apply(UiAction::PickRow(Acct(1)));
+        c.apply(UiAction::Point(Mod(2)));
+        // An account comes before it, and a model before the cursor's.
+        let mut list = accounts();
+        let mut first = list[1].models[0].clone();
+        first.id = "new".into();
+        list[1].models.insert(0, first);
+        list.insert(0, crate::fixtures::account(9, "Other"));
+        c.set_accounts(&list);
+        assert_eq!(at(&c), (2, Mod(3)));
+        // The account shown is gone: the chat's own.
+        list.remove(2);
+        c.set_accounts(&list);
+        assert_eq!(at(&c), (1, Mod(0)));
+        c.set_accounts(&[]);
+        assert_eq!(c.open, None);
+        // With no account there is nothing to pick from.
+        c.apply(c.hit(Hit::Model, 1, own("Opus 5.5")));
+        assert_eq!(c.open, None);
+    }
+
+    #[test]
+    fn picking_what_a_chat_runs_on_already_changes_nothing_for_its_cache() {
+        let mut c = controls();
+        let own = own("Opus 5.5");
+        let before = c.now(1, &own);
+        open(&mut c, 1, "Opus 5.5");
+        assert_eq!(c.picking(), Some((1, &own)));
+        c.apply(UiAction::PickRow(Mod(1)));
+        assert_eq!(c.now(1, &own), before);
+        // The same model of another account is another cache.
+        open(&mut c, 1, "Opus 5.5");
+        c.apply(UiAction::PickRow(Acct(1)));
+        c.apply(UiAction::PickRow(Mod(1)));
+        assert_ne!(c.now(1, &own), before);
+    }
+
+    #[test]
+    fn a_fork_is_seeded_once_and_a_model_that_is_gone_shows_as_its_id() {
+        let mut c = controls();
+        let inherited = picked(1, "opus", Some("low"));
+        c.seed(2, inherited.clone());
+        assert_eq!(c.options(2), inherited);
+        assert_eq!(c.model_label(2, &own("x")), "Opus 5.5");
+        c.seed(2, picked(1, "haiku", None));
+        assert_eq!(c.options(2), inherited, "it has a choice");
+        c.seed(3, TurnOptions::default());
+        assert!(!c.chosen(3));
+        c.seed(4, picked(4, "gpt-4", None));
+        assert_eq!(c.model_label(4, &own("x")), "gpt-4");
+        assert_eq!(c.options(4), picked(4, "gpt-4", None), "and is still sent");
     }
 
     #[test]
     fn the_context_panel_is_one_display_row_popover() {
         let mut c = Controls::default();
-        c.apply(c.hit(Hit::Context, 1, "x"));
+        c.apply(c.hit(Hit::Context, 1, own("x")));
         assert_eq!(c.open, Some((Menu::Context, 1)));
-        let (m, rows, _) = c.menu(1, "x").unwrap();
+        let (m, rows, _) = c.menu(1).unwrap();
         assert!(m == Menu::Context && rows.is_empty());
-        c.apply(popover_key("escape").unwrap());
+        key(&mut c, "escape");
         assert_eq!(c.open, None);
     }
 
     #[test]
-    fn effort_says_default_until_one_is_chosen() {
-        // An untouched thread sends no --effort, so it must not show "High".
-        let mut c = Controls::default();
-        c.apply(UiAction::Toggle(Menu::Model, 1, 0));
-        let (_, rows, _) = c.menu(1, "").unwrap();
-        assert_eq!(rows[EFFORT_ROW].hint, Some("default"));
-        assert!(rows[LEFT..].iter().all(|r| !r.selected), "no level lit");
-        assert_eq!(c.options(1).effort, None);
-        // Choosing a level shows it and sends it.
-        c.apply(UiAction::Pick(LEFT + 3));
-        c.apply(UiAction::Toggle(Menu::Model, 1, 0));
-        let (_, rows, _) = c.menu(1, "").unwrap();
-        assert_eq!(rows[EFFORT_ROW].hint, Some("Extra high"));
-        assert!(rows[LEFT + 3].selected);
-        assert_eq!(c.options(1).effort.as_deref(), Some("xhigh"));
-    }
-
-    #[test]
     fn plus_rows_are_the_artifacts_four_with_their_notes_and_picking_one_names_its_action() {
-        let mut c = Controls::default();
-        c.apply(UiAction::Toggle(Menu::Attach, 1, 0));
-        let (m, rows, _) = c.menu(1, "").unwrap();
+        let mut c = controls();
+        c.apply(UiAction::Toggle(Menu::Attach, 1));
+        let (m, rows, _) = c.menu(1).unwrap();
         assert_eq!(m, Menu::Attach);
         let shown: Vec<_> = rows.iter().map(|r| (r.label, r.hint.unwrap())).collect();
         assert_eq!(
@@ -545,61 +708,50 @@ mod tests {
             ]
         );
         assert!(rows.iter().all(|r| !r.disabled));
-        assert_eq!(c.attach_pick(UiAction::Pick(1)), Some(AttachRow::Image));
-        assert_eq!(c.attach_pick(UiAction::Pick(2)), Some(AttachRow::Note));
-        assert_eq!(c.attach_pick(UiAction::Pick(9)), None);
+        assert_eq!(c.attach_pick(&UiAction::Pick(1)), Some(AttachRow::Image));
+        assert_eq!(c.attach_pick(&UiAction::Pick(2)), Some(AttachRow::Note));
+        assert_eq!(c.attach_pick(&UiAction::Pick(9)), None);
         c.apply(UiAction::Move(3));
         assert_eq!(
-            c.attach_pick(UiAction::Choose),
+            c.attach_pick(&UiAction::Choose),
             Some(AttachRow::SideQuestion)
         );
-        assert_eq!(c.attach_pick(UiAction::Move(1)), None);
+        assert_eq!(c.attach_pick(&UiAction::Move(1)), None);
         // Not while another popover is open.
-        c.apply(UiAction::Toggle(Menu::Model, 1, 0));
-        assert_eq!(c.attach_pick(UiAction::Pick(0)), None);
-        c.apply(popover_key("escape").unwrap());
+        open(&mut c, 1, "Opus 5.5");
+        assert_eq!(c.attach_pick(&UiAction::Pick(0)), None);
+        key(&mut c, "escape");
         assert_eq!(c.open, None);
     }
 
     #[test]
     fn toggling_the_open_popover_closes_it_and_another_replaces_it() {
-        let mut c = Controls::default();
-        c.apply(UiAction::Toggle(Menu::Attach, 1, 0));
-        c.apply(UiAction::Toggle(Menu::Attach, 1, 0));
+        let mut c = controls();
+        c.apply(UiAction::Toggle(Menu::Attach, 1));
+        c.apply(UiAction::Toggle(Menu::Attach, 1));
         assert_eq!(c.open, None);
-        c.apply(UiAction::Toggle(Menu::Attach, 1, 0));
-        c.apply(UiAction::Toggle(Menu::Model, 1, 3));
-        assert_eq!((c.open, c.cursor), (Some((Menu::Model, 1)), 3));
-        assert_eq!(popover_key("x"), None, "other keys are swallowed");
-    }
-
-    #[test]
-    fn clicks_map_to_the_same_actions_as_keys() {
-        let mut c = Controls::default();
-        assert_eq!(
-            c.hit(Hit::Model, 4, "Sonnet 5.5"),
-            UiAction::Toggle(Menu::Model, 4, 2)
-        );
-        c.apply(c.hit(Hit::Attach, 4, ""));
-        assert_eq!(c.composer(4, "x").menu.map(|m| m.0), Some(Menu::Attach));
-        assert_eq!(c.composer(5, "x").menu, None);
-        c.apply(c.hit(Hit::Dismiss, 4, ""));
+        c.apply(UiAction::Toggle(Menu::Attach, 1));
+        open(&mut c, 1, "Haiku 5.5");
+        assert_eq!(at(&c), (0, Mod(3)));
+        c.apply(c.hit(Hit::Attach, 4, own("")));
+        let shown = |win| c.composer(win, &own("x"));
+        assert_eq!(shown(4).menu.map(|m| m.0), Some(Menu::Attach));
+        assert_eq!((shown(1).picker, shown(5).menu), (None, None));
+        c.apply(c.hit(Hit::Dismiss, 4, own("")));
         assert_eq!(c.open, None);
     }
 
     #[test]
     fn retain_drops_closed_or_deleted_windows() {
-        let mut c = Controls::default();
-        c.apply(UiAction::Toggle(Menu::Model, 1, 0));
-        c.apply(UiAction::Pick(0));
-        c.apply(UiAction::Toggle(Menu::Model, 2, 0));
-        c.apply(UiAction::Pick(1));
-        c.set_cache_reset(1, true);
-        c.set_cache_reset(2, true);
+        let mut c = controls();
+        for w in [1, 2] {
+            c.seed(w, picked(1, "opus", None));
+            c.set_cache_reset(w, true);
+        }
         c.retain(|w| w == 2);
         assert_eq!(c.options(1).model, None);
-        assert_eq!(c.options(2).model.as_deref(), Some(MODEL_ALIASES[1]));
-        assert_eq!(c.composer(1, "default").cue, None);
-        assert!(c.composer(2, "default").cue.is_some());
+        assert_eq!(c.options(2).model.as_deref(), Some("opus"));
+        assert_eq!(c.composer(1, &own("")).cue, None);
+        assert!(c.composer(2, &own("")).cue.is_some());
     }
 }

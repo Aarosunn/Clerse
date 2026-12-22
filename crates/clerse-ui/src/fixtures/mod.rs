@@ -2,7 +2,7 @@
 
 use crate::canvas::scene::*;
 use crate::markdown::{self, paragraph};
-use clerse_protocol::{Account, AccountId, Driver, ToolKind};
+use clerse_protocol::{Account, AccountId, Capabilities, Driver, PermissionMode, ToolKind};
 
 pub fn names() -> &'static [&'static str] {
     &["canvas-1", "canvas-2", "canvas-3", "canvas-4", "canvas-5"]
@@ -22,8 +22,15 @@ pub fn kind_of(name: &str) -> ToolKind {
     }
 }
 
-/// A Claude account with no models and no abilities given, for scenes and tests.
+/// A Claude account with the daemon's four models and both permission modes, no other ability
+/// given, for scenes and tests.
 pub fn account(id: AccountId, name: &str) -> Account {
+    let claude = [
+        ("fable", "Fable 5.2"),
+        ("opus", "Opus 5.5"),
+        ("sonnet", "Sonnet 5.5"),
+        ("haiku", "Haiku 5.5"),
+    ];
     Account {
         id,
         driver: Driver::Claude,
@@ -31,9 +38,50 @@ pub fn account(id: AccountId, name: &str) -> Account {
         bin: None,
         config_dir: None,
         cli_version: None,
-        capabilities: Default::default(),
-        models: vec![],
+        capabilities: Capabilities {
+            modes: vec![PermissionMode::Auto, PermissionMode::Bypass],
+            ..Default::default()
+        },
+        models: models(&claude, &["low", "medium", "high", "xhigh", "max"]),
     }
+}
+
+fn models(list: &[(&str, &str)], efforts: &[&str]) -> Vec<clerse_protocol::Model> {
+    (list.iter())
+        .map(|(id, name)| clerse_protocol::Model {
+            id: (*id).into(),
+            name: (*name).into(),
+            efforts: efforts.iter().map(|e| (*e).into()).collect(),
+        })
+        .collect()
+}
+
+/// The UX page's four accounts (index.html `ACCTS`), whose picker the scene fixtures show. This app
+/// does not know Antigravity's CLI yet.
+pub fn accounts() -> Vec<Account> {
+    let four = ["low", "medium", "high", "xhigh"];
+    let gemini = [
+        ("gemini-4-neon", "Gemini 4 Neon"),
+        ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+    ];
+    let gpt = [
+        ("gpt-5.6-sol", "GPT-5.6 Sol"),
+        ("gpt-5.6-terra", "GPT-5.6 Terra"),
+    ];
+    vec![
+        account(1, "Claude"),
+        account(2, "Claude 2"),
+        Account {
+            driver: Driver::Unknown,
+            models: models(&gemini, &four),
+            ..account(3, "Antigravity")
+        },
+        Account {
+            driver: Driver::Codex,
+            models: models(&gpt, &four),
+            ..account(4, "Codex")
+        },
+    ]
 }
 
 /// Every valid `--fixture` name: scenes plus the theme gallery pages.
@@ -48,7 +96,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 46] = [
+pub const DEV: [&str; 47] = [
     "canvas-md",
     // The look of a chat beside the UX page: your bubble, a reply, tool lines running / done /
     // failed, stopped and failed turns, a question card.
@@ -134,6 +182,8 @@ pub const DEV: [&str; 46] = [
     "canvas-draft",
     // P7a: canvas-1 with a file and pictures attached (main.rs attaches them).
     "canvas-chips",
+    // P7b: canvas-1 with the model picker open on its second account (main.rs opens it).
+    "picker-accounts",
     // The window engine's other two kinds (`chat::pane`): a subagent's and a shell's window.
     "canvas-panes",
 ];
@@ -348,6 +398,7 @@ pub fn load(name: &str) -> Option<Scene> {
         // main.rs puts a three-line draft in the composer; the scene is the plain canvas.
         "canvas-draft" => canvas_1(),
         "canvas-chips" => canvas_1(),
+        "picker-accounts" => canvas_1(),
         "canvas-description" => canvas_description(),
         "canvas-agents" | "canvas-agents-full" => canvas_agents(),
         "canvas-attempts" => canvas_attempts(false),

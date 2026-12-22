@@ -755,16 +755,6 @@ impl Model {
         self.projects.iter().find(|p| Some(p.id) == self.project)
     }
 
-    /// Model label for the status line: the setting, else the latest one claude reported.
-    pub fn model_label(&self) -> Option<String> {
-        self.model_name.clone().or_else(|| {
-            self.nodes
-                .iter()
-                .rev()
-                .find_map(|n| n.content.model.clone())
-        })
-    }
-
     /// "main" while the selection is on the first-child chain from its root,
     /// else "fork of #N" for the nearest ancestor where a later child was taken.
     pub fn branch_label(&self) -> String {

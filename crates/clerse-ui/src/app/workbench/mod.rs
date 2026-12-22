@@ -304,6 +304,7 @@ impl Workbench {
             cx,
         );
         this.cursor = cursor;
+        this.controls.set_accounts(&crate::fixtures::accounts());
         this.fixture_stats = super::stats::FrameStats::from_env();
         if this.fixture_stats.is_some() {
             this._tasks.push(cx.spawn_in(window, async move |wb, cx| {

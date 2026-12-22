@@ -955,7 +955,20 @@ fn the_model_button_names_the_model_in_use() {
     assert_eq!(label(&m), "Opus 4.1");
     // What the next turn is sent with beats any reply.
     m.model_name = Some("haiku".into());
+    m.accounts = clerse_ui::fixtures::accounts();
     assert_eq!(label(&m), "Haiku 5.5");
+    // The setting is Claude's: on the second Claude account it counts too, and the account is named.
+    let on = |m: &mut Model, account| {
+        let of_thread = m.nodes.iter_mut().filter(|n| n.id >= 5);
+        of_thread.for_each(|n| n.account_id = account);
+    };
+    on(&mut m, 2);
+    assert_eq!(label(&m), "Haiku 5.5 \u{b7} Claude 2");
+    // A Codex chat takes neither it nor another account's replies.
+    on(&mut m, 4);
+    assert_eq!(label(&m), "Codex");
+    m.nodes.last_mut().unwrap().content.model = Some("gpt-5.6-sol".into());
+    assert_eq!(label(&m), "GPT-5.6 Sol");
 }
 
 #[test]

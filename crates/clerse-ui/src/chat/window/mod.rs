@@ -368,6 +368,8 @@ pub struct ThreadWindow {
     pub reply_meta: Vec<ReplyMeta>,
     /// Whether this root chat can show its close button (M7: only when 2+ root chats are open).
     pub can_close_chat: bool,
+    /// The account it runs on has a Bypass mode for its pill to go to.
+    pub has_bypass: bool,
     /// A branch's chip tooltip ("Show the message this branch forks"): the chip shows when it is set (M51).
     pub branch_from: Option<String>,
     /// The message being pulled out of the window: drawn faint meanwhile.
@@ -605,6 +607,7 @@ impl ThreadWindow {
             perm_reply: None,
             reply_meta: vec![],
             can_close_chat: false,
+            has_bypass: true,
             branch_from: None,
             pulled: None,
             drawn_at: Default::default(),

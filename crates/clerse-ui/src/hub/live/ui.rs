@@ -12,9 +12,12 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 
-/// The models the picker offers (same four as the composer's). UI-only: choosing one sends
-/// nothing; `global/model` is written only by the text edit on the settings sheet.
-pub const MODELS: [&str; 4] = ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"];
+/// How many models the settings dropdown offers: those of the first account (`global/model` is a
+/// Claude model). UI-only: choosing one sends nothing; `global/model` is written only by the text
+/// edit on the settings sheet.
+fn models(live: &Live) -> usize {
+    live.accounts.first().map_or(0, |a| a.models.len())
+}
 
 /// Columns of the canvas list (menu.js `COLS`), newest first and not sortable. The agent is a
 /// mark before the name, not a column.
@@ -36,23 +39,32 @@ pub enum UiAction {
 pub struct MenuUi {
     /// The model dropdown's cursor row while it is open.
     pub open: Option<usize>,
-    /// The model picked in the settings dropdown (index into [`MODELS`]).
+    /// The model picked in the settings dropdown (index into the first account's).
     pub model: Option<usize>,
 }
 
 impl MenuUi {
-    pub fn apply(&mut self, a: UiAction) {
+    pub fn open(&mut self) {
+        self.open = Some(self.model.unwrap_or(0));
+    }
+
+    pub fn close(&mut self) {
+        self.open = None;
+    }
+
+    /// `models`: the rows the dropdown has.
+    pub fn apply(&mut self, a: UiAction, models: usize) {
         match a {
-            UiAction::Open => self.open = Some(self.model.unwrap_or(0)),
-            UiAction::Close => self.open = None,
+            UiAction::Open => self.open(),
+            UiAction::Close => self.close(),
             UiAction::Move(d) => {
                 if let Some(c) = self.open {
-                    let last = MODELS.len() as isize - 1;
+                    let last = models.saturating_sub(1) as isize;
                     self.open = Some((c as isize + d).clamp(0, last) as usize);
                 }
             }
             UiAction::Pick(i) => {
-                if self.open.take().is_some() && i < MODELS.len() {
+                if self.open.take().is_some() && i < models {
                     self.model = Some(i);
                 }
             }
@@ -225,17 +237,17 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
     }
     match c {
         Click::Ui(a) => {
-            st.ui.apply(a);
+            st.ui.apply(a, models(live));
             None
         }
         // Anything else first closes an open dropdown (a click outside it).
         _ if st.ui.open.is_some() && !matches!(c, Click::Dismiss) => {
-            st.ui.apply(UiAction::Close);
+            st.ui.close();
             None
         }
         Click::Dismiss => {
             if st.ui.open.is_some() {
-                st.ui.apply(UiAction::Close);
+                st.ui.close();
                 None
             } else if st.sheet.when.is_some() {
                 st.sheet.when = None;
@@ -423,16 +435,17 @@ fn row(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
 
 /// Keys while a dropdown is open: it owns them. j / k and the arrows move, Enter chooses, Esc
 /// closes; everything else is ignored so no canvas or list key fires behind it.
-pub(super) fn menu_key(st: &mut MenuState, key: &str) {
+pub(super) fn menu_key(st: &mut MenuState, live: &Live, key: &str) {
+    let models = models(live);
     match key {
-        "j" | "down" => st.ui.apply(UiAction::Move(1)),
-        "k" | "up" => st.ui.apply(UiAction::Move(-1)),
+        "j" | "down" => st.ui.apply(UiAction::Move(1), models),
+        "k" | "up" => st.ui.apply(UiAction::Move(-1), models),
         "enter" => {
             if let Some(c) = st.ui.open {
-                st.ui.apply(UiAction::Pick(c));
+                st.ui.apply(UiAction::Pick(c), models);
             }
         }
-        "escape" => st.ui.apply(UiAction::Close),
+        "escape" => st.ui.close(),
         _ => {}
     }
 }

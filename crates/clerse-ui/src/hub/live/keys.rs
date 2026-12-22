@@ -22,7 +22,7 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     }
     // An open dropdown owns the keys.
     if st.ui.open.is_some() {
-        menu_key(st, key);
+        menu_key(st, live, key);
         return None;
     }
     // A deny reason belongs to its request: if that request left (timed out, answered on the

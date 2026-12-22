@@ -379,7 +379,8 @@ fn tab(a: &Agent) -> AgentTab {
 /// A tab's tooltip (UX `.ag-tab` title): its task, its model (the effort is never reported), how
 /// it stands and its tool calls.
 fn tab_tip(a: &Agent, state: AgentState) -> String {
-    let model = a.model.as_deref().map(crate::derive::model_display);
+    // An agent's model comes as the CLI's full id, which reads without the accounts' lists.
+    let model = (a.model.as_deref()).map(|m| crate::derive::model_display(&[], m));
     let parts = [
         Some(a.description.clone()),
         model,

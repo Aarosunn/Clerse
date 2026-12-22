@@ -416,6 +416,38 @@ fn message_actions_demo() -> Div {
         ))
 }
 
+/// The model picker on its second account, the cursor in the levels: the shown account has fewer
+/// models than the first, so its column ends in blanks.
+fn model_picker_demo() -> impl IntoElement {
+    let account = |look, name: &'static str, models: &[&'static str]| PickerAccount {
+        look,
+        name: name.into(),
+        models: models.iter().map(|m| (*m).into()).collect(),
+    };
+    let rows = PickerRows {
+        accounts: vec![
+            account(
+                AgentLook::Claude,
+                "Claude",
+                &["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"],
+            ),
+            account(AgentLook::Codex, "Codex", &["GPT-5.6 Sol", "GPT-5.6 Terra"]),
+        ],
+        levels: ["Low", "Medium", "High", "Max"].map(Into::into).to_vec(),
+        level_rows: 4,
+        account: Some(0),
+        model: Some(0),
+        level: Some(2),
+        effort: "High".into(),
+    };
+    let view = PickerView {
+        rows: std::sync::Arc::new(rows),
+        shown: 1,
+        cursor: PickAt::Level(1),
+    };
+    model_picker(text(TYPE_LABEL, TEXT).child("Opus 5.5"), Some(view), None)
+}
+
 /// The mode pill: auto quiet, bypass = approvals off.
 fn mode_pills_demo() -> Div {
     let pill = |m: &'static str, tone| {
@@ -627,6 +659,8 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((40., 1336., 400., 16.)).child(caption("agents window: a tab each, in a window's head")))
         .child(at((40., 1362., 640., 100.)).child(tab_row_demo(false)))
         .child(at((700., 1362., 300., 100.)).child(tab_row_demo(true)))
+        .child(at((1040., 1180., 300., 16.)).child(caption("model picker: accounts, models, levels")))
+        .child(at((1040., 1410., 100., 20.)).child(model_picker_demo()))
         .child(at((480., 1240., 24., 24.)).child(
             views_symbol(1, symbol_tip("Views 4", 3), |_, _| {}).own(true),
         ))

@@ -961,7 +961,7 @@ fn permissions_key(
             Some(timeout_set(v.clamp(*SLIDER.start(), *SLIDER.end())))
         }
         "m" => {
-            st.ui.apply(UiAction::Open);
+            st.ui.open();
             None
         }
         "enter" if st.row == ROW_WHEN => {
