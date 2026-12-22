@@ -142,15 +142,15 @@ impl Workbench {
         let Some(chat) = l.selected_section() else {
             return vec![];
         };
+        // Asked on each move of the pointer: no search of all windows for each of them.
+        let threads: HashSet<WinId> = (self.scene.windows.iter())
+            .filter(|w| w.kind == WinKind::Thread && !w.dimmed)
+            .map(|w| w.id)
+            .collect();
+        let in_chat = l.in_section(chat);
         crate::canvas::select::drawn_rects(&self.scene, &self.hidden)
             .into_iter()
-            .filter(|(id, _)| {
-                self.scene
-                    .windows
-                    .iter()
-                    .any(|w| w.id == *id && w.kind == WinKind::Thread && !w.dimmed)
-                    && l.section_of(*id as NodeId) == chat
-            })
+            .filter(|(id, _)| threads.contains(id) && in_chat(*id as NodeId))
             .map(|(id, r)| (id, self.under_tab(id, r)))
             .collect()
     }

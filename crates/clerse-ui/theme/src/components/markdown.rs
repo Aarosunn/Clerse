@@ -539,40 +539,43 @@ fn list(
             // Each item's words fade on while the next ones come.
             let after = || items[i + 1..].iter().map(|i| text_bytes(&i.blocks)).sum();
             let fade = fade.and_then(|f| f.before(after()));
-            let mark = div()
-                .flex_none()
-                .w(u(marker_w))
-                .h(u(lh))
-                .flex()
-                .items_center()
-                .justify_end();
+            let mark = || {
+                div()
+                    .flex_none()
+                    .w(u(marker_w))
+                    .h(u(lh))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+            };
             let mark = match (it.task, ordered) {
-                (Some(done), _) => mark.child(task_box(done, cx.size)),
-                (None, true) => mark
+                (Some(done), _) => mark().child(task_box(done, cx.size)),
+                (None, true) => mark()
                     .text_size(u(cx.size))
                     .text_color(color(TEXT_SECONDARY))
                     .child(SharedString::from(format!(
                         "{}.",
                         start.saturating_add(i as u64)
                     ))),
-                (None, false) => mark.justify_center().child(
+                // The dot alone, in the middle of that box: a long list is laid out often.
+                (None, false) => {
+                    let dot = cx.size * 0.3;
                     div()
-                        .size(u(cx.size * 0.3))
+                        .flex_none()
+                        .size(u(dot))
+                        .mx(u((marker_w - dot) / 2.))
+                        .mt(u((lh - dot) / 2.))
                         .rounded_full()
-                        .bg(color(TEXT_HINT)),
-                ),
+                        .bg(color(TEXT_HINT))
+                }
             };
+            let words = blocks(&it.blocks, cx, fade, &format!("{path}.{i}"));
             div()
                 .w_full()
                 .flex()
                 .gap(u(cx.size * 0.45))
                 .child(mark)
-                .child(div().flex_1().min_w_0().child(blocks(
-                    &it.blocks,
-                    cx,
-                    fade,
-                    &format!("{path}.{i}"),
-                )))
+                .child(words.flex_1())
         }))
 }
 
