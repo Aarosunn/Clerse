@@ -293,6 +293,10 @@ pub struct WindowFrame {
     fill: Option<u32>,
     /// In full screen: no fold control, the canvas colour behind the head row, a deep shadow.
     expanded: bool,
+    /// A View card opened from the window that is selected: a quiet brick head.
+    own: bool,
+    /// Nothing to minimise it to: no `-`.
+    fixed: bool,
     /// A loose View card: its chain and x only.
     loose: bool,
     /// A View card tiled inside a Views window: its chain and minimise (`-`) only.
@@ -335,6 +339,8 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         tile: false,
         fill: None,
         expanded: false,
+        fixed: false,
+        own: false,
         loose: false,
         tiled_view: false,
         clay: false,
@@ -393,6 +399,16 @@ impl WindowFrame {
     /// beside the tab, and it casts a deep shadow over what it covers.
     pub fn expanded(mut self, on: bool) -> Self {
         self.expanded = on;
+        self
+    }
+    /// A View card opened from the window that is selected now (UX `.tview.own`).
+    pub fn own(mut self, on: bool) -> Self {
+        self.own = on;
+        self
+    }
+    /// It cannot be minimised (the empty project's "New chat"): no `-`.
+    pub fn fixed(mut self, on: bool) -> Self {
+        self.fixed = on;
         self
     }
     /// A View's chain before the close x, lit while `linked`. It lights under the pointer and
@@ -645,6 +661,7 @@ impl RenderOnce for WindowFrame {
             .tile(full_tab)
             .clay(self.clay)
             .card(card)
+            .own(self.own)
             .pad_left(look.pad_left)
             .gap(match (self.viewer, big) {
                 (false, true) => 11.,
@@ -654,7 +671,12 @@ impl RenderOnce for WindowFrame {
         let tsize = if big { TYPE_WINDOW_TITLE } else { TYPE_LABEL };
         let mut label = if card {
             // A card's head is its file name alone, quiet mono.
-            mono(TYPE_MONO_SMALL, VIEW_CARD_TAB_TEXT)
+            let ink = if self.own {
+                VIEW_CARD_OWN_TEXT
+            } else {
+                VIEW_CARD_TAB_TEXT
+            };
+            mono(TYPE_MONO_SMALL, ink)
                 .font_weight(WEIGHT_MEDIUM)
                 .min_w_0()
                 .overflow_hidden()
@@ -709,7 +731,30 @@ impl RenderOnce for WindowFrame {
         };
         let tab = if card {
             // The curve takes the right end of the tab: the name stops before it.
-            tab.pad_right(30.).child(title)
+            // Whose card it is gives way first.
+            tab.pad_right(30.)
+                .gap(5.)
+                .child(title)
+                .children(self.meta.as_ref().map(|m| {
+                    let ink = if self.own {
+                        VIEW_CARD_OWN_OWNER
+                    } else {
+                        VIEW_CARD_OWNER
+                    };
+                    let owner = text_w(TYPE_VIEW_CARD_OWNER, ink, gpui::FontWeight::NORMAL)
+                        .debug_selector(|| "card-owner".to_string())
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .map(|mut d| {
+                            d.style().flex_shrink = Some(META_SHRINK);
+                            d
+                        })
+                        .child(m.clone());
+                    let tip = format!("Opened from {m}");
+                    owner.id("card-owner").tooltip(text_tip(tip))
+                }))
         } else if editing {
             tab.child(title)
         } else {
@@ -848,7 +893,7 @@ impl RenderOnce for WindowFrame {
                 &self.on_min,
                 &self.on_max,
                 HeadButtons {
-                    fold: !self.expanded && !self.loose,
+                    fold: !self.expanded && !self.fixed && !self.loose,
                     arrows: !self.loose && !self.tiled_view,
                     tips: fold_expand_tips(self.loose || self.tiled_view),
                 },

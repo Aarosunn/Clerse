@@ -1,11 +1,11 @@
 //! The pure layers on real recordings (`dev/fixtures/codex/`), on broken input, and against the
 //! pinned schema. The process side is in `tests/daemon/codex.rs`.
 
-use super::connection::{Message, Routed};
+use super::connection::{AskNumber, Message, Routed};
 use super::translate::{Ask, AskId, AskKind, Event, FailureKind, ToolOutcome, Translator, TurnEnd};
 use super::wire::*;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 
 fn fixtures() -> PathBuf {
@@ -26,31 +26,47 @@ fn parse(message: &Value) -> Incoming {
     parse_line(message.to_string().as_bytes())
 }
 
-fn routed(incoming: Incoming) -> Option<Routed> {
-    let (thread_id, message) = match incoming {
-        Incoming::Event { thread_id, event } => (thread_id, Message::Event(event)),
-        Incoming::Request { id, request } => {
-            (request.thread_id()?.to_owned(), Message::Ask(id, request))
-        }
-        _ => return None,
-    };
-    Some(Routed { thread_id, message })
+/// What the connection makes of a message, with its numbers for Codex's request ids.
+#[derive(Default)]
+struct Router(HashMap<RequestId, AskNumber>);
+
+impl Router {
+    fn number(&mut self, id: RequestId) -> AskNumber {
+        *self.0.entry(id).or_insert_with(AskNumber::next)
+    }
+
+    fn route(&mut self, incoming: Incoming) -> Option<Routed> {
+        let (thread_id, message) = match incoming {
+            Incoming::Event {
+                thread_id,
+                event: ThreadEvent::RequestResolved(id),
+            } => (thread_id, Message::AskGone(self.number(id))),
+            Incoming::Event { thread_id, event } => (thread_id, Message::Event(event)),
+            Incoming::Request { id, request } => {
+                let thread_id = request.thread_id()?.to_owned();
+                (thread_id, Message::Ask(self.number(id), request))
+            }
+            _ => return None,
+        };
+        Some(Routed { thread_id, message })
+    }
 }
 
 /// The thread whose id ends with `thread`, as the connection would hand it over (with `child`).
-fn translate(name: &str, thread: &str, child: &str) -> (Vec<Event>, Translator) {
+fn translate(name: &str, thread: &str, child: &str) -> Vec<Event> {
     let id = |short: &str| format!("00000000-0000-0000-0000-000000000{short}");
     let (root, child) = (id(thread), id(child));
     let mut translator = Translator::new(&root);
+    let mut router = Router::default();
     let mut out = VecDeque::new();
     for message in received(name) {
-        if let Some(routed) = routed(parse(&message))
+        if let Some(routed) = router.route(parse(&message))
             && (routed.thread_id == root || routed.thread_id == child)
         {
             translator.push(routed, &mut out);
         }
     }
-    (out.into(), translator)
+    out.into()
 }
 
 /// One word or two per event, with the pieces of a text joined.
@@ -99,7 +115,7 @@ fn asks(events: &[Event]) -> Vec<&Ask> {
 
 #[test]
 fn text_commands_asks_and_an_edit() {
-    let (events, mut translator) = translate("approvals-edit", "001", "001");
+    let events = translate("approvals-edit", "001", "001");
     let shown = show(&events);
     assert_eq!(
         shown[..20],
@@ -138,7 +154,8 @@ fn text_commands_asks_and_an_edit() {
         ]
     );
     let ask = asks(&events)[0];
-    assert_eq!(ask.id, AskId::Request(RequestId::Number(0)));
+    let gone = events.iter().find(|e| matches!(e, Event::AskGone(_)));
+    assert_eq!(gone, Some(&Event::AskGone(ask.id.clone())));
     assert!(ask.can_allow);
     let AskKind::Command {
         command, reason, ..
@@ -160,12 +177,11 @@ fn text_commands_asks_and_an_edit() {
     assert_eq!(edit[0].path, "/tmp/clerse-fixture/repo/notes.txt");
     let hunks = edit[0].hunks.as_ref().unwrap();
     assert_eq!(hunks[0].lines, [" alpha", "-beta", "+BETA", " gamma"]);
-    assert_eq!(translator.take_leftovers(), []);
 }
 
 #[test]
 fn a_subagent_is_a_child_with_its_own_events() {
-    let (events, _) = translate("subagent-question", "030", "034");
+    let events = translate("subagent-question", "030", "034");
     assert_eq!(
         show(&events),
         [
@@ -187,7 +203,7 @@ fn a_subagent_is_a_child_with_its_own_events() {
 
 #[test]
 fn a_question_in_a_message_is_an_ask_and_not_text() {
-    let (events, _) = translate("subagent-question", "041", "041");
+    let events = translate("subagent-question", "041", "041");
     assert_eq!(show(&events)[..3], ["turn", "ask", "Completed"]);
     let ask = asks(&events)[0];
     assert!(matches!(ask.id, AskId::Message(_)) && !ask.can_allow);
@@ -199,8 +215,8 @@ fn a_question_in_a_message_is_an_ask_and_not_text() {
 }
 
 #[test]
-fn an_interrupted_command_ends_once_and_its_terminal_is_left_to_stop() {
-    let (events, mut translator) = translate("interrupt-steer", "051", "051");
+fn an_interrupted_command_ends_once() {
+    let events = translate("interrupt-steer", "051", "051");
     // The command's own end comes after the next turn has started: not shown again.
     assert_eq!(
         show(&events),
@@ -216,16 +232,12 @@ fn an_interrupted_command_ends_once_and_its_terminal_is_left_to_stop() {
             "Completed",
         ]
     );
-    let left = translator.take_leftovers();
-    assert_eq!(left.len(), 1);
-    assert_eq!(left[0].terminals, ["29024"]);
-    assert_eq!(translator.take_leftovers(), []);
 }
 
 #[test]
 fn tokens_are_those_of_the_turn_and_context_those_of_the_last_request() {
     let turns = |name, thread| {
-        let (events, _) = translate(name, thread, thread);
+        let events = translate(name, thread, thread);
         (events.iter())
             .filter_map(|e| match e {
                 Event::TurnEnd { tokens, .. } => Some(tokens.map(|t| t.total)),
@@ -241,7 +253,7 @@ fn tokens_are_those_of_the_turn_and_context_those_of_the_last_request() {
     // Resumed at 60515, ended at 76520.
     assert_eq!(turns("resume-badmodel", "051"), [Some(76520 - 60515)]);
     // A fork starts with its parent's count, which it never tells apart: only its one request.
-    let (events, _) = translate("fork", "069", "069");
+    let events = translate("fork", "069", "069");
     let context = events.iter().find_map(|e| match e {
         Event::Context { used, max } => Some((*used, *max)),
         _ => None,
@@ -253,7 +265,7 @@ fn tokens_are_those_of_the_turn_and_context_those_of_the_last_request() {
 
 #[test]
 fn an_unknown_model_fails_the_turn_with_a_typed_error() {
-    let (events, _) = translate("resume-badmodel", "065", "065");
+    let events = translate("resume-badmodel", "065", "065");
     let Some(Event::TurnEnd {
         end: TurnEnd::Failed(failure),
         ..
@@ -268,6 +280,7 @@ fn an_unknown_model_fails_the_turn_with_a_typed_error() {
 
 /// Feeds messages of thread `t`.
 fn feed(translator: &mut Translator, messages: &[(&str, Value)]) -> Vec<Event> {
+    let mut router = Router::default();
     let mut out = VecDeque::new();
     for (method, params) in messages {
         let mut message = json!({ "method": method, "params": params });
@@ -275,7 +288,7 @@ fn feed(translator: &mut Translator, messages: &[(&str, Value)]) -> Vec<Event> {
         if method.contains("request") {
             message["id"] = json!(7);
         }
-        translator.push(routed(parse(&message)).expect(method), &mut out);
+        translator.push(router.route(parse(&message)).expect(method), &mut out);
     }
     out.into()
 }
@@ -315,7 +328,8 @@ fn an_edit_ask_carries_the_diff_of_every_file() {
     assert_eq!(lines(0).unwrap(), ["-a", "+b"]);
     assert_eq!(lines(1).unwrap(), ["+x", "+y"]);
     assert_eq!(lines(2), None);
-    assert!(events.contains(&Event::AskGone(AskId::Request(RequestId::Number(7)))));
+    assert!(!ask.can_allow, "one file's change cannot be shown");
+    assert!(events.contains(&Event::AskGone(ask.id.clone())));
 }
 
 #[test]
@@ -381,24 +395,32 @@ fn thinking_output_plan_and_retries() {
 
 #[test]
 fn a_command_that_outlives_a_finished_turn_is_in_the_background() {
-    let mut translator = Translator::new("t");
-    let item = json!({ "item": { "type": "commandExecution", "id": "c", "processId": "9" } });
-    let events = feed(
-        &mut translator,
-        &[
-            ("item/started", item),
-            (
-                "turn/completed",
-                json!({ "turn": { "id": "x", "status": "completed" } }),
-            ),
-        ],
-    );
-    assert!(matches!(&events[1], Event::ToolEnd(t) if t.outcome == ToolOutcome::Background));
-    assert_eq!(
-        translator.take_leftovers(),
-        [],
-        "the user's server must not be stopped"
-    );
+    // An approved command has no `processId` while it runs.
+    for terminal in [json!("9"), Value::Null] {
+        let item = json!({ "type": "commandExecution", "id": "c", "processId": terminal });
+        let end = |status: &str| {
+            let turn = json!({ "turn": { "id": "x", "status": status } });
+            let started = ("item/started", json!({ "item": item }));
+            feed(
+                &mut Translator::new("t"),
+                &[started, ("turn/completed", turn)],
+            )
+        };
+        let outcome = |events: &[Event]| match &events[1] {
+            Event::ToolEnd(end) => end.outcome,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(outcome(&end("completed")), ToolOutcome::Background);
+        assert_eq!(outcome(&end("interrupted")), ToolOutcome::Stopped);
+    }
+}
+
+#[test]
+fn a_subagent_the_parent_writes_to_works_again() {
+    let activity = json!({ "item": { "type": "subAgentActivity", "kind": "interacted",
+        "agentThreadId": "c", "agentPath": "/root/lister" } });
+    let events = feed(&mut Translator::new("t"), &[("item/completed", activity)]);
+    assert_eq!(show(&events), ["child lister"]);
 }
 
 #[test]
@@ -425,7 +447,8 @@ fn request(method: &str, params: Value) -> ServerRequest {
 #[test]
 fn answers_hold_for_one_request_only() {
     let ids = |more: Value| {
-        let mut ids = json!({ "threadId": "t", "itemId": "i", "serverName": "s" });
+        let mut ids = json!({ "threadId": "t", "itemId": "i", "serverName": "s",
+            "command": "ls", "message": "m" });
         (ids.as_object_mut().unwrap()).extend(more.as_object().unwrap().clone());
         ids
     };
@@ -483,6 +506,182 @@ fn answers_hold_for_one_request_only() {
     }
 }
 
+/// What the user cannot be shown is not offered for "Allow", and `result` refuses it too.
+#[test]
+fn an_ask_that_hides_something_can_only_be_denied() {
+    let command = "item/commandExecution/requestApproval";
+    let file = "item/fileChange/requestApproval";
+    let rights = "item/permissions/requestApproval";
+    let server = "mcpServer/elicitation/request";
+    let host = json!({ "host": "h", "protocol": "https" });
+    let net = json!({ "network": { "enabled": true } });
+    for (method, allow, fields) in [
+        (command, true, json!({ "command": "ls" })),
+        (command, true, json!({ "command": "ls", "kind": "command" })),
+        (
+            command,
+            true,
+            json!({ "command": "y", "kind": "writeStdin" }),
+        ),
+        (command, true, json!({ "networkApprovalContext": host })),
+        (command, false, json!({})),
+        (command, false, json!({ "command": " " })),
+        (command, false, json!({ "command": ["ls"] })),
+        (
+            command,
+            false,
+            json!({ "command": "ls", "kind": "humanCommand" }),
+        ),
+        (command, false, json!({ "command": "ls", "kind": 1 })),
+        (command, false, json!({ "command": "ls", "cwd": {} })),
+        (
+            command,
+            false,
+            json!({ "command": "ls", "networkApprovalContext": "h" }),
+        ),
+        (
+            command,
+            false,
+            json!({ "command": ["ls"], "networkApprovalContext": host }),
+        ),
+        (file, true, json!({ "grantRoot": null })),
+        (file, false, json!({ "grantRoot": ["/"] })),
+        (rights, true, json!({ "permissions": net })),
+        (rights, false, json!({ "permissions": "all" })),
+        (rights, false, json!({ "permissions": net, "cwd": 1 })),
+        (server, true, json!({ "mode": "form", "message": "m" })),
+        (
+            server,
+            true,
+            json!({ "mode": "url", "message": "m", "url": "u" }),
+        ),
+        (
+            server,
+            false,
+            json!({ "mode": "url", "message": "m", "url": 1 }),
+        ),
+        (server, false, json!({ "mode": "form" })),
+        (
+            server,
+            false,
+            json!({ "mode": "form", "message": "m",
+            "requestedSchema": { "properties": ["name"] } }),
+        ),
+        (
+            server,
+            false,
+            json!({ "mode": "openai/form", "message": "m",
+            "requestedSchema": { "fields": ["name"] } }),
+        ),
+        (
+            server,
+            false,
+            json!({ "mode": "openai/userVerification", "title": "t" }),
+        ),
+    ] {
+        let mut params = fields.clone();
+        for (key, id) in [("threadId", "t"), ("itemId", "i"), ("serverName", "s")] {
+            params[key] = json!(id);
+        }
+        let request = request(method, params);
+        assert_eq!(request.can_allow(), allow, "{method} {fields}");
+        assert_eq!(request.result(&Answer::Allow).is_some(), allow, "{fields}");
+        assert!(request.result(&Answer::Deny).is_some(), "{fields}");
+    }
+}
+
+#[test]
+fn an_ask_shows_what_it_is_about() {
+    let what = |method: &str, params: Value| {
+        let events = feed(&mut Translator::new("t"), &[(method, params)]);
+        let ask = asks(&events)[0].clone();
+        (ask.can_allow, ask.what)
+    };
+    let command = "item/commandExecution/requestApproval";
+    let input = json!({ "itemId": "i", "kind": "writeStdin", "command": "y" });
+    let (_, AskKind::Command { input, .. }) = what(command, input) else {
+        panic!("not a command");
+    };
+    assert!(input);
+
+    let server = "mcpServer/elicitation/request";
+    let meta = json!({ "tool": "drop_table", "arguments": { "name": "users" } });
+    let tool = json!({ "serverName": "db", "mode": "form", "message": "Run?", "_meta": meta });
+    let (true, AskKind::Server { meta: shown, .. }) = what(server, tool) else {
+        panic!("not a server's ask");
+    };
+    assert_eq!(shown, meta);
+    let verify = json!({ "serverName": "s", "mode": "openai/userVerification",
+        "title": "Pay", "description": "5 euro" });
+    let (false, AskKind::Server { message, .. }) = what(server, verify) else {
+        panic!("not a server's ask");
+    };
+    assert_eq!(message, "Pay\n5 euro");
+
+    // An edit whose files Codex never told us about.
+    let edit = what("item/fileChange/requestApproval", json!({ "itemId": "e" }));
+    assert!(!edit.0, "{edit:?}");
+}
+
+#[test]
+fn a_large_edit_is_shown_whole_when_it_is_asked_about() {
+    let item = json!({ "type": "fileChange", "id": "e", "changes": [
+        { "path": "/new", "kind": { "type": "add" }, "diff": "x\n".repeat(100_000) } ] });
+    let events = feed(
+        &mut Translator::new("t"),
+        &[
+            ("item/started", json!({ "item": item })),
+            ("item/fileChange/requestApproval", json!({ "itemId": "e" })),
+        ],
+    );
+    let ask = asks(&events)[0];
+    let AskKind::Edit { files, .. } = &ask.what else {
+        panic!("{ask:?}");
+    };
+    assert!(ask.can_allow);
+    assert_eq!(files[0].hunks.as_ref().unwrap()[0].lines.len(), 100_000);
+}
+
+/// Cut off or nested too deep: Codex still waits for an answer, so the id must be found.
+#[test]
+fn a_request_that_cannot_be_read_still_has_its_id() {
+    let deep = format!("{}{}", "[".repeat(300), "]".repeat(300));
+    let line = |id: &str| format!(r#"{{"method":"m/request",{id}"params":{{"x":{deep}}}}}"#);
+    let unreadable = |id| Incoming::Unreadable(id);
+    let seven = || RequestId::Number(7);
+    assert_eq!(
+        parse_line(line(r#""id":7,"#).as_bytes()),
+        unreadable(seven())
+    );
+    let text = RequestId::Text("a".into());
+    assert_eq!(
+        parse_line(line(r#""id":"a","#).as_bytes()),
+        unreadable(text)
+    );
+    assert_eq!(parse_line(line("").as_bytes()), Incoming::Ignored);
+    let cut = &line(r#""id":7,"#)[..60];
+    assert_eq!(unread_request(cut.as_bytes()), Some(seven()));
+    assert_eq!(unread_request(br#"{"id":7,"result":{"x":"#), None);
+}
+
+/// Must a damaged copy of a message we route still be routed? Yes if what says where it belongs
+/// is unharmed.
+fn still_belongs(before: &Value, after: &Value) -> bool {
+    let method = before["method"].as_str().unwrap_or_default();
+    let mut needed = vec!["/method", "/id", "/params/threadId"];
+    if method.contains("request") {
+        needed.push("/params/itemId");
+    }
+    if method.ends_with("elta") {
+        needed.extend(["/params/itemId", "/params/delta"]);
+    }
+    if method == "serverRequest/resolved" {
+        needed.push("/params/requestId");
+    }
+    let usage = method != "thread/tokenUsage/updated" || after["params"]["tokenUsage"].is_object();
+    usage && (needed.iter()).all(|path| before.pointer(path) == after.pointer(path))
+}
+
 /// Every message of every recording, damaged in many ways: nothing may panic, and a message whose
 /// ids survive is still understood.
 #[test]
@@ -496,6 +695,7 @@ fn broken_messages_are_never_fatal() {
         (seed % below.max(1) as u64) as usize
     };
     let mut translator = Translator::new("t");
+    let mut router = Router::default();
     let mut out = VecDeque::new();
     let mut understood = 0;
     for name in [
@@ -507,9 +707,12 @@ fn broken_messages_are_never_fatal() {
         "models-limits",
     ] {
         for message in received(name) {
+            let message = sorted(message);
             let line = message.to_string();
+            let ours = router.route(parse(&message)).is_some();
             for _ in 0..20 {
                 let mut bytes = line.clone().into_bytes();
+                let mut must = false;
                 match random(3) {
                     0 => bytes.truncate(random(bytes.len())),
                     1 => {
@@ -519,15 +722,21 @@ fn broken_messages_are_never_fatal() {
                     _ => {
                         let mut changed = message.clone();
                         damage(&mut changed, &mut random);
+                        must = ours && still_belongs(&message, &changed);
                         bytes = changed.to_string().into_bytes();
                     }
                 }
-                if let Some(routed) = routed(parse_line(&bytes)) {
+                let routed = router.route(parse_line(&bytes));
+                assert!(
+                    !must || routed.is_some(),
+                    "lost: {}",
+                    String::from_utf8_lossy(&bytes)
+                );
+                if let Some(routed) = routed {
                     understood += 1;
                     translator.push(routed, &mut out);
                 }
                 out.clear();
-                translator.take_leftovers();
             }
         }
     }
@@ -549,6 +758,20 @@ fn broken_messages_are_never_fatal() {
     }
     let deep = "[".repeat(100_000);
     assert_eq!(parse_line(deep.as_bytes()), Incoming::Ignored);
+}
+
+/// The same message with its keys in alphabetical order. Built with the UI, `serde_json` keeps the
+/// recording's order; without this the same seed would damage other bytes than in a daemon-only build.
+fn sorted(value: Value) -> Value {
+    match value {
+        Value::Object(fields) => {
+            let mut fields: Vec<_> = fields.into_iter().collect();
+            fields.sort_by(|a, b| a.0.cmp(&b.0));
+            Value::Object(fields.into_iter().map(|(k, v)| (k, sorted(v))).collect())
+        }
+        Value::Array(entries) => Value::Array(entries.into_iter().map(sorted).collect()),
+        other => other,
+    }
 }
 
 /// Replaces one value somewhere in `value` with one of another type.
@@ -582,16 +805,31 @@ fn damage(value: &mut Value, random: &mut impl FnMut(usize) -> usize) {
 
 #[test]
 fn the_end_of_a_turn_survives_fields_we_cannot_read() {
-    let turn = json!({ "id": "x", "status": "failed", "durationMs": "soon", "error": 1 });
-    let message = json!({ "method": "turn/completed",
-        "params": { "threadId": "t", "turnId": 4, "turn": turn, "new": {} } });
-    let Some(routed) = routed(parse(&message)) else {
-        panic!("lost");
+    let failed =
+        |id: Value| json!({ "id": id, "status": "failed", "durationMs": "soon", "error": 1 });
+    let ends = |started: Value, turn: Value| {
+        let events = feed(
+            &mut Translator::new("t"),
+            &[
+                ("turn/started", json!({ "turn": { "id": started } })),
+                (
+                    "turn/completed",
+                    json!({ "turnId": 4, "turn": turn, "new": {} }),
+                ),
+            ],
+        );
+        match events.last() {
+            Some(Event::TurnEnd { end, .. }) => Some(end.clone()),
+            _ => None,
+        }
     };
-    let Message::Event(ThreadEvent::TurnCompleted(turn)) = routed.message else {
-        panic!("{routed:?}");
-    };
-    assert_eq!((turn.status, turn.error), (Status::Failed, None));
+    let is_failed = |end| matches!(end, Some(TurnEnd::Failed(_)));
+    assert!(is_failed(ends(json!("x"), failed(json!("x")))));
+    assert!(is_failed(ends(json!("x"), failed(json!({ "new": "x" })))));
+    assert!(is_failed(ends(json!(1), failed(json!("x")))));
+    assert!(ends(json!("x"), json!(["x"])).is_some());
+    // An older turn's end is still not the running one's.
+    assert_eq!(ends(json!("x"), failed(json!("w"))), None);
 }
 
 /// Our requests against the pinned schema: no unknown field, no missing one.
@@ -667,6 +905,29 @@ fn an_opened_thread_tells_its_real_access() {
     let luna = |access| ("gpt-6-luna".to_owned(), Some(access));
     assert_eq!(opened("approvals-edit"), [luna(Access::Auto)]);
     assert_eq!(opened("fork"), [luna(Access::Aside)]);
+}
+
+#[test]
+fn a_wider_sandbox_is_not_the_access_we_name() {
+    for name in ["approvals-edit", "fork"] {
+        let messages = received(name);
+        let opened = (messages.iter())
+            .map(|m| &m["result"])
+            .find(|r| r["sandbox"].is_object())
+            .unwrap();
+        let access = |path: &str, value: Value| {
+            let mut changed = opened.clone();
+            *changed.pointer_mut(path).expect(path) = value;
+            Opened::parse(&changed).unwrap().access
+        };
+        assert!(access("/runtimeWorkspaceRoots", json!([])).is_some());
+        assert_eq!(access("/runtimeWorkspaceRoots", json!(["/"])), None);
+        assert_eq!(access("/sandbox/networkAccess", json!(true)), None);
+        assert_eq!(access("/sandbox/networkAccess", json!("enabled")), None);
+        if name == "approvals-edit" {
+            assert_eq!(access("/sandbox/writableRoots", json!(["/home"])), None);
+        }
+    }
 }
 
 /// The full check is `dev/scripts/tools/codex-fixtures.py --check`.

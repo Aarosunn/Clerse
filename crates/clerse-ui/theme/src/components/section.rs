@@ -6,12 +6,11 @@ use std::rc::Rc;
 
 use gpui::{
     App, CursorStyle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
+    RenderOnce, SharedString, Styled, Window, canvas, div, px,
 };
 
 use super::name_field::{NAME_FIELD_PAD, text_width};
 use super::*;
-use crate::icons::{Icon, icon};
 use crate::motion;
 use crate::shapes;
 
@@ -48,8 +47,6 @@ pub enum SectionHit {
     Edge(HitZone),
     /// Gutter `i` of [`SectionFrame::gutters`]: shares the room between two tiles.
     Gutter(usize),
-    /// The dash at the right of the tab row: folds the section to its tab, or unfolds it.
-    Fold,
 }
 
 type SectionHandler = Rc<dyn Fn(SectionHit, &MouseDownEvent, &mut Window, &mut App)>;
@@ -64,7 +61,6 @@ pub struct SectionFrame {
     state: SectionState,
     size: (f32, f32),
     gutters: Vec<GutterSpec>,
-    folded: bool,
     dim: bool,
     on_down: Option<SectionHandler>,
     field: Option<(NameField, f32)>,
@@ -80,7 +76,6 @@ pub fn section_frame(
         state,
         size,
         gutters: vec![],
-        folded: false,
         dim: false,
         on_down: None,
         field: None,
@@ -90,13 +85,6 @@ pub fn section_frame(
 impl SectionFrame {
     pub fn gutters(mut self, g: Vec<GutterSpec>) -> Self {
         self.gutters = g;
-        self
-    }
-
-    /// Folded to its tab (UX page `.psection.sfolded`): no edges or gutters, and its fold button
-    /// says it unfolds.
-    pub fn folded(mut self, on: bool) -> Self {
-        self.folded = on;
         self
     }
 
@@ -166,40 +154,6 @@ fn fit_title(
         .truncate_line(title.clone(), px(room * k), "…", &mut vec![run]);
     let w = measure(&cut);
     (cut, w)
-}
-
-/// The fold button (UX page `.smin`): a dash, 16 px in from the right edge in the tab row.
-fn fold_button(folded: bool, on: &SectionHandler) -> impl IntoElement {
-    const GROUP: &str = "clerse-section-fold";
-    let on = on.clone();
-    let label = if folded {
-        "Unfold the section"
-    } else {
-        "Fold the section to its tab"
-    };
-    div()
-        .id("section-fold")
-        .debug_selector(|| "section-fold".into())
-        .absolute()
-        .right(u(SECTION_FOLD_RIGHT))
-        .top(u(-SECTION_FOLD_TOP))
-        .size(u(SECTION_FOLD_SIZE))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(u(SECTION_FOLD_RADIUS))
-        .group(GROUP)
-        .cursor_pointer()
-        .hover(|s| s.bg(color(SECTION_FOLD_HOVER_BG)))
-        .tooltip(text_tip(label))
-        .on_mouse_down(MouseButton::Left, move |e, w, cx| {
-            cx.stop_propagation();
-            on(SectionHit::Fold, e, w, cx)
-        })
-        .child(
-            icon(Icon::Minus, u(SECTION_FOLD_ICON), color(SECTION_FOLD))
-                .group_hover(GROUP, |s| s.text_color(color(SECTION_FOLD_HOVER))),
-        )
 }
 
 fn gutter(i: usize, (r, beside): GutterSpec, on: &SectionHandler) -> impl IntoElement {
@@ -312,21 +266,16 @@ impl RenderOnce for SectionFrame {
                     press(SectionHit::Title, e, w, cx)
                 },
             );
-            out = out.child(fold_button(self.folded, &on));
-            if !self.folded {
-                let edge = on.clone();
-                let edges = resize_handles(&HandleSpec::SECTION, w, h, move |z, e, w, cx| {
-                    edge(SectionHit::Edge(z), e, w, cx)
-                });
-                out = out
-                    .children(
-                        (edges.into_iter())
-                            .map(|(z, e)| e.debug_selector(move || format!("section-{z:?}"))),
-                    )
-                    .children(
-                        (self.gutters.into_iter().enumerate()).map(|(i, g)| gutter(i, g, &on)),
-                    );
-            }
+            let edge = on.clone();
+            let edges = resize_handles(&HandleSpec::SECTION, w, h, move |z, e, w, cx| {
+                edge(SectionHit::Edge(z), e, w, cx)
+            });
+            out = out
+                .children(
+                    (edges.into_iter())
+                        .map(|(z, e)| e.debug_selector(move || format!("section-{z:?}"))),
+                )
+                .children((self.gutters.into_iter().enumerate()).map(|(i, g)| gutter(i, g, &on)));
         }
         out.child(head)
     }

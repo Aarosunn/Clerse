@@ -21,6 +21,11 @@ pub struct Scene {
     pub links: Vec<Link>,
     /// The one window with the solid tab and full composer.
     pub selected: Option<WinId>,
+    /// The colour is at a Views window of the selected chat ([`ViewsWin::sel`]), not at the
+    /// selected window: its tab and send button are grey.
+    ///
+    /// [`ViewsWin::sel`]: crate::canvas::views_window::ViewsWin::sel
+    pub views_lit: bool,
     /// Canvas zoom, percent.
     pub zoom_percent: u32,
     /// Pending approvals badge on the rail.
@@ -119,11 +124,11 @@ pub struct Tiled {
     pub state: clerse_theme::components::SectionState,
     /// The room between its tiles, each a handle.
     pub gutters: Vec<crate::canvas::section::Gutter>,
-    /// Its Views window, when it has one (`views_window`).
-    pub views: Option<crate::canvas::views_window::ViewsWin>,
-    /// Folded to its tab: a strip with no tiles, edges or gutters.
-    pub folded: bool,
-    /// Where a held tile or chat would land: the see-through landing box.
+    /// Its Views windows (`views_window`).
+    pub views: Vec<crate::canvas::views_window::ViewsWin>,
+    /// Its minimised Views windows, a round symbol each (`views_window::symbol_rect`).
+    pub symbols: Vec<crate::canvas::views_window::Symbol>,
+    /// Where a held tile or card would land: the see-through landing box.
     pub mark: Option<Rect>,
 }
 
@@ -167,6 +172,9 @@ pub struct Win {
     pub dimmed: bool,
     /// A window of a chat other than the selected one: recoloured to clay.
     pub clay: bool,
+    /// A View card opened from the window that is selected now: its head is a quiet brick. Whose
+    /// card it is stands in `meta` when that is not simply its section's chat.
+    pub own: bool,
     /// The body starts scrolled to its end (a thread shown mid-conversation).
     pub scroll_end: bool,
     /// The selected View (the one clicked last): its tab is drawn a step lighter. The chat

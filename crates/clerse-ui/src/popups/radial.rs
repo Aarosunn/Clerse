@@ -102,6 +102,7 @@ pub(crate) fn fan_allowed(side: Side, expanded: bool, folded: bool, popup_here: 
 pub(crate) fn fan_badges(
     model: &Model,
     win_of_node: &HashMap<NodeId, WinId>,
+    sections: &[crate::canvas::section::Drawn],
     scene: &Scene,
     win: WinId,
     side: Side,
@@ -113,7 +114,7 @@ pub(crate) fn fan_badges(
                 crate::btw::window_asides(&model.nodes, win_of_node, &model.asides, win).len();
             let chat = root_of(&model.nodes, win as NodeId) == win as NodeId;
             let views = if chat {
-                crate::viewer::collection(model, win_of_node, win).len()
+                crate::viewer::collection(model, win_of_node, sections, win).len()
             } else {
                 0
             };
@@ -457,7 +458,7 @@ impl Workbench {
             });
             h
         };
-        let badges = fan_badges(&l.model, &l.win_of_node, &self.scene, id, side);
+        let badges = fan_badges(&l.model, &l.win_of_node, &l.sections, &self.scene, id, side);
         match side {
             Side::Left => {
                 vec![
@@ -741,15 +742,15 @@ mod tests {
     /// R-C4: the chat's Views badge counts what its Views list shows, not a branch's Views
     /// (artifact `ringDefs`: `!v.branch`); a branch's fan counts none.
     #[test]
-    fn the_views_badge_counts_the_chats_own_views_only() {
+    fn the_views_badge_counts_what_the_chats_list_shows() {
         let (mut m, wins) = badge_model();
         let s = crate::fixtures::load("canvas-1").expect("fixture");
-        let left = |m: &Model, w| fan_badges(m, &wins, &s, w, Side::Left);
+        let left = |m: &Model, w| fan_badges(m, &wins, &[], &s, w, Side::Left);
         assert_eq!(left(&m, 1), [None, None], "nothing yet");
         m.views = vec![a_view(5, 3)];
-        assert_eq!(left(&m, 1)[0], None, "a branch's View is not the chat's");
+        assert_eq!(left(&m, 1)[0], Some((1, false)), "a branch's View too");
         m.views.push(a_view(6, 2));
-        assert_eq!(left(&m, 1)[0], Some((1, false)));
+        assert_eq!(left(&m, 1)[0], Some((2, false)));
         assert_eq!(left(&m, 3)[0], None, "a branch's fan counts no Views");
         m.asides = vec![aside(1), aside(2)];
         assert_eq!(left(&m, 1)[1], Some((2, false)), "the window's btws");
@@ -766,7 +767,7 @@ mod tests {
             panic!("canvas-1 has three windows")
         };
         s.links = vec![link(a, b), link(b, c)];
-        let right = |s: &Scene, w| fan_badges(&m, &wins, s, w, Side::Right);
+        let right = |s: &Scene, w| fan_badges(&m, &wins, &[], s, w, Side::Right);
         assert_eq!(right(&s, a), [None, Some((2, false))]);
         assert_eq!(right(&s, c), [None, None], "no children");
         s.windows.iter_mut().find(|w| w.id == c).unwrap().status = TabStatus::Waiting;

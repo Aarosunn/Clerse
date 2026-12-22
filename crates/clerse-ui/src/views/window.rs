@@ -1,12 +1,12 @@
-//! A chat's Views window on the canvas (UX page `.vpanel`, `foldViews`, `vpmenu`, Add > View):
-//! its tab's + menu, fold and rename, drawn over the section frame. What it shows is derived
+//! A chat's Views windows on the canvas (UX page `.vpanel`, `winMin`, `vpmenu`, Add > View):
+//! their tabs, + menu, minimise, close and rename, drawn over the section frame. What it shows is derived
 //! (`canvas::views_window`); what it changes is stored with the chat's section (`canvas.set`,
 //! one undo step each) or made as Views (`view.create`). Impls on the workbench.
 
 use std::rc::Rc;
 
-use clerse_protocol::{NodeId, SectionLayout};
-use clerse_theme::components::{self as ui, ViewsWinHit};
+use clerse_protocol::{NodeId, SectionLayout, ViewId, ViewState, ViewsWindowId};
+use clerse_theme::components::{self as ui, ViewsTone, ViewsWinHit};
 use clerse_theme::tokens::u;
 use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window, div};
 
@@ -15,21 +15,25 @@ use crate::app::workbench::{FieldAt, Workbench};
 use crate::canvas::drag;
 use crate::canvas::relax::Mover;
 use crate::canvas::scene::Rect;
-use crate::canvas::views_window::{self, ViewsWin};
-use crate::chat::live::{Live, unix_ms};
+use crate::canvas::section;
+use crate::canvas::views_window::{self, Selected, Symbol, ViewsWin};
+use crate::chat::live::Live;
 use crate::derive::TitleKey;
 
 /// What a press on a Views window's tab does.
-pub type ViewsPress = Rc<dyn Fn(NodeId, ViewsWinHit, &mut Window, &mut App)>;
+pub type ViewsPress = Rc<dyn Fn(WinKey, ViewsWinHit, &mut Window, &mut App)>;
+
+/// A Views window: its chat and its own id.
+pub type WinKey = (NodeId, ViewsWindowId);
 
 /// The workbench's parts of the Views windows drawn this frame: the press handler, and the one
 /// window that has its rename field or + menu open.
 pub struct Parts {
     pub on: ViewsPress,
-    pub field: Option<(NodeId, ui::NameField)>,
+    pub field: Option<(WinKey, ui::NameField)>,
     /// The rename field of a chat's section tab, and the room it has (design px).
     pub section_field: Option<(NodeId, ui::NameField, f32)>,
-    pub menu: Option<(NodeId, AnyElement)>,
+    pub menu: Option<(WinKey, AnyElement)>,
 }
 
 /// The + menu's rows (UX `.vp-menu`): the View types a Views window takes.
@@ -39,38 +43,33 @@ pub const MENU: [(&str, &str); 3] = [
     ("File", "text or code"),
 ];
 
-/// How long the window stays lit when Add > View finds it there (`flashEl(vpanel, 900)`).
-pub const FLASH_MS: i64 = clerse_theme::motion::FLASH_TOOL_MS as i64;
-
 /// Views window `v` of a section whose box is `section`, positioned in that box.
 /// `accent`: true when this section is the selected chat's section (UX `.psection.csel`).
 pub fn element(v: &ViewsWin, section: Rect, accent: bool, parts: &mut Parts) -> AnyElement {
-    let chat = v.chat;
+    let key = (v.chat, v.id);
     let (field, menu) = (
-        parts.field.take_if(|(c, _)| *c == chat).map(|p| p.1),
-        parts.menu.take_if(|(c, _)| *c == chat).map(|p| p.1),
+        parts.field.take_if(|(k, _)| *k == key).map(|p| p.1),
+        parts.menu.take_if(|(k, _)| *k == key).map(|p| p.1),
     );
     let tab = v.tab();
     let on = parts.on.clone();
     let (w, h) = (v.frame.w, v.frame.h + tab.h);
+    let tone = match (v.sel, accent) {
+        (true, _) => ViewsTone::Selected,
+        (false, true) => ViewsTone::Rest,
+        (false, false) => ViewsTone::Dim,
+    };
     let el = ui::views_window(
+        views_window::window_id(v.chat, v.place()),
         v.label(),
         (w, h),
-        v.folded,
-        (v.drop, v.flash, accent),
-        field,
-        menu,
-        Rc::new(move |hit, w, cx| on(chat, hit, w, cx)),
-    );
-    let landing = v.landing.map(|r| {
-        div()
-            .absolute()
-            .left(u(r.x - tab.x))
-            .top(u(r.y - tab.y))
-            .w(u(r.w))
-            .h(u(r.h))
-            .child(ui::landing_box())
-    });
+        tone,
+        move |hit, w, cx| on(key, hit, w, cx),
+    )
+    .drop(v.drop)
+    .tabs(stack_tabs(v))
+    .field(field)
+    .menu(menu);
     let opacity = if v.held {
         clerse_theme::tokens::VIEWS_WIN_HELD_OPACITY
     } else {
@@ -83,8 +82,109 @@ pub fn element(v: &ViewsWin, section: Rect, accent: bool, parts: &mut Parts) -> 
         .w(u(w))
         .h(u(h))
         .child(div().size_full().opacity(opacity).child(el))
-        .children(landing)
         .into_any_element()
+}
+
+fn stack_tabs(v: &ViewsWin) -> Vec<ui::ViewsTab> {
+    (v.tabs.iter())
+        .map(|t| ui::ViewsTab {
+            id: t.id,
+            label: t.label.clone().into(),
+            shown: t.id == v.id,
+            own: t.own,
+        })
+        .collect()
+}
+
+/// Views window `v` drawn `size` large on its way into or out of its symbol: nothing in it
+/// answers.
+pub fn ghost(v: &ViewsWin, size: (f32, f32)) -> AnyElement {
+    let id = views_window::window_id(v.chat, v.place());
+    ui::views_window(id, v.label(), size, ViewsTone::Rest, |_, _, _| {})
+        .tabs(stack_tabs(v))
+        .into_any_element()
+}
+
+/// The symbols of a section's minimised Views windows, positioned in the section's box, which is
+/// `size` as drawn now.
+pub fn symbols(
+    of: &[Symbol],
+    size: (f32, f32),
+    accent: bool,
+    on: &ViewsPress,
+) -> impl Iterator<Item = AnyElement> {
+    let at = Rect {
+        x: 0.,
+        y: 0.,
+        w: size.0,
+        h: size.1,
+    };
+    (of.iter().enumerate()).map(move |(i, m)| {
+        let r = views_window::symbol_rect(at, i, of.len());
+        let (key, on) = ((m.chat, m.id), on.clone());
+        let tip = ui::symbol_tip(&m.name, m.cards);
+        div()
+            .absolute()
+            .left(u(r.x))
+            .top(u(r.y))
+            .child(
+                ui::views_symbol(views_window::window_id(m.chat, m.id), tip, move |w, cx| {
+                    on(key, ViewsWinHit::Back, w, cx)
+                })
+                .own(m.own)
+                .dim(!accent),
+            )
+            .into_any_element()
+    })
+}
+
+/// The Views window that holds card `view` in its chat's section as drawn.
+pub(crate) fn window_of(l: &Live, view: ViewId) -> Option<WinKey> {
+    (l.sections.iter()).find_map(|s| {
+        let w = views_window::of_card(&s.layout, view)?;
+        Some((s.layout.root, w.id))
+    })
+}
+
+/// [`window_of`] when that window cannot be seen: minimised, or behind another tab.
+pub(crate) fn unseen(l: &Live, view: ViewId) -> Option<WinKey> {
+    window_of(l, view).filter(|(chat, id)| {
+        (l.sections.iter())
+            .find(|s| s.layout.root == *chat)
+            .is_some_and(|s| !views_window::shown(&s.layout, &s.open, *id))
+    })
+}
+
+/// The window of card `view` comes back and shows it, should it be minimised or behind another
+/// tab. No undo step: nothing was moved.
+pub(crate) fn reveal(l: &mut Live, view: ViewId) {
+    if let Some((chat, id)) = unseen(l, view) {
+        arrange(l, chat, |s| views_window::minimise(s, id, false), None);
+    }
+}
+
+/// The cards of Views window `(chat, id)`, the minimised and hidden ones too.
+fn cards_of(l: &Live, (chat, id): WinKey) -> Vec<ViewId> {
+    let Some(s) = l.sections.iter().find(|s| s.layout.root == chat) else {
+        return vec![];
+    };
+    let held = views_window::find(&s.layout, id).map_or(&[][..], |w| &w.cards);
+    let all = s.open.views.iter().chain(&s.open.resting);
+    all.filter(|v| held.contains(v)).copied().collect()
+}
+
+/// The name of Views window `(chat, id)`.
+fn name_of(l: &Live, (chat, id): WinKey) -> Option<String> {
+    let s = l.sections.iter().find(|s| s.layout.root == chat)?;
+    views_window::find(&s.layout, id).map(views_window::name)
+}
+
+/// "its 3 cards", "its card".
+fn its_cards(n: usize) -> String {
+    match n {
+        1 => "its card".into(),
+        n => format!("its {n} cards"),
+    }
 }
 
 /// Store `change` of chat `chat`'s section as drawn, pushing its neighbours if it grew, in one
@@ -111,7 +211,7 @@ pub(crate) fn arrange(
     let calls = match label {
         Some(label) => drag::arrange(&mut l.model, &l.sections, &was, now, mover, label),
         None => {
-            let mut new = crate::canvas::section::pushed(&l.sections, Some(&now), Some(mover));
+            let mut new = section::pushed(&l.sections, Some(&now), Some(mover));
             new.push(now);
             let drawn: Vec<SectionLayout> = l.sections.iter().map(|s| s.layout.clone()).collect();
             l.model.arrange(&drawn, &new, None)
@@ -122,35 +222,48 @@ pub(crate) fn arrange(
     true
 }
 
-/// The Views window of chat `root` takes the name `name` (a rename field closed), undoable.
-pub(crate) fn rename(l: &mut Live, root: NodeId, name: String) {
+/// [`arrange`] for a change of the Views windows that brings a tile or takes one: the section is
+/// settled with it.
+pub(crate) fn change(
+    l: &mut Live,
+    chat: NodeId,
+    change: impl FnOnce(&mut SectionLayout),
+    label: &str,
+) {
+    let Some(d) = l.sections.iter().find(|s| s.layout.root == chat).cloned() else {
+        return;
+    };
+    let settled = |s: &mut SectionLayout| {
+        change(s);
+        *s = section::settle(s, &d.home, &d.open);
+    };
+    arrange(l, chat, settled, Some(label));
+}
+
+/// Views window `id` of chat `root` takes the name `name` (a rename field closed), undoable.
+pub(crate) fn rename(l: &mut Live, root: NodeId, id: ViewsWindowId, name: String) {
     let name: String = name.chars().filter(|c| !c.is_control()).take(80).collect();
     arrange(
         l,
         root,
-        |s| s.views_name = name,
+        |s| {
+            if let Some(w) = s.windows.iter_mut().find(|w| w.id == id) {
+                w.name = name;
+            }
+        },
         Some("rename the Views window"),
     );
-}
-
-/// The fold step's undo label (`foldViews`).
-fn fold_label(on: bool) -> &'static str {
-    if on {
-        "fold the Views window"
-    } else {
-        "unfold the Views window"
-    }
 }
 
 impl Workbench {
     /// This frame's [`Parts`].
     pub(crate) fn views_parts(&self, cx: &mut Context<Self>) -> Parts {
         let this = cx.entity().downgrade();
-        let on: ViewsPress = Rc::new(move |chat, hit, w, cx| {
-            this.update(cx, |t, cx| t.views_hit(chat, hit, w, cx)).ok();
+        let on: ViewsPress = Rc::new(move |key, hit, w, cx| {
+            this.update(cx, |t, cx| t.views_hit(key, hit, w, cx)).ok();
         });
         let field = self.renaming.as_ref().and_then(|f| match f.key {
-            TitleKey::ViewsWindow(chat) => Some((chat, f.field("views-win-rename", cx))),
+            TitleKey::ViewsWindow(chat, id) => Some(((chat, id), f.field("views-win-rename", cx))),
             _ => None,
         });
         let section_field = (self.renaming.as_ref()).and_then(|f| {
@@ -162,7 +275,7 @@ impl Workbench {
             let room = section.rect.w - ui::SECTION_NAME_KEEP;
             Some((chat, f.field("section-rename", cx), room))
         });
-        let menu = self.views_menu.map(|chat| {
+        let menu = self.views_menu.map(|key| {
             let rows = (MENU.iter())
                 .map(|(l, r)| ui::popover_row(*l).right(*r))
                 .collect();
@@ -172,7 +285,7 @@ impl Workbench {
                 .below()
                 .width(clerse_theme::tokens::VIEWS_WIN_MENU_W)
                 .on_pick(move |i, w, cx| {
-                    pick.update(cx, |t, cx| t.views_menu_pick(chat, i, w, cx))
+                    pick.update(cx, |t, cx| t.views_menu_pick(key, i, w, cx))
                         .ok();
                 })
                 .on_dismiss(move |_, cx| {
@@ -182,7 +295,7 @@ impl Workbench {
                     })
                     .ok();
                 });
-            (chat, pop.into_any_element())
+            (key, pop.into_any_element())
         });
         Parts {
             on,
@@ -192,58 +305,199 @@ impl Workbench {
         }
     }
 
-    /// A press on chat `chat`'s Views window tab.
+    /// A press on the tab of Views window `key`.
     pub(crate) fn views_hit(
         &mut self,
-        chat: NodeId,
+        key: WinKey,
         hit: ViewsWinHit,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match hit {
             ViewsWinHit::Add => {
+                self.select_views(key, cx);
                 self.views_menu = match self.views_menu {
-                    Some(c) if c == chat => None,
-                    _ => Some(chat),
+                    Some(k) if k == key => None,
+                    _ => Some(key),
                 };
                 cx.notify();
             }
-            ViewsWinHit::Fold => {
-                self.views_menu = None;
-                if let Some(l) = self.live_mut() {
-                    let on = !(l.sections.iter())
-                        .any(|s| s.layout.root == chat && s.layout.views_folded);
-                    arrange(l, chat, |s| s.views_folded = on, Some(fold_label(on)));
-                    cx.notify();
-                }
-            }
-            ViewsWinHit::Rename => self.start_views_rename(chat, window, cx),
+            ViewsWinHit::Minimise => self.minimise_views(key, cx),
+            ViewsWinHit::Close => self.close_views(key, cx),
+            ViewsWinHit::Rename => self.start_views_rename(key, window, cx),
             ViewsWinHit::Hold(at) => {
                 self.views_menu = None;
-                self.start_views_hold(chat, at);
+                self.select_views(key, cx);
+                self.start_views_hold(key.0, key.1, at);
             }
+            ViewsWinHit::Show(id) => self.show_views((key.0, id), cx),
+            ViewsWinHit::CloseTab(id) => self.close_views((key.0, id), cx),
+            ViewsWinHit::RenameTab(id) => self.start_views_rename((key.0, id), window, cx),
+            ViewsWinHit::Back => self.bring_back_views(key, cx),
         }
     }
 
-    /// A double-click on chat `chat`'s Views window tab: its name becomes a selected field.
-    fn start_views_rename(&mut self, chat: NodeId, window: &mut Window, cx: &mut Context<Self>) {
-        self.finish_rename(None, window, cx);
-        let id = views_window::window_id(chat);
-        let Some(name) = self.scene.sections.iter().find_map(|s| {
-            let v = s.tiled.as_ref()?.views.as_ref()?;
-            (v.chat == chat).then(|| v.name.clone())
-        }) else {
-            return;
-        };
-        let key = TitleKey::ViewsWindow(chat);
-        self.open_rename(Rename::named(id, &name), key, name, window, cx);
+    /// Views window `key` takes the colour from its chat's window, and is the one used last. In
+    /// another chat's section that chat is selected first.
+    pub(crate) fn select_views(&mut self, key: WinKey, cx: &mut Context<Self>) {
+        self.select_views_with(key, |_| {}, cx);
     }
 
-    /// Row `i` of chat `chat`'s + menu: a new View of that type tiles into its Views window
-    /// (a folded window opens first). A new note takes the keyboard.
+    /// [`Self::select_views`], its section changed by `change` in the same write.
+    fn select_views_with(
+        &mut self,
+        (chat, id): WinKey,
+        change: impl FnOnce(&mut SectionLayout),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let here = (l.model.live_selected()).and_then(|n| l.model.root_of(n));
+        if here != Some(chat)
+            && let Some(n) = l.model.chat_newest(chat)
+        {
+            l.model.select(Some(n));
+        }
+        let over = (l.model.selected).and_then(|n| l.win_of_node.get(&n).copied());
+        l.ui.views_sel = Some(Selected { chat, id, over });
+        let used = |s: &mut SectionLayout| {
+            change(s);
+            views_window::touch(s, id);
+        };
+        arrange(l, chat, used, None);
+        // A hold that starts with this press stores the section as it is drawn: that knows too.
+        if let Some(d) = l.sections.iter_mut().find(|s| s.layout.root == chat) {
+            views_window::touch(&mut d.layout, id);
+        }
+        l.dirty = true;
+        cx.notify();
+    }
+
+    /// The selected chat's or branch's window has the colour again.
+    pub(crate) fn unselect_views(&mut self, cx: &mut Context<Self>) {
+        if let Some(l) = self.live_mut()
+            && l.ui.views_sel.take().is_some()
+        {
+            l.dirty = true;
+            cx.notify();
+        }
+    }
+
+    /// A click on the tab of window `key` in its stack: it shows, and nothing else moves. No undo
+    /// step.
+    fn show_views(&mut self, key: WinKey, cx: &mut Context<Self>) {
+        self.views_menu = None;
+        self.select_views_with(key, |s| views_window::show(s, key.1), cx);
+    }
+
+    /// The dash: window `key` goes to its symbol with its cards.
+    fn minimise_views(&mut self, key: WinKey, cx: &mut Context<Self>) {
+        self.views_menu = None;
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let Some(name) = name_of(l, key) else {
+            return;
+        };
+        let n = cards_of(l, key).len();
+        let away = |s: &mut SectionLayout| views_window::minimise(s, key.1, true);
+        change(l, key.0, away, &format!("minimise {name}"));
+        let with = if n > 0 {
+            format!(" with {}", its_cards(n))
+        } else {
+            String::new()
+        };
+        l.model.status = format!(
+            "{name} minimised{with}: the round symbol at the section's top right brings it back"
+        );
+        cx.notify();
+    }
+
+    /// A click on the symbol of window `key`: it is back in its place, and selected.
+    fn bring_back_views(&mut self, key: WinKey, cx: &mut Context<Self>) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let Some(name) = name_of(l, key) else {
+            return;
+        };
+        let back = |s: &mut SectionLayout| views_window::minimise(s, key.1, false);
+        change(l, key.0, back, &format!("bring back {name}"));
+        self.light_views(key);
+        if let Some(l) = self.live_mut() {
+            l.model.status = format!("{name} is back");
+        }
+        cx.notify();
+    }
+
+    /// The x: window `key` closes and its cards with it, one undo step.
+    fn close_views(&mut self, key: WinKey, cx: &mut Context<Self>) {
+        self.views_menu = None;
+        self.flush_note_saves(cx);
+        let (chat, id) = key;
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let (Some(name), Some(d)) = (
+            name_of(l, key),
+            l.sections.iter().find(|s| s.layout.root == chat).cloned(),
+        ) else {
+            return;
+        };
+        let cards = cards_of(l, key);
+        let mut open = d.open.clone();
+        open.views.retain(|v| !cards.contains(v));
+        open.resting.retain(|v| !cards.contains(v));
+        let mut now = d.layout.clone();
+        views_window::close(&mut now, id);
+        let now = section::settle(&now, &d.home, &open);
+        let (undo, redo) = (cards.iter())
+            .filter_map(|v| crate::viewer::state_step(&l.model, *v, ViewState::Closed))
+            .unzip();
+        let mover = Mover {
+            section: d.id,
+            dir: None,
+        };
+        let mut new = section::pushed(&l.sections, Some(&now), Some(mover));
+        new.push(now);
+        let drawn: Vec<SectionLayout> = l.sections.iter().map(|s| s.layout.clone()).collect();
+        let label = format!("close {name}");
+        let calls = (l.model).arrange_views(&drawn, &new, &label, undo, redo);
+        if !calls.is_empty() {
+            let with = match cards.len() {
+                0 => String::new(),
+                n => format!(" with {}", its_cards(n)),
+            };
+            l.model.status = format!("{name} closed{with} (u undoes)");
+        }
+        l.send_all(calls);
+        l.dirty = true;
+        cx.notify();
+    }
+
+    /// A double-click on the tab of Views window `(chat, id)`: its name becomes a selected field.
+    fn start_views_rename(
+        &mut self,
+        (chat, id): WinKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_rename(None, window, cx);
+        let win = views_window::window_id(chat, id);
+        let name = self.live_ref().and_then(|l| name_of(l, (chat, id)));
+        let Some(name) = name else {
+            return;
+        };
+        let key = TitleKey::ViewsWindow(chat, id);
+        self.open_rename(Rename::named(win, &name), key, name, window, cx);
+    }
+
+    /// Row `i` of the + menu of Views window `(chat, id)`: a new View of that type tiles into it
+    /// (the window used last takes a new card). A new note takes the keyboard.
     pub(crate) fn views_menu_pick(
         &mut self,
-        chat: NodeId,
+        (chat, id): WinKey,
         i: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -253,48 +507,49 @@ impl Workbench {
             return;
         };
         if let Some(l) = self.live_mut() {
-            arrange(l, chat, |s| s.views_folded = false, None);
+            arrange(l, chat, |s| views_window::touch(s, id), None);
         }
         self.add_view(window, cx, move |m, _| {
             crate::viewer::window_view(m, chat, kind)
         });
     }
 
-    /// Add > View (UX `C.addView("view")`): the selected chat's section gets an empty Views
-    /// window; when it has one with cards already, that one unfolds and flashes instead.
+    /// Add > View (UX `C.addView("view")`): the selected chat's section gets one more Views
+    /// window, empty: a tab in the one used last, if one is open. It takes the colour.
     pub(crate) fn add_views_window(&mut self, cx: &mut Context<Self>) {
         let Some(l) = self.live_mut() else {
             return;
         };
-        let Some(chat) = (l.model.live_selected()).map(|n| crate::viewer::root(&l.model, n)) else {
+        let Some(chat) = (l.model.live_selected()).and_then(|n| l.model.root_of(n)) else {
             l.model.status = "View: select a chat first".into();
             l.dirty = true;
             return cx.notify();
         };
-        let Some(d) = l.sections.iter().find(|s| s.layout.root == chat) else {
+        let Some(open) = (l.sections.iter())
+            .find(|s| s.layout.root == chat)
+            .map(|s| s.open.clone())
+        else {
             return;
         };
-        if d.open.views || d.layout.views_open {
-            arrange(l, chat, |s| s.views_folded = false, None);
-            l.ui.views_flash = Some((chat, unix_ms() + FLASH_MS));
-            l.dirty = true;
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(FLASH_MS as u64 + 20))
-                    .await;
-                this.update(cx, |t, cx| {
-                    if let Some(l) = t.live_mut() {
-                        l.ui.views_flash = None;
-                        l.dirty = true;
-                    }
-                    cx.notify();
-                })
-                .ok();
-            })
-            .detach();
-        } else {
-            arrange(l, chat, |s| s.views_open = true, Some("add a Views window"));
+        let mut made = None;
+        change(
+            l,
+            chat,
+            |s| made = Some(views_window::add(s, &open)),
+            crate::state::ADD_VIEWS_WINDOW,
+        );
+        if let Some(id) = made {
+            self.light_views((chat, id));
         }
         cx.notify();
+    }
+
+    /// Window `key`, just changed and used last already, takes the colour.
+    fn light_views(&mut self, (chat, id): WinKey) {
+        if let Some(l) = self.live_mut() {
+            let over = (l.model.selected).and_then(|n| l.win_of_node.get(&n).copied());
+            l.ui.views_sel = Some(Selected { chat, id, over });
+            l.dirty = true;
+        }
     }
 }

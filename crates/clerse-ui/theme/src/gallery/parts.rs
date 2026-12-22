@@ -49,6 +49,22 @@ fn section_demo(r: R) -> Div {
         .child(at((r.0 + r.2 / 2., r.1 + 12., r.2 / 2. - 14., r.3 - 26.)).child(landing_box()))
 }
 
+/// Three Views windows that share a place: the second shows, the third holds cards of the
+/// selected window.
+fn views_stack_demo() -> impl IntoElement {
+    let tab = |id, label: &'static str, shown, own| ViewsTab {
+        id,
+        label: label.into(),
+        shown,
+        own,
+    };
+    views_window(2, "", (400., 110.), ViewsTone::Rest, |_, _, _| {}).tabs(vec![
+        tab(1, "Views \u{b7} 2", false, false),
+        tab(2, "Refs \u{b7} 3", true, false),
+        tab(3, "Views 3 \u{b7} 1", false, true),
+    ])
+}
+
 /// A Views list in the left popup shell on a chat at `chat` (design px).
 fn left_popup_demo(chat: R) -> Div {
     let c = Bounds::new(point(chat.0, chat.1), size(chat.2, chat.3));
@@ -577,7 +593,7 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((40., 1026., 480., 130.)).child(
             Composer::full(
                 text(TYPE_BODY, TEXT_PLACEHOLDER).child("Agents are read only for now"),
-                FullComposer {
+                FullComposer { quiet: false,
                     busy: false,
                     status: None,
                     branch: "agent".into(),
@@ -592,26 +608,26 @@ pub(super) fn parts_page() -> impl IntoElement {
         ))
         .child(at((40., 640., 300., 16.)).child(caption("section: tab, tile, handles")))
         .child(section_demo((40., 704., 300., 170.)))
-        .child(at((1430., 730., 160., 16.)).child(caption("Views window, folded")))
+        .child(at((1430., 730., 160., 16.)).child(caption("Views window")))
         .child(at((1430., 756., 160., 130.)).child(views_window(
+            1,
             "Views \u{b7} 2",
             (160., 130.),
-            false,
-            (false, false, true),
-            None,
-            None,
-            std::rc::Rc::new(|_, _, _| {}),
+            ViewsTone::Selected,
+            |_, _, _| {},
         )))
         .child(at((1446., 800., 60., 70.)).child(landing_box()))
-        .child(at((1430., 900., 160., 48.)).child(views_window(
-            "Views \u{b7} 2",
-            (160., 48.),
-            true,
-            (false, false, true),
-            None,
-            None,
-            std::rc::Rc::new(|_, _, _| {}),
-        )))
+        .child(at((40., 1180., 260., 16.)).child(caption("Views windows in one place; symbols")))
+        .child(at((40., 1206., 400., 110.)).child(views_stack_demo()))
+        .child(at((480., 1240., 24., 24.)).child(
+            views_symbol(1, symbol_tip("Views 4", 3), |_, _| {}).own(true),
+        ))
+        .child(at((511., 1240., 24., 24.)).child(
+            views_symbol(2, symbol_tip("Refs", 1), |_, _| {}),
+        ))
+        .child(at((542., 1240., 24., 24.)).child(
+            views_symbol(3, symbol_tip("Views 5", 2), |_, _| {}).dim(true),
+        ))
         .child(at((1100., 950., 200., 16.)).child(caption("minimap folded: Map")))
         .child(at((1300., 947., 76., 22.)).child(minimap_header(true).w_full()))
         .child(at((1100., 730., 440., 16.)).child(caption("image view (.tv-img checkerboard + .tv-bar)")))

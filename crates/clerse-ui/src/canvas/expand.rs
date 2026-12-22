@@ -207,6 +207,7 @@ impl Workbench {
             sample_data: self.scene.sample_data,
             focus: self.scene.focus,
             expanded: self.scene.expanded,
+            views_lit: self.scene.views_lit,
         })
     }
 

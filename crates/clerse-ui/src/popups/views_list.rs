@@ -155,7 +155,10 @@ impl Workbench {
                     .model
                     .index_of(win as i64)
                     .is_some_and(|i| l.model.nodes[i].parent_id.is_some());
-                (viewer::collection(&l.model, &l.win_of_node, win), branch)
+                (
+                    viewer::collection(&l.model, &l.win_of_node, &l.sections, win),
+                    branch,
+                )
             }
             None => (self.views.fixture.clone().unwrap_or_default(), false),
         }
@@ -180,8 +183,8 @@ impl Workbench {
         let rows = rows
             .into_iter()
             .map(|r| ui::ViewsRow {
+                state: r.says().into(),
                 name: r.name.into(),
-                state: viewer::state_word(r.state),
                 lit: r.state == ViewState::Open,
                 dim: r.state == ViewState::Closed,
             })
@@ -254,6 +257,7 @@ impl Workbench {
         };
         let calls = viewer::set_state(&mut l.model, v, ViewState::Open, "open view");
         l.send_all(calls);
+        crate::views::window::reveal(l, v);
         l.ui.view_sel = Some(v);
         l.dirty = true;
         self.flash_window(FlashAt::Window(viewer::view_win(v)), FLASH_MS, cx);

@@ -218,9 +218,8 @@ pub(super) fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
 pub(super) enum Tiles {
     Plain,
     Waiting,
-    Folded,
+    Column,
     Drag,
-    Chat,
     Views,
 }
 
@@ -305,13 +304,11 @@ pub(super) fn canvas_tiles(variant: Tiles) -> Scene {
     );
     let size = (440., 520.);
     let mut first = crate::canvas::section::Home::new(size, true).layout(1, (-360., 100.));
-    first.folded = variant == Tiles::Folded;
-    // The part a shot is about on screen: the right end (the chat's landing box) or the left
-    // (the waiting section's tab and dot). Folded fits in full at 62% zoom.
+    // The part a shot is about on screen: the right end (the Views window) or the left (the
+    // waiting section's tab and dot, the chat's column).
     first.x += match variant {
-        Tiles::Chat | Tiles::Views => -400.,
-        Tiles::Waiting => 120.,
-        Tiles::Folded => 420.,
+        Tiles::Views => -400.,
+        Tiles::Waiting | Tiles::Column => 120.,
         _ => 0.,
     };
     let saved = clerse_protocol::CanvasLayout {
@@ -374,41 +371,36 @@ pub(super) fn canvas_tiles(variant: Tiles) -> Scene {
     let d = crate::derive::derive(&m, &ui, NOW);
     let s = &d.sections[0];
     let solved = crate::canvas::section::solve(&s.layout, &s.open);
+    use crate::canvas::landing::{self, Target};
     use crate::canvas::section::{Held, SectionDrop};
+    use clerse_protocol::{SectionTile, TileSide};
+    let at = (solved.chat.x + 60., solved.chat.y + solved.chat.h / 2.);
+    let drop = |t| {
+        landing::drop_at(s, landing::Held::Tile(t), at)
+            .expect("a move")
+            .1
+    };
     ui.section_drop = match variant {
         Tiles::Drag => {
-            let t = clerse_protocol::SectionTile::Branch(7);
-            let (chat, own) = (solved.chat, solved.tile(t).expect("branch 7 is a tile"));
-            let at = (chat.x + 60., chat.y + chat.h / 2.);
-            let (_, mark) = crate::canvas::section::tile_drop(s, t, at).expect("a move");
-            let by = (at.0 - own.x - 120., at.1 - own.y - 20.);
+            let t = SectionTile::Branch(7);
+            let own = solved.tile(t).expect("branch 7 is a tile");
             Some(SectionDrop {
                 root: 1,
-                held: Held::Tile(7, by),
-                mark: Some(mark),
+                held: Held::Tile(7, (at.0 - own.x - 120., at.1 - own.y - 20.)),
+                mark: drop(t),
             })
         }
-        Tiles::Views => {
-            let at = (solved.chat.x + 60., solved.chat.y + solved.chat.h / 2.);
-            let t = clerse_protocol::SectionTile::Views;
-            let (_, mark) = crate::canvas::section::tile_drop(s, t, at).expect("a move");
-            Some(SectionDrop {
-                root: 1,
-                held: Held::Views,
-                mark: Some(mark),
-            })
-        }
-        Tiles::Chat => {
-            let f = s.frame();
-            let at = (f.x + f.w - 200., f.y + 300.);
-            let (_, mark) = crate::canvas::section::chat_drop(s, at).expect("a flip");
-            Some(SectionDrop {
-                root: 1,
-                held: Held::Chat,
-                mark: Some(mark),
-            })
-        }
+        Tiles::Views => Some(SectionDrop {
+            root: 1,
+            held: Held::Views(1),
+            mark: drop(SectionTile::Views(1)),
+        }),
         _ => None,
     };
+    if variant == Tiles::Column {
+        let under = Target::Beside(SectionTile::Chat, TileSide::Bottom);
+        let held = landing::Held::Tile(SectionTile::Branch(5));
+        ui.section_hold = landing::preview(s, held, under).map(|(s, _)| s);
+    }
     crate::derive::derive(&m, &ui, NOW).scene
 }

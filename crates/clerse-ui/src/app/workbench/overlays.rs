@@ -86,6 +86,7 @@ impl Workbench {
                 rects: &rects,
                 look: &shown.look,
                 frames: &shown.frames,
+                flying: &shown.flying,
                 screen: c,
                 stream: lit,
                 stage: self.stage_fade.value(self.now_ms()),

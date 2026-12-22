@@ -256,6 +256,10 @@ impl Workbench {
         if last.is_some() {
             self.cursor_shown = false;
         }
+        // A chat's or branch's window takes the colour back from a Views window.
+        if crate::viewer::view_of_win(id).is_none() {
+            self.unselect_views(cx);
+        }
         match &mut self.source {
             Source::Fixture { saved, .. } => {
                 if let Some(c) = last {
@@ -426,16 +430,11 @@ impl Workbench {
         {
             return cx.notify();
         }
-        // The empty workspace's "New chat" is no thread to park: it folds where it stands.
+        // The empty workspace's "New chat" is no thread to park.
         if let Toggle::Park(win) = &what
             && (*win).or(selected) == Some(crate::derive::EMPTY_WIN)
-            && let Some(s) = self.live_ref().and_then(|l| {
-                (l.sections.iter())
-                    .find(|s| s.layout.root == crate::derive::NO_CHAT)
-                    .cloned()
-            })
         {
-            return self.fold_section(s, cx);
+            return;
         }
         // In a section a branch folds onto its message's version switcher (M52).
         if let Toggle::Park(win) = &what
@@ -476,7 +475,7 @@ impl Workbench {
     pub(crate) fn win_event(&mut self, ev: WinEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev {
             WinEvent::Select(id) => {
-                self.pick_view(id);
+                self.pick_view(id, cx);
                 self.click_window(id, None, cx)
             }
             WinEvent::Message(id, i) => self.click_window(id, Some(i), cx),
@@ -507,9 +506,14 @@ impl Workbench {
             WinEvent::VersionGrab(id, i, at) => self.grab_count(id, i, at, cx),
             WinEvent::MessageGrab(id, i, at) => self.grab_version(id, i, at, cx),
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
-            WinEvent::Grab(id, at, n) => self.grab_card(id, at, n),
+            WinEvent::Grab(id, at, n) => {
+                self.pick_view(id, cx);
+                self.grab_card(id, at, n)
+            }
             WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at),
-            WinEvent::TabHold(id, at) => self.start_tab_hold(id, at),
+            WinEvent::TabHold(id, at) => {
+                self.start_hold(id, clerse_theme::components::HitZone::Head, at)
+            }
             WinEvent::ResetSize(id) => self.reset_size(id, cx),
             WinEvent::Minimise(id) => self.minimise(id, cx),
             WinEvent::Rename(id) => {
@@ -592,6 +596,9 @@ impl Workbench {
             let (calls, view) = crate::viewer::open_progress(&l.model, node);
             l.ui.view_sel = view.or(l.ui.view_sel);
             l.send_all(calls);
+            if let Some(v) = view {
+                crate::views::window::reveal(l, v);
+            }
             l.dirty = true;
             return cx.notify();
         }
@@ -600,6 +607,9 @@ impl Workbench {
                 let (calls, view) = crate::viewer::open_progress(&l.model, node);
                 l.ui.view_sel = view.or(l.ui.view_sel);
                 l.send_all(calls);
+                if let Some(v) = view {
+                    crate::views::window::reveal(l, v);
+                }
                 l.dirty = true;
                 return cx.notify();
             }

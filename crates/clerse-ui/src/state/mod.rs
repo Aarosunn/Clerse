@@ -302,6 +302,9 @@ pub struct Model {
     /// image string there arrived that way, so while it is unchanged each is still the string
     /// the image cache decoded (`viewer::ImageCache`).
     pub views_rev: u64,
+    /// Per undone "add a Views window" (its undo entry): what opens the cards again that closed
+    /// with the window, for its redo.
+    pub(super) closed_with: HashMap<u64, Vec<Call>>,
     /// Plans by the node they are stored at: `plan.get` of each thread tip that used a Task tool
     /// (on load), then `plan_updated`. Read them with `plan_at` (nearest ancestor, as the daemon).
     pub plans: HashMap<NodeId, Vec<PlanTask>>,
@@ -457,6 +460,7 @@ impl Model {
             asides: vec![],
             views: vec![],
             views_rev: 0,
+            closed_with: HashMap::new(),
             plans: HashMap::new(),
             layout: None,
             answered: vec![],
@@ -783,7 +787,7 @@ mod about;
 mod agents;
 pub use about::{DESCRIPTION_MAX, edited};
 mod chats;
-pub(crate) use chats::chat_root;
+pub(crate) use chats::{ADD_VIEWS_WINDOW, chat_root};
 mod daemon;
 mod keys;
 mod nav;

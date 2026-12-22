@@ -105,6 +105,8 @@ pub struct FullComposer {
     pub effort: SharedString,
     /// A turn of this chat is running: the send button is a stop square.
     pub busy: bool,
+    /// The colour is at a Views window: the send button is grey (UX `data-sel="view"`).
+    pub quiet: bool,
     /// Status line on the mode-tag row (live data: "streaming…", errors). `true` = error.
     pub status: Option<(SharedString, bool)>,
 }
@@ -293,16 +295,21 @@ const SEND_PRESS_SCALE: f32 = 0.9;
 
 /// The full composer's send: brick, with a chunky cream arrow (owner's preview). The compact
 /// ones in unselected windows stay grey so only the window you are in has a coloured button.
-fn send_button_full(busy: bool) -> Div {
+fn send_button_full(busy: bool, quiet: bool) -> Div {
+    let (fill, ink) = if quiet {
+        (SEND_QUIET, SEND_QUIET_INK)
+    } else {
+        (BRICK, CREAM)
+    };
     let mark = if busy {
         // The stop square: the same brick button, a filled cream square for the arrow.
         div()
             .size(u(11.))
             .rounded(u(2.5))
-            .bg(color(CREAM))
+            .bg(color(ink))
             .into_any_element()
     } else {
-        icon(Icon::ArrowUpBold, u(17.), color(CREAM)).into_any_element()
+        icon(Icon::ArrowUpBold, u(17.), color(ink)).into_any_element()
     };
     div()
         .size(u(34.))
@@ -311,7 +318,7 @@ fn send_button_full(busy: bool) -> Div {
         .items_center()
         .justify_center()
         .rounded(u(11.))
-        .bg(color(BRICK))
+        .bg(color(fill))
         .child(mark)
 }
 
@@ -650,7 +657,7 @@ impl RenderOnce for Composer {
             .child(meter)
             .into_any_element();
         let send = pressable(
-            send_button_full(st.busy),
+            send_button_full(st.busy, st.quiet),
             if st.busy {
                 "composer-stop"
             } else {
@@ -662,7 +669,7 @@ impl RenderOnce for Composer {
                 ComposerHit::Send
             },
             &on,
-            |s| s.bg(color(SEND_HOVER)),
+            |s| s.bg(color(if st.quiet { SEND_QUIET } else { SEND_HOVER })),
         );
         let typing = st.mode.as_ref() == "insert";
         let ctx_open = matches!(&self.menu, Some((ComposerMenu::Context, _, _)));

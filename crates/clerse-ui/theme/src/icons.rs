@@ -153,6 +153,8 @@ icons! {
 
     // Add > View on the rail (UX page `data-k="view"`: a window with a header and a split).
     ViewWindow => "view-window",
+    // A minimised Views window's symbol (UX page `.vsym`: a filled window with its folder tab).
+    ViewsWindow => "views-window",
 }
 
 impl Icon {

@@ -16,7 +16,15 @@ pub struct FilePatch {
 }
 
 pub(super) fn file_patches(changes: &[FileChange]) -> Vec<FilePatch> {
-    let mut left = MAX_PATCH_BYTES;
+    patches_within(MAX_PATCH_BYTES, changes)
+}
+
+/// Whatever their size: the user decides on them.
+pub(super) fn asked_patches(changes: &[FileChange]) -> Vec<FilePatch> {
+    patches_within(usize::MAX, changes)
+}
+
+fn patches_within(mut left: usize, changes: &[FileChange]) -> Vec<FilePatch> {
     (changes.iter())
         .map(|change| {
             let fits = change.diff.len() <= left;

@@ -84,9 +84,9 @@ fn section_of(
 }
 
 /// V7 (UX `C.addView("view")`): View opens an empty Views window in the selected chat's
-/// section (one undo step); a second View finds it there and flashes it, no new window.
+/// section, and a second one as a tab beside it (one undo step each).
 #[gpui::test]
-fn the_view_row_opens_an_empty_views_window_and_a_second_flashes_it(cx: &mut TestAppContext) {
+fn each_view_row_opens_one_more_empty_views_window(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
     open_drawer(cx);
@@ -96,15 +96,18 @@ fn the_view_row_opens_an_empty_views_window_and_a_second_flashes_it(cx: &mut Tes
     assert!(matches!(&calls[..], [Call::CanvasSet { .. }]), "{calls:?}");
     assert!(!wb.read_with(cx, |t, _| t.add_open), "picking closes it");
     assert!(drawn(cx, "views-win"), "the empty window shows");
-    assert!(section_of(&wb, cx).views_open);
+    assert!(section_of(&wb, cx).windows[0].empty);
     open_drawer(cx);
     click_on(cx, "add-row-1");
-    assert!(sent(&wb, cx).is_empty(), "no second window");
-    let flash = wb.read_with(cx, |t, _| t.live_ref().unwrap().ui.views_flash);
-    assert_eq!(flash.map(|f| f.0), Some(1), "the chat's window is lit");
+    let two = section_of(&wb, cx);
+    assert_eq!(two.windows.iter().filter(|w| w.empty).count(), 2);
+    assert_eq!(two.stacks[0].tabs, [1, 2], "a tab in the window used last");
+    assert_eq!(two.stacks[0].shown, 2);
+    assert!(drawn(cx, "views-tab-1") && drawn(cx, "views-tab-2"));
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
     let calls = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
     assert!(
-        matches!(&calls[..], [Call::CanvasSet { layout, .. }] if !layout.sections[0].views_open),
+        matches!(&calls[..], [Call::CanvasSet { layout, .. }] if layout.sections[0].windows.iter().all(|w| !w.empty)),
         "undo shuts it: {calls:?}"
     );
 }
@@ -138,13 +141,16 @@ fn the_views_window_plus_makes_a_linked_note_that_tiles_in_and_takes_the_keys(
         "the menu shuts"
     );
     view_answer(&wb, cx, a_view(3, item.clone()));
-    assert!(sent(&wb, cx).is_empty(), "no place is saved: it tiles");
+    // It tiles: the View gets no place, the section keeps it in its window.
+    let calls = sent(&wb, cx);
+    let kept = |c: &Call| matches!(c, Call::CanvasSet { layout, .. } if layout.sections[0].windows[0].cards == [3]);
+    assert!(calls.iter().all(kept), "{calls:?}");
     let win = wb.read_with(cx, |t, _| {
         let s = t
             .scene
             .sections
             .iter()
-            .find_map(|s| s.tiled.as_ref()?.views.clone());
+            .find_map(|s| s.tiled.as_ref()?.views.first().cloned());
         s.unwrap()
     });
     let r = rect_of(&wb, cx, crate::viewer::view_win(3));

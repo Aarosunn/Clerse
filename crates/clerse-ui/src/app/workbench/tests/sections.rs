@@ -375,55 +375,12 @@ fn screen(wb: &Entity<Workbench>, cx: &mut VisualTestContext, (x, y): (f32, f32)
     })
 }
 
-/// C32: the dash folds the section to a 56 px strip with no tiles; stored with the layout in one
-/// undo step; `u` unfolds it.
+/// The section itself has no fold and no minimise (v0.2.0): its tab row is its title only.
 #[gpui::test]
-fn the_dash_folds_the_section_to_its_tab_and_u_unfolds_it(cx: &mut TestAppContext) {
-    let (wb, cx) = open_small(cx);
-    let before = frame(&wb, cx);
-    let dash = bounds(cx, "section-fold").center();
-    drag(cx, dash, point(px(0.), px(0.)));
-    let saved = stored(&sent(&wb, cx));
-    assert_eq!(saved.len(), 1);
-    assert!(saved[0][0].folded, "stored folded");
-    assert_eq!(
-        saved[0][0].h,
-        f64::from(before.h),
-        "it keeps the height it unfolds to"
-    );
-    let now = frame(&wb, cx);
-    assert_eq!(
-        (now.x, now.y, now.w, now.h),
-        (before.x, before.y, before.w, 56.)
-    );
-    wb.read_with(cx, |t, _| {
-        assert!(t.scene.windows.iter().all(|w| w.id != 1), "the chat hides");
-        assert_eq!(
-            t.live_ref().unwrap().model.status,
-            "Section folded to its tab: the dash unfolds it"
-        );
-    });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    wb.read_with(cx, |t, _| {
-        let s = t.scene.sections.iter().find(|s| s.tiled.is_some()).unwrap();
-        assert!(
-            s.tiled.as_ref().unwrap().folded,
-            "drawn folded: no edges or gutters"
-        );
-    });
-    let undo = wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        l.dirty = true;
-        l.model.undo()
-    });
-    assert!(!stored(&undo)[0][0].folded);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    assert_eq!(frame(&wb, cx), before);
-    wb.read_with(cx, |t, _| {
-        assert_eq!(t.live_ref().unwrap().model.status, "undid fold the section")
-    });
+fn the_section_has_no_fold_button(cx: &mut TestAppContext) {
+    let (_wb, cx) = open_small(cx);
+    bounds(cx, "section-Right");
+    assert!(cx.debug_bounds("section-fold").is_none());
 }
 
 /// C34: a branch tile dragged by its head past 6 px shows the landing box; dropped on the
@@ -498,52 +455,25 @@ fn a_tile_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppContext) {
     });
 }
 
-/// C35: the chat's tab dragged past the section's middle dims the chat and shows its box at the
-/// other end; the release flips the section, one save, undo "move the chat".
+/// The chat is the section's anchor, top left: its tab, dragged past the section's middle, moves
+/// the whole section, and the chat stays left of its branch.
 #[gpui::test]
-fn the_chat_tab_dragged_past_the_middle_moves_the_chat_to_the_other_end(cx: &mut TestAppContext) {
+fn the_chat_tab_moves_the_section_and_never_the_chat_within_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
     with_branches(&wb, cx, &[3]);
     let (chat, branch) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
-    let f = frame(&wb, cx);
-    let m = Modifiers::default();
     let tab = bounds(cx, "win-tab-frame-1").center();
-    let to = screen(&wb, cx, (f.x + f.w - 40., f.y + f.h / 2.));
-    cx.simulate_mouse_move(tab, None, m);
-    cx.simulate_mouse_down(tab, MouseButton::Left, m);
-    cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
-    cx.run_until_parked();
-    wb.read_with(cx, |t, _| {
-        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
-        assert!(w.dimmed, "the chat dims while its box shows");
-    });
-    let mark = bounds(cx, "landing-box");
-    let want = screen(&wb, cx, (f.x + f.w - section::PAD as f32 - chat.w, chat.y));
-    assert!(
-        (mark.origin.x - want.x).abs() < px(1.),
-        "{mark:?} vs {want:?}"
-    );
-    cx.simulate_mouse_up(to, MouseButton::Left, m);
-    cx.run_until_parked();
+    drag(cx, tab, point(px(200.), px(40.)));
     let saved = stored(&sent(&wb, cx));
     assert_eq!(saved.len(), 1);
-    assert!(saved[0][0].flipped);
     let (c2, b2) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
-    assert_eq!(
-        (b2.x, c2.x + c2.w),
-        (chat.x, branch.x + branch.w),
-        "the chat is right"
-    );
+    assert!(c2.x > chat.x + 100., "it moved: {chat:?} to {c2:?}");
+    assert_eq!(b2.x - c2.x, branch.x - chat.x);
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
-        assert!(
-            l.model.status.contains("to the right"),
-            "{}",
-            l.model.status
-        );
         l.dirty = true;
         l.model.undo();
-        assert_eq!(l.model.status, "undid move the chat");
+        assert_eq!(l.model.status, "undid move section");
     });
 }
 
@@ -559,7 +489,8 @@ fn the_views_tab_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppCon
     let chat = rect_of(&wb, cx, 1);
     let views = |t: &Workbench| {
         let s = t.scene.sections.iter().find_map(|s| s.tiled.as_ref());
-        s.and_then(|s| s.views.clone()).expect("a Views window")
+        s.and_then(|s| s.views.first().cloned())
+            .expect("a Views window")
     };
     let m = Modifiers::default();
     let grab = bounds(cx, "views-win-tab").center();
@@ -602,39 +533,15 @@ fn the_views_tab_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppCon
         .copied()
         .collect();
     use clerse_protocol::SectionTile::{Branch, Views};
-    assert_eq!(leaves, [Views, Branch(3)]);
+    assert_eq!(leaves, [Views(1), Branch(3)]);
     wb.read_with(cx, |t, _| {
         assert!(!views(t).held && t.views_ghost().is_none(), "the hold ends");
         let l = t.live_ref().unwrap();
         assert!(l.ui.section_drop.is_none());
-        assert_eq!(l.model.status, "Views window moved (u undoes)");
+        assert_eq!(l.model.status, "Views moved (u undoes)");
         let m = &l.model;
         let next = m.undo.next(m.surface().unwrap(), true);
         assert_eq!(next.map(|e| e.label.as_str()), Some("move a tile"));
-    });
-}
-
-/// With its section folded, a branch tile is not on screen: `p` must neither dock it nor park it.
-#[gpui::test]
-fn p_on_a_branch_of_a_folded_section_does_nothing(cx: &mut TestAppContext) {
-    let (wb, cx) = open_small(cx);
-    with_branches(&wb, cx, &[3]);
-    wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        l.model.select(Some(3));
-        l.dirty = true;
-    });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    let dash = bounds(cx, "section-fold").center();
-    drag(cx, dash, point(px(0.), px(0.)));
-    sent(&wb, cx);
-    cx.simulate_keystrokes("p");
-    cx.run_until_parked();
-    let calls = sent(&wb, cx);
-    assert!(calls.is_empty(), "{calls:?}");
-    wb.read_with(cx, |t, _| {
-        assert!(t.live_ref().unwrap().ui.parked.is_empty());
     });
 }
 
@@ -746,13 +653,11 @@ fn open_new_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTest
     (wb, cx)
 }
 
-/// The "New chat" window moves by its head, resizes by its section's edge and folds by its `-`,
-/// like any chat (UX page). No node exists to store it under, so nothing is sent; the first
+/// The "New chat" window moves by its head, resizes by its section's edge, like any chat
+/// (UX page); there is nothing to minimise, so it has no `-`. No node exists to store it under, so nothing is sent; the first
 /// chat takes the box over.
 #[gpui::test]
-fn the_new_chat_window_moves_resizes_folds_and_hands_its_box_to_the_first_chat(
-    cx: &mut TestAppContext,
-) {
+fn the_new_chat_window_moves_resizes_and_hands_its_box_to_the_first_chat(cx: &mut TestAppContext) {
     let (wb, cx) = open_new_chat(cx);
     let start = frame(&wb, cx);
     let head = head_of(cx, EMPTY_WIN).origin + point(px(20.), px(8.));
@@ -762,14 +667,10 @@ fn the_new_chat_window_moves_resizes_folds_and_hands_its_box_to_the_first_chat(
     let edge = bounds(cx, "section-Right").center();
     drag(cx, edge, point(px(20.), px(0.)));
     let wide = frame(&wb, cx);
-    // A drag stores whole pixels.
-    assert_eq!((wide.w, wide.h), (moved.w + 50., moved.h.floor()));
-    let fold = bounds(cx, "win-min-frame-0").center();
-    drag(cx, fold, point(px(0.), px(0.)));
-    assert_eq!(frame(&wb, cx).h, 56., "folded to its tab");
-    let dash = bounds(cx, "section-fold").center();
-    drag(cx, dash, point(px(0.), px(0.)));
-    assert_eq!(frame(&wb, cx), wide, "unfolded where it was");
+    // The right edge leaves the height as it was.
+    assert_eq!((wide.w, wide.h), (moved.w + 50., moved.h));
+    assert!(cx.debug_bounds("win-min-frame-0").is_none(), "no dead -");
+    assert!(cx.debug_bounds("win-max-frame-0").is_some());
     let calls = sent(&wb, cx);
     assert!(stored(&calls).is_empty(), "nothing to store: {calls:?}");
 

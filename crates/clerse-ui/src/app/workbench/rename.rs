@@ -153,7 +153,9 @@ impl Workbench {
                     let calls = crate::viewer::add_item(&l.model, v, &t);
                     l.send_all(calls);
                 }
-                TitleKey::ViewsWindow(root) => crate::views::window::rename(l, root, t),
+                TitleKey::ViewsWindow(root, window) => {
+                    crate::views::window::rename(l, root, window, t)
+                }
                 TitleKey::Card(v) => {
                     let calls = crate::viewer::place::rename(&mut l.model, v, &t);
                     l.send_all(calls);

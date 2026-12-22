@@ -91,7 +91,7 @@ fn a_minimised_card_leaves_and_the_views_list_brings_it_back(cx: &mut TestAppCon
     // All minimised: the Views window goes with its last card.
     let window = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
-            (t.scene.sections.iter()).any(|s| s.tiled.as_ref().is_some_and(|t| t.views.is_some()))
+            (t.scene.sections.iter()).any(|s| s.tiled.as_ref().is_some_and(|t| !t.views.is_empty()))
         })
     };
     assert!(window(cx), "card 2 keeps the window");
@@ -114,7 +114,7 @@ fn a_double_click_on_a_cards_head_fills_the_views_window_and_back(cx: &mut TestA
             .scene
             .sections
             .iter()
-            .find_map(|s| s.tiled.as_ref()?.views.clone());
+            .find_map(|s| s.tiled.as_ref()?.views.first().cloned());
         crate::viewer::panel::room(s.unwrap().frame)
     });
     let dbl = |cx: &mut VisualTestContext, at: Point<Pixels>| {
@@ -531,16 +531,20 @@ fn a_view_tiles_in_its_section_and_a_free_one_dropped_on_it_rejoins(cx: &mut Tes
     let at = head_of(cx, v).center();
     let to = (f.x + 40. - free.x, f.y + 60. - free.y);
     drag(cx, at, point(px(to.0 * zoom), px(to.1 * zoom)));
+    // The section keeps the window it lands in (a new one: there was none), then it is a card.
     let calls = sent(&wb, cx);
     assert!(
         matches!(
             &calls[..],
-            [Call::ViewUpdate {
-                view_id: 1,
-                tile: true,
-                linked_id: Some(1),
-                ..
-            }]
+            [
+                Call::CanvasSet { .. },
+                Call::ViewUpdate {
+                    view_id: 1,
+                    tile: true,
+                    linked_id: Some(1),
+                    ..
+                }
+            ]
         ),
         "{calls:?}"
     );
@@ -556,11 +560,11 @@ fn a_view_tiles_in_its_section_and_a_free_one_dropped_on_it_rejoins(cx: &mut Tes
     assert_eq!(rect_of(&wb, cx, v), r);
 }
 
-/// V5, V6 (UX `foldViews`, the `.vpanel` tab's double-click): the Views window's `-` folds it
-/// to its tab (one `canvas.set`, undo "fold the Views window", `u` unfolds it); a double-click
-/// on its tab renames it, and the name is stored with the section.
+/// V5, V6 (UX `winMin`, the `.vpanel` tab's double-click): the Views window's `-` minimises it
+/// with its cards (one `canvas.set`, undo "minimise Views", `u` brings it back at its
+/// size); a double-click on its tab renames it, and the name is stored with the section.
 #[gpui::test]
-fn the_views_window_folds_with_undo_and_renames_from_its_tab(cx: &mut TestAppContext) {
+fn the_views_window_minimises_with_undo_and_renames_from_its_tab(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_views(cx);
     let stored = |calls: &[Call]| -> Vec<(bool, String)> {
         (calls.iter())
@@ -568,7 +572,7 @@ fn the_views_window_folds_with_undo_and_renames_from_its_tab(cx: &mut TestAppCon
                 Call::CanvasSet { layout, .. } => layout.sections.iter().find(|s| s.root == 1),
                 _ => None,
             })
-            .map(|s| (s.views_folded, s.views_name.clone()))
+            .map(|s| (s.windows[0].minimised, s.windows[0].name.clone()))
             .collect()
     };
     let win = |cx: &mut VisualTestContext| {
@@ -576,11 +580,12 @@ fn the_views_window_folds_with_undo_and_renames_from_its_tab(cx: &mut TestAppCon
             t.scene
                 .sections
                 .iter()
-                .find_map(|s| s.tiled.as_ref()?.views.clone())
+                .find_map(|s| s.tiled.as_ref()?.views.first().cloned())
         })
     };
     sent(&wb, cx);
-    click_on(cx, "views-win-fold");
+    let before = win(cx).unwrap();
+    click_on(cx, "views-win-min");
     let calls = sent(&wb, cx);
     assert_eq!(stored(&calls), [(true, String::new())], "{calls:?}");
     let label = wb.read_with(cx, |t, _| {
@@ -589,20 +594,23 @@ fn the_views_window_folds_with_undo_and_renames_from_its_tab(cx: &mut TestAppCon
             .next(m.surface().unwrap(), true)
             .map(|e| e.label.clone())
     });
-    assert_eq!(label.as_deref(), Some("fold the Views window"));
+    assert_eq!(label.as_deref(), Some("minimise Views"));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    assert!(win(cx).unwrap().folded, "drawn folded at once");
+    assert_eq!(win(cx), None, "gone at once");
     let card = crate::viewer::view_win(1);
     let drawn = wb.read_with(cx, |t, _| t.scene.windows.iter().any(|w| w.id == card));
-    assert!(!drawn, "a folded window draws no card");
+    assert!(!drawn, "a minimised window draws no card");
     cx.simulate_keystrokes("escape u");
     cx.run_until_parked();
     assert_eq!(
         stored(&sent(&wb, cx)),
         [(false, String::new())],
-        "u unfolds it"
+        "u brings it back"
     );
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(win(cx).map(|w| w.frame), Some(before.frame));
     // Rename from the tab.
     let tab = cx.debug_bounds("views-win-tab").expect("the tab").center();
     let m = Modifiers::default();

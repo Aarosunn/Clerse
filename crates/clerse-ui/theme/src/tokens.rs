@@ -68,23 +68,12 @@ pub const SECTION_BOX_DIM_A: u32 = 0x2F221E50;
 pub const SECTION_DOT_IDLE: u32 = 0x5A5450;
 pub const SECTION_DOT_WAITING: u32 = 0xD8A657;
 pub const GUTTER_BAR: u32 = 0x7A655B;
-/// The section's fold button (UX page `.smin`): its dash, and its fill and dash on hover.
-pub const SECTION_FOLD: u32 = 0xA9A7A2;
-pub const SECTION_FOLD_HOVER_BG: u32 = 0x2B2A29;
-pub const SECTION_FOLD_HOVER: u32 = 0xECEBE7;
 /// Where a dragged tile or chat would land (UX page `.bmark`): a see-through brick box,
 /// `rgba(224,112,90,.16)` filled, `rgba(224,112,90,.8)` lined 2 px, radius 12.
 pub const LANDING_FILL_A: u32 = 0xE0705A29;
 pub const LANDING_LINE_A: u32 = 0xE0705ACC;
 pub const LANDING_LINE_W: f32 = 2.;
 pub const LANDING_RADIUS: f32 = 12.;
-/// The fold button: 22 px square, radius 6, its dash 12 px; 16 px in from the section's right
-/// edge, 27 px above its top (in the tab row).
-pub const SECTION_FOLD_SIZE: f32 = 22.;
-pub const SECTION_FOLD_RADIUS: f32 = 6.;
-pub const SECTION_FOLD_ICON: f32 = 12.;
-pub const SECTION_FOLD_RIGHT: f32 = 16.;
-pub const SECTION_FOLD_TOP: f32 = 27.;
 /// A branch tiled in a section is a shade off its chat's [`WINDOW`].
 pub const BRANCH_WINDOW: u32 = 0x221D1C;
 /// Menu top bar and sidebar.
@@ -1138,17 +1127,64 @@ pub const VIEWS_WIN_BTN_HOVER_BG: u32 = 0x2B2A29;
 /// The tab's label (700 13 px cream).
 pub const VIEWS_WIN_LABEL: u32 = 0xF1E3C8;
 pub const TYPE_VIEWS_WIN_LABEL: f32 = 13.;
-/// The tab leaves this much room on its right for the two buttons.
-pub const VIEWS_WIN_TAB_KEEP: f32 = 66.;
+/// The tab, or the row of tabs, leaves this much room on its right for the three buttons.
+pub const VIEWS_WIN_TAB_KEEP: f32 = 92.;
+/// A stack's row of tabs (`.ag-tabs .tf-t`): resting tabs a step lower and darker than the shown
+/// one, which is the window's; in a section that is not selected the shown one is muted too.
+pub const STACK_TAB_H: f32 = 23.;
+pub const STACK_TAB_FILL: u32 = 0x262422;
+pub const STACK_TAB_TEXT: u32 = 0x8D8A85;
+pub const STACK_TAB_HOVER_FILL: u32 = 0x2F2C2A;
+pub const STACK_TAB_HOVER_TEXT: u32 = 0xC9C7C2;
+pub const STACK_TAB_DIM_FILL: u32 = 0x2F221E;
+pub const STACK_TAB_DIM_TEXT: u32 = 0x8F8076;
+pub const TYPE_STACK_TAB: f32 = 12.5;
+pub const STACK_TAB_MIN: f32 = 88.;
+pub const STACK_TAB_MAX: f32 = 190.;
+pub const STACK_TAB_SHOWN_MAX: f32 = 200.;
+/// The room right of a tab, which its tail takes: resting, and shown.
+pub const STACK_TAB_ROOM: f32 = 11.;
+pub const STACK_TAB_SHOWN_ROOM: f32 = 30.;
+/// The tail's length on the shown tab, and its scale on a resting one.
+pub const STACK_TAIL: f32 = 31.;
+pub const STACK_TAIL_REST: f32 = 0.7;
+/// The row's end that stays free, to drag the whole place by.
+pub const STACK_ROW_FREE: f32 = 22.;
+/// A tab's x (`.tf-x`).
+pub const STACK_X: f32 = 18.;
+pub const STACK_X_HOVER_BG: u32 = 0x45403D;
+/// A minimised window's round symbol (`.vsym`): from the section's right edge and above its top,
+/// the gap between two, its fill in a selected section and in another.
+pub const SYMBOL: f32 = 24.;
+pub const SYMBOL_RIGHT: f32 = 14.;
+pub const SYMBOL_ABOVE: f32 = 5.;
+pub const SYMBOL_GAP: f32 = 7.;
+pub const SYMBOL_FILL: u32 = 0xD9CDB8;
+pub const SYMBOL_FILL_DIM: u32 = 0x8C8375;
+pub const SYMBOL_INK: u32 = 0x2A201D;
+/// Its two rings under the pointer (cream) or while it holds cards of the selected window
+/// (brick): how far each reaches out.
+pub const SYMBOL_RING_IN: f32 = 2.;
+pub const SYMBOL_RING_OUT: f32 = 3.5;
+pub const SYMBOL_RING_BG: u32 = 0x171514;
+pub const SYMBOL_TIP_ABOVE: f32 = 8.;
+pub const TYPE_SYMBOL_TIP: f32 = 12.5;
+/// A card opened from the window that is selected (`.tview.own`), and whose a card is
+/// (`.tf-own`).
+pub const VIEW_CARD_OWN_TAB: u32 = 0x5A3029;
+pub const VIEW_CARD_OWN_TEXT: u32 = 0xF1E3C8;
+pub const VIEW_CARD_OWNER: u32 = 0x78766F;
+pub const VIEW_CARD_OWN_OWNER: u32 = 0xC9A79A;
+pub const TYPE_VIEW_CARD_OWNER: f32 = 11.;
+/// The send button while a Views window has the colour (`.play[data-sel="view"] .csend`).
+pub const SEND_QUIET: u32 = 0x3A3836;
+pub const SEND_QUIET_INK: u32 = 0xC9C7C2;
 /// A window lit after a jump to it (ux.html `.bflash`): a branch's fill, ring and body ring
 /// (brick 16 %, 30 %, 50 %), a View card's one patch (12 %).
 pub const FLASH_FILL: u32 = 0xB4473A29;
 pub const FLASH_RING: u32 = 0xB4473A4D;
 pub const FLASH_BODY_RING: u32 = 0xB4473A80;
 pub const FLASH_CARD: u32 = 0xB4473A1F;
-/// The flash when Add > View finds the window there (`bFlash`: brick 16% fill, 30% ring).
-pub const VIEWS_WIN_FLASH_FILL: u32 = 0xB4473A29;
-pub const VIEWS_WIN_FLASH_RING: u32 = 0xB4473A4D;
 /// The window's opacity while its tab is dragged to another side of the section (`.vpanel.pdrag`).
 pub const VIEWS_WIN_HELD_OPACITY: f32 = 0.5;
 /// Floating pill scrollbars outside a window's right and bottom edges (C38, `docs/artifact/ux.html`
