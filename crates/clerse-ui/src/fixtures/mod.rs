@@ -348,7 +348,7 @@ pub fn load(name: &str) -> Option<Scene> {
             };
             let main = s.selected;
             for w in s.windows.iter_mut().filter(|w| Some(w.id) == main) {
-                w.mode = Some(clerse_protocol::PermissionMode::Auto);
+                w.mode = Some((clerse_protocol::PermissionMode::Auto, Driver::Claude));
                 w.status = TabStatus::Idle(String::new());
             }
             s
@@ -872,7 +872,7 @@ fn canvas_look_full() -> Scene {
     let main = scene.selected;
     for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
         w.scroll_end = false;
-        w.mode = Some(clerse_protocol::PermissionMode::Auto);
+        w.mode = Some((clerse_protocol::PermissionMode::Auto, Driver::Claude));
         w.status = TabStatus::Idle(String::new());
         if let Body::Thread { items, .. } = &mut w.body {
             *items = vec![

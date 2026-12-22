@@ -727,7 +727,8 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
     assert!(sent_all(&wb, cx).contains(&Call::ChatGetMode { node_id: tip }));
     let mode_of = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
-            t.scene.windows.iter().find(|w| w.id == win).unwrap().mode
+            let mode = t.scene.windows.iter().find(|w| w.id == win).unwrap().mode;
+            mode.map(|(mode, _)| mode)
         })
     };
     assert_eq!(mode_of(&wb, cx), Some(P::Auto));
@@ -980,7 +981,8 @@ fn mode_and_clear_follow_the_head_the_daemons_answer_names(cx: &mut TestAppConte
     };
     let mode_of = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
-            t.scene.windows.iter().find(|w| w.id == 1).unwrap().mode
+            let mode = t.scene.windows.iter().find(|w| w.id == 1).unwrap().mode;
+            mode.map(|(mode, _)| mode)
         })
     };
     // The window is read by its tip; until the answer, the guess (the root, in Bypass) shows.

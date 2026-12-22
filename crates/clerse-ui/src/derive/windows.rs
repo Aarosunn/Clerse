@@ -477,7 +477,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             .find(|n| n.status == NodeStatus::Streaming)
             .map(|n| format_duration(ctx.now_ms - n.created_at)),
         // The empty project's placeholder has no daemon window to hold a mode.
-        mode: session_head.map(|h| model.permission_mode(h)),
+        mode: session_head.map(|h| (model.permission_mode(h), model.driver_of(h))),
         folded: false,
         stack: None,
         dimmed: false,

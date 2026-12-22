@@ -49,10 +49,10 @@ const NAME: &str = "codex";
 /// A model list longer than this many pages is cut.
 const MAX_PAGES: usize = 20;
 
-/// What the status of an MCP server can say that will not start by itself. No recording has a server
-/// that is off, so these are words that can mean nothing else; any other refuses the side question
-/// and names itself in the error.
-const STOPPED: [&str; 3] = ["disabled", "stopped", "notStarted"];
+/// What the status of an MCP server says when it is off. No recording has one that is, so these are
+/// words that can mean nothing else. Not `notStarted`: Codex can start a server at its first use.
+/// Any other refuses the side question and names itself in the error.
+const STOPPED: [&str; 2] = ["disabled", "stopped"];
 
 /// A message of one thread, or of a subagent it started (then `thread_id` is the subagent's).
 #[derive(Debug, Clone, PartialEq)]
@@ -377,7 +377,7 @@ impl Connection {
         };
         let mut asked = options.clone();
         if options.access == Access::Aside {
-            self.turn_servers_off(&mut asked).await?;
+            self.turn_tools_off(&mut asked).await?;
         }
         let (method, params) = open.request(&asked);
         let limits = &self.shared.link.limits;
@@ -437,9 +437,10 @@ impl Connection {
         Ok(take(&mut reply, "config"))
     }
 
-    /// Asks for a thread without the tools of MCP servers, the user's own and those of apps and
-    /// plugins. Whether that worked, [`Self::servers_on`] says.
-    async fn turn_servers_off(&self, options: &mut ThreadOptions) -> Result<(), Error> {
+    /// Asks for a thread without the tools that the sandbox does not hold: those of MCP servers (the
+    /// user's own and those of apps and plugins), the web search and the making of images. Whether
+    /// that worked, [`Self::servers_on`] says for the servers; for the other two nothing does.
+    async fn turn_tools_off(&self, options: &mut ThreadOptions) -> Result<(), Error> {
         let config = match self.config(options).await {
             Ok(config) => config,
             Err(e) if e.not_served() => Value::Null,
@@ -449,9 +450,17 @@ impl Connection {
         let off: Map<_, _> = servers
             .map(|(name, _)| (name.clone(), json!({ "enabled": false })))
             .collect();
-        let more = json!({ "apps": false, "plugins": false });
+        let features = json!({
+            "apps": false,
+            "plugins": false,
+            "image_generation": false,
+            "standalone_web_search": false,
+        });
         options.config.insert("mcp_servers".into(), off.into());
-        options.config.insert("features".into(), more);
+        options.config.insert("features".into(), features);
+        options
+            .config
+            .insert("web_search".into(), "disabled".into());
         Ok(())
     }
 
@@ -2007,6 +2016,7 @@ pub(super) mod tests {
             (json!({ "tools": {} }), true),
             (json!({ "tools": {}, "runtimeStatus": "disabled" }), true),
             (json!({ "tools": {}, "runtimeStatus": "starting" }), false),
+            (json!({ "tools": {}, "runtimeStatus": "notStarted" }), false),
             (json!({ "tools": {}, "runtimeStatus": { "new": 1 } }), false),
             (json!({ "tools": {}, "toolsError": "x" }), false),
             (json!({ "tools": { "a": {} } }), false),
