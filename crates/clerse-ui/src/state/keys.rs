@@ -564,8 +564,11 @@ impl Model {
         };
         // ponytail: multiSelect questions take one option; add toggling if claude
         // starts asking multi-select ones in practice.
-        self.answers
-            .insert(q.question.clone(), Value::String(q.options[i].0.clone()));
+        let said = match q.optional && i + 1 == count {
+            true => Value::Null,
+            false => Value::String(q.options[i].0.clone()),
+        };
+        self.answers.insert(q.question.clone(), said);
         self.option_cursor = 0;
         if self.answers.len() < qs.len() {
             return vec![]; // next question

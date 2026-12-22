@@ -47,8 +47,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::oneshot;
 
-#[allow(dead_code)] // Row D3 connects it to the turns.
-mod acp;
+pub(crate) mod acp;
 pub mod claude;
 pub mod codex;
 pub(crate) mod event;
@@ -65,17 +64,24 @@ pub(crate) fn capabilities(driver: Driver) -> Capabilities {
     match driver {
         Driver::Claude => claude::capabilities(),
         Driver::Codex => codex::capabilities(),
+        Driver::Antigravity => acp::capabilities(),
         Driver::Unknown => Capabilities::default(),
     }
 }
 
-/// The models a picker offers for it; empty: we know none by name (Codex says which ones each
-/// account has, `codex::shared`).
+/// The models a picker offers for it; empty: we know none by name (Codex and
+/// Antigravity say which ones each account has, `codex::shared` and `acp::shared`).
 pub(crate) fn models(driver: Driver) -> Vec<Model> {
     match driver {
         Driver::Claude => claude::models(),
-        Driver::Codex | Driver::Unknown => vec![],
+        Driver::Codex | Driver::Antigravity | Driver::Unknown => vec![],
     }
+}
+
+/// Does [`Origin::Fork`] open a copy? If not, it is the session itself that goes on, so only a turn
+/// that follows its last one may name it.
+pub(crate) fn copies_sessions(driver: Driver) -> bool {
+    driver != Driver::Antigravity
 }
 
 /// One conversation with a CLI, in a process of its own or in one it shares. It has exactly one
@@ -204,7 +210,7 @@ pub(crate) enum Purpose {
 pub(crate) enum Origin {
     New,
     /// A copy of a session, up to `at` if that is known. Never the session itself: two branches
-    /// would write into one transcript (ADR 0001 #2).
+    /// would write into one transcript (ADR 0001 #2). Except where [`copies_sessions`] says no.
     Fork {
         session_id: String,
         at: Option<String>,
@@ -239,6 +245,7 @@ pub(crate) fn fits(was: &Setup, wanted: &Setup) -> bool {
     match was.cli.driver {
         Driver::Claude => claude::ClaudeSession::fits(was, wanted),
         Driver::Codex => codex::CodexSession::fits(was, wanted),
+        Driver::Antigravity => acp::AcpSession::fits(was, wanted),
         Driver::Unknown => false,
     }
 }
@@ -251,6 +258,7 @@ pub(crate) struct NotSent;
 pub(crate) enum AnySession {
     Claude(Box<claude::ClaudeSession>),
     Codex(Box<codex::CodexSession>),
+    Acp(Box<acp::AcpSession>),
     #[cfg(test)]
     Script(script::ScriptSession),
 }
@@ -282,6 +290,7 @@ macro_rules! each {
         match $any {
             AnySession::Claude($s) => $call,
             AnySession::Codex($s) => $call,
+            AnySession::Acp($s) => $call,
             #[cfg(test)]
             AnySession::Script($s) => $call,
         }
@@ -301,7 +310,7 @@ impl AnySession {
                 let mut now = setup.clone();
                 // Before the look at all that counts: a change after this one is seen by either.
                 let held = folder::settings_held(app, &now.cwd);
-                if now.own_settings && !folder::still_used(app, &now.cwd) {
+                if now.own_settings && !folder::still_used(app, &now.cwd, Driver::Claude) {
                     // The user said yes and is waiting for this reply: it does not go on without them.
                     if matches!(now.purpose, Purpose::Chat { .. }) {
                         return Err(Gone {
@@ -321,6 +330,18 @@ impl AnySession {
             }
             Driver::Codex => (codex::CodexSession::open(app, setup, origin).await)
                 .map(|s| AnySession::Codex(Box::new(s))),
+            // A chat of its own may have written there since the message was let through.
+            Driver::Antigravity if !folder::still_used(app, &setup.cwd, Driver::Antigravity) => {
+                Err(Gone {
+                    reason: EndReason::CliError,
+                    message:
+                        "What Antigravity reads from this folder changed while it was starting, so \
+                              nothing was sent. Send again: you are asked about it first."
+                            .into(),
+                })
+            }
+            Driver::Antigravity => (acp::AcpSession::open(app, setup, origin).await)
+                .map(|s| AnySession::Acp(Box::new(s))),
             // `accounts::cli` gives no `Cli` for it.
             Driver::Unknown => Err(Gone {
                 reason: EndReason::SpawnFailed,
@@ -333,7 +354,7 @@ impl AnySession {
     pub(crate) fn opened_at(&self) -> i64 {
         match self {
             AnySession::Claude(s) => s.opened_at(),
-            AnySession::Codex(_) => i64::MAX,
+            AnySession::Codex(_) | AnySession::Acp(_) => i64::MAX,
             #[cfg(test)]
             AnySession::Script(_) => 0,
         }
@@ -388,6 +409,7 @@ impl AnySession {
         match self {
             AnySession::Claude(s) => s.close().await,
             AnySession::Codex(s) => s.close().await,
+            AnySession::Acp(s) => s.close().await,
             #[cfg(test)]
             AnySession::Script(s) => s.close().await,
         }

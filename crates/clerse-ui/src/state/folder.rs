@@ -1,4 +1,5 @@
-//! The question about a folder's own Claude settings (ADR 0032): the daemon refuses what would start a
+//! The question about what a folder brings along for Claude (ADR 0032) or Antigravity (ADR 0035), each with
+//! a card and an answer of its own: the daemon refuses what would start a
 //! turn with `folder_question`, the call waits here while its window shows the card, and goes out again
 //! with the answer. "Not now" and a lost connection give a message back to its text box: never sent
 //! twice. An agent waits in the daemon ([`Agent::asks_folder`]); its card is in the window that started
@@ -6,13 +7,16 @@
 
 use std::sync::Arc;
 
-use clerse_protocol::{FolderChoice, FolderSettings};
+use clerse_protocol::{Driver, FolderChoice, FolderSettings};
 
 use super::daemon::turn_from;
 use super::*;
 use crate::canvas::scene::FolderCard;
 
-/// One folder's question, with the calls that wait for it.
+/// The CLIs a folder is asked about, in the order their cards come up in one window.
+const ASKED: [Driver; 2] = [Driver::Claude, Driver::Antigravity];
+
+/// One folder's question about one CLI, with the calls that wait for it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FolderAsk {
     /// Those that were refused, oldest first ([`Model::waits_at`]). None: only agents wait.
@@ -34,11 +38,19 @@ impl Model {
     /// nothing of a loaded chat, so no window could show the card.
     pub(super) fn keep_for_folder(&mut self, call: &Call) -> Option<Vec<Call>> {
         let from = self.waits_at(call)?;
-        let project_id = self.project_of(from)?;
+        let n = self.any_node(from)?;
+        let (project_id, account) = (n.project_id, n.account_id);
+        // As the daemon does: the account picked for the message, else the chat's.
+        let account = match call {
+            Call::TurnSend { options, .. } => options.account_id.unwrap_or(account),
+            _ => account,
+        };
+        let on = self.accounts.iter().find(|a| a.id == account);
+        let driver = on.map_or(Driver::Claude, |a| a.driver);
         self.status.clear(); // the card says it
-        let ask = self.folder_asks.entry(project_id).or_default();
+        let ask = self.folder_asks.entry((project_id, driver)).or_default();
         ask.keep(call.clone());
-        Some(ask.read(project_id))
+        Some(ask.read(project_id, driver))
     }
 
     /// The node whose window shows the card while `call` waits.
@@ -55,32 +67,38 @@ impl Model {
     /// The read of the folder that agents of the open workspace wait for. To be called whenever the
     /// windows are drawn from the model: from then on the card can be read.
     pub fn folder_request(&mut self, now_ms: u64) -> Option<Call> {
-        if let Some(ask) = self.project.and_then(|id| self.folder_asks.get_mut(&id))
-            && ask.card.is_some()
+        let open = self.project;
+        for (_, ask) in self
+            .folder_asks
+            .iter_mut()
+            .filter(|(k, _)| Some(k.0) == open)
         {
-            ask.shown_ms.get_or_insert(now_ms);
+            if ask.card.is_some() {
+                ask.shown_ms.get_or_insert(now_ms);
+            }
         }
         let project_id = self.project.filter(|_| self.connected)?;
+        // Antigravity runs no agents.
+        let key = (project_id, Driver::Claude);
         let waits = self.agents.ask_folder(project_id).next().is_some();
         if waits {
-            let is_new = !self.folder_asks.contains_key(&project_id);
-            let ask = self.folder_asks.entry(project_id).or_default();
+            let is_new = !self.folder_asks.contains_key(&key);
+            let ask = self.folder_asks.entry(key).or_default();
             // After a failed read not at once again: the next send tries.
             return is_new
-                .then(|| ask.read(project_id))
+                .then(|| ask.read(project_id, Driver::Claude))
                 .and_then(|mut c| c.pop());
         }
         let over = |ask: &FolderAsk| ask.kept.is_empty() && !ask.answering;
-        if self.folder_asks.get(&project_id).is_some_and(over) {
-            self.folder_asks.remove(&project_id);
+        if self.folder_asks.get(&key).is_some_and(over) {
+            self.folder_asks.remove(&key);
         }
         None
     }
 
-    fn project_of(&self, node: NodeId) -> Option<ProjectId> {
+    fn any_node(&self, node: NodeId) -> Option<&Node> {
         let others = self.menu_nodes.values().flatten();
-        let n = self.nodes.iter().chain(others).find(|n| n.id == node)?;
-        Some(n.project_id)
+        self.nodes.iter().chain(others).find(|n| n.id == node)
     }
 
     /// The card for a window that `shows` a node something waits at, with that node. True: a call
@@ -90,12 +108,14 @@ impl Model {
         shows: impl Fn(NodeId) -> bool,
     ) -> Option<(NodeId, &Arc<FolderCard>, bool)> {
         let project_id = self.project?;
-        let ask = self.folder_asks.get(&project_id)?;
-        let card = ask.card.as_ref()?;
-        let kept = ask.kept.iter().filter_map(|c| self.waits_at(c));
-        if let Some(from) = kept.into_iter().find(|&n| shows(n)) {
-            return Some((from, card, true));
+        let ask = |driver| self.folder_asks.get(&(project_id, driver));
+        for ask in ASKED.into_iter().filter_map(ask) {
+            let kept = ask.kept.iter().filter_map(|c| self.waits_at(c));
+            if let (Some(card), Some(from)) = (&ask.card, kept.into_iter().find(|&n| shows(n))) {
+                return Some((from, card, true));
+            }
         }
+        let card = ask(Driver::Claude)?.card.as_ref()?;
         let mut agents = self.agents.ask_folder(project_id);
         let from = agents.find(|a| shows(a.parent_node_id))?.parent_node_id;
         Some((from, card, false))
@@ -106,10 +126,14 @@ impl Model {
         if let Some(claude) = record.claude {
             return self.folder_answered(FolderAnswered {
                 project_id: record.project_id,
+                driver: record.driver,
                 claude,
             });
         }
-        if let Some(ask) = self.folder_asks.get_mut(&record.project_id) {
+        if let Some(ask) = self
+            .folder_asks
+            .get_mut(&(record.project_id, record.driver))
+        {
             ask.card = Some(Arc::new(crate::derive::folder_card(record)));
             ask.seen = Some(record.seen.clone());
             ask.shown_ms = None;
@@ -118,8 +142,13 @@ impl Model {
         vec![]
     }
 
-    /// A click on the card's Yes or No. None counts before the card could be read.
-    pub fn answer_folder(&mut self, claude: FolderChoice, now_ms: u64) -> Vec<Call> {
+    /// A click on the Yes or No of the card about `driver`. None counts before the card could be read.
+    pub fn answer_folder(
+        &mut self,
+        driver: Driver,
+        claude: FolderChoice,
+        now_ms: u64,
+    ) -> Vec<Call> {
         let Some(project_id) = self.project else {
             return vec![];
         };
@@ -128,13 +157,14 @@ impl Model {
             let since = ask.shown_ms.map(|at| now_ms.saturating_sub(at));
             !ask.answering && since.is_some_and(|ms| ms >= MODAL_GRACE_MS)
         };
-        let Some(ask) = self.folder_asks.get_mut(&project_id).filter(is_read) else {
+        let Some(ask) = (self.folder_asks.get_mut(&(project_id, driver))).filter(is_read) else {
             return vec![];
         };
         ask.answering = true;
         let seen = ask.seen.clone();
         vec![Call::FolderAnswer {
             project_id,
+            driver,
             claude,
             seen,
         }]
@@ -145,22 +175,24 @@ impl Model {
         match self
             .folders
             .iter_mut()
-            .find(|f| f.project_id == a.project_id)
+            .find(|f| (f.project_id, f.driver) == (a.project_id, a.driver))
         {
             Some(f) => *f = a,
             None => self.folders.push(a),
         }
         self.folders.sort_by_key(|f| f.project_id);
-        self.agents.folder_answered(a.project_id);
-        let ask = self.folder_asks.remove(&a.project_id);
+        if a.driver == Driver::Claude {
+            self.agents.folder_answered(a.project_id);
+        }
+        let ask = self.folder_asks.remove(&(a.project_id, a.driver));
         // A mode picked while they waited comes first (`Model::turn`).
         let kept = ask.map_or(vec![], |ask| ask.kept);
         kept.into_iter().flat_map(|c| self.turn(c)).collect()
     }
 
     /// The answer did not reach the daemon: the card can be clicked again.
-    pub(super) fn folder_answer_failed(&mut self, project_id: ProjectId) {
-        if let Some(ask) = self.folder_asks.get_mut(&project_id) {
+    pub(super) fn folder_answer_failed(&mut self, project_id: ProjectId, driver: Driver) {
+        if let Some(ask) = self.folder_asks.get_mut(&(project_id, driver)) {
             ask.answering = false;
         }
     }
@@ -171,7 +203,15 @@ impl Model {
         let Some(project_id) = self.project else {
             return false;
         };
-        let Some(ask) = self.folder_asks.get_mut(&project_id) else {
+        let mut any = false;
+        for driver in ASKED {
+            any |= self.not_now_for((project_id, driver), &shows);
+        }
+        any
+    }
+
+    fn not_now_for(&mut self, key: (ProjectId, Driver), shows: &impl Fn(NodeId) -> bool) -> bool {
+        let Some(ask) = self.folder_asks.get_mut(&key) else {
             return false;
         };
         // An answer on its way sends them: given back as well, they would be there twice.
@@ -179,12 +219,12 @@ impl Model {
             return false;
         }
         let all = std::mem::take(&mut ask.kept);
-        let here = |c: &Call| self.waits_at(c).is_some_and(&shows);
+        let here = |c: &Call| self.waits_at(c).is_some_and(shows);
         let (back, kept): (Vec<_>, Vec<_>) = all.into_iter().partition(here);
-        let agents = self.agents.ask_folder(project_id).next().is_some();
+        let agents = key.1 == Driver::Claude && self.agents.ask_folder(key.0).next().is_some();
         if kept.is_empty() && !agents {
-            self.folder_asks.remove(&project_id);
-        } else if let Some(ask) = self.folder_asks.get_mut(&project_id) {
+            self.folder_asks.remove(&key);
+        } else if let Some(ask) = self.folder_asks.get_mut(&key) {
             ask.kept = kept;
         }
         let any = !back.is_empty();
@@ -193,8 +233,8 @@ impl Model {
     }
 
     /// The folder could not be read, so there is no card: all that waited goes back.
-    pub(super) fn drop_folder_ask(&mut self, project_id: ProjectId) {
-        if let Some(ask) = self.folder_asks.get_mut(&project_id) {
+    pub(super) fn drop_folder_ask(&mut self, project_id: ProjectId, driver: Driver) {
+        if let Some(ask) = self.folder_asks.get_mut(&(project_id, driver)) {
             ask.reading = false;
             let kept = std::mem::take(&mut ask.kept);
             self.give_back(kept);
@@ -205,7 +245,7 @@ impl Model {
     pub(super) fn folder_asks_again(&self) -> Vec<Call> {
         (self.folder_asks.iter())
             .filter(|(_, ask)| ask.card.is_some())
-            .map(|(&project_id, _)| Call::FolderGet { project_id })
+            .map(|(&(project_id, driver), _)| Call::FolderGet { project_id, driver })
             .collect()
     }
 
@@ -225,11 +265,11 @@ impl Model {
 
 impl FolderAsk {
     /// The read of what the card shows, unless it is there or on its way.
-    fn read(&mut self, project_id: ProjectId) -> Vec<Call> {
+    fn read(&mut self, project_id: ProjectId, driver: Driver) -> Vec<Call> {
         if self.card.is_some() || std::mem::replace(&mut self.reading, true) {
             return vec![];
         }
-        vec![Call::FolderGet { project_id }]
+        vec![Call::FolderGet { project_id, driver }]
     }
 
     /// One more send. A message for the same place joins the one that waits there, as held

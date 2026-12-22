@@ -9,6 +9,7 @@ pub fn agent_look(driver: Driver) -> AgentLook {
     match driver {
         Driver::Claude => AgentLook::Claude,
         Driver::Codex => AgentLook::Codex,
+        Driver::Antigravity => AgentLook::Antigravity,
         Driver::Unknown => AgentLook::Other,
     }
 }

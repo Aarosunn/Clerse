@@ -5,6 +5,7 @@
 mod accounts;
 mod agent_tools;
 mod agents;
+mod agy_chats;
 mod attachments;
 mod broken;
 mod btw;

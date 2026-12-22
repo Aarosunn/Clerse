@@ -688,6 +688,14 @@ impl Store {
             .flatten())
     }
 
+    /// Uses up the resume point of `id`: a session that is continued itself, not a copy of it, ends
+    /// there no longer. True: there was one, and nobody else has it.
+    pub fn take_resume_point(&self, id: NodeId) -> DbResult<bool> {
+        let sql = "UPDATE nodes SET last_message_uuid = NULL
+                   WHERE id = ?1 AND last_message_uuid IS NOT NULL";
+        Ok(self.db().execute(sql, [id])? == 1)
+    }
+
     /// The largest cumulative `total_cost_usd` any node of session `sid` recorded. A session
     /// continued by a live process, or forked from one, carries the whole session's total (spike:
     /// even past a `--resume-session-at` cut), so a turn's own cost is its total minus this.

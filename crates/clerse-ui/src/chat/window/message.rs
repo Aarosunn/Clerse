@@ -317,23 +317,44 @@ impl ThreadWindow {
                 ui::question_card(question, "", false, rows).into_any_element()
             }
             Item::Folder(f, later) => {
-                use clerse_protocol::FolderChoice::{No, Yes};
-                let answers = [
-                    ("Yes, use them", "yes", Some(Yes)),
-                    ("No, leave them out", "no", Some(No)),
-                    ("Not now", "later", None),
-                ];
+                use clerse_protocol::{
+                    Driver,
+                    FolderChoice::{No, Yes},
+                };
+                let later_answer = ("Not now", "later", None);
+                let (title, answers, note) = match f.driver {
+                    Driver::Antigravity => (
+                        "This folder has files that Antigravity reads by itself",
+                        vec![("Start anyway", "yes", Some(Yes)), later_answer],
+                        "What you sent waits for the answer. Not now sends nothing and puts it back in \
+                         its text box. Asked again only when one of these files is new or changed; an \
+                         AGENTS.md or GEMINI.md, only when it is new.",
+                    ),
+                    _ => (
+                        "This folder has its own Claude settings",
+                        vec![
+                            ("Yes, use them", "yes", Some(Yes)),
+                            ("No, leave them out", "no", Some(No)),
+                            later_answer,
+                        ],
+                        "What you sent, or the agent, waits for the answer. No keeps CLAUDE.md, and \
+                         leaves out the folder's hooks, MCP servers, allow rules, skills and commands, \
+                         CLAUDE.local.md and the CLAUDE.md of folders above. Asked again only when one \
+                         of these files is new or changed. The answer can be changed in Settings.",
+                    ),
+                };
+                let driver = f.driver;
                 // An agent waits as long as its reply runs: nothing to take back.
                 let given = answers.into_iter().filter(|a| *later || a.2.is_some());
                 let buttons = given.map(|(label, name, choice)| {
                     ui::perm_button(label, choice == Some(Yes))
                         .id(("folder", name.len()))
                         .debug_selector(move || format!("folder-{name}-{id}"))
-                        .on_click(self.emit_click(WinEvent::Folder(id, choice)))
+                        .on_click(self.emit_click(WinEvent::Folder(id, driver, choice)))
                         .into_any_element()
                 });
                 let parts = f.parts.iter().map(|p| (p.label.clone(), p.text.clone()));
-                ui::folder_card(parts, f.question.clone(), buttons).into_any_element()
+                ui::folder_card(title, parts, f.question.clone(), buttons, note).into_any_element()
             }
             Item::Permission(p) if p.is_question() => {
                 // Claude asks (UX page `.tq`): the answers stacked, a click is the answer's key.

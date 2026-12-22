@@ -51,7 +51,7 @@ daemon *args:
 # the daemon alone, driving clerse-fake-claude (fixture replay, no quota)
 fake *args:
     cargo build -p clerse-daemon
-    CLERSE_CODEX_BIN=none CLERSE_CLAUDE_BIN='{{fake_claude}}' cargo run -p clerse-daemon --bin clerse-daemon -- "$@"
+    CLERSE_CODEX_BIN=none CLERSE_AGY_BIN=none CLERSE_CLAUDE_BIN='{{fake_claude}}' cargo run -p clerse-daemon --bin clerse-daemon -- "$@"
 
 # ---- Free dev scripts (fake Claude, headless; each script's header has the details) ----
 

@@ -348,22 +348,31 @@ pub enum Call {
     /// `allow_rules_updated` when it came back. `not_found` for an unknown rule.
     #[serde(rename = "allow_rule.restore")]
     AllowRuleRestore { rule_id: AllowRuleId },
-    /// → [`FolderSettings`](crate::FolderSettings): the Claude settings the workspace's folder
-    /// brings along, read from its files now, and the user's answer about them.
+    /// → [`FolderSettings`](crate::FolderSettings): what the workspace's folder brings along for the CLI
+    /// `driver`, read from its files now, and the user's answer about it. `bad_request`: a CLI that is
+    /// not asked about (only Claude and Antigravity are).
     #[serde(rename = "folder.get")]
-    FolderGet { project_id: ProjectId },
+    FolderGet {
+        project_id: ProjectId,
+        #[serde(default, skip_serializing_if = "Driver::is_claude")]
+        driver: Driver,
+    },
     /// → the same record. Whether Claude uses this folder's own settings, from the next start on;
     /// a later call changes the answer. `seen`: [`FolderSettings::seen`](crate::FolderSettings) of what
     /// the user was shown; a yes to files that changed meanwhile is not taken, and the record has no
     /// `claude`. Without `seen` it counts for the files of the last answer. Emits `folder_answered`.
+    /// Each `driver` has an answer of its own. For Antigravity `claude` can only be `yes` (start all the
+    /// same), else `bad_request`: it reads the files by itself and has no way to leave them out.
     #[serde(rename = "folder.answer")]
     FolderAnswer {
         project_id: ProjectId,
+        #[serde(default, skip_serializing_if = "Driver::is_claude")]
+        driver: Driver,
         claude: FolderChoice,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seen: Option<String>,
     },
-    /// → [`FolderAnswered`](crate::FolderAnswered)`[]`: every workspace that has an answer, by id.
+    /// → [`FolderAnswered`](crate::FolderAnswered)`[]`: every answer, by workspace.
     #[serde(rename = "folder.list")]
     FolderList {},
     /// → the stored JSON value, or `null`
@@ -407,6 +416,12 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         config_dir: Option<String>,
     },
+    /// → `null`, at once: asks the CLI of this account for its models, if it has said none since the
+    /// daemon started; `accounts_updated` has them. Ask when a picker opens: it can start the CLI,
+    /// but sends no message, so it costs nothing. Of a CLI that has a fixed list, or says its models
+    /// only with a chat, nothing is asked. `not_found`: account.
+    #[serde(rename = "account.models")]
+    AccountModels { account_id: AccountId },
     /// → `AccountUsage[]`: the last limits each account's CLI reported, by account id. An account
     /// that reported none is not in it.
     #[serde(rename = "usage.limits")]
@@ -639,8 +654,9 @@ pub enum ErrorCode {
     InboxLocked,
     /// Another collection already has that name, or another account that folder.
     AlreadyExists,
-    /// The workspace's folder has its own Claude settings and the user has not said whether to
-    /// use them: nothing was started or stored. `folder.get`, `folder.answer`, then send again.
+    /// The workspace's folder has files that the chat's CLI (Claude, Antigravity) takes settings from,
+    /// and the user has not said whether to start with them: nothing was started or stored.
+    /// `folder.get` and `folder.answer` with that `driver`, then send again.
     FolderQuestion,
     /// Another connection has stored that canvas since this one last read or stored it: nothing was
     /// stored. `canvas.get`, then the change again on top of it.

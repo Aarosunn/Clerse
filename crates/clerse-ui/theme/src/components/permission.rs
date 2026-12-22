@@ -378,13 +378,15 @@ pub fn permission_card_reply(
     )
 }
 
-/// The card that asks about a folder's own Claude settings: each thing they hold (what it is,
-/// then its text, whole), the question, the answers, and what they mean. Its answers have no
+/// The card that asks about what a folder brings along for a CLI: each thing (what it is,
+/// then its text, whole), the question, the answers, and what they mean (`note`). Its answers have no
 /// keycaps: only a click gives one.
 pub fn folder_card(
+    title: &'static str,
     parts: impl Iterator<Item = (SharedString, Option<SharedString>)>,
     question: SharedString,
     buttons: impl IntoIterator<Item = AnyElement>,
+    note: &'static str,
 ) -> Div {
     let line = |ink, size, words: SharedString| {
         text(size, ink)
@@ -394,11 +396,7 @@ pub fn folder_card(
     };
     perm_place(
         perm_box()
-            .child(line(
-                PERM_CARD_TEXT,
-                TYPE_PERM,
-                "This folder has its own Claude settings".into(),
-            ))
+            .child(line(PERM_CARD_TEXT, TYPE_PERM, title.into()))
             .children(parts.map(|(label, whole)| {
                 div()
                     .w_full()
@@ -418,15 +416,7 @@ pub fn folder_card(
                     .gap_y(u(4.))
                     .children(buttons),
             )
-            .child(line(
-                PERM_MUTED,
-                TYPE_PERM_KEY,
-                "What you sent, or the agent, waits for the answer. No keeps CLAUDE.md, and leaves \
-                 out the folder's hooks, MCP servers, allow rules, skills and commands, \
-                 CLAUDE.local.md and the CLAUDE.md of folders above. Asked again only when one of \
-                 these files is new or changed. The answer can be changed in Settings."
-                    .into(),
-            )),
+            .child(line(PERM_MUTED, TYPE_PERM_KEY, note.into())),
     )
 }
 

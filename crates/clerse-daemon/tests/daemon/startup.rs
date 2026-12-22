@@ -187,6 +187,7 @@ async fn second_daemon_on_live_socket_refuses_to_start() {
         db_path: d.join("other.db"),
         claude_bin: "x".into(),
         codex_bin: None,
+        agy_bin: None,
         transcripts_dir: d.join("transcripts"),
         agent_tools: None,
     };
@@ -215,6 +216,7 @@ async fn second_daemon_on_same_db_leaves_live_turn_streaming() {
         db_path: d.join("data/clerse.db"),
         claude_bin: "x".into(),
         codex_bin: None,
+        agy_bin: None,
         transcripts_dir: d.join("transcripts"),
         agent_tools: None,
     };
@@ -241,6 +243,7 @@ async fn a_full_disk_ends_the_reply_and_not_the_daemon() {
         .env("CLERSE_TASKS_DIR", d.join("tasks"))
         .env("CLERSE_CLAUDE_BIN", d.join("claude.sh"))
         .env("CLERSE_CODEX_BIN", "none")
+        .env("CLERSE_AGY_BIN", "none")
         .stderr(full)
         .kill_on_drop(true)
         .spawn()
@@ -334,6 +337,7 @@ async fn a_start_that_fails_tells_the_app_which_file() {
         .env("CLERSE_TASKS_DIR", d.join("tasks"))
         .env("CLERSE_CLAUDE_BIN", "none")
         .env("CLERSE_CODEX_BIN", "none")
+        .env("CLERSE_AGY_BIN", "none")
         .env("CLERSE_START_NOTE", &note)
         .kill_on_drop(true)
         .output();
@@ -366,6 +370,7 @@ async fn a_daemon_on_another_socket_is_refused_the_same_database() {
             db_path: d.join(db),
             claude_bin: "x".into(),
             codex_bin: None,
+            agy_bin: None,
             transcripts_dir: d.join("transcripts"),
             agent_tools: None,
         };
@@ -391,6 +396,7 @@ async fn racing_daemons_on_the_same_paths_elect_exactly_one() {
         db_path: dir.path().join("data/clerse.db"),
         claude_bin: "x".into(),
         codex_bin: None,
+        agy_bin: None,
         transcripts_dir: dir.path().join("transcripts"),
         agent_tools: None,
     };
@@ -419,6 +425,7 @@ async fn a_daemon_waits_for_one_that_is_stopping() {
             db_path: dir.path().join("clerse.db"),
             claude_bin: "x".into(),
             codex_bin: None,
+            agy_bin: None,
             transcripts_dir: dir.path().join("transcripts"),
             agent_tools: None,
         };
@@ -448,6 +455,7 @@ async fn non_socket_at_socket_path_is_not_removed() {
         db_path: dir.path().join("clerse.db"),
         claude_bin: "x".into(),
         codex_bin: None,
+        agy_bin: None,
         transcripts_dir: dir.path().join("transcripts"),
         agent_tools: None,
     };
@@ -478,6 +486,7 @@ async fn pre_existing_dirs_are_not_chmodded() {
         db_path: mine.join("clerse.db"),
         claude_bin: "x".into(),
         codex_bin: None,
+        agy_bin: None,
         transcripts_dir: dir.path().join("transcripts"),
         agent_tools: None,
     };
@@ -562,6 +571,7 @@ fn an_argument_is_answered_without_a_daemon() {
             .env("CLERSE_SOCKET", dir.path().join("clerse.sock"))
             .env("CLERSE_DATA_DIR", dir.path().join("data"))
             .env("CLERSE_CODEX_BIN", "none")
+            .env("CLERSE_AGY_BIN", "none")
             .output()
             .unwrap();
         let text = |b| String::from_utf8(b).unwrap();

@@ -15,15 +15,20 @@ const MAX_CHANGES: usize = 500;
 /// an edit in several places comes as several diffs. Without hunks over the limit.
 pub(super) fn file_patches(diffs: &[Diff]) -> Vec<FilePatch> {
     (patches_within(MAX_PATCH_BYTES, diffs).into_iter())
-        .map(|patch| FilePatch {
-            path: patch.path,
-            change: match patch.kind {
-                ChangeKind::Add => FileChange::Added,
-                _ => FileChange::Edited,
-            },
-            hunks: patch.hunks.unwrap_or_default(),
-        })
+        .map(file_patch)
         .collect()
+}
+
+/// `patch` for a client, which has no word for "we cannot show the change".
+pub(super) fn file_patch(patch: AskedPatch) -> FilePatch {
+    FilePatch {
+        path: patch.path,
+        change: match patch.kind {
+            ChangeKind::Add => FileChange::Added,
+            _ => FileChange::Edited,
+        },
+        hunks: patch.hunks.unwrap_or_default(),
+    }
 }
 
 /// Whatever their size: the user decides on them.

@@ -5,11 +5,35 @@
 use clerse_protocol::{Account, AccountId, Driver, PermissionMode};
 use clerse_theme::components::{ModePill, PillTone};
 
-/// Whether a chat on `account` can be in Bypass. An account that is not known (yet) is taken for
-/// Claude's.
-pub fn has_bypass(accounts: &[Account], account: AccountId) -> bool {
-    (accounts.iter().find(|a| a.id == account))
-        .is_none_or(|a| a.capabilities.modes.contains(&PermissionMode::Bypass))
+/// What the account of a chat makes of the modes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Modes {
+    pub driver: Driver,
+    /// It has Bypass.
+    pub bypass: bool,
+    /// Its login has no Auto: a chat in it runs in the CLI's asking mode (`Account::auto_asks`).
+    pub asks: bool,
+}
+
+impl Modes {
+    /// Those of a login of `driver` that lacks nothing.
+    pub fn all(driver: Driver) -> Self {
+        Self {
+            driver,
+            bypass: true,
+            asks: false,
+        }
+    }
+
+    /// An account that is not known (yet) is taken for Claude's.
+    pub fn of(accounts: &[Account], account: AccountId) -> Self {
+        let known = accounts.iter().find(|a| a.id == account);
+        known.map_or(Self::all(Driver::Claude), |a| Self {
+            driver: a.driver,
+            bypass: a.capabilities.modes.contains(&PermissionMode::Bypass),
+            asks: a.auto_asks,
+        })
+    }
 }
 
 /// The mode a click on the pill asks for; `bypass`: the chat's account has it. `None`: nothing to
@@ -22,10 +46,20 @@ pub fn next(mode: PermissionMode, bypass: bool) -> Option<PermissionMode> {
 }
 
 /// The pill for `mode`: lowercase word, the quiet tone for auto, the brick look for bypass
-/// (approvals off), and the artifact's tooltip style. `driver`: whose chat it is, as auto is another
-/// thing in each (ADR 0029). Without `bypass` it says why a click does nothing.
-pub fn pill(mode: PermissionMode, driver: Driver, bypass: bool) -> ModePill {
-    let (label, tone, what) = match (mode, driver) {
+/// (approvals off), and the artifact's tooltip style. `of`: the chat's account, as auto is another
+/// thing with each CLI (ADR 0029). Without Bypass it says why a click does nothing.
+pub fn pill(mode: PermissionMode, of: Modes) -> ModePill {
+    let (label, tone, what) = match (mode, of.driver) {
+        (PermissionMode::Auto, _) if of.asks => (
+            "ask",
+            PillTone::Quiet,
+            "this login has no auto mode, so more asks",
+        ),
+        (PermissionMode::Auto, Driver::Antigravity) => (
+            "auto",
+            PillTone::Quiet,
+            "edits, and commands Antigravity takes for safe, run without asking",
+        ),
         (PermissionMode::Auto, Driver::Codex) => (
             "auto",
             PillTone::Quiet,
@@ -43,10 +77,10 @@ pub fn pill(mode: PermissionMode, driver: Driver, bypass: bool) -> ModePill {
             "no permission prompts at all",
         ),
     };
-    let click = if next(mode, bypass).is_some() {
-        "click to change"
-    } else {
-        "this account has no other mode"
+    let click = match of.driver {
+        _ if next(mode, of.bypass).is_some() => "click to change",
+        Driver::Antigravity => "no bypass: its CLI has that only for all chats at once",
+        _ => "this account has no other mode",
     };
     ModePill {
         label: label.into(),
@@ -71,12 +105,12 @@ mod tests {
         let mut only_auto = crate::fixtures::account(2, "Small");
         only_auto.capabilities.modes = vec![Auto];
         let accounts = [crate::fixtures::account(1, "Claude"), only_auto];
-        let has = |id| has_bypass(&accounts, id);
+        let has = |id| Modes::of(&accounts, id).bypass;
         assert_eq!((has(1), has(2), has(9)), (true, false, true));
         assert_eq!(next(Auto, false), None);
         assert_eq!(next(Bypass, false), Some(Auto), "out of it always");
         assert!(
-            pill(Auto, Driver::Claude, false)
+            pill(Auto, Modes::of(&accounts, 2))
                 .tip
                 .ends_with("this account has no other mode")
         );
@@ -84,19 +118,46 @@ mod tests {
 
     #[test]
     fn each_mode_has_its_word_tone_and_tooltip() {
-        let auto = pill(Auto, Driver::Claude, true);
+        let auto = pill(Auto, Modes::all(Driver::Claude));
         assert_eq!((auto.label.as_ref(), auto.tone), ("auto", PillTone::Quiet));
         assert_eq!(
             auto.tip.as_ref(),
             "auto: safe actions are approved, risky ones ask \u{b7} click to change"
         );
-        let codex = pill(Auto, Driver::Codex, true).tip;
+        let codex = pill(Auto, Modes::all(Driver::Codex)).tip;
         for says in ["/tmp and $TMPDIR", "without network", "Web search is on"] {
             assert!(codex.contains(says), "{codex}");
         }
-        let bypass = pill(Bypass, Driver::Codex, true);
+        let bypass = pill(Bypass, Modes::all(Driver::Codex));
         assert_eq!(bypass.label.as_ref(), "bypass");
         assert_eq!(bypass.tone, PillTone::ApprovalsOff);
         assert!(bypass.tip.starts_with("bypass: no permission prompts"));
+    }
+
+    /// The word is the mode the CLI really runs in, not the one that was wished for.
+    #[test]
+    fn a_login_without_auto_says_ask() {
+        let mut agy = crate::fixtures::account(3, "Antigravity");
+        agy.driver = Driver::Antigravity;
+        agy.capabilities.modes = vec![Auto];
+        let auto = pill(Auto, Modes::of(&[agy.clone()], 3));
+        assert_eq!(auto.label.as_ref(), "auto");
+        assert!(
+            auto.tip
+                .contains("Antigravity takes for safe, run without asking")
+        );
+        assert!(
+            auto.tip.contains("no bypass: its CLI has"),
+            "says why: {}",
+            auto.tip
+        );
+        agy.auto_asks = true;
+        let ask = pill(Auto, Modes::of(&[agy], 3));
+        assert_eq!((ask.label.as_ref(), ask.tone), ("ask", PillTone::Quiet));
+        assert!(
+            ask.tip.starts_with("ask: this login has no auto mode"),
+            "{}",
+            ask.tip
+        );
     }
 }
