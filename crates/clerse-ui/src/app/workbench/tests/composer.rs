@@ -1661,3 +1661,59 @@ fn the_context_after_a_failed_reply_falls_back_to_the_last_whole_one(cx: &mut Te
     let own = Call::ContextRefresh { node_id: failed };
     assert_eq!(calls, [own, Call::ContextUsage { node_id: whole }]);
 }
+
+/// The composer's buttons are kept while a reply streams above them. A press on one is still a click
+/// when the pointer goes up, though the window and the button were drawn again between. (Send is
+/// there only while nothing streams: its window is drawn for something else.)
+#[gpui::test]
+fn a_composer_button_is_clicked_though_its_window_is_drawn_between(cx: &mut TestAppContext) {
+    for button in ["composer-stop", "composer-model", "composer-send"] {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        camera_saved(&wb, cx);
+        if button == "composer-send" {
+            cx.simulate_keystrokes("enter");
+            cx.simulate_input("next");
+        } else {
+            super::stream::start_turn(&wb, cx);
+        }
+        let draw = |cx: &mut VisualTestContext| {
+            if button == "composer-send" {
+                let win = wb.read_with(cx, |t, _| t.windows[&1].clone());
+                win.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            } else {
+                let delta = Event::AssistantDelta {
+                    node_id: 4,
+                    text: "some more words\n\n".into(),
+                    offset: None,
+                };
+                incoming(&wb, cx, Incoming::msg(ServerMsg::event(delta)));
+                advance_chats(cx, 0.5);
+            }
+        };
+        draw(cx);
+        sent(&wb, cx);
+        let (none, left) = (Modifiers::default(), MouseButton::Left);
+        let at = cx.debug_bounds(button).expect(button).center();
+        cx.simulate_mouse_down(at, left, none);
+        draw(cx);
+        // Off the button and on it again: it looks different each time.
+        for at in [at - point(px(0.), px(200.)), at] {
+            cx.simulate_mouse_move(at, left, none);
+            draw(cx);
+        }
+        cx.simulate_mouse_up(at, left, none);
+        cx.run_until_parked();
+        let calls = sent(&wb, cx);
+        let open = wb.read_with(cx, |t, _| t.controls.open);
+        match button {
+            "composer-stop" => assert_eq!(calls, [Call::TurnCancel { node_id: Some(4) }]),
+            "composer-model" => assert_eq!(open, Some((Menu::Model, 1))),
+            _ => assert!(
+                matches!(&calls[..], [Call::TurnSend { prompt, .. }] if prompt == "next"),
+                "{calls:?}"
+            ),
+        }
+    }
+}
