@@ -22,7 +22,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// How often a pending request's timer reads the wall clock.
 const CLOCK_CHECK: Duration = Duration::from_secs(1);
@@ -92,6 +92,63 @@ pub(crate) struct Decided {
     pub update: Option<PermUpdate>,
     /// `None`: the turn is about to be stopped, and the CLI must not go on until then.
     pub verdict: Option<Verdict>,
+    /// See [`Ask::outlives`].
+    pub outlives: bool,
+}
+
+/// The requests of one session, and the way back for their answers. It goes with the session;
+/// dropped, nothing it asked is open any more.
+pub(crate) struct Asks {
+    app: Arc<App>,
+    tx: UnboundedSender<Decided>,
+    rx: UnboundedReceiver<Decided>,
+}
+
+impl Asks {
+    pub(crate) fn new(app: &Arc<App>) -> Self {
+        let (tx, rx) = unbounded_channel();
+        Self {
+            app: app.clone(),
+            tx,
+            rx,
+        }
+    }
+
+    pub(crate) fn ask(&self, project_id: ProjectId, node_id: NodeId, ask: Ask) {
+        on_request(&self.app, project_id, node_id, self.tx.clone(), ask);
+    }
+
+    /// What was decided next. Cancel safe; never `None`.
+    pub(crate) async fn decided(&mut self) -> Option<Decided> {
+        self.rx.recv().await
+    }
+
+    /// The turn is over: what was decided for it and not taken yet. Its open requests are dropped,
+    /// `why` says it to the clients. Those of agents that work on stay, decided or not.
+    pub(crate) fn turn_over(&mut self, why: &str) -> Vec<Decided> {
+        self.drop_open(why, |p| !p.outlives);
+        let decided: Vec<_> = std::iter::from_fn(|| self.rx.try_recv().ok()).collect();
+        let (stay, over): (Vec<_>, _) = decided.into_iter().partition(|d| d.outlives);
+        for d in stay {
+            let _ = self.tx.send(d); // to whoever has the session then
+        }
+        over
+    }
+
+    fn drop_open(&self, why: &str, which: impl Fn(&Pending) -> bool) {
+        let dropped: Vec<_> = (self.app.perms.lock().pending)
+            .extract_if(|_, p| p.turn.same_channel(&self.tx) && which(p))
+            .collect();
+        for (_, p) in dropped {
+            tell_cancelled(&self.app, p.req, why);
+        }
+    }
+}
+
+impl Drop for Asks {
+    fn drop(&mut self) {
+        self.drop_open("its process has ended", |_| true);
+    }
 }
 
 const DEFAULT_TIMEOUT_SECS: f64 = 60.0;
@@ -112,8 +169,9 @@ struct Inner {
 struct Pending {
     req: PermissionRequest,
     ask: AskId,
-    /// The turn that asked.
+    /// The session that asked.
     turn: UnboundedSender<Decided>,
+    outlives: bool,
 }
 
 impl Permissions {
@@ -196,6 +254,35 @@ pub(crate) struct Ask {
     pub allow: Allow,
     /// The permission mode of the turn that asks: shown, never a reason to answer for the user.
     pub mode: PermissionMode,
+    /// It is an agent's in the background: the end of the turn changes nothing.
+    pub outlives: bool,
+}
+
+impl Ask {
+    /// `agent`: whose tool it is, and whether that one works on after the turn.
+    pub(crate) fn new(
+        a: crate::drivers::event::Ask,
+        driver: Driver,
+        mode: PermissionMode,
+        agent: Option<(AgentId, bool)>,
+    ) -> Self {
+        Self {
+            id: a.id,
+            driver,
+            agent_id: agent.map(|(id, _)| id),
+            tool_use_id: a.tool_id,
+            tool_name: a.tool,
+            kind: a.kind,
+            input: a.input,
+            files: a.files,
+            details: a.details,
+            description: a.description,
+            decision_reason: a.reason,
+            allow: a.allow,
+            mode,
+            outlives: agent.is_some_and(|(_, works_on)| works_on),
+        }
+    }
 }
 
 const MAX_TIMEOUT_SECS: f64 = 86_400.0;
@@ -266,6 +353,7 @@ pub(crate) fn on_request(
         let _ = turn.send(Decided {
             update,
             verdict: Some(verdict),
+            outlives: ask.outlives,
         });
         app.emit(
             project_id,
@@ -315,6 +403,7 @@ pub(crate) fn on_request(
             req: req.clone(),
             ask: ask.id,
             turn,
+            outlives: ask.outlives,
         },
     );
     app.emit(project_id, Event::ControlRequest(req));
@@ -374,6 +463,7 @@ fn on_timeout_expired(app: &Arc<App>, node_id: NodeId, public_id: &str) {
         let _ = turn.send(Decided {
             update: None,
             verdict: Some(verdict),
+            outlives: true, // no turn runs: whoever has the session says it
         });
     }
 }
@@ -511,7 +601,11 @@ fn resolve(
     };
     // Err: the turn is over; its end-of-turn sweep already marked the tool cancelled, and there is
     // nobody left to tell.
-    let _ = p.turn.send(Decided { update, verdict });
+    let _ = p.turn.send(Decided {
+        update,
+        verdict,
+        outlives: p.outlives,
+    });
     let out = match withheld {
         None => Resolved::Sent,
         Some(verdict) => Resolved::Withheld {
@@ -597,30 +691,13 @@ pub fn restore_rule(app: &App, id: AllowRuleId) -> Result<(), RpcError> {
     }
 }
 
-/// Turn over or cancelled: drop its pending requests and tell clients.
-pub fn cancel_node(app: &Arc<App>, node_id: NodeId, reason: &str) {
-    let dropped: Vec<Pending> = {
-        let mut inner = app.perms.lock();
-        let ids: Vec<String> = inner
-            .pending
-            .iter()
-            .filter(|(_, p)| p.req.node_id == node_id)
-            .map(|(id, _)| id.clone())
-            .collect();
-        ids.iter()
-            .filter_map(|id| inner.pending.remove(id))
-            .collect()
-    };
-    for p in dropped {
-        tell_cancelled(app, p.req, reason);
-    }
-}
-
 /// The CLI takes no answer to `ask` any more: drop the request and tell the turn and the clients.
 /// Nothing happens if it was answered.
-pub(crate) fn withdraw(app: &App, node_id: NodeId, ask: AskId) {
-    let id = public_id(node_id, ask);
-    let Some(p) = app.perms.lock().pending.remove(&id) else {
+pub(crate) fn withdraw(app: &App, ask: AskId) {
+    let mut open = app.perms.lock();
+    let found = open.pending.extract_if(|_, p| p.ask == ask).next();
+    drop(open);
+    let Some((_, p)) = found else {
         return;
     };
     let update = (p.req.tool_use_id.clone()).map(|tool_use_id| PermUpdate {
@@ -633,6 +710,7 @@ pub(crate) fn withdraw(app: &App, node_id: NodeId, ask: AskId) {
     let _ = p.turn.send(Decided {
         update,
         verdict: None,
+        outlives: p.outlives,
     });
     tell_cancelled(app, p.req, "no longer asked");
 }
@@ -656,7 +734,6 @@ fn tell_cancelled(app: &App, req: PermissionRequest, reason: &str) {
 mod tests {
     use super::*;
     use serde_json::json;
-    use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
     #[test]
     fn timeout_is_clamped_and_defaults() {
@@ -743,6 +820,7 @@ mod tests {
             decision_reason: None,
             allow: Allow::Always,
             mode,
+            outlives: false,
         }
     }
 
@@ -852,10 +930,10 @@ mod tests {
         let ask = bash_ask("r", PermissionMode::Auto);
         let id = ask.id;
         on_request(&app, pid, asst, turn_tx, ask);
-        withdraw(&app, asst + 1, id);
-        assert_eq!(app.perms.pending().len(), 1, "another node's");
+        withdraw(&app, AskId::next());
+        assert_eq!(app.perms.pending().len(), 1, "another request");
         let public = app.perms.pending()[0].request_id.clone();
-        withdraw(&app, asst, id);
+        withdraw(&app, id);
         assert!(app.perms.pending().is_empty());
         let (update, line) = next(&mut turn_rx);
         assert_eq!(update.unwrap().outcome, PermissionOutcome::Cancelled);
@@ -868,7 +946,7 @@ mod tests {
         // A late click, and saying it again, do nothing.
         let late = respond(&app, &public, Decision::Allow, None, None);
         assert_eq!(late.unwrap_err().code, ErrorCode::NotFound);
-        withdraw(&app, asst, id);
+        withdraw(&app, id);
         assert!(turn_rx.try_recv().is_err());
     }
 
@@ -953,5 +1031,40 @@ mod tests {
                 answer(json!({"behavior": "deny", "message": message}))
             );
         }
+    }
+
+    /// A background agent asks: the end of the turn closes the reply's own requests only, and an
+    /// answer that crosses with it is not lost.
+    #[tokio::test]
+    async fn an_agents_request_outlives_the_turn_and_ends_with_the_session() {
+        let (_dir, app, pid, _root, asst) = test_app();
+        let mut asks = Asks::new(&app);
+        let ask = |request: &str, outlives| {
+            let ask = Ask {
+                outlives,
+                ..bash_ask(request, PermissionMode::Auto)
+            };
+            asks.ask(pid, asst, ask);
+            app.perms.pending().len()
+        };
+        ask("own", false);
+        ask("agent's", true);
+        assert_eq!(ask("agent's second", true), 3);
+        let of = |tool: &str| {
+            let pending = app.perms.pending();
+            let mut found = pending
+                .iter()
+                .filter(|r| r.tool_use_id.as_deref() == Some(tool));
+            found.next().map(|r| r.request_id.clone())
+        };
+        let answered = of("tu_agent's").unwrap();
+        respond(&app, &answered, Decision::Allow, None, None).unwrap();
+        assert!(asks.turn_over("turn ended").is_empty());
+        assert_eq!(of("tu_own"), None);
+        assert!(of("tu_agent's second").is_some());
+        let decided = asks.decided().await.unwrap();
+        assert!(decided.verdict.is_some(), "still to be said to the CLI");
+        drop(asks);
+        assert!(app.perms.pending().is_empty());
     }
 }

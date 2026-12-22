@@ -331,16 +331,59 @@ async fn an_agent_in_the_background_goes_on_after_its_turn_and_ends_with_its_ans
 }
 
 #[tokio::test]
-async fn an_agent_in_the_background_is_stopped_with_its_process() {
-    let (_env, mut c, reply) = in_background(&[]).await;
+async fn an_agent_in_the_background_keeps_its_process_and_is_stopped_with_it() {
+    let (env, mut c, reply) = in_background(&[]).await;
     let agent = agents(&mut c, reply).await.remove(0);
     assert_eq!(agent.status, AgentStatus::Running);
-    let none = json!({"scope": "global", "key": "max_live_processes", "value": 0});
-    c.call("settings.set", none).await;
+    // It is not idle: no limit ends it.
+    setting(&mut c, "max_live_processes", json!(0)).await;
+    let refused = c.try_call("daemon.stop", json!({})).await;
+    assert_eq!(refused.unwrap_err().0, "busy");
+    let agent = agents(&mut c, reply).await.remove(0);
+    assert_eq!(agent.status, AgentStatus::Running);
+
+    let log = env.log();
+    let pid = log.lines().find_map(|l| l.strip_prefix("pid ")).unwrap();
+    let killed = std::process::Command::new("kill")
+        .args(["-9", pid])
+        .status();
+    assert!(killed.unwrap().success());
     c.wait_event(|e| matches!(e, Event::AgentUpdated { agent } if agent.ended_at.is_some()))
         .await;
     let agent = agents(&mut c, reply).await.remove(0);
     assert_eq!(agent.status, AgentStatus::Stopped);
     let [_, run] = chat_of(&mut c, &agent).await;
     assert_eq!(run.content.end, Some(EndReason::Cancelled));
+}
+
+/// The CLI's id of the agent in `agent_background`.
+fn background_agent() -> String {
+    let started = recorded("agent_background")
+        .into_iter()
+        .find(|l| l.contains(r#""subtype":"task_started""#));
+    let line: Value = serde_json::from_str(&started.unwrap()).unwrap();
+    line["task_id"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn an_agent_that_asks_after_its_turn_reaches_the_user_and_gets_the_answer() {
+    let ask = json!({"type": "control_request", "request_id": "late", "request": {
+        "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "toolu_late",
+        "agent_id": background_agent(), "input": {"command": "ls"}}});
+    let (env, mut c, reply) = in_background(&[ask.to_string()]).await;
+    let card = c.control_request().await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    assert_eq!((card.agent_id, card.node_id), (Some(agent.id), reply));
+    let answer = json!({"request_id": card.request_id, "decision": "allow"});
+    c.call("permission.respond", answer).await;
+    // The process goes on, and the next message goes there, after the answer.
+    c.start(reply, "next").await.unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id != reply))
+        .await;
+    let log = env.log();
+    assert_eq!(log.matches("argv ").count(), 1, "{log}");
+    let said = log.lines().filter(|l| l.contains(r#""request_id":"late""#));
+    let said: Vec<_> = said.collect();
+    assert_eq!(said.len(), 1, "{log}");
+    assert!(said[0].contains(r#""behavior":"allow""#));
 }

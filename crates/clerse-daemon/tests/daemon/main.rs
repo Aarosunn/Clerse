@@ -14,6 +14,7 @@ mod permissions;
 mod plan;
 mod resend;
 mod sessions;
+mod shells;
 mod startup;
 mod turns;
 mod usage;
