@@ -146,7 +146,7 @@ pub struct Composer {
     chips: Vec<FileChip>,
     cue: Option<SharedString>,
     suggest: Option<(AnyElement, Point<f32>)>,
-    empty: bool,
+    empty: Option<f32>,
     off: bool,
 }
 
@@ -165,14 +165,15 @@ impl Composer {
             chips: vec![],
             cue: None,
             suggest: None,
-            empty: false,
+            empty: None,
             off: false,
         }
     }
     /// The box of a chat with nothing in it yet (UX page `.cwin.empty .ccomposer`): a card with
-    /// all four corners round, more padding and a shadow, and no branch tab (full only).
-    pub fn empty(mut self) -> Self {
-        self.empty = true;
+    /// all four corners round, more padding and a shadow, and no branch tab (full only). `grown`:
+    /// how far its corners and padding are on their way from a thread's box, 0..1 (1: at rest).
+    pub fn empty(mut self, grown: f32) -> Self {
+        self.empty = Some(grown);
         self
     }
     /// The box of a window nobody types in (UX page `.ccomposer.off`): words and controls at half
@@ -195,7 +196,7 @@ impl Composer {
             chips: vec![],
             cue: None,
             suggest: None,
-            empty: false,
+            empty: None,
             off: false,
         }
     }
@@ -533,6 +534,15 @@ const COMPOSER_PAD_X: f32 = 18.;
 const COMPOSER_PAD_TOP: f32 = 17.;
 const COMPOSER_PAD_BOTTOM: f32 = 14.;
 const COMPOSER_GAP: f32 = 15.;
+const COMPOSER_RADIUS: f32 = 14.;
+/// The same of the box of a chat with nothing in it (`.cwin.empty .ccomposer`).
+const EMPTY_PAD_X: f32 = 20.;
+const EMPTY_PAD_TOP: f32 = 18.;
+const EMPTY_PAD_BOTTOM: f32 = 15.;
+const EMPTY_RADIUS: f32 = 18.;
+/// How much its padding adds to the box's height ([`Composer::empty`]).
+pub const EMPTY_COMPOSER_GROWTH: f32 =
+    EMPTY_PAD_TOP + EMPTY_PAD_BOTTOM - COMPOSER_PAD_TOP - COMPOSER_PAD_BOTTOM;
 
 /// Tray lines shown before "+N more".
 const QUEUE_LINES: usize = 3;
@@ -780,12 +790,12 @@ impl RenderOnce for Composer {
             .child(model)
             .child(gap(18.))
             .child(send);
-        let empty = self.empty;
-        let (pad_x, pad_top, pad_bottom) = if empty {
-            (20., 18., 15.)
-        } else {
-            (COMPOSER_PAD_X, COMPOSER_PAD_TOP, COMPOSER_PAD_BOTTOM)
-        };
+        let empty = self.empty.is_some();
+        let grown = self.empty.unwrap_or(0.);
+        let way = |from: f32, to: f32| from + (to - from) * grown;
+        let pad_x = way(COMPOSER_PAD_X, EMPTY_PAD_X);
+        let pad_top = way(COMPOSER_PAD_TOP, EMPTY_PAD_TOP);
+        let pad_bottom = way(COMPOSER_PAD_BOTTOM, EMPTY_PAD_BOTTOM);
         let status = st.status.filter(|_| !suggesting && !empty);
         div()
             .w_full()
@@ -816,14 +826,20 @@ impl RenderOnce for Composer {
                     .pb(u(pad_bottom))
                     .map(|d| {
                         if empty {
-                            d.rounded(u(18.)).shadow(vec![gpui::BoxShadow {
-                                color: color_a(COMPOSER_EMPTY_SHADOW_A),
-                                offset: gpui::point(gpui::px(0.), gpui::px(8.)),
-                                blur_radius: gpui::px(26.),
-                                spread_radius: gpui::px(0.),
-                            }])
+                            // The branch tab stood on the top left corner: it was square.
+                            let corners = d.rounded(u(way(COMPOSER_RADIUS, EMPTY_RADIUS)));
+                            corners.rounded_tl(u(way(0., EMPTY_RADIUS))).shadow(vec![
+                                gpui::BoxShadow {
+                                    color: color_a(COMPOSER_EMPTY_SHADOW_A),
+                                    offset: gpui::point(gpui::px(0.), gpui::px(8.)),
+                                    blur_radius: gpui::px(26.),
+                                    spread_radius: gpui::px(0.),
+                                },
+                            ])
                         } else {
-                            d.rounded_tr(u(14.)).rounded_br(u(14.)).rounded_bl(u(14.))
+                            d.rounded_tr(u(COMPOSER_RADIUS))
+                                .rounded_br(u(COMPOSER_RADIUS))
+                                .rounded_bl(u(COMPOSER_RADIUS))
                         }
                     })
                     .bg(color(if typing { PILL_FOCUS } else { PILL }))
@@ -841,6 +857,10 @@ impl RenderOnce for Composer {
                     }))
                     .child(
                         div()
+                            // Not shrinkable: where the layout sums this box from estimates (a
+                            // new chat's centred column), a text taller than this least height
+                            // made the box 8 px too tall.
+                            .flex_none()
                             .min_h(u(21.))
                             .when(off, |d| d.opacity(COMPOSER_OFF_OPACITY))
                             .font_family(ui_font())

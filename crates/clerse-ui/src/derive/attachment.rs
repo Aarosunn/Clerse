@@ -233,20 +233,29 @@ pub(crate) fn edit_strings(t: &ToolCall) -> (String, String) {
     edit_pair(&t.input)
 }
 
-/// What an edit's input says it changes, by the keys it has: a whole file's `content` (all new),
-/// a list of `edits` (joined), or one `old_string` and `new_string`.
+/// (old, new) text of an edit's input: its [`edit_pairs`], joined.
 pub(crate) fn edit_pair(input: &Value) -> (String, String) {
-    if input.get("content").is_some() {
-        return (String::new(), str_of(input, "content"));
+    let (old, new): (Vec<_>, Vec<_>) = edit_pairs(input).0.into_iter().unzip();
+    (old.join("\n"), new.join("\n"))
+}
+
+/// The texts an edit's input takes out and puts in, in order, and the keys it says them by: a whole
+/// file's `content` (all new), a notebook cell's `new_source` (all new: what it replaces is not
+/// said), a list of `edits`, or one `old_string` and `new_string`.
+pub(crate) fn edit_pairs(input: &Value) -> (Vec<(&str, &str)>, &'static [&'static str]) {
+    fn pair(edit: &Value) -> (&str, &str) {
+        let text = |key| edit.get(key).and_then(Value::as_str).unwrap_or("");
+        (text("old_string"), text("new_string"))
     }
-    if let Some(edits) = input.get("edits").and_then(Value::as_array) {
-        let join = |k: &str| {
-            let parts: Vec<String> = edits.iter().map(|e| str_of(e, k)).collect();
-            parts.join("\n")
-        };
-        return (join("old_string"), join("new_string"));
+    for key in [&["content"], &["new_source"]] {
+        if let Some(new) = input.get(key[0]).and_then(Value::as_str) {
+            return (vec![("", new)], key);
+        }
     }
-    (str_of(input, "old_string"), str_of(input, "new_string"))
+    match input.get("edits").and_then(Value::as_array) {
+        Some(edits) => (edits.iter().map(pair).collect(), &["edits"]),
+        None => (vec![pair(input)], &["old_string", "new_string"]),
+    }
 }
 
 /// The edit made a file, or replaced all of one.

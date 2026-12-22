@@ -399,7 +399,7 @@ pub struct Model {
     error_status: Option<String>,
     /// Why no daemon answers ([`Self::on_unreachable`]); None once connected.
     unreachable: Option<NoDaemon>,
-    /// "Restart now" was pressed: the connection loop takes this before its next try.
+    /// "Restart now" or "Try again" was pressed: the connection loop takes this before its next try.
     pub restart_daemon: bool,
     /// The status text that belongs to one node's window (a turn's "streaming…"), with it.
     status_node: Option<(NodeId, String)>,

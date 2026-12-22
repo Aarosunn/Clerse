@@ -173,6 +173,52 @@ fn decision_of(
     Box::leak(format!("decide-{win}-{item}-{key}").into_boxed_str())
 }
 
+/// The rows a card leaves out show in place after a click, stay as long as it waits, and answer
+/// nothing.
+#[gpui::test]
+fn a_click_on_the_rows_left_out_shows_them(cx: &mut TestAppContext) {
+    use crate::canvas::scene::{Body, Item};
+    let (wb, cx) = open_live(cx);
+    sent(&wb, cx);
+    let mut ask = permission("r1", 1);
+    ask.tool_name = "Write".into();
+    ask.kind = crate::fixtures::kind_of("Write");
+    let lines: Vec<_> = (0..12).map(|i| i.to_string()).collect();
+    ask.input = serde_json::json!({ "file_path": "/x", "content": lines.join("\n") });
+    let arrives = |ask: &PermissionRequest| {
+        Incoming::msg(ServerMsg::event(Event::ControlRequest(ask.clone())))
+    };
+    incoming(&wb, cx, arrives(&ask));
+    let open = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        wb.read_with(cx, |t, _| {
+            let of = |b: &Body| match b {
+                Body::Thread { items, .. } => items.iter().find_map(|i| match i {
+                    Item::Permission(p) => Some((p.files[0].rows.len(), p.open)),
+                    _ => None,
+                }),
+                _ => None,
+            };
+            t.scene
+                .windows
+                .iter()
+                .find_map(|w| of(&w.body))
+                .expect("a card")
+        })
+    };
+    assert_eq!(open(cx), (12, false));
+    let more = decision_of(&wb, cx, "r1", "y").replace("decide-", "ask-more-");
+    let more = more.replace("-y", "-0");
+    click_on(cx, Box::leak(more.into_boxed_str()));
+    assert_eq!(open(cx), (12, true));
+    // Something else of the canvas changes: it stays open.
+    let mut other = ask.clone();
+    other.request_id = "r2".into();
+    incoming(&wb, cx, arrives(&other));
+    assert_eq!(open(cx), (12, true));
+    assert!(responses(&sent(&wb, cx)).is_empty(), "no answer");
+}
+
 /// The button says what a rule would allow from then on, so none of it is cut.
 #[gpui::test]
 fn the_button_of_an_always_names_all_it_covers(cx: &mut TestAppContext) {

@@ -589,6 +589,11 @@ pub(crate) trait PlatformTextSystem: Send + Sync {
         raster_bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)>;
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout;
+    /// Whether a line at another font size is the same line scaled (no hinting, no tracking by
+    /// size), so that it need not be shaped again when only the size changes.
+    fn scales_with_font_size(&self) -> bool {
+        false
+    }
 }
 
 pub(crate) struct NoopTextSystem;
@@ -661,6 +666,10 @@ impl PlatformTextSystem for NoopTextSystem {
         raster_bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
         Ok((raster_bounds.size, Vec::new()))
+    }
+
+    fn scales_with_font_size(&self) -> bool {
+        true
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, _runs: &[FontRun]) -> LineLayout {

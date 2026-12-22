@@ -118,8 +118,7 @@ impl Translator {
         }
     }
 
-    /// May this ask be allowed? `None`: it is not open. Can turn to `false` after the ask was
-    /// shown, see [`Thread::changed`].
+    /// May this ask be allowed? `None`: it is not open.
     pub(super) fn can_allow(&self, ask: AskNumber) -> Option<bool> {
         let mut asks = self.threads.values().flat_map(|t| &t.asks);
         asks.find(|a| a.number == ask).map(|a| a.can_allow)
@@ -223,15 +222,11 @@ impl Thread {
         out.push_back(Event::TurnStart { turn_id });
     }
 
-    /// The diff of an edit is now `changes`. The user saw the one before: what they were asked
-    /// about it can no longer be allowed.
+    /// The diff of an edit is now `changes`. What was asked about the one before is over by now, and
+    /// comes again (the connection's `ask_again`).
     fn changed(&mut self, item_id: &str, changes: &[FileChange]) {
-        let tool = self.open.iter_mut().find(|t| t.id == item_id);
-        if let Some(tool) = tool.filter(|t| t.changes != changes) {
+        if let Some(tool) = self.open.iter_mut().find(|t| t.id == item_id) {
             tool.changes = changes.to_vec();
-            for ask in &mut self.asks {
-                ask.can_allow &= ask.tool_id.as_deref() != Some(item_id);
-            }
         }
     }
 
@@ -472,6 +467,7 @@ impl Thread {
 
     fn ask(&mut self, ask: AskNumber, request: ServerRequest, out: &mut VecDeque<Event>) {
         let mut can_allow = request.can_allow();
+        let mut unknown = request.unknown();
         let (tool_id, what) = match request {
             ServerRequest::Command(a) => (
                 Some(a.item_id),
@@ -490,6 +486,13 @@ impl Thread {
                     .find(|t| t.id == a.item_id)
                     .map_or(&[][..], |t| &t.changes);
                 let files = asked_patches(changes);
+                for change in changes {
+                    let rest = change.rest.iter().filter(|(_, value)| !value.is_null());
+                    let named = |(key, value): (&String, &Value)| {
+                        (format!("{}: {key}", change.path), value.clone())
+                    };
+                    unknown.extend(rest.map(named));
+                }
                 can_allow &= !files.is_empty()
                     && files
                         .iter()
@@ -534,7 +537,10 @@ impl Thread {
             tool_id,
             can_allow,
             what,
-            details: Value::Null,
+            details: match unknown.is_empty() {
+                true => Value::Null,
+                false => Value::Object(unknown),
+            },
         }));
     }
 }

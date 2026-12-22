@@ -292,9 +292,23 @@ pub fn glide<T: Mix + 'static>(
     tween.value(now)
 }
 
+thread_local! {
+    static HELD: Cell<Option<f64>> = const { Cell::new(None) };
+}
+
+/// Stops [`now_ms`] at `ms` on this thread, for tests that count frames: a scroll pill that fades
+/// while they count would add as many as the machine is slow.
+#[doc(hidden)]
+pub fn hold_clock(ms: f64) {
+    HELD.set(Some(ms));
+}
+
 /// Milliseconds on a clock that only moves forward, for [`Tween`], scrollbars and other
 /// timestamps.
 pub fn now_ms() -> f64 {
+    if let Some(held) = HELD.get() {
+        return held;
+    }
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.
 }

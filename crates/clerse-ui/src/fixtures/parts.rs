@@ -11,10 +11,15 @@ pub(crate) fn edit_card() -> Item {
     };
     p.title = "Claude wants to edit".into();
     p.command = "src/settings.rs".into();
-    p.preview = crate::derive::unified(
-        "pub timeout: u64,",
-        "/// Seconds before denying.\npub timeout: u64,\npub per_tool: HashMap<String, u64>,",
-    );
+    let new = "/// Seconds before denying.\npub timeout: u64,\npub per_tool: HashMap<String, u64>,";
+    p.files = [AskFile {
+        path: p.command.clone(),
+        change: None,
+        added: 3,
+        removed: 1,
+        rows: crate::derive::unified("pub timeout: u64,", new),
+    }]
+    .into();
     Item::Permission(p)
 }
 
@@ -192,9 +197,8 @@ pub(crate) fn perm_card() -> Item {
             opt("n", "deny", false),
             opt("d", "defer", false),
         ],
-        preview: vec![],
-        preview_more: 0,
-        files: vec![],
+        files: Default::default(),
+        open: false,
         details: vec![],
     })
 }

@@ -121,6 +121,16 @@ pub fn working_on(messages: &[&str]) -> Option<String> {
     Some(out.chars().take(200).collect())
 }
 
+/// Whether `stored` is what the daemon gave a branch by itself: its first message, on one line and
+/// cut at the end. (Claude's words, asked for, or the owner's are something else.)
+pub(super) fn is_first_message(stored: &str, first: &str) -> bool {
+    let first = first.split_whitespace().collect::<Vec<_>>().join(" ");
+    match stored.strip_suffix('\u{2026}') {
+        Some(cut) => !cut.is_empty() && first.starts_with(cut),
+        None => stored == first,
+    }
+}
+
 /// A context window: "1M", "200k".
 pub(super) fn format_window(t: u64) -> String {
     if t >= 1_000_000 {
@@ -251,6 +261,22 @@ mod tests {
         );
         assert_eq!(working_on(&[]), None);
         assert_eq!(working_on(&["  "]), None);
+    }
+
+    #[test]
+    fn a_stored_first_message_is_told_from_a_written_description() {
+        let first = "Try a table  keyed by tool,\nnot one number";
+        assert!(is_first_message(
+            "Try a table keyed by tool, not one number",
+            first
+        ));
+        assert!(is_first_message("Try a table keyed by tool\u{2026}", first));
+        assert!(
+            !is_first_message("Try a table", first),
+            "not cut, so written"
+        );
+        assert!(!is_first_message("Timeouts by tool\u{2026}", first));
+        assert!(!is_first_message("\u{2026}", first));
     }
 
     #[test]

@@ -16,6 +16,7 @@
 //! `session/set_config_option`, which changes the setting in what the session was opened with and
 //! returns all of them. A copy whose recorded reply names no settings has those of its original.
 
+use clerse_daemon::eprintln;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, Write};

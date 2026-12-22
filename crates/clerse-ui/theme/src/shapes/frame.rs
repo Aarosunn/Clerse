@@ -1,7 +1,9 @@
 //! The canvas frame with its notches, the rail drawer and the side popouts.
 
+use super::kept::Kept;
 use super::*;
 use gpui::{Bounds, Hsla, PathBuilder, Pixels, Window, point, size};
+use std::cell::RefCell;
 
 // ---------------------------------------------------------------------------------------------
 // Canvas frame with popouts.
@@ -144,6 +146,11 @@ pub fn canvas_outline(rect: Bounds<Pixels>, radius: Pixels, notches: &[Notch]) -
     round_corners(&pts, &rs, true)
 }
 
+thread_local! {
+    /// The clay frame, by the window's and the canvas's outline.
+    static FRAME: RefCell<Kept<(Bounds<Pixels>, Outline)>> = const { RefCell::new(Kept::new()) };
+}
+
 /// Paint the clay frame: everything in `window_bounds` outside `canvas`. Paint it after the canvas
 /// surface and dots, so the popouts cover them.
 pub fn paint_frame(
@@ -152,17 +159,25 @@ pub fn paint_frame(
     canvas: &Outline,
     color: Hsla,
 ) {
-    let mut b = PathBuilder::fill();
-    let o = window_bounds.origin;
-    let s = window_bounds.size;
-    // Outer rect counter-clockwise, canvas clockwise: the canvas is a hole under either fill rule.
-    b.move_to(o);
-    b.line_to(point(o.x, o.y + s.height));
-    b.line_to(point(o.x + s.width, o.y + s.height));
-    b.line_to(point(o.x + s.width, o.y));
-    b.close();
-    canvas.add_to(&mut b);
-    if let Ok(path) = b.build() {
+    let path = FRAME.with_borrow_mut(|kept| {
+        let cut = || {
+            let mut b = PathBuilder::fill();
+            let o = window_bounds.origin;
+            let s = window_bounds.size;
+            // Outer rect counter-clockwise, canvas clockwise: the canvas is a hole under either
+            // fill rule.
+            b.move_to(o);
+            b.line_to(point(o.x, o.y + s.height));
+            b.line_to(point(o.x + s.width, o.y + s.height));
+            b.line_to(point(o.x + s.width, o.y));
+            b.close();
+            canvas.add_to(&mut b);
+            Some(((window_bounds, canvas.clone()), b.build().ok()?))
+        };
+        let path = kept.path(|(w, c)| *w == window_bounds && c == canvas, cut);
+        path.cloned()
+    });
+    if let Some(path) = path {
         window.paint_path(path, color);
     }
 }

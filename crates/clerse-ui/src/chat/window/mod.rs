@@ -150,6 +150,8 @@ pub enum WinEvent {
     Composer(ComposerHit),
     /// An option of the request card at message `item`: its decision key (y / a / n / d).
     Decide(WinId, usize, &'static str),
+    /// Show all of the change on the request card at (window, item).
+    AskMore(WinId, usize),
     /// Answer `k` of the question message `item` shows: the chat's next message.
     Answer(WinId, usize, usize),
     /// The copy button under the user's message `item`.
@@ -773,7 +775,8 @@ impl ThreadWindow {
             &self.win.body,
             Body::Thread { items, composer: Composer::Full { .. } } if items.is_empty()
         );
-        input.update(cx, |e, cx| e.set_roomy(new_chat, cx));
+        let roomy = new_chat.then(|| self.box_glide());
+        input.update(cx, |e, cx| e.set_roomy(roomy, cx));
     }
 
     /// Keep the `/` list drawn for its closing fold: remember it while open, start the close

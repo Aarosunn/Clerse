@@ -85,7 +85,7 @@ pub enum Click {
     Daemon,
     /// "New": a new workspace, from the folder picker.
     New,
-    /// The empty list's "Restart now", while an older daemon still works.
+    /// The button beside the reason there is no daemon: "Restart now" or "Try again".
     RestartDaemon,
     /// The pointer moved (3 px or more) while the keyboard's focus mark shows: hide it.
     Pointer,

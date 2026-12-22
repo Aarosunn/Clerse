@@ -46,7 +46,7 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
   exits without "recovering" a running daemon's `streaming` nodes.
 - **The data can't be used** (a newer Clerse upgraded it, or it is not ours): the daemon exits with the
   reason before it listens, and leaves the file as it is - `refuse_newer`, `refuse_foreign` in
-  `data/store.rs`. The app shows the last line of `daemon.log`.
+  `data/store.rs`. The app shows it: it passes a file in `CLERSE_START_NOTE` (`log::tell_starter`).
 - **`claude` exits without `result`**: node `error` with exit status + last 2 KB of stderr.
 - **Daemon killed mid-turn**: child dies with us (`kill_on_drop`); on next start every `streaming`
   node becomes `error` "daemon restarted mid-turn" — `Store::fail_streaming_nodes`.
@@ -60,8 +60,8 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
   Compare raw output to `parse_line` tests in `drivers/claude/parser.rs`.
 
 ## Debugging
-- Daemon logs go to stderr; a daemon the app started writes them to `<data_dir>/daemon.log` (emptied
-  at each start). The DB is plain SQLite: `sqlite3 <data_dir>/canvas.db 'select kind,
+- Daemon logs go to stderr; a daemon the app started writes them to `<data_dir>/daemon.log` (cut
+  to its newest half at 1 MB, `log.rs`). The DB is plain SQLite: `sqlite3 <data_dir>/canvas.db 'select kind,
   payload_json from events order by id desc limit 20'`.
 - Drive it by hand: `CLERSE_SOCKET=/tmp/c.sock CLERSE_DATA_DIR=/tmp/cd
   CLERSE_CLAUDE_BIN=.target/debug/clerse-fake-claude cargo run -p clerse-daemon`, then

@@ -404,9 +404,8 @@ pub enum Call {
     /// call answers `bad_request` (unknown method), which says the same as another `protocol`.
     #[serde(rename = "daemon.version")]
     DaemonVersion {},
-    /// → `null`, then the daemon stops as on SIGTERM and its socket goes. `busy` while a turn or a
-    /// side question runs, or a command in the background, unless `force`: then they end as when
-    /// it is killed.
+    /// → `null`, then the daemon stops as on SIGTERM and its socket goes. `busy` while anything runs
+    /// ([`Work`](crate::Work)), unless `force`: then it ends as when the daemon is killed.
     #[serde(rename = "daemon.stop")]
     DaemonStop {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

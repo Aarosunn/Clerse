@@ -174,12 +174,22 @@ fn asked_of<'a>(model: &'a Model, a: &'a Agent) -> &'a str {
         .unwrap_or(&a.description)
 }
 
-/// What agent `a` answered, once it is over.
+/// What agent `a` answered, once it is over: the last it said in its own chat, when that is known.
+/// What its call returned stands in only for one that has no chat, or that failed (the error): with
+/// a chat it is the CLI's words to the model ("launched", "delivered as a message"), no answer.
 fn answer_of<'a>(model: &'a Model, a: &Agent) -> Option<&'a str> {
-    (a.status != AgentStatus::Running)
-        .then(|| call_of(model, a)?.result.as_deref())
-        .flatten()
-        .filter(|r| !r.trim().is_empty())
+    if a.status == AgentStatus::Running {
+        return None;
+    }
+    let said = (model.agent_chat(a.id).iter().rev())
+        .find(|n| n.role == Role::Assistant && !n.content.text.trim().is_empty())
+        .map(|n| n.content.text.as_str());
+    let returned = || {
+        let told = a.child_node_id.is_none() || a.status == AgentStatus::Failed;
+        let result = call_of(model, a)?.result.as_deref();
+        result.filter(|r| told && !r.trim().is_empty())
+    };
+    said.or_else(returned)
 }
 
 /// The text of message `item` in the window of agent `id`, as it is copied.
@@ -337,7 +347,13 @@ fn agent_body(
     for r in agent_requests(model, a) {
         (d.request_of_item).insert((id, items.len()), r.request_id.clone());
         let front = model.front_request() == Some(r.request_id.as_str());
-        items.push(Item::Permission(card(model, r, front, ctx.now_ms)));
+        items.push(Item::Permission(card(
+            model,
+            r,
+            front,
+            ctx.ui.asks_open.contains(&r.request_id),
+            ctx.now_ms,
+        )));
     }
     let label = a
         .model
