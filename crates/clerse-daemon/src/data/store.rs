@@ -4,8 +4,8 @@
 use clerse_protocol::{
     AccountId, Aside, AsideId, Attachment, AttachmentId, AttachmentInput, AttachmentRef,
     CollectionId, FIRST_ACCOUNT, ItemState, Node, NodeContent, NodeId, NodeStatus,
-    PermissionOutcome, PlanTask, Project, ProjectId, ProjectPatch, Role, Thinking, View, ViewId,
-    ViewItem, ViewState,
+    PermissionOutcome, PlanTask, Project, ProjectId, ProjectPatch, Role, Thinking, ToolCall, View,
+    ViewId, ViewItem, ViewState,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
@@ -1033,6 +1033,7 @@ impl Store {
             state,
             item,
             place: None,
+            call: None,
             created_at: now,
             updated_at: now,
         })
@@ -1040,13 +1041,18 @@ impl Store {
 
     /// A View that is not deleted.
     pub fn get_view(&self, id: ViewId) -> DbResult<Option<View>> {
-        self.db()
+        let db = self.db();
+        let mut view = db
             .query_row(
                 &format!("{VIEW_SELECT} WHERE id = ?1 AND deleted_at IS NULL"),
                 [id],
                 view_from_row,
             )
-            .optional()
+            .optional()?;
+        if let Some(v) = &mut view {
+            v.call = hidden_call(&db, &v.item)?;
+        }
+        Ok(view)
     }
 
     /// Oldest first, deleted ones left out.
@@ -1055,13 +1061,22 @@ impl Store {
         let mut stmt = db.prepare(&format!(
             "{VIEW_SELECT} WHERE project_id = ?1 AND deleted_at IS NULL ORDER BY id"
         ))?;
-        stmt.query_map([project_id], view_from_row)?.collect()
+        stmt.query_map([project_id], view_from_row)?
+            .map(|v| {
+                let mut v = v?;
+                v.call = hidden_call(&db, &v.item)?;
+                Ok(v)
+            })
+            .collect()
     }
 
-    /// Writes the mutable fields (link, state, item, place) and stamps `updated_at` on `v`.
+    /// Writes the mutable fields (link, state, item, place) and stamps `updated_at` on `v`, and
+    /// the `call` its item has now.
     pub fn save_view(&self, v: &mut View) -> DbResult<()> {
         v.updated_at = now_ms();
-        self.db().execute(
+        let db = self.db();
+        v.call = hidden_call(&db, &v.item)?;
+        db.execute(
             "UPDATE views SET linked_id = ?2, state = ?3, item_json = ?4, place_json = ?5,
                     updated_at = ?6 WHERE id = ?1",
             params![
@@ -1154,6 +1169,24 @@ const ASIDE_SELECT: &str = "SELECT id, project_id, node_id, status, question, co
 const VIEW_SELECT: &str = "SELECT id, project_id, node_id, linked_id, state, item_json,
     created_at, updated_at, place_json FROM views";
 
+/// [`View::call`]: the tool call `item` shows, when its reply is in a deleted branch.
+fn hidden_call(db: &Connection, item: &ViewItem) -> DbResult<Option<ToolCall>> {
+    let (Some(node), Some(call)) = (item.node_id, &item.tool_use_id) else {
+        return Ok(None);
+    };
+    if !is_hidden_db(db, node)? {
+        return Ok(None);
+    }
+    let node = db
+        .query_row(
+            &format!("{NODE_SELECT} WHERE id = ?1"),
+            [node],
+            node_from_row,
+        )
+        .optional()?;
+    Ok(node.and_then(|n| n.content.tools.into_iter().find(|t| t.id == *call)))
+}
+
 fn view_from_row(r: &Row) -> DbResult<View> {
     let bad = |i: usize, e: serde_json::Error| {
         rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
@@ -1171,6 +1204,7 @@ fn view_from_row(r: &Row) -> DbResult<View> {
         place: place
             .map(|p| serde_json::from_str(&p).map_err(|e| bad(8, e)))
             .transpose()?,
+        call: None, // the caller's (`hidden_call`)
         created_at: r.get(6)?,
         updated_at: r.get(7)?,
     })
@@ -1233,6 +1267,16 @@ pub fn cancel_pending(c: &mut NodeContent) {
         p.outcome = PermissionOutcome::Cancelled;
         p.resolved_at = Some(now.max(p.requested_at));
     }
+}
+
+/// The chat `node` is in, by its head ([`Node::toward_chat`]).
+fn chat_of(db: &Connection, node: NodeId) -> DbResult<NodeId> {
+    let mut stmt = db.prepare(&format!("{NODE_SELECT} WHERE id = ?1"))?;
+    let mut at = node;
+    while let Some(up) = stmt.query_row([at], node_from_row)?.toward_chat() {
+        at = up;
+    }
+    Ok(at)
 }
 
 /// The open stretch of thinking, if there is one, is over since `at`.

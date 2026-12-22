@@ -22,9 +22,9 @@ pub(crate) use parser::{
 };
 pub(crate) use turn::{
     AbortOnDrop, MAX_TEXT_BYTES, STDERR_TAIL_BYTES, TASK_LIST_ENV, bad_request, check_image_data,
-    check_model, check_prompt, classify, internal, not_found, not_hidden, per_turn_cost,
-    replay_text, resend_turn, restore_attempt, root_of, setting_str, start_branch_turn, start_turn,
-    task_list_id,
+    check_model, check_options, check_prompt, classify, internal, not_found, not_hidden,
+    per_turn_cost, replay_text, resend_turn, restore_attempt, root_of, setting_str,
+    start_branch_turn, start_turn, task_list_id,
 };
 
 /// What `claude --effort` takes, lowest first.

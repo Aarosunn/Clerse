@@ -82,14 +82,17 @@ pub enum Call {
     /// (`not_found`; `bad_request` when `node_id` is neither a root nor a branch head). `by` says
     /// who writes `title` / `description`: an `agent` write never replaces an `owner` one (it
     /// succeeds and changes nothing); an `owner` write replaces anything; `""` clears (a cleared
-    /// title falls back to the client's derived one). Only the owner may set `collection` (`""`
-    /// clears) or `state`, and both require the chat's root node. Emits `node_updated` when
-    /// something changed.
+    /// title falls back to the client's derived one). Only the owner may set `tab_named`,
+    /// `collection` (`""` clears) or `state`; the last two require the chat's root node. Emits
+    /// `node_updated` when something changed.
     #[serde(rename = "chat.update")]
     ChatUpdate {
         node_id: NodeId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
+        /// The tab shows the title (`content.tab_named`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab_named: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         description: Option<String>,
         by: Author,
@@ -130,8 +133,10 @@ pub enum Call {
     #[serde(rename = "node.list")]
     NodeList { project_id: ProjectId },
     /// → `null`. Deletes the branch that starts at `node_id` (soft: it and everything under it
-    /// leave `node.list`; `node.restore` undoes). Emits `node_deleted`. `bad_request` for a root
-    /// (archive a chat with `chat.update`) or while a turn runs in it; `not_found` if unknown or hidden.
+    /// leave `node.list`; `node.restore` undoes). Turns running in it are stopped first, as by
+    /// `turn.cancel`; the answer comes when it is gone. Emits `view_updated` for the cards made in
+    /// it (`View::call`), then `node_deleted`. `bad_request` for a chat (archive it with
+    /// `chat.update`), `not_found` if unknown or hidden, `busy` if a turn does not stop.
     #[serde(rename = "node.delete")]
     NodeDelete { node_id: NodeId },
     /// → `Node[]`: what came back, in preorder (`[]` when `node_id` was not deleted). Emits
@@ -140,9 +145,13 @@ pub enum Call {
     NodeRestore { node_id: NodeId },
     /// → `Node`: a new empty draft user node, the head of a branch window: under the reply
     /// `parent_id`, or beside the sent user message `message_id` (same context as it had; for a
-    /// chat's first message that is none, so the branch is a chat of its own). With neither, a new
-    /// chat. Its `content.branch_of` names the message it stands beside. `bad_request` for both
-    /// ids, or a `message_id` that is not a sent user message.
+    /// chat's first message that is none, so the branch is a root node, but no chat:
+    /// [`Node::is_branch`](crate::Node::is_branch)). With neither, a new chat. Its
+    /// `content.branch_of` names the message it stands beside. The options are kept on the draft
+    /// (`account_id`, `content.model`, `content.effort`) for the client to send its first message
+    /// with; without `account_id` it is on the account of the message or reply. Errors:
+    /// `not_found` (an account too), `bad_request` for both ids, a `message_id` that is not a sent
+    /// user message, or a bad option.
     #[serde(rename = "branch.create")]
     BranchCreate {
         project_id: ProjectId,
@@ -150,6 +159,8 @@ pub enum Call {
         parent_id: Option<NodeId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message_id: Option<NodeId>,
+        #[serde(flatten)]
+        options: TurnOptions,
     },
     /// → the branch head `Node`. Docks (`true`) or undocks (`false`) the branch window `node_id`
     /// belongs to onto its parent message's version switcher. Persisted on the branch head's
@@ -158,8 +169,9 @@ pub enum Call {
     #[serde(rename = "branch.dock")]
     BranchDock { node_id: NodeId, docked: bool },
     /// → [`TurnStarted`]. Fills `node_id` if it is a draft, else adds a user child to it.
-    /// Progress arrives as events on `events.subscribe`. One turn per chat (root), at most
-    /// `global/max_concurrent_turns` (default 2) across chats; otherwise `busy` (ADR 0008).
+    /// Progress arrives as events on `events.subscribe`. One turn per window (a chat, or a branch
+    /// of it), at most `global/max_concurrent_turns` (default 2) in all; otherwise `busy`
+    /// (ADR 0008).
     #[serde(rename = "turn.send")]
     /// `model` / `effort` (all optional, see [`TurnOptions`]) ride beside `prompt`.
     TurnSend {
@@ -270,10 +282,11 @@ pub enum Call {
         prompt: Option<String>,
     },
     /// → `Node`: attempt `node_id`, now standing in its message's place: undo of a retry or an edit
-    /// with the old attempt, redo with the new one (ADR 0024). Runs nothing. Emits `node_updated`
-    /// for the attempt it replaces and for itself; no-op when it already stands. Errors:
-    /// `not_found`, `bad_request` (not a sent user message, or one from before the window's last
-    /// `/clear`), `busy` (a turn runs in that window).
+    /// with the old attempt, redo with the new one (ADR 0024). A turn running in that window is
+    /// stopped first, as by `turn.cancel`; the answer comes when it is done. Runs nothing. Emits
+    /// `node_updated` for the attempt it replaces and for itself; no-op when it already stands.
+    /// Errors: `not_found`, `bad_request` (not a sent user message, or one from before the window's
+    /// last `/clear`), `busy` (the turn does not stop).
     #[serde(rename = "turn.restore")]
     TurnRestore { node_id: NodeId },
     /// → [`ContextUsage`](crate::ContextUsage) snapshot taken when assistant node `node_id`'s turn ended, or `null` when
@@ -285,10 +298,11 @@ pub enum Call {
     /// ancestor-or-self that has one; `[]` when none). `not_found` for an unknown node.
     #[serde(rename = "plan.get")]
     PlanGet { node_id: NodeId },
-    /// → `null`. Stops the running turn of the chat `node_id` belongs to (kills the `claude`
-    /// process group); its assistant node ends as Error "cancelled". Without `node_id`: every
-    /// running turn (the old meaning, for clients that predate several chats). A chat with no
-    /// running turn is a no-op; `not_found` for an unknown node.
+    /// → `null`. Stops the running turn of the window `node_id` belongs to (kills the `claude`
+    /// process group); its assistant node ends as Error "cancelled". The chat's other windows (its
+    /// branches, or the chat of a branch) run on. Without `node_id`: every running turn (the old
+    /// meaning, for clients that predate several chats). A window with no running turn is a no-op;
+    /// `not_found` for an unknown node.
     #[serde(rename = "turn.cancel")]
     TurnCancel {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -870,7 +884,8 @@ mod tests {
         let req: Request = serde_json::from_value(json!({
             "id": 34,
             "method": "branch.create",
-            "params": {"project_id": 1, "message_id": 15}
+            "params": {"project_id": 1, "message_id": 15, "account_id": 2, "model": "opus",
+                "effort": "high"}
         }))
         .unwrap();
         assert_eq!(
@@ -878,7 +893,12 @@ mod tests {
             Call::BranchCreate {
                 project_id: 1,
                 parent_id: None,
-                message_id: Some(15)
+                message_id: Some(15),
+                options: crate::TurnOptions {
+                    account_id: Some(2),
+                    model: Some("opus".into()),
+                    effort: Some("high".into()),
+                },
             }
         );
         assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);

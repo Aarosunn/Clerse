@@ -1,6 +1,6 @@
 //! Child chats: the agents replies started (table `agents`, ADR 0026).
 
-use super::{DbResult, Store, enum_str, to_json};
+use super::{DbResult, Store, chat_of, enum_str, to_json};
 use clerse_protocol::{Agent, AgentId, AgentStatus, NodeId, PlanTask};
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -58,10 +58,10 @@ impl Store {
             .optional()
     }
 
-    /// Stores `a` as it is now, by the tool call that started it, and returns the record: `id` is
-    /// the store's, and `chat_id` the chat its reply is in now (`/clear` can make a branch a chat
-    /// of its own while its turn runs); the caller's are ignored. `native_id`: what its CLI calls
-    /// it.
+    /// Stores `a` as it is now, by the tool call that started it, and returns the record. The store
+    /// gives `id` and `chat_id`, the caller's are ignored: a new one is filed under the chat its
+    /// reply is in now (`/clear` can make a branch a chat of its own while its turn runs), and
+    /// [`Store::detach_branch_to_root`] moves it. `native_id`: what its CLI calls it.
     pub fn save_agent(&self, a: &Agent, native_id: Option<&str>) -> DbResult<Agent> {
         let info = to_json(&Info {
             description: a.description.clone(),
@@ -72,26 +72,27 @@ impl Store {
             recent_tools: a.recent_tools.clone(),
             steps: a.steps.clone(),
         });
+        let db = self.db();
         let sql = format!(
             "INSERT INTO agents (project_id, chat_id, parent_node_id, tool_call_id, child_node_id,
                                  native_id, status, info_json, started_at, ended_at)
-             VALUES (?1, (WITH RECURSIVE up(first, parent_id) AS (
-                              SELECT COALESCE(resend_of, id), parent_id FROM nodes WHERE id = ?2
-                              UNION ALL SELECT COALESCE(n.resend_of, n.id), n.parent_id
-                                  FROM up JOIN nodes n ON n.id = up.parent_id)
-                          SELECT first FROM up WHERE parent_id IS NULL),
-                     ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT (parent_node_id, tool_call_id) DO UPDATE SET
-                 chat_id = excluded.chat_id,
                  child_node_id = excluded.child_node_id, native_id = excluded.native_id,
                  status = excluded.status, info_json = excluded.info_json,
                  ended_at = excluded.ended_at
              RETURNING {COLUMNS}"
         );
-        self.db().query_row(
+        // Stored ones keep theirs: only a new one asks for the walk up to its chat.
+        let chat = match a.id {
+            0 => chat_of(&db, a.parent_node_id)?,
+            _ => a.chat_id,
+        };
+        db.query_row(
             &sql,
             params![
                 a.project_id,
+                chat,
                 a.parent_node_id,
                 a.tool_call_id,
                 a.child_node_id,
@@ -246,8 +247,31 @@ mod tests {
         let chat = root(&s, first);
         let branch = reply(&s, p, Some(first), NodeContent::default());
         let head = s.get_node(branch).unwrap().unwrap().parent_id.unwrap();
-        s.save_agent(&agent(chat, first, "stays"), None).unwrap();
-        s.save_agent(&agent(chat, branch, "goes"), None).unwrap();
+        // One made at the first message of the chat, which has nothing above it, and one made at
+        // that one's first message.
+        let beside = |message| {
+            let made = NodeContent {
+                branch_head: true,
+                branch_of: Some(message),
+                ..Default::default()
+            };
+            (s.insert_node(p, None, Role::User, NodeStatus::Done, made))
+                .unwrap()
+                .id
+        };
+        let at_first = beside(chat);
+        let nested = beside(at_first);
+        s.save_agent(&agent(0, first, "stays"), None).unwrap();
+        s.save_agent(&agent(0, branch, "goes"), None).unwrap();
+        s.save_agent(
+            &agent(
+                0,
+                reply(&s, p, Some(nested), NodeContent::default()),
+                "nested",
+            ),
+            None,
+        )
+        .unwrap();
 
         s.detach_branch_to_root(head).unwrap();
         let calls = |chat| -> Vec<_> {
@@ -257,7 +281,13 @@ mod tests {
         };
         assert_eq!(
             (calls(chat), calls(head)),
-            (vec!["stays".to_owned()], vec!["goes".to_owned()])
+            (
+                vec!["stays".to_owned(), "nested".to_owned()],
+                vec!["goes".to_owned()]
+            )
         );
+        s.detach_branch_to_root(at_first).unwrap();
+        assert_eq!(calls(chat), ["stays"]);
+        assert_eq!(calls(at_first), ["nested"]);
     }
 }

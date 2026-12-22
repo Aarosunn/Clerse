@@ -1,6 +1,6 @@
 //! Persistence for `/clear` session epochs and replaced transcripts (ADR 0015).
 
-use super::{DbResult, Store};
+use super::{DbResult, Store, chat_of};
 use clerse_protocol::{AccountId, Node, NodeId, NodeStatus, Role};
 use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
@@ -292,6 +292,7 @@ impl Store {
         let attempts = self.attempts(id)?;
         let mut db = self.db();
         let tx = db.transaction()?;
+        let left = chat_of(&tx, id)?;
         for &a in &attempts {
             tx.execute("UPDATE nodes SET parent_id = NULL WHERE id = ?1", [a])?;
         }
@@ -301,17 +302,23 @@ impl Store {
              WHERE id = ?1",
             [id],
         )?;
-        // What its replies started goes with it: `chat_id` names the chat it is in now.
+        // What its replies started goes with it, those of the branches made in it too: `chat_id`
+        // names the chat they are in now.
         for table in ["agents", "shells"] {
-            tx.execute(
-                &format!(
-                    "WITH RECURSIVE sub(id) AS (
-                         SELECT id FROM nodes WHERE COALESCE(resend_of, id) = ?1
-                         UNION SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id)
-                     UPDATE {table} SET chat_id = ?1 WHERE parent_node_id IN sub"
-                ),
-                [id],
-            )?;
+            let replies: Vec<NodeId> = tx
+                .prepare(&format!(
+                    "SELECT DISTINCT parent_node_id FROM {table} WHERE chat_id = ?1"
+                ))?
+                .query_map([left], |r| r.get(0))?
+                .collect::<DbResult<_>>()?;
+            for reply in replies {
+                if chat_of(&tx, reply)? == id {
+                    tx.execute(
+                        &format!("UPDATE {table} SET chat_id = ?1 WHERE parent_node_id = ?2"),
+                        [id, reply],
+                    )?;
+                }
+            }
         }
         tx.commit()?;
         drop(db);

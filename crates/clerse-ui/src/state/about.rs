@@ -42,6 +42,7 @@ impl Model {
         vec![Call::ChatUpdate {
             node_id: root,
             title: None,
+            tab_named: None,
             description: Some(text),
             by: clerse_protocol::Author::Owner,
             collection: None,

@@ -4,13 +4,13 @@
 
 use super::command::{command, spawn_error, warn_unlisted};
 use super::parser::{CliEvent, is_resume_miss, parse_line};
-use crate::App;
 use crate::control::permissions::{self, Ask, PermUpdate};
 use crate::data::store::{cancel_pending, end_thinking, now_ms};
 use crate::execution::pool::{self, Key, Live};
 use crate::features::agents::{self, TurnAgents};
 use crate::features::plan::PlanNote;
 use crate::features::{accounts, clear, context, mode};
+use crate::{App, STOP_WAIT, TurnSlot};
 use clerse_protocol::{
     AccountId, AgentStatus, Allow, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef,
     Driver, EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionMode,
@@ -129,26 +129,18 @@ pub fn internal(e: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::Internal, e.to_string())
 }
 
-/// Releases a chat's turn slot when dropped (turn finished, failed, or aborted).
-struct Busy {
-    app: Arc<App>,
-    root: NodeId,
-}
-impl Drop for Busy {
-    fn drop(&mut self) {
-        self.app.release_turn(self.root);
-    }
-}
-
-/// The chat a node belongs to, as ONE key for the turn slot (`begin_turn`) and `turn.cancel`: the
-/// node's top ancestor, by the first attempt at that message (a retry of a chat's first message is
-/// a root too), so Stop by any node's id finds it.
+/// The chat a node belongs to, by its first message's first attempt: what the task list, the slash
+/// commands and the subagents go by, all windows of the chat together ([`Node::toward_chat`]).
 pub(crate) fn root_of(app: &App, id: NodeId) -> Result<NodeId, RpcError> {
-    let node = (app.store.get_node(id).map_err(internal)?)
+    let mut node = (app.store.get_node(id).map_err(internal)?)
         .ok_or_else(|| not_found(format!("no node {id}")))?;
-    let ancestors = app.store.ancestors(id).map_err(internal)?;
-    let root = ancestors.first().unwrap_or(&node);
-    Ok(root.content.resend_of.unwrap_or(root.id))
+    while let Some(up) = node.toward_chat() {
+        let Some(n) = app.store.get_node(up).map_err(internal)? else {
+            break;
+        };
+        node = n;
+    }
+    Ok(node.id)
 }
 
 /// `not_found` for a node in a deleted branch: nothing grows there until it is restored.
@@ -369,6 +361,20 @@ fn check_effort(effort: &str) -> Result<(), RpcError> {
     Ok(())
 }
 
+/// Options a client gives ahead of a turn: what `turn.send` would refuse is refused here.
+pub(crate) fn check_options(app: &App, o: &TurnOptions) -> Result<(), RpcError> {
+    if let Some(m) = &o.model {
+        check_model(m)?;
+    }
+    if let Some(e) = &o.effort {
+        check_effort(e)?;
+    }
+    if let Some(a) = o.account_id {
+        accounts::cli(app, a)?;
+    }
+    Ok(())
+}
+
 /// `turn.resend`: ask the sent user node `node_id` again as a new sibling turn, which stands in
 /// its place in its window (ADR 0024).
 pub fn resend_turn(
@@ -391,30 +397,37 @@ pub fn resend_turn(
     )
 }
 
-/// `turn.restore`: put attempt `node_id` back in its message's place (ADR 0024). Nothing runs.
-pub fn restore_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, RpcError> {
+/// `turn.restore`: put attempt `node_id` back in its message's place (ADR 0024), once the turn
+/// that runs in its window is stopped. Nothing runs after it.
+pub async fn restore_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, RpcError> {
     let node = (app.store.get_node(node_id).map_err(internal)?)
         .ok_or_else(|| not_found(format!("no node {node_id}")))?;
-    not_hidden(app, node_id)?;
     if node.role != Role::User || node.status == NodeStatus::Draft {
         return Err(bad_request("turn.restore takes a sent user message"));
     }
-    // No turn starts in the window, and nothing clears it, between the checks and the change.
-    let _order = app.clear_changes();
-    let head = mode::window_head(&app.store, node_id)?;
-    if app.is_window_busy(head) {
-        return Err(RpcError::new(
-            ErrorCode::Busy,
-            "wait for this window's turn to finish",
-        ));
+    let by = tokio::time::Instant::now() + STOP_WAIT;
+    loop {
+        let head = {
+            // No turn starts in the window, and nothing clears it or deletes the message, between
+            // the checks and the change.
+            let _order = app.clear_changes();
+            not_hidden(app, node_id)?;
+            let head = mode::window_head(&app.store, node_id)?;
+            if node.content.session_epoch != app.store.window_epoch(head).map_err(internal)? {
+                return Err(bad_request(BEFORE_CLEAR));
+            }
+            let stands = app.store.standing(node_id).map_err(internal)? == node_id;
+            if stands || !app.is_window_busy(head) {
+                for n in app.store.stand(node_id).map_err(internal)? {
+                    app.emit(n.project_id, Event::NodeUpdated { node: n });
+                }
+                return (app.store.get_node(node_id).map_err(internal)?)
+                    .ok_or_else(|| internal("node vanished"));
+            }
+            head
+        };
+        app.stop_turns(&[head], by).await?;
     }
-    if node.content.session_epoch != app.store.window_epoch(head).map_err(internal)? {
-        return Err(bad_request(BEFORE_CLEAR));
-    }
-    for n in app.store.stand(node_id).map_err(internal)? {
-        app.emit(n.project_id, Event::NodeUpdated { node: n });
-    }
-    (app.store.get_node(node_id).map_err(internal)?).ok_or_else(|| internal("node vanished"))
 }
 
 /// Why a cleared message is neither re-asked nor restored: Claude's session no longer has it, and
@@ -461,32 +474,32 @@ fn begin_turn(
     if wrong.is_none() {
         crate::features::chat::restore_on_send(app, &project)?;
     }
-    // One turn per chat (its root), a few chats at once (ADR 0008).
+    // One turn per window, a few windows at once (ADR 0008).
     // Serialize claim + window_epoch read with `chat.clear` so a concurrent clear either finishes
     // before we read the epoch or observes this window as busy and refuses.
     let mut chain = app.store.ancestors(target.id).map_err(internal)?;
     let root = root_of(app, target.id)?;
     let is_draft_prelim = target.role == Role::User && target.status == NodeStatus::Draft;
     let creates_new_window = new_window.is_some()
-        || (!resend && !is_draft_prelim && mode::has_continuation(&app.store, target.id)?);
+        || (wrong.is_none()
+            && !resend
+            && !is_draft_prelim
+            && mode::has_continuation(&app.store, target.id)?);
     let existing_head = if creates_new_window {
         None
     } else {
         Some(mode::window_head(&app.store, target.id)?)
     };
-    let (cancel, busy, epoch) = {
+    let (slot, epoch) = {
         let _clear_order = app.clear_changes();
-        let cancel = app.claim_turn(root, existing_head, max_turns(app))?;
-        let busy = Busy {
-            app: app.clone(),
-            root,
-        }; // from here, any early return releases the slot
+        let slot = app.claim_turn(existing_head, max_turns(app))?; // any early return frees it
+        not_hidden(app, node_id)?; // `node.delete` finds the slot, or was first
         let epoch = if let Some(head) = existing_head {
             app.store.window_epoch(head).map_err(internal)?
         } else {
             target.content.session_epoch
         };
-        (cancel, busy, epoch)
+        (slot, epoch)
     };
     if let Some(e) = wrong {
         return Err(e);
@@ -726,6 +739,7 @@ fn begin_turn(
             ..Default::default()
         };
         if creates_new_window && let Some(p) = parent {
+            content.branch_head = true;
             content.branch_of = crate::features::chat::next_message(app, p)?;
         }
         // A direct fork / branch turn gets its auto-title (<= 32) and auto-description (<= 200)
@@ -760,7 +774,7 @@ fn begin_turn(
             if n.parent_id.is_some() {
                 mode::mark_window_head(&app.store, n.id, mode)?;
             }
-            app.set_turn_window(root, n.id);
+            slot.in_window(n.id);
         } else if !resend
             && let Some(head) = existing_head
             && epoch_chain.is_empty()
@@ -885,8 +899,8 @@ fn begin_turn(
         window_head,
         node: assistant.clone(),
         streamed: String::new(),
-        busy: Some(busy),
-        cancel,
+        cancel: slot.cancel.clone(),
+        slot: Some(slot),
     };
     let run = AbortOnDrop(tokio::spawn(turn.run(cmd, cli.bin, content)));
     app.spawn(supervise(app.clone(), project.id, assistant.id, run));
@@ -897,7 +911,7 @@ fn begin_turn(
 }
 
 /// Waits for the turn task. If it panicked, the node must not stay `streaming` forever
-/// (`Turn`'s drop already released `busy` and killed the process group while unwinding).
+/// (`Turn`'s drop already freed its slot and killed the process group while unwinding).
 async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut run: AbortOnDrop) {
     let Err(e) = (&mut run.0).await else { return };
     eprintln!("clerse-daemon: turn task for node {node_id} died: {e}");
@@ -1019,7 +1033,7 @@ struct Turn {
     /// Text received as deltas and not yet matched by a full `assistant` text block.
     streamed: String,
     /// Dropped at `result` (not process exit) so a client reacting to `Result` isn't told `busy`.
-    busy: Option<Busy>,
+    slot: Option<TurnSlot>,
     /// Notified by `turn.cancel`.
     cancel: Arc<Notify>,
     /// Permission outcomes from the bridge (`control/permissions.rs`) for this turn's tools. `perm_tx` is
@@ -1165,7 +1179,7 @@ impl Turn {
             );
         } else if self.node.status == NodeStatus::Done && !killed && !eof {
             // Do not park a process from a superseded `/clear` epoch (a clear may have landed
-            // during the brief context-answer settling window after `result` released `busy`).
+            // during the brief context-answer settling window after `result` freed the slot).
             let still_current_epoch = self.app.store.window_epoch(self.window_head).ok()
                 == Some(self.node.content.session_epoch);
             if still_current_epoch {
@@ -1506,7 +1520,7 @@ impl Turn {
                     AgentStatus::Done
                 };
                 self.agents.settle(&self.app, agents);
-                // Before `busy` is released: the next turn from this node reads it.
+                // Before the slot is free: the next turn from this node reads it.
                 if !is_error
                     && let Some(u) = &self.last_uuid
                     && let Err(e) = self.app.store.set_resume_point(id, u)
@@ -1516,8 +1530,7 @@ impl Turn {
                 if !is_error {
                     crate::features::chat::on_turn_completed(&self.app, self.window_head);
                 }
-                self.busy = None;
-                self.emit(Event::Result {
+                self.end_with(Event::Result {
                     node_id: id,
                     text,
                     cost_usd,
@@ -1525,9 +1538,6 @@ impl Turn {
                     usage,
                     is_error,
                     reason: Some(reason),
-                });
-                self.emit(Event::NodeUpdated {
-                    node: self.node.clone(),
                 });
                 // Ask the same process what fills its window; the turn is already saved, so a
                 // missing answer costs only the snapshot. The CLI is still open for input here.
@@ -1653,13 +1663,22 @@ impl Turn {
         };
         self.agents.settle(&self.app, agents);
         self.return_plan_note();
-        // Before the events: a client reacting to `error` must not be told `busy`.
-        self.busy = None;
-        self.emit(Event::Error {
+        self.end_with(Event::Error {
             node_id: Some(self.node.id),
             message: msg,
             reason: Some(reason),
         });
+    }
+
+    /// The turn is over: free its slot and say so with `ended` and the final node.
+    fn end_with(&mut self, ended: Event) {
+        // A `node.delete` or `turn.restore` that waits for the slot goes on after these events:
+        // an update sent after `node_deleted` would bring the node back in the clients.
+        let app = self.app.clone();
+        let _order = app.clear_changes();
+        // Before the events: a client reacting to them must not be told `busy`.
+        self.slot = None;
+        self.emit(ended);
         self.emit(Event::NodeUpdated {
             node: self.node.clone(),
         });
@@ -1793,7 +1812,7 @@ mod tests {
     #[test]
     fn a_stop_that_lands_after_the_result_does_not_turn_a_done_turn_into_cancelled() {
         // After `result` the loop keeps waiting for the context answer, so a
-        // `turn.cancel` that took the Notify just before `Busy` dropped is seen by the cancel arm.
+        // `turn.cancel` that took the Notify just before its slot dropped is seen by the cancel arm.
         assert!(cancel_cancels(false), "a stop before the result cancels");
         assert!(
             !cancel_cancels(true),
@@ -1898,7 +1917,7 @@ mod tests {
             window_head: root.id,
             node: asst,
             streamed: String::new(),
-            busy: None,
+            slot: None,
             cancel: Arc::new(Notify::new()),
         };
 

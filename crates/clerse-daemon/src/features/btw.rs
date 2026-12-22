@@ -247,6 +247,7 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                         model: options.model,
                         effort: options.effort,
                         session_epoch: fork_epoch,
+                        branch_head: true,
                         branch_of: crate::features::chat::next_message(app, chain[fork].id)?,
                         title: crate::features::chat::auto_branch_title(&a.question),
                         title_by: crate::features::chat::auto_branch_title(&a.question)

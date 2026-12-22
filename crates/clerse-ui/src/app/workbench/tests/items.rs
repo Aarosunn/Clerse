@@ -561,6 +561,7 @@ fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppC
         state: clerse_protocol::ViewState::Open,
         item: item.clone(),
         place: None,
+        call: None,
         created_at: 0,
         updated_at: 0,
     };
