@@ -107,7 +107,7 @@ had both directions, with `<redacted>` for the signatures of thoughts: only the 
 
 | fixture | cost | shows |
 |---|---|---|
-| `moved_to_background` | 0.002283 | nothing sent. A foreground `sleep 20` with a timeout of 3 s. After 3.9 s `background_tasks_changed` and its one `task_started`, with `is_backgrounded: true`; then the call's result ("was moved to the background", `backgroundTaskId`) and the turn's end. No `task_updated` says that it moved. Its end and the CLI's own turn for it come as for a command that began there |
+| `moved_to_background` | 0.002283 | nothing sent. A foreground `sleep 20` with a timeout of 3 s. When it is up, `background_tasks_changed` and its one `task_started`, with `is_backgrounded: true`; then the call's result ("was moved to the background", `backgroundTaskId`) and the turn's end. No `task_updated` says that it moved. Its end and the CLI's own turn for it come as for a command that began there |
 | `agent_nested_ask` | 0.014514 | sent: a yes, 3 s after the request. An agent in the background starts one of its own in the foreground, after the turn's `result`; that one asks for a Bash call. The request has the inner agent's `agent_id`; the yes is heard, the call runs, both agents end, the CLI's own turn follows |
 
 ### CLI 2.1.354 (2026-12-22, Haiku)
