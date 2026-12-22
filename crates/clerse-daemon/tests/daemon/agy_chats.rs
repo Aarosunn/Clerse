@@ -935,6 +935,35 @@ async fn what_it_cannot_do_is_refused_before_anything_is_stored() {
     assert!(!chat.log().contains("argv usage"));
 }
 
+/// The app says it before; another client, or an edit of a sent message, hears it from the daemon.
+#[tokio::test]
+async fn compact_is_refused_before_anything_is_stored_or_sent() {
+    let script = [start(), turn(ONE, 3, "Hello")].concat();
+    let mut chat = chat(&script).await;
+    let id = chat.start().await;
+    let node = chat.reply(id).await;
+    let before = chat.c.nodes(chat.project).await.len();
+    for (method, params) in [
+        (
+            "turn.send",
+            json!({ "node_id": id, "prompt": " /compact " }),
+        ),
+        (
+            "turn.send",
+            json!({ "node_id": id, "prompt": "/compact keep the tests" }),
+        ),
+        (
+            "turn.resend",
+            json!({ "node_id": node.parent_id, "prompt": "/compact" }),
+        ),
+    ] {
+        let (_, why) = chat.c.try_call(method, params).await.unwrap_err();
+        assert_eq!(why, "/compact is not available with Antigravity");
+    }
+    assert_eq!(chat.c.nodes(chat.project).await.len(), before);
+    assert_eq!(chat.prompts(), ["hi"]);
+}
+
 /// `usage.json`: what the real `agy usage --json` said. A failed question keeps the last numbers.
 #[tokio::test]
 async fn limits_come_from_agy_once_its_login_has_opened_a_session() {
