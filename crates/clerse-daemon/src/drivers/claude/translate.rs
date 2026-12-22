@@ -24,6 +24,9 @@ use clerse_protocol::{Allow, ShellStatus, ToolKind};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 
+/// Why a yes was not said.
+pub(super) const NO_LONGER_ASKED: &str = "Claude no longer asked this";
+
 /// What one line leads to.
 #[derive(Default)]
 pub(crate) struct Out {
@@ -70,6 +73,8 @@ pub(crate) struct Translator {
     ask_context: bool,
     /// The asks that wait for an answer: this turn's, and those of agents in the background.
     asks: HashMap<AskId, OpenAsk>,
+    /// The requests that got a yes, by the CLI's ids: it may have taken one back before it read that.
+    yeses: HashMap<String, AskId>,
     /// How many times we asked, and the open one's id.
     asked_context: u64,
     /// The calls agents made: when a task one of these started ends, the CLI stays asleep.
@@ -115,6 +120,7 @@ impl Translator {
             owed: std::mem::take(&mut self.owed),
             agent_calls: std::mem::take(&mut self.agent_calls),
             asks: std::mem::take(&mut self.asks),
+            yeses: std::mem::take(&mut self.yeses),
             ..Default::default()
         };
         self.owed.iter_mut().for_each(|o| o.in_turn = false);
@@ -135,15 +141,21 @@ impl Translator {
         self.owed.clear();
     }
 
-    /// May the running turn be interrupted? Not recorded, so not done: before the CLI has begun, and
-    /// while it waits for an answer ("deny and stop" must not let it act on anything).
+    /// May the running turn be interrupted? Not recorded, so not done: before the CLI has begun. While
+    /// it waits for an answer it may: the CLI takes the request back and does not do what it asked for
+    /// (`interrupt_ask`, `interrupt_agent_ask`).
     pub(crate) fn can_interrupt(&self) -> bool {
-        self.in_turn && self.opened && self.asks.is_empty()
+        self.in_turn && self.opened
     }
 
-    /// The CLI's request behind `ask`, which is answered now. `None`: not open (any more).
-    pub(crate) fn close_ask(&mut self, ask: AskId) -> Option<OpenAsk> {
-        self.asks.remove(&ask)
+    /// The CLI's request behind `ask`, which is answered now, with a `yes` or not. `None`: not open
+    /// (any more).
+    pub(crate) fn close_ask(&mut self, ask: AskId, yes: bool) -> Option<OpenAsk> {
+        let open = self.asks.remove(&ask)?;
+        if yes {
+            self.yeses.insert(open.request_id.clone(), ask);
+        }
+        Some(open)
     }
 
     /// `ev` if it is about a turn of ours or about none; what belongs to a turn of the CLI's own ends
@@ -345,6 +357,20 @@ impl Translator {
                     reason: a.decision_reason,
                 }));
             }
+            CliEvent::AskGone { request_id } => {
+                let open = (self.asks.iter()).find(|(_, open)| open.request_id == request_id);
+                if let Some(ask) = open.map(|(ask, _)| *ask) {
+                    self.asks.remove(&ask);
+                    out.events.push_back(DriverEvent::AskGone(ask));
+                } else if let Some(ask) = self.yeses.remove(&request_id) {
+                    // The two crossed.
+                    out.events.push_back(DriverEvent::YesNotSaid {
+                        ask,
+                        told_no: false,
+                        why: NO_LONGER_ASKED.into(),
+                    });
+                }
+            }
             CliEvent::OtherControl { request_id } => {
                 out.lines.push(lines::unsupported_line(&request_id));
             }
@@ -533,6 +559,7 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
         CliEvent::CanUseTool(ask) => ask.agent_id.is_none(),
         CliEvent::CommandsChanged(_)
         | CliEvent::ControlResponse { .. }
+        | CliEvent::AskGone { .. }
         | CliEvent::RateLimit(_)
         | CliEvent::SubagentToolUse(_)
         | CliEvent::SubagentToolResult(_)

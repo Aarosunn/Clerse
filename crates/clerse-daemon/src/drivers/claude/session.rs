@@ -6,6 +6,7 @@ use super::command::{
 use super::lines;
 use super::process::Live;
 use super::talk::Talk;
+use super::translate::NO_LONGER_ASKED;
 use crate::control::permissions::Verdict;
 use crate::drivers::event::{AskId, BackgroundLine, DriverEvent};
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop};
@@ -200,9 +201,9 @@ impl Session for ClaudeSession {
 
     fn answer(&mut self, verdict: Verdict) {
         let (id, yes) = (verdict.ask(), verdict.is_yes());
-        let Some(ask) = self.talk.close_ask(id) else {
+        let Some(ask) = self.talk.close_ask(id, yes) else {
             if yes {
-                let event = yes_not_said(id, "Claude no longer asked this");
+                let event = yes_not_said(id, NO_LONGER_ASKED);
                 self.talk.events.push_back(event);
             }
             return;
@@ -215,7 +216,7 @@ impl Session for ClaudeSession {
     }
 
     fn refuse(&mut self, ask: AskId, why: &str) {
-        if let Some(ask) = self.talk.close_ask(ask) {
+        if let Some(ask) = self.talk.close_ask(ask, false) {
             self.live.write(lines::deny_line(&ask.request_id, why));
         }
     }

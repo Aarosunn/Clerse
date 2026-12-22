@@ -74,6 +74,11 @@ pub(crate) enum CliEvent {
     OtherControl {
         request_id: String,
     },
+    /// The CLI takes its own request back: an answer to it does nothing any more (recorded:
+    /// `interrupt_ask.ndjson`).
+    AskGone {
+        request_id: String,
+    },
     /// Plan rate-limit windows from a `rate_limit_event` line (`unifiedWindows`).
     RateLimit(Vec<UsageWindow>),
     /// A subagent's own tool call (`assistant` line with a non-null `parent_tool_use_id`).
@@ -568,6 +573,9 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                 out.push(CliEvent::OtherControl { request_id });
             }
         }
+        "control_cancel_request" => out.push(CliEvent::AskGone {
+            request_id: s(&v["request_id"]).unwrap_or_default(),
+        }),
         "control_response" => {
             let r = &v["response"];
             out.push(CliEvent::ControlResponse {
