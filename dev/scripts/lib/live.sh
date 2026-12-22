@@ -59,6 +59,8 @@ live_init() {
   export CLERSE_DATA_DIR=$live_work/data
   export CLERSE_TRANSCRIPTS_DIR=$live_work/transcripts
   export CLERSE_TASKS_DIR=$live_work/tasks
+  # No Codex: the daemon would give the one on this computer an account.
+  export CLERSE_CODEX_BIN=none
   export CLERSE_UI_MAP=$live_work/ui-map.json # what the app draws, by name (names.sh)
   if [ -n "$live_real" ]; then
     # The guard's run dir is this session's, or stands beside it when one run holds several sessions (test/e2e.sh).
@@ -156,7 +158,7 @@ live_launch_ui() {
 cd "$live_work/project"
 printf '%s\n' "\$\$" >"$live_work/ui.pid"
 export CLERSE_SOCKET="$CLERSE_SOCKET" CLERSE_DATA_DIR="$CLERSE_DATA_DIR" CLERSE_TRANSCRIPTS_DIR="$CLERSE_TRANSCRIPTS_DIR"
-export CLERSE_TASKS_DIR="$CLERSE_TASKS_DIR" CLERSE_CLAUDE_BIN="$CLERSE_CLAUDE_BIN"
+export CLERSE_TASKS_DIR="$CLERSE_TASKS_DIR" CLERSE_CLAUDE_BIN="$CLERSE_CLAUDE_BIN" CLERSE_CODEX_BIN=none
 export CLERSE_UI_MAP="$CLERSE_UI_MAP"
 ${LIVE_NO_MOTION:+export CLERSE_NO_MOTION=1}
 ${CLERSE_FRAME_STATS:+export CLERSE_FRAME_STATS="$CLERSE_FRAME_STATS"}
