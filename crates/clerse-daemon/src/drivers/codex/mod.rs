@@ -11,17 +11,18 @@
 //! - An ask is answered once or refused, never lost: also when its chat closes, its turn ends, the
 //!   queue to Codex is full, or it cannot be read.
 //! - What the user is shown is what is approved. Where we cannot show it, "Allow" is not offered
-//!   (`Ask::can_allow`).
+//!   (`Ask::can_allow`) and not sent (`Session::answer`), whoever asks for it.
 //! - Stop ends every command the turn started, approved ones too, and nothing else (older commands
 //!   of the thread go only if Codex cannot end single ones).
-//! - That cleanup is the connection's, and does not depend on anybody reading events.
+//! - That cleanup is the connection's, and does not depend on anybody reading events. What it could
+//!   not end is told to the chat (`Event::StillRunning`).
 //!
 //! Not proven, because only a real Codex can show it:
 //! - that it takes our error reply as a refusal;
 //! - that an approved command survives an interrupt and is then in `backgroundTerminals/list` (the
 //!   recorded one had no ask), and what `terminate` answers for one that has ended;
-//! - that a Codex without `terminate` answers -32601; with another code only a warning is logged;
-//! - what `command` holds in a `writeStdin` ask (we show it and say that it is input), and what
+//! - how a Codex without `terminate` refuses it (we take -32601, and -32600 "unknown variant");
+//! - what `command` holds in a `writeStdin` ask (we show it, and it can only be denied), and what
 //!   `_meta` holds in an MCP ask (we show it as it is);
 //! - that a subagent's asks name its own thread, that stopping a turn stops its subagents, and that
 //!   an old subagent is announced as `interacted` after a restart;

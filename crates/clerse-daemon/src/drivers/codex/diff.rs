@@ -1,6 +1,6 @@
 //! Codex's per-file diffs as our [`PatchHunk`]s.
 
-use super::wire::{ChangeKind, FileChange};
+use super::wire::{ChangeKind, FileChange, Shown};
 use clerse_protocol::PatchHunk;
 
 /// Above this, one tool call's hunks are not kept (the same limit as the Claude driver's).
@@ -27,9 +27,13 @@ pub(super) fn asked_patches(changes: &[FileChange]) -> Vec<FilePatch> {
 fn patches_within(mut left: usize, changes: &[FileChange]) -> Vec<FilePatch> {
     (changes.iter())
         .map(|change| {
-            let fits = change.diff.len() <= left;
+            let size = match &change.diff {
+                Shown::Is(diff) => diff.len(),
+                Shown::Absent | Shown::Unreadable => 0,
+            };
+            let fits = size <= left;
             if fits {
-                left -= change.diff.len();
+                left -= size;
             }
             FilePatch {
                 path: change.path.clone(),
@@ -42,10 +46,13 @@ fn patches_within(mut left: usize, changes: &[FileChange]) -> Vec<FilePatch> {
 
 /// An update carries a unified diff; an added or deleted file its whole text.
 fn hunks(change: &FileChange) -> Option<Vec<PatchHunk>> {
-    match change.kind {
-        ChangeKind::Add => Some(whole_file(&change.diff, '+')),
-        ChangeKind::Delete => Some(whole_file(&change.diff, '-')),
-        ChangeKind::Update { .. } => unified(&change.diff),
+    let Shown::Is(diff) = &change.diff else {
+        return None;
+    };
+    match &change.kind {
+        ChangeKind::Add => Some(whole_file(diff, '+')),
+        ChangeKind::Delete => Some(whole_file(diff, '-')),
+        ChangeKind::Update { move_path } => unified(diff, move_path.as_deref()),
         ChangeKind::Unknown => None,
     }
 }
@@ -63,13 +70,23 @@ fn whole_file(text: &str, sign: char) -> Vec<PatchHunk> {
 }
 
 /// The hunks of a one-file unified diff. The counts in each `@@` line say where a hunk ends, so a
-/// removed line `-- x` is never taken for a file header, and text after the last hunk (Codex adds
-/// "Moved to: ...") is left out. All hunks or none: half a patch would show wrong gaps.
-fn unified(diff: &str) -> Option<Vec<PatchHunk>> {
+/// removed line `-- x` is never taken for a file header. Outside the hunks only what we know is left
+/// out: the file header, and Codex's "Moved to: ..." if it names the target `moved`. All hunks or
+/// none: half a patch would hide a change. Without a hunk, only a move is a change.
+fn unified(diff: &str, moved: Option<&str>) -> Option<Vec<PatchHunk>> {
     let mut hunks = Vec::new();
     let mut lines = diff.split('\n');
     while let Some(line) = lines.next() {
         if !line.starts_with("@@") {
+            let file = hunks.is_empty() && (line.starts_with("--- ") || line.starts_with("+++ "));
+            let target = line.strip_prefix("Moved to: ");
+            let known = file
+                || line.trim().is_empty()
+                || line.starts_with('\\') // "\ No newline at end of file"
+                || (target.is_some() && target == moved);
+            if !known {
+                return None;
+            }
             continue;
         }
         let ((old_start, mut old), (new_start, mut new)) = header(line)?;
@@ -95,8 +112,7 @@ fn unified(diff: &str) -> Option<Vec<PatchHunk>> {
             lines: kept,
         });
     }
-    let only_moved = || diff.trim_start().starts_with("Moved to: ");
-    (!hunks.is_empty() || diff.trim().is_empty() || only_moved()).then_some(hunks)
+    (!hunks.is_empty() || moved.is_some()).then_some(hunks)
 }
 
 type Range = (u32, u32);
@@ -120,7 +136,7 @@ mod tests {
         FileChange {
             path: "a.txt".into(),
             kind,
-            diff: diff.into(),
+            diff: Shown::Is(diff.into()),
         }
     }
     const UPDATE: ChangeKind = ChangeKind::Update { move_path: None };
@@ -135,11 +151,13 @@ mod tests {
     fn a_unified_diff_becomes_hunks() {
         let diff = "--- a\n+++ b\n@@ -1,2 +1,2 @@ fn x\n a\n--- b\n+++ c\n@@ -9 +9,2 @@\n x\n+y\n\
                     \\ No newline at end of file\n\n\nMoved to: b.txt";
-        let hunks = unified(diff).unwrap();
+        let hunks = unified(diff, Some("b.txt")).unwrap();
         assert_eq!(starts(&hunks), [(1, 1, 3), (9, 9, 2)]);
         // Lines that look like file headers are content here.
         assert_eq!(hunks[0].lines, [" a", "--- b", "+++ c"]);
-        assert_eq!(unified("\n\nMoved to: b.txt"), Some(vec![]));
+        let only_moved = "\n\nMoved to: b.txt";
+        assert_eq!(unified(only_moved, Some("b.txt")), Some(vec![]));
+        assert_eq!(unified("", Some("b.txt")), Some(vec![]));
     }
 
     #[test]
@@ -151,10 +169,25 @@ mod tests {
             "@@ -1,0 +1,1 @@\n-a\n",
             "@@ -99999999999 +1 @@\n",
             "text",
+            "",
+            "\n",
+            // More than the hunk's counts say.
+            "@@ -1 +1 @@\n-a\n+b\n+c",
+            "@@ -1 +1 @@\n-a\n+b\n--- c",
+            // A move that the change itself does not name.
+            "@@ -1 +1 @@\n-a\n+b\n\n\nMoved to: b.txt",
         ] {
-            assert_eq!(unified(bad), None, "{bad:?}");
+            assert_eq!(unified(bad, None), None, "{bad:?}");
         }
+        assert_eq!(unified("Moved to: other", Some("b.txt")), None);
         assert_eq!(hunks(&change(ChangeKind::Unknown, "x")), None);
+        for kind in [UPDATE, ChangeKind::Add, ChangeKind::Delete] {
+            for diff in [Shown::Absent, Shown::Unreadable] {
+                let mut change = change(kind.clone(), "");
+                change.diff = diff;
+                assert_eq!(hunks(&change), None, "{change:?}");
+            }
+        }
     }
 
     #[test]
