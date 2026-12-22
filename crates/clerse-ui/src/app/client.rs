@@ -8,9 +8,9 @@
 //! stalled daemon ever freezes the window.
 
 use crate::state::no_daemon::{Age, NoDaemon, age_of};
-use clerse_protocol::{Call, ErrorCode, Outcome, Request, RpcError, ServerMsg, encode};
+use clerse_protocol::{Call, ErrorCode, Node, Outcome, Request, RpcError, ServerMsg, encode};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -18,11 +18,16 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub enum Incoming {
     /// Boxed: a `Node` inside an event made `ServerMsg` much larger than `Closed`.
     Msg(Box<ServerMsg>),
+    /// The answer to `node.list` with this request id. Megabytes for a canvas of many chats, so it is
+    /// read straight to what it is: as a [`ServerMsg`] every message is a tree of values first, and
+    /// what is kept of it lies scattered between the freed pieces of that.
+    Nodes(u64, Vec<Node>),
     /// The reader hit EOF or an error; the connection is gone.
     Closed(String),
 }
@@ -38,7 +43,11 @@ pub struct Conn {
     next_id: u64,
     /// Calls waiting for their response, by request id.
     pending: HashMap<u64, Call>,
+    /// Those of them that are `node.list`, for the reader thread.
+    lists: Lists,
 }
+
+type Lists = Arc<Mutex<HashSet<u64>>>;
 
 impl Conn {
     /// Write `call`; returns its request id (the response carries it back).
@@ -49,6 +58,11 @@ impl Conn {
             id,
             call: call.clone(),
         });
+        if matches!(call, Call::NodeList { .. })
+            && let Ok(mut lists) = self.lists.lock()
+        {
+            lists.insert(id);
+        }
         self.writer.write_all(line.as_bytes())?;
         self.pending.insert(id, call);
         Ok(id)
@@ -415,15 +429,18 @@ impl Link {
     fn run(self) -> std::io::Result<Connection> {
         self.writer.set_read_timeout(None)?;
         let (tx, rx) = unbounded();
+        let lists = Lists::default();
+        let asked = lists.clone();
         std::thread::spawn(move || {
-            let deliver = |msg| tx.unbounded_send(Incoming::msg(msg)).is_ok();
-            let reason = read_loop(self.reader, deliver);
+            let deliver = |msg| tx.unbounded_send(msg).is_ok();
+            let reason = read_loop(self.reader, &asked, deliver);
             let _ = tx.unbounded_send(Incoming::Closed(reason));
         });
         let conn = Conn {
             writer: self.writer,
             next_id: self.next_id,
             pending: HashMap::new(),
+            lists,
         };
         Ok((conn, rx))
     }
@@ -431,7 +448,11 @@ impl Link {
 
 /// Reads lines until EOF; returns why it stopped. `deliver` returning false
 /// (the window is gone) also stops it.
-fn read_loop(reader: BufReader<UnixStream>, mut deliver: impl FnMut(ServerMsg) -> bool) -> String {
+fn read_loop(
+    reader: BufReader<UnixStream>,
+    lists: &Lists,
+    mut deliver: impl FnMut(Incoming) -> bool,
+) -> String {
     for line in reader.lines() {
         let line = match line {
             Ok(l) => l,
@@ -440,7 +461,7 @@ fn read_loop(reader: BufReader<UnixStream>, mut deliver: impl FnMut(ServerMsg) -
         if line.trim().is_empty() {
             continue;
         }
-        match serde_json::from_str::<ServerMsg>(&line) {
+        match read(&line, lists) {
             Ok(msg) => {
                 if !deliver(msg) {
                     return "window closed".into();
@@ -451,6 +472,28 @@ fn read_loop(reader: BufReader<UnixStream>, mut deliver: impl FnMut(ServerMsg) -
         }
     }
     "socket closed".into()
+}
+
+fn read(line: &str, lists: &Lists) -> serde_json::Result<Incoming> {
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        id: u64,
+        result: Vec<Node>,
+    }
+    let listed =
+        response_id(line).is_some_and(|id| lists.lock().is_ok_and(|mut lists| lists.remove(&id)));
+    // One that is refused, or does not read as nodes, is an answer like any other.
+    if listed && let Ok(Answer { id, result }) = serde_json::from_str(line) {
+        return Ok(Incoming::Nodes(id, result));
+    }
+    serde_json::from_str(line).map(Incoming::msg)
+}
+
+/// The id of a response without reading the rest of it: the daemon writes it first.
+fn response_id(line: &str) -> Option<u64> {
+    let rest = line.strip_prefix(r#"{"id":"#)?;
+    let end = rest.find(|c: char| !c.is_ascii_digit())?;
+    rest[..end].parse().ok()
 }
 
 /// The empty file for what the daemon says about its start: it writes there only if it exists.
@@ -851,5 +894,27 @@ mod tests {
         assert!(matches!(next(&mut rx), Some(Incoming::Closed(_))));
         server.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The answer to `node.list` is never a tree of values (see [`Incoming::Nodes`]); any other
+    /// answer is, also a refusal of that call and a list that is empty of something else.
+    #[test]
+    fn a_list_of_nodes_is_read_as_nodes() {
+        let node = serde_json::json!({
+            "id": 7, "project_id": 1, "parent_id": null, "role": "user", "status": "done",
+            "content": {"text": "hi"}, "claude_session_id": null, "x": 0.0, "y": 0.0, "created_at": 0
+        });
+        let answer = |id, outcome| encode(&Response { id, outcome });
+        let lists = Lists::default();
+        lists.lock().unwrap().extend([4, 5]);
+        let ok = |v: serde_json::Value| Outcome::Result(v);
+
+        let line = answer(3, ok(serde_json::json!([])));
+        assert!(matches!(read(&line, &lists), Ok(Incoming::Msg(_))));
+        let line = answer(4, ok(serde_json::json!([node])));
+        assert!(matches!(read(&line, &lists), Ok(Incoming::Nodes(4, n)) if n[0].id == 7));
+        let line = answer(5, Outcome::Error(RpcError::new(ErrorCode::NotFound, "no")));
+        assert!(matches!(read(&line, &lists), Ok(Incoming::Msg(_))));
+        assert!(lists.lock().unwrap().is_empty());
     }
 }

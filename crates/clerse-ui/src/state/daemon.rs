@@ -383,6 +383,48 @@ impl Model {
         next
     }
 
+    /// The daemon answered `call`, a `node.list`, and the connection has read the nodes already
+    /// (`Incoming::Nodes`): [`Model::on_answer`] for what comes as nodes.
+    pub fn on_nodes(&mut self, req: u64, call: &Call, nodes: Vec<Node>) -> Vec<Call> {
+        let Call::NodeList { project_id } = call else {
+            return vec![];
+        };
+        self.undo.answered(req, false);
+        let next = self.list_nodes(*project_id, nodes);
+        self.settle_lost_steps(call);
+        next
+    }
+
+    /// These are the nodes of a project now: of the open one, or of another for the menu.
+    fn list_nodes(&mut self, project_id: ProjectId, nodes: Vec<Node>) -> Vec<Call> {
+        if Some(project_id) != self.project {
+            self.menu_nodes.insert(project_id, nodes);
+            self.read_agents(project_id);
+            return vec![];
+        }
+        self.nodes = nodes;
+        self.reorder();
+        self.first_mode_moves();
+        self.read_agents(project_id);
+        let mut calls = vec![];
+        if let Some(n) = self.select_after_load.take() {
+            calls = self.open_node(n);
+            // If a card has the keys, it is the one on screen (y / a / n answer it).
+            self.show_front();
+        }
+        if self.selected_index().is_none() {
+            // Back to where this workspace was left (its camera comes back too), else
+            // the newest node on the canvas: that is where work continues.
+            let shown: Vec<NodeId> = self.shown().iter().map(|&i| self.nodes[i].id).collect();
+            let left = (self.project.and_then(|p| self.left_selection.get(&p)))
+                .copied()
+                .filter(|id| shown.contains(id));
+            self.select(left.or(shown.iter().copied().max()));
+        }
+        calls.extend(self.plan_calls());
+        calls
+    }
+
     /// `call`'s answer, with the undo entry it carried, already settled ([`Undo::answered`]).
     ///
     /// [`Undo::answered`]: crate::undo::Undo::answered
@@ -628,29 +670,8 @@ impl Model {
                 self.status = status;
                 calls
             }
-            Call::NodeList { project_id } if Some(*project_id) == self.project => {
-                self.nodes = parse(value).unwrap_or_default();
-                self.reorder();
-                self.first_mode_moves();
-                self.read_agents(*project_id);
-                let mut calls = vec![];
-                if let Some(n) = self.select_after_load.take() {
-                    calls = self.open_node(n);
-                    // If a card has the keys, it is the one on screen (y / a / n answer it).
-                    self.show_front();
-                }
-                if self.selected_index().is_none() {
-                    // Back to where this workspace was left (its camera comes back too), else
-                    // the newest node on the canvas: that is where work continues.
-                    let shown: Vec<NodeId> =
-                        self.shown().iter().map(|&i| self.nodes[i].id).collect();
-                    let left = (self.project.and_then(|p| self.left_selection.get(&p)))
-                        .copied()
-                        .filter(|id| shown.contains(id));
-                    self.select(left.or(shown.iter().copied().max()));
-                }
-                calls.extend(self.plan_calls());
-                calls
+            Call::NodeList { project_id } => {
+                self.list_nodes(*project_id, parse(value).unwrap_or_default())
             }
             Call::AsideList { project_id } if Some(*project_id) == self.project => {
                 self.asides = parse(value).unwrap_or_default();
@@ -923,12 +944,6 @@ impl Model {
                 vec![]
             }
             // Another project's snapshot, for the menu.
-            Call::NodeList { project_id } => {
-                self.menu_nodes
-                    .insert(*project_id, parse(value).unwrap_or_default());
-                self.read_agents(*project_id);
-                vec![]
-            }
             Call::SettingsGet { scope, key } if scope == "global" && key == MENU_SETTINGS[0] => {
                 self.timeout_secs = value.as_u64();
                 vec![]
