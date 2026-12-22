@@ -146,7 +146,7 @@ impl Turn {
 
     /// Ends the turn as failed if its last save did not work. The client has what was said; the
     /// store writes it once it can.
-    pub(super) fn fail_unsaved(&mut self) -> bool {
+    fn fail_unsaved(&mut self) -> bool {
         let why = self.app.store.unsaved(self.node.id);
         let failed = why.is_some();
         if let Some(why) = why {

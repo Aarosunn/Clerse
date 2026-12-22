@@ -441,10 +441,7 @@ fn tell_now(app: &Arc<App>, id: ShellId) -> Result<(), RpcError> {
         return Ok(()); // it was told a moment ago
     }
     match start_turn(app, id) {
-        Ok(_) => {
-            app.store.shell_told(id).map_err(internal)?;
-            Ok(())
-        }
+        Ok(_) => Ok(()),
         Err(e) if e.code == ErrorCode::Busy => Ok(()), // `turn_over` tries again
         Err(e) => {
             announce(app, id, app.store.untell_shell(id));
@@ -550,6 +547,16 @@ mod tests {
         let root = node(None, Role::User);
         let reply = node(Some(root), Role::Assistant);
         (dir, app, root, reply)
+    }
+
+    fn finished() -> ShellEnd {
+        ShellEnd {
+            status: ShellStatus::Done,
+            exit_code: None,
+            at: now_ms(),
+            tail: String::new(),
+            waited: false,
+        }
     }
 
     fn start(running: &mut Running, task: &str, reply: NodeId) {
@@ -735,14 +742,7 @@ mod tests {
         start(&mut running, "b1", reply);
         start(&mut running, "b2", reply);
         let id = list(&app, reply).unwrap()[1].id;
-        let end = ShellEnd {
-            status: ShellStatus::Done,
-            exit_code: None,
-            at: now_ms(),
-            tail: String::new(),
-            waited: false,
-        };
-        app.store.end_shell(id, &end).unwrap();
+        app.store.end_shell(id, &finished()).unwrap();
         app.store.tell_shell(id).unwrap().expect("it can be told");
         app.store.settle_shells(now_ms()).unwrap();
         let shells = list(&app, reply).unwrap();
@@ -753,6 +753,49 @@ mod tests {
             "nobody was told: the user can ask again"
         );
         assert!(app.store.shells_to_tell().unwrap().is_empty());
+    }
+
+    /// Clients ask at the same moment, again and again: nobody gets it while another one has it.
+    #[test]
+    fn only_one_client_at_a_time_gets_to_tell_a_shell() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let (_dir, app, _root, reply) = chat();
+        let mut running = Running::new(&app, 1);
+        start(&mut running, "b1", reply);
+        let id = list(&app, reply).unwrap()[0].id;
+        app.store.end_shell(id, &finished()).unwrap();
+        let (have_it, twice) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let ask = || {
+            for _ in 0..500 {
+                if app.store.tell_shell(id).unwrap().is_some() {
+                    twice.fetch_add(have_it.fetch_add(1, SeqCst), SeqCst);
+                    std::thread::yield_now();
+                    have_it.fetch_sub(1, SeqCst);
+                    app.store.untell_shell(id).unwrap();
+                }
+            }
+        };
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(ask);
+            }
+        });
+        assert_eq!(twice.into_inner(), 0);
+    }
+
+    /// The daemon dies as soon as the message that tells it is stored.
+    #[tokio::test]
+    async fn a_shell_whose_report_is_in_the_chat_is_told_even_if_the_daemon_dies_then() {
+        let (_dir, app, _root, reply) = chat();
+        let mut running = Running::new(&app, 1);
+        start(&mut running, "b1", reply);
+        let id = list(&app, reply).unwrap()[0].id;
+        app.store.end_shell(id, &finished()).unwrap();
+        app.store.tell_shell(id).unwrap().expect("it can be told");
+        start_turn(&app, id).unwrap();
+        app.store.settle_shells(now_ms()).unwrap();
+        assert!(get(&app, id).unwrap().told);
+        assert!(app.store.tell_shell(id).unwrap().is_none());
     }
 
     #[test]
