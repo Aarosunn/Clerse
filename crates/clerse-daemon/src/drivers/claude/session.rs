@@ -1,7 +1,7 @@
 //! A conversation with `claude`: one process, whose lines are read as [`DriverEvent`]s.
 
 use super::command::{
-    TASK_LIST_ENV, aside_command, command, describe_command, give_agent_tools,
+    TASK_LIST_ENV, aside_command, command, describe_command, give_agent_tools, keep_own_settings,
     leave_out_own_settings, question_command, spawn_error,
 };
 use super::lines;
@@ -68,8 +68,9 @@ impl ClaudeSession {
         if !matches!(setup.purpose, Purpose::Describe | Purpose::Question) {
             cmd.env(TASK_LIST_ENV, &setup.chat_key);
         }
-        if !setup.own_settings {
-            leave_out_own_settings(&mut cmd, cwd);
+        match setup.own_settings {
+            true => keep_own_settings(&mut cmd),
+            false => leave_out_own_settings(&mut cmd, cwd),
         }
         if let Some(given) = &agent_tools {
             give_agent_tools(&mut cmd, given);
