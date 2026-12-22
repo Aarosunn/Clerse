@@ -49,7 +49,7 @@ pub(crate) async fn list(
         walk_files_bounded(&root, &query, limit, MAX_WALK_ENTRIES, MAX_WALK_DURATION)
     })
     .await
-    .map_err(|e| internal(format!("project.files worker failed: {e}")))?
+    .map_err(|e| internal(format!("the files could not be listed: {e}")))?
 }
 
 fn validate_limit(limit: Option<u32>) -> Result<usize, RpcError> {

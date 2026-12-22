@@ -163,13 +163,13 @@ pub(super) struct HeadButtons {
 /// Window controls (`-` and the maximise glyph) at the right end of the tab row, after `lead` (a
 /// chat's mode pill, artifact `.cwin-ctl`). `shown`: the `-` and the arrows; an expanded window
 /// does not fold (artifact `.cwin.maxed #win-min`), a loose View card has neither (UX `.vcard`).
-pub(super) fn controls(
+pub(super) fn controls<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
     lead: Option<AnyElement>,
     height: f32,
     look: HeadLook,
     id: &Option<ElementId>,
-    min: &Option<ClickHandler>,
-    max: &Option<ClickHandler>,
+    min: Option<F>,
+    max: Option<F>,
     shown: HeadButtons,
 ) -> Div {
     let HeadButtons {
@@ -187,33 +187,30 @@ pub(super) fn controls(
         hit,
         ..
     } = look;
-    let btn =
-        |i: Icon, name: &'static str, tip: &'static str, h: &Option<ClickHandler>| -> AnyElement {
-            // A card's dash is a pixel smaller than its other glyphs (`.tv-min svg`).
-            let size = if hit.is_some() && i == Icon::Minus {
-                isz - 1.
-            } else {
-                isz
-            };
-            let b = ctl_box(look).child(
-                icon(i, u(size), color(ink)).group_hover(name, |s| s.text_color(color(TEXT))),
-            );
-            match (id, h) {
-                (Some(win), Some(h)) => {
-                    let h = h.clone();
-                    let sel = format!("{name}-{win}");
-                    b.id(name)
-                        .debug_selector(move || sel.clone())
-                        .group(name)
-                        .cursor_pointer()
-                        .tooltip(text_tip(tip))
-                        .on_mouse_down(gpui::MouseButton::Left, keep_press)
-                        .on_click(move |e, w, cx| h(e, w, cx))
-                        .into_any_element()
-                }
-                _ => b.into_any_element(),
-            }
+    let btn = |i: Icon, name: &'static str, tip: &'static str, h: Option<F>| -> AnyElement {
+        // A card's dash is a pixel smaller than its other glyphs (`.tv-min svg`).
+        let size = if hit.is_some() && i == Icon::Minus {
+            isz - 1.
+        } else {
+            isz
         };
+        let b = ctl_box(look)
+            .child(icon(i, u(size), color(ink)).group_hover(name, |s| s.text_color(color(TEXT))));
+        match (id, h) {
+            (Some(win), Some(h)) => {
+                let sel = format!("{name}-{win}");
+                b.id(name)
+                    .debug_selector(move || sel.clone())
+                    .group(name)
+                    .cursor_pointer()
+                    .tooltip(text_tip(tip))
+                    .on_mouse_down(gpui::MouseButton::Left, keep_press)
+                    .on_click(h)
+                    .into_any_element()
+            }
+            _ => b.into_any_element(),
+        }
+    };
     div()
         .h(u(height))
         .pr(u(right))
@@ -795,7 +792,6 @@ impl RenderOnce for WindowFrame {
                 chips: chips.iter().map(|c| c.1.clone()).collect(),
             },
             window,
-            cx,
         );
         let ctl = self.show_controls.then(|| {
             let buttons = Buttons {

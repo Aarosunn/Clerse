@@ -6,7 +6,8 @@
 //!
 //! Owner's order (2026-12-05): `/clear`, `/compact`, the chat's skills and custom commands, the
 //! Clerse shortcuts (`/model`, `/effort`, `/plan`, `/context`, `/usage`), then terminal-only
-//! commands last, dimmed (Claude's; another CLI has none). Unknown `/...` text is sent as typed; `/cost` is never listed
+//! commands last, dimmed (Claude's; another CLI has none). A command the chat's CLI is known not to
+//! have here is not listed, and typed it says so ([`RowKind::Missing`]). Unknown `/...` text is sent as typed; `/cost` is never listed
 //! (it is sent as typed too).
 
 use std::collections::HashMap;
@@ -14,6 +15,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::mention;
+use crate::derive::agent_name;
 use clerse_protocol::{Driver, SlashCommand};
 use clerse_theme::components::{SuggestRow, suggest_geom, suggest_scroll};
 use clerse_theme::tokens::{SUGGEST_MAX_ROWS, SUGGEST_ROW_H};
@@ -103,6 +105,9 @@ pub enum RowKind {
     Pass,
     /// Only works in the terminal: drawn dimmed; picking it shows why, nothing is sent.
     TerminalOnly,
+    /// Not with the chat's CLI: never listed. Typed, with words after it too, it shows why, nothing
+    /// is sent.
+    Missing(Driver),
     /// A workspace file (`@` list): picking it writes `@<path> `.
     File,
 }
@@ -131,11 +136,19 @@ pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<R
         note: (description.cloned()).unwrap_or_else(|| format!("sent to {who}")),
         kind: RowKind::Pass,
     };
-    let compact = commands.iter().find(|c| c.name == COMPACT);
-    let mut rows = vec![
-        native(Native::Clear),
-        pass(COMPACT, compact.and_then(|c| c.description.as_ref())),
-    ];
+    let compact = match driver {
+        // The daemon refuses it (ADR 0035).
+        Driver::Antigravity => Row {
+            name: COMPACT.into(),
+            note: String::new(),
+            kind: RowKind::Missing(driver),
+        },
+        Driver::Claude | Driver::Codex | Driver::Unknown => {
+            let own = commands.iter().find(|c| c.name == COMPACT);
+            pass(COMPACT, own.and_then(|c| c.description.as_ref()))
+        }
+    };
+    let mut rows = vec![native(Native::Clear), compact];
     let own = commands.iter().filter(|c| {
         Native::from_name(&c.name).is_none()
             && c.name != COMPACT
@@ -225,6 +238,7 @@ pub fn rank(rows: &[Row], q: &str) -> Vec<Shown> {
     let lq = q.to_ascii_lowercase();
     let mut hits: Vec<(usize, Shown)> = rows
         .iter()
+        .filter(|r| !matches!(r.kind, RowKind::Missing(_)))
         .filter_map(|r| {
             let at = r.name.to_ascii_lowercase().find(&lq)?;
             let tier = usize::from(at != 0);
@@ -254,6 +268,11 @@ pub fn not_supported(name: &str) -> String {
     format!("/{name} is not supported in Clerse (it only works in the terminal)")
 }
 
+/// The message of a command that the chat's CLI does not have here.
+fn missing(name: &str, driver: Driver) -> String {
+    format!("/{name} is not available with {}", agent_name(driver))
+}
+
 /// What the list box says for `/clear` on an empty project's "New chat": the chat (its window and
 /// session) starts with its first message.
 pub const SEND_FIRST: &str = "send a message first: the chat starts with it";
@@ -266,24 +285,28 @@ pub const CLEAR_BUSY: &str = "a turn is running: stop it first, then /clear";
 pub enum Run {
     /// A Clerse shortcut: run it here, nothing is sent.
     Native(Native),
-    /// A terminal-only command: this message shows, nothing is sent.
-    TerminalOnly(String),
+    /// A command that does not work here: this message shows, nothing is sent.
+    Explain(String),
     /// Anything else (a pass-through, an unknown command, plain text): sent to Claude as typed.
     Send,
 }
 
 /// Enter on `text` (`slashRun`): only a lone `/name` (surrounding spaces ignored) is ever kept
-/// from Claude.
+/// from the CLI, and one it does not have, whatever follows.
 pub fn run(text: &str, rows: &[Row]) -> Run {
     let Some(name) = text.trim().strip_prefix('/') else {
         return Run::Send;
     };
+    let first = name.split_whitespace().next().unwrap_or_default();
+    if let Some(RowKind::Missing(driver)) = rows.iter().find(|r| r.name == first).map(|r| r.kind) {
+        return Run::Explain(missing(first, driver));
+    }
     if name.is_empty() || !name.chars().all(name_char) {
         return Run::Send;
     }
     match rows.iter().find(|r| r.name == name).map(|r| r.kind) {
         Some(RowKind::Native(n)) => Run::Native(n),
-        Some(RowKind::TerminalOnly) => Run::TerminalOnly(not_supported(name)),
+        Some(RowKind::TerminalOnly) => Run::Explain(not_supported(name)),
         _ => Run::Send,
     }
 }
@@ -683,7 +706,7 @@ impl SlashMenu {
                 self.close();
                 Some(Outcome::Native(n))
             }
-            Run::TerminalOnly(m) => {
+            Run::Explain(m) => {
                 self.say(m);
                 Some(Outcome::Handled)
             }
@@ -749,6 +772,34 @@ mod tests {
         want.extend(NATIVES);
         assert_eq!(names(&rows), want);
         assert_eq!(rows[1].note, "sent to Codex");
+    }
+
+    /// Every command of the list in an Antigravity chat: Clerse's own work there, `/compact` does not
+    /// (ADR 0035), and Claude's terminal commands are none of its.
+    #[test]
+    fn an_antigravity_chat_does_not_list_compact_and_explains_it_when_typed() {
+        let rows = super::slash_rows(&[], Driver::Antigravity, "Antigravity");
+        let mut m = SlashMenu::default();
+        m.update("/", 1, &rows);
+        assert_eq!(shown_names(&m), [&["clear"], &NATIVES[..]].concat());
+        for name in shown_names(&m) {
+            let own = Native::from_name(name).unwrap();
+            assert_eq!(run(&format!("/{name}"), &rows), Run::Native(own));
+        }
+        m.update("/compact", 8, &rows);
+        assert!(!m.shows(), "nothing to offer");
+        let why = "/compact is not available with Antigravity";
+        for typed in [
+            "/compact",
+            " /compact ",
+            "/compact keep the tests",
+            "/compact\nnow",
+        ] {
+            assert_eq!(run(typed, &rows), Run::Explain(why.into()), "{typed:?}");
+        }
+        for sent in ["/compacted", "compact", "about /compact", "/foo", "/vim"] {
+            assert_eq!(run(sent, &rows), Run::Send, "{sent:?}");
+        }
     }
 
     const NATIVES: [&str; 4] = ["model", "effort", "context", "usage"];
@@ -889,9 +940,7 @@ mod tests {
         assert_eq!(run("  /usage ", &rows), Run::Native(Native::Usage));
         assert_eq!(
             run("/vim", &rows),
-            Run::TerminalOnly(
-                "/vim is not supported in Clerse (it only works in the terminal)".into()
-            )
+            Run::Explain("/vim is not supported in Clerse (it only works in the terminal)".into())
         );
         for sent in ["/foo", "/simplify", "/cost", "/model now", "model", "/", ""] {
             assert_eq!(run(sent, &rows), Run::Send, "{sent:?}");

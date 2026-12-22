@@ -143,6 +143,7 @@ fn reply_for(plan: &mut Plan, method: &str, id: Value) -> Value {
             protocol: PROTOCOL,
             work: Default::default(),
             put_aside: None,
+            replaced: false,
         };
         return json!({"id": id, "result": version});
     }

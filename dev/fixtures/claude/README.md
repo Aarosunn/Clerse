@@ -274,6 +274,10 @@ result of the call that started it only says that the report was delivered.
 - New on most lines: `written_at`. New init fields: `per_turn_effort_active`,
   `memory_paths.auto`, `messaging_socket_path`.
 
+**Not recorded**: the answer to the control request `initialize`, from which Clerse reads the models. It tells who is
+signed in, so it does not belong here. `clerse-fake-claude` answers with a made-up one
+(`crates/clerse-daemon/src/bin/fake/initialize.json`).
+
 **Still unknown**: whether a describe tool can be offered without changing the `--tools`
 allowlist (ADR 0010: the btw's cache prefix); writes after a plan is approved; plan mode's model
 with `--model` other than haiku; Bypass (never run for real: fake-claude only).

@@ -2,10 +2,10 @@
 Type=Application
 Name=Clerse
 GenericName=Canvas for coding agents
-Comment=Canvas for coding agents (Claude Code, Codex)
+Comment=Canvas for coding agents (Claude Code, Codex, Antigravity)
 Exec=clerse
 Icon=clerse
 Terminal=false
 Categories=Development;
-Keywords=claude;codex;ai;chat;canvas;
+Keywords=claude;codex;antigravity;ai;chat;canvas;
 StartupWMClass=clerse

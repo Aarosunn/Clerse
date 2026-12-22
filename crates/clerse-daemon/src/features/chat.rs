@@ -314,7 +314,7 @@ pub fn create_branch(
         (None, Some(id)) => {
             let m = visible(id)?;
             if m.role != Role::User || m.status == NodeStatus::Draft {
-                return Err(bad_request("message_id takes a sent user message"));
+                return Err(bad_request("a branch starts at a message that was sent"));
             }
             let parent = m.parent_id.map(visible).transpose()?;
             (

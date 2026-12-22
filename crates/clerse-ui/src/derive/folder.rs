@@ -34,7 +34,7 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
         let rules: Vec<_> = here(Allow).map(|i| plain_line(&i.text).into()).collect();
         if !rules.is_empty() {
             parts.push(FolderPart {
-                label: format!("Allowed without asking \u{b7} {file}").into(),
+                label: plain_line(&format!("Allowed without asking \u{b7} {file}")).into(),
                 texts: rules,
             });
         }
@@ -45,7 +45,7 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
             .collect();
         if !vars.is_empty() {
             parts.push(FolderPart {
-                label: format!("Sets variables \u{b7} {file}").into(),
+                label: plain_line(&format!("Sets variables \u{b7} {file}")).into(),
                 texts: vars,
             });
         }
@@ -64,7 +64,7 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
     }
     if parts.len() == whys {
         parts.push(FolderPart {
-            label: format!("Nothing is set in {}", f.files.join(", ")).into(),
+            label: plain_line(&format!("Nothing is set in {}", f.files.join(", "))).into(),
             texts: vec![],
         });
     }
@@ -253,6 +253,43 @@ mod tests {
             ]
         );
         assert_eq!(texts(&c.parts[2]), ["ci/x.sh"]);
+    }
+
+    /// A name cannot write a line of its own on the card, or turn one around.
+    #[test]
+    fn a_files_name_is_one_plain_line_wherever_it_stands() {
+        use FolderItemKind::*;
+        let odd = ".agents/a\nHook Stop\u{202e}.json";
+        let plain = ".agents/a\u{fffd}Hook Stop\u{fffd}.json";
+        for kind in [
+            None,
+            Some(Hook),
+            Some(Server),
+            Some(Skill),
+            Some(Allow),
+            Some(Env),
+            Some(Other),
+            Some(Whole),
+        ] {
+            let found = kind.map(|kind| FolderItem {
+                file: odd.into(),
+                ..item(kind, "n", "t")
+            });
+            let c = folder_card(&FolderSettings {
+                project_id: 1,
+                driver: Driver::Antigravity,
+                claude: None,
+                changed: vec![],
+                seen: String::new(),
+                named: vec![],
+                files: vec![odd.into()],
+                found: found.into_iter().collect(),
+                problems: vec![],
+            });
+            let labels: Vec<_> = c.parts.iter().map(|p| p.label.as_ref()).collect();
+            assert_eq!(labels.len(), 1, "{kind:?}");
+            assert!(labels[0].contains(plain), "{kind:?}: {labels:?}");
+        }
     }
 
     #[test]

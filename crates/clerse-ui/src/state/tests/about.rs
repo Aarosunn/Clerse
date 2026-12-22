@@ -99,7 +99,7 @@ fn another_refusal_clears_the_wait_too() {
         )),
     );
     assert!(!m.rewriting(root));
-    assert!(m.status.contains("nothing to describe yet"), "{}", m.status);
+    assert!(m.status == "Nothing to describe yet", "{}", m.status);
 }
 
 #[test]

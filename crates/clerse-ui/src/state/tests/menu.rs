@@ -362,10 +362,7 @@ fn a_refused_collection_change_is_the_hub_toast_and_a_refused_delete_rolls_back(
         &delete,
         Err(RpcError::new(ErrorCode::NotFound, "no such collection")),
     );
-    assert_eq!(
-        toast(&m).as_deref(),
-        Some("collection.delete: no such collection")
-    );
+    assert_eq!(toast(&m).as_deref(), Some("No such collection"));
     let work = HomeView::Collection(2);
     assert_eq!(
         (m.menu.side, m.menu.home_view),
@@ -383,15 +380,12 @@ fn a_refused_collection_change_is_the_hub_toast_and_a_refused_delete_rolls_back(
             "the Inbox stays first",
         )),
     );
-    assert_eq!(
-        toast(&m).as_deref(),
-        Some("collection.move: the Inbox stays first")
-    );
+    assert_eq!(toast(&m).as_deref(), Some("The Inbox stays first"));
     let add = Call::CollectionAdd {
         name: "Reading".into(),
     };
     m.on_response(&add, Err(RpcError::new(ErrorCode::Internal, "disk full")));
-    assert_eq!(toast(&m).as_deref(), Some("collection.add: disk full"));
+    assert_eq!(toast(&m).as_deref(), Some("Disk full"));
     // Offline nothing is sent: the focus goes back too, and the toast says why.
     m.connected = false;
     assert!(press(&mut m, &["d", "d"]).is_empty());
@@ -511,12 +505,8 @@ fn the_menu_loads_the_collection_list_and_keeps_it_current() {
     assert!(m.error_status.is_none());
     m.on_response(&Call::CollectionList {}, Ok(json!({"not": "a list"})));
     assert_eq!(m.collections, [inbox.clone(), work]);
-    assert!(
-        m.error_status
-            .as_deref()
-            .unwrap()
-            .contains("collection.list")
-    );
+    let unread = "Clerse could not read the daemon's answer";
+    assert_eq!(m.error_status.as_deref(), Some(unread));
     // The daemon's event carries the whole list (after an add, a move, a delete). Review fix 5:
     // it reaches a window with no workspace open too (the daemon sends it to every connection).
     assert_eq!(m.project, None);
@@ -560,12 +550,8 @@ fn the_hub_loads_the_always_allowed_tools_and_the_timeout_choice() {
     // An answer that does not read keeps the list it had, and says so.
     m.on_response(&Call::AllowRuleList {}, Ok(json!({"not": "a list"})));
     assert_eq!(m.allow_rules, [rule]);
-    assert!(
-        m.error_status
-            .as_deref()
-            .unwrap()
-            .contains("allow_rule.list")
-    );
+    let unread = "Clerse could not read the daemon's answer";
+    assert_eq!(m.error_status.as_deref(), Some(unread));
     m.apply(Event::AllowRulesUpdated { rules: vec![] });
     assert!(m.allow_rules.is_empty());
     // The page's dropdown writes the choice; the stored value shows once the daemon took it.
@@ -642,7 +628,7 @@ fn allow_rule_undo_redo_not_found_is_a_quiet_no_op() {
 
     // Non-`not_found` failures still show an error toast.
     m.on_response(&del, Err(RpcError::new(ErrorCode::Internal, "db locked")));
-    assert_eq!(m.menu.toast_text(), Some("allow_rule.delete: db locked"));
+    assert_eq!(m.menu.toast_text(), Some("Db locked"));
     assert!(m.error_status.is_some());
 }
 
@@ -729,7 +715,7 @@ fn an_accounts_calls_go_out_and_a_refusal_goes_to_its_form() {
     assert!(m.menu.sheet.adding.is_none());
     assert_eq!(m.accounts.len(), 1);
     m.on_response(add, no());
-    assert_eq!(m.menu.toast_text(), Some("account.add: taken"));
+    assert_eq!(m.menu.toast_text(), Some("Taken"));
 }
 
 /// The daemon refused an account's new name, or never got it: its field opens again with what was
@@ -746,7 +732,7 @@ fn a_refused_name_of_an_account_stays_in_its_field() {
     let sent = press(&mut m, &["!", "enter"]);
     let no = || Err(RpcError::new(ErrorCode::BadRequest, "too long"));
     m.on_response(&sent[0], no());
-    assert_eq!(m.menu.toast_text(), Some("account.update: too long"));
+    assert_eq!(m.menu.toast_text(), Some("Too long"));
     assert_eq!(m.menu.editing, Editing::Account(1));
     assert_eq!(m.menu.text, "Claude Code!");
     assert_eq!(press(&mut m, &["enter"]), sent);
@@ -1163,7 +1149,7 @@ fn a_refused_move_is_the_error_toast_and_gives_the_cut_and_marks_back() {
     assert_eq!(m.menu.toast_text(), Some("Moved 1 canvas to Work"));
     assert!(m.menu.cut.is_empty());
     m.on_response(call, Err(RpcError::new(ErrorCode::Internal, "disk full")));
-    assert_eq!(m.menu.toast_text(), Some("project.update_many: disk full"));
+    assert_eq!(m.menu.toast_text(), Some("Disk full"));
     assert_eq!((&m.menu.cut, &m.menu.marked), (&cut, &marked));
     assert!(press(&mut m, &["u"]).is_empty(), "nothing to undo");
 
@@ -1262,7 +1248,7 @@ fn the_hubs_new_adds_in_the_viewed_collection_and_opens_an_existing_canvas_later
         &add,
         Err(RpcError::new(ErrorCode::BadRequest, "no such dir")),
     );
-    assert_eq!(m.menu.toast_text(), Some("project.add: no such dir"));
+    assert_eq!(m.menu.toast_text(), Some("No such dir"));
     assert_eq!((m.view, m.mode), (View::Menu, Mode::Normal));
 
     // From the canvas: no collection, and the answer opens it.
@@ -1396,7 +1382,7 @@ fn the_hubs_undo_and_redo_toast_verbatim_and_a_refused_step_leaves_the_stack() {
         &back[0],
         Err(RpcError::new(ErrorCode::Internal, "disk full")),
     );
-    assert_eq!(toast(&m).as_deref(), Some("project.update_many: disk full"));
+    assert_eq!(toast(&m).as_deref(), Some("Disk full"));
     assert!(
         press(&mut m, &["ctrl-r"]).is_empty(),
         "the refused step is dropped"
@@ -1454,10 +1440,7 @@ fn a_step_that_gets_no_answer_leaves_the_stack_and_matches_no_later_answer() {
         &back[0],
         Err(RpcError::new(ErrorCode::NotFound, "no canvas 1")),
     );
-    assert_eq!(
-        toast(&m).as_deref(),
-        Some("project.update_many: no canvas 1")
-    );
+    assert_eq!(toast(&m).as_deref(), Some("No canvas 1"));
 
     // The socket closes with an undo in flight that no connection drained.
     move_to_work(&mut m);
@@ -1472,10 +1455,7 @@ fn a_step_that_gets_no_answer_leaves_the_stack_and_matches_no_later_answer() {
         &back[0],
         Err(RpcError::new(ErrorCode::NotFound, "no canvas 1")),
     );
-    assert_eq!(
-        toast(&m).as_deref(),
-        Some("project.update_many: no canvas 1")
-    );
+    assert_eq!(toast(&m).as_deref(), Some("No canvas 1"));
 }
 
 /// H8b: adding a collection, a new canvas (and one restored from Archive), cut,

@@ -45,8 +45,8 @@ impl Counts {
         }
     }
 
-    /// Each total by name.
-    pub fn named(&self) -> [(&'static str, u64); 8] {
+    /// Each total by name. Outside of tests the batches are not counted: 0.
+    pub fn named(&self) -> [(&'static str, u64); 10] {
         let d = &self.draw;
         [
             ("draws", d.draws),
@@ -56,6 +56,8 @@ impl Counts {
             ("shapes", d.shapes),
             ("glyphs", d.glyphs),
             ("primitives", d.primitives),
+            ("batches", d.batches),
+            ("path_batches", d.path_batches),
             ("allocs", self.allocs),
         ]
     }
