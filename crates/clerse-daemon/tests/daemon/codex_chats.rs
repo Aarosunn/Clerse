@@ -455,6 +455,80 @@ async fn an_always_answers_the_next_ask_but_tells_codex_once() {
     assert_eq!(is, (Driver::Codex, ToolKind::Command, covers));
 }
 
+/// The other way round: the tools reach Codex in the settings of a thread, each with a key of its own,
+/// since one process has the threads of many chats. The call is not of a recording: no Codex was
+/// recorded with an MCP server yet, so its item is as the schema has it.
+#[tokio::test]
+async fn a_codex_chat_starts_an_agent_on_claude() {
+    let input = json!({ "name": "Count", "task": "How many files?", "account": 1 });
+    let mut turn = script(&[ASKS_AND_IS_ALLOWED]);
+    let mut call = turn[6].clone();
+    assert_eq!(call["msg"]["method"], "item/started");
+    call["msg"]["params"]["item"] = json!({
+        "type": "mcpToolCall", "id": "call-1", "server": "clerse", "tool": "spawn_agent",
+        "status": "inProgress", "arguments": input,
+    });
+    turn.insert(6, call);
+    let mut all = script(&[START]);
+    all.extend(turn);
+    let other = Value::Array(script(&[3..=4, SAYS_PINEAPPLE])).to_string();
+    let other = other
+        .replace("000000000001", "0000000000a1")
+        .replace("000000000002", "0000000000a2");
+    all.extend(serde_json::from_str::<Vec<Value>>(&other).unwrap());
+
+    let child = [
+        init_line(),
+        assistant_text_line("Three."),
+        result_line("Three."),
+    ];
+    let env = Env::synthetic(&child).await;
+    let bin = codex_bin(&env, &all, "");
+    let mut c = env.client().await;
+    let account = json!({ "driver": "codex", "name": "Codex", "bin": bin });
+    let account = c.call("account.add", account).await["id"].as_i64().unwrap();
+    let (project, root) = c.setup(&env.proj()).await;
+    let mut chat = Chat {
+        env,
+        c,
+        account,
+        project,
+        root,
+    };
+    let reply = chat.start().await;
+    let asked = chat.c.control_request().await; // so that the turn waits
+    let server = |thread: &Value| thread["config"]["mcp_servers"]["clerse"].clone();
+    let first = server(&chat.sent("thread/start")[0]);
+    assert_eq!(first["tool_timeout_sec"], 120, "longer than a wait");
+    let mut mcp = Mcp::serve(&first).await;
+    let id = mcp.spawn(&input).await.unwrap();
+    let said = mcp.call("agent_result", json!({})).await.unwrap();
+    assert_eq!(said["agents"][0]["answer"], "Three.");
+    assert!(chat.env.argv(0).contains("--permission-mode auto"));
+    chat.answer(asked.request_id, "allow").await;
+    chat.c.finished(reply).await;
+    let tools = chat.node(reply).await.content.tools;
+    let row = &tools[0];
+    assert_eq!(
+        (row.kind, &row.name[..]),
+        (ToolKind::Agent, "Start an agent")
+    );
+    assert_eq!(row.input["prompt"], "How many files?");
+    let agents = chat.c.call("agent.list", json!({ "node_id": reply })).await;
+    let ids: Vec<_> = (agents.as_array().unwrap().iter())
+        .map(|a| a["id"].clone())
+        .collect();
+    assert_eq!(ids, [id], "one call, one agent");
+
+    let second = chat.start_another().await;
+    chat.c.finished(second).await;
+    let threads = chat.sent("thread/start");
+    assert_eq!((threads.len(), chat.processes()), (2, 1));
+    let key = |server: &Value| server["env"]["CLERSE_AGENT_KEY"].clone();
+    assert!(key(&first).is_string());
+    assert_ne!(key(&first), key(&server(&threads[1])));
+}
+
 /// An agent of a Claude chat that runs on Codex: what the user allowed Codex for good is not for that
 /// chat to use (ADR 0031), so its card offers no "always" either.
 #[tokio::test]
@@ -746,9 +820,10 @@ async fn a_side_question_never_runs_beside_an_mcp_server() {
     // It had been told to turn it off, and nothing else of the user's config went back.
     let servers = &chat.sent("thread/fork")[0]["config"]["mcp_servers"];
     assert_eq!(*servers, json!({ "mail": { "enabled": false } }));
-    // The user's own chat keeps its tools.
-    let own = &chat.sent("thread/start")[0]["config"];
-    assert_eq!(own.get("mcp_servers"), None);
+    // The user's own chat keeps its tools: it was told of our server (ADR 0031), and of none of theirs.
+    let own = &chat.sent("thread/start")[0]["config"]["mcp_servers"];
+    let named: Vec<_> = own.as_object().unwrap().keys().collect();
+    assert_eq!(named, ["clerse"]);
 }
 
 /// Codex has not saved the side question's thread, so the branch gets the words of it.

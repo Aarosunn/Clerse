@@ -523,6 +523,9 @@ impl Turn {
 
     fn tool_end(&mut self, tool: ToolEnd) {
         let (call, why) = (tool.id.clone(), tool.is_error.then(|| tool.output.clone()));
+        if let Some(calls) = &self.calls {
+            calls.ended(&call);
+        }
         reply::end_tool(&self.app, &mut self.node, tool);
         self.agents.on_result(&self.app, &call, why);
         let task_tool = (self.node.content.tools.iter())
@@ -556,6 +559,9 @@ impl Turn {
         if agent_tools::ours(&a.tool) == Some(agent_tools::SPAWN) {
             let says = spawned::start_says(&self.app, self.setup.cli.account, &a.input);
             a.details.extend(says);
+        }
+        if let (Some(calls), Some(call)) = (&self.calls, &a.tool_id) {
+            calls.asked(call);
         }
         // Mark the tool pending before the bridge can answer, so updates arrive in order.
         if let Some(tid) = &a.tool_id
@@ -767,6 +773,9 @@ impl Turn {
 
     /// The bridge answered a request for one of this turn's tools, or for one of its agents'.
     fn apply_permission(&mut self, u: PermUpdate) {
+        if let Some(calls) = &self.calls {
+            calls.answered(&u.tool_use_id, u.outcome == PermissionOutcome::Allowed);
+        }
         if !reply::answer_tool(&self.app, &mut self.node, &u)
             && !self.agents.answer_tool(&self.app, &u)
             && let Some(e) = self.early.get_mut(&u.tool_use_id)

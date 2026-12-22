@@ -3,12 +3,12 @@
 //! line. This file is what is said on that line; who may say it is `communication/agent_socket.rs`.
 
 use crate::App;
-use crate::communication::agent_socket::{KEY_ENV, Key, SOCKET_ENV, Server};
+use crate::communication::agent_socket::{KEY_ENV, Key, RELAY_ARG, SOCKET_ENV, Server};
 use crate::drivers::{self, Purpose, Setup};
 use crate::execution::start::{AGENT_MODE, MAX_AGENTS, max_agents};
 use crate::features::accounts;
 use crate::features::spawned::{self, Calls};
-use clerse_protocol::{Account, AccountId, Driver, Model};
+use clerse_protocol::{Account, AccountId, Driver, Model, ToolKind};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -20,12 +20,30 @@ pub(crate) const RESULT: &str = "agent_result";
 pub(crate) const SPAWN_ROW: &str = "Start an agent";
 pub(crate) const RESULT_ROW: &str = "Wait for agents";
 
-/// The tool of ours that a CLI calls `name`: Claude's way to name the tools of [`SERVER`], which the
-/// other drivers use too where a tool is named in one word.
+/// The tool of ours that Claude calls `name`.
 pub(crate) fn ours(name: &str) -> Option<&str> {
     name.strip_prefix("mcp__")?
         .strip_prefix(SERVER)?
         .strip_prefix("__")
+}
+
+/// A reply's call of our tool `tool` as its row has it, the same for every CLI: name, kind and input.
+/// [`SPAWN_ROW`] has beside its input what its kind promises. `None`: it is no tool of ours.
+pub(crate) fn row(tool: &str, input: &Value) -> Option<(&'static str, ToolKind, Value)> {
+    let mut input = input.clone();
+    match tool {
+        SPAWN => {
+            if let Some(input) = input.as_object_mut() {
+                for (from, to) in [("name", "description"), ("task", "prompt")] {
+                    let value = input.get(from).cloned().unwrap_or_default();
+                    input.insert(to.into(), value);
+                }
+            }
+            Some((SPAWN_ROW, ToolKind::Agent, input))
+        }
+        RESULT => Some((RESULT_ROW, ToolKind::Other, input)),
+        _ => None,
+    }
 }
 
 /// The longest wait of [`RESULT`]. Claude moves a call that takes over 2 minutes to the background.
@@ -138,17 +156,14 @@ pub(crate) fn give(app: &App, setup: &Setup) -> Option<Given> {
 }
 
 impl Given {
-    /// The program its CLI starts for them, with [`crate::RELAY_ARG`].
-    pub(crate) fn program(&self) -> &str {
-        &self.server.program
-    }
-
-    /// And what that one gets in its environment.
-    pub(crate) fn env(&self) -> [(&'static str, &str); 2] {
-        [
-            (SOCKET_ENV, &self.server.socket),
-            (KEY_ENV, self.key.secret()),
-        ]
+    /// The MCP server as a CLI's settings name one: the program to start. Its two variables stand
+    /// here and not in the CLI's own environment, which every command of the agent would inherit.
+    pub(crate) fn server(&self) -> Value {
+        json!({
+            "command": self.server.program,
+            "args": [RELAY_ARG],
+            "env": { SOCKET_ENV: self.server.socket, KEY_ENV: self.key.secret() },
+        })
     }
 }
 
