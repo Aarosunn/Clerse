@@ -323,6 +323,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   follow-up `v020-D3c`. Running: V7 (text fades in by words), H3 (cases never run in the app), S2b (scroll pill, zoom step).
   Everything for tonight's build is to be green by 20:15.
 
+- 17:47: main `535741c6`, 2952 tests, click-through 10 of 10. On main since 17:30: Antigravity chats, model names from the CLI, the tab that is kept while a reply grows, the folder question that follows every link and shows variable values. Behaviour pass on `f9dc2d56`: 163 of 164; M73 failed because the picture reader took the caret for a letter (the app was right); its text ends in "too" now, 4 of 4. In the merge check: M73, Antigravity's quota end as an error + its limits on the Usage page. Running: security review of the evening's merges (REV2/J.md, 19:15), documents (`v020-DOCS2`, 19:30), evidence data (19:30), pill/tile shadow/zoom (L7), text fade (L13), reliability in the real app (L15).
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;

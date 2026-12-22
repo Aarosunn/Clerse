@@ -1284,7 +1284,8 @@ pub struct FolderItem {
     pub name: String,
     /// Hook: its command with its arguments, then its other settings, a line each (one that is no
     /// command: as JSON). Server: its command or address, then its other settings. Allow rule: the
-    /// rule. Other setting: its value as JSON. Variable: empty, a value is not sent.
+    /// rule. Other setting: its value as JSON. Variable: its value. The values of a server's variables are
+    /// there too, those of headers are not. Never for a log, an error text or a store.
     pub text: String,
 }
 
