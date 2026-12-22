@@ -151,8 +151,8 @@ enum Left {
     Free,
     /// The turn is over, and its session must not go on.
     Spent,
-    /// The reply cannot be saved: going on would only lose more of it.
-    Unsaved,
+    /// The reply cannot be saved, and why: going on would only lose more of it.
+    Unsaved(String),
     /// The CLI could not be asked to stop, or did not in time: the turn ends with its process.
     Stopped,
     /// The session ended in the turn.
@@ -389,8 +389,8 @@ impl Turn {
         // Set once the CLI was told of a Stop: when it must have ended the turn.
         let mut stop_by: Option<Instant> = None;
         let left = loop {
-            if !finished && self.app.store.unsaved(self.node.id).is_some() {
-                break Left::Unsaved;
+            if !finished && let Some(why) = self.app.store.unsaved(self.node.id) {
+                break Left::Unsaved(why);
             }
             tokio::select! {
                 biased;
@@ -484,10 +484,12 @@ impl Turn {
             session.kill();
             self.ended(&mut session).await; // the slot is free only once its process is dead
             self.fail(EndReason::Cancelled, "cancelled".into());
-        } else if left == Left::Unsaved {
+        } else if let Left::Unsaved(why) = left {
             session.kill();
             self.ended(&mut session).await;
-            self.fail_unsaved();
+            // Also if there was room again meanwhile, and another save took the reply along: that wrote
+            // it as one that still runs.
+            self.fail(EndReason::NotSaved, why);
         } else if left == Left::Gone {
             let gone = self.ended(&mut session).await;
             self.fail(gone.reason, gone.message);

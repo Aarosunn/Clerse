@@ -41,18 +41,29 @@ where
         self.root.map_or(0, |root| self.nodes[root].max_ordering())
     }
 
+    /// The highest order of what overlaps `bounds`, 0 if nothing does.
+    pub fn max_order_in(&self, bounds: &Bounds<U>) -> u32 {
+        (self.root).map_or(0, |root| self.find_max_ordering(root, bounds, 0))
+    }
+
     /// Inserts something that takes `span` orders in a row, and returns the first of them.
     pub fn insert_span(&mut self, new_bounds: Bounds<U>, span: u32) -> u32 {
         debug_assert!(span > 0);
+        let first = self.max_order_in(&new_bounds) + 1;
+        self.insert_at(new_bounds, first + span - 1);
+        first
+    }
+
+    /// Inserts something whose order is known: what comes later and overlaps it is above `ordering`.
+    pub fn insert_at(&mut self, new_bounds: Bounds<U>, ordering: u32) {
         // If the tree is empty, make the root the new leaf.
         if self.root.is_none() {
-            let new_node = self.push_leaf(new_bounds, span);
+            let new_node = self.push_leaf(new_bounds, ordering);
             self.root = Some(new_node);
-            return 1;
+            return;
         }
 
         // Search for the best place to add the new leaf based on heuristics.
-        let mut max_intersecting_ordering = 0;
         let mut index = self.root.unwrap();
         while let Node::Internal {
             left,
@@ -68,19 +79,14 @@ where
 
             // Descend to the best-fit child, based on which one would increase
             // the surface area the least. This attempts to keep the tree balanced
-            // in terms of surface area. If there is an intersection with the other child,
-            // add its keys to the intersections vector.
+            // in terms of surface area.
             let left_cost = new_bounds.union(self.nodes[left].bounds()).half_perimeter();
             let right_cost = new_bounds
                 .union(self.nodes[right].bounds())
                 .half_perimeter();
             if left_cost < right_cost {
-                max_intersecting_ordering =
-                    self.find_max_ordering(right, &new_bounds, max_intersecting_ordering);
                 index = left;
             } else {
-                max_intersecting_ordering =
-                    self.find_max_ordering(left, &new_bounds, max_intersecting_ordering);
                 index = right;
             }
         }
@@ -89,21 +95,6 @@ where
         // We'll insert a new parent node above the leaf and attach our new leaf to it.
         let sibling = index;
 
-        // Check for collision with the located leaf node
-        let Node::Leaf {
-            bounds: sibling_bounds,
-            order: sibling_ordering,
-            ..
-        } = &self.nodes[index]
-        else {
-            unreachable!();
-        };
-        if sibling_bounds.intersects(&new_bounds) {
-            max_intersecting_ordering = cmp::max(max_intersecting_ordering, *sibling_ordering);
-        }
-
-        let first = max_intersecting_ordering + 1;
-        let ordering = max_intersecting_ordering + span;
         let new_node = self.push_leaf(new_bounds, ordering);
         let new_parent = self.push_internal(sibling, new_node);
 
@@ -136,8 +127,6 @@ where
             }
             *max_ordering = ordering;
         }
-
-        first
     }
 
     fn find_max_ordering(&self, index: usize, bounds: &Bounds<U>, mut max_ordering: u32) -> u32 {

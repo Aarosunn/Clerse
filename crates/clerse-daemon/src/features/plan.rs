@@ -4,6 +4,7 @@
 //! with a `parent_tool_use_id`). A CLI that tells its whole list each time: [`replace`].
 
 use crate::App;
+use crate::data::store::Step;
 use crate::drivers::event::PlanStep;
 use crate::execution::history::other_agents_last;
 use clerse_protocol::{AccountId, Event, NodeId, PlanTask, ProjectId, TaskStatus, ToolCall};
@@ -152,7 +153,8 @@ fn btw_tick(tool: &ToolCall) -> Option<ToolCall> {
 /// ponytail: the tip only. Ceiling: a next turn sent from an older reply gets no note.
 ///
 /// `forked`: the reply whose session answers. When another agent went on after it, the tip's plan is
-/// that agent's, with tasks of the same numbers: the tick stays at `forked`.
+/// that agent's, with tasks of the same numbers: the tick stays at `forked`. After a `/clear` too the
+/// tip has another list: the tick goes to the last reply before that.
 pub(crate) fn on_btw_result(
     app: &App,
     project_id: ProjectId,
@@ -163,13 +165,17 @@ pub(crate) fn on_btw_result(
     let Some(status_only) = btw_tick(tool) else {
         return;
     };
-    let mut tip = app.store.line_tip(node).ok().flatten().unwrap_or(node);
-    if let Some(forked) = forked
-        && another_went_on(app, forked, tip)
-    {
-        tip = forked;
-    }
-    save(app, project_id, tip, |tasks, note| {
+    let tip = app.store.line_tip(node).ok().flatten().unwrap_or(node);
+    let asked = app.store.get_node(node).ok().flatten();
+    let epoch = asked.map_or(0, |n| n.content.session_epoch);
+    let mut path = app.store.context(tip).unwrap_or_default();
+    let last = path.iter().rposition(|s| s.session_epoch == epoch);
+    path.truncate(last.map_or(0, |i| i + 1));
+    let at = match forked {
+        Some(forked) if another_went_on(&path, forked) => forked,
+        _ => path.last().map_or(node, |s| s.id),
+    };
+    save(app, project_id, at, |tasks, note| {
         let before = tasks.clone();
         if !apply(tasks, &status_only) {
             return false;
@@ -188,9 +194,8 @@ pub(crate) fn on_btw_result(
     });
 }
 
-/// A reply after `from`, up to `tip`, is by another account than `from`.
-fn another_went_on(app: &App, from: NodeId, tip: NodeId) -> bool {
-    let path = app.store.context(tip).unwrap_or_default();
+/// A reply after `from` on `path` is by another account than `from`.
+fn another_went_on(path: &[Step], from: NodeId) -> bool {
     let Some(at) = path.iter().position(|s| s.id == from) else {
         return false;
     };
@@ -380,6 +385,59 @@ mod tests {
         assert!(take_note(&app, same, codex).is_none());
         assert!(has_plan(&app, same, 1) && !has_plan(&app, same, codex));
         assert!(take_note(&app, same, 1).is_some());
+    }
+
+    /// The task list of the chat after the clear is another one, with a task 1 of its own.
+    #[test]
+    fn a_tick_of_a_btw_from_before_a_clear_stays_there() {
+        use clerse_protocol::{NodeContent, NodeStatus, Role};
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("p.db")).unwrap();
+        let app = App::for_test(store);
+        let project = app.store.add_project("/p/demo", "demo").unwrap().id;
+        let turn = |mut last, session_epoch| {
+            for role in [Role::User, Role::Assistant] {
+                let content = NodeContent {
+                    session_epoch,
+                    ..Default::default()
+                };
+                let n = app
+                    .store
+                    .insert_node(project, last, role, NodeStatus::Done, content);
+                last = Some(n.unwrap().id);
+            }
+            last.unwrap()
+        };
+        let plan = |node, text: &str| {
+            let step = PlanStep {
+                text: text.into(),
+                status: TaskStatus::Pending,
+            };
+            replace(&app, project, node, vec![step]);
+        };
+        let status = |node| app.store.plan_at(node).unwrap().unwrap().0[0].status;
+        let first = turn(None, 0);
+        plan(first, "old");
+        let last = turn(Some(first), 0);
+        crate::features::clear::clear_window(&app, last).unwrap();
+        let new = turn(Some(last), 1);
+        plan(new, "new");
+
+        let tick = call(
+            "TaskUpdate",
+            json!({"taskId": "1", "status": "completed"}),
+            "Updated task #1 status",
+        );
+        for forked in [Some(first), None] {
+            on_btw_result(&app, project, first, forked, &tick);
+            assert_eq!(status(new), TaskStatus::Pending);
+            assert!(take_note(&app, new, 1).is_none());
+        }
+        assert_eq!(status(last), TaskStatus::Completed);
+        assert!(
+            take_note(&app, last, 1).is_some(),
+            "for a branch from there"
+        );
     }
 
     #[test]
