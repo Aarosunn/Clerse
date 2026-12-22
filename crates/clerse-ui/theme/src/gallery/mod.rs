@@ -49,27 +49,17 @@ fn sec(rect: R, name: &str, count: u32, fill: Div) -> Div {
     at(rect).child(section(name, Some(count)).size_full().child(fill))
 }
 
-fn perm_options() -> Vec<PermOption> {
-    vec![
-        PermOption {
-            key: "y".into(),
-            label: "Allow once".into(),
-            kind: ButtonKind::Warm,
-            muted: false,
-        },
-        PermOption {
-            key: "a".into(),
-            label: "Always allow clippy".into(),
-            kind: ButtonKind::Secondary,
-            muted: false,
-        },
-        PermOption {
-            key: "n".into(),
-            label: "Deny".into(),
-            kind: ButtonKind::Ghost,
-            muted: true,
-        },
-    ]
+/// A permission card as the app builds it: its answers are keys with words beside them.
+fn perm_card(title: &str, command: &str, preview: Option<AnyElement>) -> Div {
+    let key = |key: &'static str, label: &'static str, primary| {
+        perm_key_button(key, key, label, primary, |_, _, _| {}).into_any_element()
+    };
+    let buttons = vec![
+        key("y", "allow once", true),
+        key("a", "always allow clippy", false),
+        key("n", "deny", false),
+    ];
+    permission_card_with(title, command, "41 s left", buttons, preview)
 }
 
 fn selected_body() -> Div {
@@ -125,19 +115,15 @@ fn selected_body() -> Div {
                 .code("permission.timeout")
                 .text(" to settings, clamped to 10–120 s. I'd like to run clippy before finishing."),
         )
-        .child(permission_card(
+        .child(perm_card(
             "Allow Claude to run this command?",
             "cargo clippy -p clerse-daemon -- -D warnings",
-            "41 s left",
-            perm_options(),
             None,
         ))
         // A command that is shown in full, however long it is.
-        .child(permission_card(
+        .child(perm_card(
             "Codex wants to run",
             "",
-            "41 s left",
-            perm_options(),
             Some(
                 perm_facts(
                     Some("/usr/bin/zsh -lc 'cargo build --release && cp target/release/clerse ~/bin/'".into()),
@@ -161,11 +147,9 @@ fn selected_body() -> Div {
             ],
         ))
         // An edit of several files that covers more than its files.
-        .child(permission_card(
+        .child(perm_card(
             "Codex wants to edit",
             "2 files",
-            "41 s left",
-            perm_options(),
             Some(
                 perm_facts(
                     None,
@@ -179,13 +163,12 @@ fn selected_body() -> Div {
             ),
         ))
         // A change with rows left out: a click on the last line shows them.
-        .child(permission_card(
+        .child(perm_card(
             "Claude wants to edit",
             "src/settings.rs",
-            "41 s left",
-            perm_options(),
             Some(
                 diff_preview(
+                    "gallery-diff",
                     vec![
                         diff_line(1, "pub timeout: u64,", DiffKind::Removed),
                         diff_line(1, "/// Seconds before denying.", DiffKind::Added),
@@ -230,6 +213,7 @@ fn selected_body() -> Div {
                 fill: WINDOW,
                 quiet: false,
                 busy: false,
+                agents: 0,
                 status: None,
                 branch: "main".into(),
                 mode: "normal".into(),
@@ -302,32 +286,6 @@ fn canvas_page() -> impl IntoElement {
             .child(legend_row(DotState::Idle, "idle"))
             .child(legend_row(DotState::Done, "done")),
     );
-    let sample = |y: f32, name: &str, what: &str| {
-        at((100., y, 140., 40.))
-            .flex()
-            .flex_col()
-            .justify_center()
-            .child(text(TYPE_META, TEXT_SECONDARY).child(s(name)))
-            .child(text(11., TEXT_HINT).child(s(what)))
-    };
-    let lines = sec(
-        (96., 768., 250., 166.),
-        "Lines",
-        2,
-        section_fill()
-            .relative()
-            .child(connector(
-                &[(20., 36.), (50., 36.), (50., 58.), (84., 58.)],
-                LineKind::Attachment,
-            ))
-            .child(connector(
-                &[(20., 96.), (50., 96.), (50., 118.), (84., 118.)],
-                LineKind::Branch,
-            ))
-            .child(sample(17., "Attachment", "what a message produced").left(u(104.)))
-            .child(sample(77., "Branch", "where a thread split").left(u(104.))),
-    );
-
     let sel = div().w_full().h_full().child(
         // Longer than the tab has room for: the title gives way, the pill and controls stay.
         window_frame(
@@ -390,7 +348,7 @@ fn canvas_page() -> impl IntoElement {
                 tool_row_warned(
                     TYPE_TOOL_LINE,
                     Some(TEXT_HINT),
-                    ["Edit", "views/input.rs", "+2 \u{2212}4"],
+                    ["Edit", "views/input.rs", "", "+2 \u{2212}4"],
                     None,
                     ToolMark::Done,
                     Some(also_edited_line(TYPE_TOOL_LINE, "also edited in Per-tool timeouts").into_any_element()),
@@ -399,7 +357,7 @@ fn canvas_page() -> impl IntoElement {
                 tool_row_warned(
                     TYPE_TOOL_LINE,
                     Some(ACCENT_TEXT),
-                    ["Edited 2 files", "", "+24 \u{2212}8"],
+                    ["Edited 2 files", "", "+24 \u{2212}8", "3.1s"],
                     None,
                     ToolMark::Done,
                     Some(warn_mark(TYPE_TOOL_LINE).into_any_element()),
@@ -480,31 +438,8 @@ fn canvas_page() -> impl IntoElement {
     let world = div()
         .absolute()
         .size_full()
-        .child(connector(
-            &[(895., 263.1), (913.9, 263.1), (913.9, 136.1), (960., 136.1)],
-            LineKind::Branch,
-        ))
-        .child(connector(
-            &[
-                (895., 426.5),
-                (927.75, 426.5),
-                (927.75, 354.1),
-                (960., 354.1),
-            ],
-            LineKind::Branch,
-        ))
-        .child(connector(
-            &[
-                (895., 571.25),
-                (921., 571.25),
-                (921., 639.75),
-                (960., 639.75),
-            ],
-            LineKind::Attachment,
-        ))
         .child(folded)
         .child(states)
-        .child(lines)
         .child(main)
         .child(branches)
         .child(changes)
@@ -522,7 +457,7 @@ fn canvas_page() -> impl IntoElement {
         .child(note(214., 284., "folded items"));
 
     use TileState::{Active, InView, Outside};
-    let tiles: Vec<Div> = [
+    let mut marks: Vec<MapMark> = [
         ((1376., 881., 12., 22.), Outside),
         ((1408., 893., 31., 44.), Active),
         ((1443., 893., 35., 9.), InView),
@@ -534,8 +469,13 @@ fn canvas_page() -> impl IntoElement {
         ((1467., 946., 31., 19.), Outside),
     ]
     .iter()
-    .map(|&(r, a)| minimap_tile(r, a))
+    .map(|&(r, a)| MapMark::Tile(r, a))
     .collect();
+    marks.push(MapMark::Lines {
+        x: 1392.5,
+        w: 13.,
+        ys: vec![893., 896.3, 905.2, 908.5, 911.8, 915.],
+    });
 
     frame(
         (
@@ -553,19 +493,13 @@ fn canvas_page() -> impl IntoElement {
     .on_canvas(world)
     .overlay(rail(Some(1)))
     .overlay(popout((573., 12., 500., 50.)).child(crumb("clerse", "Permission timeouts", "main")))
-    .overlay(popout((673., 934., 300., 54.)).child(bottom_bar(72)))
+    .overlay(popout((673., 934., 300., 54.)).child(bottom_bar(std::rc::Rc::new(72.into()))))
     .overlay(
         popout((1350., 850., 212., 22.))
             .justify_between()
-            .child(minimap_header(false).w_full()),
+            .child(minimap_header_on(false, None).w_full()),
     )
-    .overlay(div().absolute().size_full().children(tiles))
-    .overlay(minimap_lines(
-        1392.5,
-        13.,
-        &[893., 896.3, 905.2, 908.5, 911.8, 915.],
-    ))
-    .overlay(minimap_viewport((1390., 884., 90., 58.)))
+    .overlay(minimap_marks(marks, (1390., 884., 90., 58.)))
     .overlay(
         at((1090., 30., 300., 16.)).child(caption("canvas family: rail, popouts, windows, lines")),
     )

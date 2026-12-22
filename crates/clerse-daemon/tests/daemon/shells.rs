@@ -4,12 +4,12 @@ use crate::harness::{
     Client, Env, command_gone, give_command, init_line, last_stdin, result_line, spawns,
     tool_result_line,
 };
-use clerse_protocol::{Event, Node, Shell, ShellStatus};
+use clerse_protocol::{Event, Node, NodeStatus, Shell, ShellStatus};
 use serde_json::{Value, json};
 use std::time::Duration;
 
 /// A turn that leaves the shells `tasks` running; what comes later replays `later`.
-async fn env(tasks: &[&str], later: &str, extra: &str) -> Env {
+pub async fn env(tasks: &[&str], later: &str, extra: &str) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let mut lines = vec![init_line()];
     for t in tasks {
@@ -53,7 +53,7 @@ fn end(env: &Env, task: &str, code: i32) {
     std::fs::rename(env.dir.path().join(tmp), env.dir.path().join(file)).unwrap();
 }
 
-async fn shells(c: &mut Client, node: i64) -> Vec<Shell> {
+pub async fn shells(c: &mut Client, node: i64) -> Vec<Shell> {
     serde_json::from_value(c.call("shell.list", json!({"node_id": node})).await).unwrap()
 }
 
@@ -167,6 +167,33 @@ async fn a_crash_ends_the_shells_too_and_says_so() {
     command_gone(&cli, "crashed").await;
 }
 
+/// The same with a command the reply waits for: nothing of it was told but that it began.
+#[tokio::test]
+async fn a_crash_ends_the_command_that_ran_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let call = json!({"type": "assistant", "parent_tool_use_id": null, "session_id": "s", "message": {
+        "content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash",
+            "input": {"command": "cargo build"}}]}});
+    let fixture = dir.path().join("command.ndjson");
+    std::fs::write(&fixture, format!("{}\n{call}", init_line())).unwrap();
+    let fixture = fixture.to_str().unwrap().to_owned();
+    let env = Env::build(dir, &fixture, "FAKE_CLAUDE_HOLD=1").await;
+    let cli = env.dir.path().join("claude.sh");
+    give_command(&cli);
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.start(root, "build it").await.unwrap();
+    c.wait_event(|e| matches!(e, Event::ToolUse { .. })).await;
+    tokio::time::sleep(Duration::from_millis(500)).await; // the first look is after 0.1 s
+    let log = env.log();
+    let pid = log.lines().find_map(|l| l.strip_prefix("pid ")).unwrap();
+    let kill = std::process::Command::new("kill")
+        .args(["-9", pid])
+        .status();
+    assert!(kill.unwrap().success());
+    command_gone(&cli, "crashed").await;
+}
+
 #[tokio::test]
 async fn stop_sends_stop_task_and_gives_no_quiet_row() {
     let env = env(&["b1", "b2"], "resume", "").await;
@@ -246,6 +273,56 @@ async fn tell_waits_for_the_running_turn_and_works_once() {
     // Longer than a second message would take to come.
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(c.nodes(pid).await.len(), nodes + 2);
+}
+
+#[tokio::test]
+async fn a_shell_goes_on_after_a_stop_while_the_reply_waits_for_an_answer() {
+    let env = env(&["b1"], "deny", "").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start one").await;
+    let started = c.start(a1, "write").await.unwrap();
+    let a2 = started["assistant_node"]["id"].as_i64().unwrap();
+    c.control_request().await;
+    c.call("turn.cancel", json!({"node_id": a2})).await;
+    c.finished(a2).await;
+    let shell = shells(&mut c, a1).await.remove(0);
+    assert_eq!(shell.status, ShellStatus::Running);
+    end(&env, "b1", 0);
+    becomes(&mut c, shell.id, ShellStatus::Done).await;
+    assert_eq!(spawns(&env), 1, "{}", env.log());
+}
+
+/// A turn that fails ends its process: that must not be the one the chat's shell runs in.
+#[tokio::test]
+async fn a_branch_gets_a_process_of_its_own_while_the_chats_runs_a_shell() {
+    let fails = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../dev/fixtures/claude/api_error.ndjson"
+    );
+    let resumed = format!("FAKE_CLAUDE_RESUMED_FIXTURE='{fails}'");
+    let env = env(&["b1"], "api_error", &resumed).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start one").await;
+    let branch = json!({"project_id": pid, "parent_id": a1});
+    let branch = c.call("branch.create", branch).await["id"]
+        .as_i64()
+        .unwrap();
+    let started = c.start(branch, "try").await.unwrap();
+    let failed = started["assistant_node"]["id"].as_i64().unwrap();
+    c.finished(failed).await;
+    assert_eq!(node(&mut c, pid, failed).await.status, NodeStatus::Error);
+    assert_eq!(spawns(&env), 2, "{}", env.log());
+    let shell = shells(&mut c, a1).await.remove(0);
+    assert_eq!(shell.status, ShellStatus::Running);
+    end(&env, "b1", 0);
+    becomes(&mut c, shell.id, ShellStatus::Done).await;
+    // The chat itself goes on in its own process.
+    let started = c.start(a1, "go on").await.unwrap();
+    c.finished(started["assistant_node"]["id"].as_i64().unwrap())
+        .await;
+    assert_eq!(spawns(&env), 2, "{}", env.log());
 }
 
 #[tokio::test]

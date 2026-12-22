@@ -2,35 +2,9 @@
 
 use super::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder,
+    AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
 };
-
-/// One decision of a permission card.
-pub struct PermOption {
-    pub key: SharedString,
-    pub label: SharedString,
-    pub kind: ButtonKind,
-    /// Unused since the gate review (every option label is TEXT_SECONDARY); remove with the next API pass.
-    pub muted: bool,
-}
-
-/// "Allow Claude to run this command?": title with the time left, the command, then the options.
-/// The options are drawn only: the keys answer.
-pub fn permission_card(
-    title: &str,
-    command: &str,
-    time_left: &str,
-    options: Vec<PermOption>,
-    preview: Option<AnyElement>,
-) -> Div {
-    let buttons = options
-        .into_iter()
-        .map(|o| button(o.label, o.kind).key(o.key).into_any_element())
-        .collect();
-    permission_card_with(title, command, time_left, buttons, preview)
-}
 
 /// Whether a permission card's countdown is urgent (red at 10 s or less, M34).
 pub fn perm_timeout_soon(seconds_left: u32) -> bool {
@@ -42,7 +16,7 @@ pub fn perm_timeout_label(seconds_left: u32) -> String {
     format!("times out in {seconds_left}s")
 }
 
-/// [`permission_card`] with the caller's own option buttons (the canvas card's can be clicked).
+/// The card of a permission request, with the caller's own answer buttons.
 pub fn permission_card_with(
     title: &str,
     command: &str,
@@ -447,10 +421,10 @@ pub fn folder_card(
             .child(line(
                 PERM_MUTED,
                 TYPE_PERM_KEY,
-                "Your message waits for the answer. No keeps CLAUDE.md, and leaves out the \
-                 folder's hooks, MCP servers, allow rules, skills and commands, CLAUDE.local.md \
-                 and the CLAUDE.md of folders above. Asked once: later changes to the files are \
-                 not shown again. The answer can be changed in Settings."
+                "What you sent, or the agent, waits for the answer. No keeps CLAUDE.md, and leaves \
+                 out the folder's hooks, MCP servers, allow rules, skills and commands, \
+                 CLAUDE.local.md and the CLAUDE.md of folders above. Asked again only when one of \
+                 these files is new or changed. The answer can be changed in Settings."
                     .into(),
             )),
     )

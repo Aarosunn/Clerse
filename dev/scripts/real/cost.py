@@ -563,6 +563,18 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
         ledger_usd = run_spend(REAL_OUT_DIR, micros(PROCESS_CAP_USD)).usd / 1_000_000.0
         print(f"Real spend charged to the ledger at exit: ${ledger_usd:.6f} across {len(new_files)} processes", flush=True)
 
+        def ui_rows(key: str, name: str) -> list[dict[str, str]]:
+            """The Cost page's rows for `cost_rep[key]`, as it prints them."""
+            return [
+                {
+                    "name": r[name],
+                    "cost": format_cents(r["usd"]),
+                    "share": f"{(r['usd'] / cost_rep['total_usd'] * 100.0):.1f}%",
+                    "tokens": format_tokens(r["tokens"]),
+                }
+                for r in cost_rep[key]
+            ]
+
         summary = {
             "project_name": proj_name,
             "cost_report": cost_rep,
@@ -574,33 +586,9 @@ def run_protocol_checks(daemon_bin: Path) -> tuple[bool, dict[str, Any]]:
                 "total": format_money(cost_rep["total_usd"]),
                 "today_cents": format_cents(cost_rep["days"][-1]["usd"]),
                 "avg_cents": format_cents(cost_rep["total_usd"] / len(cost_rep["days"])),
-                "by_canvas": [
-                    {
-                        "name": r["name"],
-                        "cost": format_cents(r["usd"]),
-                        "share": f"{(r['usd'] / cost_rep['total_usd'] * 100.0):.1f}%",
-                        "tokens": format_tokens(r["tokens"]),
-                    }
-                    for r in cost_rep["by_canvas"]
-                ],
-                "by_chat": [
-                    {
-                        "name": r["name"],
-                        "cost": format_cents(r["usd"]),
-                        "share": f"{(r['usd'] / cost_rep['total_usd'] * 100.0):.1f}%",
-                        "tokens": format_tokens(r["tokens"]),
-                    }
-                    for r in cost_rep["by_chat"]
-                ],
-                "by_model": [
-                    {
-                        "name": r["model"],
-                        "cost": format_cents(r["usd"]),
-                        "share": f"{(r['usd'] / cost_rep['total_usd'] * 100.0):.1f}%",
-                        "tokens": format_tokens(r["tokens"]),
-                    }
-                    for r in cost_rep["by_model"]
-                ],
+                "by_canvas": ui_rows("by_canvas", "name"),
+                "by_chat": ui_rows("by_chat", "name"),
+                "by_model": ui_rows("by_model", "model"),
                 "usage_pcts": {
                     k: f"{round(max(0.0, min(1.0, w['utilization'])) * 100.0)}%"
                     for k, w in sorted(((daemon_usage or {}).get("windows") or {}).items())

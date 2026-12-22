@@ -14,9 +14,13 @@ fn chips_ride_the_next_send_and_come_back_when_it_fails() {
     };
     assert_eq!(attachments, &vec![att("b.rs")]);
     assert!(m.attachments.is_empty(), "taken by the send");
-    // The daemon refused: prompt and chips are back for another try.
+    // The daemon refused: prompt and chips go back for another try.
     m.on_send_failed(&calls[0]);
-    assert_eq!((m.prompt.text.as_str(), m.attachments.len()), ("hi", 1));
+    let back = Message {
+        text: "hi".into(),
+        files: vec![att("b.rs")],
+    };
+    assert_eq!(m.returned, [(5, back)]);
 }
 
 #[test]
@@ -64,9 +68,6 @@ fn side_questions_arm_ask_list_delete_and_branch() {
             aside(6, Some(3), NodeStatus::Done)
         ])),
     );
-    // From message 2 only the asides on it and above it show; node 3 is a sibling branch.
-    let ids: Vec<_> = m.thread_asides().iter().map(|a| a.id).collect();
-    assert_eq!(ids, [5, 7]);
     // Delete (the history View's button; no key any more) is undoable.
     assert_eq!(m.delete_aside(7), vec![Call::AsideDelete { aside_id: 7 }]);
     m.on_response(&Call::AsideDelete { aside_id: 7 }, Ok(Value::Null));
@@ -82,7 +83,7 @@ fn side_questions_arm_ask_list_delete_and_branch() {
 
 // ---------- Views, plans, branches, closed chats, btw ----------
 
-fn view(id: ViewId) -> clerse_protocol::View {
+fn view(id: clerse_protocol::ViewId) -> clerse_protocol::View {
     clerse_protocol::View {
         id,
         project_id: 1,
@@ -275,7 +276,7 @@ fn deletes_and_close_are_undone_and_redone_with_their_calls() {
     // Offline nothing is recorded.
     m.view = View::Canvas;
     m.on_disconnected("test");
-    assert_eq!(m.delete_view(4), vec![]);
+    assert_eq!(m.delete_aside(5), vec![]);
 }
 
 #[test]
@@ -308,6 +309,143 @@ fn a_labelled_layout_save_is_undoable_and_shows_at_once() {
     assert_eq!(m.layout, Some(at(0.)), "the layout before the move");
     m.redo();
     assert_eq!(m.layout, Some(at(50.)));
+}
+
+/// Nothing goes over the stored canvas before the daemon has said what it is: not on a first
+/// open, not after a reconnect, not from an answer that does not read.
+#[test]
+fn no_layout_is_saved_before_the_stored_one_is_in() {
+    let get = Call::CanvasGet { project_id: 1 };
+    let at = |x| CanvasLayout {
+        camera: Some(clerse_protocol::Camera { x, y: 0., zoom: 1. }),
+        ..Default::default()
+    };
+    let mut m = model();
+    m.layout = None; // just opened
+    assert_eq!(m.set_layout(at(1.), None), vec![]);
+    assert_eq!(m.layout, None);
+    m.on_response(&get, Ok(json!(at(2.))));
+    assert!(m.layout_came);
+    assert_eq!(m.set_layout(at(3.), None).len(), 1);
+
+    m.on_disconnected("test");
+    m.on_connected();
+    assert_eq!(m.set_layout(at(4.), None), vec![], "asked, not answered");
+    assert_eq!(m.layout, Some(at(3.)), "the known one shows meanwhile");
+    // Another window moved it meanwhile.
+    m.on_response(&get, Ok(json!(at(5.))));
+    assert_eq!(m.layout, Some(at(5.)));
+    assert_eq!(m.set_layout(at(6.), None).len(), 1);
+
+    m.on_response(&get, Ok(json!({"sections": 7})));
+    assert_eq!(
+        m.set_layout(at(7.), None),
+        vec![],
+        "unreadable is not empty"
+    );
+}
+
+/// Two windows on one workspace: this one's change came after the other's. It is put on top of
+/// that, with all that was on its way, and its undo step stays.
+#[test]
+fn a_change_refused_after_another_windows_goes_on_top_of_it() {
+    let place = |id, x| clerse_protocol::WindowPlacement {
+        kind: clerse_protocol::WindowKind::Chat,
+        id,
+        x,
+        y: 0.,
+        w: 100.,
+        h: 100.,
+    };
+    let canvas = |windows: &[_], x| CanvasLayout {
+        camera: Some(clerse_protocol::Camera { x, y: 0., zoom: 1. }),
+        windows: windows.to_vec(),
+        ..Default::default()
+    };
+    let get = Call::CanvasGet { project_id: 1 };
+    let conflict = || Err(RpcError::new(ErrorCode::Conflict, ""));
+    let mut m = model();
+    m.on_response(&get, Ok(json!(canvas(&[place(1, 0.), place(2, 0.)], 0.))));
+    let moved = m.set_layout(canvas(&[place(1, 50.), place(2, 0.)], 0.), Some("move"));
+    let panned = m.set_layout(canvas(&[place(1, 50.), place(2, 0.)], 9.), None);
+    let status = m.status.clone();
+    assert_eq!(m.on_response(&moved[0], conflict()), vec![get.clone()]);
+    assert_eq!(m.on_response(&panned[0], conflict()), vec![], "asked once");
+    assert_eq!(m.status, status, "nothing to tell the user");
+
+    // The other window moved 2 and added 3.
+    let theirs = canvas(&[place(1, 0.), place(2, 70.), place(3, 0.)], 4.);
+    let both = canvas(&[place(1, 50.), place(2, 70.), place(3, 0.)], 9.);
+    let again = m.on_response(&get, Ok(json!(theirs)));
+    let set = |layout: &CanvasLayout| Call::CanvasSet {
+        project_id: 1,
+        layout: layout.clone(),
+    };
+    assert_eq!(again, vec![set(&both)]);
+    assert_eq!(m.layout, Some(both.clone()));
+    assert!(m.layout_came);
+    m.on_response(&again[0], Ok(json!(null)));
+    let back = canvas(&[place(1, 0.), place(2, 70.), place(3, 0.)], 9.);
+    assert_eq!(m.undo(), vec![set(&back)], "only this window's move");
+    // Read again without a change of its own: what is there, and nothing to save.
+    assert_eq!(m.on_response(&get, Ok(json!(theirs))), vec![]);
+    assert_eq!(m.layout, Some(theirs));
+}
+
+/// What a window stores by itself (a tile opened) comes from its copy of the layout: when that is
+/// old, the other window's arrangement stands. What its user did goes on top as before.
+#[test]
+fn a_window_nobody_touched_takes_nothing_back() {
+    let section = |w: f64, chat_w: f64| {
+        let home = crate::canvas::section::Home::new((860., 900.), false);
+        clerse_protocol::SectionLayout {
+            w,
+            chat_w,
+            ..home.layout(1, (0., 0.))
+        }
+    };
+    let canvas = |s: &clerse_protocol::SectionLayout, x| CanvasLayout {
+        camera: Some(clerse_protocol::Camera { x, y: 0., zoom: 1. }),
+        sections: vec![s.clone()],
+        ..Default::default()
+    };
+    let get = Call::CanvasGet { project_id: 1 };
+    let conflict = || Err(RpcError::new(ErrorCode::Conflict, ""));
+    let (stored, opened) = (section(800., 400.), section(900., 400.));
+    let theirs = canvas(&section(900., 300.), 5.);
+
+    let mut m = model();
+    m.on_response(&get, Ok(json!(canvas(&stored, 0.))));
+    let own = m.restore_sections(vec![opened.clone()]);
+    assert_eq!(own.len(), 1);
+    assert_eq!(m.on_response(&own[0], conflict()), vec![get.clone()]);
+    assert_eq!(m.on_response(&get, Ok(json!(theirs))), vec![]);
+    assert_eq!(m.layout, Some(theirs.clone()));
+
+    // The user resized it as well, before or after.
+    let resized = section(900., 500.);
+    for user_first in [true, false] {
+        let mut m = model();
+        m.on_response(&get, Ok(json!(canvas(&stored, 0.))));
+        let step = |m: &mut Model| m.arrange(&[], std::slice::from_ref(&resized), Some("resize"));
+        let sent = if user_first {
+            let sent = step(&mut m);
+            m.restore_sections(vec![section(950., 500.)]);
+            sent
+        } else {
+            let sent = m.restore_sections(vec![opened.clone()]);
+            step(&mut m);
+            sent
+        };
+        let own = m.layout.clone().unwrap().sections;
+        m.on_response(&sent[0], conflict());
+        let again = m.on_response(&get, Ok(json!(theirs)));
+        let [Call::CanvasSet { layout, .. }] = &again[..] else {
+            panic!("{again:?}")
+        };
+        assert_eq!(layout.sections, own);
+        assert_eq!(layout.camera, theirs.camera, "nobody moved it here");
+    }
 }
 
 #[test]
@@ -1120,6 +1258,33 @@ fn a_chat_is_named_and_unnamed_only_with_the_daemon() {
     );
 }
 
+/// The undo of a rename gives an automatic title back as one, so that the daemon may still better it.
+#[test]
+fn an_automatic_title_is_automatic_again_after_an_undo() {
+    use clerse_protocol::Author::{Agent, Owner};
+    let mut m = model();
+    let name = |t: &str, tab_named, by| Call::ChatUpdate {
+        node_id: 1,
+        title: Some(t.into()),
+        tab_named,
+        description: None,
+        by,
+        collection: None,
+        state: None,
+    };
+    let i = m.index_of(1).unwrap();
+    m.nodes[i].content.title = Some("Auto".into());
+    m.nodes[i].content.title_by = Some(Agent);
+    m.name_thread("rename", 1, "A".into(), Some(true));
+    // An agent may not write over the owner's title, nor say what the tab shows.
+    let back = [name("", Some(false), Owner), name("Auto", None, Agent)];
+    assert_eq!(m.undo(), back);
+    for c in &back {
+        m.on_response(c, Ok(json!(null)));
+    }
+    assert_eq!(m.redo(), [name("A", Some(true), Owner)]);
+}
+
 /// R-A9: `u` on a canvas move before the reopened workspace's layout has loaded changes
 /// nothing (nothing could be sent); once it loads, the move is undone.
 #[test]
@@ -1249,4 +1414,28 @@ fn a_canvas_step_whose_target_is_gone_says_so() {
     assert_eq!(m.status, "cannot undo \"close chat a\": it is gone");
     m.undo();
     assert_eq!(m.status, "nothing to undo");
+}
+
+/// The way up is looked for from each message backwards first; the order the nodes are in must not
+/// matter (a retried first message can stand before the one it asks again).
+#[test]
+fn a_messages_chat_is_found_in_any_order() {
+    let mut retry = node(9, None, Role::User);
+    retry.content.resend_of = Some(1);
+    let mut nodes = vec![
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        node(3, Some(2), Role::User),
+        retry,
+        node(10, Some(9), Role::Assistant),
+        node(20, Some(19), Role::User), // its parent is not loaded
+    ];
+    for _ in 0..2 {
+        for id in [1, 2, 3, 9, 10] {
+            assert_eq!(chat_root(&nodes, id), Some(1), "message {id}");
+        }
+        assert_eq!(chat_root(&nodes, 20), None);
+        assert_eq!(chat_root(&nodes, 99), None);
+        nodes.reverse();
+    }
 }

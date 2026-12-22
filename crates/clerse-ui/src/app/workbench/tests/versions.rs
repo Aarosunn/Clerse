@@ -609,3 +609,47 @@ fn a_new_branch_in_the_hand_looks_as_it_lands(cx: &mut TestAppContext) {
     assert_eq!(mini.draft, Some("Try a table".into()));
     assert!(mini.branch_from.is_some(), "the arrow of a branch");
 }
+
+/// The page: `.wmin { pointer-events: none }`. A message in the hand is over the chat it is to be
+/// dropped in: the wheel scrolls that chat.
+#[gpui::test]
+fn the_wheel_goes_through_a_pulled_message_to_the_chat_under_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    let long = said(4, Some(3), Role::Assistant, &"a line\n\n".repeat(300));
+    let ev = ServerMsg::event(Event::NodeUpdated { node: long });
+    incoming(&wb, cx, Incoming::msg(ev));
+    land_rows(&wb, cx);
+    let ask = item_of(&wb, cx, 3);
+    wb.update(cx, |t, cx| {
+        t.windows[&1].update(cx, |w, _| {
+            w.follow_tail = false;
+            w.scroll.set_offset(point(px(0.), px(0.)));
+        })
+    });
+    let row = on_bubble(cx, ask);
+    let (ctrl, left) = (Modifiers::control(), Some(MouseButton::Left));
+    cx.simulate_mouse_move(row, None, ctrl);
+    cx.simulate_mouse_down(row, MouseButton::Left, ctrl);
+    let to = row + point(px(-30.), px(30.));
+    cx.simulate_mouse_move(to, left, ctrl);
+    super::sections::settle(&wb, cx);
+    let state = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| {
+            assert!(t.in_hand());
+            (t.windows[&1].read(cx).scroll.offset().y, t.camera.pan)
+        })
+    };
+    let hand = cx.debug_bounds("in-hand").expect("the miniature");
+    assert!(hand.contains(&to), "it is under the pointer");
+    let before = state(cx);
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: to,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-60.))),
+        modifiers: Modifiers::default(),
+        touch_phase: gpui::TouchPhase::Moved,
+    });
+    cx.run_until_parked();
+    let after = state(cx);
+    assert_eq!(after.0, before.0 - px(60.));
+    assert_eq!(after.1, before.1, "the canvas stands still");
+}

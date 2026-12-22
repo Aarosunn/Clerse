@@ -231,6 +231,7 @@ pub const MENU: &[&str] = &[
     "hub-list-no-daemon-file",
     "hub-list-no-daemon-copy",
     "hub-list-no-daemon-rows",
+    "hub-list-put-aside",
     "hub-list-starting",
     "hub-list-old-daemon",
     "hub-list-old-daemon-rows",
@@ -1106,7 +1107,8 @@ fn canvas_diff(banner: Option<&str>) -> Scene {
             rows: crate::derive::unified(
                 "pub struct PermissionSettings {\n    pub enabled: bool,\n}",
                 "pub struct PermissionSettings {\n    pub enabled: bool,\n    /// Seconds before denying.\n    pub timeout: u64,\n}",
-            ),
+            )
+            .into(),
             banner: banner.map(|text| DiffBanner {
                 text: text.into(),
                 failed: true,

@@ -44,6 +44,9 @@ CREATE TABLE nodes (
     id                INTEGER PRIMARY KEY,
     project_id        INTEGER NOT NULL REFERENCES projects(id),
     parent_id         INTEGER NULL REFERENCES nodes(id),
+    -- The reply above it until `/clear` cut it loose (ADR 0015): its context goes on from there.
+    -- On the first attempt, for all of them.
+    made_from         INTEGER NULL REFERENCES nodes(id),
     role              TEXT    NOT NULL,    -- user | assistant
     status            TEXT    NOT NULL,    -- draft | streaming | done | error
     content_json      TEXT    NOT NULL,    -- NodeContent

@@ -42,6 +42,7 @@ fn modal_guard_blocks_only_briefly_after_the_front_changes() {
 #[test]
 fn an_edit_saved_in_the_bubble_is_a_resend_with_the_new_text() {
     let mut m = model();
+    m.select(Some(2)); // the chat the message is in
     assert_eq!(
         m.resend_edited(1, "edited"),
         vec![Call::TurnResend {
@@ -94,8 +95,7 @@ fn retry_and_an_armed_edit_go_to_the_daemon_as_turn_resend() {
     // Only a sent user message can be edited.
     assert!(m.resend_edited(2, "x").is_empty());
     assert!(m.resend.is_none());
-    // A resend that never reached the daemon gives the text back (into an empty box: what the
-    // user typed since is never overwritten, `restore_prompt`).
+    // A resend that never reached the daemon gives the text back.
     m.prompt.take();
     m.on_send_failed(&Call::TurnResend {
         node_id: 1,
@@ -200,8 +200,9 @@ fn send_when_disconnected_keeps_the_prompt() {
     assert!(m.status.contains("not connected — prompt kept"));
 }
 
+/// REV2 D3: whatever chat is selected by now, and whatever is typed there.
 #[test]
-fn failed_send_restores_prompt_only_into_an_empty_input() {
+fn a_send_that_failed_goes_back_to_the_chat_it_was_for() {
     let mut m = model();
     let call = Call::TurnSend {
         node_id: 2,
@@ -209,19 +210,42 @@ fn failed_send_restores_prompt_only_into_an_empty_input() {
         options: Default::default(),
         attachments: vec![],
     };
-    m.on_send_failed(&call);
-    assert_eq!(m.prompt.text, "old");
+    m.select(Some(4));
     m.prompt.set("newer");
-    m.on_send_failed(&call);
-    assert_eq!(m.prompt.text, "newer");
-    // A late busy reply doesn't clobber a newer draft either.
     m.on_response(&call, Err(rpc(ErrorCode::Busy)));
+    assert_eq!(m.returned, [(2, "old".into())]);
     assert_eq!(m.prompt.text, "newer");
     assert!(m.status_is_error());
+    // So does an edit, which is only armed again in its own chat.
+    m.prompt.take();
+    let edit = Call::TurnResend {
+        node_id: 1,
+        prompt: Some("edited".into()),
+    };
+    m.on_send_failed(&edit);
+    assert_eq!(m.returned[1..], [(1, "edited".into())]);
+    assert!(m.resend.is_none() && m.prompt.text.is_empty());
 }
 
-/// The accounts are asked for on every connect, on the canvas and on the Hub, and replaced whole
-/// by `accounts_updated`; an answer that does not read, and a lost connection, keep them.
+/// REV2 D3: the first message of an empty project whose chat could not be made.
+#[test]
+fn a_first_message_that_failed_waits_for_its_own_workspace() {
+    let mut m = Model::new("/");
+    m.on_connected();
+    let list = json!([project(1, "a"), project(2, "b")]);
+    m.on_response(&Call::ProjectList {}, Ok(list));
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
+    m.attach(att("a.rs"));
+    let create = m.submit("hi").remove(0);
+    m.open_project(2);
+    m.on_response(&Call::NodeList { project_id: 2 }, Ok(json!([])));
+    m.on_response(&create, Err(rpc(ErrorCode::Internal)));
+    assert!(m.prompt.text.is_empty() && m.attachments.is_empty());
+    m.open_project(1);
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
+    assert_eq!((m.prompt.text.as_str(), m.attachments.len()), ("hi", 1));
+}
+
 #[test]
 fn the_accounts_are_read_on_connect_and_replaced_by_the_event() {
     let account = crate::fixtures::account;
@@ -258,6 +282,7 @@ fn an_account_with_another_folder_loses_the_limits_of_its_old_login() {
                 account_id,
                 windows: vec![],
                 received_at: 1,
+                refresh_failed: false,
             },
         });
     }
@@ -955,4 +980,99 @@ fn switching_projects_clears_per_project_node_maps() {
         m.permission_mode(10),
         clerse_protocol::PermissionMode::default()
     );
+}
+
+/// The daemon goes between an undo and its answer. What it lists once it is back says whether the
+/// branch or View came back: then it is `u` or `ctrl-r` that takes the step, and neither is lost.
+#[test]
+fn an_undo_without_an_answer_is_settled_by_the_lists_after_the_reconnect() {
+    let node_list = Call::NodeList { project_id: 1 };
+    let view_list = Call::ViewList { project_id: 1 };
+    for came_back in [true, false] {
+        let mut m = model();
+        let nodes = m.nodes.clone();
+        let mut left = nodes.clone();
+        left.retain(|n| n.id != 2);
+        let delete = Call::NodeDelete { node_id: 2 };
+        let restore = Call::NodeRestore { node_id: 2 };
+        let older = Call::ViewDelete { view_id: 9 };
+        m.act(
+            "older",
+            vec![Call::ViewRestore { view_id: 9 }],
+            vec![older.clone()],
+        );
+        m.on_response(&older, Ok(Value::Null));
+        m.act("delete branch", vec![restore.clone()], vec![delete.clone()]);
+        m.on_response(&delete, Ok(Value::Null));
+        assert_eq!(m.undo(), std::slice::from_ref(&restore));
+        m.on_disconnected("gone");
+
+        m.on_connected();
+        let s = Surface::Canvas(1);
+        m.on_response(&view_list, Ok(json!([])));
+        assert!(m.undo.next(s, true).is_some(), "the older one");
+        assert!(m.undo().is_empty() && m.redo().is_empty(), "not that one");
+        let listed = if came_back { &nodes } else { &left };
+        m.on_response(&node_list, Ok(json!(listed)));
+        if came_back {
+            assert_eq!(m.redo(), [delete]);
+        } else {
+            assert_eq!(m.undo(), [restore]);
+        }
+    }
+}
+
+/// REV2 D10: the socket closed after the daemon stored a message and before it answered. Whether it
+/// has it is known with the next list.
+#[test]
+fn a_send_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it() {
+    let list = Call::NodeList { project_id: 1 };
+    let old = || {
+        let mut asked = node(3, Some(2), Role::User);
+        asked.content.text = "go".into();
+        vec![
+            node(1, None, Role::User),
+            node(2, Some(1), Role::Assistant),
+            asked,
+        ]
+    };
+    let lost = |stored: Option<Node>| {
+        let mut m = model();
+        m.on_response(&list, Ok(json!(old())));
+        let call = Call::TurnSend {
+            node_id: 2,
+            prompt: "go".into(),
+            options: Default::default(),
+            attachments: vec![],
+        };
+        m.batch_tokens(std::slice::from_ref(&call));
+        m.on_lost(9, &call);
+        m.on_disconnected("gone");
+        assert!(m.returned.is_empty(), "not known yet");
+        m.on_connected();
+        let nodes: Vec<Node> = old().into_iter().chain(stored).collect();
+        m.on_response(&list, Ok(json!(nodes)));
+        m.returned
+    };
+    let mut stored = node(5, Some(2), Role::User);
+    stored.content.text = "go".into();
+    assert_eq!(lost(Some(stored)), []);
+    // The same words sent there before are not this message.
+    assert_eq!(lost(None), [(2, "go".into())]);
+}
+
+/// REV2 D13: a list that is refused, or does not read, is not an empty canvas.
+#[test]
+fn a_list_that_does_not_read_keeps_what_is_shown_and_is_asked_once_more() {
+    let mut m = model();
+    let list = Call::NodeList { project_id: 1 };
+    let again = m.on_response(&list, Ok(json!([{"id": "?"}])));
+    assert_eq!(again, std::slice::from_ref(&list));
+    assert_eq!(m.nodes.len(), 4);
+    assert!(m.status_is_error());
+    let refused = Err(rpc(ErrorCode::Internal));
+    assert_eq!(m.on_response(&list, refused.clone()), [], "once");
+    m.on_response(&list, Ok(json!([node(1, None, Role::User)])));
+    assert_eq!(m.nodes.len(), 1);
+    assert_eq!(m.on_response(&list, refused), [list]);
 }

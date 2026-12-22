@@ -641,6 +641,10 @@ pub(super) fn tool_spinner(k: f32) -> Div {
         )
 }
 
+/// The longest note of a tool line that keeps its room, in characters:
+/// "12 failed, 1234 passed ·  123.4s".
+const SHORT_NOTE: usize = 32;
+
 /// One tool line of a thread (owner's preview): wrench, a bright `text[0]` ("Read 3 files", "$",
 /// "Edit"), the quieter `text[1]` (command, path; cut with an ellipsis), then `text[2]` ("+22 −4",
 /// "1.2s") and the status mark at the right end. `wrench: false` is a row under a summary
@@ -652,6 +656,8 @@ pub fn tool_row(
     dash: Option<AnyElement>,
     mark: ToolMark,
 ) -> Div {
+    let [lead, rest, note] = text;
+    let text = [lead, rest, "", note];
     tool_row_warned(size, wrench.then_some(TEXT_HINT), text, dash, mark, None)
 }
 
@@ -686,18 +692,20 @@ pub fn warn_mark(size: f32) -> Div {
         ))
 }
 
-/// [`tool_row`] with `warn` (an [`also_edited_line`], or a [`warn_mark`] on a summary line)
-/// between the path and the counts. `wrench`: its colour (brick while the line's panel is open).
+/// [`tool_row`] with `text[2]` the counts of a summary line, right after its words (UX page
+/// `.tsum .ta`; `text[3]` is the note at the end), and after them `warn` (an [`also_edited_line`],
+/// or a [`warn_mark`] on a summary line). `wrench`: its colour (brick while the line's panel is
+/// open).
 pub fn tool_row_warned(
     size: f32,
     wrench: Option<u32>,
-    text: [&str; 3],
+    text: [&str; 4],
     dash: Option<AnyElement>,
     mark: ToolMark,
     warn: Option<AnyElement>,
 ) -> Div {
     let s = |x: &str| SharedString::from(x.to_string());
-    let [lead, rest, note_full] = text;
+    let [lead, rest, counts, note_full] = text;
     let (note, subline) = match note_full.split_once('\n') {
         Some((a, b)) => (a, Some(b)),
         None => (note_full, None),
@@ -715,6 +723,26 @@ pub fn tool_row_warned(
     } else {
         (TEXT_PROSE, TEXT_SECONDARY)
     };
+    // "+22 \u{2212}4" counts are green and red; a time stays hint grey.
+    let words = |text: &str, size: f32| -> Vec<Div> {
+        let word = |w: &str| {
+            let c = match w.chars().next() {
+                Some('+') => SUCCESS,
+                Some('\u{2212}') => DANGER,
+                _ => TEXT_HINT,
+            };
+            mono(size, c).child(s(w))
+        };
+        text.split_whitespace().map(word).collect()
+    };
+    let counts = (!counts.is_empty()).then(|| {
+        div()
+            .debug_selector(|| "tool-counts".to_string())
+            .flex_none()
+            .flex()
+            .gap(u(size * 0.6))
+            .children(words(counts, size))
+    });
     // No width of its own: the negative margin widens it past the column, the fill (and the
     // mark) then sit level with the text on both sides.
     let row = div()
@@ -738,47 +766,52 @@ pub fn tool_row_warned(
             // "Write /tm"). The inner box shrinks to the room left and puts its text at its end:
             // a target that fits sits left, one that does not overflows (clipped) on the left.
             // ponytail: a hard clip, no "…"; measuring the text (as `Crumb` does) would add one.
+            // A command says at its start what it is: cut at its end, with an ellipsis (UX page
+            // `.ta`).
             // Sized by its text (not `flex_1`'s zero basis), so in a narrow row the note below
             // gives way first and the path keeps its room (W verify4 12: "Write txt").
-            div().flex_grow().flex_shrink().min_w_0().flex().child(
-                div()
-                    .debug_selector(|| "tool-target-box".to_string())
-                    .min_w_0()
-                    .overflow_hidden()
-                    .flex()
-                    .justify_end()
-                    .child(
-                        mono(size, rest_c)
-                            .debug_selector(|| "tool-target".to_string())
-                            .flex_none()
-                            .whitespace_nowrap()
-                            .child(s(rest)),
-                    ),
-            ),
+            div()
+                .flex_grow()
+                .flex_shrink()
+                .min_w_0()
+                .flex()
+                .gap(u(9. * k))
+                .children((!rest.is_empty()).then(|| {
+                    let target = mono(size, rest_c)
+                        .debug_selector(|| "tool-target".to_string())
+                        .child(s(rest));
+                    let room = div()
+                        .debug_selector(|| "tool-target-box".to_string())
+                        .min_w_0()
+                        .overflow_hidden()
+                        .flex();
+                    if lead == "$" {
+                        room.child(target.min_w_0().truncate())
+                    } else {
+                        room.justify_end()
+                            .child(target.flex_none().whitespace_nowrap())
+                    }
+                }))
+                .children(counts)
+                .children(warn),
         )
-        .children(warn)
         // The fold dash sits before the time (UX page `.tfold + .tm`).
         .children(dash)
         .child(
-            // "+22 \u{2212}4" counts are green and red; a time stays hint grey. A long status
+            // Counts and times keep their room (UX page `.tm`: `flex: none`). A long status
             // ("did not apply · User denied in Clerse") shrinks, clipped, before the path does.
             div()
+                .debug_selector(|| "tool-note".to_string())
                 .flex()
                 .min_w_0()
                 .overflow_hidden()
                 .map(|mut d| {
-                    d.style().flex_shrink = Some(1000.);
+                    let long = note.chars().count() > SHORT_NOTE;
+                    d.style().flex_shrink = Some(if long { 1000. } else { 0. });
                     d
                 })
                 .gap(u(size * 0.6))
-                .children(note.split_whitespace().map(|w| {
-                    let c = match w.chars().next() {
-                        Some('+') => SUCCESS,
-                        Some('\u{2212}') => DANGER,
-                        _ => TEXT_HINT,
-                    };
-                    mono(12. * k, c).child(s(w))
-                })),
+                .children(words(note, 12. * k)),
         )
         .child(
             div()
@@ -925,22 +958,6 @@ pub fn attach_icon(i: Icon, open: bool) -> Div {
         .rounded(u(7.))
         .bg(color(if open { ATTACH_OPEN } else { WINDOW_RAISED }))
         .child(icon(i, u(11.), color(if open { TEXT } else { TEXT_HINT })))
-}
-
-/// Thin countdown line under a request title: `fraction` of the time is left.
-pub fn countdown_bar(fraction: f32) -> Div {
-    div()
-        .w_full()
-        .h(u(3.))
-        .rounded_full()
-        .bg(color(PILL))
-        .child(
-            div()
-                .h_full()
-                .w(gpui::relative(fraction.clamp(0., 1.)))
-                .rounded_full()
-                .bg(color(COUNTDOWN_FILL)),
-        )
 }
 
 #[cfg(test)]

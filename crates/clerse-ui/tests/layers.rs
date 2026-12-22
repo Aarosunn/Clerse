@@ -5,8 +5,8 @@ use gpui::prelude::*;
 use gpui::{
     AnyView, App, Asset, Bounds, Context, Entity, EntityInputHandler, FocusHandle, KeyBinding,
     Mark, Modifiers, MouseButton, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent,
-    StyleRefinement, TestAppContext, UTF16Selection, VisualTestContext, WeakEntity, Window,
-    actions, canvas, deferred, div, fill, live, point, px, size,
+    SharedString, StyleRefinement, TestAppContext, UTF16Selection, VisualTestContext, WeakEntity,
+    Window, actions, canvas, deferred, div, fill, kept, live, point, px, relative, size,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -26,6 +26,8 @@ struct Dial {
     turn: Cell<f32>,
     spins: Cell<bool>,
     paints: Cell<usize>,
+    /// Painted as a line of text is, in a layer of its own.
+    as_text: Cell<bool>,
 }
 
 /// A window on the canvas: a head, a button that is lighter under the pointer, a text field, a
@@ -147,7 +149,11 @@ impl Render for Tile {
                     live(move |mut bounds, window, _| {
                         dial.paints.set(dial.paints.get() + 1);
                         bounds.size.width *= dial.turn.get();
-                        window.paint_quad(fill(bounds, gpui::black()));
+                        let hand = fill(bounds, gpui::black());
+                        match dial.as_text.get() {
+                            true => window.paint_layer(bounds, |w| w.paint_quad(hand)),
+                            false => window.paint_quad(hand),
+                        }
                         if dial.spins.get() {
                             dial.turn.set((dial.turn.get() + 0.1) % 1.);
                             window.request_animation_frame();
@@ -270,6 +276,7 @@ impl EntityInputHandler for Tile {
 
 /// The canvas: tiles at their places, seen through a clip.
 struct Board {
+    renders: usize,
     tiles: Vec<(Entity<Tile>, Point<Pixels>, f32)>,
     width: f32,
     opacity: f32,
@@ -277,6 +284,7 @@ struct Board {
 
 impl Render for Board {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.renders += 1;
         div()
             .size_full()
             .bg(gpui::rgb(0x222222))
@@ -312,6 +320,7 @@ type Tiles = [Entity<Tile>; 2];
 fn open(cx: &mut TestAppContext) -> (Entity<Board>, Tiles, &mut VisualTestContext) {
     cx.update(|cx| cx.bind_keys([KeyBinding::new("ctrl-p", Poke, Some("Tile"))]));
     let (board, cx) = cx.add_window_view(|_, cx| Board {
+        renders: 0,
         tiles: vec![
             (cx.new(|cx| Tile::new("a", cx)), point(px(0.), px(0.)), 150.),
             (
@@ -407,19 +416,65 @@ fn a_live_painter_runs_in_every_frame_of_a_view_that_is_kept(cx: &mut TestAppCon
     checked_scene(cx);
 }
 
-/// Out of sight it does not run, so it asks for no frames either.
+/// A frame that only a live painter asked for draws what it paints and nothing else, not even the
+/// view at the root, and looks like one drawn anew. The window still works after it.
+#[gpui::test]
+fn a_frame_for_a_live_painter_renders_nothing(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    let dial = tiles[0].read_with(cx, |t, _| t.dial.clone());
+    for as_text in [false, true] {
+        dial.as_text.set(as_text);
+        dial.spins.set(true);
+        pan(&board, point(px(3.), px(2.)), cx);
+        let rendered = board.read_with(cx, |b, _| b.renders);
+        let before = cx.update(|w, _| w.draw_counters());
+        for _ in 0..8 {
+            let scene = cx.scene();
+            cx.next_frame();
+            assert_ne!(cx.scene(), scene, "the dial turned");
+        }
+        let after = cx.update(|w, _| w.draw_counters());
+        assert_eq!(after.draws - before.draws, 8);
+        assert_eq!(after.layouts, before.layouts);
+        assert_eq!(after.views, before.views);
+        assert_eq!(board.read_with(cx, |b, _| b.renders), rendered);
+
+        // What changes in between is drawn, once, with the dial.
+        let paints = dial.paints.get();
+        tiles[1].update(cx, |t, cx| {
+            t.label += 1;
+            cx.notify();
+        });
+        assert_eq!(dial.paints.get(), paints + 1);
+        cx.next_frame();
+        assert_eq!(dial.paints.get(), paints + 2, "and it goes on");
+
+        dial.spins.set(false);
+        cx.next_frame();
+        checked_scene(cx);
+    }
+    let button = cx.debug_bounds("a-button").unwrap().center();
+    cx.simulate_click(button, Modifiers::default());
+    assert_eq!(tiles[0].read_with(cx, |t, _| t.presses.len()), 1);
+}
+
+/// Out of sight it does not run, so it asks for no frames either; also when the rest of its view
+/// still shows.
 #[gpui::test]
 fn a_live_painter_rests_while_its_view_is_out_of_sight(cx: &mut TestAppContext) {
     let (board, tiles, cx) = open(cx);
     let dial = tiles[0].read_with(cx, |t, _| t.dial.clone());
     dial.spins.set(true);
-    pan(&board, point(px(2000.), px(0.)), cx);
-    cx.next_frame();
-    let paints = dial.paints.get();
-    cx.next_frame();
-    assert_eq!(dial.paints.get(), paints);
-    pan(&board, point(px(-2000.), px(0.)), cx);
-    assert_eq!(dial.paints.get(), paints + 1);
+    // The board is 600 px wide, and the dial stands 80 px from its tile's left edge.
+    for away in [2000., 540.] {
+        pan(&board, point(px(away), px(0.)), cx);
+        cx.next_frame();
+        let paints = dial.paints.get();
+        cx.next_frame();
+        assert_eq!(dial.paints.get(), paints, "{away} px away");
+        pan(&board, point(px(-away), px(0.)), cx);
+        assert_eq!(dial.paints.get(), paints + 1);
+    }
 }
 
 #[gpui::test]
@@ -918,4 +973,259 @@ fn dropping_an_image_draws_the_window_again_from_its_layers(cx: &mut TestAppCont
     assert_eq!(after.draws, before.draws + 1);
     assert_eq!(after.views, before.views);
     assert_eq!(after.reused_views, before.reused_views + 2);
+}
+
+/// A line of code breaks where the UX page breaks it, at its spaces (gpui: `breaks_before`).
+#[gpui::test]
+fn a_long_line_breaks_at_spaces(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    let broken = |text: &'static str, columns: f32, cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            let shape = |text: &'static str, wrap: Option<Pixels>| {
+                let run = window.text_style().to_run(text.len());
+                let system = window.text_system();
+                let lines = system.shape_text(text.into(), px(12.), &[run], wrap, None);
+                lines.unwrap().remove(0)
+            };
+            let wide = shape("aaaaaaaaaa", None).width() / 10. * (columns + 0.5);
+            let line = shape(text, Some(wide));
+            let ends = line.wrap_boundaries().iter().map(|b| {
+                let run = &line.unwrapped_layout.runs[b.run_ix];
+                run.glyphs[b.glyph_ix].index
+            });
+            let (mut parts, mut from) = (vec![], 0);
+            for end in ends.chain([text.len()]) {
+                parts.push(&text[from..end]);
+                from = end;
+            }
+            parts
+        })
+    };
+    assert_eq!(
+        broken("Context<Self>) {", 14., cx),
+        ["Context<Self>) ", "{"]
+    );
+    let indented = broken("    SendMode::Continue =>", 18., cx);
+    assert_eq!(indented, ["    ", "SendMode::Continue ", "=>"]);
+    assert_eq!(broken("abcdefgh", 5., cx), ["abcde", "fgh"], "no space");
+    assert_eq!(
+        broken("src/views/input.rs", 12., cx),
+        ["src/views/", "input.rs"]
+    );
+}
+
+/// A text that counts how often it is drawn.
+#[derive(Clone)]
+struct Words {
+    text: SharedString,
+    draws: Rc<Cell<usize>>,
+}
+
+impl Words {
+    fn new(text: impl Into<SharedString>) -> Self {
+        Words {
+            text: text.into(),
+            draws: Rc::default(),
+        }
+    }
+}
+
+impl PartialEq for Words {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+    }
+}
+
+fn draw_words(words: &Words, _: &mut Window, _: &mut App) -> gpui::AnyElement {
+    words.draws.set(words.draws.get() + 1);
+    let name = words.text.to_string();
+    // Two boxes whose edges fall between pixels: where they go depends on where the text stands.
+    div()
+        .id("words")
+        .debug_selector(move || name)
+        .text_size(px(11.3))
+        .line_height(relative(1.37))
+        .hover(|s| s.bg(gpui::red()))
+        .child(words.text.clone())
+        .child(div().h(px(3.3)).bg(gpui::blue()))
+        .child(div().h(px(2.4)).bg(gpui::green()))
+        .into_any_element()
+}
+
+/// Kept texts under each other, in a cached view.
+struct Page {
+    lines: Vec<Words>,
+    lead: f32,
+    top: f32,
+    width: f32,
+}
+
+impl Render for Page {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let lines = (self.lines.iter().enumerate())
+            .map(|(i, words)| kept(("line", i), px(self.width), words.clone(), draw_words));
+        let column = div()
+            .absolute()
+            .top(px(self.top))
+            .left(px(10.3))
+            .w(px(self.width))
+            .flex()
+            .flex_col()
+            .gap(px(1.7))
+            .child(div().h(px(self.lead)));
+        div().size_full().child(column.children(lines))
+    }
+}
+
+struct Shelf(Entity<Page>);
+
+impl Render for Shelf {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let whole = StyleRefinement::default().size_full();
+        (div().size_full()).child(AnyView::from(self.0.clone()).cached(whole))
+    }
+}
+
+fn open_page(cx: &mut TestAppContext) -> (Entity<Page>, &mut VisualTestContext) {
+    let page = cx.new(|_| Page {
+        lines: (0..4)
+            .map(|i| Words::new(format!("line {i} of a page")))
+            .collect(),
+        lead: 5.,
+        top: 0.,
+        width: 90.,
+    });
+    let shelf = page.clone();
+    let (_, cx) = cx.add_window_view(|_, _| Shelf(shelf));
+    cx.simulate_resize(size(px(800.), px(600.)));
+    cx.run_until_parked();
+    (page, cx)
+}
+
+fn edit(page: &Entity<Page>, cx: &mut VisualTestContext, change: impl FnOnce(&mut Page)) {
+    page.update(cx, |page, cx| {
+        change(page);
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+/// Changes the page, draws it, and says how often each line was drawn for that.
+fn turn(
+    page: &Entity<Page>,
+    cx: &mut VisualTestContext,
+    change: impl FnOnce(&mut Page),
+) -> Vec<usize> {
+    let draws = |page: &Page| -> Vec<usize> { page.lines.iter().map(|l| l.draws.get()).collect() };
+    let mut before = page.read_with(cx, |page, _| draws(page));
+    edit(page, cx, change);
+    let after = page.read_with(cx, |page, _| draws(page));
+    before.resize(after.len(), 0);
+    (after.iter().zip(before)).map(|(a, b)| a - b).collect()
+}
+
+/// Of a view that changes only the kept elements that differ are drawn, and no line is shaped
+/// twice; also when they are laid out anew for another width.
+#[gpui::test]
+fn a_view_that_changes_draws_only_what_differs_in_it(cx: &mut TestAppContext) {
+    let (page, cx) = open_page(cx);
+    let shapes = |cx: &mut VisualTestContext| cx.update(|w, _| w.draw_counters().shapes);
+    let shaped = shapes(cx);
+    assert_eq!(turn(&page, cx, |_| {}), [0; 4], "nothing differs");
+    assert_eq!(turn(&page, cx, |p| p.top -= 30.), [0; 4], "scrolled");
+    assert_eq!(turn(&page, cx, |p| p.lead += 7.), [0; 4], "pushed down");
+    let another = Words::new("another line");
+    assert_eq!(turn(&page, cx, |p| p.lines.push(another)), [0, 0, 0, 0, 1]);
+    assert_eq!(shapes(cx), shaped + 1);
+    let of_another = |p: &mut Page| p.lines[2].text = "line 2 said otherwise".into();
+    assert_eq!(turn(&page, cx, of_another), [0, 0, 1, 0, 0]);
+    assert_eq!(shapes(cx), shaped + 2);
+    assert_eq!(turn(&page, cx, |p| p.width = 70.), [1; 5], "wrapped anew");
+    assert_eq!(turn(&page, cx, |p| p.lead += 0.4), [1; 5], "rounded anew");
+    assert_eq!(shapes(cx), shaped + 2, "of the lines known before");
+    checked_scene(cx);
+}
+
+/// Whatever changes around them: where they stand, how they are rounded and how high they are is
+/// as in a page laid out anew as a whole.
+#[gpui::test]
+fn kept_elements_always_look_like_fresh_ones(cx: &mut TestAppContext) {
+    let (page, cx) = open_page(cx);
+    let mut rng = Rng::new(7);
+    for step in 0..80 {
+        let (by, i) = (rng.f(-9., 9.), rng.n(0, 3));
+        let words = Words::new(format!("words of step {step} ").repeat(rng.n(1, 5)));
+        edit(&page, cx, |p| match step % 6 {
+            0 => p.lead = (p.lead + by).abs(),
+            1 => p.top = (p.top + by).round(),
+            2 => p.lines[i] = words,
+            3 => p.width = 90. + by,
+            4 => p.lines.push(words),
+            _ => drop(p.lines.remove(i)),
+        });
+        checked_scene(cx);
+    }
+}
+
+/// The pointer over one draws that one again, where it stands now.
+#[gpui::test]
+fn a_kept_element_reacts_to_the_pointer(cx: &mut TestAppContext) {
+    let (page, cx) = open_page(cx);
+    edit(&page, cx, |p| p.top = 40.);
+    let draws = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |p, _| {
+            p.lines.iter().map(|l| l.draws.get()).collect::<Vec<_>>()
+        })
+    };
+    let (before, quads) = (draws(cx), cx.scene().len());
+    let at = cx.debug_bounds("line 1 of a page").unwrap().center();
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    rest(cx);
+    let after = draws(cx);
+    assert!(after[1] > before[1], "it is lit");
+    assert_eq!(
+        (after[0], after[2], after[3]),
+        (before[0], before[2], before[3])
+    );
+    assert_eq!(cx.scene().len(), quads + 1, "and shows its ground");
+    checked_scene(cx);
+}
+
+/// What is painted in `color`: left, top, width and height in device pixels.
+fn painted(cx: &mut VisualTestContext, color: gpui::Hsla) -> Vec<[f32; 4]> {
+    let color = format!("{:?}", gpui::Background::from(color));
+    let place = |line: &String| -> Option<[f32; 4]> {
+        let (place, _) = line.split_once(" seen ")?;
+        let numbers = place.split([' ', 'x']).map(|n| n.parse().unwrap());
+        numbers.collect::<Vec<_>>().try_into().ok()
+    };
+    let scene = cx.scene();
+    let painted = scene.iter().filter(|line| line.contains(&color));
+    let mut places: Vec<_> = painted.filter_map(place).collect();
+    places.sort_by(|a, b| a[1].total_cmp(&b[1]));
+    places
+}
+
+/// Boxes that touch share their edge on screen, wherever between two pixels they stand: none lies
+/// on its neighbour and nothing shows between them. Each ends on whole pixels.
+#[gpui::test]
+fn boxes_that_touch_neither_overlap_nor_leave_a_gap(cx: &mut TestAppContext) {
+    let (page, cx) = open_page(cx);
+    for scale in [1., 1.25, 1.5, 2.] {
+        cx.simulate_scale(scale);
+        for step in 0..40 {
+            edit(&page, cx, |page| {
+                page.top = step as f32 * 0.35;
+                page.lead = step as f32 * 0.85;
+            });
+            let upper = painted(cx, gpui::blue());
+            let lower = painted(cx, gpui::green());
+            assert_eq!((upper.len(), lower.len()), (4, 4));
+            for (up, low) in upper.iter().zip(&lower) {
+                let of = format!("scale {scale}, step {step}: {up:?} {low:?}");
+                assert_eq!(up[1] + up[3], low[1], "{of}");
+                assert!((up.iter().chain(low)).all(|v| v.fract() == 0.), "{of}");
+            }
+        }
+    }
 }

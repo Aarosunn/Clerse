@@ -68,6 +68,7 @@ pub(crate) fn plain_line(s: &str) -> String {
                 | '\u{2000}'..='\u{200f}' | '\u{2028}'..='\u{202f}' | '\u{205f}'..='\u{206f}'
                 | '\u{2800}' | '\u{3000}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
     };
+    // One for one: what tells two of them apart counts on it (`derive/ask.rs`, `hidden_change`).
     s.chars()
         .map(|c| if hidden(c) { '\u{fffd}' } else { c })
         .collect()
@@ -811,34 +812,19 @@ mod tests {
 
     fn bare_thread(id: WinId, title: &str, items: Vec<Item>) -> Win {
         Win {
-            about: None,
-            side: Default::default(),
-            id,
-            section: None,
-            kind: WinKind::Thread,
-            title: title.into(),
-            meta: None,
-            status: TabStatus::None,
-            turn_time: None,
-            mode: None,
-            folded: false,
-            stack: None,
-            dimmed: false,
-            clay: false,
-            own: false,
-            scroll_end: false,
-            picked: false,
-            linked: false,
-            scale: 1.0,
-            branch: None,
             pane: Some(pane::WindowKind::Branch),
-            rect: ZERO,
-            body: Body::Thread {
-                items,
-                composer: Composer::Compact {
-                    placeholder: String::new(),
+            ..Win::new(
+                id,
+                WinKind::Thread,
+                title,
+                ZERO,
+                Body::Thread {
+                    items,
+                    composer: Composer::Compact {
+                        placeholder: String::new(),
+                    },
                 },
-            },
+            )
         }
     }
 
@@ -993,6 +979,7 @@ mod tests {
                     input: serde_json::json!({"questions": []}),
                     result: Some("ok".into()),
                     is_error: false,
+                    stopped: None,
                     started_at: None,
                     finished_at: None,
                     permission: None,

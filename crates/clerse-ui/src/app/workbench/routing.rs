@@ -1,6 +1,7 @@
 //! Key and wheel routing into the model and the views.
 
 use super::*;
+use crate::chat::queue::Message;
 
 /// The window is under the width where the Hub's sidebar shows icons unless the user opens it
 /// (the reducer's `MenuState::narrow`; the view decides the same from the same width).
@@ -118,6 +119,10 @@ impl Workbench {
             l.model.turn_options = o;
         }
         let calls = l.model.key(key);
+        let stopped = calls.iter().find_map(|c| match c {
+            clerse_protocol::Call::TurnCancel { node_id } => *node_id,
+            _ => None,
+        });
         l.send_all(calls);
         if !menu && l.model.view == View::Menu {
             // The menu opened: refresh projects and every project's nodes (ADR 0004 "Known limits").
@@ -126,6 +131,9 @@ impl Workbench {
         }
         l.sync_guard();
         let pick = std::mem::take(&mut l.model.pick_folder);
+        if let Some(node) = stopped {
+            self.turn_stopped(node, cx);
+        }
         self.after_model(window, cx);
         // The New button asked for the folder picker (a view action).
         if pick {
@@ -205,10 +213,18 @@ impl Workbench {
         if let Some(text) = l.model.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
-        if !l.model.prompt.text.is_empty() && input.read(cx).text().is_empty() {
+        // A description to edit does not go over a draft.
+        if !l.model.prompt.text.is_empty()
+            && (input.read(cx).text().is_empty() || l.model.desc_armed.is_none())
+        {
             let text = l.model.prompt.take();
+            let typed = input.read(cx).text().to_string();
+            if !typed.is_empty() {
+                // A refused edit in front of a newer draft: the two together are no edit.
+                l.model.resend = None;
+            }
             input.update(cx, |i, cx| {
-                i.fill(text);
+                i.fill(Message::in_front(&text, &typed));
                 cx.notify();
             });
         }
@@ -538,6 +554,10 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.key_pan.cancel();
+        // What is held stays over what it is over (on the page the wheel moves no canvas at all).
+        if self.in_hand() {
+            return;
+        }
         // Ctrl / pinch zoom is taken before any window sees the event (`wheel_zoom`).
         let d = e.delta.pixel_delta(px(20.));
         self.pan_by(d.x.into(), d.y.into(), cx);

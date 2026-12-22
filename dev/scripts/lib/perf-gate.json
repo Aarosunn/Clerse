@@ -2,12 +2,12 @@
   "drag": {
     "draws": 120,
     "views": 1,
-    "reused_views": 359,
-    "layouts": 13763,
+    "reused_views": 852,
+    "layouts": 6460,
     "shapes": 0,
     "glyphs": 0,
-    "primitives": 13922,
-    "allocs": 212151
+    "primitives": 13153,
+    "allocs": 107599
   },
   "idle": {
     "draws": 0,
@@ -19,60 +19,80 @@
     "primitives": 0,
     "allocs": 0
   },
+  "large-ask": {
+    "draws": 120,
+    "views": 120,
+    "reused_views": 852,
+    "layouts": 25368,
+    "shapes": 348,
+    "glyphs": 0,
+    "primitives": 6071,
+    "allocs": 444052
+  },
+  "large-views": {
+    "draws": 120,
+    "views": 120,
+    "reused_views": 960,
+    "layouts": 18467,
+    "shapes": 576,
+    "glyphs": 0,
+    "primitives": 7755,
+    "allocs": 285505
+  },
   "long-chat": {
     "draws": 120,
     "views": 120,
-    "reused_views": 0,
-    "layouts": 39699,
-    "shapes": 125,
+    "reused_views": 1596,
+    "layouts": 21843,
+    "shapes": 103,
     "glyphs": 0,
-    "primitives": 6602,
-    "allocs": 713983
+    "primitives": 5522,
+    "allocs": 329925
   },
   "stream": {
     "draws": 120,
     "views": 120,
-    "reused_views": 0,
-    "layouts": 34828,
-    "shapes": 27,
-    "glyphs": 8,
+    "reused_views": 2001,
+    "layouts": 13420,
+    "shapes": 26,
+    "glyphs": 11,
     "primitives": 5847,
-    "allocs": 530907
+    "allocs": 217754
   },
   "tiles-20": {
     "draws": 120,
     "views": 2,
-    "reused_views": 828,
-    "layouts": 20690,
-    "shapes": 41,
+    "reused_views": 1428,
+    "layouts": 9542,
+    "shapes": 39,
     "glyphs": 0,
-    "primitives": 18681,
-    "allocs": 234922
+    "primitives": 15919,
+    "allocs": 88344
   },
   "waiting": {
     "draws": 120,
     "views": 0,
-    "reused_views": 120,
-    "layouts": 11160,
+    "reused_views": 0,
+    "layouts": 0,
     "shapes": 0,
     "glyphs": 0
   },
   "working": {
     "draws": 120,
     "views": 0,
-    "reused_views": 120,
-    "layouts": 10920,
+    "reused_views": 0,
+    "layouts": 0,
     "shapes": 0,
     "glyphs": 0
   },
   "zoom": {
     "draws": 120,
     "views": 120,
-    "reused_views": 0,
-    "layouts": 31160,
+    "reused_views": 480,
+    "layouts": 20362,
     "shapes": 120,
-    "glyphs": 52,
-    "primitives": 4475,
-    "allocs": 517370
+    "glyphs": 55,
+    "primitives": 4342,
+    "allocs": 363579
   }
 }

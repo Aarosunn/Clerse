@@ -97,7 +97,7 @@ async fn an_agents_run_is_a_chat_of_its_own_beside_the_reply() {
     loop {
         match c.wait_event(|_| true).await {
             Event::NodeCreated { node } if node.content.agent_id.is_some() => made.push(node.id),
-            Event::AssistantDelta { node_id, text } if made.get(1) == Some(&node_id) => {
+            Event::AssistantDelta { node_id, text, .. } if made.get(1) == Some(&node_id) => {
                 words.push_str(&text);
             }
             Event::Result { .. } => break,
@@ -339,6 +339,11 @@ async fn a_recorded_agent_of_an_agent_has_its_own_chat() {
 
 /// A daemon that plays the turn of `agent_background`, and then `after` in the idle process.
 async fn in_background(after: &[String]) -> (Env, Client, i64) {
+    in_background_then(after, None).await
+}
+
+/// The same; the turns after that say the lines `later` and go on for ever.
+async fn in_background_then(after: &[String], later: Option<&str>) -> (Env, Client, i64) {
     let lines = recorded("agent_background");
     let over = lines.iter().position(|l| l.contains(r#""type":"result""#));
     let dir = tempfile::tempdir().unwrap();
@@ -348,7 +353,13 @@ async fn in_background(after: &[String]) -> (Env, Client, i64) {
     );
     std::fs::write(&turn, lines[..=over.unwrap()].join("\n")).unwrap();
     std::fs::write(&idle, after.join("\n")).unwrap();
-    let extra = format!("FAKE_CLAUDE_IDLE_FIXTURE='{}'", idle.display());
+    let mut extra = format!("FAKE_CLAUDE_IDLE_FIXTURE='{}'", idle.display());
+    if let Some(later) = later {
+        let path = dir.path().join("later.ndjson");
+        std::fs::write(&path, later).unwrap();
+        let path = path.display();
+        extra += &format!(" FAKE_CLAUDE_HOLD=1 FAKE_CLAUDE_LATER_FIXTURE='{path}'");
+    }
     let env = Env::build(dir, turn.to_str().unwrap(), &extra).await;
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
@@ -448,6 +459,51 @@ async fn an_agent_that_asks_after_its_turn_reaches_the_user_and_gets_the_answer(
     let said: Vec<_> = said.collect();
     assert_eq!(said.len(), 1, "{log}");
     assert!(said[0].contains(r#""behavior":"allow""#));
+}
+
+/// Stopping a later reply ends the agent that waits for an answer (`interrupt_agent_ask`): its request
+/// is taken back, and a yes after that is refused.
+#[tokio::test]
+async fn a_stop_ends_an_agent_that_asks_and_a_yes_after_it_is_no_yes() {
+    let started = recorded("agent_background")
+        .into_iter()
+        .find(|l| l.contains(r#""subtype":"task_started""#));
+    let started: Value = serde_json::from_str(&started.unwrap()).unwrap();
+    let bash = call("toolu_late", "Bash", json!({"command": "ls"}));
+    let ask = json!({"type": "control_request", "request_id": "late", "request": {
+        "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "toolu_late",
+        "agent_id": background_agent(), "input": {"command": "ls"}}});
+    let asks = [
+        assistant(started["tool_use_id"].as_str(), bash),
+        ask.to_string(),
+    ];
+    let later = [init_line(), assistant(None, text("Well."))].join("\n");
+    let (env, mut c, reply) = in_background_then(&asks, Some(&later)).await;
+    let card = c.control_request().await;
+    let next = c.start(reply, "next").await.unwrap()["assistant_node"]["id"]
+        .as_i64()
+        .unwrap();
+    c.wait_event(|e| matches!(e, Event::AssistantDelta { node_id, .. } if *node_id == next))
+        .await;
+    c.call("turn.cancel", json!({"node_id": next})).await;
+    assert_eq!(c.resolved().await, (false, "no longer asked".into()));
+    let yes = json!({"request_id": card.request_id, "decision": "allow"});
+    assert!(c.try_call("permission.respond", yes).await.is_err());
+    c.finished(next).await;
+
+    let agent = agents(&mut c, reply).await.remove(0);
+    assert_eq!(agent.status, AgentStatus::Stopped);
+    let [_, run] = chat_of(&mut c, &agent).await;
+    let tool = (run.content.tools.iter()).find(|t| t.id == "toolu_late");
+    let outcome = tool.unwrap().permission.as_ref().unwrap().outcome;
+    assert_eq!(outcome, PermissionOutcome::Cancelled);
+    let log = env.log();
+    assert_eq!(log.matches(r#""subtype":"interrupt""#).count(), 1, "{log}");
+    assert!(!log.contains(r#""behavior""#), "{log}");
+    let more = c.start(next, "more").await.unwrap()["assistant_node"]["id"].as_i64();
+    c.wait_event(|e| matches!(e, Event::AssistantDelta { node_id, .. } if Some(*node_id) == more))
+        .await;
+    assert_eq!(env.log().matches("argv ").count(), 1, "in the same process");
 }
 
 /// The user says yes to an agent whose turn is over, and the process does not take it any more: it is

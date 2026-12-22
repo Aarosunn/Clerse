@@ -134,6 +134,7 @@ impl ThreadWindow {
         // Rendered inside the canvas zoom scope; the window's own scale applies below.
         self.ensure_note(window, cx);
         self.ensure_about(cx);
+        self.hold_picture(cx);
         // First the clock: all below is drawn for this moment.
         self.step_mark();
         self.sync_new_chat_box(cx);
@@ -146,6 +147,7 @@ impl ThreadWindow {
         let id = self.win.id;
         let k = zoom * self.win.scale;
         self.laid_out_zoom = k;
+        self.scale_factor = window.scale_factor();
         // While it moves, glyphs are scaled; the frame after draws the window anew.
         self.zoom_rests = window.glyph_zoom() == 1.;
         self.window_h = window.viewport_size().height.into();
@@ -205,6 +207,9 @@ impl ThreadWindow {
             // propagation (gpui div.rs:2417), so stop it here, above the body. The body has
             // already scrolled (bubble phase), so back at the bottom re-arms follow-tail.
             .on_scroll_wheel(cx.listener(|t, _, _, cx| {
+                if t.carried {
+                    return;
+                }
                 t.user_scrolled(t.scroll.offset().y);
                 cx.stop_propagation();
             }))
@@ -338,7 +343,7 @@ impl ThreadWindow {
             // tile is renamed by its whole tab, the word on it being short.
             .on_tab_click({
                 let on = self.on_event.clone();
-                let renames = tile.is_some_and(|l| l.renames);
+                let renames = look.is_some_and(|l| l.renames);
                 move |e: &ClickEvent, w, cx| {
                     if e.click_count() == 2 {
                         let what = if renames {

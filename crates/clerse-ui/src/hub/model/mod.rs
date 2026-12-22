@@ -83,8 +83,7 @@ pub struct Btn {
     pub style: BtnStyle,
 }
 
-/// A key hint: `keys` holds space-separated keycaps ("j k"), `label` the action. Same shape as
-/// `status_line`'s `(keys, action)` pairs.
+/// A key hint: `keys` holds space-separated keycaps ("j k"), `label` the action.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hint {
     pub keys: String,
@@ -566,13 +565,15 @@ pub struct Usage {
     pub driver: Driver,
     /// The account's name.
     pub name: String,
-    /// `"updated {ago}"`, or empty when no report has arrived yet.
+    /// `"updated {ago}"` or `"last known {ago}"`, or empty when no report has arrived yet.
     pub updated: String,
+    /// The numbers are only the last known: drawn quieter.
+    pub old: bool,
     /// Folded summary (`"34% · 21%"`), or empty when open or no report has arrived.
     pub summary: String,
     pub shut: bool,
     pub focused: bool,
-    /// Empty: "No report yet. Usage appears after your first chat."
+    /// Empty: "No report yet."
     pub rows: Vec<UsageRow>,
 }
 

@@ -212,7 +212,9 @@ pub enum Call {
     /// unknown project.
     #[serde(rename = "canvas.get")]
     CanvasGet { project_id: ProjectId },
-    /// → `null`. Replaces the project's canvas layout. `not_found` for an unknown project;
+    /// → `null`. Replaces the project's canvas layout. `conflict` when another connection has
+    /// stored one since this connection's last `canvas.get` or `canvas.set` of it (one that never
+    /// did either replaces what is there). `not_found` for an unknown project;
     /// `bad_request` for a non-finite number, a zoom <= 0, a negative window size, an `unknown`
     /// kind, more than 4096 windows or sections, duplicate section roots, or a section that is
     /// not well formed (ADR 0028; every check: PROTOCOL.md).
@@ -289,11 +291,15 @@ pub enum Call {
     /// last `/clear`), `busy` (the turn does not stop).
     #[serde(rename = "turn.restore")]
     TurnRestore { node_id: NodeId },
-    /// → [`ContextUsage`](crate::ContextUsage) snapshot taken when assistant node `node_id`'s turn ended, or `null` when
-    /// it has none (turn failed or cancelled, the CLI did not answer, node older than the feature,
-    /// or not an assistant node). `not_found` for an unknown node.
+    /// → [`ContextUsage`](crate::ContextUsage): the newest snapshot of the window after assistant node
+    /// `node_id`, taken when its turn ended or asked for since; `null` when it has none (its process
+    /// was gone, the CLI did not answer, node older than the feature, or not an assistant node). `not_found` for an unknown node.
     #[serde(rename = "context.usage")]
     ContextUsage { node_id: NodeId },
+    /// → as [`Self::ContextUsage`], at once, and asks the CLI again if that costs nothing: a new
+    /// answer is stored and told by `context_usage`. No new answer is no error.
+    #[serde(rename = "context.refresh")]
+    ContextRefresh { node_id: NodeId },
     /// → `PlanTask[]`: the plan of the branch as it stood at `node_id` (the plan of the nearest
     /// ancestor-or-self that has one; `[]` when none). `not_found` for an unknown node.
     #[serde(rename = "plan.get")]
@@ -346,12 +352,16 @@ pub enum Call {
     /// brings along, read from its files now, and the user's answer about them.
     #[serde(rename = "folder.get")]
     FolderGet { project_id: ProjectId },
-    /// → the same record. Whether Claude uses this folder's own settings, from the next turn on;
-    /// a later call changes the answer. Emits `folder_answered`.
+    /// → the same record. Whether Claude uses this folder's own settings, from the next start on;
+    /// a later call changes the answer. `seen`: [`FolderSettings::seen`](crate::FolderSettings) of what
+    /// the user was shown; a yes to files that changed meanwhile is not taken, and the record has no
+    /// `claude`. Without `seen` it counts for the files of the last answer. Emits `folder_answered`.
     #[serde(rename = "folder.answer")]
     FolderAnswer {
         project_id: ProjectId,
         claude: FolderChoice,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<String>,
     },
     /// → [`FolderAnswered`](crate::FolderAnswered)`[]`: every workspace that has an answer, by id.
     #[serde(rename = "folder.list")]
@@ -401,6 +411,14 @@ pub enum Call {
     /// that reported none is not in it.
     #[serde(rename = "usage.limits")]
     UsageLimits {},
+    /// → as [`Self::UsageLimits`], at once, and asks the CLI of `account_id` (absent: of every
+    /// account) what is used now, which costs nothing: `usage_updated` has the answer, or says that
+    /// there was none. Limits younger than 30 s are not asked for again. `not_found`: account.
+    #[serde(rename = "usage.refresh")]
+    UsageRefresh {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account_id: Option<AccountId>,
+    },
     /// → [`CostReport`](crate::CostReport): aggregated per-turn `cost_usd` and recorded tokens
     /// over the last `days` (1–365, default 30) local calendar days using `tz_offset_min`
     /// (-840..=840, default 0 UTC). Archived canvases are included.
@@ -613,6 +631,9 @@ pub enum ErrorCode {
     /// The workspace's folder has its own Claude settings and the user has not said whether to
     /// use them: nothing was started or stored. `folder.get`, `folder.answer`, then send again.
     FolderQuestion,
+    /// Another connection has stored that canvas since this one last read or stored it: nothing was
+    /// stored. `canvas.get`, then the change again on top of it.
+    Conflict,
     /// A code this build does not know (a newer daemon): a failure; show `message`.
     #[serde(other)]
     Unknown,

@@ -109,6 +109,13 @@ impl Arena {
         self.current_chunk_index = 0;
     }
 
+    /// Gives the memory back, if nothing is in it.
+    pub fn free(&mut self) {
+        if self.elements.is_empty() {
+            *self = Self::new(self.chunk_size.get());
+        }
+    }
+
     #[inline(always)]
     pub fn alloc<T>(&mut self, f: impl FnOnce() -> T) -> ArenaBox<T> {
         #[inline(always)]

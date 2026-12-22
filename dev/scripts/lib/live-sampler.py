@@ -23,7 +23,8 @@ import subprocess
 import sys
 import time
 
-CLK = os.sysconf("SC_CLK_TCK")
+from proc_cpu import CLK, cpu_ticks
+
 CLAUDE_COMMS = {"claude", "clerse-fake-claude", "c2-claude", "node"}
 
 
@@ -49,15 +50,6 @@ def proc_status(pid):
         elif line.startswith("VmRSS:"):
             rss = int(line.split()[1])
     return state, rss
-
-
-def cpu_ticks(pid):
-    try:
-        with open(f"/proc/{pid}/stat") as f:
-            rest = f.read().rsplit(")", 1)[1].split()
-        return int(rest[11]) + int(rest[12])  # utime + stime
-    except (OSError, IndexError, ValueError):
-        return None
 
 
 def claude_processes(sock):

@@ -45,41 +45,27 @@ pub fn can_rename(w: &Win) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::scene::{Body, Rect, TabStatus, WinKind};
+    use crate::canvas::scene::{Body, Rect, WinKind};
 
     fn win(kind: WinKind, branch: Option<&str>) -> Win {
         Win {
-            id: 1,
-            section: None,
-            kind,
-            title: "Old name".into(),
-            meta: None,
-            status: TabStatus::None,
-            turn_time: None,
-            mode: None,
-            folded: false,
-            stack: None,
-            dimmed: false,
-            clay: false,
-            own: false,
-            scroll_end: false,
-            picked: false,
-            linked: false,
-            about: None,
-            side: Default::default(),
-            scale: 1.0,
             branch: branch.map(str::to_string),
             pane: (kind == WinKind::Thread).then_some(match branch {
                 Some("main") => crate::chat::pane::WindowKind::Chat,
                 _ => crate::chat::pane::WindowKind::Branch,
             }),
-            rect: Rect {
-                x: 0.,
-                y: 0.,
-                w: 1.,
-                h: 1.,
-            },
-            body: Body::Empty,
+            ..Win::new(
+                1,
+                kind,
+                "Old name",
+                Rect {
+                    x: 0.,
+                    y: 0.,
+                    w: 1.,
+                    h: 1.,
+                },
+                Body::Empty,
+            )
         }
     }
 

@@ -30,6 +30,7 @@ mod features;
 mod lock;
 #[doc(hidden)]
 pub mod log;
+pub mod memory;
 
 use clerse_protocol::{AgentStatus, ErrorCode, Event, NodeId, ProjectId, RpcError, Work};
 use std::io;
@@ -98,6 +99,13 @@ pub(crate) struct App {
     mode_changes: Mutex<()>,
     /// See [`App::clear_changes`].
     clear_changes: Mutex<()>,
+    /// How often each workspace's canvas was stored since the start: what a connection has seen of it
+    /// says whether another one stored it since. Held while a canvas is read or stored.
+    pub(crate) canvases_stored: Mutex<std::collections::HashMap<ProjectId, u64>>,
+    /// Held by `turn.restore`, `node.delete` and `node.restore`, which undo each other, also while
+    /// one waits for a turn to stop: they are done in the order they were asked for, so the last one
+    /// holds. Taken before `clear_changes`.
+    pub(crate) undo_order: tokio::sync::Mutex<()>,
     /// The last `project_activity` value sent per workspace (absent: none sent, reads as
     /// `None`). Held while one is worked out and sent, so a workspace's go out in order.
     activity: Mutex<std::collections::HashMap<ProjectId, Option<i64>>>,
@@ -113,6 +121,8 @@ pub(crate) struct App {
     pub(crate) describing: Mutex<std::collections::HashSet<NodeId>>,
     /// `daemon.stop`: wakes [`run`].
     pub(crate) stop: Notify,
+    /// Rings after an answer or an event: [`memory::give_back`] has something to look at.
+    pub(crate) worked: Notify,
     /// A stop was accepted: nothing new starts.
     stopping: AtomicBool,
     /// Idle persistent `claude` processes (P1, ADR 0009); running turns hold theirs themselves.
@@ -122,6 +132,14 @@ pub(crate) struct App {
     /// How many agents run, in the same processes. Counted there and not in the store: what could
     /// not be written must neither end an agent nor keep one.
     pub(crate) agents_running: Arc<AtomicU32>,
+    /// The settings files of folders already read (ADR 0032).
+    pub(crate) folder_files: features::folder::Known,
+    /// Rings at each answer about a folder: agents wait for it.
+    pub(crate) folder_answered: Notify,
+    /// Who was asked for its limits, and when.
+    pub(crate) limits_asked: features::usage::Asked,
+    /// The replies whose context is being asked for again.
+    pub(crate) contexts_asked: Mutex<std::collections::HashSet<NodeId>>,
     /// How a CLI reaches the agent tools; `None`: no chat has them.
     pub(crate) agent_server: Option<communication::agent_socket::Server>,
     /// The keys of the CLI sessions that have the agent tools.
@@ -209,6 +227,7 @@ impl App {
                 | Event::AsideDelta { .. }
         ) {
             self.log_event(&event);
+            self.worked.notify_one();
         }
         // A node's change may start or end the workspace's running state: every Hub hears of it.
         let node_change = matches!(
@@ -225,19 +244,14 @@ impl App {
     /// Append `event` to the `events` table. A failure is reported, never fatal.
     fn log_event(&self, event: &Event) {
         let mut v = serde_json::to_value(event).expect("events serialize");
-        // A View's image bytes live in its `views` row; logging them on every state change
-        // would copy each image per minimise/link click (review-p2). Subscribers get them.
-        // `get_mut`, not `v["view"]`: IndexMut inserts the missing keys into every other event.
-        if let Some(item) = v
-            .get_mut("view")
-            .and_then(|w| w.get_mut("item"))
-            .and_then(|t| t.as_object_mut())
-        {
-            item.remove("data");
-        }
-        // Nor the tool call of a deleted branch's card: its node has it.
-        if let Some(view) = v.get_mut("view").and_then(|w| w.as_object_mut()) {
-            view.remove("call");
+        // The inbox reads its answered requests back from here.
+        if !matches!(event, Event::ControlRequest(_)) {
+            for (within, field) in STORED_ELSEWHERE {
+                // `pointer_mut`, not an index: that would insert the missing keys into every other event.
+                if let Some(o) = v.pointer_mut(within).and_then(|o| o.as_object_mut()) {
+                    o.remove(field);
+                }
+            }
         }
         let kind = v["event"].as_str().unwrap_or("unknown");
         if let Err(e) = self
@@ -304,6 +318,13 @@ impl App {
     /// go out in store order. Taken before the store lock, never inside it.
     pub(crate) fn mode_changes(&self) -> std::sync::MutexGuard<'_, ()> {
         self.mode_changes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// See the field.
+    pub(crate) fn canvases_stored(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<ProjectId, u64>> {
+        (self.canvases_stored.lock()).unwrap_or_else(|e| e.into_inner())
     }
 
     /// Hold while claiming a turn, ending one, or changing what a window holds while none runs in
@@ -388,6 +409,11 @@ impl App {
                 t.cancel.notify_one();
             }
         }
+    }
+
+    /// An agent that the reply `parent` started runs.
+    pub(crate) fn runs_agents(&self, parent: NodeId) -> bool {
+        self.turns().iter().any(|t| t.parent == Some(parent))
     }
 
     /// `busy` once a stop was accepted ([`App::accept_stop`]). Asked with the lock held that counts
@@ -528,16 +554,23 @@ impl App {
             commands_changes: Mutex::new(()),
             mode_changes: Mutex::new(()),
             clear_changes: Mutex::new(()),
+            canvases_stored: Default::default(),
+            undo_order: Default::default(),
             activity: Mutex::new(Default::default()),
             turns: Mutex::new(Default::default()),
             turn_ended: Notify::new(),
             asides: Mutex::new(Default::default()),
             describing: Mutex::new(Default::default()),
             stop: Notify::new(),
+            worked: Notify::new(),
             stopping: AtomicBool::new(false),
             live: Default::default(),
             shells: Default::default(),
             agents_running: Default::default(),
+            folder_files: Default::default(),
+            folder_answered: Notify::new(),
+            limits_asked: Default::default(),
+            contexts_asked: Default::default(),
             agent_server: None,
             agent_keys: Default::default(),
             claude_bin: PathBuf::new(),
@@ -620,16 +653,23 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         commands_changes: Mutex::new(()),
         mode_changes: Mutex::new(()),
         clear_changes: Mutex::new(()),
+        canvases_stored: Default::default(),
+        undo_order: Default::default(),
         activity: Mutex::new(Default::default()),
         turns: Mutex::new(Default::default()),
         turn_ended: Notify::new(),
         asides: Mutex::new(Default::default()),
         describing: Mutex::new(Default::default()),
         stop: Notify::new(),
+        worked: Notify::new(),
         stopping: AtomicBool::new(false),
         live: Default::default(),
         shells: Default::default(),
         agents_running: Default::default(),
+        folder_files: Default::default(),
+        folder_answered: Notify::new(),
+        limits_asked: Default::default(),
+        contexts_asked: Default::default(),
         agent_server,
         agent_keys: Default::default(),
         claude_bin: config.claude_bin,
@@ -641,6 +681,8 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     });
     features::clear::sweep_now(&app);
     features::clear::spawn_hourly_sweep(&app);
+    app.spawn(memory::give_back(app.clone()));
+    app.worked.notify_one(); // what the start needed
     drivers::codex::remove_old_files(&app);
     features::accounts::add_found_codex(&app);
     features::accounts::tell_codex(&app);
@@ -750,6 +792,20 @@ pub async fn run(config: Config) -> io::Result<()> {
     Ok(())
 }
 
+/// What an event carries that has a row of its own: (the object, its field). Logged as well, every
+/// change of a reply would keep all of the reply so far once more, and every click on a View its
+/// picture or file.
+const STORED_ELSEWHERE: [(&str, &str); 8] = [
+    ("/node", "content"),
+    ("/aside", "content"),
+    ("/view", "item"),
+    ("/view", "call"),
+    ("", "text"),
+    ("", "input"),
+    ("", "content"),
+    ("", "files"),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -765,6 +821,7 @@ mod tests {
             Event::AssistantDelta {
                 node_id: 7,
                 text: "a".into(),
+                offset: None,
             },
         );
         app.emit(
@@ -787,5 +844,31 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(kinds, ["node_deleted"]);
+    }
+
+    /// Else each change of a reply would keep the whole reply once more.
+    #[test]
+    fn the_log_does_not_repeat_what_has_a_row_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("e.db");
+        let app = App::for_test(data::store::Store::open(&db).unwrap());
+        app.emit(
+            1,
+            Event::ToolResult {
+                node_id: 7,
+                tool_use_id: "t1".into(),
+                content: "long output".into(),
+                is_error: false,
+                stopped: None,
+                finished_at: None,
+                files: vec![],
+            },
+        );
+        let logged: String = rusqlite::Connection::open(&db)
+            .unwrap()
+            .query_row("SELECT payload_json FROM events", [], |r| r.get(0))
+            .unwrap();
+        assert!(!logged.contains("long output"), "{logged}");
+        assert!(logged.contains("t1"), "{logged}");
     }
 }

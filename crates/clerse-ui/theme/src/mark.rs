@@ -750,21 +750,54 @@ impl RenderOnce for Mark {
 }
 
 thread_local! {
-    /// The resting mark's outlines about (0, 0), `true`: the body, and half its size. The mark
-    /// stands in several places on every screen.
-    static RESTING: RefCell<Kept<(bool, f32)>> = const { RefCell::new(Kept::new()) };
+    /// The resting mark's outlines about (0, 0). The mark stands in several places on every
+    /// screen, and grows with the zoom.
+    static RESTING: RefCell<Kept<Piece>> = const { RefCell::new(Kept::new()) };
 }
 
-/// `outline` as a filled path, `k` px per unit about `c`.
-fn filled(outline: &[Pt], k: f32, c: Point<Pixels>) -> Option<Path<Pixels>> {
-    let at = |p: &Pt| c + point(px(p[0] * k), px(p[1] * k));
-    let (first, rest) = outline.split_first()?;
-    let mut b = PathBuilder::fill();
-    b.move_to(at(first));
-    for p in rest {
-        b.line_to(at(p));
+/// What of the resting mark is one path: all of it if it has one colour, since paths in two draw
+/// orders cost the renderer a pass each.
+#[derive(Clone, Copy, PartialEq)]
+enum Piece {
+    Body,
+    Pane,
+    Whole,
+}
+
+impl Piece {
+    fn outlines(self) -> &'static [&'static [Pt]] {
+        match self {
+            Piece::Body => &[&BODY],
+            Piece::Pane => &[&PANE],
+            Piece::Whole => &[&BODY, &PANE],
+        }
     }
-    b.close();
+}
+
+/// Half the size [`RESTING`] is cut at. Its outlines are straight lines, so any size is as sharp.
+const CUT_AT: f32 = 64.;
+
+/// A piece of the resting mark, `k` px per unit about `c`.
+fn resting(piece: Piece, k: f32, c: Point<Pixels>) -> Option<Path<Pixels>> {
+    RESTING.with_borrow_mut(|kept| {
+        let cut = || Some((piece, filled(piece.outlines(), CUT_AT, Point::default())?));
+        let path = kept.path(|of| *of == piece, cut)?;
+        Some(path.resized(k / CUT_AT).moved(c))
+    })
+}
+
+/// `outlines` as one filled path, `k` px per unit about `c`.
+fn filled(outlines: &[&[Pt]], k: f32, c: Point<Pixels>) -> Option<Path<Pixels>> {
+    let at = |p: &Pt| c + point(px(p[0] * k), px(p[1] * k));
+    let mut b = PathBuilder::fill();
+    for outline in outlines {
+        let (first, rest) = outline.split_first()?;
+        b.move_to(at(first));
+        for p in rest {
+            b.line_to(at(p));
+        }
+        b.close();
+    }
     b.build().ok()
 }
 
@@ -790,7 +823,7 @@ impl Mark {
         let c = bounds.center();
         let at = |p: &Pt| point(c.x + px(p[0] * k), c.y + px(p[1] * k));
         let fill = |outline: &[Pt], col: Hsla, window: &mut Window| {
-            if let Some(path) = filled(outline, k, c) {
+            if let Some(path) = filled(&[outline], k, c) {
                 window.paint_path(path, col);
             }
         };
@@ -829,13 +862,13 @@ impl Mark {
                 }
             }
             None => {
-                for (body, col) in [(true, self.body), (false, self.pane)] {
-                    let path = RESTING.with_borrow_mut(|kept| {
-                        let outline: &[Pt] = if body { &BODY } else { &PANE };
-                        let cut = || Some(((body, k), filled(outline, k, Point::default())?));
-                        kept.path(|key| *key == (body, k), cut).map(|p| p.moved(c))
-                    });
-                    if let Some(path) = path {
+                let pieces: &[(Piece, Hsla)] = if self.body == self.pane {
+                    &[(Piece::Whole, self.body)]
+                } else {
+                    &[(Piece::Body, self.body), (Piece::Pane, self.pane)]
+                };
+                for &(piece, col) in pieces {
+                    if let Some(path) = resting(piece, k, c) {
                         window.paint_path(path, col);
                     }
                 }
@@ -854,6 +887,36 @@ mod tests {
             .zip(b)
             .map(|(p, q)| (p[0] - q[0]).hypot(p[1] - q[1]))
             .fold(0., f32::max)
+    }
+
+    #[test]
+    fn the_resting_mark_is_cut_once_for_all_sizes() {
+        // Its corners, as text: gpui shows them no other way.
+        let corners = |p: Path<Pixels>| -> Vec<f32> {
+            let text = format!("{p:?}");
+            let points = text.split("xy_position: Point { x: ").skip(1);
+            points
+                .flat_map(|p| {
+                    let (x, rest) = p.split_once("px, y: ").unwrap();
+                    [
+                        x.parse().unwrap(),
+                        rest.split_once("px").unwrap().0.parse().unwrap(),
+                    ]
+                })
+                .collect()
+        };
+        let c = point(px(310.5), px(42.));
+        for piece in [Piece::Body, Piece::Pane, Piece::Whole] {
+            for k in [5.5, 14., 90.] {
+                let kept = corners(resting(piece, k, c).unwrap());
+                let new = corners(filled(piece.outlines(), k, c).unwrap());
+                assert!(!new.is_empty() && kept.len() == new.len());
+                for (a, b) in kept.iter().zip(&new) {
+                    assert!((a - b).abs() < 0.01, "at {k}: {a} {b}");
+                }
+            }
+        }
+        assert_eq!(RESTING.with_borrow(Kept::len), 3);
     }
 
     #[test]

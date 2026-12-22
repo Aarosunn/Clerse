@@ -263,6 +263,7 @@ impl Workbench {
         let Some((_, r)) = rects.iter().find(|(w, _)| *w == p.win) else {
             return vec![];
         };
+        let r = self.under_tab(p.win, *r);
         let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
         let (top, max_h) = ui::left_popup_place(chat);
         let model = self.live_ref().map(|l| &l.model);

@@ -46,7 +46,7 @@ impl Live {
     /// The first chat of a workspace whose "New chat" the user had arranged takes its box over,
     /// as on the page where both are one window. A chat with a stored place keeps it.
     fn hand_over_new_chat_box(&mut self) {
-        let (Some(project), Some(saved)) = (self.model.project, self.model.layout.as_ref()) else {
+        let (Some(project), Some(saved)) = (self.model.project, self.model.saved_layout()) else {
             return;
         };
         if !self.ui.new_chat_boxes.contains_key(&project) {
@@ -80,7 +80,7 @@ impl Live {
             .chain(all.iter().map(|s| s.layout.clone()))
             .collect();
         let at = section::below(&new.layout, &others)?;
-        let frame = section::frame(&at);
+        let frame = section::footprint(&at);
         // Nothing was there before it: no undo step, and no earlier place to keep.
         let calls = self.model.arrange(&[], &[at], None);
         self.send_all(calls);
@@ -107,6 +107,12 @@ impl Workbench {
         for s in steps {
             self.apply_local(s, cx);
         }
+        // What is held was taken from another canvas than the stored one that is here now: let
+        // go of it there, it would go over the stored one.
+        if (self.live_mut()).is_some_and(|l| std::mem::take(&mut l.model.layout_came)) {
+            self.cancel_hold();
+            self.drop_carry(cx);
+        }
         self.place_new_view();
         self.place_arrived();
         self.return_refused_ask(cx);
@@ -118,9 +124,15 @@ impl Workbench {
         let Source::Live(l) = &mut self.source else {
             return;
         };
+        let open = (self.controls.open).and_then(|(m, line)| (m == Menu::Context).then_some(line));
+        if std::mem::replace(&mut l.ui.context_open, open) != open {
+            l.dirty |= open.is_some(); // it says how old its numbers are
+        }
         if !l.dirty {
             return;
         }
+        l.look(self.in_front);
+        self.from_hub |= l.model.view == View::Menu;
         l.dirty = false;
         l.unfold_asked();
         l.hand_over_new_chat_box();
@@ -276,11 +288,13 @@ impl Workbench {
             .filter_map(|dw| l.model.mode_request(dw.tip))
             .collect();
         // So are a chat's subagents and background shells (its windows share the one read).
-        for w in scene.windows.iter().filter(|w| w.mode.is_some()) {
+        let of_chats = |w: &&Win| w.mode.is_some() && l.daemon_window.contains_key(&w.id);
+        for w in scene.windows.iter().filter(of_chats) {
             let win = w.id as NodeId;
             asks.extend(l.model.agents_request(win));
             asks.extend(l.model.shells_request(win));
         }
+        asks.extend(l.model.folder_request(l.now_ms()));
         // An agent whose tab shows has its own chat read; one with an open tab keeps it.
         let tabs: Vec<_> = (l.ui.sides.iter())
             .filter(|(k, _)| k.kind == SideKind::Agents)
@@ -428,7 +442,7 @@ impl Workbench {
     }
 
     /// Push scene state into the window entities (creating missing ones, dropping stale ones);
-    /// only windows whose view changed are notified. Then move the drafts with the composer.
+    /// only windows whose view changed are notified. The drafts move with the composer.
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
         self.settle_expanded(cx);
         // A card flying into its window's symbol is drawn until it is there.
@@ -517,6 +531,15 @@ impl Workbench {
         if let Some(p) = placeholder {
             self.input.update(cx, |i, _| i.placeholder = p.into());
         }
+        // Before the chips are drawn: they move with the text.
+        if let Source::Live(l) = &mut self.source {
+            let texts = l.model.first_texts.drain(..);
+            self.drafts
+                .extend(texts.map(|(n, t)| (n as WinId, t.as_str().into())));
+        }
+        let line = |win| self.live_ref().map_or(win, |l| l.line_in(win));
+        self.move_draft(box_at.map(line), cx);
+        self.input_win = box_at;
         // A status pinned to a node (its turn) shows only in that node's window.
         let (status, status_win) = match &self.source {
             Source::Live(l) => (
@@ -637,7 +660,7 @@ impl Workbench {
                 })
             });
             let turn_times = turn_times.remove(&id).unwrap_or_default();
-            let queue = self.queue.paragraphs(line).to_vec();
+            let queue = self.queue.paragraphs(line);
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
             let anchors = self.anchors.clone();
             let on = on_event.clone();
@@ -791,13 +814,6 @@ impl Workbench {
                 }
             });
         }
-        if let Source::Live(l) = &mut self.source {
-            let texts = l.model.first_texts.drain(..);
-            self.drafts.extend(texts.map(|(n, t)| (n as WinId, t)));
-        }
-        let line = |win| self.live_ref().map_or(win, |l| l.line_in(win));
-        self.move_draft(box_at.map(line), cx);
-        self.input_win = box_at;
         cx.notify();
     }
 }

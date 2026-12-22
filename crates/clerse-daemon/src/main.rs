@@ -14,7 +14,40 @@ fn main() -> ExitCode {
     if std::env::args_os().nth(1).is_some_and(|a| a == RELAY_ARG) {
         return clerse_daemon::relay_agent_tools();
     }
-    daemon()
+    match std::env::args_os().nth(1) {
+        None => {
+            clerse_daemon::memory::keep_little();
+            daemon()
+        }
+        Some(arg) => answer(&arg.to_string_lossy()),
+    }
+}
+
+const HELP: &str = "\
+Usage: clerse-daemon
+
+The part of Clerse that runs in the background: it keeps the chats and runs the CLIs.
+`clerse` starts it by itself.
+
+Options:
+  -h, --help     print this and exit
+  -V, --version  print the version and exit
+";
+
+/// Started with an argument: it says something and ends, and no daemon starts.
+fn answer(arg: &str) -> ExitCode {
+    use std::io::Write;
+    let text = match arg {
+        "-h" | "--help" => HELP,
+        "-V" | "--version" => concat!("clerse-daemon ", env!("CARGO_PKG_VERSION"), "\n"),
+        _ => {
+            eprintln!("clerse-daemon: unknown option {arg:?} (clerse-daemon --help lists them)");
+            return ExitCode::from(2);
+        }
+    };
+    // Nobody reads it when the pipe is closed: no error.
+    let _ = std::io::stdout().write_all(text.as_bytes());
+    ExitCode::SUCCESS
 }
 
 // Two workers, not one per core: the daemon serves one user and its store is one connection, so

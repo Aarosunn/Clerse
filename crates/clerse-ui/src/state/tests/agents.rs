@@ -19,6 +19,7 @@ fn agent(id: &str, status: AgentStatus) -> Agent {
         effort: None,
         status,
         stuck: None,
+        asks_folder: false,
         tool_call_count: 0,
         recent_tools: vec![],
         steps: vec![],
@@ -126,6 +127,7 @@ fn an_agents_own_chat_is_kept_while_its_window_is_open() {
     let says = |text: &str| Event::AssistantDelta {
         node_id: 51,
         text: text.into(),
+        offset: None,
     };
     let (nodes, selected) = (m.nodes.clone(), m.selected);
     m.apply(Event::NodeCreated { node: task.clone() });

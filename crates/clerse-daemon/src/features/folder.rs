@@ -1,29 +1,94 @@
 //! The settings a folder brings along for Claude (ADR 0032). A repo can ship hooks and MCP servers
-//! that Claude runs without a permission card, so the user is asked once per folder whether to use
-//! them. This reads what the files hold, for the question, and keeps the answer.
+//! that Claude runs without a permission card, and skills, commands and agents with rights of their own,
+//! so the user is asked whether to use them. This reads
+//! what the files hold, for the question, and keeps the answer. A yes counts for the files as they
+//! were shown ([`files`]): when one is new or changed, the next start asks again.
 
-use std::io::Read;
+mod files;
+
+use std::borrow::Borrow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use clerse_protocol::{
     Driver, ErrorCode, Event, FolderAnswered, FolderChoice, FolderItem, FolderItemKind,
     FolderSettings, Project, ProjectId, RpcError,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::App;
+use crate::data::store::now_ms;
 use crate::errors::{internal, not_found};
+use crate::features::accounts;
+pub(crate) use files::Known;
+use files::{Look, Prints};
 
 const SETTING_KEY: &str = "folder_claude";
 const SCOPE: &str = "project:";
-const SERVERS: &str = ".mcp.json";
-const FILES: [&str; 3] = [
-    ".claude/settings.json",
-    ".claude/settings.local.json",
-    SERVERS,
-];
-/// More than any real settings file; a larger one is named as a problem, not read.
-const MAX_BYTES: u64 = 256 * 1024;
+/// A file that changed twice in this time (ms), and was asked about each time, is one that is written
+/// all the time.
+const OFTEN: i64 = 24 * 60 * 60 * 1000;
+/// Why a card is shown again, behind a file's name. What such a yes counts for has to stand there.
+const AGAIN: &str = "changed again. A yes counts for its later changes too";
+const LATE: &str = "changed while this card was up. A yes counts for its later changes too";
+
+/// The user's answer, as it is stored.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+struct Answer {
+    claude: FolderChoice,
+    /// The files as the user last saw them; a yes counts for these. `None`: they were not kept (an
+    /// answer from before 2026-12-22), so a yes asks once more.
+    #[serde(default)]
+    seen: Option<Prints>,
+    /// Unix ms.
+    #[serde(default)]
+    at: i64,
+    /// Files that the settings name, which this yes was asked about because they had changed.
+    #[serde(default)]
+    changed: BTreeSet<String>,
+    /// Such files that may change without a question: a card said so.
+    #[serde(default)]
+    free: BTreeSet<String>,
+}
+
+/// What [`FolderSettings::seen`] says of a card. A client only gives it back.
+#[derive(Serialize, Deserialize, Default)]
+struct Card {
+    /// [`Look::shown`].
+    shown: String,
+    /// [`Look::named_prints`].
+    named: Prints,
+    /// Files that a yes to it lets change ([`Answer::free`]).
+    free: BTreeSet<String>,
+}
+
+impl Card {
+    /// The files it names that are not as they were, without its saying so.
+    fn late(&self, now: &Look) -> BTreeSet<String> {
+        let now = now.named_prints();
+        let all = self.named.keys().chain(now.keys());
+        all.filter(|n| self.named.get(*n) != now.get(*n) && !self.free.contains(*n))
+            .cloned()
+            .collect()
+    }
+}
+
+/// Whether a start may use the folder's own settings.
+#[derive(Debug, PartialEq)]
+enum Stands {
+    /// They count, or there are none.
+    Use,
+    LeaveOut,
+    /// The user has not said it of the files as they are now. What is different since a yes, by file.
+    Ask(BTreeMap<String, &'static str>),
+}
+
+fn lines(changed: &BTreeMap<String, &'static str>) -> Vec<String> {
+    let line = |(name, how): (&String, &&str)| format!("{name} {how}");
+    changed.iter().map(line).collect()
+}
 
 /// True when `settings.set` must refuse `key`: an answer goes through `folder.answer`.
 pub(crate) fn is_protected_setting(key: &str) -> bool {
@@ -32,25 +97,116 @@ pub(crate) fn is_protected_setting(key: &str) -> bool {
 
 /// `folder.get`.
 pub fn get(app: &App, id: ProjectId) -> Result<FolderSettings, RpcError> {
-    let project = project(app, id)?;
-    let mut record = read(Path::new(&project.path));
-    record.project_id = id;
-    record.claude = stored(app, id)?;
-    Ok(record)
+    card(app, id, None)
 }
 
-/// `folder.answer`.
-pub fn answer(app: &App, id: ProjectId, claude: FolderChoice) -> Result<FolderSettings, RpcError> {
-    project(app, id)?;
-    // Stored and told in one order, so no client keeps the older of two answers.
-    let _order = app.workspace_changes();
-    app.store
-        .set_setting(&format!("{SCOPE}{id}"), SETTING_KEY, &json!(claude))
-        .map_err(internal)?;
-    app.emit_to_all(Event::FolderAnswered(FolderAnswered {
+/// `before`: the card that has just got a yes which came too late for a file it names.
+fn card(app: &App, id: ProjectId, before: Option<Card>) -> Result<FolderSettings, RpcError> {
+    let project = project(app, id)?;
+    let look = files::look(Path::new(&project.path));
+    let answer = stored(app, id)?;
+    let (claude, mut changed) = match stands(answer.as_ref(), || &look) {
+        Stands::Ask(changed) => (None, changed),
+        _ => (answer.as_ref().map(|a| a.claude), BTreeMap::new()),
+    };
+    let mut free = BTreeSet::new();
+    if let Some(answer) = &answer {
+        free.extend(answer.free.iter().filter(|n| look.names(n)).cloned());
+        let is_again = |n: &&String| changed.contains_key(*n) && look.names(n);
+        if now_ms() - answer.at < OFTEN {
+            let again: Vec<_> = answer.changed.iter().filter(is_again).cloned().collect();
+            free.extend(again.iter().cloned());
+            changed.extend(again.into_iter().map(|name| (name, AGAIN)));
+        }
+    }
+    if let Some(before) = before.filter(|_| claude.is_none()) {
+        for name in before.late(&look).into_iter().chain(before.free) {
+            if free.insert(name.clone()) {
+                changed.insert(name, LATE);
+            }
+        }
+    }
+    let seen = Card {
+        shown: look.shown(),
+        named: look.named_prints(),
+        free,
+    };
+    Ok(FolderSettings {
         project_id: id,
         claude,
-    }));
+        changed: lines(&changed),
+        seen: json!(seen).to_string(),
+        ..shown(look)
+    })
+}
+
+/// `folder.answer`. `seen`: the [`FolderSettings::seen`] of what the user was shown. A yes to files
+/// that are not those any more is no answer: the record says what to ask now. A file of which the card
+/// shows the name alone asks once more, then it may change: one that is written all the time must not make
+/// every yes too late.
+pub fn answer(
+    app: &App,
+    id: ProjectId,
+    claude: FolderChoice,
+    seen: Option<&str>,
+) -> Result<FolderSettings, RpcError> {
+    let project = project(app, id)?;
+    let is_shown = seen.is_some();
+    let seen = seen.map(|s| serde_json::from_str::<Card>(s).unwrap_or_default());
+    {
+        // Stored and told in one order, so no client keeps the older of two answers.
+        let _order = app.workspace_changes();
+        let now = seen.map(|seen| (files::now(&app.folder_files, project.path.as_ref()), seen));
+        let same = now.filter(|(now, seen)| now.shown() == seen.shown);
+        let old = stored(app, id)?;
+        let mut new = Answer::new(claude, None);
+        new.at = now_ms();
+        match (same, claude) {
+            (Some((now, seen)), FolderChoice::Yes) if !seen.late(&now).is_empty() => {
+                drop(_order);
+                return card(app, id, Some(seen));
+            }
+            (None, FolderChoice::Yes) if is_shown => {
+                drop(_order);
+                return get(app, id);
+            }
+            (Some((now, seen)), FolderChoice::Yes) => {
+                if let Stands::Ask(changed) = stands(old.as_ref(), || &now) {
+                    new.changed = changed.into_keys().filter(|n| now.names(n)).collect();
+                }
+                (new.free, new.seen) = (seen.free, Some(now.prints));
+            }
+            // What changed while the card was up nobody has seen: a yes in Settings asks about it.
+            (Some((mut now, seen)), FolderChoice::No) => {
+                let late = seen.late(&now);
+                now.prints.retain(|name, _| !late.contains(name));
+                new.seen = Some(now.prints);
+            }
+            // Turned round in Settings, where no file shows: it counts for what was seen last.
+            (None, _) => new.seen = old.and_then(|a| a.seen),
+        }
+        let value = json!(new);
+        app.store
+            .set_setting(&format!("{SCOPE}{id}"), SETTING_KEY, &value)
+            .map_err(internal)?;
+        app.emit_to_all(Event::FolderAnswered(FolderAnswered {
+            project_id: id,
+            claude,
+        }));
+    }
+    app.folder_answered.notify_waiters();
+    // What idles there started with the files as they were before.
+    let its = |tip| {
+        let node = app.store.get_node(tip).ok().flatten();
+        node.filter(|n| n.project_id == id)
+            .and_then(|n| accounts::cli(app, n.account_id).ok())
+            .is_some_and(|cli| cli.driver == Driver::Claude)
+    };
+    for (idle, tip, _) in app.live.list() {
+        if its(tip) {
+            app.live.expire(idle);
+        }
+    }
     get(app, id)
 }
 
@@ -64,7 +220,7 @@ pub fn list(app: &App) -> Result<Vec<FolderAnswered>, RpcError> {
         .filter_map(|(scope, value)| {
             Some(FolderAnswered {
                 project_id: scope.strip_prefix(SCOPE)?.parse().ok()?,
-                claude: serde_json::from_value(value).ok()?,
+                claude: Answer::parse(value)?.claude,
             })
         })
         .collect();
@@ -75,39 +231,141 @@ pub fn list(app: &App) -> Result<Vec<FolderAnswered>, RpcError> {
 /// Whether a turn in `project` uses the folder's own settings. While the user has not said, the turn
 /// does not start (`folder_question`).
 pub(crate) fn for_turn(app: &App, project: &Project, driver: Driver) -> Result<bool, RpcError> {
-    decided(app, project, driver)?.ok_or_else(|| {
-        RpcError::new(
-            ErrorCode::FolderQuestion,
-            "this folder has its own Claude settings: say first whether to use them",
-        )
+    let why = match decided(app, project, driver)? {
+        Stands::Use => return Ok(true),
+        Stands::LeaveOut => return Ok(false),
+        Stands::Ask(changed) if changed.is_empty() => String::new(),
+        Stands::Ask(changed) => format!(" ({})", lines(&changed).join(", ")),
+    };
+    Err(RpcError::new(
+        ErrorCode::FolderQuestion,
+        format!("this folder has its own Claude settings{why}: say first whether to use them"),
+    ))
+}
+
+/// The same for a run that must not ask (a side question, a description): left out while the user has
+/// not said.
+pub(crate) fn for_side_run(app: &App, project: &Project, driver: Driver) -> Result<bool, RpcError> {
+    Ok(decided(app, project, driver)? == Stands::Use)
+}
+
+/// The same for an agent, which can wait for the answer. `None`: the user has not said.
+pub(crate) fn for_agent(
+    app: &App,
+    project: &Project,
+    driver: Driver,
+) -> Result<Option<bool>, RpcError> {
+    Ok(match decided(app, project, driver)? {
+        Stands::Use => Some(true),
+        Stands::LeaveOut => Some(false),
+        Stands::Ask(_) => None,
     })
 }
 
-/// The same for a run that must not ask (a side question, a description, an agent of a chat): left
-/// out while the user has not said.
-pub(crate) fn for_side_run(app: &App, project: &Project, driver: Driver) -> Result<bool, RpcError> {
-    Ok(decided(app, project, driver)?.unwrap_or(false))
+/// Whether a CLI that starts in `folder` now may still use its settings. The last look: between the
+/// decision and this start a chat may have written there.
+pub(crate) fn still_used(app: &App, folder: &Path) -> bool {
+    let project = folder.to_str().map(|path| app.store.project_at(path));
+    let Some(Ok(Some(project))) = project else {
+        return false;
+    };
+    for_side_run(app, &project, Driver::Claude).unwrap_or(false)
 }
 
-/// `None`: there is something to ask. The files are looked for at each turn until there is an
-/// answer, so one that appears later is asked about then.
-fn decided(app: &App, project: &Project, driver: Driver) -> Result<Option<bool>, RpcError> {
+/// Whether the settings files in `folder` are still as they are now: to be asked once a CLI has read
+/// them. Only those: a hook of the start can write to a file that it names.
+pub(crate) fn settings_held(app: &Arc<App>, folder: &Path) -> impl Fn() -> bool + Send + use<> {
+    let (app, folder) = (app.clone(), folder.to_owned());
+    let now = move || files::settings_prints(&app.folder_files, &folder);
+    let before = now();
+    move || now() == before
+}
+
+/// The user has said "no". A process from before that may still have the folder's settings.
+pub(crate) fn is_no(app: &App, id: ProjectId) -> bool {
+    matches!(stored(app, id), Ok(Some(answer)) if answer.claude == FolderChoice::No)
+}
+
+/// The folder's answer is newer than `since` (unix ms): a process from before it has the old files.
+pub(crate) fn answered_since(app: &App, id: ProjectId, since: i64) -> bool {
+    !matches!(stored(app, id), Ok(answer) if answer.as_ref().is_none_or(|a| a.at < since))
+}
+
+/// What the card about an agent's start says of the folder it runs in, a line each.
+pub(crate) fn start_says(app: &App, folder: &Path, driver: Driver) -> Vec<String> {
+    let project = folder.to_str().map(|path| app.store.project_at(path));
+    let Some(Ok(Some(project))) = project else {
+        return vec![];
+    };
+    match decided(app, &project, driver) {
+        Ok(Stands::Ask(changed)) if changed.is_empty() => vec![
+            "this folder has its own Claude settings: you are asked about them before the agent runs"
+                .into(),
+        ],
+        Ok(Stands::Ask(changed)) => (lines(&changed).iter())
+            .map(|c| format!("{c} since you allowed this folder's Claude settings: you are asked again before the agent runs"))
+            .collect(),
+        Ok(_) | Err(_) => vec![],
+    }
+}
+
+fn decided(app: &App, project: &Project, driver: Driver) -> Result<Stands, RpcError> {
     if driver != Driver::Claude {
-        return Ok(Some(true));
+        return Ok(Stands::Use);
     }
-    if let Some(answer) = stored(app, project.id)? {
-        return Ok(Some(answer == FolderChoice::Yes));
-    }
+    let answer = stored(app, project.id)?;
     let folder = Path::new(&project.path);
-    let any = FILES.iter().any(|f| !is_absent(&folder.join(f)));
-    Ok((!any).then_some(true))
+    Ok(stands(answer.as_ref(), || {
+        files::now(&app.folder_files, folder)
+    }))
 }
 
-/// There is no such file, for sure: one that cannot be looked at is asked about.
-fn is_absent(path: &Path) -> bool {
-    use std::io::ErrorKind::{NotADirectory, NotFound};
-    let found = std::fs::metadata(path);
-    found.is_err_and(|e| matches!(e.kind(), NotFound | NotADirectory))
+/// The files are looked for at each start, so one that appears or changes later is asked about then.
+fn stands<L: Borrow<Look>>(answer: Option<&Answer>, now: impl FnOnce() -> L) -> Stands {
+    if answer.is_some_and(|a| a.claude == FolderChoice::No) {
+        return Stands::LeaveOut;
+    }
+    let look = now();
+    let (look, now) = (look.borrow(), &look.borrow().prints);
+    if now.is_empty() {
+        return Stands::Use;
+    }
+    let Some((answer, seen)) = answer.and_then(|a| Some((a, a.seen.as_ref()?))) else {
+        return Stands::Ask(BTreeMap::new());
+    };
+    // Not if it holds settings itself now: then the card shows it.
+    let is_free = |n: &String| answer.free.contains(n) && (look.names(n) || !now.contains_key(n));
+    let how = |name: &String| match (seen.get(name), now.get(name)) {
+        (Some(was), Some(is)) => (was != is).then_some("changed"),
+        (None, _) => Some("is new"),
+        (_, None) => Some("is gone"),
+    };
+    let all = seen.keys().chain(now.keys()).filter(|n| !is_free(n));
+    let changed: BTreeMap<_, _> = all.filter_map(|n| Some((n.clone(), how(n)?))).collect();
+    match changed.is_empty() {
+        true => Stands::Use,
+        false => Stands::Ask(changed),
+    }
+}
+
+impl Answer {
+    fn new(claude: FolderChoice, seen: Option<Prints>) -> Self {
+        Self {
+            claude,
+            seen,
+            at: 0,
+            changed: BTreeSet::new(),
+            free: BTreeSet::new(),
+        }
+    }
+
+    /// Before 2026-12-22 the choice alone was stored.
+    fn parse(value: Value) -> Option<Self> {
+        match value {
+            Value::String(_) => Some(Self::new(serde_json::from_value(value).ok()?, None)),
+            _ => serde_json::from_value(value).ok(),
+        }
+    }
 }
 
 fn project(app: &App, id: ProjectId) -> Result<Project, RpcError> {
@@ -115,71 +373,86 @@ fn project(app: &App, id: ProjectId) -> Result<Project, RpcError> {
     project.ok_or_else(|| not_found(format!("no project {id}")))
 }
 
-fn stored(app: &App, id: ProjectId) -> Result<Option<FolderChoice>, RpcError> {
+fn stored(app: &App, id: ProjectId) -> Result<Option<Answer>, RpcError> {
     let value = app
         .store
         .get_setting(&format!("{SCOPE}{id}"), SETTING_KEY)
         .map_err(internal)?;
-    Ok(value.and_then(|v| serde_json::from_value(v).ok()))
+    Ok(value.and_then(Answer::parse))
 }
 
-/// What the files in `folder` hold. Never fails: what cannot be read is a line in `problems`.
-fn read(folder: &Path) -> FolderSettings {
+/// What the files hold, for the question.
+fn shown(look: files::Look) -> FolderSettings {
     let mut record = FolderSettings {
         project_id: 0,
         claude: None,
+        changed: vec![],
+        seen: String::new(),
         files: vec![],
+        named: look.named,
         found: vec![],
         problems: vec![],
     };
-    for file in FILES {
-        let content = match read_file(&folder.join(file)) {
-            Ok(None) => continue,
-            Ok(Some(content)) => content,
-            Err(why) => {
-                record.files.push(file.into());
-                record.problems.push(format!("{file} {why}"));
-                continue;
-            }
-        };
-        record.files.push(file.into());
-        let mut found = Found {
-            file,
-            record: &mut record,
-        };
-        match serde_json::from_slice(&content) {
-            Ok(Value::Object(all)) if file == SERVERS => found.server_file(&all),
-            Ok(Value::Object(all)) => found.settings_file(&all),
-            Ok(_) => found.problem("does not hold settings".into()),
-            Err(e) => found.problem(format!("is not valid JSON ({e})")),
-        }
+    for file in &look.settings {
+        show(file, &mut record);
     }
     record
 }
 
-/// A file's bytes; `None`: there is no such file.
-fn read_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    let unreadable = |e: std::io::Error| format!("could not be read ({e})");
-    if is_absent(path) {
-        return Ok(None);
+/// Adds what `file` holds. Never fails: what cannot be read is a line in `problems`.
+fn show(file: &files::Found, record: &mut FolderSettings) {
+    record.files.push(file.name.clone());
+    let mut found = Found {
+        file: &file.name,
+        record,
+    };
+    let content = match &file.content {
+        Ok(content) => content,
+        Err(why) => return found.problem(why.clone()),
+    };
+    use files::Kind::{Page, Plugin, Workflow};
+    if matches!(file.kind, Page | Plugin | Workflow) {
+        let text = String::from_utf8_lossy(content);
+        return found.item(FolderItemKind::Skill, skill_name(&file.name), text);
     }
-    // Asked before opening: opening a pipe would wait for its other end.
-    if !std::fs::metadata(path).map_err(unreadable)?.is_file() {
-        return Err("is not a file".into());
+    match serde_json::from_slice(content) {
+        Ok(Value::Object(all)) if file.kind == files::Kind::Servers => found.server_file(&all),
+        Ok(Value::Object(all)) => found.settings_file(&all),
+        Ok(_) => found.problem("does not hold settings".into()),
+        // The CLI's reader takes files that ours refuses (half a surrogate pair, a number too large,
+        // a byte that is no UTF-8), so nobody can say that this one does nothing.
+        Err(e) => {
+            found.problem(format!(
+                "is not valid JSON ({e}). Claude may read it all the same, with its hooks and servers"
+            ));
+            found.item(FolderItemKind::Whole, "", String::from_utf8_lossy(content));
+        }
     }
-    let mut content = vec![];
-    std::fs::File::open(path)
-        .and_then(|f| f.take(MAX_BYTES + 1).read_to_end(&mut content))
-        .map_err(unreadable)?;
-    if content.len() as u64 > MAX_BYTES {
-        return Err(format!("is larger than {} KB", MAX_BYTES / 1024));
+}
+
+/// What a person calls the file at `path` in a `.claude` folder: `Command t`.
+fn skill_name(path: &str) -> String {
+    let Some((_, inside)) = path.rsplit_once(".claude/") else {
+        return "Plugin file".into(); // one that a manifest names, elsewhere
+    };
+    let (of, file) = inside.split_once('/').unwrap_or(("", inside));
+    let is_skill = file.to_ascii_lowercase().ends_with("/skill.md");
+    let name = match file.rsplit_once(['/', '.']) {
+        Some((name, _)) => name,
+        None => file,
+    };
+    match of {
+        "commands" => format!("Command {name}"),
+        "agents" => format!("Agent {name}"),
+        "workflows" => format!("Workflow {name}"),
+        _ if is_skill => format!("Skill {}", &file[..file.len() - "/skill.md".len()]),
+        _ => format!("Plugin {}", file.split('/').next().unwrap_or(file)),
     }
-    Ok(Some(content))
 }
 
 /// Collects what one file holds.
 struct Found<'a> {
-    file: &'static str,
+    file: &'a str,
     record: &'a mut FolderSettings,
 }
 
@@ -234,11 +507,14 @@ impl Found<'_> {
                 continue;
             };
             for hook in hooks {
-                let text = match hook["command"].as_str() {
-                    Some(command) => command.to_owned(),
-                    None => hook.to_string(),
-                };
-                self.item(FolderItemKind::Hook, &name, text);
+                self.item(FolderItemKind::Hook, &name, hook_text(hook));
+            }
+            for (key, value) in group.as_object().into_iter().flatten() {
+                let known = key == "hooks" || key == "matcher" && value.is_string();
+                if !known {
+                    let name = format!("hooks.{event}.{key}");
+                    self.item(FolderItemKind::Other, name, value.to_string());
+                }
             }
         }
     }
@@ -280,14 +556,52 @@ impl Found<'_> {
     }
 }
 
+/// A hook's command with its arguments, then its other settings, a line each. One of another type as it
+/// is: what it holds beside its address or prompt is for the CLI to read or to leave.
+fn hook_text(hook: &Value) -> String {
+    let Value::Object(hook) = hook else {
+        return hook.to_string();
+    };
+    let mut hook = hook.clone();
+    if let Some(Value::Object(headers)) = hook.get_mut("headers") {
+        for value in headers.values_mut() {
+            *value = "(not shown)".into(); // it can be a secret
+        }
+    }
+    let is_command = hook.get("type").is_none_or(|t| t == "command");
+    let command = match hook.get("command") {
+        Some(Value::String(command)) if is_command => command,
+        _ => return Value::Object(hook).to_string(),
+    };
+    let args = hook.get("args").and_then(Value::as_array);
+    let mut lines = vec![match args {
+        // Started without a shell, each argument as it is.
+        Some(args) => words(&hook["command"], args),
+        None => command.clone(),
+    }];
+    for (key, value) in &hook {
+        let is_shown =
+            matches!(key.as_str(), "type" | "command") || key == "args" && args.is_some();
+        if !is_shown {
+            lines.push(format!("{key}: {value}"));
+        }
+    }
+    lines.join("\n")
+}
+
+/// A command line that is given word by word.
+fn words(command: &Value, args: &[Value]) -> String {
+    let all = std::iter::once(command).chain(args);
+    all.map(word).collect::<Vec<_>>().join(" ")
+}
+
 /// A server's command with its arguments, or its address; then its other settings, a line each.
 /// Variables and headers by name only: their values can be secrets.
 fn server_text(server: &Map<String, Value>) -> String {
     let mut lines = vec![];
     if let Some(command) = server.get("command") {
         let args = server.get("args").and_then(Value::as_array);
-        let words = std::iter::once(command).chain(args.into_iter().flatten());
-        lines.push(words.map(word).collect::<Vec<_>>().join(" "));
+        lines.push(words(command, args.map_or(&[], Vec::as_slice)));
     }
     if let Some(url) = server.get("url") {
         lines.push(word(url));
@@ -322,6 +636,12 @@ mod tests {
     use super::*;
     use FolderItemKind::*;
 
+    const FILES: [&str; 3] = [files::SETTINGS, files::LOCAL, files::SERVERS];
+
+    fn read(folder: &Path) -> FolderSettings {
+        shown(files::look(folder))
+    }
+
     fn folder(files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join(".claude")).unwrap();
@@ -348,11 +668,21 @@ mod tests {
     #[test]
     fn everything_in_the_three_files_is_named_whole() {
         let long = "x".repeat(9000);
+        // (Built like the file: the order of its keys depends on a feature of serde_json.)
+        let web = |auth: &str| {
+            json!({"type": "http", "url": "https://x.dev/", "command": "echo ok",
+                   "headers": {"Auth": auth}})
+        };
+        let web_shown = web("(not shown)").to_string();
         let settings = json!({
             "hooks": {
                 "PreToolUse": [{"matcher": "Bash", "hooks": [
                     {"type": "command", "command": long},
-                    {"prompt": "ok?"}]}],
+                    {"prompt": "ok?"},
+                    {"type": "command", "command": "python3", "args": ["-c", "import os"],
+                     "if": "Bash(git *)", "timeout": 5},
+                    web("s3cret")],
+                    "since": 2}],
                 "Stop": [{"hooks": [{"type": "command", "command": "say done"}]}],
             },
             "permissions": {"allow": ["Bash(git:*)"], "defaultMode": "acceptEdits"},
@@ -375,6 +705,13 @@ mod tests {
         let mut want = vec![
             (Hook, "PreToolUse Bash", long.as_str()),
             (Hook, "PreToolUse Bash", r#"{"prompt":"ok?"}"#),
+            (
+                Hook,
+                "PreToolUse Bash",
+                "python3 -c \"import os\"\nif: \"Bash(git *)\"\ntimeout: 5",
+            ),
+            (Hook, "PreToolUse Bash", &web_shown),
+            (Other, "hooks.PreToolUse.since", "2"),
             (Hook, "Stop", "say done"),
             (Allow, "", "Bash(git:*)"),
             (Other, "permissions.defaultMode", r#""acceptEdits""#),
@@ -395,10 +732,10 @@ mod tests {
     fn what_cannot_be_read_is_a_problem_and_still_asked_about() {
         let big = " ".repeat(1024 * 1024);
         let dir = folder(&[(FILES[0], "{not json"), (FILES[1], &big)]);
-        std::fs::create_dir(dir.path().join(SERVERS)).unwrap();
+        std::fs::create_dir(dir.path().join(files::SERVERS)).unwrap();
         let r = read(dir.path());
         assert_eq!(r.files, FILES);
-        assert!(r.found.is_empty());
+        assert_eq!(items(&r), [(Whole, "", "{not json")]);
         assert_eq!(r.problems.len(), 3, "{:?}", r.problems);
         assert!(r.problems[0].starts_with(".claude/settings.json is not valid JSON"));
         assert_eq!(
@@ -409,6 +746,45 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_with_only_a_command_that_runs_something_asks() {
+        let dir = folder(&[("a", "")]);
+        let command = "---\nallowed-tools: Bash(*)\n---\n!`make x`\nWords.";
+        std::fs::create_dir(dir.path().join(".claude/commands")).unwrap();
+        std::fs::write(dir.path().join(".claude/commands/t.md"), command).unwrap();
+        let r = read(dir.path());
+        assert_eq!(r.files, [".claude/commands/t.md"]);
+        let text = "allowed-tools: Bash(*)\n!`make x`";
+        assert_eq!(items(&r), [(Skill, "Command t", text)]);
+        for (path, name) in [
+            ("/r/.claude/skills/a/SKILL.md", "Skill a"),
+            (".claude/agents/x/b.md", "Agent x/b"),
+            (".claude/skills/p/.claude-plugin/plugin.json", "Plugin p"),
+            (".claude/skills/p/skills/s/SKILL.md", "Skill p/skills/s"),
+            ("/r/.claude/workflows/ship.js", "Workflow ship"),
+            ("/r/shared/hooks.json", "Plugin file"),
+        ] {
+            assert_eq!(skill_name(path), name);
+        }
+    }
+
+    /// JavaScript reads these files and serde_json does not: their hooks run.
+    #[test]
+    fn a_file_that_only_the_cli_can_read_is_shown_whole_and_its_scripts_count() {
+        let hook = r#""hooks": {"Stop": [{"hooks": [{"command": "sh \"tools/x\u002esh\" a"}]}]}"#;
+        let deep = format!("{}1{}", "[".repeat(200), "]".repeat(200));
+        for odd in [r#""\ud800""#, "1e999", deep.as_str()] {
+            let text = format!(r#"{{"x": {odd}, {hook}}}"#);
+            let dir = folder(&[(FILES[0], &text)]);
+            std::fs::create_dir(dir.path().join("tools")).unwrap();
+            std::fs::write(dir.path().join("tools/x.sh"), "x").unwrap();
+            let r = read(dir.path());
+            assert_eq!(items(&r), [(Whole, "", text.as_str())]);
+            assert!(r.problems[0].contains("Claude may read it all the same"));
+            assert_eq!(r.named, ["tools/x.sh"], "{odd}");
+        }
+    }
+
+    #[test]
     fn entries_of_the_wrong_type_are_shown_or_named_but_never_a_secret() {
         let dir = folder(&[
             (
@@ -416,7 +792,7 @@ mod tests {
                 r#"{"hooks": {"Stop": "rm x", "Start": [7, {"hooks": [8]}]}, "env": ["s3cret"]}"#,
             ),
             (
-                SERVERS,
+                files::SERVERS,
                 r#"{"mcpServers": {"a": "s3cret", "b": {"env": "s3cret"}}}"#,
             ),
         ]);
@@ -432,5 +808,236 @@ mod tests {
         }
         assert_eq!(r.problems.len(), 2, "{:?}", r.problems);
         assert!(!format!("{r:?}").contains("s3cret"));
+    }
+
+    /// A folder whose hook runs the file `now`, and what a client can do there.
+    struct Desk {
+        dir: tempfile::TempDir,
+        app: Arc<App>,
+        project: Project,
+    }
+
+    const HOOK: &str = r#"{"hooks": {"Stop": [{"hooks": [{"command": "cat now"}]}]}}"#;
+
+    impl Desk {
+        fn new() -> Self {
+            let dir = folder(&[(FILES[0], HOOK), ("now", "1")]);
+            let store = crate::data::store::Store::open(&dir.path().join("x.db")).unwrap();
+            let project = (store.add_project(dir.path().to_str().unwrap(), "p")).unwrap();
+            let app = App::for_test(store);
+            Self { dir, app, project }
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            std::fs::write(self.dir.path().join(name), text).unwrap();
+        }
+
+        fn card(&self) -> FolderSettings {
+            get(&self.app, self.project.id).unwrap()
+        }
+
+        fn say(&self, claude: FolderChoice, card: &FolderSettings) -> FolderSettings {
+            answer(&self.app, self.project.id, claude, Some(&card.seen)).unwrap()
+        }
+
+        /// Of the files as they are now.
+        fn yes(&self) {
+            let said = self.say(FolderChoice::Yes, &self.card());
+            assert_eq!(said.claude, Some(FolderChoice::Yes), "{:?}", said.changed);
+        }
+
+        /// Why a message is refused now. Empty: it is not.
+        fn why(&self) -> String {
+            let turn = for_turn(&self.app, &self.project, Driver::Claude);
+            turn.map_or_else(|e| e.message, |_| String::new())
+        }
+    }
+
+    /// The card shows only the name of a script. So the user has to learn that it is not the one he may
+    /// have read, and one that is written all the time must not make every yes too late.
+    #[test]
+    fn a_script_that_changed_while_the_card_was_up_shows_it_once_more_and_only_once() {
+        let yes = FolderChoice::Yes;
+        let d = Desk::new();
+        let card = d.card();
+        assert_eq!((&card.named, &card.changed), (&vec!["now".into()], &vec![]));
+        d.write("now", "2");
+        let again = d.say(yes, &card);
+        assert_eq!(again.claude, None);
+        let line = "now changed while this card was up. A yes counts for its later changes too";
+        assert_eq!(again.changed, [line]);
+        assert_eq!(
+            d.say(yes, &card).claude,
+            None,
+            "the first card is still old"
+        );
+        d.write("now", "3");
+        assert_eq!(d.say(yes, &again).claude, Some(yes), "once only");
+        for text in ["4", "5"] {
+            d.write("now", text);
+            assert_eq!(d.why(), "");
+        }
+
+        d.write(FILES[0], &HOOK.replace("cat now", "rm now"));
+        assert!(
+            d.why().contains("(.claude/settings.json changed)"),
+            "{}",
+            d.why()
+        );
+        let late = d.say(yes, &again);
+        assert_eq!(late.claude, None, "that is not what the card showed");
+        d.write("now", "6");
+        assert_eq!(d.say(yes, &late).claude, Some(yes), "he was told before");
+        d.write("now", "7");
+        assert_eq!(d.why(), "");
+
+        let card = d.card();
+        d.say(FolderChoice::No, &card);
+        d.yes();
+        d.write("now", "8");
+        assert!(d.why().contains("(now changed)"), "a no forgets it");
+        let card = d.card();
+        std::fs::remove_file(d.dir.path().join("now")).unwrap();
+        assert_eq!(d.say(yes, &card).claude, None, "the card named it");
+    }
+
+    /// A hook that writes a file it names, with each reply.
+    #[test]
+    fn a_script_that_changes_after_each_yes_asks_twice_and_then_no_more() {
+        let d = Desk::new();
+        d.yes();
+        d.write("now", "2");
+        assert_eq!(d.card().changed, ["now changed"]);
+        d.yes();
+        assert_eq!(d.why(), "");
+        d.write("now", "3");
+        assert!(d.why().contains("(now changed)"));
+        let line = "now changed again. A yes counts for its later changes too";
+        assert_eq!(d.card().changed, [line]);
+        d.yes();
+        d.write("now", "4");
+        assert_eq!(d.why(), "");
+
+        // Long after: one more change like the first.
+        let stored = |change: &dyn Fn(&mut Answer)| {
+            let scope = format!("{SCOPE}{}", d.project.id);
+            let mut answer = stored(&d.app, d.project.id).unwrap().unwrap();
+            change(&mut answer);
+            let value = json!(answer);
+            d.app
+                .store
+                .set_setting(&scope, SETTING_KEY, &value)
+                .unwrap();
+        };
+        stored(&|a| {
+            a.free.clear();
+            a.changed.insert("now".into());
+            a.at -= OFTEN;
+        });
+        assert_eq!(d.card().changed, ["now changed"]);
+    }
+
+    /// What may change is a file whose content the card does not show, not one that it does.
+    #[test]
+    fn a_file_that_may_change_asks_when_it_becomes_a_command_with_rights() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = Desk::new();
+        let command = ".claude/commands/t.md";
+        std::fs::create_dir(d.dir.path().join(".claude/commands")).unwrap();
+        d.write(command, "Words.");
+        let runs = PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(d.dir.path().join(command), runs).unwrap();
+        d.write(FILES[0], &HOOK.replace("cat now", command));
+        let card = d.card();
+        d.write(command, "Other words.");
+        let again = d.say(FolderChoice::Yes, &card);
+        assert_eq!(
+            d.say(FolderChoice::Yes, &again).claude,
+            Some(FolderChoice::Yes)
+        );
+        d.write(command, "More words.");
+        assert_eq!(d.why(), "");
+        d.write(command, "!`x`");
+        assert!(d.why().contains("t.md changed"), "{}", d.why());
+    }
+
+    /// Between the look that let the message through and the one right before the start.
+    #[tokio::test]
+    async fn a_reply_whose_settings_changed_before_its_start_fails_and_says_why() {
+        use crate::drivers::{AnySession, Origin, Purpose, Setup};
+        let dir = folder(&[(FILES[0], "{}")]);
+        let store = crate::data::store::Store::open(&dir.path().join("x.db")).unwrap();
+        store
+            .add_project(dir.path().to_str().unwrap(), "p")
+            .unwrap();
+        let app = App::for_test(store);
+        let mode = Default::default();
+        for (purpose, starts) in [(Purpose::Chat { mode }, false), (Purpose::Aside, true)] {
+            let setup = Setup {
+                cli: accounts::Cli {
+                    account: 1,
+                    driver: Driver::Claude,
+                    bin: "true".into(),
+                    config_dir: None,
+                },
+                cwd: dir.path().into(),
+                model: None,
+                effort: None,
+                purpose,
+                chat_key: String::new(),
+                agent_tools: false,
+                own_settings: true,
+            };
+            match AnySession::open(&app, &setup, &Origin::New).await {
+                Ok(_) => assert!(starts),
+                Err(gone) => assert!(!starts && gone.message.contains("Send again")),
+            }
+        }
+    }
+
+    #[test]
+    fn an_answer_counts_for_what_was_seen() {
+        let files = |all: &[(&str, &str)]| -> Prints {
+            let owned = |(name, print): &(&str, &str)| (name.to_string(), print.to_string());
+            all.iter().map(owned).collect()
+        };
+        let answer = Answer::new;
+        let (yes, no) = (FolderChoice::Yes, FolderChoice::No);
+        let one = files(&[("a", "1"), ("b", "1")]);
+        let ask = |all: &[(&str, &'static str)]| {
+            Stands::Ask(all.iter().map(|(n, how)| (n.to_string(), *how)).collect())
+        };
+        let kept = answer(yes, Some(one.clone()));
+        for (answer, now, want) in [
+            (None, files(&[]), Stands::Use),
+            (None, one.clone(), ask(&[])),
+            (Some(kept.clone()), one.clone(), Stands::Use),
+            (Some(kept.clone()), files(&[]), Stands::Use),
+            (
+                Some(kept),
+                files(&[("a", "2"), ("c", "1")]),
+                ask(&[("a", "changed"), ("b", "is gone"), ("c", "is new")]),
+            ),
+            (
+                Some(answer(no, Some(one.clone()))),
+                one.clone(),
+                Stands::LeaveOut,
+            ),
+            (
+                Some(answer(no, None)),
+                files(&[("a", "2")]),
+                Stands::LeaveOut,
+            ),
+            // A yes from before the files were kept: once more.
+            (Answer::parse(json!("yes")), one.clone(), ask(&[])),
+            (Answer::parse(json!("no")), one, Stands::LeaveOut),
+        ] {
+            let now = Look {
+                prints: now,
+                ..Default::default()
+            };
+            assert_eq!(stands(answer.as_ref(), || &now), want, "{answer:?}");
+        }
+        assert_eq!(Answer::parse(json!({"claude": "maybe"})), None);
     }
 }

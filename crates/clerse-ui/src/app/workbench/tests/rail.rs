@@ -17,7 +17,7 @@ fn the_rail_holds_the_artifacts_buttons_in_its_places(cx: &mut TestAppContext) {
     let (_, cx) = open_rail(cx);
     for (sel, top) in [
         ("rail-Home", 4.),
-        ("rail-New", 128.8),
+        ("rail-New", 131.),
         ("rail-Keys", 785.),
         ("rail-Inbox", 851.),
         ("rail-Clerse", 906.),

@@ -44,14 +44,12 @@ pub fn popout_glyph(
         })
         .group("popout-glyph")
         .tooltip(text_tip(tip))
-        .child(
-            icon(
-                i,
-                u(if i == Icon::History { 15. } else { 14. }),
-                color(if lit { TEXT } else { BTW_NOTE }),
-            )
-            .group_hover("popout-glyph", |s| s.text_color(color(TEXT))),
-        )
+        .child(match i {
+            Icon::X => close_x(BTW_NOTE, "popout-glyph").into_any_element(),
+            _ => icon(i, u(15.), color(if lit { TEXT } else { BTW_NOTE }))
+                .group_hover("popout-glyph", |s| s.text_color(color(TEXT)))
+                .into_any_element(),
+        })
 }
 
 /// A text button in a popout: `primary` = brick ("Pin to View"), else the plain grey one;
@@ -92,34 +90,18 @@ pub fn popout_button(
 
 /// The btw answer's loader (`.cside-eye`): the mark's eye alone, a cream square turning.
 pub fn btw_loader() -> Div {
-    let turning = |t: f32| {
-        canvas(
-            |_, _, _| (),
-            move |b: Bounds<gpui::Pixels>, (), window: &mut Window, _| {
-                let k = f32::from(window.rem_size()) / 16.;
-                shapes::paint_square(
-                    window,
-                    b.center(),
-                    BTW_EYE * k,
-                    BTW_EYE_RADIUS * k,
-                    t,
-                    color(CREAM),
-                );
-            },
-        )
-        .size_full()
-    };
-    div()
-        .mt(u(6.))
-        .mb(u(4.))
-        .size(u(BTW_EYE))
-        .flex_none()
-        .child(motion::pulse(
-            div().size_full(),
-            "btw-eye",
-            motion::EYE_TURN,
-            move |slot, t| slot.child(turning((motion::EYE_TURN.ease)(t))),
-        ))
+    let eye = motion::pulse_live(motion::EYE_TURN, |b, t, window, _| {
+        let k = f32::from(window.rem_size()) / 16.;
+        shapes::paint_square(
+            window,
+            b.center(),
+            BTW_EYE * k,
+            BTW_EYE_RADIUS * k,
+            (motion::EYE_TURN.ease)(t),
+            color(CREAM),
+        );
+    });
+    (div().mt(u(6.)).mb(u(4.)).size(u(BTW_EYE)).flex_none()).child(eye.size_full())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -247,24 +229,41 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
             false => (RADIAL_BADGE, RADIAL_BADGE_TEXT),
         };
         let says = b.text.clone();
-        mono(9.5, ink)
+        // Its ring is a disc of its own under it: with a border the fill shows round the outside.
+        div()
             .debug_selector(move || format!("badge-{says}"))
-            .font_weight(gpui::FontWeight::BOLD)
             .absolute()
-            .top(u(-4.))
-            .right(u(-4.))
+            // 4 px out of the box inside the button's line, as on the page.
+            .top(u(FAN_BUTTON_LINE_W - 4.))
+            .right(u(FAN_BUTTON_LINE_W - 4.))
             .min_w(u(16.))
             .h(u(16.))
-            .px(u(3.))
+            .p(u(2.))
             .rounded(u(8.))
-            .border(u(2.))
-            .border_color(color(FAN_BADGE_LINE))
-            .bg(color(fill))
+            .bg(color(FAN_BADGE_LINE))
             .flex()
-            .items_center()
-            .justify_center()
-            .child(b.text)
+            .child(
+                mono(9.5, ink)
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .flex_1()
+                    .px(u(3.))
+                    .rounded(u(6.))
+                    .bg(color(fill))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(b.text),
+            )
     });
+    // gpui paints a border over what is in its box, so the button's line would cross the badge:
+    // the line is a child too, under the badge.
+    let edge = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .rounded_full()
+        .border(u(FAN_BUTTON_LINE_W));
     let (fill, line) = if b.lit {
         (FAN_BUTTON_ON, FAN_BUTTON_ON_LINE)
     } else {
@@ -277,8 +276,6 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
         .debug_selector(move || sel.to_string())
         .size(u(s))
         .rounded_full()
-        .border(u(FAN_BUTTON_LINE_W))
-        .border_color(color(line))
         .bg(color(fill))
         .shadow(vec![gpui::BoxShadow {
             color: color_a(FAN_BUTTON_SHADOW_A),
@@ -301,6 +298,7 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
                 })
         })
         .child(icon(b.icon, u(FAN_GLYPH * scale), color(TEXT)))
+        .child(edge.border_color(color(line)))
         .children(badge)
 }
 

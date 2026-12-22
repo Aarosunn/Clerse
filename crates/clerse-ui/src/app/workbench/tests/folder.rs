@@ -1,5 +1,6 @@
 //! The card about a folder's own Claude settings, in the window whose message waits.
 
+use super::side::{agent, open_answered, settle};
 use super::*;
 use clerse_protocol::{ErrorCode, FolderChoice, RpcError};
 
@@ -16,6 +17,7 @@ fn asked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext)
     };
     let record = json!({
         "project_id": 1,
+        "seen": "ab",
         "files": [".claude/settings.json"],
         "found": [{"kind": "hook", "file": ".claude/settings.json", "name": "Stop",
                    "text": "make lint ".repeat(60)}],
@@ -31,7 +33,16 @@ fn asked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext)
     });
     draw(cx);
     draw(cx);
+    let early = cx.debug_bounds("folder-yes-1").expect("the card").center();
+    cx.simulate_click(early, Default::default());
+    assert_eq!(sent(&wb, cx), [], "nobody can have read it yet");
+    read_it(cx);
     (wb, cx)
+}
+
+fn read_it(cx: &mut VisualTestContext) {
+    let time = std::time::Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
+    cx.executor().advance_clock(time);
 }
 
 fn click(cx: &mut VisualTestContext, sel: &'static str) {
@@ -59,6 +70,7 @@ fn the_card_shows_the_hook_whole_and_only_a_click_answers(cx: &mut TestAppContex
     let no = Call::FolderAnswer {
         project_id: 1,
         claude: FolderChoice::No,
+        seen: Some("ab".into()),
     };
     assert_eq!(sent(&wb, cx), [no]);
 }
@@ -80,4 +92,34 @@ fn the_not_now_button_does_the_same(cx: &mut TestAppContext) {
     click(cx, "folder-later-1");
     assert_eq!(box_text(&wb, cx), "go");
     assert_eq!(sent(&wb, cx), []);
+}
+
+/// No message waits here, only the agent's CLI: the same card at the reply that started it, without
+/// a "Not now".
+#[gpui::test]
+fn an_agent_that_waits_for_the_folder_shows_the_card_where_it_was_started(cx: &mut TestAppContext) {
+    let mut waits = agent(1, 2, "Count");
+    waits.asks_folder = true;
+    waits.stuck = Some("Waits for the answer".into());
+    let (wb, cx) = open_answered(Call::AgentList { node_id: 1 }, json!([waits]), cx);
+    let get = Call::FolderGet { project_id: 1 };
+    let record = json!({"project_id": 1, "seen": "ab", "files": [".mcp.json"], "found": [],
+        "problems": []});
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_response(&get, Ok(record));
+        });
+    });
+    settle(&wb, cx);
+    assert_eq!(sent(&wb, cx), [], "read once");
+    assert!(cx.debug_bounds("folder-no-1").is_some());
+    assert_eq!(cx.debug_bounds("folder-later-1"), None);
+    read_it(cx);
+    click(cx, "folder-yes-1");
+    let yes = Call::FolderAnswer {
+        project_id: 1,
+        claude: FolderChoice::Yes,
+        seen: Some("ab".into()),
+    };
+    assert_eq!(sent(&wb, cx), [yes]);
 }

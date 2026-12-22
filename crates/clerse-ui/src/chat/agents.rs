@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use clerse_protocol::{Agent, AgentId, AgentStatus, Call, NodeId};
+use clerse_protocol::{Agent, AgentId, AgentStatus, Call, NodeId, ProjectId};
 
 /// How far a subagent has got: it only moves forward (over after running, more tool calls), so
 /// of two copies of one agent the further one is the newer.
@@ -37,6 +37,22 @@ impl Book {
 
     pub fn find(&self, id: AgentId) -> Option<&Agent> {
         self.chats.values().flatten().find(|a| a.id == id)
+    }
+
+    /// The agents that wait for the user's answer about the folder of `project`.
+    pub fn ask_folder(&self, project: ProjectId) -> impl Iterator<Item = &Agent> {
+        let waits = move |a: &&Agent| {
+            a.asks_folder && a.status == AgentStatus::Running && a.project_id == project
+        };
+        self.chats.values().flatten().filter(waits)
+    }
+
+    /// The user has answered: their own word comes a moment later.
+    pub fn folder_answered(&mut self, project: ProjectId) {
+        let all = self.chats.values_mut().flatten();
+        for a in all.filter(|a| a.project_id == project) {
+            a.asks_folder = false;
+        }
     }
 
     /// The agent that the call `call` of the reply `node` started.
@@ -85,6 +101,12 @@ impl Book {
         }
     }
 
+    /// An agent that the reply `node` started runs.
+    pub fn any_running_of(&self, node: NodeId) -> bool {
+        (self.chats.values().flatten())
+            .any(|a| a.parent_node_id == node && a.status == AgentStatus::Running)
+    }
+
     /// Some agent runs: its clock counts.
     pub fn any_running(&self) -> bool {
         (self.chats.values())
@@ -94,10 +116,10 @@ impl Book {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn agent(id: &str, status: AgentStatus, started_at: i64) -> Agent {
+    pub(crate) fn agent(id: &str, status: AgentStatus, started_at: i64) -> Agent {
         Agent {
             id: id.as_bytes()[0].into(),
             project_id: 1,
@@ -113,6 +135,7 @@ mod tests {
             effort: None,
             status,
             stuck: None,
+            asks_folder: false,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],

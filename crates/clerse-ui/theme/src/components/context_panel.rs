@@ -1,7 +1,8 @@
 //! The context panel: what fills the model's window, opened from the composer's meter (UX page
 //! `.ctxpop`). A header (title, model and window, close), the used total, one stacked bar, a row per
 //! category with its own icon (biggest first, a group unrolls to the files or skills inside it), and
-//! the free space and the auto-compact reserve dimmed below.
+//! the free space and the auto-compact reserve dimmed below. Everything under the bar scrolls once
+//! unrolled rows would take the panel past its chat's foot.
 //!
 //! Display only: the numbers come in as [`ContextData`]. The panel keeps just which rows are
 //! unrolled and which row or bar segment the pointer is on (a segment and its row light together).
@@ -77,6 +78,10 @@ pub struct ContextData {
     pub window: String,
     /// "11% used", or "auto-compact soon · 76% used".
     pub verdict: String,
+    /// How old the numbers are ("2 min ago"), after what they are of. Empty: not said.
+    pub age: String,
+    /// They are only the last known: drawn quieter.
+    pub old: bool,
     /// Past the point where the CLI compacts: the verdict and the meter turn amber.
     pub warn: bool,
     pub bar: Vec<CtxBar>,
@@ -106,6 +111,8 @@ const ITEMS_PAD_B: f32 = 4.;
 /// The panel's text size (page `.ctxpop` 13 px) and the dimmed rows' (12.5 px).
 const PANEL_TEXT: f32 = 13.;
 const DIM_TEXT: f32 = 12.5;
+/// How far the rows' scroll area reaches into the panel's side padding.
+const CTX_THUMB_LANE: f32 = 8.;
 
 #[derive(Default)]
 struct PanelState {
@@ -125,6 +132,8 @@ pub struct ContextPanel {
     on_close: Option<CloseFn>,
     /// Measures the card (the popup's `PopupGeo`); drawn inside it.
     probe: Option<gpui::Canvas<()>>,
+    /// The popup: it has an arrow, and may grow this tall.
+    popup: Option<Pixels>,
 }
 
 pub fn context_panel(id: impl Into<ElementId>, data: ContextData) -> ContextPanel {
@@ -133,12 +142,18 @@ pub fn context_panel(id: impl Into<ElementId>, data: ContextData) -> ContextPane
         data,
         on_close: None,
         probe: None,
+        popup: None,
     }
 }
 
 impl ContextPanel {
     fn child_probe(mut self, probe: gpui::Canvas<()>) -> Self {
         self.probe = Some(probe);
+        self
+    }
+
+    fn popup(mut self, max_h: Pixels) -> Self {
+        self.popup = Some(max_h);
         self
     }
 
@@ -192,8 +207,9 @@ impl RenderOnce for ContextPanel {
                 .justify_center()
                 .rounded(u(5.))
                 .cursor_pointer()
+                .group("ctx-close")
                 .hover(|s| s.bg(color(CONTROL_FILL)))
-                .child(icon(Icon::X, u(13.), color(TEXT_HINT)))
+                .child(close_x(TEXT_PLACEHOLDER, "ctx-close"))
                 .on_click(move |_, w, cx| {
                     if let Some(f) = &on {
                         f(w, cx);
@@ -201,6 +217,7 @@ impl RenderOnce for ContextPanel {
                 })
         };
         let head = div()
+            .flex_none()
             .flex()
             .items_center()
             .gap(u(8.))
@@ -220,6 +237,7 @@ impl RenderOnce for ContextPanel {
             )
             .child(close);
         let sum = div()
+            .flex_none()
             .flex()
             .justify_between()
             .items_baseline()
@@ -230,18 +248,31 @@ impl RenderOnce for ContextPanel {
                     .items_baseline()
                     .gap(u(4.))
                     .child(
-                        text_w(15., TEXT, WEIGHT_SEMIBOLD)
-                            .child(SharedString::from(d.used.clone())),
+                        text_w(
+                            15.,
+                            if d.old { TEXT_SECONDARY } else { TEXT },
+                            WEIGHT_SEMIBOLD,
+                        )
+                        .child(SharedString::from(d.used.clone())),
                     )
-                    .children((!d.window.is_empty()).then(|| {
-                        text(TYPE_BTW_ACTION, TEXT_SECONDARY)
-                            .child(SharedString::from(format!("of {}", d.window)))
+                    // The long verdict needs its room; the header has the window too.
+                    .children(
+                        (!d.window.is_empty() && (!d.warn || d.age.is_empty())).then(|| {
+                            text(TYPE_BTW_ACTION, TEXT_SECONDARY)
+                                .child(SharedString::from(format!("of {}", d.window)))
+                        }),
+                    )
+                    .children((!d.age.is_empty()).then(|| {
+                        text(TYPE_BTW_ACTION, TEXT_HINT)
+                            .debug_selector(|| "ctx-age".into())
+                            .child(SharedString::from(format!("· {}", d.age)))
                     })),
             )
             .child(text(TYPE_BTW_ACTION, accent).child(SharedString::from(d.verdict.clone())));
 
         let row_color = |i: usize| d.rows.get(i).map_or(CTX_TRACK, |r| r.color);
         let bar = div()
+            .flex_none()
             .flex()
             .h(u(10.))
             .rounded(u(5.))
@@ -391,11 +422,15 @@ impl RenderOnce for ContextPanel {
                             },
                         )
                     });
-                div().child(head).children(items)
+                div().flex_none().child(head).children(items)
             });
 
+        // Grown downward its bottom no longer meets the button (page `:has(.cx-row.open)::after`).
+        let arrow = open.is_empty().then(arrow);
         let dim = (!d.dim.is_empty()).then(|| {
             div()
+                .debug_selector(|| "ctx-dim".into())
+                .flex_none()
                 .mt(u(6.))
                 .pt(u(6.))
                 .border_t_1()
@@ -440,12 +475,15 @@ impl RenderOnce for ContextPanel {
                 }))
         });
 
-        div()
-            .id(self.id)
+        let card = div()
+            .id(self.id.clone())
+            .debug_selector(|| "ctx-panel".into())
             .occlude()
             .relative()
             .w(u(CTX_PANEL_W))
-            .flex_none()
+            .flex()
+            .flex_col()
+            .when_some(self.popup, |d, h| d.max_h(h))
             .pt(u(14.))
             .px(u(14.))
             .pb(u(10.))
@@ -464,9 +502,25 @@ impl RenderOnce for ContextPanel {
                     .py(u(5.))
                     .child(SharedString::from(n))
             }))
-            .child(div().flex().flex_col().children(rows))
-            .children(dim)
-            .into_any_element()
+            .child(scroll_list(
+                (self.id, "list"),
+                // Its thumb runs in the panel's padding, beside the numbers.
+                div().mx(u(-CTX_THUMB_LANE)),
+                div()
+                    .id("ctx-list")
+                    .debug_selector(|| "ctx-list".into())
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .px(u(CTX_THUMB_LANE))
+                    .overflow_y_scroll()
+                    .children(rows)
+                    .children(dim),
+            ));
+        match self.popup {
+            Some(_) => (div().relative().child(card).children(arrow)).into_any_element(),
+            None => card.into_any_element(),
+        }
     }
 }
 
@@ -538,6 +592,8 @@ pub struct ContextPopup {
     data: ContextData,
     open: bool,
     at: Point<Pixels>,
+    /// The chat's foot (window px): it grows no further down.
+    foot: Pixels,
     on_close: Option<CloseFn>,
 }
 
@@ -552,11 +608,18 @@ pub fn context_popup(
         data,
         open,
         at,
+        foot: Pixels::MAX,
         on_close: None,
     }
 }
 
 impl ContextPopup {
+    /// Where the chat ends (window px): a panel its rows would take past it scrolls inside.
+    pub fn foot(mut self, y: Pixels) -> Self {
+        self.foot = y;
+        self
+    }
+
     /// The close button and a press outside call this.
     pub fn on_close(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_close = Some(Rc::new(f));
@@ -590,16 +653,20 @@ impl RenderOnce for ContextPopup {
             .left_0()
             .size_full()
         };
-        let mut panel = context_panel(self.id.clone(), self.data).child_probe(probe);
+        // From its top edge, which stays put, to the chat's foot or the app window's. Never less
+        // than it opened with.
+        let foot = self.foot.min(window.viewport_size().height);
+        let max_h = match measured > Pixels::ZERO {
+            true => (foot - (self.at.y - measured)).max(measured),
+            false => window.viewport_size().height,
+        };
+        let mut panel = context_panel(self.id.clone(), self.data)
+            .child_probe(probe)
+            .popup(max_h);
         if let Some(f) = self.on_close.clone().filter(|_| self.open) {
             panel = panel.on_close(move |w, cx| f(w, cx));
         }
         let panel = panel.into_any_element();
-        let panel = div()
-            .relative()
-            .child(panel)
-            .child(arrow())
-            .into_any_element();
         let panel = match fade {
             Some(t) => div().opacity(1. - t).child(panel).into_any_element(),
             None => crate::motion::play(

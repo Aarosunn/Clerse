@@ -142,6 +142,7 @@ fn reply_for(plan: &mut Plan, method: &str, id: Value) -> Value {
             version: env!("CARGO_PKG_VERSION").into(),
             protocol: PROTOCOL,
             work: Default::default(),
+            put_aside: None,
         };
         return json!({"id": id, "result": version});
     }

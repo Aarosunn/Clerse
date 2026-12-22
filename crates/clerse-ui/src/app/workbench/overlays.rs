@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The widest the lines of [`Workbench::no_daemon_notice`] get.
+const NOTICE_W: f32 = 620.;
+
 impl Workbench {
     /// The canvas inside the clay frame, with its chrome.
     pub(crate) fn canvas_frame(
@@ -145,20 +148,9 @@ impl Workbench {
             .absolute()
             .size_0()
         };
-        let this = cx.entity().downgrade();
-        let on_bar = move |a: BarAction, window: &mut Window, cx: &mut App| {
-            this.update(cx, |t, cx| match a {
-                BarAction::ZoomIn => t.zoom_step(1., window, cx),
-                BarAction::ZoomOut => t.zoom_step(-1., window, cx),
-                BarAction::ZoomReset => t.zoom_step(0., window, cx),
-                BarAction::Focus => t.toggle(Toggle::Focus, cx),
-            })
-            .ok();
-        };
-        let focus = self.scene.focus;
         let pop = fit::popouts(c, self.scene.map_ask());
         let offline = self.live_ref().is_some_and(|l| !l.model.connected);
-        let mut frame = ui::frame((c.x, c.y, c.w, c.h), chrome::notches(c, pop))
+        let frame = ui::frame((c.x, c.y, c.w, c.h), chrome::notches(c, pop))
             .frame_grid(
                 (
                     cam.pan.x + crate::canvas::paint::GRID_PHASE.0 * cam.zoom,
@@ -168,92 +160,98 @@ impl Workbench {
             )
             .on_canvas(world)
             .on_canvas(zoom_capture)
-            .on_canvas(self.side_layer(c, &shown.rects, window, cx))
-            .overlay({
-                let rail = ui::rail((self.scene.inbox > 0).then_some(self.scene.inbox))
-                    .disconnected(offline)
-                    .logo_turn(self.logo_turn);
-                let rail = if self.add_open {
-                    let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
-                    rail.add_drawer(
-                        ADD_ROWS.to_vec(),
-                        move |i, w, cx| {
-                            a.update(cx, |t, cx| t.add_pick(i, w, cx)).ok();
-                        },
-                        move |_, cx| {
-                            b.update(cx, |t, cx| t.close_add(cx)).ok();
-                        },
-                    )
-                } else if self.add_leaving {
-                    rail.add_drawer_leaving(ADD_ROWS.to_vec())
-                } else {
-                    rail
-                };
-                if self.live_ref().is_some() {
-                    let this = cx.entity().downgrade();
-                    rail.on_action(move |a, w, cx| {
-                        this.update(cx, |t, cx| t.rail(a, w, cx)).ok();
-                    })
-                } else {
-                    rail
-                }
-            })
-            .overlay(chrome::crumb(
-                &self.scene,
-                c,
-                pop.crumb_len,
-                {
-                    // Live only: the menu's home is where the workspace list lives.
-                    self.live_ref().is_some().then(|| {
-                        let this = cx.entity().downgrade();
-                        let f: chrome::Handler = Rc::new(move |w, cx| {
-                            this.update(cx, |t, cx| t.crumb_home(w, cx)).ok();
-                        });
-                        f
-                    })
-                },
-                (self.switcher_handler(cx), self.switcher.is_some()),
-                (self.renaming.as_ref())
-                    .filter(|f| f.at == FieldAt::Crumb)
-                    .map(|f| f.field("crumb-rename", cx)),
-                self.crumb_title(window, cx),
-            ))
+            .on_canvas(self.side_layer(c, &shown.rects, window, cx));
+        let live = self.live_ref().is_some();
+        let drawer = match (self.add_open, self.add_leaving) {
+            (true, _) => chrome::Drawer::Open,
+            (_, true) => chrome::Drawer::Leaving,
+            _ => chrome::Drawer::Closed,
+        };
+        let rail = chrome::RailShows {
+            inbox: self.scene.inbox,
+            offline,
+            logo_turn: self.logo_turn,
+            drawer,
+            live,
+        };
+        let frame = frame.overlay(self.parts.rail.show(rail, chrome::rail, cx));
+        let crumb = chrome::CrumbShows {
+            title: self.crumb_title(window, cx),
+            texts: [0, 1, 2].map(|i| chrome::crumb_text(&self.scene, i)),
+            canvas: c,
+            len: pop.crumb_len,
+            switcher_open: self.switcher.is_some(),
+            live,
+        };
+        let renamed = (self.renaming.as_ref()).filter(|f| f.at == FieldAt::Crumb);
+        // The field is drawn with what is typed in it, so not from the part.
+        let crumb = match renamed.map(|f| f.field("crumb-rename", cx)) {
+            Some(field) => chrome::crumb(&crumb, Some(field), &cx.entity().downgrade()),
+            None => (self.parts.crumb).show(crumb, |c, on, _, _| chrome::crumb(c, None, on), cx),
+        };
+        (self.parts.percent).set(chrome::zoom_label(&self.scene, self.camera));
+        let bar = chrome::BarShows {
+            percent: self.parts.percent.clone(),
+            focus: self.scene.focus,
+            canvas: c,
+            len: pop.bar_len,
+        };
+        let mut frame = (frame.overlay(crumb))
             .overlay(self.switcher_overlay(c, cx))
-            .overlay(chrome::bottom_bar(
-                chrome::zoom_label(&self.scene, self.camera),
-                focus,
-                c,
-                pop,
-                on_bar,
-            ));
+            .overlay(self.parts.bar.show(bar, chrome::bottom_bar, cx));
         if pop.minimap != fit::MapFit::None {
-            let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
-            // The dash folds the open map; the tab opens it only if it was folded (with no room
-            // it stays a tab: artifact `toggleMap`).
-            let flips = matches!(pop.minimap, fit::MapFit::Open { .. }) || !self.scene.minimap;
-            let on = chrome::MinimapInput {
-                toggle: Rc::new(move |_, cx| {
-                    if flips {
-                        a.update(cx, |t, cx| t.toggle(Toggle::Minimap, cx)).ok();
-                    }
-                }),
-                press: Rc::new(move |at, proj, w, cx| {
-                    b.update(cx, |t, cx| {
-                        t.map_drag = Some(proj);
-                        t.minimap_to(at, proj, w, cx);
-                    })
-                    .ok();
-                }),
-                frozen: self.map_drag,
+            let open = match pop.minimap {
+                fit::MapFit::Open { w } => Some(w),
+                _ => None,
             };
-            for e in chrome::minimap(&self.scene, &shown.rects, cam, c, pop, Some(on)) {
-                frame = frame.overlay(e);
+            let head = chrome::MapHeadShows {
+                corner: (c.x + c.w, c.y + c.h),
+                open,
+                flips: open.is_some() || !self.scene.minimap,
+            };
+            frame = frame.overlay(self.parts.map_head.show(head, chrome::map_head, cx));
+            if let Some(w) = open {
+                let (rects, on) = (&shown.rects, cx.entity().downgrade());
+                let held = self.map_drag;
+                frame = frame.overlay(chrome::minimap(&self.scene, rects, cam, c, w, held, on));
             }
         }
         if self.scene.sample_data {
-            frame = frame.overlay(chrome::sample_tag());
+            let sample = self
+                .parts
+                .sample
+                .show((), |_, _, _, _| chrome::sample_tag(), cx);
+            frame = frame.overlay(sample);
+        }
+        if let Some(notice) = self.no_daemon_notice(cx) {
+            frame = frame.overlay(notice);
         }
         frame.into_any_element()
+    }
+
+    /// Why nothing opens on the canvas the app was started for: the Hub's words and button
+    /// (`hub::live::home`), in the middle. With a workspace open its text box says it.
+    pub(crate) fn no_daemon_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let model = &self.live_ref()?.model;
+        let no = model.unreachable().filter(|_| model.project.is_none())?;
+        let button = no.button().map(|label| {
+            let press = cx.listener(|t, _: &gpui::ClickEvent, w, cx| {
+                t.with_live(w, cx, |l| {
+                    l.model.perform(crate::hub::live::Action::RestartDaemon);
+                });
+            });
+            let button = ui::button(label, ui::ButtonKind::Primary)
+                .icon(Icon::RotateCw)
+                .icon_size(14.)
+                .on_click("canvas-restart", press);
+            let named = div().debug_selector(|| "canvas-restart".into());
+            named.child(button).into_any_element()
+        });
+        let words = ui::hub_empty(no.title(), Some(&no.why()), button).max_w(u(NOTICE_W));
+        let named = words.debug_selector(|| "canvas-no-daemon".into());
+        let middle = div().absolute().top_0().left_0().size_full().flex();
+        let middle = middle.items_center().justify_center().child(named);
+        Some(middle.into_any_element())
     }
 
     /// The menu (`tab`), drawn over the canvas, which stays as it was. The scene is
@@ -386,16 +384,17 @@ impl Workbench {
 
     /// The launch screen: the brick mark centred on the canvas colour over the whole window,
     /// "Connecting to the daemon" under it for as long as it shows (the page's `.splash` text is
-    /// static). It leaves, onto Home, once the launch has played and the first project list is in, or
-    /// there is no daemon to send one: Home says why.
+    /// static). It leaves once the launch has played and what is under it is there to show
+    /// ([`Model::ready`]): Home, or the canvas of the folder the app was started in.
+    ///
+    /// [`Model::ready`]: crate::state::Model::ready
     /// While it shows, clicks stop on it; a press (or a key) skips it.
     pub(crate) fn splash_overlay(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let loaded =
-            (self.live_ref()).is_some_and(|l| l.model.loaded || l.model.unreachable().is_some());
+        let loaded = self.live_ref().is_some_and(|l| l.model.ready());
         let now = cx.background_executor().now();
         let splash = self.splash.as_mut()?;
         if motion::disabled() {

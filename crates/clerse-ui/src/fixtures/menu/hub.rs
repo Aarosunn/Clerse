@@ -18,6 +18,7 @@
 //! - `hub-list-no-daemon`: ours did not start, with the longest reason it gives (data of a newer
 //!   Clerse); "Try again". `hub-list-no-daemon-file`: a file it may not write.
 //!   `hub-list-no-daemon-copy`: no room for the copy before an upgrade.
+//!   `hub-list-put-aside`: the data was a development build's.
 //!   `hub-list-no-daemon-rows`: it went away while the list was shown.
 //! - `hub-list-starting`: ours copies the data before an upgrade.
 //! - `hub-list-old-daemon`: the daemon of the version before an update still works; "Restart now".
@@ -122,6 +123,7 @@ pub fn load(name: &str) -> Option<MenuScene> {
                 usage_window("seven_day", "This week, all models", 0.38, 24 * HOUR),
             ],
             received_at: NOW - 6 * MIN,
+            refresh_failed: true, // drawn as the last known
         });
     }
     if name == "hub-settings-cost-empty" {
@@ -555,6 +557,9 @@ fn no_daemon(name: &str) -> Option<NoDaemon> {
             },
             restarting: false,
         },
+        "hub-list-put-aside" => {
+            NoDaemon::PutAside("/home/me/.local/share/clerse/canvas.db.old".into())
+        }
         "hub-list-newer-daemon" => NoDaemon::Newer { replaced: false },
         "hub-list-old-window" => NoDaemon::Newer { replaced: true },
         _ => return None,
@@ -712,6 +717,7 @@ fn data() -> Live {
             usage_window("seven_day", "This week", 0.21, 1_765_184_400_000 - NOW),
         ],
         received_at: NOW - 2 * MIN,
+        refresh_failed: false,
     }];
     l.cost_report = Some(cost_fixture(&l));
     l
@@ -1231,6 +1237,7 @@ mod tests {
             "hub-list-no-daemon-file",
             "hub-list-no-daemon-copy",
             "hub-list-no-daemon-rows",
+            "hub-list-put-aside",
             "hub-list-starting",
             "hub-list-old-daemon",
             "hub-list-old-daemon-rows",

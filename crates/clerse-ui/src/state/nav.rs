@@ -28,7 +28,7 @@ impl Model {
     }
 
     /// Indices into `nodes` of the nodes in chats on the canvas (not closed), in preorder. Not the
-    /// messages that told Claude of a shell: they are not drawn, so no cursor stands on one.
+    /// messages nobody wrote: they are no bubbles, so no cursor stands on one.
     pub(super) fn shown(&self) -> Vec<usize> {
         let mut off = false;
         self.nodes
@@ -39,7 +39,8 @@ impl Model {
                 if *d == 0 {
                     off = n.content.off_canvas;
                 }
-                (!off && n.content.shell_id.is_none()).then_some(i)
+                let ours = n.content.shell_id.is_some() || n.content.woken;
+                (!off && !ours).then_some(i)
             })
             .collect()
     }
@@ -284,7 +285,9 @@ impl Model {
             .map(Some)
             .collect();
         self.depth = order.iter().map(|&(_, d)| d).collect();
-        self.nodes = order.iter().filter_map(|&(i, _)| old[i].take()).collect();
+        // Room for the next few: a list that doubles keeps up to a kilobyte per message for nothing.
+        self.nodes = Vec::with_capacity(old.len() + 16);
+        (self.nodes).extend(order.iter().filter_map(|&(i, _)| old[i].take()));
         self.sync_modal();
     }
 

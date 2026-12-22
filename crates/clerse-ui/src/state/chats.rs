@@ -49,29 +49,37 @@ impl Model {
         name: String,
         tab: Option<bool>,
     ) -> Vec<Call> {
+        use clerse_protocol::Author::{Agent, Owner};
         if !self.connected {
             self.status = "not connected".into();
             return vec![];
         }
-        let title = |t: String, tab_named| {
-            vec![Call::ChatUpdate {
-                node_id: head,
-                title: Some(t),
-                tab_named,
-                description: None,
-                by: clerse_protocol::Author::Owner,
-                collection: None,
-                state: None,
-            }]
+        let title = |t: String, tab_named, by| Call::ChatUpdate {
+            node_id: head,
+            title: Some(t),
+            tab_named,
+            description: None,
+            by,
+            collection: None,
+            state: None,
         };
         // One never named goes back to that: an empty title clears it.
         let was = (self.index_of(head)).map(|i| &self.nodes[i].content);
         let old = was.and_then(|c| c.title.clone()).unwrap_or_default();
         let old_tab = tab.map(|_| was.is_some_and(|c| c.tab_named));
-        let redo = title(name, tab);
+        // An automatic one is given back as such, or the daemon would never better it: cleared
+        // first, since an agent's never replaces the owner's.
+        let undo = if was.is_some_and(|c| c.title_by == Some(Agent)) && !old.is_empty() {
+            vec![
+                title(String::new(), old_tab, Owner),
+                title(old, None, Agent),
+            ]
+        } else {
+            vec![title(old, old_tab, Owner)]
+        };
+        let redo = vec![title(name, tab, Owner)];
         if let Some(s) = self.surface() {
-            self.undo
-                .push(s, Entry::new(label, title(old, old_tab), redo.clone()));
+            self.undo.push(s, Entry::new(label, undo, redo.clone()));
         }
         redo
     }
@@ -87,6 +95,10 @@ impl Model {
     }
 
     fn undo_step(&mut self, back: bool) -> Vec<Call> {
+        if self.connected && self.surface().is_some_and(|s| self.undo.unsettled(s)) {
+            self.status = "still loading".into();
+            return vec![];
+        }
         let next = (self.surface()).and_then(|s| self.undo.next(s, back));
         let calls = next.map(|e| if back { &e.undo } else { &e.redo }.clone());
         if self.connected && self.asks_about_shells(&calls.unwrap_or_default(), back) {
@@ -109,7 +121,7 @@ impl Model {
             }
             // A canvas move is applied onto the layout as it is now: none has loaded yet (the
             // workspace just opened), so it stays where it is until one has.
-            if next.placements.is_some() && self.layout.is_none() {
+            if next.placements.is_some() && self.saved_layout().is_none() {
                 self.status = "the canvas is still loading".into();
                 return vec![];
             }
@@ -237,15 +249,6 @@ impl Model {
             "delete btw",
             vec![Call::AsideRestore { aside_id }],
             vec![Call::AsideDelete { aside_id }],
-        )
-    }
-
-    /// Delete a View (a note is one). `u` restores.
-    pub fn delete_view(&mut self, view_id: ViewId) -> Vec<Call> {
-        self.act(
-            "delete view",
-            vec![Call::ViewRestore { view_id }],
-            vec![Call::ViewDelete { view_id }],
         )
     }
 
@@ -438,6 +441,82 @@ impl Model {
         }]
     }
 
+    /// The layout to save a change onto: `None` until `canvas.get` has answered since the
+    /// workspace was opened or the connection made. A `canvas.set` before that would put an older
+    /// layout over the stored one.
+    pub fn saved_layout(&self) -> Option<&CanvasLayout> {
+        self.layout.as_ref().filter(|_| !self.layout_old)
+    }
+
+    /// `canvas.get`'s answer. One that does not read is no empty canvas: nothing is saved over it.
+    /// A change that was refused because another window's came first goes on top of it, whole
+    /// sections and places apart ([`Placements`]), and is saved again. Not what this window changed
+    /// by itself: a tile the other layout lacks is drawn all the same, and stored with the next change.
+    pub(super) fn layout_answered(&mut self, value: Value) -> Vec<Call> {
+        let layout = match value.is_null() {
+            true => Some(CanvasLayout::default()),
+            false => parse(value),
+        };
+        if layout.is_none() {
+            self.notice("the saved canvas could not be read: changes to it are not saved".into());
+        }
+        let mut next = layout.clone();
+        let derived = std::mem::take(&mut self.layout_derived);
+        if std::mem::take(&mut self.layout_refused)
+            && let Some(project) = self.project
+            && let (Some(theirs), Some(before), Some(own)) =
+                (&layout, &self.layout_stored, &self.layout)
+        {
+            let mut steps = own.clone();
+            steps.sections.retain_mut(|s| {
+                if derived.get(&s.root) != Some(s) {
+                    return true;
+                }
+                let was = before.sections.iter().find(|b| b.root == s.root);
+                was.map(|b| *s = b.clone()).is_some()
+            });
+            let own_change = Placements::between(project, before, &steps);
+            let mut on_top = own_change.applied(theirs, false);
+            if own.camera != before.camera {
+                on_top.camera = own.camera;
+            }
+            next = Some(on_top);
+        }
+        self.layout_came |= next != self.layout;
+        self.layout_old = false;
+        self.layout_stored = layout;
+        self.layout = next;
+        match (self.project, &self.layout) {
+            (Some(project_id), Some(layout)) if self.layout != self.layout_stored => {
+                let layout = layout.clone();
+                vec![Call::CanvasSet { project_id, layout }]
+            }
+            _ => vec![],
+        }
+    }
+
+    /// `call` was a `canvas.set` that came after another window's: not refused for good, it is done
+    /// again on top of that one.
+    pub(super) fn after_another_window(
+        &self,
+        call: &Call,
+        result: &Result<Value, RpcError>,
+    ) -> bool {
+        matches!(call, Call::CanvasSet { project_id, .. } if Some(*project_id) == self.project)
+            && matches!(result, Err(e) if e.code == ErrorCode::Conflict)
+    }
+
+    /// The layout to put this window's change on, once for all the changes that were on their way.
+    pub(super) fn read_layout_again(&mut self) -> Vec<Call> {
+        self.layout_refused = true;
+        match self.project {
+            Some(project_id) if !std::mem::replace(&mut self.layout_old, true) => {
+                vec![Call::CanvasGet { project_id }]
+            }
+            _ => vec![],
+        }
+    }
+
     /// Save the canvas layout (the caller debounces: after a move, not per frame). It shows at
     /// once. With `label` it is undoable: `u` puts back the placements and sections it changed,
     /// and only those ([`Placements`]). Nothing before the saved layout has loaded: a save then
@@ -450,10 +529,10 @@ impl Model {
         if label.is_some() && self.offline() {
             return vec![];
         }
-        let Some(before) = self.layout.replace(layout.clone()) else {
-            self.layout = None;
+        let Some(before) = self.saved_layout().cloned() else {
             return vec![];
         };
+        self.layout = Some(layout.clone());
         let placements = Placements::between(project_id, &before, &layout);
         let set = vec![Call::CanvasSet { project_id, layout }];
         match label {
@@ -523,7 +602,7 @@ impl Model {
         drawn: &[SectionLayout],
         new: &[SectionLayout],
     ) -> Option<(CanvasLayout, CanvasLayout)> {
-        let saved = self.layout.as_ref()?;
+        let saved = self.saved_layout()?;
         let unsaved: Vec<SectionLayout> = (drawn.iter())
             .filter(|d| new.iter().any(|n| n.root == d.root))
             .filter(|d| saved.sections.iter().all(|s| s.root != d.root))
@@ -648,7 +727,30 @@ impl Model {
                 (self.layout.as_ref()).is_some_and(|l| l.sections.iter().any(|s| s.root == n.root))
             })
             .collect();
-        self.arrange(&[], &stored, None)
+        self.arrange_itself(&stored)
+    }
+
+    /// [`Model::arrange`] for what no step of the user changed. A section that has one on its way
+    /// counts as the user's still.
+    fn arrange_itself(&mut self, new: &[SectionLayout]) -> Vec<Call> {
+        let of = |l: &Option<CanvasLayout>, root| {
+            let sections = l.iter().flat_map(|l| &l.sections);
+            sections.into_iter().find(|s| s.root == root).cloned()
+        };
+        let own: Vec<SectionLayout> = (new.iter())
+            .filter(|n| {
+                let now = of(&self.layout, n.root);
+                now == of(&self.layout_stored, n.root)
+                    || now.as_ref() == self.layout_derived.get(&n.root)
+            })
+            .cloned()
+            .collect();
+        let calls = self.arrange(&[], new, None);
+        if !calls.is_empty() {
+            self.layout_derived
+                .extend(own.into_iter().map(|s| (s.root, s)));
+        }
+        calls
     }
 
     /// A View whose message was deleted belongs to a chat only by the stored section that has its
@@ -679,7 +781,7 @@ impl Model {
             .filter(|s| saved.sections.iter().all(|o| o.root != s.root))
             .cloned()
             .collect();
-        self.arrange(&[], &new, None)
+        self.arrange_itself(&new)
     }
 
     /// [`Model::act`] for a canvas move: `p` is what it changed, `set` its `canvas.set`.
@@ -693,7 +795,7 @@ impl Model {
     /// The `canvas.set` that takes canvas move `p` back (`back`) or does it again, onto the layout
     /// as it is now. None before the layout has loaded, or for another workspace's canvas.
     fn placements_step(&self, p: &Placements, back: bool) -> Vec<Call> {
-        match &self.layout {
+        match self.saved_layout() {
             Some(now) if self.project == Some(p.project_id) => vec![Call::CanvasSet {
                 project_id: p.project_id,
                 layout: p.applied(now, back),
@@ -989,27 +1091,6 @@ impl Model {
         self.desc_armed = Some(root);
         self.status = "description: Enter saves, Esc cancels".into();
     }
-
-    /// The side questions asked from the selected message or anything above it, oldest first.
-    pub fn thread_asides(&self) -> Vec<&Aside> {
-        let mut chain = BTreeSet::new();
-        let mut cur = self.selected;
-        while let Some(id) = cur {
-            chain.insert(id);
-            cur = self
-                .nodes
-                .iter()
-                .find(|n| n.id == id)
-                .and_then(|n| n.parent_id);
-        }
-        let mut v: Vec<&Aside> = self
-            .asides
-            .iter()
-            .filter(|a| a.node_id.is_some_and(|n| chain.contains(&n)))
-            .collect();
-        v.sort_by_key(|a| a.id);
-        v
-    }
 }
 
 /// The chat (root node) `id` belongs to, up from message to message ([`Node::toward_chat`]). That
@@ -1017,14 +1098,17 @@ impl Model {
 /// subagents by. `None` when `id` (or a parent) is not loaded; a root whose first attempt or
 /// message beside it is not loaded stands for its chat.
 pub(crate) fn chat_root(nodes: &[Node], id: NodeId) -> Option<NodeId> {
-    let find = |id: NodeId| nodes.iter().find(|n| n.id == id);
-    let mut n = find(id)?;
-    while let Some(up) = n.toward_chat() {
-        n = match find(up) {
+    let mut at = nodes.iter().position(|n| n.id == id)?;
+    while let Some(up) = nodes[at].toward_chat() {
+        // Nearly always just before it (preorder): looked for from there, a long chat is walked in
+        // one pass, not one per message.
+        let is_up = |n: &Node| n.id == up;
+        let before = nodes[..at].iter().rposition(is_up);
+        at = match before.or_else(|| nodes.iter().position(is_up)) {
             Some(up) => up,
-            None if n.parent_id.is_none() => break,
+            None if nodes[at].parent_id.is_none() => break,
             None => return None,
         };
     }
-    Some(n.id)
+    Some(nodes[at].id)
 }

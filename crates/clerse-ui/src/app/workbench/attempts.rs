@@ -324,7 +324,7 @@ impl Workbench {
             Err(refused) => refused.into(),
             Ok(Some(None)) => "the chat's own line".into(),
             Ok(Some(Some(head))) => {
-                if let Some(text) = self.drafts.get(&(head as WinId)) {
+                if let Some(text) = self.drafts.get(&(head as WinId)).map(|d| &d.text) {
                     l.ui.unsent.insert(head, text.trim().into());
                 }
                 let n = l.model.nodes.iter().find(|n| n.id == head);

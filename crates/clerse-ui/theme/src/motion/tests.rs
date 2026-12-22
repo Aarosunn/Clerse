@@ -391,13 +391,14 @@ fn an_answered_waiting_row_fades_then_collapses() {
 #[test]
 fn clear_schedule_staggers_messages_and_reduced_motion_drops_it_all() {
     let s = ClearSchedule::new(10, false);
-    assert_eq!((s.fade_ms, s.lines_ms, s.composer_ms), (260, 700, 600));
+    assert_eq!((s.fade_ms, s.lines_ms), (260, 700));
+    assert_eq!(CLEAR_COMPOSER.ms, 600);
     assert_eq!(s.item_delays_ms[..2], [0, 18]);
     assert_eq!(s.item_delays_ms[8..], [144, 144], "stagger caps at 8 items");
     assert_eq!((s.out_total_ms(true), s.out_total_ms(false)), (700, 404));
 
     let r = ClearSchedule::new(5, true);
-    assert_eq!((r.fade_ms, r.lines_ms, r.composer_ms), (0, 0, 0));
+    assert_eq!((r.fade_ms, r.lines_ms), (0, 0));
     assert!(r.item_delays_ms.iter().all(|&d| d == 0));
     assert_eq!(r.out_total_ms(true), 0);
 }

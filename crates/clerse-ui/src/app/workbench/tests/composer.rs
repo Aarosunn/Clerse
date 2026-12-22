@@ -89,11 +89,19 @@ fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppCon
         wb.read_with(cx, |t, _| t.controls.open),
         Some((Menu::Attach, 1))
     );
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.controls.cursor),
+        None,
+        "no row lit"
+    );
     click(cx, point(px(355.), px(700.)));
     assert_eq!(
         wb.read_with(cx, |t, _| (t.controls.open, t.camera)),
         (None, before.1)
     );
+    // By key it opens on its first row.
+    cx.simulate_keystrokes("ctrl-u");
+    assert_eq!(wb.read_with(cx, |t, _| t.controls.cursor), Some(0));
 }
 
 /// `5fc18a02`: a branch's model picker hangs over the Views window beside it, whole and on top: the
@@ -201,6 +209,73 @@ fn the_context_panel_opens_where_a_pan_left_the_chat(cx: &mut TestAppContext) {
     // The panel drops 4 px into place while it fades in.
     assert!((after.0 - before.0).abs() < px(1.), "{before:?} {after:?}");
     assert!((after.1 - before.1).abs() < px(6.), "{before:?} {after:?}");
+}
+
+/// The context panel stands over the composer and leaves it as it was: the box grew by one gap
+/// and jumped up as it opened.
+#[gpui::test]
+fn the_context_panel_moves_nothing_under_it(cx: &mut TestAppContext) {
+    let (_, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    let shut = cx.debug_bounds("composer-box").expect("the box");
+    cx.simulate_keystrokes("ctrl-g");
+    advance_chats(cx, 0.5);
+    assert!(cx.debug_bounds("ctx-panel").is_some());
+    assert_eq!(cx.debug_bounds("composer-box"), Some(shut));
+}
+
+/// A row with more inside than there is room for: the panel grows down to its chat's foot and
+/// scrolls from there, so that the last line can be reached.
+#[gpui::test]
+fn the_context_panel_ends_at_its_chats_foot_and_scrolls(cx: &mut TestAppContext) {
+    let mut scene = fixtures::load("canvas-1").unwrap();
+    for w in &mut scene.windows {
+        if let Body::Thread {
+            composer: Composer::Full { context, .. },
+            ..
+        } = &mut w.body
+        {
+            let skills = context.rows.iter_mut().find(|r| r.name == "Skills");
+            let one = ("a-skill".to_string(), "1k".to_string());
+            skills.expect("the sample has skills").items = vec![one; 60];
+        }
+    }
+    let (_, cx) = open(scene, cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-g");
+    advance_chats(cx, 0.5);
+    let shut = cx.debug_bounds("ctx-panel").expect("the panel");
+    let free = cx.debug_bounds("ctx-dim").unwrap();
+    assert!(
+        shut.contains(&free.center()),
+        "it all fits: {shut:?} {free:?}"
+    );
+    click_on(cx, "ctx-row-2");
+    advance_chats(cx, 0.5);
+    let grown = cx.debug_bounds("ctx-panel").unwrap();
+    let foot = cx.debug_bounds("composer-box").unwrap().bottom();
+    assert_eq!(grown.top(), shut.top(), "its top stays");
+    assert!(
+        grown.bottom() > foot && grown.bottom() <= foot + px(16.5),
+        "{grown:?} {foot:?}"
+    );
+    assert!(cx.debug_bounds("ctx-dim").unwrap().top() > grown.bottom());
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: grown.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+        modifiers: Modifiers::default(),
+        touch_phase: TouchPhase::Moved,
+    });
+    cx.run_until_parked();
+    let free = cx.debug_bounds("ctx-dim").unwrap();
+    assert!(
+        free.bottom() <= grown.bottom(),
+        "reached: {free:?} {grown:?}"
+    );
+    assert!(
+        cx.debug_bounds("ctx-close").unwrap().top() > grown.top(),
+        "the head stays"
+    );
 }
 
 #[gpui::test]
@@ -585,6 +660,7 @@ fn the_send_button_is_a_stop_square_while_a_turn_runs(cx: &mut TestAppContext) {
         Incoming::msg(ServerMsg::event(Event::AssistantDelta {
             node_id: 2,
             text: "wor".into(),
+            offset: None,
         })),
     );
     cx.update(|w, _| w.refresh());
@@ -608,6 +684,7 @@ fn a_turn_end_redraws_its_window_without_input(cx: &mut TestAppContext) {
         ev(Event::AssistantDelta {
             node_id: 2,
             text: "wor".into(),
+            offset: None,
         }),
     );
     assert!(cx.debug_bounds("composer-stop").is_some());
@@ -899,10 +976,9 @@ fn the_send_button_runs_a_typed_slash_command_as_enter_does(cx: &mut TestAppCont
     ));
 }
 
-#[gpui::test]
-fn clear_on_an_empty_projects_new_chat_says_to_send_first(cx: &mut TestAppContext) {
+/// The live workbench on a project without a chat.
+fn open_empty(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
-    // An empty project's "New chat" placeholder has no daemon window: nothing to clear.
     let mut m = Model::new("/w");
     m.on_connected();
     let p = Project {
@@ -924,6 +1000,13 @@ fn clear_on_an_empty_projects_new_chat_says_to_send_first(cx: &mut TestAppContex
         wb.read_with(vcx, |t, _| t.composer_win),
         Some(crate::derive::EMPTY_WIN)
     );
+    (wb, vcx)
+}
+
+#[gpui::test]
+fn clear_on_an_empty_projects_new_chat_says_to_send_first(cx: &mut TestAppContext) {
+    // An empty project's "New chat" placeholder has no daemon window: nothing to clear.
+    let (wb, vcx) = open_empty(cx);
     sent(&wb, vcx);
     // R-C6: it says why.
     let said = |vcx: &mut VisualTestContext| {
@@ -1335,4 +1418,246 @@ fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes
     cx.simulate_keystrokes("escape");
     assert_eq!((list(cx), text(cx)), (None, "see @crates/a.rs @d".into()));
     assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+}
+
+/// An empty project's window has the pill too (the page: "a window starts in auto"). The mode
+/// picked there is the first chat's: the prompt goes once it is set, and comes back if it cannot be.
+#[gpui::test]
+fn the_mode_picked_in_an_empty_project_is_its_first_chats(cx: &mut TestAppContext) {
+    use clerse_protocol::PermissionMode as P;
+    let (wb, cx) = open_empty(cx);
+    let first = sent_all(&wb, cx);
+    let of_node_0 = |c: &Call| {
+        matches!(
+            c,
+            Call::ChatGetMode { .. } | Call::AgentList { .. } | Call::ShellList { .. }
+        )
+    };
+    assert!(!first.iter().any(of_node_0), "{first:?}");
+    let mode = |cx: &mut VisualTestContext| {
+        draw(cx);
+        wb.read_with(cx, |t, _| t.scene.windows[0].mode.map(|m| m.0))
+    };
+    assert_eq!(mode(cx), Some(P::Auto));
+    click_on(cx, "win-mode-frame-0");
+    assert_eq!(mode(cx), Some(P::Bypass));
+    assert_eq!(sent(&wb, cx), vec![], "no chat to set it on yet");
+    cx.update(|w, _| w.activate_window());
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("hi");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    let [create @ Call::BranchCreate { .. }] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    let mut made = node(5, None, Role::User);
+    made.status = clerse_protocol::NodeStatus::Draft;
+    let answer = |cx: &mut VisualTestContext,
+                  call: &Call,
+                  v: Result<serde_json::Value, clerse_protocol::RpcError>| {
+        wb.update_in(cx, |t, w, cx| {
+            let mut next = vec![];
+            t.with_live(w, cx, |l| {
+                next = l.model.on_response(call, v);
+                l.dirty = true;
+            });
+            next
+        })
+    };
+    let next = answer(cx, create, Ok(json!(made)));
+    let [set] = &next[..] else {
+        panic!("the message waits for the mode: {next:?}");
+    };
+    assert_eq!(
+        *set,
+        Call::ChatSetMode {
+            node_id: 5,
+            mode: P::Bypass
+        }
+    );
+    let mode_and_text = |cx: &mut VisualTestContext| {
+        (
+            mode(cx),
+            wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string()),
+        )
+    };
+    assert_eq!(mode_and_text(cx), (Some(P::Bypass), String::new()));
+    // Refused: the text is back in the box, and the pill still shows the pick.
+    let no = clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Internal, "disk full");
+    assert_eq!(answer(cx, set, Err(no)), vec![]);
+    assert_eq!(mode_and_text(cx), (Some(P::Bypass), "hi".to_string()));
+    sent(&wb, cx);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&wb, cx), vec![set.clone()], "set again first");
+    let done = json!(clerse_protocol::ChatMode {
+        node_id: 5,
+        mode: P::Bypass
+    });
+    let next = answer(cx, set, Ok(done));
+    assert!(
+        matches!(&next[..], [Call::TurnSend { node_id: 5, prompt, .. }] if prompt == "hi"),
+        "{next:?}"
+    );
+    assert_eq!(mode_and_text(cx), (Some(P::Bypass), String::new()));
+    let first_mode = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.first_mode());
+    assert_eq!(first_mode, P::Auto, "only the first chat's");
+}
+
+/// An open context panel says how old its numbers are and has them asked for: as it opens, and every
+/// five minutes while the window is in front. Shut, or with the window behind others, nothing is
+/// asked.
+#[gpui::test]
+fn an_open_context_panel_keeps_its_numbers_new(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let asked = |cx: &mut VisualTestContext| {
+        let mut calls = sent_all(&wb, cx);
+        calls.retain(|c| matches!(c, Call::ContextRefresh { .. } | Call::UsageRefresh { .. }));
+        calls
+    };
+    let reply = wb.update_in(cx, |t, w, cx| {
+        t._tasks.push(crate::chat::connection::run_ticker(w, cx));
+        let mut reply = None;
+        t.with_live(w, cx, |l| {
+            l.model.connected = true;
+            let last = (l.model.nodes.iter()).rfind(|n| n.role == Role::Assistant);
+            reply = last.map(|n| n.id);
+        });
+        reply.expect("a reply")
+    });
+    cx.run_until_parked();
+    let minutes = |cx: &mut VisualTestContext, n: u64| {
+        for _ in 0..n * 60 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+        }
+    };
+    cx.update(|w, _| w.activate_window());
+    minutes(cx, 6);
+    assert!(wb.read_with(cx, |t, _| t.in_front));
+    assert_eq!(asked(cx), [], "nothing is on screen");
+
+    let refresh = Call::ContextRefresh { node_id: reply };
+    cx.simulate_keystrokes("ctrl-g");
+    draw(cx);
+    assert_eq!(asked(cx), std::slice::from_ref(&refresh), "as it opens");
+    assert!(cx.debug_bounds("ctx-panel").is_some());
+    assert!(cx.debug_bounds("ctx-age").is_none(), "no numbers yet");
+    let answer = clerse_protocol::ContextUsage {
+        node_id: reply,
+        captured_at: crate::chat::live::unix_ms() - 2 * 60_000,
+        model: "m".into(),
+        total_tokens: 20_000,
+        max_tokens: 100_000,
+        auto_compact_threshold: None,
+        categories: None,
+    };
+    let shut = cx.debug_bounds("ctx-panel").unwrap();
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_response(&refresh, Ok(json!(answer)));
+            l.dirty = true;
+        })
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("ctx-age").is_some());
+    assert_eq!(cx.debug_bounds("ctx-panel").unwrap().right(), shut.right());
+    let ages = wb.read_with(cx, |t, _| {
+        let ages = t.scene.windows.iter().filter_map(|w| match &w.body {
+            Body::Thread {
+                composer: Composer::Full { context, .. },
+                ..
+            } => Some(context.age.clone()),
+            _ => None,
+        });
+        ages.filter(|a| !a.is_empty()).collect::<Vec<_>>()
+    });
+    assert_eq!(ages, ["2 min ago"], "only of the open one");
+
+    minutes(cx, 4);
+    assert_eq!(asked(cx), []);
+    minutes(cx, 1);
+    assert_eq!(
+        asked(cx),
+        std::slice::from_ref(&refresh),
+        "five minutes later"
+    );
+    cx.deactivate_window();
+    minutes(cx, 11);
+    assert_eq!(asked(cx), [], "behind other windows");
+    cx.update(|w, _| w.activate_window());
+    minutes(cx, 1);
+    assert_eq!(asked(cx), [refresh]);
+    cx.simulate_keystrokes("ctrl-g");
+    minutes(cx, 6);
+    assert_eq!(asked(cx), [], "shut");
+}
+
+/// Each reply that ends has its account asked once what is left of its limits.
+#[gpui::test]
+fn the_end_of_a_reply_asks_for_its_accounts_limits(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let end = |node_id| {
+        Incoming::msg(ServerMsg::event(Event::Result {
+            node_id,
+            text: "ok".into(),
+            cost_usd: None,
+            session_id: None,
+            usage: json!(null),
+            is_error: false,
+            reason: None,
+        }))
+    };
+    let (reply, account) = wb.update_in(cx, |t, w, cx| {
+        let l = t.live_mut().unwrap();
+        l.outbox.clear();
+        let last = (l.model.nodes.iter()).rfind(|n| n.role == Role::Assistant);
+        let (id, account) = last.map(|n| (n.id, n.account_id)).unwrap();
+        t.with_live(w, cx, |l| {
+            l.on_incoming(end(id));
+            l.on_incoming(end(9_999)); // not of this canvas
+        });
+        (id, account)
+    });
+    let calls = sent_all(&wb, cx);
+    let asked: Vec<_> = (calls.iter())
+        .filter(|c| matches!(c, Call::UsageRefresh { .. }))
+        .collect();
+    let once = Call::UsageRefresh {
+        account_id: Some(account),
+    };
+    assert_eq!(asked, [&once], "after reply {reply}");
+}
+
+/// After a reply that failed, its own numbers are asked for, and those stored with the last whole one:
+/// they are shown when it has none.
+#[gpui::test]
+fn the_context_after_a_failed_reply_falls_back_to_the_last_whole_one(cx: &mut TestAppContext) {
+    use clerse_protocol::NodeStatus;
+    let (wb, cx) = open_live(cx);
+    let (whole, failed) = wb.update_in(cx, |t, w, cx| {
+        let mut ids = (0, 0);
+        t.with_live(w, cx, |l| {
+            l.model.connected = true;
+            let i = (l.model.nodes.iter())
+                .rposition(|n| n.role == Role::Assistant)
+                .unwrap();
+            let mut failed = l.model.nodes[i].clone();
+            ids = (failed.id, failed.id + 1_000);
+            (failed.id, failed.parent_id) = (ids.1, Some(ids.0));
+            failed.status = NodeStatus::Error;
+            l.on_incoming(Incoming::msg(ServerMsg::event(Event::NodeCreated {
+                node: failed,
+            })));
+        });
+        ids
+    });
+    draw(cx);
+    sent_all(&wb, cx);
+    cx.simulate_keystrokes("ctrl-g");
+    draw(cx);
+    let mut calls = sent_all(&wb, cx);
+    calls.retain(|c| matches!(c, Call::ContextRefresh { .. } | Call::ContextUsage { .. }));
+    let own = Call::ContextRefresh { node_id: failed };
+    assert_eq!(calls, [own, Call::ContextUsage { node_id: whole }]);
 }

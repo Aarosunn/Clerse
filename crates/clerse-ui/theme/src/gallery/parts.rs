@@ -48,6 +48,20 @@ fn section_demo(r: R) -> Div {
         .child(at((r.0 + r.2 / 2., r.1 + 12., r.2 / 2. - 14., r.3 - 26.)).child(landing_box()))
 }
 
+/// A chat that stands alone in its section: the high tab with title, state and time.
+fn alone_demo(r: R) -> Div {
+    at(r)
+        .child(section_frame("Parser", SectionState::Working, (r.2, r.3)).plain(true))
+        .child(
+            at((28., 50., r.2 - 56., r.3 - 78.)).child(
+                window_frame(true, "Parser")
+                    .pill(Pill::Live)
+                    .meta("writing")
+                    .time("6s"),
+            ),
+        )
+}
+
 /// Three Views windows that share a place: the second shows, the third holds cards of the
 /// selected window.
 fn views_stack_demo() -> impl IntoElement {
@@ -488,9 +502,10 @@ fn message_actions_demo() -> Div {
             &ReplyAction::ALL,
             std::rc::Rc::new(|_, _, _| {}),
         )))
-        .child(message_edit_form(
+        .child(message_edit_form_mode(
             editor,
             14.,
+            EditMode::Ask,
             std::rc::Rc::new(|_, _, _| {}),
         ))
 }
@@ -681,7 +696,7 @@ pub(super) fn parts_page() -> impl IntoElement {
                 current,
             })
             .to_vec(),
-            1,
+            Some(1),
         )))
         .child(at((40., 1000., 480., 16.)).child(caption("composer of a window nobody types in")))
         .child(at((40., 1026., 480., 130.)).child(
@@ -689,6 +704,7 @@ pub(super) fn parts_page() -> impl IntoElement {
                 text(TYPE_BODY, TEXT_PLACEHOLDER).child("Agents are read only for now"),
                 FullComposer { fill: WINDOW, quiet: false,
                     busy: false,
+                agents: 0,
                     status: None,
                     branch: "agent".into(),
                     mode: "normal".into(),
@@ -713,6 +729,8 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((1446., 800., 60., 70.)).child(landing_box()))
         .child(at((40., 1180., 260., 16.)).child(caption("Views windows in one place; symbols")))
         .child(at((40., 1206., 400., 110.)).child(views_stack_demo()))
+        .child(at((600., 1150., 300., 16.)).child(caption("section: a chat alone in it")))
+        .child(alone_demo((600., 1206., 410., 126.)))
         .child(at((40., 1336., 400., 16.)).child(caption("agents window: a tab each, in a window's head")))
         .child(at((40., 1362., 640., 100.)).child(tab_row_demo(false)))
         .child(at((700., 1362., 300., 100.)).child(tab_row_demo(true)))
@@ -734,7 +752,7 @@ pub(super) fn parts_page() -> impl IntoElement {
             views_symbol(3, symbol_tip("Views 5", 2), |_, _| {}).dim(true),
         ))
         .child(at((1100., 950., 200., 16.)).child(caption("minimap folded: Map")))
-        .child(at((1300., 947., 76., 22.)).child(minimap_header(true).w_full()))
+        .child(at((1300., 947., 76., 22.)).child(minimap_header_on(true, None).w_full()))
         .child(at((1100., 730., 440., 16.)).child(caption("image view (.tv-img checkerboard + .tv-bar)")))
         .child(
             at((1100., 756., 320., 180.))

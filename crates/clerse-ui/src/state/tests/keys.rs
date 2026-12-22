@@ -168,6 +168,7 @@ fn ctrl_c_cancels_the_selected_chat_and_sends_nothing_without_one() {
     m.apply(Event::AssistantDelta {
         node_id: 2,
         text: "…".into(),
+        offset: None,
     });
     assert_eq!(m.key("ctrl-c"), vec![cancel]);
     // Nothing selected: nothing is sent (the old `{}` meant every turn in every workspace;
@@ -198,7 +199,7 @@ fn busy_turn_send_gives_the_prompt_back() {
         &calls[0],
         Err(RpcError::new(ErrorCode::Busy, "a turn is running")),
     );
-    assert_eq!(m.prompt.text, "x");
+    assert_eq!(m.returned, [(5, "x".into())]);
     assert!(m.status.contains("turn.send"));
 }
 
@@ -462,10 +463,12 @@ fn assistant_delta_appends_to_its_node_only() {
     m.apply(Event::AssistantDelta {
         node_id: 2,
         text: "Hel".into(),
+        offset: None,
     });
     m.apply(Event::AssistantDelta {
         node_id: 2,
         text: "lo".into(),
+        offset: None,
     });
     assert_eq!(m.nodes[1].content.text, "Hello");
     assert_eq!(m.nodes[1].status, NodeStatus::Streaming);
@@ -479,6 +482,7 @@ fn assistant_delta_appends_to_its_node_only() {
     m.apply(Event::AssistantDelta {
         node_id: 99,
         text: "x".into(),
+        offset: None,
     });
 }
 
@@ -547,6 +551,7 @@ fn tool_events_attach_to_the_node() {
         tool_use_id: "t1".into(),
         content: "ok".into(),
         is_error: false,
+        stopped: None,
         finished_at: None,
     });
     assert_eq!(m.nodes[1].content.tools[0].result.as_deref(), Some("ok"));
@@ -560,6 +565,7 @@ fn thinking_joins_the_reply_where_it_stands() {
         index,
         text: text.into(),
         started_at,
+        offset: None,
     };
     m.apply(think(0, "Let me", Some(5)));
     m.apply(think(0, " see.", None));
@@ -567,6 +573,7 @@ fn thinking_joins_the_reply_where_it_stands() {
     m.apply(Event::AssistantDelta {
         node_id: 2,
         text: "Hi.".into(),
+        offset: None,
     });
     m.apply(think(1, "And", Some(9)));
     m.apply(think(7, "lost", None)); // a stretch we never saw start: nothing to add it to
@@ -577,15 +584,6 @@ fn thinking_joins_the_reply_where_it_stands() {
         ("Let me see.", 5)
     );
     assert_eq!((got[0].text_offset, got[1].text_offset), (text, text + 3));
-}
-
-#[test]
-fn branch_label_names_the_fork_point() {
-    let mut m = model();
-    press(&mut m, &["g", "g", "j", "j"]); // 3: first child of 2
-    assert_eq!(m.branch_label(), "main");
-    press(&mut m, &["j"]); // 4: second child of 2
-    assert_eq!(m.branch_label(), "fork of #2");
 }
 
 #[test]
@@ -698,4 +696,64 @@ fn closing_a_sheet_opened_alone_closes_the_hub() {
         m.menu.toast.is_none(),
         "the sheet's toast does not wait for the next Hub"
     );
+}
+
+/// REV2 D2: `node.list` was read while the reply ran: its answer has what the events after it say
+/// once more.
+#[test]
+fn an_event_of_what_the_list_had_already_adds_nothing() {
+    let mut m = model();
+    let mut reply = node(2, Some(1), Role::Assistant);
+    reply.status = NodeStatus::Streaming;
+    reply.content.text = "ab".into();
+    reply.content.tools = vec![ToolCall {
+        id: "t1".into(),
+        ..Default::default()
+    }];
+    reply.content.thinking = vec![Thinking {
+        text: "hm".into(),
+        ..Default::default()
+    }];
+    let list = json!([node(1, None, Role::User), reply]);
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(list));
+    let says = |text: &str, offset| Event::AssistantDelta {
+        node_id: 2,
+        text: text.into(),
+        offset: Some(offset),
+    };
+    let thinks = |text: &str, offset| Event::ThinkingDelta {
+        node_id: 2,
+        index: 0,
+        text: text.into(),
+        offset: Some(offset),
+        started_at: None,
+    };
+    let calls = |id: &str| Event::ToolUse {
+        node_id: 2,
+        id: id.into(),
+        name: "Bash".into(),
+        kind: Default::default(),
+        input: json!({}),
+        started_at: None,
+        text_offset: None,
+    };
+    let events = [
+        says("b", 1),
+        thinks("m", 1),
+        calls("t1"),
+        says("bc", 1), // half of it is new
+        says("d", 3),
+        thinks("m", 2),
+        calls("t2"),
+    ];
+    for e in events {
+        m.apply(e);
+    }
+    let c = &m.nodes[1].content;
+    assert_eq!(
+        (c.text.as_str(), c.thinking[0].text.as_str()),
+        ("abcd", "hmm")
+    );
+    let ids: Vec<&str> = c.tools.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["t1", "t2"]);
 }

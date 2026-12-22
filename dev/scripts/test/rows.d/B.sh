@@ -501,7 +501,7 @@ b_launch_splash() {
 cd "$live_work/project"
 printf '%s\n' "\$\$" >"$live_work/ui.pid"
 export CLERSE_SOCKET="$CLERSE_SOCKET" CLERSE_DATA_DIR="$CLERSE_DATA_DIR" CLERSE_TRANSCRIPTS_DIR="$CLERSE_TRANSCRIPTS_DIR" CLERSE_TASKS_DIR="$CLERSE_TASKS_DIR" CLERSE_CLAUDE_BIN="$CLERSE_CLAUDE_BIN" CLERSE_CODEX_BIN=none
-exec "$live_bin/clerse"
+exec "$live_bin/clerse" --home
 EOS
   swaymsg -q exec "bash $live_work/launch-splash.sh >>$live_work/ui.log 2>&1"
   until_ok 15 bash -c "swaymsg -t get_tree | grep -q '\"app_id\": \"clerse\"'" || return 1
@@ -592,7 +592,6 @@ row_S18() { # / filters the list by name
   keys -k Escape -s 400
   row_msg="/ beta: footer '$f1' (was '$f0'); Esc restored it; / zzqq shows No canvases match (OCR)"
 }
-proj_state() { q project.list '{}' | jq -r ".[] | select(.id == $1) | .state // \"active\""; }
 row_S20() { # space marks, v a range, x cuts, Esc clears
   b_hw || return 1
   keys -k Escape -s 200 j -s 200 -k space -s 400; sleep 0.8
@@ -659,8 +658,9 @@ b_cw() {
   pointer_start >/dev/null 2>&1 || true
   projects_are 1 || live_add_project || return 1
   if [ "${1:-}" = fresh ] || hub_up; then
+    live_stop_ui # first: the app saves its own camera when it goes, over what is set here
     q canvas.set "$B_CAM" >/dev/null
-    live_stop_ui; live_launch_ui || return 1; sleep 1
+    live_launch_ui || return 1; sleep 1
     b_open_canvas
   else
     b_canvas_settled || true
@@ -788,13 +788,20 @@ row_C13() { # a press on the map pans the canvas
   [ "$c0" != "$c1" ] || { fail "a press on the open map left the camera at $c0"; return 1; }
   row_msg="camera $c0 -> $c1 after a press on the map"
 }
-row_C14() { # a new chat is 860 x ... canvas px at home zoom: the section outline is (860 + 2 x 14) x zoom wide
+row_C14() { # a new chat is min(860, W-140) x min(900, H-200) canvas px at home zoom, its section stands 28 px round it
   b_cw fresh || return 1
-  sleep 1
+  wait_still
   capture "$live_work/c14.png"
-  local w z exp
-  z=$(zoom_now)
-  exp=$(awk -v z="$z" 'BEGIN { printf "%.0f", (860 + 28) * z }')
+  local z drawn want
+  z=$(ui_jq .zoom) # as drawn: to the whole percent
+  # what the names say: the window's width and height, the section's width; the canvas shows 976 of the 1000 px, and a new
+  # chat is made for the home zoom, 0.9, whatever the camera shows it at
+  drawn=$(ui_jq -r '[(.marks[] | select(.name == "win-0") | .bounds[2, 3]), (.marks[] | select(.name == "chat-section-0") | .bounds[2])] | map(round) | join(" ")')
+  want=$(awk -v z="$z" 'BEGIN { h = 976 / 0.9 - 200; if (h > 900) h = 900; printf "%.0f %.0f %.0f", 860 * z, h * z, (860 + 2 * 28) * z }')
+  awk -v d="$drawn" -v w="$want" 'BEGIN { n = split(d, a, " "); split(w, b, " "); if (n != 3) exit 1; for (i in b) if (a[i] - b[i] > 1 || b[i] - a[i] > 1) exit 1 }' ||
+    { fail "the new chat is drawn (window w h, section w) $drawn px, expected $want at zoom $z"; return 1; }
+  # and what the picture shows: the outline of the selected chat's section from end to end
+  local w
   w=$(python3 -I - "$live_work/c14.png" <<'PY'
 import sys
 from PIL import Image
@@ -805,8 +812,8 @@ xs = [x for x in range(380, 1300) if sum(abs(a - b) for a, b in zip(im.getpixel(
 print(xs[-1] - xs[0] + 1 if xs else 0)
 PY
   )
-  awk -v w="$w" -v e="$exp" 'BEGIN { d = w - e; if (d < 0) d = -d; exit !(d <= 8) }' || { fail "the chat's section is $w px wide on a 1600x1000 output; (860 + 28) x $z = $exp expected"; return 1; }
-  row_msg="section outline $w px wide ((860 + 28) x $z = $exp); height not measured"
+  awk -v w="$w" -v e="${want##* }" 'BEGIN { d = w - e; if (d < 0) d = -d; exit !(d <= 2) }' || { fail "the section's outline is $w px wide in the picture, ${want##* } expected"; return 1; }
+  row_msg="window and section $drawn px at zoom $z (expected $want); $w px between the outlines in the picture"
 }
 # b_sw: a canvas holding one real chat (a finished turn) at the fresh layout, for the rows that arrange a section.
 # Not world cw: the New chat window of an empty project has no node, so the app stores no section for it
@@ -819,24 +826,30 @@ b_sw() {
     B_ROOT=$(q branch.create '{"project_id":1}' | jq .id)
     b_turn "$B_ROOT" hello >/dev/null || { fail "the section world's first turn did not settle"; return 1; }
   fi
+  B_ROOT=$(root_id)
+  live_stop_ui # first: the app saves its own camera when it goes, over what is set here
   q canvas.set "$B_CAM" >/dev/null
-  live_stop_ui; live_launch_ui || return 1; sleep 1
+  live_launch_ui || return 1; sleep 1
   b_open_canvas
 }
 # the section rows: the chat's tab row, its corner, the arrows and the section's `-`, at the fresh layout
-sections_not() { [ "$(cvs | jq -c '[.sections[]? | [.x,.y]]')" != "$1" ]; }
-row_C18() { # drag the chat's tab row: the section is saved at the new place
+sections_at() { cvs | jq -c '[.sections[]? | [.x,.y]]'; }
+sections_not() { [ "$(sections_at)" != "$1" ]; }
+# b_moved <from> <to> <DX> <DY>: the one section went by DX,DY screen px (to 2 px)
+b_moved() {
+  jq -en --argjson a "$1" --argjson b "$2" --argjson z "$(zoom_now)" --argjson dx "$3" --argjson dy "$4" \
+    '[($b[0][0] - $a[0][0]) * $z - $dx, ($b[0][1] - $a[0][1]) * $z - $dy] | all(fabs <= 2)' >/dev/null
+}
+row_C18() { # drag the chat's tab, and the section's title: the section is saved at the new place
   b_sw || return 1
   local a b
-  a=$(cvs | jq -c '[.sections[]? | [.x,.y]]')
-  gesture_until sec_saved -- pointer_drag 700 133 600 193 # its tab row (the strip above, right of the title, is bare canvas)
-  sleep 1
-  b=$(cvs | jq -c '[.sections[]? | [.x,.y]]')
-  [ "$b" != "[]" ] && [ "$a" != "$b" ] || { fail "no moved section saved (was $a, now $b) after 3 head drags"; return 1; }
-  gesture_until sections_not "$b" -- pointer_drag 380 157 430 137 # the section's title
-  S_MOVED=$(cvs | jq -c '[.sections[]? | [.x,.y]]')
-  [ "$S_MOVED" != "$b" ] || { fail "a drag on the section's title saved no move ($b)"; return 1; }
-  row_msg="section $a -> $b by the chat's tab row, -> $S_MOVED by its title"
+  a=$(sections_at)
+  drag_to "win-$B_ROOT/win-tab-frame-$B_ROOT" -100,60 && until_ok "$ui_wait" sections_not "$a" || { fail "a drag on the chat's tab saved no move ($a)"; return 1; }
+  b=$(sections_at)
+  drag_to "chat-section-$B_ROOT/section-title" 50,-20 && until_ok "$ui_wait" sections_not "$b" || { fail "a drag on the section's title saved no move ($b)"; return 1; }
+  S_MOVED=$(sections_at)
+  b_moved "$b" "$S_MOVED" 50 -20 || { fail "the title was dragged by 50,-20 px, the section went $b -> $S_MOVED at zoom $(zoom_now)"; return 1; }
+  row_msg="section $a -> $b by the chat's tab, -> $S_MOVED by its title (50,-20 px)"
 }
 row_C11() { # u puts the chat back, ctrl+r moves it again
   [ "$B_WORLD" = sw ] && [ -n "${S_MOVED:-}" ] || row_C18 || return 1 # the move to undo
@@ -850,12 +863,17 @@ row_C11() { # u puts the chat back, ctrl+r moves it again
 }
 row_C19() { # the corner handle resizes the chat
   b_sw || return 1
-  local a b
-  a=$(cvs | jq -c '[.sections[]?][0] | [.w,.h]')
-  gesture_until sec_saved -- pointer_drag 1222 931 1300 960
-  b=$(cvs | jq -c '[.sections[]?][0] | [.w,.h]')
-  [ "$b" != null ] && [ "$a" != "$b" ] || { fail "size stayed $a after 3 corner drags (saved: $b)"; return 1; }
-  row_msg="section size $a -> $b"
+  local w0 h0 w1 h1
+  c19_size() { ui_jq -r --arg s "chat-section-$B_ROOT" '.zoom as $z | [.marks[] | select(.name == $s)][0].bounds | "\(.[2] / $z) \(.[3] / $z)"'; }
+  wait_still
+  read -r w0 h0 < <(c19_size)
+  local by=$(ui_jq -r '"\(78 / .zoom) \(29 / .zoom)"') # what 78,29 screen px are on the canvas
+  drag_to "chat-section-$B_ROOT/section-Corner" 78,29 && until_ok "$ui_wait" sec_saved || { fail "a drag on the corner saved no size"; return 1; }
+  wait_still
+  read -r w1 h1 < <(c19_size)
+  awk -v dw="$w0 $w1" -v dh="$h0 $h1" -v by="$by" 'function off(p, d) { split(p, a, " "); d = a[2] - a[1] - d; return d < -3 || d > 3 }
+    BEGIN { split(by, b, " "); exit off(dw, b[1]) || off(dh, b[2]) }' || { fail "the corner was dragged by $by canvas px, the section went from $w0 x $h0 to $w1 x $h1"; return 1; }
+  row_msg="section $w0 x $h0 -> $w1 x $h1 by the corner; saved $(cvs | jq -c '[.sections[]?][0] | [.w,.h]')"
 }
 row_C20() { # expand fills the screen; the same button restores
   b_sw || return 1
@@ -874,7 +892,7 @@ row_C32() { # a section has no fold: a press where its - was changes nothing
   b_sw || return 1
   local before
   before=$(cvs | jq -c '.sections')
-  pc 1167 106 1.2
+  pc $(at "chat-section-$B_ROOT" 1 0 -20 -10) 1.2 # above the section's right end, beside its title
   b_eq "the sections after the press" "$(cvs | jq -c '.sections')" "$before" || return 1
   row_msg="no fold button on the section"
 }
@@ -885,6 +903,9 @@ b_register S2 S27 S29 S30 S32 S33 S34 S35 S36 S37 S38
 b_card() {
   local d i rr
   for i in $(q allow_rule.list '{}' | jq '.[].id'); do q allow_rule.delete "{\"rule_id\":$i}" >/dev/null; done
+  # a request an earlier row left waiting would be the one that is answered
+  for i in $(q events.subscribe '{"project_id":1}' | jq -r '.[].request_id'); do q permission.respond "{\"request_id\":\"$i\",\"decision\":\"deny\"}" >/dev/null; done
+  until_ok 10 pending_is 0 || return 1
   rr=$(nj '[.[] | select(.role == "assistant")][0].id')
   d=$(q branch.create "{\"project_id\":1,\"parent_id\":$rr}" | jq .id)
   q turn.send "{\"node_id\":$d,\"prompt\":\"$(b_cardp card_$RANDOM)\"}" >/dev/null
@@ -895,7 +916,6 @@ b_card() {
 W_SHEET=800x500+400+72 W_EMPTY=400x50+600+152 SET_NAV=236x200+240+90 SET_PAGE=880x800+478+88 SET_CARD=200x250+520+172 SET_KEYS=700x550+450+430 COST_HEAD=300x36+514+786
 b_open_waiting() { hclick 77 885 b_has "allow once" "$W_SHEET"; }
 b_open_settings() { hclick 1566 32 b_has "Permissions" "$SET_NAV" && sleep 0.5; }
-b_close_sheet() { keys -k Escape -s 300; keys -k Escape -s 300; }
 row_S2() { # the Waiting badge shows with a pending request and is gone at 0
   b_hw || return 1
   keys -k Escape -s 300

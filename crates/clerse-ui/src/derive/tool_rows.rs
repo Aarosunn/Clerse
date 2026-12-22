@@ -17,7 +17,59 @@ pub(super) fn tool_row(
             .as_ref()
             .is_some_and(|p| p.outcome == PermissionOutcome::Pending);
     let running = t.result.is_none() && n.status == NodeStatus::Streaming && !waits;
-    let (verb, target) = match t.kind {
+    let (verb, target) = said(t);
+    let stop = t.stop(n.status != NodeStatus::Streaming);
+    let time = if let Some(stop) = stop {
+        Some(stop_word(stop).into())
+    } else if waits && t.result.is_none() {
+        Some("waiting".into())
+    } else if rejected(t) {
+        None
+    } else {
+        tool_time(t, running, now_ms)
+    };
+    ToolRow {
+        verb,
+        target,
+        // A denied, deferred, timed-out, or replied-denied tool says so where its counts were (M37).
+        stat: if let Some(why) = rejection_stat(t) {
+            Some(why)
+        } else if stop.is_some() {
+            stat(&[t])
+        } else if failed_edit(t) {
+            Some(format!("did not apply \u{b7} {}", reason(t)))
+        } else if t.kind == ToolKind::Command
+            && let Some(counts) = test_counts(n.id, index, t)
+        {
+            // UX page: "12 passed · 3.2s".
+            Some(match time {
+                Some(_) => format!("{counts} \u{b7}"),
+                None => counts.to_string(),
+            })
+        } else if t.kind == ToolKind::Command && t.is_error {
+            let r = reason(t);
+            (!r.is_empty()).then_some(r)
+        } else {
+            stat(&[t])
+        },
+        time,
+        state: match (&t.result, t.is_error) {
+            _ if stop.is_some() => ToolState::Stopped,
+            (_, true) => ToolState::Failed,
+            (Some(_), _) => ToolState::Done,
+            (None, _) if waits => ToolState::Waiting,
+            (None, _) => ToolState::Running,
+        },
+        index,
+        opens: attach_kind(t.kind).is_some(),
+        also: None,
+        shell: None,
+    }
+}
+
+/// What a call's row says it does: its verb and what it does it to.
+pub(super) fn said(t: &ToolCall) -> (String, String) {
+    match t.kind {
         // One line only: a heredoc would make the row several lines tall.
         ToolKind::Command => (
             "$".to_string(),
@@ -32,39 +84,6 @@ pub(super) fn tool_row(
         ToolKind::Read => ("Read".to_string(), target(&t.input)),
         ToolKind::Search => ("Search".to_string(), str_of(&t.input, "pattern")),
         _ => (t.name.clone(), target(&t.input)),
-    };
-    ToolRow {
-        verb,
-        target,
-        // A denied, deferred, timed-out, or replied-denied tool says so where its counts were (M37).
-        stat: if let Some(why) = rejection_stat(t) {
-            Some(why)
-        } else if failed_edit(t) {
-            Some(format!("did not apply \u{b7} {}", reason(t)))
-        } else if t.kind == ToolKind::Command && t.is_error {
-            let r = reason(t);
-            (!r.is_empty()).then_some(r)
-        } else {
-            stat(&[t])
-        },
-        time: if t.result.is_none() && n.status != NodeStatus::Streaming {
-            Some("not run".into())
-        } else if waits && t.result.is_none() {
-            Some("waiting".into())
-        } else {
-            tool_time(t, running, now_ms)
-        },
-        state: match (&t.result, t.is_error) {
-            (_, true) => ToolState::Failed,
-            (Some(_), _) => ToolState::Done,
-            (None, _) if n.status == NodeStatus::Streaming && waits => ToolState::Waiting,
-            (None, _) if n.status == NodeStatus::Streaming => ToolState::Running,
-            (None, _) => ToolState::Stopped,
-        },
-        index,
-        opens: attach_kind(t.kind).is_some(),
-        also: None,
-        shell: None,
     }
 }
 
@@ -93,9 +112,17 @@ pub(crate) fn rejection_stat(t: &ToolCall) -> Option<String> {
     })
 }
 
+/// What stands in place of a stopped call's time.
+pub(super) fn stop_word(stop: ToolStop) -> &'static str {
+    match stop {
+        ToolStop::BeforeRun => "not run",
+        ToolStop::DuringRun => "stopped",
+    }
+}
+
 /// An edit tool that errored for a reason other than the user's denial: it changed nothing.
 pub(super) fn failed_edit(t: &ToolCall) -> bool {
-    t.kind == ToolKind::Edit && t.is_error && !rejected(t)
+    t.kind == ToolKind::Edit && t.is_error && !rejected(t) && t.stop(true).is_none()
 }
 
 /// The first line of a failed tool's result, cut to fit a row.
@@ -262,6 +289,7 @@ mod tests {
             input: serde_json::json!({}),
             result: None,
             is_error: false,
+            stopped: None,
             started_at: None,
             finished_at: None,
             permission: Some(ToolPermission {
@@ -302,25 +330,83 @@ mod tests {
         }
     }
 
+    /// A Stop, or the end of the CLI, is no failure of the tool, and one that never ran says so.
     #[test]
-    fn stopped_tool_without_result_says_not_run() {
+    fn a_stopped_tool_says_whether_it_ran() {
+        use PermissionOutcome::{Allowed, Cancelled};
         let n = reply(NodeStatus::Error, EndReason::Cancelled);
-        let t = ToolCall {
-            files: vec![],
-            id: "t1".into(),
-            name: "Bash".into(),
-            kind: crate::fixtures::kind_of("Bash"),
-            input: serde_json::json!({"command": "sleep 5"}),
-            result: None,
-            is_error: false,
-            started_at: Some(100),
-            finished_at: None,
-            permission: None,
-            text_offset: None,
+        let (before, during) = (Some(ToolStop::BeforeRun), Some(ToolStop::DuringRun));
+        let refused = Some("The user doesn't want to proceed with this tool use.");
+        for (result, stopped, asked, says) in [
+            (refused, None, Some(Cancelled), "not run"),
+            (Some(""), during, Some(Cancelled), "not run"),
+            (Some(""), before, None, "not run"),
+            (None, None, Some(Cancelled), "not run"),
+            (Some(""), during, None, "stopped"),
+            (Some("12 passed in 0.12s"), during, Some(Allowed), "stopped"),
+            // Its CLI was killed, or died.
+            (None, None, Some(Allowed), "stopped"),
+            (None, None, None, "stopped"),
+        ] {
+            for (name, input) in [
+                (
+                    "Write",
+                    serde_json::json!({"file_path": "/p/a", "content": "a\n"}),
+                ),
+                ("Bash", serde_json::json!({"command": "pytest"})),
+            ] {
+                let t = ToolCall {
+                    name: name.into(),
+                    kind: crate::fixtures::kind_of(name),
+                    input,
+                    result: result.map(Into::into),
+                    is_error: result.is_some(),
+                    stopped,
+                    started_at: Some(100),
+                    finished_at: result.map(|_| 300),
+                    permission: asked.map(|outcome| clerse_protocol::ToolPermission {
+                        outcome,
+                        requested_at: 100,
+                        resolved_at: Some(300),
+                        message: None,
+                    }),
+                    ..Default::default()
+                };
+                let row = tool_row(&n, 0, &t, &[], 500);
+                let case = format!("{name} {result:?} {stopped:?} {asked:?}");
+                assert_eq!(row.state, ToolState::Stopped, "{case}");
+                assert_eq!(row.time.as_deref(), Some(says), "{case}");
+                assert_eq!(row.stat, stat(&[&t]), "{case}: no reason of a failure");
+            }
+        }
+    }
+
+    /// UX page: "12 passed · 3.2s". Not while it runs; a failed one says it in place of "Exit code".
+    #[test]
+    fn a_finished_test_command_says_how_the_tests_went() {
+        let n = reply(NodeStatus::Streaming, EndReason::Completed);
+        let row = |result: Option<&str>, is_error| {
+            let t = ToolCall {
+                kind: ToolKind::Command,
+                input: serde_json::json!({"command": "cargo test"}),
+                result: result.map(Into::into),
+                is_error,
+                started_at: Some(0),
+                finished_at: result.map(|r| 3200 + r.len() as i64 / 1000),
+                ..Default::default()
+            };
+            let row = tool_row(&n, 0, &t, &[], 2000);
+            (row.stat, row.time.unwrap())
         };
-        let row = tool_row(&n, 0, &t, &[], 500);
-        assert_eq!(row.state, ToolState::Stopped);
-        assert_eq!(row.time.as_deref(), Some("not run"));
+        let said = |stat: &str, time: &str| (Some(stat.to_string()), time.to_string());
+        assert_eq!(row(None, false), (None, "running 2s".into()));
+        let ok = "test result: ok. 12 passed; 0 failed; 0 ignored";
+        assert_eq!(row(Some(ok), false), said("12 passed \u{b7}", "3.2s"));
+        let bad = "Exit code 101\ntest result: FAILED. 10 passed; 2 failed; 0 ignored";
+        let counts = "2 failed, 10 passed \u{b7}";
+        assert_eq!(row(Some(bad), true), said(counts, "3.2s"));
+        let broken = "Exit code 101\nerror: could not compile";
+        assert_eq!(row(Some(broken), true), said("Exit code 101", "3.2s"));
     }
 
     /// An edit is read by its kind and its files, whatever the CLI calls the tool: one patch of
@@ -379,6 +465,7 @@ mod tests {
             input: serde_json::json!({"command": "rm -rf /tmp/x"}),
             result: Some("denied".into()),
             is_error: true,
+            stopped: None,
             started_at: None,
             finished_at: None,
             permission: Some(clerse_protocol::ToolPermission {

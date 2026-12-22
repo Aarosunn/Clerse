@@ -11,13 +11,14 @@ default:
 
 # ---- Checks ----
 
-# the four checks: fmt, clippy (-D warnings, also with the replay feature), all tests, doc tests
+# the checks: fmt, clippy (-D warnings, also with the replay feature), all tests, doc tests, gpui's own tests
 check:
     cargo fmt --check
     cargo clippy --workspace --all-targets -- -D warnings
     cargo clippy -p clerse-ui --all-targets --features replay -- -D warnings
     cargo nextest run --workspace
     cargo test --workspace --doc
+    dev/scripts/test/gpui.sh
 
 # all tests, then doc tests (args go to nextest, e.g. `just test -p clerse-daemon`)
 test *args:

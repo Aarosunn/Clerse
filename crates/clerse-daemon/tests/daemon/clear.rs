@@ -1,6 +1,6 @@
 //! `/clear` (ADR 0015) and a restore after it.
 
-use crate::harness::{Client, Env, clerse_now, setting};
+use crate::harness::{Client, Env, clerse_now, last_stdin, setting, sid_of, spawns};
 use clerse_daemon::{Config, start};
 use clerse_protocol::{Event, NodeStatus};
 use serde_json::json;
@@ -751,4 +751,167 @@ async fn a_branch_detached_by_clear_is_a_chat() {
         )
         .await;
     assert_eq!(beside["content"]["session_epoch"], 1, "{beside}");
+}
+
+/// A branch that `/clear` cut loose is a chat, and still knows what it was made from: its first
+/// message (sent now, or asked again) goes on in that session, as before the clear.
+#[tokio::test]
+async fn a_branch_cut_loose_by_clear_goes_on_with_what_it_was_made_from() {
+    async fn again(c: &mut Client, message: i64) -> (i64, serde_json::Value) {
+        let started = c.call("turn.resend", json!({"node_id": message})).await;
+        c.finished(started["assistant_node"]["id"].as_i64().unwrap())
+            .await;
+        let user = started["user_node"].clone();
+        (user["id"].as_i64().unwrap(), user)
+    }
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "first").await;
+    let at_a1 = json!({"project_id": pid, "parent_id": a1});
+    let sent = c.call("branch.create", at_a1.clone()).await["id"]
+        .as_i64()
+        .unwrap();
+    c.turn(sent, "aside").await;
+    let unsent = c.call("branch.create", at_a1).await["id"].as_i64().unwrap();
+    let resume = format!("--resume {} ", sid_of(&c.nodes(pid).await, a1));
+    c.call("chat.clear", json!({"node_id": root})).await;
+    // What the cleared chat has from now on is not theirs.
+    c.call(
+        "view.create",
+        json!({"project_id": pid, "linked_id": root,
+            "item": {"kind": "note", "title": "n", "text": "of the old chat"}}),
+    )
+    .await;
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+
+    let (second, node) = again(&mut c, sent).await;
+    assert!(last_argv(&env).contains(&resume), "{}", last_argv(&env));
+    assert_eq!(node["parent_id"], json!(null), "still a chat: {node}");
+    again(&mut c, second).await;
+    assert!(last_argv(&env).contains(&resume), "{}", last_argv(&env));
+    c.turn(unsent, "sent late").await;
+    assert!(last_argv(&env).contains(&resume), "{}", last_argv(&env));
+    assert!(!last_stdin(&env).contains("of the old chat"));
+
+    // Its own `/clear` ends that too.
+    let own = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .rfind(|n| n.parent_id == Some(unsent));
+    let own = own.unwrap().id;
+    c.call("chat.clear", json!({"node_id": unsent})).await;
+    c.turn(own, "afresh").await;
+    assert!(!last_argv(&env).contains("--resume"), "{}", last_argv(&env));
+}
+
+/// What was linked to the chat it was made from is not linked to it any more, but was said.
+#[tokio::test]
+async fn a_branch_cut_loose_by_clear_is_told_the_views_it_knew() {
+    let mut env = Env::with_resumed("allow", "gone").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let note = json!({"kind": "note", "title": "idea", "text": "try x"});
+    let note = json!({"project_id": pid, "linked_id": root, "item": note});
+    c.call("view.create", note).await;
+    let a1 = c.turn(root, "first").await;
+    let at_a1 = json!({"project_id": pid, "parent_id": a1});
+    let branch = c.call("branch.create", at_a1).await["id"].as_i64().unwrap();
+    let reply = c.turn(branch, "aside").await;
+    c.call("chat.clear", json!({"node_id": root})).await;
+    drop(c);
+    env.restart().await; // no process that still knows it
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    c.turn(reply, "go on").await;
+    let line = last_stdin(&env);
+    assert!(line.contains("Earlier conversation"), "{line}");
+    assert_eq!(line.matches("try x").count(), 1, "{line}");
+}
+
+/// Nobody did anything to the branch: its process, with all that runs in it, and its task list stay.
+#[tokio::test]
+async fn a_branch_cut_loose_by_clear_keeps_its_process_and_task_list() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "first").await;
+    let at_a1 = json!({"project_id": pid, "parent_id": a1});
+    let branch = c.call("branch.create", at_a1).await["id"].as_i64().unwrap();
+    let reply = c.turn(branch, "aside").await;
+    let (before, list) = (spawns(&env), env.task_list(0));
+    assert_eq!(env.task_list(before - 1), list);
+    c.call("chat.clear", json!({"node_id": root})).await;
+
+    c.turn(reply, "go on").await;
+    assert_eq!(spawns(&env), before, "the same process");
+    // A process of its own is told the same list.
+    let retry = c.call("turn.resend", json!({"node_id": branch})).await;
+    let retried = retry["assistant_node"]["id"].as_i64().unwrap();
+    c.finished(retried).await;
+    assert_eq!(spawns(&env), before + 1);
+    assert_eq!(env.task_list(before), list);
+
+    // The cleared chat begins another one, and so does the branch with its own `/clear`.
+    c.turn(a1, "afresh").await;
+    let cleared = env.task_list(before + 1);
+    assert_ne!(cleared, list);
+    c.call("chat.clear", json!({"node_id": retried})).await;
+    c.turn(retried, "afresh too").await;
+    let own = env.task_list(before + 2);
+    assert!(own != list && own != cleared, "{own}");
+}
+
+/// The same for a branch that had a `/clear` of its own before, while it was a branch still.
+#[tokio::test]
+async fn a_cleared_branch_cut_loose_by_clear_keeps_its_process_and_task_list() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "first").await;
+    let at_a1 = json!({"project_id": pid, "parent_id": a1});
+    let branch = c.call("branch.create", at_a1).await["id"].as_i64().unwrap();
+    let reply = c.turn(branch, "aside").await;
+    c.call("chat.clear", json!({"node_id": branch})).await;
+    let reply = c.turn(reply, "afresh").await;
+    let before = spawns(&env);
+    let list = env.task_list(before - 1);
+    c.call("chat.clear", json!({"node_id": root})).await;
+
+    c.turn(reply, "go on").await;
+    assert_eq!(spawns(&env), before, "the same process");
+    // The chat's own new list is another one.
+    c.turn(a1, "afresh too").await;
+    assert_eq!(spawns(&env), before + 1);
+    assert_ne!(env.task_list(before), list);
+}
+
+/// The same for one made at the chat's first message, with nothing above it.
+#[tokio::test]
+async fn a_branch_at_the_first_message_cut_loose_by_clear_keeps_its_process() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.turn(root, "first").await;
+    let beside = json!({"project_id": pid, "message_id": root});
+    let branch = c.call("branch.create", beside).await["id"]
+        .as_i64()
+        .unwrap();
+    let reply = c.turn(branch, "another way").await;
+    let before = spawns(&env);
+    c.call("chat.clear", json!({"node_id": root})).await;
+    let nodes = c.nodes(pid).await;
+    assert!(nodes.iter().any(|n| n.id == branch && n.is_chat()));
+    c.turn(reply, "go on").await;
+    assert_eq!(spawns(&env), before, "the same process");
+}
+
+fn last_argv(env: &Env) -> String {
+    let log = env.log();
+    let argv = log.lines().rfind(|l| l.starts_with("argv "));
+    argv.unwrap().to_owned()
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Real-claude end-to-end checks: 25 scenarios that drive `clerse-daemon` over its Unix socket against the
+Real-claude end-to-end checks: 26 scenarios that drive `clerse-daemon` over its Unix socket against the
 real `claude` (haiku by default) and assert on what the daemon stores and emits.
 
 Spends real quota, so it runs under lib/realrun.py (CLERSE_REAL=1 required; ledger lock, $50 check,
@@ -10,7 +10,7 @@ work/ (the daemon's data and the scenarios' projects), runs/<time>/ (the run: wr
 stdout), results.json.
 
 Usage:
-  CLERSE_REAL=1 python3 dev/scripts/real/checks.py              # run all 25 scenarios
+  CLERSE_REAL=1 python3 dev/scripts/real/checks.py              # run all 26 scenarios
   CLERSE_REAL=1 python3 dev/scripts/real/checks.py 1 2 3        # run specific scenario numbers
   CLERSE_REAL=1 python3 dev/scripts/real/checks.py --from 10    # run from scenario 10 onward
   CLERSE_REAL=1 python3 dev/scripts/real/checks.py --fresh      # wipe the work dir (DB, projects) first
@@ -37,7 +37,7 @@ from daemon_client import (  # noqa: E402
     DaemonHarness,
     RpcError,
     UsageLimitError,
-    check_usage_limit_text,
+    raise_on_usage_limit,
     find_binaries,
 )
 from realrun import ensure_guarded, micros, process_cost, runs_dir  # noqa: E402
@@ -120,7 +120,7 @@ class ChecksHarness(DaemonHarness):
 
 
 # ==============================================================================
-# 25 Scenarios
+# 26 Scenarios
 # ==============================================================================
 
 
@@ -1066,13 +1066,7 @@ def scenario_26_crash_recovery_mid_stream(h: DaemonHarness) -> str:
         elif etype == "node_updated":
             node = ev.get("node", {})
             if node.get("id") == asst_id and node.get("status") != "streaming":
-                content = node.get("content", {})
-                if node.get("status") == "error" and (
-                    content.get("end") == "rate_limited"
-                    or content.get("api_status") == 429
-                    or check_usage_limit_text(content.get("error"))
-                ):
-                    raise UsageLimitError(f"Rate/usage limit hit: {content.get('error')}")
+                raise_on_usage_limit(node)
                 raise AssertionError(f"turn finished before we could kill daemon mid-stream: {node}")
 
     assert saw_tool_result and post_tool_deltas >= 1, (
@@ -1146,6 +1140,68 @@ def scenario_26_crash_recovery_mid_stream(h: DaemonHarness) -> str:
     )
 
 
+def scenario_27_own_turn_while_agents_work(h: DaemonHarness) -> str:
+    """One of two background agents ends: the CLI's own turn for it is a reply of its own, and the other
+    agent works on to its answer (ADR 0009). After the last one nothing more is written."""
+    c = h.client
+    pid, _ = h.ensure_proj2()
+    root = c.call("branch.create", {"project_id": pid})["id"]
+
+    def on_req(ev: dict[str, Any]) -> None:
+        cmd = (ev.get("input") or {}).get("command", "sleep ")
+        ok = cmd.startswith("sleep ") and not set(cmd) & set(";&|<>$`")
+        c.call("permission.respond", {"request_id": ev["request_id"], "decision": "allow" if ok else "deny"})
+
+    prompt = (
+        "Start two agents in one message, each with run_in_background true. The whole task of the first: run "
+        "`sleep 10` with Bash in the foreground, then answer 42. Of the second: run `sleep 45` with Bash in the "
+        "foreground, then answer 43. After starting them, reply OK at once, without waiting."
+    )
+    first = c.call("turn.send", {"node_id": root, "prompt": prompt})["assistant_node"]["id"]
+    seen: list[dict[str, Any]] = []
+    end = time.monotonic() + 150.0
+    agents: dict[int, dict[str, Any]] = {}
+    nodes: dict[int, dict[str, Any]] = {}
+    both_over_at = None
+    at_end: dict[int, list[str]] = {}
+    while time.monotonic() < end:
+        ev = c.next_event(1.0)
+        if both_over_at and time.monotonic() > both_over_at + 5.0:
+            break  # an own turn for the last one would have come within 0.1 s
+        if ev is None:
+            continue
+        seen.append(ev)
+        if ev["event"] == "control_request":
+            on_req(ev)
+        elif ev["event"] == "agent_updated":
+            agents[ev["agent"]["id"]] = ev["agent"]
+            if len(agents) == 2 and all(a["status"] != "running" for a in agents.values()):
+                both_over_at = both_over_at or time.monotonic()
+        elif ev["event"] in ("node_created", "node_updated"):
+            n = ev["node"]
+            was = nodes.get(n["id"], {}).get("status")
+            nodes[n["id"]] = n
+            if was == "streaming" and n["status"] != "streaming":
+                at_end[n["id"]] = [a["status"] for a in agents.values()]
+    assert len(agents) == 2, f"GAVE UP: Haiku started {len(agents)} agents, not 2; run it again"
+    ends = [(a["description"], a["status"], (a.get("answer") or "")[:20]) for a in agents.values()]
+    woken = [n for n in nodes.values() if n["content"].get("woken")]
+    replies = [n for n in nodes.values() if n["parent_id"] in {w["id"] for w in woken}]
+    said = [(w["content"]["text"], w["parent_id"]) for w in woken]
+    told = [(n["status"], n["content"].get("text", "")[:60], n["content"].get("cost_usd"), at_end.get(n["id"]))
+            for n in replies]
+    assert all(a["status"] == "done" for a in agents.values()), f"an agent was ended: {ends}; own turns {said} {told}"
+    assert woken and woken[0]["parent_id"] == first, f"no visible own turn: agents {ends}, nodes {said}"
+    assert all(n["status"] == "done" for n in replies), f"{told}"
+    assert "running" in (at_end.get(replies[0]["id"]) or []), f"the other agent was over before the reply: {told}"
+    tip = replies[-1]["id"]
+    s = c.call("turn.send", {"node_id": tip, "prompt": "Which two numbers did the agents answer? Only the numbers."})
+    n, _ = c.wait_turn(s["assistant_node"]["id"])
+    text = n["content"].get("text", "")
+    assert "42" in text and "43" in text, f"it does not know both answers: {text!r}"
+    return f"agents={ends} own_turns={said} replies={told} then={text[:40]!r}"
+
+
 SCENARIOS: list[tuple[int, str, str, Callable[[DaemonHarness], str]]] = [
     (1, "send_stream", "core", scenario_01_send_stream),
     (2, "permission_allow_once", "permissions", scenario_02_permission_allow_once),
@@ -1172,6 +1228,7 @@ SCENARIOS: list[tuple[int, str, str, Callable[[DaemonHarness], str]]] = [
     (24, "attachments_text_png", "attachments", scenario_24_attachments),
     (25, "tool_call_text_offset", "ordering", scenario_25_tool_call_text_offset),
     (26, "crash_recovery_mid_stream", "persistence", scenario_26_crash_recovery_mid_stream),
+    (27, "own_turn_while_agents_work", "subagents", scenario_27_own_turn_while_agents_work),
 ]
 
 

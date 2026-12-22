@@ -55,27 +55,22 @@ use clerse_theme::tokens::SWITCHER_TOP;
 const DOUBLE_CLICK_MS: f64 = 400.;
 
 impl Workbench {
-    /// Live canvas only: a click on the crumb's chat title toggles the list; a double click
-    /// closes it and renames the chat it shows, there.
-    pub(crate) fn switcher_handler(
-        &self,
+    /// A click on the crumb's chat title toggles the list; a double click closes it and renames the
+    /// chat it shows, there.
+    pub(crate) fn switcher_clicked(
+        &mut self,
+        clicks: usize,
+        w: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<clerse_theme::components::ThreadHandler> {
-        self.live_ref()?;
-        let this = cx.entity().downgrade();
-        Some(Rc::new(move |clicks, w, cx| {
-            this.update(cx, |t, cx| {
-                // The crumb occludes the canvas press that would focus the workbench.
-                w.focus(&t.focus);
-                if clicks >= 2 {
-                    t.rename_chat(w, cx);
-                } else {
-                    t.toggle_switcher();
-                }
-                cx.notify();
-            })
-            .ok();
-        }))
+    ) {
+        // The crumb occludes the canvas press that would focus the workbench.
+        w.focus(&self.focus);
+        if clicks >= 2 {
+            self.rename_chat(w, cx);
+        } else {
+            self.toggle_switcher();
+        }
+        cx.notify();
     }
 
     /// Close the list and edit the chat's name in the crumb: the selected branch's chat's, whose
@@ -96,6 +91,7 @@ impl Workbench {
 
     fn toggle_switcher(&mut self) {
         self.switcher_at = self.now_ms();
+        self.switcher_keyed = false;
         let rows = switcher::rows(&self.scene);
         self.switcher = match self.switcher {
             Some(_) => None,
@@ -113,7 +109,7 @@ impl Workbench {
         let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
         switcher::list(
             &rows,
-            cursor.min(rows.len().saturating_sub(1)),
+            (self.switcher_keyed).then(|| cursor.min(rows.len().saturating_sub(1))),
             (c.x, c.y + SWITCHER_TOP, c.w),
             Rc::new(move |i, w, cx| {
                 a.update(cx, |t, cx| t.switcher_pick(i, w, cx)).ok();
@@ -141,7 +137,10 @@ impl Workbench {
         };
         let n = switcher::rows(&self.scene).len();
         match (key, switcher::step(cursor, n, key)) {
-            (_, Some(next)) => self.switcher = Some(next),
+            (_, Some(next)) => {
+                self.switcher = Some(next);
+                self.switcher_keyed = true;
+            }
             ("enter", _) => return self.switcher_pick(cursor, window, cx),
             _ => self.switcher = None,
         }
@@ -168,7 +167,7 @@ impl Workbench {
         if let Some(s) =
             (self.live_ref()).and_then(|l| l.sections.iter().find(|s| Some(s.id) == section))
         {
-            self.section_fit = Some((s.frame(), true));
+            self.section_fit = Some((s.footprint(), true));
         }
         cx.notify();
     }

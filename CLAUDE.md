@@ -17,7 +17,7 @@ Clerse is a canvas for Claude Code (full keyboard control is planned but deferre
 - `dev/fixtures/claude/` — sanitized real `claude` stream-json captures (2.1.332–2.1.339; what each is and how it was recorded: its `README.md`). Never hand-edit; re-record (recorder + sanitizer in `crates/clerse-daemon/tests/real/`).
 - `dev/fixtures/codex/` — recordings of the real `codex app-server` and its pinned schema (its `README.md`). Never hand-edit; re-record.
 - `dev/fixtures/tapes/` — recorded daemon socket sessions for `clerse-tape` (its `README.md`). Never hand-edit; re-record.
-- `dev/scripts/` — each header says how to run it. `test/` (free): `e2e.sh`, `ux-check.js` (checks `docs/artifact/versions/ux/index.html`), `rows.sh` (+ `rows.d/`) and `break.sh` (fake by default; `--real` spends quota). `tools/` (free): `shot.sh`, `measure.sh`, `perf.sh`, `observe.sh`. `real/` (real quota): `e2e.sh`, `checks.py`, `cost.py`; all go through `claude-capped.sh`. `runs/watchdog.sh`: overnight-run watchdog. `lib/`: shared helpers.
+- `dev/scripts/` — each header says how to run it. `test/` (free): `e2e.sh`, `ux-check.js` (checks `docs/artifact/versions/ux/index.html`), `rows.sh` (+ `rows.d/`) and `break.sh` (fake by default; `--real` spends quota), `soak.sh` (what grows over hundreds of turns). `tools/` (free): `shot.sh`, `measure.sh`, `perf.sh`, `observe.sh`. `real/` (real quota): `e2e.sh`, `checks.py`, `cost.py`; all go through `claude-capped.sh`. `runs/watchdog.sh`: overnight-run watchdog. `lib/`: shared helpers.
 - `dev/packaging/` — Arch package: `PKGBUILD`, desktop entry, install notes, icon.
 
 ## How to work with me
@@ -50,7 +50,7 @@ I'm building this to get productive with AI while understanding everything we bu
 ## Hard rules (reasoning: SPEC §10)
 - Never read, copy, log, or reuse provider auth tokens or credential files. Always spawn the official `claude` or `codex` binary.
 - Scrub child env: remove ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_*, and for Codex OPENAI_* and CODEX_* (except CODEX_HOME, which the account sets, CODEX_SQLITE_HOME and CODEX_CA_CERTIFICATE), so the user's own login is used.
-- Every tool approval goes through the permission bridge. The only exceptions are permission modes the user picks for a chat in the UI: Auto (the CLI's own classifier approves safe actions) and Bypass (`--permission-mode bypassPermissions`, no prompts; with Codex the sandbox `danger-full-access` and approval `never`). Never pass those modes, `--dangerously-skip-permissions`, or auto-allow tools otherwise.
+- Every tool approval goes through the permission bridge. The only exceptions are a chat's permission modes (ADR 0023): Auto, the default (the CLI's own classifier approves safe actions), and Bypass, only when the user picks it in the UI (`--permission-mode bypassPermissions`, no prompts; with Codex the sandbox `danger-full-access` and approval `never`). Never pass those modes, `--dangerously-skip-permissions`, or auto-allow tools otherwise.
 - Do not change a decision in SPEC §4 without adding an entry in `docs/spec/DECISIONS.md` and saying so.
 - Real `claude` usage is allowed (owner, 2026-12-07), capped at $50 from the start of the v0.2.0 run (owner, 2026-12-21; marker row in the ledger). Two test tiers:
   - Free tier, on every commit: unit + proptest on pure state, `clerse-fake-claude` fixture replay, tape-driven UI, `dev/scripts/test/e2e.sh` headless screenshots.

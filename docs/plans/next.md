@@ -1,37 +1,39 @@
 # Next
 
-What is left to build or decide, checked against the code on 2026-12-20. Owner questions are in `docs/status/UNSETTLED.md`
+What is left to build or decide beside the v0.2.0 run (`v020-run.md`), checked against the code on 2026-12-22. Owner questions are in `docs/status/UNSETTLED.md`
 and are not repeated here. Remove a line when it is done.
 
-## Before the v0.1.0 tag
-Clean-UI pass in the real app (headless screenshots), tag `v0.1.0`, push.
+## Before the v0.2.0 tag
+Redo every image in `docs/media/`, and the parts of `README.md` around them, completely before any major release (owner,
+2026-12-20; confirmed 2026-12-21: before the tag, not now). All six date from 2026-12-04, before the redesign: the
+screenshot still shows the removed Section and Tidy buttons, the Parked and Context columns and Read mode. Then the
+version number, tag, push.
 
-Redo `README.md` and every image in `docs/media/` completely before any major release (owner, 2026-12-20). All six
-images date from 2026-12-04, before the redesign: the screenshot still shows the removed Section and Tidy buttons,
-the Parked and Context columns and Read mode.
-Confirmed 2026-12-21: do all of it before the tag, not now. `dev/packaging/clerse.desktop` still says "Keyboard-driven"; fix it in the same pass.
+In the commit that is tagged, freeze the schema: in `crates/clerse-daemon/src/data/store/shape.rs` set `RELEASED` from
+`[None]` to `[Some(0)]`, run `cargo test -p clerse-daemon a_released_migration`, and put in the number it names. From then
+on `0001_v0.2.0.sql` is never edited, a change of the schema is a new migration; each later release does the same for its
+new ones.
 
 Cuts: C1 (left hover radial) and C6 (btw history with turn-into-branch and pin) stay, owner 2026-12-05 and 2026-12-07.
 C7 (a btw's tick on the chat's task list) stays too, owner 2026-12-05; what the Plan card does with a btw's other task
 changes is open in `docs/status/UNSETTLED.md`. A cut goes out of code, protocol and
 `PROTOCOL.md` together with one ADR, after a tag.
 
-Decided, not built (owner, 2026-12-21; ADR 0023): two permission modes, Auto (default) and Bypass. Ask and Plan (and `/plan`, `ctrl-l`) are removed; the artifact's pill already has no Ask and still shows Plan and `/plan`. The ADR lists what to remove. Not checked: that Auto works on every account and model.
+Not checked: that Auto, the default mode (ADR 0023), works on every account and model.
 
-Owner, 2026-12-21: the next port batch includes the new subagents design (`docs/artifact/preview/previews.html:890`), as drawn: a chip in the chat's header (red when an agent is stuck or needs you), a list on the left, and a clicked agent opens as its own read-only window beside the chat. Artifact first, then the app. The message box to an agent needs its own research first (how a message reaches a running agent is open).
+The message box to an agent needs its own research first: how a message reaches a running agent is open.
 
 Open items:
-- Driver seam: no `Driver` trait exists; `drivers/claude/` is the only driver. Add the trait now, or with the second
-  agent (smaller diff now)? Spec §9 says with the second driver.
-- Idle `claude -p` processes: the owner chose 1 hour unused and a 4 GB budget (2026-12-05, held); the code has 10 minutes
-  and at most 3 (`crates/clerse-daemon/src/execution/pool.rs:27`). The cache after a fork: unchecked.
-- Idea, untested (owner, 2026-12-21): keep one bare `claude -p` per model and effort (system prompt, tools, CLAUDE.md, nothing else) and fork each new agent or branch from it with `--resume --fork-session`, so it starts on a cache read (0.1x) instead of writing about 25k tokens (1.25x). It needs an identical start of prompt (same model, effort, tools list, folder; ADR 0010) and a live cache: 5 minutes by default, refreshed on each use, or the 1-hour option at 2x write cost. Test (real tier, Haiku, ledger row): fork twice from one base, compare `cache_read` and `cache_creation` on the second. Also answers "the cache after a fork: unchecked" below.
-- `/compact` is pass-through. No fixture has a `compact_boundary`; record one first (real run, ledger row).
+- Idle `claude -p` processes: the owner chose 1 hour unused and a 4 GB budget (2026-12-05), row P11c of the run; until it is
+  merged the code has 10 minutes and at most 3 (`DEFAULT_IDLE_SECS`, `DEFAULT_MAX_LIVE` in
+  `crates/clerse-daemon/src/execution/pool.rs`). The cache after a fork: unchecked.
+- Idea, untested (owner, 2026-12-21): keep one bare `claude -p` per model and effort (system prompt, tools, CLAUDE.md, nothing else) and fork each new agent or branch from it with `--resume --fork-session`, so it starts on a cache read (0.1x) instead of writing about 25k tokens (1.25x). It needs an identical start of prompt (same model, effort, tools list, folder; ADR 0010) and a live cache: 5 minutes by default, refreshed on each use, or the 1-hour option at 2x write cost. Test (real tier, Haiku, ledger row): fork twice from one base, compare `cache_read` and `cache_creation` on the second. Also answers "the cache after a fork: unchecked" above.
+- `/compact` goes to Claude as text (Codex has a call for it). No fixture has a `compact_boundary`; record one first (real run, ledger row).
 - The cache cue ("Next message re-reads the chat") shows after a model or effort pick. Does an effort change really
   lose the cache? Untested.
 - Owner's UI gripe about moving chat and Views windows: deferred.
 - Idea, not decided (owner, 2026-12-21): make Bash tool calls easy to read and follow. Today the tool row shows only the first line of
-  the command (`crates/clerse-ui/src/derive/items.rs:409`) and ignores the `description` Claude sends with every Bash call.
+  the command and ignores the `description` Claude sends with every Bash call (the permission card shows it).
   Plan: (1) show that description as the headline, the command beneath it; (2) format the command with the `tree-sitter-bash`
   crate (Rust, tolerates half-written commands): one step per line for `|`, `&&`, `;`, command name emphasized, flags dim,
   long heredocs folded to "heredoc, N lines" and opened on click; colours from `hub/live/shell.rs`. A pure function in
@@ -55,58 +57,15 @@ Haiku runs (ledger rows `dirtest*`; scripts not kept). Cwd = Clerse folder plus 
   default); the repo's `permissions.allow` is dropped until the workspace is trusted (trusted case untested).
 - Agents: `meta` is a normal chat with its own prompt, cwd `~/.clerse/meta/`, acting only through core actions (decided
   2026-12-07); `clersedev` is a normal project on the Clerse source repo. Developing Clerse in Clerse needs a stable
-  installed copy outside the repo; old daemon survives a rebuild (v0.2.0 d).
+  installed copy outside the repo.
 - Untested: `claudeMdExcludes` to ignore a repo's `CLAUDE.md`; a trusted workspace.
 
-## Known gaps in the app
-- A written deny reason is shown live ("denied with a reply", `you: "text"`) but not stored with the tool call, so after
-  a restart it reads "denied" (`crates/clerse-ui/src/derive/items.rs` `rejection_stat`, reasons held in memory in
-  `state/daemon.rs`). Fix: store the reason in `ToolPermission` (protocol change).
-
-## v0.2.0
-Owner decisions of 2026-12-10, in this order. (e), the `clerse` entrypoint label, is done.
-
-**(a) Back up the database before a migration.** Not built. When `PRAGMA user_version` is below
-`MIGRATIONS.len()` (`crates/clerse-daemon/src/data/store.rs`), copy `clerse.db` first with the SQLite online backup (so
-`-wal` content is in it) to `clerse.db.v<old user_version>.bak`, then migrate. Nothing to migrate: no copy. A failed copy
-stops the start with a clear error.
-- Test: a DB made with `MIGRATIONS[..n]` opened by the full daemon leaves a backup with `user_version` n and the same
-  rows; an up-to-date DB makes no backup; an unwritable folder fails the start and leaves the DB at n.
-
-**(b) Refuse a database newer than the daemon.** Not built: `migrate` skips everything when `user_version` is larger
-than `MIGRATIONS.len()`, and the old daemon runs on an unknown schema. Instead refuse to open, exit, and have the app
-say "this data was upgraded by a newer Clerse (schema N, this version knows M); install that version or restore your
-copy". How the message reaches the app (an error on the socket, or the app reading the exit) is part of the design; a
-protocol change if needed.
-- Test: `user_version = MIGRATIONS.len() + 1` fails to open with that error and leaves the file unchanged; a fake-claude
-  end-to-end run with such a DB shows the message in a headless screenshot.
-
-**(c) A repo's own `.claude/settings.json`: owner still chooses.** Under `claude -p` its hooks run with no permission
-card (real test 2026-12-10). `--setting-sources user` stops them. Option 1: ask once per folder, "yes" remembered,
-"no" runs with `--setting-sources user`. Option 2: always pass `--setting-sources user`.
-Checked 2026-12-21 (real Haiku run, ledger row): under `--setting-sources user` the project's `CLAUDE.md` does NOT reach
-Claude and the repo's hooks do not run; `--settings <file>` hooks and `--append-system-prompt-file` text do work. So
-option 2 silently drops the project's instructions and needs that flag (or `--add-dir` with
-`CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`) to bring them back. It loads under `project`, `user,project`,
-`project,local` and the default (real runs 2026-11-30).
-- Test: one real Haiku run per setting (ledger row) with a marker in a scratch repo's `CLAUDE.md` and a marker hook in
-  its `.claude/settings.json`; record which markers appear and keep the captures as fixtures. Then fake-claude driver
-  tests that the chosen flags are on the command line (option 1: the answer is stored per folder and asked once).
-
-**(d) The app does not notice an old daemon after an update.** Not built: no version call; the daemon stops only on
-SIGINT/SIGTERM, so after a package update the old one keeps running (`pkill -x clerse-daemon`). Add a version call (or
-the version in the first response); on a mismatch the app asks the old daemon to stop, or tells the user how, and starts
-the new one. Protocol change: type, test, `PROTOCOL.md`, owner review.
-- Test: a socket test that the call returns `CARGO_PKG_VERSION`; a UI client test with a fake daemon answering an
-  older version: the app shows the mismatch and does not keep working against it.
-
-**(e) Entrypoint label.** Done; the why is in the comment on `ENTRYPOINT` in
-`crates/clerse-daemon/src/drivers/claude/command.rs`, the README and SPEC §10. Open, not blocking: ask on claude-code
-issue #107106 whether a `clerse` label is fine.
-
-**Follow-up (from review).** `delete_transcript_in` in `crates/clerse-daemon/src/features/clear.rs` checks, then
-unlinks by path: a theoretical TOCTOU window if `<root>/<key>` is swapped in between. Replace with `unlinkat` relative to
-an opened dir fd (`O_NOFOLLOW | O_DIRECTORY`) once a safe wrapper (`rustix` or `nix`) is adopted.
+## Small open points
+- Not blocking: ask on claude-code issue #107106 whether the `clerse` entrypoint label is fine (why it is there: `ENTRYPOINT` in
+  `crates/clerse-daemon/src/drivers/claude/command.rs`, SPEC §10).
+- `delete_transcript_in` in `crates/clerse-daemon/src/features/clear.rs` checks, then
+  unlinks by path: a theoretical TOCTOU window if `<root>/<key>` is swapped in between. Replace with `unlinkat` relative to
+  an opened dir fd (`O_NOFOLLOW | O_DIRECTORY`) once a safe wrapper (`rustix` or `nix`) is adopted.
 
 ## Primer, the figure engine (later)
 Owner, 2026-12-21: a future Rust engine for live figures in the chat, named Primer (crate `clerse-primer`); one drawing is a

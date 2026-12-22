@@ -221,6 +221,7 @@ pub(super) fn daemon_state(live: &Live) -> (&'static str, &'static str) {
         _ if live.connected => ("Daemon running", "Running"),
         None | Some(NoDaemon::Down(_)) => ("Daemon stopped", "Stopped"),
         Some(NoDaemon::Starting(_)) => ("Daemon starting", "Starting"),
+        Some(NoDaemon::PutAside(_)) => ("Daemon running", "Running"),
         // One runs, but this window does not go on with it.
         Some(_) => ("Other version runs", "Other version runs"),
     }
@@ -236,7 +237,7 @@ pub(super) fn daemon_counts(cx: &Ctx) -> String {
         .filter(|p| p.state.is_active())
         .count();
     let chats: usize = cx.all.iter().map(Ws::chat_count).sum();
-    format!("{}, {}", canvases(active), plural(chats, "chat"))
+    format!("{}, {}", canvases(active), plural(chats, "chat", "chats"))
 }
 
 /// "3 canvases", "1 canvas".

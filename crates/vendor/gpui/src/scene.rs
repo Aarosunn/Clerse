@@ -39,6 +39,8 @@ pub(crate) struct Primitives {
 pub(crate) struct Scene {
     primitive_bounds: BoundsTree<ScaledPixels>,
     layer_stack: Vec<DrawOrder>,
+    /// What is painted now goes into a place that was kept for it.
+    in_reserved: bool,
     /// What was painted into this scene itself; empty once it is finished.
     painted: Primitives,
     layers: Vec<SceneLayer>,
@@ -46,6 +48,8 @@ pub(crate) struct Scene {
     pub(crate) drawn: Primitives,
     /// What the visible part of everything in the scene covers.
     reach: Option<Bounds<ScaledPixels>>,
+    /// The same with the blur of the shadows, which their bounds leave out.
+    blurred_reach: Option<Bounds<ScaledPixels>>,
     /// Set by `finish_layer`.
     runs: Runs,
     buffers: MergeBuffers,
@@ -70,6 +74,19 @@ impl Primitives {
         self.monochrome_sprites.clear();
         self.polychrome_sprites.clear();
         self.surfaces.clear();
+    }
+
+    /// Moves everything out of `other` to the end of these lists.
+    fn append(&mut self, other: &mut Primitives) {
+        self.shadows.append(&mut other.shadows);
+        self.quads.append(&mut other.quads);
+        self.paths.append(&mut other.paths);
+        self.underlines.append(&mut other.underlines);
+        self.monochrome_sprites
+            .append(&mut other.monochrome_sprites);
+        self.polychrome_sprites
+            .append(&mut other.polychrome_sprites);
+        self.surfaces.append(&mut other.surfaces);
     }
 
     fn sort(&mut self) {
@@ -98,7 +115,8 @@ impl Scene {
         self.buffers.recycle(&mut self.drawn.paths);
         self.drawn.clear();
         self.reach = None;
-        self.runs = Runs::default();
+        self.blurred_reach = None;
+        self.runs.clear();
     }
 
     /// Primitives in the finished scene.
@@ -169,20 +187,35 @@ impl Scene {
     }
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
-        let order = self.primitive_bounds.insert(bounds);
+        // A place that was kept is one order: another would lie over what was painted since.
+        let order = match self.layer_stack.last() {
+            Some(kept) if self.in_reserved => *kept,
+            _ => self.primitive_bounds.insert(bounds),
+        };
         self.layer_stack.push(order);
     }
 
     /// Keeps a place in the drawing order for what will be painted within `bounds` later.
     pub fn reserve(&mut self, bounds: Bounds<ScaledPixels>) -> DrawOrder {
-        self.reach = Some(self.reach.map_or(bounds, |reach| reach.union(&bounds)));
+        self.add_reach(bounds, bounds);
         (self.layer_stack.last().copied())
             .unwrap_or_else(|| self.primitive_bounds.insert(bounds))
     }
 
-    /// Paints into a place that was kept, until [`Self::pop_layer`].
+    /// Paints into a place that was kept, until [`Self::pop_reserved`].
     pub fn push_reserved(&mut self, order: DrawOrder) {
         self.layer_stack.push(order);
+        self.in_reserved = true;
+    }
+
+    pub fn pop_reserved(&mut self) {
+        self.layer_stack.pop();
+        self.in_reserved = false;
+    }
+
+    /// Takes over what was painted into places of this scene in `other`.
+    pub fn take_painted(&mut self, other: &mut Scene) {
+        self.painted.append(&mut other.painted);
     }
 
     pub fn pop_layer(&mut self) {
@@ -199,10 +232,11 @@ impl Scene {
             return;
         }
 
-        self.reach = Some(
-            self.reach
-                .map_or(clipped_bounds, |reach| reach.union(&clipped_bounds)),
-        );
+        let blurred = match &primitive {
+            Primitive::Shadow(shadow) => shadow.drawn_area(),
+            _ => clipped_bounds,
+        };
+        self.add_reach(clipped_bounds, blurred);
         let order = self
             .layer_stack
             .last()
@@ -232,6 +266,14 @@ impl Scene {
         }
     }
 
+    fn add_reach(&mut self, bounds: Bounds<ScaledPixels>, blurred: Bounds<ScaledPixels>) {
+        let with = |reach: Option<Bounds<ScaledPixels>>, more| {
+            Some(reach.map_or(more, |reach| reach.union(&more)))
+        };
+        self.reach = with(self.reach, bounds);
+        self.blurred_reach = with(self.blurred_reach, blurred);
+    }
+
     /// Puts everything painted and every layer into `drawn`, in drawing order.
     pub fn finish(&mut self) {
         self.painted.sort();
@@ -241,8 +283,8 @@ impl Scene {
     /// Finishes a scene that will be placed in others with [`Self::insert_layer`].
     pub fn finish_layer(&mut self) {
         self.finish();
-        self.layers = Vec::new();
-        self.runs = Runs::of(&self.drawn);
+        self.layers.clear();
+        self.runs.read(&self.drawn);
     }
 
     #[cfg_attr(
@@ -599,6 +641,13 @@ pub(crate) struct Shadow {
     pub color: Hsla,
 }
 
+impl Shadow {
+    /// Where the shaders draw it (`vs_shadow`): its bounds and the blur around them.
+    fn drawn_area(&self) -> Bounds<ScaledPixels> {
+        (self.bounds.dilate(self.blur_radius * 3.)).intersect(&self.content_mask.bounds)
+    }
+}
+
 impl From<Shadow> for Primitive {
     fn from(shadow: Shadow) -> Self {
         Primitive::Shadow(shadow)
@@ -820,6 +869,19 @@ impl Path<Pixels> {
         path
     }
 
+    /// Clerse: the same path `factor` times as large about (0, 0), for a shape of straight lines
+    /// that is cut once and painted in many sizes. A curve would show the corners of its cut.
+    pub fn resized(&self, factor: f32) -> Self {
+        let mut path = self.clone();
+        path.bounds = path.bounds.map(|v| v * factor);
+        path.start = path.start * factor;
+        path.current = path.current * factor;
+        for vertex in &mut path.vertices {
+            vertex.xy_position = vertex.xy_position * factor;
+        }
+        path
+    }
+
     /// Scale this path by the given factor.
     pub fn scale(&self, factor: f32) -> Path<ScaledPixels> {
         Path {
@@ -924,6 +986,32 @@ where
     }
 }
 
+impl Path<ScaledPixels> {
+    /// Clerse: every pixel the path may colour. A pixel counts by its middle, so the soft pixels at
+    /// an edge are lost where a path is cut at its own bounds; the mask cuts as it does elsewhere.
+    pub(crate) fn drawn_area(&self) -> Bounds<ScaledPixels> {
+        let corner = self.bounds.bottom_right();
+        let from = self.bounds.origin.map(|v| v.floor());
+        let whole = Bounds::from_corners(from, corner.map(|v| v.ceil()));
+        whole.intersect(&self.content_mask.bounds)
+    }
+}
+
+/// Clerse: areas that hold all of `paths`, which were painted into one picture, and do not overlap:
+/// a pixel copied twice from there would show a see-through path twice as strong.
+pub(crate) fn copied_areas(paths: &[Path<ScaledPixels>]) -> Vec<Bounds<ScaledPixels>> {
+    let mut areas: Vec<Bounds<ScaledPixels>> = Vec::with_capacity(paths.len());
+    for path in paths {
+        let mut area = path.drawn_area();
+        // What it joins with may reach over others.
+        while let Some(i) = areas.iter().position(|other| other.intersects(&area)) {
+            area = area.union(&areas.swap_remove(i));
+        }
+        areas.push(area);
+    }
+    areas
+}
+
 impl From<Path<ScaledPixels>> for Primitive {
     fn from(path: Path<ScaledPixels>) -> Self {
         Primitive::Path(path)
@@ -945,5 +1033,46 @@ impl PathVertex<Pixels> {
             st_position: self.st_position,
             content_mask: self.content_mask.scale(factor),
         }
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+    use crate::{ScaledPixels as Px, size};
+
+    fn path(x: f32, y: f32, w: f32, h: f32, clip: f32) -> Path<Px> {
+        let mut path = Path::new(point(crate::px(0.), crate::px(0.))).scale(1.);
+        path.bounds = Bounds::new(point(Px(x), Px(y)), size(Px(w), Px(h)));
+        path.content_mask.bounds = Bounds::new(point(Px(0.), Px(0.)), size(Px(clip), Px(clip)));
+        path
+    }
+
+    #[test]
+    fn a_path_reaches_to_whole_pixels_but_not_over_its_mask() {
+        let area = |p: Path<Px>| {
+            let (at, to) = (p.drawn_area().origin, p.drawn_area().bottom_right());
+            [at.x.0, at.y.0, to.x.0, to.y.0]
+        };
+        assert_eq!(area(path(2.3, 4., 5.3, 2., 100.)), [2., 4., 8., 6.]);
+        assert_eq!(area(path(2.3, 4.6, 5.3, 2., 7.5)), [2., 4., 7.5, 7.]);
+    }
+
+    #[test]
+    fn no_pixel_is_copied_twice() {
+        // Two that share a pixel column once rounded, one that only their union meets, one apart.
+        let paths = [
+            path(0.2, 0., 4.2, 10., 100.),
+            path(3., 12., 3., 3., 100.),
+            path(4.6, 0., 4., 14., 100.),
+            path(20., 20., 5., 5., 100.),
+        ];
+        let areas = copied_areas(&paths);
+        assert_eq!(areas.len(), 2);
+        for path in &paths {
+            let area = path.drawn_area();
+            assert!(areas.iter().any(|a| area.is_contained_within(a)));
+        }
+        assert!(!areas[0].intersects(&areas[1]));
     }
 }

@@ -9,12 +9,21 @@ use gpui::{Context, KeyDownEvent, Window};
 use super::slash::{self, Native, Outcome};
 use crate::app::picker::Own;
 use crate::app::ui_state::{AttachRow, Hit, Menu, UiAction, popover_key};
-use crate::app::workbench::{Source, Workbench};
+use crate::app::workbench::Workbench;
 use crate::canvas::scene::{Body, Composer, WinId};
 use crate::state::{Mode, View};
 
 /// Shown in the composer after a model change until the next send (M63, artifact `#demo-cue`).
 pub const CACHE_RESET_CUE: &str = "Next message re-reads the chat (cache reset)";
+
+/// The permission mode the pill of window `win` shows: its chat's, or in an empty project the one
+/// its first chat will get.
+fn mode_in(l: &crate::chat::live::Live, win: WinId) -> Option<clerse_protocol::PermissionMode> {
+    match l.daemon_window.get(&win) {
+        Some(dw) => Some(l.model.permission_mode(dw.head)),
+        None => (win == crate::derive::EMPTY_WIN).then(|| l.model.first_mode()),
+    }
+}
 
 /// Maximum prompts kept in a chat's Up/Down [`SentHistory`] (matches `NoteBuffer::HISTORY`).
 pub const MAX_SENT_HISTORY: usize = 200;
@@ -147,10 +156,11 @@ impl Workbench {
             Menu::Context => Hit::Context,
         };
         let a = self.controls.hit(h, win, own);
-        if m == Menu::Context {
-            self.fetch_context(win);
-        }
         self.ui_action(a, window, cx);
+        if self.controls.open == Some((Menu::Attach, win)) {
+            // The keys opened it: they start on its first row.
+            self.ui_action(UiAction::Move(1), window, cx);
+        }
     }
 
     /// `/clear` on the empty project's "New chat": there is no window to clear until its first
@@ -454,17 +464,23 @@ impl Workbench {
     /// Ask the daemon (`chat.set_mode`, named by the shown chain's tip: the daemon resolves the
     /// window) for the mode after the stored one of window `win`'s daemon window.
     /// Nothing changes here: the pill shows the new mode when the daemon's answer and its
-    /// `chat_mode_updated` event arrive.
+    /// `chat_mode_updated` event arrive. An empty project's window has no daemon window yet: its
+    /// mode is kept here for the first chat.
     pub(crate) fn step_mode(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
         let bypass = self.has_bypass(win);
         self.with_live(window, cx, |l| {
-            if let Some(&dw) = l.daemon_window.get(&win)
-                && let Some(mode) = super::mode::next(l.model.permission_mode(dw.head), bypass)
-            {
-                l.send_all(vec![Call::ChatSetMode {
-                    node_id: dw.tip,
-                    mode,
-                }]);
+            let Some(mode) = mode_in(l, win).and_then(|m| super::mode::next(m, bypass)) else {
+                return;
+            };
+            match l.daemon_window.get(&win) {
+                Some(dw) => {
+                    let set = l.model.pick_mode(dw.tip, mode);
+                    l.send_all(set);
+                }
+                None => {
+                    l.model.set_first_mode(mode);
+                    l.dirty = true;
+                }
             }
         });
     }
@@ -473,31 +489,9 @@ impl Workbench {
     /// goes to Auto now, before its next turn.
     fn leave_bypass(&mut self, line: WinId, window: &mut Window, cx: &mut Context<Self>) {
         let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
-        let mode = self
-            .live_ref()
-            .and_then(|l| Some(l.model.permission_mode(l.daemon_window.get(&win)?.head)));
+        let mode = self.live_ref().and_then(|l| mode_in(l, win));
         if mode == Some(clerse_protocol::PermissionMode::Bypass) && !self.has_bypass(win) {
             self.step_mode(win, window, cx);
-        }
-    }
-
-    /// Opening the context panel: if the daemon's snapshot for this thread's last finished reply
-    /// is not here yet (older than this session), ask for it.
-    pub(crate) fn fetch_context(&mut self, win: WinId) {
-        let Source::Live(l) = &mut self.source else {
-            return;
-        };
-        let win = l.win_of_line(win);
-        let last = (l.model.nodes.iter())
-            .filter(|n| n.status == clerse_protocol::NodeStatus::Done)
-            .filter(|n| n.role == clerse_protocol::Role::Assistant)
-            .filter(|n| l.win_of_node.get(&n.id) == Some(&win) && !l.hidden.contains(&n.id))
-            .map(|n| n.id)
-            .max();
-        if let Some(node_id) = last
-            && !l.model.context.contains_key(&node_id)
-        {
-            l.send_all(vec![clerse_protocol::Call::ContextUsage { node_id }]);
         }
     }
 

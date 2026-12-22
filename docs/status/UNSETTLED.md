@@ -3,8 +3,8 @@ Checked against the code and headless runs on 2026-12-21. Remove a line when it 
 The owner answers these in the Tour (Clerse Artifact > Workhub > Tour, data in `docs/artifact/tour/items.js`). "tour: <id>" names
 the item there; "Copy my answers" gives the same ids back. An answered item: act on it, then remove it here and there.
 
-## Before v0.1.0
-- (decided 2026-12-21: all of it before the tag, not now; in `docs/plans/next.md`) README and `docs/media/` redo, and the desktop entry's "Keyboard-driven". (tour: readme)
+## Before v0.2.0
+- (decided 2026-12-21: before the release, not now; in `docs/plans/next.md`) The pictures in `docs/media/` and the README around them. (tour: readme)
 - (deferred 2026-12-21: owner wants architectural changes first, then testing) One real task by the owner on a real display. (tour: real-task)
 - (deferred 2026-12-21: depends on a later architecture change) Side question (btw): read-only tools and the user's own allow rules run unseen; only the CLI's deny stops writes. Sign off? `docs/spec/DECISIONS.md` (ADR 0007) (tour: btw-tools)
 
@@ -17,29 +17,27 @@ the item there; "Copy my answers" gives the same ids back. An answered item: act
 - Folder picker: yazi in `$TERMINAL`, and the portal dialog. `crates/clerse-ui/src/hub/picker.rs` (tour: folder)
 
 ## App decisions
-- A btw can tick (kept, owner 2026-12-05), create, rename or delete tasks on the chat's real list; only ticks reach the Plan card. Mirror the rest, or leave? `crates/clerse-daemon/src/features/plan.rs:94` (tour: btw-tasks)
-- Any program running as you can set `global/claude_bin` over the socket. Accept or lock? `crates/clerse-daemon/src/communication/socket.rs:775` (tour: claude-switch)
-- Hub answers wait 5 s so `u` can undo; quitting inside it drops them. Keep, or send at once? `crates/clerse-ui/src/hub/live/mod.rs:376` (tour: hub-undo)
+- A btw can tick (kept, owner 2026-12-05), create, rename or delete tasks on the chat's real list; only ticks reach the Plan card. Mirror the rest, or leave? `crates/clerse-daemon/src/features/plan.rs` (tour: btw-tasks)
+- Any program running as you can set `global/claude_bin` over the socket. Accept or lock? `crates/clerse-daemon/src/communication/socket.rs` (tour: claude-switch)
+- Hub answers wait 5 s so `u` can undo; quitting inside it drops them. Keep, or send at once? `HOLD_TICKS` in `crates/clerse-ui/src/hub/live/mod.rs` (tour: hub-undo)
 - App-only texts, about 60 in the chat and 100 in Hub, Settings, btw and Views: which stay? `git show 8864c540:docs/status/app-only-text.md`, `app-only-text-hub.md` (tour: status-text)
-- `/co` + Enter picks a `code...` skill before `/context`: skills are listed first. Change? `crates/clerse-ui/src/chat/slash.rs:224` (tour: slash-match)
+- `/co` + Enter picks a `code...` skill before `/context`: skills are listed first. Change? `rank` in `crates/clerse-ui/src/chat/slash.rs` (tour: slash-match)
 - The logo does not show in the dev app (owner, 2026-12-21; the artifact is fine). Not reproduced: the rail, Hub, splash, empty-chat and working marks all draw headless on the same build (2026-12-21 01:57), Intel GPU, scale 1.5, motion on. While Claude works only the cream eye shows, as designed. Needed: which logo, on which screen. (tour: logo-app)
 
 ## Artifact decisions
 None open.
 
 ## Later
-- Six app / page differences (tour: small-diffs): question card countdown and "decline"; full path on the edit card; two-finger scroll pans bare canvas; delete button on branch windows; left fan shut in full screen (`crates/clerse-ui/src/popups/radial.rs:5`); a dragged section keeps 140 px on screen, the page has no limit (`crates/clerse-ui/src/canvas/drag.rs:46`).
+- Six app / page differences (tour: small-diffs): question card countdown and "decline"; full path on the edit card; two-finger scroll pans bare canvas; delete button on branch windows; left fan shut in full screen (`crates/clerse-ui/src/popups/radial.rs`); a dragged section keeps 140 px on screen, the page has no limit (`REACH_X` in `crates/clerse-ui/src/canvas/drag.rs`).
 - One live text box (ADR 0004), or a full composer in every window (page)? (tour: live-boxes)
 - Reply font: Geist 14 now, or the page's serif 16.5? (tour: reply-font)
 - Icon column beside replies (59 px lane): keep or remove? (tour: icon-lane)
 - Working mark brick and cream (page), or grey? (tour: work-mark)
 - Hub size at display scale 1.5 matches the page: keep, or add a UI scale setting? (tour: hub-size)
 - Italic code comments need an italic mono font: bundle one, or leave? (tour: code-italic)
-- Keep the 3 MB gpui copy (pinch zoom), or drop it and lose pinch? (tour: gpui-copy)
-- Keyboard, when that work starts: with two permission cards `y` answers only the oldest, which one should it be? `crates/clerse-ui/src/state/keys.rs:414`. A key for New chat? `ctrl-n` is add-project, `keys.rs:340` (tour: keys)
+- Keyboard, when that work starts: with two permission cards `y` answers only the oldest, which one should it be? `crates/clerse-ui/src/state/keys.rs`. A key for New chat? `ctrl-n` is add-project, same file (tour: keys)
 - Approve ADR 0001 and ADR 0002, and read `docs/spec/PROTOCOL.md` once (it grew without your review)? (tour: founding)
-- A repo's own `.claude/settings.json` hooks: `docs/plans/next.md` v0.2.0 (c). (tour: repo-hooks)
-- 144 `refs/port-safe/*` refs and 4 `archive/*` tags: delete or keep? (tour: old-refs)
+- The `refs/port-safe/*` refs (`git for-each-ref refs/port-safe | wc -l`) and 4 `archive/*` tags: delete or keep? (tour: old-refs)
 - Nine older previews: remove the ones already built? `docs/artifact/preview/previews.html` (tour: old-previews)
 - `ux-check.js` 104/107 at 1600x1000: Views tab tail gap 42 px (wanted about 16); message actions and version switcher time out, maybe a stale check. (tour: ux-checks)
 

@@ -54,7 +54,7 @@ C29	Double-click a gutter or edge restores the default layout; undo "default sec
 C30	Dragging the section title moves the whole section; undo "move section".
 C31	Sections push each other as whole boxes (gap 80).
 C32	A section has no fold (removed in v0.2.0, ADR 0028).
-C33	Section size, main width, tree, folds, Views name and flip come back after restart.
+C33	Section size, own widths, both split trees, Views windows and their names come back after restart.
 C34	Dragging a branch tile by its header (6 px, 2+ tiles) shows a see-through brick landing box on the nearest edge; onto the chat means first to its right; drop glides 0.26 s; undo "move a tile".
 C35	The main chat stays top left: dragging its tab moves the whole section.
 C36	Outside a section, a branch opens at its parent's bottom-right corner (24/22 offsets) and nudges off siblings.
@@ -134,7 +134,7 @@ M71	Unsent drafts are kept per chat.
 M72	/clear: messages fade and lift 260 ms (18 ms stagger), lines retract 700 ms, composer moves 600 ms.
 M73	Typed text never answers a permission card: the composer keeps the keyboard after a send, and an Enter in the card's first 0.6 s goes to the composer.
 V1	Each View is its own card holding one item; same kind+title reuses; a newer edit of a file replaces its diff.
-V2	One Views window per chat, a section column, header "name · n" with + and fold.
+V2	A Views window of a chat, a tile of its section, header "name · n" with + and minimise.
 V3	Cards tile inside the Views window (min 170x120, gap 8; a new card splits the largest along its longer side, side by side if w >= h*1.15).
 V4	Views window + menu: Note, Image, File.
 V5	Minimise the Views window (undoable, persisted).
@@ -199,7 +199,7 @@ S31	Settings sections Daemon, Permissions, Usage, Cost; no Appearance; l/Enter i
 S32	Daemon page rows Status, Canvases and chats, Socket, Data.
 S33	Permissions page: timeout slider 10-120 step 5 (h/l), timeout action.
 S34	Always-allowed list, d d removes with toast "X in Y asks again. u undoes", note "Covers the whole tool in that canvas."
-S35	Usage page per provider with "updated N ago", bars, foldable groups (j k, Enter, h l); empty "No report yet. Usage appears after your first chat."
+S35	Usage page per provider with "updated N ago", bars, foldable groups (j k, Enter, h l); empty "No report yet."
 S36	Cost page: 30-day total, per harness bars, three token tiles, stacked daily chart, hover tooltip.
 S37	"Where it went" toggles Canvas / Section / Model (c), top 5 + Other; empty "No cost yet..."
 S38	Settings ? sheet.

@@ -45,6 +45,9 @@ pub const GAP: f64 = 14.;
 pub const PAD: f64 = 14.;
 /// Above the tiles, under the section's top edge (`THEAD`).
 pub const HEAD: f64 = 12.;
+/// The same round a chat [`alone`] (UX page `fitSection`: `m = 28`, and 22 more above).
+const ALONE_PAD: f64 = 28.;
+const ALONE_HEAD: f64 = 50.;
 /// The folder tab every tile starts with (`T_CTAB`).
 pub const TAB: f64 = clerse_theme::tokens::TILE_TAB as f64;
 /// A chat, a branch and an agents window are at least this wide (`T_CHAT_MIN`) and tall
@@ -382,14 +385,8 @@ fn join(tree: Option<TileTree<SectionTile>>, t: SectionTile) -> TileTree<Section
 /// A layout whose trees cannot be drawn (the chat not on top of its column, a tile twice) starts
 /// from the chat alone.
 fn sound(s: &mut SectionLayout) {
-    fn chat_on_top(n: &TileTree<SectionTile>) -> bool {
-        match n {
-            TileTree::Leaf(t) => *t == SectionTile::Chat,
-            TileTree::Split(s) => s.dir == SplitDir::Column && chat_on_top(&s.a),
-        }
-    }
     let all = leaves(s);
-    if !chat_on_top(&s.col) || all.iter().collect::<HashSet<_>>().len() != all.len() {
+    if !s.col.chat_on_top() || all.iter().collect::<HashSet<_>>().len() != all.len() {
         s.col = TileTree::Leaf(SectionTile::Chat);
         s.tree = None;
     }
@@ -781,6 +778,10 @@ impl Drawn {
         frame(&self.layout)
     }
 
+    pub fn footprint(&self) -> Rect {
+        footprint(&self.layout)
+    }
+
     /// It has the tiles `other` has, whatever their order. A stack of Views windows is one tile,
     /// whichever of its tabs shows.
     pub fn same_tiles(&self, other: &Drawn) -> bool {
@@ -805,7 +806,7 @@ impl Drawn {
 pub fn refitted(was: &[Drawn], now: &Drawn) -> Option<Rect> {
     let before = was.iter().find(|w| w.layout.root == now.layout.root)?;
     let wider = before.layout.w != now.layout.w;
-    (wider && !before.same_tiles(now)).then(|| now.frame())
+    (wider && !before.same_tiles(now)).then(|| now.footprint())
 }
 
 /// The box of the selected chat's section `now` when the chats on the canvas changed (one was
@@ -831,25 +832,63 @@ pub fn chats_changed(
     let closed = left.is_some_and(|r| before.contains(&r) && !after.contains(&r));
     let opened = !before.contains(&now.layout.root);
     let reopened = !was.is_empty() && was_closed.contains(&now.layout.root);
-    ((!before.is_empty() && (closed || opened)) || reopened).then(|| now.frame())
+    ((!before.is_empty() && (closed || opened)) || reopened).then(|| now.footprint())
 }
 
-/// Where a newly made chat's section `new` goes: `GAP_BELOW` under the lowest of `others` (the
-/// other chats' sections, closed ones too), at their left edge (UX page `placeBelow`). It is
-/// placed once and stored; `None` with no other chat.
+/// Where a newly made chat's section `new` goes: its chat stands [`layout::next_top`] under the
+/// lowest of `others` (the other chats' sections, closed ones too), at their chats' left edge (UX
+/// page `placeBelow`). It is placed once and stored; `None` with no other chat.
 pub fn below(new: &SectionLayout, others: &[SectionLayout]) -> Option<SectionLayout> {
-    let frames = || others.iter().filter(|s| s.root != new.root).map(frame);
-    let x = frames().map(|r| r.x).reduce(f32::min)?;
-    let bottom = frames().map(|r| r.y + r.h).reduce(f32::max)?;
+    let others = || others.iter().filter(|s| s.root != new.root);
+    let bottom = (others().map(footprint).map(|r| r.y + r.h)).reduce(f32::max)?;
     Some(SectionLayout {
-        x: f64::from(x),
-        y: f64::from(layout::next_top(bottom)),
+        x: others().map(|s| s.x).reduce(f64::min)?,
+        y: top_under(bottom),
         ..new.clone()
     })
 }
 
-/// A section's box.
+/// The `y` of a section whose chat stands under one that ends at `bottom`.
+pub fn top_under(bottom: f32) -> f64 {
+    f64::from(layout::next_top(bottom)) - HEAD
+}
+
+/// No tile ever stood beside the chat: its section is a plain box round it, and the chat keeps its
+/// high tab (UX page, until `C.sect` is made). Once tiled it stays so, alone again or not.
+pub fn alone(s: &SectionLayout) -> bool {
+    s.tree.is_none() && s.col.leaves().len() == 1 && s.away.is_empty() && s.windows.is_empty()
+}
+
+/// What a section takes on the canvas: its box, or the window of a chat [`alone`]. Pushes keep
+/// their distance from it and the camera fits it (UX page `C.rects`, `C.bbox`).
+pub fn footprint(s: &SectionLayout) -> Rect {
+    match alone(s) {
+        true => areas(s).0.into(),
+        false => boxed(s),
+    }
+}
+
+/// A section's box as it is drawn. A layout is stored with the margins of a tiled one, so the
+/// chat stays where it is when its first tile comes.
 pub fn frame(s: &SectionLayout) -> Rect {
+    match alone(s) {
+        true => around(footprint(s)),
+        false => boxed(s),
+    }
+}
+
+/// The box round a chat [`alone`] whose window is `chat` (`fitSection`).
+pub fn around(chat: Rect) -> Rect {
+    let (m, top) = (ALONE_PAD as f32, ALONE_HEAD as f32);
+    Rect {
+        x: chat.x - m,
+        y: chat.y - top,
+        w: chat.w + 2. * m,
+        h: chat.h + top + m,
+    }
+}
+
+fn boxed(s: &SectionLayout) -> Rect {
     Rect {
         x: s.x as f32,
         y: s.y as f32,
@@ -858,7 +897,7 @@ pub fn frame(s: &SectionLayout) -> Rect {
     }
 }
 
-/// The sections of `all` that must move so no two boxes are closer than `relax::GAP`, at their
+/// The sections of `all` that must move so no two [`footprint`]s are closer than `relax::GAP`, at their
 /// new places, when `changed` is how some of them are now. `mover` never yields.
 pub fn pushed(
     all: &[Drawn],
@@ -872,7 +911,7 @@ pub fn pushed(
     let boxes: Vec<ChatSection> = (all.iter())
         .map(|d| ChatSection {
             id: d.id,
-            rects: vec![frame(&now(d))],
+            rects: vec![footprint(&now(d))],
         })
         .collect();
     let deltas = relax::relax(&boxes, mover);

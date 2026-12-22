@@ -1,9 +1,10 @@
 //! Persistence for `/clear` session epochs and replaced transcripts (ADR 0015).
 
 use super::accounts::driver;
-use super::{DbResult, Store, chat_of};
+use super::attempts::ATTEMPTS;
+use super::{DbResult, Store, chat_of, is_hidden_db, save_node_on};
 use clerse_protocol::{AccountId, Driver, Node, NodeId, NodeStatus, Role};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -108,20 +109,19 @@ const REPLACE_SESSION: &str =
 pub(super) const WINDOW_CHILDREN: &str = "SELECT id, deleted_seq, role = 'user', status = 'draft'
     FROM nodes WHERE parent_id = ?1 AND resend_of IS NULL ORDER BY id";
 
-/// The nodes of one window from its head down to one of them.
+/// The way from a window's head down to one of its nodes.
 pub struct WindowPath {
     /// The window: its head's first attempt.
     pub head: NodeId,
-    /// Head first, the node asked about last.
-    pub nodes: Vec<Node>,
+    /// The node is on the window's line: no message on the way was replaced.
+    pub stands: bool,
 }
 
-impl WindowPath {
-    /// The last node is on the window's line: no message on the way was replaced.
-    pub fn stands(&self) -> bool {
-        self.nodes.iter().all(|n| !n.content.replaced)
-    }
-}
+/// What the window rule asks of message `?1`: its parent, whether the user wrote it, its first
+/// attempt when it is another one, and whether it was replaced. Never the content: a turn walks its
+/// chat several times, and reading every message whole each time made a send slower with each turn.
+const WINDOW_STEP: &str =
+    "SELECT parent_id, role = 'user', resend_of, replaced FROM nodes WHERE id = ?1";
 
 impl Store {
     /// True when `id` is explicitly marked as a branch/fork window head via
@@ -137,7 +137,7 @@ impl Store {
     fn window_children(&self, parent_id: NodeId) -> DbResult<Vec<Child>> {
         let rows: Vec<(NodeId, Option<NodeId>, bool, bool)> = {
             let db = self.db();
-            let mut stmt = db.prepare(WINDOW_CHILDREN)?;
+            let mut stmt = db.prepare_cached(WINDOW_CHILDREN)?;
             stmt.query_map([parent_id], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })?
@@ -174,32 +174,30 @@ impl Store {
     /// node: walks up to the nearest [`is_window_boundary`]. A retry or an edit is in the window
     /// of the message it asks again (ADR 0024).
     pub fn window_path(&self, node_id: NodeId) -> DbResult<Option<WindowPath>> {
-        let Some(mut cur) = self.get_node(node_id)? else {
-            return Ok(None);
-        };
-        let mut nodes = Vec::new();
-        let head = loop {
-            let id = cur.content.resend_of.unwrap_or(cur.id);
-            let parent = cur.parent_id;
+        let mut path: Option<WindowPath> = None;
+        let mut next = Some(node_id);
+        while let Some(at) = next {
+            let step: Option<(Option<NodeId>, bool, Option<NodeId>, bool)> = (self.db())
+                .prepare_cached(WINDOW_STEP)?
+                .query_row([at], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .optional()?;
+            // Only `node_id` can be missing (a parent is a foreign key).
+            let Some((parent, user, resend_of, replaced)) = step else {
+                break;
+            };
+            let id = resend_of.unwrap_or(at);
             let marked = self.is_marked_window_head(id)?;
             let forked = match parent {
-                Some(p) if !marked && cur.role == Role::User => {
-                    forked_off(&self.window_children(p)?, id)
-                }
+                Some(p) if !marked && user => forked_off(&self.window_children(p)?, id),
                 _ => false,
             };
-            nodes.push(cur);
-            if is_window_boundary(parent, marked, forked) {
-                break id;
-            }
-            // A missing parent cannot happen (a foreign key); the window would start here.
-            match parent.map(|p| self.get_node(p)).transpose()?.flatten() {
-                Some(p) => cur = p,
-                None => break id,
-            }
-        };
-        nodes.reverse();
-        Ok(Some(WindowPath { head, nodes }))
+            path = Some(WindowPath {
+                head: id,
+                stands: !replaced && path.is_none_or(|p| p.stands),
+            });
+            next = parent.filter(|_| !is_window_boundary(parent, marked, forked));
+        }
+        Ok(path)
     }
 
     /// Head node of the chat or branch window `node_id` belongs to (its first attempt), or `None`
@@ -211,13 +209,18 @@ impl Store {
     /// Walk down window `head`'s own line: the standing attempt at its head's message, then at
     /// each message that continues it ([`Store::window_continuation`]).
     pub fn window_line(&self, head: NodeId) -> DbResult<Vec<Node>> {
+        (self.window_line_ids(head)?.into_iter())
+            .filter_map(|id| self.get_node(id).transpose())
+            .collect()
+    }
+
+    /// [`Store::window_line`] by id, for who needs a few of its nodes: no message is read.
+    pub fn window_line_ids(&self, head: NodeId) -> DbResult<Vec<NodeId>> {
         let mut line = Vec::new();
         let mut next = Some(head);
         while let Some(first) = next {
-            let Some(cur) = self.get_node(self.standing(first)?)? else {
-                break;
-            };
-            next = self.window_continuation(cur.id)?;
+            let cur = self.standing(first)?;
+            next = self.window_continuation(cur)?;
             line.push(cur);
         }
         Ok(line)
@@ -239,8 +242,11 @@ impl Store {
     /// Current `session_epoch` for window `head` ([`line_epoch`]): walks `head`'s
     /// [`Store::window_line`] for its last node, so it costs one line walk.
     pub fn window_epoch(&self, head: NodeId) -> DbResult<u32> {
-        let line = self.window_line(head)?;
-        let epoch_of = |n: Option<&Node>| n.map_or(0, |n| n.content.session_epoch);
+        let line = self.window_line_ids(head)?;
+        let epoch_of = |id: Option<&NodeId>| -> DbResult<u32> {
+            let node = id.map(|id| self.get_node(*id)).transpose()?.flatten();
+            Ok(node.map_or(0, |n| n.content.session_epoch))
+        };
         let cleared: Option<u32> = (self.db())
             .query_row(
                 "SELECT session_epoch FROM window_epochs WHERE window_head = ?1",
@@ -251,22 +257,25 @@ impl Store {
             .map(|e| e as u32);
         Ok(line_epoch(
             cleared,
-            epoch_of(line.first()),
-            epoch_of(line.last()),
+            epoch_of(line.first())?,
+            epoch_of(line.last())?,
         ))
     }
 
-    /// Record a `/clear` on window `head`: bump its `window_epochs.session_epoch` to `new_epoch`
-    /// and record every replaced session (account, session id; with `cwd` and `cleared_at`) for the
-    /// retention sweep, all in one transaction.
+    /// A `/clear` of window `head`, whole or not at all: its `window_epochs.session_epoch` becomes
+    /// `new_epoch`, every replaced session (account, session id; with `cwd` and `cleared_at`) is
+    /// noted for the retention sweep, `branches` become chats ([`Self::detach_on`]), and `head`
+    /// loses its title and description ("New chat"; the next message gives it one again). Returns
+    /// the nodes that changed.
     pub fn clear_window(
         &self,
         head: NodeId,
         new_epoch: u32,
         cwd: &str,
         sessions: &[(AccountId, String)],
+        branches: &[NodeId],
         cleared_at: i64,
-    ) -> DbResult<()> {
+    ) -> DbResult<Vec<Node>> {
         let mut db = self.db();
         let tx = db.transaction()?;
         tx.execute(
@@ -280,22 +289,46 @@ impl Store {
         for (account, sid) in sessions {
             tx.execute(REPLACE_SESSION, params![sid, cwd, cleared_at, account])?;
         }
+        let mut changed = vec![];
+        for &branch in branches {
+            changed.extend(self.detach_on(&tx, branch, head)?);
+        }
+        let mut node = self.node_on(&tx, head)?;
+        let before = node.content.clone();
+        node.content.title = None;
+        node.content.title_by = None;
+        node.content.tab_named = false;
+        node.content.description = None;
+        node.content.described_by = None;
+        let renamed = node.content != before;
+        if renamed {
+            save_node_on(&tx, &node)?;
+            changed.push(node);
+        }
         tx.commit()?;
-        Ok(())
+        if renamed {
+            self.live().remove(&head);
+        }
+        Ok(changed)
     }
 
     /// Detach the visible branch whose head is `id` into its own root chat (`parent_id = NULL`,
-    /// every attempt at its first message), with `content.detached_from = cleared`, the head of the
-    /// window that was cleared. A docked one had no window and gets none: it becomes a closed chat
-    /// (`off_canvas`). Returns the nodes that changed, none if `id` is missing or deleted.
-    pub fn detach_branch_to_root(&self, id: NodeId, cleared: NodeId) -> DbResult<Vec<Node>> {
-        if self.get_node(id)?.is_none() || self.is_hidden(id)? {
+    /// every attempt at its first message; [`Store::context`] still finds what was above it), with
+    /// `content.detached_from = cleared`, the head of the window that was cleared. A docked one had
+    /// no window and gets none: it becomes a closed chat (`off_canvas`). Returns the nodes that
+    /// changed, none if `id` is deleted.
+    fn detach_on(&self, tx: &Connection, id: NodeId, cleared: NodeId) -> DbResult<Vec<Node>> {
+        if is_hidden_db(tx, id)? {
             return Ok(vec![]);
         }
-        let attempts = self.attempts(id)?;
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let left = chat_of(&tx, id)?;
+        let attempts: Vec<NodeId> = (tx.prepare_cached(ATTEMPTS)?)
+            .query_map([id], |r| r.get(0))?
+            .collect::<DbResult<_>>()?;
+        let left = chat_of(tx, id)?;
+        tx.execute(
+            "UPDATE nodes SET made_from = parent_id WHERE id = ?1 AND parent_id IS NOT NULL",
+            [id],
+        )?;
         for &a in &attempts {
             tx.execute("UPDATE nodes SET parent_id = NULL WHERE id = ?1", [a])?;
         }
@@ -318,7 +351,7 @@ impl Store {
                 .query_map([left], |r| r.get(0))?
                 .collect::<DbResult<_>>()?;
             for reply in replies {
-                if chat_of(&tx, reply)? == id {
+                if chat_of(tx, reply)? == id {
                     tx.execute(
                         &format!("UPDATE {table} SET chat_id = ?1 WHERE parent_node_id = ?2"),
                         [id, reply],
@@ -326,10 +359,8 @@ impl Store {
                 }
             }
         }
-        tx.commit()?;
-        drop(db);
         (attempts.into_iter())
-            .filter_map(|a| self.get_node(a).transpose())
+            .map(|a| self.node_on(tx, a))
             .collect()
     }
 
@@ -488,9 +519,23 @@ impl Store {
             }
         }
 
-        // Index nodes by id, messages by their attempts, and build each node's children as the
-        // window rule sees them (visible and directly deleted, by id).
-        let by_id: HashMap<NodeId, &MiniNode> = rows.iter().map(|n| (n.id, n)).collect();
+        // What an unsent branch goes on from, by the branch: the reply above it, or the one that was
+        // there before a `/clear` (then in another chat, which may be deleted).
+        let mut goes_on_from: HashMap<NodeId, (u32, String)> = HashMap::new();
+        {
+            let mut stmt = db.prepare(
+                "SELECT d.id, p.session_epoch, p.claude_session_id
+                 FROM nodes d JOIN nodes p ON p.id = COALESCE(d.parent_id, d.made_from)
+                 WHERE d.status = 'draft' AND p.claude_session_id IS NOT NULL",
+            )?;
+            for row in stmt.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))? {
+                let (draft, from) = row?;
+                goes_on_from.insert(draft, from);
+            }
+        }
+
+        // Index messages by their attempts, and build each node's children as the window rule sees
+        // them (visible and directly deleted, by id).
         let mut attempts: HashMap<NodeId, Vec<&MiniNode>> = HashMap::new();
         for n in &rows {
             attempts.entry(n.message).or_default().push(n);
@@ -568,11 +613,10 @@ impl Store {
             }
             if !found
                 && head.status == NodeStatus::Draft
-                && let Some(parent) = head.parent_id.and_then(|p| by_id.get(&p))
-                && parent.session_epoch == cur_epoch
-                && let Some(sid) = &parent.session_id
+                && let Some((epoch, sid)) = goes_on_from.get(&head.id)
+                && *epoch == cur_epoch
             {
-                // Unsent draft branch waiting to resume its parent's session.
+                // Unsent draft branch waiting to resume that session.
                 active.insert(sid.clone());
             }
         }
@@ -930,7 +974,7 @@ mod tests {
                         let head = store.window_head(pick).unwrap().unwrap();
                         let next_epoch = store.window_epoch(head).unwrap() + 1;
                         store
-                            .clear_window(head, next_epoch, "/tmp/rand-dag", &[], 1_000)
+                            .clear_window(head, next_epoch, "/tmp/rand-dag", &[], &[], 1_000)
                             .unwrap();
                     }
                 }
@@ -1012,7 +1056,7 @@ mod tests {
                 // On the line exactly when nothing on the way to it was replaced.
                 assert_eq!(
                     line.iter().any(|x| x.id == n.id),
-                    store.window_path(n.id).unwrap().unwrap().stands(),
+                    store.window_path(n.id).unwrap().unwrap().stands,
                     "trial {trial}: node {} and the line of {h}",
                     n.id
                 );
@@ -1048,11 +1092,10 @@ mod tests {
                 let sids: Vec<String> = (all.iter())
                     .filter(|x| store.window_continuation(x.id).unwrap().is_none())
                     .filter_map(|end| {
-                        let path = store.window_path(end.id).unwrap().unwrap().nodes;
-                        (path.into_iter())
-                            .filter(|x| x.content.session_epoch == cur_epoch)
-                            .filter_map(|x| x.claude_session_id)
-                            .next_back()
+                        (store.path(end.id).unwrap().into_iter())
+                            .filter(|x| store.window_head(x.id).unwrap() == Some(h))
+                            .rfind(|x| x.session_epoch == cur_epoch && x.has_session)
+                            .and_then(|x| store.get_node(x.id).unwrap()?.claude_session_id)
                     })
                     .collect();
                 if sids.is_empty()
@@ -1157,8 +1200,7 @@ mod tests {
     fn context_of(store: &Store, tip: NodeId) -> (u32, Vec<NodeId>) {
         let head = store.window_head(tip).unwrap().unwrap();
         let epoch = store.window_epoch(head).unwrap();
-        let mut chain = store.ancestors(tip).unwrap();
-        chain.push(store.get_node(tip).unwrap().unwrap());
+        let chain = store.path(tip).unwrap();
         let tail = crate::features::clear::epoch_suffix(&chain, epoch);
         (epoch, tail.iter().map(|n| n.id).collect())
     }
@@ -1211,7 +1253,7 @@ mod tests {
             assert_eq!(mode_of(store, id), (r, bypass.clone()), "step 4, node {id}");
         }
         let epoch = store.window_epoch(r).unwrap() + 1;
-        (store.clear_window(r, epoch, "/tmp/fix2", &[(1, "s0".into())], 1_000)).unwrap();
+        (store.clear_window(r, epoch, "/tmp/fix2", &[(1, "s0".into())], &[], 1_000)).unwrap();
         assert_eq!(
             context_of(store, c_a),
             (1, vec![]),
@@ -1294,7 +1336,7 @@ mod tests {
 
         // Clearing line c bumps c's own epoch from the one its line is in; r is untouched.
         assert_eq!(store.window_epoch(b.c).unwrap(), 1);
-        (store.clear_window(b.c, 2, "/tmp/fix2", &[(1, "s1".into())], 2_000)).unwrap();
+        (store.clear_window(b.c, 2, "/tmp/fix2", &[(1, "s1".into())], &[], 2_000)).unwrap();
         assert_eq!(context_of(&store, a3), (2, vec![]));
         assert_eq!(store.window_epoch(b.r).unwrap(), 1);
         assert_eq!(sessions(&store), HashSet::new());
@@ -1429,5 +1471,36 @@ mod tests {
             assert_eq!(context_of(&store, a3), (1, vec![b.u2, b.a2, u3, a3]));
             assert_eq!(sessions(&store), set(&["s1", "s4", "s5"]), "{status:?}");
         }
+    }
+
+    /// A branch that `/clear` cut loose still goes on with what it was made from: the sweep keeps
+    /// that session while the branch is not sent, also when the old chat is deleted.
+    #[test]
+    fn an_unsent_branch_cut_loose_keeps_the_session_it_goes_on_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("cut.db")).unwrap();
+        let proj = store.add_project("/tmp/cut", "cut").unwrap().id;
+        let root = at(&store, proj, None, Role::User, 0, None);
+        let reply = at(&store, proj, Some(root), Role::Assistant, 0, Some("s0"));
+        let (user, draft) = (Role::User, NodeStatus::Draft);
+        let branch = at_status(&store, proj, Some(reply), user, draft, 0, None);
+        (store.set_setting(
+            &format!("window:{branch}"),
+            "permission_mode",
+            &json!("auto"),
+        ))
+        .unwrap();
+        (store.clear_window(root, 1, "/tmp/cut", &[(1, "s0".into())], &[branch], 1_000)).unwrap();
+
+        let ids =
+            |steps: Vec<crate::data::store::Step>| steps.iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(ids(store.path(branch).unwrap()), [branch]);
+        assert_eq!(ids(store.context(branch).unwrap()), [root, reply, branch]);
+        store.soft_delete_node(root).unwrap();
+        assert_eq!(sessions(&store), set(&["s0"]));
+        // Deleted for good, the old chat is nobody's context any more.
+        store.purge_deleted(i64::MAX).unwrap();
+        assert_eq!(ids(store.context(branch).unwrap()), [branch]);
+        assert_eq!(sessions(&store), set(&[]));
     }
 }

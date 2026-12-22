@@ -79,26 +79,18 @@ icons! {
     ArrowUpLeft => "arrow-up-left",
     TriangleAlert => "triangle-alert",
     ArrowUpBold => "arrow-up-bold", // the full composer's send: heavier strokes than Lucide's
-    Folder => "folder",
     FolderOpen => "folder-open",
     Clock => "clock",
-    CirclePlay => "circle-play",
     CircleAlert => "circle-alert",
     Archive => "archive",
-    Trash2 => "trash-2",
-    House => "house",
     List => "list",
-    LayoutGrid => "layout-grid",
-    Columns3 => "columns-3",
     X => "x",
     Check => "check",
     MessageSquare => "message-square",
     StickyNote => "sticky-note",
     Image => "image",
-    ListTree => "list-tree",
     Focus => "focus",
     CornerDownLeft => "corner-down-left",
-    PanelTop => "panel-top",
     File => "file",
     FolderTree => "folder-tree",
     // Drawn on Lucide paths (ISC) for the menu mockups (and the reading mockup, since removed):
@@ -109,7 +101,6 @@ icons! {
     // Single-arrow rerun (Lucide rotate-cw).
     RotateCw => "rotate-cw",
     // Edit a sent message (Lucide pencil).
-    Pencil => "pencil",
     // Terminal as a wide rounded rectangle (tabs and margin).
     TerminalWide => "terminal-wide",
     // Two boxes joined by an elbow with clear space (Lucide workflow).

@@ -255,9 +255,6 @@ pub enum SideHit {
     Stop,
 }
 
-/// An image tab's bytes and the gpui image made from them.
-type Picture = (std::sync::Arc<[u8]>, std::sync::Arc<gpui::Image>);
-
 /// The "Add a step" input of a View's progress tab.
 struct StepSlot {
     input: Entity<TextInput>,
@@ -312,6 +309,8 @@ pub struct ThreadWindow {
     pub closed: Vec<WinId>,
     /// In full screen (C12): the rect it is drawn at instead of its own (`Win::rect`).
     pub expanded: Option<crate::canvas::scene::Rect>,
+    /// The miniature of what is pulled out of a chat, in the hand: the wheel is not its own.
+    pub carried: bool,
     /// Tiled in its chat's section (`WinView::tile`).
     pub tile: bool,
     /// The canvas is in the focus stage (`WinView::staged`).
@@ -354,6 +353,8 @@ pub struct ThreadWindow {
     read_to: Option<u64>,
     /// The scale (screen px per design px) and the app window's height at this draw.
     laid_out_zoom: f32,
+    /// Device pixels per px at this draw.
+    scale_factor: f32,
     /// No zoom is under way in this frame.
     zoom_rests: bool,
     window_h: f32,
@@ -363,9 +364,8 @@ pub struct ThreadWindow {
     scroll_to: Cell<Option<usize>>,
     /// That scroll ended at the tail: the next draw follows it again.
     at_tail: Cell<bool>,
-    /// The decoded picture of an image card, kept while its bytes are the same `Arc`: gpui keys
-    /// its image cache by a hash of the bytes, which a rebuild per frame would recompute.
-    image: RefCell<Option<Picture>>,
+    /// The picture of an image card, once drawn.
+    picture: Option<picture::Shown>,
     /// The editor of a note card, made on first sight (`note`).
     note: Option<note::NoteSlot>,
     /// The "Add a step" input of a progress or list card, made on first sight.
@@ -638,6 +638,7 @@ impl ThreadWindow {
             closed: vec![],
             pictures: None,
             expanded: None,
+            carried: false,
             tile: false,
             staged: false,
             stage: clerse_theme::motion::Tween::at_rest(1.),
@@ -660,12 +661,13 @@ impl ThreadWindow {
             card_first: true,
             read_to: None,
             laid_out_zoom: 0.,
+            scale_factor: 1.,
             zoom_rests: true,
             window_h: 0.,
             list: Default::default(),
             scroll_to: Cell::new(None),
             at_tail: Cell::new(false),
-            image: Default::default(),
+            picture: None,
             note: None,
             step_input: None,
             dropping: false,
@@ -894,14 +896,14 @@ fn sent(old: &Body, new: &Body) -> bool {
 /// Its turn runs or waits for the user, so it can be stopped. What waits for the question about the
 /// folder's settings is not a turn yet.
 pub(crate) fn turn_runs(win: &Win) -> bool {
-    let asks = |b: &Body| matches!(b, Body::Thread { items, .. } if items.iter().any(|i| matches!(i, Item::Folder(_))));
+    let asks = |b: &Body| matches!(b, Body::Thread { items, .. } if items.iter().any(|i| matches!(i, Item::Folder(..))));
     win.status.live() || win.status == TabStatus::Waiting && !asks(&win.body)
 }
 
 fn is_card(i: &Item) -> bool {
     matches!(
         i,
-        Item::Permission(_) | Item::Question { .. } | Item::Folder(_)
+        Item::Permission(_) | Item::Question { .. } | Item::Folder(..)
     )
 }
 
@@ -913,7 +915,7 @@ fn asked(b: &Body) -> Vec<(&str, &str, &[String])> {
     let texts = items.iter().filter_map(|i| match i {
         Item::Permission(p) => Some((&p.title[..], &p.command[..], &p.details[..])),
         Item::Question { question, .. } => Some((&question[..], "", &[][..])),
-        Item::Folder(f) => Some((&f.question[..], "", &[][..])),
+        Item::Folder(f, _) => Some((&f.question[..], "", &[][..])),
         _ => None,
     });
     texts.collect()
@@ -1002,17 +1004,9 @@ fn prose(size: f32, spans: &[Span], streaming: bool) -> ui::Prose {
 
 fn diff_lines(v: &[crate::canvas::scene::DiffLine]) -> Vec<ui::DiffLine> {
     v.iter()
-        .map(|l| {
-            let k = match l.kind {
-                DiffKind::Added => ui::DiffKind::Added,
-                DiffKind::Removed => ui::DiffKind::Removed,
-                DiffKind::Context => ui::DiffKind::Context,
-                DiffKind::Gap => ui::DiffKind::Gap,
-            };
-            ui::DiffLine {
-                new_n: l.new_number,
-                ..ui::diff_line(l.number, l.text.clone(), k)
-            }
+        .map(|l| ui::DiffLine {
+            new_n: l.new_number,
+            ..ui::diff_line(l.number, l.text.clone(), l.kind.into())
         })
         .collect()
 }
@@ -1030,12 +1024,14 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::Plan(_)
         | Item::PlanNote { .. }
         | Item::Stopped(_)
+        | Item::Quiet(_)
         | Item::Failed(_)
+        | Item::Woken(_)
         | Item::ShellEnded { .. }
         | Item::ShellRights { .. } => 1,
         Item::Permission(_) => 4,
         Item::Question { options, .. } => options.len() + 2,
-        Item::Folder(f) => {
+        Item::Folder(f, _) => {
             let rows = |t: &gpui::SharedString| {
                 t.lines()
                     .map(|l| l.chars().count() / chars_per_line + 1)
@@ -1069,6 +1065,7 @@ mod hold;
 mod list;
 mod message;
 mod note;
+mod picture;
 mod rows;
 mod side;
 use rows::RowId;

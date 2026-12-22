@@ -23,6 +23,7 @@ fn edit(path: &str, n: usize) -> ToolCall {
         input: json!({"file_path": path, "old_string": "a", "new_string": "b"}),
         result: Some("ok".into()),
         is_error: false,
+        stopped: None,
         started_at: Some(0),
         finished_at: Some(1),
         permission: None,

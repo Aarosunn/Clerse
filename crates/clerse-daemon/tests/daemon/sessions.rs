@@ -42,7 +42,7 @@ async fn a_fork_from_an_older_node_respawns_cut_at_that_nodes_message() {
     let sid = sid_of(&nodes, a1);
     // Cut at turn 1's message, not turn 2's: the fork must not see "two".
     let argv = env.argv(1);
-    let (argv, _) = argv.split_once(" --mcp-config ").expect("the agent tools");
+    let (argv, _) = argv.split_once(" --settings ").expect("what it holds");
     assert!(
         argv.ends_with(&format!(
             "--resume {sid} --resume-session-at u-{sid}-1 --fork-session"
@@ -81,7 +81,14 @@ async fn an_idle_process_is_killed_after_the_idle_timeout() {
     let (_, root) = c.setup(&env.proj()).await;
     setting(&mut c, "live_idle_secs", json!(1)).await;
     let a1 = c.turn(root, "one").await;
-    tokio::time::sleep(Duration::from_millis(1600)).await;
+    let first = fake_pids(&env)[0];
+    let killed = async {
+        while !is_dead(first) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let killed = tokio::time::timeout(Duration::from_secs(10), killed).await;
+    killed.expect("the idle process is killed");
     c.turn(a1, "two").await;
     assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
     assert!(env.argv(1).contains("--resume "));
@@ -122,6 +129,37 @@ async fn a_budget_of_nothing_kills_the_idle_processes_at_once() {
     setting(&mut c, "live_memory_mb", json!(0)).await;
     c.turn(a1, "two").await;
     assert_eq!(spawns(&env), 2, "the parked one was killed: {}", env.log());
+}
+
+/// With what the system says is used: the CLI itself uses little, what it started 4 MB.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_idle_process_that_uses_more_than_the_budget_ends() {
+    let env = Env::new("allow").await;
+    let cli = env.dir.path().join("claude.sh");
+    let ready = env.dir.path().join("ready");
+    let holds = format!(
+        "#!/bin/sh\nsh -c 'x=$(head -c 4000000 /dev/zero | tr \"\\0\" a); touch \"{}\"; sleep 600; echo $x' \
+         >/dev/null 2>&1 </dev/null &\n",
+        ready.display()
+    );
+    let script = std::fs::read_to_string(&cli).unwrap();
+    std::fs::write(&cli, script.replacen("#!/bin/sh\n", &holds, 1)).unwrap();
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.turn(root, "one").await;
+    let process = fake_pids(&env)[0];
+    let within = Duration::from_secs(10);
+    let wait = async |what: &dyn Fn() -> bool| {
+        while !what() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    (tokio::time::timeout(within, wait(&|| ready.exists())).await).expect("it holds its memory");
+    tokio::time::sleep(Duration::from_millis(500)).await; // parked, and looked at
+    assert!(!is_dead(process), "4 GB are enough");
+    setting(&mut c, "live_memory_mb", json!(2)).await;
+    (tokio::time::timeout(within, wait(&|| is_dead(process))).await).expect("it ends");
 }
 
 #[tokio::test]
@@ -345,19 +383,28 @@ async fn a_cli_that_ignores_the_interrupt_is_killed() {
     assert!(is_dead(fake_pids(&env)[0]), "before the turn is over");
 }
 
-/// What an interrupt does to an open permission request was never recorded, and a stop must not
-/// let the CLI act on one.
+/// The CLI takes an open permission request back when it is interrupted (`interrupt_ask`): it gets no
+/// answer, also not from a user who is late, and goes on in the same process.
 #[tokio::test]
-async fn a_stop_with_an_open_request_writes_nothing_to_the_cli() {
+async fn a_stop_with_an_open_request_gives_no_answer_and_keeps_the_process() {
     let env = Env::new("deny").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let started = c.start(root, "write").await.unwrap();
     let id = started["assistant_node"]["id"].as_i64().unwrap();
+    let ask = c.control_request().await;
+    let node = stopped(&mut c, pid, id).await;
+    let outcome = node.content.tools[0].permission.as_ref().unwrap().outcome;
+    assert_eq!(outcome, PermissionOutcome::Cancelled);
+    let yes = json!({"request_id": ask.request_id, "decision": "allow"});
+    assert!(c.try_call("permission.respond", yes).await.is_err());
+    let log = env.log();
+    assert_eq!(log.matches(r#""subtype":"interrupt""#).count(), 1, "{log}");
+    assert!(!log.contains(r#""behavior""#), "{log}");
+
+    c.start(id, "go on").await.unwrap();
     c.control_request().await;
-    stopped(&mut c, pid, id).await;
-    assert!(is_dead(fake_pids(&env)[0]));
-    assert_eq!(env.log().matches("stdin ").count(), 1, "only the message");
+    assert_eq!(spawns(&env), 1, "{}", env.log());
 }
 
 /// `claude` runs its commands in sessions of their own: no signal to its group reaches them.

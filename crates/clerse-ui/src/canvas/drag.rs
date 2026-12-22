@@ -134,8 +134,8 @@ impl SectionHold {
                 let title = (f.x + d.0, f.y + d.1 - SECTION_TAB);
                 let (x, y) = keep_reachable(title, f.w, view);
                 SectionLayout {
-                    x: f64::from(x),
-                    y: f64::from(y + SECTION_TAB),
+                    x: s.x + f64::from(x - f.x),
+                    y: s.y + f64::from(y + SECTION_TAB - f.y),
                     ..s.clone()
                 }
             }
@@ -301,6 +301,7 @@ impl Workbench {
             return;
         };
         self.motion.finish();
+        self.select_pressed(s.layout.root, cx);
         let double = e.click_count == 2;
         let grip = match hit {
             SectionHit::Title if double => {
@@ -320,6 +321,23 @@ impl Workbench {
         self.hold_section(s, grip, e.position);
         self.held();
         cx.notify();
+    }
+
+    /// A press on anything of chat `root`'s section selects the chat, unless it or one of its
+    /// branches is selected (page: `select`, on `[data-ch]`).
+    fn select_pressed(&mut self, root: NodeId, cx: &mut Context<Self>) {
+        let now = self.live_ref().and_then(|l| l.selected_section());
+        if root == crate::derive::NO_CHAT || now == Some(root) {
+            return;
+        }
+        self.click_window(root as WinId, None, cx);
+        // A chat without a message has none for the click to go to.
+        if let Some(l) = self.live_mut()
+            && l.selected_section() != Some(root)
+        {
+            l.model.select(Some(root));
+            l.dirty = true;
+        }
     }
 
     /// Section `s` back at its first layout where it stands, in one undo step.
@@ -553,7 +571,8 @@ mod tests {
     #[test]
     fn a_grown_section_pushes_its_neighbour() {
         let a = drawn(0, 1, &[], 0., 0.);
-        let b = drawn(1, 20, &[], a.layout.w + 80., 0.);
+        // From chat to chat: each stands alone, 14 inside its layout.
+        let b = drawn(1, 20, &[], a.layout.w + 80. - 28., 0.);
         let far = drawn(2, 30, &[], 0., 5000.);
         let grown = section::drag_edges(&a.layout, (100., 0.));
         let mover = Mover {

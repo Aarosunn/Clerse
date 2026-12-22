@@ -20,6 +20,7 @@ struct Info {
     account_id: Option<AccountId>,
     effort: Option<String>,
     stuck: Option<String>,
+    asks_folder: bool,
     tool_call_count: u32,
     recent_tools: Vec<String>,
     steps: Vec<PlanTask>,
@@ -49,6 +50,7 @@ fn from_row(r: &Row) -> DbResult<Agent> {
         effort: info.effort,
         status: serde_json::from_value(Value::String(status)).unwrap_or(AgentStatus::Unknown),
         stuck: info.stuck,
+        asks_folder: info.asks_folder,
         tool_call_count: info.tool_call_count,
         recent_tools: info.recent_tools,
         steps: info.steps,
@@ -66,6 +68,7 @@ fn info(a: &Agent) -> String {
         account_id: a.account_id,
         effort: a.effort.clone(),
         stuck: a.stuck.clone(),
+        asks_folder: a.asks_folder,
         tool_call_count: a.tool_call_count,
         recent_tools: a.recent_tools.clone(),
         steps: a.steps.clone(),
@@ -152,7 +155,7 @@ impl Store {
     /// Stores `a` as it is now, by the tool call that started it, and returns the record. The store
     /// gives `id`, `chat_id` and `parent_agent_id`, the caller's are ignored: a new one is filed
     /// under the chat its reply is in now (`/clear` can make a branch a chat of its own while its
-    /// turn runs), and [`Store::detach_branch_to_root`] moves it. `native_id`: what its CLI calls
+    /// turn runs), and [`Store::clear_window`] moves it. `native_id`: what its CLI calls
     /// it. A change that cannot be written is kept in memory for the next save that works, like a
     /// node's.
     pub fn save_agent(&self, a: &Agent, native_id: Option<&str>) -> DbResult<Agent> {
@@ -325,6 +328,7 @@ mod tests {
             effort: None,
             status: AgentStatus::Running,
             stuck: Some("no answer".into()),
+            asks_folder: true,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],
@@ -335,7 +339,7 @@ mod tests {
     }
 
     fn root(s: &Store, reply: NodeId) -> NodeId {
-        s.ancestors(reply).unwrap()[0].id
+        s.path(reply).unwrap()[0].id
     }
 
     /// An agent's own chat is stored like any other, but it is no chat of the project: not in the
@@ -434,7 +438,8 @@ mod tests {
             .collect();
         assert_eq!(by_chat, [(chat, 3.0)]);
 
-        s.detach_branch_to_root(branch.unwrap(), chat).unwrap();
+        s.clear_window(chat, 1, "", &[], &[branch.unwrap()], 0)
+            .unwrap();
         let starters: Vec<_> = (s.agents(branch.unwrap()).unwrap().iter())
             .map(|a| a.parent_agent_id)
             .collect();
@@ -522,7 +527,7 @@ mod tests {
         )
         .unwrap();
 
-        s.detach_branch_to_root(head, chat).unwrap();
+        s.clear_window(chat, 1, "", &[], &[head], 0).unwrap();
         let calls = |chat| -> Vec<_> {
             (s.agents(chat).unwrap().into_iter())
                 .map(|a| a.tool_call_id)
@@ -535,7 +540,7 @@ mod tests {
                 vec!["goes".to_owned()]
             )
         );
-        s.detach_branch_to_root(at_first, chat).unwrap();
+        s.clear_window(chat, 2, "", &[], &[at_first], 0).unwrap();
         assert_eq!(calls(chat), ["stays"]);
         assert_eq!(calls(at_first), ["nested"]);
     }

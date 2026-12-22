@@ -22,7 +22,40 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
     for ev in Parser::new_ext(text, opts) {
         b.event(ev);
     }
-    b.finish()
+    let mut blocks = b.finish();
+    if !streaming {
+        fit(&mut blocks); // a finished reply is kept as long as its chat is on the canvas
+    }
+    blocks
+}
+
+/// Gives back the room for more that lists and texts have while they are built: a list makes room
+/// for four at once, and most hold one.
+fn fit(blocks: &mut Vec<Block>) {
+    fn runs(inlines: &mut Vec<Inline>) {
+        inlines.shrink_to_fit();
+        inlines.iter_mut().for_each(|i| i.text.shrink_to_fit());
+    }
+    blocks.shrink_to_fit();
+    for b in blocks {
+        match b {
+            Block::Paragraph(v) | Block::Heading { inlines: v, .. } => runs(v),
+            Block::List { items, .. } => {
+                items.shrink_to_fit();
+                items.iter_mut().for_each(|i| fit(&mut i.blocks));
+            }
+            Block::Quote(inner) => fit(inner),
+            Block::CodeBlock { text, .. } => text.shrink_to_fit(),
+            Block::Table { header, rows } => {
+                rows.shrink_to_fit();
+                for row in rows.iter_mut().chain([header]) {
+                    row.shrink_to_fit();
+                    row.iter_mut().for_each(runs);
+                }
+            }
+            Block::Rule => {}
+        }
+    }
 }
 
 /// One table row: its cells, each a run of inlines.
@@ -48,39 +81,6 @@ fn flatten(blocks: &[Block], out: &mut Vec<Inline>) {
             Block::CodeBlock { .. } | Block::Rule | Block::Table { .. } => {}
         }
     }
-}
-
-/// A short inline-only excerpt of a reply (menu previews, inbox "Claude said"): the text flattened
-/// by [`flatten`], newlines become spaces, cut to `max` characters with an ellipsis. The text is
-/// parsed as if still arriving, since it may itself be cut.
-pub fn excerpt(text: &str, max: usize) -> Vec<Inline> {
-    let mut runs = vec![];
-    flatten(&parse(text, true), &mut runs);
-    for r in &mut runs {
-        // Newlines and runs of spaces become one space (leading and trailing ones stay).
-        let mut out = String::new();
-        for c in r.text.chars() {
-            let c = if c.is_whitespace() { ' ' } else { c };
-            if c != ' ' || !out.ends_with(' ') {
-                out.push(c);
-            }
-        }
-        r.text = out;
-    }
-    let mut left = max;
-    let mut out: Vec<Inline> = vec![];
-    for mut r in runs {
-        let n = r.text.chars().count();
-        if n > left {
-            let cut: String = r.text.chars().take(left.saturating_sub(1)).collect();
-            r.text = format!("{}…", cut.trim_end());
-            out.push(r);
-            return out;
-        }
-        left -= n;
-        out.push(r);
-    }
-    out
 }
 
 /// One plain paragraph from runs (fixtures and error lines): no runs, no blocks.

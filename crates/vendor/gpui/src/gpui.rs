@@ -32,6 +32,7 @@ mod keymap;
 mod layer;
 mod path_builder;
 mod platform;
+mod quiet;
 pub mod prelude;
 mod scene;
 mod marks;

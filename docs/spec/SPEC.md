@@ -4,7 +4,7 @@ Wire contract: `PROTOCOL.md`. Why a rule changed: `DECISIONS.md` (ADRs). Changin
 
 ## 1. What Clerse is and is not
 
-A canvas control plane for Claude Code: a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude` CLI under the user's own login; a GPUI client draws it. Not: a new agent harness, a terminal, a web chat product, a worktree isolation tool (§4.3), or a holder of anyone's credentials (§4.6, §10).
+A canvas control plane for coding agents, Claude Code first and Codex beside it: a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude` and `codex` CLIs under the user's own login; a GPUI client draws it. Not: a new agent harness, a terminal, a web chat product, a worktree isolation tool (§4.3), or a holder of anyone's credentials (§4.6, §10).
 
 ## 2. Principles
 
@@ -33,11 +33,11 @@ A canvas control plane for Claude Code: a local Rust daemon owns a branchable co
 
 ## 5. Architecture
 
-**Processes.** `clerse` (GPUI) talks over one Unix socket (NDJSON; requests, responses and events share it) to `clerse-daemon`, which spawns one `claude -p` child per live turn. The UI starts the daemon beside itself when no socket answers; the daemon outlives the window. Paths: `clerse_protocol::{socket_path, data_dir}`. Ids are SQLite integers, times unix-ms UTC.
+**Processes.** `clerse` (GPUI) talks over one Unix socket (NDJSON; requests, responses and events share it) to `clerse-daemon`, which spawns one `claude -p` child per live Claude turn; the Codex chats of one account share one `codex app-server` process (ADR 0029). The UI starts the daemon beside itself when no socket answers; the daemon outlives the window. Paths: `clerse_protocol::{socket_path, data_dir}`. Ids are SQLite integers, times unix-ms UTC.
 
-**Daemon areas** (`crates/clerse-daemon/src`): `data` (SQLite, WAL, append-only numbered migrations); `control` (permission bridge); `execution` (pool of parked processes); `communication` (socket server); `drivers/claude` (command builder, stream-json parser, turn runner); `features` (one module per user-visible feature: btw, chat, plan, views, ...).
+**Daemon areas** (`crates/clerse-daemon/src`): `data` (SQLite, WAL; one fresh schema for v0.2.0 and versioned migrations from there, with a backup first, ADR 0027); `control` (permission bridge); `execution` (starts turns, runs them, pool of parked sessions); `communication` (socket server, and a second socket for the tools a chat's CLI gets from us); `drivers` (the `Session` trait in `mod.rs`; `claude`: command builder, stream-json parser; `codex`: `codex app-server`; `acp`: Antigravity, built and tested against a fake agent but not connected; `rpc`: the JSON-RPC part the last two share); `features` (one module per user-visible feature: btw, chat, plan, views, ...).
 
-**Crates.** `clerse-protocol` (serde types and paths, no I/O); `clerse-daemon` (plus the `clerse-fake-claude` replay CLI); `clerse-ui` (bin `clerse`, theme in `clerse-ui/theme`); `dev/clerse-tape`; `crates/vendor/gpui`.
+**Crates.** `clerse-protocol` (serde types and paths, no I/O); `clerse-daemon` (plus the stand-in CLIs `clerse-fake-claude`, `clerse-fake-codex` and `clerse-fake-acp`); `clerse-ui` (bin `clerse`, theme in `clerse-ui/theme`); `dev/clerse-tape`; `crates/vendor/gpui`.
 
 **Data flow.** A send makes the daemon store the user node, spawn or reuse a process and write the prompt to its stdin. The parser turns stream-json lines into typed events; the daemon updates the node (text is kept in memory and saved at block end, tool call and turn end), logs events except text deltas (ADR 0021) and broadcasts them. A `can_use_tool` request becomes a pending permission; the answer goes back to that process. The UI applies events; after a restart or a dropped queue it re-lists with `node.list`. A node left streaming by a crash becomes `error` at start.
 
@@ -47,7 +47,7 @@ A canvas control plane for Claude Code: a local Rust daemon owns a branchable co
 
 A workspace is a daemon project (a folder; the Hub calls it a canvas). A chat is a root chain; a window is a chat or a branch.
 
-**Canvas and sections.** Each workspace has its own canvas; the daemon stores camera and layout (`canvas.get/set`, geometry validated only, ADR 0018). Each chat is a section: the chat window top left, with tiles of its open branches and any number of Views windows beside or under it (ADR 0028). Sections never overlap; drag the title to move, edges to resize, gutters to change sizes. Zoom 0.2-2 (ctrl-wheel); pan by wheel or middle, space or shift drag. Bottom bar: Focus (dims other chats), zoom; minimap; full screen per chat. Rail: logo and Clerse (Hub), Add (Chat, View), `?`, Waiting, Settings. Crumb: workspace (Hub) / chat title (chat switcher) / branch. The app opens on the Hub.
+**Canvas and sections.** Each workspace has its own canvas; the daemon stores camera and layout (`canvas.get/set`, geometry validated only, ADR 0018). Each chat is a section: the chat window top left, with tiles of its open branches and any number of Views windows beside or under it (ADR 0028). Sections never overlap; drag the title to move, edges to resize, gutters to change sizes. Zoom 0.2-2 (ctrl-wheel); pan by wheel or middle, space or shift drag. Bottom bar: Focus (dims other chats), zoom; minimap; full screen per chat. Rail: logo and Clerse (Hub), Add (Chat, View), `?`, Waiting, Settings. Crumb: workspace (Hub) / chat title (chat switcher) / branch. `clerse` opens the canvas of the folder it is started in (or of `clerse <folder>`), new or known; from the home folder or `/`, as the app menu starts it, the Hub (ADR 0034).
 
 **Chats.** A new chat goes below the previous chat's tree. Title: first message, then a short auto title; a rename wins. The description is written by the user, or by Claude on request (`chat.describe`, ADR 0014); only a new branch gets one by itself, from its first message. Closing a chat (only with 2+) takes it off the canvas, no confirm; it keeps running and reopens with `u` or from the Hub. `/clear` starts a fresh session in the window and detaches its branches as chats (ADR 0015). Your message has retry, edit, copy, branch; retry and edit make sibling attempts shown as one message with an `n/N` switcher (ADR 0005, 0016). Replies can be hidden or edited for display only (ADR 0019).
 
@@ -63,11 +63,11 @@ A workspace is a daemon project (a folder; the Hub calls it a canvas). A chat is
 
 **Composer.** Enter sends, Shift+Enter newline; Enter while busy queues; stop button or `ctrl-c` stops. Up/Down walk sent messages. `/` lists `/clear`, the chat's commands and Clerse's own (`/model`, `/effort`, `/context`, `/usage`); terminal-only ones say so; other text goes to Claude as typed. `@` lists files; `+` uploads, adds an image, new note, btw; paste and drop attach. `ctrl-m` model and effort per turn (ADR 0006); `ctrl-g` context meter.
 
-**Hub.** `tab`, the logo or Clerse opens it; Esc never leaves it. Sidebar: New, Recent, Archive, collections (Inbox first, undeletable), Waiting, Canvas, daemon card. The list shows canvases newest first with a waiting/running pill; `/` filters names. Keys: `j k`, `↵`, `space` mark, `v` range, `x` cut, `p` paste into a collection, `d d` archive (running or waiting refuse), `[` sidebar, `ctrl-h`/`ctrl-l` sidebar/list; rows drag onto a collection. New picks a folder (yazi in `$TERMINAL`, else the system dialog; never our own) and `project.add`s it, one canvas per folder. Opening an archived canvas does not restore it; sending in it does. No palette, Trash or star; Claude only.
+**Hub.** `tab`, the logo or Clerse opens it; Esc never leaves it. Sidebar: New, Recent, Archive, collections (Inbox first, undeletable), Waiting, Canvas, daemon card. The list shows canvases newest first with a waiting/running pill; `/` filters names. Keys: `j k`, `↵`, `space` mark, `v` range, `x` cut, `p` paste into a collection, `d d` archive (running or waiting refuse), `[` sidebar, `ctrl-h`/`ctrl-l` sidebar/list; rows drag onto a collection. New picks a folder (yazi in `$TERMINAL`, else the system dialog; never our own) and `project.add`s it, one canvas per folder. Opening an archived canvas does not restore it; sending in it does. No palette, Trash or star.
 
-**Settings.** Daemon (status, paths), Permissions (timeout and its action, model, always-allowed list), Usage (Claude's windows), Cost (30 days).
+**Settings.** Daemon (status, paths), Permissions (timeout and its action, model, always-allowed list), Usage (each account's limits), Cost (30 days).
 
-**Keys.** Canvas: `j k` messages; `h l`, arrows, shift+`hjkl` pan; `+ - 0` zoom; `g g`/`G` first/last; `↵`/`i` composer; `b` branch; `e` rename, `E` description; `a` Views list; `o` the message's Views; `m` map, `z` focus, `p` fold the window; `[ ]` chats; `ctrl-n` type a workspace path, `ctrl-o` pick a folder; `ctrl-c` stop; `tab` Hub; `?` sheet (lists only some). No letter fires while a text field has focus. Radials, drags and the rail have no key.
+**Keys.** Canvas: `j k` messages; `h l`, arrows, shift+`hjkl` pan; `+` or `=`, `-`, `0` zoom; `g g`/`G` first/last; `↵`/`i` composer; `b` branch; `e` rename, `E` description; `a` Views list; `o` the message's Views; `shift-p` pin the files a reply used; `ctrl-u` the `+` menu; `B` side question, `ctrl-b` its history; `X` hide or show a window's branches and Views; `m` map, `z` focus, `p` fold the window; `[ ]` chats; `ctrl-n` type a workspace path, `ctrl-o` pick a folder; `ctrl-c` stop; `tab` Hub; `?` sheet (lists only some). No letter fires while a text field has focus. Radials, drags and the rail have no key.
 
 **Undo.** `u`/`ctrl-r`, 60 steps, per surface, never on Claude's work. Canvas: close chat, View or branch, delete btw, moves, resizes. Hub: canvas and collection moves, archive, deleted collections, removed allow rules. Text fields keep their own `ctrl-z`.
 
@@ -75,9 +75,9 @@ A workspace is a daemon project (a folder; the Hub calls it a canvas). A chat is
 
 Do not build until asked; keep the seam.
 - Worktree per branch: the driver takes a cwd per spawn; needs an ADR (§4.3) and a bridge guard for edits outside the folder.
-- Memory backends: the prompt-assembly step in `drivers/claude/turn.rs`.
+- Memory backends: the prompt-assembly step in `execution/history.rs`.
 - Code Mode: the `--tools` constant in `drivers/claude/command.rs`.
-- Other agents (Codex, Gemini): `drivers/` holds only Claude; add a trait with the second driver.
+- Antigravity (Gemini): its driver (`drivers/acp`) is built below the `Session` trait and not connected to the turns. Another CLI: the steps are in the doc of `drivers/mod.rs`.
 - Agent-to-agent and chat-to-chat messages (a chat's own agents answer it once, ADR 0031): the `events` table takes any kind.
 - Plugin host: new protocol methods only; nothing reserved.
 - Other clients (Quickshell/C++, web) and a Windows transport: the socket protocol is the only contract.
@@ -91,7 +91,7 @@ Allowed:
 - Registering your own HTTP hook to receive Claude events.
 - Distributing Clerse as source where each user runs their own CLI under their own login.
 
-A folder's own Claude settings (hooks, MCP servers, allow rules) are used only after the user said so, once per folder (ADR 0032).
+A folder's own Claude settings (hooks, MCP servers, allow rules) are used only after the user said so, once per folder and again when one of the files changes; agents too (ADR 0032).
 
 Not allowed:
 - Third-party subscription routing: routing several users' Pro/Max credentials through your servers.
@@ -104,5 +104,5 @@ Not allowed:
 - Chats and branches of a workspace edit one directory and can collide (§4.3); "always allow" is per workspace and tool, so it also covers its other chats.
 - Background shells keep their process, and end with it when it fails or the daemon stops; the task list is per chat, not per branch.
 - A crash loses streaming text since the last save; soft-deleted branches and btws are never purged.
-- A multi-select question takes one answer; Usage and Cost are Claude only.
+- A multi-select question takes one answer; Cost in dollars is Claude only (Codex tells tokens).
 - Unix socket: Linux and macOS only. After an update the app stops an older daemon once it is idle, or when the user says so (ADR 0027).

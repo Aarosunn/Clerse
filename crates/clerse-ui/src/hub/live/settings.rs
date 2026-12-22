@@ -4,7 +4,7 @@
 use std::ops::RangeInclusive;
 
 use super::*;
-use crate::derive::relative_time;
+use crate::derive::{is_old, relative_time};
 use clerse_protocol::{FolderChoice, UsageWindow};
 
 /// The timeout as the daemon applies it (it takes 1 s to 24 h).
@@ -31,7 +31,11 @@ pub const WHEN: [(&str, &str, &str); 2] = [
         "Claude carries on without it.",
         "continue",
     ),
-    ("Deny and stop", "The turn stops until you're back.", "stop"),
+    (
+        "Deny and stop",
+        "The turn stops until you're back; if agents work, only the request is denied.",
+        "stop",
+    ),
 ];
 const ON_TIMEOUT: &str = "permission_on_timeout";
 
@@ -94,7 +98,13 @@ pub(super) fn turn_folder(live: &Live, project_id: ProjectId) -> Option<Action> 
         FolderChoice::Yes => FolderChoice::No,
         FolderChoice::No => FolderChoice::Yes,
     };
-    Some(Action::Send(Call::FolderAnswer { project_id, claude }))
+    // No file shows here: a yes counts for those the user saw last, and else the next start asks.
+    let seen = None;
+    Some(Action::Send(Call::FolderAnswer {
+        project_id,
+        claude,
+        seen,
+    }))
 }
 
 fn project_name(live: &Live, id: ProjectId) -> String {
@@ -379,14 +389,18 @@ fn usage(live: &Live, st: &MenuState) -> Vec<Usage> {
             let rows = report.map_or_else(Vec::new, |u| {
                 u.windows.iter().map(|w| usage_row(w, live)).collect()
             });
+            let old =
+                report.is_some_and(|u| u.refresh_failed || is_old(u.received_at, live.now_ms));
             let shut = st.sheet.usage_shut.contains(&a.id);
             Usage {
                 account: a.id,
                 driver: a.driver,
                 name: a.name.clone(),
                 updated: report.map_or_else(String::new, |u| {
-                    format!("updated {}", relative_time(u.received_at, live.now_ms))
+                    let word = if old { "last known" } else { "updated" };
+                    format!("{word} {}", relative_time(u.received_at, live.now_ms))
                 }),
+                old,
                 summary: if shut { percents(&rows) } else { String::new() },
                 shut,
                 focused: focused == Some(i),
@@ -499,14 +513,6 @@ pub(super) fn format_tokens(v: u64) -> String {
     }
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
-    if n == 1 {
-        format!("1 {one}")
-    } else {
-        format!("{n} {many}")
-    }
-}
-
 fn format_range(first: jiff::civil::Date, last: jiff::civil::Date) -> String {
     format!(
         "{} \u{2013} {}, {}",
@@ -526,6 +532,15 @@ fn default_date_range(now_ms: i64, tz: &jiff::tz::TimeZone) -> String {
     format_range(first, last)
 }
 
+/// The three token cells when nothing is known.
+fn no_tokens() -> [CostTokenCell; 3] {
+    ["Input \u{00b7} uncached", "Input \u{00b7} cached", "Output"].map(|label| CostTokenCell {
+        label: s(label),
+        value: s(EM_DASH),
+        sub: String::new(),
+    })
+}
+
 /// The Cost page and its date-range subtitle (menu.js `costHtml` 589-626, Claude only).
 fn cost_section(live: &Live, st: &MenuState) -> (String, Cost) {
     let by = st.sheet.cost_by;
@@ -533,23 +548,7 @@ fn cost_section(live: &Live, st: &MenuState) -> (String, Cost) {
         empty: true,
         total: s("$0"),
         provider_sub: s("100%"),
-        token_cells: [
-            CostTokenCell {
-                label: s("Input \u{00b7} uncached"),
-                value: s(EM_DASH),
-                sub: String::new(),
-            },
-            CostTokenCell {
-                label: s("Input \u{00b7} cached"),
-                value: s(EM_DASH),
-                sub: String::new(),
-            },
-            CostTokenCell {
-                label: s("Output"),
-                value: s(EM_DASH),
-                sub: String::new(),
-            },
-        ],
+        token_cells: no_tokens(),
         y_max: s("$0"),
         max_day_usd: 0.0,
         avg_cents: s("$0.00"),
@@ -629,26 +628,7 @@ fn cost_section(live: &Live, st: &MenuState) -> (String, Cost) {
                 ],
             )
         }
-        None => (
-            s("100%"),
-            [
-                CostTokenCell {
-                    label: s("Input \u{00b7} uncached"),
-                    value: s(EM_DASH),
-                    sub: String::new(),
-                },
-                CostTokenCell {
-                    label: s("Input \u{00b7} cached"),
-                    value: s(EM_DASH),
-                    sub: String::new(),
-                },
-                CostTokenCell {
-                    label: s("Output"),
-                    value: s(EM_DASH),
-                    sub: String::new(),
-                },
-            ],
-        ),
+        None => (s("100%"), no_tokens()),
     };
 
     let days: Vec<CostDayBar> = rep

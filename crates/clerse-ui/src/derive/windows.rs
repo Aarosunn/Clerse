@@ -11,39 +11,26 @@ pub(super) fn view_window(
     rect: Rect,
 ) -> Win {
     use clerse_protocol::ViewKind;
-    let (kind, _, mut body) = viewer::view_window(model, v, &ui.image_cache);
+    let make = || viewer::view_window(model, v, &ui.image_cache);
+    let (kind, _, mut body) = ui.card_bodies.of(model, v, make);
     let checklist = matches!(v.item.kind, ViewKind::Progress | ViewKind::List);
     if checklist {
         body = viewer::progress_body(model, v);
     }
     Win {
-        about: None,
-        side: Default::default(),
-        id: viewer::view_win(v.id),
-        section: None,
-        kind,
-        title: if checklist {
-            viewer::progress_title(model, v)
-        } else {
-            v.item.title.clone()
-        },
-        meta: None,
-        status: TabStatus::None,
-        turn_time: None,
-        mode: None,
-        folded: false,
-        stack: None,
-        dimmed: false,
-        clay: false,
-        own: false,
-        scroll_end: false,
         picked: ui.view_sel == Some(v.id),
         linked: v.linked_id.is_some(),
-        scale: 1.0,
-        branch: None,
-        pane: None,
-        rect,
-        body,
+        ..Win::new(
+            viewer::view_win(v.id),
+            kind,
+            if checklist {
+                viewer::progress_title(model, v)
+            } else {
+                v.item.title.clone()
+            },
+            rect,
+            body,
+        )
     }
 }
 
@@ -232,7 +219,7 @@ pub(super) fn seen_of(model: &Model, index: &HashMap<NodeId, usize>, t: &Thread)
 
 /// A user node that is somebody's message.
 pub(crate) fn written(n: &Node) -> bool {
-    n.role == Role::User && n.content.shell_id.is_none()
+    n.role == Role::User && n.content.shell_id.is_none() && !n.content.woken
 }
 
 /// The first message among `visible`, cut to a title.
@@ -354,6 +341,9 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             items.push(it);
         };
         match n.role {
+            Role::User if n.content.woken => {
+                push(&mut items, Item::Woken(plain_line(&n.content.text)));
+            }
             // Nobody wrote it: a shell's end was told (its quiet line says so).
             Role::User if !written(n) => {}
             Role::User => {
@@ -401,6 +391,9 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
                     let (question, options) = (plain_line(&q.question), options.collect());
                     push(&mut items, Item::Question { question, options });
                 }
+                if let Some(text) = quiet::line(model, n, ctx.now_ms) {
+                    push(&mut items, Item::Quiet(text));
+                }
             }
             Role::Unknown => {}
         }
@@ -426,10 +419,11 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         });
     }
     let mut waiting = false;
-    if let Some((from, card)) = model.folder_card(|n| visible_nodes.iter().any(|v| v.id == n)) {
+    let folder = model.folder_card(|n| visible_nodes.iter().any(|v| v.id == n));
+    if let Some((from, card, later)) = folder {
         waiting = true;
         d.node_of_item.insert((id, items.len()), from);
-        items.push(Item::Folder(card.clone()));
+        items.push(Item::Folder(card.clone(), later));
     }
     // Pending requests for this thread's visible nodes (current project only).
     for req in &model.permissions {
@@ -451,6 +445,8 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             ctx.now_ms,
         )));
     }
+
+    items.shrink_to_fit(); // kept until the next derive
 
     if let Some(h) = head.filter(|_| is_branch) {
         d.title_key.insert(id, TitleKey::Branch(h));
@@ -501,10 +497,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         items.is_empty() && kind.look().asks_first,
     );
     Win {
-        id,
         section: Some(layout::MAIN),
-        kind: WinKind::Thread,
-        title,
         meta: (chat_root.and_then(|n| n.content.detached_from)).map(|from| {
             let of_branch =
                 (ctx.index.get(&from)).is_some_and(|&i| model.nodes[i].content.branch_head);
@@ -517,24 +510,23 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             .iter()
             .find(|n| n.status == NodeStatus::Streaming)
             .map(|n| format_duration(ctx.now_ms - n.created_at)),
-        // The empty project's placeholder has no daemon window to hold a mode.
-        mode: session_head.map(|h| (model.permission_mode(h), model.driver_of(h))),
-        folded: false,
-        stack: None,
-        dimmed: false,
-        clay: false,
-        own: false,
+        // The empty project's placeholder has no daemon window: its mode is the UI's until then.
+        mode: Some(session_head.map_or_else(
+            || (model.first_mode(), Driver::Claude),
+            |h| (model.permission_mode(h), model.driver_of(h)),
+        )),
         // Live threads grow at the bottom: show the newest part.
         scroll_end: true,
-        picked: false,
-        linked: false,
-        scale: 1.0,
         branch: Some(branch),
         pane: Some(kind),
-        rect,
         about: about(model, kind, chat_root, &visible_nodes, items.is_empty()),
-        side: Default::default(),
-        body: Body::Thread { items, composer },
+        ..Win::new(
+            id,
+            WinKind::Thread,
+            title,
+            rect,
+            Body::Thread { items, composer },
+        )
     }
 }
 
@@ -574,10 +566,7 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         .iter()
         .filter(|r| Some(r.project_id) == model.project && r.node_id == n.id)
         .collect();
-    let root = model.root_of(n.id);
-    let shells: Vec<_> = (root.map_or(&[][..], |r| model.shells_of(r)).iter())
-        .filter(|s| s.parent_node_id == n.id)
-        .collect();
+    let shells = model.shells_of_reply(n.id);
     let pinned = plan.is_some() && viewer::plan_pinned(model, n.id);
     reply_items(
         n,
@@ -643,6 +632,11 @@ fn composer(
     });
     let selected = ctx.selected_win == Some(id);
     let label = thread_model_label(model, nodes);
+    let mut context = context_data(snapshot, tokens, linked, window as u64, &label);
+    if let Some(u) = snapshot.filter(|_| ctx.ui.context_open == Some(line)) {
+        context.age = relative_time(u.captured_at, ctx.now_ms);
+        context.old = is_old(u.captured_at, ctx.now_ms);
+    }
     Composer::Full {
         branch: branch.to_string(),
         placeholder: if asks_first {
@@ -663,15 +657,30 @@ fn composer(
         .into(),
         context_tokens: tokens.map(format_tokens).unwrap_or_default(),
         context_fill: tokens.map_or(0., |t| (t as f64 / window).min(1.) as f32),
-        context: Box::new(context_data(
-            snapshot,
-            tokens,
-            linked,
-            window as u64,
-            &label,
-        )),
+        context: Box::new(context),
         model: label,
+        agents: agents_a_stop_ends(model, nodes),
     }
+}
+
+/// How many agents end when the turn that `nodes` end with is stopped: those that work in its process.
+/// One in an older process, by the reply that started it, goes on.
+fn agents_a_stop_ends(model: &Model, nodes: &[&Node]) -> usize {
+    let (Some(first), Some(last)) = (nodes.first(), nodes.last()) else {
+        return 0;
+    };
+    let Some(root) = model.root_of(first.id) else {
+        return 0;
+    };
+    let session = |n: &Node| n.claude_session_id.clone();
+    let now = session(last);
+    let ends = |id: NodeId| {
+        let from = nodes.iter().find(|n| n.id == id);
+        from.is_some_and(|n| now.is_none() || session(n).is_none() || session(n) == now)
+    };
+    let running =
+        |a: &&clerse_protocol::Agent| a.status == AgentStatus::Running && ends(a.parent_node_id);
+    model.agents_of(root).iter().filter(running).count()
 }
 
 /// The row above the messages: a chat's description, or what a branch works on.

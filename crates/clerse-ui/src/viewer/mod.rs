@@ -7,10 +7,12 @@ use std::collections::HashMap;
 
 use clerse_protocol::{Call, Node, NodeId, ToolCall, View, ViewId, ViewItem, ViewKind, ViewState};
 
+mod bodies;
 pub mod highlight;
 mod note;
 pub mod panel;
 pub mod place;
+pub use bodies::Bodies;
 pub use note::{
     NOTE_NAME_MAX, NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_text_call,
 };
@@ -24,7 +26,7 @@ use crate::state::Model;
 
 /// Window ids of Views carry this bit (thread windows are node ids; pinned files use bit 61).
 const VIEW_TAG: u64 = 1 << 60;
-const LOW: u64 = 0xFFFF_FFFF;
+const LOW: u64 = u32::MAX as u64;
 
 /// The window of View `id`.
 pub fn view_win(id: ViewId) -> WinId {
@@ -84,15 +86,35 @@ pub fn tool_of<'a>(model: &'a Model, item: &ViewItem) -> Option<(&'a Node, usize
     Some((n, t))
 }
 
+/// The tool calls an item shows: the one it refers to, with the other edits its diff takes in.
+/// `call` stands for it once its message is gone (`View::call`); with neither, `None`.
+fn uses_of<'a>(
+    model: &'a Model,
+    item: &ViewItem,
+    call: Option<&'a ToolCall>,
+) -> Option<Vec<&'a ToolCall>> {
+    match tool_of(model, item) {
+        Some((n, t)) => {
+            let uses = n.content.diff_of(t);
+            Some(uses.iter().map(|&i| &n.content.tools[i]).collect())
+        }
+        None => call.map(|c| vec![c]),
+    }
+}
+
 /// What a card shows: the window kind, a meta word ("+3 −1") and the body.
-pub fn item_window(model: &Model, item: &ViewItem) -> (WinKind, Option<String>, Body) {
+pub type Shown = (WinKind, Option<String>, Body);
+
+/// What an item shows on a card.
+#[cfg(test)]
+pub fn item_window(model: &Model, item: &ViewItem) -> Shown {
     item_window_with(model, item, None, image_bytes)
 }
 
-/// [`item_window`] of View `v`, also of one whose branch is deleted (`View::call`). Caches decoded
+/// `item_window` of View `v`, also of one whose branch is deleted (`View::call`). Caches decoded
 /// image bytes by View and content fingerprint so `derive()` does not base64-decode on every tick
 /// or streaming chunk.
-pub fn view_window(model: &Model, v: &View, cache: &ImageCache) -> (WinKind, Option<String>, Body) {
+pub fn view_window(model: &Model, v: &View, cache: &ImageCache) -> Shown {
     let decode = |t: &ViewItem| cache.decode(v.id, t, model.views_rev);
     item_window_with(model, &v.item, v.call.as_ref(), decode)
 }
@@ -102,8 +124,12 @@ fn item_window_with(
     tab: &ViewItem,
     call: Option<&ToolCall>,
     decode: impl FnOnce(&ViewItem) -> Option<(String, std::sync::Arc<[u8]>)>,
-) -> (WinKind, Option<String>, Body) {
-    let lines = |s: &str| s.lines().map(str::to_string).collect::<Vec<_>>();
+) -> Shown {
+    let lines = |s: &str| {
+        s.lines()
+            .map(str::to_string)
+            .collect::<std::sync::Arc<[_]>>()
+    };
     let text = |kind, footer: Option<String>| {
         (
             kind,
@@ -116,14 +142,7 @@ fn item_window_with(
     };
     match tab.kind {
         ViewKind::Diff | ViewKind::File | ViewKind::Output if tab.tool_use_id.is_some() => {
-            let uses: Option<Vec<_>> = match tool_of(model, tab) {
-                Some((n, t)) => {
-                    let uses = n.content.diff_of(t);
-                    Some(uses.iter().map(|&i| &n.content.tools[i]).collect())
-                }
-                None => call.map(|c| vec![c]),
-            };
-            match uses {
+            match uses_of(model, tab, call) {
                 Some(uses) => {
                     let w = attachment_window(0, &uses, ZERO);
                     (w.kind, w.meta, w.body)
@@ -132,7 +151,7 @@ fn item_window_with(
                     WinKind::File,
                     None,
                     Body::Terminal {
-                        lines: vec!["gone: the message that made it was deleted".into()],
+                        lines: ["gone: the message that made it was deleted".into()].into(),
                         footer: None,
                     },
                 ),
@@ -175,7 +194,7 @@ fn item_window_with(
                 WinKind::File,
                 None,
                 Body::Terminal {
-                    lines: vec!["image could not be read".into()],
+                    lines: ["image could not be read".into()].into(),
                     footer: tab.path.clone(),
                 },
             ),
@@ -891,6 +910,7 @@ pub fn window_view(model: &Model, chat: NodeId, kind: &str) -> Result<Vec<Call>,
 
 /// The Add menu's Note row: an empty note in a View of its own at `node` (the live selection;
 /// a View with no chat is never drawn). Unlinked, like every View made from the menu.
+#[cfg(test)]
 pub fn note_view(model: &Model, node: Option<NodeId>) -> Result<Vec<Call>, String> {
     empty_note(model, node, None)
 }

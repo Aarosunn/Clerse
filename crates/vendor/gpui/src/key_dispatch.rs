@@ -75,8 +75,8 @@ pub(crate) struct DispatchTree {
     nodes: Vec<DispatchNode>,
     focusable_node_ids: FxHashMap<FocusId, DispatchNodeId>,
     view_node_ids: FxHashMap<EntityId, DispatchNodeId>,
-    keymap: Rc<RefCell<Keymap>>,
-    action_registry: Rc<ActionRegistry>,
+    pub(crate) keymap: Rc<RefCell<Keymap>>,
+    pub(crate) action_registry: Rc<ActionRegistry>,
 }
 
 #[derive(Default)]
@@ -247,6 +247,18 @@ impl DispatchTree {
         target.key_listeners = mem::take(&mut source.key_listeners);
         target.action_listeners = mem::take(&mut source.action_listeners);
         target.modifiers_changed_listeners = mem::take(&mut source.modifiers_changed_listeners);
+    }
+
+    /// The nodes below the one of `view`.
+    pub fn nodes_in_view(&self, view: EntityId) -> Range<usize> {
+        let Some(top) = self.view_node_ids.get(&view) else {
+            return 0..0;
+        };
+        // A node comes after its parent and before what is not in it.
+        let start = top.0 + 1;
+        let inside = (self.nodes[start..].iter())
+            .take_while(|node| node.parent.is_some_and(|parent| parent.0 >= top.0));
+        start..start + inside.count()
     }
 
     /// Moves the nodes in `range` of `source` under the active node and returns whether one of them

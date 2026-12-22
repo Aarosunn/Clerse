@@ -6,7 +6,7 @@ use super::translate::{Out, Translator};
 use crate::drivers::event::{AgentLine, CommandsLine, DriverEvent, End, Said, TurnEnd};
 use crate::execution::turn::per_turn_cost;
 use clerse_protocol::{Allow, EndReason, ToolKind};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn fixture_text(name: &str) -> String {
     let path = format!(
@@ -689,8 +689,8 @@ fn told(t: &mut Translator, evs: Vec<CliEvent>) -> Out {
 }
 
 /// The recording `name` as events. A message was sent before its first line and before each later
-/// init, except in `bg_idle` and after the first result of `agent_background`, where the CLI woke up
-/// by itself.
+/// init, except where the CLI woke up by itself: in `bg_idle`, after the first result of
+/// `agent_background`, and in the turns of `own_turn_…` whose result has an origin.
 fn told_all(name: &str) -> Vec<DriverEvent> {
     // The one recorded context answer is from its process's second turn; here it is the first.
     let text = fixture_text(name).replace("clerse-ctx-2", "clerse-ctx-1");
@@ -701,11 +701,54 @@ fn told_all(name: &str) -> Vec<DriverEvent> {
             t.begin();
         }
         let over = matches!(ev, CliEvent::Result { .. });
+        let own = matches!(
+            ev,
+            CliEvent::Result {
+                origin: Some(_),
+                ..
+            }
+        );
         t.push(ev, &mut out);
         // The line after a result starts the next turn, unless it answers our own question.
-        sent = !over || matches!(name, "tasks_chat" | "agent_background");
+        sent = !over
+            || match name {
+                "tasks_chat" | "agent_background" | "interrupt_agents" => true,
+                "own_turn_interrupted" => !own,
+                "own_turn_first" => own, // the message was sent before it
+                _ => false,
+            };
     }
     out.events.into()
+}
+
+/// How the calls of a recording ended that a Stop ended, and what is kept of the CLI's words: it
+/// tells the model that the user rejected them.
+#[test]
+fn a_call_that_a_stop_ended_says_so_and_not_that_it_was_rejected() {
+    use clerse_protocol::ToolStop::{BeforeRun, DuringRun};
+    for (name, ends) in [
+        ("interrupt_tool", vec![DuringRun]),
+        ("interrupt_ask", vec![BeforeRun]),
+        ("interrupt_agents", vec![DuringRun; 2]),
+        ("interrupt_agent_ask", vec![DuringRun]),
+        ("deny", vec![]),
+    ] {
+        let mut told = vec![];
+        for event in fixture(name) {
+            let (stopped, content) = match event {
+                CliEvent::ToolResult {
+                    stopped, content, ..
+                } => (stopped, content),
+                CliEvent::SubagentToolResult(l) => (l.stopped, l.content),
+                _ => continue,
+            };
+            if let Some(stop) = stopped {
+                assert_eq!(content, "", "{name}");
+                told.push(stop);
+            }
+        }
+        assert_eq!(told, ends, "{name}");
+    }
 }
 
 /// The events in short, repeated ones once. Left out: what is said beside the conversation.
@@ -733,6 +776,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
                     End::SessionGone => "gone",
                 },
                 DriverEvent::OwnTurn { .. } => "own turn",
+                DriverEvent::Woken(_) => "woken",
                 DriverEvent::Background(_) => "background",
                 // Claude has none of these.
                 DriverEvent::SelfTurn => "self-turn",
@@ -753,7 +797,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
 
 /// Every recording, with what it has to say. The right side was read off the recordings, not
 /// printed by the code under test.
-const TOLD: [(&str, &str); 35] = [
+const TOLD: [(&str, &str); 40] = [
     (
         "agent_background",
         "opened model thinking end Agent agent background done agent start text end completed agent \
@@ -792,6 +836,21 @@ const TOLD: [(&str, &str); 35] = [
     ("gone", "gone"),
     ("gone_uuid", "gone"),
     (
+        "interrupt_agent_ask",
+        "opened model Agent agent background done agent start text end completed agent ask \
+         opened model ask gone agent background agent stopped",
+    ),
+    (
+        "interrupt_agents",
+        "opened model Agent agent background done agent Agent agent background done agent Agent \
+         agent background done agent ask agent start text end agent completed agent background \
+         woken background opened model ask gone agent background agent background agent stopped",
+    ),
+    (
+        "interrupt_ask",
+        "opened model Bash agent background done background Write ask ask gone failed stopped",
+    ),
+    (
         "interrupt_text",
         "opened model start text end stopped opened model start text end completed",
     ),
@@ -812,6 +871,16 @@ const TOLD: [(&str, &str); 35] = [
     (
         "multiturn",
         "opened model start text end completed opened model start text end completed",
+    ),
+    (
+        "own_turn_first",
+        "opened model Bash agent background done background start text end completed agent \
+         background own turn opened model start text end completed",
+    ),
+    (
+        "own_turn_interrupted",
+        "opened model Agent agent background done agent start text end completed \
+         agent background own turn opened model start text end completed",
     ),
     (
         "plan",
@@ -868,7 +937,9 @@ fn every_recording_is_told_in_the_neutral_events() {
 
 #[test]
 fn a_told_turn_has_its_text_once_its_last_uuid_and_the_model_that_answered() {
-    for (name, _) in TOLD.iter().filter(|(_, told)| told.contains("completed")) {
+    for (name, _) in
+        (TOLD.iter()).filter(|(_, told)| told.contains("completed") && !told.ends_with("stopped"))
+    {
         let evs = told_all(name);
         // As the runner joins them: a paragraph between two pieces.
         let (mut text, mut resume_at, mut model) = (String::new(), None, None);
@@ -955,10 +1026,7 @@ fn a_turns_end_says_why_what_it_cost_and_what_was_refused() {
         panic!("{end:?}")
     };
     assert!(message.contains("no-such-model"));
-    assert!(
-        !end.context_follows,
-        "a failed turn is not asked about its context"
-    );
+    assert!(end.context_follows, "the process is still there to ask");
 
     let evs = told_all("multiturn");
     let ends = turn_ends(&evs);
@@ -991,7 +1059,6 @@ fn an_error_without_a_text_still_has_a_message() {
             message: "claude reported an error".into()
         }
     );
-    assert!(out.lines.is_empty());
 }
 
 #[test]
@@ -1111,6 +1178,58 @@ fn the_context_answer_counts_for_its_own_turn_only() {
     );
 }
 
+/// A question may be asked at any time; one about the context is over with the next message, one about
+/// the account is not.
+#[test]
+fn questions_are_answered_to_who_asked_and_never_told_as_events() {
+    use crate::drivers::Question;
+    use tokio::sync::oneshot;
+    let id = |line: super::lines::Line| {
+        let v: Value = serde_json::from_str(line.as_str()).unwrap();
+        (
+            v["request"]["subtype"].as_str().unwrap().to_owned(),
+            v["request_id"].as_str().unwrap().to_owned(),
+        )
+    };
+    let answer = |id: String, response: Value| CliEvent::ControlResponse {
+        request_id: id,
+        response: Some(response),
+    };
+    let sizes = || serde_json::json!({"totalTokens": 5, "maxTokens": 10});
+    let limits = || {
+        serde_json::json!({"rate_limits": {
+            "five_hour": {"utilization": 50, "resets_at": null}}})
+    };
+    for begins in [false, true] {
+        let mut t = chat();
+        let (to, mut context) = oneshot::channel();
+        let (subtype, about_context) = id(t.ask(Question::Context(to)));
+        assert_eq!(subtype, "get_context_usage");
+        let (to, mut usage) = oneshot::channel();
+        let (subtype, about_usage) = id(t.ask(Question::Usage(to)));
+        assert_eq!(subtype, "get_usage");
+        if begins {
+            t.begin();
+        }
+        let out = told(
+            &mut t,
+            vec![
+                answer(about_context, sizes()),
+                answer(about_usage, limits()),
+            ],
+        );
+        assert!(out.events.is_empty() && out.lines.is_empty() && !out.interrupt);
+        assert_eq!(context.try_recv().is_ok(), !begins);
+        assert_eq!(usage.try_recv().unwrap()[0].used, 0.5);
+    }
+    // What we cannot read is no answer: whoever waits hears that at once.
+    let mut t = chat();
+    let (to, mut usage) = oneshot::channel();
+    let (_, about_usage) = id(t.ask(Question::Usage(to)));
+    told(&mut t, vec![answer(about_usage, sizes())]);
+    assert_eq!(usage.try_recv(), Err(oneshot::error::TryRecvError::Closed));
+}
+
 #[test]
 fn a_context_answer_without_sizes_ends_the_wait_with_nothing() {
     for response in [
@@ -1204,13 +1323,13 @@ fn an_ask_is_open_until_it_is_answered_or_its_turn_ends() {
         }
     };
     let first = ask(&mut t);
-    let open = t.close_ask(first.id).expect("it waits");
+    let open = t.close_ask(first.id, true).expect("it waits");
     let recorded = fixture("deny").into_iter().find_map(|e| match e {
         CliEvent::CanUseTool(a) => Some((a.request_id, a.input)),
         _ => None,
     });
     assert_eq!(Some((open.request_id, open.input)), recorded);
-    assert!(t.close_ask(first.id).is_none(), "answered once");
+    assert!(t.close_ask(first.id, true).is_none(), "answered once");
 
     let second = ask(&mut t);
     assert_ne!(
@@ -1218,7 +1337,7 @@ fn an_ask_is_open_until_it_is_answered_or_its_turn_ends() {
         "the CLI's own id is the same in both turns"
     );
     told(&mut t, fixture("resume")); // its turn ends
-    assert!(t.close_ask(second.id).is_none(), "too late");
+    assert!(t.close_ask(second.id, true).is_none(), "too late");
 }
 
 #[test]
@@ -1228,7 +1347,7 @@ fn a_stopped_turn_has_its_own_cost_and_the_session_remembers_it() {
         let ends = turn_ends(&evs);
         assert_eq!(ends[0].end, End::Interrupted, "{name}");
         assert_eq!(ends[0].cost_turn, Some(cost), "{name}");
-        assert!(!ends[0].context_follows, "{name}");
+        assert!(ends[0].context_follows, "{name}");
         assert_eq!(ends[1].end, End::Completed, "{name}");
         assert_eq!(ends[0].session_id, ends[1].session_id, "{name}");
     }
@@ -1264,10 +1383,36 @@ fn a_turn_is_interrupted_only_while_it_works() {
             }
         }
         if let Some(id) = asked.take() {
-            assert!(!t.can_interrupt(), "it waits for an answer");
-            t.close_ask(id);
+            assert!(t.can_interrupt(), "it waits for an answer");
+            t.close_ask(id, false);
             assert!(t.can_interrupt());
         }
         assert!(!ends || !t.can_interrupt(), "the turn is over");
     }
+}
+
+/// The end of a long output says how the command went; a file's lines are kept from the first on.
+#[test]
+fn a_command_keeps_the_end_of_a_long_output_and_a_read_its_start() {
+    let long = format!("FIRST\n{}LAST", "line\n".repeat(2000));
+    let kept = |name: &str| {
+        let call = json!({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "t", "name": name, "input": {}}]}});
+        let result = json!({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t", "content": long}]}});
+        let mut t = chat();
+        t.begin();
+        let lines = [call, result].map(|l| l.to_string());
+        let out = told(&mut t, lines.iter().flat_map(|l| parse_line(l)).collect());
+        let end = out.events.into_iter().find_map(|e| match e {
+            DriverEvent::ToolEnd(end) => Some(end.output),
+            _ => None,
+        });
+        end.unwrap()
+    };
+    let (ran, read) = (kept("Bash"), kept("Read"));
+    assert!(ran.len() <= 4096 && read.len() <= 4096);
+    assert!(ran.starts_with("FIRST\n") && ran.ends_with("LAST"), "{ran}");
+    assert_eq!(ran.matches("\n[truncated by clerse]\n").count(), 1);
+    assert!(read.starts_with("FIRST\n") && read.ends_with("\n[truncated by clerse]"));
 }

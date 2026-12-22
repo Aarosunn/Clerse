@@ -1,5 +1,6 @@
 //! One line of a JSON-RPC agent. Pure: bytes in, values out.
 
+use crate::drivers::json::mend;
 use serde::de::{DeserializeOwned, DeserializeSeed, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -107,8 +108,13 @@ struct Envelope {
 }
 
 pub fn read(line: &[u8]) -> Line {
-    let Ok(m) = serde_json::from_slice::<Envelope>(line) else {
-        return unread(line, line);
+    let m = match serde_json::from_slice::<Envelope>(line) {
+        Ok(m) => m,
+        Err(_) => match mend(line).and_then(|line| serde_json::from_str::<Envelope>(&line).ok()) {
+            // What is asked must be shown as it is, so a request is not mended.
+            Some(m) if m.id.is_none() || m.method.is_none() => m,
+            _ => return unread(line, line),
+        },
     };
     match (m.id, m.method) {
         (Some(id), Some(method)) => Line::Request {
@@ -224,6 +230,16 @@ fn last_id(end: &[u8]) -> Option<RequestId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_cut_inside_an_emoji_costs_only_the_emoji() {
+        let line = br#"{"method":"m","params":{"x":"a\ud83d"}}"#;
+        let params = serde_json::json!({ "x": "a\u{fffd}" });
+        let method = "m".to_owned();
+        assert_eq!(read(line), Line::Notification { method, params });
+        let ask = br#"{"method":"m","id":7,"params":{"x":"a\ud83d"}}"#;
+        assert_eq!(read(ask), Line::UnreadRequest(RequestId::Number(7)));
+    }
 
     #[test]
     fn the_id_of_an_unreadable_line_is_found_before_or_after_the_long_part() {
