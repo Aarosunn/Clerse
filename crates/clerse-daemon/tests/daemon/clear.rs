@@ -1,6 +1,6 @@
 //! `/clear` (ADR 0015) and a restore after it.
 
-use crate::harness::{Client, Env, clerse_now, last_stdin, setting, sid_of};
+use crate::harness::{Client, Env, clerse_now, last_stdin, setting, sid_of, spawns};
 use clerse_daemon::{Config, start};
 use clerse_protocol::{Event, NodeStatus};
 use serde_json::json;
@@ -807,6 +807,39 @@ async fn a_branch_cut_loose_by_clear_goes_on_with_what_it_was_made_from() {
     c.call("chat.clear", json!({"node_id": unsent})).await;
     c.turn(own, "afresh").await;
     assert!(!last_argv(&env).contains("--resume"), "{}", last_argv(&env));
+}
+
+/// Nobody did anything to the branch: its process, with all that runs in it, and its task list stay.
+#[tokio::test]
+async fn a_branch_cut_loose_by_clear_keeps_its_process_and_task_list() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "first").await;
+    let at_a1 = json!({"project_id": pid, "parent_id": a1});
+    let branch = c.call("branch.create", at_a1).await["id"].as_i64().unwrap();
+    let reply = c.turn(branch, "aside").await;
+    let (before, list) = (spawns(&env), env.task_list(0));
+    assert_eq!(env.task_list(before - 1), list);
+    c.call("chat.clear", json!({"node_id": root})).await;
+
+    c.turn(reply, "go on").await;
+    assert_eq!(spawns(&env), before, "the same process");
+    // A process of its own is told the same list.
+    let retry = c.call("turn.resend", json!({"node_id": branch})).await;
+    let retried = retry["assistant_node"]["id"].as_i64().unwrap();
+    c.finished(retried).await;
+    assert_eq!(spawns(&env), before + 1);
+    assert_eq!(env.task_list(before), list);
+
+    // The cleared chat begins another one, and so does the branch with its own `/clear`.
+    c.turn(a1, "afresh").await;
+    let cleared = env.task_list(before + 1);
+    assert_ne!(cleared, list);
+    c.call("chat.clear", json!({"node_id": retried})).await;
+    c.turn(retried, "afresh too").await;
+    let own = env.task_list(before + 2);
+    assert!(own != list && own != cleared, "{own}");
 }
 
 fn last_argv(env: &Env) -> String {

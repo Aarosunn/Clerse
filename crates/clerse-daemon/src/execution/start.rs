@@ -38,8 +38,13 @@ const DENY_NOTE: &str =
 /// ponytail: per chat, not per branch: a fork then still finds the tasks it was created with;
 /// each branch's plan is our own (built from its stream). Ceiling: `TaskList` in one branch
 /// also shows tasks a sibling branch created or changed.
+///
+/// The chat is that of the first message `node`'s context has in `epoch`: a branch that `/clear`
+/// cut loose keeps its list, and with it the process that was started with it.
 pub(crate) fn task_list_id(app: &App, node: NodeId, epoch: u32) -> Result<String, RpcError> {
-    let root = root_of(app, node)?;
+    let context = app.store.context(node).map_err(internal)?;
+    let first = clear::epoch_suffix(&context, epoch).first();
+    let root = root_of(app, first.map_or(node, |s| s.id))?;
     let created = app
         .store
         .get_node(root)
@@ -491,7 +496,7 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
     let Place {
         target, project, ..
     } = place;
-    let task_list = task_list_id(app, place.root, epoch)?;
+    let task_list = task_list_id(app, target.id, epoch)?;
 
     let (prompt, options) = if place.resend {
         let prompt = (asked.prompt.clone()).unwrap_or_else(|| target.content.text.clone());
