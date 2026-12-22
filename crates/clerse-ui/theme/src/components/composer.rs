@@ -907,7 +907,9 @@ impl RenderOnce for Composer {
                             let h = h.clone();
                             popup = popup.on_close(move |w, cx| h(ComposerHit::Dismiss, w, cx));
                         }
-                        popup
+                        // Out of the column: as a part of it the panel, which stands elsewhere,
+                        // still took a gap, and the box grew by it.
+                        div().absolute().child(popup)
                     }))
                     // Last, so it draws over what is under the box's top edge.
                     .children(self.suggest.map(|(list, at)| {

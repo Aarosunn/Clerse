@@ -378,6 +378,28 @@ fn the_views_list_and_the_btw_history_take_turns_and_a_closed_list_fades_out(
     assert!(!wb.read_with(cx, |t, _| t.views.is_drawn()));
 }
 
+/// A left popup's top is 10 % down the chat's box, which starts under its tab (page: `libPos`,
+/// `g.y + g.h * .1`, from 148 for a tile whose tab starts at 122).
+#[gpui::test]
+fn a_left_popup_hangs_from_the_chat_under_its_tab(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_view(cx);
+    cx.simulate_keystrokes("a");
+    for _ in 0..60 {
+        cx.next_frame();
+    }
+    let panel = cx.debug_bounds("views-panel").expect("the panel is drawn");
+    let (r, at) = wb.read_with(cx, |t, _| {
+        let of = |w: &&Win| Some(w.id) == t.scene.selected;
+        let r = t.scene.windows.iter().find(of).unwrap().rect;
+        (r, t.camera.world(panel.origin).1)
+    });
+    let tab = clerse_theme::tokens::TILE_TAB;
+    // The element starts above the popup: the room for its join.
+    let room = clerse_theme::components::LEFT_POPUP_ROOM.1;
+    let top = r.y + tab + ((r.h - tab) * 0.1).round() - room;
+    assert!((at - top).abs() < 1., "{at}, wanted {top}");
+}
+
 /// `a` opens the Views panel left of the chat; it lists closed Views too and a
 /// row's click opens one again (undoable); its x closes the panel.
 #[gpui::test]

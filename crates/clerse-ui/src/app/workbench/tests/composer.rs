@@ -211,6 +211,18 @@ fn the_context_panel_opens_where_a_pan_left_the_chat(cx: &mut TestAppContext) {
     assert!((after.1 - before.1).abs() < px(6.), "{before:?} {after:?}");
 }
 
+/// The context panel stands over the composer and leaves it as it was: the box grew by one gap
+/// and jumped up as it opened.
+#[gpui::test]
+fn the_context_panel_moves_nothing_under_it(cx: &mut TestAppContext) {
+    let (_, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    let shut = cx.debug_bounds("composer-box").expect("the box");
+    cx.simulate_keystrokes("ctrl-g");
+    advance_chats(cx, 0.5);
+    assert!(cx.debug_bounds("ctx-panel").is_some());
+    assert_eq!(cx.debug_bounds("composer-box"), Some(shut));
+}
+
 /// A row with more inside than there is room for: the panel grows down to its chat's foot and
 /// scrolls from there, so that the last line can be reached.
 #[gpui::test]

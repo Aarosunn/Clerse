@@ -202,7 +202,7 @@ impl Workbench {
             Some((w.rect, rect(k.owner as WinId)?))
         });
         let list = self.left_popup_owner().and_then(|win| {
-            let r = rect(win)?;
+            let r = self.under_tab(win, rect(win)?);
             let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
             let (top, h) = clerse_theme::components::left_popup_place(chat);
             Some(Rect {
