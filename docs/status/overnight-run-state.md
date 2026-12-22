@@ -207,6 +207,9 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - P9 leaves for row V, all differences from the page: the empty chat's box has its full height from the start of its glide (the page lets it grow); the section's tab jumps to the width of "New chat" (the page animates it); a cut-loose branch's head line turns into its stored description (the page keeps "Working on: ..."). Test `a_clear_lasts_to_the_last_messages_fade...` fails under `CLERSE_NO_MOTION=1` (older than P9).
 - Codex questions that approve an MCP tool (`mcp_tool_call_approval`, read in its binary, not seen live) can only be declined: they do not show the tool's input.
 
+- 06:24: D2 part D on main and right against the real Codex: a no with words and "put off" reach the running turn (`turn/steer` after `decline`), `/compact` ends by itself in 3 s and the chat still remembers, also after a restart of the daemon. Codex offers no plan tool on gpt-6-luna nor gpt-6.1-terra, so its plan is only tested with hand-written data. 7 more real turns used: 35 of 40, keep the last 5 for the security review and D6.
+- Claude2 since 06:12: P11b, P7b, D3a, and RSEC1 (security review of the Codex driver at `26b132b6`, prompt `V-RSEC1`). RP5a's findings: `.runs/reviews/RP5a.md`, with P5b.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
