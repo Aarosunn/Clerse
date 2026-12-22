@@ -400,10 +400,12 @@ pub(crate) fn self_turn(session: &mut AnySession) {
 mod tests {
     use super::*;
     use crate::data::store::Store;
-    use crate::drivers::event::BackgroundLine;
+    use crate::drivers::event::{Ask, AskId, BackgroundLine};
     use crate::drivers::script::{self, Script};
     use crate::features::accounts::Cli;
-    use clerse_protocol::{PermissionMode, ShellStatus, UsageWindow};
+    use clerse_protocol::{
+        Allow, NodeStatus, PermissionMode, Role, ShellStatus, ToolKind, UsageWindow,
+    };
 
     fn setup(mode: PermissionMode) -> Setup {
         Setup {
@@ -451,6 +453,18 @@ mod tests {
         };
         park(app, whose, live(app, session));
         script
+    }
+
+    /// A stored chat: its message and the reply.
+    fn chat(app: &App) -> (NodeId, NodeId) {
+        let project = app.store.add_project("/p", "p").unwrap().id;
+        let node = |parent, role| {
+            let done = NodeStatus::Done;
+            let node = (app.store).insert_node(project, parent, role, done, Default::default());
+            node.unwrap().id
+        };
+        let message = node(None, Role::User);
+        (message, node(Some(message), Role::Assistant))
     }
 
     fn tips(app: &App) -> Vec<NodeId> {
@@ -631,17 +645,45 @@ mod tests {
         assert!(waits.await.unwrap());
     }
 
+    /// The user changed the model meanwhile, so the window's turn runs in another process.
+    #[tokio::test]
+    async fn deny_and_stop_tells_an_idle_session_no_and_stops_no_turn_of_another() {
+        let (_dir, app) = app(&[]);
+        let stop = serde_json::json!("stop");
+        (app.store)
+            .set_setting("global", permissions::ON_TIMEOUT_KEY, &stop)
+            .unwrap();
+        let (chat, tip) = chat(&app);
+        let mut script = parked(&app, tip, 1);
+        script.says.send(started("a")).unwrap();
+        let ask = Ask {
+            id: AskId::next(),
+            tool_id: None,
+            agent: Some("a".into()),
+            tool: "Bash".into(),
+            kind: ToolKind::Command,
+            input: serde_json::json!({"command": "ls"}),
+            files: vec![],
+            moves_to: vec![],
+            details: vec![],
+            description: None,
+            reason: None,
+            allow: Allow::Always,
+        };
+        script.says.send(DriverEvent::Ask(ask)).unwrap();
+        until(|| !app.perms.pending().is_empty()).await;
+        let slot = app.claim_turn(Some(chat), 1).unwrap();
+        permissions::on_timeout_expired(&app, &app.perms.pending()[0].request_id);
+        until(|| !script.stdin.is_empty()).await;
+        assert_eq!(script.stdin.try_recv().unwrap(), "Deny(TimedOut)");
+        let stopped = tokio::time::timeout(Duration::from_millis(20), slot.cancel.notified()).await;
+        assert!(stopped.is_err());
+    }
+
     #[tokio::test]
     async fn a_process_that_runs_something_is_given_to_its_own_window_only() {
         let (_dir, app) = app(&[]);
-        let project = app.store.add_project("/p", "p").unwrap().id;
-        let node = |parent, role| {
-            let done = clerse_protocol::NodeStatus::Done;
-            let node = (app.store).insert_node(project, parent, role, done, Default::default());
-            node.unwrap().id
-        };
-        let chat = node(None, clerse_protocol::Role::User);
-        let tip = node(Some(chat), clerse_protocol::Role::Assistant);
+        let (chat, tip) = chat(&app);
         let branch = chat + 100;
         let auto = setup(PermissionMode::Auto);
         let script = parked(&app, tip, 1);

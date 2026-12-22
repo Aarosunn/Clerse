@@ -77,7 +77,7 @@ Addendum 2026-11-29: the "waiting" highlight is a solid `tokens::WAITING` frame 
 ## ADR 0008: One turn per window, several windows at once
 2026-11-30 · accepted; the unit amended 2026-12-22. Replaced ADR 0001 #5.
 
-The unit is the window: a chat, or a branch of it, by its head (`Store::window_head`; every attempt at a message is in one window, ADR 0024). A second `turn.send`/`turn.resend` into a busy window gets `busy`. In all at most `global/max_concurrent_turns` run (1-12, default 2, the quota guard; a branch counts like a chat, also the one a send is just making), else `busy`; never queued. `turn.cancel {node_id?}`, and "deny and stop" at a permission timeout, stop that window's turn only; without a node, every turn.
+The unit is the window: a chat, or a branch of it, by its head (`Store::window_head`; every attempt at a message is in one window, ADR 0024). A second `turn.send`/`turn.resend` into a busy window gets `busy`. In all at most `global/max_concurrent_turns` run (1-12, default 2, the quota guard; a branch counts like a chat, also the one a send is just making), else `busy`; never queued. `turn.cancel {node_id?}` stops that window's turn only; without a node, every turn. "Deny and stop" at a permission timeout stops the turn whose process asked (2026-12-22; before, whatever ran in the window).
 
 **Amendment 2026-12-22.** The unit was the chat, so two branches of one chat never ran at once. A branch is a full chat (owner, v0.2.0), and the CLI can fork a session while another process writes it, as long as the fork names the message it starts at (`--resume-session-at`; probed 3 of 3). What is shared stays per chat (`root_of`): the task list, the slash commands, the agents.
 

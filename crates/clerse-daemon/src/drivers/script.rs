@@ -3,6 +3,7 @@
 use super::event::AskId;
 use super::{DriverEvent, Gone, NotSent, Prompt, Session, Setup, Stop};
 use crate::control::permissions::Verdict;
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -13,6 +14,10 @@ pub(crate) struct ScriptSession {
     stdin: UnboundedSender<String>,
     /// Asks that wait for an answer.
     asks: usize,
+    /// A Stop while it asks has to kill it.
+    pub deaf_while_it_asks: bool,
+    /// What it still says once it is killed.
+    last: VecDeque<DriverEvent>,
     /// Alive as long as the session: see [`Script::open`].
     _alive: Arc<()>,
 }
@@ -38,6 +43,8 @@ pub(crate) fn session(pid: u32) -> (ScriptSession, Script) {
         pid: Some(pid),
         stdin: tx,
         asks: 0,
+        deaf_while_it_asks: true,
+        last: VecDeque::new(),
         _alive: alive,
     };
     (session, test)
@@ -52,6 +59,9 @@ impl Script {
 
 impl Session for ScriptSession {
     async fn next(&mut self) -> Result<DriverEvent, Gone> {
+        if let Some(said) = self.last.pop_front() {
+            return Ok(said);
+        }
         let said = self.says.recv().await.ok_or_else(|| Gone {
             reason: clerse_protocol::EndReason::Crashed,
             message: "the script is over".into(),
@@ -75,7 +85,7 @@ impl Session for ScriptSession {
     }
 
     fn interrupt(&mut self) -> Stop {
-        if self.asks > 0 {
+        if self.asks > 0 && self.deaf_while_it_asks {
             return Stop::MustKill;
         }
         let _ = self.stdin.send("interrupt".into());
@@ -88,7 +98,11 @@ impl Session for ScriptSession {
 
     fn kill(&mut self) {
         self.says.close();
-        while self.says.try_recv().is_ok() {}
+        while let Ok(said) = self.says.try_recv() {
+            if matches!(said, DriverEvent::YesNotSaid { .. }) {
+                self.last.push_back(said);
+            }
+        }
     }
 
     fn fits(was: &Setup, wanted: &Setup) -> bool {
