@@ -60,15 +60,34 @@ pub(crate) fn agent_name(driver: Driver) -> &'static str {
 }
 
 /// Text of a request that a model or a server wrote, for a line the user decides by: characters
-/// that draw nothing or turn the line around (control, bidi and zero-width ones) are made visible.
+/// that draw nothing or turn the line around (control, bidi, zero-width and tag ones, fillers) are
+/// made visible.
 pub(crate) fn plain_line(s: &str) -> String {
     let hidden = |c: char| {
         c.is_control()
-            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+            || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}'
+                | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
+                | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
     };
     s.chars()
         .map(|c| if hidden(c) { '\u{fffd}' } else { c })
         .collect()
+}
+
+/// [`plain_line`] of a text with lines, which stay lines. A tab is drawn as four spaces.
+pub(crate) fn plain_text(s: &str) -> String {
+    let lines: Vec<_> = s
+        .split('\n')
+        .map(|l| plain_line(&l.replace('\t', "    ")))
+        .collect();
+    lines.join("\n")
+}
+
+/// All of a request that has no layout of its own: what asks, and the input as it came.
+pub(crate) fn other_ask(req: &PermissionRequest) -> String {
+    let input = serde_json::to_string_pretty(&req.input).unwrap_or_default();
+    plain_text(&format!("{}\n{input}", req.tool_name))
 }
 
 /// The files of an edit request: every one, and [`PREVIEW_ROWS`] rows of their changes in all.
@@ -85,6 +104,9 @@ pub(crate) fn ask_files(files: &[FilePatch]) -> Vec<AskFile> {
             let more = rows.len().saturating_sub(room);
             rows.truncate(room);
             room -= rows.len();
+            for row in &mut rows {
+                row.text = plain_text(&row.text);
+            }
             AskFile {
                 path: plain_line(&f.path),
                 change: match f.change {
@@ -138,6 +160,7 @@ pub(super) fn card(
         return PermissionCard {
             title: q.question.clone(),
             command: q.header.clone(),
+            whole: false,
             seconds_left,
             options,
             preview: vec![],
@@ -151,8 +174,14 @@ pub(super) fn card(
         known => agent_name(known),
     };
     let files = ask_files(&req.files);
+    // What Claude asks is its input, one line beside the title. Another CLI's sandbox is what the
+    // answer opens, so all of that request is shown, on rows of its own.
+    let whole = req.driver != Driver::Claude && files.is_empty();
     let (title, command) = match req.kind {
         ToolKind::Command => (format!("{who} wants to run"), str_of(&req.input, "command")),
+        ToolKind::Edit if whole => (format!("{who} wants to edit"), target(&req.input)),
+        ToolKind::Web if whole => (format!("{who} wants to reach"), target(&req.input)),
+        _ if whole => (format!("{who} wants to use"), other_ask(req)),
         // The files are named one by one below.
         ToolKind::Edit if !files.is_empty() => {
             (format!("{who} wants to edit"), file_count(files.len()))
@@ -163,11 +192,14 @@ pub(super) fn card(
             String::new(),
         ),
     };
-    let command = if command.is_empty() {
+    let command = if command.is_empty() && whole && req.kind == ToolKind::Edit {
+        "files it did not name".into()
+    } else if command.is_empty() {
         serde_json::to_string(&req.input).unwrap_or_default()
     } else {
         command
     };
+    let command = if whole { plain_text(&command) } else { command };
     // An edit shows what it would change.
     let mut preview = if req.kind == ToolKind::Edit && files.is_empty() {
         let (old, new) = edit_pair(&req.input);
@@ -214,6 +246,7 @@ pub(super) fn card(
     PermissionCard {
         title,
         command,
+        whole,
         seconds_left,
         preview,
         preview_more,
@@ -634,6 +667,79 @@ mod tests {
         let mut items = vec![silent()];
         plan_note(&mut items, (1, 3));
         assert_eq!(items[1], Item::PlanNote { done: 1, total: 3 });
+    }
+
+    /// The user decides by these words, so none is left out and none of them hides.
+    #[test]
+    fn another_clis_request_is_shown_whole_with_what_would_hide() {
+        let ask = |driver, kind, input| PermissionRequest {
+            driver,
+            request_id: "r".into(),
+            project_id: 1,
+            node_id: 2,
+            agent_id: None,
+            allow: clerse_protocol::Allow::Always,
+            tool_name: "mail\u{202e}".into(),
+            kind,
+            input,
+            files: vec![],
+            details: vec!["a\u{200b}b".into()],
+            tool_use_id: None,
+            description: None,
+            decision_reason: None,
+            requested_at: None,
+            deadline_ms: 0,
+            mode: Default::default(),
+        };
+        let shown = |driver, kind, input| {
+            let card = card(&Model::new("/p"), &ask(driver, kind, input), true, 0);
+            (card.title, card.command, card.whole)
+        };
+        let hides = "ls\n\trm \u{202e}fr-\u{061c}\u{3164}";
+        let command = serde_json::json!({ "command": hides, "cwd": "/p" });
+        assert_eq!(
+            shown(Driver::Codex, ToolKind::Command, command.clone()),
+            (
+                "Codex wants to run".into(),
+                "ls\n    rm \u{fffd}fr-\u{fffd}\u{fffd}".into(),
+                true
+            )
+        );
+        assert_eq!(
+            shown(Driver::Claude, ToolKind::Command, command),
+            ("Claude wants to run".into(), hides.into(), false)
+        );
+        let host = serde_json::json!({ "url": "https://a.example" });
+        assert_eq!(
+            shown(Driver::Codex, ToolKind::Web, host),
+            (
+                "Codex wants to reach".into(),
+                "https://a.example".into(),
+                true
+            )
+        );
+        let other = serde_json::json!({ "message": "Send?" });
+        assert_eq!(
+            shown(Driver::Codex, ToolKind::Other, other),
+            (
+                "Codex wants to use".into(),
+                "mail\u{fffd}\n{\n  \"message\": \"Send?\"\n}".into(),
+                true
+            )
+        );
+        let unnamed = serde_json::json!({ "file_path": null });
+        let (_, files, _) = shown(Driver::Codex, ToolKind::Edit, unnamed);
+        assert_eq!(files, "files it did not name");
+        let line = "+\tx \u{202e}y".to_owned();
+        let patch = FilePatch {
+            hunks: vec![clerse_protocol::PatchHunk {
+                old_start: 1,
+                new_start: 1,
+                lines: vec![line],
+            }],
+            ..Default::default()
+        };
+        assert_eq!(ask_files(&[patch])[0].rows[0].text, "    x \u{fffd}y");
     }
 
     #[test]

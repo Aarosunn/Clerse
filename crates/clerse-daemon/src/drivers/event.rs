@@ -96,6 +96,10 @@ pub(crate) struct Ask {
     pub tool: String,
     pub kind: ToolKind,
     pub input: Value,
+    /// What an edit would change, when `input` does not say it.
+    pub files: Vec<FilePatch>,
+    /// What else an allow covers, one line each: the user sees every one of them.
+    pub details: Vec<String>,
     pub description: Option<String>,
     pub reason: Option<String>,
     /// What the CLI takes for an answer.

@@ -3,7 +3,8 @@
 
 use crate::harness::*;
 use clerse_protocol::{
-    Account, Allow, EndReason, Event, Node, NodeStatus, PermissionOutcome, ToolKind,
+    Account, Allow, AllowRule, Driver, EndReason, Event, Node, NodeStatus, PermissionOutcome,
+    ToolCall, ToolKind,
 };
 use serde_json::{Value, json};
 use std::ops::RangeInclusive;
@@ -21,10 +22,11 @@ fn recorded(name: &str, lines: RangeInclusive<usize>) -> Vec<Value> {
     all[lines].to_vec()
 }
 
-/// Of `approvals-edit`: the start of the process and of a thread, and four of its turns.
+/// Of `approvals-edit`: the start of the process and of a thread, and its turns.
 const START: RangeInclusive<usize> = 0..=4;
 const SAYS_PINEAPPLE: RangeInclusive<usize> = 5..=20;
 const LISTS_FILES: RangeInclusive<usize> = 21..=38;
+const ASKS_AND_IS_ALLOWED: RangeInclusive<usize> = 39..=60;
 const ASKS_AND_IS_DENIED: RangeInclusive<usize> = 61..=84;
 const EDITS_A_FILE: RangeInclusive<usize> = 85..=103;
 
@@ -138,9 +140,28 @@ impl Chat {
         }
     }
 
-    async fn deny(&mut self, request_id: String) {
-        let answer = json!({ "request_id": request_id, "decision": "deny" });
+    async fn answer(&mut self, request_id: String, decision: &str) {
+        let answer = json!({ "request_id": request_id, "decision": decision });
         self.c.call("permission.respond", answer).await;
+    }
+
+    async fn deny(&mut self, request_id: String) {
+        self.answer(request_id, "deny").await;
+    }
+
+    /// Sends a message after `node`, without waiting for the reply.
+    async fn goes_on(&mut self, node: i64) -> i64 {
+        let send = json!({ "node_id": node, "prompt": "go on" });
+        let started = self.c.call("turn.send", send).await;
+        started["assistant_node"]["id"].as_i64().unwrap()
+    }
+
+    /// Every decision that Codex heard, in order.
+    fn decisions(&self) -> Vec<Value> {
+        (self.log().lines())
+            .filter_map(|l| serde_json::from_str::<Value>(l.strip_prefix("stdin ")?).ok())
+            .filter_map(|m| m["result"].get("decision").cloned())
+            .collect()
     }
 
     async fn restart(&mut self) {
@@ -308,33 +329,140 @@ async fn a_mode_change_opens_a_new_thread_in_the_same_process() {
 }
 
 #[tokio::test]
-async fn a_codex_ask_cannot_be_allowed_yet() {
+async fn an_allowed_command_runs_and_a_denied_one_does_not() {
+    let mut chat = chat(&script(&[START, ASKS_AND_IS_ALLOWED, ASKS_AND_IS_DENIED])).await;
+    let first = chat.start().await;
+    let asked = chat.c.control_request().await;
+    assert_eq!(
+        (asked.allow, asked.kind),
+        (Allow::Always, ToolKind::Command)
+    );
+    assert_eq!(asked.tool_name, "any command outside the sandbox");
+    let command = "/usr/bin/zsh -lc 'touch ../outside/a'";
+    assert_eq!(asked.input["command"], command, "as Codex wrote it");
+    let says = "Codex says: Do you want to allow creating ../outside/a outside the workspace \
+                sandbox?";
+    // Codex's folder is not the project's: the recording was made elsewhere.
+    let details = ["in the folder /tmp/clerse-fixture/repo", says];
+    assert_eq!(asked.details, details);
+    chat.answer(asked.request_id, "allow").await;
+    chat.c.finished(first).await;
+    let second = chat.goes_on(first).await;
+    let asked = chat.c.control_request().await;
+    chat.deny(asked.request_id).await;
+    chat.c.finished(second).await;
+
+    let (first, second) = (chat.node(first).await, chat.node(second).await);
+    assert_eq!(first.content.text, "done");
+    assert_eq!(second.content.text, "Refused.");
+    let (ran, refused) = (&first.content.tools[0], &second.content.tools[0]);
+    let outcome = |tool: &ToolCall| tool.permission.as_ref().unwrap().outcome;
+    assert_eq!(
+        (outcome(ran), ran.is_error),
+        (PermissionOutcome::Allowed, false)
+    );
+    assert_eq!(
+        (outcome(refused), refused.is_error),
+        (PermissionOutcome::Denied, true)
+    );
+    assert_eq!(refused.result.as_deref(), Some("declined"));
+    assert_eq!(chat.decisions(), ["accept", "decline"]);
+}
+
+/// Codex has an "always" of its own, which we could neither show nor take back: it hears of each
+/// single command.
+#[tokio::test]
+async fn an_always_answers_the_next_ask_but_tells_codex_once() {
+    let next = Value::Array(script(&[ASKS_AND_IS_DENIED])).to_string();
+    let next = next.replace("\"decline\"", "\"accept\"");
+    let mut all = script(&[START, ASKS_AND_IS_ALLOWED]);
+    all.extend(serde_json::from_str::<Vec<Value>>(&next).unwrap());
+    let mut chat = chat(&all).await;
+    let first = chat.start().await;
+    let asked = chat.c.control_request().await;
+    chat.answer(asked.request_id, "allow_always").await;
+    chat.c.finished(first).await;
+    let second = chat.goes_on(first).await;
+    chat.c.finished(second).await;
+    assert_eq!(chat.decisions(), ["accept", "accept"]);
+    let rules = chat.c.call("allow_rule.list", json!({})).await;
+    let rules: Vec<AllowRule> = serde_json::from_value(rules).unwrap();
+    let [rule] = &rules[..] else {
+        panic!("{rules:?}");
+    };
+    let is = (rule.driver, rule.kind, &rule.tool[..]);
+    let covers = "any command outside the sandbox";
+    assert_eq!(is, (Driver::Codex, ToolKind::Command, covers));
+}
+
+/// Also not after a chat moved from one agent to the other: a rule is only read for the agent it was
+/// made for.
+#[tokio::test]
+async fn a_rule_of_claude_does_not_answer_codex() {
     let mut chat = chat(&script(&[START, ASKS_AND_IS_DENIED])).await;
+    let db = rusqlite::Connection::open(chat.env.dir.path().join("data/clerse.db")).unwrap();
+    for tool in ["Bash", "shell", "any command outside the sandbox"] {
+        db.execute(
+            "INSERT INTO allow_rules (project_id, driver, tool, created_at, kind)
+             VALUES (?1, 'claude', ?2, 1, 'command')",
+            rusqlite::params![chat.project, tool],
+        )
+        .unwrap();
+    }
+    let rules = chat.c.call("allow_rule.list", json!({})).await;
+    assert_eq!(rules.as_array().unwrap().len(), 3);
+    let reply = chat.start().await;
+    let asked = chat.c.control_request().await;
+    assert!(chat.decisions().is_empty(), "Codex still waits");
+    chat.deny(asked.request_id).await;
+    chat.c.finished(reply).await;
+    assert_eq!(chat.decisions(), ["decline"]);
+}
+
+/// In Bypass Codex should not ask. If it does, the mode is no answer.
+#[tokio::test]
+async fn an_ask_in_bypass_shows_a_card() {
+    let mut all = script(&[START, SAYS_PINEAPPLE]);
+    all.extend_from_slice(&fork("dangerFullAccess", "never")[..2]);
+    let asks = Value::Array(script(&[ASKS_AND_IS_DENIED])).to_string();
+    let asks = asks.replace("000000000001", "000000000069");
+    all.extend(serde_json::from_str::<Vec<Value>>(&asks).unwrap());
+    let mut chat = chat(&all).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    let bypass = json!({ "node_id": first, "mode": "bypass" });
+    chat.c.call("chat.set_mode", bypass).await;
+    let second = chat.goes_on(first).await;
+    let asked = chat.c.control_request().await;
+    assert_eq!(asked.node_id, second);
+    chat.deny(asked.request_id).await;
+    chat.c.finished(second).await;
+    assert_eq!(chat.decisions(), ["decline"]);
+}
+
+/// Whatever a client sends: another computer's command is something the card cannot show.
+#[tokio::test]
+async fn an_ask_that_hides_something_cannot_be_allowed() {
+    let mut all = script(&[START, ASKS_AND_IS_DENIED]);
+    let ask = (all.iter_mut())
+        .find(|l| l["msg"]["method"] == "item/commandExecution/requestApproval")
+        .unwrap();
+    ask["msg"]["params"]["environmentId"] = json!("elsewhere");
+    let mut chat = chat(&all).await;
     let reply = chat.start().await;
     let asked = chat.c.control_request().await;
     assert_eq!((asked.allow, asked.kind), (Allow::No, ToolKind::Command));
-    let command = "/usr/bin/zsh -lc 'touch ../outside/b'";
-    assert_eq!(asked.input["command"], command, "as Codex wrote it");
+    assert!(asked.details[0].contains("can only be denied"), "{asked:?}");
     for decision in ["allow", "allow_always"] {
         let answer = json!({ "request_id": asked.request_id, "decision": decision });
         let refused = chat.c.try_call("permission.respond", answer).await;
         assert_eq!(refused.unwrap_err().0, "bad_request");
     }
-    assert!(!chat.log().contains("\"decision\""), "Codex still waits");
-    let answer = json!({ "request_id": asked.request_id, "decision": "deny" });
-    chat.c.call("permission.respond", answer).await;
+    assert!(chat.decisions().is_empty(), "Codex still waits");
+    chat.deny(asked.request_id).await;
     chat.c.finished(reply).await;
-    let node = chat.node(reply).await;
-    assert_eq!(node.content.text, "Refused.");
-    let tool = &node.content.tools[0];
-    let permission = tool.permission.as_ref().unwrap();
-    assert_eq!(permission.outcome, PermissionOutcome::Denied);
-    assert_eq!(
-        (tool.result.as_deref(), tool.is_error),
-        (Some("declined"), true)
-    );
-    let log = chat.log();
-    assert!(log.contains("\"decision\":\"decline\"") && !log.contains("\"accept"));
+    assert_eq!(chat.node(reply).await.content.text, "Refused.");
+    assert_eq!(chat.decisions(), ["decline"]);
 }
 
 /// The recorded side question: a fork of the first turn that is not saved and can only read.
@@ -619,8 +747,8 @@ async fn an_unanswered_stop_ends_the_process_and_says_so_in_the_other_chat() {
 
 #[tokio::test]
 async fn a_dead_process_ends_every_chat_of_it() {
-    // The recording has a yes to this ask: the fake exits when it hears a no.
-    let mut all = script(&[START, 39..=60]);
+    // The fake exits when it hears a no.
+    let mut all = script(&[START, ASKS_AND_IS_ALLOWED]);
     all.extend(recorded("interrupt-steer", 3..=12));
     let mut chat = chat(&all).await;
     let first = chat.start().await;

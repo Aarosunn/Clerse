@@ -48,7 +48,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 45] = [
+pub const DEV: [&str; 46] = [
     "canvas-md",
     // The look of a chat beside the UX page: your bubble, a reply, tool lines running / done /
     // failed, stopped and failed turns, a question card.
@@ -106,6 +106,8 @@ pub const DEV: [&str; 45] = [
     "canvas-tiles-waiting",
     // D2: its chat asks to edit several files, with what else the answer covers.
     "canvas-codex-ask",
+    // D2: it asks to run a command longer than the card is wide: all of it shows.
+    "canvas-codex-run",
     // D2: a Codex chat: a command, an edit of two files, its plan, and the question it ends with.
     "canvas-codex",
     // F3: that section with a branch put under the chat, in the left column.
@@ -367,6 +369,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-tiles" => canvas_tiles(Tiles::Plain).0,
         "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting).0,
         "canvas-codex-ask" => canvas_tiles(Tiles::Ask).0,
+        "canvas-codex-run" => canvas_tiles(Tiles::Command).0,
         "canvas-codex" => canvas_codex(),
         "canvas-tiles-column" => canvas_tiles(Tiles::Column).0,
         "canvas-tiles-drag" => canvas_tiles(Tiles::Drag).0,
@@ -738,6 +741,7 @@ fn canvas_l3b() -> Scene {
             Item::Permission(PermissionCard {
                 title: "Claude wants to run".into(),
                 command: "rm -rf target/tmp-shots".into(),
+                whole: false,
                 seconds_left: 9,
                 preview: vec![],
                 preview_more: 0,
@@ -864,6 +868,7 @@ fn canvas_look() -> Scene {
                 Item::Permission(PermissionCard {
                     title: "Which store should the branch test use?".into(),
                     command: String::new(),
+                    whole: false,
                     seconds_left: 41,
                     options: vec![
                         opt("1", "The in-memory store", true),

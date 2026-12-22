@@ -152,6 +152,17 @@ fn enter_reaches_the_text_box_during_the_grace_period(cx: &mut TestAppContext) {
 
 /// Click decision `key` on the canvas card that shows request `id`.
 fn click_decision_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str, key: &str) {
+    let sel = decision_of(wb, cx, id, key);
+    click_on(cx, sel);
+}
+
+/// The name of request `id`'s button for `key`, once it is drawn.
+fn decision_of(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    id: &str,
+    key: &str,
+) -> &'static str {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     let (win, item) = wb.read_with(cx, |t, _| {
@@ -159,8 +170,41 @@ fn click_decision_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &st
         let at = l.request_of_item.iter().find(|(_, r)| r.as_str() == id);
         *at.expect("the request has a card on the canvas").0
     });
-    let sel: &'static str = Box::leak(format!("decide-{win}-{item}-{key}").into_boxed_str());
-    click_on(cx, sel);
+    Box::leak(format!("decide-{win}-{item}-{key}").into_boxed_str())
+}
+
+/// The button says what a rule would allow from then on, so none of it is cut.
+#[gpui::test]
+fn the_button_of_an_always_names_all_it_covers(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let long = format!("network access to https://{}.example", "a".repeat(120));
+    let mut rows = vec![];
+    for tool in ["Bash", &long] {
+        let mut ask = permission(tool, 1);
+        ask.tool_name = tool.into();
+        incoming(
+            &wb,
+            cx,
+            Incoming::msg(ServerMsg::event(Event::ControlRequest(ask))),
+        );
+        let sel = decision_of(&wb, cx, tool, "a");
+        rows.push(cx.debug_bounds(sel).expect("the button"));
+        let resolved = Event::PermissionResolved {
+            request_id: tool.into(),
+            allowed: false,
+            reason: String::new(),
+            outcome: None,
+            resolved_at: None,
+            message: None,
+            tool_use_id: None,
+        };
+        if tool == long {
+            let card = cx.debug_bounds("perm-card").expect("the card");
+            assert!(rows[1].right() <= card.right(), "{rows:?} in {card:?}");
+        }
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(resolved)));
+    }
+    assert!(rows[1].size.height > rows[0].size.height, "{rows:?}");
 }
 
 /// Move the guard's clock: a future origin freezes it at 0, a past one steps it forward.
