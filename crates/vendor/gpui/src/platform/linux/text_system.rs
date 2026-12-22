@@ -8,7 +8,7 @@ use collections::HashMap;
 use cosmic_text::{
     Attrs, AttrsList, CacheKey, Family, Font as CosmicTextFont, FontFeatures as CosmicFontFeatures,
     FontSystem, ShapeBuffer, ShapeLine, SwashCache,
-    fontdb::{Database, ID},
+    fontdb::{Database, ID, Source},
 };
 
 use itertools::Itertools;
@@ -93,6 +93,12 @@ impl Default for CosmicTextSystem {
 impl PlatformTextSystem for CosmicTextSystem {
     fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         self.0.write().add_fonts(fonts)
+    }
+
+    fn forget_shaped(&self) {
+        let mut state = self.0.write();
+        state.font_system.shape_run_cache = Default::default();
+        state.swash_cache.image_cache = Default::default();
     }
 
     fn all_font_names(&self) -> Vec<String> {
@@ -220,7 +226,7 @@ impl CosmicTextSystemState {
         for bytes in fonts {
             match bytes {
                 Cow::Borrowed(embedded_font) => {
-                    db.load_font_data(embedded_font.to_vec());
+                    db.load_font_source(Source::Binary(Arc::new(embedded_font)));
                 }
                 Cow::Owned(bytes) => {
                     db.load_font_data(bytes);

@@ -11,7 +11,7 @@ use crate::features::{
 use crate::{App, NO_PROJECT, execution, lock};
 use clerse_protocol::{
     AwayTile, Call, CanvasLayout, DaemonVersion, Event, Outcome, PROTOCOL, ProjectId, Request,
-    Response, RpcError, SectionLayout, SectionTile, TileTree, encode, preorder,
+    Response, RpcError, SectionLayout, SectionTile, TileTree, encode,
 };
 use serde_json::{Value, json};
 use std::fs::File;
@@ -127,7 +127,7 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
             line = read_line(&mut rd, &mut buf, MAX_LINE) => match line {
                 Line::Got(line) if line.trim().is_empty() => continue,
                 Line::Got(line) => match handle_line(&app, &line, &mut sub, &resp_tx) {
-                    Some(resp) => encode(&resp),
+                    Some(resp) => resp,
                     None => continue,
                 },
                 Line::TooLong => {
@@ -153,6 +153,8 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
             },
         };
         let written = wr.write_all(out.as_bytes()).await;
+        drop(out);
+        app.worked.notify_one();
         if sub.stop {
             app.stop.notify_one();
         }
@@ -338,8 +340,18 @@ fn handle_line(
     line: &str,
     sub: &mut Sub,
     resp_tx: &tokio::sync::mpsc::UnboundedSender<String>,
-) -> Option<Response> {
-    match serde_json::from_str::<Request>(line) {
+) -> Option<String> {
+    let resp = match serde_json::from_str::<Request>(line) {
+        Ok(Request {
+            id,
+            call: Call::NodeList { project_id },
+        }) => match node_list(app, id, project_id) {
+            Ok(line) => return Some(line),
+            Err(e) => Some(Response {
+                id,
+                outcome: Outcome::Error(e),
+            }),
+        },
         Ok(Request {
             id,
             call: Call::ChatDescribe { node_id },
@@ -422,7 +434,8 @@ fn handle_line(
                 outcome: Outcome::Error(bad_request(format!("invalid request: {e}"))),
             })
         }
-    }
+    };
+    resp.map(|r| encode(&r))
 }
 
 /// `canvas.set` input: finite numbers, zoom > 0, sizes >= 0, known kinds, at most 4096 windows,
@@ -572,6 +585,27 @@ fn to_value<T: serde::Serialize>(v: T) -> Result<Value, RpcError> {
     serde_json::to_value(v).map_err(internal)
 }
 
+/// The whole answer to `node.list`, one line. It is by far the longest the daemon gives, so it is
+/// written message by message: as a list and then as a `Value` it took ten times its own size.
+fn node_list(app: &App, id: u64, project: ProjectId) -> Result<String, RpcError> {
+    let store = &app.store;
+    if store.get_project(project).map_err(internal)?.is_none() {
+        return Err(not_found(format!("no project {project}")));
+    }
+    let mut line = format!(r#"{{"id":{id},"result":["#).into_bytes();
+    let mut first = true;
+    store
+        .each_visible_node(project, |n| {
+            if !std::mem::take(&mut first) {
+                line.push(b',');
+            }
+            serde_json::to_writer(&mut line, &n).expect("protocol types always serialize");
+        })
+        .map_err(internal)?;
+    line.extend_from_slice(b"]}\n");
+    String::from_utf8(line).map_err(internal)
+}
+
 fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError> {
     let store = &app.store;
     let project_exists = |id: ProjectId| -> Result<(), RpcError> {
@@ -667,15 +701,6 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 .ok_or_else(|| not_found(format!("no node {node_id}")))?;
             let tasks = store.plan_at(node_id).map_err(internal)?;
             to_value(tasks.map(|p| p.0).unwrap_or_default())
-        }
-        Call::NodeList { project_id } => {
-            project_exists(project_id)?;
-            let nodes = store.list_visible_nodes(project_id).map_err(internal)?;
-            let ordered: Vec<_> = preorder(&nodes)
-                .into_iter()
-                .map(|(i, _)| &nodes[i])
-                .collect();
-            to_value(ordered)
         }
         Call::BranchCreate {
             project_id,
@@ -955,13 +980,14 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::ShellRunning {} => to_value(app.store.running_shells().map_err(internal)?),
         Call::ShellOutput { shell_id, from } => to_value(shells::output(app, shell_id, from)?),
         Call::ShellTell { shell_id } => to_value(shells::tell(app, shell_id)?),
-        Call::ChatDescribe { .. }
+        Call::NodeList { .. }
+        | Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
         | Call::ShellStop { .. }
         | Call::NodeDelete { .. }
         | Call::NodeRestore { .. }
         | Call::TurnRestore { .. } => {
-            unreachable!("handled asynchronously in handle_line")
+            unreachable!("handled in handle_line")
         }
     }
 }
@@ -980,6 +1006,38 @@ mod tests {
         assert!(!forwards(None, 5, &any));
         assert!(forwards(Some(5), 5, &any));
         assert!(!forwards(Some(5), 6, &any));
+    }
+
+    /// As a list of nodes and a `Value` of it, the answer took ten times its own size to make.
+    #[test]
+    fn the_answer_to_node_list_needs_little_more_than_its_own_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let project = store.add_project("/p", "p").unwrap().id;
+        for i in 0..300 {
+            let content = clerse_protocol::NodeContent {
+                text: format!("{i} {}", "word ".repeat(300)),
+                ..Default::default()
+            };
+            let (role, done) = (
+                clerse_protocol::Role::User,
+                clerse_protocol::NodeStatus::Done,
+            );
+            store
+                .insert_node(project, None, role, done, content)
+                .unwrap();
+        }
+        let app = App::for_test(store);
+        let (line, peak) = crate::memory::counted::peak(|| node_list(&app, 7, project).unwrap());
+        let answer: Response = serde_json::from_str(&line).unwrap();
+        let want = serde_json::to_value(app.store.list_visible_nodes(project).unwrap()).unwrap();
+        assert_eq!((answer.id, answer.outcome), (7, Outcome::Result(want)));
+        // A string that grows doubles: at the worst the old and the new one are there together.
+        assert!(peak < 3 * line.len() + 100_000, "{} -> {peak}", line.len());
+        assert_eq!(
+            node_list(&app, 7, 99).unwrap_err().code,
+            clerse_protocol::ErrorCode::NotFound
+        );
     }
 
     #[tokio::test]

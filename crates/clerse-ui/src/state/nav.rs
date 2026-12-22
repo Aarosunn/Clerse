@@ -285,7 +285,9 @@ impl Model {
             .map(Some)
             .collect();
         self.depth = order.iter().map(|&(_, d)| d).collect();
-        self.nodes = order.iter().filter_map(|&(i, _)| old[i].take()).collect();
+        // Room for the next few: a list that doubles keeps up to a kilobyte per message for nothing.
+        self.nodes = Vec::with_capacity(old.len() + 16);
+        (self.nodes).extend(order.iter().filter_map(|&(i, _)| old[i].take()));
         self.sync_modal();
     }
 

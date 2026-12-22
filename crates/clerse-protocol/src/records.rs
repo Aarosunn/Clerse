@@ -1625,15 +1625,21 @@ pub struct ShellOutput {
 /// (creation order). A node whose parent is missing is treated as a root.
 /// Daemon uses it to order `node.list`; clients use it to keep order after events.
 pub fn preorder(nodes: &[Node]) -> Vec<(usize, usize)> {
+    let ids: Vec<_> = nodes.iter().map(|n| (n.id, n.parent_id)).collect();
+    preorder_of(&ids)
+}
+
+/// [`preorder`] of nodes given as `(id, parent)`.
+pub fn preorder_of(nodes: &[(NodeId, Option<NodeId>)]) -> Vec<(usize, usize)> {
     use std::collections::{HashMap, HashSet};
-    let ids: HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
+    let ids: HashSet<NodeId> = nodes.iter().map(|n| n.0).collect();
     let mut children: HashMap<Option<NodeId>, Vec<usize>> = HashMap::new();
     for (i, n) in nodes.iter().enumerate() {
-        let parent = n.parent_id.filter(|p| ids.contains(p));
+        let parent = n.1.filter(|p| ids.contains(p));
         children.entry(parent).or_default().push(i);
     }
     for list in children.values_mut() {
-        list.sort_by_key(|&i| nodes[i].id);
+        list.sort_by_key(|&i| nodes[i].0);
     }
     let mut out = Vec::with_capacity(nodes.len());
     let mut stack: Vec<(usize, usize)> = children
@@ -1645,7 +1651,7 @@ pub fn preorder(nodes: &[Node]) -> Vec<(usize, usize)> {
         .collect();
     while let Some((i, depth)) = stack.pop() {
         out.push((i, depth));
-        if let Some(kids) = children.get(&Some(nodes[i].id)) {
+        if let Some(kids) = children.get(&Some(nodes[i].0)) {
             stack.extend(kids.iter().rev().map(|&k| (k, depth + 1)));
         }
     }

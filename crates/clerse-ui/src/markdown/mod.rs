@@ -22,7 +22,40 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
     for ev in Parser::new_ext(text, opts) {
         b.event(ev);
     }
-    b.finish()
+    let mut blocks = b.finish();
+    if !streaming {
+        fit(&mut blocks); // a finished reply is kept as long as its chat is on the canvas
+    }
+    blocks
+}
+
+/// Gives back the room for more that lists and texts have while they are built: a list makes room
+/// for four at once, and most hold one.
+fn fit(blocks: &mut Vec<Block>) {
+    fn runs(inlines: &mut Vec<Inline>) {
+        inlines.shrink_to_fit();
+        inlines.iter_mut().for_each(|i| i.text.shrink_to_fit());
+    }
+    blocks.shrink_to_fit();
+    for b in blocks {
+        match b {
+            Block::Paragraph(v) | Block::Heading { inlines: v, .. } => runs(v),
+            Block::List { items, .. } => {
+                items.shrink_to_fit();
+                items.iter_mut().for_each(|i| fit(&mut i.blocks));
+            }
+            Block::Quote(inner) => fit(inner),
+            Block::CodeBlock { text, .. } => text.shrink_to_fit(),
+            Block::Table { header, rows } => {
+                rows.shrink_to_fit();
+                for row in rows.iter_mut().chain([header]) {
+                    row.shrink_to_fit();
+                    row.iter_mut().for_each(runs);
+                }
+            }
+            Block::Rule => {}
+        }
+    }
 }
 
 /// One table row: its cells, each a run of inlines.

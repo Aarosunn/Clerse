@@ -304,6 +304,14 @@ impl Live {
                     self.send_all(next);
                 }
             },
+            Incoming::Nodes(id, nodes) => {
+                let Some(call) = self.conn.as_mut().and_then(|c| c.take(id)) else {
+                    return;
+                };
+                let next = self.model.on_nodes(id, &call, nodes);
+                self.model.hear_running(unix_ms());
+                self.send_all(next);
+            }
             Incoming::Closed(why) => {
                 if let Some(mut conn) = self.conn.take() {
                     for (req, call) in conn.drain() {

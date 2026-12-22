@@ -339,7 +339,7 @@ mod tests {
     }
 
     fn root(s: &Store, reply: NodeId) -> NodeId {
-        s.ancestors(reply).unwrap()[0].id
+        s.path(reply).unwrap()[0].id
     }
 
     /// An agent's own chat is stored like any other, but it is no chat of the project: not in the

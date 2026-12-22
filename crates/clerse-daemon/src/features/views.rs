@@ -2,11 +2,12 @@
 //! survives restarts. Clients create and change them; delete is soft (undo).
 
 use crate::App;
+use crate::data::store::Step;
 use crate::drivers::claude::truncate;
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::{MAX_TEXT_BYTES, check_image_data};
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, Event, Node, NodeId, NodeStatus, ProjectId, Role, RpcError,
+    AttachmentInput, AttachmentKind, Event, NodeId, NodeStatus, ProjectId, Role, RpcError,
     TaskStatus, View, ViewId, ViewItem, ViewKind, ViewPlace, ViewState,
 };
 use std::collections::{HashMap, HashSet};
@@ -253,7 +254,7 @@ pub fn linked_context(
     app: &App,
     project_id: ProjectId,
     windows: &[NodeId],
-    chain: &[Node],
+    chain: &[Step],
 ) -> Result<Vec<(ViewId, AttachmentInput)>, RpcError> {
     let views: Vec<View> = app
         .store
@@ -277,7 +278,13 @@ pub fn linked_context(
             .is_some_and(|r| r.status != NodeStatus::Error)
     };
     let users = chain.iter().enumerate().rev();
-    for (_, n) in users.filter(|&(i, n)| n.role == Role::User && answered(i)) {
+    for (_, s) in users.filter(|&(i, n)| n.role == Role::User && answered(i)) {
+        if views.iter().all(|v| sent.contains_key(&v.id)) {
+            break;
+        }
+        let Some(n) = app.store.get_node(s.id).map_err(internal)? else {
+            continue;
+        };
         let ids: Vec<_> = n.content.attachments.iter().map(|a| a.id).collect();
         if ids.is_empty() {
             continue;
@@ -312,7 +319,7 @@ pub fn linked_context(
 fn render(
     app: &App,
     v: &View,
-    chain: &[Node],
+    chain: &[Step],
     recv_window: Option<NodeId>,
 ) -> Option<AttachmentInput> {
     let t = &v.item;
@@ -442,6 +449,23 @@ fn tool_text(app: &App, t: &ViewItem) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use clerse_protocol::Node;
+
+    /// What [`Store::path`] gives of these messages.
+    fn steps(chain: &[Node]) -> Vec<Step> {
+        (chain.iter())
+            .map(|n| Step {
+                id: n.id,
+                first: n.content.resend_of.unwrap_or(n.id),
+                role: n.role,
+                status: n.status,
+                account_id: n.account_id,
+                session_epoch: n.content.session_epoch,
+                has_session: n.claude_session_id.is_some(),
+            })
+            .collect()
+    }
+
     use super::*;
     use crate::data::store::Store;
     use clerse_protocol::{NodeContent, PlanTask, TaskStatus, ToolCall};
@@ -481,7 +505,8 @@ mod tests {
             epoch_chain: &[Node],
         ) -> (Vec<(ViewId, AttachmentInput)>, Node, Node) {
             let windows: Vec<NodeId> = chain.iter().map(|n| n.id).collect();
-            let linked = linked_context(&self.app, self.pid, &windows, epoch_chain).unwrap();
+            let linked =
+                linked_context(&self.app, self.pid, &windows, &steps(epoch_chain)).unwrap();
             let mut refs = Vec::new();
             for (view_id, a) in &linked {
                 refs.push(
@@ -579,7 +604,7 @@ mod tests {
 
         // Chat 1 itself made `a1`: its tool tab is skipped, while the user note tab is sent.
         let chain1 = vec![root1.clone(), a1.clone()];
-        let out = linked_context(&f.app, f.pid, &[root1.id, a1.id], &chain1).unwrap();
+        let out = linked_context(&f.app, f.pid, &[root1.id, a1.id], &steps(&chain1)).unwrap();
         let names: Vec<_> = out.iter().map(|(_, a)| a.name.as_str()).collect();
         assert_eq!(names, ["idea"]);
 
@@ -594,7 +619,7 @@ mod tests {
             update(&f.app, v.id, link(root2.id)).unwrap();
         }
         let chain2 = vec![root2.clone(), b1.clone()];
-        let out2 = linked_context(&f.app, f.pid, &[root2.id, b1.id], &chain2).unwrap();
+        let out2 = linked_context(&f.app, f.pid, &[root2.id, b1.id], &steps(&chain2)).unwrap();
         let names: Vec<_> = out2.iter().map(|(_, a)| a.name.as_str()).collect();
         assert_eq!(names, ["ls", "idea"]);
         assert_eq!(out2[0].1.data, "Cargo.toml\nsrc");
@@ -631,7 +656,7 @@ mod tests {
         // No plan items and blank text: empty Progress tab is skipped.
         let mut chain2 = vec![root2.clone(), b1.clone()];
         assert!(
-            linked_context(&f.app, f.pid, &[root2.id, b1.id], &chain2)
+            linked_context(&f.app, f.pid, &[root2.id, b1.id], &steps(&chain2))
                 .unwrap()
                 .is_empty()
         );
@@ -749,7 +774,7 @@ mod tests {
         .unwrap();
 
         let chain1 = vec![root1.clone(), a1.clone()];
-        let out1 = linked_context(&f.app, f.pid, &[root1.id, a1.id], &chain1).unwrap();
+        let out1 = linked_context(&f.app, f.pid, &[root1.id, a1.id], &steps(&chain1)).unwrap();
         assert!(
             out1.is_empty(),
             "chat 1 should not receive its own Progress tab: {out1:?}"
@@ -766,7 +791,7 @@ mod tests {
         // Re-linking that same Progress View to chat 2 DOES send chat 1's plan to chat 2.
         update(&f.app, v_own.id, link(root2.id)).unwrap();
         let chain2 = vec![root2.clone(), b1.clone()];
-        let out2 = linked_context(&f.app, f.pid, &[root2.id, b1.id], &chain2).unwrap();
+        let out2 = linked_context(&f.app, f.pid, &[root2.id, b1.id], &steps(&chain2)).unwrap();
         assert_eq!(out2.len(), 1);
         assert!(out2[0].1.data.contains("Own plan item"));
 
@@ -781,7 +806,8 @@ mod tests {
             progress_item,
         )
         .unwrap();
-        let out_unowned = linked_context(&f.app, f.pid, &[root1.id, a1.id], &chain1).unwrap();
+        let out_unowned =
+            linked_context(&f.app, f.pid, &[root1.id, a1.id], &steps(&chain1)).unwrap();
         assert!(
             out_unowned.is_empty(),
             "unowned Progress tab must not fall back to linked_id: {out_unowned:?}"
@@ -880,7 +906,7 @@ mod tests {
         f.app.store.soft_delete_node(a1.id).unwrap();
 
         let chain2 = vec![root2.clone(), b1.clone()];
-        let out = linked_context(&f.app, f.pid, &[root2.id, b1.id], &chain2).unwrap();
+        let out = linked_context(&f.app, f.pid, &[root2.id, b1.id], &steps(&chain2)).unwrap();
         let names: Vec<_> = out.iter().map(|(_, a)| a.name.as_str()).collect();
         assert_eq!(names, ["real.rs"]);
     }
@@ -921,7 +947,7 @@ mod tests {
         let main_chain = vec![root.clone(), a1.clone(), main_u, main_a];
         let main_wins: Vec<_> = main_chain.iter().map(|n| n.id).collect();
         assert!(
-            linked_context(&f.app, f.pid, &main_wins, &main_chain)
+            linked_context(&f.app, f.pid, &main_wins, &steps(&main_chain))
                 .unwrap()
                 .is_empty()
         );
@@ -929,14 +955,14 @@ mod tests {
         let br_c_chain = vec![root.clone(), a1.clone(), br_c_u, br_c_a];
         let br_c_wins: Vec<_> = br_c_chain.iter().map(|n| n.id).collect();
         assert!(
-            linked_context(&f.app, f.pid, &br_c_wins, &br_c_chain)
+            linked_context(&f.app, f.pid, &br_c_wins, &steps(&br_c_chain))
                 .unwrap()
                 .is_empty()
         );
 
         let br_b_chain = vec![root, a1, br_b_u, br_b_a];
         let br_b_wins: Vec<_> = br_b_chain.iter().map(|n| n.id).collect();
-        let out_b = linked_context(&f.app, f.pid, &br_b_wins, &br_b_chain).unwrap();
+        let out_b = linked_context(&f.app, f.pid, &br_b_wins, &steps(&br_b_chain)).unwrap();
         let names: Vec<_> = out_b.iter().map(|(_, a)| a.name.as_str()).collect();
         assert_eq!(names, ["branch-note"]);
     }
@@ -1047,7 +1073,7 @@ mod tests {
 
         let main_chain = vec![root.clone(), a1.clone(), main_u, main_a];
         let main_wins: Vec<_> = main_chain.iter().map(|n| n.id).collect();
-        let out_main = linked_context(&f.app, f.pid, &main_wins, &main_chain).unwrap();
+        let out_main = linked_context(&f.app, f.pid, &main_wins, &steps(&main_chain)).unwrap();
         assert_eq!(out_main.len(), 1);
         assert!(
             out_main[0].1.data.contains("Branch B plan item"),
@@ -1061,7 +1087,7 @@ mod tests {
         let br_b_wins: Vec<_> = br_b_chain.iter().map(|n| n.id).collect();
         let card = f.app.store.list_views(f.pid).unwrap()[0].id;
         update(&f.app, card, link(br_b_u_id)).unwrap();
-        let out_b = linked_context(&f.app, f.pid, &br_b_wins, &br_b_chain).unwrap();
+        let out_b = linked_context(&f.app, f.pid, &br_b_wins, &steps(&br_b_chain)).unwrap();
         assert!(
             out_b.is_empty(),
             "branch B must still skip its own Progress tab: {out_b:?}"
@@ -1114,7 +1140,7 @@ mod tests {
         .unwrap();
         let chain = vec![root.clone(), a1.clone()];
         let windows = [root.id, a1.id, draft.id];
-        let out = linked_context(&f.app, f.pid, &windows, &chain).unwrap();
+        let out = linked_context(&f.app, f.pid, &windows, &steps(&chain)).unwrap();
         assert_eq!(out.len(), 1, "{out:?}");
         assert!(out[0].1.data.contains("Main plan item"), "{:?}", out[0].1);
     }
