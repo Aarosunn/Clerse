@@ -34,7 +34,7 @@ The handoff (`design/HANDOFF.md`, removed 2026-12-08; its rules are in the `cler
 - D1 (headless screenshots: sway + grim), D2 (`PROGRESS.md` location) and D4 (replay is a fake daemon on a socket, `dev/clerse-tape`, so the UI still reaches data only through the protocol) are settled tooling.
 - D3 Mockup zoom labels are sample data: fixtures draw at scale 1.0; real data shows the real zoom (100% = natural size).
 - D5 j/k move by node, plus a message cursor in the window: a light grey marker, never orange.
-- D6 Fork heads persist via `settings.set` (scope `project:<id>`, key `ui.fork_heads`); windows cannot be derived without them. Other UI-only state stays in memory.
+- D6 Other UI-only state stays in memory. (Until 2026-12-22 the UI also kept a list of the nodes that head a branch, `ui.fork_heads`; the node says it now: ADR 0024.)
 - D7 Open keys: replaced by SPEC §7 "Keys". D8 "Deny and tell Claude why" is `deny` + `message`, not `defer` (`N` in the Waiting list). D9 Model picker edited `global/model`: replaced by ADR 0006 section 1.
 
 **B1 (2026-11-27, safety; owner review pending).** The daemon always passes an explicit `--permission-mode` (`manual` for Ask; ADR 0013 adds the rest). Why: the real-claude smoke run wrote a file with no permission card. The owner's `~/.claude/settings.json` has `permissions.defaultMode: "auto"`, the spawned `claude` inherited it, and the request never reached the bridge (fake-claude tests cannot see this). Not covered: tools matched by the user's own `permissions.allow` rules are still allowed without asking (approvals the user gave). A two-line change in a hands-on area (driver, safety), so it still needs the owner's review (`UNSETTLED.md`).

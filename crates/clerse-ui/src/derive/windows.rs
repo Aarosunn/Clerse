@@ -72,6 +72,9 @@ pub(crate) struct Thread {
     pub(crate) head: NodeId,
     /// Indices into `Model::nodes`, head first (the shown attempt of the head's message).
     pub(crate) nodes: Vec<usize>,
+    /// The drawn node a branch hangs off: the reply above its head, or, made at a chat's first
+    /// message, that message. `None`: nothing drawn is above it (a chat).
+    pub(crate) from: Option<NodeId>,
 }
 
 /// The threads to draw, and how nodes that are not drawn are reached.
@@ -85,21 +88,22 @@ pub(crate) struct Threads {
 }
 
 /// Threads in tree order (see `thread_map`).
-pub(crate) fn threads(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Vec<Thread> {
-    thread_map(nodes, fork_heads).list
+pub(crate) fn threads(nodes: &[Node]) -> Vec<Thread> {
+    thread_map(nodes).list
 }
 
 /// Threads in tree order, each message at the attempt that stands (ADR 0024). `nodes` is in
-/// preorder (a parent before its children).
-pub(crate) fn thread_map(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Threads {
+/// preorder (a parent before its children). A branch starts a thread of its own
+/// ([`Node::is_branch`]).
+pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
     let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
     let groups = AttemptGroups::new(nodes, &index);
     let parent_of = |n: &Node| n.parent_id.filter(|p| index.contains_key(p));
-    // A fork head, or a later attempt of one: it starts a thread of its own.
-    let is_fork = |n: &Node| fork_heads.contains(&groups.origin(n.id));
+    let first_of = |n: &Node| &nodes[index[&groups.origin(n.id)]];
+    // The head of a branch, or a later attempt of one: it starts a thread of its own.
+    let is_fork = |n: &Node| first_of(n).is_branch();
     // The continuation of each node: the shown attempt of its lowest-id message that is not a
-    // fork. An unsent draft ranks after every sent message (probe 2026-12-11): a draft whose
-    // fork-head mark was lost must not take the chat's next slot from what was sent after it.
+    // fork. An unsent draft ranks after every sent message.
     let mut first: HashMap<NodeId, (bool, NodeId)> = HashMap::new();
     for n in nodes {
         let Some(p) = parent_of(n).filter(|_| !is_fork(n)) else {
@@ -128,8 +132,9 @@ pub(crate) fn thread_map(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Threa
             stand_in.insert(n.id, s);
         }
     }
-    // Heads that hang off each drawn node (roots under None), oldest message first. A fork inside
-    // a hidden attempt hangs off that attempt's stand-in.
+    // Heads that hang off each drawn node (chats under None), oldest message first. A fork inside
+    // a hidden attempt hangs off that attempt's stand-in, one made at a chat's first message off
+    // that message.
     let mut forks: HashMap<Option<NodeId>, Vec<usize>> = HashMap::new();
     for (i, n) in nodes.iter().enumerate() {
         if stand_in.contains_key(&n.id) {
@@ -137,7 +142,8 @@ pub(crate) fn thread_map(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Threa
         }
         let p = parent_of(n);
         if p.is_none_or(|p| next.get(&p) != Some(&i)) {
-            let at = p.map(|p| stand_in.get(&p).copied().unwrap_or(p));
+            let beside = || first_of(n).toward_chat().filter(|m| index.contains_key(m));
+            let at = (p.or_else(beside)).map(|p| stand_in.get(&p).copied().unwrap_or(p));
             forks.entry(at).or_default().push(i);
         }
     }
@@ -147,24 +153,23 @@ pub(crate) fn thread_map(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Threa
     // Thread-level preorder: a thread, then the threads forked from its chain, top to bottom.
     // (Node preorder would list a fork off an early message after the whole rest of the chain.)
     let mut list = vec![];
-    let mut todo: Vec<usize> = forks
-        .get(&None)
-        .into_iter()
-        .flatten()
-        .rev()
-        .copied()
-        .collect();
-    while let Some(h) = todo.pop() {
+    let hang = |at: Option<NodeId>| {
+        let heads = forks.get(&at).into_iter().flatten().rev();
+        heads.map(move |&i| (i, at))
+    };
+    let mut todo: Vec<(usize, Option<NodeId>)> = hang(None).collect();
+    while let Some((h, from)) = todo.pop() {
         let mut chain = vec![h];
         while let Some(&c) = next.get(&nodes[*chain.last().unwrap()].id) {
             chain.push(c);
         }
         for &i in chain.iter().rev() {
-            todo.extend(forks.get(&Some(nodes[i].id)).into_iter().flatten().rev());
+            todo.extend(hang(Some(nodes[i].id)));
         }
         list.push(Thread {
             head: groups.origin(nodes[h].id),
             nodes: chain,
+            from,
         });
     }
     Threads {
@@ -236,8 +241,8 @@ pub(super) fn thread_win(
     let head_node = head
         .and_then(|h| ctx.index.get(&h))
         .map(|&i| &model.nodes[i]);
-    // A chat (a thread that starts at a root node) carries its metadata on that root.
-    let chat_root = head_node.filter(|n| n.parent_id.is_none());
+    // A chat carries its metadata on its root.
+    let chat_root = head_node.filter(|n| n.is_chat());
     // The empty project's placeholder (no head) is a chat too.
     let kind = if head.is_some() && chat_root.is_none() {
         pane::WindowKind::Branch
@@ -385,12 +390,8 @@ pub(super) fn thread_win(
         items.push(Item::Permission(card(model, req, front, ctx.now_ms)));
     }
 
-    // A branch (a thread forked from another) can be renamed; a root chat cannot.
     let key = TitleKey::Branch(id);
-    if chain
-        .first()
-        .is_some_and(|&i| model.nodes[i].parent_id.is_some())
-    {
+    if is_branch {
         d.title_key.insert(id, key.clone());
     }
     if let Some(root) = chat_root {

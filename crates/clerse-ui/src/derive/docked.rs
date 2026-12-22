@@ -14,14 +14,14 @@ pub struct Dock {
     pub head: NodeId,
     /// The window whose message carries it.
     pub owner: NodeId,
-    /// Index in the owner's chain of the node the branch forks: what stays when it is shown.
-    pub at: usize,
+    /// How many nodes of the owner's chain stay when it is shown: those above the fork.
+    pub cut: usize,
     /// The message (its first attempt) whose switcher counts the branch.
     pub on: NodeId,
     /// The message's shown attempt: an index into the node list.
     pub msg: usize,
-    /// The message comes after `at`: showing the branch replaces it (a version of that message).
-    /// Otherwise it is the message `at` answers, and stays.
+    /// The message comes after the fork: showing the branch replaces it (a version of that
+    /// message). Otherwise it is the message above the fork, and stays.
     pub replaces: bool,
     /// The owner's last node. A pick holds only while that is still the tip (sending goes to the
     /// chat's own line, so the view returns to it).
@@ -68,9 +68,11 @@ pub(crate) fn docks(
             if !head.content.docked {
                 return None;
             }
-            let forked = head.parent_id?;
+            let forked = head.toward_chat()?;
             let forked = stand_in.get(&forked).copied().unwrap_or(forked);
             let &(ti, at) = at_of.get(&forked)?;
+            // Made at a chat's first message there is no reply above it: nothing stays.
+            let cut = head.parent_id.map_or(at, |_| at + 1);
             let owner = &threads[ti];
             if owner.head == t.head {
                 return None;
@@ -82,15 +84,14 @@ pub(crate) fn docks(
                     .copied()
                     .filter(|&i| nodes[i].role == Role::User)
             };
-            let (msg, replaces) = match (user(at + 1), user(at), at.checked_sub(1).and_then(user)) {
-                (Some(i), _, _) => (i, true),
-                (None, Some(i), _) | (None, None, Some(i)) => (i, false),
-                _ => return None,
+            let (msg, replaces) = match user(cut) {
+                Some(i) => (i, true),
+                None => (user(at).or_else(|| user(at.checked_sub(1)?))?, false),
             };
             Some(Dock {
                 head: t.head,
                 owner: owner.head,
-                at,
+                cut,
                 on: groups.origin(nodes[msg].id),
                 msg,
                 replaces,
@@ -169,7 +170,7 @@ pub(crate) fn swaps(
             continue;
         };
         out.entry(d.owner).or_insert(Swap {
-            cut: d.at + 1,
+            cut: d.cut,
             copies: t.nodes.clone(),
             msg: d.msg,
             replaces: d.replaces,
@@ -194,6 +195,7 @@ mod tests {
             content: NodeContent {
                 text: format!("text {id}"),
                 docked,
+                branch_head: [5, 7].contains(&id),
                 ..Default::default()
             },
             account_id: 1,
@@ -219,9 +221,8 @@ mod tests {
     }
 
     fn map(nodes: &[Node]) -> (Threads, HashMap<NodeId, usize>) {
-        let forks: BTreeSet<NodeId> = [5, 7].into();
         let index = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
-        (thread_map(nodes, &forks), index)
+        (thread_map(nodes), index)
     }
 
     #[test]
@@ -237,7 +238,7 @@ mod tests {
         let (t, index) = map(&n);
         let d = docks(&n, &index, &t.list, &t.groups, &t.stand_in);
         let five = d.iter().find(|d| d.head == 5).unwrap();
-        assert_eq!((five.owner, five.on, five.at), (1, 3, 1));
+        assert_eq!((five.owner, five.on, five.cut), (1, 3, 2));
         assert!(five.replaces);
         assert_eq!(n[five.msg].id, 3);
     }
@@ -248,8 +249,23 @@ mod tests {
         let (t, index) = map(&n);
         let d = docks(&n, &index, &t.list, &t.groups, &t.stand_in);
         let seven = d.iter().find(|d| d.head == 7).unwrap();
-        assert_eq!((seven.owner, seven.on, seven.at, seven.tip), (1, 3, 3, 4));
+        assert_eq!((seven.owner, seven.on, seven.cut, seven.tip), (1, 3, 4, 4));
         assert!(!seven.replaces);
+    }
+
+    /// Such a branch is a root of its own: nothing of the chat stays above it.
+    #[test]
+    fn a_branch_at_the_chats_first_message_is_a_version_of_it() {
+        let mut n = nodes(true);
+        let mut nine = node(9, None, Role::User, true);
+        nine.content.branch_head = true;
+        nine.content.branch_of = Some(1);
+        n.push(nine);
+        let (t, index) = map(&n);
+        let d = docks(&n, &index, &t.list, &t.groups, &t.stand_in);
+        let nine = d.iter().find(|d| d.head == 9).unwrap();
+        assert_eq!((nine.owner, nine.on, nine.cut), (1, 1, 0));
+        assert!(nine.replaces);
     }
 
     #[test]
@@ -279,7 +295,7 @@ mod tests {
         assert_eq!(pull_out(&n, &d, &picks, 3), Pull::Undock { head: 5, on: 3 });
     }
 
-    /// Project 1 holding `nodes`, both branches (5, 7) window heads.
+    /// Project 1 holding `nodes`.
     fn live(nodes: &[Node]) -> Model {
         use clerse_protocol::Call;
         let mut m = Model::new("/home/me");
@@ -295,7 +311,6 @@ mod tests {
             &Call::NodeList { project_id: 1 },
             Ok(serde_json::json!(nodes)),
         );
-        m.fork_heads.extend([5, 7]);
         m
     }
 
@@ -312,7 +327,6 @@ mod tests {
         let n = nodes(true);
         let m = live(&n);
         let ui = UiState {
-            fork_heads: m.window_heads(),
             ..Default::default()
         };
         let d = derive(&m, &ui, 0);
@@ -339,7 +353,6 @@ mod tests {
         let n = nodes(true);
         let m = live(&n);
         let mut ui = UiState {
-            fork_heads: m.window_heads(),
             ..Default::default()
         };
         ui.dock_pick.insert(3, DockPick { head: 5, tip: 4 });

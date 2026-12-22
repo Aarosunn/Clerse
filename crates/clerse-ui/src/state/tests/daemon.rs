@@ -385,44 +385,27 @@ fn a_request_selects_its_thread_unless_typing() {
 }
 
 #[test]
-fn fork_heads_are_recorded_persisted_and_loaded() {
+fn a_new_branch_and_a_new_chat_say_what_they_are() {
     let mut m = model();
     let calls = press(&mut m, &["b"]);
-    let mut draft = node(9, Some(4), Role::User);
+    let mut draft = heads_branch(node(9, Some(4), Role::User));
     draft.status = NodeStatus::Draft;
-    let next = m.on_response(&calls[0], Ok(json!(draft)));
-    assert!(m.fork_heads.contains(&9));
-    assert_eq!(
-        next,
-        vec![Call::SettingsSet {
-            scope: "project:1".into(),
-            key: FORK_HEADS_KEY.into(),
-            value: json!([9])
-        }]
-    );
-    // A root made for an empty project is not a fork.
-    let root = Call::BranchCreate {
+    // Nothing about it is stored by this client: the node says that it heads a branch.
+    assert_eq!(m.on_response(&calls[0], Ok(json!(draft))), []);
+    assert!(m.status.starts_with("new branch #9"), "{}", m.status);
+    let made = Call::BranchCreate {
         project_id: 1,
         parent_id: None,
         message_id: None,
         options: Default::default(),
     };
-    assert!(
-        m.on_response(&root, Ok(json!(node(20, None, Role::User))))
-            .is_empty()
-    );
-    assert!(!m.fork_heads.contains(&20));
+    m.on_response(&made, Ok(json!(node(20, None, Role::User))));
     assert!(m.status.starts_with("new chat #20"), "{}", m.status);
-    // Loading merges the stored set; another project's answer is ignored.
-    let get = |p: u32| Call::SettingsGet {
-        scope: format!("project:{p}"),
-        key: FORK_HEADS_KEY.into(),
-    };
-    m.on_response(&get(1), Ok(json!([3, 5])));
-    m.on_response(&get(2), Ok(json!([77])));
-    assert_eq!(m.fork_heads, BTreeSet::from([3, 5, 9]));
-    m.on_response(&get(1), Ok(json!(null)));
-    assert_eq!(m.fork_heads.len(), 3);
+    // Made at the chat's first message, a branch has nothing above it either.
+    let mut beside = heads_branch(node(21, None, Role::User));
+    beside.content.branch_of = Some(1);
+    m.on_response(&made, Ok(json!(beside)));
+    assert!(m.status.starts_with("new branch #21"), "{}", m.status);
 }
 
 #[test]

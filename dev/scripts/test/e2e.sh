@@ -335,8 +335,8 @@ shot offline                                      # rail shows the daemon offlin
 start_daemon
 until_ok 5 node_count_is "$before" ||
   fail "tree not recovered after restart"
-q settings.get '{"scope":"project:1","key":"ui.fork_heads"}' | jq -e 'length == 1' >/dev/null ||
-  fail "fork head not persisted"
+q node.list '{"project_id":1}' | jq -e '[.[] | select(.content.branch_head)] | length == 1' >/dev/null ||
+  fail "the branch is not marked as one after the restart"
 [ "$(section_now)" = "$section_saved" ] || fail "restart: the arranged section did not come back; was $section_saved, now $(section_now)"
 sleep 4
 shot recovered                                    # reconnected: the tree reloads from SQLite

@@ -37,16 +37,7 @@ fn menu_model() -> Model {
         &Call::ProjectList {},
         Ok(json!([project(1, "a"), project(2, "b")])),
     );
-    assert_eq!(
-        calls,
-        vec![
-            Call::NodeList { project_id: 2 },
-            Call::SettingsGet {
-                scope: "project:2".into(),
-                key: FORK_HEADS_KEY.into()
-            },
-        ]
-    );
+    assert_eq!(calls, vec![Call::NodeList { project_id: 2 }]);
     let mut b = vec![
         node(10, None, Role::User),
         node(11, Some(10), Role::Assistant),

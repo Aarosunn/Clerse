@@ -190,8 +190,6 @@ impl Model {
             // The menu keeps the project we leave as a snapshot.
             if let Some(old) = self.project {
                 self.menu_nodes.insert(old, std::mem::take(&mut self.nodes));
-                self.menu_forks
-                    .insert(old, std::mem::take(&mut self.fork_heads));
                 if let Some(s) = self.selected {
                     self.left_selection.insert(old, s);
                 }
@@ -213,7 +211,6 @@ impl Model {
             self.depth.clear();
             self.selected = None;
             self.followed = None;
-            self.fork_heads.clear();
             // Its chats' subagents are read again on return (events stopped meanwhile).
             self.agents.clear();
             // So are their modes: `chat_mode_updated` only comes for the subscribed project.
@@ -232,32 +229,20 @@ impl Model {
             Call::EventsSubscribe { project_id: id },
             Call::NodeList { project_id: id },
             Call::AsideList { project_id: id },
-            Call::SettingsGet {
-                scope: format!("project:{id}"),
-                key: FORK_HEADS_KEY.into(),
-            },
             Call::ViewList { project_id: id },
             Call::CanvasGet { project_id: id },
         ]
     }
 
-    /// Load every project but `cur` for the menu (its nodes and fork heads); forget snapshots of
-    /// projects that are gone.
+    /// Load the nodes of every project but `cur` for the menu; forget snapshots of projects that
+    /// are gone.
     pub(super) fn load_others(&mut self, cur: ProjectId) -> Vec<Call> {
         let ids: Vec<ProjectId> = self.projects.iter().map(|p| p.id).collect();
         self.menu_nodes.retain(|id, _| ids.contains(id));
         self.menu_agents.retain(|id, _| ids.contains(id));
         ids.into_iter()
             .filter(|&id| id != cur)
-            .flat_map(|id| {
-                [
-                    Call::NodeList { project_id: id },
-                    Call::SettingsGet {
-                        scope: format!("project:{id}"),
-                        key: FORK_HEADS_KEY.into(),
-                    },
-                ]
-            })
+            .map(|id| Call::NodeList { project_id: id })
             .collect()
     }
 
@@ -603,7 +588,7 @@ impl Model {
                 }
                 vec![]
             }
-            Call::BranchCreate { project_id, .. } => {
+            Call::BranchCreate { .. } => {
                 let Some(node) = parse::<Node>(value) else {
                     return vec![];
                 };
@@ -611,20 +596,10 @@ impl Model {
                     return vec![]; // the workspace changed meanwhile
                 }
                 let id = node.id;
-                // A root (no parent) is a chat, not a branch (Verify A 05).
-                let is_branch = node.parent_id.is_some();
+                let is_branch = node.is_branch();
                 self.upsert(node);
                 self.select(Some(id));
                 let mut calls = vec![];
-                // A fork starts its own window; remember that across restarts (ADR 0004 D6).
-                if is_branch && Some(*project_id) == self.project {
-                    self.fork_heads.insert(id);
-                    calls.push(Call::SettingsSet {
-                        scope: format!("project:{project_id}"),
-                        key: FORK_HEADS_KEY.into(),
-                        value: Value::from(self.fork_heads.iter().copied().collect::<Vec<_>>()),
-                    });
-                }
                 if let Some(prompt) = self.queued_prompt.take() {
                     calls.push(Call::TurnSend {
                         node_id: id,
@@ -716,30 +691,11 @@ impl Model {
                 self.model_name = value.as_str().map(str::to_string);
                 vec![]
             }
-            Call::SettingsGet { scope, key }
-                if key == FORK_HEADS_KEY
-                    && self.project.map(|p| format!("project:{p}")).as_ref() == Some(scope) =>
-            {
-                // Keep forks made while the answer was in flight.
-                let stored: Vec<NodeId> = parse(value).unwrap_or_default();
-                self.fork_heads.extend(stored);
-                vec![]
-            }
             // Another project's snapshot, for the menu.
             Call::NodeList { project_id } => {
                 self.menu_nodes
                     .insert(*project_id, parse(value).unwrap_or_default());
                 self.read_agents(*project_id);
-                vec![]
-            }
-            Call::SettingsGet { scope, key } if key == FORK_HEADS_KEY => {
-                if let Some(id) = scope
-                    .strip_prefix("project:")
-                    .and_then(|i| i.parse::<ProjectId>().ok())
-                {
-                    let stored: Vec<NodeId> = parse(value).unwrap_or_default();
-                    self.menu_forks.insert(id, stored.into_iter().collect());
-                }
                 vec![]
             }
             Call::SettingsGet { scope, key } if scope == "global" && key == MENU_SETTINGS[0] => {
