@@ -10,8 +10,8 @@ use std::hash::{Hash, Hasher};
 
 use clerse_theme::components::{Block, BlockSpan};
 
-use super::ItemKey;
 use super::heights::Basis;
+use super::rows::RowId;
 
 /// Replies with fewer top-level blocks are always built whole (a block box costs more than it
 /// saves there).
@@ -33,20 +33,20 @@ struct Reply {
 
 #[derive(Debug, Default)]
 pub(super) struct BlockHeights {
-    replies: HashMap<ItemKey, Reply>,
+    replies: HashMap<RowId, Reply>,
 }
 
 impl BlockHeights {
     /// Forget the replies no longer in the thread.
-    pub fn retain(&mut self, keys: &[ItemKey]) {
+    pub fn retain(&mut self, keys: &[RowId]) {
         if self.replies.len() > keys.len() || self.replies.keys().any(|k| !keys.contains(k)) {
-            let keep: std::collections::HashSet<&ItemKey> = keys.iter().collect();
+            let keep: std::collections::HashSet<&RowId> = keys.iter().collect();
             self.replies.retain(|k, _| keep.contains(k));
         }
     }
 
     /// Block `i` of reply `key`, holding what hashes to `hash`, was laid out `h` px tall by `basis`.
-    pub fn laid(&mut self, basis: Basis, key: ItemKey, i: usize, hash: u64, h: f32) {
+    pub fn laid(&mut self, basis: Basis, key: RowId, i: usize, hash: u64, h: f32) {
         let r = self.replies.entry(key).or_default();
         if r.basis != Some(basis) {
             r.basis = Some(basis);
@@ -64,7 +64,7 @@ impl BlockHeights {
     pub fn span(
         &self,
         basis: Basis,
-        key: ItemKey,
+        key: RowId,
         hashes: &[u64],
         gap: f32,
         lo: f32,
@@ -128,7 +128,7 @@ mod tests {
         big: true,
         column: true,
     };
-    const KEY: ItemKey = (7, 1, 0);
+    const KEY: RowId = (7, 1, 0);
 
     /// `n` blocks, each laid out 40 px tall (50 px apart with the 10 px gap).
     fn laid(n: usize) -> (BlockHeights, Vec<u64>) {

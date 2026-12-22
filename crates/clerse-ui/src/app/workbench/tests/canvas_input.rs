@@ -545,7 +545,7 @@ fn a_chat_windows_focus_button_flips_focus_like_z_and_stays_on_the_canvas(cx: &m
 /// and the key goes no further.
 #[gpui::test]
 fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
-    use crate::chat::live::SplashPhase;
+    use crate::chat::splash::SplashPhase;
     let (wb, cx) = open_live(cx);
     let phase = |cx: &mut VisualTestContext| {
         wb.update(cx, |t, cx| {

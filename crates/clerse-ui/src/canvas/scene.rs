@@ -178,9 +178,8 @@ pub struct Win {
     pub scale: f32,
     /// Branch name shown on this thread's composer tab when it is selected ("main", "per-tool").
     pub branch: Option<String>,
-    /// A chat's own window (its main chain, or the empty project's "New chat"), not a branch or
-    /// a View: only a chat goes full screen (C12) and closes with x.
-    pub chat: bool,
+    /// Which window of the engine a thread window is (`chat::pane`); `None`: a View card.
+    pub pane: Option<crate::chat::pane::WindowKind>,
     pub rect: Rect,
     pub body: Body,
     /// A chat's one-line description row above its messages (`None`: no row; an empty chat and
@@ -192,6 +191,12 @@ pub struct Win {
 }
 
 impl Win {
+    /// A chat's own window (its main chain, or the empty project's "New chat"), not a branch or
+    /// a View: only a chat goes full screen (C12).
+    pub fn is_chat(&self) -> bool {
+        self.pane == Some(crate::chat::pane::WindowKind::Chat)
+    }
+
     /// How far the window's box reaches above its rect: a chat's subagent strip stands above its
     /// head (artifact `C.agTop`, which `bbox(true)` adds to the box).
     pub fn strip_h(&self) -> f32 {
@@ -573,6 +578,8 @@ pub enum Item {
     Failed(String),
     /// An inline approval card.
     Permission(PermissionCard),
+    /// One line of a background command's output.
+    Output(String),
 }
 
 /// What a reply's text carries after its last word (UX page: inline after a `.prose`'s words):
@@ -773,6 +780,8 @@ pub enum Composer {
     },
     /// Every other window: just a reply box.
     Compact { placeholder: String },
+    /// No box at all: a background shell.
+    Absent,
 }
 
 /// Line type.
@@ -828,6 +837,17 @@ impl Scene {
         }
         if self.focus && self.selected.is_none() {
             return Err("focus stage needs a selected window".into());
+        }
+        for w in &self.windows {
+            if (w.kind == WinKind::Thread) != w.pane.is_some() {
+                return Err(format!("window {}: a thread has a pane, a View none", w.id));
+            }
+            if let (Some(p), Body::Thread { composer, .. }) = (w.pane, &w.body)
+                && (p.look().text_box == crate::chat::pane::TextBox::Absent)
+                    != matches!(composer, Composer::Absent)
+            {
+                return Err(format!("window {}: only a shell has no text box", w.id));
+            }
         }
         for w in &self.windows {
             if let Some(k) = w.stack

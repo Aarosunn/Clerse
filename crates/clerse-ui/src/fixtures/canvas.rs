@@ -76,7 +76,7 @@ pub(super) fn canvas_1() -> Scene {
         agents: None,
         scale: 1.0,
         branch: None,
-        chat: true,
+        pane: Some(crate::chat::pane::WindowKind::Chat),
         rect: r(382.0, 124.0, 511.0, 773.0),
         body: Body::Thread {
             items: main_items,
@@ -104,7 +104,7 @@ pub(super) fn canvas_1() -> Scene {
         agents: None,
         scale: 1.0,
         branch: None,
-        chat: true,
+        pane: Some(crate::chat::pane::WindowKind::Chat),
         rect: r(960.0, 121.0, 588.0, 186.0),
         body: Body::Thread {
             items: vec![
@@ -141,7 +141,7 @@ pub(super) fn canvas_1() -> Scene {
         agents: None,
         scale: 1.0,
         branch: None,
-        chat: true,
+        pane: Some(crate::chat::pane::WindowKind::Chat),
         rect: r(960.0, 338.0, 588.0, 187.0),
         body: Body::Thread {
             items: vec![
@@ -191,7 +191,7 @@ pub(super) fn canvas_1() -> Scene {
         agents: None,
         scale: 1.0,
         branch: None,
-        chat: false,
+        pane: None,
         rect: r(960.0, 624.0, 583.0, 171.0),
         body: Body::Diff {
             before: vec![
@@ -328,7 +328,10 @@ pub(super) fn canvas_2() -> Scene {
         r(114.0, 124.0, 503.0, 774.0),
         thread(main_items(closed_icons(), true), main_composer()),
     );
-    let main = Win { chat: true, ..main };
+    let main = Win {
+        pane: Some(crate::chat::pane::WindowKind::Chat),
+        ..main
+    };
     // Back to front. Animate and Force are covered by Tidy tree in the mockup; their bodies
     // are plausible filler (only the tabs show), Tidy tree's text is read from the PNG.
     let stack = |w: Win| Win {
@@ -488,7 +491,7 @@ fn card(
 pub(super) fn canvas_3() -> Scene {
     let mut windows = vec![
         Win {
-            chat: true,
+            pane: Some(crate::chat::pane::WindowKind::Chat),
             ..win(
                 1,
                 1,
@@ -630,7 +633,7 @@ pub(super) fn canvas_4() -> Scene {
         linked: false,
         about: None,
         agents: None,
-        chat: true,
+        pane: Some(crate::chat::pane::WindowKind::Chat),
         ..main
     };
     let ipc = win(
@@ -756,7 +759,7 @@ pub(super) fn canvas_4() -> Scene {
 pub(super) fn canvas_5() -> Scene {
     let dim = |w: Win| Win { dimmed: true, ..w };
     let mut windows = vec![Win {
-        chat: true,
+        pane: Some(crate::chat::pane::WindowKind::Chat),
         ..win(
             1,
             3,
@@ -863,9 +866,63 @@ pub(super) fn canvas_modes() -> Scene {
             mode: Some(P::Bypass),
             rect: w.rect,
             branch: None,
-            chat: false,
+            pane: Some(crate::chat::pane::WindowKind::Branch),
             ..base
         };
+    }
+    scene
+}
+
+/// Beside the chat: a subagent's window and a background shell's.
+pub(super) fn canvas_panes() -> Scene {
+    use crate::chat::pane::WindowKind;
+    let mut scene = canvas_1();
+    scene.links.clear();
+    scene.windows.retain(|w| w.id <= 3);
+    for w in &mut scene.windows {
+        match w.id {
+            2 => {
+                w.pane = Some(WindowKind::Agent);
+                w.title = "Find every caller of the bridge".into();
+                w.rect = r(960.0, 121.0, 588.0, 400.0);
+                w.body = thread(
+                    vec![
+                        user("Find every caller of the permission bridge."),
+                        asst(
+                            vec![s("Three callers, all in the daemon's driver.")],
+                            vec![],
+                        ),
+                    ],
+                    Composer::Full {
+                        branch: "agent".into(),
+                        placeholder: "Agents are read only for now".into(),
+                        mode: "normal".into(),
+                        context_tokens: "9.2k".into(),
+                        context_fill: 0.1,
+                        context: Box::new(sample_context()),
+                        model: "Haiku 5.5".into(),
+                    },
+                );
+            }
+            3 => {
+                w.pane = Some(WindowKind::Shell);
+                w.title = "cargo test".into();
+                w.rect = r(960.0, 560.0, 588.0, 240.0);
+                let out = [
+                    "$ cargo test -p clerse-daemon",
+                    "running 2 tests",
+                    "test bridge::denies_after_deadline ... ok",
+                    "test bridge::answers_once ... ok",
+                    "",
+                    "test result: ok. 2 passed; 0 failed",
+                ];
+                w.body = thread(
+                    out.map(|l| Item::Output(l.into())).to_vec(),
+                    Composer::Absent,
+                );
+            }
+            _ => {}
+        }
     }
     scene
 }
