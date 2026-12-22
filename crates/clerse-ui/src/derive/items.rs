@@ -68,6 +68,7 @@ pub(crate) fn plain_line(s: &str) -> String {
                 | '\u{2000}'..='\u{200f}' | '\u{2028}'..='\u{202f}' | '\u{205f}'..='\u{206f}'
                 | '\u{2800}' | '\u{3000}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
     };
+    // One for one: what tells two of them apart counts on it (`derive/ask.rs`, `hidden_change`).
     s.chars()
         .map(|c| if hidden(c) { '\u{fffd}' } else { c })
         .collect()
