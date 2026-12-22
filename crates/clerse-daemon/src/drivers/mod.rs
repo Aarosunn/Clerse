@@ -71,6 +71,14 @@ pub(crate) fn capabilities(driver: Driver) -> Capabilities {
     }
 }
 
+/// Why `prompt` is not sent to a chat of this CLI: it is a command that the CLI is not known to have
+/// here, and would be plain text to it.
+pub(crate) fn no_command(driver: Driver, prompt: &str) -> Option<String> {
+    let first = prompt.split_whitespace().next()?;
+    (driver == Driver::Antigravity && first == "/compact")
+        .then(|| format!("{first} is not available with Antigravity"))
+}
+
 /// Does [`Origin::Fork`] open a copy? If not, it is the session itself that goes on, so only a turn
 /// that follows its last one may name it.
 pub(crate) fn copies_sessions(driver: Driver) -> bool {

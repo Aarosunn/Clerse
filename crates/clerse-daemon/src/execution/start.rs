@@ -572,6 +572,9 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
     let task_list = task_list_id(app, target.id, epoch, account)?;
     let cli = accounts::cli(app, account)?;
     check_mode(cli.driver, mode)?;
+    if let Some(why) = drivers::no_command(cli.driver, &prompt) {
+        return Err(bad_request(why));
+    }
     // Nothing is stored yet: a turn that must wait for the answer leaves no trace.
     let own_settings = folder::for_turn(app, project, cli.driver)?;
     // Precedence: this turn's choice, then the account's default (for Claude the `global/model`

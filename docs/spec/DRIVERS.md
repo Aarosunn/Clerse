@@ -21,7 +21,7 @@ Research and proposal of 2026-12-21: what must change so that a chat can run on 
 | 4.4 | Steer | Not offered. Used once: to pass on the words of a deny to Codex |
 | 4.5 | Retry, edit, branch | A fork at the right point; if that fails, the history as text |
 | 4.5 | Another account in a chat | The history as text, at most 300,000 bytes, with one line per tool call. The chat says how many older messages did not fit |
-| 4.5 | `/compact` | Claude: sent as text. Codex: its own call |
+| 4.5 | `/compact` | Claude: sent as text. Codex: its own call. Antigravity: not available |
 | 4.6 | Slash commands, skills | Claude's own list. Codex: only Clerse's commands and `/compact`; its skills are not listed |
 | 4.6 | Instruction files | No notice when a folder has only `CLAUDE.md` and the chat runs on Codex |
 | 4.6 | Attachments | Text and images on both |
@@ -93,7 +93,7 @@ Words used here: a **driver** is the code that talks to one CLI. An **account** 
 | Stop, keep the session | stop yes, session not kept yet | yes | yes |
 | Message mid-turn (steer) | CLI queues it; unused | yes | yes |
 | Fork at an older point | yes, message | yes, turn | yes, turn, vendor field |
-| `/compact` | text | method | text |
+| `/compact` | text | method | text [U]; refused by Clerse (ADR 0035) |
 | Context used / breakdown | yes / yes | yes / no | yes / no |
 | Slash command list | yes | no (skills only) | yes |
 | Skills | yes | yes, own list | yes |
@@ -231,7 +231,7 @@ Switching back later can resume the old native session, but it lacks the turns m
 
 **/clear.** *Today:* ours: a new session and a new epoch (`features/clear.rs`, ADR 0015). *Change:* nothing for the chat. The 7-day cleanup only knows Claude's default transcript folder, so it must use the account's folder. For the others, Codex has `thread/delete` and agy has `agy conversations clean`; skip both at first.
 
-**/compact.** *Today:* sent as text. *Codex:* `thread/compact/start`. *agy:* text. *Change:* the driver decides. The UI needs no change.
+**/compact.** *Today:* sent as text. *Codex:* `thread/compact/start`. *agy:* it lists a command of that name, but nobody has seen it work over ACP, so it is not offered and the daemon refuses it. *Change:* the driver decides.
 
 ### 4.6 Input: commands, skills, MCP, instructions, files
 

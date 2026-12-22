@@ -28,11 +28,11 @@ The message box to an agent needs its own research first: how a message reaches 
 Open items:
 - The idle budget (4 GB, 1 hour) can only be changed over the socket (`global/live_memory_mb`, `global/live_idle_secs`); Settings has no row for it.
 - Antigravity has the basics only (ADR 0035). Not built: side questions and descriptions, images, agents, background commands,
-  a plan list, its command list, limits, typed answers in its forms. What a real turn still has to show is listed in
+  a plan list, its command list, `/compact`, typed answers in its forms. What a real turn still has to show is listed in
   `crates/clerse-daemon/src/drivers/acp/mod.rs`.
 - The daemon sends and keeps the agent's thinking; the app does not show it.
 - Idea, untested (owner, 2026-12-21): keep one bare `claude -p` per model and effort (system prompt, tools, CLAUDE.md, nothing else) and fork each new agent or branch from it with `--resume --fork-session`, so it starts on a cache read (0.1x) instead of writing about 25k tokens (1.25x). It needs an identical start of prompt (same model, effort, tools list, folder; ADR 0010) and a live cache: 5 minutes by default, refreshed on each use, or the 1-hour option at 2x write cost. Test (real tier, Haiku, ledger row): fork twice from one base, compare `cache_read` and `cache_creation` on the second. Also answers whether the cache survives a fork: unchecked.
-- `/compact` goes to Claude as text (Codex has a call for it). In an Antigravity chat the `/` list offers it too; it goes to agy as text, and what that does is not known. No fixture has a `compact_boundary`; record one first (real run, ledger row).
+- `/compact` goes to Claude as text (Codex has a call for it). With Antigravity it is refused: agy lists a command of that name, but what it does over `agy acp` was never seen. No fixture has a `compact_boundary`; record one first (real run, ledger row).
 - The cache cue ("Next message re-reads the chat") shows after a model or effort pick. Does an effort change really
   lose the cache? Untested.
 - Owner's UI gripe about moving chat and Views windows: deferred.
