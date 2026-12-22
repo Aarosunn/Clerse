@@ -1035,7 +1035,7 @@ impl Model {
                 if reason == Some(EndReason::Cancelled) {
                     self.status = "turn cancelled".into();
                 } else {
-                    self.set_error(format!("error: {message}"));
+                    self.set_error(message);
                 }
             }
         }
