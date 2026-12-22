@@ -100,6 +100,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   frame with it was on the GPU could hang the GPU, and with it the app. `Window::drop_image` (`src/window.rs`)
   also asks for a draw, because a window that is not dirty presents its last scene again after input, and
   that scene may name the texture. Cached views are kept: whoever drops an image a view shows notifies the view.
+  The place of an image dropped from a texture that others keep is used again; 0.2.2 never did, so one emoji could
+  hold 4 MB in which nothing else was left.
 - `src/platform.rs` (`Image::free`), `src/elements/img.rs`, `src/app.rs` (`take_asset`): lets go of an image given
   as bytes. 0.2.2 keeps every one decoded, in memory and in the atlas, until the app ends; `remove_asset` forgets
   the first and leaks the second.
