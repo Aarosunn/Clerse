@@ -2,6 +2,7 @@
 
 pub mod agents;
 pub mod attach;
+pub mod connection;
 pub mod input;
 pub mod items;
 pub mod live;
@@ -12,6 +13,7 @@ pub mod note_editor;
 pub mod queue;
 pub mod reveal;
 pub mod slash;
+pub mod splash;
 pub mod stream;
 mod text_pos;
 pub mod window;

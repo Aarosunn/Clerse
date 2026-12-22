@@ -974,12 +974,16 @@ pub(crate) fn any_under(nodes: &[Node], tops: &[NodeId], hit: impl Fn(&Node) -> 
     false
 }
 
+mod attachment;
 mod attempts;
 mod context;
 mod docked;
 mod format;
 mod items;
+mod parse_cache;
+mod tool_rows;
 mod windows;
+pub(crate) use attachment::*;
 use attempts::AttemptGroups;
 pub use attempts::{AttemptPick, FLIP_REFUSED};
 pub use context::{LINKED_ROW, context_data};
@@ -988,4 +992,6 @@ pub use docked::{Dock, DockPick, Pull, pull_out};
 pub use format::*;
 pub use items::branch_point;
 pub(crate) use items::*;
+use parse_cache::{parsed, sweep_parsed};
+pub(crate) use tool_rows::*;
 pub(crate) use windows::*;
