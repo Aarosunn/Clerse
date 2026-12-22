@@ -354,6 +354,12 @@ pub struct Model {
     /// `layout` is from before the last `canvas.get`, whose answer is still to come: it shows,
     /// and nothing is saved over what the daemon has ([`Model::saved_layout`]).
     pub(super) layout_old: bool,
+    /// The layout as the daemon has it, as far as this window knows: `layout` differs from it by
+    /// what is on its way.
+    pub(super) layout_stored: Option<CanvasLayout>,
+    /// Another window had stored the canvas when this one's change came: the change goes on top of
+    /// what the next `canvas.get` brings.
+    pub(super) layout_refused: bool,
     /// `canvas.get` brought another layout than the one shown: a drag that began on that one
     /// ends unsaved (taken by the workbench's refresh).
     pub layout_came: bool,
@@ -544,6 +550,8 @@ impl Model {
             plans: HashMap::new(),
             layout: None,
             layout_old: false,
+            layout_stored: None,
+            layout_refused: false,
             layout_came: false,
             answered: vec![],
             left_popup: None,

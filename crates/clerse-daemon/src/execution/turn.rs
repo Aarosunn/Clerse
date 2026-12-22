@@ -12,10 +12,11 @@ use crate::execution::history::Retry;
 use crate::execution::pool::{self, Live, Parked};
 use crate::execution::reply;
 use crate::features::agents::TurnAgents;
+use crate::features::attachments::check_attachments;
 use crate::features::plan::{self, PlanNote};
 use crate::features::shells::Running;
 use crate::features::spawned::{self, Calls, Spawned};
-use crate::features::{agent_tools, commands, context, folder, usage};
+use crate::features::{agent_tools, commands, context, folder, usage, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, Driver, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
@@ -252,7 +253,27 @@ impl Turn {
                 node: self.node.clone(),
             });
             prompt.text = text;
+            self.link_again(&mut prompt);
             self.run_once(None, &Origin::New, &prompt).await;
+        }
+    }
+
+    /// The linked Views go with `prompt` again: the session that had them is gone. Without them
+    /// rather than no answer when they cannot be read or are too much for one message.
+    fn link_again(&self, prompt: &mut Prompt) {
+        let Some(message) = self.node.parent_id else {
+            return;
+        };
+        let linked = views::linked_again(&self.app, message).and_then(|linked| {
+            check_attachments(prompt.attachments.iter().chain(&linked))?;
+            Ok(linked)
+        });
+        match linked {
+            Ok(linked) => prompt.attachments.extend(linked),
+            Err(e) => eprintln!(
+                "clerse-daemon: node {message}: linked Views left out: {}",
+                e.message
+            ),
         }
     }
 

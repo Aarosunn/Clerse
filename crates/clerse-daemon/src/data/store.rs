@@ -4,8 +4,8 @@
 use clerse_protocol::{
     AccountId, Agent, AgentId, Aside, AsideId, Attachment, AttachmentId, AttachmentInput,
     AttachmentRef, CollectionId, FIRST_ACCOUNT, ItemState, Node, NodeContent, NodeId, NodeStatus,
-    PermissionOutcome, PlanTask, Project, ProjectId, ProjectPatch, Role, Thinking, ToolCall, View,
-    ViewId, ViewItem, ViewState,
+    PermissionMode, PermissionOutcome, PlanTask, Project, ProjectId, ProjectPatch, Role, Thinking,
+    ToolCall, View, ViewId, ViewItem, ViewState,
 };
 use rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE;
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -261,6 +261,14 @@ impl Store {
         self.db().execute_batch(trigger).unwrap();
     }
 
+    /// No branch can be cut loose any more.
+    #[cfg(test)]
+    pub(crate) fn refuse_detaching(&self) {
+        let trigger = "CREATE TRIGGER no_detaching BEFORE UPDATE OF parent_id ON nodes
+                       BEGIN SELECT RAISE(ABORT, 'no room'); END";
+        self.db().execute_batch(trigger).unwrap();
+    }
+
     /// `n` with what is in memory of it, if newer than the row. Call with `conn` held.
     fn overlay(&self, mut n: Node) -> Node {
         if let Some(live) = self.live().get(&n.id) {
@@ -410,6 +418,27 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         let node = insert_node_on(&tx, account, project_id, parent_id, role, status, content)?;
+        tx.commit()?;
+        Ok(node)
+    }
+
+    /// A new draft, and with `starts` the mark that it is the head of a window of its own, in that
+    /// mode: both or none. Else as [`Self::insert_node_as`].
+    pub fn insert_draft(
+        &self,
+        account: Option<AccountId>,
+        project_id: ProjectId,
+        parent_id: Option<NodeId>,
+        content: NodeContent,
+        starts: Option<PermissionMode>,
+    ) -> DbResult<Node> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let (user, draft) = (Role::User, NodeStatus::Draft);
+        let node = insert_node_on(&tx, account, project_id, parent_id, user, draft, content)?;
+        if let Some(mode) = starts {
+            mark_head_on(&tx, node.id, mode)?;
+        }
         tx.commit()?;
         Ok(node)
     }
@@ -605,12 +634,15 @@ impl Store {
     }
 
     pub fn get_node(&self, id: NodeId) -> DbResult<Option<Node>> {
-        let db = self.db();
+        self.node_on(&self.db(), id).optional()
+    }
+
+    /// [`Self::get_node`] in the caller's transaction, of a node that is there.
+    fn node_on(&self, db: &Connection, id: NodeId) -> DbResult<Node> {
         let n = db
             .prepare_cached(&format!("{NODE_SELECT} WHERE id = ?1"))?
-            .query_row([id], node_from_row)
-            .optional()?;
-        Ok(n.map(|n| self.overlay(n)))
+            .query_row([id], node_from_row)?;
+        Ok(self.overlay(n))
     }
 
     /// The project's nodes minus deleted branches (a stamped node and its whole subtree) and the
@@ -776,6 +808,7 @@ impl Store {
              UPDATE asides SET branch_node_id = NULL WHERE branch_node_id IN purge;
              UPDATE views SET node_id = NULL WHERE node_id IN purge;
              UPDATE views SET linked_id = NULL WHERE linked_id IN purge;
+             UPDATE nodes SET made_from = NULL WHERE made_from IN purge;
              UPDATE nodes SET agent_id = NULL WHERE id IN purge;
              DELETE FROM agents WHERE parent_node_id IN purge OR chat_id IN purge;
              UPDATE agents SET child_node_id = NULL WHERE child_node_id IN purge;
@@ -799,7 +832,28 @@ impl Store {
     /// The messages from the root of the tree down to `id`, itself included; none when there is no
     /// such node. No message is read.
     pub fn path(&self, id: NodeId) -> DbResult<Vec<Step>> {
+        self.path_on(&self.db(), id)
+    }
+
+    /// What was said before `id` and with it: [`Self::path`], and for a chat that `/clear` made of
+    /// a branch what that branch was made from. Only for what the CLI is told: the chat itself
+    /// begins at its root.
+    pub fn context(&self, id: NodeId) -> DbResult<Vec<Step>> {
         let db = self.db();
+        let mut chain = self.path_on(&db, id)?;
+        while let Some(root) = chain.first() {
+            let above: Option<NodeId> = db
+                .prepare_cached("SELECT made_from FROM nodes WHERE id = ?1")?
+                .query_row([root.first], |r| r.get(0))?;
+            let Some(above) = above else {
+                break;
+            };
+            chain.splice(0..0, self.path_on(&db, above)?);
+        }
+        Ok(chain)
+    }
+
+    fn path_on(&self, db: &Connection, id: NodeId) -> DbResult<Vec<Step>> {
         let mut stmt = db.prepare_cached(PATH_STEP)?;
         let mut path = Vec::new();
         let mut next = Some(id);
@@ -1337,6 +1391,16 @@ impl Store {
         Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
     }
 
+    /// Puts what `scope` has as `key` out of the way, as `<key>_unread:<at>`: it does not read, and
+    /// the next one stored would be written over it. False: there is none.
+    pub fn set_setting_aside(&self, scope: &str, key: &str, at: i64) -> DbResult<bool> {
+        let moved = self.db().execute(
+            "UPDATE settings SET key = key || '_unread:' || ?3 WHERE scope = ?1 AND key = ?2",
+            params![scope, key, at],
+        )?;
+        Ok(moved > 0)
+    }
+
     /// `key` in every scope that has it: `(scope, value)`.
     pub fn settings_named(&self, key: &str) -> DbResult<Vec<(String, Value)>> {
         let db = self.db();
@@ -1351,12 +1415,7 @@ impl Store {
     }
 
     pub fn set_setting(&self, scope: &str, key: &str, value: &Value) -> DbResult<()> {
-        self.db().execute(
-            "INSERT INTO settings (scope, key, value_json) VALUES (?1, ?2, ?3)
-             ON CONFLICT (scope, key) DO UPDATE SET value_json = excluded.value_json",
-            params![scope, key, value.to_string()],
-        )?;
-        Ok(())
+        set_setting_on(&self.db(), scope, key, value)
     }
 }
 
@@ -1705,6 +1764,21 @@ fn why_unsaved(db: &Connection, e: &rusqlite::Error) -> String {
         "This answer could not be saved in {dir}: {e}. Check that this folder can be written to, \
          then try again."
     )
+}
+
+fn set_setting_on(db: &Connection, scope: &str, key: &str, value: &Value) -> DbResult<()> {
+    db.execute(
+        "INSERT INTO settings (scope, key, value_json) VALUES (?1, ?2, ?3)
+         ON CONFLICT (scope, key) DO UPDATE SET value_json = excluded.value_json",
+        params![scope, key, value.to_string()],
+    )?;
+    Ok(())
+}
+
+/// Marks `head` as the head of its own window, in `mode` ([`Store::is_marked_window_head`]).
+fn mark_head_on(db: &Connection, head: NodeId, mode: PermissionMode) -> DbResult<()> {
+    let (scope, mode) = (format!("window:{head}"), serde_json::json!(mode));
+    set_setting_on(db, &scope, "permission_mode", &mode)
 }
 
 fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
@@ -2467,6 +2541,7 @@ mod tests {
             1,
             "/tmp/demo",
             &[(1, "11111111-1111-1111-1111-111111111111".into())],
+            &[],
             1_000,
         )
         .unwrap();
@@ -2556,7 +2631,8 @@ mod tests {
 
         // Soft-deleting branch B releases S1 from current_window_sessions; purging B cleans
         // window_epochs without violating foreign keys.
-        s.clear_window(b.id, 1, "/tmp/demo", &[], 2_000).unwrap();
+        s.clear_window(b.id, 1, "/tmp/demo", &[], &[], 2_000)
+            .unwrap();
         s.soft_delete_node(b.id).unwrap();
         assert!(
             !s.current_window_sessions()

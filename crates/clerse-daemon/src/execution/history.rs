@@ -86,7 +86,7 @@ impl Retry {
             } => (last, root, account, prompt),
         };
         let told = || {
-            let path = app.store.path(last).map_err(internal)?;
+            let path = app.store.context(last).map_err(internal)?;
             let epoch = path.last().map_or(0, |s| s.session_epoch);
             Replay::load(app, &root, epoch_suffix(&path, epoch), account)?.before(&prompt)
         };

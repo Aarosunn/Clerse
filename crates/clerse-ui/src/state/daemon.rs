@@ -246,6 +246,8 @@ impl Model {
             self.commands_rev = self.commands_rev.wrapping_add(1);
             self.question_answers.clear();
             self.layout = None;
+            self.layout_stored = None;
+            self.layout_refused = false;
             self.left_popup = None;
             self.depth.clear();
             self.selected = None;
@@ -304,7 +306,8 @@ impl Model {
         call: &Call,
         result: Result<Value, RpcError>,
     ) -> Vec<Call> {
-        let carried = self.undo.answered(req, result.is_err());
+        let refused = result.is_err() && !self.after_another_window(call, &result);
+        let carried = self.undo.answered(req, refused);
         let ok = result.is_ok();
         let next = self.respond(call, result, carried);
         if ok {
@@ -376,7 +379,8 @@ impl Model {
     /// without a socket): an undo entry it carries is the newest one handed out with an equal
     /// call. Returns follow-up calls.
     pub fn on_response(&mut self, call: &Call, result: Result<Value, RpcError>) -> Vec<Call> {
-        let carried = self.undo.answered_unsent(call, result.is_err());
+        let refused = result.is_err() && !self.after_another_window(call, &result);
+        let carried = self.undo.answered_unsent(call, refused);
         let ok = result.is_ok();
         let next = self.respond(call, result, carried);
         if ok {
@@ -441,9 +445,13 @@ impl Model {
         // is already gone (`not_found`) says so (UX page `UNDO.run`).
         // A refused action left it too: it did not happen, so `u` must not take it back.
         let step = (carried.as_ref()).is_some_and(|k| k.kind == crate::undo::Kind::Step);
-        if result.is_ok() {
+        let after_another = self.after_another_window(call, &result);
+        if result.is_ok() || after_another {
             self.local_steps
                 .extend(carried.as_ref().and_then(|k| k.local.clone()));
+        }
+        if after_another {
+            return self.read_layout_again();
         }
         let refused = self.undo.take_refused();
         if step && matches!(&result, Err(e) if e.code == ErrorCode::NotFound) {
@@ -754,8 +762,12 @@ impl Model {
                 vec![]
             }
             Call::CanvasGet { project_id } if Some(*project_id) == self.project => {
-                self.layout_answered(value);
+                let calls = self.layout_answered(value);
                 self.start_loaded(*project_id);
+                calls
+            }
+            Call::CanvasSet { project_id, layout } if Some(*project_id) == self.project => {
+                self.layout_stored = Some(layout.clone());
                 vec![]
             }
             Call::InboxList { .. } => {
