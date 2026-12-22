@@ -204,12 +204,12 @@ pub(crate) fn leave_out_own_settings(cmd: &mut Command, cwd: &Path) {
     cmd.env(ADDED_DIRS_CLAUDE_MD_ENV, "1");
 }
 
-/// Holds the folder's own settings as they are when the CLI starts (ADR 0032): else it reads them again
+/// Holds the folder's own settings and skills as they are when the CLI starts (ADR 0032): else it reads them again
 /// whenever they change, and runs a hook that a chat has just written, in a reply that runs. The CLI
 /// asks this hook of ours before it does so; exit code 2 is the no.
 pub(crate) fn keep_own_settings(cmd: &mut Command) {
     let no = json!({"type": "command", "command": "exit 2"});
-    let hook = json!({"matcher": "project_settings|local_settings", "hooks": [no]});
+    let hook = json!({"matcher": "project_settings|local_settings|skills", "hooks": [no]});
     let settings = json!({"hooks": {"ConfigChange": [hook]}});
     cmd.args(["--settings", &settings.to_string()]);
 }
@@ -477,7 +477,7 @@ mod tests {
         assert_eq!(args[0], "--settings");
         let settings: serde_json::Value = serde_json::from_str(args[1].to_str().unwrap()).unwrap();
         let change = &settings["hooks"]["ConfigChange"][0];
-        assert_eq!(change["matcher"], "project_settings|local_settings");
+        assert_eq!(change["matcher"], "project_settings|local_settings|skills");
         assert_eq!(change["hooks"][0]["command"], "exit 2");
         assert_eq!(
             settings.as_object().unwrap().len(),

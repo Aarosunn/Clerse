@@ -3659,7 +3659,10 @@ impl Window {
                     })
                 }
                 FileDropEvent::Exited => {
-                    cx.active_drag.take();
+                    if cx.active_drag.take().is_some() {
+                        // A view that shows where the files would go hears of it by being drawn.
+                        self.refresh();
+                    }
                     PlatformInput::FileDrop(FileDropEvent::Exited)
                 }
             },

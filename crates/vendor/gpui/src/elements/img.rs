@@ -7,7 +7,7 @@ use crate::{
 };
 use anyhow::{Context as _, Result};
 
-use futures::{AsyncReadExt, Future};
+use futures::{AsyncReadExt, Future, FutureExt};
 use image::{
     AnimationDecoder, DynamicImage, Frame, ImageBuffer, ImageError, ImageFormat, Rgba,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
@@ -550,6 +550,18 @@ impl ImageSource {
             ImageSource::Render(data) => Some(Ok(data.to_owned())),
             ImageSource::Image(data) => window.get_asset::<AssetLogger<ImageDecoder>>(data, cx),
         }
+    }
+
+    /// Removes the bytes of an image from the asset system and returns what they were decoded to, if
+    /// they were. Does not decode them.
+    pub(crate) fn take_asset(
+        &self,
+        cx: &mut App,
+    ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+        let ImageSource::Image(data) = self else {
+            return None;
+        };
+        (cx.take_asset::<AssetLogger<ImageDecoder>>(data)?).now_or_never()
     }
 
     /// Remove this image source from the asset system

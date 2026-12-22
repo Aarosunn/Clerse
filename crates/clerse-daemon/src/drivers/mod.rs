@@ -287,6 +287,13 @@ impl AnySession {
                 // Before the look at all that counts: a change after this one is seen by either.
                 let held = folder::settings_held(app, &now.cwd);
                 if now.own_settings && !folder::still_used(app, &now.cwd) {
+                    // The user said yes and is waiting for this reply: it does not go on without them.
+                    if matches!(now.purpose, Purpose::Chat { .. }) {
+                        return Err(Gone {
+                            reason: EndReason::CliError,
+                            message: claude::CHANGED_AT_START.into(),
+                        });
+                    }
                     eprintln!(
                         "clerse-daemon: warn: {}: its Claude settings changed before this start: left out",
                         now.cwd.display()
@@ -304,6 +311,16 @@ impl AnySession {
                 reason: EndReason::SpawnFailed,
                 message: "this account's CLI cannot run a turn yet".into(),
             }),
+        }
+    }
+
+    /// When it was started (unix ms). Of a Claude: it has the folder's files as they were then.
+    pub(crate) fn opened_at(&self) -> i64 {
+        match self {
+            AnySession::Claude(s) => s.opened_at(),
+            AnySession::Codex(_) => i64::MAX,
+            #[cfg(test)]
+            AnySession::Script(_) => 0,
         }
     }
 

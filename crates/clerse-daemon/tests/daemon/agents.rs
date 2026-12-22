@@ -97,7 +97,7 @@ async fn an_agents_run_is_a_chat_of_its_own_beside_the_reply() {
     loop {
         match c.wait_event(|_| true).await {
             Event::NodeCreated { node } if node.content.agent_id.is_some() => made.push(node.id),
-            Event::AssistantDelta { node_id, text } if made.get(1) == Some(&node_id) => {
+            Event::AssistantDelta { node_id, text, .. } if made.get(1) == Some(&node_id) => {
                 words.push_str(&text);
             }
             Event::Result { .. } => break,

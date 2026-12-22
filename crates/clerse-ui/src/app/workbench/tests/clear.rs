@@ -512,6 +512,7 @@ fn next_message_shows(cx: &mut TestAppContext, how: Arrives) {
         Event::AssistantDelta {
             node_id: 8,
             text: "an answer".into(),
+            offset: None,
         },
     ];
     reply.status = NodeStatus::Done;

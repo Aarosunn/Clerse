@@ -90,6 +90,8 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/elements/{div,text}.rs`: a tooltip goes when its element moves or goes away, and a press or a
   scroll also cancels one that has not come yet. In 0.2.2 it was checked against the place its
   element had at the hover, so it could float over nothing until the pointer moved.
+- `src/window.rs`: files dragged over the window that leave it draw it again, so no view goes on showing where they
+  would drop. `src/interactive.rs`: `ExternalPaths` can be made by the app's tests.
 - `src/window.rs`: `use_asset` draws every view again that asked for the asset while it loaded, not
   only the first; the others were drawn by chance in 0.2.2, whenever they moved.
 - `src/platform/blade/blade_atlas.rs`: a removed texture takes its waiting uploads with it, and is destroyed
@@ -98,6 +100,9 @@ by `dev/scripts/tools/perf-gate.sh`):
   frame with it was on the GPU could hang the GPU, and with it the app. `Window::drop_image` (`src/window.rs`)
   also asks for a draw, because a window that is not dirty presents its last scene again after input, and
   that scene may name the texture. Cached views are kept: whoever drops an image a view shows notifies the view.
+- `src/platform.rs` (`Image::free`), `src/elements/img.rs`, `src/app.rs` (`take_asset`): lets go of an image given
+  as bytes. 0.2.2 keeps every one decoded, in memory and in the atlas, until the app ends; `remove_asset` forgets
+  the first and leaks the second.
 - `src/color.rs` and the three shader files: `pattern_dots`, a background of round dots, so that
   the canvas's grid is one quad (macOS and Windows not compiled here).
 - `src/scene.rs`, `Path::moved`, `Path::resized`: a path cut into triangles once is painted at another place or size without lyon
