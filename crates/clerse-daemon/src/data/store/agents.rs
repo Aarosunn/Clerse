@@ -1,7 +1,7 @@
 //! Child chats: the agents replies started (table `agents`, ADR 0026).
 
-use super::{DbResult, Store, chat_of, enum_str, to_json};
-use clerse_protocol::{Agent, AgentId, AgentStatus, NodeId, PlanTask};
+use super::{DbResult, NODE_SELECT, Store, chat_of, enum_str, node_from_row, to_json};
+use clerse_protocol::{Agent, AgentId, AgentStatus, Node, NodeId, PlanTask};
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -106,6 +106,35 @@ impl Store {
         )
     }
 
+    /// Files agent `id` under another reply: the one that turned out to have started it.
+    pub fn refile_agent(&self, id: AgentId, parent: NodeId) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE agents SET parent_node_id = ?2 WHERE id = ?1",
+            [id, parent],
+        )?;
+        Ok(())
+    }
+
+    /// The nodes of agent `id`'s own chat, unordered, without deleted branches.
+    pub fn agent_nodes(&self, id: AgentId) -> DbResult<Vec<Node>> {
+        let db = self.db();
+        let mut stmt = db.prepare(&format!(
+            "WITH RECURSIVE gone(id) AS (
+                 SELECT id FROM nodes WHERE agent_id = ?1 AND deleted_at IS NOT NULL
+                 UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)
+             {NODE_SELECT} WHERE agent_id = ?1 AND id NOT IN gone"
+        ))?;
+        stmt.query_map([id], node_from_row)?
+            .map(|n| n.map(|n| self.overlay(n)))
+            .collect()
+    }
+
+    /// The chat `node` is in, for `agent.list`: an agent's own chat is part of the one it was
+    /// started in.
+    pub fn agents_chat(&self, node: NodeId) -> DbResult<NodeId> {
+        chat_of(&self.db(), node)
+    }
+
     /// Every agent of the chat `chat_id`, oldest first.
     pub fn agents(&self, chat_id: NodeId) -> DbResult<Vec<Agent>> {
         let db = self.db();
@@ -115,8 +144,8 @@ impl Store {
         stmt.query_map([chat_id], from_row)?.collect()
     }
 
-    /// Ends the agents that still run, of the reply `node` or (at start-up: their processes died
-    /// with the last daemon) of all; returns them.
+    /// Ends the agents that still run, of the reply `node` (and those they started) or, at start-up
+    /// (their processes died with the last daemon), of all; returns them.
     pub fn end_agents(
         &self,
         node: Option<NodeId>,
@@ -124,13 +153,19 @@ impl Store {
         now: i64,
     ) -> DbResult<Vec<Agent>> {
         // One condition each: with an OR in it, every turn's end would read all agents ever started.
-        let whose = match node {
-            Some(_) => "parent_node_id = ?1",
-            None => "?1 IS NULL",
+        let (started, whose) = match node {
+            Some(_) => (
+                "WITH RECURSIVE mine(id) AS (
+                     SELECT ?1 UNION
+                     SELECT n.id FROM mine JOIN agents a ON a.parent_node_id = mine.id
+                                           JOIN nodes n ON n.agent_id = a.id)",
+                "parent_node_id IN mine",
+            ),
+            None => ("", "?1 IS NULL"),
         };
         let db = self.db();
         let mut stmt = db.prepare(&format!(
-            "UPDATE agents SET status = ?2, ended_at = MAX(?3, started_at)
+            "{started} UPDATE agents SET status = ?2, ended_at = MAX(?3, started_at)
              WHERE {whose} AND status = 'running' RETURNING {COLUMNS}"
         ))?;
         stmt.query_map(params![node, enum_str(&status), now], from_row)?
@@ -235,6 +270,56 @@ mod tests {
         s.purge_deleted(i64::MAX).unwrap();
         assert!(s.get_node(child).unwrap().is_none());
         assert!(s.agents(chat).unwrap().is_empty());
+    }
+
+    /// However deep it is, an agent of an agent is found, paid, ended and purged with the reply
+    /// that started the first one.
+    #[test]
+    fn an_agent_of_an_agent_belongs_to_the_outer_chat() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let p = s.add_project("/tmp/nested", "demo").unwrap().id;
+        let first = reply(&s, p, None, NodeContent::default());
+        let head = reply(&s, p, Some(first), NodeContent::default());
+        let (chat, branch) = (
+            root(&s, first),
+            s.get_node(head).unwrap().unwrap().parent_id,
+        );
+        let mut under = head;
+        let mut made = vec![];
+        for call in ["outer", "middle", "inner"] {
+            let a = s.save_agent(&agent(0, under, call), None).unwrap();
+            assert_eq!(a.chat_id, chat);
+            let own = NodeContent {
+                agent_id: Some(a.id),
+                cost_usd: Some(1.0),
+                ..Default::default()
+            };
+            under = reply(&s, p, None, own);
+            assert_eq!(s.agent_nodes(a.id).unwrap().len(), 2);
+            made.push(a.id);
+        }
+        let other = s.save_agent(&agent(0, first, "other"), None).unwrap().id;
+
+        let report = s.cost_report(1, 0, crate::data::store::now_ms()).unwrap();
+        let by_chat: Vec<_> = (report.by_chat.iter())
+            .map(|c| (c.root_node, c.usd))
+            .collect();
+        assert_eq!(by_chat, [(chat, 3.0)]);
+
+        s.detach_branch_to_root(branch.unwrap(), chat).unwrap();
+        let ids = |list: Vec<Agent>| list.iter().map(|a| a.id).collect::<Vec<_>>();
+        assert_eq!(ids(s.agents(branch.unwrap()).unwrap()), made);
+        assert_eq!(ids(s.agents(chat).unwrap()), [other]);
+
+        let mut ended = ids(s.end_agents(Some(head), AgentStatus::Done, 5).unwrap());
+        ended.sort_unstable();
+        assert_eq!(ended, made);
+
+        s.soft_delete_node(branch.unwrap()).unwrap();
+        s.purge_deleted(i64::MAX).unwrap();
+        assert!(s.get_node(under).unwrap().is_none());
+        assert_eq!(ids(s.agents(chat).unwrap()), [other]);
     }
 
     /// `/clear` makes a branch a chat of its own; `agent.list` asks by chat.

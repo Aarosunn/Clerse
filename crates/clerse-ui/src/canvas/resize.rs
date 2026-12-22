@@ -225,6 +225,7 @@ mod tests {
             linked: false,
             about: None,
             agents: None,
+            side: Default::default(),
             scale: 1.,
             branch: None,
             pane: (kind == WinKind::Thread).then_some(crate::chat::pane::WindowKind::Branch),

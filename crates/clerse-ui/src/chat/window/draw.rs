@@ -50,7 +50,7 @@ impl Render for ThreadWindow {
 
 impl ThreadWindow {
     /// Bring the rows up to the window and what the workbench said of them.
-    fn refresh_rows(&mut self) {
+    pub(super) fn refresh_rows(&mut self) {
         let mut rows = std::mem::take(&mut self.rows);
         let changed = rows.update(
             &self.win,
@@ -134,10 +134,10 @@ impl ThreadWindow {
         }
         // A change played out before it shows (`hold`): draw every frame. Its end is timed from
         // when it started (`arm_hold`, called by the workbench), not from here.
+        self.step_mark();
         if self.holding() {
             window.request_animation_frame();
         }
-        self.step_mark();
 
         // Follow the tail: applied during this frame's layout, so no frame lags behind.
         if self.follow_tail {
@@ -277,7 +277,9 @@ impl ThreadWindow {
             Some(l) => l.tile_name.into(),
             None => w.title.clone().into(),
         };
-        let mut frame = ui::window_frame(self.selected && !self.muted, title)
+        let side = w.side.head.as_deref();
+        let has_colour = (self.selected && !self.muted) || side.is_some_and(|h| h.lit);
+        let mut frame = ui::window_frame(has_colour, title)
             .lit(self.lit_strength(clerse_theme::components::now_ms()))
             .id(("frame", id as usize))
             .expanded(self.expanded.is_some())
@@ -367,14 +369,31 @@ impl ThreadWindow {
                 self.emit_ring(WinEvent::Mode(id)),
             );
         }
+        if !w.side.chips.is_empty() {
+            let chips = w.side.chips.iter().map(|c| self.side_chip(c)).collect();
+            frame = frame.side_chips(chips);
+        }
+        if let Some(h) = side {
+            frame = self.side_head(frame, h);
+        }
         if let Some(tip) = &self.branch_from {
             frame = frame.branch_point(tip.clone(), self.emit_click(WinEvent::BranchPoint(id)));
         }
         if let Some(m) = tab_meta(w).filter(|_| tile.is_none()) {
             frame = frame.meta(m);
         }
-        if let Some(m) = w.meta.clone().filter(|_| tile.is_some()) {
-            frame = frame.cut_from(m, crate::derive::CUT_TIP);
+        let cut = self.cut_label().filter(|_| tile.is_some());
+        if let Some((false, o)) = cut {
+            frame = frame
+                .branch_point(
+                    crate::derive::BRANCH_POINT_TIP,
+                    self.emit_click(WinEvent::BranchPoint(id)),
+                )
+                .label_opacity(o);
+        } else if let Some(m) = w.meta.clone().filter(|_| tile.is_some()) {
+            frame = frame
+                .cut_from(m, crate::derive::CUT_TIP)
+                .label_opacity(cut.map_or(1., |c| c.1));
         }
         match pill(&w.status) {
             Some(Pill::Waiting) if tile.is_some() => frame = frame.waiting(true),

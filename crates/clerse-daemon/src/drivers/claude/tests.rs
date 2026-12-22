@@ -3,7 +3,7 @@
 use super::command::unlisted_tools;
 use super::parser::{AskLine, CliEvent, classify, parse_line};
 use super::translate::{Out, Translator};
-use crate::drivers::event::{CommandsLine, DriverEvent, End, TurnEnd};
+use crate::drivers::event::{AgentLine, CommandsLine, DriverEvent, End, Said, TurnEnd};
 use crate::execution::turn::per_turn_cost;
 use clerse_protocol::{Allow, EndReason, ToolKind};
 use serde_json::Value;
@@ -210,6 +210,29 @@ fn a_turns_cost_is_the_clis_figure_whether_or_not_the_total_is_inherited() {
     assert_eq!(micros_of("tasks_btw"), [3601]);
     // The subagent's own spend is part of the turn's: the figure is the whole total.
     assert_eq!(micros_of("subagent"), [11148]);
+    assert_eq!(micros_of("subagent_forwarded"), [6773]);
+}
+
+/// Recorded with `--forward-subagent-text`: its task and its words come as its own.
+#[test]
+fn a_forwarded_subagent_says_what_it_was_told_and_what_it_answers() {
+    let said: Vec<Said> = (told_all("subagent_forwarded").into_iter())
+        .filter_map(|ev| match ev {
+            DriverEvent::Agent(AgentLine::Said { call, said }) => {
+                assert_eq!(call, "toolu_01DKoaXx2Df7BeTRHxp4Maye");
+                Some(said)
+            }
+            _ => None,
+        })
+        .collect();
+    let task = "Think about and answer: what is 12*13? Reply with the number only.";
+    let want = [
+        Said::Prompt(task.into()),
+        Said::TextStart,
+        Said::Text("144".into()),
+        Said::BlockEnd,
+    ];
+    assert_eq!(said, want);
 }
 
 #[test]
@@ -722,7 +745,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
 
 /// Every recording, with what it has to say. The right side was read off the recordings, not
 /// printed by the code under test.
-const TOLD: [(&str, &str); 32] = [
+const TOLD: [(&str, &str); 33] = [
     ("allow", "opened model Bash done start text end completed"),
     ("api_error", "opened model error"),
     ("aside_A", "opened model start text end completed"),
@@ -793,6 +816,10 @@ const TOLD: [(&str, &str); 32] = [
     (
         "subagent",
         "opened model Agent agent done agent start text end completed",
+    ),
+    (
+        "subagent_forwarded",
+        "opened model thinking end Agent agent done agent thinking end start text end completed",
     ),
     (
         "tasks_btw",

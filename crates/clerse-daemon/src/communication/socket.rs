@@ -931,6 +931,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             Ok(Value::Null)
         }
         Call::AgentList { node_id } => to_value(agents::list(app, node_id)?),
+        Call::AgentNodes { agent_id } => to_value(agents::nodes(app, agent_id)?),
         Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
         | Call::NodeDelete { .. }

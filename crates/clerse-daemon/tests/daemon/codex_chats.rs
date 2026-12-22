@@ -370,6 +370,33 @@ async fn an_allowed_command_runs_and_a_denied_one_does_not() {
     assert_eq!(chat.sent("turn/steer"), [] as [Value; 0]);
 }
 
+/// Codex gives the thread more than Auto in the middle of a turn. The next message forks, and gets
+/// Auto again.
+#[tokio::test]
+async fn changed_rights_end_the_turn_with_the_reason() {
+    let mut turns = script(&[START, SAYS_PINEAPPLE]);
+    let started = |e: &Value| e["msg"]["method"] == "turn/started";
+    let at = turns.iter().position(started).unwrap() + 1;
+    let thread = &turns[at - 1]["msg"]["params"]["threadId"];
+    let settings = json!({
+        "cwd": "/tmp/clerse-fixture/repo", "environments": [],
+        "approvalPolicy": "never", "approvalsReviewer": "user",
+        "sandboxPolicy": { "type": "dangerFullAccess" }, "activePermissionProfile": null,
+    });
+    let params = json!({ "threadId": thread, "threadSettings": settings });
+    let changed = json!({ "method": "thread/settings/updated", "params": params });
+    turns.insert(at, json!({ "dir": "recv", "msg": changed }));
+    let mut chat = chat(&turns).await;
+    let node = chat.start().await;
+    chat.c.finished(node).await;
+    let node = chat.node(node).await;
+    assert_eq!(node.status, NodeStatus::Error);
+    let error = node.content.error.unwrap_or_default();
+    let why = "Codex changed this chat's rights: its sandbox is \"dangerFullAccess\"; \
+               it asks by the rule \"never\"";
+    assert!(error.starts_with(why), "{error}");
+}
+
 /// What the user writes with a no reaches Codex as a message in the same turn. The recording has
 /// none, so its stand-in refuses it: the reply does not suffer from that.
 #[tokio::test]
@@ -871,4 +898,37 @@ async fn a_lost_thread_is_replayed_once() {
     for part in ["hi", "PINEAPPLE", "again"] {
         assert!(text.contains(part), "{text}");
     }
+}
+
+/// Codex sends what a subagent does with the thread it runs in, deltas too, but not its task.
+#[tokio::test]
+async fn a_subagents_run_is_a_chat_of_its_own() {
+    let mut chat = chat(&recorded("subagent-question", 0..=54)).await;
+    let id = chat.start().await;
+    let ended = |e: &Event| matches!(e, Event::Result { node_id, .. } if *node_id == id);
+    chat.c.wait_event(ended).await;
+    let list = chat.c.call("agent.list", json!({ "node_id": id })).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["status"], "done");
+    let own = json!({ "agent_id": list[0]["id"] });
+    let own = chat.c.call("agent.nodes", own).await;
+    let own: Vec<Node> = serde_json::from_value(own).unwrap();
+    let [task, run] = &own[..] else {
+        panic!("{own:?}")
+    };
+    assert_eq!(task.content.text, "list_files");
+    assert_eq!(run.status, NodeStatus::Done);
+    assert_eq!(run.content.text, "The directory contains `notes.txt`.");
+    let [tool] = &run.content.tools[..] else {
+        panic!("{run:?}")
+    };
+    assert_eq!(tool.kind, ToolKind::Search);
+    assert_eq!(tool.result.as_deref(), Some("notes.txt\n"));
+    assert_eq!(
+        (task.account_id, run.account_id),
+        (chat.account, chat.account)
+    );
+    let nodes = chat.c.nodes(chat.project).await;
+    let reply = nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(reply.content.tools.len(), 1, "only the agent's call");
 }

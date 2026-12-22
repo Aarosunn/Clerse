@@ -45,7 +45,7 @@ C20	Expand: camera to 80%, window fills between top 58 and bar 62 with 8 px side
 C21	A chat and its branches and Views are one section: rounded r=22 outline with a folder tab (32) drawn as one path, padding 14, gap 14, head 12, tab row 26.
 C22	Section tab dot shows chat state (idle, working, waiting, done); waiting turns the outline brick.
 C23	Split-tree tiling: main chat is the left column (min 390); open branches (min 440) and one Views column (min 340, tile min 200) fill the rest; a new branch goes after the last branch, Views last.
-C24	Adding or removing a tile grows or shrinks the section by that width and refits the camera after 40 ms; minimums grow the section.
+C24	The first tile beside a chat widens its section by its own width and the camera fits it after 40 ms; a further tile takes room in the same width, and the section grows only by what the minimums lack.
 C25	A tile that leaves and returns gets its old place and share.
 C26	Tile changes glide 260 ms ease-out cubic with clipping; a returning card fades in 200 ms; reduced motion is instant.
 C27	Gutters between main and tiles and between splits drag to change shares; undo "resize in the section".
@@ -91,7 +91,7 @@ M28	Running tool rows show a spinner and ticking seconds.
 M29	Reads and searches fold to "Read N files · M search"; edits to "Edited N files +a -d", one entry per file.
 M30	A command has its own $ row; a failed one opens nothing by itself.
 M31	Minimise tools (global, remembered): finished tools become a wrench after the previous sentence with summed time and a check or cross; 220/240 ms.
-M32	A multi-item group opens a 300 px panel on the chat's left edge, Esc closes; edit groups open their diffs instead.
+M32	A multi-item group opens a 300 px panel on the chat's left edge, Esc closes; a group of edits lists its files, and a file's row opens its diff.
 M33	Permission card "Claude wants to run/edit/create X" with keys y, a, n, d.
 M34	Card counts down "times out in Ns", red at 10 s or less.
 M35	Card shows the first 9 lines of the diff, then "... N more lines".
@@ -132,13 +132,14 @@ M69	Send button becomes Stop while busy; ctrl+c stops (not with a selection); Es
 M70	Enter while busy adds to a Queue tray (edit, x; later sends append; 3 shown "+N more"); sent at turn end with a 380 ms slide; stop or failure puts text back; Up in empty box edits.
 M71	Unsent drafts are kept per chat.
 M72	/clear: messages fade and lift 260 ms (18 ms stagger), lines retract 700 ms, composer moves 600 ms.
+M73	Typed text never answers a permission card: the composer keeps the keyboard after a send, and an Enter in the card's first 0.6 s goes to the composer.
 V1	Each View is its own card holding one item; same kind+title reuses; a newer edit of a file replaces its diff.
 V2	One Views window per chat, a section column, header "name · n" with + and fold.
 V3	Cards tile inside the Views window (min 170x120, gap 8; a new card splits the largest along its longer side, side by side if w >= h*1.15).
 V4	Views window + menu: Note, Image, File.
 V5	Minimise the Views window (undoable, persisted).
 V6	Views window and card names rename by double-click.
-V7	Add lives on the rail: a drawer (0.28 s in, 0.18 s out) with Chat and View only; View opens an empty Views window, or flashes the existing one; Chat makes a new section.
+V7	Add lives on the rail: a drawer (0.28 s in, 0.18 s out) with Chat and View only; View opens a new, empty Views window each time; Chat makes a new section.
 V8	Dragging a card by its header (5 px+) inside the window shows a landing box and reorders the tree.
 V9	Dropping a card outside the section makes it loose (unlinked, min 420x300); undo "pull View out".
 V10	A loose card dropped on the Views window tiles again (undo "tile View"); elsewhere it just moves.

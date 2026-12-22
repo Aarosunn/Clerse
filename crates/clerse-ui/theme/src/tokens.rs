@@ -903,6 +903,9 @@ pub const FAN_BUMP_INSET: f32 = 10.;
 pub const FAN_BUMP_JOIN: f32 = 10.;
 pub const FAN_RADIUS: f32 = 74.;
 pub const FAN_ANGLE_DEG: f32 = 42.;
+/// The same with three buttons, and with four.
+pub const FAN_ANGLE_3_DEG: f32 = 50.;
+pub const FAN_ANGLE_4_DEG: f32 = 66.;
 pub const FAN_BUTTON: f32 = 36.;
 pub const FAN_BUTTON_LINE_W: f32 = 1.5;
 pub const FAN_GLYPH: f32 = 17.;
@@ -1169,6 +1172,26 @@ pub const SIDE_DONE: u32 = 0x8FB98A;
 pub const SIDE_STOPPED: u32 = 0x8D8A85;
 /// What is stuck, asks or failed, as text (`.hot`).
 pub const SIDE_HOT_TEXT: u32 = 0xE8A48F;
+/// The chip in the head of a chat or branch that has agents or shells (`.ag-chip`): its fill, under
+/// the pointer or with its list open, its words, its square and that at rest. The rest is the mode
+/// pill's.
+pub const SIDE_CHIP_BG: u32 = 0x262524;
+pub const SIDE_CHIP_ON: u32 = 0x38322F;
+pub const SIDE_CHIP_TEXT: u32 = 0xA9A7A2;
+pub const SIDE_CHIP_EYE: f32 = 7.;
+pub const SIDE_CHIP_EYE_RADIUS: f32 = 2.;
+pub const SIDE_CHIP_EYE_REST: u32 = 0x6F6C68;
+/// Their list (`.ag-r`): its quiet text, a row under the pointer and the one whose tab shows.
+pub const SIDE_NOTE: u32 = 0xA5A29D;
+pub const SIDE_ROW_HOVER: u32 = 0x2B2A29;
+pub const SIDE_ROW_ON: u32 = 0x1C1A19;
+/// The facts under an agents window's head (`.ag-facts`): the line below them, and its steps.
+pub const TYPE_SIDE_FACTS: f32 = 12.5;
+pub const SIDE_FACTS_LINE: u32 = 0x3B302B;
+pub const SIDE_STEP_TODO: u32 = 0x7B7570;
+pub const SIDE_STEP_TODO_DOT: u32 = 0x5A5754;
+pub const SIDE_STEP_DOING: u32 = 0xF0EAE1;
+pub const SIDE_STEP_DOING_DOT: u32 = 0xE0A08C;
 /// A minimised window's round symbol (`.vsym`): from the section's right edge and above its top,
 /// the gap between two, its fill in a selected section and in another.
 pub const SYMBOL: f32 = 24.;

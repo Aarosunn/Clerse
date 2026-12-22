@@ -260,8 +260,11 @@ impl Model {
         self.answers.clear();
     }
 
+    /// Node `id`, also of the own chat of an agent whose window is open.
     pub(super) fn node_mut(&mut self, id: NodeId) -> Option<&mut Node> {
-        self.nodes.iter_mut().find(|n| n.id == id)
+        (self.nodes.iter_mut())
+            .chain(self.agent_chats.nodes_mut())
+            .find(|n| n.id == id)
     }
 
     /// Insert or replace a node, then restore preorder.

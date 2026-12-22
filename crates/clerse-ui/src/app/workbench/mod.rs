@@ -153,6 +153,9 @@ pub struct Workbench {
     pub(crate) anchors: Anchors,
     pub(crate) last: LastOffsets,
     pub(crate) routes: RouteCache,
+    /// Windows just cleared that had open branches, and until when those branches' lines take
+    /// ([`Workbench::now_ms`]).
+    pub(crate) cut_lines: HashMap<WinId, f64>,
     /// Unsent composer text per window. The input follows the composer from window to window;
     /// its text stays with the window it was typed in, whatever changed the scene.
     pub(crate) drafts: HashMap<WinId, String>,
@@ -261,6 +264,8 @@ pub struct Workbench {
     pub(crate) btw: crate::btw::Btw,
     /// The Views list's drawing state (its model flag is `Model::left_popup`).
     pub(crate) views: crate::popups::ViewsPopup,
+    /// The same of the list of a chat's agents or shells.
+    pub(crate) side_list: crate::popups::SideList,
     /// The tool panel's drawing state (its model flag is `Model::left_popup`).
     pub(crate) tools: crate::popups::ToolsPopup,
     /// A jump's flash waiting for its window (`jump`).
@@ -495,6 +500,7 @@ impl Workbench {
             anchors: Rc::default(),
             last: Rc::new(RefCell::new(HashMap::new())),
             routes: Rc::default(),
+            cut_lines: HashMap::new(),
             drafts: HashMap::new(),
             queue: Default::default(),
             queue_slide: HashMap::new(),
@@ -553,6 +559,7 @@ impl Workbench {
             focus_note: None,
             btw: Default::default(),
             views: Default::default(),
+            side_list: Default::default(),
             tools: Default::default(),
             pending_flash: None,
             radial: Default::default(),
@@ -625,6 +632,7 @@ mod overlays;
 mod release;
 mod rename;
 mod routing;
+mod side;
 mod sync;
 mod versions;
 
@@ -642,6 +650,7 @@ impl Render for Workbench {
         self.measure_new_chat(window);
         self.refresh(cx);
         self.sync_views_popup(cx);
+        self.sync_side_list(cx);
         self.sync_btw_panel(cx);
         self.sync_tools_panel();
         self.sync_left_slide();
