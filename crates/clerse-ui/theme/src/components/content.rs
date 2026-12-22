@@ -550,9 +550,7 @@ pub fn sent_picture(
         .rounded(u(6.))
         .bg(color(SENT_FILE_FILL))
         .child(match picture {
-            Some(p) => {
-                place.child(gpui::img(p).w(u(w)).h(u(h)).rounded(u(SENT_PICTURE_RADIUS)))
-            }
+            Some(p) => place.child(gpui::img(p).w(u(w)).h(u(h)).rounded(u(SENT_PICTURE_RADIUS))),
             None => place,
         })
         .child(sent_name(TYPE_SENT_PICTURE, TEXT_PLACEHOLDER, name).px(u(2.)))
