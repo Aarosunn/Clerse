@@ -239,7 +239,7 @@ fn the_first_click_on_an_unselected_branch_bin_deletes_it(cx: &mut TestAppContex
             options: Default::default(),
         };
         l.model
-            .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
+            .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));
         l.model.apply(Event::NodeCreated {
             node: node(4, Some(3), Role::Assistant),
         });

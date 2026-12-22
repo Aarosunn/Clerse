@@ -173,6 +173,7 @@ fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) 
     assert_eq!(sent(&wb, cx), vec![made.clone()]);
     let mut head = node(5, None, Role::User);
     head.status = clerse_protocol::NodeStatus::Draft;
+    head.content.branch_head = true;
     head.content.branch_of = Some(1);
     let calls = wb.update(cx, |t, _| {
         let m = &mut t.live_mut().unwrap().model;
@@ -512,7 +513,7 @@ fn an_edited_first_message_keeps_the_chats_title_in_the_switcher_and_crumb(
                 options: Default::default(),
             };
             l.model
-                .on_response(&made, Ok(json!(node(5, Some(4), Role::User))));
+                .on_response(&made, Ok(json!(heads_branch(node(5, Some(4), Role::User)))));
             l.model.select(Some(5));
             l.dirty = true;
         })
@@ -536,4 +537,47 @@ fn an_edited_first_message_keeps_the_chats_title_in_the_switcher_and_crumb(
     assert_eq!(title.as_deref(), Some("Named"));
     assert_eq!(rows, ["Named"]);
     assert_eq!(crumb.get(1).map(String::as_str), Some("Named"), "{crumb:?}");
+}
+
+/// A hidden reply is one line across the text column, in full screen too, and a click on it opens
+/// the reply again.
+#[gpui::test]
+fn a_hidden_reply_leaves_a_line_to_click(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    for full in [false, true] {
+        if full {
+            wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
+            std::thread::sleep(clerse_theme::motion::dur(1000));
+        }
+        let (win, item) = at(&wb, cx, 2);
+        let row: &'static str = Box::leak(format!("reply-{win}-{item}").into_boxed_str());
+        let line: &'static str = Box::leak(format!("hidden-reply-{item}").into_boxed_str());
+        let wide = cx.debug_bounds(row).unwrap().size.width;
+        let mut reply = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.nodes[1].clone());
+        for hidden in [true, false] {
+            reply.content.hidden = hidden;
+            let node = reply.clone();
+            let updated = Event::NodeUpdated { node };
+            incoming(&wb, cx, Incoming::msg(ServerMsg::event(updated)));
+            draw(cx);
+            if hidden {
+                let b = cx.debug_bounds(line).expect("the line is drawn");
+                let off = f32::from(b.size.width - wide).abs();
+                assert!(
+                    off < 1.,
+                    "full screen {full}: {b:?}, the reply was {wide:?} wide"
+                );
+                sent(&wb, cx);
+                click_on(cx, line);
+                assert_eq!(
+                    sent(&wb, cx),
+                    vec![Call::ReplyUpdate {
+                        node_id: 2,
+                        hidden: Some(false),
+                        display_text: None,
+                    }]
+                );
+            }
+        }
+    }
 }

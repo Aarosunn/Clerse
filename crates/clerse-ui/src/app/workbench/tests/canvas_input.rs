@@ -980,7 +980,10 @@ fn a_lit_pill_is_in_step_and_draws_only_while_it_fades(cx: &mut TestAppContext) 
     let (wb, cx) = open(fixtures::load("perf-long-chat").unwrap(), cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.run_until_parked();
-    sleep(clerse_theme::motion::dur(600));
+    // Opening the chat lights the pill too. That light has to be over, however slow the machine:
+    // a frame it still wants would be counted below.
+    sleep(Duration::from_millis(SCROLL_FADE_MS) + SCROLLBAR_OUT.dur());
+    cx.next_frame();
     cx.next_frame();
     let views = |cx: &mut VisualTestContext| cx.update(|w, _| w.draw_counters().views);
     let thumb = |cx: &mut VisualTestContext| cx.debug_bounds("cwsb-v-1-thumb").expect("a pill");

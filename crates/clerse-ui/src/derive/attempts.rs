@@ -216,7 +216,7 @@ mod tests {
         let dock = Dock {
             head: 20,
             owner: 1,
-            at: 1,
+            cut: 2,
             on: 3,
             msg: 6,
             replaces: true,
