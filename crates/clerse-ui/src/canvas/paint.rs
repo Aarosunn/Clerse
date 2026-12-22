@@ -488,18 +488,11 @@ pub const GRID_PHASE: (f32, f32) = (
 /// Paint the dot stream's lit dots on top of their grid dots. `origin` is where grid cell (0, 0)
 /// is on screen. Only these few quads: the grid itself is not touched.
 fn paint_stream(window: &mut Window, origin: Point<Pixels>, zoom: f32, lit: &[Lit]) {
-    let step = DOT_GRID * zoom;
-    if step <= 0. || !step.is_finite() {
+    let Some(step) = shapes::dot_step(zoom) else {
         return;
-    }
-    // Zoomed far out the grid thins (`shapes::paint_dot_grid` doubles its spacing below
-    // 8 px): light only the dots it still draws.
-    let mut thin = 1;
-    while step * (thin as f32) < 8. {
-        thin *= 2;
-    }
+    };
     let brick = gpui::rgb(BRICK);
-    for c in lit.iter().filter(|c| c.i % thin == 0 && c.j % thin == 0) {
+    for c in lit {
         let d = ((STREAM_DOT_MIN + (STREAM_DOT_MAX - STREAM_DOT_MIN) * c.glow) * zoom).max(1.);
         // One colour: age fades it through the opacity alone.
         let colour = gpui::Rgba {

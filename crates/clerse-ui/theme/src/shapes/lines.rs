@@ -109,10 +109,15 @@ pub fn progress_ring(frac: f32, track: Hsla, fill: Hsla) -> impl IntoElement {
 /// (`radial-gradient(var(--dot) 1.2px, transparent 1.3px)`).
 pub const DOT_SIZE: f32 = 2.5;
 
+/// Px between two dots at `zoom`, as on the page at every zoom; `None` where there is no grid.
+pub fn dot_step(zoom: f32) -> Option<f32> {
+    let step = crate::tokens::DOT_GRID * zoom;
+    (step > 0. && step.is_finite()).then_some(step)
+}
+
 /// Paint canvas dots over `bounds`: one circle per `DOT_GRID * zoom` px, phase locked to `origin`
 /// (where world (0,0) is on screen, i.e. the pan). One quad, whose pattern the GPU draws: zoomed
-/// out there are tens of thousands of dots. Far out the grid thins (spacing doubles) instead of
-/// turning into noise.
+/// out there are tens of thousands of dots.
 pub fn paint_dot_grid(
     window: &mut Window,
     bounds: Bounds<Pixels>,
@@ -120,13 +125,9 @@ pub fn paint_dot_grid(
     zoom: f32,
     color: Hsla,
 ) {
-    let mut step = crate::tokens::DOT_GRID * zoom;
-    if step <= 0. || !step.is_finite() {
+    let Some(step) = dot_step(zoom) else {
         return;
-    }
-    while step < 8. {
-        step *= 2.;
-    }
+    };
     // The pattern has a dot on the corner of its quad: start on the last dot before `bounds`.
     let dot_before = |lo: Pixels, o: Pixels| o + px(((lo - o) / px(step)).floor() * step);
     let corner = point(
@@ -140,4 +141,17 @@ pub fn paint_dot_grid(
             gpui::pattern_dots(color, DOT_SIZE * k, step * k),
         ));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The page never thins its dots: 24 px apart times the zoom, down to its least zoom.
+    #[test]
+    fn the_dots_stand_a_grid_step_apart_at_every_zoom() {
+        assert_eq!(dot_step(1.), Some(24.));
+        assert!((dot_step(0.2).unwrap() - 4.8).abs() < 1e-4);
+        assert_eq!((dot_step(0.), dot_step(f32::INFINITY)), (None, None));
+    }
 }
