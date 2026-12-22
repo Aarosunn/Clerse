@@ -15,7 +15,7 @@ fn mock_window(r: R) -> Div {
 }
 
 /// A waiting section at `r` (design px) with its chat, the zones its handles take outlined, its
-/// fold dash, and a landing box over the chat's right half.
+/// fold dash, its name being edited, and a landing box over the chat's right half.
 fn section_demo(r: R) -> Div {
     let rect = Bounds::new(point(r.0, r.1), size(r.2, r.3));
     let zones = (HandleSpec::SECTION.rects(rect).into_iter()).map(|(_, b)| {
@@ -29,6 +29,10 @@ fn section_demo(r: R) -> Div {
         .child(
             at(r).child(
                 section_frame("Fix the parser", SectionState::Waiting, (r.2, r.3))
+                    .title_field(
+                        name_field("Fix the parser", "Fix the parser"),
+                        r.2 - SECTION_NAME_KEEP,
+                    )
                     .on_down(|_, _, _, _| {}),
             ),
         )
@@ -153,7 +157,7 @@ fn btw_list_demo(chat: R) -> Div {
     )
 }
 
-/// The tool panel (three reads) on the chat's left edge, and the same panel inside a chat in
+/// The tool panel (three reads and an edited file) on the chat's left edge, and the same panel inside a chat in
 /// full screen.
 fn tools_panel_demo(chat: R) -> Div {
     let c = Bounds::new(point(chat.0, chat.1), size(chat.2, chat.3));
@@ -163,6 +167,7 @@ fn tools_panel_demo(chat: R) -> Div {
         kind: s(kind),
         target: s(target),
         time: Some(s(time)),
+        counts: None,
         open: kind == "Search",
     };
     let rows = || {
@@ -174,6 +179,13 @@ fn tools_panel_demo(chat: R) -> Div {
             ),
             row("Search", "per_tool", "0.2s"),
             row("Read", "crates/clerse-ui/src/state/settings.rs", "0.3s"),
+            ToolsRow {
+                kind: s("Edit"),
+                target: s("crates/clerse-ui/src/input.rs"),
+                time: None,
+                counts: Some((12, 4)),
+                open: false,
+            },
         ]
     };
     let body = tools_list(
@@ -203,6 +215,7 @@ fn tools_panel_inside_demo(chat: R) -> Div {
             kind: s("Read"),
             target: s("src/settings.rs"),
             time: Some(s("0.3s")),
+            counts: None,
             open: false,
         }],
         None,

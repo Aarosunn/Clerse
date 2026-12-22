@@ -1,6 +1,7 @@
 //! A chat section's Views window: its folder tab, or the row of tabs of the windows that share
 //! its place, its buttons and frame; and the round symbol a minimised one becomes.
 
+use super::name_field::NAME_FIELD_PAD;
 use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion;
@@ -111,9 +112,10 @@ impl ViewsWindow {
         self.tabs = tabs;
         self
     }
-    /// A rename field in place of the (shown) label.
-    pub fn field(mut self, field: Option<AnyElement>) -> Self {
-        self.field = field;
+    /// A rename field in place of the (shown) label, its text where the label starts.
+    pub fn field(mut self, field: Option<NameField>) -> Self {
+        self.field =
+            field.map(|f| (div().ml(u(-NAME_FIELD_PAD)).min_w_0().child(f)).into_any_element());
         self
     }
     /// The open menu of the +.
@@ -612,24 +614,4 @@ impl RenderOnce for ViewsSymbol {
             )
             .child(tip)
     }
-}
-
-/// The rename field of a Views window's tab (UX `.sx-in`): a dark pill with a light ring, over
-/// where the name was. `field` is the text input.
-pub fn rename_pill(width: f32, field: impl IntoElement) -> Div {
-    div()
-        .w(u(width))
-        .h(u(20.))
-        .ml(u(-4.))
-        .px(u(6.))
-        .flex()
-        .items_center()
-        .rounded(u(5.))
-        .bg(color(RENAME_FILL))
-        .border(u(1.5))
-        .border_color(color(VIEWS_WIN_BTN_FG))
-        .text_size(u(12.5))
-        .text_color(color(TEXT))
-        .font_weight(WEIGHT_MEDIUM)
-        .child(field)
 }

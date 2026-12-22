@@ -435,10 +435,13 @@ impl Workbench {
                 .filter(|(cw, _)| shown && *cw == id)
                 .map(|(_, i)| i);
             let input = full.then(|| self.input.clone());
+            let named = self.live_ref().is_some_and(|l| {
+                (l.title_key.get(&id)).is_some_and(|k| l.ui.names_tab(k, l.epoch(id)))
+            });
             let rename = self
                 .renaming
                 .as_ref()
-                .filter(|f| f.r.win == id && f.section.is_none())
+                .filter(|f| f.r.win == id && f.at == FieldAt::Window)
                 .map(|f| f.input.clone());
             let msg_edit = (self.msg_edit.as_ref())
                 .filter(|e| e.win() == id)
@@ -547,6 +550,10 @@ impl Workbench {
                     != rename.as_ref().map(Entity::entity_id)
                 {
                     t.rename = rename;
+                    changed = true;
+                }
+                if t.named != named {
+                    t.named = named;
                     changed = true;
                 }
                 changed |= t.set_about_edit(about_edit);

@@ -46,13 +46,15 @@ fn crumb_text(scene: &Scene, i: usize) -> String {
 /// A chrome click.
 pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// `on_workspace`: a click on the workspace name; `on_thread`: a click on the chat title.
+/// `on_workspace`: a click on the workspace name; `on_thread`: a click on the chat title;
+/// `field`: the chat's name being edited in its place.
 pub fn crumb(
     scene: &Scene,
     c: Rect,
     len: f32,
     on_workspace: Option<Handler>,
     (on_thread, switcher_open): (Option<ui::ThreadHandler>, bool),
+    field: Option<ui::NameField>,
 ) -> AnyElement {
     let mut crumb = ui::crumb(
         &crumb_text(scene, 0),
@@ -60,7 +62,8 @@ pub fn crumb(
         &crumb_text(scene, 2),
     )
     .max_w(len)
-    .switcher_open(switcher_open);
+    .switcher_open(switcher_open)
+    .title_field(field);
     if let Some(f) = on_workspace {
         crumb = crumb.on_workspace(move |w, cx| f(w, cx));
     }

@@ -69,6 +69,10 @@ pub struct UiState {
     /// Names the user gave renamable windows, by a key that outlives window ids (`TitleKey`).
     /// In memory only: the DAG holds no titles. Applied in `derive`, so every view shows them.
     pub titles: HashMap<TitleKey, String>,
+    /// The chats (root nodes) named in their own Chat tab, which shows the name from then on
+    /// instead of "Chat", and the `/clear` epoch it was in: a cleared chat's tab says "Chat"
+    /// again. In memory, as a branch's name is.
+    pub named_tabs: HashMap<NodeId, u32>,
     /// A new chat's size (`layout::default_chat_size` of the canvas at the home zoom), kept
     /// current by the workbench; `None` until the canvas is measured (the 860 x 900 caps).
     pub new_chat_size: Option<(f32, f32)>,
@@ -115,6 +119,30 @@ impl UiState {
     pub fn new_chat_size(&self) -> (f32, f32) {
         self.new_chat_size
             .unwrap_or((layout::CHAT_MAX_W, layout::CHAT_MAX_H))
+    }
+
+    /// Do (or, reversed, take back) the naming step `l`.
+    pub fn apply_name(&mut self, l: crate::undo::Local) {
+        fn set<K: Eq + std::hash::Hash, V>(m: &mut HashMap<K, V>, k: K, v: Option<V>) {
+            match v {
+                Some(v) => m.insert(k, v),
+                None => m.remove(&k),
+            };
+        }
+        match l {
+            crate::undo::Local::Title { key, to, .. } => set(&mut self.titles, key, to),
+            crate::undo::Local::ChatTab { root, to, .. } => set(&mut self.named_tabs, root, to),
+            crate::undo::Local::Kids { .. } => {}
+        }
+    }
+
+    /// The tile of the window renamed by `key` shows its name, not its kind's word: the user
+    /// named it there. `epoch`: the `/clear` epoch it is in.
+    pub fn names_tab(&self, key: &TitleKey, epoch: u32) -> bool {
+        match key {
+            TitleKey::Chat(root) => self.named_tabs.get(root) == Some(&epoch),
+            _ => self.titles.contains_key(key),
+        }
     }
 
     /// Fix the first layout of each chat `d` laid out for the first time.

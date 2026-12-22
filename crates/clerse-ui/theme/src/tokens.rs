@@ -266,8 +266,6 @@ pub const PILL_FAILED_A: u32 = 0x1E060461;
 pub const PILL_FAILED_TEXT: u32 = 0xFFC2B5;
 /// Failed pill dot.
 pub const PILL_FAILED_DOT: u32 = 0xFF7B66;
-/// Fill of the inline title field in a tab (preview `.tt-in`: rgba(0,0,0,.22)).
-pub const TITLE_FIELD_FILL_A: u32 = 0x00000038;
 /// Selected text in the title field (preview `.tt-in::selection`: rgba(241,227,200,.35)).
 pub const TITLE_SELECTION_A: u32 = 0xF1E3C859;
 /// Marked row tint (`ws_table` rows with `marked`; Hub marks return in H4a). Sampled from the menu-4-organize mockup at (1400,975); not in the handoff table.
@@ -1221,11 +1219,13 @@ pub const VIEW_CARD_KEEP: f32 = 80.;
 pub const VIEW_CARD_BTN: f32 = 26.;
 pub const VIEW_CHAIN_ON: u32 = 0xD9A592;
 pub const VIEW_CHAIN_OFF: u32 = 0x706A66;
-/// The Views window tab's room right of its label (`.vptab` padding), the width of its + menu
-/// and the fill of its rename field.
+/// The Views window tab's room right of its label (`.vptab` padding) and the width of its + menu.
 pub const VIEWS_WIN_TAB_PAD_R: f32 = 44.;
 pub const VIEWS_WIN_MENU_W: f32 = 230.;
-pub const RENAME_FILL: u32 = 0x171514;
+/// The field a name is edited in (UX `.sx-in`): its fill, the ring round it, a tab's type.
+pub const NAME_FIELD_FILL: u32 = 0x171514;
+pub const NAME_FIELD_RING: u32 = 0xA9A7A2;
+pub const TYPE_NAME_FIELD: f32 = 12.5;
 /// A diff card's rows (UX `.dv-rows`): the line tints, the removed text's fade and the room
 /// right of the code; its head's gap and the separator's type.
 pub const DIFF_CARD_ADD_A: u32 = 0x62966829;

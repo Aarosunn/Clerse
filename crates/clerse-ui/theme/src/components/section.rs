@@ -9,6 +9,7 @@ use gpui::{
     RenderOnce, SharedString, Styled, Window, canvas, div, px,
 };
 
+use super::name_field::{NAME_FIELD_PAD, text_width};
 use super::*;
 use crate::motion;
 use crate::shapes;
@@ -62,7 +63,7 @@ pub struct SectionFrame {
     gutters: Vec<GutterSpec>,
     dim: bool,
     on_down: Option<SectionHandler>,
-    field: Option<(gpui::AnyElement, f32)>,
+    field: Option<(NameField, f32)>,
 }
 
 pub fn section_frame(
@@ -94,10 +95,10 @@ impl SectionFrame {
         self
     }
 
-    /// Draw `field` (an inline text field) in place of the title, `width` design px wide. A press
-    /// in it stops there, so it never moves the section.
-    pub fn title_field(mut self, field: impl IntoElement, width: f32) -> Self {
-        self.field = Some((field.into_any_element(), width));
+    /// Edit the name in the tab: `field` in place of the title, its text where the title starts.
+    /// The tab grows with it, up to `room` for the field ([`SECTION_NAME_KEEP`]).
+    pub fn title_field(mut self, field: NameField, room: f32) -> Self {
+        self.field = Some((field, room));
         self
     }
 
@@ -118,6 +119,8 @@ const DOT: f32 = 8.;
 const DOT_GAP: f32 = 7.;
 /// The folder tab's tail, after the title.
 const TAIL: f32 = 56.;
+/// What the section's width keeps from a name being edited (UX `inlineEdit`).
+pub const SECTION_NAME_KEEP: f32 = 160.;
 
 /// `title` as it fits a section `w` wide, and its width (design px).
 fn fit_title(
@@ -132,27 +135,23 @@ fn fit_title(
         weight: if dim { WEIGHT_MEDIUM } else { WEIGHT_SEMIBOLD },
         ..gpui::font(ui_font())
     };
-    let run = |s: &SharedString| gpui::TextRun {
-        len: s.len(),
+    let measure = |s: &SharedString| text_width(s, TYPE_SECTION, font.weight, window);
+    let room = w - SECTION_RADIUS - TITLE_X - DOT - DOT_GAP - TAIL;
+    let full = measure(title);
+    if full <= room {
+        return (title.clone(), full);
+    }
+    let run = gpui::TextRun {
+        len: title.len(),
         font: font.clone(),
         color: color(SECTION_TITLE),
         background_color: None,
         underline: None,
         strikethrough: None,
     };
-    let measure = |s: &SharedString| {
-        let line =
-            (window.text_system()).shape_line(s.clone(), px(TYPE_SECTION * k), &[run(s)], None);
-        f32::from(line.width) / k
-    };
-    let room = w - SECTION_RADIUS - TITLE_X - DOT - DOT_GAP - TAIL;
-    let full = measure(title);
-    if full <= room {
-        return (title.clone(), full);
-    }
     let cut = (cx.text_system())
         .line_wrapper(font.clone(), px(TYPE_SECTION * k))
-        .truncate_line(title.clone(), px(room * k), "…", &mut vec![run(title)]);
+        .truncate_line(title.clone(), px(room * k), "…", &mut vec![run]);
     let w = measure(&cut);
     (cut, w)
 }
@@ -195,20 +194,17 @@ impl RenderOnce for SectionFrame {
         let (w, h) = self.size;
         let (title, title_w) = fit_title(&self.title, w, self.dim, window, cx);
         let (title, title_w) = match self.field {
-            Some((field, width)) => (
-                div()
-                    .id("section-title-field")
-                    .w(u(width))
-                    .flex_none()
-                    .px(u(6.))
-                    .mx(u(-6.))
-                    .rounded(u(6.))
-                    .bg(color_a(TITLE_FIELD_FILL_A))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(field)
-                    .into_any_element(),
-                width,
-            ),
+            Some((field, room)) => {
+                let weight = if self.dim {
+                    WEIGHT_MEDIUM
+                } else {
+                    WEIGHT_SEMIBOLD
+                };
+                let field = (field.font(TYPE_SECTION, weight)).room(room);
+                let width = field.width(window);
+                let field = div().ml(u(-NAME_FIELD_PAD)).child(field);
+                (field.into_any_element(), width)
+            }
             None => (title.into_any_element(), title_w),
         };
         let tab_w = TITLE_X + DOT + DOT_GAP + title_w + TAIL;
