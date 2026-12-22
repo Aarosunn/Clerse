@@ -1186,7 +1186,7 @@ async fn read_tail(mut stderr: ChildStderr) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::session::Session;
-    use super::super::translate::{AskId, Event};
+    use super::super::translate::Event;
     use super::*;
 
     #[tokio::test]
@@ -1595,9 +1595,7 @@ mod tests {
                 codex.tells("warning", "t", warning).await;
                 timeout(SOON, chat.next()).await.unwrap().unwrap();
             }
-            let AskId::Request(ask) = ask.id else {
-                panic!("{ask:?}");
-            };
+            let ask = ask.id;
             let connection = &codex.connection;
             let answered = chat.answer(connection, ask, &Answer::Allow).await;
             if allowed {

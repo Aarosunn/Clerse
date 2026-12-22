@@ -3,8 +3,9 @@
 use clerse_daemon::codex::command::{Launch, Tested};
 use clerse_daemon::codex::connection::{Connection, Error, Limits, Message, ThreadEnd};
 use clerse_daemon::codex::session::Session;
-use clerse_daemon::codex::translate::{AskId, Event, TurnEnd};
+use clerse_daemon::codex::translate::{Event, TurnEnd};
 use clerse_daemon::codex::wire::{Access, Answer, Input, Open, ThreadOptions, TurnStart};
+use clerse_protocol::ToolKind;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -95,12 +96,10 @@ async fn turn(connection: &Connection, session: &mut Session, answers: &[Answer]
     let mut seen = Vec::new();
     loop {
         let event = next(session).await;
-        if let Event::Ask(ask) = &event
-            && let AskId::Request(id) = &ask.id
-        {
+        if let Event::Ask(ask) = &event {
             let answer = answers.next().expect("an answer for each ask");
-            session.answer(connection, *id, answer).await.unwrap();
-            let again = session.answer(connection, *id, answer).await;
+            session.answer(connection, ask.id, answer).await.unwrap();
+            let again = session.answer(connection, ask.id, answer).await;
             assert_eq!(again, Err(Error::AskGone));
         }
         let ended = matches!(event, Event::TurnEnd { .. });
@@ -230,7 +229,8 @@ async fn two_threads_share_a_process_and_a_child_goes_to_its_parent() {
     assert!(events.iter().any(|e| matches!(e, Event::Child { event, .. }
         if matches!(**event, Event::ToolEnd(_)))));
     let events = turn(&connection, &mut asker, &[]).await;
-    assert!(events.iter().any(|e| matches!(e, Event::Ask(_))));
+    assert!(events.iter().any(|e| matches!(e, Event::ToolStart(t)
+        if t.kind == ToolKind::Question)));
     assert!(!events.iter().any(|e| matches!(e, Event::Child { .. })));
 }
 
@@ -318,11 +318,8 @@ async fn a_stop_ends_an_approved_command_even_if_the_chat_closes() {
     connection.start_turn(&say(thread)).await.unwrap();
     let ask = loop {
         if let Event::Ask(ask) = next(&mut session).await {
-            break ask;
+            break ask.id;
         }
-    };
-    let AskId::Request(ask) = ask.id else {
-        panic!("{ask:?}");
     };
     session
         .answer(&connection, ask, &Answer::Allow)

@@ -486,17 +486,8 @@ pub enum Item {
         #[serde(default, deserialize_with = "lenient")]
         error: Option<McpError>,
     },
-    /// The model's own calls to start, message or wait for subagents.
-    CollabAgentToolCall {
-        id: String,
-        #[serde(default, deserialize_with = "lenient")]
-        tool: String,
-        #[serde(default, deserialize_with = "lenient")]
-        status: Status,
-        #[serde(default, deserialize_with = "lenient")]
-        prompt: Option<String>,
-    },
-    /// A subagent started or stopped; it is a thread of its own.
+    /// A subagent started or stopped; it is a thread of its own. The model's own calls for it
+    /// (`collabAgentToolCall`: mostly `wait`) say nothing more, and are left out.
     SubAgentActivity {
         #[serde(default, deserialize_with = "lenient")]
         kind: AgentActivity,
@@ -562,6 +553,12 @@ pub struct CommandAction {
     /// The command without its shell wrapper.
     #[serde(default, deserialize_with = "lenient")]
     pub command: String,
+    /// What is read, listed or searched in.
+    #[serde(default, deserialize_with = "lenient")]
+    pub path: Option<String>,
+    /// What is searched for.
+    #[serde(default, deserialize_with = "lenient")]
+    pub query: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

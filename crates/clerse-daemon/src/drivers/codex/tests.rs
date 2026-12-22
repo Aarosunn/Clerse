@@ -2,8 +2,11 @@
 //! pinned schema. The process side is in `tests/daemon/codex.rs`.
 
 use super::connection::{AskNumber, Message, Routed};
-use super::translate::{Ask, AskId, AskKind, Event, FailureKind, ToolOutcome, Translator, TurnEnd};
+use super::translate::{
+    Ask, AskKind, Event, FailureKind, ToolEnd, ToolOutcome, ToolStart, Translator, TurnEnd, usage,
+};
 use super::wire::*;
+use clerse_protocol::{EndReason, ToolKind};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -63,6 +66,7 @@ fn translate(name: &str, thread: &str, child: &str) -> Vec<Event> {
         if let Some(routed) = router.route(parse(&message))
             && (routed.thread_id == root || routed.thread_id == child)
         {
+            translator.sent(true); // every turn of a recording was asked for
             translator.push(routed, &mut out);
         }
     }
@@ -86,8 +90,6 @@ fn show(events: &[Event]) -> Vec<String> {
             Event::ToolEnd(t) => format!("end {:?} {:?}", t.outcome, t.output),
             Event::Ask(_) => "ask".into(),
             Event::AskGone(_) => "ask gone".into(),
-            Event::ChildStart { name, .. } => format!("child {name}"),
-            Event::ChildEnd { interrupted, .. } => format!("child end {interrupted}"),
             Event::Child { event, .. } => match &**event {
                 Event::Text(_) | Event::Context { .. } | Event::ResumeAt(_) => continue,
                 event => format!("  {}", show(std::slice::from_ref(event))[0]),
@@ -102,6 +104,15 @@ fn show(events: &[Event]) -> Vec<String> {
         lines.push(line);
     }
     lines
+}
+
+fn starts(events: &[Event]) -> Vec<&ToolStart> {
+    (events.iter())
+        .filter_map(|e| match e {
+            Event::ToolStart(start) => Some(start),
+            _ => None,
+        })
+        .collect()
 }
 
 fn asks(events: &[Event]) -> Vec<&Ask> {
@@ -155,7 +166,7 @@ fn text_commands_asks_and_an_edit() {
     );
     let ask = asks(&events)[0];
     let gone = events.iter().find(|e| matches!(e, Event::AskGone(_)));
-    assert_eq!(gone, Some(&Event::AskGone(ask.id.clone())));
+    assert_eq!(gone, Some(&Event::AskGone(ask.id)));
     assert!(ask.can_allow);
     let AskKind::Command {
         command, reason, ..
@@ -175,8 +186,10 @@ fn text_commands_asks_and_an_edit() {
         })
         .unwrap();
     assert_eq!(edit[0].path, "/tmp/clerse-fixture/repo/notes.txt");
-    let hunks = edit[0].hunks.as_ref().unwrap();
-    assert_eq!(hunks[0].lines, [" alpha", "-beta", "+BETA", " gamma"]);
+    assert_eq!(
+        edit[0].hunks[0].lines,
+        [" alpha", "-beta", "+BETA", " gamma"]
+    );
 }
 
 #[test]
@@ -186,32 +199,74 @@ fn a_subagent_is_a_child_with_its_own_events() {
         show(&events),
         [
             "turn",
-            "child list_files",
+            "start Agent agent",
             "  turn",
-            "start Agent wait",
             "  start Search shell",
             "  end Done \"notes.txt\\n\"",
             "  text:",
             "  Completed",
-            "child end false",
-            "end Done \"\"",
+            "end Done \"The directory contains `notes.txt`.\"",
             "text:The directory contains `notes.txt`.",
             "Completed",
         ]
     );
 }
 
+/// Codex sends no call for it, but a `wait` of the parent that would look like a second agent, and
+/// says more than once that the same one works.
 #[test]
-fn a_question_in_a_message_is_an_ask_and_not_text() {
-    let events = translate("subagent-question", "041", "041");
-    assert_eq!(show(&events)[..3], ["turn", "ask", "Completed"]);
-    let ask = asks(&events)[0];
-    assert!(matches!(ask.id, AskId::Message(_)) && !ask.can_allow);
-    let AskKind::Question(questions) = &ask.what else {
-        panic!("{ask:?}");
+fn a_subagent_is_one_agent_call() {
+    let events = translate("subagent-question", "030", "034");
+    let calls = starts(&events);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let child = "00000000-0000-0000-0000-000000000034";
+    assert_eq!((calls[0].kind, &calls[0].id[..]), (ToolKind::Agent, child));
+    let model = "gpt-6-luna";
+    let input = json!({ "description": "list_files", "subagent_type": null, "model": model });
+    assert_eq!(calls[0].input, input);
+
+    let activity = |kind: &str| {
+        let item = json!({ "type": "subAgentActivity", "kind": kind,
+            "agentThreadId": "c", "agentPath": "/root/lister" });
+        ("item/completed", json!({ "item": item }))
     };
-    assert_eq!(questions[0].question, "What would you like help with?");
-    assert_eq!(questions[0].options.len(), 4);
+    let start = "start Agent agent";
+    let shown = |kinds: &[&str]| {
+        let mut messages: Vec<_> = kinds.iter().map(|kind| activity(kind)).collect();
+        let end = json!({ "turn": { "id": "x", "status": "interrupted" } });
+        messages.push(("turn/completed", end));
+        show(&feed(&mut Translator::new("t"), &messages))
+    };
+    let stopped = [start, "end Stopped \"\"", "Interrupted"];
+    assert_eq!(shown(&["started", "interacted"]), stopped);
+    assert_eq!(shown(&["started", "interrupted"]), stopped);
+    let done = [start, "end Done \"\"", "Interrupted"];
+    let again = ["started", "completed", "interacted", "completed"];
+    assert_eq!(shown(&again), done);
+    // Of a chat that was opened again.
+    assert_eq!(shown(&["completed"]), ["Interrupted"]);
+}
+
+#[test]
+fn a_question_in_a_message_is_a_finished_question_call() {
+    let events = translate("subagent-question", "041", "041");
+    assert_eq!(
+        show(&events)[..4],
+        [
+            "turn",
+            "start Question question",
+            "end Done \"\"",
+            "Completed"
+        ]
+    );
+    let questions = &starts(&events)[0].input["questions"];
+    assert_eq!(questions.as_array().unwrap().len(), 1);
+    assert_eq!(questions[0]["question"], "What would you like help with?");
+    let labels: Vec<_> = (questions[0]["options"].as_array().unwrap().iter())
+        .map(|o| o["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels.len(), 4);
+    assert_eq!(labels[0], "Writing or editing");
 }
 
 #[test]
@@ -288,6 +343,7 @@ fn feed(translator: &mut Translator, messages: &[(&str, Value)]) -> Vec<Event> {
         if method.contains("request") {
             message["id"] = json!(7);
         }
+        translator.sent(true);
         translator.push(router.route(parse(&message)).expect(method), &mut out);
     }
     out.into()
@@ -329,7 +385,10 @@ fn an_edit_ask_carries_the_diff_of_every_file() {
     assert_eq!(lines(1).unwrap(), ["+x", "+y"]);
     assert_eq!(lines(2), None);
     assert!(!ask.can_allow, "one file's change cannot be shown");
-    assert!(events.contains(&Event::AskGone(ask.id.clone())));
+    assert!(events.contains(&Event::AskGone(ask.id)));
+    // It was not made, so no file has changed.
+    assert!(events.iter().any(|e| matches!(e, Event::ToolEnd(end)
+        if end.outcome == ToolOutcome::Stopped && end.files.is_empty())));
 }
 
 #[test]
@@ -443,12 +502,204 @@ fn a_command_belongs_to_the_turn_that_a_stop_would_end_it_with() {
     assert_eq!(shown, ["turn", row, background, "turn", "Interrupted"]);
 }
 
+/// PROTOCOL.md, "ToolKind": a client draws a call by its kind, from these fields.
 #[test]
-fn a_subagent_the_parent_writes_to_works_again() {
-    let activity = json!({ "item": { "type": "subAgentActivity", "kind": "interacted",
-        "agentThreadId": "c", "agentPath": "/root/lister" } });
-    let events = feed(&mut Translator::new("t"), &[("item/completed", activity)]);
-    assert_eq!(show(&events), ["child lister"]);
+fn inputs_keep_the_kinds_promise() {
+    let raw = "/usr/bin/zsh -lc 'x'";
+    let run = |actions: Value| json!({ "type": "commandExecution", "command": raw, "cwd": "/p", "commandActions": actions });
+    let read =
+        |path: &str| json!({ "type": "read", "command": "cat a", "name": "a", "path": path });
+    let search = |query: Value, path: Value| json!({ "type": "search", "command": "rg x", "query": query, "path": path });
+    let list = json!({ "type": "listFiles", "command": "ls", "path": null });
+    let other = json!({ "type": "unknown", "command": "make" });
+    let web = |query: &str, action: Value| json!({ "type": "webSearch", "query": query, "action": action });
+    let changes = json!([{ "path": "/a", "kind": { "type": "add" }, "diff": "" },
+        { "path": "/b", "kind": { "type": "delete" }, "diff": "" }]);
+    let tool =
+        json!({ "type": "mcpToolCall", "server": "s", "tool": "t", "arguments": { "a": 1 } });
+    use ToolKind::*;
+    for (item, kind, promised) in [
+        (
+            run(json!([other])),
+            Command,
+            json!({ "command": "make", "raw": raw, "cwd": "/p" }),
+        ),
+        (
+            run(json!([])),
+            Command,
+            json!({ "command": raw, "raw": raw }),
+        ),
+        (
+            run(json!([other, list])),
+            Command,
+            json!({ "command": raw }),
+        ),
+        (
+            run(json!([read("/a")])),
+            Read,
+            json!({ "file_path": "/a", "raw": raw }),
+        ),
+        // Several files, or one we cannot name: no read.
+        (
+            run(json!([read("/a"), read("/b")])),
+            Command,
+            json!({ "command": raw }),
+        ),
+        (
+            run(json!([read("")])),
+            Command,
+            json!({ "command": "cat a" }),
+        ),
+        (
+            run(json!([search(json!("x"), json!("/a"))])),
+            Search,
+            json!({ "pattern": "x" }),
+        ),
+        (
+            run(json!([search(Value::Null, json!("/a"))])),
+            Search,
+            json!({ "pattern": "/a" }),
+        ),
+        (
+            run(json!([list])),
+            Search,
+            json!({ "pattern": "ls", "raw": raw }),
+        ),
+        (
+            run(json!([read("/a"), search(json!("x"), Value::Null)])),
+            Search,
+            json!({ "pattern": "x" }),
+        ),
+        (
+            json!({ "type": "fileChange", "changes": changes }),
+            Edit,
+            json!({ "file_path": "/a", "files": ["/a", "/b"] }),
+        ),
+        (
+            json!({ "type": "imageView", "path": "/i" }),
+            Read,
+            json!({ "file_path": "/i" }),
+        ),
+        (
+            web("rust", json!({ "type": "search" })),
+            Web,
+            json!({ "query": "rust" }),
+        ),
+        (
+            web("", json!({ "type": "openPage", "url": "u" })),
+            Web,
+            json!({ "url": "u" }),
+        ),
+        (tool, Other, json!({ "a": 1 })),
+    ] {
+        let mut item = item;
+        item["id"] = json!("i");
+        let started = [("item/started", json!({ "item": item }))];
+        let events = feed(&mut Translator::new("t"), &started);
+        let start = starts(&events)[0];
+        assert_eq!(start.kind, kind, "{item}");
+        for (field, value) in promised.as_object().unwrap() {
+            assert_eq!(&start.input[field], value, "{field} of {item}");
+        }
+    }
+}
+
+#[test]
+fn a_calls_end_in_words() {
+    use ToolOutcome::*;
+    for (outcome, exit_code, output, text, is_error) in [
+        (Done, Some(0), "out", "out", false),
+        (Done, Some(1), "out", "exit code 1\nout", false),
+        (Failed, Some(2), "", "exit code 2", true),
+        (Failed, None, "no", "no", true),
+        (Failed, None, "", "failed", true),
+        (Declined, None, "", "declined", true),
+        (Stopped, None, "so far", "stopped\nso far", true),
+        (
+            Background,
+            None,
+            "",
+            "still running in the background",
+            false,
+        ),
+    ] {
+        let end = ToolEnd {
+            id: "i".into(),
+            outcome,
+            output: output.into(),
+            exit_code,
+            files: Vec::new(),
+        };
+        assert_eq!(end.result(), (text.to_owned(), is_error));
+    }
+}
+
+#[test]
+fn an_unsent_turn_is_a_self_turn() {
+    let mut translator = Translator::new("t");
+    let mut turn = |id: &str, thread: &str, sent: bool| {
+        if sent {
+            translator.sent(true);
+        }
+        let mut out = VecDeque::new();
+        for event in [
+            ThreadEvent::TurnStarted { turn_id: id.into() },
+            ThreadEvent::TurnCompleted(Turn {
+                id: id.into(),
+                status: Status::Completed,
+                ..Turn::default()
+            }),
+        ] {
+            let message = Message::Event(event);
+            let thread_id = thread.to_owned();
+            translator.push(Routed { thread_id, message }, &mut out);
+        }
+        out.make_contiguous();
+        show(out.as_slices().0)[0].clone()
+    };
+    assert_eq!(turn("a", "t", true), "turn");
+    // It held for one turn only.
+    assert_eq!(turn("b", "t", false), "SelfTurn");
+    // A subagent's turn is its parent's doing, and does not use up what was sent.
+    assert_eq!(turn("c", "child", true), "  turn");
+    assert_eq!(turn("d", "t", false), "turn");
+    translator.sent(true);
+    translator.sent(false);
+    let started = ThreadEvent::TurnStarted {
+        turn_id: "e".into(),
+    };
+    let mut out = VecDeque::new();
+    let message = Message::Event(started);
+    let thread_id = "t".to_owned();
+    translator.push(Routed { thread_id, message }, &mut out);
+    assert_eq!(out, [Event::SelfTurn]);
+}
+
+#[test]
+fn cached_tokens_are_not_counted_twice() {
+    let tokens = |input, cached_input| Tokens {
+        total: input + 5,
+        input,
+        cached_input,
+        output: 5,
+        thinking: 2,
+    };
+    let claude = json!({ "input_tokens": 30, "cache_read_input_tokens": 70, "output_tokens": 5 });
+    assert_eq!(usage(tokens(100, 70)), claude);
+    assert_eq!(usage(tokens(1, 2))["input_tokens"], 0);
+}
+
+#[test]
+fn failures_have_a_reason_a_client_knows() {
+    for (kind, reason) in [
+        (FailureKind::UsageLimit, EndReason::RateLimited),
+        (FailureKind::Overloaded, EndReason::Overloaded),
+        (FailureKind::SignedOut, EndReason::Auth),
+        (FailureKind::Connection, EndReason::ApiError),
+        (FailureKind::ModelNotFound, EndReason::CliError),
+    ] {
+        assert_eq!(kind.end_reason(), reason);
+    }
 }
 
 #[test]

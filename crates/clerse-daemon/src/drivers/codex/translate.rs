@@ -4,20 +4,23 @@
 //! Promises to the caller, per thread:
 //! - every [`Event::ToolStart`] gets exactly one [`Event::ToolEnd`], before the turn's
 //!   [`Event::TurnEnd`];
+//! - a call's `input` has what its kind promises (PROTOCOL.md, "ToolKind");
 //! - an ask is only ever an event; nothing here answers one;
 //! - an ask that does not show all it would allow says so ([`Ask::can_allow`]);
-//! - a subagent is a thread of its own: its events come wrapped in [`Event::Child`].
+//! - a subagent is one call of kind `agent`, whose id is the subagent's thread. What it does itself
+//!   comes wrapped in [`Event::Child`].
 
 use super::connection::{AskNumber, Message, Routed};
-use super::diff::{FilePatch, asked_patches, file_patches};
+use super::diff::{AskedPatch, asked_patches, file_patches};
 use super::wire::{
-    AgentActivity, CommandAction, CommandAskKind, FileChange, InputOption, InputQuestion, Item,
+    AgentActivity, AsyncQuestion, CommandAction, CommandAskKind, FileChange, InputQuestion, Item,
     PlanStep, RateLimits, ServerRequest, Shown, Status, ThreadEvent, TokenUsage, Tokens, Turn,
     TurnError, same_turn,
 };
 use crate::drivers::claude::truncate;
+use clerse_protocol::{EndReason, FilePatch, ToolKind};
 use serde_json::{Value, json};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Tool output kept per call (the same limit as the Claude driver's).
 const MAX_OUTPUT_BYTES: usize = 4096;
@@ -27,6 +30,9 @@ pub enum Event {
     TurnStart {
         turn_id: String,
     },
+    /// Codex started a turn although nobody sent anything. In place of its `TurnStart`; the rest of
+    /// it comes as usual.
+    SelfTurn,
     /// A new message begins; the text before it is complete.
     TextStart,
     Text(String),
@@ -44,7 +50,7 @@ pub enum Event {
     },
     Ask(Ask),
     /// The ask needs no answer any more. Also follows our own answer.
-    AskGone(AskId),
+    AskGone(AskNumber),
     /// Always the whole list.
     Plan(Vec<PlanStep>),
     Context {
@@ -58,17 +64,8 @@ pub enum Event {
     Warning(String),
     /// The turn goes on: Codex tries the request again by itself.
     Retrying(Failure),
-    /// A subagent works. Can come again for the same one: its parent wrote to it. After a chat was
-    /// reopened, a child's events can also come without it.
-    ChildStart {
-        child_id: String,
-        name: String,
-        model: Option<String>,
-    },
-    ChildEnd {
-        child_id: String,
-        interrupted: bool,
-    },
+    /// What a subagent does. `child_id` is the id of its `agent` call; after a chat was reopened
+    /// there may be no such call.
     Child {
         child_id: String,
         event: Box<Event>,
@@ -83,25 +80,12 @@ pub enum Event {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolKind {
-    Command,
-    Edit,
-    Read,
-    Search,
-    Web,
-    Agent,
-    Other,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolStart {
     pub id: String,
     pub kind: ToolKind,
     pub name: String,
     pub input: Value,
-    /// An edit's files.
-    pub files: Vec<FilePatch>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -110,8 +94,32 @@ pub struct ToolEnd {
     pub outcome: ToolOutcome,
     pub output: String,
     pub exit_code: Option<i64>,
-    /// An edit's files, as they were in the end.
+    /// What an edit has changed. Empty if it was not made.
     pub files: Vec<FilePatch>,
+}
+
+impl ToolEnd {
+    /// The text a chat shows as the call's result, and whether that is an error.
+    pub fn result(&self) -> (String, bool) {
+        let code = self.exit_code.filter(|code| *code != 0);
+        let (says, is_error) = match self.outcome {
+            ToolOutcome::Done => (None, false),
+            ToolOutcome::Failed if code.is_none() && self.output.is_empty() => {
+                (Some("failed"), true)
+            }
+            ToolOutcome::Failed => (None, true),
+            ToolOutcome::Declined => (Some("declined"), true),
+            ToolOutcome::Stopped => (Some("stopped"), true),
+            ToolOutcome::Background => (Some("still running in the background"), false),
+        };
+        let parts = [
+            says.map(str::to_owned),
+            code.map(|code| format!("exit code {code}")),
+            Some(self.output.clone()).filter(|output| !output.is_empty()),
+        ];
+        let parts: Vec<_> = parts.into_iter().flatten().collect();
+        (parts.join("\n"), is_error)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,17 +134,10 @@ pub enum ToolOutcome {
     Background,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum AskId {
-    /// Answered through `Connection::answer`.
-    Request(AskNumber),
-    /// A question in a message: the user's next message is the answer.
-    Message(String),
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ask {
-    pub id: AskId,
+    /// For `Session::answer`.
+    pub id: AskNumber,
     /// The tool call it is about, if any. One call can ask more than once.
     pub tool_id: Option<String>,
     /// `false`: only "deny" may be offered (or, for a question, its answers). Also when we cannot
@@ -161,7 +162,7 @@ pub enum AskKind {
     },
     Edit {
         /// Empty: Codex did not say what it wants to change.
-        files: Vec<FilePatch>,
+        files: Vec<AskedPatch>,
         reason: Option<String>,
         /// Allowing also opens this folder for writing until the session ends.
         grant_root: Option<String>,
@@ -213,6 +214,33 @@ pub enum FailureKind {
     Other,
 }
 
+impl FailureKind {
+    /// Codex gives no HTTP status, only these names.
+    pub fn end_reason(self) -> EndReason {
+        match self {
+            Self::UsageLimit => EndReason::RateLimited,
+            Self::Overloaded => EndReason::Overloaded,
+            Self::SignedOut => EndReason::Auth,
+            Self::Connection => EndReason::ApiError,
+            Self::ContextFull
+            | Self::ModelNotFound
+            | Self::Policy
+            | Self::Sandbox
+            | Self::Other => EndReason::CliError,
+        }
+    }
+}
+
+/// Token counts as `NodeContent.usage` has them, in Claude's words. Codex counts the cached input
+/// as input too, Claude does not.
+pub fn usage(tokens: Tokens) -> Value {
+    json!({
+        "input_tokens": tokens.input.saturating_sub(tokens.cached_input),
+        "cache_read_input_tokens": tokens.cached_input,
+        "output_tokens": tokens.output,
+    })
+}
+
 /// One usage window of an account.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LimitWindow {
@@ -246,6 +274,8 @@ pub fn limit_windows(limits: &RateLimits) -> impl Iterator<Item = LimitWindow> +
 pub struct Translator {
     root: String,
     threads: HashMap<String, Thread>,
+    /// The next turn of `root` is ours.
+    sent: bool,
 }
 
 impl Translator {
@@ -253,7 +283,13 @@ impl Translator {
         Self {
             root: thread_id.into(),
             threads: HashMap::new(),
+            sent: false,
         }
+    }
+
+    /// Says whether a turn of ours comes now.
+    pub(super) fn sent(&mut self, sent: bool) {
+        self.sent = sent;
     }
 
     /// Appends the events of one message to `out`.
@@ -270,7 +306,22 @@ impl Translator {
             Message::StillRunning(ids) => out.push_back(Event::StillRunning { ids }),
             Message::Event(event) => thread.event(event, out),
         }
-        if thread_id != self.root {
+        // A subagent's result is what it said last.
+        for event in out.range_mut(from..) {
+            if let Event::ToolEnd(end) = event
+                && let Some(child) = self.threads.get_mut(&end.id)
+            {
+                end.output = std::mem::take(&mut child.said);
+            }
+        }
+        if thread_id == self.root {
+            // Only the root: a subagent's turns are its parent's doing.
+            for event in out.range_mut(from..) {
+                if matches!(event, Event::TurnStart { .. }) && !std::mem::take(&mut self.sent) {
+                    *event = Event::SelfTurn;
+                }
+            }
+        } else {
             for event in out.range_mut(from..) {
                 let inner = std::mem::replace(event, Event::TextStart);
                 *event = Event::Child {
@@ -311,6 +362,11 @@ struct Thread {
     open: Vec<OpenTool>,
     /// Tools closed at a turn's end whose own end may still come; it is not reported again.
     closed: Vec<String>,
+    /// Subagents (their threads) that had their call. One that its parent writes to again gets no
+    /// second one.
+    agents: HashSet<String>,
+    /// The last whole message.
+    said: String,
     /// Messages and thoughts of which a part was already sent.
     streamed: Vec<String>,
     /// The thought being streamed: its item, whether it is the summary, its paragraph.
@@ -434,11 +490,11 @@ impl Thread {
                 },
                 output: String::new(),
                 exit_code: None,
-                files: file_patches(&tool.changes),
+                files: Vec::new(),
             }));
         }
         let gone = self.asks.drain(..);
-        out.extend(gone.map(|ask| Event::AskGone(AskId::Request(ask.number))));
+        out.extend(gone.map(|ask| Event::AskGone(ask.number)));
         self.streamed.clear();
         self.thought = None;
     }
@@ -515,8 +571,11 @@ impl Thread {
                 questions,
             } => {
                 if !questions.is_empty() {
-                    out.push_back(Event::Ask(message_question(id, questions)));
+                    out.extend(message_question(id, questions));
                     return;
+                }
+                if !text.is_empty() {
+                    self.said = truncate(text.clone(), MAX_OUTPUT_BYTES);
                 }
                 let streamed = self.streamed.contains(&id);
                 self.streamed.retain(|i| *i != id);
@@ -547,22 +606,53 @@ impl Thread {
                 model,
             } => match kind {
                 AgentActivity::Started | AgentActivity::Interacted => {
-                    out.push_back(Event::ChildStart {
-                        child_id,
-                        name: agent_path.rsplit('/').next().unwrap_or("").to_owned(),
-                        model,
-                    })
+                    let name = agent_path.rsplit('/').next().unwrap_or("");
+                    self.agent_start(child_id, name, model, out);
                 }
-                AgentActivity::Completed | AgentActivity::Interrupted => {
-                    out.push_back(Event::ChildEnd {
-                        child_id,
-                        interrupted: kind == AgentActivity::Interrupted,
-                    });
-                }
+                AgentActivity::Completed => self.agent_end(&child_id, ToolOutcome::Done, out),
+                AgentActivity::Interrupted => self.agent_end(&child_id, ToolOutcome::Stopped, out),
                 AgentActivity::Other => {}
             },
             Item::ContextCompaction {} => out.push_back(Event::Compacted),
             item => self.tool_completed(item, out),
+        }
+    }
+
+    /// Codex sends no call for a subagent, only that it works: that is its call.
+    fn agent_start(
+        &mut self,
+        id: String,
+        name: &str,
+        model: Option<String>,
+        out: &mut VecDeque<Event>,
+    ) {
+        if !self.agents.insert(id.clone()) {
+            return;
+        }
+        self.open.push(OpenTool {
+            id: id.clone(),
+            command: false,
+            changes: Vec::new(),
+        });
+        let input = json!({ "description": name, "subagent_type": null, "model": model });
+        out.push_back(Event::ToolStart(ToolStart {
+            id,
+            kind: ToolKind::Agent,
+            name: "agent".into(),
+            input,
+        }));
+    }
+
+    fn agent_end(&mut self, id: &str, outcome: ToolOutcome, out: &mut VecDeque<Event>) {
+        if let Some(at) = self.open.iter().position(|t| t.id == id) {
+            self.open.remove(at);
+            out.push_back(Event::ToolEnd(ToolEnd {
+                id: id.to_owned(),
+                outcome,
+                output: String::new(), // the translator knows what it said
+                exit_code: None,
+                files: Vec::new(),
+            }));
         }
     }
 
@@ -583,7 +673,7 @@ impl Thread {
 
     fn ask_gone(&mut self, ask: AskNumber, out: &mut VecDeque<Event>) {
         self.asks.retain(|a| a.number != ask);
-        out.push_back(Event::AskGone(AskId::Request(ask)));
+        out.push_back(Event::AskGone(ask));
     }
 
     fn ask(&mut self, ask: AskNumber, request: ServerRequest, out: &mut VecDeque<Event>) {
@@ -646,7 +736,7 @@ impl Thread {
             can_allow,
         });
         out.push_back(Event::Ask(Ask {
-            id: AskId::Request(ask),
+            id: ask,
             tool_id,
             can_allow,
             what,
@@ -654,28 +744,29 @@ impl Thread {
     }
 }
 
-fn message_question(id: String, questions: Vec<super::wire::AsyncQuestion>) -> Ask {
-    let questions = (questions.into_iter().enumerate())
-        .map(|(n, q)| InputQuestion {
-            id: n.to_string(),
-            header: String::new(),
-            question: q.title,
-            is_other: true,
-            is_secret: false,
-            options: (q.options.into_iter())
-                .map(|label| InputOption {
-                    label,
-                    description: String::new(),
-                })
-                .collect(),
+/// A question in a message is a finished call: nobody waits for the answer, which is the user's next
+/// message (PROTOCOL.md, "Questions").
+fn message_question(id: String, questions: Vec<AsyncQuestion>) -> [Event; 2] {
+    let questions: Vec<_> = (questions.into_iter())
+        .map(|q| {
+            let options: Vec<_> = q.options.iter().map(|o| json!({ "label": o })).collect();
+            json!({ "question": q.title, "header": "", "options": options })
         })
         .collect();
-    Ask {
-        id: AskId::Message(id),
-        tool_id: None,
-        can_allow: false,
-        what: AskKind::Question(questions),
-    }
+    let start = ToolStart {
+        id: id.clone(),
+        kind: ToolKind::Question,
+        name: "question".into(),
+        input: json!({ "questions": questions }),
+    };
+    let end = ToolEnd {
+        id,
+        outcome: ToolOutcome::Done,
+        output: String::new(),
+        exit_code: None,
+        files: Vec::new(),
+    };
+    [Event::ToolStart(start), Event::ToolEnd(end)]
 }
 
 /// The row of a tool item; `None` for items that are not tools.
@@ -689,16 +780,14 @@ fn tool_start(item: &Item) -> Option<(ToolStart, OpenTool)> {
             command_actions,
             ..
         } => {
-            let mut input = json!({ "command": command, "cwd": cwd });
-            if let [action] = &command_actions[..] {
-                input["script"] = json!(action.command);
-            }
-            (id, command_kind(command_actions), "shell", input)
+            let (kind, input) = command_input(command, cwd, command_actions);
+            (id, kind, "shell", input)
         }
         Item::FileChange { id, changes, .. } => {
             edits = changes;
             let paths: Vec<_> = changes.iter().map(|c| &c.path).collect();
-            (id, ToolKind::Edit, "edit", json!({ "files": paths }))
+            let input = json!({ "file_path": paths.first(), "files": paths });
+            (id, ToolKind::Edit, "edit", input)
         }
         Item::McpToolCall {
             id,
@@ -712,20 +801,23 @@ fn tool_start(item: &Item) -> Option<(ToolStart, OpenTool)> {
                 kind: ToolKind::Other,
                 name: format!("{server}.{tool}"),
                 input: arguments.clone(),
-                files: Vec::new(),
             };
             return Some((start, open_tool(item, id, &[])));
         }
-        Item::CollabAgentToolCall {
-            id, tool, prompt, ..
-        } => (id, ToolKind::Agent, &tool[..], json!({ "prompt": prompt })),
-        Item::WebSearch { id, query, action } => (
+        Item::WebSearch { id, query, action } => {
+            let mut input = json!({ "query": query, "action": action });
+            // It opened a page.
+            if let Some(url) = action["url"].as_str() {
+                input["url"] = json!(url);
+            }
+            (id, ToolKind::Web, "web_search", input)
+        }
+        Item::ImageView { id, path } => (
             id,
-            ToolKind::Web,
-            "web_search",
-            json!({ "query": query, "action": action }),
+            ToolKind::Read,
+            "view_image",
+            json!({ "file_path": path }),
         ),
-        Item::ImageView { id, path } => (id, ToolKind::Read, "view_image", json!({ "path": path })),
         Item::ImageGeneration {
             id, revised_prompt, ..
         } => (
@@ -745,7 +837,6 @@ fn tool_start(item: &Item) -> Option<(ToolStart, OpenTool)> {
         kind,
         name: name.to_owned(),
         input,
-        files: file_patches(edits),
     };
     Some((start, open_tool(item, id, edits)))
 }
@@ -758,18 +849,32 @@ fn open_tool(item: &Item, id: &str, changes: &[FileChange]) -> OpenTool {
     }
 }
 
-/// A command counts as reading or searching only if every part of it does.
-fn command_kind(actions: &[CommandAction]) -> ToolKind {
-    let all = |kinds: &[&str]| {
-        !actions.is_empty() && actions.iter().all(|a| kinds.contains(&a.kind.as_str()))
-    };
-    if all(&["read"]) {
-        ToolKind::Read
-    } else if all(&["read", "search", "listFiles"]) {
-        ToolKind::Search
-    } else {
-        ToolKind::Command
+/// What a command is to the user. It counts as reading or searching only if every part of it does,
+/// and if there is one file, or something looked for, to show. `raw` is always what Codex ran.
+fn command_input(raw: &str, cwd: &str, actions: &[CommandAction]) -> (ToolKind, Value) {
+    let mut input = json!({ "command": raw, "raw": raw, "cwd": cwd });
+    if let [action] = actions
+        && !action.command.is_empty()
+    {
+        input["command"] = json!(action.command);
     }
+    let given = |text: &Option<String>| text.clone().filter(|t| !t.is_empty());
+    if let [action] = actions
+        && action.kind == "read"
+        && let Some(path) = given(&action.path)
+    {
+        input["file_path"] = json!(path);
+        return (ToolKind::Read, input);
+    }
+    let looks = |a: &&CommandAction| a.kind == "search" || a.kind == "listFiles";
+    if let Some(action) = actions.iter().find(looks)
+        && actions.iter().all(|a| looks(&a) || a.kind == "read")
+    {
+        let pattern = given(&action.query).or_else(|| given(&action.path));
+        input["pattern"] = json!(pattern.unwrap_or_else(|| action.command.clone()));
+        return (ToolKind::Search, input);
+    }
+    (ToolKind::Command, input)
 }
 
 fn tool_end(open: OpenTool, item: Item) -> ToolEnd {
@@ -787,9 +892,7 @@ fn tool_end(open: OpenTool, item: Item) -> ToolEnd {
             exit_code = code;
             output = aggregated_output.unwrap_or_default();
         }
-        Item::FileChange { status: s, .. } | Item::CollabAgentToolCall { status: s, .. } => {
-            status = s;
-        }
+        Item::FileChange { status: s, .. } => status = s,
         Item::McpToolCall {
             status: s,
             result,
@@ -815,20 +918,26 @@ fn tool_end(open: OpenTool, item: Item) -> ToolEnd {
         }
         _ => {}
     }
+    let outcome = match status {
+        Status::Failed => ToolOutcome::Failed,
+        Status::Declined => ToolOutcome::Declined,
+        Status::Interrupted => ToolOutcome::Stopped,
+        // A finished item with a status we do not know: finished.
+        Status::Completed | Status::Pending | Status::InProgress | Status::Unknown => {
+            ToolOutcome::Done
+        }
+    };
+    let made = outcome == ToolOutcome::Done;
     ToolEnd {
         id: open.id,
-        outcome: match status {
-            Status::Failed => ToolOutcome::Failed,
-            Status::Declined => ToolOutcome::Declined,
-            Status::Interrupted => ToolOutcome::Stopped,
-            // A finished item with a status we do not know: finished.
-            Status::Completed | Status::Pending | Status::InProgress | Status::Unknown => {
-                ToolOutcome::Done
-            }
-        },
+        outcome,
         output: truncate(output, MAX_OUTPUT_BYTES),
         exit_code,
-        files: file_patches(&open.changes),
+        files: if made {
+            file_patches(&open.changes)
+        } else {
+            Vec::new()
+        },
     }
 }
 
