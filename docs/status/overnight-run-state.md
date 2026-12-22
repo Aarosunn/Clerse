@@ -43,9 +43,9 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | P5a tab row, tab state (commits 1-2 of `V-P5.md`) | build | L7, session | prompt ready |
 | P5b agent windows (3-7) | todo | needs P1, P7a, F1 | the row stores Claude agents' conversations (`--forward-subagent-text`) |
 | P6 shells | todo | daemon half needs F1, F2; UI half needs P5 | one real Haiku run first: interrupt of a self-started turn, a failing shell, a shell ending inside a turn |
-| P10 usage per account, marks | writing | L12, session | prompt ready (set the lane). Cost page marks need three new protocol fields |
+| P10 usage per account, marks | written, compiling | L12, session | prompt ready (set the lane). Cost page marks need three new protocol fields |
 | P7b accounts and efforts in the picker | todo | needs F1a, P7a | prompt ready; its commit 1 is shared with P10 |
-| P11b newer data, backup, old daemon | writing | L14, claude2 | prompt ready; idle budget after F2, folder question after D1's shape is known |
+| P11b newer data, backup, old daemon | writing | L14, claude2, resumes 06:12 | prompt ready; idle budget after F2, folder question after D1's shape is known |
 | F4 one window engine | merged | L4, claude2 | 50 of 50 canvas fixtures pixel-identical. P5/P6: set `pane`, fill `Body::Thread`, one `ThreadWindow` per agent or shell; `reply_rows` builds an agent's answer |
 | P8 names, full screen, small things | merged | L6, session (taken over 23:35) | all six parts done. Not checked: motion by eye, the waiting state against its recording, renaming a branch from its own tab in the live app |
 | F5 render base and counters | review fixes | L5, session xhigh | RF5: 5 findings, 1 high (a layer leaked per render of the focused field), before the gate. |
@@ -145,6 +145,10 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   create it again. It does nothing in the measuring windows.
 - RF1 (review of F1): 8 findings, 1 medium (a side question's branch takes the mode of the wrong window): F1's builder fixes them before gate L1. F1a may
   merge first. RP1: 6 findings, fixed by P1's builder after the merge. L7 (`b7350407`) contains L4: one gate for both, once the counter test is fixed.
+
+- 01:35: claude2's 5-hour window is full until 06:10 (week 83%, renews 03:00). P11b (L14), P7b (L15) and the review RP5a resume by themselves at 06:12.
+  The session's own window stood at 41% (renews 05:20) and rose about 0.7% a minute: **the windows are the second limit beside the compile slots**. Until
+  05:20 start nothing that no other row waits for; first F1, F5, L4 + L7, P4a, DA, DB. After 06:12 big writing jobs go to claude2, xhigh reviews one at a time.
 
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
