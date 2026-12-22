@@ -171,9 +171,15 @@ impl ThreadWindow {
                         // page `.bubble.hasatt { max-width: calc(100% - 118px) }`).
                         (Some(_), Some(c)) => {
                             ui::bubble_capped(md, bsize, self.mark(i), (c - ATTEMPTS_ROOM).max(40.))
+                                .child(self.drawn_probe(i))
                                 .into_any_element()
                         }
-                        _ => ui::bubble_marked(md, bsize, self.mark(i)).into_any_element(),
+                        _ => {
+                            let bubble = ui::bubble_fit(md, bsize, self.mark(i));
+                            (div().w_full().flex().justify_end())
+                                .child(bubble.child(self.drawn_probe(i)))
+                                .into_any_element()
+                        }
                     }
                 });
                 if let Some(pill) = pill {
@@ -384,7 +390,7 @@ impl ThreadWindow {
                 ..
             }
         ) {
-            main = main.children(self.under_reply(i));
+            main = (main.relative().child(self.drawn_probe(i))).children(self.under_reply(i));
         }
         // A branch's reply j / k picked is outlined (a chat's reply has no mark; a message of
         // yours carries its mark on the bubble).
@@ -433,6 +439,7 @@ impl ThreadWindow {
             .when(self.turn_times.iter().any(|t| t.item == i), |d| {
                 d.pb(u(turn_time_room(big).0))
             })
+            .when(self.pulled == Some(i), |d| d.opacity(PULLED_OPACITY))
             .when(self.flash == Some(i), |d| {
                 d.bg(color(MESSAGE_FLASH)).rounded(u(8.))
             })

@@ -52,6 +52,8 @@ pub struct Shown {
     pub look: HashMap<WinId, Look>,
     /// Sections drawn somewhere other than their rect.
     pub frames: HashMap<SectionId, Rect>,
+    /// How far the glide of each gliding section is, eased (0..1).
+    pub eased: HashMap<SectionId, f32>,
     /// Something still moves: ask for another frame.
     pub moving: bool,
 }
@@ -99,8 +101,6 @@ pub struct Motion {
     roots: HashMap<SectionId, NodeId>,
     /// The stored sections the last scene was derived from.
     stored: Option<Vec<SectionLayout>>,
-    /// The next scene glides even if nothing stored changed (a held tile let go where it was).
-    armed: bool,
 }
 
 /// What a new scene came from ([`Motion::arrived`]).
@@ -111,11 +111,11 @@ pub struct Arrival<'a> {
     pub stored: Option<&'a [SectionLayout]>,
     /// A tile or View came or went in some section.
     pub tiles_changed: bool,
-    /// The pointer holds a section, a tile or a chat: what it moves follows it, no glide.
+    /// The pointer holds a section or an edge of one: what it moves follows it, no glide.
     pub held: bool,
 }
 
-fn lerp(a: Rect, b: Rect, e: f32) -> Rect {
+pub(super) fn lerp(a: Rect, b: Rect, e: f32) -> Rect {
     let l = |x: f32, y: f32| x + (y - x) * e;
     Rect {
         x: l(a.x, b.x),
@@ -149,8 +149,7 @@ impl Motion {
         let stored_changed = std::mem::replace(&mut self.stored, stored) != self.stored;
         let fresh = std::mem::replace(&mut self.roots, a.roots);
         let roots = &self.roots;
-        let armed = std::mem::take(&mut self.armed);
-        let by_itself = (stored_changed || a.tiles_changed || armed) && !a.held;
+        let by_itself = (stored_changed || a.tiles_changed) && !a.held;
         if !by_itself || scene.expanded.is_some() {
             return;
         }
@@ -223,11 +222,6 @@ impl Motion {
                 },
             );
         }
-    }
-
-    /// The next scene glides back to its place whatever changed: a tile let go goes home.
-    pub fn arm(&mut self) {
-        self.armed = true;
     }
 
     /// The pointer went down: every glide lands now (UX page: "a pointer going down finishes
@@ -304,6 +298,7 @@ impl Motion {
                 let e = motion::ease_out_cubic(g.k(now));
                 let f = lerp(g.frame, s.rect, e);
                 at.insert(s.id, (f, e));
+                out.eased.insert(s.id, e);
                 if f != s.rect {
                     out.frames.insert(s.id, f);
                 }
@@ -421,7 +416,6 @@ mod tests {
                 state: SectionState::Idle,
                 gutters: vec![],
                 views: vec![],
-                mark: None,
             }),
         }];
         s.expanded = None;

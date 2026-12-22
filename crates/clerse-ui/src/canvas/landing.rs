@@ -19,6 +19,9 @@ const NEAR: f32 = 160.;
 /// The middle of a Views window means its stack: this part of its sides does not (`stZone`).
 const RIM: f32 = 0.2;
 
+/// A View that is not made yet: a reply on its way out of its chat. It is new wherever it goes.
+pub const NEW_CARD: ViewId = 0;
+
 /// What is dragged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Held {
@@ -47,13 +50,13 @@ pub enum Target {
     NewWindow,
 }
 
-/// The place in section `d` that `held` means at canvas point `at`; `None`: none, or its own.
-pub fn target(d: &Drawn, held: Held, at: (f32, f32)) -> Option<Target> {
-    let now = solve(&d.layout, &d.open);
+/// The place in section `d`, drawn as `now`, that `held` means at canvas point `at`; `None`: none,
+/// or its own.
+pub fn target(d: &Drawn, now: &Solved, held: Held, at: (f32, f32)) -> Option<Target> {
     match held {
-        Held::Tile(t) => tile_target(d, &now, t, at),
-        Held::Tab(w) => tab_target(d, &now, w, at),
-        Held::Card(v) => card_target(d, &now, v, at),
+        Held::Tile(t) => tile_target(d, now, t, at),
+        Held::Tab(w) => tab_target(d, now, w, at),
+        Held::Card(v) => card_target(d, now, v, at),
     }
 }
 
@@ -119,7 +122,8 @@ pub fn preview(d: &Drawn, held: Held, target: Target) -> Option<(SectionLayout, 
 
 /// [`target`] and [`preview`] at once: what letting go of `held` at `at` does.
 pub fn drop_at(d: &Drawn, held: Held, at: (f32, f32)) -> Option<(SectionLayout, Option<Rect>)> {
-    preview(d, held, target(d, held, at)?)
+    let now = solve(&d.layout, &d.open);
+    preview(d, held, target(d, &now, held, at)?)
 }
 
 /// The same tiles and cards in the same places.
@@ -208,7 +212,9 @@ fn card_target(d: &Drawn, now: &Solved, v: ViewId, at: (f32, f32)) -> Option<Tar
         .iter()
         .find(|(id, _)| (now.tile(SectionTile::Views(*id))).is_some_and(|r| r.contains(at)));
     let Some((id, cards)) = over else {
-        return (now.cards.is_empty() && now.frame.contains(at)).then_some(Target::NewWindow);
+        // Beside a section with no Views window a new card opens one.
+        let here = now.frame.contains(at) || v == NEW_CARD && near(now.frame, at);
+        return (now.cards.is_empty() && here).then_some(Target::NewWindow);
     };
     let own = cards.rect(v).is_some();
     let others = || cards.cards.iter().copied().filter(|(k, _)| *k != v);

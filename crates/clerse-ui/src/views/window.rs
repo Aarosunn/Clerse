@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use clerse_protocol::{NodeId, SectionLayout, ViewsWindowId};
+use clerse_protocol::{NodeId, SectionLayout, SectionTile, ViewsWindowId};
 use clerse_theme::components::{self as ui, ViewsWinHit};
 use clerse_theme::tokens::u;
 use gpui::{
@@ -15,6 +15,7 @@ use gpui::{
 use crate::app::rename::Rename;
 use crate::app::workbench::Workbench;
 use crate::canvas::drag;
+use crate::canvas::landing::Held;
 use crate::canvas::relax::Mover;
 use crate::canvas::scene::Rect;
 use crate::canvas::section;
@@ -60,23 +61,18 @@ pub fn element(v: &ViewsWin, section: Rect, accent: bool, parts: &mut Parts) -> 
     let el = ui::views_window(
         v.label(),
         (w, h),
-        (v.drop, v.flash, accent),
+        (false, v.flash, accent),
         field,
         menu,
         Rc::new(move |hit, w, cx| on(key, hit, w, cx)),
     );
-    let opacity = if v.held {
-        clerse_theme::tokens::VIEWS_WIN_HELD_OPACITY
-    } else {
-        1.
-    };
     div()
         .absolute()
         .left(u(tab.x - section.x))
         .top(u(tab.y - section.y))
         .w(u(w))
         .h(u(h))
-        .child(div().size_full().opacity(opacity).child(el))
+        .child(el)
         .into_any_element()
 }
 
@@ -238,7 +234,7 @@ impl Workbench {
             ViewsWinHit::Rename => self.start_views_rename(key, window, cx),
             ViewsWinHit::Hold(at) => {
                 self.views_menu = None;
-                self.start_views_hold(chat, id, at);
+                self.start_carry(Held::Tile(SectionTile::Views(id)), chat, at, None, cx);
             }
         }
     }

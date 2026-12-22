@@ -857,21 +857,24 @@ fn empty_note(
     Ok(vec![create_call(project_id, node, linked_id, item)])
 }
 
-/// A note View holding `text`, made from reply `reply` (M23): unlinked, at that reply's node,
-/// titled with the text's first line. The reply itself is the caller's to hide.
-pub fn reply_note(model: &Model, reply: NodeId, text: &str) -> Result<Vec<Call>, String> {
-    let project_id = model.project.ok_or("add a project first")?;
-    let title: String = text
-        .lines()
+/// The name of a note made from `text`: its first line.
+pub fn note_title(text: &str) -> String {
+    text.lines()
         .find(|l| !l.trim().is_empty())
         .unwrap_or("note")
         .trim()
         .chars()
         .take(40)
-        .collect();
+        .collect()
+}
+
+/// A note View holding `text`, made from reply `reply` (M23): unlinked, at that reply's node,
+/// titled with the text's first line. The reply itself is the caller's to hide.
+pub fn reply_note(model: &Model, reply: NodeId, text: &str) -> Result<Vec<Call>, String> {
+    let project_id = model.project.ok_or("add a project first")?;
     let item = ViewItem {
         kind: ViewKind::Note,
-        title,
+        title: note_title(text),
         node_id: None,
         tool_use_id: None,
         path: None,

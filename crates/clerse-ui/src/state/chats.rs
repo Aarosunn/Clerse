@@ -90,7 +90,10 @@ impl Model {
         }
         let (word, calls) = if let Some(p) = &e.placements {
             let word = if back { "undid" } else { "redid" };
-            (word, self.placements_step(p, back))
+            let own = if back { &e.undo } else { &e.redo };
+            let mut calls = self.placements_step(p, back);
+            calls.extend(own.iter().cloned());
+            (word, calls)
         } else if back {
             ("undid", self.undo_into_live_collections(e.undo.clone()))
         } else {
@@ -379,9 +382,21 @@ impl Model {
         new: &[SectionLayout],
         label: Option<&str>,
     ) -> Vec<Call> {
-        let Some(saved) = &self.layout else {
+        let Some((before, after)) = self.arranged(drawn, new) else {
             return vec![];
         };
+        self.layout = Some(before);
+        self.set_layout(after, label)
+    }
+
+    /// The saved layout with `drawn`'s places of the sections that change, and with sections
+    /// `new`; `None` when that is the same, or before it has loaded.
+    fn arranged(
+        &self,
+        drawn: &[SectionLayout],
+        new: &[SectionLayout],
+    ) -> Option<(CanvasLayout, CanvasLayout)> {
+        let saved = self.layout.as_ref()?;
         let unsaved: Vec<SectionLayout> = (drawn.iter())
             .filter(|d| new.iter().any(|n| n.root == d.root))
             .filter(|d| saved.sections.iter().all(|s| s.root != d.root))
@@ -389,11 +404,57 @@ impl Model {
             .collect();
         let before = section::store(saved, &unsaved);
         let after = section::store(&before, new);
-        if after == before {
+        (after != before).then_some((before, after))
+    }
+
+    /// [`Model::arrange`] in one undo step with calls `redo`, which `undo` takes back.
+    pub fn arrange_with(
+        &mut self,
+        drawn: &[SectionLayout],
+        new: &[SectionLayout],
+        label: &str,
+        undo: Vec<Call>,
+        redo: Vec<Call>,
+    ) -> Vec<Call> {
+        let (Some(project_id), Some((before, after))) = (self.project, self.arranged(drawn, new))
+        else {
+            return self.act(label, undo, redo);
+        };
+        if !self.connected {
+            self.status = "not connected".into();
             return vec![];
         }
-        self.layout = Some(before);
-        self.set_layout(after, label)
+        let moved = Placements::between(project_id, &before, &after);
+        let entry = Entry::new(label, undo, redo.clone()).moving(moved);
+        self.layout = Some(after.clone());
+        let mut calls = vec![Call::CanvasSet {
+            project_id,
+            layout: after,
+        }];
+        calls.extend(redo);
+        if let Some(s) = self.surface() {
+            self.undo.push_doing(s, entry, &calls);
+        }
+        calls
+    }
+
+    /// [`Model::arrange`] as a part of the step that call `made_by` takes back: what it made
+    /// takes its place. Without such a step (the daemon cannot undo it) it is not undoable.
+    pub fn arrange_into(
+        &mut self,
+        drawn: &[SectionLayout],
+        new: &[SectionLayout],
+        made_by: &Call,
+    ) -> Vec<Call> {
+        let (Some(project_id), Some((before, after))) = (self.project, self.arranged(drawn, new))
+        else {
+            return vec![];
+        };
+        let moved = Placements::between(project_id, &before, &after);
+        if let Some(s) = self.surface() {
+            self.undo.add_move(s, made_by, moved);
+        }
+        self.set_layout(after, None)
     }
 
     /// Those of sections `new` that are stored already are stored as they are now, with no undo
@@ -668,7 +729,7 @@ impl Model {
     }
 
     /// The root of the chat `id` belongs to (see [`chat_root`]).
-    pub(super) fn root_of(&self, id: NodeId) -> Option<NodeId> {
+    pub(crate) fn root_of(&self, id: NodeId) -> Option<NodeId> {
         chat_root(&self.nodes, id)
     }
 

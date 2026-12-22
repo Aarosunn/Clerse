@@ -161,7 +161,7 @@ fn pressing_inside_the_field_after_a_double_click_does_not_drag_the_window(
 ) {
     let (wb, cx, id, b) = open_field(cx);
     assert!(
-        wb.read_with(cx, |t, _| t.win_drag.is_none()
+        wb.read_with(cx, |t, _| t.carrying.is_none()
             && !t.live_ref().unwrap().ui.focus),
         "no drag armed, no focus mode"
     );

@@ -359,6 +359,12 @@ pub struct ThreadWindow {
     pub can_close_chat: bool,
     /// A branch's chip tooltip ("Show the message this branch forks"): the chip shows when it is set (M51).
     pub branch_from: Option<String>,
+    /// The message being pulled out of the window: drawn faint meanwhile.
+    pub pulled: Option<usize>,
+    /// Where each message and reply was drawn last (screen px), by item: what a miniature grows
+    /// out of. Not `anchors`: those are emptied every frame, and a window drawn from its cache
+    /// does not put them back.
+    drawn_at: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
     /// The message lit for a moment after a branch point jumped to it.
     pub flash: Option<usize>,
     /// Lit as a whole after a jump to it: (when, how long the page keeps its class).
@@ -584,6 +590,8 @@ impl ThreadWindow {
             reply_meta: vec![],
             can_close_chat: false,
             branch_from: None,
+            pulled: None,
+            drawn_at: Default::default(),
             flash: None,
             lit: None,
             reveals: Default::default(),
@@ -594,6 +602,32 @@ impl ThreadWindow {
             work: crate::chat::work::Work::Still,
             now: 0.,
         }
+    }
+
+    /// Records where item `i` is drawn; fills its parent.
+    fn drawn_probe(&self, i: usize) -> impl IntoElement + use<> {
+        let at = self.drawn_at.clone();
+        canvas(
+            move |b, _, _| {
+                at.borrow_mut().insert(i, b);
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    /// The part of message or reply `i` that shows (screen px).
+    pub(crate) fn message_bounds(&self, i: usize) -> Option<Bounds<Pixels>> {
+        let b = *self.drawn_at.borrow().get(&i)?;
+        let shown = b.intersect(&self.scroll.bounds());
+        Some(if shown.size.height > gpui::px(0.) {
+            shown
+        } else {
+            b
+        })
     }
 
     /// Seconds on this window's clock (the reveal's and the mark's).

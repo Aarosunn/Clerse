@@ -113,7 +113,10 @@ fn a_window_stacks_on_another_and_leaves_by_its_tab() {
     let w2 = SectionTile::Views(2);
     let r = rect(&d, W1);
     for at in [on(&d, W1, (0.5, 0.5)), (r.x + 4., r.y + TAB as f32 / 2.)] {
-        assert_eq!(target(&d, Held::Tile(w2), at), Some(Target::Stack(1)));
+        assert_eq!(
+            target(&d, &solve(&d.layout, &d.open), Held::Tile(w2), at),
+            Some(Target::Stack(1))
+        );
     }
     let (s, mark) = preview(&d, Held::Tile(w2), Target::Stack(1)).unwrap();
     let d = drawn(&s, &d.open);

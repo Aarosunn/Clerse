@@ -11,9 +11,8 @@ use clerse_protocol::{
     NodeId, SectionLayout, SectionTile, ViewId, ViewsStack, ViewsWindow, ViewsWindowId,
 };
 
-use crate::canvas::landing::{self, Held as Dragged};
 use crate::canvas::scene::Rect;
-use crate::canvas::section::{self, Drawn, Open, Solved};
+use crate::canvas::section::{self, Open, Solved};
 use crate::canvas::split_tree;
 
 /// The id a Views window goes by where a window id is wanted (its rename field): the chat's root
@@ -384,13 +383,35 @@ pub struct ViewsWin {
     pub count: usize,
     /// Lit for a moment: Add > View found it already there (`flashEl`).
     pub flash: bool,
-    /// A held card is over it (`.vpanel.vdrop`).
-    pub drop: bool,
-    /// The window itself is held by its tab (`.vpanel.pdrag`): drawn half see-through.
-    pub held: bool,
 }
 
 impl ViewsWin {
+    /// Window `w` of chat `chat` with `count` cards, whose tile (tab included) is `tile`.
+    pub fn at(chat: NodeId, w: &ViewsWindow, count: usize, tile: Rect) -> Self {
+        let tab = section::TAB as f32;
+        ViewsWin {
+            chat,
+            id: w.id,
+            frame: Rect {
+                y: tile.y + tab,
+                h: (tile.h - tab).max(0.),
+                ..tile
+            },
+            name: name(w),
+            count,
+            flash: false,
+        }
+    }
+
+    /// Its tile: the tab and the frame under it.
+    pub fn tile(&self) -> Rect {
+        let tab = self.tab();
+        Rect {
+            h: tab.h + self.frame.h,
+            ..tab
+        }
+    }
+
     /// The tab's text: "Views · 2" (`sectChrome`).
     pub fn label(&self) -> String {
         format!("{} \u{b7} {}", self.name, self.count)
@@ -410,78 +431,12 @@ impl ViewsWin {
 
 /// The Views windows of settled layout `s`, drawn as `solved`.
 pub fn drawn(s: &SectionLayout, solved: &Solved) -> Vec<ViewsWin> {
-    let tab = section::TAB as f32;
     (solved.cards.iter())
         .filter_map(|(id, cards)| {
             let tile = solved.tile(SectionTile::Views(*id))?;
-            Some(ViewsWin {
-                chat: s.root,
-                id: *id,
-                frame: Rect {
-                    y: tile.y + tab,
-                    h: (tile.h - tab).max(0.),
-                    ..tile
-                },
-                name: name(find(s, *id)?),
-                count: cards.cards.len(),
-                flash: false,
-                drop: false,
-                held: false,
-            })
+            Some(ViewsWin::at(s.root, find(s, *id)?, cards.cards.len(), tile))
         })
         .collect()
-}
-
-/// A card the pointer holds by its header (UX page `cardDrag`).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CardGrab {
-    pub view: ViewId,
-    /// The pointer's offset from the card's top-left (canvas px).
-    pub off: (f32, f32),
-    /// The card's rect when it was pressed.
-    pub from: Rect,
-    /// The press was a double-click's second: released in place it fills the Views window.
-    pub double: bool,
-}
-
-/// What releasing a held card here does.
-#[derive(Debug, Clone, PartialEq)]
-pub enum CardDrop {
-    /// It lands in a Views window of this section, which is `layout` then. `tiled`: it was a card
-    /// of the section already; else it was loose.
-    Land {
-        layout: Box<SectionLayout>,
-        tiled: bool,
-    },
-    /// A tiled card leaves its section: it floats, loose.
-    Out,
-    /// Nothing changes: a tiled card goes back to its tile, a loose one stays where it is put.
-    Stay,
-}
-
-/// Card `view` held at canvas point `at` over section `d`: what its release would do, and the box
-/// where it would land. The window under it is lit. `loose`: the held card stands free.
-pub fn held(
-    d: &Drawn,
-    wins: &mut [ViewsWin],
-    view: ViewId,
-    loose: bool,
-    at: (f32, f32),
-) -> (CardDrop, Option<Rect>) {
-    if let Some(w) = (wins.iter_mut()).find(|w| w.frame.contains(at) || w.tab().contains(at)) {
-        w.drop = true;
-    }
-    let card = Dragged::Card(view);
-    let landed = landing::target(d, card, at).and_then(|target| landing::preview(d, card, target));
-    match landed {
-        Some((layout, rect)) => {
-            let layout = Box::new(layout);
-            let tiled = !loose;
-            (CardDrop::Land { layout, tiled }, rect)
-        }
-        None if !loose && !d.frame().contains(at) => (CardDrop::Out, None),
-        None => (CardDrop::Stay, None),
-    }
 }
 
 #[cfg(test)]

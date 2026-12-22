@@ -505,12 +505,6 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((640., 466., 400., 160.)).child(about_demo()))
         .child(at((640., 640., 400., 16.)).child(caption("attempts pill: 1/2, 2/3 ran tools, 3/3")))
         .child(at((640., 670., 300., 120.)).child(attempts_demo()))
-        .child(at((960., 640., 400., 16.)).child(caption(
-            "pulled out: a version, a reply for a note, and dimmed over its own window",
-        )))
-        .child(at((960., 666., 190., 124.)).child(drag_ghost("Try a table keyed by tool instead", false, false)))
-        .child(at((1160., 666., 190., 124.)).child(drag_ghost("Bash 30 s, Edit 120 s, the rest the default.", true, false)))
-        .child(at((1360., 666., 190., 124.)).child(drag_ghost("Try a table keyed by tool instead", false, true)))
         .child(at((40., 290., 340., 16.)).child(caption(
             "under your message: retry / edit / copy, and the edit form",
         )))

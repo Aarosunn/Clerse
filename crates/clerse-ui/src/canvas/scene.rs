@@ -121,8 +121,6 @@ pub struct Tiled {
     pub gutters: Vec<crate::canvas::section::Gutter>,
     /// Its Views windows (`views_window`).
     pub views: Vec<crate::canvas::views_window::ViewsWin>,
-    /// Where a held tile or card would land: the see-through landing box.
-    pub mark: Option<Rect>,
 }
 
 /// Canvas-space rectangle (fixtures: CSS px of a 1600x1000 screen).

@@ -936,17 +936,6 @@ pub const ATTEMPTS_TEXT: u32 = 0x908983;
 pub const ATTEMPTS_HOVER: u32 = 0x2E2927;
 pub const ATTEMPTS_TOOLS_BG: u32 = 0x282322;
 pub const ATTEMPTS_TOOLS_TEXT: u32 = 0xACA69F;
-/// The blob that follows the pointer while a version or a reply is pulled out of its window
-/// (`.vghost`): frame, fill, the bubble and composer bar inside, text, a note's tab and text,
-/// and the opacity over the window it came from.
-pub const GHOST_BORDER: u32 = 0x3B3634;
-pub const GHOST_TAB: u32 = 0xB4473A;
-pub const GHOST_FILL: u32 = 0x221E1D;
-pub const GHOST_BUBBLE: u32 = 0x2B2A29;
-pub const GHOST_TEXT: u32 = 0xDAD9D5;
-pub const GHOST_NOTE_TAB: u32 = 0x262422;
-pub const GHOST_NOTE_TEXT: u32 = 0xC9C7C2;
-pub const GHOST_DIM: f32 = 0.45;
 /// The branch icon on a version that is a docked branch (`.ba-br`, `#9DB08C`), 13 px.
 pub const ATTEMPTS_BRANCH: u32 = 0x9DB08C;
 pub const ATTEMPTS_BRANCH_ICON: f32 = 13.;
@@ -1140,8 +1129,16 @@ pub const FLASH_CARD: u32 = 0xB4473A1F;
 /// The flash when Add > View finds the window there (`bFlash`: brick 16% fill, 30% ring).
 pub const VIEWS_WIN_FLASH_FILL: u32 = 0xB4473A29;
 pub const VIEWS_WIN_FLASH_RING: u32 = 0xB4473A4D;
-/// The window's opacity while its tab is dragged to another side of the section (`.vpanel.pdrag`).
-pub const VIEWS_WIN_HELD_OPACITY: f32 = 0.5;
+/// What the pointer carries (`winDrag`: `DSMALL`, `.held`): its size and opacity in the hand.
+pub const HELD_SCALE: f32 = 0.55;
+pub const HELD_OPACITY: f32 = 0.9;
+/// A miniature's opacity as it leaves the message it grows out of (`grow`), and that message's
+/// meanwhile (`.cdrag`).
+pub const PULL_OPACITY: f32 = 0.25;
+pub const PULLED_OPACITY: f32 = 0.45;
+/// Where a miniature is held, from its corner: by its tab (`o.grab`); a Views window's too.
+pub const PULL_GRAB: (f32, f32) = (90., 14.);
+pub const TAB_GRAB: (f32, f32) = (70., TILE_TAB - 12.);
 /// Floating pill scrollbars outside a window's right and bottom edges (C38, `docs/artifact/ux.html`
 /// `.cwsb`): rgba(236, 235, 231, .40) resting (0.40 * 255 = 102 = 0x66), .65 hovered/dragged
 /// (0.65 * 255 = 166 = 0xA6).

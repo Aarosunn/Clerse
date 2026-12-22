@@ -37,13 +37,22 @@ pub struct Entry {
     /// What the step does in the UI alone (no daemon call): the redo direction.
     pub local: Option<Local>,
     /// A canvas move: the placements it changed. Its `canvas.set` is made when the step is taken
-    /// ([`Placements::applied`] onto the layout of that moment), not stored in `undo` / `redo`.
+    /// ([`Placements::applied`] onto the layout of that moment), not stored in `undo` / `redo`,
+    /// whose calls go out with it (a View that tiled again, a branch opened at a place).
     pub placements: Option<Placements>,
     /// Given by [`Undo::push`]: which entry a call in flight belongs to.
     id: u64,
 }
 
 impl Entry {
+    /// The step also moves windows: `p`.
+    pub fn moving(self, p: Placements) -> Self {
+        Entry {
+            placements: Some(p),
+            ..self
+        }
+    }
+
     pub fn new(label: impl Into<String>, undo: Vec<Call>, redo: Vec<Call>) -> Self {
         Entry {
             label: label.into(),
@@ -328,6 +337,16 @@ impl Undo {
         st.done.push(e);
         if st.done.len() > cap(s) {
             st.done.remove(0);
+        }
+    }
+
+    /// Canvas move `p` belongs to the newest step of `s` that `undo` takes back: what that step
+    /// made came in and took its place.
+    pub fn add_move(&mut self, s: Surface, undo: &Call, p: Placements) {
+        let done = self.stacks.get_mut(&s).map(|st| &mut st.done);
+        let made = done.and_then(|d| d.iter_mut().rev().find(|e| e.undo.contains(undo)));
+        if let Some(e) = made {
+            e.placements = Some(p);
         }
     }
 

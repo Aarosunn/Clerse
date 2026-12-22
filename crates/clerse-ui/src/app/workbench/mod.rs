@@ -163,9 +163,9 @@ pub struct Workbench {
     /// message or a turn the selection followed moves the cursor without one.
     pub(crate) cursor_shown: bool,
     pub(crate) drag: Option<Point<Pixels>>,
-    /// A Viewer grabbed by its tab: its id and the last pointer position.
+    /// A free window grabbed by its tab: its id and the last pointer position.
     pub(crate) win_drag: Option<(WinId, Point<Pixels>)>,
-    /// A chat, branch or View held by a resize handle, or a chat or branch by its head
+    /// A section held by its title, an edge or a gutter, or a loose card by a handle
     /// (`canvas::drag::Hold`).
     pub(crate) win_hold: Option<crate::canvas::drag::Hold>,
     /// Set by a left mouse-up that ended a moved head drag (or by cancelling one mid-way), so the
@@ -178,8 +178,12 @@ pub struct Workbench {
     pub(crate) switcher: Option<usize>,
     /// When it opened (`now_ms`): a dismiss right after is the second click of a double click.
     pub(crate) switcher_at: f64,
-    /// A version, message or reply being pulled out of its window (`versions`).
-    pub(crate) ver_drag: Option<versions::VersionDrag>,
+    /// What the pointer carries: a branch, a Views window, a card, a message (`canvas::carrying`).
+    pub(crate) carrying: Option<crate::canvas::carrying::Carrying>,
+    /// The landing box of the drag that just ended, fading since then (ms).
+    pub(crate) box_fade: Option<(Rect, f64)>,
+    /// Something pulled out of its window whose place waits for the daemon to make it.
+    pub(crate) arriving: Option<crate::canvas::carrying::Arriving>,
     /// New Views waiting for their place (a torn-off tab's drop point, the Add menu's screen
     /// centre, one spot per file of a multi-file pick).
     pub(crate) new_view_at: crate::views::PendingViews,
@@ -446,6 +450,13 @@ impl Workbench {
         // stayed unpainted until the next input. Notifies made during a draw do not reach
         // observers, and a clean refresh notifies nothing, so this does not loop.
         cx.observe_self(|t, cx| t.refresh(cx)).detach();
+        // What is carried goes home when the window loses the focus: its release may never come.
+        cx.observe_window_activation(window, |t, w, cx| {
+            if !w.is_window_active() {
+                t.carry_home(cx);
+            }
+        })
+        .detach();
         let focus = cx.focus_handle();
         window.focus(&focus);
         Workbench {
@@ -481,7 +492,9 @@ impl Workbench {
             cam_pending: None,
             switcher: None,
             switcher_at: 0.,
-            ver_drag: None,
+            carrying: None,
+            box_fade: None,
+            arriving: None,
             new_view_at: Default::default(),
             mid_drag: None,
             space_held: false,
@@ -687,6 +700,7 @@ impl Render for Workbench {
             self.space_held.then_some(CursorStyle::OpenHand)
         };
         let hold_cursor = (self.win_hold.as_ref().map(|h| h.cursor()))
+            .or(self.in_hand().then_some(CursorStyle::ClosedHand))
             .or(pan)
             .filter(|_| self.on_canvas())
             .map(crate::canvas::drag::hold_cursor);
@@ -762,9 +776,6 @@ impl Render for Workbench {
             .on_action(cx.listener(|t, _: &SelectPrev, w, cx| t.move_cursor(-1, w, cx)))
             .on_action(cx.listener(|t, _: &FocusComposer, w, cx| t.focus_composer(w, cx)))
             .on_action(cx.listener(|t, _: &FocusCanvas, w, cx| {
-                if t.cancel_version_drag(cx) {
-                    return;
-                }
                 if t.win_hold.is_some() {
                     t.cancel_hold();
                     return cx.notify();
@@ -824,6 +835,9 @@ impl Render for Workbench {
                 // A new press: no release before it is still to come.
                 t.suppress_head_click = false;
                 // A missed left release outside the window followed directly by a new left press.
+                if e.button == MouseButton::Left {
+                    t.carry_home(cx);
+                }
                 if e.button == MouseButton::Left && t.end_hold() != HoldEnd::None {
                     cx.notify();
                 }
@@ -895,8 +909,12 @@ impl Render for Workbench {
             )
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, w, cx| {
                 t.stream_move(e.position, w, cx);
-                if t.ver_drag.is_some() {
-                    return t.version_moved(e.position, e.pressed_button.is_some(), cx);
+                if t.may_carry() {
+                    if e.pressed_button == Some(MouseButton::Left) && t.on_canvas() {
+                        return t.carry_moved(e.position, cx);
+                    }
+                    // The release got lost.
+                    t.carry_home(cx);
                 }
                 t.radial_move(e.position, e.pressed_button.is_some(), cx);
                 if let Some(proj) = t.map_drag
@@ -936,8 +954,6 @@ impl Render for Workbench {
             .children(adding.then(|| self.add_project_overlay(win_h)))
             .children(help.then(|| self.help_overlay(cx)))
             .children(splash)
-            .children(self.version_ghost())
-            .children(self.views_ghost())
             .children(fade)
             .children(hold_cursor)
             .child(release::outside(cx));
