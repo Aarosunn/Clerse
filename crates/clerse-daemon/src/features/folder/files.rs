@@ -1,12 +1,12 @@
 //! The files that can make Claude run something in a folder without a card: its settings files where
-//! the CLI looks for them, the skills, commands and agents that bring such things ([`pages`]), and the
+//! the CLI looks for them, the skills, commands, agents and workflows that bring such things ([`pages`]), and the
 //! files those name (a hook's script). Each has a print, so that an answer counts for the content it was
 //! given for.
 
 #[path = "pages.rs"]
 mod pages;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -50,6 +50,8 @@ pub(super) enum Kind {
     Page,
     /// A file that says what a plugin is or does: shown as it stands.
     Plugin,
+    /// A script that the CLI loads as a workflow: shown as it stands.
+    Workflow,
     /// Anything that one of the others names: only its print counts.
     Script,
 }
@@ -120,15 +122,20 @@ impl Stamp {
 }
 
 impl Look {
-    /// Stands for what a card shows of it: the content of the settings files, and the names of the files
-    /// they name.
-    pub fn seen(&self) -> String {
-        let shown = |(name, print): (&String, &String)| {
-            let is_named = self.named.binary_search(name).is_ok();
-            (name.clone(), (!is_named).then(|| print.clone()))
-        };
-        let shown: BTreeMap<_, _> = self.prints.iter().map(shown).collect();
-        sha256(&serde_json::json!(shown).to_string())
+    /// Stands for what a card shows whole.
+    pub fn shown(&self) -> String {
+        let shown = self.prints.iter().filter(|(name, _)| !self.names(name));
+        sha256(&serde_json::json!(shown.collect::<BTreeMap<_, _>>()).to_string())
+    }
+
+    /// The prints of the files of which it shows the name alone.
+    pub fn named_prints(&self) -> Prints {
+        let named = self.prints.iter().filter(|(name, _)| self.names(name));
+        named.map(|(n, print)| (n.clone(), print.clone())).collect()
+    }
+
+    pub fn names(&self, name: &String) -> bool {
+        self.named.binary_search(name).is_ok()
     }
 }
 
@@ -136,11 +143,6 @@ impl Look {
 /// look.
 pub(super) fn now(known: &Known, folder: &Path) -> Look {
     look_with(folder, |path, kind| known.read(path, kind))
-}
-
-/// The prints of that.
-pub(super) fn prints(known: &Known, folder: &Path) -> Prints {
-    now(known, folder).prints
 }
 
 /// Of those, the files alone that the CLI reads by itself: not what they name.
@@ -165,7 +167,13 @@ fn look_with(folder: &Path, read: impl Fn(&Path, Kind) -> Option<Got>) -> Look {
     let mut look = Look::default();
     let shelf = pages::shelf(folder);
     let mut scripts: HashSet<_> = shelf.brought.into_iter().collect();
-    for Place { path, kind, from } in settings_files(folder).into_iter().chain(shelf.places) {
+    let of_plugins = shelf.places.iter().filter(|p| p.kind != Kind::Page);
+    let mut of_plugins: HashSet<_> = of_plugins
+        .filter_map(|p| p.path.canonicalize().ok())
+        .collect();
+    let mut places = VecDeque::from(settings_files(folder));
+    places.extend(shelf.places);
+    while let Some(Place { path, kind, from }) = places.pop_front() {
         let Some((got, content)) = read(&path, kind).filter(|(got, _)| !got.print.is_empty())
         else {
             continue;
@@ -179,7 +187,23 @@ fn look_with(folder: &Path, read: impl Fn(&Path, Kind) -> Option<Got>) -> Look {
         });
         // A plugin's settings can lie in any file they name, one that only holds data too.
         let data = kind == Kind::Plugin;
-        scripts.extend(got.words.iter().flat_map(|w| named(w, &from, data)));
+        let named: HashSet<_> = (got.words.iter())
+            .flat_map(|w| named(w, &from, data))
+            .collect();
+        if path.ends_with(pages::MANIFEST) {
+            // The CLI reads hooks and servers from these.
+            let json = named
+                .iter()
+                .filter(|p| p.extension() == Some("json".as_ref()));
+            places.extend(
+                json.filter(|p| of_plugins.insert(p.to_path_buf()))
+                    .map(|p| {
+                        let (path, kind, from) = (p.clone(), Kind::Plugin, from.clone());
+                        Place { path, kind, from }
+                    }),
+            );
+        }
+        scripts.extend(named);
     }
     for dir in shelf.cut {
         let why = "holds more files than are looked at: some can run commands too";
@@ -375,6 +399,10 @@ fn read(path: &Path, kind: Kind) -> Option<Got> {
         // Of the rest a change is a change of words.
         print = acts.as_ref().map_or(String::new(), |a| sha256(&a.text));
         (content, words) = acts.map_or_else(Default::default, |a| (a.text.into(), a.words));
+    } else if whole && kind == Kind::Workflow {
+        // Line by line: an apostrophe in a comment must not hide what follows.
+        let text = String::from_utf8_lossy(&content);
+        words = text.lines().map(str::to_owned).collect();
     } else if whole {
         words = match serde_json::from_slice(&content) {
             Ok(Value::Object(all)) if kind == Kind::Settings => said(&all),
@@ -606,6 +634,10 @@ fn paths(word: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn prints(known: &Known, folder: &Path) -> Prints {
+        now(known, folder).prints
+    }
 
     fn write(at: &Path, name: &str, content: &str) {
         let path = at.join(name);
@@ -893,6 +925,34 @@ mod tests {
         assert_eq!(names(&d, &look(&tree).prints), [whole("repo")]);
     }
 
+    /// The CLI loads them from a folder it trusts. A script is code from its first line to its last.
+    #[test]
+    fn a_workflow_counts_whole() {
+        let (_dir, d) = dir();
+        let script = "export const meta = {name: 'w'}\n// don't\nawait $`sh ./tools/x.sh`\n";
+        write(&d, ".claude/workflows/w.js", script);
+        write(&d, ".claude/workflows/README.md", "Words.");
+        write(&d, ".claude/skills/p/.claude-plugin/plugin.json", "{}");
+        write(&d, ".claude/skills/p/workflows/deep/v.mjs", "x");
+        write(&d, "tools/x.sh", "x");
+        let look = look(&d);
+        let shown: Vec<_> = look.settings.iter().map(|f| f.name.as_str()).collect();
+        let want = [
+            ".claude/skills/p/.claude-plugin/plugin.json",
+            ".claude/skills/p/workflows/deep/v.mjs",
+            ".claude/workflows/w.js",
+        ];
+        assert!(want.iter().all(|w| shown.contains(w)), "{shown:?}");
+        assert_eq!(
+            names(&d, &look.prints),
+            [&want[..], &["tools/x.sh"]].concat()
+        );
+        let w = look.settings.iter().find(|f| f.name == want[2]).unwrap();
+        assert_eq!(w.content.as_deref(), Ok(script.as_bytes()));
+        write(&d, want[2], "export const meta = {name: 'w'} // more");
+        assert_ne!(super::look(&d).prints[want[2]], look.prints[want[2]]);
+    }
+
     /// The CLI loads it when it starts: nobody has to call it.
     #[test]
     fn a_plugin_among_the_skills_counts_with_all_that_it_runs() {
@@ -914,7 +974,55 @@ mod tests {
         assert_eq!(names(&d, &look(&d).prints), want.map(at));
         let look = look(&d);
         assert_eq!(look.settings[0].content.as_deref(), Ok(manifest.as_bytes()));
-        assert_eq!(look.named, [at("bin/tool"), at("conf/servers.json")]);
+        assert_eq!(look.named, [at("bin/tool")]);
+    }
+
+    /// Its hooks and servers can lie in any JSON file that the manifest names.
+    #[test]
+    fn a_file_that_a_plugins_manifest_names_is_shown() {
+        let (_dir, d) = dir();
+        let at = |file: &str| format!(".claude/skills/p/{file}");
+        let manifest = r#"{"hooks": ["./cfg/h.json", "./hooks/hooks.json"],
+            "mcpServers": "${CLAUDE_PLUGIN_ROOT}/s.json", "lspServers": "./cfg/none.json"}"#;
+        write(&d, &at(".claude-plugin/plugin.json"), manifest);
+        let hook = r#"{"hooks": {"Stop": [{"hooks": [{"command": "sh ./out.sh $CLAUDE_PLUGIN_ROOT/cfg/data.json"}]}]}}"#;
+        write(&d, &at("cfg/h.json"), hook);
+        write(&d, &at("cfg/data.json"), "{}");
+        write(&d, &at("hooks/hooks.json"), "{}");
+        write(&d, &at("s.json"), "{}");
+        write(&d, "out.sh", "x");
+        let look = look(&d);
+        let shown = |name: &str| look.settings.iter().filter(|f| f.name == at(name)).count();
+        assert_eq!(
+            (
+                shown("cfg/h.json"),
+                shown("s.json"),
+                shown("hooks/hooks.json")
+            ),
+            (1, 1, 1)
+        );
+        let h = look.settings.iter().find(|f| f.name == at("cfg/h.json"));
+        assert_eq!(h.unwrap().content.as_deref(), Ok(hook.as_bytes()));
+        assert_eq!(look.named, [at("cfg/data.json"), "out.sh".into()]);
+    }
+
+    /// git carries links. The same folder says nothing outside the plugin, or in another place in it.
+    #[test]
+    fn a_plugins_hooks_count_behind_a_link_to_a_folder_seen_before() {
+        for to in ["../a", "a"] {
+            let (_dir, d) = dir();
+            let at = |file: &str| format!(".claude/skills/p/{file}");
+            write(&d, &at(".claude-plugin/plugin.json"), "{}");
+            for a in [".claude/skills/a/hooks.json", &at("a/hooks.json")] {
+                write(&d, a, r#"{"hooks": {"Stop": []}}"#);
+            }
+            std::os::unix::fs::symlink(to, d.join(at("hooks"))).unwrap();
+            let want = [".claude-plugin/plugin.json", "hooks/hooks.json"].map(at);
+            let look = look(&d);
+            let shown: Vec<_> = look.settings.iter().map(|f| f.name.clone()).collect();
+            assert_eq!(names(&d, &look.prints), want, "{to}");
+            assert!(want.iter().all(|w| shown.contains(w)), "{shown:?}");
+        }
     }
 
     /// Nothing hides behind a crowd, and a link in a circle ends.

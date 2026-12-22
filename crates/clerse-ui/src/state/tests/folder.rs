@@ -143,7 +143,7 @@ fn a_yes_that_came_too_late_shows_what_the_files_hold_now() {
     let (_, card, _) = m.folder_card(|n| n == 2).unwrap();
     assert_eq!(
         card.parts[0].label.as_ref(),
-        "Since your yes: .mcp.json changed"
+        "Why it asks again: .mcp.json changed"
     );
     // The second click of a double click: before the new card is drawn, and just after.
     assert_eq!(m.answer_folder(FolderChoice::Yes, 1000), []);
