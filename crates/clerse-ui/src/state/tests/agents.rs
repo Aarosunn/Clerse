@@ -109,3 +109,65 @@ fn a_late_list_answer_of_the_project_left_behind_is_not_kept() {
     assert!(!m.ticks(t, t), "no running agent of the left project");
     assert_eq!(m.agents_strip(1, 0), None);
 }
+
+/// What an agent does is kept only while its window is open, and never becomes a chat.
+#[test]
+fn an_agents_own_chat_is_kept_while_its_window_is_open() {
+    let mut m = model();
+    let own = |id, parent, role| {
+        let mut n = node(id, parent, role);
+        n.content.agent_id = Some(9);
+        n
+    };
+    let (task, mut run) = (
+        own(50, None, Role::User),
+        own(51, Some(50), Role::Assistant),
+    );
+    run.status = NodeStatus::Streaming;
+    let says = |text: &str| Event::AssistantDelta {
+        node_id: 51,
+        text: text.into(),
+    };
+    let (nodes, selected) = (m.nodes.clone(), m.selected);
+    m.apply(Event::NodeCreated { node: task.clone() });
+    m.apply(Event::NodeCreated { node: run.clone() });
+    m.apply(says("lost"));
+    assert_eq!(
+        (&m.nodes, m.selected),
+        (&nodes, selected),
+        "no chat of the canvas"
+    );
+    assert!(m.agent_chat(9).is_empty(), "nobody looks");
+
+    let ask = Call::AgentNodes { agent_id: 9 };
+    assert_eq!(m.agent_chat_open(9), Some(ask.clone()));
+    assert_eq!(m.agent_chat_open(9), None, "once");
+    run.content.text = "I ".into();
+    m.on_response(&ask, Ok(json!([task, run])));
+    m.apply(says("look"));
+    assert_eq!(m.agent_chat(9)[1].content.text, "I look");
+    m.apply(Event::ToolUse {
+        node_id: 51,
+        id: "t".into(),
+        name: "Read".into(),
+        kind: ToolKind::Read,
+        input: json!({}),
+        started_at: None,
+        text_offset: None,
+    });
+    run.status = NodeStatus::Done;
+    assert_eq!(m.agent_chat(9)[1].content.tools.len(), 1);
+    m.apply(Event::NodeUpdated { node: run });
+    assert_eq!(m.agent_chat(9)[1].status, NodeStatus::Done);
+
+    // A lost socket: it shows until it is read again.
+    m.on_disconnected("gone");
+    assert_eq!(m.agent_chat_open(9), None);
+    m.on_connected();
+    assert_eq!(m.agent_chat(9).len(), 2);
+    assert_eq!(m.agent_chat_open(9), Some(ask.clone()));
+
+    m.agent_chats_keep(&[]);
+    m.on_response(&ask, Ok(json!([task])));
+    assert!(m.agent_chat(9).is_empty(), "a late answer is for nobody");
+}

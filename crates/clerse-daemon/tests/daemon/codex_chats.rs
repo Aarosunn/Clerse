@@ -847,3 +847,36 @@ async fn a_lost_thread_is_replayed_once() {
         assert!(text.contains(part), "{text}");
     }
 }
+
+/// Codex sends what a subagent does with the thread it runs in, deltas too, but not its task.
+#[tokio::test]
+async fn a_subagents_run_is_a_chat_of_its_own() {
+    let mut chat = chat(&recorded("subagent-question", 0..=54)).await;
+    let id = chat.start().await;
+    let ended = |e: &Event| matches!(e, Event::Result { node_id, .. } if *node_id == id);
+    chat.c.wait_event(ended).await;
+    let list = chat.c.call("agent.list", json!({ "node_id": id })).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["status"], "done");
+    let own = json!({ "agent_id": list[0]["id"] });
+    let own = chat.c.call("agent.nodes", own).await;
+    let own: Vec<Node> = serde_json::from_value(own).unwrap();
+    let [task, run] = &own[..] else {
+        panic!("{own:?}")
+    };
+    assert_eq!(task.content.text, "list_files");
+    assert_eq!(run.status, NodeStatus::Done);
+    assert_eq!(run.content.text, "The directory contains `notes.txt`.");
+    let [tool] = &run.content.tools[..] else {
+        panic!("{run:?}")
+    };
+    assert_eq!(tool.kind, ToolKind::Search);
+    assert_eq!(tool.result.as_deref(), Some("notes.txt\n"));
+    assert_eq!(
+        (task.account_id, run.account_id),
+        (chat.account, chat.account)
+    );
+    let nodes = chat.c.nodes(chat.project).await;
+    let reply = nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(reply.content.tools.len(), 1, "only the agent's call");
+}

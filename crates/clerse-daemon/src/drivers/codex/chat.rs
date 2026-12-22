@@ -19,8 +19,8 @@ use super::wire::{Access, Answer, Input, Open, ThreadOptions, TurnStart};
 use crate::App;
 use crate::control::permissions::{Say, Verdict};
 use crate::drivers::event::{
-    AgentLine, AskId, ContextNow, DriverEvent, End, SubagentToolUseLine, TaskStartedLine, ToolEnd,
-    ToolStart, TurnEnd,
+    AgentLine, AskId, ContextNow, DriverEvent, End, Said, SubagentToolResultLine,
+    SubagentToolUseLine, TaskStartedLine, ToolEnd, ToolStart, TurnEnd,
 };
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop};
 use crate::features::accounts::Cli;
@@ -391,21 +391,7 @@ impl CodexSession {
                 self.asks.remove(&id);
                 DriverEvent::AskGone(id)
             }
-            Event::ToolStart(tool) if child.is_some() => {
-                let agent = child.unwrap_or_default().to_owned();
-                DriverEvent::Agent(AgentLine::ToolUse(Box::new(SubagentToolUseLine {
-                    parent_tool_use_id: agent.clone(),
-                    tool_use_id: tool.id,
-                    name: tool.name,
-                    input: tool.input,
-                    model: None,
-                    agent_id: Some(agent),
-                    subagent_type: None,
-                    task_description: None,
-                })))
-            }
-            // An agent shows which tools it uses. What it says is its call's result.
-            _ if child.is_some() => return,
+            event if child.is_some() => return self.tell_of(child.unwrap_or_default(), event),
             Event::TurnStart { turn_id } => return self.started(turn_id),
             Event::SelfTurn => DriverEvent::SelfTurn,
             Event::TextStart => {
@@ -462,6 +448,51 @@ impl CodexSession {
         self.ready.push_back(event);
     }
 
+    /// What the subagent `agent` does goes into its own chat.
+    fn tell_of(&mut self, agent: &str, event: Event) {
+        let call = agent.to_owned();
+        let said = match event {
+            Event::ToolStart(tool) => {
+                let started = (tool.kind == ToolKind::Agent).then(|| agent_started(&tool.id));
+                let line = AgentLine::ToolUse(Box::new(SubagentToolUseLine {
+                    parent_tool_use_id: call.clone(),
+                    tool_use_id: tool.id,
+                    name: tool.name,
+                    kind: tool.kind,
+                    input: tool.input,
+                    model: None,
+                    agent_id: Some(call),
+                    subagent_type: None,
+                    task_description: None,
+                }));
+                self.ready.push_back(DriverEvent::Agent(line));
+                self.ready.extend(started);
+                return;
+            }
+            Event::ToolEnd(tool) => {
+                let (content, is_error) = tool.result();
+                let line = AgentLine::ToolResult(SubagentToolResultLine {
+                    parent_tool_use_id: call,
+                    tool_use_id: tool.id,
+                    content,
+                    is_error,
+                    files: tool.files,
+                });
+                self.ready.push_back(DriverEvent::Agent(line));
+                return;
+            }
+            Event::TextStart => Said::TextStart,
+            Event::Text(text) => Said::Text(text),
+            Event::Thinking(text) => Said::Thinking(text),
+            Event::BlockEnd => Said::BlockEnd,
+            Event::ToolOutput { id, text } => Said::ToolOutput { id, text },
+            // Its turns are its parent's doing, and its context is its own.
+            _ => return,
+        };
+        let line = AgentLine::Said { call, said };
+        self.ready.push_back(DriverEvent::Agent(line));
+    }
+
     fn ask(&mut self, ask: translate::Ask, child: Option<&str>) {
         let id = AskId::next();
         self.asks.insert(id, ask.id);
@@ -479,22 +510,14 @@ impl CodexSession {
     }
 
     fn tool_start(&mut self, tool: translate::ToolStart) {
-        // The agent's own id, by which its asks name it, is that of its call.
-        let agent = (tool.kind == ToolKind::Agent).then(|| TaskStartedLine {
-            task_id: Some(tool.id.clone()),
-            tool_use_id: Some(tool.id.clone()),
-            description: None,
-            subagent_type: None,
-            task_type: None,
-        });
+        let agent = (tool.kind == ToolKind::Agent).then(|| agent_started(&tool.id));
         self.ready.push_back(DriverEvent::ToolStart(ToolStart {
             id: tool.id,
             name: tool.name,
             kind: tool.kind,
             input: tool.input,
         }));
-        let line = agent.map(|a| DriverEvent::Agent(AgentLine::Started(a)));
-        self.ready.extend(line);
+        self.ready.extend(agent);
     }
 
     fn turn_end(&mut self, end: translate::TurnEnd, usage: Value) {
@@ -678,6 +701,17 @@ impl Session for CodexSession {
     fn pid(&self) -> Option<u32> {
         self.connection.pid()
     }
+}
+
+/// A subagent's own id, by which its asks name it, is that of its call.
+fn agent_started(id: &str) -> DriverEvent {
+    DriverEvent::Agent(AgentLine::Started(TaskStartedLine {
+        task_id: Some(id.to_owned()),
+        tool_use_id: Some(id.to_owned()),
+        description: None,
+        subagent_type: None,
+        task_type: None,
+    }))
 }
 
 fn refused_fork(e: &Error) -> bool {

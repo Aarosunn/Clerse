@@ -303,6 +303,8 @@ pub struct Model {
     commands_rev: u64,
     /// Each chat's subagents (`agent.list`, then `agent_updated`) and its strip's state.
     agents: crate::chat::agents::Book,
+    /// What the agents whose windows are open did and said (`agent.nodes`, then the node events).
+    agent_chats: agents::AgentChats,
     /// Side questions of the open project, newest first (`aside.list`, then events). The daemon
     /// keeps them across restarts; they are not nodes.
     pub asides: Vec<Aside>,
@@ -482,6 +484,7 @@ impl Model {
             commands_asked: BTreeSet::new(),
             commands_rev: 0,
             agents: Default::default(),
+            agent_chats: Default::default(),
             asides: vec![],
             views: vec![],
             views_rev: 0,

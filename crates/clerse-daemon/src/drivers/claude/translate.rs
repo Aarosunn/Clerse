@@ -232,6 +232,7 @@ impl Translator {
             CliEvent::RateLimit(windows) => out.events.push_back(DriverEvent::Limits(windows)),
             CliEvent::SubagentToolUse(l) => agent(AgentLine::ToolUse(l), out),
             CliEvent::SubagentToolResult(l) => agent(AgentLine::ToolResult(l), out),
+            CliEvent::SubagentSaid { call, said } => agent(AgentLine::Said { call, said }, out),
             CliEvent::TaskStarted(l) => agent(AgentLine::Started(l), out),
             CliEvent::TaskProgress(l) => agent(AgentLine::Progress(l), out),
             CliEvent::TaskUpdated {
@@ -347,6 +348,7 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
         | CliEvent::RateLimit(_)
         | CliEvent::SubagentToolUse(_)
         | CliEvent::SubagentToolResult(_)
+        | CliEvent::SubagentSaid { .. }
         | CliEvent::TaskStarted(_)
         | CliEvent::TaskProgress(_)
         | CliEvent::TaskUpdated { .. }
