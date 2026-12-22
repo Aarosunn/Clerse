@@ -50,6 +50,9 @@ by `dev/scripts/tools/perf-gate.sh`):
   (macOS and Windows adapted, not compiled here). `paint_operations` and `replay` are gone.
 - `src/elements/live.rs` (new): `live(paint)`, an element that paints in every frame, also in those
   that keep the layer it is in, at its place in the drawing order (`Scene::reserve`).
+  When only such elements ask for the next frame, that frame is the last one with only them painted
+  again (`Window::draw_live`; the frame keeps the rest of its scene apart, `Frame::still`). A chat
+  that works or waits has moving marks all the time, and each step of one rendered the root view.
 - `src/bounds_tree.rs`: `insert_span` gives a layer as many draw orders as it has.
 - `src/window.rs`: element states live in the window, not in the frame, and go when a frame that
   could have used them did not; hit tests, mouse listeners and cursor styles go through

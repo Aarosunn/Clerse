@@ -275,6 +275,8 @@ impl ThreadWindow {
                     .relative()
                     .flex_1()
                     .min_h_0()
+                    // The messages run on under the box's branch tab, up to the box itself.
+                    .when(full, |d| d.mb(u(-COMPOSER_TAB_H)))
                     .child(self.thread_list(items, big, column).size_full())
                     .when(messages, |d| d.child(ui::list_fade(fill)))
                     .when(!messages, |d| d.bg(color(SHELL_SURFACE)))
