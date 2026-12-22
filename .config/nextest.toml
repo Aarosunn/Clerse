@@ -1,0 +1,4 @@
+# Tests with a wall-clock limit run alone: beside 1,800 others they measure the machine, not the code.
+[[profile.default.overrides]]
+filter = 'test(=derive_scene_tests::two_hundred_nodes_twenty_forks_derive_fast) | test(=two_hundred_nodes_twenty_forks_derive_fast)'
+threads-required = "num-test-threads"
