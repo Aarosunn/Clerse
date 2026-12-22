@@ -98,7 +98,13 @@ pub(super) fn turn_folder(live: &Live, project_id: ProjectId) -> Option<Action> 
         FolderChoice::Yes => FolderChoice::No,
         FolderChoice::No => FolderChoice::Yes,
     };
-    Some(Action::Send(Call::FolderAnswer { project_id, claude }))
+    // No file shows here: a yes counts for those the user saw last, and else the next start asks.
+    let seen = None;
+    Some(Action::Send(Call::FolderAnswer {
+        project_id,
+        claude,
+        seen,
+    }))
 }
 
 fn project_name(live: &Live, id: ProjectId) -> String {

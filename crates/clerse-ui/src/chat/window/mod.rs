@@ -897,14 +897,14 @@ fn sent(old: &Body, new: &Body) -> bool {
 /// Its turn runs or waits for the user, so it can be stopped. What waits for the question about the
 /// folder's settings is not a turn yet.
 pub(crate) fn turn_runs(win: &Win) -> bool {
-    let asks = |b: &Body| matches!(b, Body::Thread { items, .. } if items.iter().any(|i| matches!(i, Item::Folder(_))));
+    let asks = |b: &Body| matches!(b, Body::Thread { items, .. } if items.iter().any(|i| matches!(i, Item::Folder(..))));
     win.status.live() || win.status == TabStatus::Waiting && !asks(&win.body)
 }
 
 fn is_card(i: &Item) -> bool {
     matches!(
         i,
-        Item::Permission(_) | Item::Question { .. } | Item::Folder(_)
+        Item::Permission(_) | Item::Question { .. } | Item::Folder(..)
     )
 }
 
@@ -916,7 +916,7 @@ fn asked(b: &Body) -> Vec<(&str, &str, &[String])> {
     let texts = items.iter().filter_map(|i| match i {
         Item::Permission(p) => Some((&p.title[..], &p.command[..], &p.details[..])),
         Item::Question { question, .. } => Some((&question[..], "", &[][..])),
-        Item::Folder(f) => Some((&f.question[..], "", &[][..])),
+        Item::Folder(f, _) => Some((&f.question[..], "", &[][..])),
         _ => None,
     });
     texts.collect()
@@ -1032,7 +1032,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::ShellRights { .. } => 1,
         Item::Permission(_) => 4,
         Item::Question { options, .. } => options.len() + 2,
-        Item::Folder(f) => {
+        Item::Folder(f, _) => {
             let rows = |t: &gpui::SharedString| {
                 t.lines()
                     .map(|l| l.chars().count() / chars_per_line + 1)

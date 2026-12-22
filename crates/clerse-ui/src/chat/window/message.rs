@@ -314,14 +314,16 @@ impl ThreadWindow {
                     .collect();
                 ui::question_card(question, "", false, rows).into_any_element()
             }
-            Item::Folder(f) => {
+            Item::Folder(f, later) => {
                 use clerse_protocol::FolderChoice::{No, Yes};
                 let answers = [
                     ("Yes, use them", "yes", Some(Yes)),
                     ("No, leave them out", "no", Some(No)),
                     ("Not now", "later", None),
                 ];
-                let buttons = answers.map(|(label, name, choice)| {
+                // An agent waits as long as its reply runs: nothing to take back.
+                let given = answers.into_iter().filter(|a| *later || a.2.is_some());
+                let buttons = given.map(|(label, name, choice)| {
                     ui::perm_button(label, choice == Some(Yes))
                         .id(("folder", name.len()))
                         .debug_selector(move || format!("folder-{name}-{id}"))

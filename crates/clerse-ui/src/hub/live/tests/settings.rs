@@ -1181,6 +1181,7 @@ fn a_folders_answer_is_a_row_and_a_click_turns_it_round() {
     let turned = Action::Send(Call::FolderAnswer {
         project_id: 2,
         claude: FolderChoice::No,
+        seen: None,
     });
     assert_eq!(click(&mut st, &l, Click::Folder(2)), Some(turned));
     assert_eq!(click(&mut st, &l, Click::Folder(1)), None);
