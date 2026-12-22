@@ -18,7 +18,7 @@ use crate::execution::reply;
 use crate::execution::start::root_of;
 use clerse_protocol::{
     Agent, AgentId, AgentStatus, EndReason, Event, Node, NodeContent, NodeId, NodeStatus,
-    ProjectId, Role, RpcError, ToolCall, ToolKind, ToolPermission, preorder,
+    ProjectId, Role, RpcError, ToolCall, ToolKind, ToolPermission, ToolStop, preorder,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -245,6 +245,24 @@ fn parse_status(s: &str) -> Option<AgentStatus> {
         "killed" | "cancelled" | "canceled" | "stopped" => Some(AgentStatus::Stopped),
         "running" | "in_progress" | "pending" => Some(AgentStatus::Running),
         _ => None,
+    }
+}
+
+/// How a call ended, for the agent it may have started.
+pub(crate) enum CallOver {
+    Done,
+    /// With this error.
+    Failed(String),
+    Stopped,
+}
+
+impl CallOver {
+    pub(crate) fn of(is_error: bool, stopped: Option<ToolStop>, output: &str) -> Self {
+        match stopped {
+            Some(_) => Self::Stopped,
+            None if is_error => Self::Failed(output.to_owned()),
+            None => Self::Done,
+        }
     }
 }
 
@@ -528,7 +546,7 @@ impl TurnAgents {
         match line {
             AgentLine::ToolUse(l) => self.tool_start(app, *l, asked, now),
             AgentLine::ToolResult(l) => {
-                let why = l.is_error.then(|| l.content.clone());
+                let over = CallOver::of(l.is_error, l.stopped, &l.content);
                 let call = l.tool_use_id.clone();
                 if let Some(chat) = self.chat(&l.parent_tool_use_id)
                     && (chat.reply.content.tools.iter()).any(|t| t.id == l.tool_use_id)
@@ -537,11 +555,12 @@ impl TurnAgents {
                         id: l.tool_use_id,
                         output: l.content,
                         is_error: l.is_error,
+                        stopped: l.stopped,
                         files: l.files,
                     };
                     reply::end_tool(app, &mut chat.reply, end);
                 }
-                self.on_result(app, &call, why);
+                self.on_result(app, &call, over);
             }
             AgentLine::Said { call, said } => {
                 let Some(Chat { reply, .. }) = self.chat(&call) else {
@@ -609,11 +628,10 @@ impl TurnAgents {
         }
     }
 
-    /// The call `tool_use_id` ended; `failed`: with this error. If it started an agent, that one is
-    /// over.
-    pub(crate) fn on_result(&mut self, app: &App, tool_use_id: &str, failed: Option<String>) {
-        let mut changed = self.on_spawn_tool_result(tool_use_id, failed.is_some(), now_ms());
-        if let (Some(why), Some(e)) = (failed, self.by_call.get_mut(tool_use_id)) {
+    /// The call `tool_use_id` ended. If it started an agent, that one is over.
+    pub(crate) fn on_result(&mut self, app: &App, tool_use_id: &str, over: CallOver) {
+        let mut changed = self.on_spawn_tool_result(tool_use_id, &over, now_ms());
+        if let (CallOver::Failed(why), Some(e)) = (over, self.by_call.get_mut(tool_use_id)) {
             e.error = Some(why).filter(|w| !w.is_empty());
             changed = Some(e.agent.clone());
         }
@@ -839,16 +857,17 @@ impl TurnAgents {
     fn on_spawn_tool_result(
         &mut self,
         tool_use_id: &str,
-        is_error: bool,
+        over: &CallOver,
         now_ms: i64,
     ) -> Option<Agent> {
         let e = self.by_call.get_mut(tool_use_id)?;
-        let next = if is_error {
-            AgentStatus::Failed
-        } else if e.agent.status == AgentStatus::Running && !e.background {
-            AgentStatus::Done
-        } else {
-            return None;
+        let next = match over {
+            CallOver::Failed(_) => AgentStatus::Failed,
+            CallOver::Stopped => AgentStatus::Stopped,
+            CallOver::Done if e.agent.status == AgentStatus::Running && !e.background => {
+                AgentStatus::Done
+            }
+            CallOver::Done => return None,
         };
         finish_entry(e, next, now_ms).then(|| e.agent.clone())
     }
@@ -1184,6 +1203,7 @@ mod tests {
                 tool_use_id: "t4".into(),
                 content: "Task #1 created successfully: read files".into(),
                 is_error: false,
+                stopped: None,
                 files: vec![],
             })
             .unwrap();
@@ -1287,12 +1307,16 @@ mod tests {
             c
         };
         let (mut a, mut b) = (spawn(one, "a"), spawn(two, "b"));
-        let done = b.on_spawn_tool_result("b", false, 1500);
+        let done = b.on_spawn_tool_result("b", &CallOver::Done, 1500);
         b.publish(&app, done);
 
         a.settle(&app, AgentStatus::Failed);
-        let late = a.on_spawn_tool_result("a", false, 1600);
+        let late = a.on_spawn_tool_result("a", &CallOver::Done, 1600);
         a.publish(&app, late);
+        let mut stopped = spawn(two, "s");
+        let cut = CallOver::of(true, Some(ToolStop::DuringRun), "");
+        let agent = stopped.on_spawn_tool_result("s", &cut, 1700).unwrap();
+        stopped.publish(&app, Some(agent));
         let _running = spawn(two, "c");
 
         let got = |list: Vec<Agent>| -> Vec<_> {
@@ -1310,6 +1334,7 @@ mod tests {
         let mut want = vec![
             ("a".to_owned(), one, AgentStatus::Failed, true),
             ("b".to_owned(), two, AgentStatus::Done, true),
+            ("s".to_owned(), two, AgentStatus::Stopped, true),
             ("c".to_owned(), two, AgentStatus::Running, false),
         ];
         let listed = list(&app, two).unwrap();
@@ -1319,7 +1344,7 @@ mod tests {
         // The next daemon: what still ran died with this one.
         let next = Store::open(&db).unwrap();
         next.end_agents(None, AgentStatus::Stopped, 2000).unwrap();
-        (want[2].2, want[2].3) = (AgentStatus::Stopped, true);
+        (want[3].2, want[3].3) = (AgentStatus::Stopped, true);
         assert_eq!(got(next.agents(chat).unwrap()), want);
     }
 
@@ -1346,7 +1371,7 @@ mod tests {
             let id = c.by_call["a"].chat.as_ref().unwrap().reply.id;
             app.store.get_node(id).unwrap().unwrap()
         };
-        c.on_result(&app, "a", None);
+        c.on_result(&app, "a", CallOver::Done);
         assert_eq!(run(&c).status, NodeStatus::Done);
 
         let root = Path::new("/tmp/again");
@@ -1388,7 +1413,7 @@ mod tests {
         assert_eq!(b.parent_node_id, run(&c).id);
         assert_eq!(nodes(&app, b.id).unwrap()[0].content.text, "Look deeper.");
 
-        c.on_result(&app, "a", Some("it broke".into()));
+        c.on_result(&app, "a", CallOver::Failed("it broke".into()));
         let now = run(&c);
         assert_eq!(now.status, NodeStatus::Error);
         assert_eq!(now.content.error.as_deref(), Some("it broke"));
@@ -1434,7 +1459,7 @@ mod tests {
         };
         start(&mut c, "back", true);
         start(&mut c, "front", false);
-        c.on_result(&app, "back", None); // it was launched
+        c.on_result(&app, "back", CallOver::Done); // it was launched
         c.turn_over(&app, AgentStatus::Done);
         c.on_event(&app, says("front", "too late"), root, None);
         c.go_on(two);
@@ -1480,7 +1505,7 @@ mod tests {
         let mut told = app.events.subscribe();
         let after = c.on_spawn("after", &json!({}), 1100);
         c.publish(&app, after);
-        let done = c.on_spawn_tool_result("before", false, 1500);
+        let done = c.on_spawn_tool_result("before", &CallOver::Done, 1500);
         c.publish(&app, done);
 
         let mut next = || loop {

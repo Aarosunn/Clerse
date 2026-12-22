@@ -11,7 +11,7 @@ use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup, Stop};
 use crate::execution::history::Retry;
 use crate::execution::pool::{self, Live, Parked};
 use crate::execution::reply;
-use crate::features::agents::TurnAgents;
+use crate::features::agents::{CallOver, TurnAgents};
 use crate::features::plan::{self, PlanNote};
 use crate::features::shells::Running;
 use crate::features::spawned::{self, Calls, Spawned};
@@ -660,12 +660,13 @@ impl Turn {
     }
 
     fn tool_end(&mut self, tool: ToolEnd) {
-        let (call, why) = (tool.id.clone(), tool.is_error.then(|| tool.output.clone()));
+        let call = tool.id.clone();
+        let over = CallOver::of(tool.is_error, tool.stopped, &tool.output);
         if let Some(calls) = &self.calls {
             calls.ended(&call);
         }
         reply::end_tool(&self.app, &mut self.node, tool);
-        self.agents.on_result(&self.app, &call, why);
+        self.agents.on_result(&self.app, &call, over);
         let task_tool = (self.node.content.tools.iter())
             .find(|t| t.id == call && t.name.starts_with("Task"))
             .cloned();
@@ -961,7 +962,7 @@ mod tests {
     use crate::drivers::script;
     use crate::execution::start::{own_place, start_own_turn};
     use crate::features::accounts::Cli;
-    use clerse_protocol::{Allow, Decision, NodeContent, Role, ShellStatus};
+    use clerse_protocol::{Allow, Decision, NodeContent, Role, ShellStatus, ToolStop};
     use std::path::PathBuf;
     use std::time::Duration;
 
@@ -1640,6 +1641,39 @@ mod tests {
         let (idle, prompt) = (Some(parked(turn, session)), prompt());
         tokio::join!(turn.run_once(idle, &Origin::New, &prompt), user);
         script
+    }
+
+    #[tokio::test]
+    async fn a_call_that_a_stop_cuts_off_is_stored_as_stopped() {
+        let (_dir, app, mut turn) = new_turn();
+        let mut events = app.events.subscribe();
+        let (session, script) = script::session(1);
+        stopped(&mut turn, session, script, async |cli| {
+            let start = ToolStart {
+                id: "t".into(),
+                name: "Bash".into(),
+                kind: ToolKind::Command,
+                input: serde_json::json!({"command": "sleep 60"}),
+            };
+            let end = ToolEnd {
+                id: "t".into(),
+                output: String::new(),
+                is_error: true,
+                stopped: Some(ToolStop::DuringRun),
+                files: vec![],
+            };
+            cli.says.send(DriverEvent::ToolStart(start)).unwrap();
+            cli.says.send(DriverEvent::ToolEnd(end)).unwrap();
+            cli.says.send(ended(End::Interrupted)).unwrap();
+        })
+        .await;
+        let stored = app.store.get_node(turn.node.id).unwrap().unwrap();
+        assert_eq!(stored.content.tools[0].stopped, Some(ToolStop::DuringRun));
+        let told = std::iter::from_fn(|| events.try_recv().ok()).any(|(_, e)| {
+            let during = Some(ToolStop::DuringRun);
+            matches!(&*e, Event::ToolResult { stopped, .. } if *stopped == during)
+        });
+        assert!(told);
     }
 
     fn ended(end: End) -> DriverEvent {

@@ -1130,6 +1130,7 @@ impl Model {
                 tool_use_id,
                 content,
                 is_error,
+                stopped,
                 finished_at,
                 files,
             } => {
@@ -1139,6 +1140,7 @@ impl Model {
                 if let Some(t) = tool {
                     t.result = Some(content);
                     t.is_error = is_error;
+                    t.stopped = stopped;
                     t.finished_at = finished_at;
                     t.files = files;
                 }

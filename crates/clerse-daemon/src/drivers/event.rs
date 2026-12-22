@@ -5,7 +5,7 @@
 //! [`DriverEvent::SelfTurn`]: its text, tools and asks belong to no node.
 
 use clerse_protocol::{
-    Allow, EndReason, FilePatch, ShellStatus, TaskStatus, ToolKind, UsageWindow,
+    Allow, EndReason, FilePatch, ShellStatus, TaskStatus, ToolKind, ToolStop, UsageWindow,
 };
 use serde_json::Value;
 use std::path::PathBuf;
@@ -132,6 +132,8 @@ pub(crate) struct ToolEnd {
     pub id: String,
     pub output: String,
     pub is_error: bool,
+    /// A Stop ended it, not the call itself. `is_error` is true then.
+    pub stopped: Option<ToolStop>,
     /// What an edit has changed. Empty if it was not made.
     pub files: Vec<FilePatch>,
 }
@@ -316,6 +318,8 @@ pub(crate) struct SubagentToolResultLine {
     pub tool_use_id: String,
     pub content: String,
     pub is_error: bool,
+    /// As [`ToolEnd::stopped`].
+    pub stopped: Option<ToolStop>,
     /// As [`ToolEnd::files`].
     pub files: Vec<FilePatch>,
 }

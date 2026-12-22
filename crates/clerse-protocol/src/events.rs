@@ -4,7 +4,7 @@ use crate::accounts::{Account, AccountUsage};
 use crate::records::{
     Agent, AllowRule, Aside, AsideId, Collection, EndReason, FilePatch, FolderAnswered, Node,
     NodeId, PermissionMode, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId,
-    Shell, SlashCommand, ToolKind, View, ViewId,
+    Shell, SlashCommand, ToolKind, ToolStop, View, ViewId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -56,6 +56,9 @@ pub enum Event {
         tool_use_id: String,
         content: String,
         is_error: bool,
+        /// The call's [`ToolCall::stopped`](crate::ToolCall).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stopped: Option<ToolStop>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         finished_at: Option<i64>,
         /// The call's [`ToolCall::files`](crate::ToolCall).

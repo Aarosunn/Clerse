@@ -979,6 +979,7 @@ mod tests {
                     input: serde_json::json!({"questions": []}),
                     result: Some("ok".into()),
                     is_error: false,
+                    stopped: None,
                     started_at: None,
                     finished_at: None,
                     permission: None,

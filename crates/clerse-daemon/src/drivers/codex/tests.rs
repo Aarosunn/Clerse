@@ -785,7 +785,7 @@ fn a_calls_end_in_words() {
         (Failed, None, "no", "no", true),
         (Failed, None, "", "failed", true),
         (Declined, None, "", "declined", true),
-        (Stopped, None, "so far", "stopped\nso far", true),
+        (Stopped, None, "so far", "so far", true),
         (
             Background,
             None,

@@ -92,8 +92,8 @@ fn ended(output: &str) -> bool {
             || line.contains("chars truncated\u{2026}")
             || says && ["...", "\u{2026}", "["].iter().any(|s| line.starts_with(s))
     };
-    // The daemon's words for a call of Codex that did not (`ToolEnd::result`).
-    !matches!(first, "stopped" | "still running in the background") && !output.lines().any(gap)
+    // The daemon's words for a command of Codex that did not (`ToolEnd::result`).
+    first != "still running in the background" && !output.lines().any(gap)
 }
 
 /// `text` without its terminal sequences (`ESC [ … letter`).
@@ -566,7 +566,10 @@ mod tests {
         none("yarn mocha", cut("a", "ing (3ms)\n  2 failing"));
         // Cargo has more summaries than the last lines show.
         none("cargo test 2>&1 | tail -4", ok.into());
-        none("cargo test", format!("stopped\n{ok}"));
+        none(
+            "cargo test",
+            format!("still running in the background\n{ok}"),
+        );
         // The tests passed, the command did not: its line keeps the reason.
         assert_eq!(read("cargo test && cargo clippy", ok, true), None);
     }

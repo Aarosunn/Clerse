@@ -120,6 +120,7 @@ pub(crate) fn end_tool(app: &App, node: &mut Node, tool: ToolEnd) {
         finished_at = Some(now.max(t.started_at.unwrap_or(now)));
         t.result = Some(tool.output.clone());
         t.is_error = tool.is_error;
+        t.stopped = tool.stopped;
         t.files = tool.files.clone();
         t.finished_at = finished_at;
     }
@@ -131,6 +132,7 @@ pub(crate) fn end_tool(app: &App, node: &mut Node, tool: ToolEnd) {
             tool_use_id: tool.id,
             content: tool.output,
             is_error: tool.is_error,
+            stopped: tool.stopped,
             finished_at,
             files: tool.files,
         },

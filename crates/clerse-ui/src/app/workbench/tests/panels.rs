@@ -28,6 +28,7 @@ fn ran(wb: &Entity<Workbench>, cx: &mut VisualTestContext, tools: &[(&str, serde
                 tool_use_id: id,
                 content: "ok".into(),
                 is_error: false,
+                stopped: None,
                 finished_at: None,
             })),
         );

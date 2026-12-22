@@ -412,11 +412,13 @@ impl Translator {
                 tool_use_id,
                 content,
                 is_error,
+                stopped,
                 files,
             } => out.events.push_back(DriverEvent::ToolEnd(ToolEnd {
                 output: kept_output(content, self.commands.remove(&tool_use_id)),
                 id: tool_use_id,
                 is_error,
+                stopped,
                 files: if is_error { vec![] } else { files },
             })),
             CliEvent::CanUseTool(a) => {

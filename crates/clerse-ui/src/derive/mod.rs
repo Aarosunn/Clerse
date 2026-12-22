@@ -14,7 +14,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use clerse_protocol::{
     AgentStatus, Author, Driver, EndReason, FIRST_ACCOUNT, FileChange, FilePatch, Node, NodeId,
     NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, ProjectId, Role, SectionLayout,
-    SectionTile, TaskStatus, ToolCall, ToolKind, WindowKind,
+    SectionTile, TaskStatus, ToolCall, ToolKind, ToolStop, WindowKind,
 };
 use serde_json::Value;
 
