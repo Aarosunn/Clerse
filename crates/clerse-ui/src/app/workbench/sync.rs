@@ -92,6 +92,7 @@ impl Workbench {
         self.close_after_clear(cx);
         // The chat's commands may have arrived (`chat.commands`, `chat_commands_updated`).
         self.slash_refresh();
+        let now_ms = self.now_ms();
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -199,7 +200,6 @@ impl Workbench {
             tiles_changed,
             held: self.win_hold.is_some() || l.ui.section_hold.is_some(),
         };
-        let now_ms = self.clock.elapsed().as_secs_f64() * 1e3;
         self.motion.arrived(&d.scene, arrival, now_ms, glide_ms);
         l.sections = d.sections;
         if let Some(c) = &mut self.carrying {
@@ -276,8 +276,7 @@ impl Workbench {
             .cursor
             .is_some_and(|(w, _)| !self.windows.contains_key(&w));
         // `/clear` cut these loose: what plays in the cleared window waits for their lines.
-        let now = clerse_theme::motion::now_ms();
-        self.cut_lines.retain(|_, until| *until > now);
+        self.cut_lines.retain(|_, until| *until > now_ms);
         let was = |id| {
             (self.scene.windows.iter())
                 .find(|w| w.id == id)
@@ -291,7 +290,7 @@ impl Workbench {
                 let i = l.model.index_of(w.id as NodeId)?;
                 l.model.nodes[i].content.detached_from
             });
-        let until = now + clerse_theme::motion::CLEAR_LINE.ms as f64;
+        let until = now_ms + clerse_theme::motion::CLEAR_LINE.ms as f64;
         self.cut_lines
             .extend(cut.map(|from| (from as WinId, until)));
         self.scene = scene;
@@ -594,9 +593,10 @@ impl Workbench {
             let branch_from =
                 crate::derive::branch_point(&self.scene.windows, &self.scene.links, id)
                     .map(|b| b.2);
-            let lines_until = self.cut_lines.get(&id).copied().unwrap_or(0.);
+            let until = self.cut_lines.get(&id).copied().unwrap_or(0.);
+            let lines_left = (until - self.now_ms()).max(0.) / 1e3;
             entity.update(cx, |t, cx| {
-                t.lines_until = lines_until;
+                t.lines_left = std::time::Duration::from_secs_f64(lines_left);
                 let mut changed = t.apply(v, selected, cursor);
                 let muted = selected && self.scene.views_lit;
                 if t.muted != muted {

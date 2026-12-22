@@ -154,7 +154,7 @@ pub struct Workbench {
     pub(crate) last: LastOffsets,
     pub(crate) routes: RouteCache,
     /// Windows just cleared that had open branches, and until when those branches' lines take
-    /// (`motion::now_ms`).
+    /// ([`Workbench::now_ms`]).
     pub(crate) cut_lines: HashMap<WinId, f64>,
     /// Unsent composer text per window. The input follows the composer from window to window;
     /// its text stays with the window it was typed in, whatever changed the scene.

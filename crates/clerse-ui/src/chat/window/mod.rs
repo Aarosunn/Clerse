@@ -345,14 +345,14 @@ pub struct ThreadWindow {
     pub(super) first_send_glide: u64,
     /// When the empty chat took a cleared thread's place (`now`'s clock): its box glides to the
     /// middle and its question comes in from then on (`hold`).
-    pub(crate) cleared: Option<f64>,
+    pub(super) cleared: Option<f64>,
     /// The body's bounds this frame, for where the box starts from.
     pub(super) body_at: Rc<Cell<Bounds<Pixels>>>,
-    /// Until when (`motion::now_ms`) the lines of branches just cut from this window take; set by
-    /// the workbench before it hands the window its empty thread.
-    pub lines_until: f64,
+    /// How long the lines of branches just cut from this window still take; set by the workbench
+    /// each time it hands the window its thread.
+    pub lines_left: std::time::Duration,
     /// When this branch was cut from its message (`now`'s clock).
-    pub(crate) cut: Option<f64>,
+    cut: Option<f64>,
     /// The `/` list as last drawn and when it stopped being wanted: it stays drawn while it
     /// folds away ([`SUGGEST_CLOSE_MS`](clerse_theme::tokens::SUGGEST_CLOSE_MS)).
     pub(super) suggest_ghost: Option<(crate::chat::slash::SuggestView, Option<std::time::Instant>)>,
@@ -401,6 +401,9 @@ pub struct ThreadWindow {
     /// fast the run is.
     #[cfg(test)]
     pub(crate) clock_skew: f64,
+    /// ... or hold it still at this second, so real time does not move it at all.
+    #[cfg(test)]
+    pub(crate) clock_held: Option<f64>,
     /// The mark at the thread's end (`chat::work`), and the clock's reading this frame.
     work: crate::chat::work::Work,
     now: f64,
@@ -603,7 +606,7 @@ impl ThreadWindow {
             first_send_glide: 0,
             cleared: None,
             body_at: Default::default(),
-            lines_until: 0.,
+            lines_left: Default::default(),
             cut: None,
             send_recoil: 0,
             suggest_ghost: None,
@@ -627,6 +630,8 @@ impl ThreadWindow {
             born: std::time::Instant::now(),
             #[cfg(test)]
             clock_skew: 0.,
+            #[cfg(test)]
+            clock_held: None,
             work: crate::chat::work::Work::Still,
             now: 0.,
         }
@@ -659,10 +664,10 @@ impl ThreadWindow {
     }
 
     /// Seconds on this window's clock (the reveal's and the mark's).
-    pub(crate) fn clock(&self) -> f64 {
+    fn clock(&self) -> f64 {
         let secs = self.born.elapsed().as_secs_f64();
         #[cfg(test)]
-        let secs = secs + self.clock_skew;
+        let secs = self.clock_held.unwrap_or(secs) + self.clock_skew;
         secs
     }
 

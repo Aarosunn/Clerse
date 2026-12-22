@@ -109,15 +109,14 @@ fn clear_moves_no_rect_when_the_answer_comes_first(cx: &mut TestAppContext) {
 
 fn moves_no_rect(cx: &mut TestAppContext, events: [Event; 3]) {
     let (wb, cx) = open_family(cx);
+    hold_time(&wb, cx);
     let before = stand(&wb, cx);
     assert_eq!(before.0.len(), 4, "chat, branch and two cards: {before:?}");
     for e in events {
         tell(&wb, cx, e.clone());
         assert_eq!(stand(&wb, cx), before, "after {e:?}");
     }
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(2));
-    advance_chats(&wb, cx, 1.);
+    later(&wb, cx, 2000);
     assert_eq!(stand(&wb, cx), before);
     wb.read_with(cx, |t, _| {
         assert_eq!(t.scene.selected, Some(1));
@@ -313,13 +312,27 @@ fn a_clear_closes_what_hangs_from_that_window_only_and_once(cx: &mut TestAppCont
     assert!(!btw(cx));
 }
 
-/// Moves the clocks of the windows on by `ms`, without a draw between.
-fn later(wb: &Entity<Workbench>, cx: &mut VisualTestContext, ms: f64) {
+/// From here on real time moves nothing that `/clear` plays by: the workbench's clock and the
+/// windows' stand still until [`later`]. (The holds' timers run on the test's executor.)
+fn hold_time(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update(cx, |t, cx| {
+        t.frozen_ms = Some(0.);
         for w in t.windows.values() {
-            w.update(cx, |w, _| w.clock_skew += ms / 1e3);
+            w.update(cx, |w, _| w.clock_held = Some(0.));
         }
     });
+}
+
+/// `ms` later on all three clocks, and a draw.
+fn later(wb: &Entity<Workbench>, cx: &mut VisualTestContext, ms: u64) {
+    wb.update(cx, |t, cx| {
+        t.frozen_ms = t.frozen_ms.map(|now| now + ms as f64);
+        for w in t.windows.values() {
+            w.update(cx, |w, _| w.clock_skew += ms as f64 / 1e3);
+        }
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(ms));
     draw(cx);
 }
 
@@ -349,45 +362,30 @@ fn plays_out(cx: &mut TestAppContext, [first, second]: [Event; 2]) {
     };
     assert_eq!(shown(cx), [true, false]);
     let foot = box_top(cx);
+    hold_time(&wb, cx);
     tell(&wb, cx, first);
     tell(&wb, cx, second);
-    // The windows' clocks run on real time too, and a draw can be slow: each moment is set just
-    // before it is looked at. The branch was cut 300 ms from now.
-    wb.update(cx, |t, cx| {
-        for until in t.cut_lines.values_mut() {
-            *until = clerse_theme::motion::now_ms() + 700.;
-        }
-        t.windows[&3].update(cx, |w, _| w.cut = w.cut.map(|_| w.clock() + 0.3));
-        t.live_mut().unwrap().dirty = true;
-    });
     if clerse_theme::motion::disabled() {
         assert_eq!((shown(cx), title(cx)), ([false, true], None));
         assert!(held(cx).is_empty());
         let middle = box_top(cx);
-        later(&wb, cx, 1000.);
+        later(&wb, cx, 1000);
         assert_eq!(box_top(cx), middle);
         return;
     }
     let old = held(cx)[&1].clone();
     assert_ne!(old.as_ref(), "New chat");
-    // The messages are gone after 260 ms; the thread is still the old one.
-    let clock = |cx: &mut VisualTestContext, ms| {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(ms));
-        cx.run_until_parked();
-    };
-    clock(cx, 300);
-    later(&wb, cx, 300.);
-    assert_eq!(title(cx), Some((Some(old), 0.)));
+    // The messages are gone after 278 ms; the thread is still the old one, to the last ms.
+    later(&wb, cx, 300);
+    assert_eq!(title(cx), Some((Some(old.clone()), 0.)));
     assert_eq!(shown(cx), [true, false], "the label goes last");
-    clock(cx, 2000);
+    later(&wb, cx, 399);
+    assert_eq!(title(cx), Some((Some(old), 0.)));
+    later(&wb, cx, 1);
     assert!(held(cx).is_empty(), "the empty chat is there");
-    wb.update(cx, |t, cx| {
-        t.windows[&1].update(cx, |w, _| w.cleared = w.cleared.map(|_| w.clock()))
-    });
-    assert!(matches!(title(cx), Some((None, o)) if o < 1.));
-    later(&wb, cx, 1000.);
+    assert_eq!(title(cx), Some((None, 0.)));
     assert_eq!(shown(cx), [false, true]);
+    later(&wb, cx, 600);
     assert_eq!(title(cx), None);
     let middle = box_top(cx);
     assert!(middle < foot - 100., "from {foot} to {middle}");
@@ -400,14 +398,15 @@ fn a_clear_without_an_open_branch_is_as_long_as_its_messages(cx: &mut TestAppCon
         return;
     }
     let (wb, cx) = open_family(cx);
+    hold_time(&wb, cx);
     tell(&wb, cx, cut(3, false, 1));
     wb.update(cx, |t, _| t.cut_lines.clear());
     tell(&wb, cx, cleared(1));
     let holds =
         |cx: &mut VisualTestContext| wb.read_with(cx, |t, cx| t.windows[&1].read(cx).in_hold());
     assert!(holds(cx));
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(18 + 260));
-    cx.run_until_parked();
+    later(&wb, cx, 18 + 259);
+    assert!(holds(cx));
+    later(&wb, cx, 1);
     assert!(!holds(cx));
 }

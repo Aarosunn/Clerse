@@ -98,7 +98,7 @@ impl ThreadWindow {
     /// Take the thread `new` in place of the current one, or hold the current one while the
     /// change plays. True when what shows changed.
     pub(super) fn show_win(&mut self, new: &Win) -> bool {
-        let lines = self.lines_left();
+        let lines = self.lines_left;
         let now = self.clock();
         self.note_cut(new);
         if let Some(h) = &mut self.hold {
@@ -186,14 +186,9 @@ impl ThreadWindow {
     fn hold_length(&self, c: Change) -> Duration {
         let own = length(c, self.win_items().len());
         match c {
-            Change::Clear => own.max(self.lines_left()),
+            Change::Clear => own.max(self.lines_left),
             Change::Fold => own,
         }
-    }
-
-    /// How long the lines of the branches just cut from here still take.
-    fn lines_left(&self) -> Duration {
-        Duration::from_secs_f64((self.lines_until - motion::now_ms()).max(0.) / 1e3)
     }
 
     /// A branch that is cut loose from its message in `new` gives up its label in steps.
@@ -452,9 +447,11 @@ mod tests {
 
     #[test]
     fn a_clear_lasts_to_the_last_messages_fade_and_a_fold_220_ms() {
+        // With motion off nothing plays, so nothing is waited for.
+        let ms = |ms| Duration::from_millis(if motion::disabled() { 0 } else { ms });
         // Ten messages: the stagger stops at the eighth, 144 ms in, then its 260 ms fade.
-        assert_eq!(length(Change::Clear, 10), Duration::from_millis(144 + 260));
-        assert_eq!(length(Change::Clear, 1), Duration::from_millis(260));
-        assert_eq!(length(Change::Fold, 3), Duration::from_millis(220));
+        assert_eq!(length(Change::Clear, 10), ms(144 + 260));
+        assert_eq!(length(Change::Clear, 1), ms(260));
+        assert_eq!(length(Change::Fold, 3), ms(220));
     }
 }
