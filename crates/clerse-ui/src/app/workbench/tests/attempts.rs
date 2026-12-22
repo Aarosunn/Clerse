@@ -240,6 +240,52 @@ fn the_edit_forms_buttons_cancel_and_save(cx: &mut TestAppContext) {
     );
 }
 
+/// One turn per window: while its answer runs nothing replaces a message of it. A changed text
+/// stays in its editor to be saved later; an unchanged one just closes.
+#[gpui::test]
+fn while_the_window_answers_retry_and_save_wait_and_the_editor_stays(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let set = |cx: &mut VisualTestContext, status| {
+        wb.update(cx, |t, cx| {
+            let l = t.live_mut().unwrap();
+            l.model.nodes[1].status = status;
+            l.dirty = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    let said = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone())
+    };
+    set(cx, clerse_protocol::NodeStatus::Streaming);
+    let (w, i) = hover(&wb, cx, 1);
+    click_on(cx, sel(format!("retry-{w}-{i}")));
+    assert_eq!(
+        said(cx),
+        "one turn at a time: retry once this answer finishes"
+    );
+    hover(&wb, cx, 1);
+    click_on(cx, sel(format!("edit-{w}-{i}")));
+    cx.simulate_input(" now");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        said(cx),
+        "one turn at a time: save once this answer finishes"
+    );
+    assert!(editing(&wb, cx));
+    assert!(sent(&wb, cx).is_empty());
+    set(cx, clerse_protocol::NodeStatus::Done);
+    cx.simulate_keystrokes("enter");
+    assert!(!editing(&wb, cx));
+    assert_eq!(
+        sent(&wb, cx),
+        [Call::TurnResend {
+            node_id: 1,
+            prompt: Some("Make the timeout configurable now".into())
+        }]
+    );
+}
+
 #[gpui::test]
 fn an_attempt_that_is_replaced_while_it_is_edited_closes_its_editor(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);

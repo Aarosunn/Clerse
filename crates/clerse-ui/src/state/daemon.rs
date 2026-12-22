@@ -74,7 +74,11 @@ impl Model {
     /// [`Undo::tokens_for`]: crate::undo::Undo::tokens_for
     pub fn batch_tokens(&mut self, calls: &[Call]) -> Vec<Option<Token>> {
         // Turns on their way until answered or failed (`turn_answered`).
-        self.turns_out.extend(calls.iter().filter_map(turn_from));
+        for c in calls {
+            let Some(from) = turn_from(c) else { continue };
+            let stood = matches!(c, Call::TurnResend { .. }).then(|| self.standing(from));
+            self.turns_out.push(TurnOut { from, stood });
+        }
         let (tokens, left) = self.undo.tokens_for(calls);
         for t in left {
             self.undo.skipped(t);
@@ -83,17 +87,15 @@ impl Model {
     }
 
     /// A turn call is answered, refused, or will never be: it is no longer on its way.
-    fn turn_answered(&mut self, call: &Call) {
-        if let Some(n) = turn_from(call)
-            && let Some(i) = self.turns_out.iter().position(|&o| o == n)
-        {
-            self.turns_out.remove(i);
-        }
+    fn turn_answered(&mut self, call: &Call) -> Option<TurnOut> {
+        let from = turn_from(call)?;
+        let i = self.turns_out.iter().position(|o| o.from == from)?;
+        Some(self.turns_out.remove(i))
     }
 
     /// A `turn.send` / `turn.resend` written and not answered yet goes from a node `hit` takes.
     pub(crate) fn turn_out_from(&self, hit: impl Fn(NodeId) -> bool) -> bool {
-        self.turns_out.iter().any(|&n| hit(n))
+        self.turns_out.iter().any(|o| hit(o.from))
     }
 
     /// The connection wrote a call as request `req`: the undo entry its `token` carries is
@@ -281,7 +283,7 @@ impl Model {
         result: Result<Value, RpcError>,
         carried: Option<crate::undo::Carried>,
     ) -> Vec<Call> {
-        self.turn_answered(call);
+        let turn = self.turn_answered(call);
         // An undo or redo the daemon refused left the stack (no half state); one whose target
         // is already gone (`not_found`) says so (UX page `UNDO.run`).
         // A refused action left it too: it did not happen, so `u` must not take it back.
@@ -615,33 +617,42 @@ impl Model {
                 }
                 calls
             }
-            Call::BranchDock { .. } | Call::TurnRestore { .. } => {
+            Call::BranchDock { .. } => {
                 if let Some(node) = parse::<Node>(value) {
                     self.upsert(node);
                 }
                 vec![]
             }
-            Call::TurnSend { .. } | Call::TurnResend { .. } => {
-                if let Some(t) = parse::<TurnStarted>(value)
-                    && Some(t.user_node.project_id) == self.project
+            Call::TurnRestore { .. } => {
+                if let Some(node) = parse::<Node>(value)
+                    && Some(node.project_id) == self.project
                 {
+                    let id = node.id;
+                    self.upsert(node);
+                    self.set_standing(id);
+                    // The daemon takes no send from the attempt that left: go on at the end of
+                    // the line that is back.
+                    if let Some(s) = self.live_selected()
+                        && self.same_window(s, id)
+                    {
+                        self.select(self.line_of(id).map(|l| l.tip));
+                    }
+                }
+                vec![]
+            }
+            Call::TurnSend { .. } | Call::TurnResend { .. } => {
+                let Some(t) = parse::<TurnStarted>(value) else {
+                    return vec![];
+                };
+                if let Call::TurnResend { node_id, prompt } = call {
+                    let old = turn.and_then(|t| t.stood).unwrap_or(*node_id);
+                    self.replaced_turn(&t.user_node, old, prompt.is_some());
+                }
+                if Some(t.user_node.project_id) == self.project {
                     let id = t.assistant_node.id;
-                    // Where the turn continues from: a resend's is the re-asked message's parent,
-                    // or that message itself when it is a chat's first (a root has no parent).
-                    let u = &t.user_node;
-                    let from = u.parent_id.or(u.content.resend_of).unwrap_or(u.id);
                     self.upsert(t.user_node);
                     self.upsert(t.assistant_node);
-                    // Follow the reply only from the window it was sent from: a held message the
-                    // queue sent for another chat must not move the user (review-p4 high 2).
-                    let here = self
-                        .live_selected()
-                        .is_none_or(|s| self.on_one_chain(s, from));
-                    if here {
-                        self.follow_turn(id);
-                        self.status = "streaming…".into();
-                        self.scope_status(id);
-                    }
+                    self.turn_started(id);
                 }
                 vec![]
             }
@@ -764,17 +775,11 @@ impl Model {
                         && self.index_of(id).is_none()
                         && self.mode == Mode::Normal;
                     self.upsert(node);
-                    // Or nothing selected (an empty project filled from elsewhere): land on it.
                     if starts {
-                        self.follow_turn(id);
+                        self.turn_started(id);
                     } else if self.selected.is_none() {
+                        // An empty project filled from elsewhere: land on it.
                         self.select(Some(id));
-                    }
-                    // Started elsewhere (the socket, another client): say so as a local send
-                    // does, not the last turn's "turn done".
-                    if starts {
-                        self.status = "streaming…".into();
-                        self.scope_status(id);
                     }
                 }
             }

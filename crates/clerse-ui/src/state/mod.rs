@@ -361,9 +361,9 @@ pub struct Model {
     /// Editing a sent user message: the next send is `turn.resend` of it, not a continuation.
     /// Dropped when the editor closes (back to Normal).
     pub resend: Option<NodeId>,
-    /// The node each `turn.send` / `turn.resend` written to the daemon and not answered yet goes
-    /// from (its `node_id`): the turn has no node of its own to see until the answer comes.
-    turns_out: Vec<NodeId>,
+    /// Each `turn.send` / `turn.resend` written to the daemon and not answered yet: the turn has no
+    /// node of its own to see until the answer comes.
+    turns_out: Vec<TurnOut>,
     cwd: String,
     /// For expanding `~` in the add-project path.
     pub home: Option<String>,
@@ -772,6 +772,15 @@ impl Model {
         self.view = View::Menu;
         self.menu.opened();
     }
+}
+
+/// A turn call on its way ([`Model::batch_tokens`]).
+#[derive(Debug, Clone, Copy)]
+struct TurnOut {
+    /// The node it goes from (its `node_id`).
+    from: NodeId,
+    /// A `turn.resend`: the attempt that stood in the message's place when it was written.
+    stood: Option<NodeId>,
 }
 
 pub use answer::{Left, leaves_question};

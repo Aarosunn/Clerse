@@ -114,10 +114,9 @@ impl Model {
             self.enter_mode(Mode::Normal);
             return vec![Call::TurnResend { node_id, prompt }];
         }
-        // The daemon only continues from an assistant node or fills a draft.
         let target = self.live_selected().map(|id| self.send_target(id));
         if let Some(None) = target {
-            self.status = "this prompt has no reply yet — select its reply, or b to branch".into();
+            self.status = "the last message has no reply yet: retry it first".into();
             return vec![];
         }
         let prompt = self.prompt.take();
@@ -149,18 +148,57 @@ impl Model {
         }
     }
 
-    /// Where a prompt typed on `id` goes: drafts and assistant nodes take it
-    /// directly; an answered user node continues from its newest reply, if any.
+    /// Where a prompt typed while `id` is selected goes: the end of its window's line, whichever
+    /// message of it that is. Sent from an older reply it would make a branch, and only the
+    /// user's own branch actions do that. The daemon goes on from a reply or fills a draft.
     pub(super) fn send_target(&self, id: NodeId) -> Option<NodeId> {
-        let node = self.nodes.iter().find(|n| n.id == id)?;
-        if node.role == Role::Assistant || node.status == NodeStatus::Draft {
-            return Some(id);
-        }
-        self.nodes
-            .iter()
-            .filter(|n| n.parent_id == Some(id) && n.role == Role::Assistant)
+        let tip = self.line_of(id)?.tip;
+        let node = &self.nodes[self.index_of(tip)?];
+        (node.role == Role::Assistant || node.status == NodeStatus::Draft).then_some(tip)
+    }
+
+    /// The attempt that stands in the place of sent message `id`; `id` when none is loaded.
+    pub(super) fn standing(&self, id: NodeId) -> NodeId {
+        self.attempts(id)
+            .filter(|n| !n.content.replaced)
             .map(|n| n.id)
             .max()
+            .unwrap_or(id)
+    }
+
+    /// Every attempt at the message `id` is an attempt at.
+    fn attempts(&self, id: NodeId) -> impl Iterator<Item = &Node> {
+        let first = self.first_attempt(id);
+        (self.nodes.iter()).filter(move |n| n.content.resend_of.unwrap_or(n.id) == first)
+    }
+
+    fn first_attempt(&self, id: NodeId) -> NodeId {
+        let n = self.index_of(id).map(|i| &self.nodes[i]);
+        n.and_then(|n| n.content.resend_of).unwrap_or(id)
+    }
+
+    /// Attempt `id` stands in its message's place now, the others do not.
+    pub(super) fn set_standing(&mut self, id: NodeId) {
+        let first = self.first_attempt(id);
+        for n in &mut self.nodes {
+            if n.content.resend_of.unwrap_or(n.id) == first {
+                n.content.replaced = n.id != id;
+            }
+        }
+    }
+
+    /// The daemon put `new` in the place of attempt `old`: one undo step of `new`'s canvas,
+    /// wherever the user is by now. Undo and redo choose which one stands; nothing runs again.
+    pub(super) fn replaced_turn(&mut self, new: &Node, old: NodeId, edited: bool) {
+        let label = if edited {
+            "edit a message"
+        } else {
+            "retry a message"
+        };
+        let stand = |node_id| vec![Call::TurnRestore { node_id }];
+        let entry = Entry::new(label, stand(old), stand(new.id));
+        // It is done already: nothing goes out for it.
+        (self.undo).push_doing(Surface::Canvas(new.project_id), entry, &[]);
     }
 
     /// Retry: ask the sent user message `user_node` again, unchanged; the new turn takes its place.

@@ -71,14 +71,16 @@ fn enter_inserts_esc_returns_to_normal() {
 }
 
 #[test]
-fn insert_enter_sends_prompt_to_selected_node() {
+fn insert_enter_sends_prompt_to_the_selected_windows_end() {
     let mut m = model();
-    press(&mut m, &["k", "k", "enter"]); // 2: an assistant node
+    m.upsert(node(5, Some(4), Role::Assistant));
+    m.select(Some(5));
+    press(&mut m, &["enter"]);
     let calls = m.submit("hi");
     assert_eq!(
         calls,
         vec![Call::TurnSend {
-            node_id: 2,
+            node_id: 5,
             prompt: "hi".into(),
             options: Default::default(),
             attachments: vec![],
@@ -90,21 +92,25 @@ fn insert_enter_sends_prompt_to_selected_node() {
 }
 
 #[test]
-fn answered_user_node_sends_from_its_reply_or_refuses() {
+fn an_answered_message_sends_from_its_reply_or_refuses() {
     let mut m = model();
-    press(&mut m, &["g", "g", "enter"]); // 1: user node whose reply is 2
+    m.upsert(node(5, Some(3), Role::Assistant));
+    m.select(Some(3)); // a message whose reply is 5
+    press(&mut m, &["enter"]);
     let calls = m.submit("x");
     assert_eq!(
         calls,
         vec![Call::TurnSend {
-            node_id: 2,
+            node_id: 5,
             prompt: "x".into(),
             options: Default::default(),
             attachments: vec![],
         }]
     );
-    // Escape: the text box kept the keys. 4: user node without a reply.
-    press(&mut m, &["escape", "G", "enter"]);
+    // Escape: the text box kept the keys. 4: a message without a reply.
+    press(&mut m, &["escape"]);
+    m.select(Some(4));
+    press(&mut m, &["enter"]);
     let calls = m.submit("y");
     assert!(calls.is_empty());
     assert_eq!(m.mode, Mode::Insert);
@@ -179,7 +185,9 @@ fn whitespace_prompt_is_rejected_with_a_message() {
 #[test]
 fn busy_turn_send_gives_the_prompt_back() {
     let mut m = model();
-    press(&mut m, &["k", "k", "enter"]);
+    m.upsert(node(5, Some(4), Role::Assistant));
+    m.select(Some(5));
+    press(&mut m, &["enter"]);
     let calls = m.submit("x");
     m.on_response(
         &calls[0],
@@ -221,14 +229,16 @@ fn prompt_in_empty_project_creates_a_root_then_sends() {
 #[test]
 fn turn_started_selects_the_assistant_node() {
     let mut m = model();
-    press(&mut m, &["k", "k", "enter"]);
+    m.upsert(node(5, Some(4), Role::Assistant));
+    m.select(Some(5));
+    press(&mut m, &["enter"]);
     let calls = m.submit("x");
-    let mut a = node(6, Some(5), Role::Assistant);
+    let mut a = node(7, Some(6), Role::Assistant);
     a.status = NodeStatus::Streaming;
-    let started = json!({"user_node": node(5, Some(2), Role::User), "assistant_node": a});
+    let started = json!({"user_node": node(6, Some(5), Role::User), "assistant_node": a});
     m.on_response(&calls[0], Ok(started));
-    assert_eq!(m.selected, Some(6));
-    assert_eq!(ids(&m), vec![1, 2, 3, 4, 5, 6]);
+    assert_eq!(m.selected, Some(7));
+    assert_eq!(ids(&m), vec![1, 2, 3, 4, 5, 6, 7]);
 }
 
 /// review-p4 high 2: a held message the queue sends for chat A must not pull the user out of

@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn chips_ride_the_next_send_and_come_back_when_it_fails() {
     let mut m = model();
+    m.upsert(node(5, Some(3), Role::Assistant));
     m.select(Some(2));
     m.attach(att("a.rs"));
     m.attach(att("b.rs"));
@@ -523,6 +524,30 @@ fn an_unsent_draft_does_not_take_the_main_chats_next_slot() {
     nodes.push(node(6, Some(2), Role::User));
     assert_eq!(chain(&nodes, 1), vec![1, 2, 4, 5]);
     assert_eq!(chain(&nodes, 6), vec![6]);
+}
+
+/// Only the user's own branch actions make a branch: with an older message selected, the text goes
+/// to the end of the line that message is in, never to it.
+#[test]
+fn a_send_goes_to_the_windows_tip() {
+    let mut m = model();
+    let nodes = vec![
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        node(3, Some(2), Role::User),
+        node(4, Some(3), Role::Assistant),
+        heads_branch(node(5, Some(2), Role::User)),
+        node(6, Some(5), Role::Assistant),
+    ];
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    for (selected, goes_to) in [(1, 4), (2, 4), (3, 4), (4, 4), (5, 6), (6, 6)] {
+        m.select(Some(selected));
+        let calls = m.submit("next");
+        assert!(
+            matches!(calls[..], [Call::TurnSend { node_id, .. }] if node_id == goes_to),
+            "from {selected}: {calls:?}"
+        );
+    }
 }
 
 #[test]

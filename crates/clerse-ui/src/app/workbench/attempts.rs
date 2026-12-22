@@ -35,12 +35,32 @@ impl MsgEdit {
 }
 
 impl Workbench {
+    /// The turn of window `win` runs, so nothing can replace a message of it: the status line says
+    /// what to do then (`after`: "retry", "save").
+    fn one_turn_at_a_time(&mut self, win: WinId, after: &str, cx: &mut Context<Self>) -> bool {
+        let runs = self.running_reply(win).is_some();
+        if runs && let Some(l) = self.live_mut() {
+            l.model.status = format!("one turn at a time: {after} once this answer finishes");
+            l.dirty = true;
+            cx.notify();
+        }
+        runs
+    }
+
     /// The retry button under message `item` of `win`: ask it again, unchanged.
     pub(crate) fn retry_message(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
-        let Source::Live(l) = &mut self.source else {
+        let node = |l: &Live| l.node_of_item.get(&(win, item)).copied();
+        if let Some(node) = self.live_ref().and_then(node) {
+            self.retry_node(win, node, cx);
+        }
+    }
+
+    /// Ask message `node` of `win` again, unchanged.
+    pub(super) fn retry_node(&mut self, win: WinId, node: NodeId, cx: &mut Context<Self>) {
+        if self.one_turn_at_a_time(win, "retry", cx) {
             return;
-        };
-        let Some(&node) = l.node_of_item.get(&(win, item)) else {
+        }
+        let Source::Live(l) = &mut self.source else {
             return;
         };
         let calls = l.model.retry(node);
@@ -152,17 +172,28 @@ impl Workbench {
     }
 
     /// Close the message editor. Save of changed text sends it in the message's place, Send of a
-    /// branch's text in a branch beside it; Cancel, or Save/Send of unchanged or empty text, sends nothing.
+    /// branch's text in a branch beside it; Cancel, or Save/Send of unchanged or empty text, sends
+    /// nothing. While the window's turn runs a changed text cannot be saved: the editor stays open.
     pub(crate) fn finish_msg_edit(
         &mut self,
         end: EditEnd,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(edit) = self.msg_edit.take() else {
+        let Some(edit) = &self.msg_edit else {
             return;
         };
         let typed = edit.editor.read(cx).text().trim().to_string();
+        let replaces = edit.mode == EditMode::Ask
+            && end == EditEnd::Save
+            && !typed.is_empty()
+            && typed != edit.old.trim();
+        if replaces && self.one_turn_at_a_time(edit.win, "save", cx) {
+            return;
+        }
+        let Some(edit) = self.msg_edit.take() else {
+            return;
+        };
         if let Some(l) = self.live_mut() {
             match edit.mode {
                 EditMode::BranchNew => {
@@ -174,7 +205,7 @@ impl Workbench {
                     }
                 }
                 EditMode::Ask => {
-                    if end == EditEnd::Save && !typed.is_empty() && typed != edit.old.trim() {
+                    if replaces {
                         let calls = l.model.resend_edited(edit.node, &typed);
                         l.send_all(calls);
                     } else {

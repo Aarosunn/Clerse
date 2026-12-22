@@ -649,9 +649,10 @@ impl Workbench {
                 .iter()
                 .find(|n| n.id == node)
                 .and_then(|n| n.parent_id);
-            let calls = prompt.map(|p| l.model.retry(p)).unwrap_or_default();
-            l.send_all(calls);
-            return cx.notify();
+            if let Some(prompt) = prompt {
+                self.retry_node(win, prompt, cx);
+            }
+            return;
         }
         // A finished group opens its panel (reads, searches) or its diffs (edits), M32; a group
         // still running shows its rows in place and has nothing to open.
