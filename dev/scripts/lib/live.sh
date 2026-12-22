@@ -325,6 +325,9 @@ live_add_project() {
 # live_send <text>: focuses the composer (Enter), types the text (single quotes keep its spaces: `keys` hands
 # its words to a shell) and sends it with Enter. The text must hold no single quote.
 live_send() { live_focus_composer && keys "'$1'" -k Return; }
+# live_send_leave <text>: the same, then Escape at once: the composer keeps the keyboard after a send, and what follows
+# here are keys for the canvas or a card. At once, because an Escape after the card came would be dropped for a while.
+live_send_leave() { live_focus_composer && keys "'$1'" -k Return -k Escape; }
 # live_focus_composer: the selected chat's composer has the keys: Enter gives them to it, unless it has them already.
 live_focus_composer() {
   wait_ui 'any(.windows[]; .selected)' || return
@@ -336,7 +339,11 @@ live_typing='.typing != null and .typing == ([.windows[] | select(.selected) | .
 # live_answer_card <key> [window]: answer the permission card that waits, by its key. For 0.6 s after a request appears
 # the app drops keys on purpose (state::MODAL_GRACE_MS: nobody answers a card they have not seen).
 live_answer_card() { live_card_takes_keys "${2:-}" && keys "$1"; }
-live_card_takes_keys() { wait_for "${1:+$1/}perm-card" && sleep 0.7; }
+# A dropped key starts the 0.6 s again. A composer that has the keyboard is left first: there the key would be text.
+live_card_takes_keys() {
+  wait_for "${1:+$1/}perm-card" && sleep 0.7 || return
+  ui_is '.typing == null' || { keys -k Escape && wait_ui '.typing == null'; }
+}
 
 # live_park: the pointer to the page margin where nothing hovers.
 live_park() { pointer_move 4 500; }

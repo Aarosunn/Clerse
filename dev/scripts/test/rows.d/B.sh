@@ -563,14 +563,14 @@ row_S12() { # ctrl h / ctrl l: the sidebar and the list take the keys
 row_S17() { # click selects, click again opens the canvas
   b_hw || return 1
   local a b
-  click_on ws-row-1; sleep 1 # the first row may be the selected one already: then one click opens it
-  hub_up || { fail "a click on the second row left the Hub"; return 1; }
+  wait_rest ws-row-1 || { fail "the Hub lists no second canvas"; return 1; }
+  keys -k k -k k -k k -k k; sleep 0.5 # the first row is lit: a click on a lit row opens it
   a=$(snap s17-a)
-  click_on ws-row-0; sleep 1
+  click_on ws-row-1; sleep 1
   b=$(snap s17-b)
   [ "$(ae "$a" "$b")" -gt 200 ] || { fail "the first click changed nothing ($(ae "$a" "$b") px)"; return 1; }
   hub_up || { fail "the first click already left the Hub"; return 1; }
-  click_on ws-row-0; sleep 1.5
+  click_on ws-row-1; sleep 1.5
   live_still
   hub_up && { fail "the second click left the Hub up"; return 1; }
   screen_has "canvas-" "500x50+573+12" || { fail "no canvas crumb after the second click: $(screen_text 500x50+573+12)"; return 1; }

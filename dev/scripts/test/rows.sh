@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Row-by-row functional pass of the real app against dev/scripts/test/rows.d/rows.txt (the 204 behaviour rows,
+# Row-by-row functional pass of the real app against dev/scripts/test/rows.d/rows.txt (the 205 behaviour rows,
 # one `id<TAB>behaviour` per line).
 #
 #   dev/scripts/test/rows.sh <out-dir> [--real] [row-id ...]
@@ -87,6 +87,7 @@ row() {
   else
     sleep 0.3
     row_take_shot "$shot"
+    cp "$CLERSE_UI_MAP" "$live_out/rows/$id.map.json" 2>/dev/null # the names there were
     record "$id" FAIL "${row_msg:-check failed}" "$shot"
   fi
   keys -k Escape -s 200 2>/dev/null # leave any popup the step left open
@@ -196,9 +197,9 @@ turn_done() {
   done
   fail "a turn did not finish in $((n / 2)) s"; return 1
 }
-# prompt <text>: the focused composer sends it; waits for the user node and (fake) its card; leaves the card.
+# prompt <text>: the composer sends it and is left; waits for the user node and (fake) its card; leaves the card.
 prompt() {
-  live_send "$1"
+  live_send_leave "$1"
   until_ok 10 user_is "$1" || { fail "the message \"$1\" was not stored; nodes: $(nodes)"; return 1; }
 }
 
@@ -260,9 +261,32 @@ stopped() { # <what was used>: no turn streams; else cancel it so the next rows 
   fail "$1 did not stop a turn that waits on a permission card (daemon turn.cancel does)"
   return 1
 }
+s_M73() { # what one types never answers a card: neither right after a send, nor after an Enter pressed as the card appears
+  local text="yes and any day" tip
+  live_send card-one && until_ok 10 user_is card-one || { fail "the first message was not sent"; return 1; }
+  wait_for perm-card && sleep 0.9 # past the 0.6 s in which the app drops keys
+  keys "'$text'"
+  typed_not_answered "typing on after a send" || return 1
+  answer n || return 1
+  until_ok 15 streaming_is0; sleep 0.5
+  # The canvas has the keys; the turn starts over the socket, so nothing but the card changes what they do.
+  tip=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "assistant")] | last | .id')
+  q turn.send "{\"node_id\":$tip,\"prompt\":\"card-two\"}" >/dev/null
+  wait_for perm-card || { fail "no second card"; return 1; }
+  keys -k Return -d 90 "'$text'" # 11 keys a second: Enter within the 0.6 s, the rest runs past it
+  typed_not_answered "Enter as the card appeared, then the text" || return 1
+  answer n || return 1
+  row_msg="the card stayed unanswered and \"$text\" stood in the box: after a send, and after an Enter in the card's first moment"
+}
+typed_not_answered() { # <how>: the card still waits and the whole text is in the composer, which is emptied
+  sleep 1
+  pending_is 1 || { fail "$1: the text answered the card (claude got: $(grep -ao '"behavior":"[a-z]*"' "$FAKE_CLAUDE_LOG" | tail -n 1))"; return 1; }
+  reads "$(cw)/composer-box" "$text" || { fail "$1: the composer reads: ${ui_read:-}"; return 1; }
+  keys -M ctrl a -m ctrl -k BackSpace
+}
 s_M70() { # Enter while busy queues; the queued text goes out when the turn ends
   prompt "$p_third" || return 1
-  until_ok 15 pending_is 1 && live_card_takes_keys || { fail "no card"; return 1; } # until then Enter would be dropped too
+  until_ok 15 pending_is 1 && live_card_takes_keys || { fail "no card"; return 1; }
   compose || return 1; keys queued-one -k Return
   sleep 1
   user_is queued-one && { fail "the queued text was sent while the turn ran"; return 1; }
@@ -589,6 +613,7 @@ row M33 s_M33
 row M34 s_M34
 row M69 s_M69
 row M70 s_M70
+row M73 s_M73
 row M67 s_M67
 row M68 s_M68
 row M66 s_M66

@@ -132,6 +132,7 @@ M69	Send button becomes Stop while busy; ctrl+c stops (not with a selection); Es
 M70	Enter while busy adds to a Queue tray (edit, x; later sends append; 3 shown "+N more"); sent at turn end with a 380 ms slide; stop or failure puts text back; Up in empty box edits.
 M71	Unsent drafts are kept per chat.
 M72	/clear: messages fade and lift 260 ms (18 ms stagger), lines retract 700 ms, composer moves 600 ms.
+M73	Typed text never answers a permission card: the composer keeps the keyboard after a send, and an Enter in the card's first 0.6 s goes to the composer.
 V1	Each View is its own card holding one item; same kind+title reuses; a newer edit of a file replaces its diff.
 V2	One Views window per chat, a section column, header "name · n" with + and fold.
 V3	Cards tile inside the Views window (min 170x120, gap 8; a new card splits the largest along its longer side, side by side if w >= h*1.15).
