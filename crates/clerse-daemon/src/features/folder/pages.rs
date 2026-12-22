@@ -3,6 +3,7 @@
 //! run when they are opened. Only these count, and of each only what does that ([`acts`]).
 
 use std::collections::{HashSet, VecDeque};
+use std::ffi::OsString;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -86,7 +87,8 @@ impl Shelf {
     /// Level by level, so that what lies deep never keeps out what lies in front.
     fn fill(&mut self, folder: &Path, up: &Path, top: &Path, skills: bool) {
         let mut left = MAX_LOOKED_AT;
-        let mut seen = HashSet::new(); // a link can lead back
+        // A link can lead back. The same folder counts again where its files mean something else.
+        let mut seen = HashSet::new();
         let mut next = VecDeque::from([(top.to_owned(), None::<PathBuf>)]);
         while let Some((dir, plugin)) = next.pop_front() {
             let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -111,7 +113,8 @@ impl Shelf {
                     Err(_) => continue,
                 };
                 if is_dir {
-                    if (path.canonicalize()).is_ok_and(|real| seen.insert(real)) {
+                    let part = plugin.as_ref().map(|p| (p.clone(), part_of(p, &path)));
+                    if (path.canonicalize()).is_ok_and(|real| seen.insert((real, part))) {
                         next.push_back((path, plugin.clone()));
                     }
                     continue;
@@ -140,13 +143,18 @@ fn is_page(path: &Path, skills: bool) -> bool {
     }
 }
 
+/// The first name in `path` below the plugin's folder: with it goes what a file there means.
+fn part_of(plugin: &Path, path: &Path) -> Option<OsString> {
+    let inside = path.strip_prefix(plugin).ok()?;
+    Some(inside.iter().next()?.to_owned())
+}
+
 /// The files that say what the plugin does; it is loaded when the CLI starts.
 fn kind_in_plugin(plugin: &Path, path: &Path) -> Option<Kind> {
     if is_page(path, false) {
         return Some(Kind::Page);
     }
-    let inside = path.strip_prefix(plugin).unwrap_or(path);
-    let first = inside.iter().next()?.to_str()?;
+    let part = part_of(plugin, path)?;
     let says = [
         ".claude-plugin",
         "hooks",
@@ -155,8 +163,8 @@ fn kind_in_plugin(plugin: &Path, path: &Path) -> Option<Kind> {
         ".lsp.json",
         "settings.json",
     ];
-    match path.extension().is_some_and(|e| e == "json") && says.contains(&first) {
-        true if inside == Path::new("hooks/hooks.json") => Some(Kind::Settings),
+    match path.extension().is_some_and(|e| e == "json") && says.contains(&part.to_str()?) {
+        true if path == plugin.join("hooks/hooks.json") => Some(Kind::Settings),
         true => Some(Kind::Plugin),
         false => None,
     }

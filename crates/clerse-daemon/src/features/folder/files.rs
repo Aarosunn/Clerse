@@ -917,6 +917,25 @@ mod tests {
         assert_eq!(look.named, [at("bin/tool"), at("conf/servers.json")]);
     }
 
+    /// git carries links. The same folder says nothing outside the plugin, or in another place in it.
+    #[test]
+    fn a_plugins_hooks_count_behind_a_link_to_a_folder_seen_before() {
+        for to in ["../a", "a"] {
+            let (_dir, d) = dir();
+            let at = |file: &str| format!(".claude/skills/p/{file}");
+            write(&d, &at(".claude-plugin/plugin.json"), "{}");
+            for a in [".claude/skills/a/hooks.json", &at("a/hooks.json")] {
+                write(&d, a, r#"{"hooks": {"Stop": []}}"#);
+            }
+            std::os::unix::fs::symlink(to, d.join(at("hooks"))).unwrap();
+            let want = [".claude-plugin/plugin.json", "hooks/hooks.json"].map(at);
+            let look = look(&d);
+            let shown: Vec<_> = look.settings.iter().map(|f| f.name.clone()).collect();
+            assert_eq!(names(&d, &look.prints), want, "{to}");
+            assert!(want.iter().all(|w| shown.contains(w)), "{shown:?}");
+        }
+    }
+
     /// Nothing hides behind a crowd, and a link in a circle ends.
     #[test]
     fn a_folder_with_too_many_files_says_so() {
