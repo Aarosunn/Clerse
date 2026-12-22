@@ -777,13 +777,29 @@ impl Access {
         }
     }
 
-    /// The access a thread reports, so that a chat shows the real one.
+    /// The access a thread reports, so that a chat shows the real one. The user's Codex config
+    /// can make a sandbox of the same type wider; that is not the access we name.
     fn of(opened: &Value) -> Option<Self> {
         (Self::ALL.into_iter()).find(|a| {
             opened["sandbox"]["type"] == a.policy()
+                && (*a == Self::Bypass || !Self::widened(opened))
                 && opened["approvalPolicy"] == a.approval()
                 && opened["approvalsReviewer"] == REVIEWER
         })
+    }
+
+    /// Does the sandbox reach the network, or write outside the thread's folder?
+    fn widened(opened: &Value) -> bool {
+        let only_cwd = |roots: &Value| match roots {
+            Value::Null => true,
+            Value::Array(roots) => roots.iter().all(|r| *r == opened["cwd"]),
+            _ => false,
+        };
+        let sandbox = &opened["sandbox"];
+        let offline = matches!(sandbox["networkAccess"], Value::Null | Value::Bool(false));
+        !(offline
+            && only_cwd(&sandbox["writableRoots"])
+            && only_cwd(&opened["runtimeWorkspaceRoots"]))
     }
 }
 

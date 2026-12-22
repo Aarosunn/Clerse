@@ -684,6 +684,29 @@ fn an_opened_thread_tells_its_real_access() {
     assert_eq!(opened("fork"), [luna(Access::Aside)]);
 }
 
+#[test]
+fn a_wider_sandbox_is_not_the_access_we_name() {
+    for name in ["approvals-edit", "fork"] {
+        let messages = received(name);
+        let opened = (messages.iter())
+            .map(|m| &m["result"])
+            .find(|r| r["sandbox"].is_object())
+            .unwrap();
+        let access = |path: &str, value: Value| {
+            let mut changed = opened.clone();
+            *changed.pointer_mut(path).expect(path) = value;
+            Opened::parse(&changed).unwrap().access
+        };
+        assert!(access("/runtimeWorkspaceRoots", json!([])).is_some());
+        assert_eq!(access("/runtimeWorkspaceRoots", json!(["/"])), None);
+        assert_eq!(access("/sandbox/networkAccess", json!(true)), None);
+        assert_eq!(access("/sandbox/networkAccess", json!("enabled")), None);
+        if name == "approvals-edit" {
+            assert_eq!(access("/sandbox/writableRoots", json!(["/home"])), None);
+        }
+    }
+}
+
 /// The full check is `dev/scripts/tools/codex-fixtures.py --check`.
 #[test]
 fn recordings_name_nobody() {
