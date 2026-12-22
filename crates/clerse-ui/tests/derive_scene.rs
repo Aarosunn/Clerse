@@ -642,6 +642,7 @@ fn request(id: &str, project: i64, node: NodeId, tool: &str, input: Value) -> Pe
         request_id: id.into(),
         project_id: project,
         node_id: node,
+        agent_id: None,
         tool_name: tool.into(),
         kind: clerse_ui::fixtures::kind_of(tool),
         input,
@@ -2151,24 +2152,25 @@ fn the_chat_cleared_event_empties_the_window_until_the_next_message() {
 /// C.agTop`): the section keeps its box, the chat starts under the strip.
 #[test]
 fn a_chats_subagent_strip_takes_room_inside_its_section() {
-    use clerse_protocol::{Subagent, SubagentStatus};
+    use clerse_protocol::{Agent, AgentStatus};
     use clerse_ui::canvas::layout::MAIN;
     let mut m = model(chain());
     let before = run(&m, &UiState::default());
     let frame = |d: &Derived| d.scene.sections.iter().find(|s| s.id >= MAIN).unwrap().rect;
     assert!(win(&before, 1).agents.is_none());
 
-    m.apply(Event::SubagentUpdated {
-        chat_root: 1,
-        node_id: Some(2),
-        agent: Subagent {
-            tool_use_id: "t".into(),
-            task_id: None,
-            node_id: Some(2),
+    m.apply(Event::AgentUpdated {
+        agent: Agent {
+            id: 1,
+            project_id: 1,
+            chat_id: 1,
+            parent_node_id: 2,
+            tool_call_id: "t".into(),
+            child_node_id: None,
             description: "scan".into(),
-            subagent_type: None,
+            agent_type: None,
             model: None,
-            status: SubagentStatus::Running,
+            status: AgentStatus::Running,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],

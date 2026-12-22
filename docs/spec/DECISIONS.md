@@ -231,6 +231,13 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **An unknown cost is null, never 0.** A CLI may give no price (agy), a turn may end before it says, and a session's total may be unknown or start again; `usage.cost` counts such turns (`turns_without_cost`) instead of pricing them at 0. Context categories are optional for the same reason: some CLIs give totals only.
 - **Limits** are a list of named windows per account, stored on the account; an account that reported none has no record, so nothing can show 0 % for "unknown".
 
+## ADR 0026: Agents and background shells are stored records
+2026-12-22 · accepted (v0.2.0 run). Both were known only while a process lived: agents in daemon memory, shells not at all.
+
+- **An agent is a child chat** (table `agents`, `agent.list`, `agent_updated`), named by the reply and the tool call that started it, whatever the CLI. Three kinds fit one record: an agent the CLI runs inside its own turn (Claude: we get a summary, so there is no chat of its own), one whose whole conversation reaches us (a Codex thread), and one the daemon will run itself (`spawn_agent`, D6). The last two have `child_node_id`; nothing sets it yet.
+- Every change is stored before it is announced. At a turn's end its running agents are over; at the daemon's start all of them are (`failed`).
+- **A permission request says which agent asks** (`agent_id`): by the tool call, which Claude reports under the agent, or by the agent's id when the CLI puts one on the request (declared by the Agent SDK, in no recording yet).
+
 ## ADR 0027: One fresh v0.2.0 schema in a new file
 2026-12-21 · accepted (v0.2.0 run; the owner: no data from v0.1.0 has to survive).
 

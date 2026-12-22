@@ -2,9 +2,7 @@
 
 use crate::control::permissions;
 use crate::drivers::claude::{self, bad_request, internal, not_found};
-use crate::features::{
-    accounts, chat, clear, collections, commands, context, files, mode, subagents,
-};
+use crate::features::{accounts, agents, chat, clear, collections, commands, context, files, mode};
 use crate::{App, NO_PROJECT, execution};
 use clerse_protocol::{
     AwayTile, Call, CanvasLayout, Event, Outcome, ProjectId, Request, Response, RpcError,
@@ -773,7 +771,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::ChatSetMode { node_id, mode } => to_value(mode::set_mode(app, node_id, mode)?),
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
         Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),
-        Call::SubagentList { node_id } => to_value(subagents::list(app, node_id)?),
+        Call::AgentList { node_id } => to_value(agents::list(app, node_id)?),
         Call::ChatDescribe { .. } | Call::ProjectFiles { .. } => {
             unreachable!("handled asynchronously in handle_line")
         }

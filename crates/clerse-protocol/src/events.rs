@@ -2,9 +2,9 @@
 
 use crate::accounts::{Account, AccountUsage};
 use crate::records::{
-    AllowRule, Aside, AsideId, Collection, EndReason, FilePatch, Node, NodeId, PermissionMode,
-    PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, SlashCommand, Subagent,
-    ToolKind, View, ViewId,
+    Agent, AllowRule, Aside, AsideId, Collection, EndReason, FilePatch, Node, NodeId,
+    PermissionMode, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId,
+    SlashCommand, ToolKind, View, ViewId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -189,13 +189,9 @@ pub enum Event {
         node_id: NodeId,
         session_epoch: u32,
     },
-    /// A subagent in the chat rooted at `chat_root` (spawned during `node_id`'s turn) started,
-    /// made progress, or finished.
-    SubagentUpdated {
-        chat_root: NodeId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        node_id: Option<NodeId>,
-        agent: Subagent,
+    /// An agent started, made progress or ended: the whole record.
+    AgentUpdated {
+        agent: Agent,
     },
     Error {
         node_id: Option<NodeId>,

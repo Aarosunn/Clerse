@@ -387,10 +387,10 @@ pub enum Call {
     /// has run for that chat. `not_found` for an unknown node.
     #[serde(rename = "chat.commands")]
     ChatCommands { node_id: NodeId },
-    /// → `Subagent[]`: subagents spawned in `node_id`'s chat during this daemon's lifetime,
-    /// oldest first. Empty when none have run. `not_found` for an unknown node.
-    #[serde(rename = "subagent.list")]
-    SubagentList { node_id: NodeId },
+    /// → `Agent[]`: every agent started in `node_id`'s chat, oldest first. `not_found` for an
+    /// unknown node.
+    #[serde(rename = "agent.list")]
+    AgentList { node_id: NodeId },
     /// → [`ChatDescribed`]. Runs a one-shot no-tools aside turn over `node_id`'s chat session to
     /// write a one-sentence description (at most 200 characters), stores it on the chat's root
     /// node with `described_by = agent` and emits `node_updated` when changed (ADR 0014).

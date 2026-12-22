@@ -14,6 +14,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 mod accounts;
+mod agents;
 mod allow_rules;
 mod attempts;
 mod clear;

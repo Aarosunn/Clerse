@@ -12,7 +12,7 @@ mod drivers;
 mod execution;
 mod features;
 
-use clerse_protocol::{Event, ProjectId};
+use clerse_protocol::{AgentStatus, Event, ProjectId};
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -74,8 +74,6 @@ pub(crate) struct App {
     pub(crate) describing: Mutex<std::collections::HashSet<clerse_protocol::NodeId>>,
     /// Idle persistent `claude` processes (P1, ADR 0009); running turns hold theirs themselves.
     pub(crate) live: execution::pool::Pool,
-    /// Per-chat subagents tracked during this daemon's lifetime (`subagent.list`, `subagent_updated`).
-    pub(crate) subagents: features::subagents::Subagents,
     pub claude_bin: PathBuf,
     /// Root directory for the `/clear` replaced-transcript retention sweep (ADR 0015).
     pub transcripts_dir: PathBuf,
@@ -304,7 +302,6 @@ impl App {
             asides: Mutex::new(Default::default()),
             describing: Mutex::new(Default::default()),
             live: Default::default(),
-            subagents: Default::default(),
             claude_bin: PathBuf::new(),
             transcripts_dir: PathBuf::new(),
             tasks: Mutex::new(JoinSet::new()),
@@ -359,7 +356,6 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 asides: Mutex::new(Default::default()),
                 describing: Mutex::new(Default::default()),
                 live: Default::default(),
-                subagents: Default::default(),
                 claude_bin: config.claude_bin,
                 transcripts_dir: config.transcripts_dir,
                 tasks: Mutex::new(JoinSet::new()),
@@ -408,6 +404,8 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
     if failed > 0 {
         eprintln!("clerse-daemon: marked {failed} interrupted turn(s) as error");
     }
+    let now = data::store::now_ms();
+    (store.end_agents(None, AgentStatus::Failed, now)).map_err(io::Error::other)?;
     let failed = store.fail_streaming_asides().map_err(io::Error::other)?;
     if failed > 0 {
         eprintln!("clerse-daemon: marked {failed} interrupted side question(s) as error");

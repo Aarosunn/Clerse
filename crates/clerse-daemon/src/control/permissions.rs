@@ -11,8 +11,8 @@
 use crate::App;
 use crate::data::store::now_ms;
 use clerse_protocol::{
-    AllowRule, AllowRuleId, DecidedPermission, Decision, Driver, ErrorCode, Event, Inbox, NodeId,
-    PermissionMode, PermissionOutcome, PermissionRequest, ProjectId, RpcError, ToolKind,
+    AgentId, AllowRule, AllowRuleId, DecidedPermission, Decision, Driver, ErrorCode, Event, Inbox,
+    NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId, RpcError, ToolKind,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -123,6 +123,8 @@ pub fn inbox(app: &App, since: i64) -> Result<Inbox, RpcError> {
 pub struct Ask {
     /// The CLI that asks: a rule is for one CLI's tool.
     pub driver: Driver,
+    /// The agent whose tool this is; `None`: the reply's own.
+    pub agent_id: Option<AgentId>,
     /// The CLI's own id for the request.
     pub request_id: String,
     pub tool_use_id: Option<String>,
@@ -232,6 +234,7 @@ pub fn on_request(
         project_id,
         node_id,
         driver: ask.driver,
+        agent_id: ask.agent_id,
         tool_name: ask.tool_name,
         kind: ask.kind,
         input: ask.input,
@@ -634,6 +637,7 @@ mod tests {
     fn bash_ask(request_id: &str, mode: PermissionMode) -> Ask {
         Ask {
             driver: Driver::Claude,
+            agent_id: None,
             request_id: request_id.into(),
             tool_use_id: Some(format!("tu_{request_id}")),
             tool_name: "Bash".into(),

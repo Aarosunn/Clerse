@@ -881,15 +881,14 @@ if [ -n "$real" ]; then
 else
 # The subagent strip (C24b): restart the daemon on the real subagent capture (an `Agent` spawn whose
 # own lines carry `parent_tool_use_id`), send a message in chat 2, and the daemon's list for chat 2
-# has one finished agent (`subagent.list`, daemon memory, so a restart empties it first). The strip
-# stands above chat 2's head (shot); the UI only ever reads this list, so nothing else is sent.
+# has one finished agent (`agent.list`). The strip stands above chat 2's head (shot); the UI only ever reads this list, so nothing else is sent.
 export FAKE_CLAUDE_FIXTURE=$root/dev/fixtures/claude/subagent.ndjson
 export FAKE_CLAUDE_RESUMED_FIXTURE=$root/dev/fixtures/claude/subagent.ndjson
 kill "$daemon_pid"; wait "$daemon_pid" 2>/dev/null || true
 start_daemon
-agents_of() { q subagent.list "{\"node_id\":$chat2_id}"; }
+agents_of() { q agent.list "{\"node_id\":$chat2_id}"; }
 none_listed() { [ "$(agents_of | jq length)" = 0 ]; }
-until_ok 10 none_listed || fail "agents: the restarted daemon already lists subagents: $(agents_of)"
+until_ok 10 none_listed || fail "agents: chat 2 already lists agents: $(agents_of)"
 sleep 3
 keys -k Return -s 400 agents -k Return
 agent_done() { agents_of | jq -e 'length == 1 and .[0].status == "done" and .[0].tool_call_count > 0' >/dev/null; }

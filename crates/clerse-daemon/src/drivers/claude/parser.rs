@@ -182,6 +182,8 @@ pub struct AskLine {
     pub description: Option<String>,
     pub decision_reason: Option<String>,
     pub requires_user_interaction: bool,
+    /// The CLI's id of the agent that asks; `None` for the reply itself.
+    pub agent_id: Option<String>,
 }
 
 /// The CLI's texts for a `--resume` / `--resume-session-at` it cannot satisfy: the session is gone,
@@ -466,6 +468,7 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                     requires_user_interaction: r["requires_user_interaction"]
                         .as_bool()
                         .unwrap_or(false),
+                    agent_id: s(&r["agent_id"]).filter(|a| !a.is_empty()),
                 }));
             } else {
                 out.push(CliEvent::OtherControl { request_id });
@@ -1069,7 +1072,7 @@ mod tests {
     }
 
     #[test]
-    fn can_use_tool_carries_requires_user_interaction() {
+    fn can_use_tool_says_if_it_needs_the_user_and_which_agent_asks() {
         let l = |flag: &str| {
             format!(
                 r#"{{"type":"control_request","request_id":"r","request":{{"subtype":"can_use_tool","tool_name":"X","input":{{}}{flag}}}}}"#
@@ -1081,6 +1084,12 @@ mod tests {
         };
         assert!(flag(l(r#","requires_user_interaction":true"#)));
         assert!(!flag(l("")));
+        let agent = |l: String| match parse_line(&l).pop() {
+            Some(CliEvent::CanUseTool(a)) => a.agent_id,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(agent(l(r#","agent_id":"a9c""#)).as_deref(), Some("a9c"));
+        assert_eq!(agent(l("")), None);
     }
 
     #[test]

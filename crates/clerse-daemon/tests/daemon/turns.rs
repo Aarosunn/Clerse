@@ -741,21 +741,21 @@ async fn stop_during_the_settle_wait_is_honoured_at_once() {
     c.turn(a1, "three").await;
 }
 
-/// C24a: replaying `dev/fixtures/claude/subagent.ndjson` emits `subagent_updated` events, exposes
-/// the tracked agent via `subagent.list` (reconnect-safe), keeps all 6 subagent tool calls out
+/// C24a: replaying `dev/fixtures/claude/subagent.ndjson` emits `agent_updated` events, exposes
+/// the tracked agent via `agent.list` (so a new client has it), keeps all 6 subagent tool calls out
 /// of top-level `node.content.tools`, and keeps the subagent's own TaskCreate/TaskUpdate steps
 /// on the subagent without polluting the main chat's `plan.get`.
 #[tokio::test]
-async fn subagent_fixture_emits_updates_lists_agent_and_isolates_subagent_tools() {
+async fn an_agents_updates_and_record_leave_the_replys_tools_and_plan_alone() {
     let env = Env::new("subagent").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
 
-    let missing = c.try_call("subagent.list", json!({"node_id": 99999})).await;
+    let missing = c.try_call("agent.list", json!({"node_id": 99999})).await;
     assert_eq!(missing.unwrap_err().0, wire_code(ErrorCode::NotFound));
 
-    let empty: Vec<clerse_protocol::Subagent> =
-        serde_json::from_value(c.call("subagent.list", json!({"node_id": root})).await).unwrap();
+    let empty: Vec<clerse_protocol::Agent> =
+        serde_json::from_value(c.call("agent.list", json!({"node_id": root})).await).unwrap();
     assert!(empty.is_empty());
 
     let started = c
@@ -766,26 +766,21 @@ async fn subagent_fixture_emits_updates_lists_agent_and_isolates_subagent_tools(
         .await;
     let asst_id = started["assistant_node"]["id"].as_i64().unwrap();
 
-    let mut subagent_events = Vec::new();
+    let mut agent_events = Vec::new();
     let mut top_tool_events = Vec::new();
     loop {
         let ev = c
             .wait_event(|e| {
                 matches!(
                     e,
-                    Event::SubagentUpdated { .. } | Event::ToolUse { .. } | Event::Result { .. }
+                    Event::AgentUpdated { .. } | Event::ToolUse { .. } | Event::Result { .. }
                 )
             })
             .await;
         match ev {
-            Event::SubagentUpdated {
-                chat_root,
-                node_id,
-                agent,
-            } => {
-                assert_eq!(chat_root, root);
-                assert_eq!(node_id, Some(asst_id));
-                subagent_events.push(agent);
+            Event::AgentUpdated { agent } => {
+                assert_eq!((agent.chat_id, agent.parent_node_id), (root, asst_id));
+                agent_events.push(agent);
             }
             Event::ToolUse { name, .. } => top_tool_events.push(name),
             Event::Result { .. } => break,
@@ -807,30 +802,29 @@ async fn subagent_fixture_emits_updates_lists_agent_and_isolates_subagent_tools(
 
     // Live updates transitioned from Running to Done.
     assert!(
-        subagent_events
+        agent_events
             .iter()
-            .any(|a| a.status == clerse_protocol::SubagentStatus::Running)
+            .any(|a| a.status == clerse_protocol::AgentStatus::Running)
     );
     assert_eq!(
-        subagent_events.last().unwrap().status,
-        clerse_protocol::SubagentStatus::Done
+        agent_events.last().unwrap().status,
+        clerse_protocol::AgentStatus::Done
     );
 
-    // Reconnecting client sees the tracked subagent via `subagent.list`.
+    // Reconnecting client sees the tracked subagent via `agent.list`.
     drop(c);
     let mut c2 = env.client().await;
-    let listed: Vec<clerse_protocol::Subagent> =
-        serde_json::from_value(c2.call("subagent.list", json!({"node_id": asst_id})).await)
-            .unwrap();
+    let listed: Vec<clerse_protocol::Agent> =
+        serde_json::from_value(c2.call("agent.list", json!({"node_id": asst_id})).await).unwrap();
     assert_eq!(listed.len(), 1);
     let ag = &listed[0];
-    assert_eq!(ag.tool_use_id, "toolu_01NrppcXuouNDqJL7sAVrEyr");
-    assert_eq!(ag.task_id.as_deref(), Some("a9c28c11786a505ab"));
-    assert_eq!(ag.node_id, Some(asst_id));
+    assert_eq!(ag.id, agent_events[0].id, "one record through all updates");
+    assert_eq!(ag.tool_call_id, "toolu_01NrppcXuouNDqJL7sAVrEyr");
+    assert_eq!((ag.parent_node_id, ag.child_node_id), (asst_id, None));
     assert_eq!(ag.description, "Read files and report first lines");
-    assert_eq!(ag.subagent_type.as_deref(), Some("general-purpose"));
+    assert_eq!(ag.agent_type.as_deref(), Some("general-purpose"));
     assert_eq!(ag.model.as_deref(), Some("claude-haiku-5-5"));
-    assert_eq!(ag.status, clerse_protocol::SubagentStatus::Done);
+    assert_eq!(ag.status, clerse_protocol::AgentStatus::Done);
     assert_eq!(ag.tool_call_count, 6);
     assert_eq!(ag.recent_tools.len(), 3);
     assert_eq!(ag.recent_tools[0], "TaskUpdate #1 completed");

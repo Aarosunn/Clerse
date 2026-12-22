@@ -560,10 +560,10 @@ a_M35() { # the card shows the first 9 lines of the diff, then "... N more lines
 # ---------------------------------------------------------------- group agents: a subagent strip
 a_define agents "M43 M44" "FAKE_CLAUDE_FIXTURE=@repo/subagent.ndjson FAKE_CLAUDE_RESUMED_FIXTURE=@repo/subagent.ndjson"
 a_boot_agents() { first_chat; pointer_start; }
-agents_done() { q subagent.list "{\"node_id\":$(chat)}" | jq -e 'length == 1 and .[0].status == "done"' >/dev/null; }
+agents_done() { q agent.list "{\"node_id\":$(chat)}" | jq -e 'length == 1 and .[0].status == "done"' >/dev/null; }
 a_M43() { # one finished subagent: the strip on the chat's top edge counts it
   [ "$(user_count)" = 0 ] && { prompt agents || return 1; }
-  until_ok 40 agents_done || { fail "no finished subagent: $(q subagent.list "{\"node_id\":$(chat)}")"; return 1; }
+  until_ok 40 agents_done || { fail "no finished subagent: $(q agent.list "{\"node_id\":$(chat)}")"; return 1; }
   a_settle 30
   OCR_LEVEL=0%,60% a_ocr_want 15 780x40+440+115 'agent' || return 1
 }

@@ -359,6 +359,7 @@ pub(super) fn canvas_tiles(variant: Tiles) -> Scene {
             request_id: "r1".into(),
             project_id: 1,
             node_id: 8,
+            agent_id: None,
             tool_name: "Bash".into(),
             kind: crate::fixtures::kind_of("Bash"),
             input: serde_json::json!({"command": "cargo test"}),

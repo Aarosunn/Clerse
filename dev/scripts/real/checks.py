@@ -689,9 +689,9 @@ def scenario_18_subagents(h: DaemonHarness) -> str:
 
     node, events = c.wait_turn(asst_id, timeout=150.0, on_control_request=on_req)
     assert node["status"] == "done", f"expected done, got {node}"
-    sub_evs = [e for e in events if e.get("event") == "subagent_updated"]
-    subs = c.call("subagent.list", {"node_id": root})
-    assert len(subs) >= 1, f"expected >=1 subagent in subagent.list, got {subs}; sub_evs={len(sub_evs)}"
+    sub_evs = [e for e in events if e.get("event") == "agent_updated"]
+    subs = c.call("agent.list", {"node_id": root})
+    assert len(subs) >= 1, f"expected >=1 subagent in agent.list, got {subs}; sub_evs={len(sub_evs)}"
     return f"asst={asst_id} subagents={len(subs)} sub_evs={len(sub_evs)} first_status={subs[0].get('status')} desc={subs[0].get('description','')[:40]!r}"
 
 

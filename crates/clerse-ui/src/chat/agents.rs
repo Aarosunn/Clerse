@@ -1,12 +1,12 @@
 //! A chat's subagents, read only (artifact `AGT`, `agDraw`, `agToggle`, `agClr`, index.html
-//! 4637-4690): the daemon's list per chat root (`subagent.list`, kept fresh by
-//! `subagent_updated`), what the owner did with the strip (opened it, picked a tab, cleared the
+//! 4637-4690): the daemon's list per chat root (`agent.list`, kept fresh by
+//! `agent_updated`), what the owner did with the strip (opened it, picked a tab, cleared the
 //! finished ones), and the plain data the window draws from both. Nothing here sends anything
 //! but the one read; the daemon's list is a lifetime record, so "clear finished" only hides.
 
 use std::collections::{BTreeSet, HashMap};
 
-use clerse_protocol::{Call, NodeId, Subagent, SubagentStatus};
+use clerse_protocol::{Agent, AgentId, AgentStatus, Call, NodeId};
 
 use crate::canvas::scene::{PlanState, PlanStep};
 use crate::derive::{format_duration, plan_steps};
@@ -35,11 +35,11 @@ pub enum AgentState {
 }
 
 impl AgentState {
-    fn of(s: SubagentStatus) -> Self {
+    fn of(s: AgentStatus) -> Self {
         match s {
-            SubagentStatus::Running => Self::Running,
-            SubagentStatus::Failed => Self::Failed,
-            SubagentStatus::Done | SubagentStatus::Unknown => Self::Done,
+            AgentStatus::Running => Self::Running,
+            AgentStatus::Failed => Self::Failed,
+            AgentStatus::Done | AgentStatus::Unknown => Self::Done,
         }
     }
 
@@ -110,7 +110,7 @@ pub struct AgentTab {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentDetail {
     pub label: String,
-    /// The agent's model. Its effort is never reported (PROTOCOL.md `Subagent`), so none is shown.
+    /// The agent's model. Its effort is never reported (PROTOCOL.md `Agent`), so none is shown.
     pub model: Option<String>,
     /// "running · 3 tool calls · 12s".
     pub status: String,
@@ -122,19 +122,19 @@ pub struct AgentDetail {
 /// One chat's list and what the owner did with its strip.
 #[derive(Default)]
 struct Chat {
-    /// Oldest first, one per `tool_use_id`.
-    list: Vec<Subagent>,
+    /// Oldest first.
+    list: Vec<Agent>,
     open: bool,
     /// The picked tab, by agent (a clear or a new agent must not move it).
-    sel: Option<String>,
+    sel: Option<AgentId>,
     /// Finished agents the owner cleared.
-    hidden: BTreeSet<String>,
+    hidden: BTreeSet<AgentId>,
 }
 
 impl Chat {
-    fn shown(&self) -> Vec<&Subagent> {
+    fn shown(&self) -> Vec<&Agent> {
         (self.list.iter())
-            .filter(|a| !self.hidden.contains(&a.tool_use_id))
+            .filter(|a| !self.hidden.contains(&a.id))
             .collect()
     }
 
@@ -149,7 +149,7 @@ impl Chat {
 
 /// How far a subagent has got: it only moves forward (over after running, more tool calls), so
 /// of two copies of one agent the further one is the newer.
-fn progress(a: &Subagent) -> (bool, u32) {
+fn progress(a: &Agent) -> (bool, u32) {
     (
         AgentState::of(a.status) != AgentState::Running,
         a.tool_call_count,
@@ -227,13 +227,13 @@ fn tool_calls(n: u32) -> String {
 }
 
 impl Book {
-    /// The read of `root`'s list, once per chat and connection; `subagent_updated` keeps it fresh
+    /// The read of `root`'s list, once per chat and connection; `agent_updated` keeps it fresh
     /// after that. A list stored from before a lost socket shows until the new read answers.
     pub fn request(&mut self, root: NodeId, connected: bool) -> Option<Call> {
         if !connected || !self.asked.insert(root) {
             return None;
         }
-        Some(Call::SubagentList { node_id: root })
+        Some(Call::AgentList { node_id: root })
     }
 
     /// A lost socket: every shown chat is read again.
@@ -248,15 +248,15 @@ impl Book {
 
     /// `root`'s whole list, as the daemon answered it. An agent an event already took further
     /// than the answer (the answer was read before the event) keeps the event's copy.
-    pub fn replace(&mut self, root: NodeId, list: Vec<Subagent>) {
+    pub fn replace(&mut self, root: NodeId, list: Vec<Agent>) {
         self.asked.insert(root);
         let chat = self.chats.entry(root).or_default();
-        let mut known: HashMap<String, Subagent> = std::mem::take(&mut chat.list)
+        let mut known: HashMap<AgentId, Agent> = std::mem::take(&mut chat.list)
             .into_iter()
-            .map(|a| (a.tool_use_id.clone(), a))
+            .map(|a| (a.id, a))
             .collect();
         chat.list = (list.into_iter())
-            .map(|a| match known.remove(&a.tool_use_id) {
+            .map(|a| match known.remove(&a.id) {
                 Some(k) if progress(&k) > progress(&a) => k,
                 _ => a,
             })
@@ -265,15 +265,11 @@ impl Book {
         chat.shut_if_empty();
     }
 
-    /// A subagent of `root` started, progressed or ended: it replaces the one with its
-    /// `tool_use_id`, else it is new.
-    pub fn update(&mut self, root: NodeId, agent: Subagent) {
-        let chat = self.chats.entry(root).or_default();
-        match chat
-            .list
-            .iter_mut()
-            .find(|a| a.tool_use_id == agent.tool_use_id)
-        {
+    /// An agent started, progressed or ended: it replaces the one with its
+    /// id, else it is new.
+    pub fn update(&mut self, agent: Agent) {
+        let chat = self.chats.entry(agent.chat_id).or_default();
+        match chat.list.iter_mut().find(|a| a.id == agent.id) {
             Some(a) => *a = agent,
             None => {
                 chat.list.push(agent);
@@ -291,13 +287,13 @@ impl Book {
             AgentHit::Bar => chat.open = !chat.open,
             AgentHit::Tab(i) => {
                 if let Some(a) = chat.shown().get(i) {
-                    chat.sel = Some(a.tool_use_id.clone());
+                    chat.sel = Some(a.id);
                 }
             }
             AgentHit::Clear => {
-                let over: Vec<String> = (chat.shown().into_iter())
+                let over: Vec<AgentId> = (chat.shown().into_iter())
                     .filter(|a| AgentState::of(a.status) != AgentState::Running)
-                    .map(|a| a.tool_use_id.clone())
+                    .map(|a| a.id)
                     .collect();
                 chat.hidden.extend(over);
                 chat.sel = None;
@@ -336,8 +332,8 @@ impl Book {
             .filter(|a| AgentState::of(a.status) == AgentState::Running)
             .count();
         let panel = chat.open.then(|| {
-            let sel = (chat.sel.as_ref())
-                .and_then(|id| shown.iter().position(|a| &a.tool_use_id == id))
+            let sel = (chat.sel)
+                .and_then(|id| shown.iter().position(|a| a.id == id))
                 .unwrap_or(0);
             AgentPanel {
                 tabs: shown.iter().map(|a| tab(a)).collect(),
@@ -364,7 +360,7 @@ impl Book {
     }
 }
 
-fn tab(a: &Subagent) -> AgentTab {
+fn tab(a: &Agent) -> AgentTab {
     let state = AgentState::of(a.status);
     AgentTab {
         label: a.description.clone(),
@@ -379,7 +375,7 @@ fn tab(a: &Subagent) -> AgentTab {
 
 /// A tab's tooltip (UX `.ag-tab` title): its task, its model (the effort is never reported), how
 /// it stands and its tool calls.
-fn tab_tip(a: &Subagent, state: AgentState) -> String {
+fn tab_tip(a: &Agent, state: AgentState) -> String {
     let model = a.model.as_deref().map(crate::derive::model_display);
     let parts = [
         Some(a.description.clone()),
@@ -394,7 +390,7 @@ fn tab_tip(a: &Subagent, state: AgentState) -> String {
         .join(" \u{b7} ")
 }
 
-fn detail(a: &Subagent, now_ms: i64) -> AgentDetail {
+fn detail(a: &Agent, now_ms: i64) -> AgentDetail {
     let state = AgentState::of(a.status);
     // An agent that is over without an end time has no clock (it must not count on).
     let end = match (a.ended_at, state) {
@@ -420,13 +416,16 @@ mod tests {
     use super::*;
     use clerse_protocol::{PlanTask, TaskStatus};
 
-    fn agent(id: &str, status: SubagentStatus, started_at: i64) -> Subagent {
-        Subagent {
-            tool_use_id: id.into(),
-            task_id: None,
-            node_id: Some(2),
+    fn agent(id: &str, status: AgentStatus, started_at: i64) -> Agent {
+        Agent {
+            id: id.as_bytes()[0].into(),
+            project_id: 1,
+            chat_id: 1,
+            parent_node_id: 2,
+            tool_call_id: id.into(),
+            child_node_id: None,
             description: format!("task {id}"),
-            subagent_type: None,
+            agent_type: None,
             model: Some("claude-haiku".into()),
             status,
             tool_call_count: 0,
@@ -453,8 +452,8 @@ mod tests {
         b.replace(
             1,
             vec![
-                agent("a", SubagentStatus::Running, 20),
-                agent("b", SubagentStatus::Done, 10),
+                agent("a", AgentStatus::Running, 20),
+                agent("b", AgentStatus::Done, 10),
             ],
         );
         b
@@ -463,11 +462,11 @@ mod tests {
     #[test]
     fn the_list_is_read_once_per_chat_and_connection() {
         let mut b = Book::default();
-        let ask = Call::SubagentList { node_id: 1 };
+        let ask = Call::AgentList { node_id: 1 };
         assert_eq!(b.request(1, false), None, "not while disconnected");
         assert_eq!(b.request(1, true), Some(ask.clone()));
         assert_eq!(b.request(1, true), None);
-        assert_eq!(b.request(2, true), Some(Call::SubagentList { node_id: 2 }));
+        assert_eq!(b.request(2, true), Some(Call::AgentList { node_id: 2 }));
         b.forget_asked();
         assert_eq!(b.request(1, true), Some(ask));
     }
@@ -483,13 +482,13 @@ mod tests {
     #[test]
     fn tabs_are_oldest_first_with_status_label_and_count() {
         let mut b = book();
-        b.update(1, {
-            let mut a = agent("a", SubagentStatus::Running, 20);
+        b.update({
+            let mut a = agent("a", AgentStatus::Running, 20);
             a.tool_call_count = 4;
             a
         });
-        b.update(1, {
-            let mut c = agent("c", SubagentStatus::Failed, 30);
+        b.update({
+            let mut c = agent("c", AgentStatus::Failed, 30);
             c.tool_call_count = 1;
             c
         });
@@ -519,31 +518,31 @@ mod tests {
             "plural"
         );
         assert!(b.strip(1, 0).unwrap().running);
-        let mut a = agent("a", SubagentStatus::Running, 20);
+        let mut a = agent("a", AgentStatus::Running, 20);
         a.steps = vec![
             step("one", TaskStatus::Completed),
             step("two", TaskStatus::InProgress),
             step("three", TaskStatus::Pending),
         ];
-        b.update(1, a);
+        b.update(a);
         let strip = b.strip(1, 0).unwrap();
         assert_eq!(
             strip.marks,
             [PlanState::Done, PlanState::Doing, PlanState::Todo]
         );
         let mut one = Book::default();
-        one.replace(1, vec![agent("z", SubagentStatus::Done, 1)]);
+        one.replace(1, vec![agent("z", AgentStatus::Done, 1)]);
         let strip = one.strip(1, 0).unwrap();
         assert_eq!(strip.summary, "1 agent · 0 running");
         assert!(!strip.running);
     }
 
     #[test]
-    fn an_update_replaces_by_tool_use_id() {
+    fn an_update_replaces_by_id() {
         let mut b = book();
-        let mut done = agent("a", SubagentStatus::Done, 20);
+        let mut done = agent("a", AgentStatus::Done, 20);
         done.tool_call_count = 7;
-        b.update(1, done);
+        b.update(done);
         let strip = b.strip(1, 0).unwrap();
         assert_eq!(strip.summary, "2 agents · 0 running");
         b.hit(1, AgentHit::Bar);
@@ -576,7 +575,7 @@ mod tests {
     #[test]
     fn the_detail_has_model_steps_and_the_last_three_calls_with_a_clock() {
         let mut b = Book::default();
-        let mut a = agent("a", SubagentStatus::Running, 1_000);
+        let mut a = agent("a", AgentStatus::Running, 1_000);
         a.tool_call_count = 5;
         a.recent_tools = ["Read a", "Grep b", "Bash c", "Edit d"]
             .map(String::from)
@@ -600,10 +599,10 @@ mod tests {
             }]
         );
         // Over: the clock stops at the end, and one call reads in the singular.
-        a.status = SubagentStatus::Done;
+        a.status = AgentStatus::Done;
         a.ended_at = Some(66_000);
         a.tool_call_count = 1;
-        b.update(1, a);
+        b.update(a);
         let d = b.strip(1, 99_000).unwrap().panel.unwrap().detail;
         assert_eq!(d.status, "done · 1 tool call · 1m 5s");
     }
@@ -611,7 +610,7 @@ mod tests {
     #[test]
     fn clear_finished_hides_only_finished_agents_and_only_in_the_ui() {
         let mut b = book();
-        b.update(1, agent("c", SubagentStatus::Failed, 30));
+        b.update(agent("c", AgentStatus::Failed, 30));
         b.hit(1, AgentHit::Bar);
         assert!(b.strip(1, 0).unwrap().panel.unwrap().can_clear);
         b.hit(1, AgentHit::Clear);
@@ -620,14 +619,14 @@ mod tests {
         assert_eq!(labels, ["task a"], "the done and the failed one went");
         assert!(!panel.can_clear, "nothing left to clear");
         // The agent that was hidden stays hidden through its own later update.
-        b.update(1, agent("b", SubagentStatus::Done, 10));
+        b.update(agent("b", AgentStatus::Done, 10));
         assert_eq!(b.strip(1, 0).unwrap().summary, "1 agent · 1 running");
         // The daemon's list is still whole: a fresh read brings back nothing that was hidden.
         b.replace(
             1,
             vec![
-                agent("a", SubagentStatus::Done, 20),
-                agent("b", SubagentStatus::Done, 10),
+                agent("a", AgentStatus::Done, 20),
+                agent("b", AgentStatus::Done, 10),
             ],
         );
         let strip = b.strip(1, 0).unwrap();
@@ -642,7 +641,7 @@ mod tests {
         let mut b = book();
         b.hit(1, AgentHit::Bar);
         b.hit(1, AgentHit::Tab(1));
-        b.update(1, agent("c", SubagentStatus::Running, 5));
+        b.update(agent("c", AgentStatus::Running, 5));
         let panel = b.strip(1, 0).unwrap().panel.unwrap();
         assert_eq!(panel.tabs.len(), 3);
         assert_eq!(
@@ -655,7 +654,7 @@ mod tests {
     #[test]
     fn the_panel_height_hint_grows_with_the_detail_up_to_the_cap() {
         let mut b = Book::default();
-        let mut a = agent("a", SubagentStatus::Running, 1);
+        let mut a = agent("a", AgentStatus::Running, 1);
         b.replace(1, vec![a.clone()]);
         b.hit(1, AgentHit::Bar);
         let small = b.strip(1, 0).unwrap().panel.unwrap().height_hint();
@@ -664,13 +663,13 @@ mod tests {
             step("two", TaskStatus::Pending),
         ];
         a.recent_tools = vec!["Read a".into(), "Read b".into()];
-        b.update(1, a.clone());
+        b.update(a.clone());
         let more = b.strip(1, 0).unwrap().panel.unwrap().height_hint();
         assert!(more > small, "{more} > {small}");
         a.steps = (0..30)
             .map(|i| step(&i.to_string(), TaskStatus::Pending))
             .collect();
-        b.update(1, a);
+        b.update(a);
         let huge = b.strip(1, 0).unwrap().panel.unwrap().height_hint();
         assert_eq!(huge, clerse_theme::tokens::AGENT_PANEL_MAX_H);
     }
@@ -722,7 +721,7 @@ mod tests {
     #[test]
     fn close_shuts_one_open_strip_and_says_whether_it_did() {
         let mut b = book();
-        b.replace(2, vec![agent("x", SubagentStatus::Running, 1)]);
+        b.replace(2, vec![agent("x", AgentStatus::Running, 1)]);
         assert!(!b.close(1), "shut already: nothing to close");
         assert!(!b.close(9), "no such chat");
         b.hit(1, AgentHit::Bar);
@@ -739,7 +738,7 @@ mod tests {
     #[test]
     fn quiet_shuts_every_open_strip_but_keeps_the_strips() {
         let mut b = book();
-        b.replace(2, vec![agent("x", SubagentStatus::Running, 1)]);
+        b.replace(2, vec![agent("x", AgentStatus::Running, 1)]);
         b.hit(1, AgentHit::Bar);
         b.hit(2, AgentHit::Bar);
         b.quiet();
@@ -753,13 +752,13 @@ mod tests {
         let mut b = Book::default();
         assert!(b.request(1, true).is_some());
         // An event overtakes the read's answer.
-        let mut ended = agent("a", SubagentStatus::Done, 20);
+        let mut ended = agent("a", AgentStatus::Done, 20);
         ended.tool_call_count = 6;
         ended.ended_at = Some(90);
-        b.update(1, ended.clone());
-        let mut stale = agent("a", SubagentStatus::Running, 20);
+        b.update(ended.clone());
+        let mut stale = agent("a", AgentStatus::Running, 20);
         stale.tool_call_count = 4;
-        let mut fresh = agent("b", SubagentStatus::Running, 30);
+        let mut fresh = agent("b", AgentStatus::Running, 30);
         fresh.tool_call_count = 2;
         b.replace(1, vec![stale, fresh]);
         b.hit(1, AgentHit::Bar);
@@ -771,7 +770,7 @@ mod tests {
             "a kept its end; b came from the list"
         );
         // A list that moved on wins.
-        let mut on = agent("b", SubagentStatus::Running, 30);
+        let mut on = agent("b", AgentStatus::Running, 30);
         on.tool_call_count = 3;
         b.replace(1, vec![ended, on]);
         assert_eq!(b.strip(1, 0).unwrap().panel.unwrap().tabs[1].count, "3");
@@ -784,7 +783,7 @@ mod tests {
         b.hit(1, AgentHit::Bar);
         b.replace(1, vec![]);
         assert_eq!(b.strip(1, 0), None);
-        b.update(1, agent("n", SubagentStatus::Running, 40));
+        b.update(agent("n", AgentStatus::Running, 40));
         assert_eq!(
             b.strip(1, 0).unwrap().panel,
             None,
@@ -792,11 +791,11 @@ mod tests {
         );
         // So does clearing the last finished agent.
         let mut b = Book::default();
-        b.replace(1, vec![agent("d", SubagentStatus::Done, 1)]);
+        b.replace(1, vec![agent("d", AgentStatus::Done, 1)]);
         b.hit(1, AgentHit::Bar);
         b.hit(1, AgentHit::Clear);
         assert_eq!(b.strip(1, 0), None);
-        b.update(1, agent("n", SubagentStatus::Running, 40));
+        b.update(agent("n", AgentStatus::Running, 40));
         assert_eq!(
             b.strip(1, 0).unwrap().panel,
             None,
@@ -811,13 +810,13 @@ mod tests {
         b.clear();
         assert!(!b.any_running(), "the clock stops");
         assert_eq!(b.strip(1, 0), None);
-        assert_eq!(b.request(1, true), Some(Call::SubagentList { node_id: 1 }));
+        assert_eq!(b.request(1, true), Some(Call::AgentList { node_id: 1 }));
     }
 
     #[test]
     fn an_agent_that_is_over_without_an_end_time_shows_no_clock() {
         let mut b = Book::default();
-        let mut a = agent("a", SubagentStatus::Done, 1_000);
+        let mut a = agent("a", AgentStatus::Done, 1_000);
         a.tool_call_count = 2;
         b.replace(1, vec![a]);
         b.hit(1, AgentHit::Bar);

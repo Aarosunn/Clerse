@@ -184,6 +184,7 @@ mod tests {
             request_id: "r1".into(),
             project_id: 1,
             node_id: 2,
+            agent_id: Some(4),
             tool_name: "Write".into(),
             kind: ToolKind::Edit,
             input: json!({"file_path": "a"}),
@@ -210,6 +211,7 @@ mod tests {
             request_id: "4:1".into(),
             project_id: 1,
             node_id: 4,
+            agent_id: None,
             tool_name: "Bash".into(),
             kind: ToolKind::Command,
             input: json!({"command": "ls"}),
@@ -904,6 +906,7 @@ mod tests {
             request_id: "4:1".into(),
             project_id: 1,
             node_id: 4,
+            agent_id: None,
             tool_name: "Write".into(),
             kind: ToolKind::Edit,
             input: json!({"file_path": "a"}),
@@ -1443,59 +1446,61 @@ mod tests {
     }
 
     #[test]
-    fn subagent_call_event_and_record_round_trip() {
-        let req = parse(json!({"id": 1, "method": "subagent.list", "params": {"node_id": 10}}));
-        assert_eq!(req.call, Call::SubagentList { node_id: 10 });
+    fn agent_call_event_and_record_round_trip() {
+        let req = parse(json!({"id": 1, "method": "agent.list", "params": {"node_id": 10}}));
+        assert_eq!(req.call, Call::AgentList { node_id: 10 });
         assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
 
-        let running = Subagent {
-            tool_use_id: "toolu_1".into(),
-            task_id: None,
-            node_id: Some(11),
+        let running = Agent {
+            id: 3,
+            project_id: 1,
+            chat_id: 10,
+            parent_node_id: 11,
+            tool_call_id: "toolu_1".into(),
+            child_node_id: None,
             description: "Read files".into(),
-            subagent_type: Some("general-purpose".into()),
-            model: Some("claude-haiku-5-5".into()),
-            status: SubagentStatus::Running,
-            tool_call_count: 2,
-            recent_tools: vec!["Read a.txt".into(), "Glob *".into()],
+            agent_type: None,
+            model: None,
+            status: AgentStatus::Running,
+            tool_call_count: 0,
+            recent_tools: vec![],
             steps: vec![],
             started_at: 1000,
             ended_at: None,
         };
         let rv = serde_json::to_value(&running).unwrap();
-        assert!(rv.get("task_id").is_none());
-        assert!(rv.get("steps").is_none());
-        assert!(rv.get("ended_at").is_none());
-        assert!(rv.get("effort").is_none());
-        assert_eq!(rv["status"], "running");
-        assert_eq!(serde_json::from_value::<Subagent>(rv).unwrap(), running);
+        assert_eq!(
+            rv,
+            json!({"id": 3, "project_id": 1, "chat_id": 10, "parent_node_id": 11,
+                   "tool_call_id": "toolu_1", "description": "Read files", "status": "running",
+                   "tool_call_count": 0, "started_at": 1000})
+        );
+        assert_eq!(serde_json::from_value::<Agent>(rv).unwrap(), running);
+        let future: AgentStatus = serde_json::from_value(json!("paused")).unwrap();
+        assert_eq!(future, AgentStatus::Unknown);
 
-        // Unknown status reads without failing deserialisation.
-        let future: SubagentStatus = serde_json::from_value(json!("paused")).unwrap();
-        assert_eq!(future, SubagentStatus::Unknown);
-
-        let done = Subagent {
-            task_id: Some("a9c28".into()),
-            status: SubagentStatus::Done,
-            steps: vec![PlanTask {
-                id: "1".into(),
-                subject: "read files".into(),
-                description: String::new(),
-                active_form: None,
-                status: TaskStatus::Completed,
-            }],
-            ended_at: Some(9000),
-            ..running
-        };
-        let ev = Event::SubagentUpdated {
-            chat_root: 10,
-            node_id: Some(11),
-            agent: done,
+        let ev = Event::AgentUpdated {
+            agent: Agent {
+                child_node_id: Some(40),
+                agent_type: Some("general-purpose".into()),
+                model: Some("claude-haiku-5-5".into()),
+                status: AgentStatus::Done,
+                tool_call_count: 2,
+                recent_tools: vec!["Read a.txt".into(), "Glob *".into()],
+                steps: vec![PlanTask {
+                    id: "1".into(),
+                    subject: "read files".into(),
+                    description: String::new(),
+                    active_form: None,
+                    status: TaskStatus::Completed,
+                }],
+                ended_at: Some(9000),
+                ..running
+            },
         };
         let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
-        assert_eq!(v["event"], "subagent_updated");
-        assert_eq!(v["chat_root"], 10);
-        assert_eq!(v["node_id"], 11);
+        assert_eq!(v["event"], "agent_updated");
+        assert_eq!(v["agent"]["child_node_id"], 40);
         assert_eq!(v["agent"]["status"], "done");
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
     }
