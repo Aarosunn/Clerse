@@ -156,6 +156,14 @@ impl Model {
             // A refusal of what goes out now drops the entry, and with it `local` (`respond`).
             self.undo.sent(e.id(), local, &calls);
         }
+        // Which turn comes back shows, wherever the user is.
+        let line = calls.iter().find_map(|c| match c {
+            Call::TurnRestore { node_id } => self.line_of(*node_id),
+            _ => None,
+        });
+        if let Some(line) = line {
+            self.select(Some(line.tip));
+        }
         // `canvas.set` has no event: the layout it puts back shows at once.
         for c in &calls {
             if let Call::CanvasSet { project_id, layout } = c

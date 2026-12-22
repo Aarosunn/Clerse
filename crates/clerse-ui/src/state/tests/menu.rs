@@ -920,6 +920,7 @@ fn a_menu_open_brings_the_new_projects_card_on_screen() {
 fn sends_carry_the_composers_choices_and_forks_inherit_per_field() {
     use clerse_protocol::TurnOptions;
     let mut m = model();
+    m.upsert(node(5, Some(3), Role::Assistant));
     m.select(Some(2));
     m.turn_options = TurnOptions {
         account_id: None,

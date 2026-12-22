@@ -3,9 +3,9 @@
 //! 14 px icons in `MSG_ACTION_TEXT`, a button under the pointer `MSG_ACTION_HOVER` with [`TEXT`].
 //! They sit at the bubble's right end, 2 px under it, while the pointer is on the message (and
 //! `MSG_ACTIONS_HIDE_MS` after it leaves); the caller places and shows them. Under a reply
-//! (`.ract`): copy, hide, edit — no branch button. And the bubble's edit / new-version form
+//! (`.ract`): copy, hide, edit — no branch button. And the bubble's edit form
 //! (`editBubble` 2440, CSS `.bedit-acts` 573-578): the editor, then a line with the note on the
-//! left and Cancel / Save (or Send for a new version).
+//! left and Cancel / Save.
 
 use super::*;
 use crate::icons::{Icon, icon};
@@ -211,18 +211,16 @@ pub enum EditEnd {
     Save,
 }
 
-/// Which mode the bubble editor is opened in (artifact `editBubble(b, blank)`).
+/// What the bubble editor changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditMode {
     /// Editing a user message: what is sent takes its place.
     Ask,
-    /// Branch button: empty box with placeholder "New message: the current one is kept", Send button.
-    BranchNew,
     /// Display-only edit of an assistant reply (M26).
     ReplyEdit,
 }
 
-/// Hears Cancel or Save / Send.
+/// Hears Cancel or Save.
 pub type EditEndHandler = Rc<dyn Fn(EditEnd, &mut Window, &mut App)>;
 
 /// The note left of the buttons when a message is edited.
@@ -230,9 +228,6 @@ pub const EDIT_NOTE: &str = "replaces the answer and everything after it";
 
 /// The note left of the buttons when editing an assistant reply for display only (M26).
 pub const EDIT_NOTE_REPLY: &str = "Display only: Claude still has the original";
-
-/// Placeholder for the new-version box opened by the branch button (artifact `editBubble(b, true)`).
-pub const BRANCH_PLACEHOLDER: &str = "New message: the current one is kept";
 
 /// The bubble while it is edited: `editor` (the caller's text field), then the note and Cancel /
 /// Save. As wide as `min(column, MSG_EDIT_MAX_W)`; the caller right-aligns it like the bubble.
@@ -249,7 +244,6 @@ pub fn message_edit_form_mode(
 ) -> Div {
     let (note, go_label) = match mode {
         EditMode::Ask => (EDIT_NOTE, "Save"),
-        EditMode::BranchNew => ("", "Send"),
         EditMode::ReplyEdit => (EDIT_NOTE_REPLY, "Save"),
     };
     let button = |end: EditEnd| {
