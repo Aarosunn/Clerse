@@ -90,6 +90,9 @@ fn a_sent_picture_is_there_while_its_message_is_on_screen(cx: &mut TestAppContex
         draw(cx);
         draw(cx);
     };
+    // At rest: on the way a box ends on another half pixel.
+    to(cx, pan);
+    let drawn = cx.debug_bounds("sent-picture-7").unwrap().size;
     to(cx, point(pan.x + 90_000., pan.y));
     assert_eq!(wb.read_with(cx, |t, cx| t.pictures.read(cx).kept()), 0);
     assert!(freed.upgrade().is_none(), "nothing holds the picture");

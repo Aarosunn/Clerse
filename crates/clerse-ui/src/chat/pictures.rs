@@ -102,7 +102,7 @@ impl SentPictures {
     }
 
     /// The pictures to ask the daemon for: each is given out once.
-    fn to_ask(&mut self) -> Vec<AttachmentId> {
+    fn take_wanted(&mut self) -> Vec<AttachmentId> {
         (self.list.iter_mut())
             .filter(|(_, s)| matches!(s.state, State::Wanted))
             .map(|(id, s)| {
@@ -188,7 +188,7 @@ impl Workbench {
             for (id, got) in answers {
                 p.answered(id, got, cx);
             }
-            if connected { p.to_ask() } else { vec![] }
+            if connected { p.take_wanted() } else { vec![] }
         });
         if !ask.is_empty() {
             let get = |id| Call::AttachmentGet { id };
