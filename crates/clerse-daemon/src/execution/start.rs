@@ -3,10 +3,12 @@
 
 use crate::control::permissions::Asks;
 use crate::data::store::{cancel_pending, end_thinking, now_ms};
+use crate::drivers::event::Woke;
 use crate::drivers::process::AbortOnDrop;
 use crate::drivers::{self, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::history::Replay;
+use crate::execution::pool::{Live, Parked};
 use crate::execution::turn::{Reuse, Turn, has_begun};
 use crate::features::agents::{self, TurnAgents};
 use crate::features::attachments::{base64_len, check_attachments};
@@ -304,6 +306,11 @@ const BEFORE_CLEAR: &str = "that message is from before /clear: make a branch fr
 
 /// Why `target` is not a node to send (or, `resend`, re-send) from; None when it is.
 fn wrong_target(target: &Node, resend: bool) -> Option<RpcError> {
+    if resend && target.content.woken {
+        return Some(bad_request(
+            "nobody sent that message: the CLI started the turn by itself",
+        ));
+    }
     let sent_user = target.role == Role::User && target.status != NodeStatus::Draft;
     match (resend, sent_user) {
         (true, false) => Some(bad_request("resend a sent user message")),
@@ -987,8 +994,151 @@ fn new_turn(
 /// Runs `turn` in a task of its own.
 fn run(app: &Arc<App>, turn: Turn, origin: Origin, prompt: Prompt) {
     let (project, reply) = (turn.project_id, turn.node.id);
-    let run = AbortOnDrop(tokio::spawn(turn.run(origin, prompt)));
+    in_task(app, project, reply, turn.run(origin, prompt));
+}
+
+/// `turn`: a turn that writes `reply`.
+fn in_task(
+    app: &Arc<App>,
+    project: ProjectId,
+    reply: NodeId,
+    turn: impl Future<Output = ()> + Send + 'static,
+) {
+    let run = AbortOnDrop(tokio::spawn(turn));
     app.spawn(supervise(app.clone(), project, reply, run));
+}
+
+/// Where the reply goes that a CLI writes in a turn it started by itself.
+pub(super) struct OwnPlace {
+    slot: TurnSlot,
+    /// The window it goes on in; `None`: it starts a branch.
+    head: Option<NodeId>,
+    epoch: u32,
+}
+
+/// Why it has no place.
+pub(super) enum NoPlace {
+    /// Its window runs a turn, which may be about to take this very session.
+    Busy,
+    /// It may not go on: its chat was deleted, or is no longer in Bypass while the process is. Or the
+    /// daemon stops.
+    Never,
+}
+
+/// The place after the last reply of the session `whose`. The turn runs already, so no limit holds it
+/// back; it counts for those that start later. `apart`: not in the window, whatever goes on there.
+pub(super) fn own_place(app: &Arc<App>, whose: &Parked, apart: bool) -> Result<OwnPlace, NoPlace> {
+    let never = |e: RpcError| {
+        eprintln!(
+            "clerse-daemon: a turn of the CLI's own has no place: {}",
+            e.message
+        );
+        NoPlace::Never
+    };
+    let store = &app.store;
+    let _clear_order = app.clear_changes();
+    not_hidden(app, whose.tip).map_err(never)?;
+    let window = store.window_path(whose.tip).map_err(internal);
+    let window = window.map_err(never)?.ok_or(NoPlace::Never)?;
+    let now = mode::get_for_head(store, window.head).map_err(never)?;
+    if whose.mode() == PermissionMode::Bypass && now != PermissionMode::Bypass {
+        return Err(NoPlace::Never);
+    }
+    let tip = store.get_node(whose.tip).map_err(internal).map_err(never)?;
+    let epoch = tip.ok_or(NoPlace::Never)?.content.session_epoch;
+    let window_epoch = store.window_epoch(window.head).map_err(internal);
+    let goes_on = !apart
+        && window.stands()
+        && window_epoch.map_err(never)? == epoch
+        && !mode::has_continuation(store, whose.tip).map_err(never)?;
+    let head = goes_on.then_some(window.head);
+    let slot = app.claim_turn(head, usize::MAX);
+    let slot = slot.map_err(|_| match head.is_some_and(|h| app.is_window_busy(h)) {
+        true => NoPlace::Busy,
+        false => NoPlace::Never,
+    })?;
+    Ok(OwnPlace { slot, head, epoch })
+}
+
+/// The turn that the CLI of `live` has started by itself gets its reply: a message nobody wrote says
+/// what `woke` it.
+pub(super) fn start_own_turn(
+    app: &Arc<App>,
+    whose: Parked,
+    place: OwnPlace,
+    woke: &Woke,
+    live: Live,
+) -> Result<(), RpcError> {
+    let OwnPlace { slot, head, epoch } = place;
+    let (project, mode) = (whose.project_id, whose.mode());
+    let text = woke_words(woke);
+    let mut content = NodeContent {
+        text: text.clone(),
+        woken: true,
+        model: whose.setup.model.clone(),
+        effort: whose.setup.effort.clone(),
+        permission_mode: Some(mode),
+        session_epoch: epoch,
+        ..Default::default()
+    };
+    if head.is_none() {
+        content.branch_head = true;
+        content.branch_of = crate::features::chat::next_message(app, whose.tip)?;
+        content.title = crate::features::chat::auto_branch_title(&text);
+        content.title_by = Some(clerse_protocol::Author::Agent);
+    }
+    let account = Some(whose.setup.cli.account);
+    let insert = |parent, role, status, content| {
+        (app.store
+            .insert_node_as(account, project, Some(parent), role, status, content))
+        .map_err(internal)
+    };
+    let message = insert(whose.tip, Role::User, NodeStatus::Done, content)?;
+    if head.is_none() {
+        mode::mark_window_head(&app.store, message.id, mode)?;
+        slot.in_window(message.id);
+    }
+    let reply = NodeContent {
+        session_epoch: epoch,
+        ..Default::default()
+    };
+    let reply = insert(message.id, Role::Assistant, NodeStatus::Streaming, reply)?;
+    for node in [&message, &reply] {
+        app.emit(project, Event::NodeCreated { node: node.clone() });
+    }
+    if head.is_none() {
+        mode::announce(app, &message, mode);
+    }
+    if whose.setup.agent_tools {
+        slot.starts_agents(reply.id);
+    }
+    let tip = app.store.get_node(whose.tip).map_err(internal)?;
+    let cost_base = match tip.and_then(|n| n.claude_session_id) {
+        Some(sid) => app.store.session_cost_base(&sid).map_err(internal)?,
+        None => None,
+    };
+    let (id, head) = (reply.id, head.unwrap_or(message.id));
+    let turn = Turn {
+        cost_base,
+        ..new_turn(app, slot, reply, whose.chat_root, head, whose.setup, mode)
+    };
+    in_task(app, project, id, turn.go_on(live));
+    Ok(())
+}
+
+fn woke_words(woke: &Woke) -> String {
+    match woke {
+        Woke::Task {
+            shell,
+            title,
+            failed,
+        } => {
+            let what = if *shell { "Command" } else { "Agent" };
+            let end = if *failed { "failed" } else { "finished" };
+            format!("{what} \u{201c}{title}\u{201d} {end}")
+        }
+        Woke::Unknown => "Claude went on by itself".into(),
+    }
 }
 
 /// What a reply asks an agent to do.

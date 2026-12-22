@@ -291,6 +291,10 @@ pub struct NodeContent {
     /// User node: nobody wrote this message, it tells the CLI how that background shell ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell_id: Option<ShellId>,
+    /// User node: nobody wrote this message. The CLI started a turn by itself, and `text` says what
+    /// woke it ("Agent “x” finished").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub woken: bool,
     /// On every node of an agent's own chat, branches made in it too: that agent. Such a chat is no
     /// chat of the project: `node.list` leaves it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]

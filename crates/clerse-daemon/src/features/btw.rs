@@ -624,6 +624,7 @@ impl Attempt<'_> {
                 | DriverEvent::Warning(_)
                 | DriverEvent::Background(_)
                 | DriverEvent::OwnTurn { .. }
+                | DriverEvent::Woken(_)
                 | DriverEvent::SelfTurn => {}
             }
         };

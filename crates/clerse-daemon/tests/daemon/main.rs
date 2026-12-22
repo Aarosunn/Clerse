@@ -12,6 +12,7 @@ mod chats;
 mod clear;
 mod codex_chats;
 mod harness;
+mod own_turns;
 mod permissions;
 mod plan;
 mod resend;
