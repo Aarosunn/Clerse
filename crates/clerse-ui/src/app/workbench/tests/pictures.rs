@@ -275,3 +275,20 @@ fn a_replaced_picture_goes(cx: &mut TestAppContext) {
     let new = std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, new));
     assert!(decoded(&new, cx).upgrade().is_some());
 }
+
+/// A file dragged over a chat that leaves the app (Esc, or a fast pointer) takes the "drop here"
+/// with it, though nothing else moves.
+#[gpui::test]
+fn drop_here_goes_when_the_file_leaves_the_app(cx: &mut TestAppContext) {
+    let (_wb, cx) = open_live(cx);
+    draw(cx);
+    let position = cx.debug_bounds("win-1").unwrap().center();
+    let paths = gpui::ExternalPaths(vec!["/w/a.txt".into()].into());
+    cx.simulate_event(gpui::FileDropEvent::Entered { position, paths });
+    cx.simulate_event(gpui::FileDropEvent::Pending { position });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("chat-drop-overlay").is_some());
+    cx.simulate_event(gpui::FileDropEvent::Exited);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("chat-drop-overlay").is_none());
+}
