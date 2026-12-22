@@ -13,7 +13,11 @@ use std::rc::Rc;
 
 /// A small button of words alone ("Stop", "Tell Claude"). The caller names it, says where it stands
 /// and what a click does. A press on it is not one on what it lies on.
-pub fn quiet_button(id: impl Into<SharedString>, label: &'static str, ink: u32) -> Stateful<Div> {
+pub fn quiet_button(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    ink: u32,
+) -> Stateful<Div> {
     let id: SharedString = id.into();
     let sel = id.clone();
     text_w(TYPE_SIDE_FACTS, ink, WEIGHT_MEDIUM)
@@ -28,7 +32,7 @@ pub fn quiet_button(id: impl Into<SharedString>, label: &'static str, ink: u32) 
         .cursor_pointer()
         .hover(|s| s.bg(color(QUIET_BUTTON_HOVER)).text_color(color(TEXT)))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(label)
+        .child(label.into())
 }
 
 /// How long something has run, or ran.
@@ -162,8 +166,8 @@ pub fn to_end_button(label: impl Into<SharedString>) -> Stateful<Div> {
         .child(label.into())
 }
 
-/// A chat's quiet line about a shell that ended by itself: `end` is the button that has the model
-/// told, or [`shell_told`].
+/// A chat's quiet line about a shell. One that ended by itself: `end` is the button that has the model
+/// told, or [`shell_told`]. One that runs with rights the chat no longer has: `end` is its Stop.
 pub fn shell_news(k: f32, words: impl Into<SharedString>, end: impl IntoElement) -> Div {
     text(TYPE_LABEL * k, SHELL_NEWS)
         .w_full()
