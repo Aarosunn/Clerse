@@ -17,7 +17,7 @@ use super::wire::{
     AgentRequest, Chunk, Diff, Field, FieldKind, FormAsk, Kind, NO, PermissionAsk, PromptReply,
     RpcError, SIGNED_OUT, Settings, Shown, StopReason, ToolChange, ToolContent, Update, YES,
 };
-use crate::drivers::claude::truncate;
+use crate::drivers::claude::{kept_output, truncate};
 use crate::drivers::rpc::event::{AskedPatch, ChangeKind, MAX_OUTPUT_BYTES};
 use clerse_protocol::{FileChange, FilePatch};
 use serde_json::{Value, json};
@@ -482,6 +482,7 @@ impl Tool {
         };
         let code = |name: &str| self.output[name].as_i64();
         let exit_code = code("exitCode").or(code("exit_code"));
+        let is_command = self.tool_kind() == ToolKind::Command;
         let output = match &self.output {
             _ if !self.text.is_empty() || !self.diffs.is_empty() => self.text,
             Value::Null => String::new(),
@@ -491,7 +492,7 @@ impl Tool {
         ToolEnd {
             id: self.id,
             outcome,
-            output: truncate(output, MAX_OUTPUT_BYTES),
+            output: kept_output(output, is_command),
             exit_code,
             files,
         }

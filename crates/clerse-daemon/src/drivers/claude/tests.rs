@@ -6,7 +6,7 @@ use super::translate::{Out, Translator};
 use crate::drivers::event::{AgentLine, CommandsLine, DriverEvent, End, Said, TurnEnd};
 use crate::execution::turn::per_turn_cost;
 use clerse_protocol::{Allow, EndReason, ToolKind};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn fixture_text(name: &str) -> String {
     let path = format!(
@@ -1359,4 +1359,30 @@ fn a_turn_is_interrupted_only_while_it_works() {
         }
         assert!(!ends || !t.can_interrupt(), "the turn is over");
     }
+}
+
+/// The end of a long output says how the command went; a file's lines are kept from the first on.
+#[test]
+fn a_command_keeps_the_end_of_a_long_output_and_a_read_its_start() {
+    let long = format!("FIRST\n{}LAST", "line\n".repeat(2000));
+    let kept = |name: &str| {
+        let call = json!({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "t", "name": name, "input": {}}]}});
+        let result = json!({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t", "content": long}]}});
+        let mut t = chat();
+        t.begin();
+        let lines = [call, result].map(|l| l.to_string());
+        let out = told(&mut t, lines.iter().flat_map(|l| parse_line(l)).collect());
+        let end = out.events.into_iter().find_map(|e| match e {
+            DriverEvent::ToolEnd(end) => Some(end.output),
+            _ => None,
+        });
+        end.unwrap()
+    };
+    let (ran, read) = (kept("Bash"), kept("Read"));
+    assert!(ran.len() <= 4096 && read.len() <= 4096);
+    assert!(ran.starts_with("FIRST\n") && ran.ends_with("LAST"), "{ran}");
+    assert_eq!(ran.matches("\n[truncated by clerse]\n").count(), 1);
+    assert!(read.starts_with("FIRST\n") && read.ends_with("\n[truncated by clerse]"));
 }
