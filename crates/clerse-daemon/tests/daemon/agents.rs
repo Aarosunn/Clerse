@@ -4,7 +4,8 @@
 
 use crate::harness::*;
 use clerse_protocol::{
-    Agent, AgentStatus, EndReason, ErrorCode, Event, Node, NodeStatus, Role, ToolKind,
+    Agent, AgentStatus, EndReason, ErrorCode, Event, Node, NodeStatus, PermissionOutcome, Role,
+    ToolKind,
 };
 use serde_json::{Value, json};
 
@@ -391,4 +392,59 @@ async fn an_agent_that_asks_after_its_turn_reaches_the_user_and_gets_the_answer(
     let said: Vec<_> = said.collect();
     assert_eq!(said.len(), 1, "{log}");
     assert!(said[0].contains(r#""behavior":"allow""#));
+}
+
+/// The user says yes to an agent whose turn is over, and the process does not take it any more: it is
+/// stored as not said, and nobody is told "allowed" last.
+#[tokio::test]
+async fn a_yes_that_an_agent_after_its_turn_never_got_is_not_stored_as_one() {
+    let lines = recorded("agent_background");
+    let over = lines.iter().position(|l| l.contains(r#""type":"result""#));
+    let env = Env::synthetic(&lines[..=over.unwrap()]).await;
+    let dir = env.dir.path();
+    let started: Value = (lines
+        .iter()
+        .find(|l| l.contains(r#""subtype":"task_started""#)))
+    .map(|l| serde_json::from_str(l).unwrap())
+    .unwrap();
+    let context = json!({"type": "control_response", "response": {
+        "subtype": "success", "request_id": "clerse-ctx-1", "response": {}}});
+    let agent_call = started["tool_use_id"].as_str();
+    let bash = call("toolu_late", "Bash", json!({"command": "ls"}));
+    let ask = json!({"type": "control_request", "request_id": "late", "request": {
+        "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "toolu_late",
+        "agent_id": background_agent(), "input": {"command": "ls"}}});
+    let late = format!("{context}\n{}\n{ask}\n", assistant(agent_call, bash));
+    std::fs::write(dir.join("late.ndjson"), late).unwrap();
+    // It answers for its context, and hears nothing after that. It ends when told to.
+    let script = format!(
+        "#!/bin/sh\ncd '{}'\nread -r prompt\ncat fixture.ndjson\necho\nread -r context\n\
+         exec 0<&-\ncat late.ndjson\nwhile [ ! -e over ]; do sleep 0.02; done\n",
+        dir.display()
+    );
+    std::fs::write(dir.join("claude.sh"), script).unwrap();
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let reply = c.start(root, "go").await.unwrap()["assistant_node"]["id"]
+        .as_i64()
+        .unwrap();
+    let card = c.control_request().await;
+    assert_eq!(card.node_id, reply);
+    assert_eq!(c.nodes(card.project_id).await[1].status, NodeStatus::Done);
+    let answer = json!({"request_id": card.request_id, "decision": "allow"});
+    c.call("permission.respond", answer).await;
+    assert_eq!(c.resolved().await, (true, "allowed".into()));
+    let (allowed, why) = c.resolved().await;
+    assert!(!allowed && why.contains("takes no more answers"), "{why}");
+
+    let inbox = c.call("inbox.list", json!({})).await;
+    assert_eq!(inbox, json!({ "decided": [], "pending": [] }));
+    std::fs::write(dir.join("over"), "").unwrap();
+    c.wait_event(|e| matches!(e, Event::AgentUpdated { agent } if agent.ended_at.is_some()))
+        .await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    let [_, run] = chat_of(&mut c, &agent).await;
+    let tool = (run.content.tools.iter()).find(|t| t.id == "toolu_late");
+    let outcome = tool.unwrap().permission.as_ref().unwrap().outcome;
+    assert_eq!(outcome, PermissionOutcome::Cancelled);
 }

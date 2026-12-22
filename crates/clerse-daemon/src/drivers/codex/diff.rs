@@ -144,6 +144,7 @@ mod tests {
             path: "a.txt".into(),
             kind,
             diff: Shown::Is(diff.into()),
+            rest: Default::default(),
         }
     }
     const UPDATE: ChangeKind = ChangeKind::Update { move_path: None };

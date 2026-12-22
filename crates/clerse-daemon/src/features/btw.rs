@@ -614,6 +614,7 @@ impl Attempt<'_> {
                 | DriverEvent::ResumeAt(_)
                 | DriverEvent::ToolOutput { .. }
                 | DriverEvent::AskGone(_)
+                | DriverEvent::YesNotSaid { .. }
                 | DriverEvent::Warning(_)
                 | DriverEvent::Background(_)
                 | DriverEvent::OwnTurn { .. }

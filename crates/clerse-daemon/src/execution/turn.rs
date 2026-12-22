@@ -4,7 +4,7 @@
 use crate::control::permissions::{self, Asks, PermUpdate};
 use crate::data::store::{cancel_pending, now_ms};
 use crate::drivers::event::{
-    AgentLine, Ask, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd,
+    AgentLine, Ask, AskId, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd,
 };
 use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup, Stop};
 use crate::execution::pool::{self, Live, Parked};
@@ -405,6 +405,7 @@ impl Turn {
             DriverEvent::ToolEnd(tool) => self.tool_end(tool),
             DriverEvent::Ask(ask) => self.ask(ask),
             DriverEvent::AskGone(ask) => permissions::withdraw(&self.app, ask),
+            DriverEvent::YesNotSaid { ask, told_no, why } => self.yes_not_said(ask, told_no, &why),
             DriverEvent::Agent(line) => {
                 // A request that came before the agent's call belongs to that one.
                 let asked = match &line {
@@ -484,6 +485,17 @@ impl Turn {
             .cloned();
         if let Some(t) = task_tool {
             plan::on_result(&self.app, self.project_id, self.node.id, &t);
+        }
+    }
+
+    /// The call `ask` was about does not say "allowed" any more.
+    fn yes_not_said(&mut self, ask: AskId, told_no: bool, why: &str) {
+        match self.asks.yes_not_said(ask, told_no, why) {
+            Some((node, update)) if node == self.node.id => self.apply_permission(update),
+            Some((node, update)) if !self.agents.answer_tool(&self.app, &update) => {
+                reply::answer_late(&self.app, node, &update);
+            }
+            _ => {}
         }
     }
 
@@ -696,10 +708,8 @@ impl Turn {
     /// Turn over: answers already sent but not yet applied land first, then anything still
     /// pending was never answered and becomes `cancelled`.
     fn settle_permissions(&mut self, why: &str) {
-        // The verdicts with them are dropped: there is no turn any more to say them in.
-        for decided in self.asks.turn_over(why) {
-            let Some(u) = decided.update else { continue };
-            self.apply_permission(u);
+        for update in self.asks.turn_over(why) {
+            self.apply_permission(update);
         }
         self.early.clear();
         cancel_pending(&mut self.node.content);
@@ -824,6 +834,64 @@ mod tests {
             cancel: Arc::new(Notify::new()),
         };
         (dir, app, turn)
+    }
+
+    /// The driver could not say a yes that the call already shows as given.
+    #[tokio::test]
+    async fn a_yes_that_was_not_said_leaves_the_call() {
+        let (_dir, app, mut turn) = new_turn();
+        turn.handle(DriverEvent::ToolStart(ToolStart {
+            id: "e".into(),
+            name: "edit".into(),
+            kind: ToolKind::Edit,
+            input: Default::default(),
+        }));
+        let ask = |turn: &mut Turn| {
+            let id = AskId::next();
+            turn.handle(DriverEvent::Ask(Ask {
+                id,
+                tool_id: Some("e".into()),
+                agent: None,
+                tool: "edit".into(),
+                kind: ToolKind::Edit,
+                input: Default::default(),
+                files: vec![],
+                details: vec![],
+                description: None,
+                reason: None,
+                allow: Allow::Always,
+            }));
+            id
+        };
+        let not_said = |turn: &mut Turn, ask, told_no| {
+            let why = "why".to_owned();
+            turn.handle(DriverEvent::YesNotSaid { ask, told_no, why });
+            let tool = &turn.node.content.tools[0];
+            tool.permission.as_ref().unwrap().outcome
+        };
+        let first = ask(&mut turn);
+        assert_eq!(
+            not_said(&mut turn, first, false),
+            PermissionOutcome::Cancelled
+        );
+        // Asked about again: the first answer says nothing of it any more.
+        let second = ask(&mut turn);
+        assert_eq!(not_said(&mut turn, first, true), PermissionOutcome::Pending);
+        assert_eq!(not_said(&mut turn, second, true), PermissionOutcome::Denied);
+        assert_eq!(app.perms.pending().len(), 2);
+
+        // A click that crosses with the end of the turn.
+        let third = ask(&mut turn);
+        let id = format!("{}:{third}", turn.node.id);
+        permissions::respond(&app, &id, Decision::Allow, None, None).unwrap();
+        turn.settle_permissions("turn ended");
+        let tool = &turn.node.content.tools[0];
+        let outcome = tool.permission.as_ref().unwrap().outcome;
+        assert_eq!(outcome, PermissionOutcome::Cancelled);
+        // No yes reached the CLI, so the list of what was decided has none.
+        let decided = permissions::inbox(&app, 0).unwrap().decided;
+        let yes = |d: &clerse_protocol::DecidedPermission| d.outcome == PermissionOutcome::Allowed;
+        assert!(!decided.iter().any(yes), "{decided:?}");
     }
 
     #[tokio::test]
@@ -985,6 +1053,10 @@ mod tests {
 
     /// A session that calls a tool, asks for it, and then says `last` when told to.
     fn asking() -> (script::ScriptSession, script::Script) {
+        asking_with(bash_ask())
+    }
+
+    fn asking_with(ask: DriverEvent) -> (script::ScriptSession, script::Script) {
         let (session, script) = script::session(1);
         let call = ToolStart {
             id: "t1".into(),
@@ -993,7 +1065,7 @@ mod tests {
             input: serde_json::json!({"command": "ls"}),
         };
         script.says.send(DriverEvent::ToolStart(call)).unwrap();
-        script.says.send(bash_ask()).unwrap();
+        script.says.send(ask).unwrap();
         (session, script)
     }
 
@@ -1037,6 +1109,46 @@ mod tests {
             tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
             assert_eq!(turn.node.status, NodeStatus::Done);
         }
+    }
+
+    /// The driver finds out after the turn that its yes did not get there: the idle session still
+    /// says it, and the stored reply is corrected.
+    #[tokio::test]
+    async fn a_yes_that_was_not_said_is_corrected_after_the_turn_too() {
+        let (_dir, app, mut turn) = new_turn();
+        let bash = bash_ask();
+        let DriverEvent::Ask(Ask { id: ask, .. }) = bash else {
+            unreachable!()
+        };
+        let (session, script) = asking_with(bash);
+        let node_id = turn.node.id;
+        let outcome = || {
+            let node = app.store.get_node(node_id).unwrap().unwrap();
+            (node.content.tools.first()?.permission.as_ref()).map(|p| p.outcome)
+        };
+        let user = async {
+            while app.perms.pending().is_empty() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            let id = app.perms.pending()[0].request_id.clone();
+            permissions::respond(&app, &id, Decision::Allow, None, None).unwrap();
+            while outcome() != Some(PermissionOutcome::Allowed) {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            script.says.send(completed(false)).unwrap();
+        };
+        let (idle, prompt) = (parked(&turn, session), prompt());
+        tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
+        assert_eq!(app.live.list().len(), 1);
+        let (told_no, why) = (true, "why".into());
+        let late = DriverEvent::YesNotSaid { ask, told_no, why };
+        script.says.send(late).unwrap();
+        while outcome() != Some(PermissionOutcome::Denied) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let decided = permissions::inbox(&app, 0).unwrap().decided;
+        assert_eq!(decided.len(), 1);
+        assert_eq!(decided[0].outcome, PermissionOutcome::Denied);
     }
 
     #[tokio::test]

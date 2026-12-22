@@ -84,6 +84,7 @@ impl Talk {
                     | DriverEvent::Commands(_)
                     | DriverEvent::Background(_)
                     | DriverEvent::OwnTurn { .. }
+                    | DriverEvent::YesNotSaid { .. }
             )
         });
         self.waiting = Some(message);

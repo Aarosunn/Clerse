@@ -19,6 +19,7 @@ use crate::App;
 use crate::control::permissions::{self, Asks};
 use crate::drivers::event::DriverEvent;
 use crate::drivers::{self, AnySession, Purpose, Setup};
+use crate::execution::reply;
 use crate::execution::turn::add_own_turn;
 use crate::features::agents::TurnAgents;
 use crate::features::shells::{Busy, Running};
@@ -250,7 +251,6 @@ pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
 }
 
 /// Owns a parked session until it is asked for, evicted, idle for `limit`, or over. What its agents
-/// do meanwhile goes into their own chats; they are over with it. What its agents
 /// do meanwhile goes into their own chats; they are over with it.
 async fn watch(
     app: Arc<App>,
@@ -331,6 +331,13 @@ async fn watch(
                     asks.ask(whose.project_id, whose.tip, ask);
                 }
                 Ok(DriverEvent::AskGone(ask)) => permissions::withdraw(&app, ask),
+                Ok(DriverEvent::YesNotSaid { ask, told_no, why }) => {
+                    if let Some((node, update)) = asks.yes_not_said(ask, told_no, &why)
+                        && !agents.answer_tool(&app, &update)
+                    {
+                        reply::answer_late(&app, node, &update);
+                    }
+                }
                 Ok(DriverEvent::Limits(windows)) => {
                     usage::record(&app, whose.setup.cli.account, windows);
                 }

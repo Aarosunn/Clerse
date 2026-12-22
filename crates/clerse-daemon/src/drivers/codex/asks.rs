@@ -156,15 +156,19 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
         Some(None) => details.push("Codex did not say in which folder".into()),
         Some(Some(_)) | None => {}
     }
-    if !ask.details.is_null() {
-        details.push(ask.details.to_string());
+    for (name, value) in ask.details.as_object().into_iter().flatten() {
+        details.push(match name.as_str() {
+            "environmentId" => format!("not on this computer, but in the environment {value}"),
+            _ => format!("Clerse does not know this part: {name} = {value}"),
+        });
     }
     // Codex takes no `Answer::Allow` for a question, so `can_allow` says nothing about one.
     let question = kind == ToolKind::Question;
-    let allow = if ask.can_allow || question {
-        offer
-    } else {
-        Allow::No
+    let allow = match offer {
+        // A rule would allow the next one with such a part unseen.
+        Allow::Always if ask.can_allow && !ask.details.is_null() => Allow::Once,
+        offer if ask.can_allow || question => offer,
+        _ => Allow::No,
     };
     if allow == Allow::No && !question {
         details.insert(0, HIDDEN.into());

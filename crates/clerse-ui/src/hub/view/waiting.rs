@@ -129,6 +129,20 @@ fn detail_rows(o: &WaitOpen, sheet_w: f32) -> Vec<Vec<Tok>> {
     o.details.iter().flat_map(line).collect()
 }
 
+/// Rows the reason takes: an estimate by its length, as its letters differ in width. Only for the
+/// height a row opens and leaves by; the text wraps by itself.
+fn reason_rows(reason: &str, sheet_w: f32) -> usize {
+    let per = ((sheet_w - 2. - 40.) / (TYPE_WAIT_REASON * 0.5)).max(1.) as usize;
+    (reason.lines())
+        .map(|l| l.chars().count().div_ceil(per).max(1))
+        .sum()
+}
+
+/// The box has a line under it that opens and closes it.
+fn folds(c: &Code, w: f32) -> bool {
+    c.change || long(c, w)
+}
+
 /// The open row's height in the sheet, from its parts (design px): the 1 px divider above every
 /// row but the first, its 48 header, the 2 px bar when it has one, the body's padding (16 top,
 /// 20 bottom) and gaps of 16 between why, the code box, what else is covered and the buttons (28),
@@ -141,11 +155,13 @@ pub fn open_h(o: &WaitOpen, sheet_w: f32, first: bool) -> f32 {
         CAP_ROWS
     };
     // "Show all" / "Show less": 32 tall, its top border inside it.
-    let more = if long(&o.code, w) { 32. } else { 0. };
+    let more = if folds(&o.code, w) { 32. } else { 0. };
     let code = rows as f32 * WAIT_CODE_LINE + 20. + 2. + more;
     let divider = if first { 0. } else { 1. };
     let bar = if o.bar.is_some() { 2. } else { 0. };
-    let reason = o.reason.as_ref().map_or(0., |_| 20. + 16.);
+    let reason = o.reason.as_ref().map_or(0., |r| {
+        reason_rows(r, sheet_w) as f32 * WAIT_CODE_LINE + 16.
+    });
     let reply = o.reply.as_ref().map_or(0., |_| 16. + 38. + 8. + 14.);
     let details = match detail_rows(o, sheet_w).len() {
         0 => 0.,
@@ -172,6 +188,8 @@ fn tone(t: Tone) -> (u32, FontWeight) {
         Tone::Op => (WAIT_COUNTDOWN, WEIGHT_REGULAR),
         Tone::Dim => (TEXT_HINT, WEIGHT_REGULAR),
         Tone::Lit => (WAIT_LIT, WEIGHT_REGULAR),
+        Tone::Added => (PERM_DIFF_ADD, WEIGHT_REGULAR),
+        Tone::Removed => (PERM_DIFF_DEL, WEIGHT_REGULAR),
     }
 }
 
@@ -212,11 +230,18 @@ fn code_line(toks: &[Tok]) -> StyledText {
 /// The code box (menu.js `wtFull`): the lines, Copy at the top right, and when it is long its
 /// fade and the "Show all" / "Show less" line.
 fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
-    let long = long(c, code_w(sheet_w));
-    let capped = long && !c.expanded;
+    let capped = !c.expanded && long(c, code_w(sheet_w));
     let per = per_row(c, code_w(sheet_w));
     let lines = c.lines.iter().enumerate().map(|(i, l)| {
-        let row = div().flex().items_start();
+        let tint = match l.first().map(|t| t.tone) {
+            Some(Tone::Added) => Some(PERM_DIFF_ADD_BG),
+            Some(Tone::Removed) => Some(PERM_DIFF_DEL_BG),
+            _ => None,
+        };
+        let row = div()
+            .flex()
+            .items_start()
+            .when_some(tint, |d, tint| d.bg(color_a(tint)));
         let row = if c.numbered {
             row.child(
                 mono(TYPE_MONO_CODE, TEXT_FAINT)
@@ -317,12 +342,12 @@ fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
         .overflow_hidden()
         .child(pre.debug_selector(|| "wait-pre".into()))
         .child(copy);
-    if long {
-        let n = c.lines.len();
-        let label = if c.expanded {
-            "Show less".to_string()
-        } else {
-            format!("Show all {n} lines")
+    if folds(c, code_w(sheet_w)) {
+        let label = match (c.change, c.expanded) {
+            (true, false) => "Show changes".to_string(),
+            (true, true) => "Hide changes".to_string(),
+            (false, true) => "Show less".to_string(),
+            (false, false) => format!("Show all {} lines", c.lines.len()),
         };
         b = b.child(
             div()
@@ -457,10 +482,13 @@ fn open_body(o: &WaitOpen, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Div {
             .bg(color_a(WAIT_TRACK_A))
             .child(fill)
     });
-    let reason = o
-        .reason
-        .as_ref()
-        .map(|r| text(13.5, WAIT_REASON).line_height(u(20.)).child(sh(r)));
+    let reason = o.reason.as_ref().map(|r| {
+        text(TYPE_WAIT_REASON, WAIT_REASON)
+            .debug_selector(|| "wait-reason".into())
+            .line_height(u(WAIT_CODE_LINE))
+            .whitespace_normal()
+            .child(sh(r))
+    });
     let reply = o.reply.as_ref().map(|t| {
         let shown = if t.is_empty() {
             text(TYPE_LABEL, TEXT_HINT).child(SharedString::from(format!("Tell {} why", o.agent)))

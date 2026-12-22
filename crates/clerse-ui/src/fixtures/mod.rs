@@ -109,6 +109,12 @@ pub const DEV: &[&str] = &[
     "canvas-tiles-waiting",
     // D2: its chat asks to edit several files, with what else the answer covers.
     "canvas-codex-ask",
+    // The same card after a click on its "… more lines".
+    "canvas-codex-ask-open",
+    // Claude asks to edit (a change longer than the card shows at first, with a line wider than
+    // the card) and to run a command longer than the card is wide.
+    "canvas-claude-edit",
+    "canvas-claude-run",
     // D2: it asks to run a command longer than the card is wide: all of it shows.
     "canvas-codex-run",
     // D2: it asks for a secret: a question that can only be declined.
@@ -144,7 +150,7 @@ pub const DEV: &[&str] = &[
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 45] = [
+pub const MENU: [&str; 46] = [
     "menu-1",
     "misc-7",
     // The live Hub's sidebar (H2b): `menu::hub`.
@@ -187,6 +193,7 @@ pub const MENU: [&str; 45] = [
     "hub-waiting",
     "hub-waiting-open",
     "hub-waiting-files",
+    "hub-waiting-change",
     "hub-waiting-keys",
     "hub-waiting-empty",
     // The settings sheet (H7a): Daemon, Permissions, and Daemon in a narrow window (shoot it at
@@ -377,6 +384,9 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-tiles" => canvas_tiles(Tiles::Plain).0,
         "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting).0,
         "canvas-codex-ask" => canvas_tiles(Tiles::Ask).0,
+        "canvas-codex-ask-open" => canvas_tiles(Tiles::AskOpen).0,
+        "canvas-claude-edit" => canvas_tiles(Tiles::ClaudeEdit).0,
+        "canvas-claude-run" => canvas_tiles(Tiles::ClaudeCommand).0,
         "canvas-codex-run" => canvas_tiles(Tiles::Command).0,
         "canvas-codex-secret" => canvas_tiles(Tiles::Secret).0,
         "canvas-codex" => canvas_codex(),
@@ -618,9 +628,8 @@ fn canvas_l3b() -> Scene {
                 command: "rm -rf target/tmp-shots".into(),
                 whole: false,
                 seconds_left: 9,
-                preview: vec![],
-                preview_more: 0,
-                files: vec![],
+                files: Default::default(),
+                open: false,
                 details: vec![],
                 options: vec![
                     PermOption {
@@ -750,9 +759,8 @@ fn canvas_look() -> Scene {
                         opt("2", "A temp file", false),
                         opt("n", "decline", false),
                     ],
-                    preview: vec![],
-                    preview_more: 0,
-                    files: vec![],
+                    files: Default::default(),
+                    open: false,
                     details: vec![],
                 }),
             ];
