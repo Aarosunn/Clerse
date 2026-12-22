@@ -226,7 +226,7 @@ fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
                 .child(text(TYPE_LABEL, TEXT_SECONDARY).child("Always allowed"))
                 .child(mono(TYPE_META, TEXT_FAINT).child(sh(&count.to_string())))
                 .child(div().flex_1())
-                .child(text(TYPE_META, TEXT_FAINT).child("until the daemon restarts")),
+                .child(text(TYPE_META, TEXT_FAINT).child("until you remove them")),
         )
         .child(RulesCard {
             rows: p.rules.clone(),
