@@ -57,6 +57,17 @@ pub struct Account {
     /// In the order a picker shows them. Empty = not known: the CLI picks its default.
     #[serde(default)]
     pub models: Vec<Model>,
+    /// Those the CLI still takes but does not offer any more: a picker leaves them out, a chat that
+    /// runs on one shows its name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub older_models: Vec<Model>,
+}
+
+impl Account {
+    /// The offered ones, then the older ones.
+    pub fn every_model(&self) -> impl Iterator<Item = &Model> {
+        self.models.iter().chain(&self.older_models)
+    }
 }
 
 /// What a CLI can do, so a client hides what it cannot. A field a side does not know reads as
@@ -169,12 +180,14 @@ mod tests {
                 name: "Opus 5.5".into(),
                 efforts: vec!["low".into(), "max".into()],
             }],
+            older_models: vec![],
         };
         let v = wire(&account);
         assert_eq!(v["driver"], "claude");
         assert!(v.get("bin").is_none(), "{v}");
         assert!(v.get("cli_version").is_none(), "{v}");
         assert!(v.get("auto_asks").is_none(), "{v}");
+        assert!(v.get("older_models").is_none(), "{v}");
         assert_eq!(wire(&Driver::Antigravity), "antigravity");
         assert_eq!(serde_json::from_value::<Account>(v).unwrap(), account);
 
@@ -186,6 +199,14 @@ mod tests {
         assert_eq!(codex.driver, Driver::Codex);
         assert_eq!(wire(&codex)["driver"], "codex");
         assert_eq!(wire(&codex)["cli_version"], "0.179.0");
+
+        let older = json!({"id": 1, "driver": "claude", "name": "Claude", "capabilities": {},
+            "models": [{"id": "haiku", "name": "Haiku 5.5"}],
+            "older_models": [{"id": "claude-haiku-4-5", "name": "Haiku 4.5"}]});
+        let older: Account = serde_json::from_value(older).unwrap();
+        let names: Vec<_> = older.every_model().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["Haiku 5.5", "Haiku 4.5"]);
+        assert_eq!(wire(&older)["older_models"][0]["id"], "claude-haiku-4-5");
 
         // A driver, a mode and a capability this build does not know.
         let newer: Account = serde_json::from_value(json!({

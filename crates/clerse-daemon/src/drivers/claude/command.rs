@@ -44,6 +44,20 @@ pub(crate) fn installed(name: &str, more: &[&str]) -> PathBuf {
     find_cli(name, std::env::var_os("PATH").as_deref(), folders)
 }
 
+/// Which build of the CLI `bin` starts: the file it leads to, whose path has the version in it when
+/// the CLI installed itself, and when that was written. Nothing is started to find out. `None`: there
+/// is no such file.
+pub(crate) fn build_of(bin: &Path) -> Option<String> {
+    let bin = match bin.components().count() {
+        1 => installed(bin.to_str()?, &[]),
+        _ => bin.to_owned(),
+    };
+    let file = std::fs::canonicalize(bin).ok()?;
+    let written = file.metadata().ok()?.modified().ok()?;
+    let written = written.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(format!("{} {}", file.display(), written.as_millis()))
+}
+
 /// The first file called `name` on `path`, else in `folders` (a launch from the app menu often has a
 /// `PATH` without `~/.local/bin`). None: the bare name, which [`spawn_error`] explains.
 fn find_cli(

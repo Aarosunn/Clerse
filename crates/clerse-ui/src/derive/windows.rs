@@ -186,7 +186,7 @@ fn thread_model_label(model: &Model, visible: &[&Node]) -> String {
         .or_else(|| visible.iter().rev().find_map(|n| said(n)))
         .or_else(|| model.nodes.iter().rev().find_map(said));
     let name = match (raw, own) {
-        (Some(raw), _) => model_display(&model.accounts, &raw),
+        (Some(raw), _) => model_display(&model.accounts, account, &raw),
         (None, Some(a)) if !claude => return a.name.clone(),
         (None, _) => "Model".into(),
     };

@@ -13,18 +13,23 @@ const CONTEXT_SAMPLE: &str = concat!(
 );
 
 /// How long a test waits for something: less than the harness, whose failure has no log.
-const LIMIT: Duration = Duration::from_secs(8);
+pub const LIMIT: Duration = Duration::from_secs(8);
 
 /// A daemon whose CLI says about its limits and its context what is in the files `usage.json` and
 /// `context.json`, once they are there.
-async fn env() -> Env {
+pub async fn env() -> Env {
+    env_with("").await
+}
+
+/// The same with more for the CLI's environment.
+pub async fn env_with(more: &str) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let at = |name: &str| dir.path().join(name).display().to_string();
     let fixture = at("fixture.ndjson");
     let lines = [init_line(), assistant_text_line("ok"), result_line("ok")];
     std::fs::write(&fixture, lines.join("\n")).unwrap();
     let extra = format!(
-        "FAKE_CLAUDE_USAGE='{}' FAKE_CLAUDE_CONTEXT='{}'",
+        "FAKE_CLAUDE_USAGE='{}' FAKE_CLAUDE_CONTEXT='{}' {more}",
         at("usage.json"),
         at("context.json")
     );
@@ -38,7 +43,7 @@ fn says(env: &Env, name: &str, text: &str) {
     std::fs::rename(new, env.dir.path().join(name)).unwrap();
 }
 
-fn says_usage(env: &Env, answer: Value) {
+pub fn says_usage(env: &Env, answer: Value) {
     says(env, "usage.json", &answer.to_string());
 }
 
@@ -53,19 +58,19 @@ async fn pause(env: &Env, since: Instant, what: &str) {
     tokio::time::sleep(Duration::from_millis(5)).await;
 }
 
-fn percent(used: u32) -> Value {
+pub fn percent(used: u32) -> Value {
     json!({"rate_limits_available": true, "rate_limits": {
         "five_hour": {"utilization": used, "resets_at": "2027-01-15T08:00:00Z"},
         "seven_day_opus": null}})
 }
 
-fn times_asked(env: &Env, subtype: &str) -> usize {
+pub fn times_asked(env: &Env, subtype: &str) -> usize {
     env.log()
         .matches(&format!(r#""subtype":"{subtype}""#))
         .count()
 }
 
-async fn updated(c: &mut Client) -> AccountUsage {
+pub async fn updated(c: &mut Client) -> AccountUsage {
     let ev = c.wait_event(|e| matches!(e, Event::UsageUpdated { .. }));
     let Event::UsageUpdated { usage } = ev.await else {
         unreachable!()

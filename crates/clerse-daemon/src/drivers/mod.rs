@@ -35,13 +35,15 @@
 
 use crate::App;
 use crate::control::permissions::Verdict;
+use crate::data::store::ModelList;
 use crate::features::accounts::Cli;
 use crate::features::spawned::Calls;
 use crate::features::{agent_tools, folder};
 use clerse_protocol::{
-    AttachmentInput, Capabilities, Driver, EndReason, Model, PermissionMode, UsageWindow,
+    AttachmentInput, Capabilities, Driver, EndReason, PermissionMode, UsageWindow,
 };
 use event::{AskId, BackgroundLine, ContextNow, DriverEvent};
+use std::convert::Infallible;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -66,15 +68,6 @@ pub(crate) fn capabilities(driver: Driver) -> Capabilities {
         Driver::Codex => codex::capabilities(),
         Driver::Antigravity => acp::capabilities(),
         Driver::Unknown => Capabilities::default(),
-    }
-}
-
-/// The models a picker offers for it; empty: we know none by name (Codex and
-/// Antigravity say which ones each account has, `codex::shared` and `acp::shared`).
-pub(crate) fn models(driver: Driver) -> Vec<Model> {
-    match driver {
-        Driver::Claude => claude::models(),
-        Driver::Codex | Driver::Antigravity | Driver::Unknown => vec![],
     }
 }
 
@@ -148,6 +141,8 @@ pub(crate) enum Question {
     Usage(oneshot::Sender<Vec<UsageWindow>>),
     /// What fills the context window now. Not about a turn that begins meanwhile.
     Context(oneshot::Sender<ContextNow>),
+    /// The account's models. Only for a session opened to be asked, as its first question.
+    Models(oneshot::Sender<ModelList>),
 }
 
 /// What came of [`Session::interrupt`].
@@ -248,24 +243,44 @@ pub(crate) enum AnySession {
     Script(script::ScriptSession),
 }
 
-/// Asks a CLI started only for that, which is ended as soon as it has answered. The caller sets the
-/// time limit; dropping this ends the CLI too.
+/// Asks a CLI started only for that: [`ask_all`] with one question.
 pub(crate) async fn ask_once<T>(
     app: &Arc<App>,
     setup: &Setup,
     origin: &Origin,
     question: impl FnOnce(oneshot::Sender<T>) -> Question,
 ) -> Option<T> {
-    let (tell, mut answer) = oneshot::channel();
+    let (tell, answer) = oneshot::channel();
+    let answer = async { answer.await.ok() };
+    ask_all(app, setup, origin, [question(tell)], answer).await?
+}
+
+/// Asks a CLI started only for that `questions`, in this order. It is ended as soon as `answers`, which
+/// waits for them, is through; `None`: it did not start. The caller sets the time limit; dropping this
+/// ends the CLI too.
+pub(crate) async fn ask_all<T>(
+    app: &Arc<App>,
+    setup: &Setup,
+    origin: &Origin,
+    questions: impl IntoIterator<Item = Question>,
+    answers: impl Future<Output = T>,
+) -> Option<T> {
     let mut session = (AnySession::open(app, setup, origin).await)
         .inspect_err(|gone| eprintln!("clerse-daemon: nobody to ask: {}", gone.message))
         .ok()?;
-    session.ask(question(tell));
+    for question in questions {
+        session.ask(question);
+    }
+    // With the session go the questions it did not answer, so `answers` waits for none of them.
+    let read = async move {
+        session.ended().await;
+        drop(session);
+        std::future::pending::<Infallible>().await
+    };
     tokio::select! {
         biased;
-        said = &mut answer => said.ok(),
-        // It may have answered and ended in one go.
-        _ = session.ended() => answer.try_recv().ok(),
+        said = answers => Some(said),
+        never = read => match never {},
     }
 }
 

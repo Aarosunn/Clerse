@@ -19,7 +19,9 @@
 
 use super::command::warn_unlisted;
 use super::lines::{self, Line};
-use super::parser::{CliEvent, Origin, classify, is_resume_miss, kept_output, usage_answer};
+use super::parser::{
+    CliEvent, Origin, classify, is_resume_miss, kept_output, models_answer, usage_answer,
+};
 use crate::drivers::Question;
 use crate::drivers::event::{
     AgentLine, Ask, AskId, BackgroundLine, CommandsLine, ContextNow, DriverEvent, End, ToolEnd,
@@ -160,6 +162,11 @@ impl Translator {
             Question::Context(_) => {
                 let id = lines::context_request_id(self.asked);
                 let line = lines::context_request_line(&id);
+                (id, line)
+            }
+            Question::Models(_) => {
+                let id = lines::models_request_id(self.asked);
+                let line = lines::models_request_line(&id);
                 (id, line)
             }
         };
@@ -707,6 +714,11 @@ fn answer(question: Question, response: Option<Value>) {
         Question::Context(to) => {
             if let Some(now) = context_now(response) {
                 let _ = to.send(now);
+            }
+        }
+        Question::Models(to) => {
+            if let Some(list) = models_answer(&response) {
+                let _ = to.send(list);
             }
         }
     }

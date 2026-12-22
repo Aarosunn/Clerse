@@ -146,6 +146,8 @@ pub(crate) struct App {
     pub(crate) folder_answered: Notify,
     /// Who was asked for its limits, and when.
     pub(crate) limits_asked: features::usage::Asked,
+    /// The logins that are being asked for their models.
+    pub(crate) models_asked: features::models::Asked,
     /// The replies whose context is being asked for again.
     pub(crate) contexts_asked: Mutex<std::collections::HashSet<NodeId>>,
     /// How a CLI reaches the agent tools; `None`: no chat has them.
@@ -582,6 +584,7 @@ impl App {
             folder_files: Default::default(),
             folder_answered: Notify::new(),
             limits_asked: Default::default(),
+            models_asked: Default::default(),
             contexts_asked: Default::default(),
             agent_server: None,
             agent_keys: Default::default(),
@@ -683,6 +686,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         folder_files: Default::default(),
         folder_answered: Notify::new(),
         limits_asked: Default::default(),
+        models_asked: Default::default(),
         contexts_asked: Default::default(),
         agent_server,
         agent_keys: Default::default(),

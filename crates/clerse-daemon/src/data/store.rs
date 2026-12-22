@@ -24,7 +24,7 @@ mod collections;
 mod cost;
 mod shape;
 mod shells;
-pub use accounts::AccountRow;
+pub use accounts::{AccountRow, ModelList, ModelsSaid};
 pub use clear::ReplacedSession;
 pub use collections::{Outcome, Refusal};
 pub use shells::ShellEnd;

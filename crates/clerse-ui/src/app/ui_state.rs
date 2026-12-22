@@ -574,6 +574,35 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_on_an_older_model_keeps_it_and_no_row_offers_it() {
+        let mut list = accounts();
+        list[0].older_models = vec![clerse_protocol::Model {
+            id: "claude-opus-4-6".into(),
+            name: "Opus 4.6".into(),
+            efforts: vec!["low".into(), "max".into()],
+        }];
+        let mut c = Controls::default();
+        c.set_accounts(&list);
+        // As its reply names it, and as the choice of a chat.
+        for choice in [None, Some(picked(1, "claude-opus-4-6", None))] {
+            if let Some(choice) = choice {
+                c.seed(1, choice);
+            }
+            assert_eq!(c.model_label(1, own("Opus 4.6")), "Opus 4.6");
+            open(&mut c, 1, "Opus 4.6");
+            let rows = c.picker().unwrap().rows;
+            assert_eq!(rows.accounts[0].models.len(), 4);
+            assert_eq!((rows.account, rows.model), (Some(0), None));
+            assert_eq!(rows.levels, ["Low", "Max"], "its own levels");
+            key(&mut c, "escape");
+        }
+        open(&mut c, 1, "Opus 4.6");
+        c.apply(UiAction::PickRow(Effort));
+        c.apply(UiAction::PickRow(Level(1)));
+        assert_eq!(c.options(1), picked(1, "claude-opus-4-6", Some("max")));
+    }
+
+    #[test]
     fn an_account_whose_models_are_not_known_can_be_picked() {
         // Codex says its models once one of its chats ran.
         let mut list = accounts();

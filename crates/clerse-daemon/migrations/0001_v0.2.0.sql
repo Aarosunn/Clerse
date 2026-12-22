@@ -16,7 +16,8 @@ CREATE TABLE accounts (
     name       TEXT    NOT NULL,
     bin        TEXT    NULL,              -- NULL: the driver's own way to find its CLI
     config_dir TEXT    NULL,              -- NULL: the CLI's default folder
-    usage_json TEXT    NULL               -- last reported limits (`AccountUsage` windows)
+    usage_json TEXT    NULL,              -- last reported limits (`AccountUsage` windows)
+    models_json TEXT   NULL               -- what its CLI last said of its models (`ModelsSaid`)
 );
 INSERT INTO accounts (id, driver, name) VALUES (1, 'claude', 'Claude');
 
