@@ -7,7 +7,7 @@
 
 use crate::App;
 use crate::data::store::Refusal;
-use crate::drivers::claude::{bad_request, internal, not_found};
+use crate::errors::{bad_request, internal, not_found};
 use clerse_protocol::{Collection, CollectionId, ErrorCode, Event, Project, ProjectId, RpcError};
 
 /// Longest name, in characters (as the free-text collection it replaces).

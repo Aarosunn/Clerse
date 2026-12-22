@@ -2,9 +2,9 @@
 //! survives restarts. Clients create and change them; delete is soft (undo).
 
 use crate::App;
-use crate::drivers::claude::{
-    MAX_TEXT_BYTES, bad_request, check_image_data, internal, not_found, truncate,
-};
+use crate::drivers::claude::truncate;
+use crate::errors::{bad_request, internal, not_found};
+use crate::features::attachments::{MAX_TEXT_BYTES, check_image_data};
 use clerse_protocol::{
     AttachmentInput, AttachmentKind, Event, Node, NodeId, NodeStatus, ProjectId, Role, RpcError,
     TaskStatus, View, ViewId, ViewItem, ViewKind, ViewPlace, ViewState,
@@ -16,7 +16,7 @@ const MAX_TITLE: usize = 200;
 /// A node of `project` that is not in a deleted branch.
 fn check_node(app: &App, project: ProjectId, id: NodeId) -> Result<(), RpcError> {
     match app.store.get_node(id).map_err(internal)? {
-        Some(n) if n.project_id == project => crate::drivers::claude::not_hidden(app, id),
+        Some(n) if n.project_id == project => crate::execution::start::not_hidden(app, id),
         _ => Err(not_found(format!("no node {id} in project {project}"))),
     }
 }

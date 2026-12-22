@@ -1,6 +1,34 @@
 //! DRIVERS: how the daemon talks to a coding agent. One conversation with one CLI is a [`Session`];
 //! the daemon holds it as [`AnySession`] and knows no CLI beyond that. The app uses the `claude`
 //! CLI; `codex` is not connected to it yet.
+//!
+//! # Who does what
+//!
+//! A driver turns what its CLI prints into [`DriverEvent`]s, and [`Prompt`], [`Verdict`] and the rest
+//! into what its CLI reads. The turn runner (`execution/turn.rs`) reads the events and writes the
+//! node; between two turns the pool (`execution/pool.rs`) has the session and reads on. The
+//! permission bridge (`control/permissions.rs`) alone decides about an ask. A driver stores nothing,
+//! sends no protocol event, and does not know what a node is.
+//!
+//! # Adding a CLI
+//!
+//! 1. `Driver` in the protocol gets its name, `features/accounts.rs` how its binary is found.
+//! 2. A folder here with its `impl Session`. Keep the part that reads lines pure (as
+//!    `claude/translate.rs`): recordings of the real CLI are then its tests.
+//! 3. A variant in [`AnySession`], an arm in `open` and in [`fits`], in [`capabilities`] and in
+//!    [`models`]. A new kind of event is a new variant of [`DriverEvent`]: the matches on it have no
+//!    `_` arm, so the compiler lists every place that has to decide about it.
+//!
+//! What the compiler does not check:
+//! - The process gets a clean environment (`process::scrub_inherited_env`, and the CLI's own
+//!   `rpc::command::EnvRules`) before anything of ours is set, and its account's settings folder.
+//! - The mode comes from [`Purpose::Chat`] and from nowhere else. A side question has none: what it
+//!   asks for is refused, and its session gets no flag that allows a tool.
+//! - Every ask of the CLI becomes a [`DriverEvent::Ask`], or a no. A yes needs a [`Verdict`], and is
+//!   for that one call: never tell a CLI "always".
+//! - `next` is cancel safe, and says `Gone` only when the process is reaped or the conversation over.
+//! - What the CLI does outside a turn is [`DriverEvent::SelfTurn`], never text of the last turn.
+//! - Killing a session kills all it started; in a shared process, its neighbours must hear of it.
 
 use crate::App;
 use crate::control::permissions::Verdict;
@@ -9,6 +37,7 @@ use clerse_protocol::{AttachmentInput, Capabilities, Driver, EndReason, Model, P
 use event::{AskId, DriverEvent};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub mod claude;
 pub mod codex;
@@ -50,6 +79,8 @@ pub(crate) trait Session {
     fn answer(&mut self, verdict: Verdict);
     /// Answers an ask with no, without asking the user: `why` goes to the CLI.
     fn refuse(&mut self, ask: AskId, why: &str);
+    /// Asks the CLI to end the running turn and to keep the conversation.
+    fn interrupt(&mut self) -> Stop;
     /// Ends the conversation now, with everything it started. [`Self::next`] then says `Gone`.
     fn kill(&mut self);
     /// May an idle session whose last turn ran as `was` run one as `wanted`? Each driver knows what
@@ -57,6 +88,15 @@ pub(crate) trait Session {
     fn fits(was: &Setup, wanted: &Setup) -> bool;
     /// Sessions in one process have the same.
     fn pid(&self) -> Option<u32>;
+}
+
+/// What came of [`Session::interrupt`].
+pub(crate) enum Stop {
+    /// The CLI knows: read on until the turn's end, which is [`event::End::Interrupted`] unless it had
+    /// ended anyway. A CLI that takes longer than this is killed.
+    Asked(Duration),
+    /// It cannot be asked now.
+    MustKill,
 }
 
 /// What a turn runs with.
@@ -181,6 +221,10 @@ impl AnySession {
 
     pub(crate) fn refuse(&mut self, ask: AskId, why: &str) {
         each!(self, s => s.refuse(ask, why));
+    }
+
+    pub(crate) fn interrupt(&mut self) -> Stop {
+        each!(self, s => s.interrupt())
     }
 
     pub(crate) fn kill(&mut self) {

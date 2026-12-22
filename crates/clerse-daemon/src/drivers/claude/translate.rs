@@ -26,6 +26,8 @@ pub(crate) struct Out {
 pub(crate) struct Translator {
     /// A message was sent and its turn has not ended.
     in_turn: bool,
+    /// The CLI has begun with it.
+    opened: bool,
     /// The turn has said or done something.
     spoke: bool,
     /// Text received as deltas and not yet matched by a full `assistant` text block.
@@ -75,6 +77,12 @@ impl Translator {
         };
     }
 
+    /// May the running turn be interrupted? Not recorded, so not done: before the CLI has begun, and
+    /// while it waits for an answer ("deny and stop" must not let it act on anything).
+    pub(crate) fn can_interrupt(&self) -> bool {
+        self.in_turn && self.opened && self.asks.is_empty()
+    }
+
     /// The CLI's request behind `ask`, which is answered now. `None`: not open (any more).
     pub(crate) fn close_ask(&mut self, ask: AskId) -> Option<OpenAsk> {
         self.asks.remove(&ask)
@@ -98,6 +106,7 @@ impl Translator {
                     self.tools_checked = true;
                     warn_unlisted(&tools, &format!("session {session_id}"));
                 }
+                self.opened = true;
                 out.events.push_back(DriverEvent::Opened { session_id });
                 if !self.model_answered {
                     self.model(model, out);
@@ -231,6 +240,7 @@ impl Translator {
             CliEvent::Result {
                 text,
                 is_error,
+                aborted,
                 session_id,
                 cost_usd,
                 turn_cost_usd,
@@ -241,7 +251,9 @@ impl Translator {
             } => {
                 self.in_turn = false;
                 self.asks.clear();
-                let end = if !is_error {
+                let end = if aborted {
+                    End::Interrupted
+                } else if !is_error {
                     End::Completed
                 } else if !self.spoke && is_resume_miss(&text) {
                     End::SessionGone

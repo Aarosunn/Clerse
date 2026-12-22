@@ -96,6 +96,8 @@ pub(crate) enum CliEvent {
     Result {
         text: String,
         is_error: bool,
+        /// Our `interrupt` ended it (`terminal_reason` `aborted_streaming` or `aborted_tools`).
+        aborted: bool,
         session_id: Option<String>,
         cost_usd: Option<f64>,
         usage: Value,
@@ -452,6 +454,7 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                     .join("; ")
             }),
             is_error: v["is_error"].as_bool().unwrap_or(false),
+            aborted: (v["terminal_reason"].as_str()).is_some_and(|r| r.starts_with("aborted_")),
             session_id: s(&v["session_id"]),
             cost_usd: v["total_cost_usd"].as_f64(),
             turn_cost_usd: turn_cost(&v),
@@ -879,7 +882,7 @@ mod tests {
         assert!(long.len() < MAX_TOOL_RESULT_BYTES + 40 && long.ends_with("[truncated by clerse]"));
         // review-p4: the cut text, marker included, stays within the limit (a linked View item
         // over 256 KiB must not fail every send's attachment check).
-        let max = crate::drivers::claude::MAX_TEXT_BYTES as usize;
+        let max = crate::features::attachments::MAX_TEXT_BYTES as usize;
         for s in ["a".repeat(max + 1), "é".repeat(max)] {
             let cut = truncate(s, max);
             assert!(cut.len() <= max && cut.ends_with("[truncated by clerse]"));

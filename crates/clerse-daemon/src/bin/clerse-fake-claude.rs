@@ -11,6 +11,7 @@
 //! `FAKE_CLAUDE_NO_READ` (set: never read stdin, just sleep: a process that stalls its writer).
 //! `FAKE_CLAUDE_HOLD` (set: a fixture that ends without `result` keeps the process up until stdin
 //! closes, as a CLI still thinking; unset, it exits 2 like a crashed one).
+//! `FAKE_CLAUDE_DEAF` (set: never answer an `interrupt`).
 //! `FAKE_CLAUDE_IDLE_FIXTURE` (ndjson written once, 400 ms after the first context answer, with no
 //! user message pending: output of an idle process, e.g. `bg_idle.ndjson`; with
 //! `FAKE_CLAUDE_CONTEXT=silent`: at once, instead of that answer).
@@ -18,14 +19,102 @@
 //! the matching `control_response` arrives; after `result` answer context requests and, like the
 //! real CLI (recorded: `multiturn.ndjson`), replay the fixture again for every further `user`
 //! line on stdin, in the same session (same `session_id`) until stdin EOF, then exit 0.
+//! An `interrupt` during a turn ends it as the real CLI does (recorded 2026-12-22, CLI 2.1.354): its
+//! `control_response`, a user line that says so, and an error `result` whose `terminal_reason` is
+//! `aborted_streaming`; the process then takes the next message.
 //! Every `assistant` line gets `uuid` = `u-<session_id>-<turn number, from 1>` (the real CLI
 //! always writes one; a fork resumes at it with `--resume-session-at`).
 
 use serde_json::Value;
+use std::collections::VecDeque;
 use std::io::{BufRead, Write};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_FIXTURE: &str = include_str!("../../../../dev/fixtures/claude/deny.ndjson");
+
+/// Stdin, read by a thread, so that an `interrupt` is seen while a turn is replayed.
+struct Input<L: Fn(&str)> {
+    lines: Receiver<String>,
+    /// Came during the replay and was no `interrupt`.
+    later: VecDeque<String>,
+    log: L,
+    deaf: bool,
+}
+
+impl<L: Fn(&str)> Input<L> {
+    fn new(log: L) -> Self {
+        let (tx, lines) = channel();
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            lines,
+            later: VecDeque::new(),
+            log,
+            deaf: std::env::var_os("FAKE_CLAUDE_DEAF").is_some(),
+        }
+    }
+
+    /// The next line; `None`: stdin is closed.
+    fn next(&mut self) -> Option<String> {
+        if let Some(line) = self.later.pop_front() {
+            return Some(line);
+        }
+        let line = self.lines.recv().ok()?;
+        (self.log)(&format!("stdin {line}"));
+        Some(line)
+    }
+
+    /// The id of the `interrupt` in `line`, if it is one that gets an answer.
+    fn interrupt(&self, line: &str) -> Option<Value> {
+        let v: Value = serde_json::from_str(line).unwrap_or_default();
+        (v["request"]["subtype"] == "interrupt" && !self.deaf).then(|| v["request_id"].clone())
+    }
+
+    /// Waits for `pause`, or less if an `interrupt` comes: its id.
+    fn interrupted(&mut self, pause: Duration) -> Option<Value> {
+        let until = Instant::now() + pause;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) => {
+                    (self.log)(&format!("stdin {line}"));
+                    if let Some(id) = self.interrupt(&line) {
+                        return Some(id);
+                    }
+                    self.later.push_back(line);
+                }
+                Err(RecvTimeoutError::Timeout) => return None,
+                Err(RecvTimeoutError::Disconnected) => {
+                    std::thread::sleep(left);
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+/// How a turn ends that got the `interrupt` `id`.
+fn aborted(id: &Value, session_id: &str) -> [Value; 3] {
+    use serde_json::json;
+    [
+        json!({"type": "control_response", "response": {"subtype": "success", "request_id": id,
+            "response": {"still_queued": []}}}),
+        json!({"type": "user", "session_id": session_id, "parent_tool_use_id": null, "message": {
+            "role": "user", "content": [{"type": "text", "text": "[Request interrupted by user]"}]}}),
+        json!({"type": "result", "subtype": "error_during_execution", "is_error": true,
+            "terminal_reason": "aborted_streaming", "session_id": session_id,
+            "total_cost_usd": 0.0031, "permission_denials": [], "usage": {"input_tokens": 0,
+            "output_tokens": 0}, "errors": ["[ede_diagnostic] result_type=user"],
+            "model_usage_since_last_result": {"claude-haiku-5-5": {"costUSD": 0.0031}}}),
+    ]
+}
 
 fn main() {
     let log_path = std::env::var_os("FAKE_CLAUDE_LOG");
@@ -68,7 +157,7 @@ fn main() {
     let delay = std::env::var("FAKE_CLAUDE_DELAY_MS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .map(Duration::from_millis);
+        .map_or(Duration::ZERO, Duration::from_millis);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -79,14 +168,8 @@ fn main() {
         std::thread::sleep(Duration::from_secs(600));
         return;
     }
-    let stdin = std::io::stdin();
-    let mut input = stdin.lock().lines();
-    let mut next_stdin = || {
-        let line = input.next()?.ok()?;
-        log(&format!("stdin {line}"));
-        Some(line)
-    };
-    if next_stdin().is_none() {
+    let mut input = Input::new(&log);
+    if input.next().is_none() {
         eprintln!("fake-claude: no prompt on stdin");
         std::process::exit(1);
     }
@@ -94,85 +177,126 @@ fn main() {
     let mut out = std::io::stdout().lock();
     let mut idle = std::env::var_os("FAKE_CLAUDE_IDLE_FIXTURE");
     let mut turn_no = 0;
-    'turns: loop {
+    loop {
         turn_no += 1;
-        for raw in fixture.lines().filter(|l| !l.trim().is_empty()) {
-            if let Some(d) = delay {
-                std::thread::sleep(d);
-            }
-            let mut v: Value = serde_json::from_str(raw).expect("fixture lines are JSON");
-            if v.get("session_id").is_some() {
-                v["session_id"] = session_id.clone().into();
-            }
-            if v["type"] == "assistant" {
-                v["uuid"] = format!("u-{session_id}-{turn_no}").into();
-            }
-            writeln!(out, "{v}")
-                .and_then(|_| out.flush())
-                .expect("stdout");
-            match v["type"].as_str() {
-                Some("control_request") => {
-                    let want = v["request_id"].clone();
-                    loop {
-                        let Some(line) = next_stdin() else {
-                            eprintln!(
-                                "fake-claude: stdin closed while waiting for a control_response"
-                            );
-                            std::process::exit(1);
-                        };
-                        let r: Value = serde_json::from_str(&line).unwrap_or_default();
-                        if r["type"] == "control_response" && r["response"]["request_id"] == want {
-                            break;
-                        }
-                    }
-                }
-                Some("result") => {
-                    let ctx = std::env::var("FAKE_CLAUDE_CONTEXT").ok();
-                    while let Some(line) = next_stdin() {
-                        let r: Value = serde_json::from_str(&line).unwrap_or_default();
-                        if r["type"] == "user" {
-                            continue 'turns; // the next message of this session
-                        }
-                        if r["request"]["subtype"] != "get_context_usage" {
-                            continue;
-                        }
-                        if ctx.as_deref() == Some("silent") {
-                            wake(&mut idle, &mut out); // while the daemon still waits for the answer
-                            continue;
-                        }
-                        let reply = match &ctx {
-                            Some(path) => {
-                                let text = std::fs::read_to_string(path)
-                                    .expect("read FAKE_CLAUDE_CONTEXT");
-                                let mut v: Value =
-                                    serde_json::from_str(&text).expect("context JSON");
-                                v["response"]["request_id"] = r["request_id"].clone();
-                                v
-                            }
-                            None => serde_json::json!({"type": "control_response", "response": {
-                            "request_id": r["request_id"], "subtype": "error", "error": "fake: no context"}}),
-                        };
-                        writeln!(out, "{reply}")
-                            .and_then(|_| out.flush())
-                            .expect("stdout");
-                        if idle.is_some() {
-                            std::thread::sleep(Duration::from_millis(400));
-                            wake(&mut idle, &mut out);
-                        }
-                    }
-                    log("exit"); // stdin closed: the daemon is done with this process
-                    return;
-                }
-                _ => {}
+        let uuid = format!("u-{session_id}-{turn_no}");
+        match replay(&fixture, &session_id, &uuid, delay, &mut input, &mut out) {
+            Over::Result => {}
+            Over::Interrupted(id) => aborted(&id, &session_id)
+                .iter()
+                .for_each(|v| say(&mut out, v)),
+            Over::NoResult => {
+                // Exit like a crashed CLI would.
+                eprintln!("fake-claude: fixture ended without a result");
+                std::process::exit(2);
             }
         }
-        if std::env::var_os("FAKE_CLAUDE_HOLD").is_some() {
-            while next_stdin().is_some() {}
+        if !next_message(&mut input, &mut out, &mut idle) {
+            log("exit"); // stdin closed: the daemon is done with this process
+            return;
         }
-        // Fixture without a result line: exit like a crashed CLI would.
-        eprintln!("fake-claude: fixture ended without a result");
-        std::process::exit(2);
     }
+}
+
+fn say(out: &mut impl Write, v: &Value) {
+    writeln!(out, "{v}")
+        .and_then(|_| out.flush())
+        .expect("stdout");
+}
+
+/// Why a turn is over.
+enum Over {
+    Result,
+    /// By the `interrupt` with this id.
+    Interrupted(Value),
+    /// The fixture has no `result`.
+    NoResult,
+}
+
+/// One turn: the fixture, line by line.
+fn replay(
+    fixture: &str,
+    session_id: &str,
+    uuid: &str,
+    pause: Duration,
+    input: &mut Input<impl Fn(&str)>,
+    out: &mut impl Write,
+) -> Over {
+    for raw in fixture.lines().filter(|l| !l.trim().is_empty()) {
+        if let Some(id) = input.interrupted(pause) {
+            return Over::Interrupted(id);
+        }
+        let mut v: Value = serde_json::from_str(raw).expect("fixture lines are JSON");
+        if v.get("session_id").is_some() {
+            v["session_id"] = session_id.into();
+        }
+        if v["type"] == "assistant" {
+            v["uuid"] = uuid.into();
+        }
+        say(out, &v);
+        if v["type"] == "result" {
+            return Over::Result;
+        }
+        if v["type"] != "control_request" {
+            continue;
+        }
+        loop {
+            let Some(line) = input.next() else {
+                eprintln!("fake-claude: stdin closed while waiting for a control_response");
+                std::process::exit(1);
+            };
+            let r: Value = serde_json::from_str(&line).unwrap_or_default();
+            if r["type"] == "control_response" && r["response"]["request_id"] == v["request_id"] {
+                break;
+            }
+        }
+    }
+    if std::env::var_os("FAKE_CLAUDE_HOLD").is_some() {
+        while let Some(line) = input.next() {
+            if let Some(id) = input.interrupt(&line) {
+                return Over::Interrupted(id);
+            }
+        }
+    }
+    Over::NoResult
+}
+
+/// Between two turns: answers context requests until the next message. False: stdin is closed.
+fn next_message(
+    input: &mut Input<impl Fn(&str)>,
+    out: &mut impl Write,
+    idle: &mut Option<std::ffi::OsString>,
+) -> bool {
+    let ctx = std::env::var("FAKE_CLAUDE_CONTEXT").ok();
+    while let Some(line) = input.next() {
+        let r: Value = serde_json::from_str(&line).unwrap_or_default();
+        if r["type"] == "user" {
+            return true;
+        }
+        if r["request"]["subtype"] != "get_context_usage" {
+            continue;
+        }
+        if ctx.as_deref() == Some("silent") {
+            wake(idle, out); // while the daemon still waits for the answer
+            continue;
+        }
+        let reply = match &ctx {
+            Some(path) => {
+                let text = std::fs::read_to_string(path).expect("read FAKE_CLAUDE_CONTEXT");
+                let mut v: Value = serde_json::from_str(&text).expect("context JSON");
+                v["response"]["request_id"] = r["request_id"].clone();
+                v
+            }
+            None => serde_json::json!({"type": "control_response", "response": {
+                "request_id": r["request_id"], "subtype": "error", "error": "fake: no context"}}),
+        };
+        say(out, &reply);
+        if idle.is_some() {
+            std::thread::sleep(Duration::from_millis(400));
+            wake(idle, out);
+        }
+    }
+    false
 }
 
 /// Writes the idle fixture, once: a turn nobody sent for.

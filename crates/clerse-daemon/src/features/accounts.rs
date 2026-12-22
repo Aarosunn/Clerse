@@ -3,8 +3,9 @@
 
 use crate::App;
 use crate::data::store::AccountRow;
-use crate::drivers::claude::{self, bad_request, internal, not_found};
-use crate::drivers::{self, codex};
+use crate::drivers::{self, claude, codex};
+use crate::errors::{bad_request, internal, not_found};
+use crate::execution::start;
 use clerse_protocol::{Account, AccountId, Driver, ErrorCode, Event, RpcError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -52,7 +53,7 @@ fn row(app: &App, id: AccountId) -> Result<AccountRow, RpcError> {
 /// Claude model, so no other CLI gets it.
 pub(crate) fn default_model(app: &App, id: AccountId) -> Result<Option<String>, RpcError> {
     Ok(match row(app, id)?.driver {
-        Driver::Claude => claude::setting_str(app, "model"),
+        Driver::Claude => start::setting_str(app, "model"),
         Driver::Codex | Driver::Unknown => None,
     })
 }

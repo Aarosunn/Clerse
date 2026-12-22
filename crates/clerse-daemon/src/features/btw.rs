@@ -641,6 +641,7 @@ fn answered(turn: TurnEnd, said: String, cost_base: Option<f64>) -> AttemptData 
             api_status,
             message,
         } => (reason, api_status, Some(message)),
+        End::Interrupted => (EndReason::Cancelled, None, Some("cancelled".into())), // not by us
         End::SessionGone => (EndReason::CliError, None, Some(turn.text.clone())),
     };
     AttemptData {

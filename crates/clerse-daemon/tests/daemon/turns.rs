@@ -987,18 +987,20 @@ async fn the_concurrent_turn_cap_is_a_setting_defaulting_to_two() {
     assert_eq!(third.0, "busy");
     assert!(third.1.contains("max_concurrent_turns"), "{third:?}");
     // Out-of-range values are refused; raised to 3, the third chat fits and a fourth does not.
-    let bad = c
-        .try_call(
-            "settings.set",
-            json!({"scope": "global", "key": "max_concurrent_turns", "value": 0}),
-        )
-        .await;
-    assert_eq!(bad.unwrap_err().0, "bad_request");
-    c.call(
-        "settings.set",
-        json!({"scope": "global", "key": "max_concurrent_turns", "value": 3}),
-    )
-    .await;
+    let set = |n| json!({"scope": "global", "key": "max_concurrent_turns", "value": n});
+    for (n, ok) in [(0, false), (13, false), (12, true)] {
+        let answer = c.try_call("settings.set", set(n)).await;
+        assert_eq!(
+            answer.map_err(|e| e.0),
+            if ok {
+                Ok(Value::Null)
+            } else {
+                Err("bad_request".into())
+            },
+            "{n}"
+        );
+    }
+    c.call("settings.set", set(3)).await;
     c.start(d, "3").await.expect("the third chat fits");
     let e = c.new_chat(pid).await;
     assert_eq!(c.start(e, "4").await.unwrap_err().0, "busy");

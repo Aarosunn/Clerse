@@ -5,9 +5,10 @@
 //! columns (its collection is a row of `collections`). Archive is
 //! soft: nothing here deletes a row.
 
-use crate::drivers::claude::{bad_request, check_options, internal};
 use crate::drivers::{Origin, Purpose, Setup};
+use crate::errors::{bad_request, internal};
 use crate::execution::history::Replay;
+use crate::execution::start::check_options;
 use crate::features::{accounts, btw, collections, mode, views};
 use crate::{App, STOP_WAIT};
 use clerse_protocol::{
@@ -46,7 +47,7 @@ pub struct ChatPatch {
 }
 
 fn not_found(what: &str, id: i64) -> RpcError {
-    crate::drivers::claude::not_found(format!("no {what} {id}"))
+    crate::errors::not_found(format!("no {what} {id}"))
 }
 
 /// `chat.update`.
@@ -136,7 +137,7 @@ pub fn update_reply(
     hidden: Option<bool>,
     display_text: Option<String>,
 ) -> Result<Node, RpcError> {
-    crate::drivers::claude::not_hidden(app, node_id)?;
+    crate::execution::start::not_hidden(app, node_id)?;
     if let Some(ref dt) = display_text
         && dt.chars().count() > MAX_DISPLAY_TEXT
     {
@@ -179,7 +180,7 @@ pub fn update_reply(
 /// message's version switcher. Persisted in the branch head's `content.docked`; emits
 /// `node_updated` when changed.
 pub fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Result<Node, RpcError> {
-    crate::drivers::claude::not_hidden(app, node_id)?;
+    crate::execution::start::not_hidden(app, node_id)?;
     let head = crate::features::mode::window_head(&app.store, node_id)?;
     let mut changed = false;
     let node = app
@@ -208,7 +209,7 @@ pub async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
     let first = app.store.first_attempt(node_id).map_err(internal)?;
     let node =
         (app.store.get_node(first).map_err(internal)?).ok_or_else(|| not_found("node", node_id))?;
-    crate::drivers::claude::not_hidden(app, node_id)?;
+    crate::execution::start::not_hidden(app, node_id)?;
     if node.is_chat() {
         return Err(bad_request(
             "a chat goes to the archive: chat.update with state \"archived\"",
@@ -295,7 +296,7 @@ pub fn create_branch(
         let node = node
             .filter(|n| n.project_id == project_id)
             .ok_or_else(|| not_found(&format!("node in project {project_id}:"), id))?;
-        crate::drivers::claude::not_hidden(app, id)?;
+        crate::execution::start::not_hidden(app, id)?;
         Ok::<Node, RpcError>(node)
     };
     // A branch keeps the mode of the chat window it is made from (ADR 0023).
@@ -531,9 +532,9 @@ impl Drop for DescribeSlot {
 /// `node_id` may be any node in the chat (resolved to its root, including resends). Not recorded
 /// in btw history (`aside.list`); costs are recorded like an aside's.
 pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, RpcError> {
-    crate::drivers::claude::not_hidden(app, node_id)?;
-    let chat_id = crate::drivers::claude::root_of(app, node_id)?;
-    crate::drivers::claude::not_hidden(app, chat_id)?;
+    crate::execution::start::not_hidden(app, node_id)?;
+    let chat_id = crate::execution::start::root_of(app, node_id)?;
+    crate::execution::start::not_hidden(app, chat_id)?;
     let root = app
         .store
         .get_node(chat_id)
