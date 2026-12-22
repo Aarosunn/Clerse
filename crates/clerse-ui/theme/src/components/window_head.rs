@@ -173,8 +173,10 @@ impl Head {
         let named = self.id.is_some();
         let head_down = self.acts.down(|a| &a.head_down).filter(|_| named);
         let drags = head_down.is_some();
+        // Never wider than the head; a tile's or a card's fills it.
+        let tab = (div().min_w_0().child(self.folder(field)))
+            .when(self.full || self.card, |d| d.flex_1());
         // A press on the tab itself, when it has its own handler, does not reach the head.
-        let tab = div().child(self.folder(field));
         let tab = match self.acts.down(|a| &a.tab_down).filter(|_| drags) {
             Some(down) => tab
                 .debug_selector(sel("win-tab"))
@@ -182,8 +184,8 @@ impl Head {
             None => tab,
         };
         let tab = clickable_tab(tab, &self.id, &self.acts.click(|a| &a.tab), drags);
-        let head = tab_slot(tab, 0., self.full || self.card);
-        let head = match head_down {
+        let head = div().h(u(self.look().tab)).flex().child(tab);
+        match head_down {
             Some(down) => head
                 .id("win-head")
                 .debug_selector(sel("win-head"))
@@ -191,8 +193,7 @@ impl Head {
                 .on_mouse_down(MouseButton::Left, move |e, w, cx| down(e, w, cx))
                 .into_any_element(),
             None => head.into_any_element(),
-        };
-        (div().relative().h(u(self.look().tab)).child(head)).into_any_element()
+        }
     }
 
     /// The tab: the title with what stands around it.
@@ -490,9 +491,9 @@ impl Buttons {
                 .on_click(move |e, w, cx| h(e, w, cx))
         });
         let (min, max) = (self.acts.click(|a| &a.min), self.acts.click(|a| &a.max));
-        let buttons = controls(lead, look.tab, look, &self.id, &min, &max, self.shown)
+        controls(lead, look.tab, look, &self.id, &min, &max, self.shown)
             .children(link)
-            .children(close);
-        (div().relative().h(u(look.tab)).child(buttons)).into_any_element()
+            .children(close)
+            .into_any_element()
     }
 }

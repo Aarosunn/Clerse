@@ -3,7 +3,7 @@
 use super::*;
 use clerse_theme::components::{ModePill, Pill, PillTone, WindowFrame, name_field, window_frame};
 use clerse_theme::icons::Icon;
-use gpui::{IntoElement, ParentElement as _, Render, Styled as _, div};
+use gpui::{Render, div};
 
 type Change = fn(WindowFrame) -> WindowFrame;
 

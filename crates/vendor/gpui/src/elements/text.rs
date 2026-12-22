@@ -331,8 +331,15 @@ struct Cut {
 }
 
 impl Cut {
-    /// The line as it fits `width`: whole, or cut and ended by the suffix.
-    fn fit(&self, width: Pixels, window: &mut Window, cx: &App) -> Option<WrappedLine> {
+    /// The line as it fits `width`: whole, or cut and ended by the suffix. `measured` is the one the
+    /// text was measured with, which may be the whole one already.
+    fn fit(
+        &self,
+        measured: Option<&WrappedLine>,
+        width: Pixels,
+        window: &mut Window,
+        cx: &App,
+    ) -> Option<WrappedLine> {
         let shape = |text, runs: &[TextRun], window: &mut Window| {
             window
                 .text_system()
@@ -340,7 +347,10 @@ impl Cut {
                 .log_err()
                 .and_then(|lines| lines.into_iter().next())
         };
-        let whole = shape(self.text.clone(), &self.runs, window)?;
+        let whole = match measured.filter(|line| line.text == self.text) {
+            Some(line) => line.clone(),
+            None => shape(self.text.clone(), &self.runs, window)?,
+        };
         // Half a pixel of slack: the box is the shaped width rounded to device pixels.
         if whole.size(px(0.)).width <= width + px(0.5) {
             return Some(whole);
@@ -490,7 +500,7 @@ impl TextLayout {
             .unwrap();
         element_state.bounds = Some(bounds);
         if let Some(cut) = &element_state.cut
-            && let Some(line) = cut.fit(bounds.size.width, window, cx)
+            && let Some(line) = cut.fit(element_state.lines.first(), bounds.size.width, window, cx)
         {
             element_state.len = line.len();
             element_state.lines = smallvec![line];

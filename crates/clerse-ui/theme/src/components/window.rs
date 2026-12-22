@@ -160,7 +160,7 @@ pub(super) struct HeadButtons {
     pub tips: (&'static str, &'static str),
 }
 
-/// Window controls (`-` and the maximise glyph) on the right of the tab row, after `lead` (a
+/// Window controls (`-` and the maximise glyph) at the right end of the tab row, after `lead` (a
 /// chat's mode pill, artifact `.cwin-ctl`). `shown`: the `-` and the arrows; an expanded window
 /// does not fold (artifact `.cwin.maxed #win-min`), a loose View card has neither (UX `.vcard`).
 pub(super) fn controls(
@@ -215,11 +215,10 @@ pub(super) fn controls(
             }
         };
     div()
-        .absolute()
-        .top_0()
-        .right(u(right))
         .h(u(height))
+        .pr(u(right))
         .flex()
+        .justify_end()
         .when(bottom > 0., |d| d.items_end().pb(u(bottom)))
         .when(bottom == 0., |d| d.items_center())
         .gap(u(gap))
