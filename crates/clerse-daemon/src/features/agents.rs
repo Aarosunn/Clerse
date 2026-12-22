@@ -22,7 +22,6 @@ const MAX_TOOL_LABEL_CHARS: usize = 120;
 /// The agents one turn started.
 pub(crate) struct TurnAgents {
     project_id: ProjectId,
-    chat_id: NodeId,
     /// The reply being written.
     node_id: NodeId,
     /// By the tool call that started it.
@@ -155,10 +154,9 @@ pub(crate) fn format_tool_label(name: &str, input: &Value, project_root: Option<
 }
 
 impl TurnAgents {
-    pub(crate) fn new(project_id: ProjectId, chat_id: NodeId, node_id: NodeId) -> Self {
+    pub(crate) fn new(project_id: ProjectId, node_id: NodeId) -> Self {
         Self {
             project_id,
-            chat_id,
             node_id,
             by_call: HashMap::new(),
             by_native: HashMap::new(),
@@ -204,9 +202,9 @@ impl TurnAgents {
             tool_use_id.to_owned(),
             Entry {
                 agent: Agent {
-                    id: 0, // given when it is stored
+                    id: 0, // the store gives it, and the chat
                     project_id: self.project_id,
-                    chat_id: self.chat_id,
+                    chat_id: 0,
                     parent_node_id: self.node_id,
                     tool_call_id: tool_use_id.to_owned(),
                     child_node_id: None,
@@ -516,16 +514,15 @@ impl TurnAgents {
 
     /// Stores and announces an agent a line changed.
     pub(crate) fn publish(&mut self, app: &App, changed: Option<Agent>) {
-        let Some(mut agent) = changed.filter(|_| !self.settled) else {
+        let Some(agent) = changed.filter(|_| !self.settled) else {
             return;
         };
         let Some(e) = self.by_call.get_mut(&agent.tool_call_id) else {
             return;
         };
         match app.store.save_agent(&agent, e.native_id.as_deref()) {
-            Ok(id) => {
-                e.agent.id = id;
-                agent.id = id;
+            Ok(agent) => {
+                e.agent.id = agent.id;
                 app.emit(self.project_id, Event::AgentUpdated { agent });
             }
             Err(err) => eprintln!(
@@ -568,7 +565,7 @@ mod tests {
     use serde_json::json;
 
     fn turn() -> TurnAgents {
-        TurnAgents::new(1, 10, 20)
+        TurnAgents::new(1, 20)
     }
 
     #[test]
@@ -760,7 +757,7 @@ mod tests {
             node(Some(chat), Role::Assistant),
         );
         let spawn = |reply, call: &str| {
-            let mut c = TurnAgents::new(p, chat, reply);
+            let mut c = TurnAgents::new(p, reply);
             let input = json!({"description": call, "model": "haiku"});
             let a = c.on_spawn(call, &input, 1000);
             c.publish(&app, a);
@@ -801,6 +798,46 @@ mod tests {
         next.end_agents(None, AgentStatus::Stopped, 2000).unwrap();
         (want[2].2, want[2].3) = (AgentStatus::Stopped, true);
         assert_eq!(got(next.agents(chat).unwrap()), want);
+    }
+
+    /// `/clear` on a chat makes the branch this turn runs in a chat of its own.
+    #[test]
+    fn agents_follow_a_branch_that_becomes_a_chat_while_its_turn_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::for_test(Store::open(&dir.path().join("clerse.db")).unwrap());
+        let p = app.store.add_project("/tmp/detach", "demo").unwrap().id;
+        let node = |parent, role| {
+            let status = NodeStatus::Done;
+            (app.store
+                .insert_node(p, parent, role, status, Default::default()))
+            .unwrap()
+            .id
+        };
+        let chat = node(None, Role::User);
+        let head = node(Some(node(Some(chat), Role::Assistant)), Role::User);
+        let reply = node(Some(head), Role::Assistant);
+        let mut c = TurnAgents::new(p, reply);
+        let before = c.on_spawn("before", &json!({}), 1000);
+        c.publish(&app, before);
+
+        app.store.detach_branch_to_root(head).unwrap();
+        let mut told = app.events.subscribe();
+        let after = c.on_spawn("after", &json!({}), 1100);
+        c.publish(&app, after);
+        let done = c.on_spawn_tool_result("before", false, 1500);
+        c.publish(&app, done);
+
+        for call in ["after", "before"] {
+            let Event::AgentUpdated { agent } = &*told.try_recv().unwrap().1 else {
+                panic!("no agent event")
+            };
+            assert_eq!((agent.tool_call_id.as_str(), agent.chat_id), (call, head));
+        }
+        let listed: Vec<_> = (list(&app, reply).unwrap().into_iter())
+            .map(|a| a.tool_call_id)
+            .collect();
+        assert_eq!(listed, ["before", "after"]);
+        assert!(app.store.agents(chat).unwrap().is_empty());
     }
 
     #[test]

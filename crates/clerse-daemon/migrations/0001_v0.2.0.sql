@@ -164,7 +164,8 @@ CREATE TABLE window_epochs (
 -- CLI sessions a `/clear` replaced; their transcripts go after the retention time.
 CREATE TABLE replaced_sessions (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    account_id  INTEGER NOT NULL DEFAULT 1 REFERENCES accounts(id), -- whose folder holds it
+    account_id  INTEGER NOT NULL DEFAULT 1 REFERENCES accounts(id),
+    config_dir  TEXT    NULL,              -- the account's folder at the `/clear`: it holds it
     session_id  TEXT    NOT NULL,
     cwd         TEXT    NOT NULL,
     replaced_at INTEGER NOT NULL,

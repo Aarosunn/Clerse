@@ -82,13 +82,22 @@ pub(crate) fn line_epoch(cleared: Option<u32>, head: u32, last: u32) -> u32 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplacedSession {
     pub id: i64,
-    /// The account whose CLI made it.
-    pub account_id: AccountId,
+    /// The settings folder its account had then; `None`: the CLI's default one.
+    pub config_dir: Option<String>,
     pub session_id: String,
     pub cwd: String,
     /// Unix milliseconds, UTC, when the session was replaced.
     pub replaced_at: i64,
 }
+
+/// Schedules session `?1` of account `?4` for deletion, with the folder the account has now: it can
+/// get another one before the time is up, and the transcript stays where it is.
+const REPLACE_SESSION: &str =
+    "INSERT INTO replaced_sessions (session_id, cwd, replaced_at, account_id, config_dir)
+     VALUES (?1, ?2, ?3, ?4, (SELECT config_dir FROM accounts WHERE id = ?4))
+     ON CONFLICT(account_id, session_id) DO UPDATE SET
+         cwd = excluded.cwd,
+         replaced_at = MAX(replaced_sessions.replaced_at, excluded.replaced_at)";
 
 /// [`Store::window_children`]'s query: every child of `?1` by its first attempt, deleted ones
 /// included, by id. Each window walk runs it once per node, so it must use the
@@ -266,14 +275,7 @@ impl Store {
             params![head, new_epoch as i64, cleared_at],
         )?;
         for (account, sid) in sessions {
-            tx.execute(
-                "INSERT INTO replaced_sessions (session_id, cwd, replaced_at, account_id)
-                 VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(account_id, session_id) DO UPDATE SET
-                     cwd = excluded.cwd,
-                     replaced_at = MAX(replaced_sessions.replaced_at, excluded.replaced_at)",
-                params![sid, cwd, cleared_at, account],
-            )?;
+            tx.execute(REPLACE_SESSION, params![sid, cwd, cleared_at, account])?;
         }
         tx.commit()?;
         Ok(())
@@ -329,11 +331,7 @@ impl Store {
     ) -> DbResult<i64> {
         let db = self.db();
         db.execute(
-            "INSERT INTO replaced_sessions (session_id, cwd, replaced_at, account_id)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(account_id, session_id) DO UPDATE SET
-                 cwd = excluded.cwd,
-                 replaced_at = MAX(replaced_sessions.replaced_at, excluded.replaced_at)",
+            REPLACE_SESSION,
             params![session_id, cwd, replaced_at, account],
         )?;
         db.query_row(
@@ -347,7 +345,7 @@ impl Store {
     pub fn list_replaced_sessions(&self) -> DbResult<Vec<ReplacedSession>> {
         let db = self.db();
         let mut stmt = db.prepare(
-            "SELECT id, session_id, cwd, replaced_at, account_id
+            "SELECT id, session_id, cwd, replaced_at, config_dir
              FROM replaced_sessions
              ORDER BY replaced_at ASC, id ASC",
         )?;
@@ -357,7 +355,7 @@ impl Store {
                 session_id: r.get(1)?,
                 cwd: r.get(2)?,
                 replaced_at: r.get(3)?,
-                account_id: r.get(4)?,
+                config_dir: r.get(4)?,
             })
         })?
         .collect()

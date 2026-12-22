@@ -1525,6 +1525,19 @@ mod tests {
         assert_eq!(offers(Allow::Always), [true; 4]);
     }
 
+    /// One value of a newer daemon must not cost a client the whole `node.list`.
+    #[test]
+    fn a_node_with_values_this_build_does_not_know_still_reads() {
+        let n: Node = serde_json::from_value(json!({
+            "id": 1, "project_id": 1, "parent_id": null, "role": "tool", "status": "paused",
+            "content": {"text": "x", "attachments": [{"id": 1, "kind": "audio", "name": "a", "size": 1}]},
+            "account_id": 1, "claude_session_id": null, "x": 0.0, "y": 0.0, "created_at": 1
+        }))
+        .unwrap();
+        assert_eq!((n.role, n.status), (Role::Unknown, NodeStatus::Unknown));
+        assert_eq!(n.content.attachments[0].kind, AttachmentKind::Unknown);
+    }
+
     #[test]
     fn daemon_version_and_stop_round_trip() {
         let req = parse(json!({"id": 1, "method": "daemon.version", "params": {}}));

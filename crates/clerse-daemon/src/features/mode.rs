@@ -312,7 +312,7 @@ mod tests {
                 ended_at: None,
             };
             let content = NodeContent {
-                agent_id: Some(s.save_agent(&agent, None).unwrap()),
+                agent_id: Some(s.save_agent(&agent, None).unwrap().id),
                 ..Default::default()
             };
             (s.insert_node(pid, None, Role::User, NodeStatus::Done, content))

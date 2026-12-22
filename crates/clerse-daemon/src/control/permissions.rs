@@ -424,8 +424,8 @@ fn resolve(
     };
     let reason = match (outcome, decision) {
         (PermissionOutcome::TimedOut, _) => "timed out".to_owned(),
-        (_, Decision::Allow) => "allowed".to_owned(),
-        (_, Decision::AllowAlways) => "allowed always".to_owned(),
+        (_, Decision::AllowAlways) if p.req.allow == Allow::Always => "allowed always".to_owned(),
+        (_, Decision::Allow | Decision::AllowAlways) => "allowed".to_owned(),
         (_, Decision::Deny) => custom_deny.clone().unwrap_or_else(|| "denied".to_owned()),
         (_, Decision::Defer) => "deferred".to_owned(),
     };
@@ -805,11 +805,12 @@ mod tests {
     #[tokio::test]
     async fn an_answer_is_never_more_than_the_request_takes() {
         let (_dir, app, pid, _root, asst) = test_app();
-        for (allow, always) in [
-            (Allow::No, false),
-            (Allow::Once, false),
-            (Allow::Always, true),
+        for (allow, always, said) in [
+            (Allow::No, false, "denied"),
+            (Allow::Once, false, "allowed"),
+            (Allow::Always, true, "allowed always"),
         ] {
+            let mut events = app.events.subscribe();
             let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::unbounded_channel();
             let (turn_tx, _turn_rx) = tokio::sync::mpsc::unbounded_channel();
             let ask = Ask {
@@ -831,6 +832,12 @@ mod tests {
             }
             let rule = (app.store.is_always_allowed(pid, Driver::Claude, "Bash")).unwrap();
             assert_eq!(rule, always, "{allow:?}");
+            let reason = loop {
+                if let Event::PermissionResolved { reason, .. } = &*events.try_recv().unwrap().1 {
+                    break reason.clone();
+                }
+            };
+            assert_eq!(reason, said, "{allow:?}");
         }
     }
 }

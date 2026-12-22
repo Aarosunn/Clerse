@@ -282,7 +282,8 @@ impl Store {
 
     /// A new node on `account`; `None` = its parent's. With `content.resend_of` (any attempt at
     /// the message) it is a new attempt, and stands in the message's place. What is added to an
-    /// agent's own chat (a message, a branch, an attempt) belongs to that agent too.
+    /// agent's own chat (a message, an attempt, a branch, one beside its first message too)
+    /// belongs to that agent too.
     pub fn insert_node_as(
         &self,
         account: Option<AccountId>,
@@ -305,7 +306,10 @@ impl Store {
             attempts::replace_all(&db, first)?;
             content.resend_of = Some(first);
         }
-        if let (None, Some(beside)) = (content.agent_id, parent_id.or(content.resend_of)) {
+        if let (None, Some(beside)) = (
+            content.agent_id,
+            parent_id.or(content.resend_of).or(content.branch_of),
+        ) {
             content.agent_id = db
                 .query_row("SELECT agent_id FROM nodes WHERE id = ?1", [beside], |r| {
                     r.get(0)
@@ -679,6 +683,13 @@ impl Store {
                 .collect::<DbResult<_>>()?
         };
         for mut n in stuck.iter().cloned() {
+            // It thought until the daemon died, some time after this: not until now.
+            let last_saved =
+                self.db()
+                    .query_row("SELECT updated_at FROM nodes WHERE id = ?1", [n.id], |r| {
+                        r.get(0)
+                    })?;
+            end_thinking(&mut n.content, last_saved);
             n.status = NodeStatus::Error;
             n.content.error = Some("daemon restarted mid-turn".into());
             n.content.end = Some(clerse_protocol::EndReason::DaemonRestarted);
@@ -1221,6 +1232,13 @@ pub fn cancel_pending(c: &mut NodeContent) {
     {
         p.outcome = PermissionOutcome::Cancelled;
         p.resolved_at = Some(now.max(p.requested_at));
+    }
+}
+
+/// The open stretch of thinking, if there is one, is over since `at`.
+pub fn end_thinking(c: &mut NodeContent, at: i64) {
+    if let Some(open) = (c.thinking.last_mut()).filter(|t| t.finished_at.is_none()) {
+        open.finished_at = Some(at.max(open.started_at));
     }
 }
 

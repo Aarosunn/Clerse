@@ -58,9 +58,11 @@ impl Store {
             .optional()
     }
 
-    /// Stores `a` as it is now, by the tool call that started it (its `id` is ignored); returns
-    /// its id. `native_id`: what its CLI calls it.
-    pub fn save_agent(&self, a: &Agent, native_id: Option<&str>) -> DbResult<AgentId> {
+    /// Stores `a` as it is now, by the tool call that started it, and returns the record: `id` is
+    /// the store's, and `chat_id` the chat its reply is in now (`/clear` can make a branch a chat
+    /// of its own while its turn runs); the caller's are ignored. `native_id`: what its CLI calls
+    /// it.
+    pub fn save_agent(&self, a: &Agent, native_id: Option<&str>) -> DbResult<Agent> {
         let info = to_json(&Info {
             description: a.description.clone(),
             agent_type: a.agent_type.clone(),
@@ -70,18 +72,26 @@ impl Store {
             recent_tools: a.recent_tools.clone(),
             steps: a.steps.clone(),
         });
-        self.db().query_row(
+        let sql = format!(
             "INSERT INTO agents (project_id, chat_id, parent_node_id, tool_call_id, child_node_id,
                                  native_id, status, info_json, started_at, ended_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             VALUES (?1, (WITH RECURSIVE up(first, parent_id) AS (
+                              SELECT COALESCE(resend_of, id), parent_id FROM nodes WHERE id = ?2
+                              UNION ALL SELECT COALESCE(n.resend_of, n.id), n.parent_id
+                                  FROM up JOIN nodes n ON n.id = up.parent_id)
+                          SELECT first FROM up WHERE parent_id IS NULL),
+                     ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT (parent_node_id, tool_call_id) DO UPDATE SET
+                 chat_id = excluded.chat_id,
                  child_node_id = excluded.child_node_id, native_id = excluded.native_id,
                  status = excluded.status, info_json = excluded.info_json,
                  ended_at = excluded.ended_at
-             RETURNING id",
+             RETURNING {COLUMNS}"
+        );
+        self.db().query_row(
+            &sql,
             params![
                 a.project_id,
-                a.chat_id,
                 a.parent_node_id,
                 a.tool_call_id,
                 a.child_node_id,
@@ -91,7 +101,7 @@ impl Store {
                 a.started_at,
                 a.ended_at
             ],
-            |r| r.get(0),
+            from_row,
         )
     }
 
@@ -112,11 +122,15 @@ impl Store {
         status: AgentStatus,
         now: i64,
     ) -> DbResult<Vec<Agent>> {
+        // One condition each: with an OR in it, every turn's end would read all agents ever started.
+        let whose = match node {
+            Some(_) => "parent_node_id = ?1",
+            None => "?1 IS NULL",
+        };
         let db = self.db();
         let mut stmt = db.prepare(&format!(
             "UPDATE agents SET status = ?2, ended_at = MAX(?3, started_at)
-             WHERE status = 'running' AND (?1 IS NULL OR parent_node_id = ?1)
-             RETURNING {COLUMNS}"
+             WHERE {whose} AND status = 'running' RETURNING {COLUMNS}"
         ))?;
         stmt.query_map(params![node, enum_str(&status), now], from_row)?
             .collect()
@@ -179,7 +193,7 @@ mod tests {
         let parent = reply(&s, p, None, cost(1.0));
         let chat = root(&s, parent);
         let a = agent(chat, parent, "t1");
-        let id = s.save_agent(&a, Some("thread-1")).unwrap();
+        let id = s.save_agent(&a, Some("thread-1")).unwrap().id;
         let own = |usd| NodeContent {
             cost_usd: usd,
             agent_id: Some(id),
@@ -214,7 +228,7 @@ mod tests {
             child_node_id: Some(root(&s, child)),
             ..a
         };
-        assert_eq!(s.save_agent(&linked, None).unwrap(), id);
+        assert_eq!(s.save_agent(&linked, None).unwrap().id, id);
         assert_eq!(s.agents(chat).unwrap(), [Agent { id, ..linked }]);
         s.soft_delete_node(chat).unwrap();
         s.purge_deleted(i64::MAX).unwrap();

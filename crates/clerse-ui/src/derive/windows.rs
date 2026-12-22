@@ -316,6 +316,7 @@ pub(super) fn thread_win(
                     push(&mut items, it);
                 }
             }
+            Role::Unknown => {}
         }
         if let Some(it) = ended_row(n) {
             push(&mut items, it);

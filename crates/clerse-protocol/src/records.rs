@@ -130,6 +130,9 @@ pub struct Collection {
 pub enum Role {
     User,
     Assistant,
+    /// A value this build does not know (a newer daemon): show nothing for the node.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,6 +145,9 @@ pub enum NodeStatus {
     Done,
     /// Turn failed, or the daemon died mid-turn. See `content.error`.
     Error,
+    /// A value this build does not know (a newer daemon): neither running nor failed.
+    #[serde(other)]
+    Unknown,
 }
 
 /// One message in the conversation DAG. A turn is a user node plus its assistant child.
@@ -302,12 +308,16 @@ pub enum AttachmentKind {
     File,
     Diff,
     Note,
+    /// A value this build does not know (a newer daemon): read as a file, refused when sent.
+    #[serde(other)]
+    Unknown,
 }
 
 /// What a client sends with `turn.send`. `data` is standard padded base64 for `image`, UTF-8 text
 /// for every other kind. The client reads the bytes itself; the daemon never opens a user path.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct AttachmentInput {
+    #[serde(deserialize_with = "known_kind")]
     pub kind: AttachmentKind,
     /// Display name: "shot.png", "src/store.rs", "Note: retry idea".
     pub name: String,
@@ -315,6 +325,16 @@ pub struct AttachmentInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_type: Option<String>,
     pub data: String,
+}
+
+/// Reading a node takes a kind it does not know; sending one is refused.
+fn known_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<AttachmentKind, D::Error> {
+    match AttachmentKind::deserialize(d)? {
+        AttachmentKind::Unknown => Err(serde::de::Error::custom(
+            "an attachment's kind is image, file, diff or note",
+        )),
+        kind => Ok(kind),
+    }
 }
 
 /// What the DAG records on the user node: small, never the bytes.

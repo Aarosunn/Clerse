@@ -6,16 +6,16 @@ use super::command::{command, spawn_error, warn_unlisted};
 use super::parser::{CliEvent, is_resume_miss, parse_line};
 use crate::App;
 use crate::control::permissions::{self, Ask, PermUpdate};
-use crate::data::store::{cancel_pending, now_ms};
+use crate::data::store::{cancel_pending, end_thinking, now_ms};
 use crate::execution::pool::{self, Key, Live};
 use crate::features::agents::{self, TurnAgents};
 use crate::features::plan::PlanNote;
 use crate::features::{accounts, clear, context, mode};
 use clerse_protocol::{
     AccountId, AgentStatus, Allow, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef,
-    Driver, EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome,
-    ProjectId, Role, RpcError, Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions,
-    TurnStarted,
+    Driver, EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionMode,
+    PermissionOutcome, ProjectId, Role, RpcError, Thinking, ToolCall, ToolKind, ToolPermission,
+    TurnOptions, TurnStarted,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -326,25 +326,34 @@ pub fn start_turn(
         node_id,
         Some(prompt),
         false,
-        false,
+        None,
         options,
         attachments.into_iter().zip(sizes).collect(),
     )
 }
 
-/// Start a turn as a brand-new branch window under `parent_id` (used by `aside.branch`'s re-ask
-/// fallback).
+/// Start a turn as a brand-new branch window in `mode` under `parent_id` (used by `aside.branch`'s
+/// re-ask fallback).
 pub(crate) fn start_branch_turn(
     app: &Arc<App>,
     parent_id: NodeId,
     prompt: String,
     options: TurnOptions,
+    mode: PermissionMode,
 ) -> Result<TurnStarted, RpcError> {
     check_prompt(&prompt)?;
     if let Some(m) = &options.model {
         check_model(m)?;
     }
-    begin_turn(app, parent_id, Some(prompt), false, true, options, vec![])
+    begin_turn(
+        app,
+        parent_id,
+        Some(prompt),
+        false,
+        Some(mode),
+        options,
+        vec![],
+    )
 }
 
 /// `effort` as `--effort` takes it: one word (the CLI itself knows which ones a model has).
@@ -376,7 +385,7 @@ pub fn resend_turn(
         node_id,
         prompt,
         true,
-        false,
+        None,
         TurnOptions::default(),
         vec![],
     )
@@ -424,12 +433,13 @@ fn wrong_target(target: &Node, resend: bool) -> Option<RpcError> {
 
 /// Shared by send and resend. `resend`: `node_id` is a sent user node and `prompt` defaults to its
 /// text; otherwise `node_id` is a draft user node or an assistant node and `prompt` is set.
+/// `new_window`: the turn starts a branch of its own in this mode, whatever follows `node_id`.
 fn begin_turn(
     app: &Arc<App>,
     node_id: NodeId,
     prompt: Option<String>,
     resend: bool,
-    force_new_window: bool,
+    new_window: Option<PermissionMode>,
     mut options: TurnOptions,
     // New attachments with their decoded sizes; a resend ignores them and reuses the original's.
     new_atts: Vec<(AttachmentInput, u64)>,
@@ -457,7 +467,7 @@ fn begin_turn(
     let mut chain = app.store.ancestors(target.id).map_err(internal)?;
     let root = root_of(app, target.id)?;
     let is_draft_prelim = target.role == Role::User && target.status == NodeStatus::Draft;
-    let creates_new_window = force_new_window
+    let creates_new_window = new_window.is_some()
         || (!resend && !is_draft_prelim && mode::has_continuation(&app.store, target.id)?);
     let existing_head = if creates_new_window {
         None
@@ -527,7 +537,10 @@ fn begin_turn(
         (prompt, Some(target.id), None, is_draft)
     };
     // The window's mode; a branch made by this turn keeps the mode of the window it leaves.
-    let mode = mode::of_window(&app.store, target.id)?;
+    let mode = match new_window {
+        Some(mode) => mode,
+        None => mode::of_window(&app.store, target.id)?,
+    };
 
     if let Some(e) = &options.effort {
         check_effort(e)?;
@@ -865,7 +878,7 @@ fn begin_turn(
         reply_model_seen: false,
         tools_checked: false,
         early: HashMap::new(),
-        agents: TurnAgents::new(project.id, root, assistant.id),
+        agents: TurnAgents::new(project.id, assistant.id),
         app: app.clone(),
         project_id: project.id,
         chat_root: root,
@@ -901,6 +914,7 @@ async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut ru
     n.content.error = Some(msg.clone());
     n.content.end = Some(EndReason::Internal);
     cancel_pending(&mut n.content);
+    end_thinking(&mut n.content, now_ms());
     n.content.finished_at = Some(now_ms().max(n.created_at));
     if let Err(e) = app.store.save_node(&n) {
         eprintln!("clerse-daemon: could not save node {node_id}: {e}");
@@ -944,7 +958,7 @@ fn plan_resume(chain: &[Node], account: AccountId, prompt: &str) -> (Option<Stri
 fn kind_word(a: &AttachmentRef) -> &'static str {
     match a.kind {
         AttachmentKind::Image => "image",
-        AttachmentKind::File => "file",
+        AttachmentKind::File | AttachmentKind::Unknown => "file",
         AttachmentKind::Diff => "diff",
         AttachmentKind::Note => "note",
     }
@@ -1620,11 +1634,7 @@ impl Turn {
 
     /// The reply went on, or ended: the open stretch of thinking is over.
     fn end_thinking(&mut self) {
-        if let Some(open) = self.node.content.thinking.last_mut()
-            && open.finished_at.is_none()
-        {
-            open.finished_at = Some(now_ms().max(open.started_at));
-        }
+        end_thinking(&mut self.node.content, now_ms());
     }
 
     fn fail(&mut self, reason: EndReason, msg: String) {
@@ -1881,7 +1891,7 @@ mod tests {
             reply_model_seen: false,
             tools_checked: false,
             early: HashMap::new(),
-            agents: TurnAgents::new(proj.id, root.id, asst.id),
+            agents: TurnAgents::new(proj.id, asst.id),
             app: app.clone(),
             project_id: proj.id,
             chat_root: root.id,

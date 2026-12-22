@@ -1233,4 +1233,9 @@ async fn thinking_streams_in_its_place_and_survives_a_restart() {
     let kept = c.nodes(pid).await.pop().unwrap();
     let texts: Vec<_> = kept.content.thinking.iter().map(|t| &t.text).collect();
     assert_eq!(texts, ["Let me see.", "And"]);
+    let over = |t: &clerse_protocol::Thinking| t.finished_at.is_some_and(|at| at >= t.started_at);
+    assert!(
+        kept.content.thinking.iter().all(over),
+        "nothing thinks any more"
+    );
 }

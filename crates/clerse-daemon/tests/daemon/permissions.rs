@@ -854,6 +854,8 @@ async fn the_mode_of_an_agents_own_chat_cannot_be_set() {
         .await["id"]
         .as_i64()
         .unwrap();
+    let from = json!({"project_id": pid, "message_id": first});
+    let beside = c.call("branch.create", from).await["id"].as_i64().unwrap();
     let listed: Vec<_> = c.nodes(pid).await.iter().map(|n| n.id).collect();
     assert_eq!(listed, [root, reply], "no chat of the project");
 
@@ -872,6 +874,7 @@ async fn the_mode_of_an_agents_own_chat_cannot_be_set() {
         (first, "bypass"),
         (said, "bypass"),
         (branch, "bypass"),
+        (beside, "bypass"),
         (first, "auto"),
     ] {
         let err = c
@@ -1012,6 +1015,52 @@ async fn a_btw_asked_again_as_a_branch_runs_in_its_chats_mode() {
         ran_in(&mut c, pid, branch).await,
         clerse_protocol::PermissionMode::Bypass
     );
+}
+
+/// A btw asked in a branch that has no reply yet forks a reply of the chat the branch left. Its
+/// own branch still runs in the mode of the window it was asked in, not in that chat's. `answer`:
+/// what the btw's process says, so that it `ends`.
+async fn a_btws_branch_is_in_the_mode_of_where_it_was_asked(answer: &str, ends: NodeStatus) {
+    let env = Env::with_aside("allow", answer, "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("chat.set_mode", json!({"node_id": root, "mode": "bypass"}))
+        .await;
+    let reply = c.turn(root, "in bypass").await;
+    let from = json!({"project_id": pid, "parent_id": reply});
+    let b = c.call("branch.create", from).await["id"].as_i64().unwrap();
+    c.call("chat.set_mode", json!({"node_id": b, "mode": "auto"}))
+        .await;
+
+    let ask = json!({"node_id": b, "prompt": "quick q"});
+    let aside = c.call("aside.ask", ask).await["id"].clone();
+    c.wait_event(
+        |e| matches!(e, Event::AsideUpdated { aside: a } if a.id == aside && a.status == ends),
+    )
+    .await;
+    let branched = c.call("aside.branch", json!({"aside_id": aside})).await;
+    let branch = branched["branch_node_id"].as_i64().unwrap();
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": branch})).await["mode"],
+        "auto"
+    );
+    if ends == NodeStatus::Error {
+        c.wait_event(|e| matches!(e, Event::Result { .. })).await; // it is asked again
+        assert_eq!(
+            ran_in(&mut c, pid, branch).await,
+            clerse_protocol::PermissionMode::Auto
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_finished_btws_branch_takes_the_mode_of_the_window_it_was_asked_in() {
+    a_btws_branch_is_in_the_mode_of_where_it_was_asked("allow", NodeStatus::Done).await;
+}
+
+#[tokio::test]
+async fn a_failed_btw_is_asked_again_in_the_mode_of_the_window_it_was_asked_in() {
+    a_btws_branch_is_in_the_mode_of_where_it_was_asked("api_error", NodeStatus::Error).await;
 }
 
 /// In both modes, any `control_request` the CLI sends goes through the permission bridge (never

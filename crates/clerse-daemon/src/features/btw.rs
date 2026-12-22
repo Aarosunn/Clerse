@@ -220,13 +220,21 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
             effort: u.effort.clone(),
         })
         .unwrap_or_default();
+    // The mode of the window it was asked in: a branch without a reply of its own yet forks one of
+    // the chat it left. That window is gone for good: the default.
+    let asked_in = (a.node_id.map(|n| app.store.get_node(n)).transpose())
+        .map_err(internal)?
+        .flatten();
+    let kept = match asked_in {
+        Some(n) => mode::of_window(&app.store, n.id)?,
+        None => Default::default(),
+    };
     let session = match a.status {
         NodeStatus::Done => app.store.aside_session(id).map_err(internal)?,
         _ => None,
     };
     let user = match session {
         Some(sid) => {
-            let kept = mode::of_window(&app.store, chain[fork].id)?;
             let user = app
                 .store
                 .insert_node(
@@ -290,6 +298,7 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 chain[fork].id,
                 a.question.clone(),
                 options,
+                kept,
             )?
             .user_node;
             app.store.set_aside_branch(id, user.id).map_err(internal)?;
