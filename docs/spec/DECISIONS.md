@@ -264,7 +264,8 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **Claude** gets `--forward-subagent-text`: the agent's text comes as whole messages, never as deltas. **Codex** sends the child thread's own events, deltas too.
 - **Cost: nothing is put on an agent's nodes.** Claude already counts it into the turn's `model_usage_since_last_result`: in the recording with a forwarded agent the turn's own `usage` has 0 five-minute cache tokens, the total has 21,489, which is exactly the agent's one message; `subagent.ndjson` says the same. Codex reports no cost at all. A second figure on the agent's reply would count it twice.
 - **An agent started by an agent** is a record of its own under the reply that started it, in the first agent's chat. Its `chat_id` is the outer chat, so `agent.list`, the cost of the chat, a purge and `/clear` find it without knowing how deep it is.
-- **An agent that speaks after its end runs again** until the next end, or its turn's: Claude answers the call of a background agent at once, long before the agent is done.
+- **An agent in the background** (Claude says so when it starts) outlives its turn: what it does goes on into its chat while the session is idle or runs the next turn, and it ends when the CLI says so. If its process ends first, it is `stopped`. Any other agent is over with its turn; one that speaks after its call was answered runs again until then.
+- **An agent's report is its text.** Since CLI 2.1.355 Claude's agents send it with a tool (`SubagentHandback`); it is shown as what the agent says, not as a tool call.
 - **A later message to an agent** (`SendMessage`, Codex's `interacted`) is not shown: no recording has one. What the agent then says goes on in the same reply.
 
 ## ADR 0027: One fresh v0.2.0 schema in a new file

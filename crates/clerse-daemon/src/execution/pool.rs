@@ -14,8 +14,9 @@
 use crate::App;
 use crate::drivers::event::DriverEvent;
 use crate::drivers::{self, AnySession, Purpose, Setup};
+use crate::features::agents::TurnAgents;
 use crate::features::{commands, usage};
-use clerse_protocol::{NodeId, ProjectId};
+use clerse_protocol::{AgentStatus, NodeId, ProjectId};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -36,7 +37,13 @@ struct Idle {
     /// Its process; sessions can share one.
     pid: Option<u32>,
     /// Asks the task for the session. Dropped unasked, the session is dropped too.
-    give_back: oneshot::Sender<oneshot::Sender<AnySession>>,
+    give_back: oneshot::Sender<oneshot::Sender<Live>>,
+}
+
+/// A session with the agents that work on in it.
+pub(crate) struct Live {
+    pub session: AnySession,
+    pub agents: TurnAgents,
 }
 
 /// Idle sessions, least recently used first.
@@ -79,7 +86,7 @@ impl Pool {
     }
 
     /// [`Self::take`], first waiting for a turn that is just finishing with that session.
-    pub(crate) async fn take_wait(&self, tip: NodeId, wanted: &Setup) -> Option<AnySession> {
+    pub(crate) async fn take_wait(&self, tip: NodeId, wanted: &Setup) -> Option<Live> {
         loop {
             let changed = self.changed.notified();
             tokio::pin!(changed);
@@ -101,7 +108,7 @@ impl Pool {
     }
 
     /// The idle session that last produced `tip`, if it can run a turn as `wanted` and still lives.
-    async fn take(&self, tip: NodeId, wanted: &Setup) -> Option<AnySession> {
+    async fn take(&self, tip: NodeId, wanted: &Setup) -> Option<Live> {
         let entry = {
             let mut idle = self.idle();
             let i = (idle.iter()).position(|p| p.tip == tip && drivers::fits(&p.setup, wanted))?;
@@ -177,7 +184,7 @@ pub(crate) struct Parked {
 
 /// Keep a finished turn's session for the next turn from its node; ends the least recently used
 /// beyond the cap.
-pub(crate) fn park(app: &Arc<App>, whose: Parked, session: AnySession) {
+pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) {
     // Read before the pool is locked: its lock and the store's are never nested.
     let (cap, limit) = (max_live(app), idle_for(app));
     let id = app.live.next_id.fetch_add(1, Ordering::Relaxed);
@@ -188,23 +195,24 @@ pub(crate) fn park(app: &Arc<App>, whose: Parked, session: AnySession) {
             id,
             tip: whose.tip,
             setup: whose.setup.clone(),
-            pid: session.pid(),
+            pid: live.session.pid(),
             give_back,
         });
         // Under the lock: a session that ends at once has to find its entry, to remove it.
-        app.spawn(watch(app.clone(), id, whose, session, asked, limit));
+        app.spawn(watch(app.clone(), id, whose, live, asked, limit));
         over(&mut idle, cap)
     };
     drop(evicted);
 }
 
-/// Owns a parked session until it is asked for, evicted, idle for `limit`, or over.
+/// Owns a parked session until it is asked for, evicted, idle for `limit`, or over. What its agents
+/// do meanwhile goes into their own chats; they are over with it.
 async fn watch(
     app: Arc<App>,
     id: u64,
     whose: Parked,
-    mut session: AnySession,
-    mut asked: oneshot::Receiver<oneshot::Sender<AnySession>>,
+    mut live: Live,
+    mut asked: oneshot::Receiver<oneshot::Sender<Live>>,
     limit: Duration,
 ) {
     let timer = tokio::time::sleep(limit);
@@ -215,15 +223,21 @@ async fn watch(
             back = &mut asked => {
                 // Err: evicted. Then, and if the turn that asked is gone, the session ends here.
                 if let Ok(back) = back {
-                    let _ = back.send(session);
+                    match back.send(live) {
+                        Ok(()) => return,
+                        Err(unwanted) => live = unwanted,
+                    }
                 }
-                return;
+                break;
             }
             _ = &mut timer => break,
-            said = session.next() => match said {
+            said = live.session.next() => match said {
                 Ok(DriverEvent::SelfTurn) => {
-                    self_turn(&mut session);
+                    self_turn(&mut live.session);
                     break;
+                }
+                Ok(DriverEvent::Agent(line)) => {
+                    live.agents.on_event(&app, line, &whose.setup.cwd, None);
                 }
                 Ok(DriverEvent::Limits(windows)) => {
                     usage::record(&app, whose.setup.cli.account, windows);
@@ -236,7 +250,8 @@ async fn watch(
             }
         }
     }
-    drop(session);
+    drop(live.session);
+    live.agents.settle(&app, AgentStatus::Stopped);
     app.live.expire(id);
 }
 
@@ -293,7 +308,11 @@ mod tests {
             chat_root: 1,
             setup: setup(PermissionMode::Auto),
         };
-        park(app, whose, AnySession::Script(session));
+        let live = Live {
+            session: AnySession::Script(session),
+            agents: TurnAgents::new(1, tip),
+        };
+        park(app, whose, live);
         script
     }
 
