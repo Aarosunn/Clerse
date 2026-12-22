@@ -4,6 +4,7 @@ use super::connection::{AskNumber, Connection, Error, ThreadEnd, ThreadEvents};
 use super::translate::{Event, Translator};
 use super::wire::{Answer, Open, Opened, ThreadOptions};
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 pub struct Session {
     messages: ThreadEvents,
@@ -34,23 +35,25 @@ impl Session {
     }
 
     /// Answers an ask of this chat, as [`Connection::answer`] does; `connection` is the one the
-    /// chat was opened on. The only way to it from outside this driver, because only the translator
-    /// knows whether the user could see all that `Allow` allows: an edit's diff is not in its ask.
-    #[allow(dead_code)] // Until Codex's cards offer it.
-    pub async fn answer(
+    /// chat was opened on. The only caller of that, because only the translator knows whether the
+    /// user could see all that `Allow` allows: an edit's diff is not in its ask. It looks now, and
+    /// the returned future sends.
+    pub fn answer(
         &self,
-        connection: &Connection,
+        connection: &Arc<Connection>,
         ask: AskNumber,
-        answer: &Answer,
-    ) -> Result<(), Error> {
-        if *answer == Answer::Allow {
-            match self.translator.can_allow(ask) {
-                Some(true) => {}
-                Some(false) => return Err(Error::WrongAnswer),
-                None => return Err(Error::AskGone),
-            }
+        answer: Answer,
+    ) -> impl Future<Output = Result<(), Error>> + Send + use<> {
+        let may = match (&answer, self.translator.can_allow(ask)) {
+            (Answer::Allow, Some(false)) => Err(Error::WrongAnswer),
+            (Answer::Allow, None) => Err(Error::AskGone),
+            (Answer::Allow, Some(true)) | (Answer::Deny | Answer::Choices(_), _) => Ok(()),
+        };
+        let (connection, thread) = (connection.clone(), self.thread_id().to_owned());
+        async move {
+            may?;
+            connection.answer(&thread, ask, &answer).await
         }
-        connection.answer(self.thread_id(), ask, answer).await
     }
 
     /// Says that a turn of ours comes now (a message, or a compaction): any other is

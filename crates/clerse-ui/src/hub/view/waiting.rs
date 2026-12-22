@@ -41,8 +41,8 @@ pub struct WaitUi {
 }
 
 /// A code character's advance (Geist Mono at 12.5 px is 0.6 em wide): lines are broken by it.
-// ponytail: an estimate, not the laid-out text; a line of wide glyphs (CJK) is clipped at the
-// box's edge. Upgrade: measure with `window.text_system().shape_text` at the box's width.
+// ponytail: an estimate, not the laid-out text. What is not ASCII counts as two characters, as a
+// CJK glyph is drawn, or a row would end past the box's edge, unseen. Upgrade: measure with `window.text_system().shape_text` at the box's width.
 const CODE_CHAR_W: f32 = 7.5;
 /// A numbered line's column: the number's 26 px and its 12 px gap.
 const CODE_NUMBER_W: f32 = 38.;
@@ -72,9 +72,23 @@ pub fn break_line(line: &[Tok], per: usize) -> Vec<Vec<Tok>> {
                 rows.push(vec![]);
                 room = per.max(1);
             }
-            let end = rest.char_indices().nth(room).map_or(rest.len(), |(i, _)| i);
+            let mut end = 0;
+            for c in rest.chars() {
+                let columns = if c.is_ascii() { 1 } else { 2 };
+                if columns > room {
+                    // One that no row has room for still goes on.
+                    if end > 0 || room < per {
+                        room = 0;
+                        break;
+                    }
+                }
+                end += c.len_utf8();
+                room = room.saturating_sub(columns);
+            }
             let (head, tail) = rest.split_at(end);
-            room -= head.chars().count();
+            if head.is_empty() {
+                continue;
+            }
             rows.last_mut().expect("one row at least").push(Tok {
                 text: head.into(),
                 tone: t.tone,
@@ -803,6 +817,14 @@ mod tests {
             ]
         );
         assert_eq!(break_line(&line, 12).len(), 1);
+        // A wide glyph takes two places; one that no row has room for gets a row.
+        let wide = |per| {
+            let rows = break_line(&[tok("a\u{4e00}\u{4e00}b", Tone::Plain)], per);
+            let text = |r: Vec<Tok>| r.iter().map(|t| t.text.as_str()).collect::<String>();
+            rows.into_iter().map(text).collect::<Vec<_>>()
+        };
+        assert_eq!(wide(4), ["a\u{4e00}", "\u{4e00}b"]);
+        assert_eq!(wide(1), ["a", "\u{4e00}", "\u{4e00}", "b"]);
         assert_eq!(break_line(&[], 8), vec![Vec::<Tok>::new()]);
     }
 }

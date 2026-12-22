@@ -814,6 +814,9 @@ pub struct Attachment {
 pub struct PermissionCard {
     pub title: String,
     pub command: String,
+    /// `command` is shown on rows of its own, all of it. Not for Claude: its commands stay in one
+    /// line beside the title, cut if they are longer.
+    pub whole: bool,
     pub seconds_left: u32,
     pub options: Vec<PermOption>,
     /// An edit's change as rows (relative line numbers), cut to a few; empty for other tools.

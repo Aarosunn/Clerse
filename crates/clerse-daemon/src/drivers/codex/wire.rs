@@ -545,6 +545,9 @@ pub struct PermissionsAsk {
     pub reason: Shown<String>,
     #[serde(default)]
     pub cwd: Shown<String>,
+    /// As in [`CommandAsk`].
+    #[serde(default)]
+    pub environment_id: Shown<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub permissions: Map<String, Value>,
 }
@@ -646,28 +649,32 @@ impl ServerRequest {
     /// needs values we have no UI for; an ask about input for a running command has no field for
     /// that input. What an edit changes is not in its ask: `Session::answer` also checks that.
     pub fn can_allow(&self) -> bool {
+        let here = |place: &Shown<String>| match place {
+            Shown::Absent => true,
+            Shown::Is(place) => place == "local",
+            Shown::Unreadable => false,
+        };
         match self {
             Self::Command(a) => {
-                let named = matches!(&a.command, Shown::Is(c) if !c.trim().is_empty())
-                    || matches!(a.network_approval_context, Shown::Is(_));
-                let new_command =
-                    matches!(a.kind, Shown::Absent | Shown::Is(CommandAskKind::Command));
-                let here = match &a.environment_id {
-                    Shown::Absent => true,
-                    Shown::Is(place) => place == "local",
+                let named = match &a.network_approval_context {
+                    // Then it is about the host.
+                    Shown::Is(n) => !n.host.trim().is_empty() && !n.protocol.trim().is_empty(),
+                    Shown::Absent => matches!(&a.command, Shown::Is(c) if !c.trim().is_empty()),
                     Shown::Unreadable => false,
                 };
+                let new_command =
+                    matches!(a.kind, Shown::Absent | Shown::Is(CommandAskKind::Command));
                 named
                     && new_command
-                    && here
+                    && here(&a.environment_id)
                     && a.command.readable()
-                    && a.network_approval_context.readable()
                     && a.cwd.readable()
                     && a.reason.readable()
             }
             Self::FileChange(a) => a.grant_root.readable() && a.reason.readable(),
             Self::Permissions(a) => {
                 a.permissions.values().any(|v| !v.is_null())
+                    && here(&a.environment_id)
                     && a.cwd.readable()
                     && a.reason.readable()
             }

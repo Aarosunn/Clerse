@@ -210,6 +210,8 @@ impl Translator {
                     tool: a.tool_name,
                     kind: a.kind,
                     input: a.input,
+                    files: vec![], // the input names the one file, and its change
+                    details: vec![],
                     description: a.description,
                     reason: a.decision_reason,
                 }));

@@ -104,15 +104,20 @@ async fn next(session: &mut Session) -> Event {
 }
 
 /// Reads to the end of the turn; answers every ask with `answers`, in order.
-async fn turn(connection: &Connection, session: &mut Session, answers: &[Answer]) -> Vec<Event> {
+async fn turn(
+    connection: &Arc<Connection>,
+    session: &mut Session,
+    answers: &[Answer],
+) -> Vec<Event> {
     let mut answers = answers.iter();
     let mut seen = Vec::new();
     loop {
         let event = next(session).await;
         if let Event::Ask(ask) = &event {
             let answer = answers.next().expect("an answer for each ask");
-            session.answer(connection, ask.id, answer).await.unwrap();
-            let again = session.answer(connection, ask.id, answer).await;
+            let say = || session.answer(connection, ask.id, answer.clone());
+            say().await.unwrap();
+            let again = say().await;
             assert_eq!(again, Err(Error::AskGone));
         }
         let ended = matches!(event, Event::TurnEnd { .. });
@@ -438,7 +443,7 @@ async fn a_stop_ends_an_approved_command_even_if_the_chat_closes() {
         }
     };
     session
-        .answer(&connection, ask, &Answer::Allow)
+        .answer(&connection, ask, Answer::Allow)
         .await
         .unwrap();
     while !matches!(next(&mut session).await, Event::AskGone(_)) {}
