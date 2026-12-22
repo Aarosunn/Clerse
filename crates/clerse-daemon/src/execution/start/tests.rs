@@ -1,0 +1,266 @@
+//! Tests of starting a turn.
+
+use super::*;
+use clerse_protocol::{Driver, ErrorCode, NodeContent};
+
+/// A chat of two messages with their replies: the app, and the four nodes.
+fn chat() -> (tempfile::TempDir, Arc<App>, [NodeId; 4]) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let project = store.add_project("/tmp/turns", "demo").unwrap().id;
+    let mut parent = None;
+    let nodes = [Role::User, Role::Assistant, Role::User, Role::Assistant].map(|role| {
+        let content = NodeContent {
+            text: "hi".into(),
+            ..Default::default()
+        };
+        let n = store.insert_node(project, parent, role, NodeStatus::Done, content);
+        parent = Some(n.unwrap().id);
+        parent.unwrap()
+    });
+    (dir, App::for_test(store), nodes)
+}
+
+/// The reply ends, and says so, between the look at it and the claim of its window.
+#[tokio::test]
+async fn a_reply_that_ended_just_before_the_claim_is_not_being_written() {
+    let (_dir, app, nodes) = chat();
+    let mut reply = app.store.get_node(nodes[3]).unwrap().unwrap();
+    reply.status = NodeStatus::Streaming;
+    app.store.save_node(&reply).unwrap();
+    let asked = Request {
+        node_id: reply.id,
+        prompt: Some("go on".into()),
+        resend: false,
+        new_window: None,
+        shell: None,
+        options: TurnOptions::default(),
+        attachments: vec![],
+    };
+    let send = |ends: Option<&Node>| {
+        let (mut place, wrong) = find(&app, &asked).unwrap();
+        if let Some(reply) = ends {
+            app.store.save_node(reply).unwrap();
+        }
+        let (_slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+        plan(&app, &place, epoch, &asked).map(|_| ())
+    };
+    assert_eq!(send(None).unwrap_err().code, ErrorCode::Busy);
+    reply.status = NodeStatus::Done;
+    send(Some(&reply)).unwrap();
+}
+
+/// A turn that goes on in a session needs the last reply, not the chat: v0.1.0 read all of it
+/// twice for each turn, and the process stayed as large as that.
+#[tokio::test]
+async fn a_turn_in_a_long_chat_needs_no_more_memory_than_in_a_short_one() {
+    let need = |replies: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let project = store.add_project("/tmp/turns", "demo").unwrap().id;
+        let mut last = None;
+        for role in [Role::User, Role::Assistant].repeat(replies) {
+            let content = NodeContent {
+                text: "a word ".repeat(500),
+                ..Default::default()
+            };
+            let n = store.insert_node(project, last, role, NodeStatus::Done, content);
+            let mut n = n.unwrap();
+            n.claude_session_id = (role == Role::Assistant).then(|| "s".into());
+            store.save_node(&n).unwrap();
+            last = Some(n.id);
+        }
+        let app = App::for_test(store);
+        let asked = Request {
+            node_id: last.unwrap(),
+            prompt: Some("go on".into()),
+            resend: false,
+            new_window: None,
+            shell: None,
+            options: TurnOptions::default(),
+            attachments: vec![],
+        };
+        let (plan, peak) = crate::memory::counted::peak(|| {
+            let (mut place, wrong) = find(&app, &asked).unwrap();
+            let (_slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+            plan(&app, &place, epoch, &asked).unwrap()
+        });
+        assert!(matches!(plan.origin, Origin::Fork { .. }));
+        // The history is there when that session is gone.
+        let again = plan.retry.unwrap().told(&app, vec![]).unwrap().text;
+        assert_eq!(again.matches("Assistant: a word").count(), replies);
+        peak
+    };
+    let (short, long) = (need(3), need(40)); // 300 KB of text
+    assert!(long < short + 20_000, "{short} -> {long} bytes");
+}
+
+fn count(app: &App, node: NodeId) -> usize {
+    app.store.subtree(node).unwrap().len()
+}
+
+#[tokio::test]
+async fn a_retry_that_gets_no_reply_leaves_the_old_attempt_in_its_place() {
+    let (_dir, app, [_, first_reply, message, _]) = chat();
+    app.store.refuse_replies();
+    let mut events = app.events.subscribe();
+    assert!(resend_turn(&app, message, Some("again".into())).is_err());
+    assert_eq!(app.store.standing(message).unwrap(), message);
+    assert_eq!(
+        count(&app, first_reply),
+        3,
+        "and no attempt without a reply"
+    );
+    assert!(events.try_recv().is_err(), "nothing has happened");
+}
+
+/// Else the message is in the chat without a reply, and again in the text box it came from.
+#[tokio::test]
+async fn a_message_that_gets_no_reply_is_not_stored() {
+    let (_dir, app, [_, reply, message, answer]) = chat();
+    let project = app.store.get_node(reply).unwrap().unwrap().project_id;
+    let (user, draft) = (Role::User, NodeStatus::Draft);
+    let draft = (app.store).insert_node(project, Some(reply), user, draft, Default::default());
+    let draft = draft.unwrap();
+    app.store.refuse_replies();
+    let before = app.store.list_visible_nodes(project).unwrap();
+    let mut events = app.events.subscribe();
+    // On in the chat, a new branch, and a branch that was made before.
+    for (node_id, new_window) in [
+        (answer, None),
+        (answer, Some(PermissionMode::Bypass)),
+        (draft.id, None),
+    ] {
+        let asked = Request {
+            node_id,
+            prompt: Some("go on".into()),
+            resend: false,
+            new_window,
+            shell: None,
+            options: TurnOptions::default(),
+            attachments: vec![],
+        };
+        assert!(begin_turn(&app, asked).is_err());
+    }
+    assert_eq!(app.store.list_visible_nodes(project).unwrap(), before);
+    assert_eq!(count(&app, message), 2);
+    assert!(events.try_recv().is_err(), "nothing has happened");
+}
+
+/// Another client deletes the branch while a send from the middle of it makes a new window.
+#[tokio::test]
+async fn a_turn_is_not_stored_in_a_branch_that_was_deleted_meanwhile() {
+    let (_dir, app, [_, reply, message, answer]) = chat();
+    let next = {
+        let n = app.store.get_node(answer).unwrap().unwrap();
+        let done = NodeStatus::Done;
+        (app.store).insert_node(n.project_id, Some(answer), Role::User, done, n.content)
+    };
+    next.unwrap(); // so that a send from `answer` starts a window
+    let asked = Request {
+        node_id: answer,
+        prompt: Some("a branch".into()),
+        resend: false,
+        new_window: None,
+        shell: None,
+        options: TurnOptions::default(),
+        attachments: vec![],
+    };
+    let (mut place, wrong) = find(&app, &asked).unwrap();
+    assert!(place.head.is_none());
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    let mut plan = plan(&app, &place, epoch, &asked).unwrap();
+    (crate::features::chat::delete_branch(&app, message).await).expect("it sees no turn there");
+    let Err(e) = store(&app, &place, &mut plan, asked.attachments, &slot) else {
+        panic!("a turn in a deleted branch");
+    };
+    assert_eq!(e.code, ErrorCode::NotFound);
+    assert_eq!(count(&app, reply), 4);
+}
+
+#[test]
+fn a_btw_branch_turn_carries_both_one_time_notes_once_and_only_its_own_window_takes_the_deny_note()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let p = store.add_project("/tmp/notes", "demo").unwrap();
+    let app = App::for_test(store);
+    let node = |parent, role| {
+        app.store
+            .insert_node(p.id, parent, role, NodeStatus::Done, NodeContent::default())
+            .unwrap()
+            .id
+    };
+    let root = node(None, Role::User);
+    let reply = node(Some(root), Role::Assistant);
+    let btw_user = node(Some(reply), Role::User);
+    let btw_reply = node(Some(btw_user), Role::Assistant);
+    let aside = app
+        .store
+        .insert_aside(p.id, Some(reply), None, "q")
+        .unwrap();
+    app.store.set_aside_branch(aside.id, btw_user).unwrap();
+    app.store.set_aside_deny_note(aside.id, true).unwrap();
+    let plan_note = |app: &App| {
+        app.store
+            .update_plan(btw_reply, |_, note| {
+                *note = Some("Task #1 is now pending".into());
+                true
+            })
+            .unwrap();
+    };
+    plan_note(&app);
+    // (plan note carried, deny note owed)
+    let notes = |continues| {
+        let (plan, deny) = one_time_notes(&app, btw_reply, 1, continues).unwrap();
+        (plan.is_some(), deny)
+    };
+    // A turn that starts a window of its own (branch, fork, retry) gets the plan note only.
+    assert_eq!(notes(false), (true, false));
+    plan_note(&app);
+    // The btw branch's own first turn: both notes in one turn...
+    assert_eq!(notes(true), (true, true));
+    // ...the plan note taken as it is read; the deny note only by the user node that
+    // carries it (R-F2d: a turn that fails before its node exists leaves it owed).
+    assert_eq!(notes(true), (false, true));
+    let first = node(Some(btw_reply), Role::User);
+    assert!(app.store.take_deny_note(btw_reply, first).unwrap());
+    // Each sent once.
+    assert_eq!(notes(true), (false, false));
+    // R-F2d: the turn that took it is deleted: the next one on the reply resumes the same
+    // transcript, denials included, so it owes the note again.
+    app.store.soft_delete_node(first).unwrap();
+    assert_eq!(notes(true), (false, true));
+}
+
+#[test]
+fn model_names_are_one_plain_token() {
+    for ok in ["opus", "claude-haiku-5-5", "a".repeat(100).as_str()] {
+        assert!(check_model(ok).is_ok(), "{ok}");
+    }
+    for bad in [
+        "",
+        "-p",
+        "--help",
+        "a b",
+        "a\nb",
+        "a\tb",
+        "a".repeat(101).as_str(),
+    ] {
+        assert_eq!(
+            check_model(bad).unwrap_err().code,
+            ErrorCode::BadRequest,
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn a_cli_is_only_started_in_a_mode_it_has() {
+    for mode in [PermissionMode::Auto, PermissionMode::Bypass] {
+        check_mode(Driver::Claude, mode).unwrap();
+        check_mode(Driver::Codex, mode).unwrap();
+        let refused = check_mode(Driver::Unknown, mode).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::BadRequest);
+    }
+}
