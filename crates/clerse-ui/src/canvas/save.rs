@@ -64,7 +64,7 @@ impl Workbench {
             self.cam_pending = None;
             return;
         }
-        let Some(saved) = self.live_ref().and_then(|l| l.model.layout.as_ref()) else {
+        let Some(saved) = self.live_ref().and_then(|l| l.model.saved_layout()) else {
             return;
         };
         if !placement::camera_moved(saved.camera.as_ref(), pan, zoom) {
@@ -97,7 +97,7 @@ impl Workbench {
         let Source::Live(l) = &mut self.source else {
             return;
         };
-        let Some(mut layout) = l.model.layout.clone() else {
+        let Some(mut layout) = l.model.saved_layout().cloned() else {
             return;
         };
         layout.camera = Some(placement::camera_out((at.0, at.1), at.2));
