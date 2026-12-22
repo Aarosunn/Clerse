@@ -287,6 +287,10 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - 14:52: reviews A, B and D are done (findings with steps, fixes and tests: `.runs/tmp/REV2/{A,B,D}.md`), C still reads. FIXB started (L13, acda0121985c8e88b: Stop, crashes, what keeps running). FIXU also has: a message sent right after a Stop is put back unsent (`held.rs`), attachments do not follow a held message. Real runs to add after 16:12: FIXA's script (skills, agents, plugins, odd JSON in a folder), FIXB's recording (a Bash call that passes its timeout and goes to the background).
 - Full behaviour pass on `v020-C1` (14:10 to 14:47): 126 pass, 38 fail, 41 not automated (`.runs/tmp/ROWS-1410`); ROWS sorts them.
 
+- 15:08: this account at 99 %. In the gate: FIXS (finished), FIXU, FIXA, FIXC as far as committed. Then: FIXB (conflicts with FIXS in `start.rs`, `turn.rs`, with FIXA in `claude/session.rs`), later commits of FIXU/FIXA/FIXC, ROWS, S2b. FIXC = agent ac1318609bd80aed9 (L10). After the merges one xhigh review of FIXA (permissions) and of FIXS' `Store::context`.
+- **The schema changed without a migration step** (`nodes.made_from`, FIXS): every v0.2.0 development database is unusable now, also the empty one that the slip of 12:32 left in the owner's `~/.local/share/clerse`. Before the owner opens v0.2.0 it must be gone or be told apart; check what the app says with such a file.
+- `~/.debug` (owner's perf cache, 1.5 GB, mostly older) got about 224 MB from BN's trial: owner asked whether today's part may go, no answer yet.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
