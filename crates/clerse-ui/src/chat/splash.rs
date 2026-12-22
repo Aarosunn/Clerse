@@ -52,6 +52,12 @@ impl Splash {
         self.frozen = Some(seconds);
     }
 
+    /// Motion went off, maybe halfway: the launch and the fade take no time from here on, since no
+    /// frame is asked for that would see them end.
+    pub fn still(&mut self) {
+        (self.launch, self.out) = (Duration::ZERO, Duration::ZERO);
+    }
+
     /// The moment it is held at ([`Splash::freeze`]).
     pub fn frozen(&self) -> Option<f32> {
         self.frozen

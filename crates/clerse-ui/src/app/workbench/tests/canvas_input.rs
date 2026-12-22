@@ -355,6 +355,9 @@ fn a_closed_path_field_leaves_no_dead_shift_pan_zone(cx: &mut TestAppContext) {
 /// the headless shots, which have no pointer): only which dots are lit, and when.
 #[gpui::test]
 fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
+    if clerse_theme::motion::disabled() {
+        return; // This is about motion; without it: `motion_off::the_grid_dots_stop`.
+    }
     use std::time::Duration;
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -418,6 +421,9 @@ fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
 /// the bare canvas beside the section lights dots.
 #[gpui::test]
 fn the_pointer_lights_grid_dots_in_a_live_canvas(cx: &mut TestAppContext) {
+    if clerse_theme::motion::disabled() {
+        return; // This is about motion; without it: `motion_off::the_grid_dots_stop`.
+    }
     use std::time::Duration;
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -545,6 +551,9 @@ fn a_chat_windows_focus_button_flips_focus_like_z_and_stays_on_the_canvas(cx: &m
 /// and the key goes no further.
 #[gpui::test]
 fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
+    if clerse_theme::motion::disabled() {
+        return; // This is about motion; without it: `motion_off::no_splash_stands_in_the_way`.
+    }
     use crate::chat::splash::SplashPhase;
     let (wb, cx) = open_live(cx);
     let phase = |cx: &mut VisualTestContext| {
@@ -659,6 +668,9 @@ fn space_left_drag_pans_over_windows(cx: &mut TestAppContext) {
 /// C5: Shift+H/J/K/L pans a quarter of the canvas view, eased 0.22 per frame.
 #[gpui::test]
 fn shift_hjkl_pans_quarter_screen(cx: &mut TestAppContext) {
+    if clerse_theme::motion::disabled() {
+        return; // This is about motion; without it: `motion_off::a_key_pan_is_there_at_once`.
+    }
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.run_until_parked();

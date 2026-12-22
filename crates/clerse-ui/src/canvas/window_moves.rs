@@ -9,6 +9,7 @@ impl Workbench {
     /// A card's `-`: a View leaves the canvas until the Views list brings it back (the daemon's
     /// state, undoable); a pinned file folds to tab + base and back (UI state).
     pub(crate) fn minimise(&mut self, id: WinId, cx: &mut Context<Self>) {
+        self.pick_view(id, cx);
         if let Some(l) = self.live_mut() {
             match crate::viewer::view_of_win(id) {
                 Some(v) => {

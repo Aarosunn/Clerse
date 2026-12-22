@@ -18,7 +18,7 @@ fn branch(id: NodeId, docked: bool) -> clerse_protocol::Node {
 }
 
 /// What the daemon makes of [`branch`] when window `from` is cleared.
-fn cut(id: NodeId, docked: bool, from: NodeId) -> Event {
+pub(super) fn cut(id: NodeId, docked: bool, from: NodeId) -> Event {
     let mut n = branch(id, false);
     n.parent_id = None;
     n.content.detached_from = Some(from);
@@ -26,7 +26,7 @@ fn cut(id: NodeId, docked: bool, from: NodeId) -> Event {
     Event::NodeUpdated { node: n }
 }
 
-fn cleared(node_id: NodeId) -> Event {
+pub(super) fn cleared(node_id: NodeId) -> Event {
     Event::ChatCleared {
         node_id,
         session_epoch: 1,
@@ -336,7 +336,7 @@ fn a_clear_plays_out_when_the_answer_comes_first(cx: &mut TestAppContext) {
     plays_out(cx, [cleared(1), cut(3, false, 1)]);
 }
 
-fn plays_out(cx: &mut TestAppContext, [first, second]: [Event; 2]) {
+pub(super) fn plays_out(cx: &mut TestAppContext, [first, second]: [Event; 2]) {
     let (wb, cx) = open_family(cx);
     let title =
         |cx: &mut VisualTestContext| wb.read_with(cx, |t, cx| t.windows[&1].read(cx).clear_title());
