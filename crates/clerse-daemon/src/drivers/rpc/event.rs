@@ -24,6 +24,8 @@ pub enum Event {
     TextStart,
     Text(String),
     Thinking(String),
+    /// A message or a thought is whole.
+    BlockEnd,
     ToolStart(ToolStart),
     ToolOutput {
         id: String,
