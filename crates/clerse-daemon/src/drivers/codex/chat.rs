@@ -26,7 +26,7 @@ use crate::drivers::event::{
     SubagentToolResultLine, SubagentToolUseLine, TaskStartedLine, ToolEnd, ToolStart, TurnEnd,
 };
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop, Users};
-use crate::features::accounts::Cli;
+use crate::features::accounts::{self, Cli};
 use crate::features::agent_tools::{self, Given};
 use crate::features::attachments::text_block;
 use crate::features::spawned::Calls;
@@ -35,7 +35,6 @@ use clerse_protocol::{
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use std::path::Path;
 use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Waker};
@@ -897,7 +896,7 @@ impl CodexSession {
             translate::TurnEnd::Completed => End::Completed,
             translate::TurnEnd::Interrupted => End::Interrupted,
             translate::TurnEnd::Failed(failure) => {
-                text = failure_text(&self.cli, &failure);
+                text = failure_text(&self.app, &self.cli, &failure);
                 End::Failed {
                     reason: failure.kind.end_reason(),
                     api_status: None,
@@ -1240,20 +1239,15 @@ fn not_open(app: &App, cli: &Cli, e: &Error) -> Gone {
 }
 
 /// Why a turn failed, for the chat.
-fn failure_text(cli: &Cli, failure: &Failure) -> String {
+fn failure_text(app: &App, cli: &Cli, failure: &Failure) -> String {
     match failure.kind {
-        FailureKind::SignedOut => signed_out(cli.config_dir.as_deref()),
+        FailureKind::SignedOut => {
+            let line = accounts::sign_in_line(app, cli);
+            format!("Codex is signed out. Run `{line}` in a terminal")
+        }
         _ if failure.message.is_empty() => "Codex failed and did not say why".into(),
         _ => failure.message.clone(),
     }
-}
-
-fn signed_out(folder: Option<&Path>) -> String {
-    let login = match folder {
-        Some(folder) => format!("CODEX_HOME='{}' codex login", folder.display()),
-        None => "codex login".into(),
-    };
-    format!("Codex is signed out. Run `{login}` in a terminal")
 }
 
 /// The images first, then one text: the attachments, as Claude gets them, and the message.
@@ -2440,17 +2434,15 @@ mod tests {
         assert_eq!(input(&prompt, &images), expected);
     }
 
-    #[test]
-    fn a_signed_out_codex_says_which_command_helps() {
+    #[tokio::test]
+    async fn a_signed_out_codex_says_which_command_helps() {
         let failure = Failure {
             kind: FailureKind::SignedOut,
             message: "401".into(),
         };
-        let mut cli = setup(PermissionMode::Auto).cli;
-        let plain = "Codex is signed out. Run `codex login` in a terminal";
-        assert_eq!(failure_text(&cli, &failure), plain);
-        cli.config_dir = Some("/my codex".into());
-        let own = "Codex is signed out. Run `CODEX_HOME='/my codex' codex login` in a terminal";
-        assert_eq!(failure_text(&cli, &failure), own);
+        let chat = chat(Limits::default()).await;
+        let said = failure_text(&chat.session.app, &chat.setup.cli, &failure);
+        let line = "Codex is signed out. Run `env -u CODEX_HOME codex login` in a terminal";
+        assert_eq!(said, line);
     }
 }

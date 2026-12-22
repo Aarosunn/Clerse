@@ -178,7 +178,8 @@ async fn an_account_without_a_login_says_how_to_sign_in() {
     let reply = nodes.iter().find(|n| n.id == id).unwrap();
     assert_eq!(reply.content.end, Some(EndReason::Auth));
     let hint = format!(
-        "Second is not signed in. In a terminal: CLAUDE_CONFIG_DIR='{folder}' claude auth login"
+        "Second is not signed in. In a terminal: CLAUDE_CONFIG_DIR='{folder}' '{}' auth login",
+        env.dir.path().join("second.sh").display()
     );
     let want = format!("{hint}\n{said}");
     assert_eq!(reply.content.error.as_deref(), Some(want.as_str()));

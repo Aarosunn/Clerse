@@ -54,22 +54,32 @@ fn row(app: &App, id: AccountId) -> Result<AccountRow, RpcError> {
 pub(crate) fn not_signed_in(app: &App, cli: &Cli, said: String) -> String {
     match (cli.driver, row(app, cli.account)) {
         (Driver::Claude, Ok(a)) => {
-            format!(
-                "{}\n{said}",
-                sign_in_hint(&a.name, cli.config_dir.as_deref())
-            )
+            let line = sign_in_line(app, cli);
+            format!("{} is not signed in. In a terminal: {line}\n{said}", a.name)
         }
         _ => said,
     }
 }
 
-/// The command is for the user to run: Clerse never does.
-fn sign_in_hint(name: &str, folder: Option<&Path>) -> String {
-    let folder = folder.map_or_else(String::new, |f| {
-        let quoted = f.to_string_lossy().replace('\'', r"'\''");
-        format!("{}='{quoted}' ", claude::CONFIG_DIR_ENV)
-    });
-    format!("{name} is not signed in. In a terminal: {folder}claude auth login")
+/// The command that signs in the login of `cli`, and no other: for the user to run, Clerse never does.
+pub(crate) fn sign_in_line(app: &App, cli: &Cli) -> String {
+    let own = row(app, cli.account).ok().and_then(|a| a.bin);
+    sign_in(cli.driver, cli.config_dir.as_deref(), own.as_deref())
+}
+
+fn sign_in(driver: Driver, folder: Option<&Path>, own_bin: Option<&str>) -> String {
+    let (var, bin, login) = match driver {
+        Driver::Codex => (codex::command::HOME_ENV, "codex", "login"),
+        Driver::Claude | Driver::Unknown => (claude::CONFIG_DIR_ENV, "claude", "auth login"),
+    };
+    let quoted = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+    let folder = match folder {
+        Some(f) => format!("{var}={}", quoted(&f.to_string_lossy())),
+        // The terminal may have another login's.
+        None => format!("env -u {var}"),
+    };
+    let bin = own_bin.map_or_else(|| bin.to_owned(), quoted);
+    format!("{folder} {bin} {login}")
 }
 
 /// The model of a turn that names none; `None`: the CLI picks. The `global/model` setting holds a
@@ -308,16 +318,38 @@ mod tests {
     }
 
     #[test]
-    fn the_sign_in_hint_is_a_line_a_shell_reads_right() {
-        let hint = |folder| sign_in_hint("Claude 2", folder);
-        assert_eq!(
-            hint(None),
-            "Claude 2 is not signed in. In a terminal: claude auth login"
-        );
-        assert_eq!(
-            hint(Some(Path::new("/my work/it's; $(x)"))),
-            r"Claude 2 is not signed in. In a terminal: CLAUDE_CONFIG_DIR='/my work/it'\''s; $(x)' claude auth login"
-        );
+    fn the_sign_in_line_is_of_that_login_and_a_shell_reads_it_right() {
+        let folder = Some(Path::new("/my work/it's; $(x)"));
+        let bin = Some("/o'ne/cli");
+        for (driver, folder, bin, line) in [
+            (
+                Driver::Claude,
+                None,
+                None,
+                "env -u CLAUDE_CONFIG_DIR claude auth login",
+            ),
+            (
+                Driver::Claude,
+                folder,
+                bin,
+                r"CLAUDE_CONFIG_DIR='/my work/it'\''s; $(x)' '/o'\''ne/cli' auth login",
+            ),
+            (Driver::Codex, None, None, "env -u CODEX_HOME codex login"),
+            (
+                Driver::Codex,
+                folder,
+                None,
+                r"CODEX_HOME='/my work/it'\''s; $(x)' codex login",
+            ),
+            (
+                Driver::Codex,
+                None,
+                bin,
+                r"env -u CODEX_HOME '/o'\''ne/cli' login",
+            ),
+        ] {
+            assert_eq!(sign_in(driver, folder, bin), line);
+        }
     }
 
     #[tokio::test]

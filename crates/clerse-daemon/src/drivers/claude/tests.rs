@@ -248,7 +248,8 @@ fn classify_covers_every_result_shape() {
         (true, Some(529), Overloaded),
         (true, Some(429), RateLimited),
         (true, Some(401), Auth),
-        (true, Some(403), Auth),
+        // Refused with a login that is there.
+        (true, Some(403), ApiError),
         (true, Some(500), ApiError),
         (true, None, CliError),
     ] {

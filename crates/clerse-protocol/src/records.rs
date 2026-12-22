@@ -878,7 +878,7 @@ pub enum EndReason {
     Overloaded,
     /// Error result, `api_error_status` 429.
     RateLimited,
-    /// Error result, `api_error_status` 401 or 403.
+    /// Error result, `api_error_status` 401, or the CLI has no login.
     Auth,
     /// Error result, any other `api_error_status`.
     ApiError,
