@@ -6,8 +6,8 @@ use super::*;
 use crate::icons::{Icon, icon};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, MouseButton, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, div,
+    AnyElement, App, Bounds, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
 };
 use std::rc::Rc;
 
@@ -25,6 +25,9 @@ pub enum ViewsWinHit {
     /// A press on the tab (in a stack: on the row's free end), at this screen point: the window
     /// is held, to be dragged to another side of its section (`.vptab`).
     Hold(gpui::Point<gpui::Pixels>),
+    /// A press on the tab of this window of the stack, at this screen point; the tab's box on
+    /// screen. A move pulls the window out, a release in place is a click.
+    HoldTab(i64, gpui::Point<gpui::Pixels>, Bounds<gpui::Pixels>),
     /// A click on the tab of this window of the stack: it shows.
     Show(i64),
     /// The x on this window's tab.
@@ -48,7 +51,6 @@ pub struct ViewsWindow {
     label: SharedString,
     size: (f32, f32),
     tone: TabTone,
-    drop: bool,
     tabs: Vec<RowTab>,
     field: Option<AnyElement>,
     menu: Option<AnyElement>,
@@ -67,7 +69,6 @@ pub fn views_window(
         label: label.into(),
         size,
         tone,
-        drop: false,
         tabs: vec![],
         field: None,
         menu: None,
@@ -76,11 +77,6 @@ pub fn views_window(
 }
 
 impl ViewsWindow {
-    /// A card is held over it: the outline turns brick.
-    pub fn drop(mut self, on: bool) -> Self {
-        self.drop = on;
-        self
-    }
     /// The windows that share its place, itself among them; none when it stands alone.
     pub fn tabs(mut self, tabs: Vec<RowTab>) -> Self {
         self.tabs = tabs;
@@ -195,17 +191,13 @@ impl RenderOnce for ViewsWindow {
             .h(u((h - TILE_TAB).max(0.)))
             .bg(color(VIEWS_WIN_BG))
             .border(u(VIEWS_WIN_BORDER_W))
-            .border_color(color(if self.drop {
-                VIEWS_WIN_DROP
-            } else {
-                VIEWS_WIN_BORDER
-            }))
+            .border_color(color(VIEWS_WIN_BORDER))
             .rounded_tr(u(VIEWS_WIN_RADIUS))
             .rounded_br(u(VIEWS_WIN_RADIUS))
             .rounded_bl(u(VIEWS_WIN_RADIUS));
         let id = ("views-win", self.id as usize);
         let tab = if self.tabs.len() > 1 {
-            let on = on.clone();
+            let (on, hold) = (on.clone(), on.clone());
             let tip = "Close this window (u undoes)";
             let row = tab_row("views-tab", self.tone, self.tabs, tip, move |hit, w, cx| {
                 let hit = match hit {
@@ -222,7 +214,12 @@ impl RenderOnce for ViewsWindow {
                 .left_0()
                 .top_0()
                 .w(u(tab_w))
-                .child(row.field(self.field))
+                .child(
+                    row.field(self.field)
+                        .on_hold_tab(move |id, at, tab, w, cx| {
+                            hold(ViewsWinHit::HoldTab(id, at, tab), w, cx)
+                        }),
+                )
                 .into_any_element()
         } else {
             lone_tab(tab_w, self.tone, self.label, self.field, on.clone()).into_any_element()

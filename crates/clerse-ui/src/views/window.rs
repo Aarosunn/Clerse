@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use clerse_protocol::{NodeId, SectionLayout, ViewId, ViewState, ViewsWindowId};
+use clerse_protocol::{NodeId, SectionLayout, SectionTile, ViewId, ViewState, ViewsWindowId};
 use clerse_theme::components::{self as ui, TabTone, ViewsWinHit};
 use clerse_theme::tokens::u;
 use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window, div};
@@ -13,6 +13,7 @@ use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window,
 use crate::app::rename::Rename;
 use crate::app::workbench::{FieldAt, Workbench};
 use crate::canvas::drag;
+use crate::canvas::landing::Held;
 use crate::canvas::relax::Mover;
 use crate::canvas::scene::Rect;
 use crate::canvas::section;
@@ -66,22 +67,16 @@ pub fn element(v: &ViewsWin, section: Rect, accent: bool, parts: &mut Parts) -> 
         tone,
         move |hit, w, cx| on(key, hit, w, cx),
     )
-    .drop(v.drop)
     .tabs(stack_tabs(v))
     .field(field)
     .menu(menu);
-    let opacity = if v.held {
-        clerse_theme::tokens::VIEWS_WIN_HELD_OPACITY
-    } else {
-        1.
-    };
     div()
         .absolute()
         .left(u(tab.x - section.x))
         .top(u(tab.y - section.y))
         .w(u(w))
         .h(u(h))
-        .child(div().size_full().opacity(opacity).child(el))
+        .child(el)
         .into_any_element()
 }
 
@@ -330,8 +325,23 @@ impl Workbench {
             ViewsWinHit::Hold(at) => {
                 self.views_menu = None;
                 self.select_views(key, cx);
-                self.start_views_hold(key.0, key.1, at);
+                let held = Held::Tile(SectionTile::Views(key.1));
+                self.start_carry(held, key.0, at, None, cx);
             }
+            ViewsWinHit::HoldTab(id, at, tab) => {
+                self.views_menu = None;
+                let camera = self.drawn_camera();
+                let (x, y) = camera.world(tab.origin);
+                let tab = Rect {
+                    x,
+                    y,
+                    w: f32::from(tab.size.width) / camera.zoom,
+                    h: f32::from(tab.size.height) / camera.zoom,
+                };
+                self.start_tab_carry(id, key.0, tab, at, cx);
+            }
+            // The release of a drag that ended on its own tab is no click.
+            ViewsWinHit::Show(_) if std::mem::take(&mut self.suppress_head_click) => {}
             ViewsWinHit::Show(id) => self.show_views((key.0, id), cx),
             ViewsWinHit::CloseTab(id) => self.close_views((key.0, id), cx),
             ViewsWinHit::RenameTab(id) => self.start_views_rename((key.0, id), window, cx),
@@ -465,7 +475,7 @@ impl Workbench {
         new.push(now);
         let drawn: Vec<SectionLayout> = l.sections.iter().map(|s| s.layout.clone()).collect();
         let label = format!("close {name}");
-        let calls = (l.model).arrange_views(&drawn, &new, &label, undo, redo);
+        let calls = (l.model).arrange_with(&drawn, &new, &label, undo, redo);
         if !calls.is_empty() {
             let with = match cards.len() {
                 0 => String::new(),

@@ -176,7 +176,7 @@ fn a_docked_branch_shows_on_the_switcher_and_its_icon_opens_the_tile(cx: &mut Te
     assert_eq!(dock_calls(&sent(&wb, cx)), [(5, false)]);
 }
 
-/// M21: the counter pulled out 6 px or more makes the attempt a branch (`branch.promote`); over
+/// M21: the counter pulled out 5 px or more makes the attempt a branch (`branch.promote`); over
 /// its own window or with Esc it does nothing.
 #[gpui::test]
 fn dragging_the_counter_out_promotes_the_attempt(cx: &mut TestAppContext) {
@@ -200,7 +200,7 @@ fn dragging_the_counter_out_promotes_the_attempt(cx: &mut TestAppContext) {
         Some(MouseButton::Left),
         Modifiers::default(),
     );
-    assert!(wb.read_with(cx, |t, _| t.ver_drag.is_some()));
+    assert!(wb.read_with(cx, |t, _| t.in_hand()));
     cx.simulate_keystrokes("escape");
     cx.simulate_mouse_up(
         at + point(px(700.), px(300.)),
@@ -322,4 +322,54 @@ fn ctrl_dragging_a_reply_makes_a_note_view_and_hides_it_in_one_undo_step(cx: &mu
             Call::ViewDelete { view_id: 9 }
         ]
     );
+}
+
+/// A docked branch's counter dropped under the chat opens it there: one undo step takes the
+/// place and the window back.
+#[gpui::test]
+fn a_counter_dropped_in_the_section_opens_its_branch_there_in_one_undo_step(
+    cx: &mut TestAppContext,
+) {
+    drop_counter(cx, true);
+}
+
+/// The same for a branch made outside this app, which is in no list of fork heads.
+#[gpui::test]
+fn a_counter_of_a_branch_made_elsewhere_lands_where_it_is_dropped(cx: &mut TestAppContext) {
+    drop_counter(cx, false);
+}
+
+fn drop_counter(cx: &mut TestAppContext, own: bool) {
+    let (wb, cx) = open_versions(cx, false);
+    if !own {
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.fork_heads.clear());
+    }
+    docked(&wb, cx, true);
+    let ask = item_of(&wb, cx, 3);
+    click_on(cx, sel(format!("att-1-{ask}-next")));
+    sent(&wb, cx);
+    let count = cx
+        .debug_bounds(sel(format!("att-1-{ask}-count")))
+        .expect("the counter")
+        .center();
+    // Just under the chat's section: near it, so its lower half counts.
+    let chat = rect_of(&wb, cx, 1);
+    let to = wb.read_with(cx, |t, _| {
+        let c = t.camera;
+        let (x, y) = (chat.x + chat.w / 2., chat.y + chat.h + 60.);
+        point(px(c.pan.x + x * c.zoom), px(c.pan.y + y * c.zoom))
+    });
+    drag(cx, count, to - count, Modifiers::default());
+    assert_eq!(dock_calls(&sent(&wb, cx)), [(5, false)]);
+    docked(&wb, cx, false);
+    let (chat, branch) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 5));
+    assert!(branch.x == chat.x && branch.y > chat.y, "{branch:?}");
+    let saved = |calls: &[Call]| -> usize {
+        (calls.iter())
+            .filter(|c| matches!(c, Call::CanvasSet { .. }))
+            .count()
+    };
+    assert_eq!(saved(&sent(&wb, cx)), 1);
+    let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
+    assert_eq!((dock_calls(&undo), saved(&undo)), (vec![(5, true)], 1));
 }

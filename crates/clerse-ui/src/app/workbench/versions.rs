@@ -1,63 +1,21 @@
 //! Versions of a message (M52, M20, M21, M22, M23): folding a branch onto its message's switcher,
-//! pulling a version out of it, and the pointer drags that do it. The model of what is where is
-//! `derive::docked`; the calls are `Model::dock_branch`, `promote_attempt` and `reply_to_note`.
+//! pulling a version out of it, and what a press on a message or its count picks up (the drag is
+//! `canvas::carrying`). The model of what is where is `derive::docked`; the calls are
+//! `Model::dock_branch`, `promote_attempt` and `reply_to_note`.
 
 use super::*;
-use crate::canvas::drag::at_pointer;
-use crate::derive::{Pull, pull_out};
-use clerse_theme::components::drag_ghost;
+use crate::canvas::carrying::{Pull, Pulled};
+use crate::canvas::scene::{TabStatus, WinKind};
+use crate::canvas::section;
+use crate::chat::pane::WindowKind;
+use crate::derive::pull_out;
 
-/// What is being pulled.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Pulled {
-    /// A version by the `n/N` count.
-    Version,
-    /// Your message, with ctrl: the version it is.
-    Message,
-    /// A reply, with ctrl: a note View of it.
-    Reply,
-}
-
-/// Screen px the pointer must move before the blob shows and a release counts.
-const FAR: f32 = 6.;
-
-/// A drag in progress.
-#[derive(Debug, Clone)]
-pub(crate) struct VersionDrag {
-    win: WinId,
-    item: usize,
-    what: Pulled,
-    start: Point<Pixels>,
-    at: Point<Pixels>,
-    far: bool,
-    /// Over the window it came from: the blob is dimmed and a release cancels.
-    home: bool,
-    text: String,
-}
-
-/// What a release does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Release {
-    /// The pointer never went far: it was a press, not a drag.
-    Press,
-    /// Released over the window it came from.
-    Home,
-    /// Released elsewhere: pull it out.
-    Out,
-}
-
-pub(crate) fn release(far: bool, home: bool) -> Release {
-    match (far, home) {
-        (false, _) => Release::Press,
-        (true, true) => Release::Home,
-        (true, false) => Release::Out,
-    }
-}
-
-pub(crate) fn travelled(from: Point<Pixels>, to: Point<Pixels>) -> bool {
-    let d = to - from;
-    f32::from(d.x).hypot(f32::from(d.y)) > FAR
-}
+/// Why something cannot be pulled out now.
+const BUSY: &str = "pull a version out once this answer finishes";
+const ONLY: &str =
+    "this is the message's only version: it stays in the chat; retry or edit it first";
+/// The least height a message's part on screen counts as (`home`: 24 px).
+const MESSAGE_LEAST: f32 = 24.;
 
 impl Workbench {
     /// The window's turn runs (a version cannot be pulled out of an answer in progress).
@@ -110,16 +68,11 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Pull the version shown on item `item` of `win` out of its switcher: a docked branch opens
-    /// as a tile, an attempt becomes a branch of its own (`branch.promote`).
-    pub(crate) fn pull_version(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
-        let running = self.running_win(win);
-        let Some(user) = self.version_node(win, item) else {
-            return;
-        };
-        let Some(l) = self.live_mut() else {
-            return;
-        };
+    /// What pulling the version shown on item `item` of `win` out of its switcher does: a docked
+    /// branch opens as a tile, an attempt becomes a branch of its own (`branch.promote`).
+    fn version_pull(&self, win: WinId, item: usize) -> Option<Pull> {
+        let user = self.version_node(win, item)?;
+        let l = self.live_ref()?;
         let pull = pull_out(
             &l.model.nodes,
             &l.ui.fork_heads,
@@ -127,70 +80,64 @@ impl Workbench {
             &l.ui.dock_pick,
             user,
         );
-        match pull {
-            Pull::Undock { head, on } => return self.undock_version(head, on, cx),
-            Pull::Promote(node) if !running => {
-                let calls = l.model.promote_attempt(node);
-                l.send_all(calls);
-            }
-            Pull::Promote(_) => {
-                l.model.status = "pull a version out once this answer finishes".into();
-            }
-            Pull::OnlyVersion => {
-                l.model.status = "this is the message's only version: it stays in the chat; retry or edit it first".into();
-            }
-        }
-        l.dirty = true;
-        cx.notify();
+        Some(match pull {
+            crate::derive::Pull::Undock { head, on } => Pull::Undock { head, on },
+            crate::derive::Pull::Promote(_) if self.running_win(win) => Pull::Stays(BUSY),
+            crate::derive::Pull::Promote(node) => Pull::Promote(node),
+            crate::derive::Pull::OnlyVersion => Pull::Stays(ONLY),
+        })
     }
 
-    /// Ctrl-drag of reply `item`: a note View with its text, and the reply hidden (M23).
-    pub(crate) fn reply_to_note(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
-        let Some(node) = self.version_node(win, item) else {
+    /// The pull-out button of item `item` of `win`: the version gets the next free place.
+    pub(crate) fn pull_version(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
+        let Some(pull) = self.version_pull(win, item) else {
             return;
         };
         let Some(l) = self.live_mut() else {
             return;
         };
-        let Some(text) = l
-            .model
-            .nodes
-            .iter()
-            .find(|n| n.id == node)
-            .map(|n| reply_text(n, &l.ui.reply_show_orig))
-        else {
-            return;
-        };
-        let calls = l.model.reply_to_note(node, &text);
-        l.send_all(calls);
+        match pull {
+            Pull::Undock { head, on } => return self.undock_version(head, on, cx),
+            Pull::Promote(node) => {
+                let calls = l.model.promote_attempt(node);
+                l.send_all(calls);
+            }
+            Pull::Stays(why) => l.model.status = why.into(),
+            Pull::Reply { .. } => {}
+        }
         l.dirty = true;
         cx.notify();
     }
 
-    /// A press that may become a drag: the count of a pill, or a ctrl-press on a message or reply.
-    pub(crate) fn grab_version(
+    /// Ctrl-press on message or reply `item` at `at`: a move pulls it out.
+    pub(crate) fn grab_message(
         &mut self,
         win: WinId,
         item: usize,
         at: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let what = match self
-            .scene
-            .windows
-            .iter()
+        let body = (self.scene.windows.iter())
             .find(|w| w.id == win)
-            .map(|w| &w.body)
-        {
-            Some(Body::Thread { items, .. }) => match items.get(item) {
-                Some(Item::Assistant { .. }) => Pulled::Reply,
-                _ => Pulled::Message,
-            },
-            _ => return,
+            .map(|w| &w.body);
+        let Some(Body::Thread { items, .. }) = body else {
+            return;
         };
-        self.start_drag(win, item, at, what, cx);
+        if !matches!(items.get(item), Some(Item::Assistant { .. })) {
+            return self.grab_count(win, item, at, cx);
+        }
+        let (Some(node), Some(l)) = (self.version_node(win, item), self.live_ref()) else {
+            return;
+        };
+        let Some(n) = l.model.nodes.iter().find(|n| n.id == node) else {
+            return;
+        };
+        // A reply becomes a note View of its text, and is hidden (M23).
+        let text = reply_text(n, &l.ui.reply_show_orig);
+        self.pull(win, item, Pull::Reply { node, text }, at, cx);
     }
 
+    /// A press on the `n/N` count of message `item` at `at`: a move pulls that version out.
     pub(crate) fn grab_count(
         &mut self,
         win: WinId,
@@ -198,117 +145,110 @@ impl Workbench {
         at: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.start_drag(win, item, at, Pulled::Version, cx);
+        if let Some(what) = self.version_pull(win, item) {
+            self.pull(win, item, what, at, cx);
+        }
     }
 
-    fn start_drag(
+    fn pull(
         &mut self,
         win: WinId,
         item: usize,
+        what: Pull,
         at: Point<Pixels>,
-        what: Pulled,
         cx: &mut Context<Self>,
     ) {
-        let Some(node) = self.version_node(win, item) else {
+        let from = self.message_rect(win, item, cx);
+        let (Some(from), Some(node), Some(l)) =
+            (from, self.version_node(win, item), self.live_ref())
+        else {
             return;
         };
-        let Some(l) = self.live_ref() else {
+        let head = win as clerse_protocol::NodeId;
+        let own =
+            (l.sections.iter()).find(|d| d.layout.root == head || d.open.branches.contains(&head));
+        let chat = own.map_or_else(|| l.model.root_of(node), |d| Some(d.layout.root));
+        let Some(chat) = chat else {
             return;
         };
-        let text = l
-            .model
-            .nodes
-            .iter()
-            .find(|n| n.id == node)
-            .map(|n| {
-                if n.role == clerse_protocol::Role::Assistant {
-                    reply_text(n, &l.ui.reply_show_orig)
-                } else {
-                    n.content.text.clone()
-                }
-            })
-            .unwrap_or_default();
-        self.ver_drag = Some(VersionDrag {
-            win,
-            item,
-            what,
-            start: at,
-            at,
-            far: false,
-            home: true,
-            text,
-        });
-        cx.notify();
-    }
-
-    /// The pointer moved with a drag in progress. `pressed`: a button is still down.
-    pub(crate) fn version_moved(
-        &mut self,
-        at: Point<Pixels>,
-        pressed: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if !pressed {
-            self.ver_drag = None;
-            return cx.notify();
-        }
-        let home = self.over_window(self.ver_drag.as_ref().map(|d| d.win), at);
-        if let Some(d) = &mut self.ver_drag {
-            d.at = at;
-            d.far = d.far || travelled(d.start, at);
-            d.home = home;
-        }
-        cx.notify();
-    }
-
-    /// `at` is over window `win` (its canvas rect under the camera).
-    fn over_window(&self, win: Option<WinId>, at: Point<Pixels>) -> bool {
-        let (x, y) = self.drawn_camera().world(at);
-        (self.scene.windows.iter())
-            .find(|w| Some(w.id) == win)
-            .is_some_and(|w| {
-                let r = w.rect;
-                r.x <= x && x < r.x + r.w && r.y <= y && y < r.y + r.h
-            })
-    }
-
-    /// Esc: drop the drag. True when there was one.
-    pub(crate) fn cancel_version_drag(&mut self, cx: &mut Context<Self>) -> bool {
-        let was = self.ver_drag.take().is_some();
-        if was {
-            cx.notify();
-        }
-        was
-    }
-
-    /// The left button came up.
-    pub(crate) fn version_released(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(d) = self.ver_drag.take() else {
-            return;
-        };
-        let home = self.over_window(Some(d.win), at);
-        let far = d.far || travelled(d.start, at);
-        match release(far, home) {
-            Release::Press => {}
-            Release::Home => {
-                if let Some(l) = self.live_mut() {
-                    l.model.status = "dropped in the window it came from: nothing changed".into();
-                    l.dirty = true;
-                }
+        let size = match (&what, own) {
+            (Pull::Reply { .. }, _) => crate::viewer::place::LOOSE_MIN,
+            // As wide as the chat and as high as its section (`chatMini`).
+            (_, Some(d)) => {
+                let s = section::solve(&d.layout, &d.open);
+                let bottom = s.all().map(|(_, r)| r.y + r.h).fold(0., f32::max);
+                (s.chat.w, bottom - s.chat.y)
             }
-            Release::Out => match d.what {
-                Pulled::Version | Pulled::Message => self.pull_version(d.win, d.item, cx),
-                Pulled::Reply => self.reply_to_note(d.win, d.item, cx),
+            (_, None) => match self.scene.windows.iter().find(|w| w.id == win) {
+                Some(w) => (w.rect.w, w.rect.h),
+                None => return,
             },
-        }
-        cx.notify();
+        };
+        let pulled = Pulled { win, item, what };
+        self.carry_pulled(pulled, chat, at, size, from, cx);
     }
 
-    /// The blob at the pointer while a drag shows.
-    pub(crate) fn version_ghost(&self) -> Option<AnyElement> {
-        let d = self.ver_drag.as_ref().filter(|d| d.far)?;
-        let ghost = drag_ghost(&d.text, d.what == Pulled::Reply, d.home);
-        Some(at_pointer(d.at, ghost))
+    /// The part of message `item` of `win` that is on screen (canvas px).
+    fn message_rect(&self, win: WinId, item: usize, cx: &Context<Self>) -> Option<Rect> {
+        let b = self.windows.get(&win)?.read(cx).message_bounds(item)?;
+        let cam = self.drawn_camera();
+        let (x, y) = cam.world(b.origin);
+        Some(Rect {
+            x,
+            y,
+            w: f32::from(b.size.width) / cam.zoom,
+            h: (f32::from(b.size.height) / cam.zoom).max(MESSAGE_LEAST),
+        })
+    }
+
+    /// The window `p` becomes, `size` big, as its miniature shows it.
+    pub(crate) fn pulled_window(&self, p: &Pulled, size: (f32, f32)) -> Option<ThreadWindow> {
+        let own = self.scene.windows.iter().find(|w| w.id == p.win)?;
+        let Body::Thread { items, composer } = &own.body else {
+            return None;
+        };
+        let rect = Rect {
+            x: 0.,
+            y: 0.,
+            w: size.0,
+            h: size.1,
+        };
+        let plain = Win {
+            rect,
+            section: None,
+            scroll_end: false,
+            picked: false,
+            about: None,
+            agents: None,
+            ..own.clone()
+        };
+        let win = match &p.what {
+            Pull::Reply { text, .. } => Win {
+                kind: WinKind::Note,
+                title: crate::viewer::note_title(text),
+                pane: None,
+                mode: None,
+                branch: None,
+                status: TabStatus::None,
+                turn_time: None,
+                body: Body::Note { text: text.clone() },
+                ..plain
+            },
+            _ => Win {
+                pane: Some(WindowKind::Branch),
+                body: Body::Thread {
+                    items: items[p.item.min(items.len())..].to_vec(),
+                    composer: composer.clone(),
+                },
+                ..plain
+            },
+        };
+        // Its own anchors and a deaf handler: nothing points at it, nothing in it is clicked.
+        Some(ThreadWindow::new(
+            win,
+            Default::default(),
+            Rc::new(|_, _, _| {}),
+        ))
     }
 }
 
@@ -320,24 +260,5 @@ fn reply_text(
     match n.content.display_text.as_deref() {
         Some(e) if !e.is_empty() && !show_orig.contains(&n.id) => e.to_string(),
         _ => n.content.text.clone(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_release_is_a_press_until_the_pointer_went_far_and_cancels_over_the_window() {
-        assert_eq!(release(false, false), Release::Press);
-        assert_eq!(release(false, true), Release::Press);
-        assert_eq!(release(true, true), Release::Home);
-        assert_eq!(release(true, false), Release::Out);
-    }
-
-    #[test]
-    fn the_pointer_is_far_after_more_than_six_pixels() {
-        assert!(!travelled(point(px(0.), px(0.)), point(px(4.), px(4.))));
-        assert!(travelled(point(px(0.), px(0.)), point(px(5.), px(5.))));
     }
 }

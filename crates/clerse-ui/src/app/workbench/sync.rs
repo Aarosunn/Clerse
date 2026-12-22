@@ -85,6 +85,7 @@ impl Workbench {
             self.apply_local(s, cx);
         }
         self.place_new_view();
+        self.place_arrived();
         self.return_refused_ask(cx);
         self.say_clear_refused(cx);
         // The chat's commands may have arrived (`chat.commands`, `chat_commands_updated`).
@@ -164,13 +165,14 @@ impl Workbench {
             roots: (d.sections.iter()).map(|s| (s.id, s.layout.root)).collect(),
             stored: l.model.layout.as_ref().map(|c| c.sections.as_slice()),
             tiles_changed,
-            held: self.win_hold.is_some()
-                || l.ui.section_hold.is_some()
-                || l.ui.section_drop.is_some(),
+            held: self.win_hold.is_some() || l.ui.section_hold.is_some(),
         };
         let now_ms = self.clock.elapsed().as_secs_f64() * 1e3;
         self.motion.arrived(&d.scene, arrival, now_ms, glide_ms);
         l.sections = d.sections;
+        if let Some(c) = &mut self.carrying {
+            c.stale();
+        }
         l.closed_chats = l.model.closed_roots();
         l.derives += 1;
         l.derive_ms = Some(t.elapsed().as_secs_f64() * 1e3);
@@ -276,7 +278,11 @@ impl Workbench {
         let t = follow_target(l, sel, r, section);
         // A window held by the pointer: the camera does not chase it (`Follow::track`). Nor in
         // full screen: the camera stays where the expand put it (artifact `refill`, a no-op).
-        if self.win_hold.is_some() || self.scene.is_expanded() {
+        let held = self.win_hold.is_some() || self.in_hand();
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        if held || self.scene.is_expanded() {
             l.follow.track(t);
             return;
         }

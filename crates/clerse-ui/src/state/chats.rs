@@ -430,9 +430,21 @@ impl Model {
         new: &[SectionLayout],
         label: Option<&str>,
     ) -> Vec<Call> {
-        let Some(saved) = &self.layout else {
+        let Some((before, after)) = self.arranged(drawn, new) else {
             return vec![];
         };
+        self.layout = Some(before);
+        self.set_layout(after, label)
+    }
+
+    /// The saved layout with `drawn`'s places of the sections that change, and with sections
+    /// `new`; `None` when that is the same, or before it has loaded.
+    fn arranged(
+        &self,
+        drawn: &[SectionLayout],
+        new: &[SectionLayout],
+    ) -> Option<(CanvasLayout, CanvasLayout)> {
+        let saved = self.layout.as_ref()?;
         let unsaved: Vec<SectionLayout> = (drawn.iter())
             .filter(|d| new.iter().any(|n| n.root == d.root))
             .filter(|d| saved.sections.iter().all(|s| s.root != d.root))
@@ -440,17 +452,13 @@ impl Model {
             .collect();
         let before = section::store(saved, &unsaved);
         let after = section::store(&before, new);
-        if after == before {
-            return vec![];
-        }
-        self.layout = Some(before);
-        self.set_layout(after, label)
+        (after != before).then_some((before, after))
     }
 
-    /// [`Model::arrange`] with a change of View states (`undo` / `redo`: `view.update`s) in the
-    /// same step. The states show at once, not as the daemon answers each: the section would be
+    /// [`Model::arrange`] in one undo step with calls `redo`, which `undo` takes back. What they make
+    /// of the Views' states shows at once, not as the daemon answers each: the section would be
     /// laid out anew for every card on its way.
-    pub fn arrange_views(
+    pub fn arrange_with(
         &mut self,
         drawn: &[SectionLayout],
         new: &[SectionLayout],
@@ -458,31 +466,46 @@ impl Model {
         undo: Vec<Call>,
         redo: Vec<Call>,
     ) -> Vec<Call> {
+        let (Some(project_id), Some((before, after))) = (self.project, self.arranged(drawn, new))
+        else {
+            return self.act(label, undo, redo);
+        };
         if !self.connected {
             self.status = "not connected".into();
             return vec![];
         }
-        let (Some(project_id), Some(before)) = (self.project, self.layout.clone()) else {
-            return vec![];
-        };
-        let set = self.arrange(drawn, new, None);
-        let after = self.layout.clone().unwrap_or_default();
-        // As `arrange`: the undo puts a section that was never stored back as it was drawn.
-        let unsaved: Vec<SectionLayout> = (drawn.iter())
-            .filter(|d| before.sections.iter().all(|s| s.root != d.root))
-            .filter(|d| after.sections.iter().any(|s| s.root == d.root))
-            .cloned()
-            .collect();
-        let before = section::store(&before, &unsaved);
+        let moved = Placements::between(project_id, &before, &after);
+        let entry = Entry::new(label, undo, redo.clone()).moving(moved);
         self.show_view_states(&redo);
-        let calls: Vec<Call> = set.into_iter().chain(redo.iter().cloned()).collect();
+        self.layout = Some(after.clone());
+        let mut calls = vec![Call::CanvasSet {
+            project_id,
+            layout: after,
+        }];
+        calls.extend(redo);
         if let Some(s) = self.surface() {
-            let moved = Placements::between(project_id, &before, &after);
-            let mut entry = Entry::placements(label, moved);
-            (entry.undo, entry.redo) = (undo, redo);
             self.undo.push_doing(s, entry, &calls);
         }
         calls
+    }
+
+    /// [`Model::arrange`] as a part of the step that call `made_by` takes back: what it made
+    /// takes its place. Without such a step (the daemon cannot undo it) it is not undoable.
+    pub fn arrange_into(
+        &mut self,
+        drawn: &[SectionLayout],
+        new: &[SectionLayout],
+        made_by: &Call,
+    ) -> Vec<Call> {
+        let (Some(project_id), Some((before, after))) = (self.project, self.arranged(drawn, new))
+        else {
+            return vec![];
+        };
+        let moved = Placements::between(project_id, &before, &after);
+        if let Some(s) = self.surface() {
+            self.undo.add_move(s, made_by, moved);
+        }
+        self.set_layout(after, None)
     }
 
     /// The cards of the Views windows that layout `next` (a `canvas.set`) no longer has: the calls

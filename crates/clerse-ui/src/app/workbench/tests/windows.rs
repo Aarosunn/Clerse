@@ -1256,12 +1256,12 @@ fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
 fn grabbing_a_head_stops_a_camera_glide(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     let at = head_of(cx, 1).center();
-    wb.update(cx, |t, _| {
+    wb.update(cx, |t, cx| {
         let shown = ((t.camera.pan.x, t.camera.pan.y), t.camera.zoom);
         let to = ((shown.0.0 + 300., shown.0.1), shown.1 * 0.8);
         t.glide = Some(Glide::retarget(None, shown, to, t.now_ms(), 180.));
         t.camera_auto = true;
-        t.start_hold(1, clerse_theme::components::HitZone::Head, at);
+        t.start_hold(1, clerse_theme::components::HitZone::Head, at, cx);
         assert!(matches!(
             t.win_hold,
             Some(crate::canvas::drag::Hold::Section(_))

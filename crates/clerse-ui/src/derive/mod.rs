@@ -50,8 +50,9 @@ pub struct UiState {
     /// Plan cards the user dismissed, by the reply that carries the list. ponytail: a newer list
     /// lives in a newer reply, so it shows again; per-chat memory if that annoys.
     pub plan_hidden: BTreeSet<NodeId>,
-    /// View and pinned file windows dragged now: top-left in canvas px, by window id. In memory
-    /// only (a dropped View is saved, a pinned file stays here); a zoom reset clears it.
+    /// Free windows dragged now (pinned files, a parked chat's branches): top-left in canvas px, by
+    /// window id. In memory only (a branch's spot is saved, a pinned file stays here); a zoom reset
+    /// clears it.
     pub win_pos: HashMap<WinId, (f32, f32)>,
     /// The size of a View held by a resize handle, by window id.
     pub win_size: HashMap<WinId, (f32, f32)>,
@@ -60,8 +61,6 @@ pub struct UiState {
     pub new_chat_boxes: HashMap<ProjectId, SectionLayout>,
     /// The section the pointer holds (moved, or resized), as it is now.
     pub section_hold: Option<SectionLayout>,
-    /// A branch tile or Views window held by its head or tab, and where it would land.
-    pub section_drop: Option<section::SectionDrop>,
     /// Pinned file windows minimised to tab + base (a View's state is the daemon's).
     pub win_min: BTreeSet<WinId>,
     /// The selected View (clicked last), drawn with the lighter tab.
@@ -97,8 +96,6 @@ pub struct UiState {
     /// Whose each View is, as last known: the message it was made at may be deleted while the
     /// View stands.
     pub view_owners: HashMap<clerse_protocol::ViewId, ViewOwner>,
-    /// The card the pointer holds by its header; where it is now is its `win_pos`.
-    pub card_grab: Option<views_window::CardGrab>,
     /// The tiled card that fills its Views window (its siblings are not drawn meanwhile).
     pub card_max: Option<clerse_protocol::ViewId>,
     /// The docked branch each message shows in place (M20), by the message's first attempt. In
@@ -264,8 +261,6 @@ pub struct Derived {
     pub hidden: std::collections::HashSet<NodeId>,
     /// Every chat's section as drawn, top chat first.
     pub sections: Vec<Drawn>,
-    /// What releasing the held card would do (`UiState::card_grab`).
-    pub card_drop: Option<views_window::CardDrop>,
     /// Whose each View is whose message is there (`UiState::view_owners`).
     pub view_owners: HashMap<clerse_protocol::ViewId, ViewOwner>,
     /// The branches folded onto a message's version switcher (M52); none has a tile.
@@ -319,7 +314,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         daemon_window: HashMap::new(),
         hidden: Default::default(),
         sections: vec![],
-        card_drop: None,
         view_owners: HashMap::new(),
         docks: vec![],
         attempt_node: HashMap::new(),
@@ -657,24 +651,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             }
             .map(|r| (r, Some(id)));
         }
-        let drop = (ui.section_drop.as_ref()).filter(|p| p.root == *root);
-        let mut mark = drop.and_then(|p| p.mark);
-        // A card the pointer holds: where it would land.
-        if let Some(g) = ui.card_grab
-            && let Some(held) = own.iter().map(|&i| views[i].0).find(|v| v.id == g.view)
-            && let Some(&(x, y)) = ui.win_pos.get(&viewer::view_win(g.view))
-        {
-            let at = (x + g.off.0, y + g.off.1);
-            let loose = held.place.is_some();
-            let (card_drop, rect) = views_window::held(&drawn, &mut views_wins, g.view, loose, at);
-            d.card_drop = Some(card_drop);
-            mark = rect;
-        }
-        for w in &mut views_wins {
+        for w in &views_wins {
             let key = TitleKey::ViewsWindow(*root, w.id);
             d.title_key
                 .insert(views_window::window_id(*root, w.id), key);
-            w.held = drop.is_some_and(|p| p.held == section::Held::Views(w.id));
         }
         top = layout::next_top(top + solved.frame.h);
         widest = widest.max(layout::right(&solved.frame));
@@ -692,7 +672,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 gutters: solved.gutters.clone(),
                 views: views_wins,
                 symbols: views_window::symbols(&drawn.layout, &drawn.open),
-                mark,
             }),
         });
         for i in free {
@@ -705,26 +684,12 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             };
             view_rect[i] = Some((r, None));
         }
-        let held = drop.map(|p| p.held);
         d.scene.windows.push(placed(main, solved.chat));
-        let mut lifted = None;
         for w in bw {
             let r = solved.tile(SectionTile::Branch(w.id as NodeId));
             let r = r.expect("every open branch is a tile");
-            match held {
-                // The held tile follows the pointer, over its neighbours.
-                Some(section::Held::Tile(id, (dx, dy))) if id == w.id => {
-                    let r = Rect {
-                        x: r.x + dx,
-                        y: r.y + dy,
-                        ..r
-                    };
-                    lifted = Some(placed(w, r));
-                }
-                _ => d.scene.windows.push(placed(w, r)),
-            }
+            d.scene.windows.push(placed(w, r));
         }
-        d.scene.windows.extend(lifted);
         d.sections.push(drawn);
     }
     let pinned = layout::pinned(ui.pinned_files.len(), widest);

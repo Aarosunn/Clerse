@@ -366,6 +366,8 @@ fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
 const MAX_TILES: usize = 256;
 /// Views one Views window may own.
 const MAX_CARDS: usize = 4096;
+/// Ids of Views windows: the client packs one with its chat's id into a window id, 16 bits wide.
+const WINDOW_IDS: std::ops::RangeInclusive<i64> = 1..=0xFFFF;
 /// Longest name of a Views window (the rename field's limit).
 const MAX_VIEWS_NAME: usize = 80;
 
@@ -398,6 +400,21 @@ fn check_section(s: &SectionLayout) -> Result<(), &'static str> {
     };
     if !s.away.iter().all(was) {
         return Err("a left tile's section needs widths > 0");
+    }
+    if s.away.iter().any(|a| tiles.contains(&&a.tile)) {
+        return Err("a tile that shows has no place it left");
+    }
+    let named = (tiles.iter().copied())
+        .chain(s.widths.iter().map(|w| &w.tile))
+        .chain(s.away.iter().flat_map(|a| a.beside.iter().chain([&a.tile])))
+        .filter_map(|t| match t {
+            SectionTile::Views(id) => Some(*id),
+            _ => None,
+        })
+        .chain(s.windows.iter().map(|w| w.id))
+        .chain(s.stacks.iter().flat_map(|k| k.tabs.iter().copied()));
+    if !named.into_iter().all(|id| WINDOW_IDS.contains(&id)) {
+        return Err("a Views window's id must be 1 to 65535");
     }
     check_tiles(Some(&s.col), &[])?;
     check_tiles(s.tree.as_ref(), &s.away)?;
