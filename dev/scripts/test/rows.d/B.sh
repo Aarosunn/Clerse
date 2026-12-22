@@ -592,7 +592,6 @@ row_S18() { # / filters the list by name
   keys -k Escape -s 400
   row_msg="/ beta: footer '$f1' (was '$f0'); Esc restored it; / zzqq shows No canvases match (OCR)"
 }
-proj_state() { q project.list '{}' | jq -r ".[] | select(.id == $1) | .state // \"active\""; }
 row_S20() { # space marks, v a range, x cuts, Esc clears
   b_hw || return 1
   keys -k Escape -s 200 j -s 200 -k space -s 400; sleep 0.8
@@ -895,7 +894,6 @@ b_card() {
 W_SHEET=800x500+400+72 W_EMPTY=400x50+600+152 SET_NAV=236x200+240+90 SET_PAGE=880x800+478+88 SET_CARD=200x250+520+172 SET_KEYS=700x550+450+430 COST_HEAD=300x36+514+786
 b_open_waiting() { hclick 77 885 b_has "allow once" "$W_SHEET"; }
 b_open_settings() { hclick 1566 32 b_has "Permissions" "$SET_NAV" && sleep 0.5; }
-b_close_sheet() { keys -k Escape -s 300; keys -k Escape -s 300; }
 row_S2() { # the Waiting badge shows with a pending request and is gone at 0
   b_hw || return 1
   keys -k Escape -s 300

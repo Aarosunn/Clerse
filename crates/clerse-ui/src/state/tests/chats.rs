@@ -64,9 +64,6 @@ fn side_questions_arm_ask_list_delete_and_branch() {
             aside(6, Some(3), NodeStatus::Done)
         ])),
     );
-    // From message 2 only the asides on it and above it show; node 3 is a sibling branch.
-    let ids: Vec<_> = m.thread_asides().iter().map(|a| a.id).collect();
-    assert_eq!(ids, [5, 7]);
     // Delete (the history View's button; no key any more) is undoable.
     assert_eq!(m.delete_aside(7), vec![Call::AsideDelete { aside_id: 7 }]);
     m.on_response(&Call::AsideDelete { aside_id: 7 }, Ok(Value::Null));
@@ -82,7 +79,7 @@ fn side_questions_arm_ask_list_delete_and_branch() {
 
 // ---------- Views, plans, branches, closed chats, btw ----------
 
-fn view(id: ViewId) -> clerse_protocol::View {
+fn view(id: clerse_protocol::ViewId) -> clerse_protocol::View {
     clerse_protocol::View {
         id,
         project_id: 1,
@@ -275,7 +272,7 @@ fn deletes_and_close_are_undone_and_redone_with_their_calls() {
     // Offline nothing is recorded.
     m.view = View::Canvas;
     m.on_disconnected("test");
-    assert_eq!(m.delete_view(4), vec![]);
+    assert_eq!(m.delete_aside(5), vec![]);
 }
 
 #[test]

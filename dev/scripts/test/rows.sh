@@ -420,7 +420,6 @@ s_C2() { # + - and % change the saved zoom; % goes back to 100 % (the row's text
 # press_zoom <button> <check...>: one press, then the saved zoom holds the check (it is saved once the camera rests).
 press_zoom() { click_on "$1" && until_ok "$ui_wait" "${@:2}"; }
 zoom_not() { local z; z=$(cvs | jq '.camera.zoom'); [ "$z" != "$1" ]; }
-cam_zoom_wait() { sleep 1.5; cvs | jq '.camera.zoom'; }
 s_C5() { # Shift+L pans a quarter screen
   local x0 x1
   x0=$(cvs | jq '.camera.x')

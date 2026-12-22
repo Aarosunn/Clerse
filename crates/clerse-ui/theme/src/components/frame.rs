@@ -659,48 +659,8 @@ impl RenderOnce for BottomBar {
     }
 }
 
-/// Kind of a canvas connection line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LineKind {
-    /// Heavy grey: what a message produced (a diff, terminal output, a file).
-    Attachment,
-    /// Thin muted orange: where a thread split off.
-    Branch,
-}
-
-/// A boxy connection line. `points` are in design px relative to the parent's top-left and are
-/// scaled with the current rem size at paint time, so the line stays attached under canvas zoom.
-/// Put it as an `absolute().size_full()` child of the world container (it fills its parent).
-pub fn connector(points: &[(f32, f32)], kind: LineKind) -> impl IntoElement {
-    let pts: Vec<(f32, f32)> = points.to_vec();
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let k = f32::from(window.rem_size()) / 16.;
-            let v: Vec<_> = pts
-                .iter()
-                .map(|&(x, y)| bounds.origin + point(px(x * k), px(y * k)))
-                .collect();
-            let (w, c, radius) = match kind {
-                LineKind::Attachment => (LINE_ATTACHMENT_WIDTH, LINE_ATTACHMENT, 10.),
-                LineKind::Branch => (LINE_BRANCH_WIDTH, LINE_BRANCH, LINE_BRANCH_RADIUS),
-            };
-            shapes::paint_boxy_line(window, &v, px(radius * k), px(w * k), color(c));
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-}
-
-/// Minimap header: "Map" and its fold button, a dash when open, a plus when `folded` (artifact
-/// `.pmap-hd`). Place it in the corner popout.
-pub fn minimap_header(folded: bool) -> Stateful<Div> {
-    minimap_header_on(folded, None)
-}
-
-/// [`minimap_header`] that calls `on_toggle` when clicked: open, its dash folds the map; folded,
+/// Minimap header: "Map" and its fold button (artifact `.pmap-hd`). Place it in the corner popout.
+/// It calls `on_toggle` when clicked: open, its dash folds the map; folded,
 /// the whole tab is the open button with the "Map" label alone centred in the tab (UX page
 /// `.pmap.mini .pmap-hd`, C12).
 pub fn minimap_header_on(folded: bool, on_toggle: Option<Handler>) -> Stateful<Div> {

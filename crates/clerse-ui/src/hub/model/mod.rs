@@ -83,8 +83,7 @@ pub struct Btn {
     pub style: BtnStyle,
 }
 
-/// A key hint: `keys` holds space-separated keycaps ("j k"), `label` the action. Same shape as
-/// `status_line`'s `(keys, action)` pairs.
+/// A key hint: `keys` holds space-separated keycaps ("j k"), `label` the action.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hint {
     pub keys: String,

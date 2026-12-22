@@ -14,7 +14,7 @@ use clerse_protocol::{
     CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event,
     FolderAnswered, Inbox, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
     PlanTask, Project, ProjectId, Role, RpcError, Thinking, ToolCall, ToolKind, ToolPermission,
-    TurnOptions, TurnStarted, ViewId, preorder,
+    TurnOptions, TurnStarted, preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -829,22 +829,6 @@ impl Model {
 
     pub fn current_project(&self) -> Option<&Project> {
         self.projects.iter().find(|p| Some(p.id) == self.project)
-    }
-
-    /// "main" while the selection is on the first-child chain from its root,
-    /// else "fork of #N" for the nearest ancestor where a later child was taken.
-    pub fn branch_label(&self) -> String {
-        let mut at = self.selected_index();
-        while let Some(i) = at {
-            let Some(parent) = self.nodes[i].parent_id.and_then(|p| self.index_of(p)) else {
-                break;
-            };
-            if parent + 1 != i {
-                return format!("fork of #{}", self.nodes[parent].id);
-            }
-            at = Some(parent);
-        }
-        "main".into()
     }
 }
 

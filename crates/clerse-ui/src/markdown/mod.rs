@@ -50,39 +50,6 @@ fn flatten(blocks: &[Block], out: &mut Vec<Inline>) {
     }
 }
 
-/// A short inline-only excerpt of a reply (menu previews, inbox "Claude said"): the text flattened
-/// by [`flatten`], newlines become spaces, cut to `max` characters with an ellipsis. The text is
-/// parsed as if still arriving, since it may itself be cut.
-pub fn excerpt(text: &str, max: usize) -> Vec<Inline> {
-    let mut runs = vec![];
-    flatten(&parse(text, true), &mut runs);
-    for r in &mut runs {
-        // Newlines and runs of spaces become one space (leading and trailing ones stay).
-        let mut out = String::new();
-        for c in r.text.chars() {
-            let c = if c.is_whitespace() { ' ' } else { c };
-            if c != ' ' || !out.ends_with(' ') {
-                out.push(c);
-            }
-        }
-        r.text = out;
-    }
-    let mut left = max;
-    let mut out: Vec<Inline> = vec![];
-    for mut r in runs {
-        let n = r.text.chars().count();
-        if n > left {
-            let cut: String = r.text.chars().take(left.saturating_sub(1)).collect();
-            r.text = format!("{}…", cut.trim_end());
-            out.push(r);
-            return out;
-        }
-        left -= n;
-        out.push(r);
-    }
-    out
-}
-
 /// One plain paragraph from runs (fixtures and error lines): no runs, no blocks.
 pub fn paragraph(runs: Vec<Inline>) -> Vec<Block> {
     if runs.is_empty() {

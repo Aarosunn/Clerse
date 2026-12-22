@@ -1,13 +1,11 @@
-//! Button, chip, segmented toggle.
+//! Button, chip, search field.
 
 use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion::Motion;
-use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Transformation, Window, div,
-    radians,
+    App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Transformation, Window, div, radians,
 };
 use std::rc::Rc;
 
@@ -358,116 +356,7 @@ impl RenderOnce for Chip {
     }
 }
 
-/// One segment of a [`segmented`] toggle.
-pub enum SegItem {
-    Text(SharedString),
-    Icon(Icon),
-}
-
-pub fn seg_text(s: impl Into<SharedString>) -> SegItem {
-    SegItem::Text(s.into())
-}
-
-type SelectHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
-
-/// Segmented toggle. `bordered` is the icon view switch (outlined container, 36 x 29 segments);
-/// otherwise a filled track of text labels. Optional click handler: give an id (segments
-/// get `(id, index)` element ids) and `f(index)`.
-#[derive(IntoElement)]
-pub struct Segmented {
-    items: Vec<SegItem>,
-    selected: usize,
-    bordered: bool,
-    on_select: Option<(SharedString, SelectHandler)>,
-}
-
-pub fn segmented(items: Vec<SegItem>, selected: usize, bordered: bool) -> Segmented {
-    Segmented {
-        items,
-        selected,
-        bordered,
-        on_select: None,
-    }
-}
-
-impl Segmented {
-    pub fn on_select(
-        mut self,
-        id: impl Into<SharedString>,
-        f: impl Fn(usize, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_select = Some((id.into(), Rc::new(f)));
-        self
-    }
-}
-
-impl RenderOnce for Segmented {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (selected, bordered, handler) = (self.selected, self.bordered, self.on_select);
-        let seg = |i: usize, item: SegItem| -> AnyElement {
-            let on = i == selected;
-            let s = div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_none()
-                .rounded(u(7.));
-            let s = if bordered {
-                s.w(u(36.)).h(u(29.))
-            } else {
-                s.h(u(24.)).px(u(9.25))
-            };
-            let s = if on {
-                s.bg(color(if bordered {
-                    CONTROL_FILL
-                } else {
-                    SEGMENT_SELECTED
-                }))
-            } else {
-                s
-            };
-            let s = match item {
-                SegItem::Text(t) => {
-                    s.child(text(TYPE_SEGMENT, if on { TEXT } else { TEXT_HINT }).child(t))
-                }
-                SegItem::Icon(ic) => {
-                    s.child(icon(ic, u(16.), color(if on { TEXT } else { TEXT_HINT })))
-                }
-            };
-            match &handler {
-                Some((id, f)) => {
-                    let f = f.clone();
-                    s.id(ElementId::NamedInteger(id.clone(), i as u64))
-                        .cursor_pointer()
-                        .when(!on, |s| s.hover(|s| s.bg(color(PILL))))
-                        .on_click(move |_, w, cx| f(i, w, cx))
-                        .into_any_element()
-                }
-                None => s.into_any_element(),
-            }
-        };
-        let c = div()
-            .flex()
-            .items_center()
-            .flex_none()
-            .p(u(if bordered { 3. } else { 2. }))
-            .gap(u(if bordered { 3. } else { 0. }))
-            .rounded(u(if bordered { 10. } else { 9. }));
-        let c = if bordered {
-            c.border_1().border_color(color(CONTROL_BORDER))
-        } else {
-            c.bg(color(SEGMENT_TRACK))
-        };
-        c.children(self.items.into_iter().enumerate().map(|(i, it)| seg(i, it)))
-    }
-}
-
-/// Search field: icon, placeholder, optional keycap at the right. `width` in design px.
-pub fn search_field(placeholder: &str, key: Option<&str>, width: f32) -> Div {
-    search_field_sized(placeholder, key, width, TYPE_BODY)
-}
-
-/// [`search_field`] with the placeholder at `size` px (the Hub's top bar: 13.5).
+/// Search field: icon, placeholder at `size` px, optional keycap at the right. `width` in design px.
 pub fn search_field_sized(placeholder: &str, key: Option<&str>, width: f32, size: f32) -> Div {
     let mut f = div()
         .w(u(width))

@@ -502,9 +502,10 @@ fn message_actions_demo() -> Div {
             &ReplyAction::ALL,
             std::rc::Rc::new(|_, _, _| {}),
         )))
-        .child(message_edit_form(
+        .child(message_edit_form_mode(
             editor,
             14.,
+            EditMode::Ask,
             std::rc::Rc::new(|_, _, _| {}),
         ))
 }
@@ -751,7 +752,7 @@ pub(super) fn parts_page() -> impl IntoElement {
             views_symbol(3, symbol_tip("Views 5", 2), |_, _| {}).dim(true),
         ))
         .child(at((1100., 950., 200., 16.)).child(caption("minimap folded: Map")))
-        .child(at((1300., 947., 76., 22.)).child(minimap_header(true).w_full()))
+        .child(at((1300., 947., 76., 22.)).child(minimap_header_on(true, None).w_full()))
         .child(at((1100., 730., 440., 16.)).child(caption("image view (.tv-img checkerboard + .tv-bar)")))
         .child(
             at((1100., 756., 320., 180.))

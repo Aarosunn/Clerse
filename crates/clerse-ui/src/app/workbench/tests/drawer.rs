@@ -324,7 +324,7 @@ fn the_closed_drawer_slides_back_and_then_is_gone(cx: &mut TestAppContext) {
     assert_eq!(state(cx), (true, false));
     assert_eq!(
         (
-            clerse_theme::motion::DRAWER_IN_MS,
+            clerse_theme::motion::DRAWER_IN.ms,
             clerse_theme::motion::DRAWER_OUT_MS
         ),
         (280, 180)

@@ -904,9 +904,7 @@ cmd_run() {
   _obs_ui_pid=$!
 
   cat >"$out_dir/.session.env" <<EOF
-OUT_DIR='$out_dir'
 UI_PID='$_obs_ui_pid'
-DAEMON_PID='$_obs_daemon_pid'
 STARTED_AT='$started_at'
 MODE='$mode'
 COMPOSITOR='$comp'

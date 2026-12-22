@@ -106,11 +106,12 @@ fn uses_of<'a>(
 pub type Shown = (WinKind, Option<String>, Body);
 
 /// What an item shows on a card.
+#[cfg(test)]
 pub fn item_window(model: &Model, item: &ViewItem) -> Shown {
     item_window_with(model, item, None, image_bytes)
 }
 
-/// [`item_window`] of View `v`, also of one whose branch is deleted (`View::call`). Caches decoded
+/// `item_window` of View `v`, also of one whose branch is deleted (`View::call`). Caches decoded
 /// image bytes by View and content fingerprint so `derive()` does not base64-decode on every tick
 /// or streaming chunk.
 pub fn view_window(model: &Model, v: &View, cache: &ImageCache) -> Shown {
@@ -909,6 +910,7 @@ pub fn window_view(model: &Model, chat: NodeId, kind: &str) -> Result<Vec<Call>,
 
 /// The Add menu's Note row: an empty note in a View of its own at `node` (the live selection;
 /// a View with no chat is never drawn). Unlinked, like every View made from the menu.
+#[cfg(test)]
 pub fn note_view(model: &Model, node: Option<NodeId>) -> Result<Vec<Call>, String> {
     empty_note(model, node, None)
 }

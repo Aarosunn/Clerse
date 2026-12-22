@@ -109,16 +109,6 @@ pub type MsgActionHandler = Rc<dyn Fn(MsgAction, &mut Window, &mut App)>;
 /// Hears a button click under an assistant reply.
 pub type ReplyActionHandler = Rc<dyn Fn(ReplyAction, &mut Window, &mut App)>;
 
-/// The row's width: four buttons and three gaps (the artifact's `- 82` shifted `-28px` = `-110`).
-pub fn message_actions_w() -> f32 {
-    4. * MSG_ACTION + 3. * MSG_ACTION_GAP
-}
-
-/// The reply action row's width: three buttons and two gaps.
-pub fn reply_actions_w() -> f32 {
-    3. * MSG_ACTION + 2. * MSG_ACTION_GAP
-}
-
 /// Retry, edit, copy. `id` makes the buttons' ids and selectors unique (one row per message);
 /// `copied`: the copy button shows the tick (the artifact's 1.2 s `done`).
 pub fn message_actions(id: impl Into<SharedString>, copied: bool, on: MsgActionHandler) -> Div {
@@ -236,11 +226,6 @@ pub const EDIT_NOTE_REPLY: &str = "Display only: Claude still has the original";
 
 /// The bubble while it is edited: `editor` (the caller's text field), then the note and Cancel /
 /// Save. As wide as `min(column, MSG_EDIT_MAX_W)`; the caller right-aligns it like the bubble.
-pub fn message_edit_form(editor: AnyElement, size: f32, on_end: EditEndHandler) -> Div {
-    message_edit_form_mode(editor, size, EditMode::Ask, on_end)
-}
-
-/// The bubble editor in an explicit [`EditMode`].
 pub fn message_edit_form_mode(
     editor: AnyElement,
     size: f32,
@@ -345,14 +330,14 @@ mod tests {
     fn the_row_is_retry_edit_copy_branch_110_px_wide() {
         let tips: Vec<_> = MsgAction::ALL.iter().map(|a| a.tip()).collect();
         assert_eq!(tips, ["Retry", "Edit", "Copy", "Branch from this message"]);
-        assert_eq!(message_actions_w(), 110.);
+        assert_eq!(4. * MSG_ACTION + 3. * MSG_ACTION_GAP, 110.);
     }
 
     #[test]
     fn the_reply_row_is_copy_hide_edit_with_no_branch_button() {
         let stems: Vec<_> = ReplyAction::ALL.iter().map(|a| a.stem()).collect();
         assert_eq!(stems, ["rcopy", "rhide", "redit"]);
-        assert_eq!(reply_actions_w(), 82.);
+        assert_eq!(3. * MSG_ACTION + 2. * MSG_ACTION_GAP, 82.);
         assert_eq!(ReplyAction::Copy.glyph(true), Icon::Check);
         assert_eq!(ReplyAction::Hide.glyph(false), Icon::EyeOff);
         assert_eq!(ReplyAction::Edit.glyph(false), Icon::MsgEdit);

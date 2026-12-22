@@ -273,7 +273,6 @@ a_boot_tools() {
   a_settle 40
   sleep 3
 }
-views_json() { q view.list '{"project_id":1}' | jq -c '[.[] | {id, kind: .item.kind, title: .item.title, state}]'; }
 # The block of the reply that holds its four tool rows (between "Checking the project." and "All done.").
 TOOL_ROWS=680x150+210+282
 # rows_in_order <regex>...: the lines of OCR_TEXT match them top to bottom.

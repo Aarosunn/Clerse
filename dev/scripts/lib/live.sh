@@ -250,17 +250,6 @@ until_ok() {
   "$@"
 }
 
-# live_wait_event <seconds> <jq filter on one event line>: subscribes to project 1 and returns 0 when an
-# event line matching the filter arrives within the time (stdout: that line), 1 otherwise.
-live_wait_event() {
-  local t=$1 filter=$2 line
-  line=$( { printf '{"id":1,"method":"events.subscribe","params":{"project_id":1}}\n'; sleep "$t"; } |
-    timeout "$t" socat -t"$t" - "UNIX-CONNECT:$CLERSE_SOCKET" 2>/dev/null |
-    jq -c --unbuffered "select($filter)" 2>/dev/null | head -1) || true
-  [ -n "$line" ] && { echo "$line"; return 0; }
-  return 1
-}
-
 # ---- window
 
 live_pids_alive() {
@@ -358,15 +347,6 @@ live_park() { pointer_move 4 500; }
 
 # live_stuck <what>: record a turn that never ended (kept in <out>/stuck.log and soak.md).
 live_stuck() { echo "$(date +%H:%M:%S) $*" >>"$live_out/stuck.log"; }
-
-# live_turns_settled <seconds>: no assistant node is still `streaming` once the time is out; otherwise each
-# one is written to stuck.log and the call fails.
-live_turns_settled() {
-  until_ok "$1" streaming_is0 && return 0
-  q node.list '{"project_id":1}' | jq -r '.[] | select(.status == "streaming") | "node \(.id) still streaming"' |
-    while read -r l; do live_stuck "$l"; done
-  return 1
-}
 
 # ---- reports
 
