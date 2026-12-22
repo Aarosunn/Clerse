@@ -1,6 +1,6 @@
 //! A conversation with `claude`: one process, whose lines are read as [`DriverEvent`]s.
 
-use super::command::{TASK_LIST_ENV, command, spawn_error};
+use super::command::{TASK_LIST_ENV, aside_command, command, describe_command, spawn_error};
 use super::lines;
 use super::parser::parse_line;
 use super::process::Live;
@@ -28,24 +28,24 @@ impl ClaudeSession {
             Origin::New => (None, None),
             Origin::Fork { session_id, at } => (Some(session_id.as_str()), at.as_deref()),
         };
-        let Purpose::Chat { mode } = setup.purpose;
-        let mut cmd = command(
-            &setup.cli,
-            &setup.cwd,
-            setup.model.as_deref(),
-            setup.effort.as_deref(),
-            mode,
-            resume,
-            resume_at,
-        );
-        cmd.env(TASK_LIST_ENV, &setup.chat_key);
+        let (cli, cwd) = (&setup.cli, setup.cwd.as_path());
+        let (model, effort) = (setup.model.as_deref(), setup.effort.as_deref());
+        let mut cmd = match setup.purpose {
+            Purpose::Chat { mode } => command(cli, cwd, model, effort, mode, resume, resume_at),
+            Purpose::Aside => aside_command(cli, cwd, model, effort, resume, resume_at),
+            Purpose::Describe => describe_command(cli, cwd, model, resume, resume_at),
+        };
+        if setup.purpose != Purpose::Describe {
+            cmd.env(TASK_LIST_ENV, &setup.chat_key);
+        }
         let live = Live::spawn(&mut cmd).map_err(|e| Gone {
             reason: EndReason::SpawnFailed,
             message: spawn_error(&setup.cli.bin, &e),
         })?;
         Ok(Self {
             live,
-            translator: Translator::new(true),
+            // Only a chat shows how full its context is.
+            translator: Translator::new(matches!(setup.purpose, Purpose::Chat { .. })),
             out: Out::default(),
             used: false,
             killed: false,
@@ -124,6 +124,10 @@ impl Session for ClaudeSession {
         // Err: it has exited just now, which `next` says.
         let _ = self.live.tx.send(lines::user_line(&content));
         Ok(())
+    }
+
+    fn refuse(&mut self, ask: &str, why: &str) {
+        let _ = self.live.tx.send(lines::deny_line(ask, why));
     }
 
     fn kill(&mut self) {

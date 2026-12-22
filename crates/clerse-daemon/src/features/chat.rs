@@ -5,7 +5,8 @@
 //! columns (its collection is a row of `collections`). Archive is
 //! soft: nothing here deletes a row.
 
-use crate::drivers::claude::{bad_request, check_options, describe_command, internal};
+use crate::drivers::claude::{bad_request, check_options, internal};
+use crate::drivers::{Origin, Purpose, Setup};
 use crate::execution::history::Replay;
 use crate::features::{accounts, btw, collections, mode, views};
 use crate::{App, STOP_WAIT};
@@ -575,19 +576,17 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
     let history = Replay::load(app, Path::new(&project.path), &chain, fork.account)?;
     let (text, fallback) = btw::compose_prompt(&history, fork.fork_idx, DESCRIBE_PROMPT);
     let cli = accounts::cli(app, fork.account)?;
-    let cmd_for = |resume: Option<&str>, at: Option<&str>| {
-        describe_command(
-            &cli,
-            Path::new(&project.path),
-            fork.model.as_deref(),
-            resume,
-            at,
-        )
+    let setup = Setup {
+        cli,
+        cwd: project.path.into(),
+        model: fork.model,
+        effort: None,
+        purpose: Purpose::Describe,
+        chat_key: String::new(),
     };
-    let cmd = cmd_for(fork.resume.as_deref(), fork.resume_at.as_deref());
-    let retry = Some((cmd_for(None, None), fallback));
+    let origin = Origin::from(fork.resume, fork.resume_at);
 
-    let out = btw::run_one_shot(app, &cli, cmd, text, retry, fork.cost_base).await;
+    let out = btw::run_one_shot(app, &setup, origin, text, Some(fallback), fork.cost_base).await;
 
     // Record spend like an aside's (even if the answer was empty or errored after billing),
     // invisible to btw history (`status = 'internal'`).

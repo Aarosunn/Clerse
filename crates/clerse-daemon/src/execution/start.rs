@@ -660,13 +660,7 @@ fn begin_turn(
         _ => None,
     };
     let retry = resume.is_some().then(|| history.before(&prompt));
-    let origin = match resume {
-        Some(session_id) => Origin::Fork {
-            session_id,
-            at: resume_at,
-        },
-        None => Origin::New,
-    };
+    let origin = Origin::from(resume, resume_at);
 
     let (perm_tx, perm_rx) = mpsc::unbounded_channel();
     let turn = Turn {

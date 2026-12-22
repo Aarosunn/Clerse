@@ -28,6 +28,8 @@ pub(crate) trait Session {
     /// Never called while a turn runs, and only with a `setup` that fits. `NotSent`: the session
     /// cannot take it any more, open another one. A new session always takes its first message.
     fn send(&mut self, prompt: &Prompt, setup: &Setup) -> Result<(), NotSent>;
+    /// Answers an ask with no, without asking the user: `why` goes to the CLI.
+    fn refuse(&mut self, ask: &str, why: &str);
     /// Ends the conversation now, with everything it started. [`Self::next`] then says `Gone`.
     fn kill(&mut self);
     /// May an idle session whose last turn ran as `was` run one as `wanted`? Each driver knows what
@@ -55,6 +57,10 @@ pub(crate) struct Setup {
 pub(crate) enum Purpose {
     /// A window's replies, in the mode the user picked for the window. The only purpose with a mode.
     Chat { mode: PermissionMode },
+    /// A side question (ADR 0007): nothing it asks for is ever allowed.
+    Aside,
+    /// A chat's description (ADR 0014): as [`Self::Aside`], without tools, and nothing is kept.
+    Describe,
 }
 
 /// Where a session's conversation starts.
@@ -67,6 +73,16 @@ pub(crate) enum Origin {
         session_id: String,
         at: Option<String>,
     },
+}
+
+impl Origin {
+    /// From `session_id` cut at `at`, or without one.
+    pub(crate) fn from(session_id: Option<String>, at: Option<String>) -> Self {
+        match session_id {
+            Some(session_id) => Origin::Fork { session_id, at },
+            None => Origin::New,
+        }
+    }
 }
 
 /// A message to the CLI. Each driver makes its own blocks of it.
@@ -139,8 +155,21 @@ impl AnySession {
         each!(self, s => s.send(prompt, setup))
     }
 
+    pub(crate) fn refuse(&mut self, ask: &str, why: &str) {
+        each!(self, s => s.refuse(ask, why));
+    }
+
     pub(crate) fn kill(&mut self) {
         each!(self, s => s.kill());
+    }
+
+    /// Reads until there is no session any more.
+    pub(crate) async fn ended(&mut self) -> Gone {
+        loop {
+            if let Err(gone) = self.next().await {
+                return gone;
+            }
+        }
     }
 
     pub(crate) fn pid(&self) -> Option<u32> {

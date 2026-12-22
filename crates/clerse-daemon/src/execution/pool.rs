@@ -136,12 +136,6 @@ impl Pool {
         };
         drop(gone);
     }
-
-    /// End everything (daemon shutdown).
-    pub(crate) fn clear(&self) {
-        let all = std::mem::take(&mut *self.idle());
-        drop(all);
-    }
 }
 
 /// Takes the least recently used out until those left have at most `cap` processes.

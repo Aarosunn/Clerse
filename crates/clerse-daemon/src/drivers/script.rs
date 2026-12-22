@@ -62,6 +62,10 @@ impl Session for ScriptSession {
         self.stdin.send(prompt.text.clone()).map_err(|_| NotSent)
     }
 
+    fn refuse(&mut self, ask: &str, why: &str) {
+        let _ = self.stdin.send(format!("no to {ask}: {why}"));
+    }
+
     fn kill(&mut self) {
         self.says.close();
         while self.says.try_recv().is_ok() {}

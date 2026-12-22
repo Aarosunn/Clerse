@@ -110,15 +110,6 @@ enum Then {
     Woken,
 }
 
-/// Reads until there is no session any more.
-async fn gone(session: &mut AnySession) -> Gone {
-    loop {
-        if let Err(gone) = session.next().await {
-            return gone;
-        }
-    }
-}
-
 impl Turn {
     /// Goes on in the idle session of `reuse_tip` if there is one; otherwise opens one at `origin`.
     pub(super) async fn run(mut self, origin: Origin, mut prompt: Prompt) {
@@ -241,10 +232,10 @@ impl Turn {
         permissions::cancel_node(&self.app, self.node.id, why);
 
         if cancelled {
-            gone(&mut session).await; // the slot is free only once its process is dead
+            session.ended().await; // the slot is free only once its process is dead
             self.fail(EndReason::Cancelled, "cancelled".into());
         } else if !finished {
-            let gone = gone(&mut session).await;
+            let gone = session.ended().await;
             self.fail(gone.reason, gone.message);
         } else if self.node.status == NodeStatus::Done && usable {
             // Do not park a session from a superseded `/clear` epoch (a clear may have landed
