@@ -1,6 +1,7 @@
 //! Parsed Markdown, remembered per message and piece between derives.
 
 use super::*;
+use crate::markdown::Cut;
 
 /// Maximum number of parsed Markdown pieces kept in [`PARSED`]. More than the chats on screen have:
 /// each derive asks for every piece in turn, so with one too many the oldest entry is always the
@@ -13,9 +14,12 @@ type ParseKey = (NodeId, usize);
 
 struct ParseEntry {
     streaming: bool,
-    /// Of the source, not the source: that is in the model, and most of it once more in `blocks`.
-    hash: u64,
+    /// Of the source, not the source: that is in the model, and most of it once more in `blocks`. In
+    /// two parts, before and after `cut`.
+    hash: (u64, u64),
     len: usize,
+    /// While it streams, what is before this is parsed for good.
+    cut: Cut,
     blocks: Blocks,
     seq: u64,
 }
@@ -51,38 +55,42 @@ impl ParseCache {
         self.visited.insert(key);
         self.seq = self.seq.wrapping_add(1);
         let seq = self.seq;
-        let hash = hash_of(text);
-        if let Some(e) = self.entries.get_mut(&key) {
-            if e.streaming == streaming
-                && (e.hash, e.len) == (hash, text.len())
-                && (!e.blocks.is_empty() || text.is_empty())
-            {
-                e.seq = seq;
-                return e.blocks.clone();
-            }
-            self.total_bytes = self.total_bytes.saturating_sub(e.len);
-            e.streaming = streaming;
-            (e.hash, e.len) = (hash, text.len());
-            e.blocks = Blocks::from(markdown::parse(text, streaming));
+        // What was parsed for good of a shorter version of this text.
+        let known = (self.entries.get(&key)).filter(|e| {
+            let same = |start| hash_of(start) == e.hash.0;
+            e.streaming && streaming && text.get(..e.cut.at).is_some_and(same)
+        });
+        let known = known.map(|e| (e.blocks.clone(), e.cut, e.hash.0));
+        let from = known.as_ref().map_or(Cut::default(), |k| k.1);
+        let hashed = |cut: Cut| (hash_of(&text[..cut.at]), hash_of(&text[cut.at..]));
+        let start = known.as_ref().map_or_else(|| hash_of(""), |k| k.2);
+        let hash = (start, hash_of(&text[from.at..]));
+        if let Some(e) = self.entries.get_mut(&key)
+            && e.streaming == streaming
+            && (e.hash, e.len) == (hash, text.len())
+            && (!e.blocks.is_empty() || text.is_empty())
+        {
             e.seq = seq;
-            self.total_bytes = self.total_bytes.saturating_add(e.len);
-            let out = e.blocks.clone();
-            self.evict(max_entries, max_bytes, key);
-            return out;
+            return e.blocks.clone();
         }
-        let blocks = Blocks::from(markdown::parse(text, streaming));
-        let len = text.len();
-        self.entries.insert(
-            key,
-            ParseEntry {
-                streaming,
-                hash,
-                len,
-                blocks: blocks.clone(),
-                seq,
-            },
-        );
-        self.total_bytes = self.total_bytes.saturating_add(len);
+        #[cfg(test)]
+        worked(|w| w.parsed += text.len() - from.at);
+        let (blocks, cut) = if streaming {
+            markdown::parse_on(text, known.as_ref().map(|(b, c, _)| (&b[..], *c)))
+        } else {
+            (markdown::parse(text, false), Cut::default())
+        };
+        let blocks = Blocks::from(blocks);
+        let entry = ParseEntry {
+            streaming,
+            hash: if cut == from { hash } else { hashed(cut) },
+            len: text.len(),
+            cut,
+            blocks: blocks.clone(),
+            seq,
+        };
+        let old = self.entries.insert(key, entry).map_or(0, |e| e.len);
+        self.total_bytes = self.total_bytes.saturating_sub(old) + text.len();
         self.evict(max_entries, max_bytes, key);
         blocks
     }
@@ -130,8 +138,8 @@ thread_local! {
 }
 
 /// `markdown::parse`, remembered per node and piece (`reply_pieces`; 0 for a message of yours)
-/// while its text and streaming flag are unchanged: a streaming reply re-parses only its last
-/// piece on each delta and overwrites its streaming entry in place when finished. Swept at the
+/// while its text and streaming flag are unchanged: a streaming reply parses only the end of its last
+/// piece on each delta ([`Cut`]) and overwrites its streaming entry in place when finished. Swept at the
 /// end of each [`derive`] so cleared/closed/deleted messages are dropped immediately, and LRU
 /// capped by entries and source bytes.
 pub(super) fn parsed(id: NodeId, piece: usize, text: &str, streaming: bool) -> Blocks {
@@ -203,6 +211,35 @@ mod tests {
         assert!(by_bytes.total_bytes <= 120);
         assert_eq!(by_bytes.entries.len(), 2);
         assert!(by_bytes.entries.contains_key(&(4, 0)));
+    }
+
+    /// However long a reply is by now, a word more of it costs its last blocks.
+    #[test]
+    fn a_reply_on_its_way_is_parsed_from_its_last_blocks_on() {
+        let part = "Some *words* of it.\n\n- one\n- two\n\n```rust\nfn a() {}\n```\n\n";
+        let mut c = ParseCache::default();
+        let mut text = part.repeat(800);
+        c.get_or_parse(1, 0, &text, true, 16, PARSED_MAX_BYTES);
+        for word in [
+            "And",
+            " more",
+            " words\n",
+            "\nA **new",
+            " one**",
+            "\n\n# Head",
+        ] {
+            text.push_str(word);
+            WORK.take();
+            let got = c.get_or_parse(1, 0, &text, true, 16, PARSED_MAX_BYTES);
+            assert!(WORK.take().parsed < 2 * part.len(), "{word:?}");
+            assert_eq!(*got.0, *markdown::parse(&text, true));
+        }
+        // Another text of the same message (an edit) is not read on from.
+        let other = text.replacen("Some", "Same", 1);
+        let got = c.get_or_parse(1, 0, &other, true, 16, PARSED_MAX_BYTES);
+        assert_eq!(*got.0, *markdown::parse(&other, true));
+        let done = c.get_or_parse(1, 0, &other, false, 16, PARSED_MAX_BYTES);
+        assert_eq!(*done.0, *markdown::parse(&other, false));
     }
 
     #[test]
