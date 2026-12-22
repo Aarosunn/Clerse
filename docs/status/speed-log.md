@@ -15,5 +15,8 @@ Trial of 04:01: tests and app in one go took 54 and 45 s, one after the other 35
 gate stays as it is. A lane behind a failed one has now happened once (L5 behind L9, 03:52): 6 minutes of gate repeated for a test that failed
 under load; that test is fixed at its cause.
 
+Found at 04:08: the build folders of L6 and L9 are one (a link), and two gates ran in it at once: one failed on a mix of old and new code,
+the other built the UI twice (about 8 minutes lost). The gate now locks its build folder; a second one waits.
+
 To check at the next review: "still waiting" wake-ups (14 of 32); how fast the
 rows start at 05:20 and 06:12.
