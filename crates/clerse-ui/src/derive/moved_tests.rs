@@ -79,6 +79,17 @@ fn the_line_says_how_much_was_left_out() {
     }
 }
 
+/// The session was lost, and the same account goes on without the oldest messages.
+#[test]
+fn what_a_new_session_of_the_same_account_was_not_told_is_said_too() {
+    let mut m = chat([1, 1, 1]);
+    m.nodes[5].content.replayed = Some(Replayed { left_out: 0 });
+    assert_eq!(lines(&m, 1), []);
+    m.nodes[5].content.replayed = Some(Replayed { left_out: 12 });
+    let says = "12 older messages left out".to_string();
+    assert_eq!(lines(&m, 1), [(4, says)]);
+}
+
 #[test]
 fn no_line_after_a_clear() {
     let mut m = chat([1, 4, 4]);

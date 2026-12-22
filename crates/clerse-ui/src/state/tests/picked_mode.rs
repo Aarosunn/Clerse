@@ -4,7 +4,11 @@ use super::*;
 use clerse_protocol::{AttachmentInput, AttachmentKind, ChatMode, PermissionMode as P};
 
 fn set(node_id: NodeId, mode: P) -> Call {
-    Call::ChatSetMode { node_id, mode }
+    Call::ChatSetMode {
+        node_id,
+        mode,
+        account_id: None,
+    }
 }
 
 fn told(node_id: NodeId, mode: P) -> Result<Value, RpcError> {
@@ -33,7 +37,7 @@ fn first_message() -> (Model, Call) {
     m.on_connected();
     m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
-    m.set_first_mode(P::Bypass);
+    m.set_first_mode(P::Bypass, None);
     m.attach(picture());
     let mut calls = m.submit("hi");
     assert!(
@@ -193,24 +197,24 @@ fn a_turn_waits_for_a_pick_that_is_still_on_its_way() {
     });
     m.select(Some(5));
     assert!(is_turn(&m.submit("before"), 5, "before"), "nothing picked");
-    assert_eq!(m.pick_mode(5, P::Bypass), [set(5, P::Bypass)]);
+    assert_eq!(m.pick_mode(5, P::Bypass, None), [set(5, P::Bypass)]);
     assert_eq!(m.submit("go"), []);
     assert_eq!(m.prompt.text, "", "taken");
     assert_eq!(m.retry(4), [], "one at a time");
     // A newer pick: the turn waits for that one too.
-    assert_eq!(m.pick_mode(5, P::Auto), [set(5, P::Auto)]);
+    assert_eq!(m.pick_mode(5, P::Auto, None), [set(5, P::Auto)]);
     assert_eq!(m.on_response(&set(5, P::Bypass), told(4, P::Bypass)), []);
     let calls = m.on_response(&set(5, P::Auto), told(4, P::Auto));
     assert!(is_turn(&calls, 5, "go"), "{calls:?}");
     // Refused, it comes back, and the pill shows the mode the chat is in.
-    m.pick_mode(5, P::Bypass);
+    m.pick_mode(5, P::Bypass, None);
     assert_eq!(m.submit("again"), []);
     let refused = Err(rpc(ErrorCode::Internal));
     assert_eq!(m.on_response(&set(5, P::Bypass), refused), []);
     assert_eq!(m.returned, [(5, "again".into())]);
     assert_eq!(m.permission_mode(4), P::Auto);
     // Another chat's message does not wait.
-    m.pick_mode(5, P::Bypass);
+    m.pick_mode(5, P::Bypass, None);
     m.apply(Event::NodeCreated { node: draft(9) });
     assert!(is_turn(&m.submit_to(9, "other"), 9, "other"));
 }
@@ -224,7 +228,7 @@ fn a_send_kept_for_the_folder_question_waits_for_the_pick_too() {
     let asks = Err(rpc(ErrorCode::FolderQuestion));
     let get = m.on_response(&go.remove(0), asks);
     assert_eq!(get, [Call::FolderGet { project_id: 1 }]);
-    m.pick_mode(2, P::Bypass);
+    m.pick_mode(2, P::Bypass, None);
     let yes = clerse_protocol::FolderAnswered {
         project_id: 1,
         claude: clerse_protocol::FolderChoice::Yes,
@@ -240,7 +244,7 @@ fn a_send_kept_for_the_folder_question_waits_for_the_pick_too() {
 fn a_turn_that_waits_for_a_pick_goes_out_with_another_workspace_open() {
     let mut m = model();
     m.select(Some(2));
-    m.pick_mode(2, P::Bypass);
+    m.pick_mode(2, P::Bypass, None);
     assert_eq!(m.retry(1), [], "waits for the pick");
     m.open_project(2);
     let retry = Call::TurnResend {

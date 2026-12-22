@@ -138,6 +138,9 @@ pub struct Controls {
     choice: HashMap<WinId, TurnOptions>,
     /// Windows showing the cache-reset cue until their next send (M63).
     cache_reset: HashSet<WinId>,
+    /// Threads whose Bypass ended with the pick of another CLI: said until their next send, or
+    /// until the user picks a mode.
+    bypass_off: HashSet<WinId>,
     /// The attachment chips, set by the workbench from the model before it draws.
     pub chips: Vec<FileChip>,
 }
@@ -253,6 +256,34 @@ impl Controls {
     pub fn retain(&mut self, mut keep: impl FnMut(WinId) -> bool) {
         self.choice.retain(|&w, _| keep(w));
         self.cache_reset.retain(|&w| keep(w));
+        self.bypass_off.retain(|&w| keep(w));
+    }
+
+    pub fn set_bypass_off(&mut self, win: WinId, on: bool) {
+        if on {
+            self.bypass_off.insert(win);
+        } else {
+            self.bypass_off.remove(&win);
+        }
+    }
+
+    /// The next message of `win` went out: what the box said about it is over.
+    pub fn sent(&mut self, win: WinId) {
+        self.set_cache_reset(win, false);
+        self.set_bypass_off(win, false);
+    }
+
+    /// What the box of `win` says about its next message.
+    fn cue(&self, win: WinId, own: &Own) -> Option<String> {
+        let bypass = self.bypass_off.contains(&win).then(|| {
+            match crate::chat::mode::has_bypass(&self.accounts, self.now(win, own).account) {
+                true => crate::chat::BYPASS_OFF_CUE,
+                false => crate::chat::NO_BYPASS_CUE,
+            }
+        });
+        let reset = (self.cache_reset.contains(&win)).then_some(crate::chat::CACHE_RESET_CUE);
+        let cues: Vec<&str> = bypass.into_iter().chain(reset).collect();
+        (!cues.is_empty()).then(|| cues.join(" \u{b7} "))
     }
 
     /// Mark or clear the cache-reset cue for `win` (M63).
@@ -324,6 +355,7 @@ impl Controls {
     /// Thread `win`'s composer.
     pub fn composer(&self, win: WinId, own: Own) -> ComposerView {
         let effort = self.choice.get(&win).and_then(|c| c.effort.as_deref());
+        let cue = self.cue(win, &own);
         ComposerView {
             model: self.model_label(win, own),
             effort: effort.map(effort_label),
@@ -332,10 +364,7 @@ impl Controls {
                 .picker()
                 .filter(|_| self.open == Some((Menu::Model, win))),
             chips: self.chips.clone(),
-            cue: self
-                .cache_reset
-                .contains(&win)
-                .then(|| crate::chat::CACHE_RESET_CUE.to_string()),
+            cue,
             suggest: None,
             suggest_closing: false,
         }

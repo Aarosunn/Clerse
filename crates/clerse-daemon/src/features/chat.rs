@@ -13,6 +13,7 @@ use crate::execution::start::check_options;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::{accounts, btw, collections, folder, mode, views};
 use crate::{App, STOP_WAIT};
+use clerse_protocol::FIRST_ACCOUNT;
 use clerse_protocol::{
     Author, ChatDescribed, CollectionId, EndReason, ErrorCode, Event, ItemState, Node, NodeContent,
     NodeId, NodeStatus, Project, ProjectId, ProjectPatch, Role, RpcError, TurnOptions, preorder,
@@ -306,10 +307,6 @@ pub fn create_branch(
         refuse_agents_chat(&node)?;
         Ok::<Node, RpcError>(node)
     };
-    // A branch keeps the mode of the chat window it is made from (ADR 0023).
-    let mode = (parent_id.or(message_id))
-        .map(|id| mode::of_window(&app.store, id))
-        .transpose()?;
     let (parent, account, branch_of, epoch) = match (parent_id, message_id) {
         (Some(_), Some(_)) => {
             return Err(bad_request("give parent_id or message_id, not both"));
@@ -335,6 +332,12 @@ pub fn create_branch(
         }
         (None, None) => (None, None, None, 0),
     };
+    let account = (options.account_id.or(account)).or(parent.as_ref().map(|p| p.account_id));
+    // A branch keeps the mode of the chat window it is made from, if its CLI is the one that was
+    // picked for (ADR 0023).
+    let mode = (parent_id.or(message_id))
+        .map(|id| mode::for_account(&app.store, id, account.unwrap_or(FIRST_ACCOUNT)))
+        .transpose()?;
     let content = NodeContent {
         session_epoch: epoch,
         branch_head: parent_id.is_some() || message_id.is_some(),
@@ -346,13 +349,7 @@ pub fn create_branch(
     let parent_id = parent.map(|p| p.id);
     let node = app
         .store
-        .insert_draft(
-            options.account_id.or(account),
-            project_id,
-            parent_id,
-            content,
-            mode,
-        )
+        .insert_draft(account, project_id, parent_id, content, mode)
         .map_err(internal)?;
     app.emit(project_id, Event::NodeCreated { node: node.clone() });
     mode::announce(app, &node, mode.unwrap_or_default());
