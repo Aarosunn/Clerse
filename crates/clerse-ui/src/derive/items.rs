@@ -771,7 +771,6 @@ mod tests {
     fn bare_thread(id: WinId, title: &str, items: Vec<Item>) -> Win {
         Win {
             about: None,
-            agents: None,
             side: Default::default(),
             id,
             section: None,

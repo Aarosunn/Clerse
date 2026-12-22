@@ -18,7 +18,6 @@ pub(super) fn view_window(
     }
     Win {
         about: None,
-        agents: None,
         side: Default::default(),
         id: viewer::view_win(v.id),
         section: None,
@@ -487,9 +486,6 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         pane: Some(kind),
         rect,
         about: about(model, kind, chat_root, &visible_nodes, items.is_empty()),
-        // Only the section's own chat has room for a strip above its head.
-        agents: (chat_root.filter(|_| kind == pane::WindowKind::Chat))
-            .and_then(|root| model.agents_strip(root.id, ctx.now_ms)),
         side: Default::default(),
         body: Body::Thread { items, composer },
     }

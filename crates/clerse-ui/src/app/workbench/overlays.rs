@@ -14,7 +14,6 @@ impl Workbench {
         let c = chrome::canvas_rect(w, h);
         self.fit_camera(c, cx);
         self.expand_opened(c, cx);
-        self.agents_opened(c);
         if self.on_canvas() {
             self.follow(c);
             self.fit_section(c, cx);

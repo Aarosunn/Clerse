@@ -139,7 +139,7 @@ pub fn preview(
     if !joins && unchanged(&d.layout, &s) {
         return None;
     }
-    let now = solve(&s, &open);
+    let now = solve(&s);
     let rect = match (held, target) {
         (_, Target::Symbol(id)) => symbol(d, id),
         (Held::Tile(t), _) => now.tile(t),
@@ -152,7 +152,7 @@ pub fn preview(
 /// [`target`] and [`preview`] at once: what letting go of `held` at `at` does. Not for a tab over
 /// its own row, which has to be measured.
 pub fn drop_at(d: &Drawn, held: Held, at: (f32, f32)) -> Option<(SectionLayout, Option<Rect>)> {
-    let now = solve(&d.layout, &d.open);
+    let now = solve(&d.layout);
     preview(d, held, target(d, &now, held, &[], at)?, &[])
 }
 

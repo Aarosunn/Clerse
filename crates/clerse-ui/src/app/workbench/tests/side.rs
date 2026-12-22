@@ -508,3 +508,61 @@ fn an_agents_window_shows_its_own_messages(cx: &mut TestAppContext) {
     };
     assert!(sent(&wb, cx).iter().any(hides));
 }
+
+/// Esc shuts the list and the view goes back; one pressed in the text box only leaves that.
+#[gpui::test]
+fn esc_closes_the_list_after_the_text_box(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
+    wb.update(cx, |t, _| t.camera.pan.x -= 380.);
+    let before = view(&wb, cx);
+    let list = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.side_list.stands());
+    open_list(&wb, cx, CHAT);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("escape");
+    settle(&wb, cx);
+    assert!(list(cx), "that Esc was the text box's");
+    cx.simulate_keystrokes("escape");
+    settle(&wb, cx);
+    assert!(!list(cx));
+    assert!(near(view(&wb, cx), before));
+    cx.simulate_keystrokes("escape");
+    settle(&wb, cx);
+    assert!(
+        near(view(&wb, cx), before),
+        "shut already: Esc does nothing"
+    );
+}
+
+/// R-F2e: a new branch of a chat with agents joins its section, and the camera fits that.
+#[gpui::test]
+fn a_new_branch_is_shown_with_its_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let agents = json!([agent(10, 2, "Reader")]);
+        (l.model).on_response(&Call::AgentList { node_id: 1 }, Ok(agents));
+        l.dirty = true;
+    });
+    draw(cx);
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.pan = gpui::point(0., -4000.);
+        let l = t.live_mut().unwrap();
+        let made = Call::BranchCreate {
+            project_id: 1,
+            parent_id: Some(2),
+            message_id: None,
+            options: Default::default(),
+        };
+        let branch = heads_branch(node(3, Some(2), Role::User));
+        l.model.on_response(&made, Ok(json!(branch)));
+        l.dirty = true;
+    });
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        let of = |id| t.scene.windows.iter().find(|w| w.id == id).unwrap().section;
+        assert!(of(3).is_some() && of(3) == of(1), "in the chat's section");
+    });
+    fits_section(&wb, cx, 1);
+}

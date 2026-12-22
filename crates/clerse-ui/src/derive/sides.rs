@@ -141,7 +141,6 @@ pub(super) fn window(
         rect,
         body,
         about: None,
-        agents: None,
         side: Side {
             chips: vec![],
             head: Some(Box::new(Head {

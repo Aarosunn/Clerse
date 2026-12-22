@@ -224,7 +224,7 @@ fn a_change_of_the_section_before_the_clear_is_undone_after_it(cx: &mut TestAppC
     let set = wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         let d = l.sections[0].clone();
-        let wider = section::drag_edges(&d.layout, &d.open, (90., 0.));
+        let wider = section::drag_edges(&d.layout, (90., 0.));
         l.model.arrange(&[d.layout], &[wider], Some("resize"))
     });
     answer(&wb, cx, set);

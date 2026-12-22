@@ -145,7 +145,7 @@ impl Workbench {
             (Pull::Reply { .. }, _) => crate::viewer::place::LOOSE_MIN,
             // As wide as the chat and as high as its section (`chatMini`).
             (_, Some(d)) => {
-                let s = section::solve(&d.layout, &d.open);
+                let s = section::solve(&d.layout);
                 let bottom = s.all().map(|(_, r)| r.y + r.h).fold(0., f32::max);
                 (s.chat.w, bottom - s.chat.y)
             }
@@ -190,7 +190,6 @@ impl Workbench {
             scroll_end: false,
             picked: false,
             about: None,
-            agents: None,
             side: Default::default(),
             ..own.clone()
         };

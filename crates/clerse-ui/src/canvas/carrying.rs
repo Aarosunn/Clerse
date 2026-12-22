@@ -217,7 +217,7 @@ impl Carrying {
         // in it as new); what a drop there does to its owner is not decided yet.
         let d = l.sections.iter().find(|d| d.layout.root == self.chat);
         if let Some(d) = d {
-            let now = (self.solved).get_or_insert_with(|| section::solve(&d.layout, &d.open));
+            let now = (self.solved).get_or_insert_with(|| section::solve(&d.layout));
             let row = own_row(d, self.held, tabs);
             if let Some(t) = landing::target(d, now, self.held, &row, p) {
                 if self.last.as_ref().is_none_or(|(last, _)| *last != t) {
@@ -328,7 +328,7 @@ impl Workbench {
             return;
         };
         let top = views_window::top(&d.layout, &d.open, w);
-        let now = section::solve(&d.layout, &d.open);
+        let now = section::solve(&d.layout);
         let (Some(tile), Some(win)) = (
             now.tile(SectionTile::Views(top)),
             views_window::find(&d.layout, w),

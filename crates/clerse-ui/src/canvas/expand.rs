@@ -141,9 +141,7 @@ impl Workbench {
         self.carry_home(cx);
         self.cancel_hold();
         let there = opening(own, c);
-        let mut camera = self.view_before_sides();
-        // The open strip of subagents moved it too (artifact `agQuiet(true)`).
-        camera.0.1 -= self.take_agents_pan();
+        let camera = self.view_before_sides();
         self.expanded = Some(Expand {
             win: id,
             rect: pinned(c, there.snapped(c)),

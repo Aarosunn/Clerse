@@ -5,8 +5,7 @@ use crate::app::ui_state::ComposerView;
 use crate::canvas::section;
 use clerse_protocol::SectionLayout;
 
-/// What the camera follows (`camera::Follow`): the selected window `win` of `l` at `rect`, its
-/// footprint (`Win::footprint`: a chat's subagent strip with it), so a reveal shows the strip.
+/// What the camera follows (`camera::Follow`): the selected window `win` of `l` at `rect`.
 fn follow_target(l: &Live, win: WinId, rect: Rect, section: Option<Rect>) -> Target {
     Target {
         project: l.model.project,
@@ -312,7 +311,7 @@ impl Workbench {
             .windows
             .iter()
             .find(|w| w.id == sel)
-            .map(Win::footprint)
+            .map(|w| w.rect)
         else {
             return;
         };
@@ -359,7 +358,6 @@ impl Workbench {
     /// only windows whose view changed are notified. Then move the drafts with the composer.
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
         self.settle_expanded(cx);
-        self.settle_agents(cx);
         // A card flying into its window's symbol is drawn until it is there.
         let ids: HashSet<WinId> = (self.windows.keys().copied())
             .filter(|id| self.motion.keeps(*id))

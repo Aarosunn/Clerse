@@ -385,12 +385,6 @@ impl Workbench {
             if popup {
                 l.model.close_left_popup();
             }
-            // The tabs of a chat's strip are its branches' too: only the chat's own clear counts.
-            let chat = l.model.root_of(head) == Some(head);
-            // In full screen the tabs drop over the chat and moved no camera.
-            if chat && l.model.agents_close(head).is_some() && self.expanded.is_none() {
-                self.agents_hide(win);
-            }
             self.forget_sides(head);
             cx.notify();
         }
