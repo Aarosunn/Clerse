@@ -55,6 +55,17 @@ pub struct SideTabs {
 }
 
 impl SideTabs {
+    /// The tabs that `listed` has; the shown one's place is taken as in [`SideTabs::without`].
+    /// `None`: it has none of them.
+    pub fn only(&self, listed: impl Fn(SideId) -> bool) -> Option<Self> {
+        let tabs: Vec<SideId> = self.tabs.iter().copied().filter(|&t| listed(t)).collect();
+        let before = self.tabs.iter().take_while(|&&t| t != self.shown);
+        let at = before.filter(|&&t| listed(t)).count();
+        let next = *tabs.get(at).or(tabs.last())?;
+        let shown = if listed(self.shown) { self.shown } else { next };
+        Some(Self { tabs, shown })
+    }
+
     /// `tab` goes. The shown one's place is taken by the tab that moves into it, else by the last.
     /// `None`: it was the only one.
     fn without(mut self, tab: SideId) -> Option<Self> {
@@ -142,6 +153,17 @@ impl SideWindows {
         self.folded.retain(|k, _| live(k.owner));
     }
 
+    /// Forget the tabs of window `key`, open or minimised, that `listed` does not have: their agents
+    /// are gone, or belong to a reply that is not shown. Nothing draws them, so what is done to
+    /// the window next must not count them.
+    pub fn prune(&mut self, key: SideKey, listed: impl Fn(SideId) -> bool) {
+        for of in [&mut self.open, &mut self.folded] {
+            if let Some(w) = of.remove(&key).and_then(|w| w.only(&listed)) {
+                of.insert(key, w);
+            }
+        }
+    }
+
     /// The tabs of window `key`, while it is open.
     pub fn get(&self, key: SideKey) -> Option<&SideTabs> {
         self.open.get(&key)
@@ -190,25 +212,13 @@ impl SideWindows {
 
     /// The x of `tab`; that of the last tab closes the window.
     pub fn close_tab(&mut self, key: SideKey, tab: SideId) -> Option<Step> {
-        let last = self.get(key)?.tabs == [tab];
-        self.act(
-            key,
-            if last {
-                Change::Close
-            } else {
-                Change::CloseTab(tab)
-            },
-        )
+        self.act(key, Change::CloseTab(tab))
     }
 
     /// The dash: the shown tab goes, or, when it is the only one, the window folds.
     pub fn minimise(&mut self, key: SideKey) -> Option<Step> {
-        let w = self.get(key)?;
-        let change = match w.tabs.len() {
-            1 => Change::Fold,
-            _ => Change::MinimiseTab(w.shown),
-        };
-        self.act(key, change)
+        let shown = self.get(key)?.shown;
+        self.act(key, Change::MinimiseTab(shown))
     }
 
     /// The x in the head: the window closes with all its tabs.
@@ -228,7 +238,7 @@ impl SideWindows {
             t if tabs.contains(&t) => t,
             _ => first,
         };
-        if let Some(now) = self.open.get(&s.key) {
+        if let Some(now) = self.open.get(&s.key).or(self.folded.get(&s.key)) {
             let since = now.tabs.iter().filter(|t| !s.before.tabs.contains(t));
             tabs.extend(since);
         }
@@ -237,13 +247,20 @@ impl SideWindows {
         true
     }
 
-    /// Do `s` again, on the tabs as they are now. False when there is nothing it could take away.
-    pub fn redo(&mut self, s: &Step) -> bool {
-        self.act(s.key, s.change).is_some()
+    /// Do `s` again, on the tabs as they are now. The step it was this time, which the next undo
+    /// takes back; `None` when there is nothing it could take away.
+    pub fn redo(&mut self, s: &Step) -> Option<Step> {
+        self.act(s.key, s.change)
     }
 
     fn act(&mut self, key: SideKey, change: Change) -> Option<Step> {
         let before = self.get(key)?.clone();
+        // The only tab takes the window with it.
+        let change = match change {
+            Change::CloseTab(t) if before.tabs == [t] => Change::Close,
+            Change::MinimiseTab(t) if before.tabs == [t] => Change::Fold,
+            c => c,
+        };
         let left = match change {
             Change::CloseTab(t) | Change::MinimiseTab(t) if !before.tabs.contains(&t) => {
                 return None;
@@ -384,14 +401,14 @@ mod tests {
         let tab = s.minimise(KEY).unwrap();
         s.undo(&tab, |_| true);
         s.open(KEY, 5);
-        assert!(s.redo(&tab), "6 goes, though 5 shows now");
+        assert!(s.redo(&tab).is_some(), "6 goes, though 5 shows now");
         assert_eq!(now(&s), Some((&[5, 7][..], 5)));
-        assert!(!s.redo(&tab), "it is gone");
+        assert!(s.redo(&tab).is_none(), "it is gone");
         let mut s = with(&[5], 5);
         let fold = s.minimise(KEY).unwrap();
         s.undo(&fold, |_| true);
         assert_eq!(now(&s), Some((&[5][..], 5)));
-        assert!(s.redo(&fold));
+        assert!(s.redo(&fold).is_some());
         assert_eq!(now(&s), None);
         s.open(KEY, 6);
         assert_eq!(now(&s), Some((&[5, 6][..], 6)), "redone, it is folded");
@@ -405,5 +422,35 @@ mod tests {
         assert_eq!(now(&s), None);
         assert!(s.undo(&step, |t| t == 5));
         assert_eq!(now(&s), Some((&[5][..], 5)), "the shown one is gone");
+    }
+    #[test]
+    fn a_redone_step_gives_back_what_it_took_this_time() {
+        let mut s = with(&[5], 5);
+        let fold = s.minimise(KEY).unwrap();
+        s.undo(&fold, |_| true);
+        s.open(KEY, 7);
+        let again = s.redo(&fold).unwrap();
+        s.undo(&again, |_| true);
+        assert_eq!(now(&s), Some((&[5, 7][..], 7)));
+        // 6 closed, and 5 gone since: redone, it takes the window.
+        let mut s = with(&[5, 6], 6);
+        let tab = s.close_tab(KEY, 6).unwrap();
+        s.undo(&tab, |t| t == 6);
+        s.prune(KEY, |t| t == 6);
+        assert_eq!(s.redo(&tab).unwrap().tab(), None);
+    }
+
+    #[test]
+    fn tabs_of_what_is_gone_are_forgotten() {
+        let mut s = with(&[5, 6, 7], 6);
+        s.prune(KEY, |t| t != 6);
+        assert_eq!(now(&s), Some((&[5, 7][..], 7)));
+        s.close_tab(KEY, 5);
+        s.minimise(KEY);
+        s.prune(KEY, |t| t != 7);
+        s.open(KEY, 8);
+        assert_eq!(now(&s), Some((&[8][..], 8)), "a minimised one's too");
+        s.prune(KEY, |_| false);
+        assert_eq!(now(&s), None);
     }
 }

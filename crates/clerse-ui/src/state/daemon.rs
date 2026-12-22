@@ -7,6 +7,8 @@ impl Model {
     /// list's answer also loads the other projects (see `on_response`).
     pub fn on_connected(&mut self) -> Vec<Call> {
         self.connected = true;
+        self.unreachable = None;
+        self.restart_daemon = false;
         self.status = "connected".into();
         let mut calls = vec![
             Call::ProjectList {},
@@ -34,6 +36,23 @@ impl Model {
             });
         }
         calls
+    }
+
+    /// Why there is no daemon to work with; None before the first try has ended.
+    pub fn unreachable(&self) -> Option<&NoDaemon> {
+        self.unreachable.as_ref()
+    }
+
+    /// There is no daemon to work with, told again at each try.
+    pub fn on_unreachable(&mut self, mut no: NoDaemon) {
+        if let NoDaemon::Old { restarting, .. } = &mut no {
+            *restarting = self.restart_daemon; // pressed while this try was under way
+        }
+        let why = no.why();
+        if self.status != why {
+            self.set_error(why);
+        }
+        self.unreachable = Some(no);
     }
 
     pub fn on_disconnected(&mut self, why: &str) {

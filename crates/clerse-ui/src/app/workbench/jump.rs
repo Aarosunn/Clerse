@@ -1,7 +1,7 @@
 //! Going to another window on the canvas (M51 the branch point chip, M55 "also edited in X"):
 //! the camera follows the selection, so a jump selects.
 
-use clerse_protocol::{AsideId, NodeId};
+use clerse_protocol::{AsideId, NodeId, ViewId};
 use clerse_theme::motion::FLASH_MS as WINDOW_FLASH_MS;
 
 use super::*;
@@ -24,6 +24,8 @@ pub(crate) struct PendingFlash {
     hold_ms: u64,
     /// Dropped after this: the window never came (a refused call).
     until_ms: f64,
+    /// The camera goes there too.
+    pan: bool,
 }
 
 /// How long a jump waits for its window.
@@ -94,13 +96,56 @@ impl Workbench {
 
     /// Light the window `at` names as soon as it is drawn (`flashEl` on a branch or a View).
     pub(crate) fn flash_window(&mut self, at: FlashAt, hold_ms: u64, cx: &mut Context<Self>) {
+        self.flash_with(at, hold_ms, false, cx);
+    }
+
+    fn flash_with(&mut self, at: FlashAt, hold_ms: u64, pan: bool, cx: &mut Context<Self>) {
         self.pending_flash = Some(PendingFlash {
             at,
             hold_ms,
             until_ms: clerse_theme::components::now_ms() + PENDING_FLASH_MS,
+            pan,
         });
         self.sync_window_flash(cx);
         cx.notify();
+    }
+
+    /// Card `v`, asked for in window `from`: when it stands in another chat's section the camera
+    /// glides there and it lights (`cardShow`); in a closed chat's the status says where. True:
+    /// it is not in the section of `from`.
+    pub(crate) fn show_abroad(&mut self, v: ViewId, from: WinId, cx: &mut Context<Self>) -> bool {
+        let Some(l) = self.live_mut() else {
+            return false;
+        };
+        let Some(chat) = crate::viewer::abroad(&l.model, &l.sections, v, from) else {
+            return false;
+        };
+        if !l.sections.iter().any(|s| s.layout.root == chat) {
+            let view = l.model.views.iter().find(|o| o.id == v);
+            let name = view.map_or(String::new(), |v| v.item.title.clone());
+            let chat = crate::viewer::chat_name(&l.model, chat);
+            l.model.status = format!("View {name} is in the section of {chat}, which is closed");
+            l.dirty = true;
+            return true;
+        }
+        let at = FlashAt::Window(crate::viewer::view_win(v));
+        self.flash_with(at, FLASH_MS, true, cx);
+        true
+    }
+
+    /// The camera glides until window `win` is in the middle (`panTo`).
+    fn pan_to_window(&mut self, win: WinId, cx: &mut Context<Self>) {
+        let (Some(c), Some(w)) = (
+            self.last_canvas,
+            self.scene.windows.iter().find(|w| w.id == win),
+        ) else {
+            return;
+        };
+        let zoom = self.target_camera().zoom;
+        let middle = |at: f32, len: f32, c: f32, room: f32| c + room / 2. - (at + len / 2.) * zoom;
+        let (r, c) = (w.rect, c);
+        let pan = (middle(r.x, r.w, c.x, c.w), middle(r.y, r.h, c.y, c.h));
+        self.glide_camera(pan, zoom, cx);
     }
 
     /// Light the pending jump's window once it exists. Called every frame.
@@ -124,6 +169,9 @@ impl Workbench {
             .and_then(|w| self.windows.get(&w).cloned());
         if let Some(e) = drawn {
             self.pending_flash = None;
+            if let Some(win) = win.filter(|_| p.pan) {
+                self.pan_to_window(win, cx);
+            }
             e.update(cx, |t, cx| {
                 t.light(p.hold_ms);
                 cx.notify();

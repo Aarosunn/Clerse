@@ -191,9 +191,6 @@ pub struct Win {
     /// A chat's one-line description row above its messages (`None`: no row; an empty chat and
     /// every window that is not a chat's own).
     pub about: Option<About>,
-    /// The subagent strip above a chat's head (artifact `.cagents`); `None`: the chat has none
-    /// shown, or this is no chat.
-    pub agents: Option<crate::chat::agents::Agents>,
     /// Its agents and shells: the chips of a chat or branch, the head of a window that shows them.
     pub side: crate::chat::side::Side,
 }
@@ -226,7 +223,6 @@ impl Win {
             rect,
             body,
             about,
-            agents,
             side,
         } = self;
         *id == other.id
@@ -251,7 +247,6 @@ impl Win {
             && (rect.w, rect.h) == (other.rect.w, other.rect.h)
             && *body == other.body
             && *about == other.about
-            && *agents == other.agents
             && *side == other.side
     }
 
@@ -264,32 +259,6 @@ impl Win {
     /// A chat of its own, in its section or where `/clear` cut it loose as a branch: it closes.
     pub fn is_own_chat(&self) -> bool {
         self.is_chat() || self.pane == Some(crate::chat::pane::WindowKind::Detached)
-    }
-
-    /// How far the window's box reaches above its rect: a chat's subagent strip stands above its
-    /// head (artifact `C.agTop`, which `bbox(true)` adds to the box).
-    pub fn strip_h(&self) -> f32 {
-        if self.agents.is_some() {
-            crate::chat::agents::STRIP_H
-        } else {
-            0.
-        }
-    }
-
-    /// The rect the window and what stands on it take: the section frame is fitted round this, and
-    /// a window pushing another counts it, so the strip never lies over what is above.
-    pub fn footprint(&self) -> Rect {
-        self.footprint_at(self.rect)
-    }
-
-    /// [`Self::footprint`] with the window at `r` instead.
-    pub fn footprint_at(&self, r: Rect) -> Rect {
-        let up = self.strip_h();
-        Rect {
-            y: r.y - up,
-            h: r.h + up,
-            ..r
-        }
     }
 }
 

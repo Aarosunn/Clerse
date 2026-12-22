@@ -4,7 +4,6 @@
 
 mod about;
 mod agent_look;
-mod agents;
 mod attempts;
 mod basic;
 mod btw_list;
@@ -52,7 +51,6 @@ mod window;
 
 pub use about::*;
 pub use agent_look::*;
-pub use agents::*;
 pub use attempts::*;
 pub use basic::*;
 pub use btw_list::*;

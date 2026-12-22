@@ -14,3 +14,5 @@ date,test,model,total_cost_usd
 2026-12-22,v0.2.0 PROBE interrupt a self-started turn (1 processes),haiku,0.006584
 2026-12-22,v0.2.0 PROBE background shell ends during a turn (1 processes),haiku,0.011173
 2026-12-22,v0.2.0 PROBE add-dir instead of append; closing stdin with a shell running (3 processes),haiku,0.011316
+2026-12-22T07:03:56,real_capture_agent_of_an_agent,haiku,0.009774
+2026-12-22T07:04:23,real_capture_background_agent,haiku,0.004946

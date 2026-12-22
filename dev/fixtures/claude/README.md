@@ -141,6 +141,19 @@ Git history note: commits before B4 of `api_error`, `aside_A`, `aside_deny`, `at
 `btw_tasks`, `plan`, `plan_tasks` hold real rate-limit values, and those of `btw_fork_notasks`,
 `btw_tasks`, `plan_tasks` hook lines. History is not rewritten.
 
+### CLI 2.1.355 (2026-12-22, Haiku)
+
+Made by the recorder above (`Direct`, `--permission-mode auto`), `real_capture_background_agent` and
+`real_capture_agent_of_an_agent`. Nothing was asked.
+
+| fixture | cost | shows |
+|---|---|---|
+| `agent_background` | 0.004946 (0.002849 its turn) | an agent with `run_in_background`: `task_started` has `is_backgrounded: true`, its call is answered at once ("Async agent launched"), and all its lines but that come after the turn's `result`. The end of its own command is a `task_notification` too, with that command's tool id. Then the CLI starts two turns by itself: one with the agent's report (`result.origin.kind: "peer"`, `handback: true`), whose cost has what the agent spent after the first `result`, and an empty one (`origin.kind: "task-notification"`, 0 turns, no cost) |
+| `agent_nested` | 0.009774 | an agent that starts an agent (`spawn_depth: 2`): the inner one's lines have the inner call's id as `parent_tool_use_id`, and that call comes before its `task_started` |
+
+In both an agent gives its answer with a tool, `SubagentHandback {message}`, and writes no text; the
+result of the call that started it only says that the report was delivered.
+
 ## Findings on CLI 2.1.339
 
 **(a) Subagent stream** (`subagent`)

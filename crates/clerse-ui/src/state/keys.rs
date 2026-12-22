@@ -129,6 +129,7 @@ impl Model {
             timeout_secs: self.timeout_secs,
             model: self.model_name.clone(),
             connected: self.connected,
+            unreachable: self.unreachable.clone(),
             now_ms,
             home: self.home.clone(),
             canvas: self.project,
@@ -260,6 +261,13 @@ impl Model {
             }
             Action::PickFolder => {
                 self.pick_folder = true;
+                vec![]
+            }
+            Action::RestartDaemon => {
+                self.restart_daemon = true;
+                if let Some(NoDaemon::Old { restarting, .. }) = &mut self.unreachable {
+                    *restarting = true;
+                }
                 vec![]
             }
             Action::Copy(text) => {

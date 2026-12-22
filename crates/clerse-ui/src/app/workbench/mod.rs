@@ -237,6 +237,8 @@ pub struct Workbench {
     /// The selected chat's section whose tiles came or went: the camera fits it on the next
     /// frame (UX page `camFit` after a refit), when the canvas size is known.
     pub(crate) section_fit: Option<(Rect, bool)>,
+    /// The next selection does not move the camera: a card was let go in another section.
+    pub(crate) keep_camera: bool,
     /// Sections whose tiles move by themselves, and a lifted chat (`canvas::motion`).
     pub(crate) motion: crate::canvas::motion::Motion,
     /// The cursor's dot stream on the canvas grid (`stream`); empty and idle at rest.
@@ -281,14 +283,15 @@ pub struct Workbench {
     pub(crate) expanded: Option<crate::canvas::expand::Expand>,
     /// `--fixture canvas-expanded`: expand the selected chat on the first canvas frame.
     pub(crate) expand_on_open: bool,
-    /// The chat that was in full screen when the subagent strips last settled (`agents`).
-    pub(crate) agents_expanded: Option<WinId>,
-    /// How far (screen px) opening subagent panels moved the camera down; closing goes back.
-    pub(crate) agents_pans: agents::AgentsPans,
+    /// The view before the agents and shells lists and windows (`popups::slide`).
+    pub(crate) side_view: Option<crate::popups::Slide>,
+    /// The row of tabs of each open agents or shells window.
+    pub(crate) side_rows:
+        HashMap<crate::state::side_windows::SideKey, clerse_theme::components::TabRowPlace>,
+    /// The agents or shells window that just opened: the camera shows it.
+    pub(crate) side_opened: Option<crate::state::side_windows::SideKey>,
     /// The slide that made room for the open left popup (`popups::slide`).
     pub(crate) left_slide: Option<crate::popups::Slide>,
-    /// `--fixture canvas-agents`: glide for the open panel on the first canvas frame.
-    pub(crate) agents_on_open: bool,
     /// `CLERSE_FRAME_STATS` recording in fixture mode (live mode owns its own on `Live`).
     fixture_stats: Option<super::stats::FrameStats>,
 }
@@ -552,6 +555,7 @@ impl Workbench {
             map_drag: None,
             glide: None,
             section_fit: None,
+            keep_camera: false,
             motion: Default::default(),
             stream: Stream::default(),
             clock: std::time::Instant::now(),
@@ -574,10 +578,10 @@ impl Workbench {
             radial: Default::default(),
             folder_picker: crate::hub::picker::pick_with_yazi,
             expanded: None,
-            agents_expanded: None,
-            agents_pans: Default::default(),
             left_slide: None,
-            agents_on_open: false,
+            side_view: None,
+            side_rows: HashMap::new(),
+            side_opened: None,
             expand_on_open: false,
             fixture_stats: None,
         }
@@ -631,7 +635,6 @@ pub(crate) enum Toggle {
 use crate::canvas::scene::Win;
 
 mod about;
-mod agents;
 mod attempts;
 mod clicks;
 mod held;
@@ -662,6 +665,7 @@ impl Render for Workbench {
         self.sync_side_list(cx);
         self.sync_btw_panel(cx);
         self.sync_tools_panel();
+        self.sync_side_view();
         self.sync_left_slide();
         self.sync_window_flash(cx);
         self.sync_radial(cx);

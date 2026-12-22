@@ -14,7 +14,6 @@ impl Workbench {
         let c = chrome::canvas_rect(w, h);
         self.fit_camera(c, cx);
         self.expand_opened(c, cx);
-        self.agents_opened(c);
         if self.on_canvas() {
             self.follow(c);
             self.fit_section(c, cx);
@@ -340,14 +339,16 @@ impl Workbench {
 
     /// The launch screen: the brick mark centred on the canvas colour over the whole window,
     /// "Connecting to the daemon" under it for as long as it shows (the page's `.splash` text is
-    /// static). It leaves, onto Home, once the launch has played and the first project list is in.
+    /// static). It leaves, onto Home, once the launch has played and the first project list is in, or
+    /// there is no daemon to send one: Home says why.
     /// While it shows, clicks stop on it; a press (or a key) skips it.
     pub(crate) fn splash_overlay(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let loaded = self.live_ref().is_some_and(|l| l.model.loaded);
+        let loaded =
+            (self.live_ref()).is_some_and(|l| l.model.loaded || l.model.unreachable().is_some());
         let now = cx.background_executor().now();
         let phase = self.splash.as_mut()?.phase(now, loaded);
         if phase == SplashPhase::Gone {
