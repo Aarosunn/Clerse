@@ -103,9 +103,13 @@ pub fn thumbnail(data: &str) -> Option<gpui::RenderImage> {
         .into_decoder()
         .ok()?;
     let turn = decoder.orientation();
-    let mut small = image::DynamicImage::from_decoder(decoder)
-        .ok()?
-        .resize_to_fill(THUMB_PX, THUMB_PX, image::imageops::FilterType::Triangle);
+    let whole = image::DynamicImage::from_decoder(decoder).ok()?;
+    // Only the middle square is scaled: scaled whole, a thin picture would grow without bound.
+    let (w, h) = (whole.width(), whole.height());
+    let side = w.min(h);
+    let mut small = whole
+        .crop_imm((w - side) / 2, (h - side) / 2, side, side)
+        .resize_exact(THUMB_PX, THUMB_PX, image::imageops::FilterType::Triangle);
     if let Ok(turn) = turn {
         small.apply_orientation(turn);
     }
@@ -208,7 +212,9 @@ mod tests {
 
     #[test]
     fn a_thumbnail_is_the_middle_of_the_picture_at_chip_size() {
-        for (w, h) in [(300, 100), (12, 4)] {
+        // In the third the red ends just where the square begins: none of it bleeds in. The last
+        // is as thin as it gets.
+        for (w, h) in [(300, 100), (12, 4), (400, 200), (1, 100_000)] {
             let t = thumbnail(&picture(w, h)).unwrap();
             let side = gpui::DevicePixels(THUMB_PX as i32);
             assert_eq!(t.size(0), gpui::size(side, side), "{w} x {h}");

@@ -48,6 +48,19 @@ fn the_arrows_expand_a_chat_and_put_it_back_exactly_sending_nothing(cx: &mut Tes
     assert!(sent(&wb, cx).is_empty(), "nothing for the daemon");
 }
 
+/// A zoom key while the window waits at its end place: the camera goes elsewhere now, so the
+/// window is pinned from that press on (it grew past its place and snapped back).
+#[gpui::test]
+fn a_zoom_key_ends_the_wait_for_the_opening_glide(cx: &mut TestAppContext) {
+    let (wb, cx) = open_chat(cx);
+    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Expand(1), w, cx));
+    wb.update_in(cx, |t, w, cx| {
+        t.expanded.as_mut().unwrap().arriving = true;
+        t.zoom_step(1., w, cx);
+        assert!(!t.expanded.unwrap().arriving);
+    });
+}
+
 /// Add > View in full screen: the new window stands beside the chat, so the chat goes back first
 /// (artifact `C.addView`).
 #[gpui::test]

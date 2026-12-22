@@ -14,7 +14,7 @@
 
 use super::*;
 use crate::motion;
-use crate::shapes::{self, Outline, Side};
+use crate::shapes::{self, Outline};
 use gpui::{
     AnyElement, Bounds, BoxShadow, ElementId, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Pixels, Point, Styled, canvas, div, fill, point, px, size,
@@ -79,7 +79,6 @@ pub fn left_popup_outline(popup: Bounds<f32>, k: f32) -> Outline {
         panel,
         px(LEFT_POPUP_RADIUS * k - half),
         px(LEFT_POPUP_JOIN * k - half),
-        Side::Left,
     )
 }
 
