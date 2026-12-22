@@ -3,12 +3,12 @@
 //! CLI; `codex` is not connected to it yet.
 
 use crate::App;
+use crate::control::permissions::Verdict;
 use crate::features::accounts::Cli;
 use clerse_protocol::{AttachmentInput, Driver, EndReason, PermissionMode};
-use event::DriverEvent;
+use event::{AskId, DriverEvent};
 use std::path::PathBuf;
 use std::sync::Arc;
-use tokio::sync::mpsc::UnboundedSender;
 
 pub mod claude;
 pub mod codex;
@@ -28,8 +28,11 @@ pub(crate) trait Session {
     /// Never called while a turn runs, and only with a `setup` that fits. `NotSent`: the session
     /// cannot take it any more, open another one. A new session always takes its first message.
     fn send(&mut self, prompt: &Prompt, setup: &Setup) -> Result<(), NotSent>;
+    /// Tells the CLI what the permission bridge decided. The only way to say yes, and no driver can
+    /// make a [`Verdict`]. Nothing is sent for an ask that is not open (any more) in this turn.
+    fn answer(&mut self, verdict: Verdict);
     /// Answers an ask with no, without asking the user: `why` goes to the CLI.
-    fn refuse(&mut self, ask: &str, why: &str);
+    fn refuse(&mut self, ask: AskId, why: &str);
     /// Ends the conversation now, with everything it started. [`Self::next`] then says `Gone`.
     fn kill(&mut self);
     /// May an idle session whose last turn ran as `was` run one as `wanted`? Each driver knows what
@@ -155,7 +158,11 @@ impl AnySession {
         each!(self, s => s.send(prompt, setup))
     }
 
-    pub(crate) fn refuse(&mut self, ask: &str, why: &str) {
+    pub(crate) fn answer(&mut self, verdict: Verdict) {
+        each!(self, s => s.answer(verdict));
+    }
+
+    pub(crate) fn refuse(&mut self, ask: AskId, why: &str) {
         each!(self, s => s.refuse(ask, why));
     }
 
@@ -174,10 +181,5 @@ impl AnySession {
 
     pub(crate) fn pid(&self) -> Option<u32> {
         each!(self, s => s.pid())
-    }
-
-    /// Where the permission bridge writes its answers.
-    pub(crate) fn stdin(&self) -> UnboundedSender<String> {
-        each!(self, s => s.stdin())
     }
 }

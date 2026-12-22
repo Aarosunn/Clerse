@@ -1,7 +1,7 @@
 //! One running turn: reads what the CLI says, keeps the assistant node and the clients up to date,
 //! and parks or ends the process.
 
-use crate::control::permissions::{self, PermUpdate};
+use crate::control::permissions::{self, Decided, PermUpdate};
 use crate::data::store::{cancel_pending, end_thinking, now_ms};
 use crate::drivers::event::{
     AgentLine, Ask, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd,
@@ -79,10 +79,10 @@ pub(super) struct Turn {
     pub(super) slot: Option<TurnSlot>,
     /// Notified by `turn.cancel`.
     pub(super) cancel: Arc<Notify>,
-    /// Permission outcomes from the bridge (`control/permissions.rs`) for this turn's tools. `perm_tx` is
+    /// What the bridge (`control/permissions.rs`) decided about this turn's asks. `perm_tx` is
     /// cloned into each request; the turn keeps one so the channel never closes under `select!`.
-    pub(super) perm_tx: mpsc::UnboundedSender<PermUpdate>,
-    pub(super) perm_rx: mpsc::UnboundedReceiver<PermUpdate>,
+    pub(super) perm_tx: mpsc::UnboundedSender<Decided>,
+    pub(super) perm_rx: mpsc::UnboundedReceiver<Decided>,
     /// Set while the turn is over and its process is kept open for the context answer: when to
     /// give up on it (`context::ANSWER_WAIT_SECS`).
     pub(super) ctx_deadline: Option<Instant>,
@@ -186,7 +186,6 @@ impl Turn {
             },
             session.pid()
         );
-        let stdin = session.stdin();
         // `usable`: nothing ended the session or gave a reason to.
         let (mut finished, mut cancelled, mut usable) = (false, false, true);
         loop {
@@ -199,7 +198,14 @@ impl Turn {
                     break;
                 }
                 // Before the CLI, so a user's answer is on the node before the tool's result.
-                Some(u) = self.perm_rx.recv() => self.apply_permission(u),
+                Some(decided) = self.perm_rx.recv() => {
+                    if let Some(u) = decided.update {
+                        self.apply_permission(u);
+                    }
+                    if let Some(verdict) = decided.verdict {
+                        session.answer(verdict);
+                    }
+                }
                 // The CLI did not say in time what fills its window: the turn is saved already.
                 _ = tokio::time::sleep_until(self.ctx_deadline.unwrap_or_else(Instant::now)),
                     if self.ctx_deadline.is_some() => break,
@@ -208,7 +214,7 @@ impl Turn {
                         usable = false;
                         break;
                     };
-                    match self.handle(ev, &stdin) {
+                    match self.handle(ev) {
                         Then::Read => {}
                         Then::Settle => finished = true,
                         Then::Leave => {
@@ -260,7 +266,7 @@ impl Turn {
         self.settling = None; // after the park, so a waiting turn finds the session
     }
 
-    fn handle(&mut self, ev: DriverEvent, stdin: &mpsc::UnboundedSender<String>) -> Then {
+    fn handle(&mut self, ev: DriverEvent) -> Then {
         match ev {
             DriverEvent::Opened { session_id } => self.node.claude_session_id = Some(session_id),
             DriverEvent::Model(m) => self.node.content.model = Some(m),
@@ -279,7 +285,7 @@ impl Turn {
             }
             DriverEvent::ToolStart(tool) => self.tool_start(tool),
             DriverEvent::ToolEnd(tool) => self.tool_end(tool),
-            DriverEvent::Ask(ask) => self.ask(ask, stdin.clone()),
+            DriverEvent::Ask(ask) => self.ask(ask),
             DriverEvent::Agent(line) => {
                 if let AgentLine::ToolUse(l) = &line {
                     self.early.remove(&l.tool_use_id);
@@ -381,7 +387,7 @@ impl Turn {
         }
     }
 
-    fn ask(&mut self, a: Ask, stdin: mpsc::UnboundedSender<String>) {
+    fn ask(&mut self, a: Ask) {
         // Mark the tool pending before the bridge can answer, so updates arrive in order.
         if let Some(t) = a
             .tool_id
@@ -401,9 +407,9 @@ impl Turn {
             self.early.insert(tid, (now_ms(), None));
         }
         let ask = permissions::Ask {
+            id: a.id,
             driver: self.setup.cli.driver,
             agent_id: (self.agents).asking(a.tool_id.as_deref(), a.agent.as_deref()),
-            request_id: a.request_id,
             tool_use_id: a.tool_id,
             tool_name: a.tool,
             kind: a.kind,
@@ -417,7 +423,6 @@ impl Turn {
             &self.app,
             self.project_id,
             self.node.id,
-            stdin,
             self.perm_tx.clone(),
             ask,
         );
@@ -646,7 +651,9 @@ impl Turn {
     /// Turn over: answers already sent but not yet applied land first, then anything still
     /// pending was never answered and becomes `cancelled`.
     fn settle_permissions(&mut self) {
-        while let Ok(u) = self.perm_rx.try_recv() {
+        // The verdicts with them are dropped: there is no turn any more to say them in.
+        while let Ok(decided) = self.perm_rx.try_recv() {
+            let Some(u) = decided.update else { continue };
             self.apply_permission(u);
         }
         self.early.clear();
@@ -675,10 +682,10 @@ impl Turn {
 mod tests {
     use super::*;
     use crate::drivers::Purpose;
-    use crate::drivers::event::SubagentToolUseLine;
+    use crate::drivers::event::{AskId, SubagentToolUseLine};
     use crate::drivers::script;
     use crate::features::accounts::Cli;
-    use clerse_protocol::{Allow, NodeContent, Role};
+    use clerse_protocol::{Allow, Decision, Driver, NodeContent, Role};
     use std::path::PathBuf;
 
     #[test]
@@ -776,12 +783,11 @@ mod tests {
     #[tokio::test]
     async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() {
         let (_dir, app, mut turn) = new_turn();
-        let (stdin_tx, _stdin_rx) = mpsc::unbounded_channel();
 
         // Case 1: SubagentToolUse arrives before CanUseTool -> must not park in `early`, while
         // the permission bridge still receives the request normally.
-        turn.handle(
-            DriverEvent::Agent(AgentLine::ToolUse(Box::new(SubagentToolUseLine {
+        turn.handle(DriverEvent::Agent(AgentLine::ToolUse(Box::new(
+            SubagentToolUseLine {
                 parent_tool_use_id: "toolu_agent_1".into(),
                 tool_use_id: "toolu_sub_1".into(),
                 name: "Bash".into(),
@@ -790,23 +796,19 @@ mod tests {
                 agent_id: None,
                 subagent_type: None,
                 task_description: None,
-            }))),
-            &stdin_tx,
-        );
-        turn.handle(
-            DriverEvent::Ask(Ask {
-                request_id: "req_sub_1".into(),
-                tool_id: Some("toolu_sub_1".into()),
-                agent: None,
-                tool: "Bash".into(),
-                kind: ToolKind::Command,
-                input: serde_json::json!({"command": "ls"}),
-                description: None,
-                reason: None,
-                allow: Allow::Always,
-            }),
-            &stdin_tx,
-        );
+            },
+        ))));
+        turn.handle(DriverEvent::Ask(Ask {
+            id: AskId::next(),
+            tool_id: Some("toolu_sub_1".into()),
+            agent: None,
+            tool: "Bash".into(),
+            kind: ToolKind::Command,
+            input: serde_json::json!({"command": "ls"}),
+            description: None,
+            reason: None,
+            allow: Allow::Always,
+        }));
         assert!(
             !turn.early.contains_key("toolu_sub_1"),
             "subagent tool must not be parked in early: {:?}",
@@ -820,22 +822,19 @@ mod tests {
         );
 
         // Case 2: CanUseTool arrives before SubagentToolUse -> SubagentToolUse evicts it.
-        turn.handle(
-            DriverEvent::Ask(Ask {
-                request_id: "req_sub_2".into(),
-                tool_id: Some("toolu_sub_2".into()),
-                agent: None,
-                tool: "Bash".into(),
-                kind: ToolKind::Command,
-                input: serde_json::json!({"command": "pwd"}),
-                description: None,
-                reason: None,
-                allow: Allow::Always,
-            }),
-            &stdin_tx,
-        );
-        turn.handle(
-            DriverEvent::Agent(AgentLine::ToolUse(Box::new(SubagentToolUseLine {
+        turn.handle(DriverEvent::Ask(Ask {
+            id: AskId::next(),
+            tool_id: Some("toolu_sub_2".into()),
+            agent: None,
+            tool: "Bash".into(),
+            kind: ToolKind::Command,
+            input: serde_json::json!({"command": "pwd"}),
+            description: None,
+            reason: None,
+            allow: Allow::Always,
+        }));
+        turn.handle(DriverEvent::Agent(AgentLine::ToolUse(Box::new(
+            SubagentToolUseLine {
                 parent_tool_use_id: "toolu_agent_1".into(),
                 tool_use_id: "toolu_sub_2".into(),
                 name: "Bash".into(),
@@ -844,9 +843,8 @@ mod tests {
                 agent_id: None,
                 subagent_type: None,
                 task_description: None,
-            }))),
-            &stdin_tx,
-        );
+            },
+        ))));
         assert!(
             !turn.early.contains_key("toolu_sub_2"),
             "subagent tool should be evicted from early: {:?}",
@@ -886,6 +884,76 @@ mod tests {
         })
     }
 
+    fn bash_ask() -> DriverEvent {
+        DriverEvent::Ask(Ask {
+            id: AskId::next(),
+            tool_id: Some("t1".into()),
+            agent: None,
+            tool: "Bash".into(),
+            kind: ToolKind::Command,
+            input: serde_json::json!({"command": "ls"}),
+            description: None,
+            reason: None,
+            allow: Allow::Always,
+        })
+    }
+
+    /// A session that calls a tool, asks for it, and then says `last` when told to.
+    fn asking() -> (AnySession, script::Script) {
+        let (session, script) = script::session(1);
+        let call = ToolStart {
+            id: "t1".into(),
+            name: "Bash".into(),
+            kind: ToolKind::Command,
+            input: serde_json::json!({"command": "ls"}),
+        };
+        script.says.send(DriverEvent::ToolStart(call)).unwrap();
+        script.says.send(bash_ask()).unwrap();
+        (AnySession::Script(session), script)
+    }
+
+    #[tokio::test]
+    async fn only_the_bridge_answers_an_ask_and_its_outcome_is_on_the_node_first() {
+        for by_rule in [false, true] {
+            let (_dir, app, mut turn) = new_turn();
+            let (session, mut script) = asking();
+            if by_rule {
+                (app.store)
+                    .add_allow_rule(
+                        turn.project_id,
+                        Driver::Claude,
+                        "Bash",
+                        ToolKind::Command,
+                        1,
+                    )
+                    .unwrap();
+            }
+            let node_id = turn.node.id;
+            let user = async {
+                if !by_rule {
+                    while app.perms.pending().is_empty() {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                    assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
+                    assert!(script.stdin.try_recv().is_err(), "nobody has answered yet");
+                    let id = app.perms.pending()[0].request_id.clone();
+                    permissions::respond(&app, &id, Decision::Allow, None, None).unwrap();
+                } else {
+                    assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
+                }
+                let said = script.stdin.recv().await;
+                assert_eq!(said.as_deref(), Some("Allow { input: None }"));
+                let node = app.store.get_node(node_id).unwrap().unwrap();
+                let outcome = node.content.tools[0].permission.as_ref().unwrap().outcome;
+                assert_eq!(outcome, PermissionOutcome::Allowed);
+                script.says.send(completed(false)).unwrap();
+            };
+            let prompt = prompt();
+            tokio::join!(turn.run_once(Some(session), &Origin::New, &prompt), user);
+            assert_eq!(turn.node.status, NodeStatus::Done);
+        }
+    }
+
     #[tokio::test]
     async fn a_session_that_ends_in_a_turn_fails_it_in_the_drivers_words() {
         let (_dir, app, mut turn) = new_turn();
@@ -905,18 +973,7 @@ mod tests {
     async fn a_stop_with_an_open_ask_ends_the_session_and_answers_nothing() {
         let (_dir, app, mut turn) = new_turn();
         let (session, mut script) = script::session(1);
-        let ask = Ask {
-            request_id: "r1".into(),
-            tool_id: None,
-            agent: None,
-            tool: "Bash".into(),
-            kind: ToolKind::Command,
-            input: serde_json::json!({"command": "ls"}),
-            description: None,
-            reason: None,
-            allow: Allow::Always,
-        };
-        script.says.send(DriverEvent::Ask(ask)).unwrap();
+        script.says.send(bash_ask()).unwrap();
         let cancel = turn.cancel.clone();
         let stop = async {
             while app.perms.pending().is_empty() {

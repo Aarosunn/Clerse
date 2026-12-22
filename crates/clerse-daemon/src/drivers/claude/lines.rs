@@ -1,12 +1,28 @@
-//! Every line we write to `claude`'s stdin.
+//! Every line we write to `claude`'s stdin. Only this file can make a [`Line`], and the process takes
+//! nothing else; the one that allows a tool takes a [`Verdict`], which only the permission bridge can
+//! make. Whoever adds a way to make a line here answers for that.
 
+use crate::control::permissions::{Say, Verdict};
 use clerse_protocol::{AttachmentInput, AttachmentKind};
 use serde_json::{Value, json};
 
+/// One JSON line with its newline.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Line(String);
+
+impl Line {
+    fn new(v: &Value) -> Self {
+        Self(format!("{v}\n"))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// A message of the user, `content` being what [`user_content`] made.
-pub(crate) fn user_line(content: &Value) -> String {
-    let v = json!({"type": "user", "message": {"role": "user", "content": content}});
-    format!("{v}\n")
+pub(crate) fn user_line(content: &Value) -> Line {
+    Line::new(&json!({"type": "user", "message": {"role": "user", "content": content}}))
 }
 
 /// The `content` of the stdin user message. No attachments: the plain string, exactly as before.
@@ -32,15 +48,20 @@ pub(crate) fn user_content(prompt: &str, atts: &[AttachmentInput]) -> Value {
     Value::Array(blocks)
 }
 
-pub(crate) fn allow_line(request_id: &str, updated_input: Value) -> String {
-    control_response(json!({
-        "subtype": "success",
-        "request_id": request_id,
-        "response": {"behavior": "allow", "updatedInput": updated_input},
-    }))
+/// What the bridge decided about the CLI's request `request_id`, for a tool called with `input`. A
+/// yes is for this one call: no rule goes to the CLI.
+pub(crate) fn answer_line(request_id: &str, input: Value, verdict: Verdict) -> Line {
+    match verdict.into_say() {
+        Say::Allow { input: changed } => control_response(json!({
+            "subtype": "success",
+            "request_id": request_id,
+            "response": {"behavior": "allow", "updatedInput": changed.unwrap_or(input)},
+        })),
+        Say::Deny { note } => deny_line(request_id, &note),
+    }
 }
 
-pub(crate) fn deny_line(request_id: &str, message: &str) -> String {
+pub(crate) fn deny_line(request_id: &str, message: &str) -> Line {
     control_response(json!({
         "subtype": "success",
         "request_id": request_id,
@@ -49,7 +70,7 @@ pub(crate) fn deny_line(request_id: &str, message: &str) -> String {
 }
 
 /// Reply for control requests other than `can_use_tool`.
-pub(crate) fn unsupported_line(request_id: &str) -> String {
+pub(crate) fn unsupported_line(request_id: &str) -> Line {
     control_response(json!({
         "subtype": "error",
         "request_id": request_id,
@@ -57,10 +78,8 @@ pub(crate) fn unsupported_line(request_id: &str) -> String {
     }))
 }
 
-fn control_response(response: Value) -> String {
-    let mut s = json!({"type": "control_response", "response": response}).to_string();
-    s.push('\n');
-    s
+fn control_response(response: Value) -> Line {
+    Line::new(&json!({"type": "control_response", "response": response}))
 }
 
 /// `n`: how often this process was asked. A late answer must not pass for the next turn's.
@@ -70,10 +89,9 @@ pub(crate) fn context_request_id(n: u64) -> String {
 
 /// The stdin line asking for the usage. `detail` is explicit: the CLI's default (`full`) makes
 /// token-count API calls on every turn end; `summary` answers from the last response's usage.
-pub(crate) fn context_request_line(id: &str) -> String {
-    let v = json!({"type": "control_request", "request_id": id,
-        "request": {"subtype": "get_context_usage", "detail": "summary"}});
-    format!("{v}\n")
+pub(crate) fn context_request_line(id: &str) -> Line {
+    Line::new(&json!({"type": "control_request", "request_id": id,
+        "request": {"subtype": "get_context_usage", "detail": "summary"}}))
 }
 
 #[cfg(test)]
@@ -83,7 +101,7 @@ mod tests {
     #[test]
     fn the_context_question_asks_for_the_summary_and_is_numbered() {
         let v: Value =
-            serde_json::from_str(context_request_line(&context_request_id(7)).trim()).unwrap();
+            serde_json::from_str(context_request_line(&context_request_id(7)).as_str()).unwrap();
         assert_eq!(v["request_id"], "clerse-ctx-7");
         assert_eq!(v["request"]["subtype"], "get_context_usage");
         assert_eq!(v["request"]["detail"], "summary");

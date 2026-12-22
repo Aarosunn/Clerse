@@ -1,6 +1,8 @@
 //! A session that says what a test tells it to, for the turn runner and the pool.
 
+use super::event::AskId;
 use super::{DriverEvent, Gone, NotSent, Prompt, Session, Setup};
+use crate::control::permissions::Verdict;
 use std::sync::Arc;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
@@ -44,12 +46,6 @@ impl Script {
     }
 }
 
-impl ScriptSession {
-    pub(crate) fn stdin(&self) -> UnboundedSender<String> {
-        self.stdin.clone()
-    }
-}
-
 impl Session for ScriptSession {
     async fn next(&mut self) -> Result<DriverEvent, Gone> {
         self.says.recv().await.ok_or_else(|| Gone {
@@ -62,8 +58,12 @@ impl Session for ScriptSession {
         self.stdin.send(prompt.text.clone()).map_err(|_| NotSent)
     }
 
-    fn refuse(&mut self, ask: &str, why: &str) {
-        let _ = self.stdin.send(format!("no to {ask}: {why}"));
+    fn answer(&mut self, verdict: Verdict) {
+        let _ = self.stdin.send(format!("{:?}", verdict.into_say()));
+    }
+
+    fn refuse(&mut self, _ask: AskId, why: &str) {
+        let _ = self.stdin.send(format!("refused: {why}"));
     }
 
     fn kill(&mut self) {

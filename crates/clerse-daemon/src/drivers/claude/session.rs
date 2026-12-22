@@ -5,10 +5,11 @@ use super::lines;
 use super::parser::parse_line;
 use super::process::Live;
 use super::translate::{Out, Translator};
-use crate::drivers::event::DriverEvent;
+use crate::control::permissions::Verdict;
+use crate::drivers::event::{AskId, DriverEvent};
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup};
 use clerse_protocol::EndReason;
-use tokio::sync::mpsc::{UnboundedSender, error::TryRecvError};
+use tokio::sync::mpsc::error::TryRecvError;
 
 pub(crate) struct ClaudeSession {
     live: Live,
@@ -51,11 +52,6 @@ impl ClaudeSession {
             killed: false,
             gone: None,
         })
-    }
-
-    /// Where the permission bridge writes its answers.
-    pub(crate) fn stdin(&self) -> UnboundedSender<String> {
-        self.live.tx.clone()
     }
 
     /// Reads what is there already: lines printed since anybody last looked. False: the process has
@@ -126,8 +122,16 @@ impl Session for ClaudeSession {
         Ok(())
     }
 
-    fn refuse(&mut self, ask: &str, why: &str) {
-        let _ = self.live.tx.send(lines::deny_line(ask, why));
+    fn answer(&mut self, verdict: Verdict) {
+        if let Some(ask) = self.translator.close_ask(verdict.ask()) {
+            let _ = (self.live.tx).send(lines::answer_line(&ask.request_id, ask.input, verdict));
+        }
+    }
+
+    fn refuse(&mut self, ask: AskId, why: &str) {
+        if let Some(ask) = self.translator.close_ask(ask) {
+            let _ = self.live.tx.send(lines::deny_line(&ask.request_id, why));
+        }
     }
 
     fn kill(&mut self) {

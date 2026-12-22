@@ -1,25 +1,25 @@
 //! What `claude` prints, as [`DriverEvent`]s. Pure: no clock, no I/O; the same lines always give the
-//! same events.
+//! same events (but for the numbers of asks).
 //!
 //! The CLI says most things twice (as deltas, then whole), names a model in up to four places, and
 //! can start a turn of its own; all of that is settled here, so that nothing after it has to know.
 
 use super::command::warn_unlisted;
-use super::lines;
+use super::lines::{self, Line};
 use super::parser::{CliEvent, classify, is_resume_miss};
 use crate::drivers::event::{
-    AgentLine, Ask, CommandsLine, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd,
+    AgentLine, Ask, AskId, CommandsLine, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd,
 };
 use clerse_protocol::{Allow, ToolKind};
 use serde_json::Value;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 /// What one line leads to.
 #[derive(Default)]
 pub(crate) struct Out {
     pub events: VecDeque<DriverEvent>,
     /// To write to the CLI: answers it waits for, and questions of ours.
-    pub lines: Vec<String>,
+    pub lines: Vec<Line>,
 }
 
 #[derive(Default)]
@@ -41,9 +41,18 @@ pub(crate) struct Translator {
     tools_checked: bool,
     /// Ask after each completed turn what fills the context window.
     ask_context: bool,
+    /// The asks of this turn that wait for an answer.
+    asks: HashMap<AskId, OpenAsk>,
     /// How many times we asked, and the open one's id.
     asked_context: u64,
     context_request: Option<String>,
+}
+
+/// A `can_use_tool` as the CLI knows it.
+pub(crate) struct OpenAsk {
+    pub request_id: String,
+    /// The tool's input: an allow has to repeat it.
+    pub input: Value,
 }
 
 impl Translator {
@@ -64,6 +73,11 @@ impl Translator {
             asked_context: self.asked_context,
             ..Default::default()
         };
+    }
+
+    /// The CLI's request behind `ask`, which is answered now. `None`: not open (any more).
+    pub(crate) fn close_ask(&mut self, ask: AskId) -> Option<OpenAsk> {
+        self.asks.remove(&ask)
     }
 
     pub(crate) fn push(&mut self, ev: CliEvent, out: &mut Out) {
@@ -167,22 +181,30 @@ impl Translator {
                 is_error,
                 files: if is_error { vec![] } else { files },
             })),
-            CliEvent::CanUseTool(a) => out.events.push_back(DriverEvent::Ask(Ask {
-                request_id: a.request_id,
-                tool_id: a.tool_use_id,
-                agent: a.agent_id,
-                // An answer to these is the user's input, not a policy.
-                allow: if a.requires_user_interaction || a.kind == ToolKind::Question {
-                    Allow::Once
-                } else {
-                    Allow::Always
-                },
-                tool: a.tool_name,
-                kind: a.kind,
-                input: a.input,
-                description: a.description,
-                reason: a.decision_reason,
-            })),
+            CliEvent::CanUseTool(a) => {
+                let id = AskId::next();
+                let open = OpenAsk {
+                    request_id: a.request_id,
+                    input: a.input.clone(),
+                };
+                self.asks.insert(id, open);
+                out.events.push_back(DriverEvent::Ask(Ask {
+                    id,
+                    tool_id: a.tool_use_id,
+                    agent: a.agent_id,
+                    // An answer to these is the user's input, not a policy.
+                    allow: if a.requires_user_interaction || a.kind == ToolKind::Question {
+                        Allow::Once
+                    } else {
+                        Allow::Always
+                    },
+                    tool: a.tool_name,
+                    kind: a.kind,
+                    input: a.input,
+                    description: a.description,
+                    reason: a.decision_reason,
+                }));
+            }
             CliEvent::OtherControl { request_id } => {
                 out.lines.push(lines::unsupported_line(&request_id));
             }
@@ -218,6 +240,7 @@ impl Translator {
                 denials,
             } => {
                 self.in_turn = false;
+                self.asks.clear();
                 let end = if !is_error {
                     End::Completed
                 } else if !self.spoke && is_resume_miss(&text) {

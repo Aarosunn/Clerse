@@ -1,5 +1,6 @@
 //! One persistent `claude` process: its pipes and its end.
 
+use super::lines::Line;
 use crate::drivers::process::{AbortOnDrop, KillGroup, STDERR_TAIL_BYTES};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,7 +12,7 @@ pub(crate) struct Live {
     child: Child,
     group: KillGroup,
     /// Lines for the process's stdin (a task writes them, so a stalled process cannot block us).
-    pub tx: mpsc::UnboundedSender<String>,
+    pub tx: mpsc::UnboundedSender<Line>,
     /// Stdout lines; closed (`None`) once the process's stdout ends.
     pub lines: mpsc::UnboundedReceiver<String>,
     tail: Arc<Mutex<Vec<u8>>>,
@@ -43,10 +44,10 @@ impl Live {
                 t.drain(..excess);
             }
         }));
-        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        let (tx, mut rx) = mpsc::unbounded_channel::<Line>();
         let writer = AbortOnDrop(tokio::spawn(async move {
             while let Some(line) = rx.recv().await {
-                if stdin.write_all(line.as_bytes()).await.is_err() {
+                if stdin.write_all(line.as_str().as_bytes()).await.is_err() {
                     break;
                 }
             }

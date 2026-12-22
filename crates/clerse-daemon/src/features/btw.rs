@@ -598,7 +598,7 @@ impl Attempt<'_> {
                 DriverEvent::ToolStart(tool) => sink.on_tool_start(tool),
                 DriverEvent::ToolEnd(tool) => sink.on_tool_end(tool),
                 // No approval is ever given to an aside: nothing reaches the bridge.
-                DriverEvent::Ask(ask) => session.refuse(&ask.request_id, NO_TOOLS),
+                DriverEvent::Ask(ask) => session.refuse(ask.id, NO_TOOLS),
                 DriverEvent::Limits(windows) => {
                     usage::record(self.app, self.setup.cli.account, windows);
                 }

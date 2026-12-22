@@ -18,7 +18,8 @@ mod tests;
 mod translate;
 
 pub(crate) use command::{CONFIG_DIR_ENV, claude_bin, installed};
-pub(crate) use lines::{allow_line, deny_line};
+#[cfg(test)]
+pub(crate) use lines::answer_line;
 pub(crate) use parser::truncate;
 pub(crate) use session::ClaudeSession;
 
