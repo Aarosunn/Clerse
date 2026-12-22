@@ -7,7 +7,7 @@ use super::lines;
 use super::process::Live;
 use super::talk::Talk;
 use crate::control::permissions::Verdict;
-use crate::drivers::event::{AskId, DriverEvent};
+use crate::drivers::event::{AskId, BackgroundLine, DriverEvent};
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop};
 use crate::features::agent_tools::Given;
 use crate::features::spawned::Calls;
@@ -128,6 +128,12 @@ impl Session for ClaudeSession {
         // Not its last lines once it is killed: something it started may still hold its stdout.
         while !self.killed {
             if let Some(event) = self.talk.events.pop_front() {
+                if matches!(
+                    event,
+                    DriverEvent::Background(BackgroundLine::Output { .. })
+                ) {
+                    self.live.note_tree();
+                }
                 return Ok(event);
             }
             let wake = self.talk.wake_at();
@@ -227,6 +233,10 @@ impl Session for ClaudeSession {
     fn kill(&mut self) {
         self.killed = true;
         self.live.kill();
+    }
+
+    async fn close(self) {
+        self.live.close().await;
     }
 
     /// All of it is fixed on the command line; no recorded control request changes it (ADR 0006).
