@@ -126,6 +126,10 @@ pub(crate) struct App {
     /// How many agents run, in the same processes. Counted there and not in the store: what could
     /// not be written must neither end an agent nor keep one.
     pub(crate) agents_running: Arc<AtomicU32>,
+    /// The settings files of folders already read (ADR 0032).
+    pub(crate) folder_files: features::folder::Known,
+    /// Rings at each answer about a folder: agents wait for it.
+    pub(crate) folder_answered: Notify,
     /// Who was asked for its limits, and when.
     pub(crate) limits_asked: features::usage::Asked,
     /// The replies whose context is being asked for again.
@@ -547,6 +551,8 @@ impl App {
             live: Default::default(),
             shells: Default::default(),
             agents_running: Default::default(),
+            folder_files: Default::default(),
+            folder_answered: Notify::new(),
             limits_asked: Default::default(),
             contexts_asked: Default::default(),
             agent_server: None,
@@ -642,6 +648,8 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         live: Default::default(),
         shells: Default::default(),
         agents_running: Default::default(),
+        folder_files: Default::default(),
+        folder_answered: Notify::new(),
         limits_asked: Default::default(),
         contexts_asked: Default::default(),
         agent_server,

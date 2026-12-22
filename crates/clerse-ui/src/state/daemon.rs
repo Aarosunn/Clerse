@@ -982,10 +982,18 @@ impl Model {
                     vec![]
                 }
             },
-            Call::FolderAnswer { project_id, claude } => self.folder_answered(FolderAnswered {
-                project_id: *project_id,
-                claude: *claude,
-            }),
+            Call::FolderAnswer {
+                project_id, claude, ..
+            } => match parse(value) {
+                // The files changed while the card showed, and it was a yes: now to what they hold.
+                Some(record @ clerse_protocol::FolderSettings { claude: None, .. }) => {
+                    self.folder_read(&record)
+                }
+                _ => self.folder_answered(FolderAnswered {
+                    project_id: *project_id,
+                    claude: *claude,
+                }),
+            },
             Call::FolderList {} => {
                 match parse(value) {
                     Some(list) => self.folders = list,

@@ -14,7 +14,14 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
         label: plain_line(&format!("{what} {} \u{b7} {}", i.name, i.file)).into(),
         text: Some(plain_text(&i.text).into()),
     };
-    let mut parts: Vec<FolderPart> = vec![];
+    // First: why it asks again.
+    let mut parts: Vec<FolderPart> = (f.changed.iter())
+        .map(|what| FolderPart {
+            label: plain_line(&format!("Since your yes: {what}")).into(),
+            text: None,
+        })
+        .collect();
+    let whys = parts.len();
     parts.extend(of(Hook).map(|i| part("Hook", i)));
     parts.extend(of(Server).map(|i| part("MCP server", i)));
     for file in &f.files {
@@ -39,7 +46,14 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
         label: plain_line(&format!("Not shown: {p}")).into(),
         text: None,
     }));
-    if parts.is_empty() {
+    if !f.named.is_empty() {
+        let names: Vec<_> = f.named.iter().map(|n| plain_line(n)).collect();
+        parts.push(FolderPart {
+            label: "Names these files. What they hold is not shown here".into(),
+            text: Some(names.join("\n").into()),
+        });
+    }
+    if parts.len() == whys {
         parts.push(FolderPart {
             label: format!("Nothing is set in {}", f.files.join(", ")).into(),
             text: None,
@@ -91,6 +105,9 @@ mod tests {
         folder_card(&FolderSettings {
             project_id: 1,
             claude: None,
+            changed: vec![],
+            seen: String::new(),
+            named: vec![],
             files: vec![".claude/settings.json".into()],
             found,
             problems: problems.iter().map(|p| p.to_string()).collect(),
@@ -136,6 +153,33 @@ mod tests {
             c.question.as_ref(),
             "Use them? 2 hooks, 2 allow rules. Hooks and servers run by themselves, without a card."
         );
+    }
+
+    #[test]
+    fn a_card_that_asks_again_says_first_which_file_changed() {
+        let c = folder_card(&FolderSettings {
+            project_id: 1,
+            claude: None,
+            changed: vec![
+                "ci/x\u{202e}.sh changed".into(),
+                "/r/.mcp.json is new".into(),
+            ],
+            seen: String::new(),
+            files: vec!["/r/.mcp.json".into()],
+            named: vec!["ci/x.sh".into()],
+            found: vec![],
+            problems: vec![],
+        });
+        let got: Vec<_> = c.parts.iter().map(|p| p.label.as_ref()).collect();
+        assert_eq!(
+            got,
+            [
+                "Since your yes: ci/x\u{fffd}.sh changed",
+                "Since your yes: /r/.mcp.json is new",
+                "Names these files. What they hold is not shown here",
+            ]
+        );
+        assert_eq!(c.parts[2].text.as_ref().unwrap().as_ref(), "ci/x.sh");
     }
 
     #[test]

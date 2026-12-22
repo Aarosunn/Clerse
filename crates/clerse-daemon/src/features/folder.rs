@@ -1,29 +1,55 @@
 //! The settings a folder brings along for Claude (ADR 0032). A repo can ship hooks and MCP servers
-//! that Claude runs without a permission card, so the user is asked once per folder whether to use
-//! them. This reads what the files hold, for the question, and keeps the answer.
+//! that Claude runs without a permission card, so the user is asked whether to use them. This reads
+//! what the files hold, for the question, and keeps the answer. A yes counts for the files as they
+//! were shown ([`files`]): when one is new or changed, the next start asks again.
 
-use std::io::Read;
+mod files;
+
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use clerse_protocol::{
     Driver, ErrorCode, Event, FolderAnswered, FolderChoice, FolderItem, FolderItemKind,
     FolderSettings, Project, ProjectId, RpcError,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::App;
+use crate::data::store::now_ms;
 use crate::errors::{internal, not_found};
+use crate::features::accounts;
+pub(crate) use files::Known;
+use files::Prints;
 
 const SETTING_KEY: &str = "folder_claude";
 const SCOPE: &str = "project:";
-const SERVERS: &str = ".mcp.json";
-const FILES: [&str; 3] = [
-    ".claude/settings.json",
-    ".claude/settings.local.json",
-    SERVERS,
-];
-/// More than any real settings file; a larger one is named as a problem, not read.
-const MAX_BYTES: u64 = 256 * 1024;
+
+/// The user's answer, as it is stored.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+struct Answer {
+    claude: FolderChoice,
+    /// The files as the user last saw them; a yes counts for these. `None`: they were not kept (an
+    /// answer from before 2026-12-22), so a yes asks once more.
+    #[serde(default)]
+    seen: Option<Prints>,
+    /// Unix ms.
+    #[serde(default)]
+    at: i64,
+}
+
+/// Whether a start may use the folder's own settings.
+#[derive(Debug, PartialEq)]
+enum Stands {
+    /// They count, or there are none.
+    Use,
+    LeaveOut,
+    /// The user has not said it of the files as they are now. What is different since a yes, a line
+    /// for each file.
+    Ask(Vec<String>),
+}
 
 /// True when `settings.set` must refuse `key`: an answer goes through `folder.answer`.
 pub(crate) fn is_protected_setting(key: &str) -> bool {
@@ -33,24 +59,70 @@ pub(crate) fn is_protected_setting(key: &str) -> bool {
 /// `folder.get`.
 pub fn get(app: &App, id: ProjectId) -> Result<FolderSettings, RpcError> {
     let project = project(app, id)?;
-    let mut record = read(Path::new(&project.path));
-    record.project_id = id;
-    record.claude = stored(app, id)?;
-    Ok(record)
-}
-
-/// `folder.answer`.
-pub fn answer(app: &App, id: ProjectId, claude: FolderChoice) -> Result<FolderSettings, RpcError> {
-    project(app, id)?;
-    // Stored and told in one order, so no client keeps the older of two answers.
-    let _order = app.workspace_changes();
-    app.store
-        .set_setting(&format!("{SCOPE}{id}"), SETTING_KEY, &json!(claude))
-        .map_err(internal)?;
-    app.emit_to_all(Event::FolderAnswered(FolderAnswered {
+    let look = files::look(Path::new(&project.path));
+    let answer = stored(app, id)?;
+    let (claude, changed) = match stands(answer.as_ref(), || look.prints.clone()) {
+        Stands::Ask(changed) => (None, changed),
+        Stands::Use | Stands::LeaveOut => (answer.map(|a| a.claude), vec![]),
+    };
+    Ok(FolderSettings {
         project_id: id,
         claude,
-    }));
+        changed,
+        ..shown(look)
+    })
+}
+
+/// `folder.answer`. `seen`: the [`FolderSettings::seen`] of what the user was shown. A yes to files
+/// that are not those any more is no answer: the record says what to ask now.
+pub fn answer(
+    app: &App,
+    id: ProjectId,
+    claude: FolderChoice,
+    seen: Option<&str>,
+) -> Result<FolderSettings, RpcError> {
+    let project = project(app, id)?;
+    {
+        // Stored and told in one order, so no client keeps the older of two answers.
+        let _order = app.workspace_changes();
+        let now = seen.map(|seen| {
+            (
+                seen,
+                files::prints(&app.folder_files, project.path.as_ref()),
+            )
+        });
+        let seen = match now {
+            Some((seen, now)) if digest(&now) == seen => Some(now),
+            Some(_) if claude == FolderChoice::Yes => {
+                drop(_order);
+                return get(app, id);
+            }
+            // Turned round in Settings, where no file shows: it counts for what was seen last.
+            _ => stored(app, id)?.and_then(|a| a.seen),
+        };
+        let at = now_ms();
+        let value = json!(Answer { claude, seen, at });
+        app.store
+            .set_setting(&format!("{SCOPE}{id}"), SETTING_KEY, &value)
+            .map_err(internal)?;
+        app.emit_to_all(Event::FolderAnswered(FolderAnswered {
+            project_id: id,
+            claude,
+        }));
+    }
+    app.folder_answered.notify_waiters();
+    // What idles there started with the files as they were before.
+    let its = |tip| {
+        let node = app.store.get_node(tip).ok().flatten();
+        node.filter(|n| n.project_id == id)
+            .and_then(|n| accounts::cli(app, n.account_id).ok())
+            .is_some_and(|cli| cli.driver == Driver::Claude)
+    };
+    for (idle, tip, _) in app.live.list() {
+        if its(tip) {
+            app.live.expire(idle);
+        }
+    }
     get(app, id)
 }
 
@@ -64,7 +136,7 @@ pub fn list(app: &App) -> Result<Vec<FolderAnswered>, RpcError> {
         .filter_map(|(scope, value)| {
             Some(FolderAnswered {
                 project_id: scope.strip_prefix(SCOPE)?.parse().ok()?,
-                claude: serde_json::from_value(value).ok()?,
+                claude: Answer::parse(value)?.claude,
             })
         })
         .collect();
@@ -75,39 +147,133 @@ pub fn list(app: &App) -> Result<Vec<FolderAnswered>, RpcError> {
 /// Whether a turn in `project` uses the folder's own settings. While the user has not said, the turn
 /// does not start (`folder_question`).
 pub(crate) fn for_turn(app: &App, project: &Project, driver: Driver) -> Result<bool, RpcError> {
-    decided(app, project, driver)?.ok_or_else(|| {
-        RpcError::new(
-            ErrorCode::FolderQuestion,
-            "this folder has its own Claude settings: say first whether to use them",
-        )
+    let why = match decided(app, project, driver)? {
+        Stands::Use => return Ok(true),
+        Stands::LeaveOut => return Ok(false),
+        Stands::Ask(changed) if changed.is_empty() => String::new(),
+        Stands::Ask(changed) => format!(" ({})", changed.join(", ")),
+    };
+    Err(RpcError::new(
+        ErrorCode::FolderQuestion,
+        format!("this folder has its own Claude settings{why}: say first whether to use them"),
+    ))
+}
+
+/// The same for a run that must not ask (a side question, a description): left out while the user has
+/// not said.
+pub(crate) fn for_side_run(app: &App, project: &Project, driver: Driver) -> Result<bool, RpcError> {
+    Ok(decided(app, project, driver)? == Stands::Use)
+}
+
+/// The same for an agent, which can wait for the answer. `None`: the user has not said.
+pub(crate) fn for_agent(
+    app: &App,
+    project: &Project,
+    driver: Driver,
+) -> Result<Option<bool>, RpcError> {
+    Ok(match decided(app, project, driver)? {
+        Stands::Use => Some(true),
+        Stands::LeaveOut => Some(false),
+        Stands::Ask(_) => None,
     })
 }
 
-/// The same for a run that must not ask (a side question, a description, an agent of a chat): left
-/// out while the user has not said.
-pub(crate) fn for_side_run(app: &App, project: &Project, driver: Driver) -> Result<bool, RpcError> {
-    Ok(decided(app, project, driver)?.unwrap_or(false))
+/// Whether a CLI that starts in `folder` now may still use its settings. The last look: between the
+/// decision and this start a chat may have written there.
+pub(crate) fn still_used(app: &App, folder: &Path) -> bool {
+    let project = folder.to_str().map(|path| app.store.project_at(path));
+    let Some(Ok(Some(project))) = project else {
+        return false;
+    };
+    for_side_run(app, &project, Driver::Claude).unwrap_or(false)
 }
 
-/// `None`: there is something to ask. The files are looked for at each turn until there is an
-/// answer, so one that appears later is asked about then.
-fn decided(app: &App, project: &Project, driver: Driver) -> Result<Option<bool>, RpcError> {
+/// Whether the settings files in `folder` are still as they are now: to be asked once a CLI has read
+/// them. Only those: a hook of the start can write to a file that it names.
+pub(crate) fn settings_held(app: &Arc<App>, folder: &Path) -> impl Fn() -> bool + Send + use<> {
+    let (app, folder) = (app.clone(), folder.to_owned());
+    let now = move || files::settings_prints(&app.folder_files, &folder);
+    let before = now();
+    move || now() == before
+}
+
+/// The folder's answer is newer than `since` (unix ms): a process from before it has the old files.
+pub(crate) fn answered_since(app: &App, id: ProjectId, since: i64) -> bool {
+    !matches!(stored(app, id), Ok(answer) if answer.as_ref().is_none_or(|a| a.at < since))
+}
+
+/// What the card about an agent's start says of the folder it runs in, a line each.
+pub(crate) fn start_says(app: &App, folder: &Path, driver: Driver) -> Vec<String> {
+    let project = folder.to_str().map(|path| app.store.project_at(path));
+    let Some(Ok(Some(project))) = project else {
+        return vec![];
+    };
+    match decided(app, &project, driver) {
+        Ok(Stands::Ask(changed)) if changed.is_empty() => vec![
+            "this folder has its own Claude settings: you are asked about them before the agent runs"
+                .into(),
+        ],
+        Ok(Stands::Ask(changed)) => (changed.iter())
+            .map(|c| format!("{c} since you allowed this folder's Claude settings: you are asked again before the agent runs"))
+            .collect(),
+        Ok(_) | Err(_) => vec![],
+    }
+}
+
+fn decided(app: &App, project: &Project, driver: Driver) -> Result<Stands, RpcError> {
     if driver != Driver::Claude {
-        return Ok(Some(true));
+        return Ok(Stands::Use);
     }
-    if let Some(answer) = stored(app, project.id)? {
-        return Ok(Some(answer == FolderChoice::Yes));
-    }
+    let answer = stored(app, project.id)?;
     let folder = Path::new(&project.path);
-    let any = FILES.iter().any(|f| !is_absent(&folder.join(f)));
-    Ok((!any).then_some(true))
+    Ok(stands(answer.as_ref(), || {
+        files::prints(&app.folder_files, folder)
+    }))
 }
 
-/// There is no such file, for sure: one that cannot be looked at is asked about.
-fn is_absent(path: &Path) -> bool {
-    use std::io::ErrorKind::{NotADirectory, NotFound};
-    let found = std::fs::metadata(path);
-    found.is_err_and(|e| matches!(e.kind(), NotFound | NotADirectory))
+/// The files are looked for at each start, so one that appears or changes later is asked about then.
+fn stands(answer: Option<&Answer>, now: impl FnOnce() -> Prints) -> Stands {
+    let seen = match answer {
+        Some(a) if a.claude == FolderChoice::No => return Stands::LeaveOut,
+        Some(a) => a.seen.as_ref(),
+        None => None,
+    };
+    let now = now();
+    if now.is_empty() || seen == Some(&now) {
+        return Stands::Use;
+    }
+    let Some(seen) = seen else {
+        return Stands::Ask(vec![]);
+    };
+    // In the order of their names, each file once.
+    let all: BTreeMap<_, _> = seen.iter().chain(&now).collect();
+    let differ = |name: &String| match (seen.get(name), now.get(name)) {
+        (Some(was), Some(is)) => (was != is).then(|| format!("{name} changed")),
+        (None, _) => Some(format!("{name} is new")),
+        (_, None) => Some(format!("{name} is gone")),
+    };
+    Stands::Ask(all.into_keys().filter_map(differ).collect())
+}
+
+/// One print of all of them.
+fn digest(prints: &Prints) -> String {
+    let all = Sha256::digest(json!(prints).to_string());
+    all.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl Answer {
+    /// Before 2026-12-22 the choice alone was stored.
+    fn parse(value: Value) -> Option<Self> {
+        let old = |value| {
+            let claude = serde_json::from_value(value).ok()?;
+            let (seen, at) = (None, 0);
+            Some(Answer { claude, seen, at })
+        };
+        match value {
+            Value::String(_) => old(value),
+            _ => serde_json::from_value(value).ok(),
+        }
+    }
 }
 
 fn project(app: &App, id: ProjectId) -> Result<Project, RpcError> {
@@ -115,71 +281,54 @@ fn project(app: &App, id: ProjectId) -> Result<Project, RpcError> {
     project.ok_or_else(|| not_found(format!("no project {id}")))
 }
 
-fn stored(app: &App, id: ProjectId) -> Result<Option<FolderChoice>, RpcError> {
+fn stored(app: &App, id: ProjectId) -> Result<Option<Answer>, RpcError> {
     let value = app
         .store
         .get_setting(&format!("{SCOPE}{id}"), SETTING_KEY)
         .map_err(internal)?;
-    Ok(value.and_then(|v| serde_json::from_value(v).ok()))
+    Ok(value.and_then(Answer::parse))
 }
 
-/// What the files in `folder` hold. Never fails: what cannot be read is a line in `problems`.
-fn read(folder: &Path) -> FolderSettings {
+/// What the files hold, for the question.
+fn shown(look: files::Look) -> FolderSettings {
     let mut record = FolderSettings {
         project_id: 0,
         claude: None,
+        changed: vec![],
+        seen: digest(&look.prints),
         files: vec![],
+        named: look.named,
         found: vec![],
         problems: vec![],
     };
-    for file in FILES {
-        let content = match read_file(&folder.join(file)) {
-            Ok(None) => continue,
-            Ok(Some(content)) => content,
-            Err(why) => {
-                record.files.push(file.into());
-                record.problems.push(format!("{file} {why}"));
-                continue;
-            }
-        };
-        record.files.push(file.into());
-        let mut found = Found {
-            file,
-            record: &mut record,
-        };
-        match serde_json::from_slice(&content) {
-            Ok(Value::Object(all)) if file == SERVERS => found.server_file(&all),
-            Ok(Value::Object(all)) => found.settings_file(&all),
-            Ok(_) => found.problem("does not hold settings".into()),
-            Err(e) => found.problem(format!("is not valid JSON ({e})")),
-        }
+    for file in &look.settings {
+        show(file, &mut record);
     }
     record
 }
 
-/// A file's bytes; `None`: there is no such file.
-fn read_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    let unreadable = |e: std::io::Error| format!("could not be read ({e})");
-    if is_absent(path) {
-        return Ok(None);
+/// Adds what `file` holds. Never fails: what cannot be read is a line in `problems`.
+fn show(file: &files::Found, record: &mut FolderSettings) {
+    record.files.push(file.name.clone());
+    let mut found = Found {
+        file: &file.name,
+        record,
+    };
+    let content = match &file.content {
+        Ok(content) => content,
+        Err(why) => return found.problem(why.clone()),
+    };
+    match serde_json::from_slice(content) {
+        Ok(Value::Object(all)) if file.servers => found.server_file(&all),
+        Ok(Value::Object(all)) => found.settings_file(&all),
+        Ok(_) => found.problem("does not hold settings".into()),
+        Err(e) => found.problem(format!("is not valid JSON ({e})")),
     }
-    // Asked before opening: opening a pipe would wait for its other end.
-    if !std::fs::metadata(path).map_err(unreadable)?.is_file() {
-        return Err("is not a file".into());
-    }
-    let mut content = vec![];
-    std::fs::File::open(path)
-        .and_then(|f| f.take(MAX_BYTES + 1).read_to_end(&mut content))
-        .map_err(unreadable)?;
-    if content.len() as u64 > MAX_BYTES {
-        return Err(format!("is larger than {} KB", MAX_BYTES / 1024));
-    }
-    Ok(Some(content))
 }
 
 /// Collects what one file holds.
 struct Found<'a> {
-    file: &'static str,
+    file: &'a str,
     record: &'a mut FolderSettings,
 }
 
@@ -322,6 +471,12 @@ mod tests {
     use super::*;
     use FolderItemKind::*;
 
+    const FILES: [&str; 3] = [files::SETTINGS, files::LOCAL, files::SERVERS];
+
+    fn read(folder: &Path) -> FolderSettings {
+        shown(files::look(folder))
+    }
+
     fn folder(files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join(".claude")).unwrap();
@@ -395,7 +550,7 @@ mod tests {
     fn what_cannot_be_read_is_a_problem_and_still_asked_about() {
         let big = " ".repeat(1024 * 1024);
         let dir = folder(&[(FILES[0], "{not json"), (FILES[1], &big)]);
-        std::fs::create_dir(dir.path().join(SERVERS)).unwrap();
+        std::fs::create_dir(dir.path().join(files::SERVERS)).unwrap();
         let r = read(dir.path());
         assert_eq!(r.files, FILES);
         assert!(r.found.is_empty());
@@ -416,7 +571,7 @@ mod tests {
                 r#"{"hooks": {"Stop": "rm x", "Start": [7, {"hooks": [8]}]}, "env": ["s3cret"]}"#,
             ),
             (
-                SERVERS,
+                files::SERVERS,
                 r#"{"mcpServers": {"a": "s3cret", "b": {"env": "s3cret"}}}"#,
             ),
         ]);
@@ -432,5 +587,49 @@ mod tests {
         }
         assert_eq!(r.problems.len(), 2, "{:?}", r.problems);
         assert!(!format!("{r:?}").contains("s3cret"));
+    }
+
+    #[test]
+    fn an_answer_counts_for_what_was_seen() {
+        let files = |all: &[(&str, &str)]| -> Prints {
+            let owned = |(name, print): &(&str, &str)| (name.to_string(), print.to_string());
+            all.iter().map(owned).collect()
+        };
+        let answer = |claude, seen| Answer {
+            claude,
+            seen,
+            at: 0,
+        };
+        let (yes, no) = (FolderChoice::Yes, FolderChoice::No);
+        let one = files(&[("a", "1"), ("b", "1")]);
+        let ask = |lines: &[&str]| Stands::Ask(lines.iter().map(|l| l.to_string()).collect());
+        let kept = answer(yes, Some(one.clone()));
+        for (answer, now, want) in [
+            (None, files(&[]), Stands::Use),
+            (None, one.clone(), ask(&[])),
+            (Some(kept.clone()), one.clone(), Stands::Use),
+            (Some(kept.clone()), files(&[]), Stands::Use),
+            (
+                Some(kept),
+                files(&[("a", "2"), ("c", "1")]),
+                ask(&["a changed", "b is gone", "c is new"]),
+            ),
+            (
+                Some(answer(no, Some(one.clone()))),
+                one.clone(),
+                Stands::LeaveOut,
+            ),
+            (
+                Some(answer(no, None)),
+                files(&[("a", "2")]),
+                Stands::LeaveOut,
+            ),
+            // A yes from before the files were kept: once more.
+            (Answer::parse(json!("yes")), one.clone(), ask(&[])),
+            (Answer::parse(json!("no")), one, Stands::LeaveOut),
+        ] {
+            assert_eq!(stands(answer.as_ref(), || now.clone()), want, "{answer:?}");
+        }
+        assert_eq!(Answer::parse(json!({"claude": "maybe"})), None);
     }
 }

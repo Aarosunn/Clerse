@@ -287,7 +287,8 @@ pub(crate) fn several_files_ask(
 }
 
 /// A command that has to leave the sandbox, longer than a card is wide.
-/// A message sent from `node_id` that the daemon holds back for the folder's question.
+/// A message sent from `node_id` that the daemon holds back for the folder's question, asked again
+/// because two files are not those the user had said yes to.
 fn ask_about_folder(m: &mut crate::state::Model, node_id: clerse_protocol::NodeId) {
     use clerse_protocol::{Call, ErrorCode, RpcError};
     let send = Call::TurnSend {
@@ -308,7 +309,9 @@ fn ask_about_folder(m: &mut crate::state::Model, node_id: clerse_protocol::NodeI
                 --force' --notify https://hooks.example.com/team/clerse && ./scripts/after-check.sh";
     let record = serde_json::json!({
         "project_id": 1,
+        "changed": [".mcp.json is new", "scripts/check-command.js changed"],
         "files": [".claude/settings.json", ".mcp.json"],
+        "named": ["scripts/after-check.sh", "scripts/check-command.js"],
         "found": [
             hook("PreToolUse Bash", long),
             hook("Stop", "make lint"),

@@ -12,7 +12,7 @@ use crate::drivers::Setup;
 use crate::execution::start::{AgentTask, start_agent_turn};
 use crate::features::agent_tools::{MAX_NAME, MAX_WAIT_SECS, check_choice};
 use crate::features::agents::{MAX_RECENT_TOOLS, format_tool_label, last_said, last_words};
-use crate::features::{accounts, mode, plan};
+use crate::features::{accounts, folder, mode, plan};
 use clerse_protocol::{
     AccountId, Agent, AgentId, AgentStatus, EndReason, Event, Node, NodeId, NodeStatus, PlanTask,
     Role, ToolCall, ToolKind,
@@ -29,6 +29,9 @@ use tokio::time::Instant;
 const LINE_WAIT: Duration = Duration::from_secs(2);
 /// The longest answer the chat gets, in bytes.
 const MAX_ANSWER: usize = 20_000;
+/// Why an agent waits that has not started ([`Agent::asks_folder`]): for its row, and for the chat.
+pub(crate) const ASKS_FOLDER: &str =
+    "Waits for the user's answer about this folder's own Claude settings.";
 /// So many times the same command with the same error: the agent is stuck.
 const SAME_FAILURES: usize = 3;
 
@@ -279,7 +282,8 @@ fn model_left_out(app: &App, by: &Setup, account: AccountId) -> Result<Option<St
 }
 
 /// What the call `input` of the chat `by` does not say in the user's words, a line each: on whose
-/// quota and in which mode the agent runs, and with which model if it names none.
+/// quota and in which mode the agent runs, with which model if it names none, and what the folder's
+/// own settings add ([`folder::start_says`]).
 pub(crate) fn start_says(app: &App, by: &Setup, input: &Value) -> Vec<String> {
     let id = input["account"].as_i64().unwrap_or(by.cli.account);
     let accounts = accounts::list(app).unwrap_or_default();
@@ -298,6 +302,7 @@ pub(crate) fn start_says(app: &App, by: &Setup, input: &Value) -> Vec<String> {
         };
         says.push(format!("no model is named, so the agent gets {gets}"));
     }
+    says.extend(folder::start_says(app, &by.cwd, account.driver));
     says
 }
 
@@ -441,6 +446,17 @@ impl Spawned {
         self.agent.id
     }
 
+    /// Its CLI is not started before the user has answered about the folder.
+    pub(crate) fn asks_folder(&self) -> bool {
+        self.agent.asks_folder
+    }
+
+    /// The user has answered.
+    pub(crate) fn folder_answered(&mut self, app: &App) {
+        (self.agent.asks_folder, self.agent.stuck) = (false, None);
+        tell(app, &self.agent);
+    }
+
     /// The reply that started it.
     pub(crate) fn started_by(&self) -> NodeId {
         self.agent.parent_node_id
@@ -515,7 +531,12 @@ fn record(agent: &Agent, steps: &[PlanTask], reply: &Node, folder: &Path) -> Age
             .map(label)
             .collect(),
         steps: steps.to_vec(),
-        stuck: stuck(&c.tools).filter(|_| runs),
+        stuck: match agent.asks_folder {
+            true => agent.stuck.clone(),
+            false => stuck(&c.tools),
+        }
+        .filter(|_| runs),
+        asks_folder: agent.asks_folder && runs,
         answer: last_words(c).filter(|_| !runs),
         ended_at: (!runs).then(|| c.finished_at.unwrap_or(0).max(agent.started_at)),
         ..agent.clone()
@@ -701,6 +722,35 @@ mod tests {
         assert!(
             left_out.contains("the default of that account, haiku"),
             "{left_out}"
+        );
+    }
+
+    /// And what the folder's own settings would add, file by file, if the agent runs on Claude.
+    #[test]
+    fn a_start_names_the_settings_files_that_nobody_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("c.db")).unwrap();
+        let path = dir.path().join("p");
+        std::fs::create_dir(&path).unwrap();
+        let project = store.add_project(path.to_str().unwrap(), "p").unwrap().id;
+        let app = App::for_test(store);
+        let by = Setup {
+            cwd: path.clone(),
+            ..setup()
+        };
+        let says = || start_says(&app, &by, &json!({"model": "opus"}));
+        assert_eq!(says().len(), 1, "no such file");
+        std::fs::write(path.join(".mcp.json"), "{}").unwrap();
+        assert!(says()[1].contains("you are asked about them before"));
+        let seen = folder::get(&app, project).unwrap().seen;
+        let yes = clerse_protocol::FolderChoice::Yes;
+        folder::answer(&app, project, yes, Some(&seen)).unwrap();
+        assert_eq!(says().len(), 1);
+        std::fs::write(path.join(".mcp.json"), r#"{"mcpServers": {}}"#).unwrap();
+        let now = says();
+        assert!(
+            now[1].starts_with(".mcp.json changed since you allowed"),
+            "{now:?}"
         );
     }
 

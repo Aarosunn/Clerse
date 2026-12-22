@@ -2,3 +2,8 @@
 [[profile.default.overrides]]
 filter = 'test(=derive_scene_tests::two_hundred_nodes_twenty_forks_derive_fast) | test(=two_hundred_nodes_twenty_forks_derive_fast)'
 threads-required = "num-test-threads"
+
+# The merge check of an autonomous run: a test that hangs fails after two minutes (the slowest takes 20 s)
+# instead of holding up everything behind it (22 Dec 2026: six minutes, until somebody looked).
+[profile.gate]
+slow-timeout = { period = "60s", terminate-after = 2 }

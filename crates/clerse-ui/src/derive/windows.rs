@@ -11,7 +11,8 @@ pub(super) fn view_window(
     rect: Rect,
 ) -> Win {
     use clerse_protocol::ViewKind;
-    let (kind, _, mut body) = viewer::view_window(model, v, &ui.image_cache);
+    let make = || viewer::view_window(model, v, &ui.image_cache);
+    let (kind, _, mut body) = ui.card_bodies.of(model, v, make);
     let checklist = matches!(v.item.kind, ViewKind::Progress | ViewKind::List);
     if checklist {
         body = viewer::progress_body(model, v);
@@ -432,10 +433,11 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         });
     }
     let mut waiting = false;
-    if let Some((from, card)) = model.folder_card(|n| visible_nodes.iter().any(|v| v.id == n)) {
+    let folder = model.folder_card(|n| visible_nodes.iter().any(|v| v.id == n));
+    if let Some((from, card, later)) = folder {
         waiting = true;
         d.node_of_item.insert((id, items.len()), from);
-        items.push(Item::Folder(card.clone()));
+        items.push(Item::Folder(card.clone(), later));
     }
     // Pending requests for this thread's visible nodes (current project only).
     for req in &model.permissions {

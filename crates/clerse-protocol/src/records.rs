@@ -1189,16 +1189,28 @@ pub struct FolderAnswered {
     pub claude: FolderChoice,
 }
 
-/// What a workspace's folder brings along for Claude (`folder.get`): its `.claude/settings.json`,
-/// `.claude/settings.local.json` and `.mcp.json`, as they are now.
+/// What a workspace's folder brings along for Claude (`folder.get`), as it is now: its
+/// `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json`, those of the folders above
+/// that the CLI uses here too, and the files these name (a hook's script).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FolderSettings {
     pub project_id: ProjectId,
-    /// `None`: not asked yet.
+    /// The answer that counts for the files as they are now. `None`: there is something to ask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude: Option<FolderChoice>,
-    /// Those of the files that exist, relative to the folder. Empty: nothing to ask.
+    /// What is different since the last yes, a line each (`".mcp.json is new"`): why it is asked again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
+    /// Stands for all of this as it is now. `folder.answer` gives it back: a yes counts for no other.
+    #[serde(default)]
+    pub seen: String,
+    /// Those of the settings files that exist, relative to the folder; whole paths of those elsewhere.
+    /// Empty: nothing to ask.
     pub files: Vec<String>,
+    /// The files that those name, in the same way: a change of one asks again too. What they hold is
+    /// not in `found`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named: Vec<String>,
     /// All they hold, whole. The text is the repo's, unchecked: a client shows it as plain text.
     pub found: Vec<FolderItem>,
     /// A line for each file or entry that could not be read.
@@ -1512,6 +1524,10 @@ pub struct Agent {
     /// Why it cannot go on by itself, while it runs; absent when it can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stuck: Option<String>,
+    /// Its CLI is not started yet: it waits for the user's answer about the folder's own settings
+    /// (`folder.get`, `folder.answer`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asks_folder: bool,
     #[serde(default)]
     pub tool_call_count: u32,
     /// Up to the last 3 tool calls, newest first, each a short line (`"Read a.txt"`).

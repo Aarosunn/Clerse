@@ -59,6 +59,10 @@ by `dev/scripts/tools/perf-gate.sh`):
   the layers; `reuse_prepaint`, `reuse_paint` and their index types are gone. `src/element.rs`:
   `GlobalElementId` is a shared slice, cheap to clone.
 - `src/key_dispatch.rs`: `reuse_subtree` leaves out nodes that hold nothing.
+- `src/platform/blade/{blade_renderer.rs,shaders.wgsl}`, `src/scene.rs` (`Path::drawn_area`,
+  `copied_areas`): a path is drawn and copied within its bounds rounded out to whole pixels. At the
+  bounds themselves every soft pixel whose middle lies outside was lost: a line was soft on one side
+  and cut on the other. Areas that then share a pixel are copied as one. Not done for macOS and Windows.
 - `src/text_system.rs`, `src/text_system/line_layout.rs`: each layer keeps the line layouts of its
   last render (`LineLayouts`), so other frames need not carry them along.
 - `src/text_system/line_layout.rs` (`breaks_before`): a line breaks where a browser breaks it: after

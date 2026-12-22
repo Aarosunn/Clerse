@@ -541,6 +541,74 @@ fn an_image_card_reuses_cached_decoded_bytes_across_derives() {
     assert_eq!(ui.image_cache.cached(), 0, "an unshown image is evicted");
 }
 
+/// The lines of a card are made once: a derive that changes nothing about it hands out the same
+/// ones, and one that changes its content never shows the old.
+#[test]
+fn a_card_keeps_its_lines_until_its_content_changes() {
+    use std::sync::Arc;
+    let mut m = model();
+    m.projects.push(clerse_protocol::Project {
+        id: 1,
+        name: "p".into(),
+        path: "/w".into(),
+        state: clerse_protocol::ItemState::Active,
+        collection_id: 0,
+        created_at: 0,
+        restored_at: None,
+    });
+    let long = "a line of a file\n".repeat(5_000);
+    m.nodes[1].content.tools[1].result = Some(long.clone());
+    m.nodes[1].content.tools.push(ToolCall {
+        id: "e".into(),
+        name: "Edit".into(),
+        kind: clerse_protocol::ToolKind::Edit,
+        input: json!({"file_path": "/w/a.rs", "old_string": "1", "new_string": "2"}),
+        result: Some("ok".into()),
+        ..Default::default()
+    });
+    let output = item_for_tool(&m.nodes[1], 1).unwrap();
+    let edit = item_for_tool(&m.nodes[1], 3).unwrap();
+    let file = item_of_kind(ViewKind::File, Some(&long), None);
+    for (id, item) in [(5, output), (6, edit), (7, file)] {
+        m.apply(Event::ViewUpdated {
+            view: view_of(id, item),
+        });
+    }
+    let mut ui = crate::derive::UiState::default();
+    // Where the lines of a card are, and the last of them.
+    let lines = |m: &Model, ui: &crate::derive::UiState, id: ViewId| -> (usize, String) {
+        let scene = crate::derive::derive(m, ui, 0).scene;
+        let w = scene.windows.iter().find(|w| w.id == view_win(id));
+        match &w.expect("the card").body {
+            Body::Terminal { lines, .. } | Body::Code { lines, .. } => {
+                (Arc::as_ptr(lines).addr(), lines.last().unwrap().clone())
+            }
+            Body::Unified { rows, .. } => {
+                (Arc::as_ptr(rows).addr(), rows.last().unwrap().text.clone())
+            }
+            b => panic!("{b:?}"),
+        }
+    };
+    let ids = [5, 6, 7];
+    let before = ids.map(|id| lines(&m, &ui, id));
+    ui.view_sel = Some(5);
+    assert_eq!(ids.map(|id| lines(&m, &ui, id)), before, "the same lines");
+
+    m.nodes[1].content.tools[1].result = Some("other".into());
+    m.nodes[1].content.tools[3].input["new_string"] = json!("3");
+    m.views.iter_mut().find(|v| v.id == 7).unwrap().item.text = Some("mine".into());
+    let after = ids.map(|id| lines(&m, &ui, id).1);
+    assert_eq!(after, ["other", "3", "mine"]);
+
+    m.nodes[1].content.tools.clear();
+    assert!(lines(&m, &ui, 5).1.starts_with("gone"));
+
+    assert_eq!(ui.card_bodies.count(), 3);
+    m.views.clear();
+    crate::derive::derive(&m, &ui, 0);
+    assert_eq!(ui.card_bodies.count(), 0, "a card that is gone is dropped");
+}
+
 #[test]
 fn a_note_card_is_an_editor_holding_its_text() {
     for text in ["", "hi"] {

@@ -350,12 +350,16 @@ pub enum Call {
     /// brings along, read from its files now, and the user's answer about them.
     #[serde(rename = "folder.get")]
     FolderGet { project_id: ProjectId },
-    /// → the same record. Whether Claude uses this folder's own settings, from the next turn on;
-    /// a later call changes the answer. Emits `folder_answered`.
+    /// → the same record. Whether Claude uses this folder's own settings, from the next start on;
+    /// a later call changes the answer. `seen`: [`FolderSettings::seen`](crate::FolderSettings) of what
+    /// the user was shown; a yes to files that changed meanwhile is not taken, and the record has no
+    /// `claude`. Without `seen` it counts for the files of the last answer. Emits `folder_answered`.
     #[serde(rename = "folder.answer")]
     FolderAnswer {
         project_id: ProjectId,
         claude: FolderChoice,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<String>,
     },
     /// → [`FolderAnswered`](crate::FolderAnswered)`[]`: every workspace that has an answer, by id.
     #[serde(rename = "folder.list")]

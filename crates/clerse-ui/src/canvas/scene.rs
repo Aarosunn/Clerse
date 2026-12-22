@@ -633,7 +633,8 @@ pub enum Item {
     Permission(PermissionCard),
     /// The folder has its own Claude settings: may Claude use them? Kept by the model, never
     /// built while drawing.
-    Folder(std::sync::Arc<FolderCard>),
+    /// With "Not now" if a message or a click waits, and not only an agent.
+    Folder(std::sync::Arc<FolderCard>, bool),
     /// A question a finished reply left (`state::Left`): no CLI waits, an option is the next
     /// message.
     Question {
