@@ -273,14 +273,28 @@ pub struct ContextMeter {
 /// The hover group a [`ContextMeter`] brightens its number with.
 pub const METER_GROUP: &str = "context-meter";
 
+impl ContextMeter {
+    /// The colour of the number, with the pointer (`hovered`) on the meter or not. Amber stays: on
+    /// the page `.cctx.warn .cnum` comes after the rule for the open and the hovered one.
+    fn number_ink(&self, hovered: bool) -> u32 {
+        if self.warn {
+            WARN_AMBER
+        } else if self.open || hovered {
+            TEXT
+        } else {
+            TEXT_HINT
+        }
+    }
+}
+
 impl RenderOnce for ContextMeter {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let share = self.share.map(|s| s.clamp(0., 1.));
         let to = share.unwrap_or(0.);
         let now = motion::glide("context-meter", to, motion::CONTEXT_METER, window, cx);
         let base = self.inherited.map(|s| s.clamp(0., 1.));
-        let ink = |plain| if self.warn { WARN_AMBER } else { plain };
-        let lit = ink(TEXT);
+        let lit = if self.warn { WARN_AMBER } else { TEXT };
+        let (number, hovered) = (self.number_ink(false), self.number_ink(true));
         // One element, not a box per bar: it is laid out in every frame of the chat it is in.
         let bars = canvas(
             |_, _, _| {},
@@ -310,8 +324,8 @@ impl RenderOnce for ContextMeter {
         .w(u(METER_W))
         .h(u(METER_H));
         div().flex().items_center().gap(u(9.)).child(bars).child(
-            mono(TYPE_KEYCAP, if self.open { TEXT } else { ink(TEXT_HINT) })
-                .group_hover(METER_GROUP, |s| s.text_color(color(TEXT)))
+            mono(TYPE_KEYCAP, number)
+                .group_hover(METER_GROUP, move |s| s.text_color(color(hovered)))
                 .child(self.label),
         )
     }
@@ -405,6 +419,22 @@ impl RenderOnce for Swap {
 #[cfg(test)]
 mod swap_tests {
     use super::*;
+
+    #[test]
+    fn the_context_number_is_bright_when_open_or_hovered_and_amber_when_nearly_full() {
+        let of = |open, warn| {
+            let m = ContextMeter {
+                open,
+                warn,
+                ..Default::default()
+            };
+            (m.number_ink(false), m.number_ink(true))
+        };
+        assert_eq!(of(false, false), (TEXT_HINT, TEXT));
+        assert_eq!(of(true, false), (TEXT, TEXT));
+        assert_eq!(of(false, true), (WARN_AMBER, WARN_AMBER));
+        assert_eq!(of(true, true), (WARN_AMBER, WARN_AMBER));
+    }
 
     #[test]
     fn a_swap_plays_on_each_change_and_not_on_the_first_draw() {
