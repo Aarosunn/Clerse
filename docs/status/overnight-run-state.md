@@ -43,7 +43,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | P5a tab row, tab state (commits 1-2 of `V-P5.md`) | build | L7, session | prompt ready |
 | P5b agent windows (3-7) | todo | needs P1, P7a, F1 | the row stores Claude agents' conversations (`--forward-subagent-text`) |
 | P6 shells | todo | daemon half needs F1, F2; UI half needs P5 | one real Haiku run first: interrupt of a self-started turn, a failing shell, a shell ending inside a turn |
-| P10 usage per account, marks | written, compiling | L12, session | prompt ready (set the lane). Cost page marks need three new protocol fields |
+| P10 usage per account, marks; E2E part 1 (UI map) | gate | L12 | the usage page matches in layout. Cost page marks need three new protocol fields. Watch `a_long_canvas_list_scrolls_and_follows_the_cursor` (30 s). For V: the Hub's greys are still v0's (end of `.runs/tmp/FEEL/CHECKLIST.md`) |
 | P7b accounts and efforts in the picker | todo | needs F1a, P7a | prompt ready; its commit 1 is shared with P10 |
 | P11b newer data, backup, old daemon | writing | L14, claude2, resumes 06:12 | prompt ready; idle budget after F2, folder question after D1's shape is known |
 | F4 one window engine | merged | L4, claude2 | 50 of 50 canvas fixtures pixel-identical. P5/P6: set `pane`, fill `Body::Thread`, one `ThreadWindow` per agent or shell; `reply_rows` builds an agent's answer |
