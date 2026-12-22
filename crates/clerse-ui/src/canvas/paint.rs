@@ -425,8 +425,6 @@ pub type SectionPress =
 
 /// Height of a section head above its fill: 17 px label row + 9 px gap.
 const SECTION_HEAD: f32 = 26.;
-/// Height above a window body that may hold its tab (the selected tab is the tallest).
-const TAB_BAND: f32 = clerse_theme::tokens::TAB_SELECTED + 2.;
 /// Dot grid phase: the page's dots sit 12 px in from the canvas corner (`applyCam`:
 /// `12 * zoom + pan`), and the canvas corner is at world (`RAIL_WIDTH`, `FRAME_TOP`).
 pub const GRID_PHASE: (f32, f32) = (
@@ -441,7 +439,7 @@ fn paint_stream(window: &mut Window, origin: Point<Pixels>, zoom: f32, lit: &[Li
     if step <= 0. || !step.is_finite() {
         return;
     }
-    // Zoomed far out the grid thins (`shapes::paint_dot_grid_around` doubles its spacing below
+    // Zoomed far out the grid thins (`shapes::paint_dot_grid` doubles its spacing below
     // 8 px): light only the dots it still draws.
     let mut thin = 1;
     while step * (thin as f32) < 8. {
@@ -685,57 +683,10 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     .left_0()
     .size_full();
 
-    // The canvas's own dot grid follows pan and zoom (the workbench turns the Frame's fixed grid
-    // off with `own_grid`).
     let pan = camera.pan;
     let zoom = camera.zoom;
-    // Opaque window bodies hide the dots under them: skip those (not under dimmed windows, which
-    // are translucent, nor beside a tab). Inset so rounded corners keep their dots. Screen px
-    // relative to the grid's origin, like the world's own transform (pan + world * zoom).
-    let holes: Vec<Bounds<Pixels>> = rects
-        .iter()
-        .filter(|(id, _)| {
-            scene
-                .windows
-                .iter()
-                .any(|w| w.id == *id && !w.dimmed && !w.folded)
-        })
-        .map(|(_, r)| {
-            let (x, y) = (r.x + 8., r.y + TAB_BAND + 8.);
-            let (w, h) = ((r.w - 16.).max(0.), (r.h - TAB_BAND - 16.).max(0.));
-            Bounds::new(
-                point(px(pan.x + x * zoom), px(pan.y + y * zoom)),
-                gpui::size(px(w * zoom), px(h * zoom)),
-            )
-        })
-        .collect();
-    let grid = paint_canvas(
-        |_, _, _| {},
-        move |b, _, w, _| {
-            let r = Bounds::new(
-                point(px(screen.x), px(screen.y)),
-                gpui::size(px(screen.w), px(screen.h)),
-            );
-            w.paint_quad(gpui::fill(r, color(CANVAS)));
-            let origin = point(
-                px(pan.x + GRID_PHASE.0 * zoom),
-                px(pan.y + GRID_PHASE.1 * zoom),
-            );
-            let holes: Vec<_> = holes
-                .iter()
-                .map(|h| Bounds::new(h.origin + b.origin, h.size))
-                .collect();
-            shapes::paint_dot_grid_around(w, r, b.origin + origin, zoom, color(CANVAS_DOT), &holes);
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full();
     // The dot stream: its own layer over the grid and under the world, so windows cover it. No
     // element at all while nothing is lit.
-    // ponytail: lit dots under a window are painted and then covered; reuse `holes` if a profile
-    // ever shows them.
     let stream = (!stream.is_empty()).then(|| {
         div()
             .absolute()
@@ -777,7 +728,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .top(px(-screen.y))
         .w(px(screen.x + screen.w))
         .h(px(screen.y + screen.h))
-        .child(grid)
         .children(stream)
         .child(ZoomScope {
             scale: camera.zoom,

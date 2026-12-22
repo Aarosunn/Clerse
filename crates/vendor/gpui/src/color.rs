@@ -658,6 +658,7 @@ pub(crate) enum BackgroundTag {
     Solid = 0,
     LinearGradient = 1,
     PatternSlash = 2,
+    PatternDots = 3,
 }
 
 /// A color space for color interpolation.
@@ -708,6 +709,15 @@ impl std::fmt::Debug for Background {
                     self.gradient_angle_or_pattern_height, self.colors[0], self.colors[1]
                 )
             }
+            BackgroundTag::PatternDots => {
+                write!(
+                    f,
+                    "PatternDots({:?}, {}, {})",
+                    self.solid,
+                    self.colors[0].percentage,
+                    self.gradient_angle_or_pattern_height
+                )
+            }
             BackgroundTag::PatternSlash => {
                 write!(
                     f,
@@ -743,6 +753,25 @@ pub fn pattern_slash(color: Hsla, width: f32, interval: f32) -> Background {
         tag: BackgroundTag::PatternSlash,
         solid: color,
         gradient_angle_or_pattern_height: height,
+        ..Default::default()
+    }
+}
+
+/// Creates a background of round dots, `diameter` wide and `step` apart, both in device pixels. The
+/// middle of the first one is on the top left corner of what is painted, so three quarters of it
+/// are cut off.
+pub fn pattern_dots(color: Hsla, diameter: f32, step: f32) -> Background {
+    Background {
+        tag: BackgroundTag::PatternDots,
+        solid: color,
+        gradient_angle_or_pattern_height: step,
+        colors: [
+            LinearColorStop {
+                percentage: diameter,
+                ..Default::default()
+            },
+            LinearColorStop::default(),
+        ],
         ..Default::default()
     }
 }
@@ -832,7 +861,9 @@ impl Background {
         match self.tag {
             BackgroundTag::Solid => self.solid.is_transparent(),
             BackgroundTag::LinearGradient => self.colors.iter().all(|c| c.color.is_transparent()),
-            BackgroundTag::PatternSlash => self.solid.is_transparent(),
+            BackgroundTag::PatternSlash | BackgroundTag::PatternDots => {
+                self.solid.is_transparent()
+            }
         }
     }
 }

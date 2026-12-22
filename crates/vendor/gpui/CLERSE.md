@@ -43,6 +43,8 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/window.rs`, `src/elements/{div,text}.rs`: a focus change, a press, a release and a tooltip
   draw the view they are in again; in 0.2.2 each drew every view of the window again (`refresh`).
   So a cached view may only show the focus of its own elements.
+- `src/color.rs` and the three shader files: `pattern_dots`, a background of round dots, so that
+  the canvas's grid is one quad (macOS and Windows not compiled here).
 - `src/draw_counters.rs` (new), `Window::draw_counters`: how many views were rendered or reused,
   elements laid out, lines shaped and primitives painted since the window opened.
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text) and
