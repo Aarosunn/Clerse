@@ -608,3 +608,58 @@ async fn a_branch_linked_view_is_not_sent_to_main_or_sibling_branch() {
         last_stdin(&env)
     );
 }
+
+/// A card made in a branch outlives it: with the reply gone from `node.list`, the View carries
+/// the tool call itself, until the branch is back.
+#[tokio::test]
+async fn a_deleted_branchs_card_keeps_its_call() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let b = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let reply = c.turn(b, "run it").await;
+    let nodes = c.nodes(pid).await;
+    let tool = nodes.iter().find(|n| n.id == reply).unwrap().content.tools[0].clone();
+    let item = json!({"kind": "output", "title": "out", "node_id": reply, "tool_use_id": tool.id});
+    let v = c
+        .call(
+            "view.create",
+            json!({"project_id": pid, "node_id": reply, "item": item}),
+        )
+        .await;
+    assert!(v.get("call").is_none(), "the node has it: {v}");
+    let id = v["id"].as_i64().unwrap();
+
+    c.call("node.delete", json!({"node_id": b})).await;
+    // Before the nodes go, so no client shows an empty card in between.
+    let first = c
+        .wait_event(|e| {
+            matches!(e, Event::NodeDeleted { .. })
+                || matches!(e, Event::ViewUpdated { view } if view.call.is_some())
+        })
+        .await;
+    assert!(
+        matches!(&first, Event::ViewUpdated { view } if view.id == id && view.call.as_ref() == Some(&tool)),
+        "{first:?}"
+    );
+    let listed = c.call("view.list", json!({"project_id": pid})).await;
+    assert_eq!(listed[0]["call"], json!(tool));
+    // A change of the card in the meantime does not lose it.
+    let moved = c
+        .call("view.update", json!({"view_id": id, "state": "minimised"}))
+        .await;
+    assert_eq!(moved["call"], json!(tool));
+
+    c.call("node.restore", json!({"node_id": b})).await;
+    c.wait_event(|e| matches!(e, Event::NodeCreated { node } if node.id == reply))
+        .await;
+    c.wait_event(
+        |e| matches!(e, Event::ViewUpdated { view } if view.id == id && view.call.is_none()),
+    )
+    .await;
+}

@@ -3,10 +3,12 @@
 use clerse_daemon::codex::command::{Launch, Tested};
 use clerse_daemon::codex::connection::{Connection, Error, Limits, Message, ThreadEnd};
 use clerse_daemon::codex::session::Session;
+use clerse_daemon::codex::shared::Connections;
 use clerse_daemon::codex::translate::{Event, TurnEnd};
 use clerse_daemon::codex::wire::{Access, Answer, Input, Open, ThreadOptions, TurnStart};
 use clerse_protocol::ToolKind;
 use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -541,4 +543,89 @@ async fn the_version_and_a_missing_binary() {
     assert!(missing.version(LIMIT).await.is_err());
     let opened = Connection::open(&missing, Limits::default()).await;
     assert!(matches!(opened.err(), Some(Error::Spawn(_))));
+}
+
+/// The process is gone (or a zombie waiting to be reaped).
+async fn gone(pid: u32) {
+    let stat = format!("/proc/{pid}/stat");
+    let until = Instant::now() + LIMIT;
+    while std::fs::read_to_string(&stat).is_ok_and(|s| !s.contains(") Z ")) {
+        assert!(Instant::now() < until, "{pid} still runs");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+fn starts(fake: &Fake) -> usize {
+    fake.log().matches("argv app-server").count()
+}
+
+#[tokio::test]
+async fn one_process_for_two_chats_of_an_account() {
+    let fake = Fake::new("approvals-edit", &[]);
+    let shared = Connections::default();
+    let get = || shared.get(&fake.launch, Limits::default());
+    let (one, two) = tokio::join!(get(), get());
+    assert!(Arc::ptr_eq(&one.unwrap(), &two.unwrap()));
+    assert_eq!(starts(&fake), 1);
+
+    // Another login is another process.
+    let mut other = fake.launch.clone();
+    other.home = Some(fake.dir.path().join("home"));
+    let first = get().await.unwrap();
+    let second = shared.get(&other, Limits::default()).await.unwrap();
+    assert_ne!(first.pid(), second.pid());
+}
+
+#[tokio::test]
+async fn a_dead_process_is_replaced() {
+    let fake = Fake::new("approvals-edit", &[]);
+    let shared = Connections::default();
+    let dead = shared.get(&fake.launch, Limits::default()).await.unwrap();
+    dead.kill();
+    let until = Instant::now() + LIMIT;
+    while dead.ended().is_none() {
+        assert!(Instant::now() < until, "it still runs");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // Its chats still hold it.
+    let new = shared.get(&fake.launch, Limits::default()).await.unwrap();
+    assert!(!Arc::ptr_eq(&dead, &new));
+    assert_eq!((new.ended(), starts(&fake)), (None, 2));
+}
+
+#[tokio::test]
+async fn the_process_ends_with_its_last_chat() {
+    let fake = Fake::new("approvals-edit", &[]);
+    let shared = Connections::default();
+    let get = || shared.get(&fake.launch, Limits::default());
+    let (one, two) = (get().await.unwrap(), get().await.unwrap());
+    let pid = one.pid().unwrap();
+    drop(one);
+    assert_eq!(get().await.unwrap().pid(), Some(pid));
+    drop(two);
+    gone(pid).await;
+    assert_ne!(get().await.unwrap().pid(), Some(pid));
+}
+
+#[tokio::test]
+async fn an_error_names_a_version_we_have_not_tested() {
+    let fake = Fake::new("approvals-edit", &[("FAKE_CODEX_EXIT_ON", "initialize")]);
+    let shared = Connections::default();
+    let failed = |launch: Launch| {
+        let shared = &shared;
+        async move {
+            let error = shared.get(&launch, Limits::default()).await.err().unwrap();
+            shared.explain(&launch.bin, &error)
+        }
+    };
+    let tested = failed(fake.launch.clone()).await;
+    assert!(!tested.contains("not tested"), "{tested}");
+
+    let bin = fake.dir.path().join("codex");
+    let script = "#!/bin/sh\n[ \"$1\" = --version ] && echo codex-cli 0.181.0\nexit 3\n";
+    std::fs::write(&bin, script).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let untested = failed(Launch::new(&bin, fake.dir.path())).await;
+    let doubt = "Codex 0.181.0 was not tested with this Clerse (0.179)";
+    assert!(untested.ends_with(doubt), "{untested}");
 }

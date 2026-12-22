@@ -86,6 +86,7 @@ mod tests {
                 project_id: 1,
                 parent_id: None,
                 message_id: None,
+                options: TurnOptions::default(),
             }
         );
         let r = parse(json!({"id": 3, "method": "permission.respond",
@@ -788,10 +789,12 @@ mod tests {
             state: ViewState::Hidden,
             item,
             place: None,
+            call: None,
             created_at: 5,
             updated_at: 6,
         };
         let v = serde_json::to_value(&view).unwrap();
+        assert!(v.get("call").is_none(), "{v}");
         assert_eq!(v["state"], "hidden");
         assert_eq!(serde_json::from_value::<View>(v).unwrap(), view);
         // A newer daemon's kind or state reads as Unknown instead of failing the list.
@@ -1063,12 +1066,14 @@ mod tests {
     #[test]
     fn chat_and_project_updates_round_trip_and_old_rows_read() {
         let r = parse(json!({"id": 1, "method": "chat.update",
-            "params": {"node_id": 3, "title": "T", "by": "owner", "state": "archived"}}));
+            "params": {"node_id": 3, "title": "T", "tab_named": true, "by": "owner",
+                "state": "archived"}}));
         assert_eq!(
             r.call,
             Call::ChatUpdate {
                 node_id: 3,
                 title: Some("T".into()),
+                tab_named: Some(true),
                 description: None,
                 by: Author::Owner,
                 collection: None,

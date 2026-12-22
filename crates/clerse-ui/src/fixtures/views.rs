@@ -163,6 +163,7 @@ pub fn views_window(look: Look) -> Scene {
                     data: None,
                 },
                 place,
+                call: None,
                 created_at: 0,
                 updated_at: 0,
             },

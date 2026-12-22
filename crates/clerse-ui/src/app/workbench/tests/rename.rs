@@ -60,6 +60,7 @@ fn a_chat_is_renamed_by_double_click_or_e_and_the_name_goes_to_the_daemon(cx: &m
     let rename = |root: i64, t: &str| Call::ChatUpdate {
         node_id: root,
         title: Some(t.into()),
+        tab_named: None,
         description: None,
         by: clerse_protocol::Author::Owner,
         collection: None,
