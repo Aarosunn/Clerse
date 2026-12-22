@@ -858,7 +858,8 @@ impl WindowFrame {
                             .flex_none()
                             .h(u(18.))
                             .px(u(6.))
-                            .ml(u(-7.))
+                            // 3 px after the title, whichever gap the tab has.
+                            .ml(u(if big { -7. } else { -4. }))
                             .flex()
                             .items_center()
                             .rounded(u(6.))

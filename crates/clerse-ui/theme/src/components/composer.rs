@@ -647,11 +647,14 @@ impl RenderOnce for Composer {
             div()
                 .group("composer-attach")
                 .flex_none()
-                .p(u(3.))
+                .size(u(24.))
                 .m(u(-3.))
+                .flex()
+                .items_center()
+                .justify_center()
                 .rounded(u(5.))
                 .child(
-                    icon(Icon::Plus, u(18.), color(TEXT_SECONDARY))
+                    icon(Icon::Plus, u(14.), color(TEXT_SECONDARY))
                         .group_hover("composer-attach", |s| s.text_color(color(TEXT))),
                 ),
             "composer-attach",
