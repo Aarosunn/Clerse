@@ -267,6 +267,10 @@ impl Session for ClaudeSession {
         stop
     }
 
+    fn agents_open(&self) -> bool {
+        self.talk.agents_open()
+    }
+
     fn stop_task(&mut self, task: &str) {
         self.live.write(lines::stop_task_line(task));
     }

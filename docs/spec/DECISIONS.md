@@ -122,7 +122,7 @@ Views live in SQLite beside the DAG, not in a UI file: the UI can restart or be 
 
 - `permission.respond` with `allow_always` writes an `AllowRule {id, project_id, tool, created_at}`; the bridge reads the table per request, so rules survive restarts. **Skips:** never for a question, never for a request the CLI flags as needing the user.
 - `allow_rule.list`, `.delete` (soft), `.restore` (by id, so Hub undo/redo stay valid).
-- `global/permission_on_timeout`: `continue` (default: deny, Claude carries on) or `stop` (deny and cancel the turn via the turn-cancel path: reply `error`, `end = "cancelled"`, tool row `timed_out`). Neither ever approves anything.
+- `global/permission_on_timeout`: `continue` (default: deny, Claude carries on) or `stop` (deny and cancel the turn via the turn-cancel path: reply `error`, `end = "cancelled"`, tool row `timed_out`). Neither ever approves anything. Amended 2026-12-22: while an agent works, inside the CLI or started by the reply, `stop` only denies and the turn goes on, because a stop ends every agent and only the user's click may do that.
 - Why this stays inside the bridge: a rule exists only because the user pressed "Always allow" on a request the bridge showed; the auto-allow is the bridge answering on the user's standing word and is reported (`permission_resolved`, outcome `allowed`). Nothing is passed to the CLI (no `--allowedTools`); removing a rule makes the tool ask again.
 
 ## ADR 0013: Permission modes (Ask / Auto / Plan / Bypass)

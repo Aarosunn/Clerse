@@ -394,6 +394,11 @@ impl App {
         }
     }
 
+    /// An agent that the reply `parent` started runs.
+    pub(crate) fn runs_agents(&self, parent: NodeId) -> bool {
+        self.turns().iter().any(|t| t.parent == Some(parent))
+    }
+
     /// `busy` once a stop was accepted ([`App::accept_stop`]). Asked with the lock held that counts
     /// what is to start.
     pub(crate) fn not_stopping(&self) -> Result<(), RpcError> {

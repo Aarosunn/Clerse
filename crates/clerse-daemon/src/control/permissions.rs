@@ -103,9 +103,9 @@ pub(crate) struct Decided {
     pub update: Option<PermUpdate>,
     /// `None`: the CLI has taken the ask back.
     pub verdict: Option<Verdict>,
-    /// "Deny and stop": a turn that has the session now stops, and says this no only if its CLI goes on
-    /// after all. Without a turn it is said like any other. Decided by who has the session: another
-    /// turn of the window may run by then, in another process.
+    /// "Deny and stop": a turn that has the session now stops instead of saying this no, unless that
+    /// ends an agent. Decided by who has the session: another turn of the window may run by then, in
+    /// another process.
     pub stop: bool,
     /// See [`Ask::outlives`].
     pub outlives: bool,
@@ -399,7 +399,7 @@ fn timeout_secs(setting: Option<Value>) -> f64 {
 enum OnTimeout {
     /// "Deny and keep going": Claude is told no and carries on (the default).
     Continue,
-    /// "Deny and stop": the turn stops too, until the user is back.
+    /// "Deny and stop": the turn stops too, until the user is back, unless an agent works.
     Stop,
 }
 

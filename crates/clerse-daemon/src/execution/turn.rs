@@ -279,8 +279,6 @@ impl Turn {
         let mut woken = None;
         // Set once the CLI was told of a Stop: when it must have ended the turn.
         let mut stop_by: Option<Instant> = None;
-        // The CLI waits for these until its turn is stopped ([`permissions::Decided::stop`]).
-        let mut unsaid = vec![];
         let left = loop {
             if !finished && self.app.store.unsaved(self.node.id).is_some() {
                 break Left::Unsaved;
@@ -310,15 +308,10 @@ impl Turn {
                     if let Some(u) = decided.update {
                         self.apply_permission(u);
                     }
-                    if let Some(verdict) = decided.verdict {
-                        let stops = decided.stop
-                            && self.slot.is_some()
-                            && self.app.cancel_turns(Some(self.window_head));
-                        if stops {
-                            unsaid.push(verdict);
-                        } else {
-                            session.answer(verdict);
-                        }
+                    let stops = decided.stop && self.stops_at_deadline(&session);
+                    // The CLI takes a request of the turn back when that is stopped.
+                    if let Some(verdict) = decided.verdict.filter(|_| !stops) {
+                        session.answer(verdict);
                     }
                 }
                 Some(task) = self.running.stop_asked() => session.stop_task(&task),
@@ -394,9 +387,6 @@ impl Turn {
                 || (stopped && self.running.busy().is())
                 || (self.agents.any_works() && !self.resume_miss))
         {
-            for no in unsaid {
-                session.answer(no); // the reply was complete before the CLI heard of the Stop
-            }
             // No turn goes on in a session from before a `/clear` (one may have landed during the
             // brief context-answer settling window after `result` freed the slot).
             let still_current_epoch = self.app.store.window_epoch(self.window_head).ok()
@@ -432,6 +422,16 @@ impl Turn {
             }
         }
         self.settling = None; // after the park, so a waiting turn finds the session
+    }
+
+    /// "Deny and stop": stops the turn. Not while an agent works, in `session` or started by this reply,
+    /// nor if the turn is one's own: a Stop ends them all, and only the user's click may.
+    fn stops_at_deadline(&self, session: &AnySession) -> bool {
+        let agents = self.spawned.is_some()
+            || self.agents.any_runs()
+            || session.agents_open()
+            || self.app.runs_agents(self.node.id);
+        !agents && self.slot.is_some() && self.app.cancel_turns(Some(self.window_head))
     }
 
     /// Reads until there is no session any more. A yes that it did not hear is still told as such.
@@ -1349,42 +1349,55 @@ mod tests {
         app.perms.pending()[0].request_id.clone()
     }
 
-    /// The turn that asked is stopped, and its CLI gets no answer to act on. If the reply was complete
-    /// before the CLI heard of the Stop, an agent of it still waits: it hears the no.
+    /// The turn that asked is stopped, and its CLI gets no answer to act on. But a Stop ends every agent,
+    /// and nobody clicked one: while one works, the request is denied and the turn goes on.
     #[tokio::test]
-    async fn deny_and_stop_says_the_no_only_if_the_session_goes_on() {
-        for completes in [false, true] {
+    async fn deny_and_stop_stops_the_turn_only_while_no_agent_works() {
+        for agent in ["none", "in the turn", "known to the driver", "of ours"] {
             let (_dir, app, mut turn) = new_turn();
             deny_and_stop(&app);
             let slot = app.claim_turn(Some(turn.window_head), 1).unwrap();
+            slot.starts_agents(turn.node.id);
+            let _ours = (agent == "of ours").then(|| app.claim_agent(turn.node.id, 1).unwrap());
             turn.cancel = slot.cancel.clone();
             turn.slot = Some(slot);
-            let (mut session, mut script) = asking();
+            let (mut session, mut script) = script::session(1);
             session.deaf_while_it_asks = false;
+            session.agents_open = agent == "known to the driver";
+            script.says.send(started("a shell is no agent")).unwrap();
+            if agent == "in the turn" {
+                let task = ToolStart {
+                    id: "toolu_agent".into(),
+                    name: "Agent".into(),
+                    kind: ToolKind::Agent,
+                    input: serde_json::json!({"description": "d", "prompt": "p"}),
+                };
+                script.says.send(DriverEvent::ToolStart(task)).unwrap();
+            }
+            script.says.send(bash_call()).unwrap();
+            script.says.send(bash_ask()).unwrap();
             let user = async {
                 permissions::on_timeout_expired(&app, &open_request(&app).await);
                 assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
-                assert_eq!(script.stdin.recv().await.as_deref(), Some("interrupt"));
-                let end = if completes {
-                    completed(false)
-                } else {
-                    ended(End::Interrupted)
+                let (heard, end) = match agent {
+                    "none" => ("interrupt", ended(End::Interrupted)),
+                    _ => ("Deny(TimedOut)", completed(false)),
                 };
+                assert_eq!(script.stdin.recv().await.as_deref(), Some(heard), "{agent}");
                 script.says.send(end).unwrap();
             };
             let (idle, prompt) = (parked(&turn, session), prompt());
             tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
-            let tool = &turn.node.content.tools[0];
-            let outcome = tool.permission.as_ref().unwrap().outcome;
+            let tool = turn.node.content.tools.iter().find(|t| t.id == "t1");
+            let outcome = tool.unwrap().permission.as_ref().unwrap().outcome;
             assert_eq!(outcome, PermissionOutcome::TimedOut);
-            let status = match completes {
-                true => NodeStatus::Done,
-                false => NodeStatus::Error,
+            let status = match agent {
+                "none" => NodeStatus::Error,
+                _ => NodeStatus::Done,
             };
-            assert_eq!(turn.node.status, status);
+            assert_eq!(turn.node.status, status, "{agent}");
             assert_eq!(app.live.list().len(), 1);
-            // A no to a request the CLI took back is written nowhere (`Talk::close_ask`).
-            assert_eq!(script.stdin.try_recv().as_deref(), Ok("Deny(TimedOut)"));
+            assert!(script.stdin.is_empty(), "nothing more");
         }
     }
 

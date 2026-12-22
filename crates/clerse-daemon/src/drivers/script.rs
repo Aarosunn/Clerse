@@ -16,6 +16,8 @@ pub(crate) struct ScriptSession {
     asks: usize,
     /// A Stop while it asks has to kill it.
     pub deaf_while_it_asks: bool,
+    /// Only the driver knows of an agent in it.
+    pub agents_open: bool,
     /// What it still says once it is killed.
     last: VecDeque<DriverEvent>,
     /// What became of what it left running, and whether that is over ([`ScriptSession::leaving`]).
@@ -46,6 +48,7 @@ pub(crate) fn session(pid: u32) -> (ScriptSession, Script) {
         stdin: tx,
         asks: 0,
         deaf_while_it_asks: true,
+        agents_open: false,
         last: VecDeque::new(),
         left: (Vec::new(), true),
         _alive: alive,
@@ -101,6 +104,10 @@ impl Session for ScriptSession {
         }
         let _ = self.stdin.send("interrupt".into());
         Stop::Asked(Duration::from_millis(50))
+    }
+
+    fn agents_open(&self) -> bool {
+        self.agents_open
     }
 
     fn stop_task(&mut self, task: &str) {

@@ -641,6 +641,40 @@ async fn a_childs_ask_shows_at_its_chats_reply_and_goes_on_with_the_answer() {
 }
 
 #[tokio::test]
+async fn a_childs_ask_that_nobody_answers_is_denied_and_stops_nothing() {
+    let input = json!({"name": "n", "task": "t", "account": 2});
+    let env = chat(&[init_line(), spawn_line("t1", input.clone())], HOLD).await;
+    let mut c = env.client().await;
+    for (key, value) in [
+        ("permission_on_timeout", json!("stop")),
+        ("permission_timeout_secs", json!(1)),
+    ] {
+        let set = json!({"scope": "global", "key": key, "value": value});
+        c.call("settings.set", set).await;
+    }
+    let asks = json!({"type": "control_request", "request_id": "r", "request": {
+        "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "b",
+        "input": {"command": "ls"}}});
+    let child = [
+        init_line(),
+        bash_line(),
+        asks.to_string(),
+        assistant_text_line("Then not."),
+        result_line("Then not."),
+    ];
+    second_account(&env, &mut c, &child, "").await;
+    let (_, root) = c.setup(&env.proj()).await;
+    calls(&mut c, root, "go", 1).await;
+    let id = (Mcp::start(&env.argv(0)).await.spawn(&input).await).unwrap();
+    c.control_request().await;
+    let (allowed, reason) = c.resolved().await;
+    assert!(!allowed && reason.contains("timed out"), "{reason}");
+    assert_eq!(ended(&mut c, id).await.status, AgentStatus::Done);
+    let work = c.call("daemon.version", json!({})).await;
+    assert_eq!(work["turns"], json!(1), "its chat's reply goes on");
+}
+
+#[tokio::test]
 async fn children_are_no_chats_and_their_cost_is_their_chats() {
     let input = json!({"name": "n", "task": "t", "account": 2});
     let lines = [

@@ -156,7 +156,7 @@ impl Translator {
     }
 
     /// An agent works in the background, or may: either of what the CLI said of it is enough.
-    fn agents_open(&self) -> bool {
+    pub(crate) fn agents_open(&self) -> bool {
         !self.agents.is_empty()
             || self.background.values().any(|t| !t.shell)
             || self.asks.values().any(|a| a.agent.is_some())

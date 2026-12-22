@@ -166,6 +166,10 @@ impl Talk {
         self.waiting.take().map(|_| unsent(End::SessionGone))
     }
 
+    pub(super) fn agents_open(&self) -> bool {
+        self.translator.agents_open()
+    }
+
     pub(super) fn interrupt(&mut self) -> Stop {
         if self.waiting.take().is_some() {
             // The CLI never heard of it.
