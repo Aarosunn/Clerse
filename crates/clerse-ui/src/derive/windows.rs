@@ -335,6 +335,11 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         at += s.nodes.len();
     }
     let mut news = shells::news(model, &visible_nodes);
+    if let Some(head) = session_head {
+        let nodes = line.iter().flat_map(chain);
+        let nodes: Vec<&Node> = nodes.map(|&i| &model.nodes[i]).collect();
+        news.extend(shells::old_rights(model, head, &nodes, &visible_nodes));
+    }
     news.sort_by_key(|(at, _)| *at);
     let mut news = news.into_iter().peekable();
     // Where the last stretch begins: what is above it waits for nothing.
@@ -358,7 +363,11 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
                         true => (unsent_text(ctx, n), vec![]),
                         false => (
                             parsed(n.id, 0, &n.content.text, false),
-                            n.content.attachments.clone(),
+                            // Not the cards linked to the chat: each shows its link itself.
+                            (n.content.attachments.iter())
+                                .filter(|a| a.view_id.is_none())
+                                .cloned()
+                                .collect(),
                         ),
                     };
                     instead.push(ctx.groups.origin(n.id));
@@ -484,7 +493,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         chat_root,
         &visible_nodes,
         &branch,
-        items.is_empty(),
+        items.is_empty() && kind.look().asks_first,
     );
     Win {
         id,
@@ -610,7 +619,7 @@ fn composer(
     chat_root: Option<&Node>,
     nodes: &[&Node],
     branch: &str,
-    empty: bool,
+    asks_first: bool,
 ) -> Composer {
     let model = ctx.model;
     // The daemon's snapshot at the end of the thread's last finished turn (exact total and
@@ -631,7 +640,7 @@ fn composer(
     let label = thread_model_label(model, nodes);
     Composer::Full {
         branch: branch.to_string(),
-        placeholder: if empty {
+        placeholder: if asks_first {
             "How can I help you today?".into()
         } else {
             "Reply, or press / for commands".into()

@@ -352,6 +352,8 @@ pub fn hidden_reply_line(
         .id(("hidden-reply", id))
         .debug_selector(move || format!("hidden-reply-{id}"))
         .w_full()
+        // In a list that scrolls it would give up its height.
+        .flex_none()
         .h(u(16.))
         .mt(u(top))
         .mb(u(bottom))
@@ -620,30 +622,6 @@ pub fn status_glyph(size: f32, k: f32, mark: ToolMark) -> Div {
 /// window it is in keeps its drawing.
 pub(super) fn tool_spinner(k: f32) -> Div {
     let d = TOOL_SPIN * k;
-    let turning = gpui::live(|b, window, cx| {
-        let turn = crate::motion::SPINNER;
-        let moves = !crate::motion::disabled();
-        let t = match moves {
-            true => (now_ms() / turn.ms as f64).fract() as f32,
-            false => 0.,
-        };
-        let mid = b.center().scale(window.scale_factor());
-        let turned = gpui::TransformationMatrix::unit()
-            .translate(mid)
-            .rotate(gpui::percentage((turn.ease)(t)).into())
-            .translate(mid * -1.);
-        // An icon that is not there draws nothing, as any other.
-        let _ = window.paint_svg(
-            b,
-            Icon::SpinArc.path().into(),
-            turned,
-            color(ACCENT_TEXT),
-            cx,
-        );
-        if moves {
-            window.request_animation_frame();
-        }
-    });
     div()
         .relative()
         .flex_none()
@@ -656,7 +634,11 @@ pub(super) fn tool_spinner(k: f32) -> Div {
                 .border(u(1.5 * k))
                 .border_color(color(TOOL_SPIN_TRACK)),
         )
-        .child(turning.absolute().size_full())
+        .child(
+            crate::motion::turning(Icon::SpinArc, crate::motion::SPINNER, color(ACCENT_TEXT))
+                .absolute()
+                .size_full(),
+        )
 }
 
 /// One tool line of a thread (owner's preview): wrench, a bright `text[0]` ("Read 3 files", "$",
@@ -670,7 +652,7 @@ pub fn tool_row(
     dash: Option<AnyElement>,
     mark: ToolMark,
 ) -> Div {
-    tool_row_warned(size, wrench, text, dash, mark, None)
+    tool_row_warned(size, wrench.then_some(TEXT_HINT), text, dash, mark, None)
 }
 
 /// "also edited in fix-tests": the amber line on an edit row (M55). Warns only; blocks nothing.
@@ -705,10 +687,10 @@ pub fn warn_mark(size: f32) -> Div {
 }
 
 /// [`tool_row`] with `warn` (an [`also_edited_line`], or a [`warn_mark`] on a summary line)
-/// between the path and the counts.
+/// between the path and the counts. `wrench`: its colour (brick while the line's panel is open).
 pub fn tool_row_warned(
     size: f32,
-    wrench: bool,
+    wrench: Option<u32>,
     text: [&str; 3],
     dash: Option<AnyElement>,
     mark: ToolMark,
@@ -744,7 +726,7 @@ pub fn tool_row_warned(
         .flex()
         .items_center()
         .gap(u(9. * k))
-        .children(wrench.then(|| icon(Icon::Wrench, u(size), color(TEXT_HINT))))
+        .children(wrench.map(|c| icon(Icon::Wrench, u(size), color(c))))
         .child(
             mono(size, lead_c)
                 .font_weight(WEIGHT_SEMIBOLD)

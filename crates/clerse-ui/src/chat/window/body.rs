@@ -1,4 +1,4 @@
-//! A thread's body: its rows above the composer, or the first-prompt screen.
+//! A thread's body: its rows above the composer, or a new chat's first-prompt screen.
 
 use super::*;
 
@@ -85,9 +85,12 @@ impl ThreadWindow {
             return None;
         };
         let typable = self.look().is_some_and(Look::typable);
-        let slot: AnyElement = match self.input.as_ref().filter(|_| typable) {
-            Some(i) => i.clone().into_any_element(),
-            None => ui::text(
+        let slot: AnyElement = match (self.input.as_ref().filter(|_| typable), &self.draft) {
+            (Some(i), _) => i.clone().into_any_element(),
+            (None, Some(text)) => ui::text(TYPE_BODY, TEXT)
+                .child(text.clone())
+                .into_any_element(),
+            (None, None) => ui::text(
                 TYPE_BODY,
                 if typable {
                     TEXT_PLACEHOLDER
@@ -99,6 +102,7 @@ impl ThreadWindow {
             .into_any_element(),
         };
         let state = FullComposer {
+            fill: self.look().map_or(WINDOW, |l| l.fill),
             busy: typable && (self.win.status.live() || self.win.status == TabStatus::Waiting),
             branch: branch.clone().into(),
             mode: mode.clone().into(),
@@ -106,7 +110,8 @@ impl ThreadWindow {
             context_label: context_tokens.clone().into(),
             model: model.clone().into(),
             effort: "".into(),
-            quiet: self.muted || !typable,
+            // One window has the colour.
+            quiet: !self.selected || self.muted || !typable,
             status: self.status.clone().map(|(s, e)| (s.into(), e)),
         };
         let on = self.on_event.clone();
@@ -191,9 +196,7 @@ impl ThreadWindow {
     /// M41/M42): its head folds and unfolds the steps.
     fn plan_overlay(&self, items: &[Item]) -> Option<gpui::Div> {
         items.iter().enumerate().rev().find_map(|(i, it)| {
-            let Item::Plan(steps) = it else {
-                return None;
-            };
+            let steps = it.plan_card()?;
             let (me, id) = (self.me.clone(), self.win.id);
             let (on_pin, on_x) = (self.on_event.clone(), self.on_event.clone());
             let card = ui::plan_float(
@@ -216,7 +219,7 @@ impl ThreadWindow {
                         on_pin(WinEvent::Tool(id, i, ToolClick::PinPlan), w, cx)
                     }),
                     on_dismiss: Rc::new(move |w, cx| {
-                        on_x(WinEvent::Tool(id, i, ToolClick::Plan), w, cx)
+                        on_x(WinEvent::Tool(id, i, ToolClick::DismissPlan), w, cx)
                     }),
                 },
             );
@@ -238,11 +241,11 @@ impl ThreadWindow {
         let items = &*self.revealed_items(items);
         let full = matches!(composer, Composer::Full { .. });
         let messages = self.rows_are(Rows::Messages);
-        let new_chat = full && items.is_empty() && self.look().is_some_and(Look::typable);
+        let new_chat = full && asks_first(&self.win);
         // The front window of a stack reads at main-thread size too (canvas-2).
         let big = full || !self.stack_back.is_empty();
         let (foot, below) = self.foot(composer, new_chat, big);
-        // A thread with nothing in it yet asks what we are working on (owner's preview, after
+        // A chat with nothing in it yet asks what we are working on (owner's preview, after
         // Claude's first-prompt screen); the prompt and composer sit centred together.
         if new_chat {
             return div()

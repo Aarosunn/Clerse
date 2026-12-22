@@ -11,6 +11,7 @@ fn with_picture(mut n: Node, id: i64) -> Node {
         name: format!("{id}.png"),
         media_type: Some("image/png".into()),
         size: 8,
+        view_id: None,
     }];
     n
 }

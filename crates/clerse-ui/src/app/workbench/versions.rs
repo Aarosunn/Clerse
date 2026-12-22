@@ -212,19 +212,11 @@ impl Workbench {
                 ..plain
             },
             // Empty, with the message in its box.
-            Pull::Branch { text, .. } => {
-                let mut composer = composer.clone();
-                if let Composer::Full { placeholder, .. } | Composer::Compact { placeholder } =
-                    &mut composer
-                {
-                    *placeholder = text.trim().into();
-                }
-                Win {
-                    status: TabStatus::None,
-                    turn_time: None,
-                    ..branch(title_of(text), vec![], composer)
-                }
-            }
+            Pull::Branch { text, .. } => Win {
+                status: TabStatus::None,
+                turn_time: None,
+                ..branch(title_of(text), vec![], composer.clone())
+            },
             Pull::Undock { head } => {
                 let n = self
                     .live_ref()?
@@ -242,8 +234,22 @@ impl Workbench {
         };
         // Its own anchors and a deaf handler: nothing points at it, nothing in it is clicked.
         let mut mini = ThreadWindow::new(win, Default::default(), Rc::new(|_, _, _| {}));
-        // What it is called, not "Branch".
-        mini.named = true;
+        // As it will stand in its section: the low tab "Branch", in colour.
+        mini.tile = mini.win.pane.is_some();
+        mini.selected = mini.tile;
+        match &p.what {
+            Pull::Branch { text, .. } => {
+                mini.draft = Some(text.trim().to_string().into());
+                mini.branch_from = Some(crate::derive::BRANCH_POINT_TIP.into());
+            }
+            // Or the name the user gave it.
+            Pull::Undock { head } => {
+                let nodes = self.live_ref().map_or(&[][..], |l| &l.model.nodes);
+                let node = nodes.iter().find(|n| n.id == *head);
+                mini.named = node.and_then(crate::derive::tab_name).is_some();
+            }
+            Pull::Reply { .. } | Pull::Stays(_) => {}
+        }
         mini.pictures = Some(self.pictures.clone());
         Some(mini)
     }

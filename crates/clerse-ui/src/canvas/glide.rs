@@ -19,7 +19,7 @@ impl Workbench {
         if let Some(ms) = self.frozen_ms {
             return ms;
         }
-        self.clock.elapsed().as_secs_f64() * 1e3
+        clerse_theme::motion::since(self.clock).as_secs_f64() * 1e3
     }
 
     /// The camera the canvas is drawn with ([`Camera::snapped`]): the one to turn a pointer

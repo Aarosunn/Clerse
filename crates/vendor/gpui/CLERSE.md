@@ -51,6 +51,10 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/text_system/line_layout.rs`, `src/platform.rs` (`scales_with_font_size`): a line that is
   missing only at this font size is the last frame's line, scaled. A zoom changes the size of all
   text each frame, and shaping it again was most of such a frame.
+- `Cargo.toml`, `src/platform/linux/text_system.rs`: cosmic-text's `shape-run-cache` is on, and
+  trimmed by the amount of text shaped (`TRIM_WORDS_AFTER`). Without it every word and space of a
+  line made its own shaping plan each time the line changed: a paragraph being written cost more
+  with each word it had.
 - `src/window.rs` (`with_glyph_zoom`), `src/layer.rs`: while a zoom moves, glyphs are drawn from
   pictures of one size, scaled, instead of new ones for every frame.
   `src/platform/blade/shaders.wgsl` (`tile_sample_range`): a scaled sprite samples only its own
@@ -81,7 +85,10 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/draw_counters.rs` (new), `Window::draw_counters`: how many views were rendered or reused,
   elements laid out, lines shaped and primitives painted since the window opened.
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text) and
-  `next_frame`.
+  `next_frame` (a sixtieth of a second passes) and `frame_now` (none does).
+- `src/motion_clock.rs` (new), `motion_now`: the time animations run on (`src/elements/animation.rs` and all of
+  the app's own). `Instant::now()` in the app; in a `#[gpui::test]` the test dispatcher's time (`src/test.rs`
+  sets it), so motion and timers move together, by `advance_clock` only.
 
 These have no upstream counterpart to wait for (Zed's gpui, looked at 2026-12-21, still keys a
 cached view on its position). gpui is not a member of the workspace, so its own tests do not run

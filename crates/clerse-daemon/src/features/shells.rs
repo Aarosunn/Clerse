@@ -23,7 +23,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::timeout;
 
 /// The most one `shell.output` returns.
 const MAX_PIECE: u64 = 256 * 1024;
@@ -35,19 +36,31 @@ const MAX_TOLD: usize = 8 * 1024;
 /// same turn goes first. It is a client that sends it, on hearing of the end.
 const USER_FIRST: Duration = Duration::from_millis(500);
 
+/// How long `shell.stop` waits for what came of it: longer than a driver takes to find out.
+const STOP_WAIT: Duration = Duration::from_secs(20);
+
 /// The background shells of all processes.
 #[derive(Default)]
 pub(crate) struct Shells {
-    /// How to end each that runs: whoever holds its session gets the CLI's id for it.
-    running: Mutex<HashMap<ShellId, (mpsc::UnboundedSender<String>, String)>>,
+    /// How to end each that runs.
+    running: Mutex<HashMap<ShellId, Ends>>,
     /// How many run, those that could not be stored too.
     count: AtomicU32,
     /// Held while a shell is told, so that it is told once.
     telling: Mutex<()>,
 }
 
+struct Ends {
+    /// To whoever holds its session.
+    stop: mpsc::UnboundedSender<String>,
+    /// The CLI's id for it.
+    task: String,
+    /// The `shell.stop` calls that wait: each hears why it goes on, or is dropped when it is over.
+    waiting: Vec<oneshot::Sender<String>>,
+}
+
 impl Shells {
-    fn running(&self) -> MutexGuard<'_, HashMap<ShellId, (mpsc::UnboundedSender<String>, String)>> {
+    fn running(&self) -> MutexGuard<'_, HashMap<ShellId, Ends>> {
         self.running.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -84,6 +97,8 @@ struct Task {
     shell: Option<ShellId>,
     parent: NodeId,
     output: Option<PathBuf>,
+    /// The file is ours: it goes when the shell is over.
+    ours: bool,
     over: bool,
 }
 
@@ -127,6 +142,7 @@ impl Running {
                     shell,
                     parent: reply,
                     output: None,
+                    ours: false,
                     over: false,
                 };
                 if self.tasks.insert(task, new).is_none_or(|t| t.over) {
@@ -136,7 +152,7 @@ impl Running {
                     }
                 }
             }
-            BackgroundLine::Output { task, path } => {
+            BackgroundLine::Output { task, path, ours } => {
                 let Some(t) = self.tasks.get_mut(&task) else {
                     return;
                 };
@@ -145,7 +161,19 @@ impl Running {
                 {
                     eprintln!("clerse-daemon: could not save where shell {id} writes: {e}");
                 }
-                t.output = Some(path);
+                (t.output, t.ours) = (Some(path), ours);
+            }
+            BackgroundLine::NotEnded { task, why } => {
+                let shell = self.tasks.get(&task).and_then(|t| t.shell);
+                eprintln!("clerse-daemon: warn: shell {shell:?} was not ended: {why}");
+                let mut running = self.app.shells.running();
+                let ends = shell.and_then(|id| running.get_mut(&id));
+                for call in ends
+                    .map(|e| std::mem::take(&mut e.waiting))
+                    .unwrap_or_default()
+                {
+                    let _ = call.send(why.clone()); // Err: it waits no more
+                }
             }
             BackgroundLine::Ended {
                 task,
@@ -194,7 +222,11 @@ impl Running {
             parent_node_id: reply,
             tool_call_id: call,
             command: command.to_owned(),
-            title,
+            title: if title == command {
+                String::new()
+            } else {
+                title.clone()
+            },
             status: ShellStatus::Running,
             exit_code: None,
             started_at: now_ms(),
@@ -205,8 +237,12 @@ impl Running {
         match self.app.store.insert_shell(&shell, task) {
             Ok(shell) => {
                 let id = shell.id;
-                let stop = (self.stop.clone(), task.to_owned());
-                self.app.shells.running().insert(id, stop);
+                let ends = Ends {
+                    stop: self.stop.clone(),
+                    task: task.to_owned(),
+                    waiting: vec![],
+                };
+                self.app.shells.running().insert(id, ends);
                 self.app
                     .emit(shell.project_id, Event::ShellUpdated { shell });
                 Some(id)
@@ -225,16 +261,23 @@ impl Task {
         if self.is_shell {
             app.shells.count.fetch_sub(1, Ordering::SeqCst);
         }
-        let Some(id) = self.shell else { return };
-        app.shells.running().remove(&id);
-        let end = ShellEnd {
-            status,
-            exit_code,
-            at: now_ms(),
-            tail: (self.output.as_deref()).map_or_else(String::new, tail),
-            waited,
-        };
-        announce(app, id, app.store.end_shell(id, &end));
+        if let Some(id) = self.shell {
+            let end = ShellEnd {
+                status,
+                exit_code,
+                at: now_ms(),
+                tail: (self.output.as_deref()).map_or_else(String::new, tail),
+                waited,
+            };
+            announce(app, id, app.store.end_shell(id, &end));
+            // After it is stored: who waits for the end asks for the record next.
+            app.shells.running().remove(&id);
+        }
+        if let Some(path) = self.output.take_if(|_| self.ours)
+            && let Err(e) = std::fs::remove_file(&path)
+        {
+            eprintln!("clerse-daemon: could not remove {}: {e}", path.display());
+        }
     }
 }
 
@@ -334,10 +377,11 @@ pub(crate) fn output(app: &App, id: ShellId, from: u64) -> Result<ShellOutput, R
         return Ok(piece);
     }
     // The file is gone (or not there yet): the end of it is all there is, counted from its own start.
-    let from = usize::try_from(from)
-        .ok()
-        .filter(|&from| kept.is_char_boundary(from))
-        .unwrap_or(0);
+    // So who has read some of the file begins again, unless that was all.
+    let from = match kept.len() as u64 == from {
+        true => kept.len(),
+        false => 0,
+    };
     Ok(piece(&kept.as_bytes()[from..], from as u64, false, false))
 }
 
@@ -354,13 +398,24 @@ pub(crate) fn list(app: &App, node_id: NodeId) -> Result<Vec<Shell>, RpcError> {
     app.store.shells(chat).map_err(internal)
 }
 
-/// `shell.stop`: `shell_updated` says when it has ended.
-pub(crate) fn stop(app: &App, id: ShellId) -> Result<(), RpcError> {
+/// `shell.stop`: answers when it has ended, or says why it goes on.
+pub(crate) async fn stop(app: &App, id: ShellId) -> Result<(), RpcError> {
     get(app, id)?;
-    if let Some((stop, task)) = app.shells.running().get(&id) {
-        let _ = stop.send(task.clone()); // Err: its process ends just now, and it with it
+    let ended = {
+        let mut running = app.shells.running();
+        let Some(ends) = running.get_mut(&id) else {
+            return Ok(());
+        };
+        let (tell, told) = oneshot::channel();
+        ends.waiting.push(tell);
+        let _ = ends.stop.send(ends.task.clone()); // Err: its process ends just now, and it with it
+        told
+    };
+    match timeout(STOP_WAIT, ended).await {
+        Ok(Err(_)) => Ok(()), // it is over
+        Ok(Ok(why)) => Err(internal(why)),
+        Err(_) => Err(internal("it was asked to end, and still runs")),
     }
-    Ok(())
 }
 
 /// `shell.tell`: a turn at the end of its window that says how shell `id` ended, now or when the
@@ -368,7 +423,7 @@ pub(crate) fn stop(app: &App, id: ShellId) -> Result<(), RpcError> {
 pub(crate) fn tell(app: &Arc<App>, id: ShellId) -> Result<Shell, RpcError> {
     let Some(shell) = app.store.tell_shell(id).map_err(internal)? else {
         return Err(bad_request(match get(app, id)? {
-            shell if shell.told => "Claude was told already",
+            shell if shell.told => "it was told already",
             shell if shell.status == ShellStatus::Running => "it is still running",
             _ => "it did not end by itself",
         }));
@@ -549,6 +604,7 @@ mod tests {
         let named = BackgroundLine::Output {
             task: task.clone(),
             path: path.clone(),
+            ours: false,
         };
         running.on_line(named, reply, &[], true);
         let id = list(&app, reply).unwrap()[0].id;
@@ -563,11 +619,64 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let kept = output(&app, id, 0).unwrap();
         assert_eq!((kept.text.as_str(), kept.end), ("hello\n", 6));
+        let from = |from| output(&app, id, from).unwrap();
+        assert_eq!(
+            (from(6).from, from(6).text.as_str()),
+            (6, ""),
+            "all was read"
+        );
+        for read in [2, 99] {
+            assert_eq!(from(read), kept, "another count than the file's");
+        }
         assert!(!get(&app, id).unwrap().waited, "its turn was over");
     }
 
+    /// Of a CLI that names no file the driver writes one.
     #[test]
-    fn what_still_runs_when_its_process_is_gone_was_stopped() {
+    fn a_file_of_ours_goes_when_its_shell_is_over() {
+        let (dir, app, _root, reply) = chat();
+        let mut running = Running::new(&app, 1);
+        start(&mut running, "b1", reply);
+        let path = dir.path().join("b1.output");
+        std::fs::write(&path, "hello\n").unwrap();
+        let (task, ours) = ("b1".to_owned(), true);
+        let named = BackgroundLine::Output {
+            task,
+            path: path.clone(),
+            ours,
+        };
+        running.on_line(named, reply, &[], true);
+        drop(running);
+        assert!(!path.exists());
+        let id = list(&app, reply).unwrap()[0].id;
+        assert_eq!(output(&app, id, 0).unwrap().text, "hello\n");
+    }
+
+    #[tokio::test]
+    async fn a_stop_that_did_nothing_says_why() {
+        let (_dir, app, _root, reply) = chat();
+        let mut running = Running::new(&app, 1);
+        start(&mut running, "b1", reply);
+        let id = list(&app, reply).unwrap()[0].id;
+        let driver = async {
+            let task = running.stop_asked().await.unwrap();
+            let why = "it cannot".to_owned();
+            running.on_line(BackgroundLine::NotEnded { task, why }, reply, &[], false);
+        };
+        let (stopped, ()) = tokio::join!(stop(&app, id), driver);
+        assert_eq!(stopped.unwrap_err().message, "it cannot");
+        assert_eq!(get(&app, id).unwrap().status, ShellStatus::Running);
+        let ends = async {
+            running.stop_asked().await.unwrap();
+            drop(running);
+        };
+        let (stopped, ()) = tokio::join!(stop(&app, id), ends);
+        assert_eq!(stopped, Ok(()));
+        assert_eq!(get(&app, id).unwrap().status, ShellStatus::Stopped);
+    }
+
+    #[tokio::test]
+    async fn what_still_runs_when_its_process_is_gone_was_stopped() {
         let (_dir, app, root, reply) = chat();
         let mut running = Running::new(&app, 1);
         start(&mut running, "b1", reply);
@@ -580,7 +689,7 @@ mod tests {
         assert_eq!(shells[0].chat_id, root);
         let refused = tell(&app, shells[0].id).unwrap_err();
         assert_eq!(refused.code, ErrorCode::BadRequest, "nothing to tell");
-        assert_eq!(stop(&app, shells[0].id), Ok(()), "nothing happens");
+        assert_eq!(stop(&app, shells[0].id).await, Ok(()), "nothing happens");
     }
 
     /// An update must not end it because the disk was full when it started.

@@ -9,6 +9,7 @@ use crate::drivers::{Origin, Purpose, Setup};
 use crate::errors::{bad_request, internal};
 use crate::execution::history::Replay;
 use crate::execution::start::check_options;
+use crate::features::agents::refuse_agents_chat;
 use crate::features::{accounts, btw, collections, mode, views};
 use crate::{App, STOP_WAIT};
 use clerse_protocol::{
@@ -63,6 +64,7 @@ pub fn update_chat(
         .get_node(node_id)
         .map_err(internal)?
         .ok_or_else(|| not_found("node", node_id))?;
+    refuse_agents_chat(&node)?;
     let is_branch_head = !node.is_chat()
         && node.role == Role::User
         && app.store.is_marked_window_head(node.id).map_err(internal)?;
@@ -210,6 +212,7 @@ pub async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
     let node =
         (app.store.get_node(first).map_err(internal)?).ok_or_else(|| not_found("node", node_id))?;
     crate::execution::start::not_hidden(app, node_id)?;
+    refuse_agents_chat(&node)?;
     if node.is_chat() {
         return Err(bad_request(
             "a chat goes to the archive: chat.update with state \"archived\"",
@@ -297,6 +300,7 @@ pub fn create_branch(
             .filter(|n| n.project_id == project_id)
             .ok_or_else(|| not_found(&format!("node in project {project_id}:"), id))?;
         crate::execution::start::not_hidden(app, id)?;
+        refuse_agents_chat(&node)?;
         Ok::<Node, RpcError>(node)
     };
     // A branch keeps the mode of the chat window it is made from (ADR 0023).
@@ -540,6 +544,7 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
         .get_node(chat_id)
         .map_err(internal)?
         .ok_or_else(|| not_found("chat", chat_id))?;
+    refuse_agents_chat(&root)?;
     let started_desc = root.content.description.clone();
     let started_by = root.content.described_by;
     let project = app
@@ -585,6 +590,7 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
         effort: None,
         purpose: Purpose::Describe,
         chat_key: String::new(),
+        agent_tools: false,
     };
     let origin = Origin::from(fork.resume, fork.resume_at);
 

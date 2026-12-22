@@ -2,7 +2,8 @@
 //! (`Workbench::with_model`), its list and its agents window open (`Workbench::show_sides`).
 
 use clerse_protocol::{
-    Agent, AgentStatus, Call, Node, NodeContent, NodeStatus, PlanTask, Project, Role, TaskStatus,
+    Agent, AgentStatus, Call, Event, Node, NodeContent, NodeStatus, PlanTask, Project, Role,
+    TaskStatus,
 };
 
 use crate::canvas::scene::Scene;
@@ -91,6 +92,8 @@ pub fn model() -> Model {
         description: name.into(),
         agent_type: None,
         model: Some("claude-haiku-5-5".into()),
+        account_id: None,
+        effort: None,
         status,
         stuck: None,
         tool_call_count: 8,
@@ -128,6 +131,30 @@ pub fn model() -> Model {
         Call::AgentList { node_id: 1 },
         serde_json::json!(agents),
     )
+}
+
+/// `canvas-agents-any-model`: the same chat, three of its agents run by the daemon on accounts of their
+/// own (`spawn_agent`, ADR 0031).
+pub fn any_model() -> Model {
+    let mut m = model();
+    m.on_response(
+        &Call::AccountList {},
+        Ok(serde_json::json!(super::accounts())),
+    );
+    for mut agent in m.agents_of(1).to_vec() {
+        let (account, model, effort) = match agent.id {
+            1 => (Some(2), "claude-opus-5-5", Some("medium")),
+            2 => (Some(4), "gpt-5.6-terra", None),
+            4 => (Some(4), "gpt-5.6-sol", Some("xhigh")),
+            6 => (None, "gpt-5.6-terra", None), // started by agent 2, in its CLI
+            _ => continue,
+        };
+        agent.account_id = account;
+        agent.model = Some(model.into());
+        agent.effort = effort.map(Into::into);
+        m.apply(Event::AgentUpdated { agent });
+    }
+    m
 }
 
 /// A connected model of `nodes`, with `answer` to `call`; reply 2 selected.

@@ -4,7 +4,9 @@ use crate::App;
 use crate::drivers::process::scrub_inherited_env;
 use crate::execution::start::setting_str;
 use crate::features::accounts::Cli;
+use crate::features::agent_tools::{self, Given, SERVER};
 use clerse_protocol::PermissionMode;
+use serde_json::json;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -105,12 +107,13 @@ fn entrypoint_label(over: Option<std::ffi::OsString>) -> std::ffi::OsString {
 const TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,\
 ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion";
 
-/// Tools in a `system:init` that are not in [`TOOLS`] (user MCP tools, tools a newer CLI adds).
+/// Tools in a `system:init` that are neither in [`TOOLS`] nor our own (user MCP tools, tools a newer
+/// CLI adds).
 pub(crate) fn unlisted_tools(init: &[String]) -> Vec<&str> {
     let listed: Vec<&str> = TOOLS.split(',').collect();
     init.iter()
         .map(String::as_str)
-        .filter(|t| !listed.contains(t))
+        .filter(|t| !listed.contains(t) && agent_tools::ours(t).is_none())
         .collect()
 }
 
@@ -186,6 +189,16 @@ pub(crate) fn command(
     }
     resume_args(&mut cmd, resume, resume_at);
     finish_command(cmd, cwd)
+}
+
+/// Gives the CLI the agent tools (ADR 0031): our own MCP server, beside those of the user (never
+/// `--strict-mcp-config`). Nothing is allowed by it: its calls ask as those of any other server do.
+/// `alwaysLoad`: the model has the tools without a search for them.
+pub(crate) fn give_agent_tools(cmd: &mut Command, given: &Given) {
+    let mut server = given.server();
+    server["alwaysLoad"] = true.into();
+    let config = json!({"mcpServers": {SERVER: server}});
+    cmd.args(["--mcp-config", &config.to_string()]);
 }
 
 /// A spawned process always forks: two branches resuming one session would share a transcript

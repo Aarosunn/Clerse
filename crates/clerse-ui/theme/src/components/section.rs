@@ -259,17 +259,19 @@ impl RenderOnce for SectionFrame {
         } else {
             shape
         };
-        let dot = div()
+        let fill = color(self.state.dot());
+        let dot = if self.state == SectionState::Working {
+            motion::pulse_live(motion::BREATH, move |b, t, window, _| {
+                let fill = fill.opacity(1. - 0.65 * motion::breath(t));
+                motion::paint_dot(window, b, b.size.width, fill);
+            })
             .flex_none()
             .size(u(DOT))
-            .rounded_full()
-            .bg(color(self.state.dot()));
-        let dot = if self.state == SectionState::Working {
-            motion::pulse(dot, "section-live", motion::BREATH, |d, t| {
-                d.opacity(1. - 0.65 * motion::breath(t))
-            })
+            .into_any_element()
         } else {
-            dot.into_any_element()
+            (div().flex_none().size(u(DOT)).rounded_full())
+                .bg(fill)
+                .into_any_element()
         };
         let mut head = if self.dim {
             text_w(TYPE_SECTION, CLAY_INK, WEIGHT_MEDIUM)

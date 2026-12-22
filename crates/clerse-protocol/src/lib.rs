@@ -647,6 +647,7 @@ mod tests {
                 name: "f".into(),
                 media_type: None,
                 size: 3,
+                view_id: None,
             },
             data: "abc".into(),
         };
@@ -656,6 +657,11 @@ mod tests {
             json!({"id": 1, "kind": "file", "name": "f", "size": 3, "data": "abc"})
         );
         assert_eq!(serde_json::from_value::<Attachment>(v).unwrap(), a);
+        let mut linked = a.attachment;
+        linked.view_id = Some(4);
+        let v = serde_json::to_value(&linked).unwrap();
+        assert_eq!(v["view_id"], 4);
+        assert_eq!(serde_json::from_value::<AttachmentRef>(v).unwrap(), linked);
     }
 
     #[test]
@@ -1645,6 +1651,8 @@ mod tests {
             description: "Read files".into(),
             agent_type: None,
             model: None,
+            account_id: None,
+            effort: None,
             status: AgentStatus::Running,
             stuck: None,
             tool_call_count: 0,
@@ -1680,6 +1688,8 @@ mod tests {
                 answer: Some("Two files, no notes".into()),
                 agent_type: Some("general-purpose".into()),
                 model: Some("claude-haiku-5-5".into()),
+                account_id: Some(2),
+                effort: Some("low".into()),
                 status: AgentStatus::Done,
                 tool_call_count: 2,
                 recent_tools: vec!["Read a.txt".into(), "Glob *".into()],

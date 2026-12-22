@@ -385,7 +385,8 @@ impl Translator {
             }
             CliEvent::BackgroundOutput { task, path } => {
                 if self.background.contains_key(&task) {
-                    background(BackgroundLine::Output { task, path }, out);
+                    let ours = false;
+                    background(BackgroundLine::Output { task, path, ours }, out);
                 }
             }
             CliEvent::TaskEnded {

@@ -5,8 +5,8 @@
 //! `connection` owns the process and routes messages by thread · `translate` turns one thread's
 //! messages into neutral events (`docs/spec/DRIVERS.md` §3), with `diff` for its patches ·
 //! `session` joins the two for one chat · `shared` gives the chats of one login the same process ·
-//! `chat` is what the daemon's turns use, with `asks` for what the user is asked and `images` for
-//! what goes to Codex as a file.
+//! `chat` is what the daemon's turns use, with `asks` for what the user is asked, `images` for what
+//! goes to Codex as a file and `left` for the commands that run on after a turn.
 //!
 //! Rules that must hold:
 //! - Every ask has a number of our own, unique in the daemon, tied to its thread and process.
@@ -31,7 +31,13 @@
 //! - Stop ends every command the turn started, approved ones too, and nothing else (older commands
 //!   of the thread go only if Codex cannot end single ones).
 //! - That cleanup is the connection's, and does not depend on anybody reading events. What it could
-//!   not end is told to the chat (`Event::StillRunning`).
+//!   not end is told to the chat (`Event::StillRunning`), and is a shell of it from then on.
+//! - What a turn leaves running when it ends by itself is told as a background shell. It keeps the
+//!   rights it was started with, also when the chat's mode changes: its thread stays open for it, and
+//!   the next message goes to another one. It is ended with its chat's thread, never left alone:
+//!   Codex does not end it for a `thread/unsubscribe`, only when its own process ends.
+//! - A shell is over when Codex says how it ended, or lists it no more. A Stop that Codex could not
+//!   carry out is told to the user (`BackgroundLine::NotEnded`), and ends nothing else.
 //! - A Stop ends one chat's turn. The process is killed only if it did not answer the Stop
 //!   (`chat::CodexSession::kill`), and then its other chats say why they ended.
 //! - A chat goes on in its open thread, or in a fork cut at the turn it goes on from; never by
@@ -47,7 +53,7 @@
 //! - that a subagent's asks name its own thread, and that an old subagent is announced as
 //!   `interacted` after a restart;
 //! - that a subagent's turn can be interrupted like any other;
-//! - that commands end with the process, and that a resumed thread sends refused asks again;
+//! - that a resumed thread sends refused asks again;
 //! - that the folder stays unmarked after the first message of a widened thread, and that edits work
 //!   in it without an ask (nothing was sent when that was tried);
 //! - that `enabled: false` for a server, and `apps` and `plugins` off, leave a side question's thread
@@ -61,8 +67,7 @@
 //!
 //! Wire format checked against 0.179.0-alpha.5.1: recordings and pinned schema in
 //! `dev/fixtures/codex/` (its README says what each shows). Not in a recording, only in the
-//! schema: file, permission, MCP and `requestUserInput` asks, thinking, live command output,
-//! the plan list, `terminate`, and the diff text of an added or deleted file. Seen from the real one
+//! schema: file, permission, MCP and `requestUserInput` asks, thinking, the plan list, and the diff text of an added or deleted file. Seen from the real one
 //! on 2026-12-22 but not kept as a recording: file asks, a message after a `decline`, and a
 //! compaction, which is a turn with an id of its own and no items, and can be forked after.
 
@@ -74,6 +79,7 @@ pub(crate) mod command;
 mod connection;
 mod diff;
 mod images;
+mod left;
 #[cfg(test)]
 mod process_tests;
 mod session;
@@ -84,7 +90,7 @@ mod translate;
 mod wire;
 
 pub(crate) use chat::CodexSession;
-pub(crate) use images::remove_old_images;
+pub(crate) use images::remove_old_files;
 
 /// What Clerse gets out of Codex.
 pub(crate) fn capabilities() -> Capabilities {
@@ -98,6 +104,6 @@ pub(crate) fn capabilities() -> Capabilities {
         context_categories: false, // how full, not what fills it
         live_output: true,
         agents: true,
-        shells: false,
+        shells: true,
     }
 }

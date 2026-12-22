@@ -436,8 +436,9 @@ pub enum Call {
         #[serde(default)]
         from: u64,
     },
-    /// → `null`. Asks its CLI to end it; `shell_updated` says when it has (`stopped`, or how it ended
-    /// first). Nothing happens to one that is over. `not_found`.
+    /// → `null` when it has ended; `shell_updated` comes first (`stopped`, or how it ended first).
+    /// Nothing happens to one that is over. `not_found`; `internal`: it was not ended and may still
+    /// run, the message says why.
     #[serde(rename = "shell.stop")]
     ShellStop { shell_id: ShellId },
     /// → [`Shell`](crate::Shell), `told` now. The user wants the model to know how it ended: a turn in

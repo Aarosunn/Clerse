@@ -160,11 +160,17 @@ fn the_tool_panel_stands_beside_the_chat_and_inside_it_in_full_screen(cx: &mut T
         panel.origin.x < chat.origin.x,
         "beside: left of the chat's edge: {panel:?} {chat:?}"
     );
+    let lit =
+        |cx: &mut VisualTestContext| wb.read_with(cx, |t, cx| t.windows[&1].read(cx).lit_line);
+    let group = line.rsplit('-').next().unwrap().parse::<usize>().unwrap();
+    assert_eq!(lit(cx), Some(group), "its line stays lit");
     click_on(cx, "tools-close");
     assert!(
         wb.read_with(cx, |t, _| t.tools.panel.is_none()),
         "the x closes it"
     );
+    cx.run_until_parked();
+    assert_eq!(lit(cx), None);
     wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();

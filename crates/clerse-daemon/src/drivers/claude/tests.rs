@@ -99,6 +99,7 @@ fn recorded_init_tools_are_all_in_the_allowlist_and_extras_are_named() {
     assert!(unlisted_tools(tools).is_empty(), "{tools:?}");
     let mut more = tools.clone();
     more.push("mcp__x__y".into());
+    more.push("mcp__clerse__spawn_agent".into()); // ours (ADR 0031)
     assert_eq!(unlisted_tools(&more), ["mcp__x__y"]);
 }
 

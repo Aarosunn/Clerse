@@ -339,10 +339,12 @@ pub struct ThreadWindow {
     pill: bar::PillBar,
     pill_h: bar::PillBar,
     /// Whether the floating top-right plan pill dropdown is expanded (M41).
-    plan_open: bool,
+    pub(crate) plan_open: bool,
     anchors: Anchors,
     /// Streaming windows stick to the bottom until the user scrolls them.
     pub follow_tail: bool,
+    /// What stands in the text box of a window without an editor (a new branch in the hand).
+    pub(crate) draft: Option<SharedString>,
     /// While it follows its tail: a request that waits is shown from its start, even if its end is
     /// out of view then. What is asked has to be seen before it is answered. Until the user scrolls.
     card_first: bool,
@@ -357,6 +359,8 @@ pub struct ThreadWindow {
     list: RefCell<list::ThreadList>,
     /// The item the next draw scrolls to: the list's child it becomes is known only then.
     scroll_to: Cell<Option<usize>>,
+    /// That scroll ended at the tail: the next draw follows it again.
+    at_tail: Cell<bool>,
     /// The decoded picture of an image card, kept while its bytes are the same `Arc`: gpui keys
     /// its image cache by a hash of the bytes, which a rebuild per frame would recompute.
     image: RefCell<Option<Picture>>,
@@ -411,8 +415,10 @@ pub struct ThreadWindow {
     pub perm_reply: Option<Entity<TextInput>>,
     /// Per-item reply metadata (hidden / edited / showing original) parallel to `items` (M25, M26).
     pub reply_meta: Vec<ReplyMeta>,
-    /// Whether this root chat can show its close button (M7: only when 2+ root chats are open).
+    /// Whether this root chat can show its close button (M7: only when 2+ are open).
     pub can_close_chat: bool,
+    /// The tool line whose panel is open.
+    pub(crate) lit_line: Option<usize>,
     /// Where the pictures of its sent messages are made and kept.
     pub(crate) pictures: Option<Entity<crate::chat::pictures::SentPictures>>,
     /// The account it runs on has a Bypass mode for its pill to go to.
@@ -438,13 +444,6 @@ pub struct ThreadWindow {
     revealed: HashMap<RowId, crate::chat::reveal::Shown>,
     /// The reveal's and the mark's clock.
     born: std::time::Instant,
-    /// Tests move this window's clock on by hand (seconds), so a reveal does not depend on how
-    /// fast the run is.
-    #[cfg(test)]
-    pub(crate) clock_skew: f64,
-    /// ... or hold it still at this second, so real time does not move it at all.
-    #[cfg(test)]
-    pub(crate) clock_held: Option<f64>,
     /// The mark at the thread's end (`chat::work`), and the clock's reading this frame.
     work: crate::chat::work::Work,
     now: f64,
@@ -559,7 +558,7 @@ impl ThreadWindow {
         }
     }
     /// The user has scrolled to offset `y`: near the end the window follows its tail from now on.
-    pub(super) fn user_scrolled(&mut self, y: gpui::Pixels) {
+    pub(crate) fn user_scrolled(&mut self, y: gpui::Pixels) {
         let max = self.scroll.max_offset().height;
         self.follow_tail = near_end(y, max, self.follow_slack());
         self.card_first = false;
@@ -572,7 +571,8 @@ impl ThreadWindow {
         let shown = self.follow_tail && self.card_first;
         shown.then(|| items.iter().position(is_card)).flatten()
     }
-    /// Scroll item `i` into view; the window stops following its tail.
+    /// Scroll item `i` into view; the window stops following its tail, unless that is where the
+    /// item is.
     pub fn scroll_to_item(&mut self, i: usize) {
         self.follow_tail = false;
         self.scroll_to.set(Some(i));
@@ -654,6 +654,7 @@ impl ThreadWindow {
             plan_open: false,
             anchors,
             follow_tail,
+            draft: None,
             card_first: true,
             read_to: None,
             laid_out_zoom: 0.,
@@ -661,6 +662,7 @@ impl ThreadWindow {
             window_h: 0.,
             list: Default::default(),
             scroll_to: Cell::new(None),
+            at_tail: Cell::new(false),
             image: Default::default(),
             note: None,
             step_input: None,
@@ -682,6 +684,7 @@ impl ThreadWindow {
             perm_reply: None,
             reply_meta: vec![],
             can_close_chat: false,
+            lit_line: None,
             has_bypass: true,
             branch_from: None,
             pulled: None,
@@ -691,11 +694,7 @@ impl ThreadWindow {
             lit: None,
             reveals: Default::default(),
             revealed: HashMap::new(),
-            born: std::time::Instant::now(),
-            #[cfg(test)]
-            clock_skew: 0.,
-            #[cfg(test)]
-            clock_held: None,
+            born: clerse_theme::motion::now(),
             work: crate::chat::work::Work::Still,
             now: 0.,
         }
@@ -729,10 +728,7 @@ impl ThreadWindow {
 
     /// Seconds on this window's clock (the reveal's and the mark's).
     fn clock(&self) -> f64 {
-        let secs = self.born.elapsed().as_secs_f64();
-        #[cfg(test)]
-        let secs = self.clock_held.unwrap_or(secs) + self.clock_skew;
-        secs
+        clerse_theme::motion::since(self.born).as_secs_f64()
     }
 
     /// Step the reveal of this window's streamed replies to now; true while one is still coming
@@ -807,11 +803,9 @@ impl ThreadWindow {
         let Some(input) = &self.input else {
             return;
         };
-        let new_chat = matches!(
-            &self.win.body,
-            Body::Thread { items, composer: Composer::Full { .. } } if items.is_empty()
-        );
-        let roomy = new_chat.then(|| self.box_glide());
+        let full = matches!(&self.win.body, Body::Thread { composer, .. }
+            if matches!(composer, Composer::Full { .. }));
+        let roomy = (full && asks_first(&self.win)).then(|| self.box_glide());
         input.update(cx, |e, cx| e.set_roomy(roomy, cx));
     }
 
@@ -832,9 +826,9 @@ impl ThreadWindow {
                     this.update(cx, |_, cx| cx.notify()).ok();
                 })
                 .detach();
-                std::time::Instant::now()
+                clerse_theme::motion::now()
             });
-            if at.elapsed() >= wait {
+            if clerse_theme::motion::since(at) >= wait {
                 self.suggest_ghost = None;
             } else {
                 view.suggest = Some(s.clone());
@@ -872,6 +866,11 @@ impl ThreadWindow {
 /// Whether `b` is a thread with no messages yet.
 fn is_empty_thread(b: &Body) -> bool {
     matches!(b, Body::Thread { items, .. } if items.is_empty())
+}
+
+/// Whether `w` shows the first-prompt screen.
+fn asks_first(w: &Win) -> bool {
+    is_empty_thread(&w.body) && w.pane.is_some_and(|k| k.look().asks_first)
 }
 
 /// Whether a scroll view (`offset` is 0 at the top and goes negative, `max` is the furthest it
@@ -1015,11 +1014,12 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         Item::Tool(_)
         | Item::ToolGroup(_)
         | Item::ToolsFolded(_)
+        | Item::Plan(_)
         | Item::PlanNote { .. }
         | Item::Stopped(_)
         | Item::Failed(_)
-        | Item::ShellEnded { .. } => 1,
-        Item::Plan(p) => p.len() + 2,
+        | Item::ShellEnded { .. }
+        | Item::ShellRights { .. } => 1,
         Item::Permission(_) => 4,
         Item::Question { options, .. } => options.len() + 2,
         Item::Output { line, .. } => line.chars().count() / chars_per_line + 1,

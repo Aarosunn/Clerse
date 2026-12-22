@@ -80,7 +80,9 @@ impl Workbench {
         let moving = self.glide.is_some()
             || self.key_pan.active()
             || shown.moving
-            || self.stage_fade.running(now);
+            || self.stage_fade.running(now)
+            // A window that still draws its old thread (`/clear`, a fold).
+            || self.windows.values().any(|w| w.read(cx).in_hold());
         let typing = (self.composer_win).filter(|_| self.input.read(cx).focus.is_focused(window));
         super::super::ui_map::scene(&self.scene, &self.view(), cam, moving, typing);
         let world = canvas(

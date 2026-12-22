@@ -110,12 +110,9 @@ impl Model {
 
     /// Option `i` of the question reply `node` waits with. The last one sends the message.
     pub fn answer_question(&mut self, node: NodeId, i: usize) -> Vec<Call> {
-        let Some(label) = self
-            .open_question(node)
-            .and_then(|q| q.options.into_iter().nth(i))
-        else {
+        if (self.open_question(node)).is_none_or(|q| i >= q.options.len()) {
             return vec![];
-        };
+        }
         if !self.connected {
             self.status = "not connected".into();
             return vec![];
@@ -125,7 +122,7 @@ impl Model {
         picks.push(i);
         let text = (picks.len() == qs.len()).then(|| answer_text(&qs, &picks));
         self.picks = Some((node, picks));
-        self.status = format!("You chose: {}", label.0);
+        self.status.clear();
         text.map_or_else(Vec::new, |t| self.submit_to(node, &t))
     }
 

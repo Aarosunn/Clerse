@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Turns raw recordings of `codex app-server` into dev/fixtures/codex/*.jsonl.
 
-  python3 dev/scripts/tools/codex-fixtures.py <raw-dir>   write the fixtures
+  python3 dev/scripts/tools/codex-fixtures.py <raw-dir>   write the fixtures it has recordings for
   python3 dev/scripts/tools/codex-fixtures.py --check     only check the committed ones
 
-A raw recording has one JSON object per line: {"dir": "send"|"recv"|"note", "msg": ...}, already
-without the account's name, email and ids. This script drops what the driver never reads and what
+A raw recording has one JSON object per line: {"dir": "send"|"recv"|"note", "msg": ...}, without the
+account's name and email. Ids that the recorder left as they were get numbers here, after the highest
+one of the other fixtures. This script drops what the driver never reads and what
 says something about the recording machine or account, then refuses to write if anything that looks
 personal is left. What is dropped is listed in dev/fixtures/codex/README.md.
 """
@@ -19,6 +20,7 @@ NAMES = {  # raw name -> fixture
     "t6-fork": "fork",
     "interrupt-steer": "interrupt-steer",
     "resume-badmodel": "resume-badmodel",
+    "background-terminals": "background-terminals",
 }
 DROP = {  # methods the driver ignores and that echo the account, its config or moderation data
     "account/updated", "config/read", "mcpServer/startupStatus/updated", "remoteControl/status/changed",
@@ -31,6 +33,12 @@ DROP_KEYS = {  # inside messages we keep: account state, content hashes, OpenAI'
 }
 PROJECT = "/tmp/clerse-fixture"
 RAW_PROJECT = re.compile(r"/home/user/[\w./-]*?/tmp/CAP\b")
+PROBE_FOLDER = re.compile(r"/tmp/clerse-probe-\w+")
+PROBE_TAG = re.compile(r"(?<=: )(ends|stop|left|gone)[0-9a-f]{8}\b")  # by it the recorder found its commands
+HOME = re.compile(r"/(?:home|Users)/[\w.-]+")
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+RAW_ID = re.compile(rf"(?!0{{8}}-0000-)\b{UUID}\b|(?<=\bmsg_)(?!0{{6}})[0-9a-f]{{16,}}\b")
+NUMBER = re.compile(r"\b0{8}-0000-0000-0000-(\d{12})\b|\b[a-z]+_(0{6}\d{6})\b")
 
 BAD = {
     "email": re.compile(r"[\w.+-]+@[\w-]+\.\w+"),
@@ -49,8 +57,27 @@ def clean(value):
         return [clean(v) for v in value]
     if isinstance(value, str):
         value = RAW_PROJECT.sub(PROJECT, value)
+        value = PROBE_FOLDER.sub(f"{PROJECT}/repo", value)
+        value = HOME.sub("/home/user", PROBE_TAG.sub(r"\1", value))
         return re.sub(r"index [0-9a-f]{40}\.\.[0-9a-f]{40}", "index 0000000..0000000", value)
     return value
+
+
+def number_ids(raw, last):
+    """`raw` with a number for each real id, from `last` + 1 on: the same id is the same number."""
+    numbers = {}
+
+    def number(m):
+        n = numbers.setdefault(m.group(0), last + 1 + len(numbers))
+        return f"00000000-0000-0000-0000-{n:012}" if "-" in m.group(0) else f"{n:012}"
+
+    return RAW_ID.sub(number, raw)
+
+
+def last_number(but):
+    """The highest one in the fixtures that are not named in `but`."""
+    texts = [p.read_text() for p in OUT.glob("*.jsonl") if p.name not in but]
+    return max((int(a or b) for t in texts for a, b in NUMBER.findall(t)), default=0)
 
 
 def convert(raw):
@@ -84,7 +111,15 @@ def main():
         texts = {p.name: p.read_text() for p in sorted(OUT.rglob("*")) if p.is_file()}
     else:
         raw = pathlib.Path(sys.argv[1])
-        texts = {f"{new}.jsonl": convert((raw / f"{old}.jsonl").read_text()) for old, new in NAMES.items()}
+        raws = {f"{new}.jsonl": raw / f"{old}.jsonl" for old, new in NAMES.items()}
+        raws = {name: path.read_text() for name, path in raws.items() if path.is_file()}
+        if not raws:
+            sys.exit(f"no recording in {raw}: {', '.join(NAMES)}")
+        last, texts = last_number(raws), {}
+        for name, text in raws.items():
+            text = number_ids(text, last)
+            last = max([last] + [int(a or b) for a, b in NUMBER.findall(text)])
+            texts[name] = convert(text)
     bad = [f"{name}: {f}" for name, text in texts.items() for f in findings(text)]
     if bad:
         sys.exit("\n".join(bad))

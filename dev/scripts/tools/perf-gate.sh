@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fails when drawing costs more work than before. Runs the six scenarios of perf.sh, and one with
+# Fails when drawing costs more work than before. Runs the six scenarios of perf.sh, and two with
 # motion on, for a fixed number of frames in the debug test build
 # (crates/clerse-ui/src/app/workbench/tests/work.rs) and compares counts (views rendered, element
 # layouts, text shapes, glyph pictures, primitives, allocations), not times: a loaded machine gives the same answer
@@ -41,7 +41,7 @@ export CLERSE_WORK_COUNTS=$work
 cd "$root"
 tests=(cargo nextest run -p clerse-ui --run-ignored only)
 in_work='test(/^app::workbench::tests::work::/)'
-moving='test(/::working$/)'
+moving='test(/::(working|waiting)$/)'
 $cap_build "${tests[@]}" -E "$in_work" --no-run -j 6 >"$work/log" 2>&1 || { cat "$work/log"; exit 1; }
 count() { # motion on (0) or off (1), then which tests
   ${cap_run:+$cap_run "perf-gate-$$" 120} env CLERSE_NO_MOTION="$1" "${tests[@]}" -E "$2" \
@@ -56,8 +56,8 @@ from pathlib import Path
 
 work, baseline, update = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 now = {f.stem: json.loads(f.read_text()) for f in sorted(work.glob("*.json"))}
-if len(now) != 7:
-    sys.exit(f"PERF counted {len(now)} scenarios instead of 7: {', '.join(now)}")
+if len(now) != 8:
+    sys.exit(f"PERF counted {len(now)} scenarios instead of 8: {', '.join(now)}")
 if update:
     baseline.write_text(json.dumps(now, indent=2) + "\n")
     print(f"PERF baseline written: {baseline}")

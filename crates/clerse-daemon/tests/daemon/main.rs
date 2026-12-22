@@ -3,6 +3,7 @@
 //! One test target, so the harness compiles once; a new test goes in the file of its topic.
 
 mod accounts;
+mod agent_tools;
 mod agents;
 mod attachments;
 mod btw;
@@ -15,6 +16,7 @@ mod plan;
 mod resend;
 mod sessions;
 mod shells;
+mod spawned;
 mod startup;
 mod turns;
 mod usage;

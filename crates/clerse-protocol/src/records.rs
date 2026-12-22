@@ -422,6 +422,9 @@ pub struct AttachmentRef {
     pub media_type: Option<String>,
     /// Decoded bytes (images) or UTF-8 bytes (text).
     pub size: u64,
+    /// The View it is a copy of: one linked to the chat, which the daemon added.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_id: Option<ViewId>,
 }
 
 /// `attachment.get` result: the ref's fields plus `data`, encoded as in [`AttachmentInput`].
@@ -1434,10 +1437,16 @@ pub struct Agent {
     /// The CLI's kind of agent (`"general-purpose"`, `"Explore"`), when it says one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_type: Option<String>,
-    /// The model that answers; the one asked for until its first line. No CLI reports the effort
-    /// of its own agents.
+    /// The model that answers; the one asked for until its first line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The account it runs on, when the daemon runs it (`spawn_agent`, ADR 0031); absent, it runs
+    /// inside the CLI of the reply that started it, on that one's account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<AccountId>,
+    /// The effort it was started with, if one was asked for. No CLI reports that of its own agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     pub status: AgentStatus,
     /// Why it cannot go on by itself, while it runs; absent when it can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1471,7 +1480,8 @@ pub enum ShellStatus {
     Failed,
     /// Ended from outside: by the user, or with the process it ran in.
     Stopped,
-    /// A value this build does not know (a newer daemon).
+    /// It is over, and its CLI did not say how. Also a value this build does not know (a newer
+    /// daemon).
     #[serde(other)]
     Unknown,
 }

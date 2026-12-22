@@ -627,7 +627,12 @@ impl Model {
 
     /// Window `head`'s stored permission mode (`auto` until the daemon says otherwise).
     pub fn permission_mode(&self, head: NodeId) -> clerse_protocol::PermissionMode {
-        self.modes.get(&head).copied().unwrap_or_default()
+        self.known_mode(head).unwrap_or_default()
+    }
+
+    /// That mode, once the daemon has said it.
+    pub fn known_mode(&self, head: NodeId) -> Option<clerse_protocol::PermissionMode> {
+        self.modes.get(&head).copied()
     }
 
     /// Window `head` is now in `epoch` (`chat.clear` answer or `chat_cleared`): its head node

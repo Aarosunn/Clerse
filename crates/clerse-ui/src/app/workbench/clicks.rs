@@ -268,6 +268,7 @@ impl Workbench {
                 if let Some(n) = last.and_then(|c| l.node_of_item.get(&c).copied()) {
                     l.model.select(Some(n));
                     l.dirty = true;
+                    self.clicked = true;
                     cx.notify();
                 }
             }
@@ -282,8 +283,8 @@ impl Workbench {
     }
 
     /// Window `w` follows its tail again: the selection followed a turn that just started onto
-    /// its reply. Stopped, as for any turn, by the user scrolling the window or by the next
-    /// `scroll_to` (j/k, a click on a message).
+    /// its reply. Stopped, as for any turn, by the user scrolling the window or by a `scroll_to`
+    /// (j/k, a jump) that leaves its end.
     pub(crate) fn follow_tail(&mut self, w: WinId, cx: &mut Context<Self>) {
         if let Some(e) = self.windows.get(&w) {
             e.update(cx, |t, _| t.follow_tail = true);
@@ -613,6 +614,9 @@ impl Workbench {
         if let ToolClick::TellShell(id) = c {
             return self.tell_shell(id, cx);
         }
+        if let ToolClick::StopShell(id) = c {
+            return self.stop_shell(id, cx);
+        }
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -637,6 +641,11 @@ impl Workbench {
             }
             return cx.notify();
         }
+        if c == ToolClick::DismissPlan {
+            l.ui.plan_hidden.insert(node);
+            l.dirty = true;
+            return cx.notify();
+        }
         if c == ToolClick::Plan {
             if crate::viewer::plan_pinned(&l.model, node) {
                 let (calls, view) = crate::viewer::open_progress(&l.model, node);
@@ -651,21 +660,13 @@ impl Workbench {
                 }
                 return cx.notify();
             }
-            let restored = l.ui.plan_hidden.remove(&node);
-            if !restored {
-                l.ui.plan_hidden.insert(node);
-            }
+            l.ui.plan_hidden.remove(&node);
             l.dirty = true;
-            // The card is much taller than its note: bring it into view (F verify4 05: it sat
-            // half under the composer). It takes a note line's item index, or comes right after
-            // the reply whose words the note followed; the scroll applies at the next layout.
-            if restored {
-                let inline = self.scene.windows.iter().any(|w| {
-                    w.id == win
-                        && matches!(&w.body, Body::Thread { items, .. }
-                            if matches!(items.get(item), Some(Item::Assistant { .. })))
+            if let Some(w) = self.windows.get(&win) {
+                w.update(cx, |w, cx| {
+                    w.plan_open = true;
+                    cx.notify();
                 });
-                self.scroll_to(win, item + usize::from(inline), cx);
             }
             return cx.notify();
         }

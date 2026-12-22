@@ -214,6 +214,7 @@ fn selected_body() -> Div {
         .child(div().mx(u(-5.)).child(Composer::full(
             text(TYPE_BODY, TEXT_PLACEHOLDER).child("Reply, or press / for commands"),
             FullComposer {
+                fill: WINDOW,
                 quiet: false,
                 busy: false,
                 status: None,
@@ -375,7 +376,7 @@ fn canvas_page() -> impl IntoElement {
                     .into_any_element(),
                 tool_row_warned(
                     TYPE_TOOL_LINE,
-                    true,
+                    Some(TEXT_HINT),
                     ["Edit", "views/input.rs", "+2 \u{2212}4"],
                     None,
                     ToolMark::Done,
@@ -384,7 +385,7 @@ fn canvas_page() -> impl IntoElement {
                 .into_any_element(),
                 tool_row_warned(
                     TYPE_TOOL_LINE,
-                    true,
+                    Some(ACCENT_TEXT),
                     ["Edited 2 files", "", "+24 \u{2212}8"],
                     None,
                     ToolMark::Done,

@@ -846,9 +846,7 @@ fn plan_card_hides_to_note_while_the_progress_card_is_pinned_and_returns_when_cl
     let has_card = |m: &Model| {
         let d = crate::derive::derive(m, &crate::derive::UiState::default(), 0);
         d.scene.windows.iter().any(|w| match &w.body {
-            Body::Thread { items, .. } => items
-                .iter()
-                .any(|i| matches!(i, crate::canvas::scene::Item::Plan(_))),
+            Body::Thread { items, .. } => items.iter().any(|i| i.plan_card().is_some()),
             _ => false,
         })
     };
