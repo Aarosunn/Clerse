@@ -13,7 +13,7 @@ use super::command::Launch;
 use super::connection::{AskNumber, Connection, Error, SessionEnd};
 use super::session::Session as Conversation;
 use super::shared::NAME;
-use super::translate::{self, AskKind, Event, FailureKind, InputQuestion};
+use super::translate::{self, AskKind, Event, Failure, FailureKind, InputQuestion};
 use super::wire::{
     ASK_MODE, Access, Answer, Input, Open, SessionOptions, Settings, is_session_gone, is_signed_out,
 };
@@ -115,6 +115,10 @@ pub(crate) struct AcpSession {
     asks: HashMap<AskId, Asked>,
     /// How many rows about its mode it has made: each has an id of its own.
     mode_rows: usize,
+    /// The turn has something that only a model does: tokens, a thought, a tool, a question.
+    worked: bool,
+    /// Its message is one of agy's own commands, or looks like one.
+    is_command: bool,
     /// The last message of the turn so far.
     said: String,
     /// Where a later message can go on.
@@ -173,6 +177,8 @@ impl AcpSession {
             deaf: false,
             asks: HashMap::new(),
             mode_rows: 0,
+            worked: false,
+            is_command: false,
             said: String::new(),
             resume_at: None,
             ready: VecDeque::new(),
@@ -433,6 +439,10 @@ impl AcpSession {
 
     /// Tells the daemon what agy did.
     fn tell(&mut self, event: Event) {
+        self.worked |= matches!(
+            event,
+            Event::Thinking(_) | Event::ToolStart(_) | Event::Ask(_) | Event::Plan(_)
+        );
         let event = match event {
             Event::TurnStart { .. } => return self.started(),
             // A late word of the turn before: the next one is on its way, and nothing else runs.
@@ -496,6 +506,7 @@ impl AcpSession {
                 return;
             }
             Event::TurnEnd { end, tokens, .. } => {
+                self.worked |= tokens.is_some();
                 return self.turn_end(end, tokens.map(usage).unwrap_or_default());
             }
             // Not shown (capabilities: no plan, no commands), or nothing that agy says.
@@ -552,6 +563,15 @@ impl AcpSession {
         let at = (self.resume_at.take()).unwrap_or_else(|| AT_THE_END.into());
         let mut text = std::mem::take(&mut self.said);
         let end = match end {
+            translate::TurnEnd::Completed if self.nobody_answered() => {
+                translate::TurnEnd::Failed(Failure {
+                    kind: FailureKind::Other,
+                    message: text.trim().into(),
+                })
+            }
+            end => end,
+        };
+        let end = match end {
             translate::TurnEnd::Completed => {
                 self.ready.push_back(DriverEvent::ResumeAt(at));
                 End::Completed
@@ -571,6 +591,14 @@ impl AcpSession {
             }
         };
         self.turn_over(end, text, usage);
+    }
+
+    /// Was the turn that ends no model's answer? Recorded: with the quota used up agy says so in a
+    /// message like any other, and ends the turn as if it were complete. Not judged by the words: a turn
+    /// that a model has answered has its tokens counted. One of agy's own commands (`/usage`) can end
+    /// without a model too and be right, so after one what agy said stays a reply, whatever it is.
+    fn nobody_answered(&self) -> bool {
+        self.connection.agent().counts_turns && !self.worked && !self.is_command
     }
 
     /// Tells agy the answer to an ask. It waits until it hears something: if it cannot take a yes,
@@ -673,7 +701,9 @@ impl Session for AcpSession {
             setup.effort.clone().or(effort),
         );
         let (connection, session) = (self.connection.clone(), self.session_id.clone());
-        let (now, input) = (self.settings.clone(), [Input::Text(text(prompt))]);
+        let text = text(prompt);
+        (self.worked, self.is_command) = (false, text.starts_with('/'));
+        let (now, input) = (self.settings.clone(), [Input::Text(text)]);
         self.work.spawn(async move {
             let sent = async {
                 let now = connection.configure(&session, now, &options).await?;
