@@ -619,3 +619,33 @@ fn a_request_with_only_its_tool_is_named_once() {
     key(&mut st, &l, "n");
     assert_eq!(st.toast_text(), Some("Denied: Bash · u undoes"));
 }
+
+#[test]
+fn an_ask_of_several_files_names_each_and_what_else_it_covers() {
+    let mut l = asks();
+    let mut r = req("f", 1, 2, "Edit", json!({}));
+    r.deadline_ms = NOW + 1_000;
+    r.driver = clerse_protocol::Driver::Codex;
+    r.files = ["/w/a.rs", "/w/b.rs"]
+        .map(|path| FilePatch {
+            path: path.into(),
+            ..Default::default()
+        })
+        .to_vec();
+    r.details = vec!["opens /srv for writing".into()];
+    r.allow = clerse_protocol::Allow::Once;
+    l.pending = vec![r];
+    let st = opened(&l);
+    let w = waiting_of(&l, &st);
+    assert_eq!(w.rows[0].text, "2 files: /w/a.rs, /w/b.rs");
+    let (_, o) = open_row(&w);
+    let lines: Vec<String> = (o.code.lines.iter())
+        .map(|l| l.iter().map(|t| t.text.as_str()).collect())
+        .collect();
+    assert_eq!(lines, ["/w/a.rs", "/w/b.rs"]);
+    assert_eq!(o.details, ["opens /srv for writing"]);
+    assert_eq!(o.agent, "Codex");
+    // No "always" where the request takes none.
+    let keys: String = o.buttons.iter().map(|b| b.key.as_str()).collect();
+    assert_eq!(keys, "ynN↵");
+}

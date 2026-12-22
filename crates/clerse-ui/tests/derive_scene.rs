@@ -658,6 +658,8 @@ fn request(id: &str, project: i64, node: NodeId, tool: &str, input: Value) -> Pe
         input,
         description: None,
         decision_reason: None,
+        files: vec![],
+        details: vec![],
         requested_at: None,
         deadline_ms: NOW + 41_000,
         tool_use_id: None,
@@ -2456,4 +2458,85 @@ fn live_events_place_a_tool_call_among_the_words() {
     let d = run(&m, &UiState::default());
     let got: Vec<_> = items(&d, 1)[3..].iter().map(said).collect();
     assert_eq!(got, ["First.", "[$]", "Done."]);
+}
+
+fn edits(
+    path: &str,
+    change: clerse_protocol::FileChange,
+    added: usize,
+) -> clerse_protocol::FilePatch {
+    clerse_protocol::FilePatch {
+        path: path.into(),
+        change,
+        hunks: vec![clerse_protocol::PatchHunk {
+            old_start: 1,
+            new_start: 1,
+            lines: (0..added).map(|i| format!("+{i}")).collect(),
+        }],
+    }
+}
+
+fn ask_card(req: PermissionRequest) -> clerse_ui::canvas::scene::PermissionCard {
+    let mut m = model(chain());
+    m.apply(Event::ControlRequest(req));
+    let d = run(&m, &UiState::default());
+    let Some(Item::Permission(card)) = items(&d, 1).last() else {
+        panic!("no card")
+    };
+    card.clone()
+}
+
+/// What the user is shown is what is approved: a file past the preview's room is still named, with
+/// how much of it is not shown.
+#[test]
+fn every_file_of_an_edit_ask_is_named() {
+    use clerse_protocol::FileChange::{Added, Deleted, Edited};
+    let mut req = request("r1", 1, 4, "Edit", json!({}));
+    req.driver = clerse_protocol::Driver::Codex;
+    req.tool_name = "edits outside this folder".into();
+    req.files = vec![
+        edits("a.rs", Edited, 7),
+        edits("/x/b.rs", Added, 5),
+        edits("c.rs", Deleted, 0),
+        edits("d\u{202e}sr.rs\n", Edited, 3),
+    ];
+    let card = ask_card(req);
+    assert_eq!(
+        (card.title.as_str(), card.command.as_str()),
+        ("Codex wants to edit", "4 files")
+    );
+    let files: Vec<_> = (card.files.iter())
+        .map(|f| (f.path.as_str(), f.change, f.added, f.rows.len(), f.more))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("a.rs", None, 7, 7, 0),
+            ("/x/b.rs", Some("new"), 5, 2, 3),
+            ("c.rs", Some("deleted"), 0, 0, 0),
+            ("d\u{fffd}sr.rs\u{fffd}", None, 3, 0, 3),
+        ]
+    );
+    assert!(card.preview.is_empty());
+    // The rule is named by what it covers, never "edits".
+    let always = card.options.iter().find(|o| o.key == "a").unwrap();
+    assert_eq!(always.label, "always allow edits outside this folder");
+}
+
+/// Claude's input says what its card shows: same words, nothing added.
+#[test]
+fn a_claude_card_is_unchanged() {
+    let input = json!({"file_path": "a.rs", "old_string": "x", "new_string": "y"});
+    let card = ask_card(request("r1", 1, 4, "Edit", input));
+    assert_eq!(
+        (card.title.as_str(), card.command.as_str()),
+        ("Claude wants to edit", "a.rs")
+    );
+    assert_eq!((card.preview.len(), card.preview_more), (2, 0));
+    assert!(card.files.is_empty() && card.details.is_empty());
+    let labels: Vec<_> = card.options.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["allow once", "always allow edits", "reject", "defer"]
+    );
 }

@@ -719,17 +719,21 @@ impl Workbench {
 
     /// Open the inline deny-reason box inside the front Bash permission card (M36).
     pub(crate) fn start_perm_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((win, request_id)) = self.live_ref().and_then(|l| {
+        let Some((win, request_id, who)) = self.live_ref().and_then(|l| {
             let req = l.model.front()?;
             if req.kind != clerse_protocol::ToolKind::Command {
                 return None;
             }
             let win = l.win_of_node.get(&req.node_id).copied()?;
-            Some((win, req.request_id.clone()))
+            Some((
+                win,
+                req.request_id.clone(),
+                crate::derive::agent_name(req.driver),
+            ))
         }) else {
             return;
         };
-        let input = cx.new(|cx| TextInput::new("Tell Claude why", window, cx));
+        let input = cx.new(|cx| TextInput::new(&format!("Tell {who} why"), window, cx));
         let focus = input.read(cx).focus.clone();
         let _sub = cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
             t.submit_perm_reply(e.0.clone(), w, cx);
