@@ -637,10 +637,10 @@ mod tests {
         list.insert(0, crate::fixtures::account(9, "Other"));
         c.set_accounts(&list);
         assert_eq!(at(&c), (2, Mod(3)));
-        // The account shown is gone: the chat's own.
+        // The account shown is gone: the chat's own, on the same model.
         list.remove(2);
         c.set_accounts(&list);
-        assert_eq!(at(&c), (1, Mod(0)));
+        assert_eq!(at(&c), (1, Mod(2)));
         c.set_accounts(&[]);
         assert_eq!(c.open, None);
         // With no account there is nothing to pick from.

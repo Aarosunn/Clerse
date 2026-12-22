@@ -4,6 +4,7 @@ use clerse_protocol::{AttachmentKind, AttachmentRef, ErrorCode, Node, RpcError};
 
 /// `n`, sent with picture `id`.
 fn with_picture(mut n: Node, id: i64) -> Node {
+    n.content.text = "What is this?".into();
     n.content.attachments = vec![AttachmentRef {
         id,
         kind: AttachmentKind::Image,

@@ -11,7 +11,7 @@ use clerse_protocol::{AttachmentId, AttachmentKind, AttachmentRef, Call};
 use clerse_theme::Icon;
 use clerse_theme::components as ui;
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, EntityId, RenderImage, Task, WeakEntity, Window};
+use gpui::{App, Context, Entity, EntityId, EventEmitter, RenderImage, Task, WeakEntity, Window};
 
 use super::attach;
 use super::thumbs::AT_ONCE;
@@ -59,6 +59,12 @@ impl Hold {
     }
 }
 
+/// A row now shows a picture that is not here: the workbench asks for it (`sync_pictures`). An
+/// event, because rows are made during a draw, and gpui tells no observer of a notify made then.
+pub(crate) struct Wanted;
+
+impl EventEmitter<Wanted> for SentPictures {}
+
 impl SentPictures {
     /// The picture, once made, and its size, once known.
     fn get(&self, id: AttachmentId) -> (Option<Arc<RenderImage>>, Option<(f32, f32)>) {
@@ -71,8 +77,7 @@ impl SentPictures {
 
     fn hold(&mut self, id: AttachmentId, by: WeakEntity<Hold>, cx: &mut Context<Self>) {
         let sent = self.list.entry(id).or_insert_with(|| {
-            // The workbench asks for it (`sync_pictures`).
-            cx.notify();
+            cx.emit(Wanted);
             Sent {
                 holds: vec![],
                 state: State::Wanted,

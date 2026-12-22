@@ -472,8 +472,10 @@ impl Workbench {
         })
         .detach();
         let pictures = cx.new(|_| crate::chat::pictures::SentPictures::default());
-        cx.observe(&pictures, |t, _, cx| t.sync_pictures(cx))
-            .detach();
+        cx.subscribe(&pictures, |t, _, _: &crate::chat::pictures::Wanted, cx| {
+            t.sync_pictures(cx)
+        })
+        .detach();
         // Derive on notify, before the frame: a derive inside `render` notifies the cached
         // window views mid-draw, which gpui marks but schedules no frame for, so a turn's end
         // stayed unpainted until the next input. Notifies made during a draw do not reach
