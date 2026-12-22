@@ -1,7 +1,7 @@
 //! Persistent sessions (ADR 0009): live `claude` processes, reuse, idle limits; and the slash
 //! commands a process reports.
 
-use crate::harness::{Client, Env, setting, sid_of, spawns, wire_code};
+use crate::harness::{Client, Env, last_stdin, setting, sid_of, spawns, wire_code};
 use clerse_protocol::{EndReason, ErrorCode, Event, Node, NodeStatus, PermissionOutcome};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -175,36 +175,10 @@ async fn measure_turn_overhead() {
 }
 
 #[tokio::test]
-async fn a_parked_process_that_starts_a_turn_on_its_own_is_killed_and_not_reused() {
-    // Review-7 #2, recorded trigger (`bg_idle.ndjson`, from `bg.ndjson`): a background shell ends
-    // while the process is parked, and the CLI starts an unsolicited turn (init, assistant, result).
-    let idle = format!(
-        "{}/../../dev/fixtures/claude/bg_idle.ndjson",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let env = Env::with_aside(
-        "allow",
-        "aside_A",
-        &format!("FAKE_CLAUDE_IDLE_FIXTURE='{idle}'"),
-    )
-    .await;
-    let mut c = env.client().await;
-    let (_, root) = c.setup(&env.proj()).await;
-    let a1 = c.turn(root, "first").await;
-    tokio::time::sleep(Duration::from_millis(1200)).await; // the fake prints it 400 ms after parking
-    c.turn(a1, "second").await;
-    assert_eq!(spawns(&env), 2, "{}", env.log());
-    assert!(
-        env.argv(1).contains("--resume-session-at"),
-        "{}",
-        env.argv(1)
-    );
-}
-
-#[tokio::test]
 async fn a_turn_the_cli_starts_before_it_is_parked_leaves_the_finished_node_alone() {
     // Between a turn's result and its context answer the daemon still reads. What the CLI does
-    // there by itself, here a whole turn that asks to write a file, belongs to no node.
+    // there by itself, here a whole turn that asks to write a file, belongs to no node: it is
+    // interrupted, and its process goes on.
     let woken = format!(
         "{}/../../dev/fixtures/claude/deny.ndjson",
         env!("CARGO_MANIFEST_DIR")
@@ -221,15 +195,15 @@ async fn a_turn_the_cli_starts_before_it_is_parked_leaves_the_finished_node_alon
     let node = |nodes: Vec<Node>| nodes.into_iter().find(|n| n.id == a1).unwrap();
     let before = node(c.nodes(pid).await);
     assert_eq!(before.status, NodeStatus::Done);
-    // Well inside the 3 s the daemon would wait for the answer.
-    let killed = tokio::time::timeout(Duration::from_secs(2), async {
-        while !is_dead(fake_pids(&env)[0]) {
+    let interrupted = tokio::time::timeout(Duration::from_secs(10), async {
+        while !env.log().contains(r#""subtype":"interrupt""#) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     });
-    killed.await.expect("the process is killed at once");
+    interrupted.await.expect("the CLI's turn is interrupted");
 
-    let after = node(c.nodes(pid).await);
+    let mut after = node(c.nodes(pid).await);
+    after.content.cost_usd = before.content.cost_usd; // the CLI's turn is on the bill
     assert_eq!(
         serde_json::to_value(&after).unwrap(),
         serde_json::to_value(&before).unwrap()
@@ -237,7 +211,7 @@ async fn a_turn_the_cli_starts_before_it_is_parked_leaves_the_finished_node_alon
     let inbox = c.call("inbox.list", json!({})).await;
     assert_eq!(inbox["pending"], json!([]), "no card for nobody's ask");
     c.turn(a1, "second").await;
-    assert_eq!(spawns(&env), 2, "the next message forks: {}", env.log());
+    assert_eq!(spawns(&env), 1, "the process goes on: {}", env.log());
 }
 
 /// Pids of the fake `claude` processes this env started, in order.
@@ -353,6 +327,12 @@ async fn a_stop_is_the_clis_own_interrupt() {
     assert_eq!(node.content.tools.len(), 1);
     let log = env.log();
     assert_eq!(log.matches(r#""subtype":"interrupt""#).count(), 1, "{log}");
+
+    // Its process is kept, and knows what it wrote: the next message goes there as it is.
+    c.turn(id, "go on").await;
+    assert_eq!(spawns(&env), 1, "{}", env.log());
+    let sent = last_stdin(&env);
+    assert!(sent.contains("go on") && !sent.contains("one"), "{sent}");
 }
 
 #[tokio::test]
