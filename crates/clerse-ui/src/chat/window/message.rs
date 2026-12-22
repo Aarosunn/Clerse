@@ -507,7 +507,6 @@ impl ThreadWindow {
             .flex_none()
             .flex()
             .items_start()
-            // Padding, not margin: the list measures each row by its bounds.
             .when(
                 after_reply
                     && matches!(

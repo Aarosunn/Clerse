@@ -356,6 +356,8 @@ pub struct ThreadWindow {
     read_to: Option<u64>,
     /// The scale (screen px per design px) and the app window's height at this draw.
     laid_out_zoom: f32,
+    /// Device pixels per px at this draw.
+    scale_factor: f32,
     /// No zoom is under way in this frame.
     zoom_rests: bool,
     window_h: f32,
@@ -663,6 +665,7 @@ impl ThreadWindow {
             card_first: true,
             read_to: None,
             laid_out_zoom: 0.,
+            scale_factor: 1.,
             zoom_rests: true,
             window_h: 0.,
             list: Default::default(),

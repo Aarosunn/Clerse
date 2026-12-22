@@ -64,8 +64,11 @@ pub(super) struct ThreadList {
     blocks_found: BlocksFound,
     /// How much taller the blanks above the view in a long reply are than in the last frame.
     blocks_moved: f32,
-    /// The part of a px that the list has yet to scroll by to keep what shows in place.
-    moved_rest: f32,
+    /// How much lower than its padding the list starts, less than a device pixel: when messages above
+    /// the view turn out taller, it scrolls by whole device pixels to keep what shows in place, and
+    /// this takes up the rest. So what shows stands as far between two pixels as before, and none of
+    /// its lines moves against the next.
+    lead: f32,
     /// The long reply whose blocks had their turn in the last frame ([`ThreadList::rest`]).
     turn: Option<RowId>,
 }
@@ -262,7 +265,9 @@ fn measure_beside(
             let room = px(MEASURE_ROOM * basis.scale);
             for (key, el) in batch {
                 let mut row = (div().w(w).pt(room).flex().flex_col().child(el)).into_any_element();
-                let h = row.layout_as_root(space, window, cx).height - room;
+                let layout = row.request_layout(window, cx);
+                window.compute_layout(layout, space, cx);
+                let h = window.exact_layout_size(layout).height - room;
                 found.borrow_mut().push((basis, key, h.into()));
             }
             redraw(window, cx);
@@ -330,8 +335,9 @@ impl ThreadWindow {
         reading_column(self.body_width(), self.expanded.is_some())
     }
 
-    /// The scroll container holding `children`, with the Body clamp probe outside it.
-    pub(super) fn scroll_area(&self, children: Vec<AnyElement>, big: bool) -> gpui::Div {
+    /// The scroll container holding `children`, `lead` px lower than its padding, with the Body clamp
+    /// probe outside it.
+    fn scroll_area(&self, children: Vec<AnyElement>, big: bool, lead: f32) -> gpui::Div {
         let id = self.win.id;
         let pads = self.list_pads(big);
         let list = div()
@@ -345,7 +351,7 @@ impl ThreadWindow {
             .pl(u(pads.left))
             .pr(u(pads.right))
             // No bottom padding: the end mark's row holds the room under the last message.
-            .pt(u(pads.top));
+            .pt(px(pads.top * self.laid_out_zoom + lead));
         div()
             .relative()
             .child(probe(&self.anchors, Anchor::Body(id)))
@@ -372,8 +378,8 @@ impl ThreadWindow {
 
         let pads = self.list_pads(big);
         let laid_out = f32::from(self.scroll.bounds().size.height);
-        let frame = Frame {
-            pad_top: pads.top * k,
+        let mut frame = Frame {
+            pad_top: pads.top * k + list.lead,
             // The mark after the last message is part of the space below it.
             pad_bottom: (pads.bottom + pads.gap + pads.mark) * k,
             gap: pads.gap * k,
@@ -386,12 +392,9 @@ impl ThreadWindow {
         let mut from = self.scroll.offset();
         let moved =
             list.heights.shift(frame, from.y.into()) + std::mem::take(&mut list.blocks_moved);
-        // By whole px, so that no edge gets soft; the rest is made up for with the next ones.
-        let by = (moved + list.moved_rest).round();
-        list.moved_rest = match self.follow_tail {
-            true => 0.,
-            false => moved + list.moved_rest - by,
-        };
+        let by = ((moved - list.lead) * self.scale_factor).round() / self.scale_factor;
+        list.lead += by - moved;
+        frame.pad_top = pads.top * k + list.lead;
         if by != 0. && !self.follow_tail {
             from.y -= px(by);
             self.scroll.set_offset(from);
@@ -481,6 +484,7 @@ impl ThreadWindow {
                 )
                 .into_any_element(),
         );
+        let lead = list.lead;
         list.basis = Some(basis);
         let beside = (!plan.measure.is_empty()).then(|| {
             let batch = (plan.measure.iter())
@@ -502,7 +506,7 @@ impl ThreadWindow {
                 .size_0()
         });
         let recheck = blanks.then(|| redraw_after_jump(self.scroll.clone(), px(at), px(margin)));
-        self.scroll_area(rows, big)
+        self.scroll_area(rows, big, lead)
             .children(beside)
             .children(more)
             .children(recheck)
