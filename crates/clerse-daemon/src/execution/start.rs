@@ -70,14 +70,17 @@ pub(crate) fn not_hidden(app: &App, id: NodeId) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// `global/max_concurrent_turns`: 1-8, default 2 (the quota guard, ADR 0008).
+/// The most `global/max_concurrent_turns` can be set to.
+pub(crate) const MAX_TURNS: u64 = 12;
+
+/// `global/max_concurrent_turns`: 1 to [`MAX_TURNS`], default 2 (the quota guard, ADR 0008).
 fn max_turns(app: &App) -> usize {
     app.store
         .get_setting("global", "max_concurrent_turns")
         .ok()
         .flatten()
         .and_then(|v| v.as_u64())
-        .map_or(2, |n| n.clamp(1, 8) as usize)
+        .map_or(2, |n| n.clamp(1, MAX_TURNS) as usize)
 }
 
 pub(crate) fn check_prompt(prompt: &str) -> Result<(), RpcError> {

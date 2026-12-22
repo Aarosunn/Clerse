@@ -14,7 +14,7 @@ pub struct EnvRules {
 
 impl EnvRules {
     pub fn apply(&self, cmd: &mut Command, inherited: impl Iterator<Item = OsString>) {
-        crate::drivers::claude::scrub_inherited_env(cmd);
+        crate::drivers::process::scrub_inherited_env(cmd);
         for key in inherited {
             let name = key.to_string_lossy();
             if self.prefixes.iter().any(|p| name.starts_with(p))

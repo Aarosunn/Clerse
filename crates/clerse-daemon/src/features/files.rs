@@ -6,7 +6,7 @@
 //! by both entry count and wall-clock time so large directories cannot stall the daemon.
 
 use crate::App;
-use crate::drivers::claude::{bad_request, internal, not_found};
+use crate::errors::{bad_request, internal, not_found};
 use clerse_protocol::{ProjectFiles, ProjectId, RpcError};
 use ignore::WalkBuilder;
 use std::collections::HashMap;

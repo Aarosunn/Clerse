@@ -7,9 +7,13 @@ use super::process::Live;
 use super::translate::{Out, Translator};
 use crate::control::permissions::Verdict;
 use crate::drivers::event::{AskId, DriverEvent};
-use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup};
+use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop};
 use clerse_protocol::EndReason;
+use std::time::Duration;
 use tokio::sync::mpsc::error::TryRecvError;
+
+/// How long an interrupted turn may take to end: recorded 0.01 to 0.03 s, on a machine at rest.
+const STOP_LIMIT: Duration = Duration::from_secs(3);
 
 pub(crate) struct ClaudeSession {
     live: Live,
@@ -18,6 +22,8 @@ pub(crate) struct ClaudeSession {
     out: Out,
     /// It has had a message.
     used: bool,
+    /// How many turns were interrupted.
+    interrupts: u64,
     killed: bool,
     /// Set once the process is reaped.
     gone: Option<Gone>,
@@ -49,6 +55,7 @@ impl ClaudeSession {
             translator: Translator::new(matches!(setup.purpose, Purpose::Chat { .. })),
             out: Out::default(),
             used: false,
+            interrupts: 0,
             killed: false,
             gone: None,
         })
@@ -132,6 +139,15 @@ impl Session for ClaudeSession {
         if let Some(ask) = self.translator.close_ask(ask) {
             let _ = self.live.tx.send(lines::deny_line(&ask.request_id, why));
         }
+    }
+
+    fn interrupt(&mut self) -> Stop {
+        if !self.translator.can_interrupt() {
+            return Stop::MustKill;
+        }
+        self.interrupts += 1;
+        let _ = self.live.tx.send(lines::interrupt_line(self.interrupts));
+        Stop::Asked(STOP_LIMIT)
     }
 
     fn kill(&mut self) {

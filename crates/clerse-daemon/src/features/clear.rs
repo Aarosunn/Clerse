@@ -23,7 +23,8 @@
 
 use crate::App;
 use crate::data::store::{ReplacedSession, Store, now_ms};
-use crate::drivers::claude::{internal, not_found, not_hidden};
+use crate::errors::{internal, not_found};
+use crate::execution::start::not_hidden;
 use crate::features::mode;
 use clerse_protocol::{ChatCleared, Driver, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError};
 use std::collections::HashSet;

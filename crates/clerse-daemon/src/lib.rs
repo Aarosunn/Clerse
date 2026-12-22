@@ -26,7 +26,7 @@ use tokio::task::JoinSet;
 /// that per account. Public for the real tier's recorder (`tests/real/record.rs`), which spawns
 /// `claude` itself for flags the daemon cannot pass yet and keeps the login it was started with.
 pub fn scrub_claude_env(cmd: &mut tokio::process::Command) {
-    drivers::claude::scrub_inherited_env(cmd);
+    drivers::process::scrub_inherited_env(cmd);
 }
 
 /// Public for its end-to-end tests (`tests/daemon/codex.rs`): the daemon has the accounts,
