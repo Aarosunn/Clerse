@@ -30,6 +30,7 @@ pub fn account(id: AccountId, name: &str) -> Account {
         name: name.into(),
         bin: None,
         config_dir: None,
+        cli_version: None,
         capabilities: Default::default(),
         models: vec![],
     }
