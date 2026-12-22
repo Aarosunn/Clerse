@@ -4,7 +4,7 @@
 use clerse_protocol::{
     AccountId, Agent, AgentId, Aside, AsideId, Attachment, AttachmentId, AttachmentInput,
     AttachmentRef, CollectionId, FIRST_ACCOUNT, ItemState, Node, NodeContent, NodeId, NodeStatus,
-    PermissionOutcome, PlanTask, Project, ProjectId, ProjectPatch, Role, Thinking,
+    PermissionMode, PermissionOutcome, PlanTask, Project, ProjectId, ProjectPatch, Role, Thinking,
     ToolCall, View, ViewId, ViewItem, ViewState,
 };
 use rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE;
@@ -1742,6 +1742,12 @@ fn set_setting_on(db: &Connection, scope: &str, key: &str, value: &Value) -> DbR
         params![scope, key, value.to_string()],
     )?;
     Ok(())
+}
+
+/// Marks `head` as the head of its own window, in `mode` ([`Store::is_marked_window_head`]).
+fn mark_head_on(db: &Connection, head: NodeId, mode: PermissionMode) -> DbResult<()> {
+    let (scope, mode) = (format!("window:{head}"), serde_json::json!(mode));
+    set_setting_on(db, &scope, "permission_mode", &mode)
 }
 
 fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {

@@ -4,8 +4,10 @@
 //! first attempt, standing or not, keeps what belongs to the place: the window's mark, mode,
 //! `/clear` epoch and title.
 
-use super::{DbResult, Store, insert_node_on, now_ms};
-use clerse_protocol::{AccountId, Node, NodeContent, NodeId, NodeStatus, ProjectId, Role};
+use super::{DbResult, Store, insert_node_on, mark_head_on, now_ms, save_node_on};
+use clerse_protocol::{
+    AccountId, Node, NodeContent, NodeId, NodeStatus, PermissionMode, ProjectId, Role,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// `?1`'s first attempt, itself for a message asked once (and for a reply).
@@ -36,6 +38,13 @@ pub(super) fn first_attempt(db: &Connection, id: NodeId) -> DbResult<NodeId> {
     Ok(first.unwrap_or(id))
 }
 
+/// The reply to `message`, whose turn starts.
+fn reply_on(db: &Connection, message: &Node, content: NodeContent) -> DbResult<Node> {
+    let (role, runs) = (Role::Assistant, NodeStatus::Streaming);
+    let (project, parent) = (message.project_id, Some(message.id));
+    insert_node_on(db, None, project, parent, role, runs, content)
+}
+
 impl Store {
     /// The first attempt at message `id`: `id` itself unless it is a retry or an edit.
     pub fn first_attempt(&self, id: NodeId) -> DbResult<NodeId> {
@@ -58,27 +67,56 @@ impl Store {
         Ok(standing.unwrap_or(id))
     }
 
-    /// A new attempt at a message (`message.resend_of`, in whose place it stands) and its reply, whose
-    /// turn starts: both or none.
-    pub fn insert_attempt(
+    /// A new message (with `resend_of` another attempt at that one, in whose place it stands) and
+    /// its reply, whose turn starts: both or none. `starts`: it starts a branch in that mode.
+    pub fn insert_turn(
         &self,
         account: AccountId,
         project_id: ProjectId,
         parent_id: Option<NodeId>,
         message: NodeContent,
         reply: NodeContent,
+        starts: Option<PermissionMode>,
     ) -> DbResult<(Node, Node)> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        let insert = |account, parent, role, status, content| {
-            insert_node_on(&tx, account, project_id, parent, role, status, content)
-        };
-        let done = NodeStatus::Done;
-        let message = insert(Some(account), parent_id, Role::User, done, message)?;
-        let (parent, runs) = (Some(message.id), NodeStatus::Streaming);
-        let reply = insert(None, parent, Role::Assistant, runs, reply)?;
+        let (user, done) = (Role::User, NodeStatus::Done);
+        let message = insert_node_on(
+            &tx,
+            Some(account),
+            project_id,
+            parent_id,
+            user,
+            done,
+            message,
+        )?;
+        if let Some(mode) = starts {
+            mark_head_on(&tx, message.id, mode)?;
+        }
+        let reply = reply_on(&tx, &message, reply)?;
         tx.commit()?;
         Ok((message, reply))
+    }
+
+    /// Draft `id` becomes the sent message that `f` makes of it, with its reply, whose turn starts:
+    /// both or none. `None`: there is no such node.
+    pub fn send_draft(
+        &self,
+        id: NodeId,
+        f: impl FnOnce(&mut Node),
+        reply: NodeContent,
+    ) -> DbResult<Option<(Node, Node)>> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let Some(mut message) = self.node_on(&tx, id).optional()? else {
+            return Ok(None);
+        };
+        f(&mut message);
+        save_node_on(&tx, &message)?;
+        let reply = reply_on(&tx, &message, reply)?;
+        tx.commit()?;
+        self.live().remove(&id);
+        Ok(Some((message, reply)))
     }
 
     /// Put attempt `id` in its message's place. The nodes that changed: the one it replaces, then
