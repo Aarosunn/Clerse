@@ -65,6 +65,10 @@ impl Broken {
         }
     }
 
+    async fn over(mut self) {
+        self.env.daemon.take().unwrap().shutdown().await;
+    }
+
     /// Sends a message after `node` and denies what is asked until the reply ends. `silent`: it will
     /// not end by itself, so it is stopped once nothing comes any more.
     async fn turn(&mut self, node: i64, silent: bool) -> Node {
@@ -115,10 +119,16 @@ impl Broken {
     async fn breaks(&mut self, how: &str, at: usize, silent: bool) -> Node {
         let case = format!("{how} at {at}");
         std::eprintln!("-- {case}");
-        // Processes of the case before are gone: this one breaks.
-        for cap in [0, 3] {
-            setting(&mut self.c, "max_live_processes", json!(cap)).await;
+        // The processes of the case before are gone, so a new one breaks. Codex's stays while a command
+        // is thought to run: also one whose end was lost, until its list or a Stop says otherwise.
+        let shells = self.c.call("shell.running", json!({})).await;
+        for shell in shells.as_array().unwrap() {
+            let stop = json!({ "shell_id": shell["id"] });
+            self.c.call("shell.stop", stop).await;
         }
+        setting(&mut self.c, "max_live_processes", json!(0)).await;
+        no_children().await;
+        setting(&mut self.c, "max_live_processes", json!(3)).await;
         let root = self.c.new_chat(self.project).await;
         let file = self.env.dir.path().join("break");
         std::fs::write(&file, format!("{at} {how}")).unwrap();
@@ -210,6 +220,7 @@ async fn a_lost_line_of_claude_costs_no_more_than_the_line() {
 async fn a_huge_line_of_a_cli_is_skipped() {
     let mut cli = Broken::claude().await;
     cli.at_each("long", [0, 6, ASK, END], &[]).await;
+    cli.over().await;
     let mut cli = Broken::codex().await;
     cli.at_each("long", [4, 6, CODEX_ASK, CODEX_END], &[4])
         .await;
@@ -231,6 +242,7 @@ async fn codex_may_die_at_any_point() {
 async fn a_cli_that_dies_with_its_output_held_open_has_died() {
     let mut cli = Broken::claude().await;
     cli.at_each("orphan", [0, 12, ASK, END], &[]).await;
+    cli.over().await;
     let mut cli = Broken::codex().await;
     cli.at_each("orphan", [CODEX_ASK], &[]).await;
 }
@@ -241,6 +253,7 @@ async fn a_cli_that_goes_silent_is_stopped() {
     let mut cli = Broken::claude().await;
     let lines = [0, 12, ASK, END];
     cli.at_each("mute", lines, &lines).await;
+    cli.over().await;
     let mut cli = Broken::codex().await;
     let lines = [0, 1, 4, CODEX_ASK, CODEX_END];
     cli.at_each("mute", lines, &lines).await;

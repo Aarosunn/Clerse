@@ -1,7 +1,9 @@
 //! Damage to one line that a fake CLI prints, or to the fake itself.
 //!
 //! `FAKE_BREAK` names a file that holds `<n> <how>`: what happens to the `n`-th line (from 0) of the
-//! first process that finds it; that process removes it, so the next one is whole.
+//! first process that finds it; that process removes it, so the next one is whole. The damaged line
+//! says first what it is and whose, as the real CLIs do, so its first half does too, whatever order
+//! `serde_json` was built to write.
 //!
 //! - `cut`: only its first half comes, with a line end. `glue`: without one.
 //! - `bytes`: a byte in its middle is no UTF-8. `long`: it is 50 MB long. `type`: its texts are numbers.
@@ -55,6 +57,7 @@ impl<W: Write> Damaged<W> {
                 };
             }
         };
+        let line = named_first(&line);
         let half = line.len() / 2;
         let die = |out: &mut W, code| -> ! {
             let _ = out.write_all(&line[..half]).and_then(|()| out.flush());
@@ -111,6 +114,27 @@ impl<W: Write> Damaged<W> {
             other => panic!("FAKE_BREAK: {other}?"),
         }
     }
+}
+
+/// `line` with what it is and its ids in front.
+fn named_first(line: &[u8]) -> Vec<u8> {
+    let Value::Object(mut fields) = serde_json::from_slice(line).expect("JSON") else {
+        panic!("an object");
+    };
+    let mut parts = Vec::new();
+    for name in ["type", "subtype", "request_id", "method", "id"] {
+        if let Some(v) = fields.remove(name) {
+            parts.push(format!("\"{name}\":{v}"));
+        }
+    }
+    let rest = Value::Object(fields).to_string();
+    let rest = rest.strip_prefix('{').expect("an object");
+    let comma = if parts.is_empty() || rest == "}" {
+        ""
+    } else {
+        ","
+    };
+    format!("{{{}{comma}{rest}\n", parts.join(",")).into_bytes()
 }
 
 /// Every text in `v` but the names of what it is becomes a number.

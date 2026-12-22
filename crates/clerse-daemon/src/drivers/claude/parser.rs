@@ -279,7 +279,8 @@ pub(crate) fn parse_line(line: &str) -> Vec<CliEvent> {
     }
 }
 
-/// [`parse_line`] for a line that is no JSON, or of which only the start was kept.
+/// [`parse_line`] for a line that is no JSON, or of which only the start was kept. An ask may be
+/// mended: a yes sends back the input that was shown, and Claude runs that.
 fn parse_broken(line: &str) -> Vec<CliEvent> {
     let mended = json::mend(line.as_bytes());
     let line = mended.as_deref().unwrap_or(line);

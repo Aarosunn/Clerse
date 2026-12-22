@@ -1325,6 +1325,12 @@ proptest! {
         let (mut router, mut out) = (Router::default(), VecDeque::new());
         translator.sent(true);
         let lines = harmed(lines.iter().map(Value::to_string).collect(), &harms);
+        // A start that names another turn is no damage: the end of this one says nothing about that.
+        let id = |m: &Value| m["params"]["turn"]["id"].as_str().map(str::to_owned);
+        let other = lines.iter().filter_map(|l| serde_json::from_str::<Value>(l).ok()).any(|m| {
+            m["method"] == "turn/started" && id(&m).is_some_and(|now| Some(now) != id(&end))
+        });
+        prop_assume!(!other);
         for line in lines.into_iter().chain([end.to_string()]) {
             if let Some(routed) = router.route(parse_line(line.as_bytes())) {
                 translator.push(routed, &mut out);
