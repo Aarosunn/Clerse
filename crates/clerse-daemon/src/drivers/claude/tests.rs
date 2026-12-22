@@ -252,8 +252,29 @@ fn classify_covers_every_result_shape() {
         (true, Some(500), ApiError),
         (true, None, CliError),
     ] {
-        assert_eq!(classify(err, st), want, "{err} {st:?}");
+        assert_eq!(classify(err, st, "Some words"), want, "{err} {st:?}");
     }
+}
+
+/// Written by hand, not recorded: `real_capture_not_logged_in` records the real one.
+#[test]
+fn a_login_that_is_not_there_is_an_auth_end() {
+    let said = "Not logged in \u{b7} Please run /login";
+    let line = json!({"type": "result", "subtype": "success", "is_error": true, "result": said,
+        "session_id": "s", "total_cost_usd": 0});
+    let mut t = chat();
+    t.begin();
+    let out = told(&mut t, parse_line(&line.to_string()));
+    let events: Vec<_> = out.events.into();
+    let End::Failed {
+        reason: EndReason::Auth,
+        api_status: None,
+        message,
+    } = &turn_ends(&events)[0].end
+    else {
+        panic!("{events:?}")
+    };
+    assert_eq!(message, said, "its own text is kept");
 }
 
 #[test]
@@ -273,7 +294,7 @@ fn api_error_fixture_maps_to_the_api_error_end() {
         );
     };
     assert!(text.contains("no-such-model"));
-    assert_eq!(classify(true, Some(404)), EndReason::ApiError);
+    assert_eq!(classify(true, Some(404), text), EndReason::ApiError);
     // The synthetic assistant line carries the same text: it is not reply text.
     assert!(
         !evs.iter()

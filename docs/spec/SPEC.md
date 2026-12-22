@@ -41,7 +41,7 @@ A canvas control plane for coding agents, Claude Code first and Codex beside it:
 
 **Data flow.** A send makes the daemon store the user node, spawn or reuse a process and write the prompt to its stdin. The parser turns stream-json lines into typed events; the daemon updates the node (text is kept in memory and saved at block end, tool call and turn end), logs events except text deltas (ADR 0021) and broadcasts them. A `can_use_tool` request becomes a pending permission; the answer goes back to that process. The UI applies events; after a restart or a dropped queue it re-lists with `node.list`. A node left streaming by a crash becomes `error` at start.
 
-**Turns.** One turn per window (a chat, or a branch of it), at most `global/max_concurrent_turns` (default 2) in all, branches counted; over either, `busy`, never queued (ADR 0008). Agents a chat starts have their own cap, `global/max_agents` (default 3, ADR 0031). Up to `global/max_live_processes` (default 3) idle processes are parked and killed after `global/live_idle_secs` (default 600).
+**Turns.** One turn per window (a chat, or a branch of it), at most `global/max_concurrent_turns` (default 2) in all, branches counted; over either, `busy`, never queued (ADR 0008). Agents a chat starts have their own cap, `global/max_agents` (default 3, ADR 0031). Idle processes are parked while they use at most `global/live_memory_mb` together (default 4096, longest unused killed first), each for `global/live_idle_secs` (default 3600; ADR 0009).
 
 ## 7. How the app works today
 

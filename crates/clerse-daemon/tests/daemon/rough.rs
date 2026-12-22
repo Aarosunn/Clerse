@@ -295,7 +295,7 @@ async fn a_stop_that_crosses_the_start_of_an_agent_leaves_none_running() {
     let mut c = env.client().await;
     second_account(&env, &mut c, &[init_line(), bash_line()], HOLD).await;
     let (pid, mut root) = c.setup(&env.proj()).await;
-    setting(&mut c, "max_live_processes", json!(0)).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
     for n in 0..8 {
         let reply = calls(&mut c, root, "go", 1).await;
         let mut mcp = Mcp::start(&env.argv(n)).await;
@@ -317,7 +317,7 @@ async fn a_branch_deleted_while_its_agent_works_takes_it_along() {
     let mut c = env.client().await;
     second_account(&env, &mut c, &[init_line(), bash_line()], HOLD).await;
     let (_, root) = c.setup(&env.proj()).await;
-    setting(&mut c, "max_live_processes", json!(0)).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
     let a1 = calls(&mut c, root, "go", 1).await;
     c.call("turn.cancel", json!({"node_id": a1})).await;
     c.finished(a1).await;

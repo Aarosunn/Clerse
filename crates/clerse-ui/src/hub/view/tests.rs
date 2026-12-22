@@ -1283,6 +1283,56 @@ fn the_usage_page_measures_and_clicks_match_the_spec(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("settings-usage-updated-1").is_none());
 }
 
+/// D4: a double click on an account's name asks for its field and leaves the fold as it was; the
+/// row under the accounts and an idle field of its form send their clicks, a press away from the
+/// name's field ends it.
+#[gpui::test]
+fn an_accounts_name_and_the_add_row_take_clicks(cx: &mut TestAppContext) {
+    let open = |name: &str, cx: &mut TestAppContext| {
+        let scene = menu_fixtures::load(name).unwrap();
+        let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+        cx.simulate_resize(size(px(1600.), px(1000.)));
+        cx.run_until_parked();
+        let got = clicks_of(&view, cx);
+        (got, cx.clone())
+    };
+    let (got, mut vcx) = open("hub-settings-usage-accounts", cx);
+    let at = (vcx.debug_bounds("settings-account-name-2").expect("name")).center();
+    for click_count in [1, 2] {
+        vcx.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            click_count,
+            ..Default::default()
+        });
+        vcx.simulate_event(gpui::MouseUpEvent {
+            position: at,
+            click_count,
+            ..Default::default()
+        });
+    }
+    let fold = Click::UsageFold(2);
+    assert_eq!(*got.borrow(), [fold.clone(), Click::AccountName(2), fold]);
+    got.borrow_mut().clear();
+    let add = vcx.debug_bounds("settings-account-add").expect("add row");
+    assert_eq!(add.size.height, px(32.));
+    vcx.simulate_click(add.center(), Modifiers::default());
+    assert_eq!(*got.borrow(), [Click::AddAccount]);
+
+    let (got, mut vcx) = open("hub-settings-add-account", cx);
+    assert!(vcx.debug_bounds("settings-account-refused").is_some());
+    let name = vcx.debug_bounds("settings-account-field-0").expect("field");
+    vcx.simulate_click(name.center(), Modifiers::default());
+    assert_eq!(*got.borrow(), [Click::AccountField(AccountField::Name)]);
+
+    let (got, mut vcx) = open("hub-settings-rename-account", cx);
+    let field = (vcx.debug_bounds("settings-account-name-field-2")).expect("field");
+    vcx.simulate_click(field.center(), Modifiers::default());
+    assert_eq!(*got.borrow(), [], "a click in it is the field's");
+    let nav = vcx.debug_bounds("settings-nav-0").expect("section");
+    vcx.simulate_click(nav.center(), Modifiers::default());
+    assert_eq!(got.borrow()[0], Click::FieldAway);
+}
+
 /// H7d (menu.css 438-501): Cost plot is 236 high, table rows 56 high; clicking a segmented pill
 /// emits `Click::CostBy`; moving the pointer over the plot shows the floating tooltip and leaving
 /// hides it; empty state renders the empty notice.

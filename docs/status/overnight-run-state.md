@@ -304,6 +304,9 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 16:26: **known fault on main since 022178e7 (15:59): a click on a kept element (composer's button row) can get lost if the page draws between press and release.** S2b fixes it alone on `v020-S2b-click`, merge at once; not in the 21:00 trial build without it. Then S2b's canvas step (668a9c76: tiles-20 layouts 9542 -> 5064) and the tab. D3b goes on with step 2 (picker, pill); xhigh review of it runs (a6ff58bb4c4aa8ded -> `.runs/tmp/REV2/G.md`): must-fix findings before its merge. Real check 27 passes. Asked the owner: may `agy` be named in the CLAUDE.md hard rules.
 
+- 16:34: main `b80e4f47` (H2: no freeze with many chats). In the merge check: FIXB1, P11c (idle budget), D4b (accounts). claude2 since 16:31 (its 5-hour window is new): **D5** (L3, `v020-D5`, prompt `V-D5b`), **REV4** (xhigh review of D4b, P11c, H2, FIXB1 -> `.runs/tmp/REV2/H.md`; tests in L5). This account: S2b (`v020-S2b-click` first), V6, D3b (L12: G1 to G12 of `.runs/tmp/REV2/G.md` before its merge), RESUME (L4: once per reply, no hooks), H2 `v020-GAP` (L15: a client that missed events is closed and reloads), FIXB2 (L11: `KillTree` can leave a stopped CLI). To run by me: D4b's two real tests (`real_capture_not_logged_in`, `real_two_logins`, commands in its report `.runs/logs/D4b.c2.ndjson`), RESUME's probe line, D5's real.py.
+- Deleted at 16:33 (run-made): 5.2 GB of old program copies in `.runs/tmp/{FEEL/bin1-5,S2,S3,P9,V3}`, `target-L3`, `wt-L11/.target`; four stopped fake CLIs ended.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;

@@ -531,6 +531,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         ui,
         now_ms,
         selected_win,
+        shells: model.shells_by_reply(),
+        agent_calls: model.agent_calls(),
+        said_model: Default::default(),
     };
 
     // Windows first (rects come from the layout, which needs the branch windows' heights).
@@ -985,7 +988,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     if let Some(w) = d.scene.windows.iter().find(|w| Some(w.id) == selected_win) {
         // workspace / chat / branch: a branch's middle segment is its chat's (root window's)
         // title, not its own.
-        let root = crate::btw::root_of(&model.nodes, w.id as NodeId) as WinId;
+        let root = crate::btw::root_of(model, w.id as NodeId) as WinId;
         let chat = (d.scene.windows.iter())
             .find(|c| w.kind == WinKind::Thread && c.kind == WinKind::Thread && c.id == root)
             .unwrap_or(w);
@@ -999,7 +1002,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     } else if let Some(s) = model.selected {
         // Folded sections hide their windows, but the selected chat's breadcrumb stays visible
         // (UX `canvas-tiles-folded`: `clerse / <chat title> / main`).
-        let root = crate::btw::root_of(&model.nodes, s);
+        let root = crate::btw::root_of(model, s);
         if let Some(sec) = d
             .scene
             .sections

@@ -411,7 +411,7 @@ async fn an_agent_in_the_background_keeps_its_process_and_is_stopped_with_it() {
     let agent = agents(&mut c, reply).await.remove(0);
     assert_eq!(agent.status, AgentStatus::Running);
     // It is not idle: no limit ends it.
-    setting(&mut c, "max_live_processes", json!(0)).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
     // Its turn is over, but an update must not end it unasked.
     let v = c.call("daemon.version", json!({})).await;
     let counts = ["turns", "shells", "agents"].map(|k| v[k].as_u64());

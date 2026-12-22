@@ -1,7 +1,7 @@
 //! What every driver's child process shares: which inherited variables it never sees, how its lines
 //! are read, and that nothing of it outlives its owner.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
@@ -333,6 +333,40 @@ fn descendants(tree: &[Proc], rows: &[Row]) -> Vec<Proc> {
     }
 }
 
+/// What each process uses in bytes, with everything it started: commands and MCP servers count, though
+/// they are in groups of their own. As PSS: memory that several share counts once in all, where RSS
+/// counts it in each. A process that cannot be read is missing, always so without `/proc` (macOS).
+/// Reads `/proc`: not for a task that must not wait.
+pub(crate) fn memory(pids: &[u32]) -> HashMap<u32, u64> {
+    let all = rows();
+    let of = |pid: u32| {
+        let root = row(pid as i32)?.proc;
+        let own = pss(root.pid)?;
+        let below = descendants(&[root], &all);
+        // One that has just ended uses nothing.
+        Some(own + below.iter().filter_map(|p| pss(p.pid)).sum::<u64>())
+    };
+    pids.iter().filter_map(|&p| Some((p, of(p)?))).collect()
+}
+
+#[cfg(target_os = "linux")]
+fn pss(pid: i32) -> Option<u64> {
+    parse_pss(&std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).ok()?)
+}
+
+/// The line `Pss:    1234 kB`; others start alike (`Pss_Anon:`).
+#[cfg(target_os = "linux")]
+fn parse_pss(rollup: &str) -> Option<u64> {
+    let line = rollup.lines().find_map(|l| l.strip_prefix("Pss:"))?;
+    let kb: u64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    Some(kb * 1024)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn pss(_pid: i32) -> Option<u64> {
+    None
+}
+
 /// Every process there is.
 #[cfg(target_os = "linux")]
 fn rows() -> Vec<Row> {
@@ -619,6 +653,29 @@ mod tests {
             assert!(started.iter().all(Proc::lives));
             drop(real);
             all_gone(&started).await;
+        }
+
+        #[tokio::test]
+        async fn memory_is_that_of_the_whole_tree() {
+            let (child, started) = child("wait").await;
+            let _tree = KillTree::new(&child);
+            let pid = child.id().unwrap();
+            let gone = u32::MAX / 2;
+            let used = memory(&[pid, gone]);
+            assert_eq!(used.len(), 1, "one that is not there is missing");
+            let own = pss(pid as i32).unwrap();
+            let below: Vec<_> = started.iter().map(|p| pss(p.pid).unwrap()).collect();
+            assert!(below.iter().all(|b| *b > 0));
+            // Shared pages move a little between two readings.
+            assert!(used[&pid] > own + below.iter().sum::<u64>() / 2);
+        }
+
+        #[test]
+        fn the_line_of_the_sum_is_read() {
+            let text = "5581-7ffe ---p 00000000 00:00 0  [rollup]\nRss:  900 kB\n\
+                        Pss_Anon:  7 kB\nPss:   \t   1234 kB\nPss_File: 3 kB\n";
+            assert_eq!(parse_pss(text), Some(1234 * 1024));
+            assert_eq!(parse_pss("Rss: 1 kB\nPss: many kB"), None);
         }
 
         #[test]

@@ -1,7 +1,7 @@
 //! A session that says what a test tells it to, for the turn runner and the pool.
 
 use super::event::{AskId, BackgroundLine};
-use super::{DriverEvent, Gone, NotSent, Prompt, Question, Session, Setup, Stop};
+use super::{DriverEvent, Gone, NotSent, Prompt, Question, Session, Setup, Stop, Users};
 use crate::control::permissions::Verdict;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -15,6 +15,8 @@ pub(crate) struct ScriptSession {
     questions: UnboundedSender<Question>,
     /// Asks that wait for an answer.
     asks: usize,
+    /// For a process with several sessions.
+    pub users: Option<Users>,
     /// A Stop while it asks has to kill it.
     pub deaf_while_it_asks: bool,
     /// Only the driver knows of an agent in it.
@@ -52,6 +54,7 @@ pub(crate) fn session(pid: u32) -> (ScriptSession, Script) {
         stdin: tx,
         questions: ask,
         asks: 0,
+        users: None,
         deaf_while_it_asks: true,
         agents_open: false,
         last: VecDeque::new(),
@@ -146,5 +149,9 @@ impl Session for ScriptSession {
 
     fn pid(&self) -> Option<u32> {
         self.pid
+    }
+
+    fn users(&self) -> Option<Users> {
+        self.users.clone()
     }
 }
