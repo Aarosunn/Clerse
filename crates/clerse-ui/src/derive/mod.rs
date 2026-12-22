@@ -26,7 +26,7 @@ use crate::canvas::section::{self, Drawn, Home, Open};
 use crate::canvas::{layout, placement, views_window};
 use crate::chat::pane;
 use crate::markdown;
-use crate::state::{Mode, Model, is_question, is_task_tool, questions};
+use crate::state::{Left, Mode, Model, is_question, is_task_tool, leaves_question, questions};
 use crate::viewer;
 
 /// One canvas row: the chat's root, its root thread, and (branch thread, parent branch index) pairs.

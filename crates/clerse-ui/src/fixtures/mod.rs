@@ -48,7 +48,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 44] = [
+pub const DEV: [&str; 45] = [
     "canvas-md",
     // The look of a chat beside the UX page: your bubble, a reply, tool lines running / done /
     // failed, stopped and failed turns, a question card.
@@ -106,6 +106,8 @@ pub const DEV: [&str; 44] = [
     "canvas-tiles-waiting",
     // D2: its chat asks to edit several files, with what else the answer covers.
     "canvas-codex-ask",
+    // D2: a Codex chat: a command, an edit of two files, its plan, and the question it ends with.
+    "canvas-codex",
     // F3: that section with a branch put under the chat, in the left column.
     "canvas-tiles-column",
     // C34: its last branch held by its head over the chat: the landing box first beside it.
@@ -135,7 +137,7 @@ pub const DEV: [&str; 44] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 42] = [
+pub const MENU: [&str; 43] = [
     "menu-1",
     "misc-7",
     // The live Hub's sidebar (H2b): `menu::hub`.
@@ -175,6 +177,7 @@ pub const MENU: [&str; 42] = [
     // Waiting (H6): `menu::hub`.
     "hub-waiting",
     "hub-waiting-open",
+    "hub-waiting-files",
     "hub-waiting-keys",
     "hub-waiting-empty",
     // The settings sheet (H7a): Daemon, Permissions, and Daemon in a narrow window (shoot it at
@@ -364,6 +367,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-tiles" => canvas_tiles(Tiles::Plain).0,
         "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting).0,
         "canvas-codex-ask" => canvas_tiles(Tiles::Ask).0,
+        "canvas-codex" => canvas_codex(),
         "canvas-tiles-column" => canvas_tiles(Tiles::Column).0,
         "canvas-tiles-drag" => canvas_tiles(Tiles::Drag).0,
         "canvas-tiles-views" => canvas_tiles(Tiles::Views).0,
@@ -455,6 +459,7 @@ fn canvas_description() -> Scene {
     let mut scene = canvas_1();
     let about = |text: &str, by_agent| About {
         text: text.into(),
+        agent: "Claude".into(),
         by_agent,
         rewriting: false,
     };

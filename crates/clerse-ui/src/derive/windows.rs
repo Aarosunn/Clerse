@@ -271,7 +271,8 @@ pub(super) fn thread_win(
         .iter()
         .rev()
         .find(|n| n.content.tools.iter().any(|t| is_task_tool(&t.name)))
-        .map(|n| n.id);
+        .map(|n| n.id)
+        .or_else(|| silent_plan(model, &visible_nodes));
     let plan = plan_anchor
         .and(visible_nodes.last())
         .and_then(|tip| model.plan_at(tip.id))
@@ -346,8 +347,20 @@ pub(super) fn thread_win(
             }
             Role::Assistant => {
                 let plan = plan.as_deref().filter(|_| plan_anchor == Some(n.id));
-                for it in reply_rows(ctx, n, plan) {
+                let next = (shown_nodes.get(i + 1)).filter(|m| m.status != NodeStatus::Draft);
+                let left = match model.left(n, next.copied()) {
+                    // Another branch stands in place of what follows: nothing here is answered.
+                    Left::Open(_) if swap.is_some() => Left::Words,
+                    left => left,
+                };
+                for it in reply_rows(ctx, n, plan, &left) {
                     push(&mut items, it);
+                }
+                if let Left::Open(q) = left {
+                    // The label goes out as the user's own words: nothing in it stays unseen.
+                    let options = q.options.iter().map(|(label, _)| plain_line(label));
+                    let (question, options) = (plain_line(&q.question), options.collect());
+                    push(&mut items, Item::Question { question, options });
                 }
             }
             Role::Unknown => {}
@@ -461,7 +474,7 @@ pub(super) fn thread_win(
 }
 
 /// The rows of an agent's answer: its words, tool lines, plan and settled requests, in order.
-fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>) -> Vec<Item> {
+fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &Left) -> Vec<Item> {
     let model = ctx.model;
     let streaming = n.status == NodeStatus::Streaming;
     // M26: display-only reply edit; toggle back to original via `reply_show_orig`.
@@ -505,8 +518,20 @@ fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>) -> Vec<Item> {
         pinned,
         &mine,
         &model.question_answers,
+        left,
         ctx.now_ms,
     )
+}
+
+/// The reply a plan stands at when no tool line says so (a CLI other than Claude's sends its plan
+/// whole, without calls): the newest whose turn changed the plan. Claude's always has its lines:
+/// a plan without them is one from before a `/clear` or a fork, and stays away.
+fn silent_plan(model: &Model, nodes: &[&Node]) -> Option<NodeId> {
+    let at = (nodes.iter()).rposition(|n| {
+        model.plans.contains_key(&n.id) && model.driver_of(n.id) != Driver::Claude
+    })?;
+    let mut upto = nodes[..=at].iter().rev();
+    upto.find(|n| n.role == Role::Assistant).map(|n| n.id)
 }
 
 /// The row that says how a turn ended when it did not end well.
@@ -609,6 +634,7 @@ fn about(
     if let Some(root) = chat_root.filter(|_| !empty) {
         Some(About {
             text: root.content.description.clone().unwrap_or_default(),
+            agent: model.agent_of(root.id).into(),
             by_agent: root.content.described_by == Some(Author::Agent),
             rewriting: model.rewriting(root.id),
         })
@@ -619,6 +645,7 @@ fn about(
             .collect();
         working_on(&said).map(|text| About {
             text,
+            agent: nodes.first().map_or("", |n| model.agent_of(n.id)).into(),
             by_agent: false,
             rewriting: false,
         })

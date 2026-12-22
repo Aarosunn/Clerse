@@ -134,6 +134,9 @@ impl Model {
     pub fn on_send_failed(&mut self, call: &Call) {
         match call {
             Call::TurnSend {
+                node_id, prompt, ..
+            } if self.unanswer(*node_id, prompt) => {}
+            Call::TurnSend {
                 prompt,
                 attachments,
                 ..
@@ -752,7 +755,13 @@ impl Model {
                 if let Some(accounts) = parse(value) {
                     self.set_accounts(accounts);
                 }
-                vec![]
+                // Which chats may have a plan is the accounts' to say, and the nodes may have
+                // come before them.
+                let mut calls = self.plan_calls();
+                calls.retain(
+                    |c| matches!(c, Call::PlanGet { node_id } if !self.plans.contains_key(node_id)),
+                );
+                calls
             }
             Call::UsageLimits {} => {
                 self.usage = parse(value).unwrap_or_default();

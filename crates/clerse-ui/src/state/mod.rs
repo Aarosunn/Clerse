@@ -138,7 +138,12 @@ pub struct Question {
 }
 
 pub fn questions(req: &PermissionRequest) -> Vec<Question> {
-    let Some(list) = req.input.get("questions").and_then(Value::as_array) else {
+    questions_in(&req.input)
+}
+
+/// The questions in a `question` call's input.
+fn questions_in(input: &Value) -> Vec<Question> {
+    let Some(list) = input.get("questions").and_then(Value::as_array) else {
         return vec![];
     };
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
@@ -260,6 +265,8 @@ pub struct Model {
     /// AskUserQuestion: highlighted option, and answers so far (question → label).
     pub option_cursor: usize,
     answers: Map<String, Value>,
+    /// The options picked so far on the card of a question a reply left (`answer`).
+    picks: Option<(NodeId, Vec<usize>)>,
     pub status: String,
     /// The configured model (`settings.get global/model`), if any.
     pub model_name: Option<String>,
@@ -454,6 +461,7 @@ impl Model {
             question_answers: HashMap::new(),
             option_cursor: 0,
             answers: Map::new(),
+            picks: None,
             status: "connecting to daemon…".into(),
             model_name: None,
             context: Default::default(),
@@ -675,6 +683,25 @@ impl Model {
         Some(Call::ChatCommands { node_id: root })
     }
 
+    /// The CLI the chat of `node` runs on. Until the accounts are known it is taken for Claude.
+    pub fn driver_of(&self, node: NodeId) -> Driver {
+        self.account_of(node).map_or(Driver::Claude, |a| a.driver)
+    }
+
+    /// What the user calls who answers in the chat of `node`: "Claude", "Codex", else the
+    /// account's own name.
+    pub fn agent_of(&self, node: NodeId) -> &str {
+        match (self.driver_of(node), self.account_of(node)) {
+            (Driver::Unknown, Some(a)) => &a.name,
+            (d, _) => crate::derive::agent_name(d),
+        }
+    }
+
+    fn account_of(&self, node: NodeId) -> Option<&Account> {
+        let id = self.nodes.get(self.index_of(node)?)?.account_id;
+        self.accounts.iter().find(|a| a.id == id)
+    }
+
     /// Revision of `commands`: unchanged while no chat's command list changed.
     pub fn commands_rev(&self) -> u64 {
         self.commands_rev
@@ -756,6 +783,8 @@ impl Model {
     }
 }
 
+pub use answer::{Left, leaves_question};
+
 /// Claude's plan tools: the daemon builds the plan from them; the plan card stands
 /// in for their tool lines.
 pub use clerse_protocol::is_task_tool;
@@ -793,6 +822,7 @@ fn method_name(call: &Call) -> String {
 
 mod about;
 mod agents;
+mod answer;
 pub use about::{DESCRIPTION_MAX, edited};
 mod chats;
 pub(crate) use chats::{ADD_VIEWS_WINDOW, chat_root};
