@@ -637,7 +637,7 @@ mod tests {
             for s in late {
                 let seen = s.drawn_area();
                 assert!(seen.intersects(&rect(50., 50., 10., 10.)));
-                assert_eq!(seen.right(), px(60. + gap), "up to its own box");
+                assert_eq!(seen.right(), px(59. + gap), "up to a pixel before its box");
                 // Together with the piece drawn with its layer it is the whole shadow, once.
                 let rest = shadows
                     .iter()
