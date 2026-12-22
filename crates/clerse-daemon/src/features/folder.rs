@@ -16,7 +16,6 @@ use clerse_protocol::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::App;
 use crate::data::store::now_ms;
@@ -86,14 +85,9 @@ pub fn answer(
     {
         // Stored and told in one order, so no client keeps the older of two answers.
         let _order = app.workspace_changes();
-        let now = seen.map(|seen| {
-            (
-                seen,
-                files::prints(&app.folder_files, project.path.as_ref()),
-            )
-        });
-        let seen = match now {
-            Some((seen, now)) if digest(&now) == seen => Some(now),
+        let now = |seen| (seen, files::now(&app.folder_files, project.path.as_ref()));
+        let seen = match seen.map(now) {
+            Some((seen, now)) if now.seen() == seen => Some(now.prints),
             Some(_) if claude == FolderChoice::Yes => {
                 drop(_order);
                 return get(app, id);
@@ -261,12 +255,6 @@ fn stands(answer: Option<&Answer>, now: impl FnOnce() -> Prints) -> Stands {
     Stands::Ask(all.into_keys().filter_map(differ).collect())
 }
 
-/// One print of all of them.
-fn digest(prints: &Prints) -> String {
-    let all = Sha256::digest(json!(prints).to_string());
-    all.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 impl Answer {
     /// Before 2026-12-22 the choice alone was stored.
     fn parse(value: Value) -> Option<Self> {
@@ -301,7 +289,7 @@ fn shown(look: files::Look) -> FolderSettings {
         project_id: 0,
         claude: None,
         changed: vec![],
-        seen: digest(&look.prints),
+        seen: look.seen(),
         files: vec![],
         named: look.named,
         found: vec![],
@@ -718,6 +706,39 @@ mod tests {
         }
         assert_eq!(r.problems.len(), 2, "{:?}", r.problems);
         assert!(!format!("{r:?}").contains("s3cret"));
+    }
+
+    /// The card shows no content of a script, and one that is written all the time must not make every
+    /// yes too late.
+    #[test]
+    fn a_yes_is_for_the_settings_files_as_shown_and_the_scripts_as_they_are() {
+        let hook = r#"{"hooks": {"Stop": [{"hooks": [{"command": "cat now"}]}]}}"#;
+        let dir = folder(&[(FILES[0], hook), ("now", "1")]);
+        let store = crate::data::store::Store::open(&dir.path().join("x.db")).unwrap();
+        let path = dir.path().to_str().unwrap();
+        let project = store.add_project(path, "p").unwrap();
+        let app = App::for_test(store);
+        let yes = |seen: &str| answer(&app, project.id, FolderChoice::Yes, Some(seen)).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        let used = || for_turn(&app, &project, Driver::Claude);
+
+        let card = get(&app, project.id).unwrap();
+        assert_eq!(card.named, ["now"]);
+        write("now", "2");
+        assert_eq!(yes(&card.seen).claude, Some(FolderChoice::Yes));
+        assert_eq!(used(), Ok(true), "as it was at the click");
+        write("now", "3");
+        assert!(used().unwrap_err().message.contains("now changed"));
+
+        write(FILES[0], &hook.replace("cat now", "rm now"));
+        let late = yes(&card.seen);
+        assert_eq!(late.claude, None, "that is not what the card showed");
+        assert_ne!(late.seen, card.seen);
+        write("other", "");
+        write(FILES[0], hook);
+        assert_eq!(yes(&card.seen).claude, Some(FolderChoice::Yes));
+        std::fs::remove_file(dir.path().join("now")).unwrap();
+        assert_eq!(yes(&card.seen).claude, None, "the card named it");
     }
 
     #[test]

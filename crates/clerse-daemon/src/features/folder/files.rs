@@ -119,14 +119,33 @@ impl Stamp {
     }
 }
 
-/// The prints of all that counts in `folder` now. Reads only what changed since the last look.
+impl Look {
+    /// Stands for what a card shows of it: the content of the settings files, and the names of the files
+    /// they name.
+    pub fn seen(&self) -> String {
+        let shown = |(name, print): (&String, &String)| {
+            let is_named = self.named.binary_search(name).is_ok();
+            (name.clone(), (!is_named).then(|| print.clone()))
+        };
+        let shown: BTreeMap<_, _> = self.prints.iter().map(shown).collect();
+        sha256(&serde_json::json!(shown).to_string())
+    }
+}
+
+/// All that counts in `folder` now, without what the files hold. Reads only what changed since the last
+/// look.
+pub(super) fn now(known: &Known, folder: &Path) -> Look {
+    look_with(folder, |path, kind| known.read(path, kind))
+}
+
+/// The prints of that.
 pub(super) fn prints(known: &Known, folder: &Path) -> Prints {
-    look_with(folder, |path, kind| known.read(path, kind)).prints
+    now(known, folder).prints
 }
 
 /// Of those, the files alone that the CLI reads by itself: not what they name.
 pub(super) fn settings_prints(known: &Known, folder: &Path) -> Prints {
-    let mut look = look_with(folder, |path, kind| known.read(path, kind));
+    let mut look = now(known, folder);
     let settings: HashSet<_> = look.settings.into_iter().map(|f| f.name).collect();
     look.prints.retain(|name, _| settings.contains(name));
     look.prints
