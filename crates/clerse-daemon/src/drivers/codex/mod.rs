@@ -85,7 +85,7 @@ use crate::features::accounts::Cli;
 use clerse_protocol::{Capabilities, PermissionMode, UsageWindow};
 use std::sync::Arc;
 
-mod asks;
+pub(super) mod asks;
 mod chat;
 pub(crate) mod command;
 mod connection;
@@ -129,6 +129,7 @@ pub(crate) fn capabilities() -> Capabilities {
         images: true,
         cost: false,               // tokens only
         context_categories: false, // how full, not what fills it
+        asides: true,
         live_output: true,
         agents: true,
         shells: true,

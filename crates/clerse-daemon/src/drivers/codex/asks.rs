@@ -232,17 +232,8 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
         // Codex has no such ask.
         AskKind::Tool { kind, name, input } => (Allow::No, kind, name, input, None, None),
         AskKind::Question(questions) => {
-            let why = no_answer(&questions);
+            let (offer, shown, why) = questions_shown(&questions);
             details.extend(why.map(str::to_owned));
-            let shown: Vec<_> = (questions.iter().zip(titles(&questions)))
-                .map(|(q, title)| question(q, title))
-                .collect();
-            let shown = json!({ "questions": shown });
-            let offer = if why.is_none() {
-                Allow::Once
-            } else {
-                Allow::No
-            };
             let kind = ToolKind::Question;
             (offer, kind, "question".to_owned(), shown, None, None)
         }
@@ -288,6 +279,22 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
     }
 }
 
+/// The offer and the input of a card with these questions; with it, why they can only be declined, if
+/// so.
+pub(in crate::drivers) fn questions_shown(
+    questions: &[InputQuestion],
+) -> (Allow, Value, Option<&'static str>) {
+    let why = no_answer(questions);
+    let shown: Vec<_> = (questions.iter().zip(titles(questions)))
+        .map(|(q, title)| question(q, title))
+        .collect();
+    let offer = match why {
+        None => Allow::Once,
+        Some(_) => Allow::No,
+    };
+    (offer, json!({ "questions": shown }), why)
+}
+
 /// Why these questions can only be declined, if so.
 fn no_answer(questions: &[InputQuestion]) -> Option<&'static str> {
     let any = |f: fn(&InputQuestion) -> bool| questions.iter().any(f);
@@ -320,24 +327,29 @@ fn titles(questions: &[InputQuestion]) -> Vec<String> {
     titles
 }
 
-/// What the user picked, for Codex. `input` is the ask's input with their `answers` by question
+/// What the user picked, for the CLI. `input` is the ask's input with their `answers` by question
 /// text. `None` if one has no answer, or one that was not to be chosen.
-pub(super) fn choices(questions: &[InputQuestion], input: &Value) -> Option<Answer> {
+pub(in crate::drivers) fn choices(questions: &[InputQuestion], input: &Value) -> Option<Answer> {
     if no_answer(questions).is_some() {
         return None;
     }
     let picked = questions.iter().zip(titles(questions)).map(|(q, title)| {
         let said = input["answers"][title].as_str()?;
-        let offered = q.options.iter().any(|o| o.label == said);
+        let is_option = |said: &str| q.options.iter().any(|o| o.label == said);
+        let several: Vec<_> = said.split(", ").map(str::to_owned).collect();
+        if q.multiple && several.len() > 1 && several.iter().all(|s| is_option(s)) {
+            return Some((q.id.clone(), several));
+        }
+        let offered = is_option(said);
         let typed = q.is_other && !said.trim().is_empty();
         (offered || typed).then(|| (q.id.clone(), vec![said.to_owned()]))
     });
     picked.collect::<Option<_>>().map(Answer::Choices)
 }
 
-/// What Codex reads after a no: its answer to an ask has no place for words. `None`: the no alone
+/// What the CLI reads after a no: its answer to an ask has no place for words. `None`: the no alone
 /// says it. `by_agent`: a subagent asked, and the one that started it reads this.
-pub(super) fn words(no: No, by_agent: bool) -> Option<String> {
+pub(in crate::drivers) fn words(no: No, by_agent: bool) -> Option<String> {
     let that = match by_agent {
         true => "what one of your agents asked for",
         false => "that",
