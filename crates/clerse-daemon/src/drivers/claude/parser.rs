@@ -501,7 +501,6 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                     tool_uses: v["usage"]["tool_uses"]
                         .as_u64()
                         .and_then(|n| u32::try_from(n).ok()),
-                    last_tool_name: s(&v["last_tool_name"]),
                 }));
             }
         }
@@ -1483,7 +1482,6 @@ mod tests {
                 description: Some("Reading a.txt".into()),
                 subagent_type: Some("general-purpose".into()),
                 tool_uses: Some(3),
-                last_tool_name: Some("Read".into()),
             })]
         );
 

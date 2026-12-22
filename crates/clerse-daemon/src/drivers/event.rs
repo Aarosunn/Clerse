@@ -342,7 +342,6 @@ pub(crate) struct TaskProgressLine {
     pub description: Option<String>,
     pub subagent_type: Option<String>,
     pub tool_uses: Option<u32>,
-    pub last_tool_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

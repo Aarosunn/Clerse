@@ -91,6 +91,25 @@ struct Entry {
 }
 
 impl Entry {
+    /// What a line of the CLI says it does and is, where that is not known yet. True: something was new.
+    fn fill_in(&mut self, description: Option<&str>, agent_type: Option<&str>) -> bool {
+        let said = |s: Option<&str>| Some(s?.trim().to_owned()).filter(|s| !s.is_empty());
+        let mut new = false;
+        if self.agent.description.is_empty()
+            && let Some(d) = said(description)
+        {
+            self.agent.description = d;
+            new = true;
+        }
+        if self.agent.agent_type.is_none()
+            && let Some(t) = said(agent_type)
+        {
+            self.agent.agent_type = Some(t);
+            new = true;
+        }
+        new
+    }
+
     /// It does something: if it was over, it is not.
     fn revive(&mut self) -> bool {
         let over = self.agent.status != AgentStatus::Running;
@@ -688,21 +707,7 @@ impl TurnAgents {
         changed |= self.link_native(key, line.task_id.as_deref());
         let e = self.by_call.get_mut(key)?;
         e.background |= line.background;
-        if e.agent.description.is_empty()
-            && let Some(d) = line.description.as_deref().filter(|s| !s.trim().is_empty())
-        {
-            e.agent.description = d.trim().to_owned();
-            changed = true;
-        }
-        if e.agent.agent_type.is_none()
-            && let Some(st) = line
-                .subagent_type
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-        {
-            e.agent.agent_type = Some(st.trim().to_owned());
-            changed = true;
-        }
+        changed |= e.fill_in(line.description.as_deref(), line.subagent_type.as_deref());
         changed.then(|| e.agent.clone())
     }
 
@@ -713,21 +718,7 @@ impl TurnAgents {
         let e = self.by_call.get_mut(&key)?;
         // `task_progress.description` is a transient action label ("Reading a.txt"): only use
         // it if the agent has no task description yet.
-        if e.agent.description.is_empty()
-            && let Some(d) = line.description.as_deref().filter(|s| !s.trim().is_empty())
-        {
-            e.agent.description = d.trim().to_owned();
-            changed = true;
-        }
-        if e.agent.agent_type.is_none()
-            && let Some(st) = line
-                .subagent_type
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-        {
-            e.agent.agent_type = Some(st.trim().to_owned());
-            changed = true;
-        }
+        changed |= e.fill_in(line.description.as_deref(), line.subagent_type.as_deref());
         if let Some(n) = line.tool_uses
             && n > e.agent.tool_call_count
         {
@@ -750,24 +741,10 @@ impl TurnAgents {
         let mut changed = self.ensure_entry(key, now_ms);
         changed |= self.link_native(key, line.agent_id.as_deref());
         let e = self.by_call.get_mut(key)?;
-        if e.agent.description.is_empty()
-            && let Some(d) = line
-                .task_description
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-        {
-            e.agent.description = d.trim().to_owned();
-            changed = true;
-        }
-        if e.agent.agent_type.is_none()
-            && let Some(st) = line
-                .subagent_type
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-        {
-            e.agent.agent_type = Some(st.trim().to_owned());
-            changed = true;
-        }
+        changed |= e.fill_in(
+            line.task_description.as_deref(),
+            line.subagent_type.as_deref(),
+        );
         if let Some(m) = line.model.as_deref().filter(|s| !s.is_empty()) {
             e.model_resolved = true;
             if e.agent.model.as_deref() != Some(m) {
@@ -1233,7 +1210,6 @@ mod tests {
                 description: Some("Reading a.txt".into()),
                 subagent_type: Some("general-purpose".into()),
                 tool_uses: Some(1),
-                last_tool_name: Some("Glob".into()),
             })
             .unwrap();
         assert_eq!(a.description, "Read files and report first lines");
