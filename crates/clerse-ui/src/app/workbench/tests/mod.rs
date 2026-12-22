@@ -158,7 +158,12 @@ fn open_live(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCont
 }
 
 fn request(id: &str, project: i64) -> Incoming {
-    Incoming::msg(ServerMsg::event(Event::ControlRequest(PermissionRequest {
+    let ask = permission(id, project);
+    Incoming::msg(ServerMsg::event(Event::ControlRequest(ask)))
+}
+
+fn permission(id: &str, project: i64) -> PermissionRequest {
+    PermissionRequest {
         driver: clerse_protocol::Driver::Claude,
         request_id: id.into(),
         project_id: project,
@@ -176,7 +181,7 @@ fn request(id: &str, project: i64) -> Incoming {
         deadline_ms: 0,
         tool_use_id: None,
         mode: Default::default(),
-    })))
+    }
 }
 
 fn incoming(wb: &Entity<Workbench>, cx: &mut VisualTestContext, msg: Incoming) {

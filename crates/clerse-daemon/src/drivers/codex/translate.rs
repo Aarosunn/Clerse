@@ -120,7 +120,6 @@ impl Translator {
 
     /// May this ask be allowed? `None`: it is not open. Can turn to `false` after the ask was
     /// shown, see [`Thread::changed`].
-    #[allow(dead_code)] // Until Codex's cards offer it.
     pub(super) fn can_allow(&self, ask: AskNumber) -> Option<bool> {
         let mut asks = self.threads.values().flat_map(|t| &t.asks);
         asks.find(|a| a.number == ask).map(|a| a.can_allow)

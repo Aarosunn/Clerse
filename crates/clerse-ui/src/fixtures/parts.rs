@@ -183,6 +183,7 @@ pub(crate) fn perm_card() -> Item {
     Item::Permission(PermissionCard {
         title: "Claude wants to run".into(),
         command: "cargo clippy -p clerse-daemon -- -D warnings".into(),
+        whole: false,
         seconds_left: 41,
         // The mockups show keys 1/2/3; the product keys are y / a / n (spec wins).
         options: vec![
