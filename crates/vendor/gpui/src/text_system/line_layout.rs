@@ -151,7 +151,6 @@ impl LineLayout {
         max_lines: Option<usize>,
     ) -> SmallVec<[WrapBoundary; 1]> {
         let mut boundaries = SmallVec::new();
-        let mut first_non_whitespace_ix = None;
         let mut last_candidate_ix = None;
         let mut last_candidate_x = px(0.);
         let mut last_boundary = WrapBoundary {
@@ -181,28 +180,18 @@ impl LineLayout {
                 continue;
             }
 
-            // Here is very similar to `LineWrapper::wrap_line` to determine text wrapping,
-            // but there are some differences, so we have to duplicate the code here.
-            if LineWrapper::is_word_char(ch) {
-                if prev_ch == ' ' && ch != ' ' && first_non_whitespace_ix.is_some() {
-                    last_candidate_ix = Some(boundary);
-                    last_candidate_x = x;
-                }
-            } else {
-                if ch != ' ' && first_non_whitespace_ix.is_some() {
-                    last_candidate_ix = Some(boundary);
-                    last_candidate_x = x;
-                }
-            }
-
-            if ch != ' ' && first_non_whitespace_ix.is_none() {
-                first_non_whitespace_ix = Some(boundary);
+            if breaks_before(prev_ch, ch) {
+                last_candidate_ix = Some(boundary);
+                last_candidate_x = x;
             }
 
             let next_x = glyphs.peek().map_or(self.width, |(_, _, x)| *x);
             let width = next_x - last_boundary_x;
 
-            if width > wrap_width && boundary > last_boundary {
+            // The space after a word hangs over the edge: the word itself has room.
+            let hangs = ch == ' ' && prev_ch != ' ';
+
+            if width > wrap_width && boundary > last_boundary && !hangs {
                 // When used line_clamp, we should limit the number of lines.
                 if let Some(max_lines) = max_lines
                     && boundaries.len() >= max_lines - 1
@@ -223,6 +212,19 @@ impl LineLayout {
         }
 
         boundaries
+    }
+}
+
+/// A line may break before `ch`, which follows `prev` (`'\0'`: it is the first): as in a browser
+/// after a space, the indent of a line too, and after a slash in a path; before what no space
+/// separates (`你`); not before the ASCII signs inside a word (`f(x)`, `a>b`).
+pub fn breaks_before(prev: char, ch: char) -> bool {
+    match prev {
+        '\0' => false,
+        _ if ch == ' ' => false,
+        ' ' => true,
+        '/' if ch.is_alphabetic() => true,
+        _ => !ch.is_ascii() && !LineWrapper::is_word_char(ch),
     }
 }
 

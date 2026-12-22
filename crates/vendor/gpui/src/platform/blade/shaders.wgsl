@@ -479,17 +479,13 @@ fn gradient_color(background: Background, position: vec2<f32>, bounds: Bounds,
             background_color.a *= saturate(0.5 - distance);
         }
         case 3u: {
-            // The same pixels as one round quad per dot would cover.
+            // The soft edge goes all the way round: a quad per dot would cut it off at its box.
             let spacing = background.gradient_angle_or_pattern_height;
             let radius = background.colors[0].percentage / 2.0;
             let from_corner = position - bounds.origin;
             let from_dot = from_corner - spacing * round(from_corner / spacing);
             background_color = solid_color;
-            if (any(from_dot < vec2<f32>(-radius)) || any(from_dot >= vec2<f32>(radius))) {
-                background_color.a = 0.0;
-            } else {
-                background_color.a *= saturate(0.5 - (length(from_dot) - radius));
-            }
+            background_color.a *= saturate(0.5 - (length(from_dot) - radius));
         }
     }
 

@@ -35,6 +35,7 @@ use super::wire::{
 use crate::drivers::rpc::inbox::{Inbox, Slot, inbox};
 use crate::drivers::rpc::link::{Link, Peer, Running, start};
 use crate::drivers::rpc::message::REFUSED;
+use crate::features::agent_tools::SERVER;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -487,8 +488,8 @@ impl Connection {
     }
 
     /// Asks for a thread without the tools that the sandbox does not hold: those of MCP servers (the
-    /// user's own and those of apps and plugins), the web search and the making of images. Whether
-    /// that worked, [`Self::servers_on`] says for the servers; for the other two nothing does.
+    /// user's own, those of apps and plugins, and ours), the web search and the making of images.
+    /// Whether that worked, [`Self::servers_on`] says for the servers; for the other two nothing does.
     async fn turn_tools_off(&self, options: &mut ThreadOptions) -> Result<(), Error> {
         let config = match self.config(options).await {
             Ok(config) => config,
@@ -496,9 +497,13 @@ impl Connection {
             Err(e) => return Err(e),
         };
         let servers = config["mcp_servers"].as_object().into_iter().flatten();
-        let off: Map<_, _> = servers
+        let mut off: Map<_, _> = servers
             .map(|(name, _)| (name.clone(), json!({ "enabled": false })))
             .collect();
+        // No config names ours, and Codex takes no server without a command. This one does nothing,
+        // should it be started all the same.
+        off.entry(SERVER)
+            .or_insert_with(|| json!({ "command": "true", "enabled": false }));
         let features = json!({
             "apps": false,
             "plugins": false,
@@ -523,17 +528,20 @@ impl Connection {
             }
             Err(e) => return Err(e),
         };
-        // Without tools it may be starting: with an error instead of them, or by its status. A Codex
-        // that does not know the status leaves it out.
+        // Without tools it may be starting: with an error instead of them, or by its status. One
+        // without a status is not said to be off.
+        let no_tools = |s: &Value| s["tools"].as_object().is_some_and(Map::is_empty);
         let off = |s: &Value| {
-            s["tools"].as_object().is_some_and(Map::is_empty)
+            no_tools(s)
                 && s["toolsError"].is_null()
-                && (s["runtimeStatus"].is_null()
-                    || (s["runtimeStatus"].as_str()).is_some_and(|now| STOPPED.contains(&now)))
+                && (s["runtimeStatus"].as_str()).is_some_and(|now| STOPPED.contains(&now))
         };
         let on = servers.iter().filter(|s| !off(s));
         Ok(on
             .map(|s| match &s["runtimeStatus"] {
+                Value::Null if no_tools(s) => {
+                    format!("the MCP server {} may be on: Codex does not say", s["name"])
+                }
                 Value::Null => format!("the MCP server {} is on", s["name"]),
                 now => format!("the MCP server {} is not off but {now}", s["name"]),
             })
@@ -623,25 +631,31 @@ impl Connection {
         self.shared.terminals(thread).await
     }
 
+    /// Are commands of the opened thread `thread` being ended?
+    pub fn is_stopping(&self, thread: &str) -> bool {
+        self.shared.state().is_stopping(thread)
+    }
+
+    /// Waits for that. Its chat was told of those that could not be ended.
+    pub async fn commands_ended(&self, thread: &str) {
+        loop {
+            let ended = self.shared.commands_ended.notified();
+            tokio::pin!(ended);
+            ended.as_mut().enable(); // before the look: an end in between must wake us
+            if !self.is_stopping(thread) {
+                return;
+            }
+            ended.await;
+        }
+    }
+
     /// Keeps the process until the commands of `thread`, whose chat was closed just now, are ended:
     /// this can be the last chat that holds it.
     pub fn outlive_commands(self: &Arc<Self>, thread: &str) {
-        if !self.shared.state().is_stopping(thread) {
-            return;
+        if self.is_stopping(thread) {
+            let (connection, thread) = (self.clone(), thread.to_owned());
+            (self.shared.runtime).spawn(async move { connection.commands_ended(&thread).await });
         }
-        let (connection, thread) = (self.clone(), thread.to_owned());
-        self.shared.runtime.spawn(async move {
-            let shared = &connection.shared;
-            loop {
-                let ended = shared.commands_ended.notified();
-                tokio::pin!(ended);
-                ended.as_mut().enable(); // before the look: an end in between must wake us
-                if !shared.state().is_stopping(&thread) {
-                    return;
-                }
-                ended.await;
-            }
-        });
     }
 
     /// Compacts the conversation, as a turn of its own.
@@ -885,16 +899,16 @@ impl Shared {
     /// what may run on: it has already heard that the turn is stopped.
     async fn end_commands(&self, thread: String, commands: Vec<RunningCommand>) {
         let ended = self.end_each(&thread, &commands).await;
+        let item = |id: &str| (thread.clone(), id.to_owned());
         let (left, slot) = {
             let mut state = self.state();
-            let mut left = Vec::new();
-            for command in commands {
-                // Gone from here: it reported its own end meanwhile, or the process is gone.
-                let item = (thread.clone(), command.item_id.clone());
-                if state.stopping.remove(&item) && !ended.contains(&command.item_id) {
-                    left.push(command);
-                }
+            for id in &ended {
+                state.stopping.remove(&item(id));
             }
+            // Gone from there: it reported its own end meanwhile, or the process is gone.
+            let left: Vec<_> = (commands.into_iter())
+                .filter(|c| state.stopping.contains(&item(&c.item_id)))
+                .collect();
             let slot = state.threads.get(&state.root(&thread)).cloned();
             if slot.is_some() {
                 state.leave_running(&thread, left.clone());
@@ -906,14 +920,24 @@ impl Shared {
             return;
         }
         eprintln!("clerse-daemon: warn: codex: ended commands may run on: {left:?}");
+        let told = slot.is_some();
         if let Some(slot) = slot {
             let routed = Routed {
-                thread_id: thread,
-                message: Message::StillRunning(left),
+                thread_id: thread.clone(),
+                message: Message::StillRunning(left.clone()),
             };
             // Not the reader: this may wait, and holds nobody back. A chat that does not read for
             // so long loses its place anyway.
             slot.queue(routed, self.link.limits.request).await;
+        }
+        // Only now: who waits for the end of this finds the word about it in the queue
+        // ([`Connection::commands_ended`]). A chat that was closed meanwhile has them ended again.
+        let mut state = self.state();
+        for id in &left {
+            let there = state.left_running.get(&thread);
+            if !told || there.is_some_and(|there| there.iter().any(|c| c.item_id == *id)) {
+                state.stopping.remove(&item(id));
+            }
         }
     }
 
@@ -997,6 +1021,7 @@ impl Shared {
             Incoming::Event { thread_id, event } => self.happened(thread_id, event).await,
             Incoming::RateLimits(limits) => self.merge_limits(limits),
             Incoming::Unreadable(id) => self.link.refuse_unread(id),
+            Incoming::UnreadReply(id) => self.link.replied_unread(&id),
             Incoming::Ignored => {}
         }
     }
@@ -2248,7 +2273,7 @@ pub(super) mod tests {
     async fn a_server_that_may_still_start_is_not_off() {
         let mut codex = play(Limits::default(), 8);
         for (server, off) in [
-            (json!({ "tools": {} }), true),
+            (json!({ "tools": {} }), false),
             (json!({ "tools": {}, "runtimeStatus": "disabled" }), true),
             (json!({ "tools": {}, "runtimeStatus": "starting" }), false),
             (json!({ "tools": {}, "runtimeStatus": "notStarted" }), false),

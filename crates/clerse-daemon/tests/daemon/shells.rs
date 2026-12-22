@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// A turn that leaves the shells `tasks` running; what comes later replays `later`.
-async fn env(tasks: &[&str], later: &str, extra: &str) -> Env {
+pub async fn env(tasks: &[&str], later: &str, extra: &str) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let mut lines = vec![init_line()];
     for t in tasks {
@@ -53,7 +53,7 @@ fn end(env: &Env, task: &str, code: i32) {
     std::fs::rename(env.dir.path().join(tmp), env.dir.path().join(file)).unwrap();
 }
 
-async fn shells(c: &mut Client, node: i64) -> Vec<Shell> {
+pub async fn shells(c: &mut Client, node: i64) -> Vec<Shell> {
     serde_json::from_value(c.call("shell.list", json!({"node_id": node})).await).unwrap()
 }
 
@@ -246,6 +246,24 @@ async fn tell_waits_for_the_running_turn_and_works_once() {
     // Longer than a second message would take to come.
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(c.nodes(pid).await.len(), nodes + 2);
+}
+
+#[tokio::test]
+async fn a_shell_goes_on_after_a_stop_while_the_reply_waits_for_an_answer() {
+    let env = env(&["b1"], "deny", "").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start one").await;
+    let started = c.start(a1, "write").await.unwrap();
+    let a2 = started["assistant_node"]["id"].as_i64().unwrap();
+    c.control_request().await;
+    c.call("turn.cancel", json!({"node_id": a2})).await;
+    c.finished(a2).await;
+    let shell = shells(&mut c, a1).await.remove(0);
+    assert_eq!(shell.status, ShellStatus::Running);
+    end(&env, "b1", 0);
+    becomes(&mut c, shell.id, ShellStatus::Done).await;
+    assert_eq!(spawns(&env), 1, "{}", env.log());
 }
 
 #[tokio::test]

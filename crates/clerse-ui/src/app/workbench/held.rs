@@ -33,12 +33,19 @@ impl Workbench {
             if done && !l.model.is_off_canvas(node) {
                 l.model.turn_options = self.controls.options(win);
                 let calls = l.model.submit_to(node, &text);
-                if !calls.is_empty() {
+                if !calls.is_empty() || l.model.turn_waits(node) {
                     sent_wins.push((win, text));
                 }
                 l.send_all(calls);
             } else {
                 back.push((win, text));
+            }
+        }
+        // Texts the model gives back, each to the box of its own window.
+        for (node, text) in std::mem::take(&mut l.model.returned) {
+            match l.win_of_node.get(&node) {
+                Some(&win) => back.push((l.line_in(win), text)),
+                None => l.model.restore_prompt(&text),
             }
         }
         for (win, text) in sent_wins {
@@ -123,7 +130,7 @@ impl Workbench {
         self.with_live(window, cx, |l| {
             l.model.turn_options = options;
             let calls = l.model.submit(&text);
-            sent = !calls.is_empty();
+            sent = l.model.prompt.text.is_empty(); // refused, it stays there
             l.send_all(calls);
         });
         let key = self.history_key();

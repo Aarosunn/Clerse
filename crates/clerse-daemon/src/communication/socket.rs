@@ -5,7 +5,7 @@ use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
 use crate::features::{
-    accounts, agents, chat, clear, collections, commands, context, files, mode, shells,
+    accounts, agents, chat, clear, collections, commands, context, files, folder, mode, shells,
 };
 use crate::{App, NO_PROJECT, execution, lock};
 use clerse_protocol::{
@@ -810,6 +810,11 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             config_dir,
         } => to_value(accounts::update(app, account_id, name, bin, config_dir)?),
         Call::UsageLimits {} => to_value(app.store.usage_limits().map_err(internal)?),
+        Call::FolderGet { project_id } => to_value(folder::get(app, project_id)?),
+        Call::FolderAnswer { project_id, claude } => {
+            to_value(folder::answer(app, project_id, claude)?)
+        }
+        Call::FolderList {} => to_value(folder::list(app)?),
         Call::AllowRuleList {} => to_value(permissions::allow_rules(app)?),
         Call::AllowRuleDelete { rule_id } => {
             permissions::delete_rule(app, rule_id)?;
@@ -859,6 +864,9 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 return Err(bad_request(
                     "permission_mode cannot be set through settings.set; use chat.set_mode",
                 ));
+            }
+            if folder::is_protected_setting(&key) {
+                return Err(bad_request("use folder.answer"));
             }
             // `global/model` goes straight to `--model`: same check as a turn's own model.
             // `null` or "" clears it (the settings sheet's "claude's default").

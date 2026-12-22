@@ -323,7 +323,7 @@ fn a_file_card_is_numbered_code_in_its_languages_colours() {
     assert_eq!(
         body,
         Body::Code {
-            lines: vec!["fn a() {}".into(), String::new(), "let b = 1;".into()],
+            lines: ["fn a() {}", "", "let b = 1;"].map(String::from).into(),
             lang: CodeLang::Rust,
             first: 1,
             footer: None
@@ -1145,5 +1145,33 @@ fn a_card_that_crosses_is_linked_to_the_chat_it_stands_in() {
         };
         assert_eq!(said(&redo), (Some(10), false, None, true));
         assert_eq!(said(&undo), (link, link.is_none(), loose, loose.is_none()));
+    }
+}
+
+/// UX page `.tview .tf-t.on`: the tab's tail ends 85 before the card's right edge, and in a narrow
+/// card the tab keeps the room of a short name (`min-width: 84px`).
+#[gpui::test]
+fn a_cards_tab_ends_before_its_buttons_and_keeps_a_short_name(cx: &mut gpui::TestAppContext) {
+    use gpui::{IntoElement, ParentElement, Styled, div, px};
+    struct Card(f32);
+    impl gpui::Render for Card {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let card = clerse_theme::components::window_frame(false, "input.rs")
+                .viewer()
+                .id("card")
+                .on_head_down(|_, _, _| {})
+                .on_tab_down(|_, _, _| {});
+            div().w(px(self.0)).h(px(200.)).child(card)
+        }
+    }
+    for (card, tab) in [(400., 315.), (167., 109.)] {
+        let (_, cx) = cx.add_window_view(|_, _| Card(card));
+        cx.run_until_parked();
+        let at = cx.debug_bounds("win-tab-card").expect("the tab");
+        assert_eq!(f32::from(at.size.width), tab, "in a card {card} wide");
     }
 }

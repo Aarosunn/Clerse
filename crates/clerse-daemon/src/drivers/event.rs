@@ -1,8 +1,8 @@
 //! What a driver tells the daemon while a CLI works, in the same words for every CLI.
 //!
-//! "In a turn" starts when a message is sent, not when the CLI says that a turn began. What a CLI
-//! does outside a turn is only [`DriverEvent::OwnTurn`] or [`DriverEvent::SelfTurn`]: its text, tools
-//! and asks belong to no node.
+//! "In a turn" starts when a message is sent, not when the CLI says that a turn began, or with
+//! [`DriverEvent::Woken`]. What a CLI does outside a turn is only [`DriverEvent::OwnTurn`] or
+//! [`DriverEvent::SelfTurn`]: its text, tools and asks belong to no node.
 
 use clerse_protocol::{
     Allow, EndReason, FilePatch, ShellStatus, TaskStatus, ToolKind, UsageWindow,
@@ -35,7 +35,8 @@ pub(crate) enum DriverEvent {
     ToolEnd(ToolEnd),
     /// The CLI waits for the user's decision.
     Ask(Ask),
-    /// The CLI takes no answer to this ask any more. Not said of an ask that was answered.
+    /// The CLI takes no answer to this ask any more. Not said of an ask that was answered: a yes it
+    /// did not hear is [`Self::YesNotSaid`].
     AskGone(AskId),
     /// The bridge said yes to this ask, and the CLI never heard it.
     YesNotSaid {
@@ -55,8 +56,13 @@ pub(crate) enum DriverEvent {
     Context(Option<ContextNow>),
     /// The conversation can be forked here. The last one before a completed end counts.
     ResumeAt(String),
-    /// Exactly one for each message sent, unless the process ends first.
+    /// Exactly one for each message sent, and for each [`Self::Woken`] outside a turn, unless the
+    /// process ends first.
     TurnEnd(TurnEnd),
+    /// The CLI has started a turn by itself that must not be interrupted: what follows is that turn,
+    /// a reply like any other. In a turn of ours that the CLI has not begun with, it is told as the
+    /// start of that one and ends with [`Self::OwnTurn`].
+    Woken(Woke),
     /// The CLI does something nobody sent for, and its driver cannot hold it.
     SelfTurn,
     /// The CLI had started a turn by itself, and its driver has ended it. What it cost, if known.
@@ -67,6 +73,20 @@ pub(crate) enum DriverEvent {
     Background(BackgroundLine),
     /// A word of the CLI, or of its driver, that is no part of the reply: for the log.
     Warning(String),
+}
+
+/// What made the CLI start a turn by itself.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Woke {
+    /// This task in the background ended.
+    Task {
+        /// It is a command, not an agent.
+        shell: bool,
+        /// The CLI's few words for it.
+        title: String,
+        failed: bool,
+    },
+    Unknown,
 }
 
 /// What is said of a task in the background, by the CLI's id for it.

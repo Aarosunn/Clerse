@@ -156,8 +156,9 @@ fn a_file_view_wider_than_its_card_scrolls_sideways(cx: &mut TestAppContext) {
         .unwrap();
     let id = file.id;
     if let Body::Code { lines, .. } = &mut file.body {
-        lines.push(format!("// {}", "a very long line of prose ".repeat(30)));
-        lines.extend((0..60).map(|i| format!("// filler {i}")));
+        let long = format!("// {}", "a very long line of prose ".repeat(30));
+        let more = (0..60).map(|i| format!("// filler {i}"));
+        *lines = (lines.iter().cloned().chain([long]).chain(more)).collect();
     }
     let (wb, cx) = open(scene, cx);
     let at = wb.read_with(cx, |t, cx| t.windows[&id].read(cx).scroll.bounds().center());
@@ -192,6 +193,23 @@ fn a_file_view_wider_than_its_card_scrolls_sideways(cx: &mut TestAppContext) {
         "a plain wheel leaves the sideways place"
     );
     assert!(offset(cx).y < px(0.), "it scrolls down");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(offset(cx).y, px(-30.), "and stays there in the next frame");
+}
+
+/// The head of a diff is as wide as its card, however long the change under it is.
+#[gpui::test]
+fn the_head_of_a_diff_is_as_wide_as_its_card(cx: &mut TestAppContext) {
+    let scene = fixtures::load("canvas-diff").unwrap();
+    let diff = |w: &&crate::canvas::scene::Win| matches!(w.body, Body::Unified { .. });
+    let id = scene.windows.iter().find(diff).unwrap().id;
+    let (wb, cx) = open(scene, cx);
+    let width = wb.read_with(cx, |t, cx| {
+        t.windows[&id].read(cx).scroll.bounds().size.width
+    });
+    let head = cx.debug_bounds("diff-head").expect("the head").size.width;
+    assert_eq!(head, width);
 }
 
 #[gpui::test]
@@ -1158,7 +1176,11 @@ fn glyphs(cx: &mut VisualTestContext) -> u64 {
 fn a_zoom_makes_glyph_pictures_once(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    wb.update(cx, |t, cx| t.set_zoom(1., point(800., 500.), cx));
+    wb.update(cx, |t, cx| {
+        t.set_zoom(1., point(800., 500.), cx);
+        // The section's title is in view all the way: coming into it would make its picture.
+        t.camera.pan.y = 0.;
+    });
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(500));
     cx.run_until_parked();
@@ -1278,7 +1300,25 @@ fn in_a_long_reply(
             _ => format!("Paragraph {i} of a long reply.\n\n"),
         })
         .collect();
-    let (wb, cx) = open_live(cx);
+    let (wb, cx) = cx.add_window_view(|w, cx| {
+        let mut m = live_model();
+        // A tile, whose branch is closed: where the list stands sets how its blocks round.
+        let home = crate::canvas::section::Home::new((860., 900.), false);
+        let mut s = home.layout(1, (368., 112.));
+        s.away.push(clerse_protocol::AwayTile {
+            tile: clerse_protocol::SectionTile::Branch(9),
+            beside: vec![],
+            side: clerse_protocol::TileSide::Right,
+            share: 0.5,
+            section: None,
+        });
+        m.layout = Some(clerse_protocol::CanvasLayout {
+            sections: vec![s],
+            ..Default::default()
+        });
+        Workbench::with_model(m, w, cx)
+    });
+    cx.run_until_parked();
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();

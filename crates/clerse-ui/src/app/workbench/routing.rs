@@ -299,6 +299,13 @@ impl Workbench {
         if self.note_focused(window, cx) {
             return window.focus(&self.focus);
         }
+        // Esc in a window whose message waits for the folder's question: not now.
+        if self.on_canvas()
+            && let Some(win) = self.scene.selected
+            && self.folder_not_now(win, window, cx)
+        {
+            return;
+        }
         // A dropped Esc (the request card's grace period) leaves the focus in the composer too.
         if self.model_key("escape", false, window, cx) {
             window.focus(&self.focus);
@@ -531,6 +538,10 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.key_pan.cancel();
+        // What is held stays over what it is over (on the page the wheel moves no canvas at all).
+        if self.in_hand() {
+            return;
+        }
         // Ctrl / pinch zoom is taken before any window sees the event (`wheel_zoom`).
         let d = e.delta.pixel_delta(px(20.));
         self.pan_by(d.x.into(), d.y.into(), cx);

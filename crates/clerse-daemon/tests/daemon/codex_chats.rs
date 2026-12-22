@@ -4,8 +4,8 @@
 use crate::harness::*;
 use crate::spawned::{self, HOLD, Mcp, spawn_line};
 use clerse_protocol::{
-    Account, Allow, AllowRule, Driver, EndReason, Event, Node, NodeStatus, PermissionMode,
-    PermissionOutcome, Shell, ShellStatus, ToolCall, ToolKind,
+    Account, AgentStatus, Allow, AllowRule, Driver, EndReason, Event, Node, NodeStatus,
+    PermissionMode, PermissionOutcome, Shell, ShellStatus, ToolCall, ToolKind,
 };
 use serde_json::{Value, json};
 use std::ops::RangeInclusive;
@@ -24,14 +24,16 @@ fn recorded(name: &str, lines: RangeInclusive<usize>) -> Vec<Value> {
 }
 
 /// Of `approvals-edit`: the start of the process and of a thread, and its turns.
-const START: RangeInclusive<usize> = 0..=4;
-const SAYS_PINEAPPLE: RangeInclusive<usize> = 5..=20;
+pub const START: RangeInclusive<usize> = 0..=4;
+/// Of it: the start of a thread.
+pub const STARTS_A_THREAD: RangeInclusive<usize> = 3..=4;
+pub const SAYS_PINEAPPLE: RangeInclusive<usize> = 5..=20;
 const LISTS_FILES: RangeInclusive<usize> = 21..=38;
 const ASKS_AND_IS_ALLOWED: RangeInclusive<usize> = 39..=60;
-const ASKS_AND_IS_DENIED: RangeInclusive<usize> = 61..=84;
+pub const ASKS_AND_IS_DENIED: RangeInclusive<usize> = 61..=84;
 const EDITS_A_FILE: RangeInclusive<usize> = 85..=103;
 
-fn script(parts: &[RangeInclusive<usize>]) -> Vec<Value> {
+pub fn script(parts: &[RangeInclusive<usize>]) -> Vec<Value> {
     (parts.iter())
         .flat_map(|lines| recorded("approvals-edit", lines.clone()))
         .collect()
@@ -57,7 +59,7 @@ struct Chat {
 }
 
 /// A `codex` in the folder of `env` that plays `script`; `extra`: more of the fake's variables.
-fn codex_bin(env: &Env, script: &[Value], extra: &str) -> PathBuf {
+pub fn codex_bin(env: &Env, script: &[Value], extra: &str) -> PathBuf {
     let dir = env.dir.path();
     let lines: String = script.iter().map(|e| format!("{e}\n")).collect();
     std::fs::write(dir.join("codex.jsonl"), lines).unwrap();
@@ -455,50 +457,113 @@ async fn an_always_answers_the_next_ask_but_tells_codex_once() {
     assert_eq!(is, (Driver::Codex, ToolKind::Command, covers));
 }
 
-/// The other way round: the tools reach Codex in the settings of a thread, each with a key of its own,
-/// since one process has the threads of many chats. The call is not of a recording: no Codex was
-/// recorded with an MCP server yet, so its item is as the schema has it.
-#[tokio::test]
-async fn a_codex_chat_starts_an_agent_on_claude() {
-    let input = json!({ "name": "Count", "task": "How many files?", "account": 1 });
+/// A turn that calls `spawn_agent` with `input`, and then asks for a command. The call, at
+/// [`CALLS`], is not of a recording: no Codex was recorded with an MCP server yet, so its item is as
+/// the schema has it.
+fn starts_an_agent(input: &Value) -> Vec<Value> {
     let mut turn = script(&[ASKS_AND_IS_ALLOWED]);
-    let mut call = turn[6].clone();
+    let mut call = turn[CALLS].clone();
     assert_eq!(call["msg"]["method"], "item/started");
     call["msg"]["params"]["item"] = json!({
         "type": "mcpToolCall", "id": "call-1", "server": "clerse", "tool": "spawn_agent",
         "status": "inProgress", "arguments": input,
     });
-    turn.insert(6, call);
-    let mut all = script(&[START]);
-    all.extend(turn);
-    let other = Value::Array(script(&[3..=4, SAYS_PINEAPPLE])).to_string();
-    let other = other
-        .replace("000000000001", "0000000000a1")
-        .replace("000000000002", "0000000000a2");
-    all.extend(serde_json::from_str::<Vec<Value>>(&other).unwrap());
+    turn.insert(CALLS, call);
+    turn
+}
 
+const CALLS: usize = 6;
+
+/// A Codex that plays `script`, beside a Claude whose agents answer "Three.".
+async fn beside_claude(script: &[Value]) -> Chat {
     let child = [
         init_line(),
         assistant_text_line("Three."),
         result_line("Three."),
     ];
     let env = Env::synthetic(&child).await;
-    let bin = codex_bin(&env, &all, "");
+    let bin = codex_bin(&env, script, "");
     let mut c = env.client().await;
     let account = json!({ "driver": "codex", "name": "Codex", "bin": bin });
     let account = c.call("account.add", account).await["id"].as_i64().unwrap();
     let (project, root) = c.setup(&env.proj()).await;
-    let mut chat = Chat {
+    Chat {
         env,
         c,
         account,
         project,
         root,
-    };
+    }
+}
+
+/// Our server as the settings of a thread name it.
+fn agent_server(thread: &Value) -> Value {
+    thread["config"]["mcp_servers"]["clerse"].clone()
+}
+
+/// Codex asks about a call in the name of our server, and not with the call's id. The card is that of
+/// a start all the same, and nothing starts before the yes. The ask is not of a recording either: its
+/// `_meta` is as the binary of 0.179.0-alpha.5.1 names it.
+#[tokio::test]
+async fn codex_asks_about_a_start_and_the_card_says_what_starts() {
+    let input = json!({ "name": "Count", "task": "How many files?", "account": 1 });
+    let mut turn = starts_an_agent(&input);
+    let of = &turn[CALLS]["msg"]["params"];
+    let ask = json!({ "dir": "recv", "msg": {
+        "id": 77, "method": "mcpServer/elicitation/request", "params": {
+            "threadId": of["threadId"], "turnId": of["turnId"], "serverName": "clerse",
+            "mode": "form", "message": "Allow clerse to run tool \"spawn_agent\"?",
+            "requestedSchema": { "type": "object", "properties": {} },
+            "_meta": { "codex_approval_kind": "mcp_tool_call", "tool_params": input } } } });
+    let yes = json!({ "dir": "send", "msg": {
+        "id": 77, "result": { "action": "accept", "content": {}, "_meta": null } } });
+    turn.splice(CALLS + 1..CALLS + 1, [ask, yes]);
+    let mut all = script(&[START]);
+    all.extend(turn);
+    let mut chat = beside_claude(&all).await;
+    let reply = chat.start().await;
+    let asked = chat.c.control_request().await;
+    assert_eq!(
+        (&asked.tool_name[..], asked.tool_use_id.as_deref()),
+        ("mcp__clerse__spawn_agent", Some("call-1"))
+    );
+    assert_eq!((&asked.input, asked.allow), (&input, Allow::Once));
+    let says = asked.details.join("; ");
+    for part in [
+        "Auto mode on the account \u{201c}Claude\u{201d}",
+        "no model is named",
+        "Codex asks: Allow clerse",
+    ] {
+        assert!(says.contains(part), "{says}");
+    }
+    let mut mcp = Mcp::serve(&agent_server(&chat.sent("thread/start")[0])).await;
+    let early = mcp.spawn(&input).await.unwrap_err();
+    assert!(early.contains("no running reply"), "{early}");
+    chat.answer(asked.request_id, "allow").await;
+    let command = chat.c.control_request().await; // so that the turn waits
+    let id = mcp.spawn(&input).await.unwrap();
+    assert_eq!(spawned::ended(&mut chat.c, id).await.account_id, Some(1));
+    chat.answer(command.request_id, "allow").await;
+    chat.c.finished(reply).await;
+}
+
+/// The other way round: the tools reach Codex in the settings of a thread, each with a key of its own,
+/// since one process has the threads of many chats.
+#[tokio::test]
+async fn a_codex_chat_starts_an_agent_on_claude() {
+    let input = json!({ "name": "Count", "task": "How many files?", "account": 1 });
+    let mut all = script(&[START]);
+    all.extend(starts_an_agent(&input));
+    let other = Value::Array(script(&[3..=4, SAYS_PINEAPPLE])).to_string();
+    let other = other
+        .replace("000000000001", "0000000000a1")
+        .replace("000000000002", "0000000000a2");
+    all.extend(serde_json::from_str::<Vec<Value>>(&other).unwrap());
+
+    let mut chat = beside_claude(&all).await;
     let reply = chat.start().await;
     let asked = chat.c.control_request().await; // so that the turn waits
-    let server = |thread: &Value| thread["config"]["mcp_servers"]["clerse"].clone();
-    let first = server(&chat.sent("thread/start")[0]);
+    let first = agent_server(&chat.sent("thread/start")[0]);
     assert_eq!(first["tool_timeout_sec"], 120, "longer than a wait");
     let mut mcp = Mcp::serve(&first).await;
     let id = mcp.spawn(&input).await.unwrap();
@@ -526,7 +591,7 @@ async fn a_codex_chat_starts_an_agent_on_claude() {
     assert_eq!((threads.len(), chat.processes()), (2, 1));
     let key = |server: &Value| server["env"]["CLERSE_AGENT_KEY"].clone();
     assert!(key(&first).is_string());
-    assert_ne!(key(&first), key(&server(&threads[1])));
+    assert_ne!(key(&first), key(&agent_server(&threads[1])));
 }
 
 /// An agent of a Claude chat that runs on Codex: what the user allowed Codex for good is not for that
@@ -796,7 +861,8 @@ async fn a_side_question_never_runs_beside_an_mcp_server() {
     // Read before and after the chat's own thread was opened, then for the side question.
     let mail = json!({ "command": "mail", "env": { "KEY": "secret" } });
     let config = json!({ "config": { "mcp_servers": { "mail": mail } } });
-    let on = json!([{ "name": "mail", "tools": { "send": {} } }, { "name": "off", "tools": {} }]);
+    let on = json!([{ "name": "mail", "tools": { "send": {} } },
+        { "name": "off", "tools": {}, "runtimeStatus": "disabled" }]);
     let on = json!({ "data": on, "nextCursor": null });
     for (id, method, result) in [
         (90, "config/read", &config),
@@ -817,9 +883,12 @@ async fn a_side_question_never_runs_beside_an_mcp_server() {
     assert!(why.contains("the MCP server \"mail\" is on"), "{why}");
     assert!(!why.contains("off") && !why.contains("secret"), "{why}");
     assert_eq!(chat.sent("turn/start").len(), 1, "nothing was asked");
-    // It had been told to turn it off, and nothing else of the user's config went back.
+    // It had been told to turn it off, and ours, which no config names and Codex takes only with a
+    // command. Nothing else of the user's config went back.
     let servers = &chat.sent("thread/fork")[0]["config"]["mcp_servers"];
-    assert_eq!(*servers, json!({ "mail": { "enabled": false } }));
+    let ours = json!({ "command": "true", "enabled": false });
+    let off = json!({ "mail": { "enabled": false }, "clerse": ours });
+    assert_eq!(*servers, off);
     // The user's own chat keeps its tools: it was told of our server (ADR 0031), and of none of theirs.
     let own = &chat.sent("thread/start")[0]["config"]["mcp_servers"];
     let named: Vec<_> = own.as_object().unwrap().keys().collect();
@@ -1233,6 +1302,44 @@ async fn a_command_of_bypass_runs_on_in_auto_as_a_shell_and_can_be_stopped() {
     chat.got("thread/unsubscribe").await;
     let left = &chat.sent("thread/unsubscribe")[0];
     assert_eq!(left["threadId"], json!(reply.claude_session_id));
+}
+
+/// An agent gets no second message, and its Codex lives on with the other chats. Its command is ended
+/// before it is said to be over.
+#[tokio::test]
+async fn a_command_that_a_codex_agent_left_running_ends_with_the_agent() {
+    let input = json!({ "name": "Loop", "task": "loop", "account": 2 });
+    let lines = [init_line(), spawn_line("t1", input.clone())];
+    let env = spawned::chat(&lines, HOLD).await;
+    let bin = codex_bin(&env, &leaves_one_running(), "");
+    let mut c = env.client().await;
+    let account = json!({ "driver": "codex", "name": "Codex", "bin": bin });
+    let account = c.call("account.add", account).await["id"].as_i64().unwrap();
+    let (project, root) = c.setup(&env.proj()).await;
+    let reply = spawned::calls(&mut c, root, "go", 1).await;
+    let id = (Mcp::start(&env.argv(0)).await.spawn(&input).await).unwrap();
+    let agent = spawned::ended(&mut c, id).await;
+    assert_eq!(agent.status, AgentStatus::Done);
+    let mut chat = Chat {
+        env,
+        c,
+        account,
+        project,
+        root: reply,
+    };
+    let mut shells = chat.shells().await;
+    for _ in 0..500 {
+        if !shells.is_empty() && shells[0].status != ShellStatus::Running {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        shells = chat.shells().await;
+    }
+    let ended = chat.sent("thread/backgroundTerminals/terminate");
+    assert_eq!(ended.len(), 1, "before it is said to be over: {ended:?}");
+    assert_eq!(ended[0]["processId"], "80239");
+    let is: Vec<_> = shells.iter().map(|s| (&s.command[..], s.status)).collect();
+    assert_eq!(is, [(LEFT, ShellStatus::Stopped)]);
 }
 
 #[tokio::test]

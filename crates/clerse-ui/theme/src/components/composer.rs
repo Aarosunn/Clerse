@@ -127,6 +127,8 @@ pub struct FullComposer {
     pub effort: SharedString,
     /// A turn of this chat is running: the send button is a stop square.
     pub busy: bool,
+    /// How many agents of this chat work: a Stop ends them too, and the stop square says so.
+    pub agents: usize,
     /// The colour is at a Views window: the send button is grey (UX `data-sel="view"`).
     pub quiet: bool,
     /// Status line on the mode-tag row (live data: "streaming…", errors). `true` = error.
@@ -141,7 +143,7 @@ pub struct Composer {
     full: Option<FullComposer>,
     large: bool,
     on_hit: Option<HitHandler>,
-    menu: Option<(ComposerMenu, Vec<PopoverRow>, usize)>,
+    menu: Option<(ComposerMenu, Vec<PopoverRow>, Option<usize>)>,
     picker: Option<PickerView>,
     context: Option<ContextData>,
     queue: Vec<SharedString>,
@@ -225,7 +227,7 @@ impl Composer {
         self
     }
     /// An open popover under `at` (full only): its rows and cursor row.
-    pub fn menu(mut self, at: ComposerMenu, rows: Vec<PopoverRow>, cursor: usize) -> Self {
+    pub fn menu(mut self, at: ComposerMenu, rows: Vec<PopoverRow>, cursor: Option<usize>) -> Self {
         self.menu = Some((at, rows, cursor));
         self
     }
@@ -326,6 +328,12 @@ const SEND_PRESS_SCALE: f32 = 0.9;
 
 /// The full composer's send: brick, with a chunky cream arrow (owner's preview). The compact
 /// ones in unselected windows stay grey so only the window you are in has a coloured button.
+/// What a Stop ends beside the reply, if anything.
+fn stop_tip(agents: usize) -> Option<String> {
+    let s = if agents == 1 { "" } else { "s" };
+    (agents > 0).then(|| format!("Stop, also ends {agents} agent{s}"))
+}
+
 fn send_button_full(busy: bool, quiet: bool) -> Div {
     let (fill, ink) = if quiet {
         (SEND_QUIET, SEND_QUIET_INK)
@@ -587,6 +595,8 @@ fn mode_tag(mode: &str) -> Div {
 /// stands (design px; page `ctxPlace`: `right = meter - 40`, `bottom: 100% + 10px`).
 const CTX_FROM_METER: f32 = 40.;
 const CTX_ABOVE_BOX: f32 = 10.;
+/// The room between the box and the chat's foot, design px.
+pub const COMPOSER_BELOW: f32 = 16.;
 
 /// Where the composer's box and its context meter were when the view they are in was last
 /// rendered, shared with the probes.
@@ -731,6 +741,15 @@ impl RenderOnce for Composer {
             &on,
             |s| s.bg(color(if st.quiet { SEND_QUIET } else { SEND_HOVER })),
         );
+        let send = match stop_tip(st.agents).filter(|_| st.busy) {
+            Some(tip) => div()
+                .id("composer-stop-tip")
+                .flex_none()
+                .tooltip(text_tip(tip))
+                .child(send)
+                .into_any_element(),
+            None => send,
+        };
         let typing = st.mode.as_ref() == "insert";
         let ctx_open = matches!(&self.menu, Some((ComposerMenu::Context, _, _)));
         // Where the box and the meter were last drawn: the context panel stands above the box,
@@ -746,6 +765,11 @@ impl RenderOnce for Composer {
             meter_at.right() + u(CTX_FROM_METER).to_pixels(rem),
             box_at.top() - u(CTX_ABOVE_BOX).to_pixels(rem),
         );
+        // An empty chat's box stands in its middle: the panel may go down to the window's edge.
+        let ctx_foot = match self.empty {
+            Some(_) => window.viewport_size().height,
+            None => box_at.bottom() + u(COMPOSER_BELOW).to_pixels(rem),
+        };
         let model = model_picker(model, self.picker, on.clone());
         let plus = match self.menu {
             Some((ComposerMenu::Attach, rows, cursor)) => {
@@ -877,7 +901,8 @@ impl RenderOnce for Composer {
                     .child(controls)
                     .children(self.context.filter(|_| ctx_open).map(|data| {
                         let mut popup =
-                            context_popup("composer-context-menu", data, ctx_open, ctx_at);
+                            context_popup("composer-context-menu", data, ctx_open, ctx_at)
+                                .foot(ctx_foot);
                         if let Some(h) = &on {
                             let h = h.clone();
                             popup = popup.on_close(move |w, cx| h(ComposerHit::Dismiss, w, cx));
@@ -896,5 +921,17 @@ impl RenderOnce for Composer {
                     })),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_names_what_else_it_ends() {
+        assert_eq!(stop_tip(0), None);
+        assert_eq!(stop_tip(1).unwrap(), "Stop, also ends 1 agent");
+        assert_eq!(stop_tip(2).unwrap(), "Stop, also ends 2 agents");
     }
 }

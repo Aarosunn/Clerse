@@ -524,8 +524,9 @@ impl RenderOnce for Rail {
             .children(self.drawer.map(|d| drawer_element(d, window)));
         let word = svg()
             .path(WORDMARK_PATH)
-            .w(u(14.))
-            .h(u(42.3))
+            // 73 px long at 1.5x, the page's word at 16.4 px.
+            .w(u(16.2))
+            .h(u(48.9))
             .flex_none()
             .text_color(color(TEXT_SECONDARY));
         // The wordmark is the logo's caption: a click on it does what the logo does.
@@ -562,12 +563,12 @@ impl RenderOnce for Rail {
             .child(logo(self.logo_turn, &on))
             .child(
                 div()
-                    .mt(u(16.5))
+                    .mt(u(17.))
                     .child(clickable(word, RailAction::Home, &on)),
             )
             .child(
                 div()
-                    .mt(u(22.))
+                    .mt(u(17.))
                     .child(rail_group(vec![new.into_any_element()])),
             )
             .child(div().flex_1())

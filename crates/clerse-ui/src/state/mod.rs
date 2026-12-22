@@ -11,10 +11,10 @@
 
 use clerse_protocol::{
     Account, AccountUsage, AllowRule, Aside, AsideId, AttachmentId, AttachmentInput, Call,
-    CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event, Inbox,
-    Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId,
-    Role, RpcError, Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted, ViewId,
-    preorder,
+    CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event,
+    FolderAnswered, Inbox, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
+    PlanTask, Project, ProjectId, Role, RpcError, Thinking, ToolCall, ToolKind, ToolPermission,
+    TurnOptions, TurnStarted, ViewId, preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -319,6 +319,7 @@ pub struct Model {
     /// Bumped whenever `commands` changes (answer, event, or project switch), so the composer's
     /// `/` list only rebuilds and re-filters when the commands actually changed.
     commands_rev: u64,
+    heard: heard::Heard,
     /// Each chat's subagents (`agent.list`, then `agent_updated`) and its strip's state.
     agents: crate::chat::agents::Book,
     /// Each chat's background shells, and the output of those whose tab is open.
@@ -377,7 +378,6 @@ pub struct Model {
     pub(crate) describing: BTreeSet<NodeId>,
     /// Chips above the text box: what the next turn carries (`attach`).
     pub attachments: Vec<AttachmentInput>,
-    queued_attachments: Vec<AttachmentInput>,
     /// What came of each `attachment.get`, until the workbench takes it (`chat::pictures`).
     pub(crate) fetched: Vec<(AttachmentId, Fetched)>,
     pub help: bool,
@@ -386,8 +386,8 @@ pub struct Model {
     pub loaded: bool,
     /// First `g` of `g g` seen.
     pending_g: bool,
-    /// Prompt typed in an empty project: sent once `branch.create` answers.
-    queued_prompt: Option<String>,
+    first_message: Option<picked_mode::FirstMessage>,
+    picked_mode: picked_mode::Picked,
     /// Editing a sent user message: the next send is `turn.resend` of it, not a continuation.
     /// Dropped when the editor closes (back to Normal).
     pub resend: Option<NodeId>,
@@ -463,6 +463,13 @@ pub struct Model {
     /// The always-allowed tools (`allow_rule.list` when the Hub opens, then
     /// `allow_rules_updated`), newest first. Empty until the Hub first shows.
     pub allow_rules: Vec<AllowRule>,
+    /// Whether Claude uses each folder's own settings, by workspace: `folder.list` when the Hub
+    /// opens, then `folder_answered`.
+    pub folders: Vec<FolderAnswered>,
+    /// The folders whose question waits for the user, with the sends it holds back.
+    folder_asks: HashMap<ProjectId, folder::FolderAsk>,
+    /// Texts that go back to the box of the window that shows the node: the workbench takes them.
+    pub returned: Vec<(NodeId, String)>,
     /// `global/permission_on_timeout`, read when the Hub opens; None = the daemon default.
     pub on_timeout: Option<String>,
     /// Every account, by id: `account.list`, asked on every connect, then `accounts_updated`.
@@ -510,6 +517,7 @@ impl Model {
             context: Default::default(),
             modes: HashMap::new(),
             modes_asked: BTreeSet::new(),
+            heard: Default::default(),
             daemon_windows: HashMap::new(),
             commands: HashMap::new(),
             commands_asked: BTreeSet::new(),
@@ -538,14 +546,14 @@ impl Model {
             desc_armed: None,
             describing: BTreeSet::new(),
             attachments: vec![],
-            queued_attachments: vec![],
             fetched: vec![],
             turn_options: Default::default(),
             help: false,
             connected: false,
             loaded: false,
             pending_g: false,
-            queued_prompt: None,
+            first_message: None,
+            picked_mode: Default::default(),
             resend: None,
             cwd: cwd.to_string(),
             home,
@@ -574,6 +582,9 @@ impl Model {
             system_tz: false,
             activity: HashMap::new(),
             allow_rules: vec![],
+            folders: vec![],
+            folder_asks: HashMap::new(),
+            returned: vec![],
             on_timeout: None,
             accounts: vec![],
             usage: vec![],
@@ -625,12 +636,7 @@ impl Model {
         self.error_status.as_deref() == Some(self.status.as_str())
     }
 
-    /// Window `head`'s stored permission mode (`auto` until the daemon says otherwise).
-    pub fn permission_mode(&self, head: NodeId) -> clerse_protocol::PermissionMode {
-        self.known_mode(head).unwrap_or_default()
-    }
-
-    /// That mode, once the daemon has said it.
+    /// Window `head`'s stored permission mode, once the daemon has said it.
     pub fn known_mode(&self, head: NodeId) -> Option<clerse_protocol::PermissionMode> {
         self.modes.get(&head).copied()
     }
@@ -751,7 +757,9 @@ impl Model {
     }
 
     fn account_of(&self, node: NodeId) -> Option<&Account> {
-        let id = self.nodes.get(self.index_of(node)?)?.account_id;
+        let own = || self.agent_chats.nodes().find(|n| n.id == node);
+        let n = self.index_of(node).map(|i| &self.nodes[i]).or_else(own);
+        let id = n?.account_id;
         self.accounts.iter().find(|a| a.id == id)
     }
 
@@ -884,9 +892,12 @@ pub use about::{DESCRIPTION_MAX, edited};
 mod chats;
 pub(crate) use chats::{ADD_VIEWS_WINDOW, chat_root};
 mod daemon;
+mod folder;
+mod heard;
 mod keys;
 mod nav;
 pub mod no_daemon;
+mod picked_mode;
 mod send;
 pub mod shells;
 pub mod side_windows;

@@ -237,7 +237,7 @@ Use the **MCP server for all three**: one piece of code, and no experimental fea
 - **Built** for Claude (`--mcp-config`) and Codex (`mcp_servers.clerse` in the settings of each thread that a chat opens, never a side question's, which has no MCP server). No real Codex has run it yet. Not yet for agy.
 - The artifact disables "message a running agent". With daemon-owned children it becomes a normal queued message.
 
-**Background shells.** *Today:* the driver tells them (`DriverEvent::Background`), a process with one is not idle, and the Claude driver interrupts a turn the CLI starts by itself (ADR 0009). *Codex:* `thread/backgroundTerminals/list` and `terminate`, experimental. *agy:* the turn stays open until ordinary background tasks finish, and later output can arrive after the turn.
+**Background shells.** *Today:* the driver tells them (`DriverEvent::Background`), a process with one is not idle, and the Claude driver interrupts a turn the CLI starts by itself, but while an agent works in the background it tells it as a reply (`DriverEvent::Woken`, ADR 0009). *Codex:* `thread/backgroundTerminals/list` and `terminate`, experimental. *agy:* the turn stays open until ordinary background tasks finish, and later output can arrive after the turn.
 
 ### 4.8 Model, usage, cost, titles, resume, pool
 

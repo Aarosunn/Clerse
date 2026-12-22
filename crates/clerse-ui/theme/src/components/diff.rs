@@ -95,61 +95,157 @@ pub fn diff_block(before: Vec<DiffLine>, after: Vec<DiffLine>) -> Div {
         .child(diff_column("after", after))
 }
 
+/// The lines of a diff ([`Lines`]) and what each one is.
+pub trait DiffLines: Lines {
+    fn kind(&self, i: usize) -> DiffKind;
+    /// The number of line `i`, and that of a context line in the new file where it differs.
+    fn number(&self, i: usize) -> (u32, Option<u32>);
+}
+
+fn line_of<L: DiffLines>(lines: &L, i: usize) -> DiffLine {
+    let (n, new_n) = lines.number(i);
+    DiffLine {
+        n,
+        new_n,
+        text: lines.text(i).to_string().into(),
+        kind: lines.kind(i),
+        runs: lines.runs(i),
+    }
+}
+
+/// Lines that are all there, coloured or plain.
+impl Lines for Vec<DiffLine> {
+    fn count(&self) -> usize {
+        Vec::len(self)
+    }
+    fn text(&self, i: usize) -> &str {
+        &self[i].text
+    }
+    fn runs(&self, i: usize) -> Vec<CodeRun> {
+        self[i].runs.clone()
+    }
+    fn same(&self, _: &Self) -> bool {
+        false
+    }
+}
+
+impl DiffLines for Vec<DiffLine> {
+    fn kind(&self, i: usize) -> DiffKind {
+        self[i].kind
+    }
+    fn number(&self, i: usize) -> (u32, Option<u32>) {
+        (self[i].n, self[i].new_n)
+    }
+}
+
+/// The width of the sign column in a permission card, and the room right of a line's text.
+const PREVIEW_SIGN_W: f32 = 22.;
+const PREVIEW_PAD_R: f32 = 8.;
+/// `.tperm-diff`: 12 px / 1.55.
+const PREVIEW_LINE: f32 = 1.55;
+
+/// One line of [`diff_preview`].
+fn preview_row(l: DiffLine) -> Div {
+    let text = if l.runs.is_empty() {
+        plain_text(&l.text).into_any_element()
+    } else {
+        code_text(&l.runs, 0.).into_any_element()
+    };
+    let (sign, ink, bg) = match l.kind {
+        DiffKind::Added => ("+", PERM_DIFF_ADD, Some(color_a(PERM_DIFF_ADD_BG))),
+        DiffKind::Removed => ("\u{2212}", PERM_DIFF_DEL, Some(color_a(PERM_DIFF_DEL_BG))),
+        DiffKind::Context => ("", TEXT_FAINT, None),
+        DiffKind::Gap => ("", DIFF_GAP_INK, Some(color(DIFF_GAP_BG))),
+    };
+    // The line height on each cell, as `mono` sets its own.
+    let r = div()
+        .w_full()
+        .flex()
+        .child(
+            mono(TYPE_PERM_DIFF, ink)
+                .line_height(gpui::relative(PREVIEW_LINE))
+                .flex_none()
+                .w(u(PREVIEW_SIGN_W))
+                .flex()
+                .justify_center()
+                .child(sign),
+        )
+        .child(
+            mono(TYPE_PERM_DIFF, PERM_CARD_TEXT)
+                .line_height(gpui::relative(PREVIEW_LINE))
+                .flex_1()
+                .min_w_0()
+                .pr(u(PREVIEW_PAD_R))
+                .whitespace_normal()
+                .child(text),
+        );
+    match bg {
+        Some(b) => r.bg(b),
+        None => r,
+    }
+}
+
+/// A line without colours: its spaces do not break it.
+fn plain_text(text: &str) -> SharedString {
+    SharedString::from(text.replace(' ', "\u{a0}"))
+}
+
+/// The rows of [`diff_preview`].
+pub fn preview_rows<L: DiffLines>(id: impl Into<ElementId>, lines: L) -> LongRows<Preview<L>> {
+    long_rows(id, Preview(lines))
+}
+
+/// See [`preview_rows`].
+pub struct Preview<L>(L);
+
+impl<L: DiffLines> Preview<L> {
+    /// Row `i`'s text as [`preview_row`] draws it.
+    fn drawn(&self, i: usize) -> std::borrow::Cow<'_, str> {
+        let text = self.0.text(i);
+        if self.0.kind(i) == DiffKind::Gap {
+            return plain_text(text).to_string().into();
+        }
+        text.into()
+    }
+}
+
+impl<L: DiffLines> RowSource for Preview<L> {
+    fn count(&self) -> usize {
+        self.0.count()
+    }
+    fn same(&self, was: &Self) -> bool {
+        self.0.same(&was.0)
+    }
+    fn height(&self, i: usize, width: f32, text: &mut RowText) -> f32 {
+        let room = width - text.u(PREVIEW_SIGN_W) - text.u(PREVIEW_PAD_R);
+        let lines = text.lines(&self.drawn(i), TYPE_PERM_DIFF, room);
+        lines as f32 * text.u(TYPE_PERM_DIFF) * PREVIEW_LINE
+    }
+    fn row(&self, i: usize) -> AnyElement {
+        preview_row(line_of(&self.0, i)).into_any_element()
+    }
+}
+
 /// The diff lines inside a permission card (UX page `.tperm-diff`): a dark well, no outline, each
 /// line a 22 px sign column (`+` green, `−` red, tinted rows) and its text in 12 px mono,
 /// syntax-coloured when the line has `runs`. The user decides by them, so a long line wraps
 /// (`pre-wrap`); `more`: the [`diff_more`] line, if some were left out.
-pub fn diff_preview(rows: Vec<DiffLine>, more: Option<AnyElement>) -> Div {
-    let row = |l: DiffLine| {
-        let text = if l.runs.is_empty() {
-            SharedString::from(l.text.replace(' ', "\u{a0}")).into_any_element()
-        } else {
-            code_text(&l.runs, 0.).into_any_element()
-        };
-        let (sign, ink, bg) = match l.kind {
-            DiffKind::Added => ("+", PERM_DIFF_ADD, Some(color_a(PERM_DIFF_ADD_BG))),
-            DiffKind::Removed => ("\u{2212}", PERM_DIFF_DEL, Some(color_a(PERM_DIFF_DEL_BG))),
-            DiffKind::Context => ("", TEXT_FAINT, None),
-            DiffKind::Gap => ("", DIFF_GAP_INK, Some(color(DIFF_GAP_BG))),
-        };
-        // 12 px / 1.55 (UX page `.tperm-diff`): on each cell, as `mono` sets its own height.
-        let r = div()
-            .w_full()
-            .flex()
-            .child(
-                mono(TYPE_PERM_DIFF, ink)
-                    .line_height(gpui::relative(1.55))
-                    .flex_none()
-                    .w(u(22.))
-                    .flex()
-                    .justify_center()
-                    .child(sign),
-            )
-            .child(
-                mono(TYPE_PERM_DIFF, PERM_CARD_TEXT)
-                    .line_height(gpui::relative(1.55))
-                    .flex_1()
-                    .min_w_0()
-                    .pr(u(8.))
-                    .whitespace_normal()
-                    .child(text),
-            );
-        match bg {
-            Some(b) => r.bg(b),
-            None => r,
-        }
-    };
+pub fn diff_preview(
+    id: impl Into<ElementId>,
+    lines: impl DiffLines,
+    more: Option<AnyElement>,
+) -> Div {
     div()
         .w_full()
         .flex()
         .flex_col()
         .mt(u(2.))
         .mb(u(8.))
-        .py(u(6.))
+        .pb(u(6.))
         .rounded(u(8.))
         .bg(color(PERM_DIFF_BG))
         .overflow_hidden()
-        .children(rows.into_iter().map(row))
+        .child(preview_rows(id, lines).pad_top(6.))
         .children(more)
 }
 
@@ -277,44 +373,37 @@ pub fn diff_banner(text: &str, bad: bool) -> Div {
         .child(SharedString::from(text.to_string()))
 }
 
-type Pair = (Option<DiffLine>, Option<DiffLine>);
+/// The lines on the left and on the right of one row.
+type Pair = (Option<usize>, Option<usize>);
 
-/// Pairs an edit's rows for two columns: each removed run sits beside the added run after it,
-/// the shorter side gets `None`; context lines sit on both sides.
-pub fn pair_rows(rows: Vec<DiffLine>) -> Vec<Pair> {
-    fn flush(out: &mut Vec<Pair>, del: &mut Vec<DiffLine>, add: &mut Vec<DiffLine>) {
-        let (mut d, mut a) = (
-            std::mem::take(del).into_iter(),
-            std::mem::take(add).into_iter(),
-        );
-        loop {
-            let (l, r) = (d.next(), a.next());
-            if l.is_none() && r.is_none() {
-                break;
-            }
-            out.push((l, r));
+/// Pairs an edit's lines for two columns: each removed run sits beside the added run after it,
+/// the shorter side gets `None`; context lines sit on both sides, a gap on the left.
+fn pair_rows(kinds: impl Iterator<Item = DiffKind>) -> Vec<Pair> {
+    fn flush(out: &mut Vec<Pair>, del: &mut Vec<usize>, add: &mut Vec<usize>) {
+        for k in 0..del.len().max(add.len()) {
+            out.push((del.get(k).copied(), add.get(k).copied()));
         }
+        del.clear();
+        add.clear();
     }
     let (mut out, mut del, mut add) = (vec![], vec![], vec![]);
-    for l in rows {
-        match l.kind {
+    for (i, kind) in kinds.enumerate() {
+        match kind {
             // A removed line after an added one starts the next run.
             DiffKind::Removed => {
                 if !add.is_empty() {
                     flush(&mut out, &mut del, &mut add);
                 }
-                del.push(l);
+                del.push(i);
             }
-            DiffKind::Added => add.push(l),
+            DiffKind::Added => add.push(i),
             DiffKind::Context => {
                 flush(&mut out, &mut del, &mut add);
-                let n = l.new_n.unwrap_or(l.n);
-                let r = diff_line(n, l.text.clone(), DiffKind::Context);
-                out.push((Some(l), Some(r)));
+                out.push((Some(i), Some(i)));
             }
             DiffKind::Gap => {
                 flush(&mut out, &mut del, &mut add);
-                out.push((Some(l), None));
+                out.push((Some(i), None));
             }
         }
     }
@@ -322,14 +411,21 @@ pub fn pair_rows(rows: Vec<DiffLine>) -> Vec<Pair> {
     out
 }
 
+/// Around the separator row, and inside it above and below its text.
+const GAP_MARGIN: f32 = 6.;
+const GAP_PAD_X: f32 = 14.;
+const GAP_PAD_Y: f32 = 3.;
+const GAP_LINE: f32 = 1.25;
+
 /// The separator row between two hunks.
 fn diff_gap(text: SharedString) -> Div {
     mono(TYPE_DIFF_GAP, DIFF_GAP_INK)
         .w_full()
         .flex_none()
-        .my(u(6.))
-        .px(u(14.))
-        .py(u(3.))
+        .my(u(GAP_MARGIN))
+        .px(u(GAP_PAD_X))
+        .py(u(GAP_PAD_Y))
+        .line_height(gpui::relative(GAP_LINE))
         .bg(color(DIFF_GAP_BG))
         .child(text)
 }
@@ -383,43 +479,145 @@ fn diff_half(l: Option<DiffLine>) -> Div {
     }
 }
 
-/// The rows of an edit side by side (canvas): old left, new right, rows edge to edge, no divider.
-pub fn diff_split(rows: Vec<DiffLine>) -> Vec<Div> {
-    pair_rows(rows)
-        .into_iter()
-        .map(|(l, r)| {
-            if let Some(gap) = l.as_ref().filter(|l| l.kind == DiffKind::Gap) {
-                return diff_gap(gap.text.clone());
-            }
-            div()
-                .w_full()
-                .flex_none()
-                .flex()
-                .child(diff_half(l))
-                .child(diff_half(r))
-        })
-        .collect()
+/// Beside a line's text in a half: its number and the room around both.
+const HALF_BESIDE: f32 = DIFF_NUM_W + DIFF_CODE_PAD + DIFF_CODE_PAD_R;
+
+/// How tall [`diff_half`] is with line `i`, `width` wide.
+fn half_height<L: DiffLines>(lines: &L, i: usize, width: f32, text: &mut RowText) -> f32 {
+    let n = text.lines(lines.text(i), CODE_SIZE, width - text.u(HALF_BESIDE));
+    n as f32 * text.u(CODE_SIZE) * CODE_LINE
 }
 
-/// The rows of an edit stacked (a narrow View): one full-width row each, in order.
-pub fn diff_stacked(rows: Vec<DiffLine>) -> Vec<Div> {
-    rows.into_iter()
-        .map(|l| {
-            if l.kind == DiffKind::Gap {
-                return diff_gap(l.text);
-            }
-            div().w_full().flex_none().flex().child(diff_half(Some(l)))
-        })
-        .collect()
+fn gap_height(text: &RowText) -> f32 {
+    text.u(TYPE_DIFF_GAP) * GAP_LINE + 2. * text.u(GAP_MARGIN) + 2. * text.u(GAP_PAD_Y)
+}
+
+/// See [`diff_split`].
+pub struct SplitDiff<L> {
+    lines: L,
+    pairs: Vec<Pair>,
+}
+
+impl<L: DiffLines> SplitDiff<L> {
+    /// The text of row `i` if it is the separator between two hunks.
+    fn gap(&self, i: usize) -> Option<usize> {
+        self.pairs[i]
+            .0
+            .filter(|l| self.lines.kind(*l) == DiffKind::Gap)
+    }
+}
+
+impl<L: DiffLines> RowSource for SplitDiff<L> {
+    fn count(&self) -> usize {
+        self.pairs.len()
+    }
+    fn same(&self, was: &Self) -> bool {
+        self.lines.same(&was.lines)
+    }
+    fn prepare(&mut self) {
+        self.pairs = pair_rows((0..self.lines.count()).map(|i| self.lines.kind(i)));
+    }
+    fn height(&self, i: usize, width: f32, text: &mut RowText) -> f32 {
+        if self.gap(i).is_some() {
+            return gap_height(text);
+        }
+        let (l, r) = self.pairs[i];
+        let mut half = |l: usize| half_height(&self.lines, l, width / 2., text);
+        let left = l.map_or(0., &mut half);
+        // A context line is the same on both sides.
+        if l == r {
+            left
+        } else {
+            r.map_or(left, |r| left.max(half(r)))
+        }
+    }
+    fn fixed(&self, i: usize) -> bool {
+        self.gap(i).is_some()
+    }
+    fn row(&self, i: usize) -> AnyElement {
+        if let Some(gap) = self.gap(i) {
+            return diff_gap(self.lines.text(gap).to_string().into()).into_any_element();
+        }
+        let (l, r) = self.pairs[i];
+        let mut right = r.map(|r| line_of(&self.lines, r));
+        if let Some(r) = right.as_mut().filter(|r| r.kind == DiffKind::Context) {
+            r.n = r.new_n.unwrap_or(r.n);
+            // Only the left one is coloured.
+            r.runs = vec![];
+        }
+        div()
+            .w_full()
+            .flex_none()
+            .flex()
+            .child(diff_half(l.map(|l| line_of(&self.lines, l))))
+            .child(diff_half(right))
+            .into_any_element()
+    }
+}
+
+/// The rows of an edit side by side (canvas): old left, new right, rows edge to edge, no divider.
+pub fn diff_split<L: DiffLines>(id: impl Into<ElementId>, lines: L) -> LongRows<SplitDiff<L>> {
+    long_rows(
+        id,
+        SplitDiff {
+            lines,
+            pairs: vec![],
+        },
+    )
+}
+
+/// See [`diff_stacked`].
+pub struct StackedDiff<L> {
+    lines: L,
+    /// The line each row shows.
+    order: Vec<usize>,
+}
+
+impl<L: DiffLines> RowSource for StackedDiff<L> {
+    fn count(&self) -> usize {
+        self.order.len()
+    }
+    fn same(&self, was: &Self) -> bool {
+        self.lines.same(&was.lines)
+    }
+    fn prepare(&mut self) {
+        self.order = stacked_rows((0..self.lines.count()).map(|i| self.lines.kind(i)));
+    }
+    fn height(&self, i: usize, width: f32, text: &mut RowText) -> f32 {
+        match self.fixed(i) {
+            true => gap_height(text),
+            false => half_height(&self.lines, self.order[i], width, text),
+        }
+    }
+    fn fixed(&self, i: usize) -> bool {
+        self.lines.kind(self.order[i]) == DiffKind::Gap
+    }
+    fn row(&self, i: usize) -> AnyElement {
+        let l = line_of(&self.lines, self.order[i]);
+        if l.kind == DiffKind::Gap {
+            return diff_gap(l.text).into_any_element();
+        }
+        let row = div().w_full().flex_none().flex();
+        row.child(diff_half(Some(l))).into_any_element()
+    }
+}
+
+/// The rows of an edit for one column: each removed line, then the added line it sits beside in
+/// two (UX page `.tview.narrow .dl2`), an unchanged line once.
+fn stacked_rows(kinds: impl Iterator<Item = DiffKind>) -> Vec<usize> {
+    let one = |(l, r): Pair| l.into_iter().chain(r.filter(|r| l != Some(*r)));
+    pair_rows(kinds).into_iter().flat_map(one).collect()
+}
+
+/// The rows of an edit stacked (a narrow View): one full-width row each.
+pub fn diff_stacked<L: DiffLines>(id: impl Into<ElementId>, lines: L) -> LongRows<StackedDiff<L>> {
+    let order = vec![];
+    long_rows(id, StackedDiff { lines, order })
 }
 
 #[cfg(test)]
 mod split_tests {
     use super::*;
-
-    fn l(n: u32, k: DiffKind) -> DiffLine {
-        diff_line(n, "x", k)
-    }
 
     #[test]
     fn a_long_path_keeps_its_end() {
@@ -430,18 +628,24 @@ mod split_tests {
     #[test]
     fn removed_run_pairs_with_the_added_run_after_it() {
         use DiffKind::*;
-        let rows = vec![
-            l(1, Removed),
-            l(2, Removed),
-            l(3, Removed),
-            l(1, Added),
-            l(2, Added),
-        ];
-        let p = pair_rows(rows);
-        let shape: Vec<_> = p.iter().map(|(a, b)| (a.is_some(), b.is_some())).collect();
-        assert_eq!(shape, [(true, true), (true, true), (true, false)]);
+        let rows = [Removed, Removed, Removed, Added, Added];
+        assert_eq!(
+            pair_rows(rows.into_iter()),
+            [(Some(0), Some(3)), (Some(1), Some(4)), (Some(2), None)]
+        );
+        // In one column the pairs stay together.
+        let rows = [Context, Removed, Removed, Added, Context];
+        assert_eq!(stacked_rows(rows.into_iter()), [0, 1, 3, 2, 4]);
         // Pure addition: blank old side.
-        let p = pair_rows(vec![l(1, Added)]);
-        assert!(p[0].0.is_none() && p[0].1.is_some());
+        assert_eq!(pair_rows([Added].into_iter()), [(None, Some(0))]);
+        assert_eq!(
+            pair_rows([Added, Removed, Gap, Context].into_iter()),
+            [
+                (None, Some(0)),
+                (Some(1), None),
+                (Some(2), None),
+                (Some(3), Some(3))
+            ]
+        );
     }
 }

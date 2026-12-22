@@ -12,7 +12,7 @@ use gpui::{AnyElement, App, IntoElement, MouseButton, SharedString, Window, div,
 use super::live::TurnTime;
 use super::slash::{SuggestBody, SuggestView};
 use crate::app::ui_state::{ComposerView, Hit, Menu, Row};
-use crate::canvas::scene::{Dot, Item, WinId};
+use crate::canvas::scene::{Dot, Item, ToolGroup, ToolRow, WinId};
 use crate::derive::rows_shown;
 
 /// What a click on a tool line means.
@@ -77,13 +77,6 @@ pub fn tool_view(
     can_open: bool,
     lit: bool,
 ) -> AnyElement {
-    let note = |stat: &Option<String>, time: &Option<String>| {
-        [stat.as_deref(), time.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("  ")
-    };
     // The dash of a finished line. It acts on mouse down and stops there, so the line's own
     // click (open / unfold) does not also fire.
     let dash = |id: String, finished: bool| -> Option<AnyElement> {
@@ -122,7 +115,7 @@ pub fn tool_view(
             .into_any_element()
     };
     // The amber "also edited in X" on an edit row: a click goes to X, not to the row's own action.
-    let also = |r: &crate::canvas::scene::ToolRow| -> Option<AnyElement> {
+    let also = |r: &ToolRow| -> Option<AnyElement> {
         let a = r.also.as_ref()?;
         let line = ui::also_edited_line(size, &format!("also edited in {}", a.name))
             .id(SharedString::from(format!("also-{key}-{}", r.index)))
@@ -143,11 +136,11 @@ pub fn tool_view(
                 .into_any_element(),
         )
     };
-    let one = |r: &crate::canvas::scene::ToolRow, wrench: Option<u32>| {
+    let one = |r: &ToolRow, wrench: Option<u32>| {
         let row = ui::tool_row_warned(
             size,
             wrench,
-            [&r.verb, &r.target, &note(&r.stat, &r.time)],
+            [&r.verb, &r.target, "", &r.note()],
             dash(format!("tool-min-{key}-{}", r.index), r.over()),
             tool_mark(r.state),
             also(r),
@@ -175,10 +168,11 @@ pub fn tool_view(
                     .tooltip(ui::text_tip(tip.clone()))
                     .into_any_element()
             });
+            let (counts, note) = summary_end(g);
             let head = ui::tool_row_warned(
                 size,
                 Some(if lit { ACCENT_TEXT } else { TEXT_HINT }),
-                [&g.lead, &g.rest, &note(&g.stat, &None)],
+                [&g.lead, &g.rest, counts, &note],
                 dash(format!("tools-min-{key}"), !g.state.busy()),
                 tool_mark(g.state),
                 mark,
@@ -207,6 +201,12 @@ pub fn tool_view(
         }
         // "stopped · 12s", small and right-aligned like a turn's time (UX page `.tdur.stopped`).
         Item::Stopped(t) => ui::stopped_row(size, t.as_deref()).into_any_element(),
+        Item::Quiet(text) => {
+            let k = size / TOOL_ROW_TYPE;
+            ui::shell_news(k, text.clone(), div())
+                .debug_selector(|| "reply-quiet".to_string())
+                .into_any_element()
+        }
         Item::Failed(why) => {
             let retry = on.map(|on| {
                 ui::failed_retry(size)
@@ -217,6 +217,9 @@ pub fn tool_view(
                     .into_any_element()
             });
             ui::failed_row(size, why).children(retry).into_any_element()
+        }
+        Item::Woken(text) => {
+            ui::shell_news(size / TOOL_ROW_TYPE, text.clone(), div()).into_any_element()
         }
         Item::ShellRights { shell, text } => {
             let shell = *shell;
@@ -293,16 +296,27 @@ fn seconds(time: Option<&str>) -> Option<f32> {
 fn line_seconds(it: &Item) -> Option<f32> {
     match it {
         Item::Tool(r) => seconds(r.time.as_deref()),
-        Item::ToolGroup(g) => {
-            let s: Vec<f32> = g
-                .rows
-                .iter()
-                .filter_map(|r| seconds(r.time.as_deref()))
-                .collect();
-            (!s.is_empty()).then(|| s.iter().sum())
-        }
+        Item::ToolGroup(g) => group_seconds(g),
         _ => None,
     }
+}
+
+fn group_seconds(g: &ToolGroup) -> Option<f32> {
+    let of = |r: &ToolRow| seconds(r.time.as_deref());
+    (g.rows.iter().filter_map(of)).reduce(|a, b| a + b)
+}
+
+/// The counts after a summary line's words and the time at its end (UX page `runGroup`): how long
+/// the running one takes, then the counts and what all of them took.
+fn summary_end(g: &ToolGroup) -> (&str, String) {
+    if let Some(r) = g.rows.iter().find(|r| r.state.busy()) {
+        return ("", r.note());
+    }
+    let time = group_seconds(g).map(|s| format!("{s:.1}s"));
+    (
+        g.stat.as_deref().unwrap_or_default(),
+        time.unwrap_or_default(),
+    )
 }
 
 /// What the time and mark at the end of minimised tool lines say (UX page `ptSum`): one line's
@@ -449,7 +463,16 @@ pub fn perm_preview(
                 .debug_selector(move || sel.clone())
                 .into_any_element()
         });
-        let diff = perm_diff(&f.path, &f.rows[..shown], more);
+        let diff = (shown > 0 || more.is_some()).then(|| {
+            let rows = AskRows {
+                files: p.files.clone(),
+                file: i,
+                shown,
+                lang: crate::canvas::scene::CodeLang::of_path(&f.path),
+            };
+            let id = SharedString::from(format!("ask-rows-{key}-{i}"));
+            ui::diff_preview(id, rows, more)
+        });
         if p.files.len() == 1 && f.path == p.command {
             return diff.unwrap_or_else(gpui::div);
         }
@@ -460,32 +483,61 @@ pub fn perm_preview(
     Some(ui::perm_facts(whole, details, files.collect()).into_any_element())
 }
 
-/// The rows of a change in the colours of the file's language (UX page `askEdit`:
+/// The first `shown` rows of file `file` in the colours of the file's language (UX page `askEdit`:
 /// `highlight(line, lang)` by the path's extension, as the diff View does).
-fn perm_diff(
-    path: &str,
-    rows: &[crate::canvas::scene::DiffLine],
-    more: Option<AnyElement>,
-) -> Option<gpui::Div> {
-    use crate::canvas::scene::{CodeLang, DiffKind as K};
-    let lang = CodeLang::of_path(path);
-    (!rows.is_empty() || more.is_some()).then(|| {
-        let rows = rows.iter().map(|l| {
-            let kind = match l.kind {
-                K::Added => ui::DiffKind::Added,
-                K::Removed => ui::DiffKind::Removed,
-                K::Context => ui::DiffKind::Context,
-                K::Gap => ui::DiffKind::Gap,
-            };
-            let mut line = ui::diff_line(l.number, l.text.clone(), kind);
-            if kind != ui::DiffKind::Gap {
-                let runs = crate::viewer::highlight::highlight(&l.text, lang);
-                line.runs = syntax_runs(runs, PERM_CARD_TEXT);
-            }
-            line
-        });
-        ui::diff_preview(rows.collect(), more)
-    })
+struct AskRows {
+    files: std::sync::Arc<[crate::canvas::scene::AskFile]>,
+    file: usize,
+    shown: usize,
+    lang: crate::canvas::scene::CodeLang,
+}
+
+impl AskRows {
+    fn row(&self, i: usize) -> &crate::canvas::scene::DiffLine {
+        &self.files[self.file].rows[i]
+    }
+}
+
+impl ui::Lines for AskRows {
+    fn count(&self) -> usize {
+        self.shown
+    }
+    fn text(&self, i: usize) -> &str {
+        &self.row(i).text
+    }
+    fn runs(&self, i: usize) -> Vec<ui::CodeRun> {
+        let row = self.row(i);
+        if row.kind == crate::canvas::scene::DiffKind::Gap {
+            return vec![];
+        }
+        let runs = crate::viewer::highlight::highlight(&row.text, self.lang);
+        syntax_runs(runs, PERM_CARD_TEXT)
+    }
+    fn same(&self, was: &Self) -> bool {
+        // The same `Arc` is equal at once.
+        (self.file, self.shown) == (was.file, was.shown) && self.files == was.files
+    }
+}
+
+impl ui::DiffLines for AskRows {
+    fn kind(&self, i: usize) -> ui::DiffKind {
+        self.row(i).kind.into()
+    }
+    fn number(&self, i: usize) -> (u32, Option<u32>) {
+        (self.row(i).number, self.row(i).new_number)
+    }
+}
+
+impl From<crate::canvas::scene::DiffKind> for ui::DiffKind {
+    fn from(kind: crate::canvas::scene::DiffKind) -> Self {
+        use crate::canvas::scene::DiffKind as K;
+        match kind {
+            K::Added => ui::DiffKind::Added,
+            K::Removed => ui::DiffKind::Removed,
+            K::Context => ui::DiffKind::Context,
+            K::Gap => ui::DiffKind::Gap,
+        }
+    }
 }
 
 /// The key a click on option `o` of card `p` stands for: permission card decisions (`y`, `a`, `n`,
@@ -560,7 +612,7 @@ pub fn full_composer(
             *cursor,
         ),
         // The panel draws itself from the scene's numbers.
-        Some((Menu::Context, ..)) => c.menu(ui::ComposerMenu::Context, vec![], 0),
+        Some((Menu::Context, ..)) => c.menu(ui::ComposerMenu::Context, vec![], None),
         Some((Menu::Model, ..)) | None => c,
     }
 }
@@ -745,7 +797,7 @@ mod turn_time_tests {
 
     #[test]
     fn minimised_lines_show_their_total_time_and_the_last_mark_or_a_cross() {
-        use crate::canvas::scene::{ToolGroup, ToolRow, ToolState as T};
+        use crate::canvas::scene::ToolState as T;
         let row = |time: Option<&str>, state, index| ToolRow {
             verb: "Read".into(),
             target: "a.rs".into(),
@@ -786,5 +838,43 @@ mod turn_time_tests {
             tail_of(&[one(None, T::Done)]),
             (String::new(), ui::ToolMark::Done)
         );
+    }
+
+    /// UX page `runGroup`: the time of what runs, then the counts after the words and the time all
+    /// of them took; and `runOneEdit`, `runCmd`: an edit ends in its counts, a command in how it
+    /// ended and its time.
+    #[test]
+    fn a_line_says_its_time_while_it_runs_and_its_counts_once_it_is_through() {
+        use crate::canvas::scene::ToolState as T;
+        let row = |verb: &str, stat: &str, time: &str, state| ToolRow {
+            verb: verb.into(),
+            target: "a.rs".into(),
+            stat: Some(stat.into()),
+            time: Some(time.into()),
+            state,
+            index: 0,
+            opens: true,
+            also: None,
+            shell: None,
+        };
+        let edit = |time, state| row("Edit", "+2 \u{2212}1", time, state);
+        assert_eq!(edit("running 3s", T::Running).note(), "running 3s");
+        assert_eq!(edit("waiting", T::Waiting).note(), "waiting");
+        assert_eq!(edit("not run", T::Stopped).note(), "not run");
+        assert_eq!(edit("1.2s", T::Done).note(), "+2 \u{2212}1");
+        let command = row("$", "exit 1", "1.2s", T::Failed);
+        assert_eq!(command.note(), "exit 1  1.2s");
+        let mut group = ToolGroup {
+            lead: "Edited 2 files".into(),
+            rest: String::new(),
+            stat: Some("+4 \u{2212}2".into()),
+            state: T::Done,
+            rows: vec![edit("1.2s", T::Done), edit("0.5s", T::Done)],
+            open: false,
+            warn: None,
+        };
+        assert_eq!(summary_end(&group), ("+4 \u{2212}2", "1.7s".into()));
+        group.rows[1] = edit("running 3s", T::Running);
+        assert_eq!(summary_end(&group), ("", "running 3s".into()));
     }
 }

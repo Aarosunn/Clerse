@@ -10,7 +10,7 @@ use crate::errors::{bad_request, internal};
 use crate::execution::history::Replay;
 use crate::execution::start::check_options;
 use crate::features::agents::refuse_agents_chat;
-use crate::features::{accounts, btw, collections, mode, views};
+use crate::features::{accounts, btw, collections, folder, mode, views};
 use crate::{App, STOP_WAIT};
 use clerse_protocol::{
     Author, ChatDescribed, CollectionId, EndReason, ErrorCode, Event, ItemState, Node, NodeContent,
@@ -583,6 +583,7 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
     let history = Replay::load(app, Path::new(&project.path), &chain, fork.account)?;
     let (text, fallback) = btw::compose_prompt(&history, fork.fork_idx, DESCRIBE_PROMPT);
     let cli = accounts::cli(app, fork.account)?;
+    let own_settings = folder::for_side_run(app, &project, cli.driver)?;
     let setup = Setup {
         cli,
         cwd: project.path.into(),
@@ -591,6 +592,7 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
         purpose: Purpose::Describe,
         chat_key: String::new(),
         agent_tools: false,
+        own_settings,
     };
     let origin = Origin::from(fork.resume, fork.resume_at);
 

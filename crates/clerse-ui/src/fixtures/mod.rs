@@ -165,6 +165,8 @@ pub const DEV: &[&str] = &[
     "canvas-claude-run",
     // D2: it asks to run a command longer than the card is wide: all of it shows.
     "canvas-codex-run",
+    // P11c: its folder has its own Claude settings: the card that asks whether to use them.
+    "canvas-folder-question",
     // D2: it asks for a secret: a question that can only be declined.
     "canvas-codex-secret",
     // D2: a Codex chat: a command, an edit of two files, its plan, and the question it ends with.
@@ -459,6 +461,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-codex-ask-open" => canvas_tiles(Tiles::AskOpen).0,
         "canvas-claude-edit" => canvas_tiles(Tiles::ClaudeEdit).0,
         "canvas-claude-run" => canvas_tiles(Tiles::ClaudeCommand).0,
+        "canvas-folder-question" => canvas_tiles(Tiles::Folder).0,
         "canvas-codex-run" => canvas_tiles(Tiles::Command).0,
         "canvas-codex-secret" => canvas_tiles(Tiles::Secret).0,
         "canvas-codex" => canvas_codex(),
@@ -1103,7 +1106,8 @@ fn canvas_diff(banner: Option<&str>) -> Scene {
             rows: crate::derive::unified(
                 "pub struct PermissionSettings {\n    pub enabled: bool,\n}",
                 "pub struct PermissionSettings {\n    pub enabled: bool,\n    /// Seconds before denying.\n    pub timeout: u64,\n}",
-            ),
+            )
+            .into(),
             banner: banner.map(|text| DiffBanner {
                 text: text.into(),
                 failed: true,

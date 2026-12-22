@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Fails when drawing costs more work than before. Runs the six scenarios of perf.sh, and two with
-# motion on, for a fixed number of frames in the debug test build
+# Fails when drawing costs more work than before. Runs the six scenarios of perf.sh, two with
+# 5,000 lines in a card, and two with motion on, for a fixed number of frames in the debug test build
 # (crates/clerse-ui/src/app/workbench/tests/work.rs) and compares counts (views rendered, element
 # layouts, text shapes, glyph pictures, primitives, allocations), not times: a loaded machine gives the same answer
 # as an idle one.
@@ -17,6 +17,8 @@
 #
 # Environment:
 #   CARGO_TARGET_DIR          Target directory (default: <repo>/.target).
+#   PERF_PACKAGES             Package flags of the build (default: -p clerse-ui). With the flags of a test run just
+#                             before, that build is used again; other flags mean other features and a new build.
 #   PERF_CAP_BUILD, PERF_CAP_RUN  Wrappers to build and to run through (found under .runs/bin).
 set -euo pipefail
 
@@ -39,7 +41,8 @@ trap 'rm -f "$work"/*; rmdir "$work"' EXIT
 export CLERSE_WORK_COUNTS=$work
 
 cd "$root"
-tests=(cargo nextest run -p clerse-ui --run-ignored only)
+read -ra packages <<<"${PERF_PACKAGES:--p clerse-ui}"
+tests=(cargo nextest run "${packages[@]}" --run-ignored only)
 in_work='test(/^app::workbench::tests::work::/)'
 moving='test(/::(working|waiting)$/)'
 $cap_build "${tests[@]}" -E "$in_work" --no-run -j 6 >"$work/log" 2>&1 || { cat "$work/log"; exit 1; }
@@ -56,8 +59,8 @@ from pathlib import Path
 
 work, baseline, update = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 now = {f.stem: json.loads(f.read_text()) for f in sorted(work.glob("*.json"))}
-if len(now) != 8:
-    sys.exit(f"PERF counted {len(now)} scenarios instead of 8: {', '.join(now)}")
+if len(now) != 10:
+    sys.exit(f"PERF counted {len(now)} scenarios instead of 10: {', '.join(now)}")
 if update:
     baseline.write_text(json.dumps(now, indent=2) + "\n")
     print(f"PERF baseline written: {baseline}")

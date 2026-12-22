@@ -399,6 +399,10 @@ fn row_tab(
     let bare = field.is_none();
     let text = field.unwrap_or_else(|| {
         row_label(TYPE_STACK_TAB, ink, t.label.clone())
+            // A set height: without one taffy lays the text out as wide as it likes each time it
+            // measures this box, and keeps that when the box itself was laid out before. The
+            // text was then cut hard by the box instead of ending in "\u{2026}".
+            .h(u((TYPE_STACK_TAB * 1.25).ceil()))
             .font_weight(if shown { WEIGHT_BOLD } else { WEIGHT_SEMIBOLD })
             .when(!shown && !hot, |d| {
                 d.group_hover(group.clone(), |s| s.text_color(color(STACK_TAB_HOVER_TEXT)))
