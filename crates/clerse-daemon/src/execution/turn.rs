@@ -7,7 +7,7 @@ use crate::drivers::event::{
     AgentLine, Ask, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd,
 };
 use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup};
-use crate::execution::pool;
+use crate::execution::pool::{self, Parked};
 use crate::features::agents::TurnAgents;
 use crate::features::plan::PlanNote;
 use crate::features::{commands, context, usage};
@@ -106,8 +106,8 @@ enum Then {
     Settle,
     /// Is over, and nothing more is expected.
     Leave,
-    /// Ends the process: it works on something nobody sent for.
-    Kill,
+    /// Is over, and the CLI has started one of its own.
+    Woken,
 }
 
 /// Reads until there is no session any more.
@@ -164,6 +164,8 @@ impl Turn {
 
     async fn run_once(&mut self, idle: Option<AnySession>, origin: &Origin, prompt: &Prompt) {
         let cancel = self.cancel.clone();
+        // An idle one may have ended, or have begun to work by itself, a moment ago.
+        let idle = idle.and_then(|mut s| s.send(prompt, &self.setup).ok().map(|()| s));
         let reused = idle.is_some();
         let opened = match idle {
             Some(s) => Ok(s),
@@ -173,7 +175,10 @@ impl Turn {
                     reason: EndReason::Cancelled,
                     message: "cancelled".into(),
                 }),
-                s = AnySession::open(&self.app, &self.setup, origin) => s,
+                s = AnySession::open(&self.app, &self.setup, origin) => s.map(|mut s| {
+                    let _ = s.send(prompt, &self.setup); // if it has ended already, `next` says so
+                    s
+                }),
             },
         };
         let mut session = match opened {
@@ -190,8 +195,6 @@ impl Turn {
             },
             session.pid()
         );
-        session.send(prompt, &self.setup);
-
         let stdin = session.stdin();
         // `usable`: nothing ended the session or gave a reason to.
         let (mut finished, mut cancelled, mut usable) = (false, false, true);
@@ -221,14 +224,9 @@ impl Turn {
                             finished = true;
                             break;
                         }
-                        Then::Kill => {
-                            // Now, so it cannot go on; the next message forks.
-                            eprintln!(
-                                "clerse-daemon: process {:?} started a turn on its own; killed",
-                                session.pid()
-                            );
+                        Then::Woken => {
                             usable = false;
-                            session.kill();
+                            pool::self_turn(&mut session);
                             break;
                         }
                     }
@@ -255,7 +253,13 @@ impl Turn {
                 == Some(self.node.content.session_epoch);
             if still_current_epoch {
                 // It stays up for the next message from this node (idle timer, LRU cap).
-                pool::park(&self.app, self.node.id, self.setup.clone(), session);
+                let whose = Parked {
+                    tip: self.node.id,
+                    project_id: self.project_id,
+                    chat_root: self.chat_root,
+                    setup: self.setup.clone(),
+                };
+                pool::park(&self.app, whose, session);
             } else {
                 drop(session);
             }
@@ -308,7 +312,7 @@ impl Turn {
             }
             DriverEvent::ResumeAt(at) => self.resume_at = Some(at),
             DriverEvent::TurnEnd(end) => return self.turn_end(end),
-            DriverEvent::SelfTurn => return Then::Kill,
+            DriverEvent::SelfTurn => return Then::Woken,
         }
         Then::Read
     }
@@ -681,6 +685,7 @@ mod tests {
     use super::*;
     use crate::drivers::Purpose;
     use crate::drivers::event::SubagentToolUseLine;
+    use crate::drivers::script;
     use crate::features::accounts::Cli;
     use clerse_protocol::{Allow, NodeContent, Role};
     use std::path::PathBuf;
@@ -710,8 +715,8 @@ mod tests {
         assert!(!stop_pending(&n), "the stop is taken once");
     }
 
-    #[tokio::test]
-    async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() {
+    /// A turn that has just been stored, in a chat of its own.
+    fn new_turn() -> (tempfile::TempDir, Arc<App>, Turn) {
         let dir = tempfile::tempdir().unwrap();
         let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
         let proj = store.add_project("/tmp/subagent-early", "demo").unwrap();
@@ -737,8 +742,7 @@ mod tests {
             )
             .unwrap();
         let (perm_tx, perm_rx) = mpsc::unbounded_channel();
-        let (stdin_tx, _stdin_rx) = mpsc::unbounded_channel();
-        let mut turn = Turn {
+        let turn = Turn {
             cost_base: Some(0.0),
             plan_note: None,
             setup: Setup {
@@ -775,6 +779,13 @@ mod tests {
             slot: None,
             cancel: Arc::new(Notify::new()),
         };
+        (dir, app, turn)
+    }
+
+    #[tokio::test]
+    async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() {
+        let (_dir, app, mut turn) = new_turn();
+        let (stdin_tx, _stdin_rx) = mpsc::unbounded_channel();
 
         // Case 1: SubagentToolUse arrives before CanUseTool -> must not park in `early`, while
         // the permission bridge still receives the request normally.
@@ -862,5 +873,92 @@ mod tests {
         turn.early.insert("toolu_orphan".into(), (100, None));
         turn.settle_permissions();
         assert!(turn.early.is_empty());
+    }
+
+    fn prompt() -> Prompt {
+        Prompt {
+            text: "hi".into(),
+            attachments: vec![],
+        }
+    }
+
+    fn completed(context_follows: bool) -> DriverEvent {
+        DriverEvent::TurnEnd(TurnEnd {
+            end: End::Completed,
+            text: "done".into(),
+            session_id: None,
+            usage: serde_json::Value::Null,
+            denied: 0,
+            cost_turn: None,
+            cost_session: None,
+            context_follows,
+        })
+    }
+
+    #[tokio::test]
+    async fn a_session_that_ends_in_a_turn_fails_it_in_the_drivers_words() {
+        let (_dir, app, mut turn) = new_turn();
+        let (session, script) = script::session(1);
+        script.says.send(DriverEvent::Text("half".into())).unwrap();
+        drop(script.says);
+        let idle = Some(AnySession::Script(session));
+        turn.run_once(idle, &Origin::New, &prompt()).await;
+        let node = app.store.get_node(turn.node.id).unwrap().unwrap();
+        assert_eq!(node.status, NodeStatus::Error);
+        assert_eq!(node.content.end, Some(EndReason::Crashed));
+        assert_eq!(node.content.error.as_deref(), Some("the script is over"));
+        assert_eq!(node.content.text, "half", "what it said is kept");
+    }
+
+    #[tokio::test]
+    async fn a_stop_with_an_open_ask_ends_the_session_and_answers_nothing() {
+        let (_dir, app, mut turn) = new_turn();
+        let (session, mut script) = script::session(1);
+        let ask = Ask {
+            request_id: "r1".into(),
+            tool_id: None,
+            agent: None,
+            tool: "Bash".into(),
+            kind: ToolKind::Command,
+            input: serde_json::json!({"command": "ls"}),
+            description: None,
+            reason: None,
+            allow: Allow::Always,
+        };
+        script.says.send(DriverEvent::Ask(ask)).unwrap();
+        let cancel = turn.cancel.clone();
+        let stop = async {
+            while app.perms.pending().is_empty() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            cancel.notify_one();
+        };
+        let idle = Some(AnySession::Script(session));
+        let prompt = prompt();
+        tokio::join!(turn.run_once(idle, &Origin::New, &prompt), stop);
+        assert_eq!(turn.node.content.end, Some(EndReason::Cancelled));
+        assert!(app.perms.pending().is_empty());
+        assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
+        assert_eq!(script.stdin.recv().await, None, "no answer was written");
+    }
+
+    #[tokio::test]
+    async fn a_finished_session_is_parked_unless_it_starts_a_turn_of_its_own() {
+        for woken in [false, true] {
+            let (_dir, app, mut turn) = new_turn();
+            let (session, script) = script::session(1);
+            script.says.send(completed(true)).unwrap();
+            let last = if woken {
+                DriverEvent::SelfTurn
+            } else {
+                DriverEvent::Context(None)
+            };
+            script.says.send(last).unwrap();
+            let idle = Some(AnySession::Script(session));
+            turn.run_once(idle, &Origin::New, &prompt()).await;
+            assert_eq!(turn.node.status, NodeStatus::Done, "{woken}");
+            assert_eq!(app.live.list().is_empty(), woken);
+            assert_eq!(script.open(), !woken);
+        }
     }
 }

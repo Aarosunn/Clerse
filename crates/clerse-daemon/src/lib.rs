@@ -416,7 +416,7 @@ impl Handle {
         if let Err(e) = self.app.store.flush_live_text() {
             eprintln!("clerse-daemon: could not save streamed text: {e}");
         }
-        self.app.live.clear(); // idle processes belong to no task
+        self.app.live.clear(); // empty already: each parked session went with its task
         let _ = std::fs::remove_file(&self.socket);
     }
 }

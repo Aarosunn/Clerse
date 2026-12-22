@@ -15,6 +15,8 @@ pub mod codex;
 pub(crate) mod event;
 pub(crate) mod process;
 mod rpc;
+#[cfg(test)]
+pub(crate) mod script;
 
 /// One conversation with a CLI, in a process of its own or in one it shares. It has exactly one
 /// owner: the turn that runs in it, else the pool.
@@ -23,8 +25,9 @@ pub(crate) trait Session {
     /// if it was its own, reaped; every later call says so again.
     async fn next(&mut self) -> Result<DriverEvent, Gone>;
     /// Starts a turn, without waiting for the CLI: one [`DriverEvent::TurnEnd`] follows, or `Gone`.
-    /// Never called while a turn runs, and only with a `setup` that fits.
-    fn send(&mut self, prompt: &Prompt, setup: &Setup);
+    /// Never called while a turn runs, and only with a `setup` that fits. `NotSent`: the session
+    /// cannot take it any more, open another one. A new session always takes its first message.
+    fn send(&mut self, prompt: &Prompt, setup: &Setup) -> Result<(), NotSent>;
     /// Ends the conversation now, with everything it started. [`Self::next`] then says `Gone`.
     fn kill(&mut self);
     /// May an idle session whose last turn ran as `was` run one as `wanted`? Each driver knows what
@@ -87,9 +90,15 @@ pub(crate) fn fits(was: &Setup, wanted: &Setup) -> bool {
     }
 }
 
+/// The message did not go out ([`Session::send`]).
+#[derive(Debug)]
+pub(crate) struct NotSent;
+
 /// A session of any CLI.
 pub(crate) enum AnySession {
-    Claude(claude::ClaudeSession),
+    Claude(Box<claude::ClaudeSession>),
+    #[cfg(test)]
+    Script(script::ScriptSession),
 }
 
 /// The same call on whichever session it is.
@@ -97,6 +106,8 @@ macro_rules! each {
     ($any:expr, $s:ident => $call:expr) => {
         match $any {
             AnySession::Claude($s) => $call,
+            #[cfg(test)]
+            AnySession::Script($s) => $call,
         }
     };
 }
@@ -109,7 +120,9 @@ impl AnySession {
         origin: &Origin,
     ) -> Result<AnySession, Gone> {
         match setup.cli.driver {
-            Driver::Claude => claude::ClaudeSession::open(setup, origin).map(AnySession::Claude),
+            Driver::Claude => {
+                claude::ClaudeSession::open(setup, origin).map(|s| AnySession::Claude(Box::new(s)))
+            }
             // `accounts::cli` gives no `Cli` for these.
             Driver::Codex | Driver::Unknown => Err(Gone {
                 reason: EndReason::SpawnFailed,
@@ -122,8 +135,8 @@ impl AnySession {
         each!(self, s => s.next().await)
     }
 
-    pub(crate) fn send(&mut self, prompt: &Prompt, setup: &Setup) {
-        each!(self, s => s.send(prompt, setup));
+    pub(crate) fn send(&mut self, prompt: &Prompt, setup: &Setup) -> Result<(), NotSent> {
+        each!(self, s => s.send(prompt, setup))
     }
 
     pub(crate) fn kill(&mut self) {
@@ -137,15 +150,5 @@ impl AnySession {
     /// Where the permission bridge writes its answers.
     pub(crate) fn stdin(&self) -> UnboundedSender<String> {
         each!(self, s => s.stdin())
-    }
-
-    /// Set while the session is in the pool.
-    pub(crate) fn park(&self, parked: bool) {
-        each!(self, s => s.park(parked));
-    }
-
-    /// Still usable, after it was parked?
-    pub(crate) fn alive(&mut self) -> bool {
-        each!(self, s => s.alive())
     }
 }

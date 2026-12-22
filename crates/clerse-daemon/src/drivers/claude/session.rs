@@ -6,15 +6,17 @@ use super::parser::parse_line;
 use super::process::Live;
 use super::translate::{Out, Translator};
 use crate::drivers::event::DriverEvent;
-use crate::drivers::{Gone, Origin, Prompt, Purpose, Session, Setup};
+use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup};
 use clerse_protocol::EndReason;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::{UnboundedSender, error::TryRecvError};
 
 pub(crate) struct ClaudeSession {
     live: Live,
     translator: Translator,
     /// What the lines read so far said and nobody has taken yet.
     out: Out,
+    /// It has had a message.
+    used: bool,
     killed: bool,
     /// Set once the process is reaped.
     gone: Option<Gone>,
@@ -45,6 +47,7 @@ impl ClaudeSession {
             live,
             translator: Translator::new(true),
             out: Out::default(),
+            used: false,
             killed: false,
             gone: None,
         })
@@ -55,14 +58,26 @@ impl ClaudeSession {
         self.live.tx.clone()
     }
 
-    /// While parked, the process is killed as soon as it starts a turn on its own.
-    pub(crate) fn park(&self, parked: bool) {
-        self.live.park(parked);
+    /// Reads what is there already: lines printed since anybody last looked. False: the process has
+    /// ended, or works on something of its own.
+    fn free(&mut self) -> bool {
+        loop {
+            match self.live.lines.try_recv() {
+                Ok(line) => self.read(&line),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return false,
+            }
+        }
+        !self.out.events.contains(&DriverEvent::SelfTurn) && !self.live.exited()
     }
 
-    /// Still usable for a new message, after it was parked?
-    pub(crate) fn alive(&mut self) -> bool {
-        self.live.alive()
+    fn read(&mut self, line: &str) {
+        for ev in parse_line(line) {
+            self.translator.push(ev, &mut self.out);
+        }
+        for line in self.out.lines.drain(..) {
+            let _ = self.live.tx.send(line);
+        }
     }
 }
 
@@ -76,12 +91,7 @@ impl Session for ClaudeSession {
             let Some(line) = self.live.lines.recv().await else {
                 break;
             };
-            for ev in parse_line(&line) {
-                self.translator.push(ev, &mut self.out);
-            }
-            for line in self.out.lines.drain(..) {
-                let _ = self.live.tx.send(line);
-            }
+            self.read(&line);
         }
         if let Some(gone) = &self.gone {
             return Err(gone.clone());
@@ -101,12 +111,19 @@ impl Session for ClaudeSession {
         Err(gone)
     }
 
-    fn send(&mut self, prompt: &Prompt, _setup: &Setup) {
-        self.out = Out::default();
+    fn send(&mut self, prompt: &Prompt, _setup: &Setup) -> Result<(), NotSent> {
+        // What a new process prints before it reads is about its first message ("no such session").
+        if std::mem::replace(&mut self.used, true) && !self.free() {
+            return Err(NotSent);
+        }
+        // Not a late answer about the turn before.
+        (self.out.events)
+            .retain(|e| matches!(e, DriverEvent::Limits(_) | DriverEvent::Commands(_)));
         self.translator.begin();
         let content = lines::user_content(&prompt.text, &prompt.attachments);
-        // Err: the process has exited, which `next` says.
+        // Err: it has exited just now, which `next` says.
         let _ = self.live.tx.send(lines::user_line(&content));
+        Ok(())
     }
 
     fn kill(&mut self) {

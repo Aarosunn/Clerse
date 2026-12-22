@@ -5,40 +5,47 @@
 //! paying a spawn + `--resume` (recorded: `dev/fixtures/claude/multiturn.ndjson`).
 //!
 //! Ownership: an [`AnySession`] is owned by exactly one place. While a turn runs in it, the `Turn`
-//! owns it (so it is neither idle nor evictable). When the turn ends well it goes into the
-//! [`Pool`], keyed by the assistant node it produced (its "tip"); the next turn from that node
-//! takes it back out. Dropping a session kills its process (Claude: the whole group), so eviction,
-//! idle timeout and daemon shutdown all just drop it.
+//! owns it (so it is neither idle nor evictable). When the turn ends well a task of the [`Pool`]
+//! gets it ([`watch`]), under the assistant node it produced (its "tip"); the next turn from that
+//! node asks the task for it back. That task goes on reading: a CLI can say things while idle, or
+//! end, or start a turn of its own. Dropping a session kills its process (Claude: the whole
+//! group), so eviction, idle timeout and daemon shutdown all just drop it.
 
 use crate::App;
+use crate::drivers::event::DriverEvent;
 use crate::drivers::{self, AnySession, Purpose, Setup};
-use clerse_protocol::NodeId;
+use crate::features::{commands, usage};
+use clerse_protocol::{NodeId, ProjectId};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 
 /// `global/max_live_processes`: idle processes kept (0-8, default 3, LRU).
 const DEFAULT_MAX_LIVE: usize = 3;
 /// `global/live_idle_secs`: an idle process is killed after this (1-86400, default 10 minutes).
 const DEFAULT_IDLE_SECS: u64 = 600;
 
+/// A parked session, as its [`watch`] task knows it.
 struct Idle {
     id: u64,
     tip: NodeId,
     /// What its last turn ran with.
     setup: Setup,
-    session: AnySession,
+    /// Its process; sessions can share one.
+    pid: Option<u32>,
+    /// Asks the task for the session. Dropped unasked, the session is dropped too.
+    give_back: oneshot::Sender<oneshot::Sender<AnySession>>,
 }
 
-/// Idle processes, least recently used first.
+/// Idle sessions, least recently used first.
 #[derive(Default)]
 pub(crate) struct Pool {
     idle: Mutex<Vec<Idle>>,
     next_id: AtomicU64,
-    /// Tips whose turn has its `result` but still holds the process (waiting for the context
-    /// answer, up to 3 s). A turn from such a tip waits for it instead of spawning a fork.
+    /// Tips whose turn has its result but still holds the session (waiting for the context
+    /// answer, up to 3 s). A turn from such a tip waits for it instead of forking.
     settling: Mutex<HashSet<NodeId>>,
     changed: Notify,
 }
@@ -67,21 +74,26 @@ impl Pool {
         Settling(app.clone(), tip)
     }
 
-    /// [`Self::take`], first waiting for a turn that is just finishing with that process.
+    fn idle(&self) -> MutexGuard<'_, Vec<Idle>> {
+        self.idle.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// [`Self::take`], first waiting for a turn that is just finishing with that session.
     pub(crate) async fn take_wait(&self, tip: NodeId, wanted: &Setup) -> Option<AnySession> {
         loop {
             let changed = self.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable(); // before the checks: a change in between must wake us
-            if let Some(s) = self.take(tip, wanted) {
-                return Some(s);
-            }
-            if !self
+            // Asked before the pool is: a turn parks its session first and then stops settling.
+            let settling = self
                 .settling
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .contains(&tip)
-            {
+                .contains(&tip);
+            if let Some(s) = self.take(tip, wanted).await {
+                return Some(s);
+            }
+            if !settling {
                 return None;
             }
             changed.await;
@@ -89,71 +101,57 @@ impl Pool {
     }
 
     /// The idle session that last produced `tip`, if it can run a turn as `wanted` and still lives.
-    pub(crate) fn take(&self, tip: NodeId, wanted: &Setup) -> Option<AnySession> {
-        let mut session = {
-            let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+    async fn take(&self, tip: NodeId, wanted: &Setup) -> Option<AnySession> {
+        let entry = {
+            let mut idle = self.idle();
             let i = (idle.iter()).position(|p| p.tip == tip && drivers::fits(&p.setup, wanted))?;
-            idle.remove(i).session
+            idle.remove(i)
         };
-        session.park(false);
-        session.alive().then_some(session)
+        let (tx, rx) = oneshot::channel();
+        entry.give_back.send(tx).ok()?;
+        rx.await.ok() // Err: it ended just now
     }
 
-    /// Park `session` as the one of `tip`; evicts (kills) the least recently used beyond `cap`.
-    /// Returns the entry's id, for [`Self::expire`].
-    pub(crate) fn put(&self, tip: NodeId, setup: Setup, session: AnySession, cap: usize) -> u64 {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        session.park(true);
-        let evicted: Vec<Idle> = {
-            let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
-            idle.push(Idle {
-                id,
-                tip,
-                setup,
-                session,
-            });
-            let over = idle.len().saturating_sub(cap);
-            idle.drain(..over).collect()
-        };
-        drop(evicted); // kills them, outside the lock
-        id
-    }
-
-    /// Kill the least recently used idle processes beyond `cap` (the cap was lowered).
+    /// Ends the least recently used sessions until at most `cap` processes are idle (the cap was
+    /// lowered).
     pub(crate) fn trim(&self, cap: usize) {
-        let evicted: Vec<Idle> = {
-            let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
-            let over = idle.len().saturating_sub(cap);
-            idle.drain(..over).collect()
-        };
+        let evicted = over(&mut self.idle(), cap);
         drop(evicted);
     }
 
     /// `(entry_id, tip, purpose)` of every session idle now, so a caller can decide which to evict
     /// without holding the pool lock across store reads.
-    pub(crate) fn idle(&self) -> Vec<(u64, NodeId, Purpose)> {
-        self.idle
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+    pub(crate) fn list(&self) -> Vec<(u64, NodeId, Purpose)> {
+        self.idle()
             .iter()
             .map(|p| (p.id, p.tip, p.setup.purpose.clone()))
             .collect()
     }
 
-    /// Kill entry `id` if it is still idle (the idle timer).
+    /// End session `id` if it is still idle.
     pub(crate) fn expire(&self, id: u64) {
         let gone = {
-            let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+            let mut idle = self.idle();
             idle.iter().position(|p| p.id == id).map(|i| idle.remove(i))
         };
         drop(gone);
     }
 
-    /// Kill everything (daemon shutdown).
+    /// End everything (daemon shutdown).
     pub(crate) fn clear(&self) {
-        let all = std::mem::take(&mut *self.idle.lock().unwrap_or_else(|e| e.into_inner()));
+        let all = std::mem::take(&mut *self.idle());
         drop(all);
     }
+}
+
+/// Takes the least recently used out until those left have at most `cap` processes.
+fn over(idle: &mut Vec<Idle>, cap: usize) -> Vec<Idle> {
+    let processes = |of: &[Idle]| of.iter().map(|p| p.pid).collect::<HashSet<_>>().len();
+    let mut cut = 0;
+    while processes(&idle[cut..]) > cap {
+        cut += 1;
+    }
+    idle.drain(..cut).collect()
 }
 
 fn setting_u64(app: &App, key: &str) -> Option<u64> {
@@ -174,12 +172,250 @@ pub(crate) fn idle_for(app: &App) -> Duration {
     )
 }
 
-/// Park a finished turn's session and arm its idle timer.
-pub(crate) fn park(app: &Arc<App>, tip: NodeId, setup: Setup, session: AnySession) {
-    let id = app.live.put(tip, setup, session, max_live(app));
-    let (a, idle) = (app.clone(), idle_for(app));
-    app.spawn(async move {
-        tokio::time::sleep(idle).await;
-        a.live.expire(id);
-    });
+/// Whose session is parked: where what it says while idle belongs.
+pub(crate) struct Parked {
+    pub tip: NodeId,
+    pub project_id: ProjectId,
+    /// Root of the tip's chat.
+    pub chat_root: NodeId,
+    pub setup: Setup,
+}
+
+/// Keep a finished turn's session for the next turn from its node; ends the least recently used
+/// beyond the cap.
+pub(crate) fn park(app: &Arc<App>, whose: Parked, session: AnySession) {
+    // Read before the pool is locked: its lock and the store's are never nested.
+    let (cap, limit) = (max_live(app), idle_for(app));
+    let id = app.live.next_id.fetch_add(1, Ordering::Relaxed);
+    let (give_back, asked) = oneshot::channel();
+    let evicted = {
+        let mut idle = app.live.idle();
+        idle.push(Idle {
+            id,
+            tip: whose.tip,
+            setup: whose.setup.clone(),
+            pid: session.pid(),
+            give_back,
+        });
+        // Under the lock: a session that ends at once has to find its entry, to remove it.
+        app.spawn(watch(app.clone(), id, whose, session, asked, limit));
+        over(&mut idle, cap)
+    };
+    drop(evicted);
+}
+
+/// Owns a parked session until it is asked for, evicted, idle for `limit`, or over.
+async fn watch(
+    app: Arc<App>,
+    id: u64,
+    whose: Parked,
+    mut session: AnySession,
+    mut asked: oneshot::Receiver<oneshot::Sender<AnySession>>,
+    limit: Duration,
+) {
+    let timer = tokio::time::sleep(limit);
+    tokio::pin!(timer);
+    loop {
+        tokio::select! {
+            biased;
+            back = &mut asked => {
+                // Err: evicted. Then, and if the turn that asked is gone, the session ends here.
+                if let Ok(back) = back {
+                    let _ = back.send(session);
+                }
+                return;
+            }
+            _ = &mut timer => break,
+            said = session.next() => match said {
+                Ok(DriverEvent::SelfTurn) => {
+                    self_turn(&mut session);
+                    break;
+                }
+                Ok(DriverEvent::Limits(windows)) => {
+                    usage::record(&app, whose.setup.cli.account, windows);
+                }
+                Ok(DriverEvent::Commands(line)) => {
+                    commands::record(&app, whose.project_id, whose.chat_root, &line);
+                }
+                Ok(_) => {} // about a turn that is over
+                Err(_) => break,
+            }
+        }
+    }
+    drop(session);
+    app.live.expire(id);
+}
+
+/// What happens when a CLI starts a turn nobody sent for (a background shell ended), in the pool or
+/// while its last turn settles. Decided here and nowhere else: the session ends, so that it cannot
+/// go on unseen, and with it every other shell it runs; the next message forks.
+pub(crate) fn self_turn(session: &mut AnySession) {
+    eprintln!(
+        "clerse-daemon: process {:?} started a turn on its own; killed",
+        session.pid()
+    );
+    session.kill();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::store::Store;
+    use crate::drivers::script::{self, Script};
+    use crate::features::accounts::Cli;
+    use clerse_protocol::{PermissionMode, UsageWindow};
+
+    fn setup(mode: PermissionMode) -> Setup {
+        Setup {
+            cli: Cli {
+                account: 1,
+                driver: Default::default(),
+                bin: "claude".into(),
+                config_dir: None,
+            },
+            cwd: "/p".into(),
+            model: None,
+            effort: None,
+            purpose: Purpose::Chat { mode },
+            chat_key: String::new(),
+        }
+    }
+
+    fn app(settings: &[(&str, u64)]) -> (tempfile::TempDir, Arc<App>) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("pool.db")).unwrap();
+        for (key, n) in settings {
+            store.set_setting("global", key, &(*n).into()).unwrap();
+        }
+        (dir, App::for_test(store))
+    }
+
+    /// A session of process `pid`, parked under `tip`.
+    fn parked(app: &Arc<App>, tip: NodeId, pid: u32) -> Script {
+        let (session, script) = script::session(pid);
+        let whose = Parked {
+            tip,
+            project_id: 1,
+            chat_root: 1,
+            setup: setup(PermissionMode::Auto),
+        };
+        park(app, whose, AnySession::Script(session));
+        script
+    }
+
+    fn tips(app: &App) -> Vec<NodeId> {
+        app.live.list().into_iter().map(|(_, tip, _)| tip).collect()
+    }
+
+    /// Lets the pool's tasks do what they have to.
+    async fn until(what: impl Fn() -> bool) {
+        let done = async {
+            while !what() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        (tokio::time::timeout(Duration::from_secs(5), done).await).expect("within 5 s");
+    }
+
+    #[tokio::test]
+    async fn a_parked_session_comes_back_only_for_its_node_and_a_setup_that_fits() {
+        let (_dir, app) = app(&[]);
+        let script = parked(&app, 7, 1);
+        let auto = setup(PermissionMode::Auto);
+        assert!(app.live.take(8, &auto).await.is_none());
+        let bypass = setup(PermissionMode::Bypass);
+        assert!(app.live.take(7, &bypass).await.is_none());
+        assert_eq!(tips(&app), [7], "asking for something else leaves it there");
+
+        let session = app.live.take(7, &auto).await.expect("it is there");
+        assert!(tips(&app).is_empty() && script.open());
+        assert!(app.live.take(7, &auto).await.is_none(), "only once");
+        drop(session);
+        assert!(!script.open());
+    }
+
+    #[tokio::test]
+    async fn a_parked_session_that_ends_or_starts_a_turn_leaves_the_pool() {
+        let (_dir, app) = app(&[]);
+        let (over, wakes, stays) = (parked(&app, 1, 1), parked(&app, 2, 2), parked(&app, 3, 3));
+        let Script { says, .. } = over;
+        drop(says);
+        wakes.says.send(DriverEvent::SelfTurn).unwrap();
+        until(|| tips(&app) == [3]).await;
+        assert!(!wakes.open(), "its process must not go on");
+        assert!(stays.open());
+    }
+
+    #[tokio::test]
+    async fn what_a_parked_session_says_about_its_account_is_kept() {
+        let (_dir, app) = app(&[]);
+        let script = parked(&app, 1, 1);
+        let window = UsageWindow {
+            id: "five_hour".into(),
+            label: "5 hours".into(),
+            group: None,
+            used: 0.12,
+            resets_at: None,
+        };
+        script.says.send(DriverEvent::Limits(vec![window])).unwrap();
+        until(|| !app.store.usage_limits().unwrap().is_empty()).await;
+        assert_eq!(tips(&app), [1], "that is not a turn");
+    }
+
+    #[tokio::test]
+    async fn the_cap_counts_processes_and_ends_the_least_recently_used() {
+        let (_dir, app) = app(&[("max_live_processes", 2)]);
+        // 1 and 2 are two sessions of one process.
+        let (a, b, c) = (
+            parked(&app, 1, 10),
+            parked(&app, 2, 10),
+            parked(&app, 3, 20),
+        );
+        assert_eq!(tips(&app), [1, 2, 3], "two processes");
+        let d = parked(&app, 4, 30);
+        assert_eq!(
+            tips(&app),
+            [3, 4],
+            "a process ends only with all its sessions"
+        );
+        until(|| !a.open() && !b.open()).await;
+        assert!(c.open() && d.open());
+
+        app.live.trim(0);
+        until(|| !c.open() && !d.open()).await;
+        assert!(tips(&app).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_idle_session_ends_after_its_time() {
+        let (_dir, app) = app(&[("live_idle_secs", 1)]);
+        let script = parked(&app, 1, 1);
+        until(|| !script.open()).await;
+        until(|| tips(&app).is_empty()).await;
+    }
+
+    #[tokio::test]
+    async fn a_turn_waits_for_the_session_of_one_that_settles() {
+        let (_dir, app) = app(&[]);
+        let auto = setup(PermissionMode::Auto);
+        let settling = Pool::settling(&app, 5);
+        let waits = {
+            let (app, auto) = (app.clone(), auto.clone());
+            tokio::spawn(async move { app.live.take_wait(5, &auto).await.is_some() })
+        };
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!waits.is_finished());
+        let _script = parked(&app, 5, 1);
+        drop(settling);
+        assert!(waits.await.unwrap(), "it goes on in that session");
+
+        // One that settles without parking (it was killed) is not waited for any longer.
+        let settling = Pool::settling(&app, 6);
+        let waits = {
+            let app = app.clone();
+            tokio::spawn(async move { app.live.take_wait(6, &auto).await.is_none() })
+        };
+        drop(settling);
+        assert!(waits.await.unwrap());
+    }
 }

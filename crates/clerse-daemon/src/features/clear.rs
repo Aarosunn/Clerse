@@ -434,7 +434,7 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
 
     // Evict any idle live process parked for this window (ADR 0009 / 0015). Snapshot first so the
     // pool mutex and store mutex are never nested.
-    for (id, tip, _) in app.live.idle() {
+    for (id, tip, _) in app.live.list() {
         if mode::window_head(&app.store, tip).ok() == Some(head) {
             app.live.expire(id);
         }
