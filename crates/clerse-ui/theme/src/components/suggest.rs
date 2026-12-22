@@ -318,6 +318,7 @@ fn suggest_row(i: usize, r: &SuggestRow, on: bool, row_h: f32, on_pick: PickHand
     let (py, px_) = SUGGEST_ROW_PAD;
     div()
         .id(ElementId::NamedInteger("suggest-row".into(), i as u64))
+        .debug_selector(move || format!("suggest-row-{i}"))
         .h(u(row_h))
         .flex_none()
         .flex()

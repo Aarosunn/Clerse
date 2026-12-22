@@ -768,6 +768,22 @@ pub const USAGE_BAR_W: f32 = 160.;
 pub const USAGE_BAR_H: f32 = 6.;
 pub const USAGE_BAR_RADIUS: f32 = 3.;
 pub const USAGE_PCT_W: f32 = 36.;
+/// The limit bars' own colours by agent (UX menu.css `.u-codex`, `.u-agy`; Claude's is
+/// [`ACCENT_OUTLINE`]): Codex's two ends, Antigravity's four.
+pub const CODEX_FROM: u32 = 0x5B8CFF;
+pub const CODEX_TO: u32 = 0xA57BFF;
+pub const ANTIGRAVITY_BLUE: u32 = 0x4285F4;
+pub const ANTIGRAVITY_GREEN: u32 = 0x34A853;
+pub const ANTIGRAVITY_YELLOW: u32 = 0xFBBC05;
+pub const ANTIGRAVITY_RED: u32 = 0xEA4335;
+
+/// The pill of a workspace's other agents (UX menu.css `.cm-agx`): 13 px marks 7 apart, padded 8
+/// and 3, 10 right of the name, on [`PILL_DARK_A`].
+pub const AGENTS_PILL_MARK: f32 = 13.;
+pub const AGENTS_PILL_GAP: f32 = 7.;
+pub const AGENTS_PILL_PAD_X: f32 = 8.;
+pub const AGENTS_PILL_PAD_Y: f32 = 3.;
+pub const AGENTS_PILL_LEFT: f32 = 10.;
 
 // H7d: Settings > Cost (docs/artifact/menu.js 562-648, docs/artifact/menu.css 438-501; Claude only)
 /// Faint horizontal gridlines at quarters behind the daily columns

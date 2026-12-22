@@ -65,6 +65,10 @@ impl Model {
         if self.system_tz {
             self.tz = crate::hub::live::when::Tz::system();
         }
+        // Turns ran on the canvas since; the other projects' nodes come with their answers.
+        if let Some(p) = self.project {
+            self.read_agents(p);
+        }
         vec![
             Call::ProjectList {},
             Call::CollectionList {},
@@ -84,6 +88,28 @@ impl Model {
                 tz_offset_min: self.tz_offset_min(),
             },
         ]
+    }
+
+    /// Read which agents `project`'s replies came from, for its row in the menu.
+    pub(super) fn read_agents(&mut self, project: ProjectId) {
+        let nodes = if self.project == Some(project) {
+            &self.nodes[..]
+        } else {
+            self.menu_nodes.get(&project).map_or(&[][..], Vec::as_slice)
+        };
+        let agents = menu_live::agents_of(nodes, &self.accounts);
+        self.menu_agents.insert(project, agents);
+    }
+
+    /// The accounts are `accounts` now: every project's agents are read again.
+    pub(super) fn set_accounts(&mut self, accounts: Vec<Account>) {
+        self.accounts = accounts;
+        let known: Vec<ProjectId> = (self.menu_nodes.keys().copied())
+            .chain(self.project)
+            .collect();
+        for p in known {
+            self.read_agents(p);
+        }
     }
 
     /// What the menu shows, as `hub::live` takes it.
@@ -115,7 +141,9 @@ impl Model {
             data_dir: self.daemon_paths.1.clone(),
             allow_rules: self.allow_rules.clone(),
             on_timeout: self.on_timeout.clone(),
-            claude_usage: self.claude_usage.clone(),
+            accounts: self.accounts.clone(),
+            usage: self.usage.clone(),
+            agents: self.menu_agents.clone(),
             cost_report: self.cost_report.clone(),
         }
     }
