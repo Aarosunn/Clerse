@@ -52,6 +52,9 @@ pub fn composer_status(words: StyledText) -> Div {
 /// Line height of the status line, in text sizes.
 const STATUS_LINE: f32 = 1.25;
 
+/// Words with more letters may be cut in a narrow chat: the pointer on them shows them whole.
+const LONG_STATUS: usize = 30;
+
 /// What a click on the full composer asks for. Only drawn controls report; the caller decides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ComposerHit {
@@ -656,7 +659,13 @@ fn head(shows: &Head, _: &mut Window, _: &mut App) -> AnyElement {
         .when(status.is_some(), |d| d.bg(color(shows.fill)))
         .child(tab)
         // Right of the branch tab: the controls row has no room in a 510 px window.
-        .children(status.map(|(s, err)| composer_status(status_words(s, *err))))
+        .children(status.map(|(s, err)| {
+            composer_status(status_words(s, *err))
+                .id("composer-status-tip")
+                .when(s.chars().count() > LONG_STATUS, |d| {
+                    d.tooltip(text_tip(s.clone()))
+                })
+        }))
         .into_any_element()
 }
 
