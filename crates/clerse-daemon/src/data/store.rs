@@ -766,6 +766,28 @@ impl Store {
         .collect()
     }
 
+    /// The first `chars` characters of the text attachments among `ids`, without those a linked
+    /// View added ([`Self::view_attachments`]) and without pictures.
+    pub fn attachment_texts(
+        &self,
+        ids: &[AttachmentId],
+        chars: usize,
+    ) -> DbResult<HashMap<AttachmentId, String>> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT id, substr(data, 1, ?2) FROM attachments
+             WHERE view_id IS NULL AND kind != 'image'
+               AND id IN (SELECT value FROM json_each(?1))",
+        )?;
+        stmt.query_map(params![to_json(&ids), chars as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect()
+    }
+
     pub fn get_attachment(&self, id: AttachmentId) -> DbResult<Option<Attachment>> {
         self.db()
             .query_row(

@@ -56,14 +56,28 @@ pub(crate) fn spawn_error(bin: &Path, e: &std::io::Error) -> String {
     format!("failed to start {}: {e}", bin.display())
 }
 
-/// Credentials `claude` must find on its own (keychain / its config), never inherited from us.
+/// What carries or picks a login: `claude` must find its own (keychain / its config), never
+/// inherit one from us. The names below the first three are in the 2.1.354 binary; what each does
+/// was not tested. The settings folder is not here: [`start`] sets or removes it per account.
 const SCRUBBED_ENV: &[&str] = &[
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_FEDERATION_RULE_ID",
+    "ANTHROPIC_IDENTITY_TOKEN_FILE",
+    "ANTHROPIC_PROFILE",
+    "CLAUDE_CODE_HOST_CREDS_FILE",
+    "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
+    "CLAUDE_SECURESTORAGE_CONFIG_DIR",
 ];
 /// Also dropped by prefix. `CLERSE_*` keeps the agent (and its Bash) from finding our socket.
-const SCRUBBED_ENV_PREFIXES: &[&str] = &["CLAUDE_CODE_USE_", "CLERSE_"];
+const SCRUBBED_ENV_PREFIXES: &[&str] = &[
+    "CLAUDE_CODE_API_KEY_",
+    "CLAUDE_CODE_GATEWAY_TOKEN_",
+    "CLAUDE_CODE_OAUTH_",
+    "CLAUDE_CODE_USE_",
+    "CLERSE_",
+];
 
 /// The label `claude` reports to Anthropic as its entrypoint. Without it
 /// `claude -p` says `sdk-cli`, which the probe of 2026-12-11 measured using the 5-hour limit about
@@ -79,8 +93,8 @@ const ENTRYPOINT_OVERRIDE_ENV: &str = "CLERSE_CLAUDE_ENTRYPOINT";
 /// (recorded 2026-12-21, CLI 2.1.354).
 const THINKING_DISPLAY: &str = "summarized";
 
-/// The CLI's settings folder, set for an account that has its own (`accounts::Cli::config_dir`).
-const CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
+/// The CLI's settings folder, which is its login (`accounts::Cli::config_dir`).
+pub(crate) const CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 
 /// The entrypoint label for a child: a non-empty override, else [`ENTRYPOINT`].
 fn entrypoint_label(over: Option<std::ffi::OsString>) -> std::ffi::OsString {
@@ -117,12 +131,16 @@ pub(crate) fn warn_unlisted(init: &[String], who: &str) {
     }
 }
 
-/// An account's CLI: its binary, and its settings folder when it has its own.
+/// An account's CLI: its binary and its settings folder. Without a folder of its own the variable
+/// is removed, so the login never depends on the shell that started the daemon. (Not set to
+/// `~/.claude`: with the variable set the CLI may look for `.claude.json` in that folder instead of
+/// the home folder.)
 fn start(cli: &Cli) -> Command {
     let mut cmd = Command::new(&cli.bin);
-    if let Some(dir) = &cli.config_dir {
-        cmd.env(CONFIG_DIR_ENV, dir);
-    }
+    match &cli.config_dir {
+        Some(dir) => cmd.env(CONFIG_DIR_ENV, dir),
+        None => cmd.env_remove(CONFIG_DIR_ENV),
+    };
     cmd
 }
 
@@ -381,16 +399,45 @@ mod tests {
             .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
     }
 
+    /// The finished command of a turn, a btw and a description.
+    fn every_command(cli: &Cli) -> [Command; 3] {
+        let p = Path::new("/");
+        [
+            command(cli, p, None, None, PermissionMode::Auto, None, None),
+            aside_command(cli, p, None, None, None, None),
+            describe_command(cli, p, None, None, None),
+        ]
+    }
+
+    /// Account 1 is the CLI's default folder, also when the daemon was started from a shell with
+    /// another one: the variable is removed, not left to be inherited.
+    #[test]
+    fn an_account_without_a_folder_gets_none() {
+        for cmd in every_command(&claude()) {
+            let removed = |(k, v): (&OsStr, Option<&OsStr>)| k == CONFIG_DIR_ENV && v.is_none();
+            assert!(cmd.as_std().get_envs().any(removed), "{cmd:?}");
+        }
+    }
+
+    /// Checked on the finished command: the scrub must not take the account's folder away again.
+    #[test]
+    fn an_account_with_a_folder_gets_it() {
+        let second = Cli {
+            config_dir: Some("/x/.claude-2".into()),
+            ..claude()
+        };
+        for cmd in every_command(&second) {
+            assert_eq!(
+                env_of(&cmd, CONFIG_DIR_ENV).as_deref(),
+                Some("/x/.claude-2")
+            );
+        }
+    }
+
     /// Every claude process (turn, btw, describe) is labelled `clerse`.
     #[test]
     fn every_claude_process_is_labelled_clerse() {
-        let p = Path::new("/");
-        let cmds = [
-            command(&claude(), p, None, None, PermissionMode::Auto, None, None),
-            aside_command(&claude(), p, None, None, None, None),
-            describe_command(&claude(), p, None, None, None),
-        ];
-        for cmd in &cmds {
+        for cmd in &every_command(&claude()) {
             assert_eq!(
                 env_of(cmd, "CLAUDE_CODE_ENTRYPOINT").as_deref(),
                 Some("clerse")
@@ -475,27 +522,45 @@ mod tests {
         for k in SCRUBBED_ENV {
             assert!(removed.contains(&k.to_string()), "{k} not scrubbed");
         }
+    }
 
-        // Prefix rules, checked on synthetic names (mutating our own env would race other tests).
-        let mut cmd = Command::new("claude");
-        let names = [
+    /// On made-up environments (changing our own would race other tests).
+    #[test]
+    fn inherited_login_variables_are_removed() {
+        let gone = [
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_FEDERATION_RULE_ID",
+            "ANTHROPIC_IDENTITY_TOKEN_FILE",
+            "ANTHROPIC_PROFILE",
+            "CLAUDE_CODE_API_KEY_X",
+            "CLAUDE_CODE_GATEWAY_TOKEN_X",
+            "CLAUDE_CODE_HOST_CREDS_FILE",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "CLAUDE_CODE_OAUTH_X",
+            "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
             "CLAUDE_CODE_USE_BEDROCK",
-            "CLERSE_SOCKET",
+            "CLAUDE_SECURESTORAGE_CONFIG_DIR",
             "CLERSE_DATA_DIR",
+            "CLERSE_SOCKET",
             "CLERSE_TRANSCRIPTS_DIR",
-            "PATH",
         ];
-        scrub_env(&mut cmd, names.iter().map(Into::into));
-        let removed: Vec<_> = cmd
-            .as_std()
-            .get_envs()
+        // The user's network and tools, and the folder `start` decides on.
+        let kept = [
+            "ANTHROPIC_BASE_URL",
+            "HTTPS_PROXY",
+            "NODE_EXTRA_CA_CERTS",
+            "PATH",
+            CONFIG_DIR_ENV,
+        ];
+        let mut cmd = Command::new("claude");
+        scrub_env(&mut cmd, gone.iter().chain(&kept).map(Into::into));
+        let mut removed: Vec<_> = (cmd.as_std().get_envs())
             .filter(|(_, v)| v.is_none())
             .map(|(k, _)| k.to_string_lossy().into_owned())
             .collect();
-        for k in &names[..4] {
-            assert!(removed.contains(&k.to_string()), "{k} not scrubbed");
-        }
-        assert!(!removed.contains(&"PATH".to_string()));
+        removed.sort();
+        assert_eq!(removed, gone);
     }
 
     #[test]

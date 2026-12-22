@@ -6,6 +6,7 @@
 //! soft: nothing here deletes a row.
 
 use crate::drivers::claude::{bad_request, check_options, describe_command, internal};
+use crate::execution::history::Replay;
 use crate::features::{accounts, btw, collections, mode, views};
 use crate::{App, STOP_WAIT};
 use clerse_protocol::{
@@ -571,7 +572,8 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
     }
     let _slot = DescribeSlot(app.clone(), chat_id);
 
-    let (text, fallback) = btw::compose_prompt(&chain, fork.fork_idx, DESCRIBE_PROMPT);
+    let history = Replay::load(app, Path::new(&project.path), &chain, fork.account)?;
+    let (text, fallback) = btw::compose_prompt(&history, fork.fork_idx, DESCRIBE_PROMPT);
     let cli = accounts::cli(app, fork.account)?;
     let cmd_for = |resume: Option<&str>, at: Option<&str>| {
         describe_command(

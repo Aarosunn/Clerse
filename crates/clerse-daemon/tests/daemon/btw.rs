@@ -185,7 +185,7 @@ async fn an_aside_whose_session_is_gone_is_rerun_once_with_the_history_as_text()
     assert!(!second.contains("--resume"), "{second}");
     assert!(second.contains("--permission-prompts none"), "{second}");
     assert!(
-        last_stdin(&env).contains("replayed by Clerse"),
+        last_stdin(&env).contains("replayed as text by Clerse"),
         "{}",
         last_stdin(&env)
     );
@@ -220,7 +220,7 @@ async fn an_aside_whose_message_uuid_is_gone_is_rerun_once_with_the_history_as_t
     assert!(!second.contains("--resume"), "{second}");
     assert!(second.contains("--permission-prompts none"), "{second}");
     assert!(
-        last_stdin(&env).contains("replayed by Clerse"),
+        last_stdin(&env).contains("replayed as text by Clerse"),
         "{}",
         last_stdin(&env)
     );

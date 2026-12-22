@@ -105,6 +105,11 @@ start_daemon() {
   # A global/claude_bin setting would run claude without the wrapper's cap.
   [ "$(q settings.get '{"scope":"global","key":"claude_bin"}')" = null ] ||
     { echo "e2e.sh: global/claude_bin is set: it would run claude without the run's cap" >&2; exit 1; }
+  # The daemon ignores an inherited CLAUDE_CONFIG_DIR: hand it over, or the run spends on another login.
+  local login
+  login=$(python3 "$root/dev/scripts/lib/realrun.py" login) &&
+    { [ -z "$login" ] || q account.update "$login" | jq -e '.id == 1' >/dev/null; } ||
+    { echo "e2e.sh: account 1 did not take CLAUDE_CONFIG_DIR: the run would spend on another login" >&2; exit 1; }
   q settings.set "{\"scope\":\"global\",\"key\":\"model\",\"value\":\"${CLERSE_REAL_MODEL:-haiku}\"}" >/dev/null
 }
 
