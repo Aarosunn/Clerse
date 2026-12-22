@@ -2729,12 +2729,13 @@
     o.bars = [floatBar(el, rectOf(el)), floatBar(el, rectOf(el), null, true)]; el.style.setProperty("--win-ui", win.style.getPropertyValue("--win-ui")); cam.appendChild(el); adopt(el);
     el.querySelector(".bw-max").addEventListener("click", ev => { ev.stopPropagation(); camFit({ x: (parseFloat(el.style.left) || 0) - 16, y: (parseFloat(el.style.top) || 0) - 40, w: el.offsetWidth + 32, h: el.offsetHeight + 56 }); });
     el.addEventListener("pointerdown", () => selWin(o), true); };
+  const sameModel = (from, to) => ["#demo-model-name", "#demo-effort"].forEach(q => { to.querySelector(q).textContent = from.querySelector(q).textContent; });   /* the model's label names its account too */
   const makeBwin = p => {
     const parent = lineAt(p), host = ownerOf(p), list = p.closest(".cwin-msgs"), FOL = Node.DOCUMENT_POSITION_FOLLOWING, upTo = (list, m) => list.filter(o => o === m || (o.compareDocumentPosition(m) & FOL)).length;
     let turn = 0, base = 0;   /* base: the messages it inherits, in tokens */
     if (!host) { const bs = [...dMsgs.querySelectorAll(".bubble")]; turn = Math.max(1, upTo(bs, p)); base = Math.round(main.msgTok() * turn / Math.max(turn, bs.length)); }
     else { turn = host.turn + Math.max(1, upTo([...list.querySelectorAll(".bb")], p)); base = host.base + ownTok(msgsOf(host).indexOf(p) + 1); }
-    const n = ++brSeq, { el, msgs } = bwShell(`branch-${n}`);
+    const n = ++brSeq, { el, msgs } = bwShell(`branch-${n}`); sameModel((host ? host.pane : main).el, el);   /* it starts with the model, account and effort of the window it comes from; from then on each has its own */
     const nameEl = el.querySelector("b"), DEF = "New branch"; nameEl.textContent = DEF; const tabEl = el.querySelector(".ctab"), tip = () => { tabEl.title = nameEl.textContent; }; tip(); new MutationObserver(tip).observe(nameEl, { childList: true, characterData: true, subtree: true });   /* hover shows the whole name */
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path"); path.setAttribute("class", "blk"); bLinks.append(path);
     const b = { el, from: p, parent, path, msgs, turn, base, hidden: false, name: () => nameEl.textContent };
@@ -5178,7 +5179,7 @@
     const b = el.querySelector(".tp-body"), ta = document.createElement("textarea"); b.dataset.kind = "note"; ta.className = "tv-note"; ta.value = text; ta.tabIndex = -1; b.append(ta); return miniOf(el, FREE.w, FREE.h, at); };
   const chatMini = (o, m, at) => { const { el, msgs } = bwShell(""), S = C.sect, t = bText(m).trim(); el.classList.add("insec", "sel"); el.style.setProperty("--win-ui", win.style.getPropertyValue("--win-ui")); el.querySelector(".ctab b").textContent = o ? brLabel(o) : t.length > 32 ? t.slice(0, 31).trimEnd() + "\u2026" : t;
     if (o) msgs.replaceChildren(...(o.dock.on === o ? [bubOf(o.dock), ...restOf(bubOf(o.dock))] : [...o.msgs.children].filter(n => !n.matches(PARTS))).map(n => { const c = n.cloneNode(true); c.classList.remove("cdrag", "msel", "hasatt"); return c; })); else el.querySelector(".cinput").value = t;   /* a new branch: empty, the text in its box */
-    const pm = paneOf(m).el.querySelector(".pmode"); if (pm) el.querySelector(".pmode").replaceWith(pm.cloneNode(true)); miniOf(el, S.cwpx, S.h - S.head - TPAD, at); fitTab(el.querySelector(".ctab")); return el; };
+    const pm = paneOf(m).el.querySelector(".pmode"); if (pm) el.querySelector(".pmode").replaceWith(pm.cloneNode(true)); sameModel((o ? o.pane : paneOf(m)).el, el); miniOf(el, S.cwpx, S.h - S.head - TPAD, at); fitTab(el.querySelector(".ctab")); return el; };
   const replyOut = (P, m) => { const text = replyText(m), t = { kind: "note", by: P.br || P.ag || undefined, own: C, name: noteName(text), title: "note " + ++noteSeq, text }, N = { make: t, own: C, tabs: [t], cur: 0, on: () => hideReply(m), off: () => showReply(m) }, floats = (p, g) => ({ x: p.x - g.x, y: p.y - g.y, ...FREE });
     return { mini: at => noteMini(text, at), find: (p, g) => { for (const T of [C, ...chatsHere().filter(T => T !== C)]) { const at = T.cardPlace(N, p); if (at !== undefined) return at; } return { key: "free", r: () => floats(p, g), drop: () => C.cardNew(N, floats(p, g)) }; } }; };
   const chatOut = (m, F) => { const K = { home: C, no: "new" }, o = F && (F.on || F.brs[0]), shown = !!F && F.on === o, busy = () => shown && paneOf(m).working();   /* m: a message (a new branch), or F: the fork whose counter is dragged: the branch it shows; on the chat's own line, its first one. K: stands for the branch in the trees until it is there */
