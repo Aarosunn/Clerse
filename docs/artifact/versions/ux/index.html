@@ -1541,7 +1541,7 @@
             <li>Header pill shows the state; afterwards the time ages.</li>
           </ul></section>
           <section><h3>Tools</h3><ul>
-            <li>Send <kbd>demo read</kbd> <kbd>demo run</kbd> <kbd>demo fail</kbd> <kbd>demo ask</kbd> or <kbd>demo turn</kbd> (all); <kbd>demo subagents</kbd> or <kbd>demo subagents ask</kbd> (one needs permission); <kbd>demo shells</kbd> (one finishes: you tell Claude) or <kbd>demo shells a</kbd> (Claude reacts by itself).</li>
+            <li>Send <kbd>demo read</kbd> <kbd>demo run</kbd> <kbd>demo fail</kbd> <kbd>demo ask</kbd> or <kbd>demo turn</kbd> (all); <kbd>demo subagents</kbd> or <kbd>demo subagents ask</kbd> (one needs permission); <kbd>demo shells</kbd> (one finishes: you tell Claude).</li>
             <li>Ask card: <kbd>y</kbd> once &middot; <kbd>a</kbd> always &middot; <kbd>n</kbd> deny &middot; <kbd>d</kbd> defer &middot; <kbd>r</kbd> deny with reason.</li>
             <li>Click a line (<kbd>Enter</kbd>) for its files; dash minimises it to a wrench.</li>
             <li>Mode pill: auto or bypass.</li>
@@ -1677,7 +1677,7 @@
               <li>LOCKED (owner 2026-12-21): they work like the subagents: a button on the left fan (Views, Agents, Shells, btw history), a list on the left edge, one window beside the chat with a tab per opened shell. No chip in the header. Nothing opens by itself, and closing a window never stops a shell.</li>
               <li>CALL: the button counts the running ones. It is red while one has failed and its output was not shown yet.</li>
               <li>CALL: /clear, and a new <kbd>demo shells</kbd>, end the shells of that chat or branch. Stopping one is not an undo step.</li>
-              <li>OPEN: when a shell finishes: A, Claude reacts by itself (<kbd>demo shells a</kbd>), or B, a quiet row with Tell Claude (<kbd>demo shells</kbd>).</li>
+              <li>When a shell finishes: a quiet row with Tell Claude, at any time later too; Claude does not react by itself (owner 2026-12-21).</li>
             </ol></details>
           </section>
         </div>
@@ -3987,7 +3987,7 @@
       let back = el.previousElementSibling; while (back && back.matches(".tdone.tmin:not(.tmin-bare)")) back = back.previousElementSibling;
       const row = el.querySelector(".tsum, .trow"), host = back && (back.matches(".prose") || back.matches(".tdone.tmin-bare")) ? back : null;
       const wr = document.createElement("button"); wr.type = "button"; wr.className = "twr"; wr.innerHTML = WRENCH; wr.title = el._label + " \u00b7 click to open";
-      wr.setAttribute("aria-label", `${el._label}: open`); wr.addEventListener("click", () => togglePanel(el));
+      wr.setAttribute("aria-label", `${el._label}: open`); wr.addEventListener("click", () => el._open());
       const tail = document.createElement("span"); tail.className = "ttail";
       tail.innerHTML = `<span class="tunfold" role="button" title="Show the full line">+</span><span class="tm"></span><span class="tst"></span>`;
       const tm = row.querySelector(".tm"), st = row.querySelector(".tst");
@@ -4022,8 +4022,9 @@
   };
   // Minimising is global: one dash folds every finished tool, one + brings them all back, new ones follow.
   const setAllMin = on => { dMsgs.querySelectorAll(".tdone").forEach(o => setMin(o, on)); minPref = on; };
-  const finishTool = (el, btn, label) => {
-    el.classList.add("tdone"); el._label = label; btn.title = "Open (the dash minimises it)"; btn.addEventListener("click", () => togglePanel(el));
+  const finishTool = (el, btn, label, open = () => togglePanel(el)) => {   /* open: a background command shows its window instead of the list */
+    el.classList.add("tdone"); el._label = label; el._open = open; btn.title = "Open (the dash minimises it)"; btn.addEventListener("click", open);
+    el._sync = () => { const t = el._tail; if (!t) return; const st = btn.querySelector(".tst"), to = t.querySelector(".tst"); if (t.dataset.k === st.className + st.childElementCount) return; t.dataset.k = st.className + st.childElementCount; to.className = st.className; to.innerHTML = st.innerHTML; t.dataset.s = t.querySelector(".tm").textContent = (btn.querySelector(".tm").textContent.match(/[\d.]+s$/) || [""])[0]; ptSum(t.parentNode); };   /* minimised while it still runs: its mark and time follow */
     const fold = document.createElement("span"); fold.className = "tfold"; fold.setAttribute("role", "button"); fold.title = "Minimise to a wrench"; fold.textContent = "\u2013";
     fold.addEventListener("click", ev => { ev.stopPropagation(); setAllMin(true); say("tools minimised: a wrench opens one, + beside the time shows them all"); });
     btn.insertBefore(fold, btn.querySelector(".tm"));
@@ -4386,7 +4387,7 @@
     error: async () => { await sayLine("That went through on the second try. The first one hit an overloaded API before anything ran, so nothing needs undoing."); },
     subagents: async () => { agCast(P, { stuck: 10 }); await sayLine("Started three agents: a reviewer, a test runner and an explorer."); },   /* preview only; the test runner gets stuck after 10 s */
     subagent: async () => SCRIPTS.subagents(),
-    shells: () => shTurn(P), "shells a": () => shTurn(P, true),   /* what happens when a shell finishes: B, a quiet row with Tell Claude; A, Claude reacts by itself */
+    shells: () => shTurn(P),
     "subagents ask": async () => {   /* an agent's permission question: the same card in the window that started it and in the agent's own. The first answer counts for both */
       agCast(P, { ask: true }); await sayLine("Started three agents: a reviewer, a test runner and an explorer.");
       const a = P.ags.list[1]; while (a.s === "run" && !a.answer && P.ags.list.includes(a)) await scriptWait(120);
@@ -4562,7 +4563,7 @@
     if (/\bdemo full\b/i.test(text) && nx("ctx")) { demo.ctxFull = !demo.ctxFull; ctxMeter(); setTimeout(() => ctxOpen(true), 300); say(demo.ctxFull ? "context nearly full: amber, auto-compact soon (send demo full again to go back)" : "context back to the sample"); }
     if (/\bdemo status\b/i.test(text)) { runStatusDemo(); return; }
     if (/\bdemo error\b/i.test(text) && nx("fail")) { runError(b); return; }
-    const trig = text.match(new RegExp(`\\bdemo (subagents? ask|subagents?${nx("shells") ? "|shells a|shells" : ""}|read|run|fail|ask|turn${nx("edits") ? "|edit ask|edit fail|edit" : ""}${nx("question") ? "|question" : ""}${nx("progress") ? "|plan start|plan 1|plan 2|plan finish|plan add|plan remove|plan" : ""})\\b`, "i"));   // tool-row demos (no clash with quick / medium / long)
+    const trig = text.match(new RegExp(`\\bdemo (subagents? ask|subagents?${nx("shells") ? "|shells" : ""}|read|run|fail|ask|turn${nx("edits") ? "|edit ask|edit fail|edit" : ""}${nx("question") ? "|question" : ""}${nx("progress") ? "|plan start|plan 1|plan 2|plan finish|plan add|plan remove|plan" : ""})\\b`, "i"));   // tool-row demos (no clash with quick / medium / long)
     startTurnClock();
     if (trig) { runScript(trig[1].toLowerCase(), carry); return; }
     if (reduced) {                                   // no motion: the answer is simply there
@@ -5632,7 +5633,7 @@
   C.agSeed = () => { agClear(main); agAdd(main, "rev", { at: 1, mins: 2, rate: 20 }); agAdd(main, "test", { at: 1, mins: 4, rate: 22 }); agAdd(main, "exp", { s: "done", mins: 1 }); agDraw(main); };   /* Prefilled chat A: one finished, two running slowly, so the chip stays alive for a while */
   /* ---- Background shells (fake data, owner 2026-12-21): commands Claude leaves running while the chat goes on. Every window (the chat, each branch) has its own, P.shs.list; the list and the tabbed window are the agents' (SHK beside AGK).
      A shell: { name: the command, s: run | done | fail | stop, t0 / end: when it started / ended (s, performance clock), dur, code: how it ends by itself (none: it runs on), line(n): its n-th output line as [second, text],
-     n: lines so far, seen: its output was shown, told: Claude is waiting for it anyway, self: Claude reacts by itself (A), row: its line in the chat, w: its window }. One timer (shTick) drives them all from the clock ---- */
+     n: lines so far, seen: its output was shown, told: Claude is waiting for it anyway, row: its line in the chat, w: its window }. One timer (shTick) drives them all from the clock ---- */
   const shNow = () => performance.now() / 1000, SH_KEEP = 600;
   const feed = (first, more) => n => n < first.length ? first[n] : more ? more(n - first.length) : null;
   const SHELLS = (() => {
@@ -5669,20 +5670,20 @@
     if (at) v = v.slice(at[0].length); d.innerHTML = (at ? `<i>${new Date(Date.now() + (s.t0 + +at[1] - shNow()) * 1000).toLocaleTimeString("en-GB")}</i> ` : "") + spEsc(v).replace("\u2713", '<span class="ok">\u2713</span>').replace(/error|~{3,}/, '<span class="bad">$&</span>'); return d; };
   const shPour = (s, L) => { const w = s.w, log = w.log; log.append(...L.slice(-SH_KEEP).map(v => shLine(s, v))); while (log.childElementCount > SH_KEEP) log.firstChild.remove(); if (w.follow) log.scrollTop = log.scrollHeight; else { w.fresh += L.length; shEndDraw(w); } };
   /* everything a shell is drawn in: its line in the chat, the list, its window, the number on the left edge's button. Only what changed is touched */
-  const shRowDraw = s => { const b = s.row.firstChild, k = s.s; s.row.classList.toggle("failed", k === "fail"); b.disabled = !!s.gone; agHtml(b.children[3], k === "run" ? "running in background" : k === "stop" ? "stopped" : `exit ${s.code} \u00b7 ${shTook(s)}`);
-    const c = "tst" + ({ done: " ok", fail: " bad", stop: " off" }[k] || ""); if (b.children[4].className !== c) b.children[4].className = c; agHtml(b.children[4], k === "run" ? SPIN : { done: "\u2713", fail: "\u2717", stop: "\u25a0" }[k]); };
+  const shRowDraw = s => { const b = s.row.firstChild, k = s.s; s.row.classList.toggle("failed", k === "fail"); b.disabled = !!s.gone; const tm = b.querySelector(".tm"), st = b.querySelector(".tst"); agHtml(tm, k === "run" ? "running in background" : k === "stop" ? "stopped" : `exit ${s.code} \u00b7 ${shTook(s)}`);
+    const c = "tst" + ({ done: " ok", fail: " bad", stop: " off" }[k] || ""); if (st.className !== c) st.className = c; agHtml(st, k === "run" ? SPIN : { done: "\u2713", fail: "\u2717", stop: "\u25a0" }[k]); s.row._sync(); };
   const shDraw = P => { P.shs.list.forEach(s => { const w = s.w, g = w.g, q = x => w.el.querySelector(x); if (g.on && g.cur === w) s.seen = true; shRowDraw(s);
       agHtml(w.tab.children[1], agMark(s)); w.tab.classList.toggle("hot", s.s === "fail"); w.tab.title = `${s.name}: ${shWord(s)}`; if (w.el.hidden) return;
       const t = shWord(s); agHtml(q(".ag-st"), agMark(s) + t[0].toUpperCase() + t.slice(1)); q(".ag-st").className = "ag-st " + s.s; agHtml(q(".ag-nums"), shTook(s)); q(".ag-line .sh-q").hidden = s.s !== "run"; });
     if (libOn(P.br || C, "shells")) agFill();
     const o = P.br || C, sig = shBadge(P) + "," + shHot(P); if (P.shs.sig !== sig) { P.shs.sig = sig; rings.forEach(r => { if (r.o === o && r.sd === "l") r.sync(); }); } };
   const shAdd = (P, k, o = {}) => { const s = { ...SHELLS[k], s: "run", t0: shNow(), n: 0, ...o }, el = s.row = document.createElement("div"); el.className = "tcmd tbg"; el.innerHTML = `<button class="trow" type="button" title="Open its output"><span class="ticon">${WRENCH}</span><span class="tk">$</span><span class="ta"></span><span class="tm"></span><span class="tst"></span></button>`;
-    el.querySelector(".ta").textContent = s.name; el.firstChild.addEventListener("click", () => agOpen(P, s)); P.msgs.insertBefore(el, P.dBox); P.shs.list.push(s); shMake(P, s); shDraw(P); P.toEnd(); return s; };
+    el.querySelector(".ta").textContent = s.name; P.msgs.insertBefore(el, P.dBox); P.finishTool(el, el.firstChild, "$ " + s.name, () => { if (!s.gone) agOpen(P, s); }); P.shs.list.push(s); shMake(P, s); shDraw(P); P.toEnd(); return s; };
   const shStop = s => { if (s.s !== "run") return; s.s = "stop"; s.end = shNow(); shDraw(s.P); say(`${s.name} stopped`); };
   const shClear = P => { P.shs.list.forEach(s => { if (s.s === "run") { s.s = "stop"; s.end = shNow(); } s.gone = true; shRowDraw(s); }); agClear(P, SHK); };   /* its lines stay only where the messages do, as in a second "demo shells" */
-  /* a shell ended by itself: a quiet line in the chat once Claude is not writing, and Claude hears of it when you say so (B) or at once (A) */
+  /* a shell ended by itself: a quiet line in the chat once Claude is not writing, and Claude hears of it when you say so (owner 2026-12-21) */
   const shNews = (P, s) => { const d = document.createElement("div"); d.className = "tnews"; d.innerHTML = "<span></span>"; d.firstChild.textContent = `${s.name} ${shWord(s)}`; P.msgs.insertBefore(d, P.dBox); s.news = false;
-    if (s.self) s.tell = true; else { const b = document.createElement("button"); b.type = "button"; b.className = "sh-q"; b.textContent = "Tell Claude"; b.addEventListener("click", () => { const e = document.createElement("em"); e.textContent = "told Claude"; b.replaceWith(e); if (!s.gone) { s.tell = true; shTick(); } }); d.append(b); }
+    { const b = document.createElement("button"); b.type = "button"; b.className = "sh-q"; b.textContent = "Tell Claude"; b.addEventListener("click", () => { const e = document.createElement("em"); e.textContent = "told Claude"; b.replaceWith(e); if (!s.gone) { s.tell = true; shTick(); } }); d.append(b); }
     P.toEnd(); };
   const shTick = () => panes().forEach(P => { const L = P.shs.list; if (!L.length) return; const now = shNow();
     L.forEach(s => { if (s.s !== "run") return; const t = Math.min(now - s.t0, s.dur ?? Infinity), add = []; for (let x; (x = s.line(s.n)) && x[0] <= t; s.n++) add.push(x[1]); if (add.length) shPour(s, add);
@@ -5690,9 +5691,9 @@
     L.forEach(s => { if (s.news && !P.working()) shNews(P, s); if (s.tell && !P.busy()) { s.tell = false; P.wake(() => P.sayLine(s.say)); } }); shDraw(P); });   /* busy: it waits for the end of the running turn */
   every(shTick, 200);
   /* "demo shells": a small web project. The build fails while Claude waits for it, the browser tests finish about 12 s in, the other two run on */
-  const shTurn = async (P, self) => { shClear(P); await P.sayLine("Starting the site and the test watcher, and checking the build.");
+  const shTurn = async P => { shClear(P); await P.sayLine("Starting the site and the test watcher, and checking the build.");
     shAdd(P, "dev"); await P.scriptWait(350); shAdd(P, "watch"); await P.scriptWait(350); const b = shAdd(P, "build", { told: true }); P.setStatus("running"); while (b.s === "run") await P.scriptWait(120);
-    await P.sayLine(b.s === "stop" ? "You stopped the build, so I went on to the browser tests." : "The build failed on an old import in Row.tsx. I fixed it and started the browser tests."); shAdd(P, "e2e", { self }); };
+    await P.sayLine(b.s === "stop" ? "You stopped the build, so I went on to the browser tests." : "The build failed on an old import in Row.tsx. I fixed it and started the browser tests."); shAdd(P, "e2e"); };
   /* Demo button "Subagents": the chip, the list, an agent that gets stuck, the agents window with a tab each. */
   C.agentDemo = async () => {
     const D = window.__demo, g = D.gen, live = () => g === D.gen && win.isConnected, wait = ms => new Promise((r, j) => setTimeout(() => live() ? r() : j(D.STOP), reduced ? Math.min(ms, 120) : ms));   /* a stale demo stops at its next wait (Reset, or another demo started) */
