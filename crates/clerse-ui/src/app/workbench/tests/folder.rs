@@ -27,7 +27,13 @@ fn asked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext)
         t.with_live(w, cx, |l| {
             let why = RpcError::new(ErrorCode::FolderQuestion, "ask");
             let next = l.model.on_response(call, Err(why));
-            assert_eq!(next, [Call::FolderGet { project_id: 1 }]);
+            assert_eq!(
+                next,
+                [Call::FolderGet {
+                    project_id: 1,
+                    driver: clerse_protocol::Driver::Claude
+                }]
+            );
             l.model.on_response(&next[0], Ok(record));
         })
     });
@@ -69,6 +75,7 @@ fn the_card_shows_the_hook_whole_and_only_a_click_answers(cx: &mut TestAppContex
     click(cx, "folder-no-1");
     let no = Call::FolderAnswer {
         project_id: 1,
+        driver: clerse_protocol::Driver::Claude,
         claude: FolderChoice::No,
         seen: Some("ab".into()),
     };
@@ -102,7 +109,10 @@ fn an_agent_that_waits_for_the_folder_shows_the_card_where_it_was_started(cx: &m
     waits.asks_folder = true;
     waits.stuck = Some("Waits for the answer".into());
     let (wb, cx) = open_answered(Call::AgentList { node_id: 1 }, json!([waits]), cx);
-    let get = Call::FolderGet { project_id: 1 };
+    let get = Call::FolderGet {
+        project_id: 1,
+        driver: clerse_protocol::Driver::Claude,
+    };
     let record = json!({"project_id": 1, "seen": "ab", "files": [".mcp.json"], "found": [],
         "problems": []});
     wb.update_in(cx, |t, w, cx| {
@@ -118,6 +128,7 @@ fn an_agent_that_waits_for_the_folder_shows_the_card_where_it_was_started(cx: &m
     click(cx, "folder-yes-1");
     let yes = Call::FolderAnswer {
         project_id: 1,
+        driver: clerse_protocol::Driver::Claude,
         claude: FolderChoice::Yes,
         seen: Some("ab".into()),
     };

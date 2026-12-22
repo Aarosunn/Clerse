@@ -152,8 +152,12 @@ pub enum WinEvent {
     Decide(WinId, usize, &'static str),
     /// Show all of the change on the request card at (window, item).
     AskMore(WinId, usize),
-    /// An answer on the card about the folder's own settings; None: not now.
-    Folder(WinId, Option<clerse_protocol::FolderChoice>),
+    /// An answer on the card about what the folder brings along for that CLI; `None`: "Not now".
+    Folder(
+        WinId,
+        clerse_protocol::Driver,
+        Option<clerse_protocol::FolderChoice>,
+    ),
     /// Answer `k` of the question message `item` shows: the chat's next message.
     Answer(WinId, usize, usize),
     /// The copy button under the user's message `item`.

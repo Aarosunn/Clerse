@@ -1497,7 +1497,7 @@ mod tests {
             let (_dir, app, mut turn) = new_turn();
             if answered {
                 let yes = clerse_protocol::FolderChoice::Yes;
-                folder::answer(&app, turn.project_id, yes, None).unwrap();
+                folder::answer(&app, turn.project_id, Driver::Claude, yes, None).unwrap();
                 turn.node.created_at = crate::data::store::now_ms() + 1000;
             }
             let (session, script) = script::session(1);

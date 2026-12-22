@@ -295,7 +295,7 @@ impl AnySession {
                 let mut now = setup.clone();
                 // Before the look at all that counts: a change after this one is seen by either.
                 let held = folder::settings_held(app, &now.cwd);
-                if now.own_settings && !folder::still_used(app, &now.cwd) {
+                if now.own_settings && !folder::still_used(app, &now.cwd, Driver::Claude) {
                     // The user said yes and is waiting for this reply: it does not go on without them.
                     if matches!(now.purpose, Purpose::Chat { .. }) {
                         return Err(Gone {
@@ -315,6 +315,16 @@ impl AnySession {
             }
             Driver::Codex => (codex::CodexSession::open(app, setup, origin).await)
                 .map(|s| AnySession::Codex(Box::new(s))),
+            // A chat of its own may have written there since the message was let through.
+            Driver::Antigravity if !folder::still_used(app, &setup.cwd, Driver::Antigravity) => {
+                Err(Gone {
+                    reason: EndReason::CliError,
+                    message:
+                        "What Antigravity reads from this folder changed while it was starting, so \
+                              nothing was sent. Send again: you are asked about it first."
+                            .into(),
+                })
+            }
             Driver::Antigravity => (acp::AcpSession::open(app, setup, origin).await)
                 .map(|s| AnySession::Acp(Box::new(s))),
             // `accounts::cli` gives no `Cli` for it.

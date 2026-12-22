@@ -492,11 +492,11 @@ pub struct Model {
     /// The always-allowed tools (`allow_rule.list` when the Hub opens, then
     /// `allow_rules_updated`), newest first. Empty until the Hub first shows.
     pub allow_rules: Vec<AllowRule>,
-    /// Whether Claude uses each folder's own settings, by workspace: `folder.list` when the Hub
+    /// The answers about what each folder brings along for a CLI, by workspace: `folder.list` when the Hub
     /// opens, then `folder_answered`.
     pub folders: Vec<FolderAnswered>,
-    /// The folders whose question waits for the user, with the sends it holds back.
-    folder_asks: HashMap<ProjectId, folder::FolderAsk>,
+    /// The folders, each with the CLI, whose question waits for the user, with the sends it holds back.
+    folder_asks: HashMap<(ProjectId, Driver), folder::FolderAsk>,
     /// Messages that were not sent, each for the text box of the line its node is on, whichever chat
     /// is selected by now: the workbench takes them.
     pub returned: Vec<(NodeId, Message)>,

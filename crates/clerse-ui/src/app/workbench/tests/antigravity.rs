@@ -115,3 +115,53 @@ fn a_side_question_and_an_image_say_why_not_and_send_nothing(cx: &mut TestAppCon
     assert_eq!(status(&wb, cx), no);
     assert_eq!(sent(&wb, cx), []);
 }
+
+/// The daemon holds back "go", sent on Antigravity: its card says that nothing can be left out, and only
+/// "Start anyway" sends.
+#[gpui::test]
+fn the_folder_card_offers_to_start_anyway_or_not_now(cx: &mut TestAppContext) {
+    let (wb, cx) = open_on_it(cx);
+    let send = Call::TurnSend {
+        node_id: 2,
+        prompt: "go".into(),
+        options: Default::default(),
+        attachments: vec![],
+    };
+    let get = Call::FolderGet {
+        project_id: 1,
+        driver: Driver::Antigravity,
+    };
+    let record = json!({"project_id": 1, "driver": "antigravity", "seen": "ab",
+        "files": ["AGENTS.md"], "problems": [],
+        "found": [{"kind": "whole", "file": "AGENTS.md", "name": "", "text": "be kind"}]});
+    let mut asked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                let why = clerse_protocol::ErrorCode::FolderQuestion;
+                let why = clerse_protocol::RpcError::new(why, "ask");
+                let next = l.model.on_response(&send, Err(why));
+                assert_eq!(next, [get.clone()], "about its own files");
+                l.model.on_response(&get, Ok(record.clone()));
+            })
+        });
+        draw(cx);
+        draw(cx);
+        let time = std::time::Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
+        cx.executor().advance_clock(time);
+    };
+    asked(&wb, cx);
+    assert_eq!(cx.debug_bounds("folder-no-1"), None, "it could not be kept");
+    click_on(cx, "folder-later-1");
+    assert_eq!(box_text(&wb, cx), "go", "the text stays");
+    assert_eq!(sent(&wb, cx), []);
+    asked(&wb, cx);
+    camera_saved(&wb, cx);
+    click_on(cx, "folder-yes-1");
+    let yes = Call::FolderAnswer {
+        project_id: 1,
+        driver: Driver::Antigravity,
+        claude: clerse_protocol::FolderChoice::Yes,
+        seen: Some("ab".into()),
+    };
+    assert_eq!(sent(&wb, cx), [yes]);
+}

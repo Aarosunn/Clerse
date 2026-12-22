@@ -323,7 +323,13 @@ fn ask_about_folder(m: &mut crate::state::Model, node_id: clerse_protocol::NodeI
         ],
         "problems": [],
     });
-    m.on_response(&Call::FolderGet { project_id: 1 }, Ok(record));
+    m.on_response(
+        &Call::FolderGet {
+            project_id: 1,
+            driver: clerse_protocol::Driver::Claude,
+        },
+        Ok(record),
+    );
 }
 
 fn command_ask(node_id: clerse_protocol::NodeId, now: i64) -> clerse_protocol::PermissionRequest {

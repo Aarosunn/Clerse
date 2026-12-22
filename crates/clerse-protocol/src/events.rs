@@ -145,7 +145,7 @@ pub enum Event {
     AllowRulesUpdated {
         rules: Vec<AllowRule>,
     },
-    /// The user said whether Claude uses a folder's own settings, or changed the answer
+    /// The user said whether a CLI starts with what a folder brings along for it, or changed the answer
     /// (`folder.answer`). Sent to every connection, like `allow_rules_updated`.
     FolderAnswered(FolderAnswered),
     /// An account was added or changed: every account, by id, as `account.list` answers. Sent to

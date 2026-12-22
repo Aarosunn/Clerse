@@ -235,8 +235,10 @@ impl Model {
                 self.first_mode_moves();
             }
             Call::ChatSetMode { node_id, .. } => self.mode_not_set(*node_id),
-            Call::FolderGet { project_id } => self.drop_folder_ask(*project_id),
-            Call::FolderAnswer { project_id, .. } => self.folder_answer_failed(*project_id),
+            Call::FolderGet { project_id, driver } => self.drop_folder_ask(*project_id, *driver),
+            Call::FolderAnswer {
+                project_id, driver, ..
+            } => self.folder_answer_failed(*project_id, *driver),
             // Asked again once the daemon is back.
             Call::AttachmentGet { id } => self.fetched.push((*id, Fetched::Lost)),
             // The Hub's New that never got an answer: nothing to wait for.
@@ -1063,16 +1065,19 @@ impl Model {
                 }
                 vec![]
             }
-            Call::FolderGet { project_id } => match parse(value) {
+            Call::FolderGet { project_id, driver } => match parse(value) {
                 Some(record) => self.folder_read(&record),
                 None => {
                     self.notice("folder.get: the answer did not read".into());
-                    self.drop_folder_ask(*project_id);
+                    self.drop_folder_ask(*project_id, *driver);
                     vec![]
                 }
             },
             Call::FolderAnswer {
-                project_id, claude, ..
+                project_id,
+                driver,
+                claude,
+                ..
             } => match parse(value) {
                 // The files changed while the card showed, and it was a yes: now to what they hold.
                 Some(record @ clerse_protocol::FolderSettings { claude: None, .. }) => {
@@ -1080,6 +1085,7 @@ impl Model {
                 }
                 _ => self.folder_answered(FolderAnswered {
                     project_id: *project_id,
+                    driver: *driver,
                     claude: *claude,
                 }),
             },

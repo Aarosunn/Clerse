@@ -135,6 +135,7 @@ fn selected_body() -> Div {
         ))
         // A folder's own Claude settings: used or left out?
         .child(folder_card(
+                "This folder has its own Claude settings",
             [
                 ("Hook Stop \u{b7} .claude/settings.json".into(), Some("make lint".into())),
                 ("Sets variables: RUST_LOG \u{b7} .claude/settings.json".into(), None),
@@ -145,6 +146,7 @@ fn selected_body() -> Div {
                 perm_button("Yes, use them", true).into_any_element(),
                 perm_button("No, leave them out", false).into_any_element(),
             ],
+            "What you sent waits for the answer.",
         ))
         // An edit of several files that covers more than its files.
         .child(perm_card(

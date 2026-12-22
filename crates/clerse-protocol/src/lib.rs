@@ -1328,14 +1328,28 @@ mod tests {
         let calls = [
             (
                 json!({"id": 1, "method": "folder.get", "params": {"project_id": 2}}),
-                Call::FolderGet { project_id: 2 },
+                Call::FolderGet {
+                    project_id: 2,
+                    driver: Driver::Claude,
+                },
             ),
             (
                 json!({"id": 1, "method": "folder.answer",
                     "params": {"project_id": 2, "claude": "no"}}),
                 Call::FolderAnswer {
                     project_id: 2,
+                    driver: Driver::Claude,
                     claude: FolderChoice::No,
+                    seen: None,
+                },
+            ),
+            (
+                json!({"id": 1, "method": "folder.answer",
+                    "params": {"project_id": 2, "driver": "antigravity", "claude": "yes"}}),
+                Call::FolderAnswer {
+                    project_id: 2,
+                    driver: Driver::Antigravity,
+                    claude: FolderChoice::Yes,
                     seen: None,
                 },
             ),
@@ -1363,6 +1377,7 @@ mod tests {
         assert_eq!(newer.kind, FolderItemKind::Other);
         let ev = Event::FolderAnswered(FolderAnswered {
             project_id: 2,
+            driver: Driver::Claude,
             claude: FolderChoice::No,
         });
         let v: Value = serde_json::from_str(&encode(&ev)).unwrap();

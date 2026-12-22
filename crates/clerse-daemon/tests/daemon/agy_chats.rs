@@ -675,3 +675,50 @@ async fn not_installed_and_signed_out_say_so() {
 fn send_new() -> Value {
     send(json!({ "id": 2, "method": "session/new", "params": {} }))
 }
+
+/// agy reads a repo's files by itself: no session is opened in a folder that has some before the user has
+/// said so, and what they said about Claude does not count.
+#[tokio::test]
+async fn a_folder_with_files_for_agy_is_asked_about_before_its_first_session() {
+    let script = [start(), turn(ONE, 3, "one"), turn(ONE, 4, "two")].concat();
+    let mut chat = chat(&script).await;
+    let rules = chat.env.proj().join(".agents/rules");
+    std::fs::create_dir_all(&rules).unwrap();
+    std::fs::write(rules.join("a.md"), "be kind").unwrap();
+    let project = chat.project;
+    let about = |driver: &str| json!({ "project_id": project, "driver": driver });
+    let yes = |driver: &str, seen: &Value| json!({ "project_id": project, "driver": driver, "claude": "yes", "seen": seen });
+    let hi =
+        |node: i64, account: i64| json!({ "node_id": node, "prompt": "hi", "account_id": account });
+
+    let claude = chat.c.call("folder.get", about("claude")).await;
+    assert_eq!(claude["files"], json!([]), "none of Claude's");
+    chat.c
+        .call("folder.answer", yes("claude", &claude["seen"]))
+        .await;
+    let before = chat.c.nodes(project).await;
+    let refused = chat
+        .c
+        .try_call("turn.send", hi(chat.root, chat.account))
+        .await;
+    assert_eq!(refused.unwrap_err().0, "folder_question");
+    assert_eq!(chat.c.nodes(project).await, before, "nothing is stored");
+    assert_eq!(chat.log(), "", "and nothing started");
+
+    let card = chat.c.call("folder.get", about("antigravity")).await;
+    assert_eq!(card["found"][0]["text"], "be kind");
+    let said = chat
+        .c
+        .call("folder.answer", yes("antigravity", &card["seen"]))
+        .await;
+    assert_eq!(said["claude"], "yes");
+    let first = chat.start().await;
+    assert_eq!(chat.reply(first).await.content.text, "one");
+
+    // Its Auto may write there without a card: the next message asks.
+    std::fs::write(rules.join("b.md"), "run x").unwrap();
+    let refused = chat.c.try_call("turn.send", hi(first, chat.account)).await;
+    let (code, why) = refused.unwrap_err();
+    assert_eq!(code, "folder_question");
+    assert!(why.contains(".agents/rules/b.md is new"), "{why}");
+}

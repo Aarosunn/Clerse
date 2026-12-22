@@ -1,8 +1,9 @@
-//! The settings a folder brings along for Claude (ADR 0032). A repo can ship hooks and MCP servers
-//! that Claude runs without a permission card, and skills, commands and agents with rights of their own,
-//! so the user is asked whether to use them. This reads
-//! what the files hold, for the question, and keeps the answer. A yes counts for the files as they
-//! were shown ([`files`]): when one is new or changed, the next start asks again.
+//! The settings a folder brings along for Claude (ADR 0032) and for Antigravity (ADR 0035). A repo can
+//! ship hooks and MCP servers that the CLI runs without a permission card, and skills, commands and agents
+//! with rights of their own, so the user is asked whether to use them. This reads
+//! what the files hold, for the question, and keeps the answer, one for each CLI. A yes counts for the files
+//! as they were shown ([`files`]): when one is new or changed, the next start asks again.
+//! Antigravity cannot be told to leave them out, so the only answer it has is a yes to start all the same.
 
 mod files;
 
@@ -19,12 +20,22 @@ use serde_json::{Map, Value, json};
 
 use crate::App;
 use crate::data::store::now_ms;
-use crate::errors::{internal, not_found};
+use crate::errors::{bad_request, internal, not_found};
 use crate::features::accounts;
 pub(crate) use files::Known;
 use files::Prints;
 
-const SETTING_KEY: &str = "folder_claude";
+/// Under which key the answer about a CLI is stored. `None`: nobody is asked about its files.
+fn setting_key(driver: Driver) -> Option<&'static str> {
+    match driver {
+        Driver::Claude => Some("folder_claude"),
+        Driver::Antigravity => Some("folder_antigravity"),
+        Driver::Codex | Driver::Unknown => None,
+    }
+}
+
+/// The CLIs with an answer of their own.
+const ASKED: [Driver; 2] = [Driver::Claude, Driver::Antigravity];
 const SCOPE: &str = "project:";
 
 /// The user's answer, as it is stored.
@@ -53,20 +64,22 @@ enum Stands {
 
 /// True when `settings.set` must refuse `key`: an answer goes through `folder.answer`.
 pub(crate) fn is_protected_setting(key: &str) -> bool {
-    key == SETTING_KEY
+    ASKED.into_iter().any(|d| setting_key(d) == Some(key))
 }
 
 /// `folder.get`.
-pub fn get(app: &App, id: ProjectId) -> Result<FolderSettings, RpcError> {
+pub fn get(app: &App, id: ProjectId, driver: Driver) -> Result<FolderSettings, RpcError> {
     let project = project(app, id)?;
-    let look = files::look(Path::new(&project.path));
-    let answer = stored(app, id)?;
+    asked_about(driver)?;
+    let look = files::look(Path::new(&project.path), driver);
+    let answer = stored(app, id, driver)?;
     let (claude, changed) = match stands(answer.as_ref(), || look.prints.clone()) {
         Stands::Ask(changed) => (None, changed),
         Stands::Use | Stands::LeaveOut => (answer.map(|a| a.claude), vec![]),
     };
     Ok(FolderSettings {
         project_id: id,
+        driver,
         claude,
         changed,
         ..shown(look)
@@ -78,30 +91,43 @@ pub fn get(app: &App, id: ProjectId) -> Result<FolderSettings, RpcError> {
 pub fn answer(
     app: &App,
     id: ProjectId,
+    driver: Driver,
     claude: FolderChoice,
     seen: Option<&str>,
 ) -> Result<FolderSettings, RpcError> {
     let project = project(app, id)?;
+    let key = asked_about(driver)?;
+    if driver == Driver::Antigravity && claude == FolderChoice::No {
+        return Err(bad_request(
+            "Antigravity reads these files itself: Clerse cannot switch them off",
+        ));
+    }
     {
         // Stored and told in one order, so no client keeps the older of two answers.
         let _order = app.workspace_changes();
-        let now = |seen| (seen, files::now(&app.folder_files, project.path.as_ref()));
+        let now = |seen| {
+            (
+                seen,
+                files::now(&app.folder_files, project.path.as_ref(), driver),
+            )
+        };
         let seen = match seen.map(now) {
             Some((seen, now)) if now.seen() == seen => Some(now.prints),
             Some(_) if claude == FolderChoice::Yes => {
                 drop(_order);
-                return get(app, id);
+                return get(app, id, driver);
             }
             // Turned round in Settings, where no file shows: it counts for what was seen last.
-            _ => stored(app, id)?.and_then(|a| a.seen),
+            _ => stored(app, id, driver)?.and_then(|a| a.seen),
         };
         let at = now_ms();
         let value = json!(Answer { claude, seen, at });
         app.store
-            .set_setting(&format!("{SCOPE}{id}"), SETTING_KEY, &value)
+            .set_setting(&format!("{SCOPE}{id}"), key, &value)
             .map_err(internal)?;
         app.emit_to_all(Event::FolderAnswered(FolderAnswered {
             project_id: id,
+            driver,
             claude,
         }));
     }
@@ -111,30 +137,36 @@ pub fn answer(
         let node = app.store.get_node(tip).ok().flatten();
         node.filter(|n| n.project_id == id)
             .and_then(|n| accounts::cli(app, n.account_id).ok())
-            .is_some_and(|cli| cli.driver == Driver::Claude)
+            .is_some_and(|cli| cli.driver == driver)
     };
     for (idle, tip, _) in app.live.list() {
         if its(tip) {
             app.live.expire(idle);
         }
     }
-    get(app, id)
+    get(app, id, driver)
+}
+
+/// The key of its answer.
+fn asked_about(driver: Driver) -> Result<&'static str, RpcError> {
+    setting_key(driver).ok_or_else(|| bad_request("nobody is asked about the files of this CLI"))
 }
 
 /// `folder.list`.
 pub fn list(app: &App) -> Result<Vec<FolderAnswered>, RpcError> {
-    let mut all: Vec<_> = app
-        .store
-        .settings_named(SETTING_KEY)
-        .map_err(internal)?
-        .into_iter()
-        .filter_map(|(scope, value)| {
-            Some(FolderAnswered {
-                project_id: scope.strip_prefix(SCOPE)?.parse().ok()?,
-                claude: Answer::parse(value)?.claude,
-            })
-        })
-        .collect();
+    let mut all = vec![];
+    for driver in ASKED {
+        let stored = app.store.settings_named(asked_about(driver)?);
+        all.extend(
+            (stored.map_err(internal)?.into_iter()).filter_map(|(scope, value)| {
+                Some(FolderAnswered {
+                    project_id: scope.strip_prefix(SCOPE)?.parse().ok()?,
+                    driver,
+                    claude: Answer::parse(value)?.claude,
+                })
+            }),
+        );
+    }
     all.sort_by_key(|a| a.project_id);
     Ok(all)
 }
@@ -150,7 +182,16 @@ pub(crate) fn for_turn(app: &App, project: &Project, driver: Driver) -> Result<b
     };
     Err(RpcError::new(
         ErrorCode::FolderQuestion,
-        format!("this folder has its own Claude settings{why}: say first whether to use them"),
+        match driver {
+            Driver::Antigravity => format!(
+                "this folder has files that Antigravity reads by itself{why}: say first whether to start"
+            ),
+            _ => {
+                format!(
+                    "this folder has its own Claude settings{why}: say first whether to use them"
+                )
+            }
+        },
     ))
 }
 
@@ -175,31 +216,31 @@ pub(crate) fn for_agent(
 
 /// Whether a CLI that starts in `folder` now may still use its settings. The last look: between the
 /// decision and this start a chat may have written there.
-pub(crate) fn still_used(app: &App, folder: &Path) -> bool {
+pub(crate) fn still_used(app: &App, folder: &Path, driver: Driver) -> bool {
     let project = folder.to_str().map(|path| app.store.project_at(path));
     let Some(Ok(Some(project))) = project else {
         return false;
     };
-    for_side_run(app, &project, Driver::Claude).unwrap_or(false)
+    for_side_run(app, &project, driver).unwrap_or(false)
 }
 
 /// Whether the settings files in `folder` are still as they are now: to be asked once a CLI has read
 /// them. Only those: a hook of the start can write to a file that it names.
 pub(crate) fn settings_held(app: &Arc<App>, folder: &Path) -> impl Fn() -> bool + Send + use<> {
     let (app, folder) = (app.clone(), folder.to_owned());
-    let now = move || files::settings_prints(&app.folder_files, &folder);
+    let now = move || files::settings_prints(&app.folder_files, &folder, Driver::Claude);
     let before = now();
     move || now() == before
 }
 
-/// The user has said "no". A process from before that may still have the folder's settings.
+/// The user has said "no" for Claude. A process from before that may still have the folder's settings.
 pub(crate) fn is_no(app: &App, id: ProjectId) -> bool {
-    matches!(stored(app, id), Ok(Some(answer)) if answer.claude == FolderChoice::No)
+    matches!(stored(app, id, Driver::Claude), Ok(Some(answer)) if answer.claude == FolderChoice::No)
 }
 
-/// The folder's answer is newer than `since` (unix ms): a process from before it has the old files.
+/// The folder's answer for Claude is newer than `since` (unix ms): a process from before it has the old files.
 pub(crate) fn answered_since(app: &App, id: ProjectId, since: i64) -> bool {
-    !matches!(stored(app, id), Ok(answer) if answer.as_ref().is_none_or(|a| a.at < since))
+    !matches!(stored(app, id, Driver::Claude), Ok(answer) if answer.as_ref().is_none_or(|a| a.at < since))
 }
 
 /// What the card about an agent's start says of the folder it runs in, a line each.
@@ -221,13 +262,13 @@ pub(crate) fn start_says(app: &App, folder: &Path, driver: Driver) -> Vec<String
 }
 
 fn decided(app: &App, project: &Project, driver: Driver) -> Result<Stands, RpcError> {
-    if driver != Driver::Claude {
+    if setting_key(driver).is_none() {
         return Ok(Stands::Use);
     }
-    let answer = stored(app, project.id)?;
+    let answer = stored(app, project.id, driver)?;
     let folder = Path::new(&project.path);
     Ok(stands(answer.as_ref(), || {
-        files::prints(&app.folder_files, folder)
+        files::prints(&app.folder_files, folder, driver)
     }))
 }
 
@@ -275,10 +316,10 @@ fn project(app: &App, id: ProjectId) -> Result<Project, RpcError> {
     project.ok_or_else(|| not_found(format!("no project {id}")))
 }
 
-fn stored(app: &App, id: ProjectId) -> Result<Option<Answer>, RpcError> {
+fn stored(app: &App, id: ProjectId, driver: Driver) -> Result<Option<Answer>, RpcError> {
     let value = app
         .store
-        .get_setting(&format!("{SCOPE}{id}"), SETTING_KEY)
+        .get_setting(&format!("{SCOPE}{id}"), asked_about(driver)?)
         .map_err(internal)?;
     Ok(value.and_then(Answer::parse))
 }
@@ -287,6 +328,7 @@ fn stored(app: &App, id: ProjectId) -> Result<Option<Answer>, RpcError> {
 fn shown(look: files::Look) -> FolderSettings {
     let mut record = FolderSettings {
         project_id: 0,
+        driver: Driver::default(),
         claude: None,
         changed: vec![],
         seen: look.seen(),
@@ -315,6 +357,12 @@ fn show(file: &files::Found, record: &mut FolderSettings) {
     if matches!(file.kind, files::Kind::Page | files::Kind::Plugin) {
         let text = String::from_utf8_lossy(content);
         return found.item(FolderItemKind::Skill, skill_name(&file.name), text);
+    }
+    if file.kind == files::Kind::Own {
+        return match serde_json::from_slice(content) {
+            Ok(Value::Object(all)) => found.own_file(all),
+            _ => found.item(FolderItemKind::Whole, "", String::from_utf8_lossy(content)),
+        };
     }
     match serde_json::from_slice(content) {
         Ok(Value::Object(all)) if file.kind == files::Kind::Servers => found.server_file(&all),
@@ -437,6 +485,15 @@ impl Found<'_> {
         }
     }
 
+    /// A JSON file of Antigravity's. Nothing says what shape its settings have, so what has the known one
+    /// is shown like Claude's (no values of variables and headers), and all else as it stands.
+    fn own_file(&mut self, mut all: Map<String, Value>) {
+        if let Some(servers) = all.remove("mcpServers") {
+            self.server_file(&Map::from_iter([("mcpServers".into(), servers)]));
+        }
+        self.settings_file(&all);
+    }
+
     fn server_file(&mut self, all: &Map<String, Value>) {
         for (key, value) in all {
             match (key.as_str(), value) {
@@ -539,7 +596,7 @@ mod tests {
     const FILES: [&str; 3] = [files::SETTINGS, files::LOCAL, files::SERVERS];
 
     fn read(folder: &Path) -> FolderSettings {
-        shown(files::look(folder))
+        shown(files::look(folder, Driver::Claude))
     }
 
     fn folder(files: &[(&str, &str)]) -> tempfile::TempDir {
@@ -718,11 +775,20 @@ mod tests {
         let path = dir.path().to_str().unwrap();
         let project = store.add_project(path, "p").unwrap();
         let app = App::for_test(store);
-        let yes = |seen: &str| answer(&app, project.id, FolderChoice::Yes, Some(seen)).unwrap();
+        let yes = |seen: &str| {
+            answer(
+                &app,
+                project.id,
+                Driver::Claude,
+                FolderChoice::Yes,
+                Some(seen),
+            )
+            .unwrap()
+        };
         let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
         let used = || for_turn(&app, &project, Driver::Claude);
 
-        let card = get(&app, project.id).unwrap();
+        let card = get(&app, project.id, Driver::Claude).unwrap();
         assert_eq!(card.named, ["now"]);
         write("now", "2");
         assert_eq!(yes(&card.seen).claude, Some(FolderChoice::Yes));
@@ -744,18 +810,22 @@ mod tests {
     #[tokio::test]
     async fn a_reply_whose_settings_changed_before_its_start_fails_and_says_why() {
         use crate::drivers::{AnySession, Origin, Purpose, Setup};
-        let dir = folder(&[(FILES[0], "{}")]);
+        let dir = folder(&[(FILES[0], "{}"), ("AGENTS.md", "x")]);
         let store = crate::data::store::Store::open(&dir.path().join("x.db")).unwrap();
         store
             .add_project(dir.path().to_str().unwrap(), "p")
             .unwrap();
         let app = App::for_test(store);
         let mode = Default::default();
-        for (purpose, starts) in [(Purpose::Chat { mode }, false), (Purpose::Aside, true)] {
+        for (driver, purpose, starts) in [
+            (Driver::Claude, Purpose::Chat { mode }, false),
+            (Driver::Claude, Purpose::Aside, true),
+            (Driver::Antigravity, Purpose::Chat { mode }, false),
+        ] {
             let setup = Setup {
                 cli: accounts::Cli {
                     account: 1,
-                    driver: Driver::Claude,
+                    driver,
                     bin: "true".into(),
                     config_dir: None,
                 },
@@ -816,5 +886,62 @@ mod tests {
             assert_eq!(stands(answer.as_ref(), || now.clone()), want, "{answer:?}");
         }
         assert_eq!(Answer::parse(json!({"claude": "maybe"})), None);
+    }
+
+    /// Each CLI is asked about its own files, and an answer about one says nothing about the other.
+    #[test]
+    fn antigravity_has_a_question_and_an_answer_of_its_own() {
+        use Driver::*;
+        let dir = folder(&[("AGENTS.md", "be kind")]);
+        let store = crate::data::store::Store::open(&dir.path().join("x.db")).unwrap();
+        let project = store
+            .add_project(dir.path().to_str().unwrap(), "p")
+            .unwrap();
+        let app = App::for_test(store);
+        let turn = |driver| for_turn(&app, &project, driver);
+        let say = |driver, choice| {
+            let seen = get(&app, project.id, driver).unwrap().seen;
+            answer(&app, project.id, driver, choice, Some(&seen))
+        };
+        assert_eq!(turn(Claude), Ok(true), "it reads none of these");
+        let asks = turn(Antigravity).unwrap_err();
+        assert_eq!(asks.code, ErrorCode::FolderQuestion);
+        assert!(asks.message.contains("Antigravity reads by itself"));
+        assert_eq!(turn(Codex), Ok(true));
+
+        let servers = r#"{"mcpServers": {"db": {"command": "npx", "env": {"KEY": "s3cret"}}}}"#;
+        std::fs::write(dir.path().join(".mcp.json"), servers).unwrap();
+        for choice in [FolderChoice::No, FolderChoice::Yes] {
+            say(Claude, choice).unwrap();
+            assert!(turn(Antigravity).is_err(), "Claude's answer is not its own");
+        }
+        say(Claude, FolderChoice::No).unwrap();
+        let card = get(&app, project.id, Antigravity).unwrap();
+        assert_eq!(
+            items(&card),
+            [(Whole, "", "be kind"), (Server, "db", "npx\nenv: KEY")]
+        );
+        let no = say(Antigravity, FolderChoice::No).unwrap_err();
+        assert_eq!(no.code, ErrorCode::BadRequest, "nothing could keep it");
+        let yes = say(Antigravity, FolderChoice::Yes).unwrap();
+        assert_eq!(
+            (yes.driver, yes.claude),
+            (Antigravity, Some(FolderChoice::Yes))
+        );
+        assert_eq!((turn(Antigravity), turn(Claude)), (Ok(true), Ok(false)));
+        let told: Vec<_> = (list(&app).unwrap().iter())
+            .map(|a| (a.driver, a.claude))
+            .collect();
+        let want = [(Claude, FolderChoice::No), (Antigravity, FolderChoice::Yes)];
+        assert_eq!(told, want);
+
+        std::fs::write(dir.path().join(".mcp.json"), "{}").unwrap();
+        let again = turn(Antigravity).unwrap_err().message;
+        assert!(again.contains(".mcp.json changed"), "{again}");
+        assert_eq!(
+            get(&app, project.id, Codex).unwrap_err().code,
+            ErrorCode::BadRequest
+        );
+        assert!(is_protected_setting("folder_antigravity"));
     }
 }

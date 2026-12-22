@@ -223,10 +223,17 @@ fn a_send_kept_for_the_folder_question_waits_for_the_pick_too() {
     let mut go = m.submit_to(2, "go");
     let asks = Err(rpc(ErrorCode::FolderQuestion));
     let get = m.on_response(&go.remove(0), asks);
-    assert_eq!(get, [Call::FolderGet { project_id: 1 }]);
+    assert_eq!(
+        get,
+        [Call::FolderGet {
+            project_id: 1,
+            driver: clerse_protocol::Driver::Claude
+        }]
+    );
     m.pick_mode(2, P::Bypass);
     let yes = clerse_protocol::FolderAnswered {
         project_id: 1,
+        driver: clerse_protocol::Driver::Claude,
         claude: clerse_protocol::FolderChoice::Yes,
     };
     assert_eq!(m.folder_answered(yes), []);

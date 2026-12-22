@@ -891,9 +891,11 @@ pub struct Attachment {
     pub active: bool,
 }
 
-/// The card that asks about a folder's own Claude settings: all they hold, then the question.
+/// The card that asks about what a folder brings along for a CLI: all that holds, then the question.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FolderCard {
+    /// Claude or Antigravity: each has its own answers.
+    pub driver: clerse_protocol::Driver,
     pub parts: Vec<FolderPart>,
     /// "Use them? 2 hooks, 1 MCP server. …"
     pub question: gpui::SharedString,

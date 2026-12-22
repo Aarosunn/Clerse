@@ -1174,12 +1174,21 @@ fn a_folders_answer_is_a_row_and_a_click_turns_it_round() {
     assert!(perms(&l, &st).folders.is_empty());
     l.folders = vec![FolderAnswered {
         project_id: 2,
+        driver: clerse_protocol::Driver::Claude,
         claude: FolderChoice::Yes,
     }];
+    let start_anyway = FolderAnswered {
+        project_id: 1,
+        driver: clerse_protocol::Driver::Antigravity,
+        claude: FolderChoice::Yes,
+    };
+    l.folders.insert(0, start_anyway);
     let rows = perms(&l, &st).folders;
+    assert_eq!(rows.len(), 1, "there is no other answer about Antigravity");
     assert_eq!((rows[0].project.as_str(), rows[0].used), ("dotfiles", true));
     let turned = Action::Send(Call::FolderAnswer {
         project_id: 2,
+        driver: clerse_protocol::Driver::Claude,
         claude: FolderChoice::No,
         seen: None,
     });

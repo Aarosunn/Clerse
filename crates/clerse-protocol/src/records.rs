@@ -1219,15 +1219,22 @@ pub enum FolderChoice {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FolderAnswered {
     pub project_id: ProjectId,
+    #[serde(default, skip_serializing_if = "Driver::is_claude")]
+    pub driver: Driver,
+    /// The answer, whichever CLI it is for.
     pub claude: FolderChoice,
 }
 
 /// What a workspace's folder brings along for Claude (`folder.get`), as it is now: its
 /// `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json`, those of the folders above
-/// that the CLI uses here too, and the files these name (a hook's script).
+/// that the CLI uses here too, and the files these name (a hook's script). For Antigravity: `AGENTS.md`,
+/// `GEMINI.md`, all in `.agents/`, `.gemini/settings.json` and `.mcp.json`, of the folder and those above
+/// up to the root of the repository.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FolderSettings {
     pub project_id: ProjectId,
+    #[serde(default, skip_serializing_if = "Driver::is_claude")]
+    pub driver: Driver,
     /// The answer that counts for the files as they are now. `None`: there is something to ask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude: Option<FolderChoice>,
@@ -1277,7 +1284,8 @@ pub enum FolderItemKind {
     /// that lies among the skills. Name: which (`Command t`). Text: the front matter if it gives a
     /// right, then the commands that run when the file is opened, as they stand; a plugin's file whole.
     Skill,
-    /// A file that the daemon cannot read as JSON, as it stands: the CLI may read it all the same.
+    /// A file as it stands: one the daemon cannot read as JSON (the CLI may read it all the same), or
+    /// one of Antigravity's that is no JSON.
     Whole,
     /// Any other setting, also one this build does not know.
     #[serde(other)]

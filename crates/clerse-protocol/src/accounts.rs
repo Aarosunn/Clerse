@@ -25,6 +25,13 @@ pub enum Driver {
     Unknown,
 }
 
+impl Driver {
+    /// For fields that are left out when it is Claude, as before there were others.
+    pub(crate) fn is_claude(&self) -> bool {
+        *self == Driver::Claude
+    }
+}
+
 /// One login of one CLI. Holds no secret: the CLI signs itself in, `config_dir` is only handed to
 /// it and never opened by Clerse.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

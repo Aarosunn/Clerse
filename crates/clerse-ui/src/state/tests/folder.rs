@@ -16,7 +16,10 @@ fn refuse(m: &mut Model, call: &Call) -> Vec<Call> {
     m.on_response(call, Err(RpcError::new(ErrorCode::FolderQuestion, "ask")))
 }
 
-const GET: Call = Call::FolderGet { project_id: 1 };
+const GET: Call = Call::FolderGet {
+    project_id: 1,
+    driver: clerse_protocol::Driver::Claude,
+};
 
 fn record() -> Value {
     json!({"project_id": 1, "seen": "ab", "files": [".mcp.json"], "found": [], "problems": []})
@@ -26,7 +29,11 @@ fn record() -> Value {
 fn click(m: &mut Model, claude: FolderChoice) -> Vec<Call> {
     let shown = 50;
     m.folder_request(shown);
-    m.answer_folder(claude, shown + MODAL_GRACE_MS)
+    m.answer_folder(
+        clerse_protocol::Driver::Claude,
+        claude,
+        shown + MODAL_GRACE_MS,
+    )
 }
 
 /// The daemon's answer to `folder.answer` once it is taken.
@@ -54,6 +61,7 @@ fn a_refused_send_waits_and_goes_out_with_the_answer() {
     let calls = click(&mut m, FolderChoice::No);
     let answer = Call::FolderAnswer {
         project_id: 1,
+        driver: clerse_protocol::Driver::Claude,
         claude: FolderChoice::No,
         seen: Some("ab".into()),
     };
@@ -76,6 +84,7 @@ fn one_answer_lets_every_window_go_in_order() {
     assert_eq!(refuse(&mut m, &send(2, "and more")), []);
     let told = FolderAnswered {
         project_id: 1,
+        driver: clerse_protocol::Driver::Claude,
         claude: FolderChoice::Yes,
     };
     assert_eq!(m.folder_answered(told), [send(2, "go\n\nand more"), retry]);
@@ -146,10 +155,20 @@ fn a_yes_that_came_too_late_shows_what_the_files_hold_now() {
         "Since your yes: .mcp.json changed"
     );
     // The second click of a double click: before the new card is drawn, and just after.
-    assert_eq!(m.answer_folder(FolderChoice::Yes, 1000), []);
+    assert_eq!(
+        m.answer_folder(clerse_protocol::Driver::Claude, FolderChoice::Yes, 1000),
+        []
+    );
     m.folder_request(1000);
-    assert_eq!(m.answer_folder(FolderChoice::Yes, 1200), []);
-    let again = m.answer_folder(FolderChoice::Yes, 1000 + MODAL_GRACE_MS);
+    assert_eq!(
+        m.answer_folder(clerse_protocol::Driver::Claude, FolderChoice::Yes, 1200),
+        []
+    );
+    let again = m.answer_folder(
+        clerse_protocol::Driver::Claude,
+        FolderChoice::Yes,
+        1000 + MODAL_GRACE_MS,
+    );
     let [Call::FolderAnswer { seen, .. }] = &again[..] else {
         panic!("{again:?}");
     };
@@ -178,6 +197,7 @@ fn every_call_that_starts_a_turn_waits_with_the_card_in_its_window() {
         assert_eq!((from, later), (2, true));
         let told = FolderAnswered {
             project_id: 1,
+            driver: clerse_protocol::Driver::Claude,
             claude: FolderChoice::No,
         };
         assert_eq!(m.folder_answered(told), [call]);
@@ -231,4 +251,45 @@ fn agents_that_wait_for_the_folder_ask_once() {
     m.on_response(&GET, Err(RpcError::new(ErrorCode::Internal, "disk")));
     assert_eq!(m.folder_request(0), None);
     assert_eq!(refuse(&mut m, &send(2, "go")), [GET]);
+}
+
+/// Each CLI has its own question: the answer about one lets nothing of the other go.
+#[test]
+fn an_answer_about_claude_sends_nothing_that_waits_for_antigravity() {
+    use clerse_protocol::Driver;
+    let mut m = asked();
+    m.accounts = crate::fixtures::accounts();
+    let agy = (m.accounts.iter()).find(|a| a.driver == Driver::Antigravity);
+    let picked = clerse_protocol::TurnOptions {
+        account_id: Some(agy.unwrap().id),
+        ..Default::default()
+    };
+    let other = Call::TurnSend {
+        node_id: 4,
+        prompt: "there".into(),
+        options: picked,
+        attachments: vec![],
+    };
+    let get = Call::FolderGet {
+        project_id: 1,
+        driver: Driver::Antigravity,
+    };
+    assert_eq!(refuse(&mut m, &other), std::slice::from_ref(&get));
+    let mut its = record();
+    its["driver"] = json!("antigravity");
+    m.on_response(&get, Ok(its));
+    assert_eq!(
+        m.folder_card(|n| n == 4).unwrap().1.driver,
+        Driver::Antigravity
+    );
+    assert_eq!(m.folder_card(|n| n == 2).unwrap().1.driver, Driver::Claude);
+    let told = |driver| FolderAnswered {
+        project_id: 1,
+        driver,
+        claude: FolderChoice::Yes,
+    };
+    assert_eq!(m.folder_answered(told(Driver::Claude)), [send(2, "go")]);
+    assert!(m.folder_card(|n| n == 4).is_some());
+    assert_eq!(m.folder_answered(told(Driver::Antigravity)), [other]);
+    assert_eq!(m.folders.len(), 2);
 }
