@@ -39,12 +39,13 @@ async fn a_fork_from_an_older_node_respawns_cut_at_that_nodes_message() {
     let nodes = c.nodes(pid).await;
     let sid = sid_of(&nodes, a1);
     // Cut at turn 1's message, not turn 2's: the fork must not see "two".
+    let argv = env.argv(1);
+    let (argv, _) = argv.split_once(" --mcp-config ").expect("the agent tools");
     assert!(
-        env.argv(1).ends_with(&format!(
+        argv.ends_with(&format!(
             "--resume {sid} --resume-session-at u-{sid}-1 --fork-session"
         )),
-        "{}",
-        env.argv(1)
+        "{argv}"
     );
     assert_ne!(sid_of(&nodes, a3), sid);
 }
