@@ -161,6 +161,7 @@ impl RenderOnce for FolderTab {
             if plain {
                 style = TabStyle {
                     fill: color(PILL),
+                    shade: None,
                     outline: None,
                     outline_width: px(1.),
                 };
@@ -199,19 +200,16 @@ impl RenderOnce for FolderTab {
                 shapes::paint_curves(window, bounds, &o, k, style.fill, line);
                 return;
             }
+            style.shade = (!plain).then_some(k);
             if high {
                 let (w, h) = (bounds.size.width / px(k), bounds.size.height / px(k));
                 let o = shapes::window_tab_outline(w, h, WINDOW_BORDER);
+                let fill = style.background(bounds.size.height, px(WINDOW_BORDER * k));
                 let line = style.outline.map(|c| (1., c));
-                shapes::paint_curves(window, bounds, &o, k, style.fill, line);
-                shapes::paint_tab_shade(window, bounds, o.filled(bounds, k), k);
+                shapes::paint_curves(window, bounds, &o, k, fill, line);
                 return;
             }
             shapes::paint_tab(window, bounds, &g, &style);
-            if !plain {
-                let tab = shapes::tab_fill(bounds, &g).and_then(|o| o.to_path(None));
-                shapes::paint_tab_shade(window, bounds, tab, k);
-            }
         };
         let shape = if waiting {
             let rem = window.rem_size();

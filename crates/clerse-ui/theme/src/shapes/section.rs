@@ -128,12 +128,8 @@ pub fn card_tab_outline(w: f32, h: f32) -> CurvePath {
 }
 
 impl CurvePath {
-    /// The shape filled, from the top-left of `bounds`, `k` px per design px.
-    pub fn filled(&self, bounds: Bounds<Pixels>, k: f32) -> Option<gpui::Path<Pixels>> {
-        self.kept(None, bounds, k)
-    }
-
-    /// [`Self::filled`], or with a pen its line. Its triangles are cut once.
+    /// The shape filled, or with a pen its line, from the top-left of `bounds`, `k` px per design
+    /// px. Its triangles are cut once.
     fn kept(
         &self,
         pen: Option<Pixels>,
@@ -179,17 +175,17 @@ pub fn paint_curves(
     bounds: Bounds<Pixels>,
     shape: &CurvePath,
     k: f32,
-    fill: Hsla,
+    fill: impl Into<gpui::Background>,
     line: Option<(f32, Hsla)>,
 ) {
-    let mut paint = |pen: Option<Pixels>, color: Hsla| {
+    let mut paint = |pen: Option<Pixels>, color: gpui::Background| {
         if let Some(path) = shape.kept(pen, bounds, k) {
             window.paint_path(path, color);
         }
     };
-    paint(None, fill);
+    paint(None, fill.into());
     if let Some((w, c)) = line {
-        paint(Some(hairline(px(w * k))), c);
+        paint(Some(hairline(px(w * k))), c.into());
     }
 }
 

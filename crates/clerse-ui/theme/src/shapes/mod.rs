@@ -289,7 +289,12 @@ fn offset_right(pts: &[P], radii: &[f32], d: f32) -> (Vec<P>, Vec<f32>) {
     (out, rs)
 }
 
-fn paint_outline(window: &mut Window, o: Option<Outline>, stroke: Option<Pixels>, c: Hsla) {
+fn paint_outline(
+    window: &mut Window,
+    o: Option<Outline>,
+    stroke: Option<Pixels>,
+    c: impl Into<gpui::Background>,
+) {
     if let Some(path) = o.and_then(|o| o.to_path(stroke)) {
         window.paint_path(path, c);
     }

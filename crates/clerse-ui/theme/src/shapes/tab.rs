@@ -122,6 +122,8 @@ pub fn tab_stroke(bounds: Bounds<Pixels>, g: &TabGeom, width: Pixels) -> Option<
 #[derive(Clone, Copy, Debug)]
 pub struct TabStyle {
     pub fill: Hsla,
+    /// The body's shadow falls on its foot ([`shaded`]), at this canvas zoom.
+    pub shade: Option<f32>,
     pub outline: Option<Hsla>,
     pub outline_width: Pixels,
 }
@@ -133,6 +135,7 @@ impl TabStyle {
         use crate::tokens::*;
         TabStyle {
             fill: color(TAB_SELECTED_FILL),
+            shade: None,
             outline: None,
             outline_width: hairline(px(zoom)),
         }
@@ -143,8 +146,19 @@ impl TabStyle {
         use crate::tokens::*;
         TabStyle {
             fill: color(TAB_UNSELECTED_FILL),
+            shade: None,
             outline: None,
             outline_width: hairline(px(zoom)),
+        }
+    }
+}
+
+impl TabStyle {
+    /// What fills a tab `h` high that reaches `cover` further down.
+    pub fn background(&self, h: Pixels, cover: Pixels) -> gpui::Background {
+        match self.shade {
+            Some(k) => shaded(self.fill, h, cover, k),
+            None => self.fill.into(),
         }
     }
 }
@@ -153,7 +167,8 @@ impl TabStyle {
 /// their body strip, so its fill covers the strip's top border; an open window's frame paints
 /// its tab before the body instead (UX page order: the body's shadow falls over the tab's foot).
 pub fn paint_tab(window: &mut Window, bounds: Bounds<Pixels>, g: &TabGeom, s: &TabStyle) {
-    paint_outline(window, tab_fill(bounds, g), None, s.fill);
+    let fill = s.background(bounds.size.height, g.cover);
+    paint_outline(window, tab_fill(bounds, g), None, fill);
     if let Some(c) = s.outline {
         paint_outline(
             window,
@@ -183,43 +198,25 @@ fn erfc(x: f32) -> f32 {
     p * (-x * x).exp()
 }
 
-/// The open window body's shadow where it falls over the tab's foot (UX page: `.cwin-head` paints
-/// before `.cwin-body`, whose `0 10px 28px` shadow darkens the tab towards the body by up to
-/// ~10%). gpui orders a shadow by its box, not its blur, so the body's own shadow paints under
-/// the tab; this paints its part over the tab instead: the tab's fill again in bands up from its
-/// foot, each a gradient between [`body_shade`] at its ends. `tab`: the filled tab; `k`: the canvas
-/// zoom.
-pub fn paint_tab_shade(
-    window: &mut Window,
-    bounds: Bounds<Pixels>,
-    tab: Option<gpui::Path<Pixels>>,
-    k: f32,
-) {
-    use crate::tokens::*;
-    let Some(tab) = tab else {
-        return;
+/// How far up a tab the body's shadow is seen, design px.
+const SHADE_REACH: f32 = 16.;
+
+/// The fill of a tab `h` high that reaches `cover` further down, with the open window body's shadow
+/// on its foot (UX page: `.cwin-head` paints before `.cwin-body`, whose `0 10px 28px` shadow darkens
+/// the tab towards the body by up to ~10%). gpui orders a shadow by its box, not its blur, so the
+/// body's own shadow paints under the tab. A straight line for the shadow's curve: within 1.5 % of
+/// [`body_shade`], and no more to draw than the plain tab. `k`: the canvas zoom.
+fn shaded(fill: Hsla, h: Pixels, cover: Pixels, k: f32) -> gpui::Background {
+    let (h, whole) = (f(h), f(h + cover));
+    let dark = Hsla {
+        a: body_shade(0., k),
+        ..crate::tokens::color_a(crate::tokens::WINDOW_SHADOW_A)
     };
-    let foot = f(bounds.origin.y + bounds.size.height);
-    let edges = [0., 5., 11., 19., 30.].map(|e: f32| e * k);
-    for w in edges.windows(2) {
-        let (low, high) = (w[0], w[1]);
-        let band = Bounds::new(
-            point(bounds.origin.x, px(foot - high)),
-            size(bounds.size.width, px(high - low)),
-        );
-        let shade = |e: f32| Hsla {
-            a: body_shade(e, k),
-            ..color_a(WINDOW_SHADOW_A)
-        };
-        let fill = gpui::linear_gradient(
-            180.,
-            gpui::linear_color_stop(shade(high), 0.),
-            gpui::linear_color_stop(shade(low), 1.),
-        );
-        window.with_content_mask(Some(gpui::ContentMask { bounds: band }), |window| {
-            window.paint_path(tab.clone(), fill);
-        });
-    }
+    gpui::linear_gradient(
+        180.,
+        gpui::linear_color_stop(fill, (h - SHADE_REACH * k).max(0.) / whole),
+        gpui::linear_color_stop(fill.blend(dark), h / whole),
+    )
 }
 
 /// A body strip: rounded rect with a hairline border, the visible part of a folded or stacked
@@ -330,5 +327,23 @@ pub fn paint_tab_stack(
             &g,
             style,
         );
+    }
+}
+
+#[cfg(test)]
+mod shade_tests {
+    use super::*;
+
+    /// The straight line [`shaded`] draws for the shadow's curve.
+    #[test]
+    fn a_tabs_shade_follows_the_bodys_shadow() {
+        for k in [0.4, 1.] {
+            for e in 0..=20 {
+                let e = e as f32;
+                let drawn = body_shade(0., k) * (1. - e / SHADE_REACH).max(0.);
+                let off = (drawn - body_shade(e * k, k)).abs();
+                assert!(off < 0.015, "{off} at {e} px up");
+            }
+        }
     }
 }

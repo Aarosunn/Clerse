@@ -244,17 +244,21 @@ impl RenderOnce for SectionFrame {
                 true => (SECTION_ALONE_DIM_A, FRAME),
                 false => (SECTION_ALONE_A, SECTION_ALONE_LINE),
             };
-            let line = (
-                shapes::hairline(u(SECTION_LINE_WIDTH).to_pixels(window.rem_size())),
-                line,
-            );
-            div()
+            // One quad: a div paints its fill and each side of its border apart.
+            let paint = move |b, (), window: &mut Window, _: &mut App| {
+                let k = f32::from(window.rem_size()) / 16.;
+                window.paint_quad(gpui::quad(
+                    b,
+                    px(SECTION_RADIUS * k),
+                    color_a(fill),
+                    shapes::hairline(px(SECTION_LINE_WIDTH * k)),
+                    color(line),
+                    Default::default(),
+                ));
+            };
+            canvas(|_, _, _| {}, paint)
                 .absolute()
                 .size_full()
-                .rounded(u(SECTION_RADIUS))
-                .bg(color_a(fill))
-                .border(line.0)
-                .border_color(color(line.1))
                 .into_any_element()
         } else {
             shape

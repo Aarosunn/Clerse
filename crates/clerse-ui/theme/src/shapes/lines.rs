@@ -1,10 +1,7 @@
-//! Boxy lines, dots, the progress ring, the dot grid and scroll fades.
+//! Boxy lines, dots, the progress ring, the dot grid.
 
 use super::*;
-use gpui::{
-    Bounds, Div, Edges, Hsla, Pixels, Point, Rems, Window, div, linear_color_stop, linear_gradient,
-    point, px, quad, size,
-};
+use gpui::{Bounds, Edges, Hsla, Pixels, Point, Window, point, px, quad, size};
 
 // ---------------------------------------------------------------------------------------------
 // Boxy line.
@@ -143,36 +140,4 @@ pub fn paint_dot_grid(
             gpui::pattern_dots(color, d * k, step * k),
         ));
     });
-}
-
-// ---------------------------------------------------------------------------------------------
-// Scroll fade.
-// ---------------------------------------------------------------------------------------------
-
-/// Which edge of a scroll body a fade sits on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FadeEdge {
-    Top,
-    Bottom,
-}
-
-/// Overlay for the top or bottom of a scrolling body: `color` (the body colour) fading to
-/// transparent over `height`. A gpui 0.2.2 `linear_gradient` background on an absolute div; put it
-/// as the last child of a `relative()` container that wraps the scroll area.
-pub fn scroll_fade(edge: FadeEdge, height: Rems, color: Hsla) -> Div {
-    let clear = Hsla { a: 0., ..color };
-    let d = div().absolute().left_0().right_0().h(height);
-    match edge {
-        // Angle 180 = towards the bottom, so the first stop is at the top.
-        FadeEdge::Top => d.top_0().bg(linear_gradient(
-            180.,
-            linear_color_stop(color, 0.),
-            linear_color_stop(clear, 1.),
-        )),
-        FadeEdge::Bottom => d.bottom_0().bg(linear_gradient(
-            0.,
-            linear_color_stop(color, 0.),
-            linear_color_stop(clear, 1.),
-        )),
-    }
 }

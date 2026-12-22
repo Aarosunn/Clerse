@@ -3,7 +3,6 @@
 use super::name_field::NAME_FIELD_PAD;
 use super::*;
 use crate::icons::{Icon, icon};
-use crate::shapes::{self, FadeEdge};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, MouseButton,
@@ -689,22 +688,18 @@ pub fn expanded_shadow() -> Vec<gpui::BoxShadow> {
 /// Lay it over the list, at the list's top.
 pub fn list_fade(fill: u32) -> Div {
     let c = color(fill);
+    let height = LIST_BAND + LIST_FADE;
     div()
         .absolute()
         .top_0()
         .left_0()
         .right_0()
-        .h(u(LIST_BAND + LIST_FADE))
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(u(LIST_BAND))
-                .bg(c),
-        )
-        .child(shapes::scroll_fade(FadeEdge::Top, u(LIST_FADE), c).top(u(LIST_BAND)))
+        .h(u(height))
+        .bg(gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(c, LIST_BAND / height),
+            gpui::linear_color_stop(c.alpha(0.), 1.),
+        ))
 }
 
 /// A window body at canvas zoom `k` (design px per px, the rem size / 16). Its 2 px border is in
@@ -1185,7 +1180,7 @@ impl RenderOnce for WindowFrame {
             .children(flash_layers(self.lit, card, th))
             // The tab before the body, as on the UX page (`.cwin-head` comes before `.cwin-body`):
             // the body's top border runs along the tab's foot, and its shadow darkens the tab's
-            // lower part (painted by the tab itself, `shapes::paint_tab_shade`: gpui orders a
+            // lower part (part of the tab's own fill, `TabStyle::shade`: gpui orders a
             // shadow by its box, so the body's own would stay under the tab).
             .child(head)
             .child(body)
