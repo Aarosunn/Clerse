@@ -10,9 +10,10 @@ use clerse_protocol::{
 };
 
 use crate::canvas::scene::Rect;
-use crate::canvas::section::{self, Drawn, Open, Solved, chat_own, settle_from, solve};
+use crate::canvas::section::{self, Drawn, Home, Open, Solved, chat_own, settle_from, solve};
 use crate::canvas::split_tree::{self, drop_side, insert_at, same, split};
 use crate::canvas::views_window as windows;
+use clerse_theme::tokens::VIEWS_WIN_TAB_KEEP;
 
 /// How far outside a section its nearest tile still counts for something new (canvas px).
 const NEAR: f32 = 160.;
@@ -259,11 +260,58 @@ fn tab_target(
     drop_side(now.all(), at, false).map(beside)
 }
 
+/// The hidden tab of section `d` at `at`: `places` says where the tabs stand. Not one scrolled out
+/// of its row, which ends before the window's buttons.
+pub fn hidden_tab(
+    d: &Drawn,
+    now: &Solved,
+    places: impl Iterator<Item = (ViewsWindowId, Rect)>,
+    at: (f32, f32),
+) -> Option<ViewsWindowId> {
+    let in_row = |id| {
+        let tile = now.tile(SectionTile::Views(windows::top(&d.layout, &d.open, id)));
+        tile.is_some_and(|t| t.x <= at.0 && at.0 < t.x + t.w - VIEWS_WIN_TAB_KEEP)
+    };
+    (places.filter(|(_, r)| r.contains(at)).map(|(id, _)| id))
+        .find(|&id| !windows::shown(&d.layout, &d.open, id) && in_row(id))
+}
+
+/// Section `s`, whose stack of window `id` shows that window again.
+pub fn tab_back(s: &SectionLayout, id: ViewsWindowId, home: &Home, open: &Open) -> SectionLayout {
+    let mut s = s.clone();
+    windows::show(&mut s, id);
+    section::settle(&s, home, open)
+}
+
+/// `layout` after card `v` of window `from` was let go in it: a tab opened on the way in the stack
+/// it left goes back, unless the card landed in the window that shows there now (`end`).
+pub fn left_stack(
+    layout: SectionLayout,
+    from: ViewsWindowId,
+    v: ViewId,
+    home: &Home,
+    open: &Open,
+) -> SectionLayout {
+    let stays = windows::of_card(&layout, v).is_some_and(|w| {
+        let row = (layout.stacks.iter()).find(|k| k.tabs.contains(&from));
+        row.is_some_and(|k| k.shown == w.id)
+    });
+    match stays {
+        true => layout,
+        false => tab_back(&layout, from, home, open),
+    }
+}
+
 /// The symbols of section `d`'s minimised windows, over its top edge.
-fn symbol_rects(d: &Drawn) -> impl Iterator<Item = (ViewsWindowId, Rect)> {
+pub fn symbol_rects(d: &Drawn) -> impl Iterator<Item = (ViewsWindowId, Rect)> {
     let (all, frame) = (windows::minimised(&d.layout, &d.open), d.frame());
     let n = all.len();
     (all.into_iter().enumerate()).map(move |(i, (id, _))| (id, windows::symbol_rect(frame, i, n)))
+}
+
+/// Canvas point `at` is over section `d`: in its box, or on a symbol above it.
+pub fn over(d: &Drawn, at: (f32, f32)) -> bool {
+    d.frame().contains(at) || symbol_rects(d).any(|(_, r)| r.contains(at))
 }
 
 fn symbol(d: &Drawn, id: ViewsWindowId) -> Option<Rect> {
@@ -374,6 +422,28 @@ fn stack_on(
     windows::touch(s, w);
 }
 
+/// Card `v` out of the trees and out of every Views window but `keep`.
+fn take_card(s: &mut SectionLayout, v: ViewId, keep: Option<ViewsWindowId>) {
+    for w in &mut s.windows {
+        w.tree = (w.tree.take()).and_then(|n| split_tree::remove(n, v).0);
+        w.away.retain(|a| a.tile != v);
+        if Some(w.id) != keep {
+            w.cards.retain(|c| *c != v);
+        }
+    }
+}
+
+/// Section `d`, arranged as `s`, without card `v`, which went to another section: a window it
+/// leaves empty goes too, as after a move inside the section.
+pub fn without(d: &Drawn, s: &SectionLayout, v: ViewId) -> SectionLayout {
+    let (mut s, mut open) = (s.clone(), d.open.clone());
+    let had = s.tree.is_some();
+    open.views.retain(|o| *o != v);
+    open.resting.retain(|o| *o != v);
+    take_card(&mut s, v, None);
+    settle_from(s, had, &d.home, &open)
+}
+
 /// Card `v` to `target` (`cardPlace`).
 fn place_card(s: &mut SectionLayout, open: &Open, v: ViewId, target: Target) -> Option<()> {
     let id = match target {
@@ -381,13 +451,7 @@ fn place_card(s: &mut SectionLayout, open: &Open, v: ViewId, target: Target) -> 
         Target::NewWindow => windows::make(s),
         Target::Beside(..) | Target::Stack(_) | Target::Row(_) => return None,
     };
-    for w in &mut s.windows {
-        w.tree = (w.tree.take()).and_then(|n| split_tree::remove(n, v).0);
-        w.away.retain(|a| a.tile != v);
-        if w.id != id {
-            w.cards.retain(|c| *c != v);
-        }
-    }
+    take_card(s, v, Some(id));
     let w = s.windows.iter_mut().find(|w| w.id == id)?;
     match target {
         Target::CardBeside(_, on, side) => {

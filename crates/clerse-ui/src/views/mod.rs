@@ -25,10 +25,17 @@ impl Workbench {
         };
         let calls = viewer::open_tool(&l.model, node, t);
         l.send_all(calls);
-        if let Some(v) = viewer::find_tool(&l.model, node, t) {
+        let (held, win) = (
+            viewer::find_tool(&l.model, node, t),
+            l.win_of_node.get(&node).copied(),
+        );
+        if let Some(v) = held {
             window::reveal(l, v);
         }
         l.dirty = true;
+        if let (Some(v), Some(win)) = (held, win) {
+            self.show_abroad(v, win, cx);
+        }
         cx.notify();
     }
 
@@ -59,12 +66,18 @@ impl Workbench {
             .iter()
             .map(|&t| viewer::find_tool(&l.model, node, t))
             .collect();
+        // One in another chat's section is not here to see: the camera goes to it.
+        let win = l.win_of_node.get(&node).copied();
+        let away =
+            |v: ViewId| win.is_some_and(|w| viewer::abroad(&l.model, &l.sections, v, w).is_some());
+        let far = held.iter().flatten().copied().find(|v| away(*v));
         let open = |v: ViewId| {
             l.model
                 .views
                 .iter()
                 .any(|x| x.id == v && x.state == ViewState::Open)
                 && window::unseen(l, v).is_none()
+                && !away(v)
         };
         if !held.is_empty() && held.iter().all(|h| h.is_some_and(open)) {
             let mut ids: Vec<ViewId> = held.into_iter().flatten().collect();
@@ -85,6 +98,9 @@ impl Workbench {
             }
         }
         l.dirty = true;
+        if let (Some(v), Some(win)) = (far, win) {
+            self.show_abroad(v, win, cx);
+        }
         cx.notify();
     }
 

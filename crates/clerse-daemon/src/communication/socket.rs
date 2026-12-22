@@ -385,7 +385,7 @@ fn handle_line(
 }
 
 /// `canvas.set` input: finite numbers, zoom > 0, sizes >= 0, known kinds, at most 4096 windows,
-/// and every section sound ([`check_section`]).
+/// every section sound ([`check_section`]), and each View in one of them.
 fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
     let bad = |m: &str| Err(bad_request(m));
     if l.windows.len() > 4096 || l.sections.len() > 4096 {
@@ -410,6 +410,11 @@ fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
             return bad("one section per chat");
         }
         check_section(s).map_err(bad_request)?;
+    }
+    let cards = |s: &SectionLayout| s.windows.iter().flat_map(|w| w.cards.clone()).collect();
+    let cards: Vec<Vec<_>> = l.sections.iter().map(cards).collect();
+    if !distinct(&cards.concat()) {
+        return bad("a View may be in one section");
     }
     Ok(())
 }
@@ -794,6 +799,11 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             to_value(
                 // `settings.set` can write the row around `canvas.set`: never hand out a bad one.
                 v.and_then(|v| serde_json::from_value::<CanvasLayout>(v).ok())
+                    // One stored before that was refused may list a View in two sections.
+                    .map(|mut l| {
+                        l.one_place(&[]);
+                        l
+                    })
                     .filter(|l| check_layout(l).is_ok())
                     .unwrap_or_default(),
             )

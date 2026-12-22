@@ -1237,6 +1237,12 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         json!({"tree": {"split": {"dir": "row", "share": share,
             "a": {"leaf": {"branch": 5}}, "b": {"leaf": {"branch": b}}}}})
     };
+    // View 3 in the sections of two chats.
+    let with_card = |root: i64, cards: Value| {
+        json!({"root": root, "x": 0.0, "y": 0.0, "w": 900.0, "h": 600.0, "chat_w": 400.0,
+            "windows": [{"id": 1, "cards": cards}]})
+    };
+    let twice = json!({"sections": [with_card(1, json!([3])), with_card(2, json!([4, 3]))]});
     for (p, code) in [
         (sections(2, json!({})), "bad_request"),
         (sections(1, json!({"w": 0.0})), "bad_request"),
@@ -1294,6 +1300,7 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
             ),
             "bad_request",
         ),
+        (json!({"project_id": pid, "layout": twice}), "bad_request"),
         (
             sections(1, json!({"stacks": [{"tabs": [1, 2], "shown": 3}]})),
             "bad_request",
@@ -1347,6 +1354,17 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         c.call("canvas.get", json!({"project_id": pid2})).await,
         empty
     );
+    // One stored before a View in two sections was refused is read with it in the first.
+    c.call(
+        "settings.set",
+        json!({"scope": format!("project:{pid2}"), "key": "canvas_layout", "value": twice}),
+    )
+    .await;
+    let got = c.call("canvas.get", json!({"project_id": pid2})).await;
+    let cards = |i: usize| got["sections"][i]["windows"][0]["cards"].clone();
+    assert_eq!((cards(0), cards(1)), (json!([3]), json!([4])));
+    c.call("canvas.set", json!({"project_id": pid2, "layout": got}))
+        .await;
 }
 
 #[tokio::test]
