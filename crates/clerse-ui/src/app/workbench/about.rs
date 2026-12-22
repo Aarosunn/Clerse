@@ -9,6 +9,9 @@ use crate::chat::window::about_field;
 /// An open description field: whose it is, and the editor with the watch on it.
 pub(crate) struct AboutEdit {
     win: WinId,
+    /// The row's text when the field opened: closed with the same, nothing is saved (a branch cut
+    /// loose shows a line nobody stored).
+    was: String,
     pub(crate) editor: Entity<NoteEditor>,
     _sub: gpui::Subscription,
 }
@@ -59,7 +62,12 @@ impl Workbench {
             NoteEvent::Edited => {}
         });
         window.focus(&editor.read(cx).focus);
-        self.about_edit = Some(AboutEdit { win, editor, _sub });
+        self.about_edit = Some(AboutEdit {
+            win,
+            was: text,
+            editor,
+            _sub,
+        });
         self.sync(cx);
     }
 
@@ -96,6 +104,7 @@ impl Workbench {
             });
         if let (Some(root), Some(l)) = (root, self.live_mut()) {
             let calls = match end {
+                AboutEnd::Save if typed.trim() == edit.was => vec![],
                 AboutEnd::Save => l.model.save_description(root, &typed),
                 AboutEnd::Hand => l.model.describe(root),
                 AboutEnd::Cancel => vec![],

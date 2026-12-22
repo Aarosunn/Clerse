@@ -131,7 +131,11 @@ impl ThreadWindow {
             composer_w,
             move |h, w, cx| on(WinEvent::Composer(h), w, cx),
         );
-        let composer = if new_chat { composer.empty() } else { composer };
+        let composer = if new_chat {
+            composer.empty(self.box_glide())
+        } else {
+            composer
+        };
         let composer = if typable { composer } else { composer.off() };
         let composer = composer.queue(
             self.queue
@@ -146,8 +150,9 @@ impl ThreadWindow {
         Some(self.glide(el, new_chat))
     }
 
-    /// How far the box of a chat just cleared is on its way from the foot to the middle, 0..1.
-    fn box_glide(&self) -> f32 {
+    /// How far the box of a chat just cleared is on its way from the foot to the middle, 0..1: its
+    /// place, width, height and corners all go by this (page: one `animate` call).
+    pub(super) fn box_glide(&self) -> f32 {
         (self.since_clear(self.now)).map_or(1., |ms| clerse_theme::motion::CLEAR_COMPOSER.at(ms))
     }
 
@@ -157,6 +162,7 @@ impl ThreadWindow {
             FromFoot {
                 body: self.body_at.clone(),
                 left: 1. - self.box_glide(),
+                growth: crate::chat::note_editor::ROOMY_GROWTH + ui::EMPTY_COMPOSER_GROWTH,
                 child: el.into_any_element(),
             }
             .into_any_element()
@@ -294,6 +300,8 @@ struct FromFoot {
     body: Rc<Cell<Bounds<Pixels>>>,
     /// How much of the way is left, 0..1.
     left: f32,
+    /// How much taller the box gets on its way (design px).
+    growth: f32,
     child: AnyElement,
 }
 
@@ -332,8 +340,12 @@ impl gpui::Element for FromFoot {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let foot = self.body.get().bottom() - window.rem_size() * (COMPOSER_BELOW / 16.);
-        let down = (foot - bounds.bottom()) * self.left;
+        let px = window.rem_size() / 16.;
+        let foot = self.body.get().bottom() - px * COMPOSER_BELOW;
+        // The body centres the box and what is above it, so what the box still has to grow puts
+        // half of that below where it stands now: the way ends there.
+        let end = bounds.bottom() + px * (self.growth * self.left / 2.);
+        let down = end + (foot - end) * self.left - bounds.bottom();
         window.with_element_offset(gpui::point(gpui::px(0.), down), |w| {
             self.child.prepaint(w, cx)
         });
