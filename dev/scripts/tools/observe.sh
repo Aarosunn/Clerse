@@ -884,6 +884,8 @@ cmd_run() {
     export CLERSE_TRANSCRIPTS_DIR="$sb/transcripts"
     export CLERSE_TASKS_DIR="$sb/tasks"
     export CLERSE_CLAUDE_BIN="$fake_bin"
+    # No Codex: the daemon would give the one on this computer an account.
+    export CLERSE_CODEX_BIN=none
     export FAKE_CLAUDE_DELAY_MS=${FAKE_CLAUDE_DELAY_MS:-40}
 
     "$daemon_bin" >"$out_dir/daemon.log" 2>&1 &

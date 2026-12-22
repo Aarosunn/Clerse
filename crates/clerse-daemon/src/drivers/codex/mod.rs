@@ -4,7 +4,9 @@
 //! `command` builds the process (environment, version) · `wire` is the message types ·
 //! `connection` owns the process and routes messages by thread · `translate` turns one thread's
 //! messages into neutral events (`docs/spec/DRIVERS.md` §3), with `diff` for its patches ·
-//! `session` joins the two for one chat · `shared` gives the chats of one login the same process.
+//! `session` joins the two for one chat · `shared` gives the chats of one login the same process ·
+//! `chat` is what the daemon's turns use, with `asks` for what the user is asked and `images` for
+//! what goes to Codex as a file.
 //!
 //! Rules that must hold:
 //! - Every ask has a number of our own, unique in the daemon, tied to its thread and process.
@@ -14,7 +16,7 @@
 //!   (`Ask::can_allow`) and not sent (`Session::answer`), whoever asks for it.
 //! - The access of a chat is what we asked for, checked in Codex's own words before anything is
 //!   sent, or there is no chat (`Error::OtherRights`). A new thread is opened read-only and gets its
-//!   access after that (`Open::request` says why).
+//!   access after that (`Open::request` says why). Which access that is, only `chat::access` says.
 //! - A turn that nobody follows is stopped: its chat closed, or it is a subagent's and its parent's
 //!   turn is over.
 //! - Stop ends every command the turn started, approved ones too, and nothing else (older commands
@@ -45,15 +47,21 @@
 
 use clerse_protocol::{Capabilities, PermissionMode};
 
+mod asks;
+mod chat;
 pub mod command;
 pub mod connection;
 mod diff;
+mod images;
 pub mod session;
 pub mod shared;
 #[cfg(test)]
 mod tests;
 pub mod translate;
 pub mod wire;
+
+pub(crate) use chat::CodexSession;
+pub(crate) use images::remove_old_images;
 
 /// What Clerse gets out of Codex.
 pub(crate) fn capabilities() -> Capabilities {

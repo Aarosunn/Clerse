@@ -609,6 +609,9 @@ impl Attempt<'_> {
                 | DriverEvent::Commands(_)
                 | DriverEvent::Context(_)
                 | DriverEvent::ResumeAt(_)
+                | DriverEvent::ToolOutput { .. }
+                | DriverEvent::AskGone(_)
+                | DriverEvent::Warning(_)
                 | DriverEvent::SelfTurn => {}
             }
         };

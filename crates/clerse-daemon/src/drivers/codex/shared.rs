@@ -2,6 +2,8 @@
 
 use super::command::{Launch, Version};
 use super::connection::{Connection, Error, Limits};
+use super::wire;
+use clerse_protocol::Model;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
@@ -22,6 +24,7 @@ type Place = Arc<tokio::sync::Mutex<Weak<Connection>>>;
 pub struct Connections {
     places: Mutex<HashMap<Login, Place>>,
     versions: watch::Sender<HashMap<PathBuf, Version>>,
+    models: watch::Sender<HashMap<Login, Vec<Model>>>,
 }
 
 impl Connections {
@@ -73,6 +76,40 @@ impl Connections {
         self.versions.subscribe()
     }
 
+    /// The models of an account, lowest level of effort first. Empty until one of its chats has asked.
+    pub(crate) fn models(&self, bin: &Path, home: Option<&Path>) -> Vec<Model> {
+        let login = (bin.to_owned(), home.map(Path::to_owned));
+        self.models
+            .borrow()
+            .get(&login)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Changes when a list of models gets known.
+    pub(crate) fn all_models(&self) -> watch::Receiver<HashMap<Login, Vec<Model>>> {
+        self.models.subscribe()
+    }
+
+    /// Asks `connection`, which `launch` started, for the account's models, unless they are known.
+    pub(super) async fn learn_models(&self, launch: &Launch, connection: &Connection) {
+        let login = (launch.bin.clone(), launch.home.clone());
+        if self.models.borrow().contains_key(&login) {
+            return;
+        }
+        match connection.models().await {
+            Ok(models) => {
+                let models = models.into_iter().map(named).collect();
+                self.models
+                    .send_modify(|all| drop(all.insert(login, models)));
+            }
+            Err(e) => eprintln!(
+                "clerse-daemon: the models of Codex are not known: {}",
+                e.text("Codex")
+            ),
+        }
+    }
+
     /// `error` in words, for the chat. With a version we have not tested it says so: that is then
     /// the likely reason.
     pub fn explain(&self, bin: &Path, error: &Error) -> String {
@@ -81,5 +118,18 @@ impl Connections {
             Some(doubt) => format!("{text}. {doubt}"),
             None => text,
         }
+    }
+}
+
+fn named(model: wire::Model) -> Model {
+    let name = match model.display_name.as_str() {
+        "" => model.model.clone(),
+        name => name.to_owned(),
+    };
+    let efforts = model.supported_reasoning_efforts.into_iter();
+    Model {
+        id: model.model,
+        name,
+        efforts: efforts.map(|e| e.name).collect(),
     }
 }

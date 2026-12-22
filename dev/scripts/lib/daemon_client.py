@@ -276,6 +276,7 @@ class DaemonHarness:
             self.sock_path.unlink()
         env = os.environ.copy()
         env["CLERSE_CLAUDE_BIN"] = str(self.claude_bin)
+        env["CLERSE_CODEX_BIN"] = "none"  # or the daemon gives the one on this computer an account
         env["CLERSE_SOCKET"] = str(self.sock_path)
         env["CLERSE_DATA_DIR"] = str(self.data_dir)
         env["CLERSE_TRANSCRIPTS_DIR"] = str(self.transcripts_dir)

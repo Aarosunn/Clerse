@@ -26,6 +26,7 @@ pub async fn run_daemon(run: &RealRun) -> (Handle, Client) {
         socket: socket.clone(),
         db_path: run.dir().join("data/clerse.db"),
         claude_bin: run.claude_bin().to_owned(),
+        codex_bin: None,
         transcripts_dir: run.dir().join("transcripts"),
     })
     .await

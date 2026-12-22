@@ -462,6 +462,7 @@ async fn daemon_startup_sweep_deletes_expired_replaced_transcript() {
         socket: dir.path().join("run/clerse.sock"),
         db_path: dir.path().join("data/clerse.db"),
         claude_bin: "x".into(),
+        codex_bin: None,
         transcripts_dir: root.clone(),
     };
     let h1 = start(cfg()).await.unwrap();

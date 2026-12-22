@@ -24,6 +24,8 @@ export CLERSE_SOCKET="$work/clerse.sock"
 export CLERSE_DATA_DIR="$work/data"
 export CLERSE_TRANSCRIPTS_DIR="$work/transcripts"
 export CLERSE_CLAUDE_BIN="$fake_claude"
+# No Codex: the daemon would give the one on this computer an account.
+export CLERSE_CODEX_BIN=none
 unset CLERSE_NO_MOTION || true
 
 daemon_pid=
@@ -96,6 +98,7 @@ export CLERSE_SOCKET="$CLERSE_SOCKET"
 export CLERSE_DATA_DIR="$CLERSE_DATA_DIR"
 export CLERSE_TRANSCRIPTS_DIR="$CLERSE_TRANSCRIPTS_DIR"
 export CLERSE_CLAUDE_BIN="$CLERSE_CLAUDE_BIN"
+export CLERSE_CODEX_BIN=none
 export CLERSE_FRAME_STATS="$stats_file"
 unset CLERSE_NO_MOTION || true
 exec "$clerse_bin" $extra_args
