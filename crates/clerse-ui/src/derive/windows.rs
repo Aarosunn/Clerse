@@ -49,7 +49,7 @@ pub(super) struct Ctx<'a> {
     pub(super) model: &'a Model,
     /// Node id to its position in `model.nodes`.
     pub(super) index: &'a HashMap<NodeId, usize>,
-    /// The attempts of each message (ADR 0016).
+    /// The attempts of each message (ADR 0024).
     pub(super) groups: &'a AttemptGroups,
     /// The branches docked on messages, and what each window shows of the one picked (M20).
     pub(super) docks: &'a [Dock],
@@ -77,26 +77,22 @@ pub(crate) struct Thread {
 pub(crate) struct Threads {
     /// In tree order (see `threads`).
     pub(crate) list: Vec<Thread>,
-    /// Every node inside an attempt that is not shown (ADR 0016), and the drawn node that stands
+    /// Every node inside a replaced attempt (ADR 0024), and the drawn node that stands
     /// for it: the shown attempt of that message. Lines to and from a hidden node use it.
     pub(crate) stand_in: HashMap<NodeId, NodeId>,
     pub(crate) groups: AttemptGroups,
 }
 
-/// Threads in tree order, every message at its newest attempt (see `thread_map`).
+/// Threads in tree order (see `thread_map`).
 pub(crate) fn threads(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Vec<Thread> {
-    thread_map(nodes, fork_heads, &HashMap::new()).list
+    thread_map(nodes, fork_heads).list
 }
 
-/// Threads in tree order, each message at the attempt `picks` shows (ADR 0016). `nodes` is in
+/// Threads in tree order, each message at the attempt that stands (ADR 0024). `nodes` is in
 /// preorder (a parent before its children).
-pub(crate) fn thread_map(
-    nodes: &[Node],
-    fork_heads: &BTreeSet<NodeId>,
-    picks: &HashMap<NodeId, AttemptPick>,
-) -> Threads {
+pub(crate) fn thread_map(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Threads {
     let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
-    let groups = AttemptGroups::new(nodes, &index, fork_heads);
+    let groups = AttemptGroups::new(nodes, &index);
     let parent_of = |n: &Node| n.parent_id.filter(|p| index.contains_key(p));
     // A fork head, or a later attempt of one: it starts a thread of its own.
     let is_fork = |n: &Node| fork_heads.contains(&groups.origin(n.id));
@@ -114,7 +110,7 @@ pub(crate) fn thread_map(
     }
     let next: HashMap<NodeId, usize> = first
         .into_iter()
-        .map(|(p, (_, o))| (p, groups.shown(nodes, index[&o], picks)))
+        .map(|(p, (_, o))| (p, groups.shown(nodes, index[&o])))
         .collect();
     // Attempts that are not shown, and everything under them except deliberate forks, are not
     // drawn; each gets the shown attempt it hides behind (preorder: parents first). A fork (or an
@@ -124,7 +120,7 @@ pub(crate) fn thread_map(
         let hidden_parent = (!is_fork(n))
             .then(|| parent_of(n).and_then(|p| stand_in.get(&p).copied()))
             .flatten();
-        let shown = groups.shown(nodes, i, picks);
+        let shown = groups.shown(nodes, i);
         if shown != i {
             stand_in.insert(n.id, hidden_parent.unwrap_or(nodes[shown].id));
         } else if let Some(s) = hidden_parent {
@@ -317,7 +313,7 @@ pub(super) fn thread_win(
                                 .insert((id, items.len()), model.nodes[msg].id);
                         }
                         let docks = docked::docks_on(ctx.docks, on);
-                        docked::pill(ctx.groups, &model.nodes, msg, ran_tools, &docks, pick)
+                        docked::pill(ran_tools, &docks, pick)
                     };
                     push(&mut items, Item::User { blocks, attempts });
                 }
@@ -556,21 +552,18 @@ pub(super) fn thread_win(
 /// The head of the daemon window a thread's shown chain (head first, `tip` last) continues, as
 /// far as the daemon has named it ([`DaemonWindow`]). Walking back from `tip`: the head the
 /// daemon's answer named for the nearest node (a new tip waits for its own answer, and the chain
-/// before it still continues that window), unless a retry / edit attempt comes first (it starts a
-/// window of its own). With nothing named, the guess: that attempt, else the chain's first node.
-/// The guess is usually right (the daemon makes every retry or edit a window of its own, and forks
-/// start threads of their own), but only the daemon knows its boundaries (an old branch or fork
-/// can sit inside a thread), so no call is ever named by it.
+/// before it still continues that window). With nothing named, the guess: the first attempt of the
+/// chain's first message. The guess is usually right (forks start threads of their own), but only
+/// the daemon knows its boundaries (an old branch or fork can sit inside a thread), so no call is
+/// ever named by it.
 fn known_or_guessed_head(model: &Model, chain: &[&Node], tip: &Node) -> NodeId {
     for n in chain.iter().rev() {
         if let Some(head) = model.daemon_window(n.id) {
             return head;
         }
-        if n.content.resend_of.is_some() {
-            return n.id;
-        }
     }
-    chain.first().map_or(tip.id, |n| n.id)
+    let first = chain.first().unwrap_or(&tip);
+    first.content.resend_of.unwrap_or(first.id)
 }
 
 /// What a chat's tab says. A pending request wins; a streaming node is one of the four live

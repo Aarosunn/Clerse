@@ -39,7 +39,7 @@ CREATE TABLE projects (
     restored_at   INTEGER NULL
 );
 
--- The conversation DAG. Append only: a retry adds a sibling and marks the old one `replaced`.
+-- The conversation DAG. Append only: a retry adds a sibling, which stands in the old one's place.
 CREATE TABLE nodes (
     id                INTEGER PRIMARY KEY,
     project_id        INTEGER NOT NULL REFERENCES projects(id),
@@ -51,7 +51,9 @@ CREATE TABLE nodes (
     claude_session_id TEXT    NULL,        -- the CLI's own session id, in that account
     last_message_uuid TEXT    NULL,        -- resume point: where a fork of the session may start
     session_epoch     INTEGER NOT NULL DEFAULT 0, -- `/clear` epoch (ADR 0015)
-    -- 1: another attempt at this message (`resend_of`) stands in its place (ADR 0024).
+    -- A retry or an edit: the first attempt at the same message (ADR 0024). One attempt stands
+    -- in the message's place (`nodes_standing`), the others are `replaced`.
+    resend_of         INTEGER NULL REFERENCES nodes(id),
     replaced          INTEGER NOT NULL DEFAULT 0,
     x                 REAL    NOT NULL DEFAULT 0,
     y                 REAL    NOT NULL DEFAULT 0,
@@ -65,6 +67,8 @@ CREATE TABLE nodes (
 CREATE INDEX nodes_by_project ON nodes(project_id);
 CREATE INDEX nodes_by_parent ON nodes(parent_id);
 CREATE INDEX nodes_by_session ON nodes(claude_session_id);
+CREATE INDEX nodes_by_first_attempt ON nodes(COALESCE(resend_of, id));
+CREATE UNIQUE INDEX nodes_standing ON nodes(COALESCE(resend_of, id)) WHERE replaced = 0;
 
 CREATE TABLE events (
     id           INTEGER PRIMARY KEY,

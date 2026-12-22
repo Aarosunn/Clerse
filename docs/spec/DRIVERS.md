@@ -190,7 +190,7 @@ Details that matter:
 
 ### 4.5 History: retry, edit, branch, switch, clear, compact
 
-**Retry and edit.** *Today:* `resend_turn` (`drivers/claude/turn.rs:365`) makes a sibling and resumes at the parent's saved uuid. The artifact's newer rule (replace, `u` brings the old one back) is a display change. *Codex:* `thread/fork` with `lastTurnId` or `beforeTurnId`. *agy:* `session/fork` with the vendor field `_meta.jetbrains.air.fork.messageId`, which cuts after the whole turn [V: changelog 1.5.28]. *Change:* store a neutral resume point per reply. *If the fork fails:* start fresh and replay from the DAG, as today. Files on disk are never rolled back by any of them.
+**Retry and edit.** *Today:* `resend_turn` (`drivers/claude/turn.rs:365`) makes a sibling and resumes at the parent's saved uuid. The new turn takes the old one's place in the window and `turn.restore` swaps them back (ADR 0024). *Codex:* `thread/fork` with `lastTurnId` or `beforeTurnId`. *agy:* `session/fork` with the vendor field `_meta.jetbrains.air.fork.messageId`, which cuts after the whole turn [V: changelog 1.5.28]. *Change:* store a neutral resume point per reply. *If the fork fails:* start fresh and replay from the DAG, as today. Files on disk are never rolled back by any of them.
 
 **Branches.** Ours, with the same fork call. A turn still in progress cannot be the fork point on Codex [V]; agy: [U, T9].
 

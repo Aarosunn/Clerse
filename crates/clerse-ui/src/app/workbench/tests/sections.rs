@@ -78,6 +78,7 @@ fn a_new_branch_joins_the_section_and_the_camera_fits_it(cx: &mut TestAppContext
         let made = Call::BranchCreate {
             project_id: 1,
             parent_id: Some(2),
+            message_id: None,
         };
         l.model
             .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));

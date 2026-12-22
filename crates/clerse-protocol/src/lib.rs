@@ -84,7 +84,8 @@ mod tests {
             r.call,
             Call::BranchCreate {
                 project_id: 1,
-                parent_id: None
+                parent_id: None,
+                message_id: None,
             }
         );
         let r = parse(json!({"id": 3, "method": "permission.respond",

@@ -19,7 +19,7 @@ A canvas control plane for Claude Code: a local Rust daemon owns a branchable co
 
 **4.1 Drive `claude -p`, not the Agent SDK.** The SDKs wrap the same CLI; `--input-format stream-json --output-format stream-json` is the whole wire protocol. Consumer OAuth is restricted for SDK use in third-party products. We own the session graph; the CLI executes the turns it is sent. A finished turn's process may stay parked for the next turn from its node (ADR 0009); every spawn forks (`--fork-session`). AskUserQuestion needs no hook: it is an ordinary permission request (ADR 0001).
 
-**4.2 Own the message DAG in SQLite.** A fork is one new row with `parent_id`; the CLI's own fork copies the whole transcript. Sent nodes are never rewritten (ADR 0005); display edits, hide, dock and layout are stored beside them (ADR 0017-0020). Cost: prompt assembly and context trimming are ours; today that only happens when a session cannot be resumed and the chain is replayed as text, untrimmed.
+**4.2 Own the message DAG in SQLite.** A fork is one new row with `parent_id`; the CLI's own fork copies the whole transcript. Sent nodes are never rewritten (ADR 0005; a retry stands beside the old turn and takes its place, ADR 0024); display edits, hide, dock and layout are stored beside them (ADR 0017-0020). Cost: prompt assembly and context trimming are ours; today that only happens when a session cannot be resumed and the chain is replayed as text, untrimmed.
 
 **4.3 No worktrees.** Branching copies history, not files: branches and chats of a workspace share its directory. The edit row warns "also edited in <branch>". Per-node worktrees stay optional and need an ADR (§9).
 
@@ -51,7 +51,7 @@ A workspace is a daemon project (a folder; the Hub calls it a canvas). A chat is
 
 **Chats.** A new chat goes below the previous chat's tree. Title: first message, then a short auto title; a rename wins. The description is written by the user, or by Claude on request (`chat.describe`, ADR 0014); only a new branch gets one by itself, from its first message. Closing a chat (only with 2+) takes it off the canvas, no confirm; it keeps running and reopens with `u` or from the Hub. `/clear` starts a fresh session in the window and detaches its branches as chats (ADR 0015). Your message has retry, edit, copy, branch; retry and edit make sibling attempts shown as one message with an `n/N` switcher (ADR 0005, 0016). Replies can be hidden or edited for display only (ADR 0019).
 
-**Branches.** Branching from a message (`b`) makes a draft under it, tiled in the chat's section. A branch is a full chat window; folding docks it onto its message's switcher, and an attempt can be promoted to a branch (ADR 0020). Branch and btw deletes are soft and undoable. Every new window starts in Ask.
+**Branches.** Branching from a message (`b`) makes a draft under it, tiled in the chat's section. A branch is a full chat window; folding docks it onto its message's switcher (ADR 0020). A retry or an edit is no branch: it replaces the turn, and undo brings the old one back (ADR 0024). Branch and btw deletes are soft and undoable. Every new window starts in Ask.
 
 **Views.** A View is one card with one item: diff, file, output, note, image, progress or list (ADR 0017). Clicking a tool row opens its View; nothing opens by itself. Cards tile in the chat's Views window or stand loose; closed ones stay in the Views list. The daemon stores them (ADR 0011). The chain button is inert, but the daemon still appends linked Views to a message when new or changed.
 

@@ -449,7 +449,7 @@ def scenario_10_branch_and_turn(h: DaemonHarness) -> str:
     return f"root={root} a1={a1} branch_head={b_draft} b1={b1} reply={reply[:40]!r}"
 
 
-def scenario_11_retry_edit_promote(h: DaemonHarness) -> str:
+def scenario_11_retry_edit_restore(h: DaemonHarness) -> str:
     c = h.client
     pid, _ = h.ensure_proj2()
     root = c.call("branch.create", {"project_id": pid})["id"]
@@ -476,11 +476,17 @@ def scenario_11_retry_edit_promote(h: DaemonHarness) -> str:
     assert n3["status"] == "done"
     assert "beta" in n3["content"].get("text", "").lower(), f"edit reply={n3['content'].get('text')!r}"
 
-    # Promote attempt u3
-    promoted = c.call("branch.promote", {"node_id": u3})
-    assert promoted["id"] == u3
-    assert promoted["content"].get("resend_of") is None, f"resend_of not cleared: {promoted}"
-    return f"u1={u1} retry_u2={u2} edit_u3={u3} promoted_resend_of={promoted['content'].get('resend_of')}"
+    # The edit stands; undo brings the first turn back, redo the edit (ADR 0024)
+    def replaced():
+        nodes = {n["id"]: n for n in c.call("node.list", {"project_id": pid})}
+        return [u for u in (u1, u2, u3) if nodes[u]["content"].get("replaced")]
+
+    assert replaced() == [u1, u2], f"the edit must stand alone: {replaced()}"
+    c.call("turn.restore", {"node_id": u1})
+    assert replaced() == [u2, u3], f"undo: {replaced()}"
+    c.call("turn.restore", {"node_id": u3})
+    assert replaced() == [u1, u2], f"redo: {replaced()}"
+    return f"u1={u1} retry_u2={u2} edit_u3={u3} restored u1 then u3"
 
 
 def scenario_12_branch_dock_undock(h: DaemonHarness) -> str:
@@ -1186,7 +1192,7 @@ SCENARIOS: list[tuple[int, str, str, Callable[[DaemonHarness], str]]] = [
     (8, "auto_mode", "modes", scenario_08_auto_mode),
     (9, "bypass_mode", "modes", scenario_09_bypass_mode),
     (10, "branch_and_turn", "branching", scenario_10_branch_and_turn),
-    (11, "retry_edit_promote", "branching", scenario_11_retry_edit_promote),
+    (11, "retry_edit_promote", "branching", scenario_11_retry_edit_restore),
     (12, "branch_dock_undock", "branching", scenario_12_branch_dock_undock),
     (13, "reply_update_hidden_display", "chat_features", scenario_13_reply_update_hidden_display_text),
     (14, "btw_aside_branch", "chat_features", scenario_14_btw_aside_and_branch),

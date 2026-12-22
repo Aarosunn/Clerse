@@ -44,7 +44,8 @@ fn b_branches_from_the_selected_node_and_enters_insert() {
         calls,
         vec![Call::BranchCreate {
             project_id: 1,
-            parent_id: Some(3)
+            parent_id: Some(3),
+            message_id: None,
         }]
     );
     let mut draft = node(9, Some(3), Role::User);
@@ -196,7 +197,8 @@ fn prompt_in_empty_project_creates_a_root_then_sends() {
         calls,
         vec![Call::BranchCreate {
             project_id: 1,
-            parent_id: None
+            parent_id: None,
+            message_id: None,
         }]
     );
     let next = m.on_response(&calls[0], Ok(json!(node(1, None, Role::User))));

@@ -207,37 +207,17 @@ impl Store {
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
 
-        // 4. By chat (canonical root_id via `resend_of`, ADR 0005) and rolled up by canvas
+        // 4. By chat (its first message's first attempt, ADR 0024) and rolled up by canvas
         // (project_id). Anchored `btw` asides join their anchor chat's canonical root with the
         // aside's own `project_id`; unanchored asides (`node_id IS NULL`) still roll into their
         // canvas below.
         let by_chat = {
             let mut stmt = db.prepare(
-                "WITH RECURSIVE root_map(id, canon_id) AS (
-                   SELECT n.id, n.id
-                   FROM nodes n
-                   WHERE n.parent_id IS NULL
-                     AND (
-                       json_type(n.content_json, '$.resend_of') != 'integer'
-                       OR NOT EXISTS (
-                         SELECT 1 FROM nodes o
-                         WHERE o.id = CAST(json_extract(n.content_json, '$.resend_of') AS INTEGER)
-                           AND o.parent_id IS NULL
-                       )
-                     )
-                   UNION
-                   SELECT n.id, rm.canon_id
-                   FROM nodes n
-                   JOIN root_map rm ON n.parent_id IS NULL
-                     AND json_type(n.content_json, '$.resend_of') = 'integer'
-                     AND CAST(json_extract(n.content_json, '$.resend_of') AS INTEGER) = rm.id
-                 ),
-                 tree(id, project_id, root_id, parent_id, deleted_at) AS (
-                   SELECT n.id, n.project_id, rm.canon_id, n.parent_id, n.deleted_at
-                   FROM nodes n
-                   JOIN root_map rm ON rm.id = n.id
+                "WITH RECURSIVE tree(id, project_id, root_id, parent_id, resend_of, deleted_at) AS (
+                   SELECT id, project_id, COALESCE(resend_of, id), parent_id, resend_of, deleted_at
+                   FROM nodes WHERE parent_id IS NULL
                    UNION ALL
-                   SELECT n.id, n.project_id, t.root_id, n.parent_id,
+                   SELECT n.id, n.project_id, t.root_id, n.parent_id, n.resend_of,
                           COALESCE(n.deleted_at, t.deleted_at)
                    FROM nodes n JOIN tree t ON n.parent_id = t.id
                  ),
@@ -277,7 +257,7 @@ impl Store {
                    FROM (
                      SELECT root_id, parent_id, COUNT(*) AS child_cnt
                      FROM tree
-                     WHERE parent_id IS NOT NULL AND deleted_at IS NULL
+                     WHERE parent_id IS NOT NULL AND deleted_at IS NULL AND resend_of IS NULL
                      GROUP BY root_id, parent_id
                      HAVING COUNT(*) > 1
                    )

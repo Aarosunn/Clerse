@@ -1775,17 +1775,32 @@ fn a_newer_edit_of_a_file_replaces_the_diff_in_its_one_card() {
     assert_eq!(rows_of(&win(&d, view1()).body), ["second"]);
 }
 
-/// 1 -> 2 -> 3 -> 4 (failed). Retry of 3 is 5 -> 6; a retry of that retry (of 5) is 7 -> 8.
+/// 1 -> 2 -> 3 -> 4 (failed). 3 was retried as 5 -> 6, then as 7 -> 8, which stands.
 fn retried() -> Vec<Node> {
     let mut nodes = chain();
     nodes[3].status = NodeStatus::Error;
-    for (id, of) in [(5, 3), (7, 5)] {
-        let mut n = u(id, Some(2));
-        n.content.resend_of = Some(of);
-        nodes.push(n);
+    for id in [5, 7] {
+        nodes.push(attempt(id, Some(2), 3));
         nodes.push(a(id + 1, id));
     }
+    stand(&mut nodes, 7);
     nodes
+}
+
+/// User node `id`: another attempt at message `first`.
+fn attempt(id: NodeId, parent: Option<NodeId>, first: NodeId) -> Node {
+    let mut n = u(id, parent);
+    n.content.resend_of = Some(first);
+    n
+}
+
+/// Put attempt `id` in its message's place, as the daemon does (ADR 0024).
+fn stand(nodes: &mut [Node], id: NodeId) {
+    let first = |n: &Node| n.content.resend_of.unwrap_or(n.id);
+    let message = first(nodes.iter().find(|n| n.id == id).unwrap());
+    for n in nodes.iter_mut().filter(|n| first(n) == message) {
+        n.content.replaced = n.id != id;
+    }
 }
 
 /// The nodes window `win` draws.
@@ -1814,64 +1829,19 @@ fn pill(d: &Derived, win: WinId, node: NodeId) -> Option<clerse_theme::component
 }
 
 #[test]
-fn the_attempts_of_a_message_are_one_message_showing_the_newest() {
-    let d = run(&model(retried()), &UiState::default());
-    // No extra branch window for the older attempts (ADR 0016 supersedes ADR 0005's branches).
-    assert_eq!(threads(&d), [1]);
-    // The newest attempt continues the chain; the others are not drawn.
-    assert_eq!(drawn(&d, 1), [1, 2, 7, 8]);
-    let p = pill(&d, 1, 7).unwrap();
-    assert_eq!((p.index, p.count, p.ran_tools), (2, 3, false));
-    assert!(!p.can_next() && p.can_prev());
-    // A message with one attempt has no pill.
-    assert_eq!(pill(&d, 1, 1), None);
-}
-
-#[test]
-fn a_flipped_message_shows_that_attempts_chain_and_marks_only_its_tools() {
-    use clerse_ui::derive::AttemptPick;
+fn a_retried_message_shows_the_attempt_that_stands_and_counts_no_versions() {
     let mut nodes = retried();
-    nodes[5]
-        .content
-        .tools
-        .push(tool("Bash", json!({}), None, false)); // reply 6, of attempt 5
-    let m = model(nodes);
-    let mut ui = UiState::default();
-    ui.attempt_pick.insert(
-        3,
-        AttemptPick {
-            shown: 5,
-            newest: 7,
-        },
-    );
-    let d = run(&m, &ui);
-    assert_eq!(drawn(&d, 1), [1, 2, 5, 6]);
-    let p = pill(&d, 1, 5).unwrap();
-    assert_eq!((p.index, p.count, p.ran_tools), (1, 3, true));
-    // The first attempt: its failed reply is drawn, and it ran no tools.
-    ui.attempt_pick.insert(
-        3,
-        AttemptPick {
-            shown: 3,
-            newest: 7,
-        },
-    );
-    let d = run(&m, &ui);
+    let d = run(&model(nodes.clone()), &UiState::default());
+    // One window; the attempt that stands continues the chain and the others are not drawn.
+    assert_eq!(threads(&d), [1]);
+    assert_eq!(drawn(&d, 1), [1, 2, 7, 8]);
+    assert_eq!(pill(&d, 1, 7), None, "a retry is no version (ADR 0024)");
+    // `turn.restore` of the first attempt: it is back with its failed reply.
+    stand(&mut nodes, 3);
+    let d = run(&model(nodes), &UiState::default());
+    assert_eq!(threads(&d), [1]);
     assert_eq!(drawn(&d, 1), [1, 2, 3, 4]);
     assert!(matches!(items(&d, 1).last(), Some(Item::Failed(_))));
-    let p = pill(&d, 1, 3).unwrap();
-    assert_eq!((p.index, p.ran_tools, p.can_prev()), (0, false, false));
-    // A pick older than the newest attempt (a retry since) gives way to the newest.
-    ui.attempt_pick.insert(
-        3,
-        AttemptPick {
-            shown: 3,
-            newest: 5,
-        },
-    );
-    assert_eq!(drawn(&run(&m, &ui), 1), [1, 2, 7, 8]);
-    // Still no window for an attempt, whichever is shown.
-    assert_eq!(threads(&d), [1]);
 }
 
 #[test]
@@ -1902,9 +1872,9 @@ fn a_retried_branch_inside_a_hidden_attempt_stays_its_own_window() {
     // R-A7: branch 9 was made from reply 4 (attempt 3, hidden behind 7); its first message was
     // retried as 11. Branch 9's older attempt and its reply belong to branch 9, not the chat.
     let mut nodes = retried();
-    let mut retry = u(11, Some(4));
-    retry.content.resend_of = Some(9);
+    let retry = attempt(11, Some(4), 9);
     nodes.extend([u(9, Some(4)), a(10, 9), retry, a(12, 11)]);
+    stand(&mut nodes, 11);
     let ui = UiState {
         fork_heads: [9].into(),
         ..Default::default()
@@ -1919,7 +1889,7 @@ fn a_retried_branch_inside_a_hidden_attempt_stays_its_own_window() {
 
 #[test]
 fn views_made_inside_a_hidden_attempt_leave_from_the_message_it_shares() {
-    // R-A7 minor (ADR 0016): Views made at reply 4 (attempt 3, hidden behind 7). Linked one
+    // R-A7 minor (ADR 0024): Views made at reply 4 (attempt 3, hidden behind 7). Linked one
     // (view 1, feeding chat 1) and a note (view 2): both lines leave from message 7, the
     // shown attempt of the message, not from the window's last item or nowhere.
     let mut m = model(retried());
@@ -1968,9 +1938,8 @@ fn retrying_a_branchs_first_message_stays_in_that_branch() {
     // Branch 5 (from reply 2) and a retry of its first message, 7.
     let mut nodes = chain();
     nodes.extend([u(5, Some(2)), a(6, 5)]);
-    let mut retry = u(7, Some(2));
-    retry.content.resend_of = Some(5);
-    nodes.extend([retry, a(8, 7)]);
+    nodes.extend([attempt(7, Some(2), 5), a(8, 7)]);
+    stand(&mut nodes, 7);
     let ui = UiState {
         fork_heads: [5].into(),
         ..Default::default()
@@ -1979,21 +1948,18 @@ fn retrying_a_branchs_first_message_stays_in_that_branch() {
     assert_eq!(threads(&d), [1, 5]);
     assert_eq!(drawn(&d, 1), [1, 2, 3, 4]);
     assert_eq!(drawn(&d, 5), [7, 8]);
-    assert_eq!(pill(&d, 5, 7).map(|p| (p.index, p.count)), Some((1, 2)));
 }
 
 #[test]
 fn a_retried_first_message_keeps_its_chat_window_and_title() {
     let mut nodes = vec![u(1, None), a(2, 1)];
     nodes[0].content.title = Some("Stored title".into());
-    let mut retry = u(3, None);
-    retry.content.resend_of = Some(1);
-    nodes.extend([retry, a(4, 3)]);
+    nodes.extend([attempt(3, None, 1), a(4, 3)]);
+    stand(&mut nodes, 3);
     let d = run(&model(nodes), &UiState::default());
     assert_eq!(threads(&d), [1]);
     assert_eq!(drawn(&d, 1), [3, 4]);
     assert_eq!(win(&d, 1).title, "Stored title");
-    assert_eq!(pill(&d, 1, 3).map(|p| p.label()), Some("2/2".into()));
 }
 
 /// The daemon's answer naming window `head`'s mode.
@@ -2005,84 +1971,27 @@ fn mode_of(m: &mut Model, head: NodeId, mode: clerse_protocol::PermissionMode) {
 }
 
 #[test]
-fn the_mode_pill_is_the_shown_attempts_daemon_window() {
+fn a_retry_keeps_its_windows_mode_and_clear_epoch() {
     use clerse_protocol::PermissionMode as P;
-    use clerse_ui::derive::AttemptPick;
-    // `retried()`: message 3 has attempts 3, 5 and 7; the chat (window 1) was set to Bypass.
-    let mut m = model(retried());
-    mode_of(&mut m, 1, P::Bypass);
-    // Each retry is a window of its own in the daemon, in Ask until set (ADR 0013).
-    let mut ui = UiState::default();
-    let d = run(&m, &ui);
-    assert_eq!(d.daemon_window.get(&1).map(|w| w.head), Some(7));
-    assert_eq!(win(&d, 1).mode, Some(P::Ask));
-    mode_of(&mut m, 7, P::Plan);
-    assert_eq!(win(&run(&m, &ui), 1).mode, Some(P::Plan));
-    // Flipped to the first attempt: the chat's own window again.
-    ui.attempt_pick.insert(
-        3,
-        AttemptPick {
-            shown: 3,
-            newest: 7,
-        },
-    );
-    let d = run(&m, &ui);
-    assert_eq!(d.daemon_window.get(&1).map(|w| w.head), Some(1));
-    assert_eq!(win(&d, 1).mode, Some(P::Bypass));
-}
-
-#[test]
-fn a_retried_first_message_keeps_the_chats_window_but_shows_the_retrys_mode() {
-    use clerse_protocol::PermissionMode as P;
-    let mut nodes = vec![u(1, None), a(2, 1)];
-    let mut retry = u(3, None);
-    retry.content.resend_of = Some(1);
-    nodes.extend([retry, a(4, 3)]);
-    let mut m = model(nodes);
-    mode_of(&mut m, 1, P::Auto);
-    let d = run(&m, &UiState::default());
-    assert_eq!(threads(&d), [1]);
-    assert_eq!(d.daemon_window.get(&1).map(|w| w.head), Some(3));
-    assert_eq!(win(&d, 1).mode, Some(P::Ask));
-}
-
-#[test]
-fn a_clear_of_the_shown_attempt_divides_only_its_chain() {
-    use clerse_ui::derive::AttemptPick;
-    let cleared_empty = |d: &Derived| items(d, 1).is_empty();
-    // 1 -> 2 -> 3 -> 4, and 5 -> 6 a retry of 3 (shown).
-    let mut nodes = chain();
-    let mut retry = u(5, Some(2));
-    retry.content.resend_of = Some(3);
-    nodes.extend([retry, a(6, 5)]);
-    let cleared = |head: NodeId| {
-        let mut m = model(nodes.clone());
+    // A retried message inside the chat, and a retried first message: one daemon window each,
+    // the chat's (ADR 0024).
+    let mut first = vec![u(1, None), a(2, 1), attempt(3, None, 1), a(4, 3)];
+    stand(&mut first, 3);
+    for nodes in [retried(), first] {
+        let mut m = model(nodes);
+        mode_of(&mut m, 1, P::Bypass);
+        let d = run(&m, &UiState::default());
+        assert_eq!(threads(&d), [1]);
+        assert_eq!(d.daemon_window.get(&1).map(|w| w.head), Some(1));
+        assert_eq!(win(&d, 1).mode, Some(P::Bypass));
+        // Cleared (M72): the chat is empty whichever attempt stands.
+        assert!(!items(&d, 1).is_empty());
         m.apply(Event::ChatCleared {
-            node_id: head,
+            node_id: 1,
             session_epoch: 1,
         });
-        m
-    };
-    let first = UiState {
-        attempt_pick: [(
-            3,
-            AttemptPick {
-                shown: 3,
-                newest: 5,
-            },
-        )]
-        .into(),
-        ..Default::default()
-    };
-    // The retry's window cleared: the chain on screen enters post-clear empty state, the first
-    // attempt's does not (M72).
-    let m = cleared(5);
-    assert!(cleared_empty(&run(&m, &UiState::default())));
-    assert!(!cleared_empty(&run(&m, &first)));
-    // The chat's own window (1 -> 2 -> 3 -> 4) cleared: the retry's next message still resumes.
-    let m = cleared(1);
-    assert!(!cleared_empty(&run(&m, &UiState::default())));
-    assert!(cleared_empty(&run(&m, &first)));
+        assert!(items(&run(&m, &UiState::default()), 1).is_empty());
+    }
 }
 
 #[test]

@@ -592,10 +592,7 @@ impl Model {
                 }
                 vec![]
             }
-            Call::BranchCreate {
-                project_id,
-                parent_id,
-            } => {
+            Call::BranchCreate { project_id, .. } => {
                 let Some(node) = parse::<Node>(value) else {
                     return vec![];
                 };
@@ -603,11 +600,13 @@ impl Model {
                     return vec![]; // the workspace changed meanwhile
                 }
                 let id = node.id;
+                // A root (no parent) is a chat, not a branch (Verify A 05).
+                let is_branch = node.parent_id.is_some();
                 self.upsert(node);
                 self.select(Some(id));
                 let mut calls = vec![];
                 // A fork starts its own window; remember that across restarts (ADR 0004 D6).
-                if parent_id.is_some() && Some(*project_id) == self.project {
+                if is_branch && Some(*project_id) == self.project {
                     self.fork_heads.insert(id);
                     calls.push(Call::SettingsSet {
                         scope: format!("project:{project_id}"),
@@ -624,34 +623,15 @@ impl Model {
                     });
                 } else {
                     self.focus_composer_over_card();
-                    // A root (no parent) is a chat, not a branch (Verify A 05).
-                    let what = if parent_id.is_some() {
-                        "branch"
-                    } else {
-                        "chat"
-                    };
+                    let what = if is_branch { "branch" } else { "chat" };
                     self.status = format!("new {what} #{id} — type a prompt, Enter sends");
                     self.scope_status(id);
                 }
                 calls
             }
-            // A dock changes only the head's `content.docked`; a promoted attempt becomes a
-            // branch window head, which this client remembers like any fork (ADR 0004 D6).
-            Call::BranchDock { .. } | Call::BranchPromote { .. } => {
-                let Some(node) = parse::<Node>(value) else {
-                    return vec![];
-                };
-                let (id, project) = (node.id, node.project_id);
-                self.upsert(node);
-                if matches!(call, Call::BranchPromote { .. })
-                    && Some(project) == self.project
-                    && self.fork_heads.insert(id)
-                {
-                    return vec![Call::SettingsSet {
-                        scope: format!("project:{project}"),
-                        key: FORK_HEADS_KEY.into(),
-                        value: Value::from(self.fork_heads.iter().copied().collect::<Vec<_>>()),
-                    }];
+            Call::BranchDock { .. } | Call::TurnRestore { .. } => {
+                if let Some(node) = parse::<Node>(value) {
+                    self.upsert(node);
                 }
                 vec![]
             }

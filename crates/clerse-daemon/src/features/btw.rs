@@ -240,6 +240,7 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                         effort: options.effort,
                         permission_mode: None,
                         session_epoch: fork_epoch,
+                        branch_of: crate::features::chat::next_message(app, chain[fork].id)?,
                         title: crate::features::chat::auto_branch_title(&a.question),
                         title_by: crate::features::chat::auto_branch_title(&a.question)
                             .map(|_| clerse_protocol::Author::Agent),
@@ -252,14 +253,13 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 .map_err(internal)?;
             crate::features::mode::mark_window_head(&app.store, user.id)?;
             app.emit(a.project_id, Event::NodeCreated { node: user.clone() });
-            // The btw's answer, tools and session. Its cost was the btw's: not counted twice.
-            // No `session_cost_usd` either: the btw's process is killed right after its result,
-            // so a resume of its transcript starts from its own total, not the btw's (P2 real
-            // smoke: next turn's total 0.00085 < the btw's 0.00716). As a base it would hide
-            // the branch's first turn cost (`session_cost_base`, `per_turn_cost` clamps at 0).
+            // The btw's answer, tools and session. Its cost was the btw's: this copy cost nothing.
+            // Its session starts its total again: the btw's process is killed right after its
+            // result, so a resume of its transcript counts from 0 (P2 real smoke: next turn's
+            // total 0.00085 < the btw's 0.00716).
             let content = NodeContent {
-                cost_usd: None,
-                session_cost_usd: None,
+                cost_usd: Some(0.0),
+                session_cost_usd: Some(0.0),
                 session_epoch: fork_epoch,
                 ..a.content.clone()
             };

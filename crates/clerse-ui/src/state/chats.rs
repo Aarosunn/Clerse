@@ -137,16 +137,14 @@ impl Model {
         calls
     }
 
-    /// Delete a branch (the node it starts at and everything under it), with every retry / edit
-    /// of its first message: each is its own node beside the head, so deleting only the head
-    /// would leave the shown attempt on the canvas. No confirm; `u` restores them all at once.
+    /// Delete a branch: the node it starts at and everything under it (the daemon takes every
+    /// attempt at its first message with it). No confirm; `u` restores.
     ///
     /// Refused while a turn under any attempt runs (awaiting an approval included), or is on its
     /// way there (a `turn.send` / `turn.resend` from a node under it, not answered yet: no node
-    /// shows it): the daemon would refuse that one `node.delete`, the others would go, and the
-    /// refusal drops the whole undo entry, leaving the branch half-deleted with no way back.
+    /// shows it).
     pub fn delete_branch(&mut self, node_id: NodeId) -> Vec<Call> {
-        let attempts = crate::derive::attempts_of(&self.nodes, &self.window_heads(), node_id);
+        let attempts = crate::derive::attempts_of(&self.nodes, node_id);
         let busy =
             |n: &Node| n.status == NodeStatus::Streaming || self.turn_out_from(|from| from == n.id);
         if crate::derive::any_under(&self.nodes, &attempts, busy) {
@@ -155,12 +153,8 @@ impl Model {
         }
         self.act(
             "delete branch",
-            (attempts.iter())
-                .map(|&node_id| Call::NodeRestore { node_id })
-                .collect(),
-            (attempts.iter())
-                .map(|&node_id| Call::NodeDelete { node_id })
-                .collect(),
+            vec![Call::NodeRestore { node_id }],
+            vec![Call::NodeDelete { node_id }],
         )
     }
 
@@ -234,17 +228,6 @@ impl Model {
                 docked,
             }],
         )
-    }
-
-    /// Make the version of a message that user node `node` is (a retry or an edit attempt) a
-    /// branch of its own (M21, M22). The daemon cannot take it back, so there is no undo step.
-    pub fn promote_attempt(&mut self, node: NodeId) -> Vec<Call> {
-        if !self.connected {
-            self.status = "not connected".into();
-            return vec![];
-        }
-        self.status = "that version is now a branch in its own chat tile beside the chat; the message shows another version".into();
-        vec![Call::BranchPromote { node_id: node }]
     }
 
     /// Move reply `reply`, whose text is `text`, into a note View of its own and hide it in the
@@ -703,21 +686,17 @@ impl Model {
 }
 
 /// The chat (root node) `id` belongs to: up its parents to a root, then, when that root is a
-/// retry or edit of a chat's first message (a root of its own, ADR 0005), back along `resend_of`
-/// to the first attempt. That is the chat's window id in `derive` (ADR 0016) and the root the
-/// daemon keys a chat's turns, commands and subagents by. A link is followed only to an older
-/// root, so a malformed cycle ends. `None` when `id` (or a parent) is not loaded.
+/// retry or edit of a chat's first message (a root of its own, ADR 0024), its first attempt. That
+/// is the chat's window id in `derive` and the root the daemon keys a chat's turns, commands and
+/// subagents by. `None` when `id` (or a parent) is not loaded.
 pub(crate) fn chat_root(nodes: &[Node], id: NodeId) -> Option<NodeId> {
     let find = |id: NodeId| nodes.iter().find(|n| n.id == id);
     let mut n = find(id)?;
     while let Some(p) = n.parent_id {
         n = find(p)?;
     }
-    while let Some(first) = (n.content.resend_of)
+    let first = (n.content.resend_of)
         .and_then(find)
-        .filter(|o| o.parent_id.is_none() && o.id < n.id)
-    {
-        n = first;
-    }
-    Some(n.id)
+        .filter(|o| o.parent_id.is_none());
+    Some(first.unwrap_or(n).id)
 }

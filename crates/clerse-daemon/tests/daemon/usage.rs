@@ -142,7 +142,8 @@ async fn the_first_turn_on_a_btw_branch_costs_its_own_total() {
     let nodes = c.nodes(pid).await;
     let reply = nodes.iter().find(|n| n.parent_id == Some(user)).unwrap();
     assert_eq!(
-        reply.content.cost_usd, None,
+        reply.content.cost_usd,
+        Some(0.0),
         "the btw's cost is not counted twice"
     );
     let a3 = c.turn(reply.id, "go on").await;

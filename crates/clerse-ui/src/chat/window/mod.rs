@@ -147,7 +147,7 @@ pub enum WinEvent {
     /// The copy button under the user's message `item`.
     Copy(WinId, usize),
     /// The edit button under the user's message `item`: the bubble becomes an editor whose
-    /// Save sends a `turn.resend` with the new text (a new attempt, ADR 0016).
+    /// Save sends a `turn.resend` with the new text (it takes the message's place, ADR 0024).
     Edit(WinId, usize),
     /// The retry button under the user's message `item`: `turn.resend` of it, unchanged.
     Retry(WinId, usize),

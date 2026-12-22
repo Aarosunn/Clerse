@@ -138,26 +138,14 @@ impl Drop for Busy {
 }
 
 /// The chat a node belongs to, as ONE key for the turn slot (`begin_turn`) and `turn.cancel`: the
-/// node's top ancestor, and while that root is itself a re-ask of another root (`resend_of`, ADR
-/// 0005: a resend of a chat's first message makes a new root), the chat of the root it re-asks.
-/// So the original and every attempt share a slot, and Stop by any node's id finds it.
+/// node's top ancestor, by the first attempt at that message (a retry of a chat's first message is
+/// a root too), so Stop by any node's id finds it.
 pub(crate) fn root_of(app: &App, id: NodeId) -> Result<NodeId, RpcError> {
-    let mut id = id;
-    // `resend_of` always names an older node, so this ends; the bound is only a seatbelt.
-    for _ in 0..10_000 {
-        let node = app
-            .store
-            .get_node(id)
-            .map_err(internal)?
-            .ok_or_else(|| not_found(format!("no node {id}")))?;
-        let ancestors = app.store.ancestors(node.id).map_err(internal)?;
-        let root = ancestors.first().unwrap_or(&node);
-        match root.content.resend_of {
-            Some(orig) => id = orig,
-            None => return Ok(root.id),
-        }
-    }
-    Err(internal("resend chain too long"))
+    let node = (app.store.get_node(id).map_err(internal)?)
+        .ok_or_else(|| not_found(format!("no node {id}")))?;
+    let ancestors = app.store.ancestors(id).map_err(internal)?;
+    let root = ancestors.first().unwrap_or(&node);
+    Ok(root.content.resend_of.unwrap_or(root.id))
 }
 
 /// `not_found` for a node in a deleted branch: nothing grows there until it is restored.
@@ -378,8 +366,8 @@ fn check_effort(effort: &str) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// `turn.resend`: ask the sent user node `node_id` again as a new sibling turn (ADR 0005).
-/// Starts in `Ask` whatever the original turn's or parent window's mode was (ADR 0013).
+/// `turn.resend`: ask the sent user node `node_id` again as a new sibling turn, which stands in
+/// its place in its window (ADR 0024).
 pub fn resend_turn(
     app: &Arc<App>,
     node_id: NodeId,
@@ -394,11 +382,41 @@ pub fn resend_turn(
         node_id,
         prompt,
         true,
-        true,
+        false,
         TurnOptions::default(),
         vec![],
     )
 }
+
+/// `turn.restore`: put attempt `node_id` back in its message's place (ADR 0024). Nothing runs.
+pub fn restore_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, RpcError> {
+    let node = (app.store.get_node(node_id).map_err(internal)?)
+        .ok_or_else(|| not_found(format!("no node {node_id}")))?;
+    not_hidden(app, node_id)?;
+    if node.role != Role::User || node.status == NodeStatus::Draft {
+        return Err(bad_request("turn.restore takes a sent user message"));
+    }
+    // No turn starts in the window, and nothing clears it, between the checks and the change.
+    let _order = app.clear_changes();
+    let head = mode::window_head(&app.store, node_id)?;
+    if app.is_window_busy(head) {
+        return Err(RpcError::new(
+            ErrorCode::Busy,
+            "wait for this window's turn to finish",
+        ));
+    }
+    if node.content.session_epoch != app.store.window_epoch(head).map_err(internal)? {
+        return Err(bad_request(BEFORE_CLEAR));
+    }
+    for n in app.store.stand(node_id).map_err(internal)? {
+        app.emit(n.project_id, Event::NodeUpdated { node: n });
+    }
+    (app.store.get_node(node_id).map_err(internal)?).ok_or_else(|| internal("node vanished"))
+}
+
+/// Why a cleared message is neither re-asked nor restored: Claude's session no longer has it, and
+/// the window's line starts after it.
+const BEFORE_CLEAR: &str = "that message is from before /clear: make a branch from it instead";
 
 /// Why `target` is not a node to send (or, `resend`, re-send) from; None when it is.
 fn wrong_target(target: &Node, resend: bool) -> Option<RpcError> {
@@ -445,9 +463,8 @@ fn begin_turn(
     let mut chain = app.store.ancestors(target.id).map_err(internal)?;
     let root = root_of(app, target.id)?;
     let is_draft_prelim = target.role == Role::User && target.status == NodeStatus::Draft;
-    let creates_new_window = resend
-        || force_new_window
-        || (!is_draft_prelim && mode::has_continuation(&app.store, target.id)?);
+    let creates_new_window = force_new_window
+        || (!resend && !is_draft_prelim && mode::has_continuation(&app.store, target.id)?);
     let existing_head = if creates_new_window {
         None
     } else {
@@ -470,6 +487,25 @@ fn begin_turn(
     if let Some(e) = wrong {
         return Err(e);
     }
+    if existing_head.is_some() {
+        // The turn goes on its window's line. (Read after the claim: `turn.restore` cannot move
+        // the line now.) A replaced attempt itself can be asked again.
+        let on_line = if resend {
+            target.parent_id
+        } else {
+            Some(target.id)
+        };
+        let path = on_line.map(|id| app.store.window_path(id)).transpose();
+        let path = path.map_err(internal)?.flatten();
+        if path.is_some_and(|p| Some(p.head) == existing_head && !p.stands()) {
+            return Err(bad_request(
+                "a retry or an edit replaced that part of the chat: turn.restore it first",
+            ));
+        }
+    }
+    if resend && target.content.session_epoch != epoch {
+        return Err(bad_request(BEFORE_CLEAR));
+    }
     // Read before any node is inserted (an error after that would leave one `streaming`).
     let task_list = task_list_id(app, root, epoch)?;
 
@@ -482,7 +518,6 @@ fn begin_turn(
             account_id: Some(target.account_id),
             model: target.content.model.clone(),
             effort: target.content.effort.clone(),
-            // ADR 0013: a retry/edit sibling starts in Ask, never inheriting Bypass/Auto/Plan.
             permission_mode: None,
         };
         (prompt, target.parent_id, Some(target.id), false)
@@ -499,9 +534,9 @@ fn begin_turn(
         (prompt, Some(target.id), None, is_draft)
     };
     // Permission mode resolution (ADR 0013):
-    // - A brand-new branch, direct fork (sending on a node that already has a continuation), or
-    //   retry/edit sibling always starts in `Ask`, never inheriting its parent window's mode.
-    // - Otherwise, the turn uses its window's stored mode (`chat.set_mode`; default `Ask`).
+    // - A brand-new branch or direct fork (sending on a node that already has a continuation)
+    //   always starts in `Ask`, never inheriting its parent window's mode.
+    // - Otherwise, a retry or an edit included, the turn uses its window's stored mode (`chat.set_mode`; default `Ask`).
     // - Legacy `TurnOptions.permission_mode` may only select `Ask` or `Plan` (never `Auto` or
     //   `Bypass`, already rejected above and double-checked here).
     let window_mode = match existing_head {
@@ -568,8 +603,10 @@ fn begin_turn(
     let linked = if resend {
         vec![]
     } else {
-        let mut windows: Vec<NodeId> = chain.iter().map(|n| n.id).collect();
-        windows.push(target.id);
+        // By first attempts: what is linked to a message stays linked to its retry.
+        let first = |n: &Node| n.content.resend_of.unwrap_or(n.id);
+        let mut windows: Vec<NodeId> = chain.iter().map(first).collect();
+        windows.push(first(&target));
         crate::features::views::linked_context(app, project.id, &windows, &epoch_chain)?
     };
     if !linked.is_empty() {
@@ -686,17 +723,8 @@ fn begin_turn(
             session_epoch: epoch,
             ..Default::default()
         };
-        // A re-asked first message makes a new root: the chat keeps its name, collection and
-        // state (the old root keeps them too; it is the same chat).
-        if resend && target.parent_id.is_none() {
-            let t = &target.content;
-            content.title = t.title.clone();
-            content.title_by = t.title_by;
-            content.description = t.description.clone();
-            content.described_by = t.described_by;
-            content.collection = t.collection.clone();
-            content.state = t.state;
-            content.off_canvas = t.off_canvas;
+        if creates_new_window && let Some(p) = parent {
+            content.branch_of = crate::features::chat::next_message(app, p)?;
         }
         // A direct fork / branch turn gets its auto-title (<= 32) and auto-description (<= 200)
         // from its first message (P12, P13).
@@ -710,6 +738,11 @@ fn begin_turn(
                 content.described_by = Some(clerse_protocol::Author::Agent);
             }
         }
+        let replaced = if resend {
+            Some(app.store.standing(target.id).map_err(internal)?)
+        } else {
+            None
+        };
         let n = app
             .store
             .insert_node_as(
@@ -747,6 +780,12 @@ fn begin_turn(
             {
                 app.emit(project.id, Event::NodeUpdated { node: updated_head });
             }
+        }
+        // The attempt that left first, so a client never sees two in one place.
+        if let Some(id) = replaced
+            && let Some(old) = app.store.get_node(id).map_err(internal)?
+        {
+            app.emit(project.id, Event::NodeUpdated { node: old });
         }
         app.emit(project.id, Event::NodeCreated { node: n.clone() });
         n

@@ -138,27 +138,25 @@ pub enum Call {
     /// `node_created` for each. `not_found` if unknown.
     #[serde(rename = "node.restore")]
     NodeRestore { node_id: NodeId },
-    /// → `Node`: a new empty draft user node under `parent_id` (or a new root).
+    /// → `Node`: a new empty draft user node, the head of a branch window: under the reply
+    /// `parent_id`, or beside the sent user message `message_id` (same context as it had; for a
+    /// chat's first message that is none, so the branch is a chat of its own). With neither, a new
+    /// chat. Its `content.branch_of` names the message it stands beside. `bad_request` for both
+    /// ids, or a `message_id` that is not a sent user message.
     #[serde(rename = "branch.create")]
     BranchCreate {
         project_id: ProjectId,
         #[serde(default)]
         parent_id: Option<NodeId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message_id: Option<NodeId>,
     },
     /// → the branch head `Node`. Docks (`true`) or undocks (`false`) the branch window `node_id`
     /// belongs to onto its parent message's version switcher. Persisted on the branch head's
-    /// `content.docked`; emits `node_updated` when changed. `bad_request` for a root chat or a
-    /// `resend_of` attempt; `not_found` for an unknown or deleted node.
+    /// `content.docked`; emits `node_updated` when changed. `bad_request` for a root chat;
+    /// `not_found` for an unknown or deleted node.
     #[serde(rename = "branch.dock")]
     BranchDock { node_id: NodeId, docked: bool },
-    /// → the promoted `Node`. Promotes a retried/edited attempt (`resend_of` group with 2+
-    /// attempts) into its own branch without copying its turns: clears `resend_of` (or swaps a
-    /// sibling into place if promoting the original), marks it as a branch window head, and
-    /// re-points any remaining sibling attempts. Emits `node_updated` for every changed node.
-    /// `bad_request` for a non-user node, draft, or sole attempt; `busy` while a turn streams in
-    /// it; `not_found` for an unknown or deleted node.
-    #[serde(rename = "branch.promote")]
-    BranchPromote { node_id: NodeId },
     /// → [`TurnStarted`]. Fills `node_id` if it is a draft, else adds a user child to it.
     /// Progress arrives as events on `events.subscribe`. One turn per chat (root), at most
     /// `global/max_concurrent_turns` (default 2) across chats; otherwise `busy` (ADR 0008).
@@ -259,17 +257,26 @@ pub enum Call {
     /// → [`Attachment`](crate::Attachment). `not_found` for an unknown id.
     #[serde(rename = "attachment.get")]
     AttachmentGet { id: AttachmentId },
-    /// → [`TurnStarted`]. Asks the sent user message `node_id` again as a NEW SIBLING turn: a new
-    /// user node under the same parent (a new root if `node_id` is a root) with
-    /// `content.resend_of = node_id` and the text `prompt` (default: the original text, i.e. a
-    /// retry; given, i.e. edit-and-resend). The original turn is never changed (ADR 0005).
-    /// Errors: `not_found`, `bad_request` (assistant node, draft, empty prompt), `busy`.
+    /// → [`TurnStarted`]. Asks the sent user message `node_id` again in its own window: a retry, or
+    /// an edit with `prompt`. A new user node, a sibling with `content.resend_of`, stands in the
+    /// message's place; the old attempt and everything after it leave the window's line
+    /// (`node_updated` with `content.replaced`) but stay stored: `turn.restore` brings them back
+    /// (ADR 0024). Same account, model, effort and attachments as the message, and the window's
+    /// permission mode. Errors: `not_found`, `bad_request` (not a sent user message, empty prompt,
+    /// a message from before the window's last `/clear`, or one after a replaced message), `busy`.
     #[serde(rename = "turn.resend")]
     TurnResend {
         node_id: NodeId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
     },
+    /// → `Node`: attempt `node_id`, now standing in its message's place: undo of a retry or an edit
+    /// with the old attempt, redo with the new one (ADR 0024). Runs nothing. Emits `node_updated`
+    /// for the attempt it replaces and for itself; no-op when it already stands. Errors:
+    /// `not_found`, `bad_request` (not a sent user message, or one from before the window's last
+    /// `/clear`), `busy` (a turn runs in that window).
+    #[serde(rename = "turn.restore")]
+    TurnRestore { node_id: NodeId },
     /// → [`ContextUsage`](crate::ContextUsage) snapshot taken when assistant node `node_id`'s turn ended, or `null` when
     /// it has none (turn failed or cancelled, the CLI did not answer, node older than the feature,
     /// or not an assistant node). `not_found` for an unknown node.
@@ -830,14 +837,29 @@ mod tests {
     }
 
     #[test]
-    fn branch_promote_round_trip() {
+    fn turn_restore_and_a_branch_beside_a_message_round_trip() {
         let req: Request = serde_json::from_value(json!({
             "id": 33,
-            "method": "branch.promote",
+            "method": "turn.restore",
             "params": {"node_id": 15}
         }))
         .unwrap();
-        assert_eq!(req.call, Call::BranchPromote { node_id: 15 });
+        assert_eq!(req.call, Call::TurnRestore { node_id: 15 });
+        assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+        let req: Request = serde_json::from_value(json!({
+            "id": 34,
+            "method": "branch.create",
+            "params": {"project_id": 1, "message_id": 15}
+        }))
+        .unwrap();
+        assert_eq!(
+            req.call,
+            Call::BranchCreate {
+                project_id: 1,
+                parent_id: None,
+                message_id: Some(15)
+            }
+        );
         assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
     }
 }

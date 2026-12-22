@@ -250,13 +250,7 @@ fn a_branch_with_a_running_turn_under_any_attempt_is_not_closed() {
     let mut done = m.nodes.clone();
     done.iter_mut().for_each(|n| n.status = NodeStatus::Done);
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(done)));
-    assert_eq!(
-        m.delete_branch(3),
-        vec![
-            Call::NodeDelete { node_id: 3 },
-            Call::NodeDelete { node_id: 5 }
-        ]
-    );
+    assert_eq!(m.delete_branch(3), vec![Call::NodeDelete { node_id: 3 }]);
 }
 
 /// R-F4: a retry or a message for the branch written but not answered yet has no node to see,
@@ -565,7 +559,8 @@ fn a_prompt_never_goes_into_a_closed_chat() {
         m.submit("hi"),
         vec![Call::BranchCreate {
             project_id: 1,
-            parent_id: None
+            parent_id: None,
+            message_id: None,
         }]
     );
     m.select(Some(2));
@@ -573,7 +568,8 @@ fn a_prompt_never_goes_into_a_closed_chat() {
         press(&mut m, &["b"]),
         vec![Call::BranchCreate {
             project_id: 1,
-            parent_id: None
+            parent_id: None,
+            message_id: None,
         }],
         "b does not branch inside the closed chat"
     );
@@ -661,6 +657,7 @@ fn answers_for_another_workspace_are_not_upserted() {
     let made = Call::BranchCreate {
         project_id: 7,
         parent_id: Some(2),
+        message_id: None,
     };
     m.on_response(&made, Ok(json!(n)));
     assert!(m.index_of(9).is_none());

@@ -898,15 +898,11 @@ agent_done() { agents_of | jq -e 'length == 1 and .[0].status == "done" and .[0]
 until_ok 30 agent_done || fail "agents: no finished subagent for chat 2 after the message; list: $(agents_of); nodes: $(nodes)"
 sleep 2
 shot agents                                       # chat 2 with its subagent strip above the head
-# Retry / edit attempts (C18, ADR 0016): the pointer on chat 2's last message ("agents") shows
-# retry / edit / copy under it (shot); retry asks it again: the daemon stores one sibling user node
-# with `resend_of` = that message and answers it. The window shows the new attempt in the old one's
-# place with the pill "2/2" under the message and no window opens for the old attempt (shot); the
-# pill's ‹ shows the first attempt and its answer again (shot), and sends nothing. (Pointer spots
-# are the message, its retry button and the pill's ‹ in the tidied shot's camera, whose fit takes in
-# chat 2's subagent strip: 13 px x 0.806 = 10.5 px lower than a fit without it. Tool rows now render
-# in turn order (before the final text), so the bottom-anchored list sits 10 px lower than when tools
-# came after the reply text.)
+# Retry (C18, ADR 0024): the pointer on chat 2's last message ("agents") shows retry / edit / copy /
+# branch under it (shot); retry asks it again: the daemon stores one sibling user node with
+# `resend_of` = that message and answers it. The window shows the new turn in the old one's place, no
+# window opens for the old one and no counter shows (shot); `turn.restore` of the old message brings
+# it back (shot). (Pointer spots are the message and its retry button in the tidied shot's camera.)
 agents_id=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text == "agents")][0].id')
 resent_once() { q node.list '{"project_id":1}' | jq -e --argjson a "$agents_id" '[.[] | select(.content.resend_of == $a)] | length == 1' >/dev/null; }
 # The message and the buttons under it are found on the screen: the thread is bottom-anchored, so where the
@@ -921,15 +917,17 @@ pointer_click $((agents_x - 45)) $((agents_y + 28))   # retry, the first of the 
 until_ok 15 resent_once || fail "attempts: retry did not resend \"agents\" (the buttons under the message at $agents_x,$agents_y); nodes: $(nodes)"
 until_ok 30 last_reply_done || fail "attempts: the new attempt's answer did not finish; nodes: $(nodes)"
 sleep 2
-shot retried                                      # the same window, the pill "2/2" under "agents", no new window
+shot retried                                      # the same window, the new turn in the old one's place
+stands() { q node.list '{"project_id":1}' | jq -e --argjson a "$1" '.[] | select(.id == $a) | (.content.replaced // false) | not' >/dev/null; }
+stands "$agents_id" && fail "attempts: the retry did not replace the first turn; nodes: $(nodes)"
 count=$(q node.list '{"project_id":1}' | jq length)
-word_spot 400x700+900+150 "agents" || fail "attempts: the retried \"agents\" message is not on the screen"
-pointer_click $((spot_x - 87)) "$spot_y"          # the pill's ‹ ("‹ 2/2 ›" stands left of the bubble, on its row; M18)
+q turn.restore "{\"node_id\":$agents_id}" >/dev/null
+until_ok 5 stands "$agents_id" || fail "attempts: turn.restore did not bring the first turn back; nodes: $(nodes)"
 sleep 1
 park
 sleep 0.5
-shot first-attempt                                # "1/2": the first attempt's answer again
-[ "$(q node.list '{"project_id":1}' | jq length)" = "$count" ] || fail "attempts: flipping sent something; nodes: $(nodes)"
+shot first-attempt                                # the first turn's answer again
+[ "$(q node.list '{"project_id":1}' | jq length)" = "$count" ] || fail "attempts: a restore ran something; nodes: $(nodes)"
 # Hide a reply (M25): the pointer on chat 2's earlier reply ("All 3 tasks done") shows copy / hide / edit
 # under it; hide (the middle one) sends `reply.update` hidden: the stored reply is marked `hidden` and its
 # text is kept (the window collapses it to a line; the shot shows that).

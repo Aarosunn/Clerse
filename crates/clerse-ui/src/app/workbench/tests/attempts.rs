@@ -1,8 +1,7 @@
-//! Under a message of yours (C18, ADR 0016): hover shows retry / edit / copy; retry and a saved
-//! edit reach the daemon as `turn.resend`; the `‹ n/N ›` pill flips the attempt drawn.
+//! Under a message of yours (C18, ADR 0024): hover shows retry / edit / copy / branch; retry and a
+//! saved edit reach the daemon as `turn.resend`, whose turn takes the old one's place.
 
 use super::*;
-use crate::derive::FLIP_REFUSED;
 
 /// A live canvas whose message 1 says something (an empty message draws no bubble), in a
 /// 1600 x 1000 active window.
@@ -75,6 +74,24 @@ fn drawn(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> bool 
     })
 }
 
+/// The daemon's events that put attempt `to` in the place of `from`, both attempts at message 1.
+fn stands(wb: &Entity<Workbench>, cx: &mut VisualTestContext, from: NodeId, to: NodeId) {
+    for (id, replaced) in [(from, true), (to, false)] {
+        let mut n = wb.read_with(cx, |t, _| {
+            let m = &t.live_ref().unwrap().model;
+            m.nodes.iter().find(|n| n.id == id).unwrap().clone()
+        });
+        n.content.replaced = replaced;
+        incoming(
+            wb,
+            cx,
+            Incoming::msg(ServerMsg::event(Event::NodeUpdated { node: n })),
+        );
+    }
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
 /// The daemon's answer to the retry of node 1: attempt 3 (a root, `resend_of` 1) and its reply 4.
 fn retried(wb: &Entity<Workbench>, cx: &mut VisualTestContext, reply: clerse_protocol::NodeStatus) {
     let mut user = node(3, None, Role::User);
@@ -95,10 +112,11 @@ fn retried(wb: &Entity<Workbench>, cx: &mut VisualTestContext, reply: clerse_pro
         })
     });
     cx.run_until_parked();
+    stands(wb, cx, 1, 3);
 }
 
 #[gpui::test]
-fn hover_shows_retry_and_the_new_attempt_flips_back_with_its_pill(cx: &mut TestAppContext) {
+fn hover_shows_retry_and_the_new_turn_takes_the_old_ones_place(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
     let (w, i) = at(&wb, cx, 1);
     assert!(
@@ -121,9 +139,10 @@ fn hover_shows_retry_and_the_new_attempt_flips_back_with_its_pill(cx: &mut TestA
             prompt: None
         }]
     );
-    // The new attempt is shown in the old one's place, in the same window: 2/2.
+    // The new attempt is shown in the old one's place, in the same window. No pill: a retry is
+    // no version of the message.
     retried(&wb, cx, clerse_protocol::NodeStatus::Done);
-    assert_eq!(pill(&wb, cx).as_deref(), Some("2/2"));
+    assert_eq!(pill(&wb, cx), None);
     assert!(drawn(&wb, cx, 4) && !drawn(&wb, cx, 2));
     let threads = wb.read_with(cx, |t, _| {
         (t.scene.windows.iter())
@@ -131,37 +150,46 @@ fn hover_shows_retry_and_the_new_attempt_flips_back_with_its_pill(cx: &mut TestA
             .count()
     });
     assert_eq!(threads, 1, "no extra window for the old attempt");
-    // ‹ shows the first attempt and its answer.
-    let (w, i) = at(&wb, cx, 3);
-    click_on(cx, sel(format!("att-{w}-{i}-prev")));
-    assert_eq!(pill(&wb, cx).as_deref(), Some("1/2"));
+    // `turn.restore` (undo): the first attempt and its answer are back.
+    stands(&wb, cx, 3, 1);
     assert!(drawn(&wb, cx, 2) && !drawn(&wb, cx, 4));
-    assert_eq!(
-        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone()),
-        "attempt 1 of 2"
-    );
-    assert!(sent(&wb, cx).is_empty(), "flipping is the UI's own");
+    assert!(sent(&wb, cx).is_empty());
 }
 
+/// The branch button's box opens a branch beside the message, and sends its text there.
 #[gpui::test]
-fn a_flip_waits_for_the_running_answer(cx: &mut TestAppContext) {
+fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
-    retried(&wb, cx, clerse_protocol::NodeStatus::Streaming);
-    let (w, i) = at(&wb, cx, 3);
-    click_on(cx, sel(format!("att-{w}-{i}-prev")));
+    let (w, i) = hover(&wb, cx, 1);
+    click_on(cx, sel(format!("branch-{w}-{i}")));
+    cx.simulate_input("Another way");
+    cx.simulate_keystrokes("enter");
+    let made = Call::BranchCreate {
+        project_id: 1,
+        parent_id: None,
+        message_id: Some(1),
+    };
+    assert_eq!(sent(&wb, cx), vec![made.clone()]);
+    let mut head = node(5, None, Role::User);
+    head.status = clerse_protocol::NodeStatus::Draft;
+    head.content.branch_of = Some(1);
+    let calls = wb.update(cx, |t, _| {
+        let m = &mut t.live_mut().unwrap().model;
+        m.on_response(&made, Ok(json!(head)))
+    });
     assert_eq!(
-        pill(&wb, cx).as_deref(),
-        Some("2/2"),
-        "still the running one"
-    );
-    assert_eq!(
-        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone()),
-        FLIP_REFUSED
+        calls,
+        vec![Call::TurnSend {
+            node_id: 5,
+            prompt: "Another way".into(),
+            options: Default::default(),
+            attachments: vec![],
+        }]
     );
 }
 
 #[gpui::test]
-fn edit_opens_the_bubble_and_enter_sends_the_new_text_as_an_attempt(cx: &mut TestAppContext) {
+fn edit_opens_the_bubble_and_enter_sends_the_new_text_in_its_place(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
     let (w, i) = hover(&wb, cx, 1);
     click_on(cx, sel(format!("edit-{w}-{i}")));
@@ -211,14 +239,13 @@ fn the_edit_forms_buttons_cancel_and_save(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn flipping_away_from_an_edited_attempt_closes_its_editor(cx: &mut TestAppContext) {
+fn an_attempt_that_is_replaced_while_it_is_edited_closes_its_editor(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
     retried(&wb, cx, clerse_protocol::NodeStatus::Done);
     let (w, i) = hover(&wb, cx, 3);
     click_on(cx, sel(format!("edit-{w}-{i}")));
     assert!(editing(&wb, cx));
-    click_on(cx, sel(format!("att-{w}-{i}-prev")));
-    assert_eq!(pill(&wb, cx).as_deref(), Some("1/2"));
+    stands(&wb, cx, 3, 1);
     assert!(
         !editing(&wb, cx),
         "attempt 3 is no longer drawn: nothing to edit"
@@ -284,19 +311,19 @@ fn the_bubble_editor_keeps_its_keys_survives_a_blur_and_saves_only_a_change(
     assert!(!editing(&wb, cx));
 }
 
-/// R-A7 minor: flipping the selected window's attempt moves the selection to the shown chain's
+/// R-A7 minor: an undone retry in the selected window moves the selection to the shown chain's
 /// tip, so the next prompt continues the attempt on screen.
 #[gpui::test]
-fn a_flip_moves_the_selection_and_the_next_prompt_to_the_shown_attempt(cx: &mut TestAppContext) {
+fn an_undone_retry_moves_the_selection_and_the_next_prompt_to_the_old_turn(
+    cx: &mut TestAppContext,
+) {
     let (wb, cx) = open_said(cx);
     retried(&wb, cx, clerse_protocol::NodeStatus::Done);
     let selected = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected)
     };
     assert_eq!(selected(&wb, cx), Some(4));
-    let (w, i) = at(&wb, cx, 3);
-    click_on(cx, sel(format!("att-{w}-{i}-prev")));
-    assert_eq!(pill(&wb, cx).as_deref(), Some("1/2"));
+    stands(&wb, cx, 3, 1);
     assert_eq!(selected(&wb, cx), Some(2));
     cx.simulate_keystrokes("enter");
     cx.simulate_input("go on");
@@ -413,11 +440,11 @@ fn a_selection_left_in_a_hidden_attempt_moves_to_the_shown_chain(cx: &mut TestAp
     );
 }
 
-/// F1a (ADR 0013 / 0015): a retry is a window of its own in the daemon. The mode read, the pill's
-/// pick and `/clear` name the shown attempt's chain by its tip (the retry's reply, 4), which the
-/// daemon resolves to the retry's window; flipped back, the first attempt's tip (2).
+/// F1a (ADR 0013 / 0015): the mode read, the pill's pick and `/clear` name the chain on screen by
+/// its tip (the retry's reply, 4), which the daemon resolves to the window; after an undo, the
+/// first attempt's tip (2).
 #[gpui::test]
-fn mode_and_clear_name_the_shown_attempts_daemon_window(cx: &mut TestAppContext) {
+fn mode_and_clear_name_the_shown_chains_tip(cx: &mut TestAppContext) {
     use clerse_protocol::PermissionMode as P;
     let (wb, cx) = open_said(cx);
     let window_calls = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
@@ -433,7 +460,7 @@ fn mode_and_clear_name_the_shown_attempts_daemon_window(cx: &mut TestAppContext)
     retried(&wb, cx, clerse_protocol::NodeStatus::Done);
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    // The retry's window is read once it shows.
+    // The window is asked for by its new tip.
     assert_eq!(
         window_calls(&wb, cx),
         vec![Call::ChatGetMode { node_id: 4 }]
@@ -450,11 +477,9 @@ fn mode_and_clear_name_the_shown_attempts_daemon_window(cx: &mut TestAppContext)
     cx.simulate_input("/clear");
     cx.simulate_keystrokes("enter");
     assert_eq!(window_calls(&wb, cx), vec![Call::ChatClear { node_id: 4 }]);
-    // Flipped to 1/2: the chat's own window (read when the window first showed).
+    // Undone: the old tip.
     cx.simulate_keystrokes("escape");
-    let (w, i) = at(&wb, cx, 3);
-    click_on(cx, sel(format!("att-{w}-{i}-prev")));
-    assert_eq!(pill(&wb, cx).as_deref(), Some("1/2"));
+    stands(&wb, cx, 3, 1);
     click_on(cx, "win-mode-frame-1");
     assert_eq!(
         window_calls(&wb, cx),
@@ -465,7 +490,7 @@ fn mode_and_clear_name_the_shown_attempts_daemon_window(cx: &mut TestAppContext)
     );
 }
 
-/// C28 (ADR 0016): after an edit of a chat's first message, its title still comes from the
+/// C28 (ADR 0024): after an edit of a chat's first message, its title still comes from the
 /// window's first attempt (where a rename is stored): on its window, in the crumb's switcher, and
 /// in the crumb of a branch made inside the new attempt.
 #[gpui::test]
@@ -482,6 +507,7 @@ fn an_edited_first_message_keeps_the_chats_title_in_the_switcher_and_crumb(
             let made = Call::BranchCreate {
                 project_id: 1,
                 parent_id: Some(4),
+                message_id: None,
             };
             l.model
                 .on_response(&made, Ok(json!(node(5, Some(4), Role::User))));

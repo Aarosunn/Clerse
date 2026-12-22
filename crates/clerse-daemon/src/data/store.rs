@@ -15,6 +15,7 @@ use std::sync::{Mutex, MutexGuard};
 
 mod accounts;
 mod allow_rules;
+mod attempts;
 mod clear;
 mod collections;
 mod cost;
@@ -28,10 +29,10 @@ const MIGRATIONS: &[&str] = &[include_str!("../../migrations/0001_v0.2.0.sql")];
 /// `PRAGMA application_id` of a Clerse database since v0.2.0 (set by migration 0001).
 const APPLICATION_ID: i64 = 0x436C_7273;
 
-/// Marks every user child that the window rule's rule 4 classifies as forked off (an older
+/// Marks every user child that the window rule's rule 3 classifies as forked off (an older
 /// candidate sibling existed when it was made) a window head of its own; idempotent, never changes
 /// a mode already set. [`Store::purge_deleted`] runs it before it removes the deleted siblings
-/// rule 4 reads: without them the fork would become its parent's continuation and inherit its
+/// rule 3 reads: without them the fork would become its parent's continuation and inherit its
 /// mode and `/clear` epoch.
 ///
 /// The SELECT reads `settings`, the table it inserts into: SQLite evaluates it in full before the
@@ -42,13 +43,13 @@ const MARK_FORKED_OFF_HEADS: &str = r#"INSERT OR IGNORE INTO settings (scope, ke
     FROM nodes n
     WHERE n.parent_id IS NOT NULL
       AND n.role = 'user'
-      AND json_extract(n.content_json, '$.resend_of') IS NULL
+      AND n.resend_of IS NULL
       AND EXISTS (
           -- An older candidate sibling that still existed when `n` was made.
           SELECT 1 FROM nodes s
           WHERE s.parent_id = n.parent_id
             AND s.id < n.id
-            AND json_extract(s.content_json, '$.resend_of') IS NULL
+            AND s.resend_of IS NULL
             AND NOT EXISTS (
                 SELECT 1 FROM settings m
                 WHERE m.scope = 'window:' || s.id AND m.key = 'permission_mode'
@@ -67,18 +68,6 @@ const DENY_NOTE_OWED: &str = "a.branch_node_id = (SELECT parent_id FROM nodes WH
 /// index.
 const SESSION_COST_BASE: &str = "SELECT MAX(json_extract(content_json, '$.session_cost_usd'))
      FROM nodes WHERE claude_session_id = ?1";
-
-/// [`Store::line_tip`]'s walk down `?1`'s first live non-btw children: one `nodes(parent_id)`
-/// index search per step.
-const LINE_TIP: &str = "WITH RECURSIVE line(id) AS (
-         SELECT ?1
-         UNION ALL
-         SELECT (SELECT MIN(c.id) FROM nodes c
-                 WHERE c.parent_id = line.id AND c.deleted_at IS NULL
-                   AND c.id NOT IN (SELECT branch_node_id FROM asides
-                                    WHERE branch_node_id IS NOT NULL))
-         FROM line WHERE line.id IS NOT NULL)
-     SELECT MAX(n.id) FROM nodes n JOIN line ON n.id = line.id WHERE n.role = 'assistant'";
 
 pub type DbResult<T> = rusqlite::Result<T>;
 
@@ -279,7 +268,8 @@ impl Store {
         self.insert_node_as(None, project_id, parent_id, role, status, content)
     }
 
-    /// A new node on `account`; `None` = its parent's.
+    /// A new node on `account`; `None` = its parent's. With `content.resend_of` (any attempt at
+    /// the message) it is a new attempt, and stands in the message's place.
     pub fn insert_node_as(
         &self,
         account: Option<AccountId>,
@@ -287,18 +277,24 @@ impl Store {
         parent_id: Option<NodeId>,
         role: Role,
         status: NodeStatus,
-        content: NodeContent,
+        mut content: NodeContent,
     ) -> DbResult<Node> {
         let now = now_ms();
-        let db = self.db();
+        let mut db = self.db();
+        let db = db.transaction()?;
         let account_id = match (account, parent_id) {
             (Some(a), _) => a,
             (None, Some(p)) => account_of(&db, p)?,
             (None, None) => FIRST_ACCOUNT,
         };
+        if let Some(of) = content.resend_of {
+            let first = attempts::first_attempt(&db, of)?;
+            attempts::replace_all(&db, first)?;
+            content.resend_of = Some(first);
+        }
         db.execute(
-            "INSERT INTO nodes (project_id, parent_id, role, status, content_json, created_at, updated_at, session_epoch, account_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8)",
+            "INSERT INTO nodes (project_id, parent_id, role, status, content_json, created_at, updated_at, session_epoch, account_id, resend_of)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9)",
             params![
                 project_id,
                 parent_id,
@@ -307,11 +303,14 @@ impl Store {
                 to_json(&content),
                 now,
                 content.session_epoch as i64,
-                account_id
+                account_id,
+                content.resend_of
             ],
         )?;
+        let id = db.last_insert_rowid();
+        db.commit()?;
         Ok(Node {
-            id: db.last_insert_rowid(),
+            id,
             project_id,
             parent_id,
             role,
@@ -546,15 +545,15 @@ impl Store {
             .collect()
     }
 
-    /// The newest assistant node on `id`'s own line: from `id` down through each node's
-    /// lowest-id live child that is not a btw's branch (the chain its window draws), deleted
-    /// branches left out. Where a btw's plan tick shows (each branch its own plan, spec 10).
-    /// `None` when there is none.
-    /// ponytail: follows the first child; a retry (`resend_of`, drawn in its original's place)
-    /// or a `b` fork that happens to be the first child is followed like a continuation.
-    /// Upgrade: mirror the UI's `threads` (resends, `ui.fork_heads`) if ticks land on them.
+    /// The newest reply of the window `id` belongs to, on its line: where a btw's plan tick shows
+    /// (each branch its own plan, spec 10). `None` when there is none.
     pub fn line_tip(&self, id: NodeId) -> DbResult<Option<NodeId>> {
-        self.db().query_row(LINE_TIP, [id], |r| r.get(0))
+        let Some(head) = self.window_head(id)? else {
+            return Ok(None);
+        };
+        let line = self.window_line(head)?;
+        let tip = line.iter().rev().find(|n| n.role == Role::Assistant);
+        Ok(tip.map(|n| n.id))
     }
 
     /// True when `id` or one of its ancestors is deleted.
@@ -562,21 +561,24 @@ impl Store {
         is_hidden_db(&self.db(), id)
     }
 
-    /// Stamps `deleted_at`, and `deleted_seq` with the highest node id so far (the window rule
-    /// orders a deletion against node creation by it); false when it already was.
+    /// Deletes message `id`, every attempt at it: stamps `deleted_at`, and `deleted_seq` with the
+    /// highest node id so far (the window rule orders a deletion against node creation by it);
+    /// false when it already was.
     pub fn soft_delete_node(&self, id: NodeId) -> DbResult<bool> {
         Ok(self.db().execute(
             "UPDATE nodes SET deleted_at = ?2, deleted_seq = (SELECT MAX(id) FROM nodes)
-             WHERE id = ?1 AND deleted_at IS NULL",
+             WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
+               AND deleted_at IS NULL",
             params![id, now_ms()],
         )? > 0)
     }
 
-    /// Clears `deleted_at` and `deleted_seq`; false when it was not set.
+    /// Undoes [`Self::soft_delete_node`]; false when message `id` was not deleted.
     pub fn restore_node(&self, id: NodeId) -> DbResult<bool> {
         Ok(self.db().execute(
             "UPDATE nodes SET deleted_at = NULL, deleted_seq = NULL
-             WHERE id = ?1 AND deleted_at IS NOT NULL",
+             WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
+               AND deleted_at IS NOT NULL",
             [id],
         )? > 0)
     }
@@ -1102,20 +1104,12 @@ impl Store {
         )?;
         Ok(())
     }
-
-    pub fn delete_setting(&self, scope: &str, key: &str) -> DbResult<()> {
-        self.db().execute(
-            "DELETE FROM settings WHERE scope = ?1 AND key = ?2",
-            params![scope, key],
-        )?;
-        Ok(())
-    }
 }
 
 const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, content_json,
     claude_session_id, x, y, created_at, session_epoch,
-    (SELECT we.session_epoch FROM window_epochs we WHERE we.window_head = nodes.id), account_id
-    FROM nodes";
+    (SELECT we.session_epoch FROM window_epochs we WHERE we.window_head = nodes.id), account_id,
+    resend_of, replaced FROM nodes";
 
 const ASIDE_SELECT: &str = "SELECT id, project_id, node_id, status, question, content_json,
     created_at, branch_node_id, account_id FROM asides";
@@ -1334,6 +1328,8 @@ fn node_from_row(r: &Row) -> DbResult<Node> {
     let mut content: NodeContent = serde_json::from_str(&content_str).map_err(|e| bad(5, e))?;
     content.session_epoch = r.get::<_, i64>(10)? as u32;
     content.window_session_epoch = r.get::<_, Option<i64>>(11)?.map(|v| v as u32);
+    content.resend_of = r.get(13)?;
+    content.replaced = r.get(14)?;
     Ok(Node {
         id: r.get(0)?,
         project_id: r.get(1)?,
@@ -1623,7 +1619,7 @@ mod tests {
             .unwrap();
         let line: Vec<NodeId> = s.window_line(1).unwrap().iter().map(|n| n.id).collect();
         assert_eq!(line, [1, 2, 3]);
-        assert_eq!(s.line_tip(1).unwrap(), Some(2));
+        assert_eq!(s.line_tip(3).unwrap(), Some(2));
         assert_eq!(s.session_cost_base("s").unwrap(), Some(0.5));
         assert_eq!(s.session_cost_base("other").unwrap(), None);
 
@@ -1637,21 +1633,17 @@ mod tests {
                 &1 as &dyn rusqlite::ToSql,
                 "nodes_by_parent",
             ),
-            (LINE_TIP, &1, "nodes_by_parent"),
+            (attempts::ATTEMPTS, &1, "nodes_by_first_attempt"),
+            (attempts::STANDING, &1, "nodes_standing"),
             (SESSION_COST_BASE, &"s", "nodes_by_session"),
         ] {
             let plan = query_plan(&db, sql, arg);
             assert!(
-                plan.iter()
-                    .any(|l| l.contains(&format!("USING INDEX {index} "))),
+                plan.iter().any(|l| l.contains(&format!("INDEX {index} "))),
                 "{index} unused: {plan:?}\n{sql}"
             );
-            // Only the walk's own row, its CTE and `line_tip`'s once-per-query list of btw
-            // branches are scanned. (Unindexed, `line_tip` shows `SEARCH c`, a rowid walk, so
-            // the index check above is the one that catches it.)
-            let scans = ["SCAN CONSTANT ROW", "SCAN line", "SCAN asides"];
             assert!(
-                (plan.iter()).all(|l| !l.starts_with("SCAN ") || scans.contains(&l.as_str())),
+                plan.iter().all(|l| !l.starts_with("SCAN ")),
                 "unexpected scan: {plan:?}\n{sql}"
             );
         }

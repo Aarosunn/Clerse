@@ -1494,6 +1494,7 @@ mod tests {
             let made = Call::BranchCreate {
                 project_id: 1,
                 parent_id: Some(2),
+                message_id: None,
             };
             l.model
                 .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));

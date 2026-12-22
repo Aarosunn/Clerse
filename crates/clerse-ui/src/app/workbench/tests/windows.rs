@@ -155,6 +155,7 @@ fn a_turn_status_shows_only_in_its_own_window(cx: &mut TestAppContext) {
         let made = Call::BranchCreate {
             project_id: 1,
             parent_id: Some(2),
+            message_id: None,
         };
         l.model
             .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
@@ -235,8 +236,8 @@ fn the_x_closes_a_chat_and_the_bin_deletes_a_branch_and_u_takes_them_back(cx: &m
 }
 
 /// R-C6: a branch whose first message was retried is closed with every attempt of that message.
-/// Its window is the first attempt 3; the retry 5 shows. Deleting only 3 left 5 on the canvas,
-/// where it came back as a thread of its own. `u` restores both in one step.
+/// Its window is the first attempt 3; the retry 5 shows. The daemon deletes both for one call and
+/// says so with an event each; `u` restores both.
 #[gpui::test]
 fn closing_a_branch_deletes_every_attempt_of_its_first_message(cx: &mut TestAppContext) {
     cx.update(crate::app::bind_keys);
@@ -262,21 +263,19 @@ fn closing_a_branch_deletes_every_attempt_of_its_first_message(cx: &mut TestAppC
     sent(&wb, cx);
     wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Close(3), w, cx));
     cx.run_until_parked();
-    assert_eq!(
-        sent(&wb, cx),
-        [
-            Call::NodeDelete { node_id: 3 },
-            Call::NodeDelete { node_id: 5 }
-        ]
-    );
+    assert_eq!(sent(&wb, cx), [Call::NodeDelete { node_id: 3 }]);
+    for node_id in [3, 5] {
+        let ev = ServerMsg::event(Event::NodeDeleted { node_id });
+        incoming(&wb, cx, Incoming::msg(ev));
+    }
+    cx.run_until_parked();
+    let left = wb.read_with(cx, |t, _| {
+        let m = &t.live_ref().unwrap().model;
+        m.nodes.iter().map(|n| n.id).collect::<Vec<_>>()
+    });
+    assert_eq!(left, [1, 2]);
     cx.simulate_keystrokes("u");
-    assert_eq!(
-        sent(&wb, cx),
-        [
-            Call::NodeRestore { node_id: 3 },
-            Call::NodeRestore { node_id: 5 }
-        ]
-    );
+    assert_eq!(sent(&wb, cx), [Call::NodeRestore { node_id: 3 }]);
 }
 
 /// R-F3: the x of a branch whose retry is still answering sends nothing and says to stop it

@@ -946,10 +946,10 @@ async fn bypass_and_auto_reach_cli_only_via_chat_set_mode_for_that_window() {
     );
 }
 
-/// C23d Invariant 4: every branch, fork, retry/edit resend, and btw-branch starts in Ask
-/// whatever its parent window's mode — a Bypass parent never leaks into any child window.
+/// C23d Invariant 4: every branch, fork and btw-branch starts in Ask whatever its parent window's
+/// mode — a Bypass parent never leaks into any child window. A retry is no child window.
 #[tokio::test]
-async fn branches_forks_resends_and_btw_branches_start_in_ask_from_bypass_parent() {
+async fn branches_forks_and_btw_branches_start_in_ask_from_bypass_parent() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -1024,45 +1024,29 @@ async fn branches_forks_resends_and_btw_branches_start_in_ask_from_bypass_parent
         json!({"node_id": fork_u, "mode": "ask"})
     );
 
-    // 4a. `turn.resend` retry of Bypass root: starts in Ask.
-    let before = spawns(&env);
-    let started = c.call("turn.resend", json!({"node_id": root})).await;
-    let retry_root_u = started["user_node"]["id"].as_i64().unwrap();
-    let retry_root_a = started["assistant_node"]["id"].as_i64().unwrap();
-    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == retry_root_a))
-        .await;
-    assert!(
-        env.argv(before).contains("--permission-mode manual"),
-        "root retry must run manual: {}",
-        env.argv(before)
-    );
-    assert_eq!(
-        c.call("chat.get_mode", json!({"node_id": retry_root_a}))
-            .await,
-        json!({"node_id": retry_root_u, "mode": "ask"})
-    );
-
-    // 4b. `turn.resend` edit-and-resend of Bypass non-root `u2`: starts in Ask.
-    let before = spawns(&env);
-    let started = c
-        .call(
-            "turn.resend",
-            json!({"node_id": u2, "prompt": "edited turn two"}),
-        )
-        .await;
-    let edit_u = started["user_node"]["id"].as_i64().unwrap();
-    let edit_a = started["assistant_node"]["id"].as_i64().unwrap();
-    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == edit_a))
-        .await;
-    assert!(
-        env.argv(before).contains("--permission-mode manual"),
-        "edit resend must run manual: {}",
-        env.argv(before)
-    );
-    assert_eq!(
-        c.call("chat.get_mode", json!({"node_id": edit_a})).await,
-        json!({"node_id": edit_u, "mode": "ask"})
-    );
+    // 4. An edit, then a retry of the first message: the same window, so its mode (Bypass).
+    for (message, extra) in [
+        (u2, json!({"prompt": "edited turn two"})),
+        (root, json!({})),
+    ] {
+        let before = spawns(&env);
+        let mut params = json!({"node_id": message});
+        (params.as_object_mut().unwrap()).extend(extra.as_object().unwrap().clone());
+        let started = c.call("turn.resend", params).await;
+        let reply = started["assistant_node"]["id"].as_i64().unwrap();
+        c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == reply))
+            .await;
+        assert!(
+            env.argv(before)
+                .contains("--permission-mode bypassPermissions"),
+            "a retry runs in its window's mode: {}",
+            env.argv(before)
+        );
+        assert_eq!(
+            c.call("chat.get_mode", json!({"node_id": reply})).await,
+            json!({"node_id": root, "mode": "bypass"})
+        );
+    }
 
     // 5a. `aside.branch` (fast path with finished btw session): starts in Ask.
     let aside = c

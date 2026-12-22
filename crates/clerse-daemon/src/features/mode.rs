@@ -37,25 +37,8 @@ pub(crate) fn mark_window_head(store: &Store, head: NodeId) -> Result<(), RpcErr
         .map_err(internal)
 }
 
-/// Ensure a non-root node is marked as a window head without overwriting any mode already set.
-pub(crate) fn ensure_window_head(store: &Store, head: NodeId) -> Result<(), RpcError> {
-    if !store.is_marked_window_head(head).map_err(internal)? {
-        mark_window_head(store, head)?;
-    }
-    Ok(())
-}
-
-/// Remove the explicit window-head mark from a non-root node (used when another attempt takes
-/// over the parent's continuation slot during `branch.promote`).
-pub(crate) fn unmark_window_head(store: &Store, head: NodeId) -> Result<(), RpcError> {
-    store
-        .delete_setting(&scope(head), SETTING_KEY)
-        .map_err(internal)
-}
-
 /// True when a new child of `parent_id` would not continue `parent_id`'s own window: a visible
-/// child (not a `resend_of` sibling, not an explicitly marked branch/fork head) already continues
-/// it or forked off it ([`Store::child_left`]).
+/// child (not an explicitly marked branch/fork head) already continues it or forked off it ([`Store::child_left`]).
 pub(crate) fn has_continuation(store: &Store, parent_id: NodeId) -> Result<bool, RpcError> {
     store.child_left(parent_id).map_err(internal)
 }
@@ -189,7 +172,7 @@ mod tests {
     }
 
     #[test]
-    fn window_head_isolates_branches_forks_and_resends_while_main_continues() {
+    fn window_head_isolates_branches_and_forks_while_main_continues_through_a_retry() {
         let (_dir, app, pid) = test_app();
         // Main chat: R -> A1
         let r = add_node(&app, pid, None, Role::User, NodeStatus::Done, None);
@@ -219,7 +202,7 @@ mod tests {
         assert_eq!(window_head(&app.store, fa).unwrap(), f);
         assert_eq!(get_mode(&app, fa).unwrap().mode, PermissionMode::Ask);
 
-        // Resend of U2 (sibling under A1 with resend_of = Some(U2)): own window in Ask.
+        // A retry of U2 stands in its place in the same window, in that window's mode.
         let retry = add_node(&app, pid, Some(a1), Role::User, NodeStatus::Done, Some(u2));
         let retry_a = add_node(
             &app,
@@ -229,14 +212,20 @@ mod tests {
             NodeStatus::Done,
             None,
         );
-        assert_eq!(window_head(&app.store, retry).unwrap(), retry);
-        assert_eq!(window_head(&app.store, retry_a).unwrap(), retry);
-        assert_eq!(get_mode(&app, retry_a).unwrap().mode, PermissionMode::Ask);
+        assert_eq!(window_head(&app.store, retry).unwrap(), r);
+        assert_eq!(window_head(&app.store, retry_a).unwrap(), r);
+        assert_eq!(
+            get_mode(&app, retry_a).unwrap().mode,
+            PermissionMode::Bypass
+        );
 
-        // Resend of root R: new root with resend_of = Some(R) -> own window in Ask, never R!
+        // Of the first message too: the window stays R's.
         let r_retry = add_node(&app, pid, None, Role::User, NodeStatus::Done, Some(r));
-        assert_eq!(window_head(&app.store, r_retry).unwrap(), r_retry);
-        assert_eq!(get_mode(&app, r_retry).unwrap().mode, PermissionMode::Ask);
+        assert_eq!(window_head(&app.store, r_retry).unwrap(), r);
+        assert_eq!(
+            get_mode(&app, r_retry).unwrap().mode,
+            PermissionMode::Bypass
+        );
 
         // Setting mode on branch B_tip changes only B_tip, not R.
         set_mode(&app, b_tip, PermissionMode::Auto).unwrap();

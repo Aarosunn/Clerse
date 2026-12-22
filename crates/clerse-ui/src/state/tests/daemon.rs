@@ -318,6 +318,7 @@ fn a_new_chat_takes_the_keys_from_a_waiting_request() {
         let call = Call::BranchCreate {
             project_id: 1,
             parent_id: parent,
+            message_id: None,
         };
         let mut draft = node(9, parent, Role::User);
         draft.status = NodeStatus::Draft;
@@ -375,6 +376,7 @@ fn fork_heads_are_recorded_persisted_and_loaded() {
     let root = Call::BranchCreate {
         project_id: 1,
         parent_id: None,
+        message_id: None,
     };
     assert!(
         m.on_response(&root, Ok(json!(node(20, None, Role::User))))

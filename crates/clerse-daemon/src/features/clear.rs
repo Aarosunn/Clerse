@@ -405,12 +405,6 @@ pub(crate) fn epoch_suffix(chain: &[Node], epoch: u32) -> Vec<Node> {
     chain[start..].to_vec()
 }
 
-/// Walk down window `head`'s own continuation line (delegates to the single store-level
-/// window-boundary rule in [`Store::window_line`]).
-pub(crate) fn window_line(store: &Store, head: NodeId) -> Result<Vec<Node>, RpcError> {
-    store.window_line(head).map_err(internal)
-}
-
 /// `chat.clear` (ADR 0015): evict any idle live process for `node_id`'s window, bump its
 /// `session_epoch`, record replaced sessions for the 7-day retention sweep, and emit
 /// `Event::ChatCleared`. Refused with `busy` while a turn runs in that window. Idempotent no-op
@@ -436,8 +430,9 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
             "cannot clear while a turn is running in this window",
         ));
     }
-    let line = window_line(&app.store, head)?;
-    if line.iter().any(|n| n.status == NodeStatus::Streaming) {
+    // Replaced attempts too: they are cleared with the rest, and their sessions go.
+    let nodes = app.store.window_nodes(head).map_err(internal)?;
+    if nodes.iter().any(|n| n.status == NodeStatus::Streaming) {
         return Err(RpcError::new(
             ErrorCode::Busy,
             "cannot clear while a turn is running in this window",
@@ -453,7 +448,7 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
     }
 
     let current_epoch = app.store.window_epoch(head).map_err(internal)?;
-    let epoch_nodes: Vec<&Node> = line
+    let epoch_nodes: Vec<&Node> = nodes
         .iter()
         .filter(|n| n.content.session_epoch == current_epoch && n.status != NodeStatus::Draft)
         .collect();
@@ -480,7 +475,7 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
 
     // P15: detach visible branches hanging off this window's cleared messages as their own root
     // chats labelled `detached_from_clear = true` (sub-branches stay under their branch).
-    let line_ids: HashSet<NodeId> = line.iter().map(|n| n.id).collect();
+    let window_ids: HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
     let epoch_ids: HashSet<NodeId> = epoch_nodes.iter().map(|n| n.id).collect();
     let visible = app
         .store
@@ -490,13 +485,13 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
         .iter()
         .filter(|n| {
             n.parent_id.is_some_and(|p| epoch_ids.contains(&p))
-                && !line_ids.contains(&n.id)
+                && !window_ids.contains(&n.id)
                 && n.content.resend_of.is_none()
         })
         .map(|n| n.id)
         .collect();
     for bid in branch_heads {
-        if let Some(detached) = app.store.detach_branch_to_root(bid).map_err(internal)? {
+        for detached in app.store.detach_branch_to_root(bid).map_err(internal)? {
             app.emit(node.project_id, Event::NodeUpdated { node: detached });
         }
     }

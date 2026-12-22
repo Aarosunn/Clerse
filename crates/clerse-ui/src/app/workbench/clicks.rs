@@ -506,7 +506,7 @@ impl Workbench {
             WinEvent::ReplyEdit(id, i) => self.edit_reply(id, i, window, cx),
             WinEvent::ReplyToggleOriginal(id, i) => self.toggle_reply_original(id, i, cx),
             WinEvent::EditEnd(_, end) => self.finish_msg_edit(end, window, cx),
-            WinEvent::Attempt(id, i, hit) => self.step_attempt(id, i, hit, cx),
+            WinEvent::Attempt(id, i, hit) => self.step_version(id, i, hit, cx),
             WinEvent::BranchPoint(id) => self.jump_to_branch_point(id, window, cx),
             WinEvent::VersionGrab(id, i, at) => self.grab_count(id, i, at, cx),
             WinEvent::MessageGrab(id, i, at) => self.grab_version(id, i, at, cx),

@@ -187,10 +187,19 @@ pub struct NodeContent {
     /// HTTP status the CLI reported for a failed API call, for example 529.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_status: Option<u16>,
-    /// User node only: the sent user node this one asks again (retry, or edit-and-resend).
-    /// Set by `turn.resend`; absent on ordinary messages and deliberate forks.
+    /// User node only: this is a retry or an edit of a message, and here is the first attempt at
+    /// it (never another retry). Set by `turn.resend`; absent on the first attempt itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resend_of: Option<NodeId>,
+    /// User node only: another attempt at the same message stands in its place (ADR 0024). It and
+    /// what follows it are out of the window's line until `turn.restore`. Exactly one attempt at
+    /// a message is not replaced.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replaced: bool,
+    /// Head of a branch only: the message (its first attempt) it was made at, so that is one more
+    /// version of it. Absent on a branch made at the end of a chat, before anything followed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_of: Option<NodeId>,
     /// User node only: the effort level the turn asked for (`TurnOptions.effort`); absent when the
     /// client sent none. `model` on a user node likewise holds the model asked for, on an
     /// assistant node the model the CLI reported.

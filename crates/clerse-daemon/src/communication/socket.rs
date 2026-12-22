@@ -7,8 +7,8 @@ use crate::features::{
 };
 use crate::{App, NO_PROJECT, execution};
 use clerse_protocol::{
-    AwayTile, Call, CanvasLayout, Event, Node, NodeContent, NodeStatus, Outcome, ProjectId,
-    Request, Response, Role, RpcError, SectionLayout, TileTree, encode, preorder,
+    AwayTile, Call, CanvasLayout, Event, Outcome, ProjectId, Request, Response, RpcError,
+    SectionLayout, TileTree, encode, preorder,
 };
 use serde_json::{Value, json};
 use std::fs::{File, TryLockError};
@@ -518,87 +518,19 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             to_value(ordered)
         }
         Call::NodeDelete { node_id } => {
-            let node = store
-                .get_node(node_id)
-                .map_err(internal)?
-                .ok_or_else(|| not_found(format!("no node {node_id}")))?;
-            claude::not_hidden(app, node_id)?;
-            if node.parent_id.is_none() {
-                return Err(bad_request(
-                    "a chat goes to the archive: chat.update with state \"archived\"",
-                ));
-            }
-            let sub = store.subtree(node_id).map_err(internal)?;
-            if sub.iter().any(|n| n.status == NodeStatus::Streaming) {
-                return Err(bad_request("stop the branch's turn before deleting it"));
-            }
-            store.soft_delete_node(node_id).map_err(internal)?;
-            app.emit(node.project_id, Event::NodeDeleted { node_id });
+            chat::delete_branch(app, node_id)?;
             Ok(Value::Null)
         }
-        Call::NodeRestore { node_id } => {
-            let node = store
-                .get_node(node_id)
-                .map_err(internal)?
-                .ok_or_else(|| not_found(format!("no node {node_id}")))?;
-            if !store.restore_node(node_id).map_err(internal)? {
-                return to_value(Vec::<Node>::new());
-            }
-            // What is visible now under it: a deeper branch deleted on its own stays deleted.
-            let sub: std::collections::HashSet<_> = store
-                .subtree(node_id)
-                .map_err(internal)?
-                .iter()
-                .map(|n| n.id)
-                .collect();
-            let nodes = store
-                .list_visible_nodes(node.project_id)
-                .map_err(internal)?;
-            let back: Vec<Node> = preorder(&nodes)
-                .into_iter()
-                .map(|(i, _)| nodes[i].clone())
-                .filter(|n| sub.contains(&n.id))
-                .collect();
-            for n in &back {
-                app.emit(node.project_id, Event::NodeCreated { node: n.clone() });
-            }
-            to_value(back)
-        }
+        Call::NodeRestore { node_id } => to_value(chat::restore_branch(app, node_id)?),
         Call::BranchCreate {
             project_id,
             parent_id,
+            message_id,
         } => {
             project_exists(project_id)?;
-            let parent_epoch = if let Some(pid) = parent_id {
-                let parent = store.get_node(pid).map_err(internal)?;
-                let Some(parent) = parent.filter(|p| p.project_id == project_id) else {
-                    return Err(not_found(format!("no node {pid} in project {project_id}")));
-                };
-                claude::not_hidden(app, pid)?;
-                parent.content.session_epoch
-            } else {
-                0
-            };
-            let node = store
-                .insert_node(
-                    project_id,
-                    parent_id,
-                    Role::User,
-                    NodeStatus::Draft,
-                    NodeContent {
-                        session_epoch: parent_epoch,
-                        ..Default::default()
-                    },
-                )
-                .map_err(internal)?;
-            if parent_id.is_some() {
-                mode::mark_window_head(store, node.id)?;
-            }
-            app.emit(project_id, Event::NodeCreated { node: node.clone() });
-            to_value(node)
+            to_value(chat::create_branch(app, project_id, parent_id, message_id)?)
         }
         Call::BranchDock { node_id, docked } => to_value(chat::dock_branch(app, node_id, docked)?),
-        Call::BranchPromote { node_id } => to_value(chat::promote_attempt(app, node_id)?),
         Call::TurnSend {
             node_id,
             prompt,
@@ -673,6 +605,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::TurnResend { node_id, prompt } => {
             to_value(claude::resend_turn(app, node_id, prompt)?)
         }
+        Call::TurnRestore { node_id } => to_value(claude::restore_attempt(app, node_id)?),
         Call::ContextUsage { node_id } => {
             let node = store
                 .get_node(node_id)
