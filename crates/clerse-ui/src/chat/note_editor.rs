@@ -25,7 +25,8 @@ use super::text_pos::{range8, utf16_at};
 use clerse_theme::components as ui;
 use clerse_theme::motion;
 use clerse_theme::tokens::{
-    NOTE_PLACEHOLDER, TEXT, TEXT_PLACEHOLDER, TITLE_SELECTION_A, TYPE_BODY, color, color_a, u,
+    ACCENT_TEXT, NOTE_PLACEHOLDER, TEXT, TEXT_PLACEHOLDER, TITLE_SELECTION_A, TYPE_BODY, color,
+    color_a, u,
 };
 
 actions!(
@@ -111,6 +112,8 @@ pub struct Field {
     /// The most height, design px: past it the field scrolls (to the caret) instead of growing.
     pub max_h: Option<f32>,
     pub enter: Enter,
+    /// The caret's colour.
+    pub caret: u32,
 }
 
 impl Field {
@@ -125,6 +128,7 @@ impl Field {
             min_h,
             max_h: Some(max_h),
             enter: Enter::Send,
+            caret: ACCENT_TEXT,
         }
     }
 }
@@ -779,13 +783,14 @@ impl Element for NoteText {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (focus, sel, marked, cursor, scroll, scroll_to_caret) = {
+        let (focus, sel, marked, cursor, caret, scroll, scroll_to_caret) = {
             let e = self.0.read(cx);
             (
                 e.focus.clone(),
                 e.buf.selection(),
                 e.buf.marked(),
                 e.buf.cursor(),
+                e.field.map_or(TEXT, |f| f.caret),
                 e.scroll.clone(),
                 e.scroll_to_caret,
             )
@@ -834,7 +839,7 @@ impl Element for NoteText {
         if focus.is_focused(window) {
             let k = f32::from(window.rem_size()) / 16.;
             let p = layout.point_of(cursor);
-            window.paint_quad(fill(Bounds::new(p, size(px(1.5 * k), lh)), color(TEXT)));
+            window.paint_quad(fill(Bounds::new(p, size(px(1.5 * k), lh)), color(caret)));
             if scroll_to_caret && let Some(scroll) = &scroll {
                 let vp = scroll.bounds();
                 if vp.size.height > px(0.) {

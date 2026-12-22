@@ -1757,3 +1757,23 @@ fn the_context_meter_shows_the_share_and_what_a_branch_began_with(cx: &mut TestA
     let quarter = lit(cx).unwrap();
     assert!((full - 2. * quarter).abs() < 0.1, "{full} {quarter}");
 }
+
+/// index.html `textarea.cinput { caret-color: #E0A08C }`.
+#[gpui::test]
+fn the_message_boxs_caret_has_the_accent(cx: &mut TestAppContext) {
+    let (_wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(2300.), px(1000.)));
+    let carets = |cx: &mut VisualTestContext| {
+        draw(cx);
+        let ink = clerse_theme::tokens::color(clerse_theme::tokens::ACCENT_TEXT);
+        let ink = format!("{:?}", gpui::Hsla::from(ink));
+        // But for the alpha: the window still fades in.
+        let ink = ink.split(" a:").next().unwrap();
+        (cx.scene().iter()).filter(|l| l.contains(ink)).count()
+    };
+    cx.update(|w, _| w.activate_window());
+    let before = carets(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("a");
+    assert_eq!(carets(cx), before + 1);
+}

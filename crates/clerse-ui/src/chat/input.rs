@@ -53,6 +53,8 @@ pub struct TextInput {
     /// The most characters typing brings it to (an HTML input's `maxLength`); a longer text it was
     /// given stays.
     pub limit: Option<usize>,
+    /// The caret's colour.
+    pub caret: u32,
     cursor: usize,
     marked: Option<Range<usize>>,
     /// The whole text is selected (see `select_all`).
@@ -78,6 +80,7 @@ impl TextInput {
             bounds: Bounds::default(),
             view: None,
             content: SharedString::default(),
+            caret: TEXT,
             placeholder: placeholder.to_string().into(),
             limit: None,
             cursor: 0,
@@ -345,7 +348,7 @@ impl Element for TextLine {
                 point(bounds.left() + x - shift, bounds.top()),
                 size(px(1.5 * k), bounds.size.height),
             ),
-            color(TEXT),
+            color(input.caret),
         );
         let selection = input.all.then(|| {
             fill(
