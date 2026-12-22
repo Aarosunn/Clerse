@@ -1,34 +1,11 @@
 //! `canvas-agent-tabs`: a chat with four agents, one of which started another, and a branch with one, live but without a daemon
 //! (`Workbench::with_model`), its list and its agents window open (`Workbench::show_sides`).
 
-use clerse_protocol::{
-    Agent, AgentStatus, Call, Event, Node, NodeContent, NodeStatus, PlanTask, Project, Role,
-    TaskStatus,
-};
+use clerse_protocol::{Agent, AgentStatus, Call, Event, Node, PlanTask, TaskStatus};
 
+use super::derived::*;
 use crate::canvas::scene::Scene;
 use crate::state::Model;
-
-const NODES_AT: i64 = 1_764_200_000_000;
-
-pub(super) fn node(id: i64, parent_id: Option<i64>, role: Role, text: &str) -> Node {
-    Node {
-        id,
-        project_id: 1,
-        parent_id,
-        role,
-        status: NodeStatus::Done,
-        content: NodeContent {
-            text: text.into(),
-            ..Default::default()
-        },
-        account_id: 1,
-        claude_session_id: None,
-        x: 0.,
-        y: 0.,
-        created_at: NODES_AT,
-    }
-}
 
 /// A connected model of them, for a window without a daemon.
 pub fn model() -> Model {
@@ -42,20 +19,10 @@ pub fn model() -> Model {
         ..Default::default()
     };
     let mut nodes = vec![
-        node(
-            1,
-            None,
-            Role::User,
-            "Check every place that waits for a permission.",
-        ),
-        node(
-            2,
-            Some(1),
-            Role::Assistant,
-            "Four agents are on it: one per question.",
-        ),
-        node(3, Some(2), Role::User, "Try the same with one shared timer"),
-        node(4, Some(3), Role::Assistant, "One agent draws it up."),
+        you(1, None, "Check every place that waits for a permission."),
+        agent(2, Some(1), "Four agents are on it: one per question."),
+        you(3, Some(2), "Try the same with one shared timer"),
+        agent(4, Some(3), "One agent draws it up."),
     ];
     nodes[2].content.branch_head = true;
     nodes[1].content.tools = vec![
@@ -161,27 +128,16 @@ pub fn any_model() -> Model {
 /// `canvas-other-agent`: a chat that went from Claude to Codex and back.
 pub fn other_agent() -> Model {
     let mut nodes = vec![
-        node(1, None, Role::User, "Make the timeout a setting."),
-        node(
-            2,
-            Some(1),
-            Role::Assistant,
-            "It is a setting now, 30 seconds by default.",
-        ),
-        node(
-            3,
-            Some(2),
-            Role::User,
-            "Does an old settings file still load?",
-        ),
-        node(
+        you(1, None, "Make the timeout a setting."),
+        agent(2, Some(1), "It is a setting now, 30 seconds by default."),
+        you(3, Some(2), "Does an old settings file still load?"),
+        agent(
             4,
             Some(3),
-            Role::Assistant,
             "Yes. A file without the timeout gets the default.",
         ),
-        node(5, Some(4), Role::User, "Then write that into the README."),
-        node(6, Some(5), Role::Assistant, "Written, under Settings."),
+        you(5, Some(4), "Then write that into the README."),
+        agent(6, Some(5), "Written, under Settings."),
     ];
     for n in &mut nodes[2..4] {
         n.account_id = 4;
@@ -193,27 +149,9 @@ pub fn other_agent() -> Model {
 
 /// A connected model of `nodes`, with `answer` to `call`; reply 2 selected.
 pub(super) fn loaded(nodes: Vec<Node>, call: Call, answer: serde_json::Value) -> Model {
-    let mut m = Model::new("/w");
-    m.on_connected();
-    let project = Project {
-        id: 1,
-        path: "/w".into(),
-        name: "clerse".into(),
-        created_at: 0,
-        ..Default::default()
-    };
-    let answers = [
-        (Call::ProjectList {}, serde_json::json!([project])),
-        (Call::NodeList { project_id: 1 }, serde_json::json!(nodes)),
-        (
-            Call::CanvasGet { project_id: 1 },
-            serde_json::json!(clerse_protocol::CanvasLayout::default()),
-        ),
-        (call, answer),
-    ];
-    for (call, answer) in answers {
-        m.on_response(&call, Ok(answer));
-    }
+    let mut m = model_of(&nodes);
+    laid_out(&mut m, Default::default());
+    m.on_response(&call, Ok(answer));
     m.select(Some(2));
     m
 }
