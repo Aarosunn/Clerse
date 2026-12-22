@@ -1,23 +1,89 @@
 //! The workbench's two loops: the daemon connection (connect, pump messages into the model,
 //! reconnect) and the once-a-second ticker.
 
+use std::collections::VecDeque;
+use std::task::Poll;
 use std::time::Duration;
 
 use clerse_protocol::{Event, ServerMsg, socket_path};
 use futures::StreamExt;
-use gpui::{Context, Task, Window};
+use futures::channel::mpsc::UnboundedReceiver;
+use gpui::{AsyncWindowContext, Context, Task, WeakEntity, Window};
 
 use super::live::unix_ms;
 use crate::app::client::{Finder, Incoming};
 use crate::app::workbench::Workbench;
 
-/// Deltas applied in one go at most (a long backlog still lets frames through).
+/// Messages applied in one go at most.
 const MAX_BATCH: usize = 256;
+
+/// So many messages, streamed text aside, wait only when the window falls behind the daemon.
+const BEHIND: usize = 16;
 
 /// A streamed piece of text: many arrive per frame, and nothing reads the scene between two.
 fn is_delta(m: &Incoming) -> bool {
     matches!(m, Incoming::Msg(m) if matches!(&**m, ServerMsg::Event(ev)
-        if matches!(**ev, Event::AssistantDelta { .. } | Event::AsideDelta { .. })))
+        if matches!(**ev, Event::AssistantDelta { .. } | Event::ThinkingDelta { .. }
+            | Event::ToolOutput { .. } | Event::AsideDelta { .. })))
+}
+
+/// How many of the messages that wait are applied at once, for one derive. Pieces of text are
+/// gathered; any other message goes alone, after a derive of everything before it. A window that is
+/// behind takes all of them, as it takes the whole tree on a reconnect: with a derive for each it
+/// would never catch up once a derive takes longer than the next message.
+fn together(waiting: &VecDeque<Incoming>) -> usize {
+    if waiting.iter().filter(|m| !is_delta(m)).count() >= BEHIND {
+        return waiting.len();
+    }
+    waiting.iter().take_while(|m| is_delta(m)).count().max(1)
+}
+
+/// Applies what the daemon says until the connection is gone. False: the window is.
+pub(crate) async fn pump(
+    this: &WeakEntity<Workbench>,
+    cx: &mut AsyncWindowContext,
+    mut rx: UnboundedReceiver<Incoming>,
+) -> bool {
+    let mut waiting = VecDeque::new();
+    loop {
+        if waiting.is_empty() {
+            match rx.next().await {
+                Some(m) => waiting.push_back(m),
+                None => return true,
+            }
+        } else {
+            // Frames and input have their turn, however much still waits.
+            let mut asked = false;
+            std::future::poll_fn(|cx| {
+                if std::mem::replace(&mut asked, true) {
+                    return Poll::Ready(());
+                }
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            })
+            .await;
+        }
+        while waiting.len() < MAX_BATCH
+            && let Ok(m) = rx.try_recv()
+        {
+            waiting.push_back(m);
+        }
+        let batch = waiting.drain(..together(&waiting)).collect::<Vec<_>>();
+        let ok = this.update_in(cx, |v, window, cx| {
+            let t = std::time::Instant::now();
+            v.with_live(window, cx, |l| {
+                for msg in batch {
+                    l.on_incoming(msg);
+                }
+            });
+            if let Some(s) = v.live_mut().and_then(|l| l.stats.as_mut()) {
+                s.handled(t);
+            }
+        });
+        if ok.is_err() {
+            return false;
+        }
+    }
 }
 
 /// Connects (starting the daemon if none runs, replacing an older one: [`Finder`]), pumps messages
@@ -45,7 +111,7 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                 .await;
             finder = back;
             match result {
-                Ok((conn, mut rx)) => {
+                Ok((conn, rx)) => {
                     let ok = this.update_in(cx, |v, window, cx| {
                         v.with_live(window, cx, |l| {
                             l.conn = Some(conn);
@@ -56,44 +122,8 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                     if ok.is_err() {
                         return; // window closed
                     }
-                    // A message taken while gathering deltas, applied on its own next.
-                    let mut held: Option<Incoming> = None;
-                    loop {
-                        let msg = match held.take() {
-                            Some(m) => m,
-                            None => match rx.next().await {
-                                Some(m) => m,
-                                None => break,
-                            },
-                        };
-                        // Deltas that have already arrived are applied at once: one derive and
-                        // one notify for a burst, not one per delta. Any other message is applied
-                        // alone, after a derive of everything before it (as it always was).
-                        let mut batch = vec![msg];
-                        while is_delta(&batch[0]) && batch.len() < MAX_BATCH {
-                            match rx.try_recv() {
-                                Ok(m) if is_delta(&m) => batch.push(m),
-                                Ok(m) => {
-                                    held = Some(m);
-                                    break;
-                                }
-                                _ => break,
-                            }
-                        }
-                        let ok = this.update_in(cx, |v, window, cx| {
-                            let t = std::time::Instant::now();
-                            v.with_live(window, cx, |l| {
-                                for msg in batch {
-                                    l.on_incoming(msg);
-                                }
-                            });
-                            if let Some(s) = v.live_mut().and_then(|l| l.stats.as_mut()) {
-                                s.handled(t);
-                            }
-                        });
-                        if ok.is_err() {
-                            return;
-                        }
+                    if !pump(&this, cx, rx).await {
+                        return;
                     }
                 }
                 Err(no) => {
@@ -164,5 +194,22 @@ mod tests {
         assert!(is_delta(&delta) && is_delta(&aside));
         assert!(!is_delta(&ev(Event::NodeDeleted { node_id: 2 })));
         assert!(!is_delta(&Incoming::Closed("gone".into())));
+
+        let gone = || ev(Event::NodeDeleted { node_id: 2 });
+        let text = || {
+            ev(Event::ToolOutput {
+                node_id: 2,
+                id: "t".into(),
+                text: "a".into(),
+            })
+        };
+        let some = VecDeque::from([text(), text(), gone(), text()]);
+        assert_eq!(together(&some), 2);
+        assert_eq!(together(&VecDeque::from([gone(), text()])), 1);
+        // Behind: everything.
+        let mut many: VecDeque<_> = (1..BEHIND).map(|_| gone()).collect();
+        assert_eq!(together(&many), 1);
+        many.extend([text(), gone()]);
+        assert_eq!(together(&many), BEHIND + 1);
     }
 }
