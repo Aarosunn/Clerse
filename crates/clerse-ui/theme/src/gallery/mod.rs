@@ -377,7 +377,7 @@ fn canvas_page() -> impl IntoElement {
                 tool_row_warned(
                     TYPE_TOOL_LINE,
                     Some(TEXT_HINT),
-                    ["Edit", "views/input.rs", "+2 \u{2212}4"],
+                    ["Edit", "views/input.rs", "", "+2 \u{2212}4"],
                     None,
                     ToolMark::Done,
                     Some(also_edited_line(TYPE_TOOL_LINE, "also edited in Per-tool timeouts").into_any_element()),
@@ -386,7 +386,7 @@ fn canvas_page() -> impl IntoElement {
                 tool_row_warned(
                     TYPE_TOOL_LINE,
                     Some(ACCENT_TEXT),
-                    ["Edited 2 files", "", "+24 \u{2212}8"],
+                    ["Edited 2 files", "", "+24 \u{2212}8", "3.1s"],
                     None,
                     ToolMark::Done,
                     Some(warn_mark(TYPE_TOOL_LINE).into_any_element()),
