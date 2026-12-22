@@ -24,7 +24,7 @@ use crate::execution::reply;
 use crate::execution::turn::add_own_turn;
 use crate::features::agents::TurnAgents;
 use crate::features::shells::{Busy, Running};
-use crate::features::{commands, usage};
+use crate::features::{commands, mode, usage};
 use clerse_protocol::{AgentStatus, NodeId, ProjectId};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -100,9 +100,17 @@ impl Pool {
         self.idle.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// [`Self::take`], first waiting for a turn that is just finishing with that session.
-    pub(crate) async fn take_wait(app: &App, tip: NodeId, wanted: &Setup) -> Option<Live> {
+    /// [`Self::take`] for a turn in `window`, first waiting for one that is just finishing with that
+    /// session. Another window than `tip`'s gets no process in which something runs: a Stop or a
+    /// failure there could end it, and it belongs to the window that started it.
+    pub(crate) async fn take_wait(
+        app: &App,
+        tip: NodeId,
+        window: NodeId,
+        wanted: &Setup,
+    ) -> Option<Live> {
         let pool = &app.live;
+        let own = mode::window_head(&app.store, tip).is_ok_and(|head| head == window);
         loop {
             let changed = pool.changed.notified();
             tokio::pin!(changed);
@@ -113,6 +121,9 @@ impl Pool {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .contains(&tip);
+            if !own && pool.is_busy(tip) {
+                return None;
+            }
             if let Some(w) = Self::take(app, tip, wanted).await {
                 return Some(w);
             }
@@ -188,6 +199,11 @@ impl Pool {
 
     fn is_retired(&self, id: u64) -> bool {
         self.idle().iter().any(|p| p.id == id && p.retired)
+    }
+
+    /// Something runs in the idle session that last produced `tip`.
+    fn is_busy(&self, tip: NodeId) -> bool {
+        self.idle().iter().any(|p| p.tip == tip && p.busy.is())
     }
 
     /// Something runs in the background of a process without a turn.
@@ -597,7 +613,7 @@ mod tests {
         let settling = Pool::settling(&app, 5);
         let waits = {
             let (app, auto) = (app.clone(), auto.clone());
-            tokio::spawn(async move { Pool::take_wait(&app, 5, &auto).await.is_some() })
+            tokio::spawn(async move { Pool::take_wait(&app, 5, 1, &auto).await.is_some() })
         };
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert!(!waits.is_finished());
@@ -609,10 +625,34 @@ mod tests {
         let settling = Pool::settling(&app, 6);
         let waits = {
             let app = app.clone();
-            tokio::spawn(async move { Pool::take_wait(&app, 6, &auto).await.is_none() })
+            tokio::spawn(async move { Pool::take_wait(&app, 6, 1, &auto).await.is_none() })
         };
         drop(settling);
         assert!(waits.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_process_that_runs_something_is_given_to_its_own_window_only() {
+        let (_dir, app) = app(&[]);
+        let project = app.store.add_project("/p", "p").unwrap().id;
+        let node = |parent, role| {
+            let done = clerse_protocol::NodeStatus::Done;
+            let node = (app.store).insert_node(project, parent, role, done, Default::default());
+            node.unwrap().id
+        };
+        let chat = node(None, clerse_protocol::Role::User);
+        let tip = node(Some(chat), clerse_protocol::Role::Assistant);
+        let branch = chat + 100;
+        let auto = setup(PermissionMode::Auto);
+        let script = parked(&app, tip, 1);
+        script.says.send(started("a")).unwrap();
+        until(|| app.live.any_busy()).await;
+        assert!((Pool::take_wait(&app, tip, branch, &auto).await).is_none());
+        assert!(script.open() && tips(&app) == [tip]);
+        assert!((Pool::take_wait(&app, tip, chat, &auto).await).is_some());
+
+        let _idle = parked(&app, tip, 1);
+        assert!((Pool::take_wait(&app, tip, branch, &auto).await).is_some());
     }
 
     fn started(task: &str) -> DriverEvent {

@@ -7,6 +7,7 @@ use crate::drivers::process::AbortOnDrop;
 use crate::drivers::{self, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::history::Replay;
+use crate::execution::reply;
 use crate::execution::turn::{Reuse, Turn, has_begun};
 use crate::features::agents::{self, TurnAgents};
 use crate::features::attachments::{base64_len, check_attachments};
@@ -1120,7 +1121,7 @@ async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut ru
             reason: Some(EndReason::Internal),
         },
     );
-    app.emit(project_id, Event::NodeUpdated { node: n });
+    reply::tell_late(&app, n);
 }
 
 pub(crate) fn setting_str(app: &App, key: &str) -> Option<String> {

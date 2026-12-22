@@ -4,7 +4,7 @@ use crate::harness::{
     Client, Env, command_gone, give_command, init_line, last_stdin, result_line, spawns,
     tool_result_line,
 };
-use clerse_protocol::{Event, Node, Shell, ShellStatus};
+use clerse_protocol::{Event, Node, NodeStatus, Shell, ShellStatus};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -264,6 +264,38 @@ async fn a_shell_goes_on_after_a_stop_while_the_reply_waits_for_an_answer() {
     end(&env, "b1", 0);
     becomes(&mut c, shell.id, ShellStatus::Done).await;
     assert_eq!(spawns(&env), 1, "{}", env.log());
+}
+
+/// A turn that fails ends its process: that must not be the one the chat's shell runs in.
+#[tokio::test]
+async fn a_branch_gets_a_process_of_its_own_while_the_chats_runs_a_shell() {
+    let fails = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../dev/fixtures/claude/api_error.ndjson"
+    );
+    let resumed = format!("FAKE_CLAUDE_RESUMED_FIXTURE='{fails}'");
+    let env = env(&["b1"], "api_error", &resumed).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start one").await;
+    let branch = json!({"project_id": pid, "parent_id": a1});
+    let branch = c.call("branch.create", branch).await["id"]
+        .as_i64()
+        .unwrap();
+    let started = c.start(branch, "try").await.unwrap();
+    let failed = started["assistant_node"]["id"].as_i64().unwrap();
+    c.finished(failed).await;
+    assert_eq!(node(&mut c, pid, failed).await.status, NodeStatus::Error);
+    assert_eq!(spawns(&env), 2, "{}", env.log());
+    let shell = shells(&mut c, a1).await.remove(0);
+    assert_eq!(shell.status, ShellStatus::Running);
+    end(&env, "b1", 0);
+    becomes(&mut c, shell.id, ShellStatus::Done).await;
+    // The chat itself goes on in its own process.
+    let started = c.start(a1, "go on").await.unwrap();
+    c.finished(started["assistant_node"]["id"].as_i64().unwrap())
+        .await;
+    assert_eq!(spawns(&env), 2, "{}", env.log());
 }
 
 #[tokio::test]

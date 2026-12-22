@@ -48,12 +48,6 @@ fn stop_pending(cancel: &Notify) -> bool {
     stop.poll(&mut cx).is_ready()
 }
 
-/// A stop that arrives after the turn's `result` (the loop is only waiting for the context answer)
-/// must not rewrite a finished, saved turn as cancelled; it still kills the process.
-fn cancel_cancels(finished: bool) -> bool {
-    !finished
-}
-
 /// The reply `n` has said or done something: the CLI has the message before it.
 pub(super) fn has_begun(n: &Node) -> bool {
     let c = &n.content;
@@ -66,15 +60,10 @@ pub(crate) fn add_own_turn(app: &App, node: NodeId, cost: Option<f64>) {
     let Some(cost) = cost.filter(|c| *c > 0.0) else {
         return;
     };
-    let patched = app.store.patch_node(node, |n| {
-        n.content.cost_usd = n.content.cost_usd.map(|c| c + cost);
-        Ok::<(), RpcError>(())
+    reply::change_late(app, node, |n| {
+        let all = n.content.cost_usd.as_mut();
+        all.map(|c| *c += cost).is_some()
     });
-    match patched {
-        Ok(Some(Ok(node))) => app.emit(node.project_id, Event::NodeUpdated { node }),
-        Ok(_) => {}
-        Err(e) => eprintln!("clerse-daemon: could not save node {node}: {e}"),
-    }
 }
 
 /// The idle session that wrote the reply a turn goes on from.
@@ -176,7 +165,7 @@ impl Turn {
             Some(tip) => {
                 let cancel = self.cancel.clone();
                 tokio::select! {
-                    s = pool::Pool::take_wait(&self.app, tip, &self.setup) => s,
+                    s = pool::Pool::take_wait(&self.app, tip, self.window_head, &self.setup) => s,
                     _ = cancel.notified() => {
                                         self.fail(EndReason::Cancelled, "cancelled".into());
                         return;
@@ -270,11 +259,9 @@ impl Turn {
             }
             tokio::select! {
                 biased;
-                // The first Stop is enough: more of them do not make the CLI faster.
-                _ = cancel.notified(), if stop_by.is_none() => {
-                    if !cancel_cancels(finished) {
-                        break Left::Spent;
-                    }
+                // The first Stop is enough: more of them do not make the CLI faster. Once the reply is
+                // over, one that is still stored was meant for it, and not for what runs on.
+                _ = cancel.notified(), if stop_by.is_none() && !finished => {
                     match session.interrupt() {
                         Stop::Asked(limit) => {
                             stop_by = Some(Instant::now() + limit);
@@ -384,7 +371,7 @@ impl Turn {
                 self.app.live.expire(id);
             }
         } else {
-            // An error result, a resume miss, a late Stop, or an agent, which gets no second message:
+            // An error result, a resume miss, or an agent, which gets no second message:
             // its process dies, and with it all that went on in it.
             let mut live = self.live(session);
             if self.spawned.is_some() {
@@ -833,17 +820,6 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn a_stop_that_lands_after_the_result_does_not_turn_a_done_turn_into_cancelled() {
-        // After `result` the loop keeps waiting for the context answer, so a
-        // `turn.cancel` that took the Notify just before its slot dropped is seen by the cancel arm.
-        assert!(cancel_cancels(false), "a stop before the result cancels");
-        assert!(
-            !cancel_cancels(true),
-            "a stop after the result is only a kill"
-        );
-    }
-
-    #[test]
     fn a_stop_asked_while_the_first_try_ended_skips_the_resume_retry() {
         // Hfix: "Deny and stop" (a withheld timeout) or the user's Stop can land after the first
         // try's loop ended on its resume miss, before the retry starts: its permit is waiting.
@@ -1153,15 +1129,19 @@ mod tests {
 
     fn asking_with(ask: DriverEvent) -> (script::ScriptSession, script::Script) {
         let (session, script) = script::session(1);
-        let call = ToolStart {
+        script.says.send(bash_call()).unwrap();
+        script.says.send(ask).unwrap();
+        (session, script)
+    }
+
+    /// The call that [`bash_ask`] is about.
+    fn bash_call() -> DriverEvent {
+        DriverEvent::ToolStart(ToolStart {
             id: "t1".into(),
             name: "Bash".into(),
             kind: ToolKind::Command,
             input: serde_json::json!({"command": "ls"}),
-        };
-        script.says.send(DriverEvent::ToolStart(call)).unwrap();
-        script.says.send(ask).unwrap();
-        (session, script)
+        })
     }
 
     #[tokio::test]
@@ -1454,6 +1434,65 @@ mod tests {
             assert_eq!(app.live.list().is_empty(), woken);
             assert_eq!(script.open(), !woken);
         }
+    }
+
+    /// The user presses Stop twice as the last words come: both reach a reply that is complete.
+    #[tokio::test]
+    async fn a_stop_that_lands_after_the_result_does_not_turn_a_done_turn_into_cancelled() {
+        for context_follows in [false, true] {
+            let (_dir, app, mut turn) = new_turn();
+            let (session, script) = script::session(1);
+            script.says.send(started("b1")).unwrap();
+            let cancel = turn.cancel.clone();
+            let script = stopped(&mut turn, session, script, async |cli| {
+                cancel.notify_one();
+                cli.says.send(completed(context_follows)).unwrap();
+                cli.says.send(DriverEvent::Context(None)).unwrap();
+            })
+            .await;
+            assert_eq!(turn.node.status, NodeStatus::Done);
+            assert_eq!(turn.node.content.end, Some(EndReason::Completed));
+            assert_eq!(app.live.list().len(), 1, "it can take the next message");
+            assert!(script.open(), "and what it runs goes on");
+            assert_eq!(app.shells.count(), 1);
+        }
+    }
+
+    /// The session of a deleted branch goes on while something runs in it, and can say what a turn of
+    /// its own has cost, or that it never heard a yes.
+    #[tokio::test]
+    async fn what_comes_late_for_a_deleted_reply_is_saved_and_brings_it_back_in_no_client() {
+        let (_dir, app, mut turn) = new_turn();
+        turn.handle(bash_call());
+        turn.handle(bash_ask());
+        turn.node.content.cost_usd = Some(1.0);
+        turn.save();
+        let (id, message) = (turn.node.id, turn.chat_root);
+        assert!(app.store.soft_delete_node(message).unwrap());
+        let mut events = app.events.subscribe();
+        let mut updated = || {
+            std::iter::from_fn(|| events.try_recv().ok())
+                .any(|(_, e)| matches!(&*e, Event::NodeUpdated { node } if node.id == id))
+        };
+        let no = PermUpdate {
+            tool_use_id: "t1".into(),
+            outcome: PermissionOutcome::Denied,
+            resolved_at: now_ms(),
+            message: None,
+        };
+        add_own_turn(&app, id, Some(0.5));
+        reply::answer_late(&app, id, &no);
+        assert!(!updated());
+        let c = app.store.get_node(id).unwrap().unwrap().content;
+        let outcome = c.tools[0].permission.as_ref().unwrap().outcome;
+        assert_eq!(
+            (c.cost_usd, outcome),
+            (Some(1.5), PermissionOutcome::Denied)
+        );
+
+        assert!(app.store.restore_node(message).unwrap());
+        add_own_turn(&app, id, Some(0.5));
+        assert!(updated());
     }
 
     #[tokio::test]
