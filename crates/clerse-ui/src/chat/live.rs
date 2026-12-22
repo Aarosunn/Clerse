@@ -46,10 +46,14 @@ pub struct Live {
     /// derive): its tip is what `chat.get_mode`, `chat.set_mode` and `chat.clear` name.
     pub daemon_window:
         std::collections::HashMap<crate::canvas::scene::WinId, crate::derive::DaemonWindow>,
-    /// The branches folded onto a message's switcher, and the message each version pill flips
-    /// where an item stands for it (from the last derive).
+    /// The docked branches, the messages whose counters each item carries, the docked branch a node
+    /// is in, and the nodes drawn nowhere (from the last derive).
     pub docks: Vec<crate::derive::Dock>,
-    pub attempt_node: std::collections::HashMap<(crate::canvas::scene::WinId, usize), NodeId>,
+    pub counters_of: std::collections::HashMap<(crate::canvas::scene::WinId, usize), Vec<NodeId>>,
+    pub folded: std::collections::HashMap<NodeId, crate::canvas::scene::WinId>,
+    pub hidden: std::collections::HashSet<NodeId>,
+    /// `Model::selected` at the last derive.
+    pub was_selected: Option<NodeId>,
     /// Scene derives so far (one per frame at most, however many events arrived).
     pub derives: u64,
     /// Time of the derive in the frame being built, for the frame stats.
@@ -70,10 +74,21 @@ pub struct Live {
 }
 
 impl Live {
+    /// The line window `win` goes on in (`DaemonWindow::line`): what its text box, model picks and
+    /// held messages are kept under.
+    pub fn line_in(&self, win: crate::canvas::scene::WinId) -> crate::canvas::scene::WinId {
+        self.daemon_window.get(&win).map_or(win, |w| w.line)
+    }
+
+    /// The window that shows line `line`.
+    pub fn win_of_line(&self, line: crate::canvas::scene::WinId) -> crate::canvas::scene::WinId {
+        (self.win_of_node.get(&(line as NodeId))).map_or(line, |&w| w)
+    }
+
     /// The `/clear` epoch thread window `win` is in.
     pub fn epoch(&self, win: crate::canvas::scene::WinId) -> u32 {
         (self.daemon_window.get(&win))
-            .and_then(|w| self.model.index_of(w.head))
+            .and_then(|w| self.model.index_of(w.own_head))
             .and_then(|i| self.model.nodes[i].content.window_session_epoch)
             .unwrap_or(0)
     }
@@ -97,7 +112,10 @@ impl Live {
             title_key: Default::default(),
             daemon_window: Default::default(),
             docks: vec![],
-            attempt_node: Default::default(),
+            counters_of: Default::default(),
+            folded: Default::default(),
+            hidden: Default::default(),
+            was_selected: None,
             derives: 0,
             derive_ms: None,
             follow: Default::default(),
@@ -174,11 +192,11 @@ impl Live {
                     } = ev
                         && let Some(n) = context_tokens(usage)
                     {
-                        // Keyed by the thread's head node (WinId = head NodeId).
+                        // Keyed by the head of the line (WinId = head NodeId).
                         let head = self
                             .win_of_node
                             .get(&node_id)
-                            .map_or(node_id, |&w| w as NodeId);
+                            .map_or(node_id, |&w| self.line_in(w) as NodeId);
                         self.ui.context_tokens.insert(head, n);
                     }
                     let fetch = match &ev {

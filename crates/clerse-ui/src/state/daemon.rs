@@ -93,11 +93,6 @@ impl Model {
         Some(self.turns_out.remove(i))
     }
 
-    /// A `turn.send` / `turn.resend` written and not answered yet goes from a node `hit` takes.
-    pub(crate) fn turn_out_from(&self, hit: impl Fn(NodeId) -> bool) -> bool {
-        self.turns_out.iter().any(|o| hit(o.from))
-    }
-
     /// The connection wrote a call as request `req`: the undo entry its `token` carries is
     /// answered by that id ([`Model::on_answer`]), whatever other call equals it.
     pub fn on_sent(&mut self, req: u64, token: Option<Token>) {
@@ -627,9 +622,14 @@ impl Model {
                 }
                 calls
             }
-            Call::BranchDock { .. } => {
+            Call::BranchDock { docked, .. } => {
                 if let Some(node) = parse::<Node>(value) {
+                    let id = node.id;
                     self.upsert(node);
+                    // Its window is back: the user is in it.
+                    if !docked && Some(id) != self.selected {
+                        self.select(self.own_line(id).map(|l| l.tip));
+                    }
                 }
                 vec![]
             }
@@ -642,10 +642,10 @@ impl Model {
                     self.set_standing(id);
                     // The daemon takes no send from the attempt that left: go on at the end of
                     // the line that is back.
-                    if let Some(s) = self.live_selected()
-                        && self.same_window(s, id)
-                    {
-                        self.select(self.line_of(id).map(|l| l.tip));
+                    let line = self.own_line(id);
+                    let at = self.live_selected().and_then(|s| self.own_line(s));
+                    if at.map(|l| l.head) == line.map(|l| l.head) {
+                        self.select(line.map(|l| l.tip));
                     }
                 }
                 vec![]

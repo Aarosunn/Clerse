@@ -606,11 +606,13 @@ impl From<std::sync::Arc<[Block]>> for Blocks {
 /// One entry in a thread.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
-    /// A message from the user. `attempts`: the `‹ n/N ›` pill beside it when branches are folded
-    /// onto it (ADR 0024; this is the version shown), `None` without one.
+    /// A message from the user. `attempts`: the `‹ n/N ›` counters beside it when branches are
+    /// docked on it (ADR 0024; this is the version shown), outer first. `unsent`: the text of a
+    /// branch that has no message yet, shown in place.
     User {
         blocks: Blocks,
-        attempts: Option<clerse_theme::components::Attempts>,
+        attempts: Vec<clerse_theme::components::Attempts>,
+        unsent: bool,
     },
     /// A reply from Claude, with margin icons for its attachments.
     Assistant {
@@ -695,7 +697,8 @@ impl Item {
     pub fn user(blocks: impl Into<Blocks>) -> Item {
         Item::User {
             blocks: blocks.into(),
-            attempts: None,
+            attempts: vec![],
+            unsent: false,
         }
     }
 }

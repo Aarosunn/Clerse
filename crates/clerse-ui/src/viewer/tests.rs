@@ -1089,3 +1089,26 @@ fn linked_views_count_about_a_token_per_four_characters() {
     add(8, "abcd", None);
     assert_eq!(linked_tokens(&m, 1), [("t".to_string(), 2 + 12)]);
 }
+
+/// The reply that made a card is in a deleted branch, so not loaded: the daemon sends its tool call
+/// with the View, and the card shows the same as before.
+#[test]
+fn a_card_keeps_its_content_when_its_branch_is_deleted() {
+    let mut m = model();
+    m.nodes[1].content.tools = vec![ToolCall {
+        id: "a".into(),
+        name: "Edit".into(),
+        kind: clerse_protocol::ToolKind::Edit,
+        input: json!({"file_path": "/w/a.rs", "old_string": "1", "new_string": "2"}),
+        result: Some("a result".into()),
+        ..Default::default()
+    }];
+    let mut v = view_of(5, item_for_tool(&m.nodes[1], 0).unwrap());
+    let cache = ImageCache::default();
+    let (before, tokens) = (view_window(&m, &v, &cache), view_tokens(&m, &v));
+    v.call = Some(m.nodes[1].content.tools[0].clone());
+    m.apply(Event::NodeDeleted { node_id: 2 });
+    assert!(tool_of(&m, &v.item).is_none());
+    assert_eq!(view_window(&m, &v, &cache), before);
+    assert_eq!(view_tokens(&m, &v), tokens);
+}

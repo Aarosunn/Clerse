@@ -1,7 +1,5 @@
 //! Chats on the canvas: a chat window's x closes the chat (off the canvas,
-//! kept in the Hub), a branch window's bin deletes the branch. No confirm: `u` takes either back
-//! (the model records them, `Model::close_chat` / `delete_branch`). Impls on the
-//! workbench.
+//! kept in the Hub). No confirm: `u` takes it back (`Model::close_chat`). Impls on the workbench.
 
 use clerse_protocol::NodeId;
 use gpui::{Context, Window};
@@ -21,24 +19,21 @@ impl Workbench {
         crate::btw::root_of(&l.model.nodes, win as NodeId) as WinId
     }
 
-    /// The x / bin of thread window `id` (its head node).
+    /// The x of chat window `id` (its root node). A branch has none: it is minimised.
     pub(crate) fn close_window(&mut self, id: WinId, window: &mut Window, cx: &mut Context<Self>) {
         self.with_live(window, cx, |l| {
             let m = &mut l.model;
             let node = id as NodeId;
-            let is_chat = m.nodes.iter().any(|n| n.id == node && n.is_chat());
-            let calls = if is_chat {
-                // The selection moves to the chat before it, so something stays selected.
-                if m.selected.map(|n| crate::btw::root_of(&m.nodes, n)) == Some(node)
-                    && m.chat_roots().len() > 1
-                {
-                    m.cycle_chat(-1);
-                }
-                m.close_chat(node)
-            } else {
-                // `node_deleted` moves a selection inside the branch to its parent.
-                m.delete_branch(node)
-            };
+            if !m.nodes.iter().any(|n| n.id == node && n.is_chat()) {
+                return;
+            }
+            // The selection moves to the chat before it, so something stays selected.
+            if m.selected.map(|n| crate::btw::root_of(&m.nodes, n)) == Some(node)
+                && m.chat_roots().len() > 1
+            {
+                m.cycle_chat(-1);
+            }
+            let calls = m.close_chat(node);
             l.send_all(calls);
             l.dirty = true;
         });

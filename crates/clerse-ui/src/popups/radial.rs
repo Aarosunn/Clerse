@@ -306,7 +306,7 @@ impl Workbench {
                     self.radial.kids.remove(&win);
                 }
             }
-            Local::Title { .. } | Local::ChatTab { .. } => {
+            Local::Title { .. } => {
                 if let Some(l) = self.live_mut() {
                     l.ui.apply_name(step);
                     l.dirty = true;

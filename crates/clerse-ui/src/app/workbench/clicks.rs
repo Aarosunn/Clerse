@@ -497,9 +497,9 @@ impl Workbench {
             WinEvent::ReplyEdit(id, i) => self.edit_reply(id, i, window, cx),
             WinEvent::ReplyToggleOriginal(id, i) => self.toggle_reply_original(id, i, cx),
             WinEvent::EditEnd(_, end) => self.finish_msg_edit(end, window, cx),
-            WinEvent::Attempt(id, i, hit) => self.step_version(id, i, hit, cx),
+            WinEvent::Attempt(id, i, k, hit) => self.step_version(id, i, k, hit, cx),
             WinEvent::BranchPoint(id) => self.jump_to_branch_point(id, window, cx),
-            WinEvent::VersionGrab(id, i, at) => self.grab_count(id, i, at, cx),
+            WinEvent::VersionGrab(id, i, k, at) => self.grab_count(id, i, k, at, cx),
             WinEvent::MessageGrab(id, i, at) => self.grab_message(id, i, at, cx),
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
             WinEvent::Grab(id, at, n) => {
@@ -730,7 +730,8 @@ impl Workbench {
         let Some(node) = at.copied() else {
             return;
         };
-        let options = self.controls.options(win);
+        let line = self.live_ref().map_or(win, |l| l.line_in(win));
+        let options = self.controls.options(line);
         self.with_live(window, cx, |l| {
             l.model.turn_options = options;
             let calls = l.model.answer_question(node, k);

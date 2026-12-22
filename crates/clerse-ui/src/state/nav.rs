@@ -94,24 +94,38 @@ impl Model {
         }
     }
 
-    /// The line of the window that message `id` is in; of an attempt that was replaced, the line
-    /// that shows its message. `None`: not loaded.
+    /// The line a message typed at `id` goes on: its window's, which is a docked branch's where one
+    /// stands in place; of an attempt that was replaced, the line that shows its message. `None`:
+    /// not loaded.
     // ponytail: builds every thread of the project, O(nodes). Asked when something is sent, starts
     // or is taken back, never per frame.
     pub(crate) fn line_of(&self, id: NodeId) -> Option<Line> {
+        self.line(id, true)
+    }
+
+    /// The line message `id` itself is on, shown or behind a counter.
+    pub(super) fn own_line(&self, id: NodeId) -> Option<Line> {
+        self.line(id, false)
+    }
+
+    fn line(&self, id: NodeId, shown: bool) -> Option<Line> {
         let map = crate::derive::thread_map(&self.nodes);
         let id = map.stand_in.get(&id).copied().unwrap_or(id);
         let at = self.index_of(id)?;
-        let t = map.list.iter().find(|t| t.nodes.contains(&at))?;
+        let own = map.list.iter().find(|t| t.nodes.contains(&at))?;
+        let goes_on = (self.in_place.get(&own.head).filter(|_| shown))
+            .and_then(|h| map.list.iter().find(|t| t.head == *h));
+        let t = goes_on.unwrap_or(own);
         Some(Line {
             head: t.head,
             tip: self.nodes[*t.nodes.last()?].id,
         })
     }
 
+    /// What is typed at `a` goes on the line `b` is on.
     pub(super) fn same_window(&self, a: NodeId, b: NodeId) -> bool {
-        let head = |n| self.line_of(n).map(|l| l.head);
-        head(a).is_some_and(|h| head(b) == Some(h))
+        let to = self.line_of(a).map(|l| l.head);
+        to.is_some() && to == self.own_line(b).map(|l| l.head)
     }
 
     /// Leaving the composer: drop what it was armed for. A description loaded by `E` is cleared

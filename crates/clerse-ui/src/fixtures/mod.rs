@@ -119,9 +119,9 @@ pub const DEV: [&str; 45] = [
     "canvas-description",
     // C24b: canvas-1's chat with three subagents (running, done, failed), the running one's tab open.
     "canvas-agents",
-    // C18: canvas-1's chat whose last message has 3 attempts, the 2nd shown (it ran tools).
+    // M20: canvas-1's chat with a branch shown in place that has no message yet.
     "canvas-attempts",
-    // M20: the same chat with its 2nd version a docked branch (green branch icon on the pill).
+    // M20: the same branch with a message, and a branch of its own there: two counters.
     "canvas-docked",
     // L3b: hidden reply (M25), edited reply (M26), denied-with-reply + question answer (M37/M38),
     // and permission card with the inline reason box open (M36).
@@ -690,7 +690,8 @@ fn canvas_l3b() -> Scene {
                     false,
                 )
                 .into(),
-                attempts: None,
+                attempts: vec![],
+                unsent: false,
             },
             Item::Assistant {
                 blocks: crate::markdown::parse("This reply is collapsed to a 2 px line.", false)
@@ -701,7 +702,8 @@ fn canvas_l3b() -> Scene {
             },
             Item::User {
                 blocks: crate::markdown::parse("Summarize the fix in one sentence.", false).into(),
-                attempts: None,
+                attempts: vec![],
+                unsent: false,
             },
             Item::Assistant {
                 blocks: crate::markdown::parse(
@@ -759,9 +761,23 @@ fn canvas_l3b() -> Scene {
     s
 }
 
-/// C18: the main chat of canvas-1 whose last message was retried twice; the 2nd of its 3 attempts
-/// is shown, and its answer ran tools (the pill carries "ran tools").
+/// M20: the main chat of canvas-1 with the first of the two branches at its last message shown in
+/// place. `docked`: with a branch of its own there, so two counters; else nothing sent in it yet.
 fn canvas_attempts(docked: bool) -> Scene {
+    let counter = |index, names: &[&'static str]| clerse_theme::components::Attempts {
+        index,
+        count: names.len() + 1,
+        names: names.iter().map(|&n| n.into()).collect(),
+    };
+    let outer = counter(
+        1,
+        &["Try a table keyed by tool", "Read it from the environment"],
+    );
+    let counters = if docked {
+        vec![outer, counter(0, &["Only for Bash"])]
+    } else {
+        vec![outer]
+    };
     let mut scene = canvas_1();
     scene.links.clear();
     scene.minimap = false;
@@ -778,16 +794,8 @@ fn canvas_attempts(docked: bool) -> Scene {
                 Item::User {
                     blocks: paragraph(vec![s("Should Bash get a different timeout from Edit?")])
                         .into(),
-                    attempts: Some(clerse_theme::components::Attempts {
-                        index: 1,
-                        count: 3,
-                        ran_tools: true,
-                        branch: docked,
-                        names: vec![
-                            "Try a table keyed by tool".into(),
-                            "Read it from the environment".into(),
-                        ],
-                    }),
+                    attempts: counters.clone(),
+                    unsent: !docked,
                 },
                 asst(
                     vec![s("Probably: I checked how long each tool usually takes")],

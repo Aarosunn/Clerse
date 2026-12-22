@@ -1,7 +1,7 @@
 //! C18: retry / edit / branch / copy under a message of yours, and its `‹ n/N ›` pill (ADR 0024).
 //! Retry and a saved edit are `turn.resend` of the message, which replaces the turn (the daemon
 //! keeps the old one); branch is `branch.create` beside it; the pill flips between the chat's own
-//! line and the branches folded onto the message (UI state, `UiState::flip_version`).
+//! line and the branches docked on the message (UI state, `UiState::flip_version`).
 
 use super::*;
 use crate::chat::note_editor::{NoteEditor, NoteEvent};
@@ -123,7 +123,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let options = self.controls.options(win);
+        let line = self.live_ref().map_or(win, |l| l.line_in(win));
+        let options = self.controls.options(line);
+        // It opens where branches do, not where one that never came was let go.
+        self.arriving = None;
         self.with_live(window, cx, |l| {
             if let Some(&node) = l.node_of_item.get(&(win, item)) {
                 let calls = l.model.branch_beside(node, options);
@@ -298,51 +301,41 @@ impl Workbench {
             .is_some_and(|e| e.editor.read(cx).focus.is_focused(window))
     }
 
-    /// An arrow of the pill under message `item` of `win`: show the version beside the shown one,
-    /// unless that window's turn runs (then the status line says to wait). When the window is the
-    /// selected one, its selection moves to the newly shown chain's tip, so the next prompt
-    /// continues the version on screen.
+    /// An arrow of counter `k` beside message `item` of `win`: show the version beside the shown one,
+    /// unless that window's turn runs (then the status line says to wait). In the selected window
+    /// the selection goes to the end of what is shown now; the text box is that line's.
     pub(crate) fn step_version(
         &mut self,
         win: WinId,
         item: usize,
+        k: usize,
         hit: AttemptsHit,
         cx: &mut Context<Self>,
     ) {
-        let running = self
-            .scene
-            .windows
-            .iter()
-            .find(|w| w.id == win)
-            .is_some_and(|w| w.turn_time.is_some());
+        let running = self.running_reply(win).is_some();
         let selected = self.scene.selected == Some(win);
-        if hit == AttemptsHit::Open {
-            return self.pull_version(win, item, cx);
-        }
         let Source::Live(l) = &mut self.source else {
             return;
         };
-        let Some(&user) = (l.attempt_node.get(&(win, item))).or(l.node_of_item.get(&(win, item)))
-        else {
+        let Some(&on) = l.counters_of.get(&(win, item)).and_then(|c| c.get(k)) else {
             return;
         };
-        let docks = l.docks.clone();
-        let flipped = match l
-            .ui
-            .flip_version(&l.model.nodes, user, hit, running, &docks)
-        {
+        let flipped = l.ui.flip_version(on, hit, running, &l.docks);
+        l.model.status = match flipped {
             Ok(None) => return,
-            Ok(Some(said)) => {
-                l.model.status = said;
-                true
-            }
-            Err(refused) => {
-                l.model.status = refused.into();
-                false
+            Err(refused) => refused.into(),
+            Ok(Some(None)) => "the chat's own line".into(),
+            Ok(Some(Some(head))) => {
+                if let Some(text) = self.drafts.get(&(head as WinId)) {
+                    l.ui.unsent.insert(head, text.trim().into());
+                }
+                let n = l.model.nodes.iter().find(|n| n.id == head);
+                let name = n.map(crate::derive::branch_name).unwrap_or_default();
+                format!("the branch \u{201c}{name}\u{201d}: what you type goes to it")
             }
         };
         l.dirty = true;
-        if flipped && selected {
+        if flipped.is_ok() && selected {
             self.refresh(cx);
             self.click_window(win, None, cx);
         }

@@ -1681,14 +1681,23 @@ fn a_failed_edit_says_so_on_its_row_and_in_its_window_and_nothing_opens_by_itsel
     );
 }
 
+fn m_title(m: &mut Model, id: NodeId, title: &str, tab_named: bool) {
+    let n = m.nodes.iter_mut().find(|n| n.id == id).unwrap();
+    n.content.title = Some(title.into());
+    n.content.tab_named = tab_named;
+}
+
 #[test]
 fn a_renamed_branch_shows_everywhere_and_a_root_chat_renames_through_the_daemon() {
     use clerse_ui::derive::TitleKey;
     let mut nodes = chain();
     nodes.extend([u(5, Some(2)), a(6, 5), u(7, None), a(8, 7)]);
-    let m = model(nodes);
-    let mut ui = UiState::default();
-    ui.titles.insert(TitleKey::Branch(5), "Per tool".into());
+    let mut m = model(nodes);
+    let ui = UiState::default();
+    // The daemon's own title is not the user's: the tab keeps its word.
+    m_title(&mut m, 5, "Per tool", false);
+    assert_eq!(win(&run(&m, &ui), 5).title, "Branch");
+    m_title(&mut m, 5, "Per tool", true);
     let d = run(&m, &ui);
     let w = win(&d, 5);
     assert_eq!(w.title, "Per tool");
@@ -1877,7 +1886,7 @@ fn pill(d: &Derived, win: WinId, node: NodeId) -> Option<clerse_theme::component
         .unwrap()
         .0;
     match &items(d, win)[i] {
-        Item::User { attempts, .. } => attempts.clone(),
+        Item::User { attempts, .. } => attempts.first().cloned(),
         other => panic!("{other:?}"),
     }
 }

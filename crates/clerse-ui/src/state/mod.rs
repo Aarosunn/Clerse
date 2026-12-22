@@ -361,6 +361,9 @@ pub struct Model {
     /// Editing a sent user message: the next send is `turn.resend` of it, not a continuation.
     /// Dropped when the editor closes (back to Normal).
     pub resend: Option<NodeId>,
+    /// Lines (by their window ids) that go on in a docked branch shown in place, and which: what is
+    /// typed at a message of theirs goes to its end (`Derived::in_place`, from the last derive).
+    pub in_place: HashMap<NodeId, NodeId>,
     /// Each `turn.send` / `turn.resend` written to the daemon and not answered yet: the turn has no
     /// node of its own to see until the answer comes.
     turns_out: Vec<TurnOut>,
@@ -508,6 +511,7 @@ impl Model {
             daemon_paths,
             error_status: None,
             status_node: None,
+            in_place: HashMap::new(),
             turns_out: Vec::new(),
             menu: MenuState::default(),
             prefs: None,
@@ -792,9 +796,6 @@ pub use answer::{Left, leaves_question};
 /// Claude's plan tools: the daemon builds the plan from them; the plan card stands
 /// in for their tool lines.
 pub use clerse_protocol::is_task_tool;
-
-/// Status when a branch is closed while a turn in it runs (`Model::delete_branch`).
-pub const BRANCH_STILL_RUNNING: &str = "Stop the branch's running turn first, then close it";
 
 /// `text` on one line, at most `max` characters, "…" when cut.
 fn one_line(text: &str, max: usize) -> String {

@@ -232,7 +232,7 @@ impl Model {
         }]
     }
 
-    fn is_sent_message(&self, id: NodeId) -> bool {
+    pub(crate) fn is_sent_message(&self, id: NodeId) -> bool {
         (self.nodes.iter())
             .any(|n| n.id == id && n.role == Role::User && n.status != NodeStatus::Draft)
     }

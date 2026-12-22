@@ -225,81 +225,24 @@ fn equal_calls_from_two_surfaces_settle_by_request_id() {
     assert_eq!(m.undo().len(), 1, "the canvas's close went through");
 }
 
-/// R-F3: the daemon refuses `node.delete` while a turn under the node runs, and one refused
-/// delete drops the branch's whole undo entry. So the close is refused here, before anything is
-/// sent, while a turn under any attempt of the branch's first message runs (an approval it waits
-/// for included: the turn is still streaming).
-#[test]
-fn a_branch_with_a_running_turn_under_any_attempt_is_not_closed() {
-    let mut m = model();
-    let mut retry = node(5, Some(2), Role::User);
-    retry.content.resend_of = Some(3);
-    let mut deep = node(8, Some(7), Role::Assistant);
-    deep.status = NodeStatus::Streaming;
-    let mut nodes = m.nodes.clone();
-    nodes.extend([
-        retry,
-        node(6, Some(5), Role::Assistant),
-        node(7, Some(6), Role::User),
-        deep,
-    ]);
-    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
-    assert!(m.delete_branch(3).is_empty());
-    assert_eq!(m.status, BRANCH_STILL_RUNNING);
-    assert!(m.undo().is_empty(), "nothing to undo");
-    // Once the turn ends, the close goes through.
-    let mut done = m.nodes.clone();
-    done.iter_mut().for_each(|n| n.status = NodeStatus::Done);
-    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(done)));
-    assert_eq!(m.delete_branch(3), vec![Call::NodeDelete { node_id: 3 }]);
-}
-
-/// R-F4: a retry or a message for the branch written but not answered yet has no node to see,
-/// and the daemon would refuse the delete under it the same way: the close is refused until the
-/// daemon answers (or the call fails), then it goes through.
-#[test]
-fn a_branch_is_not_closed_while_a_turn_for_it_is_on_its_way() {
-    let mut m = model();
-    let retry = Call::TurnResend {
-        node_id: 3,
-        prompt: None,
-    };
-    let t = m.batch_tokens(std::slice::from_ref(&retry));
-    m.on_sent(1, t[0]);
-    assert!(m.delete_branch(3).is_empty(), "the retry is on its way");
-    assert_eq!(m.status, BRANCH_STILL_RUNNING);
-    m.on_answer(1, &retry, Err(rpc(ErrorCode::Busy)));
-    assert_eq!(m.delete_branch(3), vec![Call::NodeDelete { node_id: 3 }]);
-    // A message under the branch's first one, lost with the socket: no longer on its way.
-    m.undo();
-    let send = Call::TurnSend {
-        node_id: 3,
-        prompt: "go on".into(),
+/// Branch 3 of the model was made just now: that is the newest undo step.
+fn branch_3_made(m: &mut Model) {
+    let made = Call::BranchCreate {
+        project_id: 1,
+        parent_id: Some(2),
+        message_id: None,
         options: Default::default(),
-        attachments: vec![],
     };
-    m.batch_tokens(std::slice::from_ref(&send));
-    m.on_sent(2, None);
-    assert!(m.delete_branch(3).is_empty(), "the message is on its way");
-    m.on_lost(2, &send);
-    assert!(!m.delete_branch(3).is_empty());
-    // A message outside the branch (from the chat's first message) does not hold it.
-    m.undo();
-    let other = Call::TurnSend {
-        node_id: 1,
-        prompt: "elsewhere".into(),
-        options: Default::default(),
-        attachments: vec![],
-    };
-    m.batch_tokens(std::slice::from_ref(&other));
-    assert!(!m.delete_branch(3).is_empty());
+    let mut head = m.nodes.iter().find(|n| n.id == 3).unwrap().clone();
+    head.content.branch_head = true;
+    m.on_response(&made, Ok(json!(head)));
 }
 
 #[test]
 fn deletes_and_close_are_undone_and_redone_with_their_calls() {
     let mut m = model();
     m.upsert(node(20, None, Role::User));
-    assert_eq!(m.delete_branch(3), vec![Call::NodeDelete { node_id: 3 }]);
+    branch_3_made(&mut m);
     assert_eq!(m.delete_aside(8), vec![Call::AsideDelete { aside_id: 8 }]);
     assert_eq!(
         m.close_chat(1),
@@ -323,7 +266,7 @@ fn deletes_and_close_are_undone_and_redone_with_their_calls() {
         &Call::AsideDelete { aside_id: 8 },
         Err(rpc(ErrorCode::NotFound)),
     );
-    assert_eq!(m.undo(), vec![Call::NodeRestore { node_id: 3 }]);
+    assert_eq!(m.undo(), vec![Call::NodeDelete { node_id: 3 }]);
     assert_eq!(m.undo(), vec![]);
     assert_eq!(m.status, "nothing to undo");
     // The Hub has its own stack.
@@ -825,14 +768,14 @@ fn a_deleted_btw_branch_is_made_again_not_jumped_to() {
 #[test]
 fn u_and_ctrl_r_undo_and_redo_and_a_toggles_the_collection() {
     let mut m = model();
-    m.delete_branch(3);
+    branch_3_made(&mut m);
     assert_eq!(
-        press(&mut m, &["u"]),
-        vec![Call::NodeRestore { node_id: 3 }]
+        press(&mut m, &["escape", "u"]),
+        vec![Call::NodeDelete { node_id: 3 }]
     );
     assert_eq!(
         press(&mut m, &["ctrl-r"]),
-        vec![Call::NodeDelete { node_id: 3 }]
+        vec![Call::NodeRestore { node_id: 3 }]
     );
     press(&mut m, &["a"]);
     assert!(m.views_open());
@@ -1091,45 +1034,48 @@ fn hiding_children_offline_is_undone_and_redone() {
     assert_eq!(m.undo().len(), 1, "the close is still there to undo");
 }
 
-/// A chat's name is the daemon's: the Chat tab follows a rename, its undo and its redo once each is
-/// answered. Offline none of it happens, and a refused one leaves the tab as it was.
+/// A name is the daemon's, and so is whether the tab shows it: undo puts both back in one call.
+/// Offline none of it happens, and a refused one is no undo step.
 #[test]
 fn a_chat_is_named_and_unnamed_only_with_the_daemon() {
     let mut m = model();
-    let tab = crate::undo::Local::ChatTab {
-        root: 1,
-        from: None,
-        to: Some(0),
+    let name = |t: &str, tab_named| Call::ChatUpdate {
+        node_id: 1,
+        title: Some(t.into()),
+        tab_named,
+        description: None,
+        by: clerse_protocol::Author::Owner,
+        collection: None,
+        state: None,
     };
-    let named = m.name_chat("rename", 1, "A".into(), tab.clone());
-    let t = m.batch_tokens(&named);
-    m.on_sent(1, t[0]);
-    assert_eq!(m.local_steps, vec![], "not answered yet");
-    m.on_answer(1, &named[0], Ok(json!(null)));
-    assert_eq!(std::mem::take(&mut m.local_steps), vec![tab.clone()]);
+    let i = m.index_of(1).unwrap();
+    m.nodes[i].content.title = Some("Auto".into());
+    let named = m.name_thread("rename", 1, "A".into(), Some(true));
+    assert_eq!(named, [name("A", Some(true))]);
+    m.on_response(&named[0], Ok(json!(null)));
     m.on_disconnected("gone");
-    assert_eq!(m.name_chat("rename", 1, "B".into(), tab.clone()), vec![]);
+    assert_eq!(m.name_thread("rename", 1, "B".into(), Some(true)), vec![]);
     assert_eq!(m.undo(), vec![]);
-    assert_eq!(m.local_steps, vec![], "the tab keeps the name");
     m.on_connected();
     let undo = m.undo();
-    assert_eq!((undo.len(), m.local_steps.len()), (1, 0));
+    assert_eq!(undo, [name("Auto", Some(false))]);
     m.on_response(&undo[0], Ok(json!(null)));
-    assert_eq!(std::mem::take(&mut m.local_steps), vec![tab.reversed()]);
     let redo = m.redo();
+    assert_eq!(redo, [name("A", Some(true))]);
     m.on_response(&redo[0], Ok(json!(null)));
-    assert_eq!(std::mem::take(&mut m.local_steps), vec![tab.clone()]);
-    let refused = || {
-        Err(RpcError {
-            code: ErrorCode::Internal,
-            message: "no".into(),
-        })
+    // Named elsewhere, the tab stays as it is.
+    let named = m.name_thread("rename", 1, "C".into(), None);
+    assert_eq!(named, [name("C", None)]);
+    let no = RpcError {
+        code: ErrorCode::Internal,
+        message: "no".into(),
     };
-    let undo = m.undo();
-    m.on_response(&undo[0], refused());
-    let named = m.name_chat("rename", 1, "C".into(), tab);
-    m.on_response(&named[0], refused());
-    assert_eq!(m.local_steps, vec![], "refused");
+    m.on_response(&named[0], Err(no));
+    assert_eq!(
+        m.undo(),
+        [name("Auto", Some(false))],
+        "the refused one is gone"
+    );
 }
 
 /// R-A9: `u` on a canvas move before the reopened workspace's layout has loaded changes

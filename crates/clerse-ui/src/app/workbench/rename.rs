@@ -157,7 +157,7 @@ impl Workbench {
         let Some(f) = &self.renaming else {
             return;
         };
-        let own = matches!(f.key, TitleKey::Branch(_) | TitleKey::File(_));
+        let own = matches!(f.key, TitleKey::File(_));
         let new = f.r.clone().finish(typed.as_deref()).is_some();
         if new
             && !own
@@ -200,7 +200,8 @@ impl Workbench {
                     l.send_all(calls);
                 }
                 TitleKey::Chat(root) => name_chat(l, root, f.at, clean(&t)),
-                TitleKey::Branch(_) | TitleKey::File(_) => name_window(l, key, clean(&t)),
+                TitleKey::Branch(head) => name_branch(l, head, clean(&t)),
+                TitleKey::File(_) => name_file(l, key, clean(&t)),
             }
             l.dirty = true;
         }
@@ -230,35 +231,47 @@ fn clean(name: &str) -> String {
 
 /// Chat `root` is `name` from now on: its section, the crumb and the chat list show it (the title
 /// is the daemon's and comes back as `node_updated`). Named in its Chat tab (`at`), the tab
-/// stops saying "Chat" and follows, once the daemon has the name. One undo step for both.
+/// stops saying "Chat" and follows. One undo step for both.
 fn name_chat(l: &mut Live, root: NodeId, at: FieldAt, name: String) {
-    let from = l.ui.named_tabs.get(&root).copied();
-    let (what, to) = match at {
-        FieldAt::Window => ("chat", Some(l.epoch(root as WinId))),
-        FieldAt::Section(_) | FieldAt::Crumb => ("section", from),
+    let (what, tab) = match at {
+        FieldAt::Window => ("chat", Some(true)),
+        FieldAt::Section(_) | FieldAt::Crumb => ("section", None),
     };
-    let tab = Local::ChatTab { root, from, to };
     let label = format!("rename {what} to {name}");
     let said = format!("renamed to {name}: the section and its chat share the name (u undoes)");
-    let calls = (l.model).name_chat(&label, root, name, tab);
+    send_name(l, root, label, said, name, tab);
+}
+
+/// Branch `head` is `name` from now on, and its tab says so.
+fn name_branch(l: &mut Live, head: NodeId, name: String) {
+    let label = format!("rename branch to {name}");
+    let said = format!("branch renamed to {name} (u undoes)");
+    send_name(l, head, label, said, name, Some(true));
+}
+
+fn send_name(
+    l: &mut Live,
+    head: NodeId,
+    label: String,
+    said: String,
+    name: String,
+    tab: Option<bool>,
+) {
+    let calls = l.model.name_thread(&label, head, name, tab);
     if !calls.is_empty() {
         l.model.status = said;
         l.send_all(calls);
     }
 }
 
-/// A branch or a pinned file is `name` from now on: the UI's own, in one undo step.
-fn name_window(l: &mut Live, key: TitleKey, name: String) {
-    let what = match key {
-        TitleKey::Branch(_) => "branch",
-        _ => "file",
-    };
+/// A pinned file is `name` from now on: the UI's own, in one undo step.
+fn name_file(l: &mut Live, key: TitleKey, name: String) {
     let step = Local::Title {
         from: l.ui.titles.get(&key).cloned(),
         to: Some(name.clone()),
         key,
     };
-    (l.model).act_local(&format!("rename {what} to {name}"), step.clone());
+    (l.model).act_local(&format!("rename file to {name}"), step.clone());
     l.ui.apply_name(step);
-    l.model.status = format!("{what} renamed to {name} (u undoes)");
+    l.model.status = format!("file renamed to {name} (u undoes)");
 }
