@@ -499,7 +499,8 @@ impl Turn {
             self.early.insert(tid.clone(), (now_ms(), None));
         }
         let agent = (self.agents).asking(a.tool_id.as_deref(), a.agent.as_deref());
-        let ask = permissions::Ask::new(a, self.setup.cli.driver, self.mode, agent);
+        let driver = self.setup.cli.driver;
+        let ask = permissions::Ask::new(a, driver, self.mode, agent, &self.setup.cwd);
         self.asks.ask(self.project_id, self.node.id, ask);
     }
 
