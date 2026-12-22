@@ -107,7 +107,8 @@ fn the_permissions_page_is_the_timeout_its_choice_the_model_and_the_rules() {
             ),
             (
                 "Deny and stop".into(),
-                "The turn stops until you're back.".into()
+                "The turn stops until you're back; if agents work, only the request is denied."
+                    .into()
             ),
         ]
     );

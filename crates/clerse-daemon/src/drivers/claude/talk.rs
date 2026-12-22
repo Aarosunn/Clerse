@@ -109,7 +109,8 @@ impl Talk {
                 own = true;
             }
         }
-        // Otherwise not a late answer about the turn before.
+        // Otherwise not a late answer about the turn before. What is of the background still has to be
+        // said: a request nobody hears of is never answered.
         self.events.retain(|e| {
             let of_none = matches!(
                 e,
@@ -118,6 +119,10 @@ impl Talk {
                     | DriverEvent::Background(_)
                     | DriverEvent::OwnTurn { .. }
                     | DriverEvent::YesNotSaid { .. }
+                    | DriverEvent::Ask(_)
+                    | DriverEvent::AskGone(_)
+                    | DriverEvent::Agent(_)
+                    | DriverEvent::Warning(_)
             );
             of_none || own && !matches!(e, DriverEvent::Context(_))
         });
@@ -159,6 +164,10 @@ impl Talk {
     /// The process is over: the end of the turn whose message still waited.
     pub(super) fn never_sent(&mut self) -> Option<DriverEvent> {
         self.waiting.take().map(|_| unsent(End::SessionGone))
+    }
+
+    pub(super) fn agents_open(&self) -> bool {
+        self.translator.agents_open()
     }
 
     pub(super) fn interrupt(&mut self) -> Stop {
@@ -507,6 +516,65 @@ mod tests {
             let open = c.talk.close_ask(ask, false).expect("still open");
             assert_eq!(open.request_id, "q");
         }
+    }
+
+    /// The one in the background waits for it, and so works on (`TurnAgents::works_on`).
+    #[test]
+    fn what_an_agent_of_a_background_agent_asks_can_be_answered_after_the_turn() {
+        let mut c = Chat::new(&["a"]);
+        c.send("two");
+        c.says(init());
+        c.says(
+            json!({"type": "system", "subtype": "task_started", "task_id": "inner",
+            "tool_use_id": "toolu_2", "is_backgrounded": false, "task_type": "local_agent"}),
+        );
+        c.told();
+        c.says(
+            json!({"type": "control_request", "request_id": "q", "request": {
+            "subtype": "can_use_tool", "tool_name": "Bash", "agent_id": "inner",
+            "input": {"command": "ls"}}}),
+        );
+        let [DriverEvent::Ask(ask)] = &c.told()[..] else {
+            panic!("it asks");
+        };
+        c.says(result(None));
+        assert!(c.talk.close_ask(ask.id, true).is_some());
+    }
+
+    /// It asks, takes that back, and goes on, just before the next message is written: nobody has read
+    /// it yet.
+    #[test]
+    fn what_an_agent_said_before_the_next_message_is_told_after_it() {
+        let mut c = Chat::new(&["a"]);
+        for id in ["q1", "q2"] {
+            c.says(
+                json!({"type": "control_request", "request_id": id, "request": {
+                "subtype": "can_use_tool", "tool_name": "Bash", "agent_id": "a",
+                "input": {"command": "ls"}}}),
+            );
+        }
+        c.says(json!({"type": "control_cancel_request", "request_id": "q1"}));
+        c.says(
+            json!({"type": "assistant", "parent_tool_use_id": "toolu_1", "message": {"content": [
+            {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "ls"}}]}}),
+        );
+        c.send("two");
+        assert_eq!(c.wrote(), ["user"]);
+        let told = c.told();
+        let [
+            DriverEvent::Ask(first),
+            DriverEvent::Ask(open),
+            DriverEvent::AskGone(gone),
+            DriverEvent::Agent(_),
+        ] = &told[..]
+        else {
+            panic!("{told:?}");
+        };
+        assert_eq!(*gone, first.id);
+        assert!(
+            c.talk.close_ask(open.id, false).is_some(),
+            "it can be answered"
+        );
     }
 
     /// The lines of the recording `name`.

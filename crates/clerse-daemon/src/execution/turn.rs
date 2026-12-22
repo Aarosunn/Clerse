@@ -48,12 +48,6 @@ fn stop_pending(cancel: &Notify) -> bool {
     stop.poll(&mut cx).is_ready()
 }
 
-/// A stop that arrives after the turn's `result` (the loop is only waiting for the context answer)
-/// must not rewrite a finished, saved turn as cancelled; it still kills the process.
-fn cancel_cancels(finished: bool) -> bool {
-    !finished
-}
-
 /// The reply `n` has said or done something: the CLI has the message before it.
 pub(super) fn has_begun(n: &Node) -> bool {
     let c = &n.content;
@@ -66,15 +60,10 @@ pub(crate) fn add_own_turn(app: &App, node: NodeId, cost: Option<f64>) {
     let Some(cost) = cost.filter(|c| *c > 0.0) else {
         return;
     };
-    let patched = app.store.patch_node(node, |n| {
-        n.content.cost_usd = n.content.cost_usd.map(|c| c + cost);
-        Ok::<(), RpcError>(())
+    reply::change_late(app, node, |n| {
+        let all = n.content.cost_usd.as_mut();
+        all.map(|c| *c += cost).is_some()
     });
-    match patched {
-        Ok(Some(Ok(node))) => app.emit(node.project_id, Event::NodeUpdated { node }),
-        Ok(_) => {}
-        Err(e) => eprintln!("clerse-daemon: could not save node {node}: {e}"),
-    }
 }
 
 /// The idle session that wrote the reply a turn goes on from.
@@ -121,7 +110,7 @@ pub(super) struct Turn {
     /// give up on it (`context::ANSWER_WAIT_SECS`).
     pub(super) ctx_deadline: Option<Instant>,
     /// Set when the turn goes on from a session: its message with the history as text, sent once to
-    /// a new session if the CLI says that one is gone.
+    /// a new session if that one is gone.
     pub(super) retry: Option<String>,
     pub(super) resume_miss: bool,
     /// Requests whose `tool_use` has not arrived yet, by `tool_use_id`: (requested_at, answer).
@@ -178,7 +167,7 @@ impl Turn {
             Some(tip) => {
                 let cancel = self.cancel.clone();
                 tokio::select! {
-                    s = pool::Pool::take_wait(&self.app, tip, &self.setup) => s,
+                    s = pool::Pool::take_wait(&self.app, tip, self.window_head, &self.setup) => s,
                     _ = cancel.notified() => {
                                         self.fail(EndReason::Cancelled, "cancelled".into());
                         return;
@@ -232,17 +221,28 @@ impl Turn {
 
     async fn run_once(&mut self, idle: Option<Live>, origin: &Origin, prompt: &Prompt) {
         let cancel = self.cancel.clone();
-        // An idle one may have ended a moment ago: then all that went on in it is over too.
-        let idle = idle.and_then(|mut live| {
-            if live.session.send(prompt, &self.setup).is_err() {
-                drop(live.session);
-                live.agents.settle(&self.app, AgentStatus::Stopped);
-                return None;
+        let mut goes_on = None;
+        if let Some(mut live) = idle {
+            let sent = live.session.send(prompt, &self.setup).is_ok();
+            let mut session = self.take_over(live);
+            if sent {
+                goes_on = Some(session);
+            } else {
+                // It ended a moment ago, and with it all that went on in it.
+                session.kill();
+                self.ended(&mut session).await;
+                let mut over = self.live(session);
+                drop(over.session);
+                over.agents.settle(&self.app, AgentStatus::Stopped);
+                if *origin == Origin::New && self.retry.is_some() {
+                    // Only that session knew the chat (`Reuse::stopped`): a new one needs the history.
+                    self.resume_miss = true;
+                    return;
+                }
             }
-            Some(self.take_over(live))
-        });
-        let reused = idle.is_some();
-        let opened = match idle {
+        }
+        let reused = goes_on.is_some();
+        let opened = match goes_on {
             Some(s) => Ok(s),
             None => tokio::select! {
                 biased;
@@ -285,11 +285,9 @@ impl Turn {
             }
             tokio::select! {
                 biased;
-                // The first Stop is enough: more of them do not make the CLI faster.
-                _ = cancel.notified(), if stop_by.is_none() => {
-                    if !cancel_cancels(finished) {
-                        break Left::Spent;
-                    }
+                // The first Stop is enough: more of them do not make the CLI faster. Once the reply is
+                // over, one that is still stored was meant for it, and not for what runs on.
+                _ = cancel.notified(), if stop_by.is_none() && !finished => {
                     match session.interrupt() {
                         Stop::Asked(limit) => {
                             stop_by = Some(Instant::now() + limit);
@@ -310,7 +308,9 @@ impl Turn {
                     if let Some(u) = decided.update {
                         self.apply_permission(u);
                     }
-                    if let Some(verdict) = decided.verdict {
+                    let stops = decided.stop && self.stops_at_deadline(&session);
+                    // The CLI takes a request of the turn back when that is stopped.
+                    if let Some(verdict) = decided.verdict.filter(|_| !stops) {
                         session.answer(verdict);
                     }
                 }
@@ -371,14 +371,14 @@ impl Turn {
 
         if left == Left::Stopped {
             session.kill();
-            session.ended().await; // the slot is free only once its process is dead
+            self.ended(&mut session).await; // the slot is free only once its process is dead
             self.fail(EndReason::Cancelled, "cancelled".into());
         } else if left == Left::Unsaved {
             session.kill();
-            session.ended().await;
+            self.ended(&mut session).await;
             self.fail_unsaved();
         } else if left == Left::Gone {
-            let gone = session.ended().await;
+            let gone = self.ended(&mut session).await;
             self.fail(gone.reason, gone.message);
         } else if left == Left::Free
             && self.spawned.is_none()
@@ -399,9 +399,10 @@ impl Turn {
                 self.app.live.expire(id);
             }
         } else {
-            // An error with no agent in the background, a resume miss, a late Stop, or an agent, which
-            // gets no second message: nobody goes on in this session. A process of its own dies with all that goes on in it.
-            // One that chats share lives on, so what was left running in it is ended by itself.
+            // An error with no agent in the background, a resume miss, or an agent, which gets no
+            // second message: nobody goes on in this session. A process of its own dies with all that
+            // goes on in it. One that chats share lives on, so what was left running in it is ended by
+            // itself.
             for line in session.end_left().await {
                 let tools = self.node.content.tools.iter().chain(self.agents.tools());
                 self.running.on_line(line, self.node.id, tools, false);
@@ -423,14 +424,40 @@ impl Turn {
         self.settling = None; // after the park, so a waiting turn finds the session
     }
 
+    /// "Deny and stop": stops the turn. Not while an agent works, in `session` or started by this reply,
+    /// nor if the turn is one's own: a Stop ends them all, and only the user's click may.
+    fn stops_at_deadline(&self, session: &AnySession) -> bool {
+        let agents = self.spawned.is_some()
+            || self.agents.any_runs()
+            || session.agents_open()
+            || self.app.runs_agents(self.node.id);
+        !agents && self.slot.is_some() && self.app.cancel_turns(Some(self.window_head))
+    }
+
+    /// Reads until there is no session any more. A yes that it did not hear is still told as such.
+    async fn ended(&mut self, session: &mut AnySession) -> Gone {
+        loop {
+            match session.next().await {
+                Ok(DriverEvent::YesNotSaid { ask, told_no, why }) => {
+                    self.yes_not_said(ask, told_no, &why);
+                }
+                Ok(_) => {}
+                Err(gone) => return gone,
+            }
+        }
+    }
+
     /// Gives `session` to the pool, with what goes on in it; `woken`: a turn of the CLI's own too.
-    fn park(&mut self, session: AnySession, woken: Option<Woke>) -> u64 {
+    fn park(&mut self, mut session: AnySession, woken: Option<Woke>) -> u64 {
         let whose = Parked {
             tip: self.node.id,
             project_id: self.project_id,
             chat_root: self.chat_root,
             setup: self.setup.clone(),
         };
+        for ask in self.asks.dropped() {
+            session.refuse(ask, "the turn it was asked in is over");
+        }
         let live = Live {
             woken,
             ..self.live(session)
@@ -894,20 +921,10 @@ mod tests {
     use crate::drivers::Purpose;
     use crate::drivers::event::{AskId, BackgroundLine, SubagentToolUseLine};
     use crate::drivers::script;
+    use crate::execution::start::{own_place, start_own_turn};
     use crate::features::accounts::Cli;
     use clerse_protocol::{Allow, Decision, Driver, NodeContent, Role, ShellStatus};
     use std::path::PathBuf;
-
-    #[test]
-    fn a_stop_that_lands_after_the_result_does_not_turn_a_done_turn_into_cancelled() {
-        // After `result` the loop keeps waiting for the context answer, so a
-        // `turn.cancel` that took the Notify just before its slot dropped is seen by the cancel arm.
-        assert!(cancel_cancels(false), "a stop before the result cancels");
-        assert!(
-            !cancel_cancels(true),
-            "a stop after the result is only a kill"
-        );
-    }
 
     #[test]
     fn a_stop_asked_while_the_first_try_ended_skips_the_resume_retry() {
@@ -1221,15 +1238,19 @@ mod tests {
 
     fn asking_with(ask: DriverEvent) -> (script::ScriptSession, script::Script) {
         let (session, script) = script::session(1);
-        let call = ToolStart {
+        script.says.send(bash_call()).unwrap();
+        script.says.send(ask).unwrap();
+        (session, script)
+    }
+
+    /// The call that [`bash_ask`] is about.
+    fn bash_call() -> DriverEvent {
+        DriverEvent::ToolStart(ToolStart {
             id: "t1".into(),
             name: "Bash".into(),
             kind: ToolKind::Command,
             input: serde_json::json!({"command": "ls"}),
-        };
-        script.says.send(DriverEvent::ToolStart(call)).unwrap();
-        script.says.send(ask).unwrap();
-        (session, script)
+        })
     }
 
     #[tokio::test]
@@ -1314,6 +1335,150 @@ mod tests {
         assert_eq!(decided[0].outcome, PermissionOutcome::Denied);
     }
 
+    fn deny_and_stop(app: &App) {
+        let stop = serde_json::json!("stop");
+        (app.store)
+            .set_setting("global", permissions::ON_TIMEOUT_KEY, &stop)
+            .unwrap();
+    }
+
+    /// The id for clients of the one request that is open, once it is.
+    async fn open_request(app: &App) -> String {
+        while app.perms.pending().is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        app.perms.pending()[0].request_id.clone()
+    }
+
+    /// The turn that asked is stopped, and its CLI gets no answer to act on. But a Stop ends every agent,
+    /// and nobody clicked one: while one works, the request is denied and the turn goes on.
+    #[tokio::test]
+    async fn deny_and_stop_stops_the_turn_only_while_no_agent_works() {
+        for agent in ["none", "in the turn", "known to the driver", "of ours"] {
+            let (_dir, app, mut turn) = new_turn();
+            deny_and_stop(&app);
+            let slot = app.claim_turn(Some(turn.window_head), 1).unwrap();
+            slot.starts_agents(turn.node.id);
+            let _ours = (agent == "of ours").then(|| app.claim_agent(turn.node.id, 1).unwrap());
+            turn.cancel = slot.cancel.clone();
+            turn.slot = Some(slot);
+            let (mut session, mut script) = script::session(1);
+            session.deaf_while_it_asks = false;
+            session.agents_open = agent == "known to the driver";
+            script.says.send(started("a shell is no agent")).unwrap();
+            if agent == "in the turn" {
+                let task = ToolStart {
+                    id: "toolu_agent".into(),
+                    name: "Agent".into(),
+                    kind: ToolKind::Agent,
+                    input: serde_json::json!({"description": "d", "prompt": "p"}),
+                };
+                script.says.send(DriverEvent::ToolStart(task)).unwrap();
+            }
+            script.says.send(bash_call()).unwrap();
+            script.says.send(bash_ask()).unwrap();
+            let user = async {
+                permissions::on_timeout_expired(&app, &open_request(&app).await);
+                assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
+                let (heard, end) = match agent {
+                    "none" => ("interrupt", ended(End::Interrupted)),
+                    _ => ("Deny(TimedOut)", completed(false)),
+                };
+                assert_eq!(script.stdin.recv().await.as_deref(), Some(heard), "{agent}");
+                script.says.send(end).unwrap();
+            };
+            let (idle, prompt) = (parked(&turn, session), prompt());
+            tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
+            let tool = turn.node.content.tools.iter().find(|t| t.id == "t1");
+            let outcome = tool.unwrap().permission.as_ref().unwrap().outcome;
+            assert_eq!(outcome, PermissionOutcome::TimedOut);
+            let status = match agent {
+                "none" => NodeStatus::Error,
+                _ => NodeStatus::Done,
+            };
+            assert_eq!(turn.node.status, status, "{agent}");
+            assert_eq!(app.live.list().len(), 1);
+            assert!(script.stdin.is_empty(), "nothing more");
+        }
+    }
+
+    /// The user deletes the branch between the look for a place and the storing.
+    #[tokio::test]
+    async fn a_turn_of_the_clis_own_is_not_stored_in_a_branch_that_was_deleted_meanwhile() {
+        let (_dir, app, turn) = new_turn();
+        let (session, script) = script::session(1);
+        let live = parked(&turn, session);
+        let insert = |parent, role| {
+            let (done, empty) = (NodeStatus::Done, NodeContent::default());
+            let node = (app.store).insert_node(turn.project_id, Some(parent), role, done, empty);
+            node.unwrap().id
+        };
+        let message = insert(turn.node.id, Role::User);
+        let whose = Parked {
+            tip: insert(message, Role::Assistant),
+            project_id: turn.project_id,
+            chat_root: turn.chat_root,
+            setup: turn.setup.clone(),
+        };
+        let place = own_place(&app, &whose, true).ok().expect("a branch");
+        let deleted = crate::features::chat::delete_branch(&app, message).await;
+        deleted.expect("it sees no turn there");
+        assert!(start_own_turn(&app, whose, place, &Woke::Unknown, live).is_err());
+        assert!(!script.open());
+        assert_eq!(app.store.subtree(message).unwrap().len(), 2);
+    }
+
+    /// Asked by an agent that nobody here knows, so its card goes with the turn. It may work on all the
+    /// same, and wait.
+    #[tokio::test]
+    async fn a_request_that_goes_with_the_turn_is_refused() {
+        let (_dir, app, mut turn) = new_turn();
+        let DriverEvent::Ask(ask) = bash_ask() else {
+            unreachable!()
+        };
+        let agent = Some("x".into());
+        let (session, mut script) = asking_with(DriverEvent::Ask(Ask { agent, ..ask }));
+        script.says.send(completed(false)).unwrap();
+        let idle = Some(parked(&turn, session));
+        turn.run_once(idle, &Origin::New, &prompt()).await;
+        assert!(app.perms.pending().is_empty());
+        assert_eq!(app.live.list().len(), 1);
+        assert_eq!(script.stdin.try_recv().as_deref(), Ok("hi"));
+        let no = script.stdin.try_recv().expect("it hears a no");
+        assert!(no.starts_with("refused"), "{no}");
+    }
+
+    /// The yes is on the call when the driver finds out that the CLI never heard it, and the user
+    /// presses Stop just then.
+    #[tokio::test]
+    async fn a_yes_that_was_not_said_is_corrected_though_the_session_is_killed() {
+        let (_dir, app, mut turn) = new_turn();
+        let bash = bash_ask();
+        let DriverEvent::Ask(Ask { id: ask, .. }) = bash else {
+            unreachable!()
+        };
+        let (session, mut script) = asking_with(bash);
+        let cancel = turn.cancel.clone();
+        let user = async {
+            let id = open_request(&app).await;
+            permissions::respond(&app, &id, Decision::Allow, None, None).unwrap();
+            assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
+            assert!(script.stdin.recv().await.unwrap().starts_with("Allow"));
+            // So that a Stop has to kill it.
+            script.says.send(bash_ask()).unwrap();
+            open_request(&app).await;
+            let (told_no, why) = (false, "why".into());
+            let late = DriverEvent::YesNotSaid { ask, told_no, why };
+            script.says.send(late).unwrap();
+            cancel.notify_one();
+        };
+        let (idle, prompt) = (parked(&turn, session), prompt());
+        tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
+        assert_eq!(turn.node.content.end, Some(EndReason::Cancelled));
+        let decided = permissions::inbox(&app, 0).unwrap().decided;
+        assert!(decided.is_empty(), "no yes was heard: {decided:?}");
+    }
+
     #[tokio::test]
     async fn a_session_that_ends_in_a_turn_fails_it_in_the_drivers_words() {
         let (_dir, app, mut turn) = new_turn();
@@ -1327,6 +1492,48 @@ mod tests {
         assert_eq!(node.content.end, Some(EndReason::Crashed));
         assert_eq!(node.content.error.as_deref(), Some("the script is over"));
         assert_eq!(node.content.text, "half", "what it said is kept");
+    }
+
+    /// A stopped reply has no resume point: only its process knows the chat, and here that ends just
+    /// before the next message.
+    #[tokio::test]
+    async fn a_new_session_hears_the_history_when_the_one_of_a_stopped_reply_is_gone() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, app, mut turn) = new_turn();
+        let (bin, heard) = (dir.path().join("claude.sh"), dir.path().join("heard"));
+        let result = r#"{"type":"result","subtype":"success","is_error":false,"result":"x","session_id":"s"}"#;
+        let cli = format!(
+            "#!/bin/sh\nread -r line\nprintf '%s' \"$line\" > '{}'\necho '{result}'\n",
+            heard.display()
+        );
+        std::fs::write(&bin, cli).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (turn.setup.cli.bin, turn.setup.cwd) = (bin, dir.path().into());
+
+        let (session, script) = script::session(1);
+        drop(script.stdin); // it takes no message any more
+        let whose = Parked {
+            tip: 7,
+            project_id: turn.project_id,
+            chat_root: turn.chat_root,
+            setup: turn.setup.clone(),
+        };
+        pool::park(&app, whose, parked(&turn, session));
+        turn.reuse = Some(Reuse {
+            tip: 7,
+            stopped: Some(("go on".into(), Some(0.5))),
+        });
+        let id = turn.node.id;
+        let prompt = Prompt {
+            text: "all that was said, and: go on".into(),
+            attachments: vec![],
+        };
+        turn.run(Origin::New, prompt).await;
+        let heard = std::fs::read_to_string(heard).unwrap();
+        assert!(heard.contains("all that was said, and: go on"), "{heard}");
+        let node = app.store.get_node(id).unwrap().unwrap();
+        assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+        assert!(node.content.resume_fallback, "and the reply says so");
     }
 
     /// The disk is full: the reply ends with the reason, in the middle or with its last word, and
@@ -1522,6 +1729,65 @@ mod tests {
             assert_eq!(app.live.list().is_empty(), woken);
             assert_eq!(script.open(), !woken);
         }
+    }
+
+    /// The user presses Stop twice as the last words come: both reach a reply that is complete.
+    #[tokio::test]
+    async fn a_stop_that_lands_after_the_result_does_not_turn_a_done_turn_into_cancelled() {
+        for context_follows in [false, true] {
+            let (_dir, app, mut turn) = new_turn();
+            let (session, script) = script::session(1);
+            script.says.send(started("b1")).unwrap();
+            let cancel = turn.cancel.clone();
+            let script = stopped(&mut turn, session, script, async |cli| {
+                cancel.notify_one();
+                cli.says.send(completed(context_follows)).unwrap();
+                cli.says.send(DriverEvent::Context(None)).unwrap();
+            })
+            .await;
+            assert_eq!(turn.node.status, NodeStatus::Done);
+            assert_eq!(turn.node.content.end, Some(EndReason::Completed));
+            assert_eq!(app.live.list().len(), 1, "it can take the next message");
+            assert!(script.open(), "and what it runs goes on");
+            assert_eq!(app.shells.count(), 1);
+        }
+    }
+
+    /// The session of a deleted branch goes on while something runs in it, and can say what a turn of
+    /// its own has cost, or that it never heard a yes.
+    #[tokio::test]
+    async fn what_comes_late_for_a_deleted_reply_is_saved_and_brings_it_back_in_no_client() {
+        let (_dir, app, mut turn) = new_turn();
+        turn.handle(bash_call());
+        turn.handle(bash_ask());
+        turn.node.content.cost_usd = Some(1.0);
+        turn.save();
+        let (id, message) = (turn.node.id, turn.chat_root);
+        assert!(app.store.soft_delete_node(message).unwrap());
+        let mut events = app.events.subscribe();
+        let mut updated = || {
+            std::iter::from_fn(|| events.try_recv().ok())
+                .any(|(_, e)| matches!(&*e, Event::NodeUpdated { node } if node.id == id))
+        };
+        let no = PermUpdate {
+            tool_use_id: "t1".into(),
+            outcome: PermissionOutcome::Denied,
+            resolved_at: now_ms(),
+            message: None,
+        };
+        add_own_turn(&app, id, Some(0.5));
+        reply::answer_late(&app, id, &no);
+        assert!(!updated());
+        let c = app.store.get_node(id).unwrap().unwrap().content;
+        let outcome = c.tools[0].permission.as_ref().unwrap().outcome;
+        assert_eq!(
+            (c.cost_usd, outcome),
+            (Some(1.5), PermissionOutcome::Denied)
+        );
+
+        assert!(app.store.restore_node(message).unwrap());
+        add_own_turn(&app, id, Some(0.5));
+        assert!(updated());
     }
 
     #[tokio::test]
