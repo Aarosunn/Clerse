@@ -1,4 +1,4 @@
-//! A chat whose first message was retried (ADR 0016): the retry is a root of its own in the DAG,
+//! A chat whose first message was retried (ADR 0024): the retry is a root of its own in the DAG,
 //! but the chat is still one, named by its first attempt (as `derive` names its window).
 
 use super::*;

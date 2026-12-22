@@ -361,7 +361,7 @@ fn many_threads_count_in_the_chats_column() {
     assert_eq!((r.threads, r.last_active.as_str()), (40, "just now"));
 }
 
-/// C28 (ADR 0016): a chat whose first message was edited keeps its stored title in the Hub. The
+/// C28 (ADR 0024): a chat whose first message was edited keeps its stored title in the Hub. The
 /// title is on the window's first attempt (its head), not on the newest attempt's root.
 #[test]
 fn a_chat_whose_first_message_was_retried_keeps_its_title() {

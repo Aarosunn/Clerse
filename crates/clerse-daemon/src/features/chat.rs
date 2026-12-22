@@ -2,16 +2,17 @@
 //!
 //! A chat is the tree under a root node, so its metadata lives in the root node's `content_json`
 //! (no migration); its `collection` is still free text. A workspace's lives in `projects`
-//! columns (migrations 0006, 0017, 0018: its collection is a row of `collections`). Archive is
+//! columns (its collection is a row of `collections`). Archive is
 //! soft: nothing here deletes a row.
 
 use crate::App;
-use crate::drivers::claude::{bad_request, claude_bin, describe_command, internal};
-use crate::features::{btw, collections};
+use crate::drivers::claude::{bad_request, describe_command, internal};
+use crate::features::{accounts, btw, collections, mode};
 use clerse_protocol::{
-    Author, ChatDescribed, CollectionId, EndReason, ErrorCode, Event, ItemState, Node, NodeId,
-    NodeStatus, Project, ProjectId, ProjectPatch, Role, RpcError,
+    Author, ChatDescribed, CollectionId, EndReason, ErrorCode, Event, ItemState, Node, NodeContent,
+    NodeId, NodeStatus, Project, ProjectId, ProjectPatch, Role, RpcError, preorder,
 };
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -51,6 +52,8 @@ pub fn update_chat(
     node_id: clerse_protocol::NodeId,
     p: ChatPatch,
 ) -> Result<Node, RpcError> {
+    // The first attempt at a retried message keeps the chat's or branch's name.
+    let node_id = app.store.first_attempt(node_id).map_err(internal)?;
     let node = app
         .store
         .get_node(node_id)
@@ -176,11 +179,6 @@ pub fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Result<Node
             if node.parent_id.is_none() {
                 return Err(bad_request("cannot dock a root chat"));
             }
-            if node.content.resend_of.is_some() {
-                return Err(bad_request(
-                    "cannot dock an attempt; promote it to a branch first",
-                ));
-            }
             if node.content.docked != docked {
                 node.content.docked = docked;
                 changed = true;
@@ -195,152 +193,123 @@ pub fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Result<Node
     Ok(node)
 }
 
-/// `branch.promote` (P10): promote one attempt in a `resend_of` group (2+ attempts) to its own
-/// branch without copying any turns. Clears `resend_of` on the promoted attempt (or promotes the
-/// original by handing its slot to the next sibling attempt), marks it as a branch window head,
-/// and re-points any remaining sibling attempts.
-pub fn promote_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, RpcError> {
-    let target = app
-        .store
-        .get_node(node_id)
-        .map_err(internal)?
+/// `node.delete`: the branch that starts at message `node_id`, every attempt at it.
+pub fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
+    let node = (app.store.get_node(node_id).map_err(internal)?)
         .ok_or_else(|| not_found("node", node_id))?;
     crate::drivers::claude::not_hidden(app, node_id)?;
-    if target.role != Role::User || target.status == NodeStatus::Draft {
-        return Err(bad_request("branch.promote takes a sent user message"));
-    }
-    let sub = app.store.subtree(node_id).map_err(internal)?;
-    if sub.iter().any(|n| n.status == NodeStatus::Streaming) {
-        return Err(RpcError::new(
-            ErrorCode::Busy,
-            "cannot promote an attempt while a turn is running in it",
+    if node.parent_id.is_none() {
+        return Err(bad_request(
+            "a chat goes to the archive: chat.update with state \"archived\"",
         ));
     }
+    let attempts = app.store.attempts(node_id).map_err(internal)?;
+    for &a in &attempts {
+        let sub = app.store.subtree(a).map_err(internal)?;
+        if sub.iter().any(|n| n.status == NodeStatus::Streaming) {
+            return Err(bad_request("stop the branch's turn before deleting it"));
+        }
+    }
+    app.store.soft_delete_node(node_id).map_err(internal)?;
+    for node_id in attempts {
+        app.emit(node.project_id, Event::NodeDeleted { node_id });
+    }
+    Ok(())
+}
 
-    // Collect all visible sibling user nodes with the same parent_id.
-    let visible = app
+/// `node.restore`: undoes [`delete_branch`]. What came back, in preorder: a deeper branch deleted
+/// on its own stays deleted.
+pub fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Node>, RpcError> {
+    let node = (app.store.get_node(node_id).map_err(internal)?)
+        .ok_or_else(|| not_found("node", node_id))?;
+    if !app.store.restore_node(node_id).map_err(internal)? {
+        return Ok(vec![]);
+    }
+    let mut under = HashSet::new();
+    for a in app.store.attempts(node_id).map_err(internal)? {
+        let sub = app.store.subtree(a).map_err(internal)?;
+        under.extend(sub.iter().map(|n| n.id));
+    }
+    let nodes = (app.store.list_visible_nodes(node.project_id)).map_err(internal)?;
+    let back: Vec<Node> = (preorder(&nodes).into_iter())
+        .map(|(i, _)| nodes[i].clone())
+        .filter(|n| under.contains(&n.id))
+        .collect();
+    for n in &back {
+        app.emit(node.project_id, Event::NodeCreated { node: n.clone() });
+    }
+    Ok(back)
+}
+
+/// `branch.create`: an empty branch window (a draft user node) under the reply `parent_id`, beside
+/// the message `message_id` (both have the same context; a chat's first message has none, so that
+/// branch is a chat of its own), or, with neither, a new chat.
+pub fn create_branch(
+    app: &App,
+    project_id: ProjectId,
+    parent_id: Option<NodeId>,
+    message_id: Option<NodeId>,
+) -> Result<Node, RpcError> {
+    let visible = |id: NodeId| {
+        let node = app.store.get_node(id).map_err(internal)?;
+        let node = node
+            .filter(|n| n.project_id == project_id)
+            .ok_or_else(|| not_found(&format!("node in project {project_id}:"), id))?;
+        crate::drivers::claude::not_hidden(app, id)?;
+        Ok::<Node, RpcError>(node)
+    };
+    // A branch keeps the mode of the chat window it is made from (ADR 0023).
+    let mode = (parent_id.or(message_id))
+        .map(|id| mode::of_window(&app.store, id))
+        .transpose()?;
+    let (parent, account, branch_of) = match (parent_id, message_id) {
+        (Some(_), Some(_)) => {
+            return Err(bad_request("give parent_id or message_id, not both"));
+        }
+        (None, Some(id)) => {
+            let m = visible(id)?;
+            if m.role != Role::User || m.status == NodeStatus::Draft {
+                return Err(bad_request("message_id takes a sent user message"));
+            }
+            let parent = m.parent_id.map(visible).transpose()?;
+            (
+                parent,
+                Some(m.account_id),
+                Some(m.content.resend_of.unwrap_or(m.id)),
+            )
+        }
+        (Some(id), None) => (Some(visible(id)?), None, next_message(app, id)?),
+        (None, None) => (None, None, None),
+    };
+    let content = NodeContent {
+        session_epoch: parent.as_ref().map_or(0, |p| p.content.session_epoch),
+        branch_of,
+        ..Default::default()
+    };
+    let parent_id = parent.map(|p| p.id);
+    let node = app
         .store
-        .list_visible_nodes(target.project_id)
+        .insert_node_as(
+            account,
+            project_id,
+            parent_id,
+            Role::User,
+            NodeStatus::Draft,
+            content,
+        )
         .map_err(internal)?;
-    let siblings: Vec<&Node> = visible
-        .iter()
-        .filter(|n| n.parent_id == target.parent_id && n.role == Role::User)
-        .collect();
-    let by_id: std::collections::HashMap<NodeId, &Node> =
-        siblings.iter().map(|n| (n.id, *n)).collect();
-
-    // Resolve the canonical root of `id`'s resend_of chain among visible siblings.
-    let canonical = |mut id: NodeId| -> NodeId {
-        for _ in 0..siblings.len() {
-            let Some(n) = by_id.get(&id) else { break };
-            match n.content.resend_of {
-                Some(prev) if by_id.contains_key(&prev) => id = prev,
-                _ => break,
-            }
-        }
-        id
-    };
-
-    let orig_id = canonical(node_id);
-    let mut group: Vec<NodeId> = siblings
-        .iter()
-        .filter(|n| canonical(n.id) == orig_id)
-        .map(|n| n.id)
-        .collect();
-    group.sort_unstable();
-
-    if group.len() < 2 {
-        return Err(bad_request("this is the message's only attempt"));
+    if let Some(mode) = mode {
+        mode::mark_window_head(&app.store, node.id, mode)?;
     }
+    app.emit(project_id, Event::NodeCreated { node: node.clone() });
+    mode::announce(app, &node, mode.unwrap_or_default());
+    Ok(node)
+}
 
-    let mut updated_nodes: Vec<Node> = Vec::new();
-    let promoted = if node_id != orig_id {
-        // Promoting a resend attempt (attempt 2+): re-point any sibling that referenced `node_id`
-        // to `orig_id`, clear `resend_of` on `node_id`, and ensure it is marked as a window head.
-        for &sid in &group {
-            if sid == node_id || sid == orig_id {
-                continue;
-            }
-            if by_id
-                .get(&sid)
-                .is_some_and(|n| n.content.resend_of == Some(node_id))
-                && let Some(n) = app
-                    .store
-                    .patch_visible_node(sid, |n| {
-                        n.content.resend_of = Some(orig_id);
-                        Ok::<(), RpcError>(())
-                    })
-                    .map_err(internal)?
-            {
-                updated_nodes.push(n?);
-            }
-        }
-        let promoted = app
-            .store
-            .patch_visible_node(node_id, |n| {
-                n.content.resend_of = None;
-                Ok::<(), RpcError>(())
-            })
-            .map_err(internal)?
-            .ok_or_else(|| not_found("node", node_id))??;
-        if promoted.parent_id.is_some() {
-            crate::features::mode::ensure_window_head(&app.store, promoted.id)?;
-        }
-        updated_nodes.push(promoted.clone());
-        promoted
-    } else {
-        // Promoting the original attempt (attempt 1): hand its continuation slot to the next
-        // attempt in the group, re-point any remaining attempts to that new original, and mark
-        // `node_id` as a branch window head.
-        let next_orig = *group
-            .iter()
-            .find(|&&id| id != node_id)
-            .expect("group has at least 2 attempts");
-        if target.parent_id.is_some() {
-            crate::features::mode::ensure_window_head(&app.store, node_id)?;
-            crate::features::mode::unmark_window_head(&app.store, next_orig)?;
-        }
-        if let Some(n) = app
-            .store
-            .patch_visible_node(next_orig, |n| {
-                n.content.resend_of = None;
-                Ok::<(), RpcError>(())
-            })
-            .map_err(internal)?
-        {
-            updated_nodes.push(n?);
-        }
-        for &sid in &group {
-            if sid == node_id || sid == next_orig {
-                continue;
-            }
-            if by_id
-                .get(&sid)
-                .is_some_and(|n| n.content.resend_of == Some(node_id))
-                && let Some(n) = app
-                    .store
-                    .patch_visible_node(sid, |n| {
-                        n.content.resend_of = Some(next_orig);
-                        Ok::<(), RpcError>(())
-                    })
-                    .map_err(internal)?
-            {
-                updated_nodes.push(n?);
-            }
-        }
-        let promoted = app
-            .store
-            .get_node(node_id)
-            .map_err(internal)?
-            .ok_or_else(|| not_found("node", node_id))?;
-        updated_nodes.push(promoted.clone());
-        promoted
-    };
-
-    for n in updated_nodes {
-        app.emit(n.project_id, Event::NodeUpdated { node: n });
-    }
-    Ok(promoted)
+/// The message a new branch at reply `parent` stands beside (`content.branch_of`): the one that
+/// continues its window, if any does.
+pub(crate) fn next_message(app: &App, parent: NodeId) -> Result<Option<NodeId>, RpcError> {
+    app.store.window_continuation(parent).map_err(internal)
 }
 
 /// Owner beats agent; `""` clears. An agent's overlong text is cut, an owner's is refused.
@@ -433,7 +402,7 @@ pub fn add_project(
         }
     };
     // Adding an archived workspace again brings it back to the top of Recent (picking its folder
-    // restores it, menu.js; formerly trashed ones are archived since migration 0017).
+    // restores it, menu.js).
     if known.state == ItemState::Archived {
         return restore(app, known.id);
     }
@@ -556,10 +525,10 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
     let _slot = DescribeSlot(app.clone(), chat_id);
 
     let (text, fallback) = btw::compose_prompt(&chain, fork.fork_idx, DESCRIBE_PROMPT);
-    let bin = claude_bin(app);
+    let cli = accounts::cli(app, fork.account)?;
     let cmd_for = |resume: Option<&str>, at: Option<&str>| {
         describe_command(
-            &bin,
+            &cli,
             Path::new(&project.path),
             fork.model.as_deref(),
             resume,
@@ -569,7 +538,7 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
     let cmd = cmd_for(fork.resume.as_deref(), fork.resume_at.as_deref());
     let retry = Some((cmd_for(None, None), fallback));
 
-    let out = btw::run_one_shot(app, &bin, cmd, text, retry, fork.cost_base).await;
+    let out = btw::run_one_shot(app, &cli, cmd, text, retry, fork.cost_base).await;
 
     // Record spend like an aside's (even if the answer was empty or errored after billing),
     // invisible to btw history (`status = 'internal'`).

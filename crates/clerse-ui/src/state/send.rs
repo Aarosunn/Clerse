@@ -16,7 +16,7 @@ impl Model {
             if n.role == Role::User {
                 let c = &n.content;
                 out.model = out.model.or_else(|| c.model.clone());
-                out.effort = out.effort.or(c.effort);
+                out.effort = out.effort.or_else(|| c.effort.clone());
             }
             cur = n.parent_id;
         }
@@ -107,7 +107,7 @@ impl Model {
             self.enter_mode(Mode::Normal);
             return vec![Call::AsideAsk { node_id, prompt }];
         }
-        // Editing a sent message: the text goes as a new sibling turn of it (ADR 0005).
+        // Editing a sent message: the text goes in its place (ADR 0024).
         if let Some(node_id) = self.resend.take() {
             let prompt = Some(self.prompt.take());
             self.enter_mode(Mode::Normal);
@@ -140,6 +140,7 @@ impl Model {
                 vec![Call::BranchCreate {
                     project_id,
                     parent_id: None,
+                    message_id: None,
                 }]
             }
         }
@@ -159,7 +160,7 @@ impl Model {
             .max()
     }
 
-    /// Retry: ask the sent user message `user_node` again, unchanged, as a new sibling turn.
+    /// Retry: ask the sent user message `user_node` again, unchanged; the new turn takes its place.
     pub fn retry(&mut self, user_node: NodeId) -> Vec<Call> {
         if !self.connected {
             self.status = "not connected".into();
@@ -172,25 +173,45 @@ impl Model {
         }]
     }
 
-    /// Edit-and-resend from the bubble's own editor (C18): `text` goes as a new attempt of the
-    /// sent user message `id` (ADR 0005, 0016). Nothing for a node that is not a sent user message.
+    /// Edit-and-resend from the bubble's own editor (C18): `text` goes in the place of the
+    /// sent user message `id` (ADR 0024). Nothing for a node that is not a sent user message.
     /// Refused by the daemon (`busy`), the text comes back in the box as an armed edit (`resend`).
     pub fn resend_edited(&mut self, id: NodeId, text: &str) -> Vec<Call> {
         if !self.connected {
             self.status = "not connected".into();
             return vec![];
         }
-        let sent = self
-            .nodes
-            .iter()
-            .any(|n| n.id == id && n.role == Role::User && n.status != NodeStatus::Draft);
-        if !sent {
+        if !self.is_sent_message(id) {
             return vec![];
         }
-        self.status = "sending the edit as a new attempt…".into();
+        self.status = "sending the edit in place of the message…".into();
         vec![Call::TurnResend {
             node_id: id,
             prompt: Some(text.into()),
+        }]
+    }
+
+    fn is_sent_message(&self, id: NodeId) -> bool {
+        (self.nodes.iter())
+            .any(|n| n.id == id && n.role == Role::User && n.status != NodeStatus::Draft)
+    }
+
+    /// The branch button's box: a branch beside the sent user message `id`, which starts with
+    /// `text`. Nothing for a node that is not a sent user message.
+    pub fn branch_beside(&mut self, id: NodeId, text: &str) -> Vec<Call> {
+        if !self.connected {
+            self.status = "not connected".into();
+            return vec![];
+        }
+        let Some(project_id) = self.project.filter(|_| self.is_sent_message(id)) else {
+            return vec![];
+        };
+        self.status = "opening a branch…".into();
+        self.queued_prompt = Some(text.into());
+        vec![Call::BranchCreate {
+            project_id,
+            parent_id: None,
+            message_id: Some(id),
         }]
     }
 
@@ -203,6 +224,7 @@ impl Model {
         vec![Call::BranchCreate {
             project_id,
             parent_id: None,
+            message_id: None,
         }]
     }
 
@@ -229,6 +251,7 @@ impl Model {
         vec![Call::BranchCreate {
             project_id,
             parent_id: sel,
+            message_id: None,
         }]
     }
 }

@@ -214,10 +214,8 @@ pub enum EditEnd {
 /// Which mode the bubble editor is opened in (artifact `editBubble(b, blank)`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditMode {
-    /// Editing the last user message: makes a new attempt, keeping the old one.
-    LastAsk,
-    /// Editing an older user message: says "the app would branch from here".
-    OlderAsk,
+    /// Editing a user message: what is sent takes its place.
+    Ask,
     /// Branch button: empty box with placeholder "New message: the current one is kept", Send button.
     BranchNew,
     /// Display-only edit of an assistant reply (M26).
@@ -227,11 +225,8 @@ pub enum EditMode {
 /// Hears Cancel or Save / Send.
 pub type EditEndHandler = Rc<dyn Fn(EditEnd, &mut Window, &mut App)>;
 
-/// The note left of the buttons when the edit makes a new attempt (the artifact's `isLastAsk`).
-pub const EDIT_NOTE: &str = "a new attempt; the old one is kept";
-
-/// The note left of the buttons when editing an older message (artifact `editBubble`).
-pub const EDIT_NOTE_OLDER: &str = "the app would branch from here";
+/// The note left of the buttons when a message is edited.
+pub const EDIT_NOTE: &str = "replaces the answer and everything after it";
 
 /// The note left of the buttons when editing an assistant reply for display only (M26).
 pub const EDIT_NOTE_REPLY: &str = "Display only: Claude still has the original";
@@ -242,7 +237,7 @@ pub const BRANCH_PLACEHOLDER: &str = "New message: the current one is kept";
 /// The bubble while it is edited: `editor` (the caller's text field), then the note and Cancel /
 /// Save. As wide as `min(column, MSG_EDIT_MAX_W)`; the caller right-aligns it like the bubble.
 pub fn message_edit_form(editor: AnyElement, size: f32, on_end: EditEndHandler) -> Div {
-    message_edit_form_mode(editor, size, EditMode::LastAsk, on_end)
+    message_edit_form_mode(editor, size, EditMode::Ask, on_end)
 }
 
 /// The bubble editor in an explicit [`EditMode`].
@@ -253,8 +248,7 @@ pub fn message_edit_form_mode(
     on_end: EditEndHandler,
 ) -> Div {
     let (note, go_label) = match mode {
-        EditMode::LastAsk => (EDIT_NOTE, "Save"),
-        EditMode::OlderAsk => (EDIT_NOTE_OLDER, "Save"),
+        EditMode::Ask => (EDIT_NOTE, "Save"),
         EditMode::BranchNew => ("", "Send"),
         EditMode::ReplyEdit => (EDIT_NOTE_REPLY, "Save"),
     };

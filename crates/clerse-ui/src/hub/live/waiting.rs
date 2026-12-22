@@ -4,8 +4,8 @@
 //!
 //! Decisions are held for their undo window ([`Held`], `u` takes the newest back), which the
 //! artifact does not have: its decisions are final (owner's call for H6: keep the hold). A
-//! question or a plan (AskUserQuestion, ExitPlanMode) is only denied or opened here: its answer
-//! is given on the canvas, where the thread shows it.
+//! question is only denied or opened here: its answer is given on the canvas, where the thread
+//! shows it.
 
 use super::*;
 
@@ -21,26 +21,24 @@ pub(super) enum Kind {
     Url,
     Search,
     Question,
-    Plan,
     Other,
 }
 
 pub(super) fn kind(r: &PermissionRequest) -> Kind {
-    match r.tool_name.as_str() {
-        "Bash" if str_of(&r.input, "command").contains('\n') => Kind::Script,
-        "Bash" => Kind::Cmd,
-        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => Kind::Path,
-        "WebFetch" => Kind::Url,
-        "WebSearch" => Kind::Search,
-        "AskUserQuestion" => Kind::Question,
-        "ExitPlanMode" => Kind::Plan,
+    match r.kind {
+        ToolKind::Command if str_of(&r.input, "command").contains('\n') => Kind::Script,
+        ToolKind::Command => Kind::Cmd,
+        ToolKind::Edit => Kind::Path,
+        ToolKind::Web if r.input.get("url").is_some() => Kind::Url,
+        ToolKind::Web => Kind::Search,
+        ToolKind::Question => Kind::Question,
         _ => Kind::Other,
     }
 }
 
 /// Only n, N and ↵ answer it here (no allow): its answer is picked on the canvas.
 pub(super) fn limited(r: &PermissionRequest) -> bool {
-    matches!(kind(r), Kind::Question | Kind::Plan)
+    kind(r) == Kind::Question
 }
 
 /// The row's glyph (menu.js `TOOL_IC`: terminal, file-diff, search; wrench for the rest).
@@ -50,7 +48,6 @@ pub(super) fn glyph(r: &PermissionRequest) -> Glyph {
         Kind::Path => Glyph::Diff,
         Kind::Url | Kind::Search => Glyph::Search,
         Kind::Question => Glyph::Message,
-        Kind::Plan => Glyph::List,
         Kind::Other => Glyph::Wrench,
     }
 }
@@ -69,10 +66,6 @@ fn path_of(r: &PermissionRequest) -> String {
     } else {
         p
     }
-}
-
-fn plan_of(r: &PermissionRequest) -> String {
-    str_of(&r.input, "plan")
 }
 
 fn pretty(v: &Value) -> String {
@@ -124,11 +117,6 @@ pub(super) fn summary(r: &PermissionRequest, home: Option<&str>) -> String {
         Kind::Question => questions(r)
             .first()
             .map_or_else(|| s("Claude has a question"), |q| q.question.clone()),
-        Kind::Plan => plan_of(r)
-            .lines()
-            .map(|l| l.trim_start_matches('#').trim())
-            .find(|l| !l.is_empty())
-            .map_or_else(|| s("Claude's plan"), s),
         Kind::Other => {
             let t = target(&r.input);
             if t.is_empty() {
@@ -159,8 +147,8 @@ pub(super) fn name(r: &PermissionRequest, home: Option<&str>) -> String {
 }
 
 /// What `c` copies: the request as asked (menu.js `wtCopy` copies `p.cmd`, not the laid-out
-/// view): the command, the file's path, the URL, the query, the plan, the questions; any other
-/// tool's input as JSON. A plan or question with no text of its own copies its input as JSON,
+/// view): the command, the file's path, the URL, the query, the questions; any other
+/// tool's input as JSON. A question with no text of its own copies its input as JSON,
 /// as its code box shows it.
 pub(super) fn copy_text(r: &PermissionRequest) -> String {
     let text = match kind(r) {
@@ -168,7 +156,6 @@ pub(super) fn copy_text(r: &PermissionRequest) -> String {
         Kind::Path => path_of(r),
         Kind::Url => str_of(&r.input, "url"),
         Kind::Search => str_of(&r.input, "query"),
-        Kind::Plan => plan_of(r),
         Kind::Question => questions(r)
             .iter()
             .map(|q| q.question.clone())
@@ -193,7 +180,7 @@ fn tok(text: impl Into<String>, tone: Tone) -> Tok {
 /// The whole request, laid out by kind (menu.js `wtFull`, 396-403): a command one step per line
 /// (split before `&&`, `||`, `|`, `;`; the steps after the first indented two spaces), a
 /// script with numbered lines, an edit's path with its file name lit, a URL with its host lit.
-/// A plan or question with no text of its own (no `plan`, no questions) shows its input as JSON.
+/// A question with no text of its own (no questions) shows its input as JSON.
 pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) -> Code {
     let plain =
         |text: &str| -> Vec<Vec<Tok>> { text.lines().map(|l| vec![tok(l, Tone::Plain)]).collect() };
@@ -255,7 +242,6 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
                 .collect(),
             false,
         ),
-        Kind::Plan => (plain(&plan_of(r)), false),
         Kind::Other => (plain(&pretty(&r.input)), false),
     };
     let lines = if lines.is_empty() && limited(r) {

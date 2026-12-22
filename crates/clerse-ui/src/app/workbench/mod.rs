@@ -801,7 +801,6 @@ impl Render for Workbench {
             .on_action(
                 cx.listener(|t, _: &OpenContextPanel, w, cx| t.open_menu(Menu::Context, w, cx)),
             )
-            .on_action(cx.listener(|t, _: &TogglePlanMode, w, cx| t.toggle_plan(w, cx)))
             .on_action(cx.listener(|t, _: &PasteAttach, w, cx| t.paste_attach(w, cx)))
             .on_drop(cx.listener(|t, p: &gpui::ExternalPaths, w, cx| {
                 t.attach_paths(p.paths(), false, w, cx)

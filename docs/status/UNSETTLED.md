@@ -22,7 +22,7 @@ the item there; "Copy my answers" gives the same ids back. An answered item: act
 - Hub answers wait 5 s so `u` can undo; quitting inside it drops them. Keep, or send at once? `crates/clerse-ui/src/hub/live/mod.rs:376` (tour: hub-undo)
 - Background shells die when their parked `claude` is killed or idles out. Wanted? ADR 0009 (tour: bg-shells)
 - App-only texts, about 60 in the chat and 100 in Hub, Settings, btw and Views: which stay? `git show 8864c540:docs/status/app-only-text.md`, `app-only-text-hub.md` (tour: status-text)
-- `/pl` + Enter picks a `plugin...` skill before `/plan`: skills are listed first. Change? `crates/clerse-ui/src/chat/slash.rs:224` (tour: slash-match)
+- `/co` + Enter picks a `code...` skill before `/context`: skills are listed first. Change? `crates/clerse-ui/src/chat/slash.rs:224` (tour: slash-match)
 - The logo does not show in the dev app (owner, 2026-12-21; the artifact is fine). Not reproduced: the rail, Hub, splash, empty-chat and working marks all draw headless on the same build (2026-12-21 01:57), Intel GPU, scale 1.5, motion on. While Claude works only the cream eye shows, as designed. Needed: which logo, on which screen. (tour: logo-app)
 
 ## Artifact decisions
