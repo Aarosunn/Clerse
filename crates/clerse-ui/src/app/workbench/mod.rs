@@ -10,8 +10,7 @@ use std::{cell::RefCell, collections::HashMap, collections::HashSet, rc::Rc};
 
 use clerse_protocol::NodeId;
 use clerse_theme::{
-    Icon,
-    components::{self as ui, BarAction},
+    Icon, components as ui,
     mark::{self, mark},
     motion,
     tokens::{CANVAS, KEYS_CANVAS_BOTTOM, TEXT_HINT, TYPE_LABEL, color, u},
@@ -79,7 +78,7 @@ pub enum Source {
 
 /// The rail Add drawer's rows, as the UX page's `.pb-menu` (owner 2026-12-18): Chat and View;
 /// the View types (note, image, file) are on the Views window's +.
-const ADD_ROWS: [ui::DrawerRow; 2] = [
+pub(crate) const ADD_ROWS: [ui::DrawerRow; 2] = [
     ui::DrawerRow::new("Chat", Icon::MessageSquare, false),
     ui::DrawerRow::new("View", Icon::ViewWindow, false),
 ];
@@ -140,6 +139,7 @@ pub struct Workbench {
     pub(crate) menu_leaving: bool,
     menu_was_shown: bool,
     pub(crate) logo_turn: u64,
+    pub(crate) parts: parts::Parts,
     /// The rename field of a branch or Viewer tab, while one is open.
     pub(crate) renaming: Option<RenameField>,
     /// The description field of a chat's row, while one is open.
@@ -569,6 +569,7 @@ impl Workbench {
             menu_leaving: false,
             menu_was_shown: false,
             logo_turn: 0,
+            parts: Default::default(),
             refocus_input: false,
             slash: Default::default(),
             slash_rows_cache: None,
@@ -663,6 +664,7 @@ mod held;
 mod jump;
 pub(crate) use jump::{FlashAt, PendingFlash};
 mod overlays;
+mod parts;
 mod release;
 mod rename;
 mod routing;

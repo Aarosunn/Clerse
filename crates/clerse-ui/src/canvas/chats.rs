@@ -55,27 +55,22 @@ use clerse_theme::tokens::SWITCHER_TOP;
 const DOUBLE_CLICK_MS: f64 = 400.;
 
 impl Workbench {
-    /// Live canvas only: a click on the crumb's chat title toggles the list; a double click
-    /// closes it and renames the chat it shows, there.
-    pub(crate) fn switcher_handler(
-        &self,
+    /// A click on the crumb's chat title toggles the list; a double click closes it and renames the
+    /// chat it shows, there.
+    pub(crate) fn switcher_clicked(
+        &mut self,
+        clicks: usize,
+        w: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<clerse_theme::components::ThreadHandler> {
-        self.live_ref()?;
-        let this = cx.entity().downgrade();
-        Some(Rc::new(move |clicks, w, cx| {
-            this.update(cx, |t, cx| {
-                // The crumb occludes the canvas press that would focus the workbench.
-                w.focus(&t.focus);
-                if clicks >= 2 {
-                    t.rename_chat(w, cx);
-                } else {
-                    t.toggle_switcher();
-                }
-                cx.notify();
-            })
-            .ok();
-        }))
+    ) {
+        // The crumb occludes the canvas press that would focus the workbench.
+        w.focus(&self.focus);
+        if clicks >= 2 {
+            self.rename_chat(w, cx);
+        } else {
+            self.toggle_switcher();
+        }
+        cx.notify();
     }
 
     /// Close the list and edit the chat's name in the crumb: the selected branch's chat's, whose

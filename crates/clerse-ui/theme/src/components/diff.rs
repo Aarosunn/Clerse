@@ -505,6 +505,15 @@ impl<L: DiffLines> SplitDiff<L> {
             .0
             .filter(|l| self.lines.kind(*l) == DiffKind::Gap)
     }
+
+    /// The right half of row `i`: a context line stands there with its number in the new file.
+    fn right(&self, i: usize) -> Option<DiffLine> {
+        let mut line = line_of(&self.lines, self.pairs[i].1?);
+        if line.kind == DiffKind::Context {
+            line.n = line.new_n.unwrap_or(line.n);
+        }
+        Some(line)
+    }
 }
 
 impl<L: DiffLines> RowSource for SplitDiff<L> {
@@ -538,19 +547,13 @@ impl<L: DiffLines> RowSource for SplitDiff<L> {
         if let Some(gap) = self.gap(i) {
             return diff_gap(self.lines.text(gap).to_string().into()).into_any_element();
         }
-        let (l, r) = self.pairs[i];
-        let mut right = r.map(|r| line_of(&self.lines, r));
-        if let Some(r) = right.as_mut().filter(|r| r.kind == DiffKind::Context) {
-            r.n = r.new_n.unwrap_or(r.n);
-            // Only the left one is coloured.
-            r.runs = vec![];
-        }
+        let left = self.pairs[i].0.map(|l| line_of(&self.lines, l));
         div()
             .w_full()
             .flex_none()
             .flex()
-            .child(diff_half(l.map(|l| line_of(&self.lines, l))))
-            .child(diff_half(right))
+            .child(diff_half(left))
+            .child(diff_half(self.right(i)))
             .into_any_element()
     }
 }
@@ -647,5 +650,20 @@ mod split_tests {
                 (Some(3), Some(3))
             ]
         );
+    }
+
+    /// Artifact `renderDiff`: an unchanged line is coloured on both sides, each with its number.
+    #[test]
+    fn an_unchanged_line_is_the_same_on_both_sides_but_for_its_number() {
+        let mut line = diff_line(4, "let a = 1;", DiffKind::Context);
+        line.new_n = Some(9);
+        line.runs = vec![CodeRun::new("let", CODE_TEXT)];
+        let mut diff = SplitDiff {
+            lines: vec![line],
+            pairs: vec![],
+        };
+        diff.prepare();
+        let right = diff.right(0).unwrap();
+        assert_eq!((right.n, right.runs.len()), (9, 1));
     }
 }

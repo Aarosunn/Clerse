@@ -164,7 +164,9 @@ impl Window {
         let origin = bounds
             .origin
             .map(|v| px((v.0 * key.scale_factor).round() / key.scale_factor));
-        let changed = self.refreshing || self.dirty_views.contains(&view);
+        // A view around it can change it in this very draw.
+        let notified = self.invalidator.take_view(view);
+        let changed = notified || self.refreshing || self.dirty_views.contains(&view);
 
         self.with_element_state::<CachedView, _>(id, |cached, window| {
             let start = window.next_frame.dispatch_tree.len();
