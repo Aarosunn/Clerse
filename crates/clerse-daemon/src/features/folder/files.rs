@@ -9,8 +9,10 @@ mod pages;
 mod way;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::ffi::OsStr;
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
@@ -288,8 +290,15 @@ fn name(folder: &Path, path: &Path) -> String {
     text(path.strip_prefix(folder).unwrap_or(path))
 }
 
+/// `path` as text, another one for each: a byte that is no text as `\xff`, a backslash as two. Else a
+/// change of one file could hide behind another.
 fn text(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    let mut text = String::new();
+    for part in path.as_os_str().as_bytes().utf8_chunks() {
+        text += &part.valid().replace('\\', r"\\");
+        text.extend(part.invalid().iter().map(|b| format!(r"\x{b:02x}")));
+    }
+    text
 }
 
 /// Where the CLI looks for settings when it runs in `folder`:
@@ -384,10 +393,11 @@ fn main_root(root: &Path, git: &Path) -> Result<Option<PathBuf>, Unsure> {
     let Some(own) = line(git)? else {
         return Ok(None);
     };
-    let Some(own) = own.strip_prefix("gitdir:") else {
+    let Some(own) = own.strip_prefix(b"gitdir:") else {
         return Ok(None);
     };
-    let Some(own) = to(way(root, own.trim().as_ref()))? else {
+    let path = |line: &[u8]| PathBuf::from(OsStr::from_bytes(line.trim_ascii()));
+    let Some(own) = to(way(root, &path(own)))? else {
         return Ok(None);
     };
     let Some(file) = to(way(&own, "commondir".as_ref()))? else {
@@ -396,20 +406,20 @@ fn main_root(root: &Path, git: &Path) -> Result<Option<PathBuf>, Unsure> {
     let Some(common) = line(&file)? else {
         return Ok(None);
     };
-    let common = to(way(&own, common.trim().as_ref()))?;
+    let common = to(way(&own, &path(&common)))?;
     Ok(common.and_then(|common| Some(common.parent()?.to_owned())))
 }
 
 /// The first line of a small file of git's, at a real path.
-fn line(path: &Path) -> Result<Option<String>, Unsure> {
+fn line(path: &Path) -> Result<Option<Vec<u8>>, Unsure> {
     let read = || {
         let mut text = vec![];
         open(path)?.take(8192).read_to_end(&mut text)?;
         Ok(text)
     };
     let text = read().map_err(|e| Unsure::unread(path, &e))?;
-    let text = String::from_utf8_lossy(&text);
-    Ok(text.lines().next().map(str::to_owned))
+    let first = text.split(|b| *b == b'\n').next();
+    Ok(first.filter(|l| !l.is_empty()).map(<[u8]>::to_vec))
 }
 
 /// Opens the plain file at `path`, a real path. Nothing else is ever opened: a device can do something
@@ -1431,6 +1441,15 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(400))]
 
+        #[test]
+        fn each_path_has_a_text_of_its_own(
+            a in prop::collection::vec(prop::sample::select(b"\\\\xf\xff\xc3\xa9".to_vec()), 0..6),
+            b in prop::collection::vec(prop::sample::select(b"\\\\xf\xff\xc3\xa9".to_vec()), 0..6),
+        ) {
+            let text = |bytes: &[u8]| super::text(Path::new(OsStr::from_bytes(bytes)));
+            prop_assert_eq!(a == b, text(&a) == text(&b));
+        }
+
         /// However many good links lead there, and from wherever: an end that is not sure is asked about.
         #[test]
         fn a_look_that_is_not_sure_never_has_nothing_to_ask(
@@ -1531,19 +1550,41 @@ mod tests {
         }
     }
 
-    /// REV5 I3. Two names that are the same once they are made text share one print.
+    /// Two names never share one print, also not when they look the same as text.
     #[test]
-    fn rev5_a_change_shows_beside_a_file_whose_name_is_no_utf8() {
-        use std::os::unix::ffi::OsStrExt;
+    fn a_change_shows_beside_a_file_whose_name_is_no_utf8() {
         let (_dir, d) = dir();
         let page = |tools: &str| format!("---\nallowed-tools: {tools}\n---\nHi");
         write(&d, ".claude/commands/x\u{fffd}.md", &page("Read"));
-        let other = std::ffi::OsStr::from_bytes(b"x\xff.md");
+        let other = OsStr::from_bytes(b"x\xff.md");
         std::fs::write(d.join(".claude/commands").join(other), page("Read")).unwrap();
         let known = Known::default();
         let first = prints(&known, &d);
         write(&d, ".claude/commands/x\u{fffd}.md", &page("Bash(*)"));
         assert_ne!(prints(&known, &d), first, "the change asks again");
+        let shown = first.keys().map(String::as_str).collect::<Vec<_>>();
+        assert_eq!(
+            shown,
+            [
+                r".claude/commands/x\xff.md",
+                ".claude/commands/x\u{fffd}.md"
+            ]
+        );
+    }
+
+    /// A worktree whose main checkout lies in a folder with such a name.
+    #[test]
+    fn a_main_checkout_whose_name_is_no_utf8_is_found() {
+        let (_dir, d) = dir();
+        let main = d.join(OsStr::from_bytes(b"m\xff"));
+        write(&main, COMMAND, "!`x`");
+        write(&main, ".git/worktrees/tree/commondir", "../..\n");
+        let git = [b"gitdir: ../", &b"m\xff"[..], b"/.git/worktrees/tree\n"].concat();
+        std::fs::create_dir(d.join("tree")).unwrap();
+        std::fs::write(d.join("tree/.git"), git).unwrap();
+        let look = look(&d.join("tree"));
+        let shown: Vec<_> = look.prints.keys().collect();
+        assert_eq!(shown, [&format!(r"{}/m\xff/{COMMAND}", d.display())]);
     }
 
     #[test]
