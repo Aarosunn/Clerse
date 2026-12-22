@@ -46,6 +46,8 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/key_dispatch.rs`: `reuse_subtree` leaves out nodes that hold nothing.
 - `src/text_system.rs`, `src/text_system/line_layout.rs`: each layer keeps the line layouts of its
   last render (`LineLayouts`), so other frames need not carry them along.
+- `src/text_system/line_layout.rs` (`breaks_before`): a line breaks where a browser breaks it: after
+  its indent too, not before each ASCII sign (`Context<Self>` | `) {`), and one space hangs over.
 - `src/text_system/line_layout.rs`, `src/platform.rs` (`scales_with_font_size`): a line that is
   missing only at this font size is the last frame's line, scaled. A zoom changes the size of all
   text each frame, and shaping it again was most of such a frame.
