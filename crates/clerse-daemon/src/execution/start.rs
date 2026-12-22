@@ -1100,6 +1100,9 @@ pub(super) fn start_own_turn(
             .insert_node_as(account, project, Some(parent), role, status, content))
         .map_err(internal)
     };
+    // As in `store`: `node.delete` does not find a turn that starts a window before its first message.
+    let _clear_order = app.clear_changes();
+    not_hidden(app, whose.tip)?;
     let message = insert(whose.tip, Role::User, NodeStatus::Done, content)?;
     if head.is_none() {
         mode::mark_window_head(&app.store, message.id, mode)?;

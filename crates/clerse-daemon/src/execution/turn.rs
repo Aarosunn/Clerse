@@ -921,6 +921,7 @@ mod tests {
     use crate::drivers::Purpose;
     use crate::drivers::event::{AskId, BackgroundLine, SubagentToolUseLine};
     use crate::drivers::script;
+    use crate::execution::start::{own_place, start_own_turn};
     use crate::features::accounts::Cli;
     use clerse_protocol::{Allow, Decision, Driver, NodeContent, Role, ShellStatus};
     use std::path::PathBuf;
@@ -1399,6 +1400,32 @@ mod tests {
             assert_eq!(app.live.list().len(), 1);
             assert!(script.stdin.is_empty(), "nothing more");
         }
+    }
+
+    /// The user deletes the branch between the look for a place and the storing.
+    #[tokio::test]
+    async fn a_turn_of_the_clis_own_is_not_stored_in_a_branch_that_was_deleted_meanwhile() {
+        let (_dir, app, turn) = new_turn();
+        let (session, script) = script::session(1);
+        let live = parked(&turn, session);
+        let insert = |parent, role| {
+            let (done, empty) = (NodeStatus::Done, NodeContent::default());
+            let node = (app.store).insert_node(turn.project_id, Some(parent), role, done, empty);
+            node.unwrap().id
+        };
+        let message = insert(turn.node.id, Role::User);
+        let whose = Parked {
+            tip: insert(message, Role::Assistant),
+            project_id: turn.project_id,
+            chat_root: turn.chat_root,
+            setup: turn.setup.clone(),
+        };
+        let place = own_place(&app, &whose, true).ok().expect("a branch");
+        let deleted = crate::features::chat::delete_branch(&app, message).await;
+        deleted.expect("it sees no turn there");
+        assert!(start_own_turn(&app, whose, place, &Woke::Unknown, live).is_err());
+        assert!(!script.open());
+        assert_eq!(app.store.subtree(message).unwrap().len(), 2);
     }
 
     /// Asked by an agent that nobody here knows, so its card goes with the turn. It may work on all the
