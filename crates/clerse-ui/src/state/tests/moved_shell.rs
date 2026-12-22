@@ -1,4 +1,4 @@
-//! REV4, findings of a review: these fail until they are fixed.
+//! A background command whose chat changes.
 
 use super::*;
 use clerse_protocol::{Shell, ShellStatus};
