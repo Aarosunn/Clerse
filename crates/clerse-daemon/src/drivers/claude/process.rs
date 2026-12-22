@@ -1,16 +1,19 @@
 //! One persistent `claude` process: its pipes and its end.
 
 use super::lines::Line;
-use crate::drivers::process::{AbortOnDrop, KillGroup, STDERR_TAIL_BYTES};
+use crate::drivers::process::{AbortOnDrop, KillTree, STDERR_TAIL_BYTES};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, watch};
 
+/// How long a process that is asked to end may take.
+const CLOSE_LIMIT: Duration = Duration::from_secs(2);
+
 pub(crate) struct Live {
+    tree: KillTree, // before the child, see there
     child: Child,
-    group: KillGroup,
     /// Lines for the process's stdin (a task writes them, so a stalled process cannot block us).
     tx: mpsc::UnboundedSender<Line>,
     sent: u64,
@@ -20,14 +23,14 @@ pub(crate) struct Live {
     pub lines: mpsc::UnboundedReceiver<String>,
     tail: Arc<Mutex<Vec<u8>>>,
     stderr_task: AbortOnDrop,
-    _writer: AbortOnDrop,
+    writer: AbortOnDrop,
     _pump: AbortOnDrop,
 }
 
 impl Live {
     pub(crate) fn spawn(cmd: &mut Command) -> std::io::Result<Live> {
         let mut child = cmd.spawn()?;
-        let group = KillGroup(child.id());
+        let tree = KillTree::new(&child);
         let mut stdin = child.stdin.take().expect("piped");
         let stdout = child.stdout.take().expect("piped");
         let mut stderr = child.stderr.take().expect("piped");
@@ -69,15 +72,15 @@ impl Live {
             }
         }));
         Ok(Live {
+            tree,
             child,
-            group,
             tx,
             sent: 0,
             taken,
             lines,
             tail,
             stderr_task,
-            _writer: writer,
+            writer,
             _pump: pump,
         })
     }
@@ -95,7 +98,20 @@ impl Live {
     }
 
     pub(crate) fn kill(&self) {
-        self.group.kill(); // the whole tree, so a hung tool can't linger
+        self.tree.kill();
+    }
+
+    /// A command was left running: it ends with the process even if that one crashes.
+    pub(crate) fn note_tree(&mut self) {
+        self.tree.note();
+    }
+
+    /// Asks the process to end by closing its stdin, so that it can end its commands itself; what is
+    /// left after a moment is killed.
+    pub(crate) async fn close(mut self) {
+        self.tree.note();
+        self.writer.0.abort();
+        let _ = tokio::time::timeout(CLOSE_LIMIT, self.child.wait()).await;
     }
 
     /// It has exited, whether or not its stdout has said so yet.
@@ -109,7 +125,7 @@ impl Live {
         match tokio::time::timeout(Duration::from_secs(10), self.child.wait()).await {
             Ok(s) => s.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string()),
             Err(_) => {
-                self.group.kill();
+                self.tree.kill();
                 let _ = self.child.wait().await;
                 "killed after not exiting within 10s".into()
             }

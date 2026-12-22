@@ -324,7 +324,7 @@ fn finish_command(mut cmd: Command, cwd: &Path) -> Command {
         ENTRYPOINT_ENV,
         entrypoint_label(std::env::var_os(ENTRYPOINT_OVERRIDE_ENV)),
     );
-    // Own process group, so a turn's whole process tree can be killed at once (`KillGroup`).
+    // Own process group, so a turn's whole process tree can be killed at once (`KillTree`).
     #[cfg(unix)]
     cmd.process_group(0);
     cmd.current_dir(cwd)

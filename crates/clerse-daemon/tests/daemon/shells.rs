@@ -1,6 +1,9 @@
 //! Commands left running in the background (ADR 0026): the fake CLI's run until a test ends them.
 
-use crate::harness::{Client, Env, init_line, last_stdin, result_line, spawns, tool_result_line};
+use crate::harness::{
+    Client, Env, command_gone, give_command, init_line, last_stdin, result_line, spawns,
+    tool_result_line,
+};
 use clerse_protocol::{Event, Node, Shell, ShellStatus};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -141,6 +144,27 @@ async fn an_unanswered_interrupt_kills_and_marks_the_rest_stopped() {
     assert_eq!(output["text"], "said by b2\n");
     c.turn(a1, "go on").await;
     assert_eq!(spawns(&env), 2, "{}", env.log());
+}
+
+/// The process dies by itself, and what it ran has another parent before we hear of it.
+#[tokio::test]
+async fn a_crash_ends_the_shells_too_and_says_so() {
+    let env = env(&["b1"], "resume", "").await;
+    let cli = env.dir.path().join("claude.sh");
+    give_command(&cli);
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start one").await;
+    let shell = shells(&mut c, a1).await.remove(0);
+    assert_eq!(shell.status, ShellStatus::Running);
+    let log = env.log();
+    let pid = log.lines().find_map(|l| l.strip_prefix("pid ")).unwrap();
+    let kill = std::process::Command::new("kill")
+        .args(["-9", pid])
+        .status();
+    assert!(kill.unwrap().success());
+    becomes(&mut c, shell.id, ShellStatus::Stopped).await;
+    command_gone(&cli, "crashed").await;
 }
 
 #[tokio::test]
