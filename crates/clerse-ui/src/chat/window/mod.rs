@@ -132,7 +132,7 @@ pub enum WinEvent {
     Select(WinId),
     /// Mouse down on message `item`: the message cursor goes there (j / k).
     Message(WinId, usize),
-    /// The `–` control, or a click on a parked tab: park / unpark (p).
+    /// The `–` control, or the square it is on a folded chat: fold / unfold (p).
     Park(WinId),
     /// The maximise control of a branch or View, or a double click on the tab: focus stage (z).
     Focus(WinId),
@@ -316,8 +316,15 @@ pub struct ThreadWindow {
     pub staged: bool,
     /// Its opacity on the way into or out of the focus stage (`draw`).
     stage: clerse_theme::motion::Tween,
-    /// How it last came onto the canvas or unfolded: (folded, entry, when).
-    entered: Option<(bool, clerse_theme::motion::Entry, f64)>,
+    /// How it last came onto the canvas or, a pinned file, unfolded: (folded, entry, when).
+    pub(crate) entered: Option<(bool, clerse_theme::motion::Entry, f64)>,
+    /// When a View card's body last came in again (`light`).
+    swapped: Option<f64>,
+    /// How strongly a chat's content shows on the way into its fold and back (`draw`).
+    unfold: clerse_theme::motion::Tween,
+    /// The window's height (design px) when it last stood open: its content keeps that while it
+    /// fades into the fold.
+    open_h: f32,
     /// Status line on the full composer's mode row (live mode): text, is-error.
     pub status: Option<(String, bool)>,
     /// UI-only composer state (model label, open popover); full composer only.
@@ -638,6 +645,9 @@ impl ThreadWindow {
             staged: false,
             stage: clerse_theme::motion::Tween::at_rest(1.),
             entered: None,
+            swapped: None,
+            unfold: clerse_theme::motion::Tween::at_rest(1.),
+            open_h: 0.,
             status: None,
             composer_ui: None,
             turn_times: vec![],

@@ -654,13 +654,18 @@ fn a_chat_made_or_closed_is_shown_at_the_held_zoom_but_opening_a_canvas_is_not()
     let one = [a.clone()];
     let none = BTreeSet::new();
     // Made or reopened.
-    assert_eq!(chats_changed(&one, &both, &b, &none), Some(b.frame()));
-    // Closed: the chat now selected is shown.
-    assert_eq!(chats_changed(&both, &one, &a, &none), Some(a.frame()));
-    assert_eq!(chats_changed(&both, &both, &a, &none), None);
+    assert_eq!(chats_changed(&one, &both, &b, &none, None), Some(b.frame()));
+    // The selected one closed: the chat now selected is shown. Another one: nothing moves.
+    let left = |root| chats_changed(&both, &one, &a, &none, root);
+    assert_eq!(left(Some(10)), Some(a.frame()));
+    assert_eq!(left(None), None);
+    assert_eq!(chats_changed(&both, &both, &a, &none, None), None);
     // The canvas being opened, or the empty project's first chat.
-    assert_eq!(chats_changed(&[], &one, &a, &none), None);
-    assert_eq!(chats_changed(&[drawn(NO_CHAT)], &one, &a, &none), None);
+    assert_eq!(chats_changed(&[], &one, &a, &none, None), None);
+    assert_eq!(
+        chats_changed(&[drawn(NO_CHAT)], &one, &a, &none, None),
+        None
+    );
 }
 
 #[test]
@@ -676,12 +681,18 @@ fn the_only_chat_reopened_from_the_new_chat_window_is_shown() {
     let closed = BTreeSet::from([ROOT]);
     // The only chat was closed (the "New chat" window was drawn) and came back.
     assert_eq!(
-        chats_changed(&[drawn(NO_CHAT)], std::slice::from_ref(&a), &a, &closed),
+        chats_changed(
+            &[drawn(NO_CHAT)],
+            std::slice::from_ref(&a),
+            &a,
+            &closed,
+            None
+        ),
         Some(a.frame())
     );
     // The canvas being opened with that chat closed before: its saved camera stays.
     assert_eq!(
-        chats_changed(&[], std::slice::from_ref(&a), &a, &closed),
+        chats_changed(&[], std::slice::from_ref(&a), &a, &closed, None),
         None
     );
 }

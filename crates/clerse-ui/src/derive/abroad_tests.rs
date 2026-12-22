@@ -31,10 +31,6 @@ fn a_card_stands_where_the_stored_section_has_it() {
     assert_eq!(at, [10, 10, 10]);
     let first = d.sections.iter().find(|s| s.layout.root == 1).unwrap();
     assert!(first.open.views.is_empty() && first.layout.windows.is_empty());
-    // Minimised, the branch takes its cards along only out of its own chat's section.
-    let mut ui = ui;
-    ui.parked.insert(3);
-    assert_eq!(card(&run(&m, &ui), 1).unwrap().0, 10);
 }
 
 #[test]
