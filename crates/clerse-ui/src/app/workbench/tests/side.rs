@@ -12,7 +12,7 @@ const CHAT: SideKey = SideKey {
     owner: 1,
 };
 
-fn agent(id: i64, parent: i64, name: &str) -> Agent {
+pub(super) fn agent(id: i64, parent: i64, name: &str) -> Agent {
     Agent {
         id,
         project_id: 1,
