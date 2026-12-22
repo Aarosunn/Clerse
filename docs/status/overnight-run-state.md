@@ -171,7 +171,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   (else a Stop still ends its shells, and the next message sends the whole chat again as text; ADR 0009 "Open"). `CLAUDE.md`'s layout line is old (phase C).
 
 - M70 (found by E2E, 22 Dec 03:20): after a send the keyboard went to the canvas, so text typed on could answer a permission card (`y` allowed an edit; v0.1.0 has it too).
-  Fix in lane L7: the text box keeps the keys after a send, a dropped key restarts the 0.6 s pause, Enter during the pause goes to the text box. Tell the owner in the final report.
+  Fixed on main 03:32: the text box keeps the keys after a send, a dropped key restarts the 0.6 s pause, Enter during the pause goes to the text box. Tell the owner in the final report.
 
 - `perf-gate.sh --update` rewrites every scenario. Keep only the numbers the change explains and put the others back, else the 2% slack adds up.
   Not explained yet, for S: long-chat layouts are 41,602 against 40,876 (since P1's probe per message), "working" draws 50 more primitives.
