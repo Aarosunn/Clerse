@@ -2,6 +2,7 @@
 
 use crate::state::side_windows::{SideKey, SideKind};
 use clerse_theme::motion::FLASH_TOOL_MS;
+use clerse_theme::tokens::ACCENT_TEXT;
 
 use super::*;
 use crate::chat::queue::Message;
@@ -895,6 +896,7 @@ impl Workbench {
         let input = cx.new(|cx| {
             let mut i = TextInput::new(&format!("Tell {who} why"), window, cx);
             i.set_text(again.unwrap_or_default());
+            i.caret = ACCENT_TEXT;
             i
         });
         let focus = input.read(cx).focus.clone();
@@ -921,6 +923,7 @@ impl Workbench {
     ) {
         let input = cx.new(|cx| {
             let mut i = TextInput::new("Tell Claude why", window, cx);
+            i.caret = ACCENT_TEXT;
             i.set_text(text.to_string());
             i
         });

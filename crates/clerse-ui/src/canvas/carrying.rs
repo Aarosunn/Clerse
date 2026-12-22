@@ -881,20 +881,11 @@ impl Workbench {
             .and_then(|s| shown.eased.get(&s))
             .filter(|_| landing);
         let tile = glide.map_or(rect, |&e| lerp(c.left, rect, e));
-        let at = |id: WinId| {
-            let shown = shown.rects.iter().find(|(w, _)| landing && *w == id);
-            let scene = || self.scene.windows.iter().find(|w| w.id == id);
-            (shown.map(|(_, r)| *r)).or_else(|| scene().map(|w| w.rect))
-        };
         let windows = (wins.iter())
-            .filter_map(|id| Some((id, at(*id)?)))
-            .map(|(id, r)| {
-                let r = Rect {
-                    x: r.x - tile.x,
-                    y: r.y - tile.y,
-                    ..r
-                };
-                (*id, r)
+            .filter_map(|id| {
+                let shown = shown.rects.iter().find(|(w, _)| landing && w == id);
+                let end = self.scene.windows.iter().find(|w| w.id == *id)?.rect;
+                Some((*id, in_tile(shown.map(|(_, r)| *r), end, rect, tile)))
             })
             .collect();
         self.rescale_held(&wins, was, pose.scale, cx);
@@ -1033,6 +1024,26 @@ impl Carrying {
             let home = on.home();
             on.let_go(Place::Home, home, now);
         }
+    }
+}
+
+/// Where a window of a tile stands in it while the tile, `whole` at the end, is drawn as `now`.
+/// `shown`: where its section's glide has it, `end`: its place at the end. A window new to the
+/// section has nothing to glide from and is at its end from the start: it moves with the tile.
+fn in_tile(shown: Option<Rect>, end: Rect, whole: Rect, now: Rect) -> Rect {
+    if let Some(r) = shown.filter(|r| *r != end) {
+        return Rect {
+            x: r.x - now.x,
+            y: r.y - now.y,
+            ..r
+        };
+    }
+    let (kx, ky) = (now.w / whole.w.max(1.), now.h / whole.h.max(1.));
+    Rect {
+        x: (end.x - whole.x) * kx,
+        y: (end.y - whole.y) * ky,
+        w: end.w * kx,
+        h: end.h * ky,
     }
 }
 
@@ -1299,4 +1310,30 @@ fn float_card(l: &mut Live, view: ViewId, chat: NodeId, rect: Rect) -> bool {
     }
     l.send_all(calls);
     moved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A card dropped into a section has no place there to glide from: it stays in its box, which
+    /// grows from where it was let go. One that stood in the section glides by itself.
+    #[test]
+    fn a_window_new_to_the_section_moves_with_its_tile() {
+        let r = |x, y, w, h| Rect { x, y, w, h };
+        let (end, held) = (r(500., 100., 600., 200.), r(300., 700., 300., 400.));
+        assert_eq!(in_tile(Some(end), end, end, held), r(0., 0., 300., 400.));
+        assert_eq!(in_tile(None, end, end, held), r(0., 0., 300., 400.));
+        let on_its_way = r(310., 680., 320., 380.);
+        assert_eq!(
+            in_tile(Some(on_its_way), end, end, held),
+            r(10., -20., 320., 380.)
+        );
+        // A card in a whole Views window keeps its share of it.
+        let part = r(800., 200., 300., 100.);
+        assert_eq!(
+            in_tile(Some(part), part, end, held),
+            r(150., 200., 150., 200.)
+        );
+    }
 }

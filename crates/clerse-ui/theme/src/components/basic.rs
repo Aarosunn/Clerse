@@ -254,30 +254,81 @@ pub fn slider(fraction: f32, width: f32) -> Div {
         )
 }
 
-/// Context meter: ten 3 x 11 bars, the first `filled` bright, then the "11.8k" label in mono.
-pub fn context_meter(filled: usize, label: &str) -> Div {
-    let (w, h, gap) = (3., 11., 2.);
-    // One element, not ten: it is laid out in every frame of the chat it is in.
-    let bars = canvas(
-        |_, _, _| {},
-        move |b, _, window, _| {
-            let k = b.size.height / h;
-            for i in 0..10 {
-                let at = b.origin + point(k * (i as f32 * (w + gap)), px(0.));
-                let c = color(if i < filled { TEXT_SECONDARY } else { TAG_FILL });
-                window.paint_quad(fill(Bounds::new(at, size(k * w, k * h)), c).corner_radii(k));
-            }
-        },
-    )
-    .flex_none()
-    .w(u(10. * (w + gap) - gap))
-    .h(u(h));
-    div()
-        .flex()
-        .items_center()
-        .gap(u(8.))
-        .child(bars)
-        .child(mono(TYPE_KEYCAP, TEXT_HINT).child(SharedString::from(label.to_string())))
+/// The context meter in the text box (index.html `.cmeter`, `.cnum`): how much of the model's
+/// window the chat fills, and the number beside it.
+#[derive(IntoElement, Clone, Debug, Default, PartialEq)]
+pub struct ContextMeter {
+    /// The filled share, 0 to 1. `None`: not known, nothing is filled.
+    pub share: Option<f32>,
+    /// A branch: the share that was there before its first message, drawn grey.
+    pub inherited: Option<f32>,
+    /// The CLI is about to compact: amber.
+    pub warn: bool,
+    /// "11.8k"; empty while not known.
+    pub label: SharedString,
+    /// Its panel is open: the number is bright, as under the pointer ([`METER_GROUP`]).
+    pub open: bool,
+}
+
+/// The hover group a [`ContextMeter`] brightens its number with.
+pub const METER_GROUP: &str = "context-meter";
+
+impl ContextMeter {
+    /// The colour of the number, with the pointer (`hovered`) on the meter or not. Amber stays: on
+    /// the page `.cctx.warn .cnum` comes after the rule for the open and the hovered one.
+    fn number_ink(&self, hovered: bool) -> u32 {
+        if self.warn {
+            WARN_AMBER
+        } else if self.open || hovered {
+            TEXT
+        } else {
+            TEXT_HINT
+        }
+    }
+}
+
+impl RenderOnce for ContextMeter {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let share = self.share.map(|s| s.clamp(0., 1.));
+        let to = share.unwrap_or(0.);
+        let now = motion::glide("context-meter", to, motion::CONTEXT_METER, window, cx);
+        let base = self.inherited.map(|s| s.clamp(0., 1.));
+        let lit = if self.warn { WARN_AMBER } else { TEXT };
+        let (number, hovered) = (self.number_ink(false), self.number_ink(true));
+        // One element, not a box per bar: it is laid out in every frame of the chat it is in.
+        let bars = canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                let k = b.size.height / METER_H;
+                let dot = f32::from(k) * window.scale_factor();
+                let mut bar = |x: f32, w: f32, c: u32| {
+                    let at = b.origin + point(k * x, px(0.));
+                    window.paint_quad(fill(Bounds::new(at, size(k * w, b.size.height)), color(c)));
+                };
+                // Whole device pixels, the same for each: rounded on its own, one bar in eight
+                // came out half as wide as the others in a small chat.
+                let wide = (METER_BAR * dot).round().max(1.) / dot;
+                for i in 0..(METER_W / METER_STEP).ceil() as usize {
+                    let x = (i as f32 * METER_STEP * dot).round() / dot;
+                    bar(x, wide.min(METER_W - x), METER_TRACK);
+                }
+                if share.is_some() {
+                    bar(0., (now * METER_W).max(METER_BAR), lit);
+                }
+                if let Some(base) = base {
+                    bar(0., (base * METER_W).max(METER_BASE_MIN), METER_BASE);
+                }
+            },
+        )
+        .flex_none()
+        .w(u(METER_W))
+        .h(u(METER_H));
+        div().flex().items_center().gap(u(9.)).child(bars).child(
+            mono(TYPE_KEYCAP, number)
+                .group_hover(METER_GROUP, move |s| s.text_color(color(hovered)))
+                .child(self.label),
+        )
+    }
 }
 
 /// Overlay shown over a chat window while dragging files onto it (M60, artifact `.play .cdrop`).
@@ -288,7 +339,8 @@ pub fn drop_overlay() -> Div {
         .inset(u(10.))
         .rounded(u(10.))
         .border_2()
-        .border_color(color(ACCENT_OUTLINE))
+        .border_dashed()
+        .border_color(color(ACCENT))
         .bg(color_a(DROP_OVERLAY_BG_A))
         .flex()
         .items_center()
@@ -367,6 +419,22 @@ impl RenderOnce for Swap {
 #[cfg(test)]
 mod swap_tests {
     use super::*;
+
+    #[test]
+    fn the_context_number_is_bright_when_open_or_hovered_and_amber_when_nearly_full() {
+        let of = |open, warn| {
+            let m = ContextMeter {
+                open,
+                warn,
+                ..Default::default()
+            };
+            (m.number_ink(false), m.number_ink(true))
+        };
+        assert_eq!(of(false, false), (TEXT_HINT, TEXT));
+        assert_eq!(of(true, false), (TEXT, TEXT));
+        assert_eq!(of(false, true), (WARN_AMBER, WARN_AMBER));
+        assert_eq!(of(true, true), (WARN_AMBER, WARN_AMBER));
+    }
 
     #[test]
     fn a_swap_plays_on_each_change_and_not_on_the_first_draw() {
