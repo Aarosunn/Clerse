@@ -524,3 +524,37 @@ async fn project_files_rpc_returns_matching_files_over_the_socket() {
         .await;
     assert_eq!(err.unwrap_err().0, wire_code(ErrorCode::NotFound));
 }
+
+/// `--help`, `--version` and a mistake start no daemon: no socket, no data, no log.
+#[test]
+fn an_argument_is_answered_without_a_daemon() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = |arg: &str| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_clerse-daemon"))
+            .arg(arg)
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("CLERSE_SOCKET", dir.path().join("clerse.sock"))
+            .env("CLERSE_DATA_DIR", dir.path().join("data"))
+            .env("CLERSE_CODEX_BIN", "none")
+            .output()
+            .unwrap();
+        let text = |b| String::from_utf8(b).unwrap();
+        (out.status.code(), text(out.stdout), text(out.stderr))
+    };
+    for help in ["-h", "--help"] {
+        let (code, out, err) = asked(help);
+        assert_eq!((code, err.as_str()), (Some(0), ""));
+        assert!(out.starts_with("Usage: clerse-daemon"), "{out}");
+    }
+    let version = concat!("clerse-daemon ", env!("CARGO_PKG_VERSION"), "\n");
+    for v in ["-V", "--version"] {
+        assert_eq!(asked(v), (Some(0), version.into(), String::new()));
+    }
+    for wrong in ["--halp", "/some/folder"] {
+        let (code, out, err) = asked(wrong);
+        assert_eq!((code, out.as_str()), (Some(2), ""));
+        assert_eq!(err.lines().count(), 1, "{err}");
+    }
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
