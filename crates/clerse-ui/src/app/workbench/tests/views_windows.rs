@@ -357,6 +357,28 @@ fn a_card_lights_its_window_and_the_chat_lights_its_cards(cx: &mut TestAppContex
     assert_eq!(look(cx), (false, 2, false));
 }
 
+/// Minimising a card is a press on it, so its window takes the colour; so does the window of one
+/// that the list brings back.
+#[gpui::test]
+fn a_card_minimised_or_brought_back_lights_its_window(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_views(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
+    assert!(!shown(&wb, cx).2);
+    let minus = format!("win-min-frame-{}", view_win(1));
+    click_on(cx, Box::leak(minus.into_boxed_str()));
+    let mut v = a_view(1, tool_item(&wb, cx, 0));
+    v.state = ViewState::Minimised;
+    view_answer(&wb, cx, v);
+    assert!(!has_card(&wb, cx, 1) && shown(&wb, cx).2);
+    wb.update(cx, |t, cx| t.click_window(1, None, cx));
+    assert!(!shown(&wb, cx).2, "the chat has it again");
+    wb.update(cx, |t, cx| t.open_view(1, cx));
+    let item = tool_item(&wb, cx, 0);
+    view_answer(&wb, cx, a_view(1, item));
+    assert!(has_card(&wb, cx, 1) && shown(&wb, cx).2);
+}
+
 /// [`open_with_views`] with View 1 made in branch 31 of the chat (31 asks, 32 answers), its reply
 /// selected.
 pub(super) fn open_with_branch_card(

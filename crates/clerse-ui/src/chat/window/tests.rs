@@ -292,6 +292,7 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
     let base = crate::fixtures::load("canvas-1").unwrap().windows[0].clone();
     let win = |items| Win {
         body: thread(items),
+        pane: Some(WindowKind::Chat),
         ..base.clone()
     };
     let mut t = ThreadWindow::new(
