@@ -4,6 +4,8 @@ Reusable rules from the four finished hands-off runs (port run 1 and 2, 2026-12-
 overnight run 3, 2026-12-19). Their plans are in git history (tag `pre-cleanup-2026-12-20`: `docs/plans/port-run.md`,
 `port-run-2.md`, `overnight-run.md`, `ux-run.md`, `port-gap-map.md`); their records too (`docs/status/PROGRESS.md`).
 
+Current run: `v020-run.md`; where it differs from this file, it wins.
+
 A run is autonomous only when the owner approved its plan in `docs/plans/` (`CLAUDE.md` "Approved autonomous runs").
 Then nothing waits for review. Architecture guardrails and Hard rules in `CLAUDE.md` always apply.
 
@@ -40,7 +42,7 @@ Check at the start of a run which accounts still work (the owner said not all of
 - agy (Gemini AI Pro, student plan, `run-agy`): Gemini models only, never its Claude models. The models offered change
   per sign-in: run `agy models` and `agy usage` before planning.
 - codex (ChatGPT Plus, `run-codex`): small quota; chores and reading only. A run never depends on it.
-- At most 2 builders at once on this machine. Never stop a running builder to save quota: when a limit stops one, wait
+- How many builders at once: the run plan says (2 when it does not). Never stop a running builder to save quota: when a limit stops one, wait
   for the reset and resume (`run-retry`). If an account is out, its next batch goes to another; do not idle a lane.
 
 ## Checks
@@ -89,7 +91,9 @@ From a session where 15 minutes of edits took 3 hours because of test overhead.
 - Heartbeat: `touch .runs/run3/heartbeat` at every step. Long jobs write their pid to
   `.runs/logs/<name>.pid` so the watchdog knows work is alive.
 - Watchdog (`dev/scripts/runs/watchdog.sh`, every 5 minutes): reads the session's 5-hour usage, sets `near-limit` at 90%,
-  resumes the session headless when the heartbeat is over 15 minutes old and no job is alive. Start:
+  resumes the session headless when the heartbeat is over 15 minutes old and no job is alive and writing. It lists jobs
+  silent for 45 minutes in `.runs/run3/stuck`, holds new compiles (`pause-builds`) under 25 GB of disk or 6 GB of
+  memory, and stops resuming after the state file's `until: YYYY-MM-DD HH:MM`. Start:
   `systemd-run --user --unit=run-watchdog --on-calendar='*:0/5' "$PWD/dev/scripts/runs/watchdog.sh"`. Stop the timer at
   the end (`systemctl --user stop run-watchdog.timer`).
 - Sleep inhibitor for the night: `systemd-run --user --unit=port-inhibit systemd-inhibit --what=idle:sleep sleep 14h`.
