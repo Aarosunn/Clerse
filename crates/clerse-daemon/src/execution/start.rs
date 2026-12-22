@@ -33,24 +33,36 @@ const MAX_PROMPT_CHARS: usize = 1_000_000;
 const DENY_NOTE: &str =
     "Earlier tool denials came from side-question mode; tools now go through normal approval.";
 
-/// One task list per chat (`root_of`: retries of the first message share it), for its turns and
-/// its btws. `created_at` keeps two data dirs (dev, tests) from sharing a list under one id.
+/// One task list per chat (retries of the first message share it), for its turns and its btws. `created_at` keeps two data dirs (dev, tests) from sharing a list under one id.
 /// ponytail: per chat, not per branch: a fork then still finds the tasks it was created with;
 /// each branch's plan is our own (built from its stream). Ceiling: `TaskList` in one branch
 /// also shows tasks a sibling branch created or changed.
 ///
-/// The chat is that of the first message `node`'s context has in `epoch`: a branch that `/clear`
-/// cut loose keeps its list, and with it the process that was started with it.
+/// It is named by the window the epoch began in: the chat's, or one with a `/clear` of its own. So
+/// a branch that a `/clear` cuts loose keeps its list, and with it the process started with it.
 pub(crate) fn task_list_id(app: &App, node: NodeId, epoch: u32) -> Result<String, RpcError> {
-    let context = app.store.context(node).map_err(internal)?;
-    let first = clear::epoch_suffix(&context, epoch).first();
-    let root = root_of(app, first.map_or(node, |s| s.id))?;
+    let mut root = mode::window_head(&app.store, epoch_start(app, node, epoch)?)?;
+    // A branch made at the epoch's first message has nothing before it: it goes by that message.
+    while let Some(head) = app.store.get_node(root).map_err(internal)?
+        && head.content.session_epoch == epoch
+        && let Some(beside) = head.content.branch_of
+        && app.store.get_node(beside).map_err(internal)?.is_some()
+    {
+        root = mode::window_head(&app.store, epoch_start(app, beside, epoch)?)?;
+    }
     let created = app
         .store
         .get_node(root)
         .map_err(internal)?
         .map_or(0, |n| n.created_at);
     Ok(task_list_of(root, created, epoch))
+}
+
+/// The first message that `node`'s context has in `epoch`; `node` when there is none yet.
+fn epoch_start(app: &App, node: NodeId, epoch: u32) -> Result<NodeId, RpcError> {
+    let context = app.store.context(node).map_err(internal)?;
+    let first = clear::epoch_suffix(&context, epoch).first();
+    Ok(first.map_or(node, |s| s.id))
 }
 
 /// The list of the chat whose first message is `root`.
