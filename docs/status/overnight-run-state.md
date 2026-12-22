@@ -159,6 +159,9 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   changes it (tried balanced and performance, 30 s each; power-saver restored). Lifting it needs root: only the owner can. Told them by a notification. The first
   benchmark must note this cap: numbers at 15 W cannot be compared with v0.1.0's older ones; measure both versions in the same night (the scripts do).
 
+- 02:50, `.runs/run3/gate` is a train: a gate started while another runs merges that lane in, waits for it and merges without a second round. "LANE AHEAD FAILED":
+  repair the lane ahead first, then start this one again. Old one: `.runs/tmp/gate.before-0250`.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
