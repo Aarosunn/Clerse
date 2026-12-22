@@ -5,8 +5,8 @@ use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
 use crate::features::{
-    accounts, agents, chat, clear, collections, commands, context, files, folder, mode, shells,
-    usage,
+    accounts, agents, chat, clear, collections, commands, context, describe, files, folder, mode,
+    projects, shells, usage,
 };
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::{
@@ -405,7 +405,7 @@ fn handle_line(
         }) => {
             let app_c = app.clone();
             spawn_async_response(app, id, resp_tx, async move {
-                chat::describe(&app_c, node_id).await.and_then(to_value)
+                describe::describe(&app_c, node_id).await.and_then(to_value)
             });
             None
         }
@@ -736,8 +736,13 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             project_id,
             collection_id,
             state,
-        } => to_value(chat::update_project(app, project_id, collection_id, state)?),
-        Call::ProjectUpdateMany { updates } => to_value(chat::update_projects(app, &updates)?),
+        } => to_value(projects::update_project(
+            app,
+            project_id,
+            collection_id,
+            state,
+        )?),
+        Call::ProjectUpdateMany { updates } => to_value(projects::update_projects(app, &updates)?),
         Call::CollectionList {} => to_value(collections::list(app)?),
         Call::CollectionAdd { name } => to_value(collections::add(app, &name)?),
         Call::CollectionMove { collection_id, to } => {
@@ -808,7 +813,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.to_owned());
-            to_value(chat::add_project(app, path, &name, collection_id)?)
+            to_value(projects::add_project(app, path, &name, collection_id)?)
         }
         Call::PlanGet { node_id } => {
             store

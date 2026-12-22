@@ -82,7 +82,7 @@ impl Turn {
                 eprintln!("clerse-daemon: could not save resume point for node {id}: {e}");
             }
             if self.spawned.is_none() {
-                crate::features::chat::on_turn_completed(&self.app, self.window_head);
+                crate::features::describe::on_turn_completed(&self.app, self.window_head);
             }
         }
         // Nobody asks how full an agent's window is once it has answered.

@@ -186,7 +186,7 @@ fn send_draft(
         n.account_id = plan.account;
         n.content.permission_mode = Some(plan.mode);
         n.status = NodeStatus::Done;
-        crate::features::chat::apply_initial_auto_meta(n, &plan.prompt);
+        crate::features::describe::apply_initial_auto_meta(n, &plan.prompt);
     };
     let (n, reply) = (app.store.send_draft(target.id, sent, reply))
         .map_err(internal)?
@@ -225,11 +225,11 @@ fn store_message(
     // A direct fork / branch turn gets its auto-title (<= 32) and auto-description (<= 200)
     // from its first message (P12, P13).
     if !place.resend && starts_window && parent.is_some() {
-        if let Some(t) = crate::features::chat::auto_branch_title(&plan.prompt) {
+        if let Some(t) = crate::features::describe::auto_branch_title(&plan.prompt) {
             content.title = Some(t);
             content.title_by = Some(clerse_protocol::Author::Agent);
         }
-        if let Some(d) = crate::features::chat::auto_branch_description(&plan.prompt) {
+        if let Some(d) = crate::features::describe::auto_branch_description(&plan.prompt) {
             content.description = Some(d);
             content.described_by = Some(clerse_protocol::Author::Agent);
         }
@@ -255,7 +255,7 @@ fn store_message(
         let mut meta_changed = false;
         let titled = app.store.patch_visible_node(head, |h| {
             let before = (h.content.title.clone(), h.content.description.clone());
-            crate::features::chat::apply_initial_auto_meta(h, &plan.prompt);
+            crate::features::describe::apply_initial_auto_meta(h, &plan.prompt);
             meta_changed = (h.content.title.clone(), h.content.description.clone()) != before;
             Ok::<(), RpcError>(())
         });

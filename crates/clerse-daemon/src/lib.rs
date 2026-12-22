@@ -64,7 +64,7 @@ pub fn find_codex() -> Option<PathBuf> {
 pub fn find_agy() -> Option<PathBuf> {
     drivers::acp::command::found()
 }
-pub use features::clear::{TRANSCRIPTS_DIR_ENV, transcripts_dir};
+pub use features::transcripts::{TRANSCRIPTS_DIR_ENV, transcripts_dir};
 
 pub struct Config {
     pub socket: PathBuf,
@@ -705,8 +705,8 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         data_dir,
         ..App::idle(store)
     });
-    features::clear::sweep_now(&app);
-    features::clear::spawn_hourly_sweep(&app);
+    features::transcripts::sweep_now(&app);
+    features::transcripts::spawn_hourly_sweep(&app);
     app.spawn(memory::give_back(app.clone()));
     app.worked.notify_one(); // what the start needed
     drivers::codex::remove_old_files(&app);
