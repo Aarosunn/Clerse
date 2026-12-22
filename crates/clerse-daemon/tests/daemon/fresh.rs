@@ -333,9 +333,14 @@ async fn a_slow_resume_holds_no_message_and_takes_no_place() {
     setting(&mut c, "max_concurrent_turns", json!(1)).await;
     setting(&mut c, "max_live_processes", json!(1)).await;
     let other = c.new_chat(1).await;
+    says_context(&env);
     let other = c.turn(other, "beside it").await;
+    // Its process has read the file: from here on it waits for messages.
+    c.wait_event(|e| matches!(e, Event::ContextUsage { node_id, .. } if *node_id == other))
+        .await;
     // Whoever reads this waits for somebody to write it.
     let pipe = env.dir.path().join("context.json");
+    std::fs::remove_file(&pipe).unwrap();
     let pipe = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
     // SAFETY: a C string that lives through the call.
     assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
