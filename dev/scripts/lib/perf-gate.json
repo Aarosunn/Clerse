@@ -54,8 +54,8 @@
     "views": 120,
     "reused_views": 0,
     "layouts": 33854,
-    "shapes": 27,
-    "glyphs": 8,
+    "shapes": 29,
+    "glyphs": 11,
     "primitives": 5570,
     "allocs": 518911
   },
@@ -91,7 +91,7 @@
     "reused_views": 0,
     "layouts": 30484,
     "shapes": 120,
-    "glyphs": 46,
+    "glyphs": 55,
     "primitives": 4357,
     "allocs": 502360
   }
