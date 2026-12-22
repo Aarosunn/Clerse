@@ -7,6 +7,7 @@ Written by the hourly review (`.runs/run3/speed`). Goal of the owner: 3x. Slot m
 | 01:31 | 1 (P7a) | 1 / 3 | not logged yet | 35 min of gates failed, only by two tests that depend on the machine's load; 2 builds outside the queue; a benchmark trial in a slot; disk pause at 01:10 | the 50 ms test runs alone, its limit unchanged; P1's test is being fixed at its cause; trial stopped; caches cleared; every slot use is logged (`.runs/run3/slots.log`); P1+P2 and P5a go through one gate, not two |
 | 02:50 (78 min) | 5 merges, 12 parts (F1a at 01:32 not counted): DB 1, 2, the Codex review fixes; Codex A, B; P4a and Codex C; P1, P2, P5a; P10 and E2E 1 | 5 / 2 | 280 / 128 of 312 | about 7 full gate rounds repeated because another lane reached main first (test builds are 173 of the 280 min); the processor is capped at 15 W (0.9 of 5.4 GHz), only the owner can lift it | gates form a train: one that starts later takes in the lane ahead and merges without a second round (tried on a stand-in); two more tests no longer measure the machine; tested work is split into commits without a build each |
 | 03:49 (59 min) | 8 merges: F1 rest, F2 in three parts, DB B and F, F5 with FX and the review fixes, the permission card fix | 8 / 1 (a real rise in drawn shapes) | 2 / 110 of 236 | nobody waits for a slot any more: slots stand half empty because both accounts are near their 5-hour limit (claude2 back 06:12, this one at 91%, back 05:20); 14 of 32 wake-ups of the orchestrator only said "still waiting"; the gate builds the UI twice in a row (tests, then the app: 1.5 to 2 min) | builders wait inside one call and end a turn only with a result; trial of building tests and app in one go, on a free lane, kept only if faster; until 05:20 the free slots do work that costs no quota |
+| 04:49 (60 min) | 6 merges: Codex chats (3 parts, D1 complete), branches (3 parts, P4b complete), a full screen bug | 6 / 5 (a test that failed under load took 2 lanes with it; two needless clones; a shared build folder, which cost a second lane its round too) | 1 / 64 of 240 | usage, not the machine: claude2 has been empty all hour, this account from about 04:15 (99%); nothing compiled after 04:42 | clippy once before a part is reported; the gate locks its build folder; the test is fixed at its cause. From 05:21: at most 4 builders on this account and the xhigh reviews on claude2 from 06:12, so that both windows do not run empty together again |
 
 Checked from the hour before (03:49): the train works. Repeated gate rounds went from about 7 to 2, one of them begun before the train
 existed; no lane stood behind a failed one yet, so that cost is unknown. Merges per hour: 8 against about 4.
@@ -18,5 +19,6 @@ under load; that test is fixed at its cause.
 Found at 04:08: the build folders of L6 and L9 are one (a link), and two gates ran in it at once: one failed on a mix of old and new code,
 the other built the UI twice (about 8 minutes lost). The gate now locks its build folder; a second one waits.
 
-To check at the next review: "still waiting" wake-ups (14 of 32); how fast the
-rows start at 05:20 and 06:12.
+Checked at 04:49: "still waiting" wake-ups went from 14 of 32 to 0 of 14. No lint has stopped a gate since the clippy rule.
+
+To check at the next review: how fast the rows started at 05:21; gate rounds repeated (5 this hour, aim 1).
