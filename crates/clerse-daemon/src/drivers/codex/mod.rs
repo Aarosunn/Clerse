@@ -23,6 +23,10 @@
 //!   of the thread go only if Codex cannot end single ones).
 //! - That cleanup is the connection's, and does not depend on anybody reading events. What it could
 //!   not end is told to the chat (`Event::StillRunning`).
+//! - A Stop ends one chat's turn. The process is killed only if it did not answer the Stop
+//!   (`chat::CodexSession::kill`), and then its other chats say why they ended.
+//! - A chat goes on in its open thread, or in a fork cut at the turn it goes on from; never by
+//!   `thread/resume`. If Codex refuses the fork, a new thread gets the history as text, once.
 //!
 //! Not proven, because only a real Codex can show it:
 //! - that it takes our error reply as a refusal;

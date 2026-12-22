@@ -1,6 +1,9 @@
 //! A conversation with Codex, as the turn runner and the pool use one: a thread in the process that
 //! all chats of its account share.
 //!
+//! Stop asks Codex to end the turn. If it does not, this chat gives its thread up; only a Codex that
+//! did not even answer the request is killed, with every chat in it.
+//!
 //! Nothing here waits for Codex but [`Session::next`]: a request runs in `work`, and its reply is
 //! read there like any other word of Codex.
 //!
@@ -87,6 +90,10 @@ pub(crate) struct CodexSession {
     phase: Phase,
     /// How many messages were sent: an old reply must not pass for the last one's.
     sent: u64,
+    /// The user stopped a turn whose id is not known yet: it is stopped once it is.
+    stop_wanted: bool,
+    /// Codex did not answer a Stop in time.
+    deaf: bool,
     /// The asks nobody has answered.
     asks: HashMap<AskId, AskNumber>,
     /// The last message of the turn so far.
@@ -131,8 +138,20 @@ impl CodexSession {
         };
         let failed = |e: Error| not_open(app, cli, &e);
         let connection = (app.codex.get(&launch, Limits::default()).await).map_err(failed)?;
-        let (opened, thread) =
-            (Thread::open(&connection, &open, &options).await).map_err(failed)?;
+        if let Origin::Fork { at: None, .. } = origin {
+            // The whole thread could hold turns that came after the one this chat goes on from.
+            let why = "it is not known where in the Codex conversation this chat goes on";
+            return Ok(Self::lost(app, cli, connection, why.into()));
+        }
+        let (opened, thread) = match Thread::open(&connection, &open, &options).await {
+            Ok(open) => open,
+            // E.g. "no rollout found for thread id ...". Whatever the reason, the history is ours.
+            Err(e) if refused_fork(&e) => {
+                let why = app.codex.explain(&cli.bin, &e);
+                return Ok(Self::lost(app, cli, connection, why));
+            }
+            Err(e) => return Err(failed(e)),
+        };
         // `open` has compared it. Once more here, where the chat's mode is known: nothing is ever
         // sent to a thread that may do something else than the user picked.
         if opened.access != Some(options.access) {
@@ -140,7 +159,7 @@ impl CodexSession {
                 "they are not known".into(),
             ])));
         }
-        let mut session = Self::new(app, cli, connection, thread, opened.model);
+        let mut session = Self::new(app, cli, connection, Some(thread), opened.model);
         let (app, connection) = (app.clone(), session.connection.clone());
         session.work.spawn(async move {
             app.codex.learn_models(&launch, &connection).await;
@@ -149,21 +168,36 @@ impl CodexSession {
         Ok(session)
     }
 
+    /// A session that is over before it began, and says that the old conversation cannot go on: the
+    /// turn runner then sends the history as text to a new one, once.
+    fn lost(app: &Arc<App>, cli: &Cli, connection: Arc<Connection>, why: String) -> Self {
+        let mut session = Self::new(app, cli, connection, None, None);
+        session.finish(End::SessionGone, why.clone());
+        session.end(Gone {
+            reason: EndReason::CliError,
+            message: why,
+        });
+        session
+    }
+
     fn new(
         app: &Arc<App>,
         cli: &Cli,
         connection: Arc<Connection>,
-        thread: Thread,
+        thread: Option<Thread>,
         model: Option<String>,
     ) -> Self {
+        let thread_id = thread.as_ref().map(Thread::thread_id).unwrap_or_default();
         Self {
             app: app.clone(),
             cli: cli.clone(),
-            thread_id: thread.thread_id().to_owned(),
-            thread: Some(thread),
+            thread_id: thread_id.to_owned(),
+            thread,
             model,
             phase: Phase::Idle,
             sent: 0,
+            stop_wanted: false,
+            deaf: false,
             asks: HashMap::new(),
             said: String::new(),
             images: Images::default(),
@@ -201,7 +235,10 @@ impl CodexSession {
             Done::Denied(Err(e)) if !matches!(e, Error::AskGone | Error::Closed(_)) => {
                 self.warn(format!("Codex could not take a no: {e}"));
             }
-            Done::Interrupted(Err(e)) => self.warn(format!("Codex did not take a Stop: {e}")),
+            Done::Interrupted(Err(e)) => {
+                self.deaf |= matches!(e, Error::TimedOut { .. });
+                self.warn(format!("Codex did not take a Stop: {e}"));
+            }
             Done::Started { .. } | Done::Denied(_) | Done::Interrupted(Ok(())) | Done::Asked => {}
         }
     }
@@ -246,18 +283,43 @@ impl CodexSession {
             Phase::Running { turn_id } if turn_id.is_empty() => *turn_id = id,
             Phase::Running { .. } | Phase::Idle | Phase::Lost => {}
         }
+        if self.stop_wanted {
+            self.stop();
+        }
+    }
+
+    /// Asks Codex to end the running turn, as soon as that can be named.
+    fn stop(&mut self) {
+        let turn = match &self.phase {
+            Phase::Running { turn_id } if !turn_id.is_empty() => turn_id.clone(),
+            Phase::Starting | Phase::Running { .. } => {
+                self.stop_wanted = true;
+                return;
+            }
+            Phase::Idle | Phase::Lost => return, // its end is in `ready`
+        };
+        self.stop_wanted = false;
+        let (thread, connection) = (self.thread_id.clone(), self.connection.clone());
+        self.work
+            .spawn(async move { Done::Interrupted(connection.interrupt(&thread, &turn).await) });
     }
 
     /// Ends a turn that Codex did not run.
     fn fail(&mut self, reason: EndReason, message: String) {
         self.images = Images::default();
+        let end = End::Failed {
+            reason,
+            api_status: None,
+            message: message.clone(),
+        };
+        self.finish(end, message);
+    }
+
+    /// The end of a turn that never ran.
+    fn finish(&mut self, end: End, text: String) {
         self.ready.push_back(DriverEvent::TurnEnd(TurnEnd {
-            text: message.clone(),
-            end: End::Failed {
-                reason,
-                api_status: None,
-                message,
-            },
+            text,
+            end,
             session_id: None,
             usage: Value::Null,
             denied: 0,
@@ -293,6 +355,10 @@ impl CodexSession {
     fn end(&mut self, gone: Gone) {
         self.gone.get_or_insert(gone);
         self.thread = None;
+        if matches!(self.phase, Phase::Running { .. }) {
+            // A Stop on its way must arrive: dropping the thread sends no second one.
+            self.work.detach_all();
+        }
         self.work = JoinSet::new();
         self.images = Images::default();
         self.asks.clear();
@@ -477,6 +543,7 @@ impl Session for CodexSession {
         }
         self.ready.clear(); // about the turn before
         self.said.clear();
+        (self.stop_wanted, self.deaf) = (false, false);
         match Images::write(&self.app.data_dir, &prompt.attachments) {
             Ok(images) => self.images = images,
             Err(e) => {
@@ -521,20 +588,20 @@ impl Session for CodexSession {
     }
 
     fn interrupt(&mut self) -> Stop {
-        // Without its id the turn cannot be named. Giving the thread up stops it when it starts.
-        let Phase::Running { turn_id } = &self.phase else {
-            return Stop::MustKill;
-        };
-        let (thread, turn) = (self.thread_id.clone(), turn_id.clone());
-        let connection = self.connection.clone();
-        self.work
-            .spawn(async move { Done::Interrupted(connection.interrupt(&thread, &turn).await) });
+        self.stop();
         Stop::Asked(STOP_LIMIT)
     }
 
-    /// Only this conversation: others live in the same process.
+    /// Ends only this conversation: others live in the same process. Giving the thread up stops its
+    /// turn, also one that starts later. But a Codex that does not answer a Stop would not hear that
+    /// either, and the turn could go on unseen: then the process has to end.
     fn kill(&mut self) {
         self.ready.clear();
+        if self.deaf && self.gone.is_none() {
+            self.phase = Phase::Lost;
+            self.connection.kill(); // `next` says when it is dead
+            return;
+        }
         self.end(Gone {
             reason: EndReason::Crashed,
             message: "this Codex conversation was ended".into(),
@@ -556,6 +623,10 @@ impl Session for CodexSession {
     fn pid(&self) -> Option<u32> {
         self.connection.pid()
     }
+}
+
+fn refused_fork(e: &Error) -> bool {
+    matches!(e, Error::Refused { method, .. } if *method == "thread/fork")
 }
 
 /// Why there is no conversation. Nothing was sent.
@@ -639,7 +710,8 @@ mod tests {
         let thread = Thread::new(codex.opens("t").await);
         let setup = setup(PermissionMode::Auto);
         let connection = codex.connection.clone();
-        let session = CodexSession::new(&app, &setup.cli, connection, thread, Some("m".into()));
+        let model = Some("m".into());
+        let session = CodexSession::new(&app, &setup.cli, connection, Some(thread), model);
         Chat {
             _dir: dir,
             codex,
@@ -797,7 +869,6 @@ mod tests {
     #[tokio::test]
     async fn a_stop_ends_the_turn_and_keeps_the_thread() {
         let mut chat = chat(Limits::default()).await;
-        assert!(matches!(chat.session.interrupt(), Stop::MustKill));
         chat.runs("x").await;
         assert!(matches!(chat.session.interrupt(), Stop::Asked(_)));
         let stopped = chat.codex.serves("turn/interrupt", done()).await;
@@ -812,6 +883,50 @@ mod tests {
         assert_eq!(gone.unwrap_err().reason, EndReason::Crashed);
         assert!(chat.send("more").is_err());
         assert_eq!(chat.codex.connection.ended(), None, "others live there");
+    }
+
+    #[tokio::test]
+    async fn stop_before_the_turn_id_is_known() {
+        let mut chat = chat(Limits::default()).await;
+        chat.send("hi").unwrap();
+        let sent = chat.codex.sent().await;
+        assert!(matches!(chat.session.interrupt(), Stop::Asked(_)));
+        chat.codex.is_quiet().await;
+        let reply = json!({ "id": sent["id"], "result": { "turn": { "id": "x" } } });
+        chat.codex.says(reply).await;
+        assert!(matches!(chat.next().await, DriverEvent::Opened { .. }));
+        let stopped = chat.codex.serves("turn/interrupt", done()).await;
+        assert_eq!(stopped, json!({ "threadId": "t", "turnId": "x" }));
+        // Said once: the turn's own start does not stop it again.
+        chat.codex.tells("turn/started", "t", turn("x", "")).await;
+        let end = turn("x", "interrupted");
+        chat.codex.tells("turn/completed", "t", end).await;
+        loop {
+            if let DriverEvent::TurnEnd(end) = chat.next().await {
+                assert_eq!(end.end, End::Interrupted);
+                break;
+            }
+        }
+        chat.codex.is_quiet().await;
+        // And the next message is not stopped.
+        chat.runs("y").await;
+        chat.codex.is_quiet().await;
+    }
+
+    /// The Stop went out late, so Codex had no time to answer: that is no reason to end the others.
+    #[tokio::test]
+    async fn a_stop_that_is_still_on_its_way_arrives_and_ends_one_thread_only() {
+        let mut chat = chat(Limits::default()).await;
+        chat.runs("x").await;
+        chat.session.interrupt();
+        tokio::task::yield_now().await; // it is on its way
+        chat.session.kill();
+        // With the process killed, this would wait for its end.
+        let gone = timeout(SOON, chat.session.next()).await.expect("at once");
+        assert_eq!(gone.unwrap_err().reason, EndReason::Crashed);
+        drop(chat.session);
+        let stopped = chat.codex.serves("turn/interrupt", done()).await;
+        assert_eq!(stopped, json!({ "threadId": "t", "turnId": "x" }));
     }
 
     #[tokio::test]
