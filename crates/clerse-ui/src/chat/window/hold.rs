@@ -7,7 +7,7 @@
 use super::*;
 use clerse_theme::motion::{self, ClearSchedule};
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// What changed in a thread, as far as the page animates it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,7 +153,7 @@ impl ThreadWindow {
             return true;
         }
         if !motion::disabled() && unfolds(&self.win.body, &new.body) {
-            self.unfolded = Some((self.hold_serial + 1, Instant::now()));
+            self.unfolded = Some((self.hold_serial + 1, motion::now()));
             self.hold_serial += 1;
         }
         self.swap_win(new);
@@ -335,7 +335,7 @@ impl ThreadWindow {
         match self.unfolded {
             Some((serial, at))
                 if finished_tool(it)
-                    && at.elapsed() < Duration::from_millis(motion::UNFOLD_MS + 80) =>
+                    && motion::since(at) < Duration::from_millis(motion::UNFOLD_MS + 80) =>
             {
                 let line = if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE };
                 let rows = match it {
@@ -364,9 +364,9 @@ impl ThreadWindow {
     /// Whether a change plays on now, so the window wants every frame.
     pub(super) fn holding(&self) -> bool {
         self.hold.is_some()
-            || self
-                .unfolded
-                .is_some_and(|(_, at)| at.elapsed() < Duration::from_millis(motion::UNFOLD_MS + 80))
+            || self.unfolded.is_some_and(|(_, at)| {
+                motion::since(at) < Duration::from_millis(motion::UNFOLD_MS + 80)
+            })
             || self.cut_label().is_some()
             || self.since_clear(self.now).is_some()
     }

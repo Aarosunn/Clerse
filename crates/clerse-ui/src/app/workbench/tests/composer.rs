@@ -207,8 +207,7 @@ fn the_context_panel_opens_where_a_pan_left_the_chat(cx: &mut TestAppContext) {
 fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    cx.run_until_parked();
-    sent(&wb, cx);
+    camera_saved(&wb, cx);
     click_on(cx, "composer-model");
     click_on(cx, "picker-model-0");
     click_on(cx, "composer-attach");

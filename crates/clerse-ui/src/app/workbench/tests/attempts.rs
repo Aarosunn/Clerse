@@ -13,7 +13,7 @@ fn open_said(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCont
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.update(|w, _| w.activate_window());
     cx.run_until_parked();
-    sent(&wb, cx);
+    camera_saved(&wb, cx);
     (wb, cx)
 }
 
@@ -647,7 +647,7 @@ fn a_hidden_reply_leaves_a_line_to_click(cx: &mut TestAppContext) {
     for full in [false, true] {
         if full {
             wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
-            std::thread::sleep(clerse_theme::motion::dur(1000));
+            cx.executor().advance_clock(clerse_theme::motion::dur(1000));
         }
         let (win, item) = at(&wb, cx, 2);
         let row: &'static str = Box::leak(format!("reply-{win}-{item}").into_boxed_str());
