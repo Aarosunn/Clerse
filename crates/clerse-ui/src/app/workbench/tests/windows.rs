@@ -1246,7 +1246,7 @@ fn box_at(cx: &mut VisualTestContext, win: &'static str) -> f32 {
 }
 
 /// A new branch has its text box at the foot from the start, its answers come above it; only a new
-/// chat asks what to work on.
+/// chat asks what to work on. Send has its colour in the selected window only.
 #[gpui::test]
 fn a_new_branch_starts_with_its_text_box_at_the_foot(cx: &mut TestAppContext) {
     let (wb, cx) = super::sections::open_small(cx);
@@ -1262,8 +1262,18 @@ fn a_new_branch_starts_with_its_text_box_at_the_foot(cx: &mut TestAppContext) {
         assert_eq!(w.pane, Some(crate::chat::pane::WindowKind::Branch));
         assert!(matches!(&w.body, Body::Thread { items, .. } if items.is_empty()));
     });
+    // Fading in, its colours are not yet the ones looked for.
+    wb.update(cx, |t, cx| {
+        for w in t.windows.values() {
+            w.update(cx, |w, _| w.stand());
+        }
+    });
     let at = box_at(cx, "win-3");
     assert!(at > 0.75, "{at}");
+    let grey = clerse_theme::tokens::color(clerse_theme::tokens::SEND_QUIET);
+    let grey = format!("Solid({grey:?})");
+    let drawn = cx.scene().iter().filter(|l| l.contains(&grey)).count();
+    assert_eq!(drawn, 1, "the chat's Send is grey, the branch's is not");
 
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();

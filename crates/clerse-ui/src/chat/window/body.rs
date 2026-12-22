@@ -109,7 +109,8 @@ impl ThreadWindow {
             context_label: context_tokens.clone().into(),
             model: model.clone().into(),
             effort: "".into(),
-            quiet: self.muted || !typable,
+            // One window has the colour.
+            quiet: !self.selected || self.muted || !typable,
             status: self.status.clone().map(|(s, e)| (s.into(), e)),
         };
         let on = self.on_event.clone();
