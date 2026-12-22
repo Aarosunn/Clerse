@@ -288,11 +288,11 @@ async fn wait_for_deadline(
 fn on_timeout_expired(app: &Arc<App>, node_id: NodeId, public_id: &str) {
     let setting = app.store.get_setting("global", ON_TIMEOUT_KEY);
     let stop = match on_timeout(setting.ok().flatten()) {
-        OnTimeout::Stop => chat_of(app, node_id),
+        OnTimeout::Stop => window_of(app, node_id),
         OnTimeout::Continue => None,
     };
     // Keep going: the CLI is told no and carries on. Stop: it is told nothing yet, so it is still
-    // waiting (it cannot act, or finish the turn) when its turn is stopped below; if the chat
+    // waiting (it cannot act, or finish the turn) when its turn is stopped below; if the window
     // cannot be found or no turn slot is notified, we fall back to sending the deny line so the
     // CLI is never left waiting. A no-op if a client already answered: then the turn is left alone.
     let msg = "Timed out waiting for approval in Clerse";
@@ -308,16 +308,16 @@ fn on_timeout_expired(app: &Arc<App>, node_id: NodeId, public_id: &str) {
     // "Deny and stop": stop the turn the way `turn.cancel` does (the process is killed, the
     // reply ends `cancelled`, its tool row says `timed_out`). If no slot was notified, send the
     // withheld deny line so the CLI is never left waiting on its control request.
-    if let (Some(root), Resolved::Withheld { stdin, line }) = (stop, res)
-        && !app.cancel_turns(Some(root))
+    if let (Some(head), Resolved::Withheld { stdin, line }) = (stop, res)
+        && !app.cancel_turns(Some(head))
     {
         let _ = stdin.send(line);
     }
 }
 
-/// The chat (root node) a request's turn belongs to, for "Deny and stop".
-fn chat_of(app: &App, node_id: NodeId) -> Option<NodeId> {
-    crate::drivers::claude::root_of(app, node_id)
+/// The window (head node) a request's turn runs in, for "Deny and stop".
+fn window_of(app: &App, node_id: NodeId) -> Option<NodeId> {
+    crate::features::mode::window_head(&app.store, node_id)
         .map_err(|e| {
             eprintln!(
                 "clerse-daemon: a timed-out request cannot stop its turn ({node_id}): {}",
@@ -694,7 +694,7 @@ mod tests {
 
         // With an active turn slot for `root`, "Deny and stop" wakes the slot and sends nothing
         // to the CLI stdin (the turn task cancels and kills the CLI).
-        let slot = app.claim_turn(root, Some(root), 2).unwrap();
+        let slot = app.claim_turn(Some(root), 2).unwrap();
         let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::unbounded_channel();
         let (turn_tx, mut turn_rx) = tokio::sync::mpsc::unbounded_channel();
         on_request(
@@ -707,7 +707,7 @@ mod tests {
         );
         let pub1 = app.perms.pending()[0].request_id.clone();
         on_timeout_expired(&app, asst, &pub1);
-        tokio::time::timeout(Duration::from_millis(100), slot.notified())
+        tokio::time::timeout(Duration::from_millis(100), slot.cancel.notified())
             .await
             .expect("turn slot must be notified");
         assert!(
@@ -718,7 +718,7 @@ mod tests {
             turn_rx.try_recv().unwrap().outcome,
             PermissionOutcome::TimedOut
         );
-        app.release_turn(root);
+        drop(slot);
 
         // Without a matching turn slot (e.g. slot already released or key mismatch), "Deny and
         // stop" must fall back to sending the deny line so the CLI is never left waiting.

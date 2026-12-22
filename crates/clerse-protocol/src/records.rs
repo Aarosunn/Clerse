@@ -146,6 +146,29 @@ pub struct Node {
     pub created_at: i64,
 }
 
+/// What a message is the start of. Ask them of its first attempt (`content.resend_of`): that one
+/// keeps what belongs to the message's place.
+impl Node {
+    /// It heads a branch: a window made from a message or a reply of another one. `/clear` of that
+    /// window makes it a chat of its own (`content.detached_from_clear`).
+    pub fn is_branch(&self) -> bool {
+        self.content.branch_head && !self.content.detached_from_clear
+    }
+
+    /// It heads a chat. Not every root does: a branch made at a chat's first message has nothing
+    /// above it either.
+    pub fn is_chat(&self) -> bool {
+        self.parent_id.is_none() && !self.is_branch()
+    }
+
+    /// The next node on the way to the head of the chat this one is in; `None`: it is that head.
+    pub fn toward_chat(&self) -> Option<NodeId> {
+        (self.parent_id)
+            .or(self.content.resend_of)
+            .or(self.content.branch_of.filter(|_| self.is_branch()))
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct NodeContent {
     /// Prompt (user node) or all assistant text of the turn (assistant node). Where a tool call
@@ -196,6 +219,9 @@ pub struct NodeContent {
     /// a message is not replaced.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replaced: bool,
+    /// It was made as the head of a branch: a window beside another one. Ask [`Node::is_branch`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub branch_head: bool,
     /// Head of a branch only: the message (its first attempt) it was made at, so that is one more
     /// version of it. Absent on a branch made at the end of a chat, before anything followed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -227,6 +253,10 @@ pub struct NodeContent {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_by: Option<Author>,
+    /// The user named this chat or branch in its own tab, which shows the title from then on
+    /// (before: "Chat" or "Branch"). `chat.clear` resets it with the title.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tab_named: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -352,6 +382,10 @@ pub struct View {
     /// Where a loose View sits on the canvas. `None` = inside its chat's Views window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<ViewPlace>,
+    /// The tool call `item` shows, while the reply that made it is in a deleted branch and so in
+    /// no `node.list`: the card keeps its content. Read from the DAG each time, never stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<ToolCall>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -1333,5 +1367,31 @@ mod tests {
             .map(|(i, d)| (nodes[i].id, d))
             .collect();
         assert_eq!(order, vec![(1, 0), (2, 1), (3, 2), (4, 2), (5, 0), (9, 0)]);
+    }
+
+    #[test]
+    fn a_root_made_as_a_branch_is_no_chat_until_a_clear_detaches_it() {
+        let branch = |id, parent, of| {
+            let mut n = node(id, parent);
+            n.content.branch_head = true;
+            n.content.branch_of = of;
+            n
+        };
+        let mut retry = node(4, None);
+        retry.content.resend_of = Some(3);
+        let mut detached = branch(6, None, Some(3));
+        detached.content.detached_from_clear = true;
+        // (node, is_branch, is_chat, toward_chat)
+        for (n, is_branch, is_chat, up) in [
+            (node(1, None), false, true, None),
+            (node(2, Some(1)), false, false, Some(1)),
+            (branch(3, None, Some(1)), true, false, Some(1)),
+            (retry, false, true, Some(3)),
+            (branch(5, Some(2), None), true, false, Some(2)),
+            (detached, false, true, None),
+        ] {
+            let got = (n.is_branch(), n.is_chat(), n.toward_chat());
+            assert_eq!(got, (is_branch, is_chat, up), "node {}", n.id);
+        }
     }
 }

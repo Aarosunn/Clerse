@@ -733,6 +733,7 @@ fn the_menu_sends_project_and_owner_chat_updates_and_keeps_archived_ones() {
     let chat = |by| Call::ChatUpdate {
         node_id: 1,
         title: None,
+        tab_named: None,
         description: None,
         by,
         collection: Some("Work".into()),

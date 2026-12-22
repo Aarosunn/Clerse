@@ -67,6 +67,26 @@ async fn restart_keeps_tree_and_content() {
     assert_eq!(c.nodes(pid).await, before);
 }
 
+/// A name given in the tab is kept with the chat, and goes with the title on `/clear`.
+#[tokio::test]
+async fn a_name_given_in_the_tab_survives_a_restart() {
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.turn(root, "hello").await;
+    let update = |by| json!({"node_id": root, "title": "Mine", "tab_named": true, "by": by});
+    let agent = c.try_call("chat.update", update("agent")).await;
+    assert_eq!(agent.unwrap_err().0, "bad_request");
+    c.call("chat.update", update("owner")).await;
+    drop(c);
+
+    env.restart().await;
+    let mut c = env.client().await;
+    assert!(c.nodes(pid).await[0].content.tab_named);
+    c.call("chat.clear", json!({"node_id": root})).await;
+    assert!(!c.nodes(pid).await[0].content.tab_named);
+}
+
 #[tokio::test]
 async fn restart_mid_turn_marks_node_error() {
     let mut env = Env::new("deny").await; // blocks on its control_request

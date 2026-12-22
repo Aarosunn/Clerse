@@ -73,6 +73,7 @@ fn with_view(m: &mut Model, tools: &[(NodeId, usize)]) {
                 state: clerse_protocol::ViewState::Open,
                 item,
                 place: None,
+                call: None,
                 created_at: 0,
                 updated_at: 0,
             },
@@ -1075,6 +1076,7 @@ fn a_held_section_moves_its_tiles_by_one_delta() {
                 data: None,
             },
             place: None,
+            call: None,
             created_at: 0,
             updated_at: 0,
         },
@@ -1928,6 +1930,7 @@ fn views_made_inside_a_hidden_attempt_leave_from_the_message_it_shares() {
             data: None,
         },
         place: None,
+        call: None,
         created_at: 0,
         updated_at: 0,
     };

@@ -4,7 +4,7 @@
 //! `command` builds the process (environment, version) · `wire` is the message types ·
 //! `connection` owns the process and routes messages by thread · `translate` turns one thread's
 //! messages into neutral events (`docs/spec/DRIVERS.md` §3), with `diff` for its patches ·
-//! `session` joins the two for one chat.
+//! `session` joins the two for one chat · `shared` gives the chats of one login the same process.
 //!
 //! Rules that must hold:
 //! - Every ask has a number of our own, unique in the daemon, tied to its thread and process.
@@ -43,11 +43,30 @@
 //! schema: file, permission, MCP and `requestUserInput` asks, thinking, live command output,
 //! the plan list, `terminate`, and the diff text of an added or deleted file.
 
+use clerse_protocol::{Capabilities, PermissionMode};
+
 pub mod command;
 pub mod connection;
 mod diff;
 pub mod session;
+pub mod shared;
 #[cfg(test)]
 mod tests;
 pub mod translate;
 pub mod wire;
+
+/// What Clerse gets out of Codex.
+pub(crate) fn capabilities() -> Capabilities {
+    Capabilities {
+        modes: vec![PermissionMode::Auto, PermissionMode::Bypass],
+        thinking: true,
+        plan: true,
+        questions: true,
+        images: true,
+        cost: false,               // tokens only
+        context_categories: false, // how full, not what fills it
+        live_output: true,
+        agents: true,
+        shells: false,
+    }
+}

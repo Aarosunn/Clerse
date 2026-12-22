@@ -9,7 +9,7 @@ use clerse_protocol::{
     AttachmentInput, AttachmentKind, Event, Node, NodeId, NodeStatus, ProjectId, Role, RpcError,
     TaskStatus, View, ViewId, ViewItem, ViewKind, ViewPlace, ViewState,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const MAX_TITLE: usize = 200;
 
@@ -227,6 +227,22 @@ pub fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
         app.emit(v.project_id, Event::ViewUpdated { view: v.clone() });
     }
     Ok(v)
+}
+
+/// The replies `nodes` were just hidden or brought back (`node.delete`, `node.restore`): tell
+/// clients what the cards made from their tool calls hold now ([`View::call`]).
+pub(crate) fn announce_calls(
+    app: &App,
+    project_id: ProjectId,
+    nodes: &HashSet<NodeId>,
+) -> Result<(), RpcError> {
+    for view in app.store.list_views(project_id).map_err(internal)? {
+        let made_there = view.item.node_id.is_some_and(|n| nodes.contains(&n));
+        if made_there && view.item.tool_use_id.is_some() {
+            app.emit(project_id, Event::ViewUpdated { view });
+        }
+    }
+    Ok(())
 }
 
 /// What linked Views add to a message: every View linked to one of
@@ -1126,6 +1142,7 @@ mod tests {
                 state: ViewState::Open,
                 item,
                 place: None,
+                call: None,
                 created_at: 0,
                 updated_at: 0,
             }
