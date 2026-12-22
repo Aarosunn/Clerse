@@ -26,7 +26,9 @@ close to the 2 px strokes of the design mockups. Geometry is otherwise unchanged
 ---
 agent-claude.svg: Claude mark from simple-icons (https://simpleicons.org), CC0 1.0 (public domain dedication).
 agent-codex.svg: OpenAI/Codex mark from lobehub icons (github.com/lobehub/lobe-icons), MIT License.
-  Both are filled (fill="currentColor"), unlike the stroked Lucide icons above. Trademarks belong to their owners.
+agent-antigravity.svg: the outline of lobehub's Antigravity mark, MIT License. ../brand/agent-codex.svg and
+  ../brand/agent-antigravity.svg are lobehub's marks in colour, MIT License.
+  All three here are filled (fill="currentColor"), unlike the stroked Lucide icons above. Trademarks belong to their owners.
 chat-bubble.svg: drawn for Clerse (squarish bubble, curled tail); Clerse's own, not Lucide.
 history.svg, views-panel.svg, eye-off.svg: the owner preview's hover-radial drawings on Lucide paths (clock, layout-panel-left, eye-off; ISC).
 ctx-messages, ctx-tools, ctx-skills, ctx-prompt, ctx-memory, ctx-mcp, ctx-agents and ctx-view are the

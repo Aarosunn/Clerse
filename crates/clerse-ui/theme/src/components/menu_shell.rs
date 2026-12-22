@@ -66,8 +66,16 @@ fn mark_colors(cursor: bool) -> (u32, Option<u32>) {
 
 /// A Hub list row (menu.js `wsRow`): 40 px, the agent mark centred in its 16 px lead, then the
 /// cells at their columns' widths (the name medium 13.8, the collection 14, counts and times
-/// mono 12, the status pill). The hover fill is the caller's ([`hit`]); a cursor row covers it.
-pub fn hub_row(look: RowLook, lead: Icon, columns: &[Column], cells: Vec<Cell>) -> Div {
+/// mono 12, the status pill). `beside`: what stands right of the name (the other agents' pill),
+/// which gives way to it; without a name column it is not drawn. The hover fill is the caller's
+/// ([`hit`]); a cursor row covers it.
+pub fn hub_row(
+    look: RowLook,
+    lead: Icon,
+    mut beside: Option<AnyElement>,
+    columns: &[Column],
+    cells: Vec<Cell>,
+) -> Div {
     use gpui::InteractiveElement;
     let cursor = look.cursor;
     let fg = |c: u32| if cursor { CURSOR_TEXT } else { c };
@@ -120,7 +128,8 @@ pub fn hub_row(look: RowLook, lead: Icon, columns: &[Column], cells: Vec<Cell>) 
             Cell::Text(t) if c.strong => text_w(TYPE_TABLE_NAME, fg(TEXT), WEIGHT_MEDIUM)
                 .flex()
                 .items_center()
-                .child(ellipsis(t)),
+                .child(ellipsis(t))
+                .children(beside.take()),
             Cell::Text(t) => text(TYPE_TABLE_ROW, fg(TEXT_SECONDARY))
                 .flex()
                 .items_center()
@@ -792,6 +801,7 @@ mod tests {
             let mut r = hub_row(
                 look(true, false, false, cut),
                 Icon::AgentClaude,
+                None,
                 &[],
                 vec![],
             );
