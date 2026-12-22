@@ -315,26 +315,23 @@ a_M31() { # the dash of a finished tool line minimises every tool to one chip; t
   a_ocr_want 20 700x200+210+300 'Edited 3 files' || return 1
   row_msg="the dash folded the tools to wrenches (the rows left the list); the sentence's + listed them again"
 }
-a_M32() { # a group of several items opens a panel on the chat's left edge; Esc closes. The camera moves the window
-  # while the panel is open and does not come back, so the before/after compare is of the chat's own region, found again.
-  local before after back sh0 sh1 i
-  a_wake; before=$(snap m32-before); sh0=$(a_shift "$before")
-  for i in 1 2 3; do
-    a_pcs 303 300 1.5
-    a_wake; after=$(snap m32-after)
-    [ "$(crop_ae "$before" "$after" "700x400+$((200 + sh0))+280")" -gt 250 ] && break
-  done
-  [ "$(crop_ae "$before" "$after" "700x400+$((200 + sh0))+280")" -gt 250 ] || { fail "the chat region did not change after the click on the group row"; return 1; }
-  for i in 1 2 3; do
-    keys -k Escape -s 2500
-    a_wake; back=$(snap m32-back); sh1=$(a_shift "$back")
-    # the crop of the later shot is moved by the camera's drift so the same part of the chat is compared
-    magick "$before" -crop "700x400+$((200 + sh0))+280" +repage "$live_work/m32-b.png"
-    magick "$back" -crop "700x400+$((200 + sh1))+280" +repage "$live_work/m32-k.png"
-    [ "$(ae "$live_work/m32-b.png" "$live_work/m32-k.png")" -le 300 ] && break
-  done
-  [ "$(ae "$live_work/m32-b.png" "$live_work/m32-k.png")" -le 300 ] || { fail "Esc did not bring the chat back: $(ae "$live_work/m32-b.png" "$live_work/m32-k.png") px differ"; return 1; }
-  row_msg="the group row opened a panel and Esc closed it (the camera moved by $((sh1 - sh0)) px meanwhile)"
+a_M32() { # a group of several items opens a panel on the chat's left edge; Esc closes and the chat is as it was
+  local w=win-$(chat) row before
+  # everything named in the chat, from its corner: the camera may move while the panel is open
+  m32_chat() { ui_jq -c --arg w "$w" '([.marks[] | select(.name == $w)][0].bounds) as $o | [.marks[] | select(.path | startswith($w + "/"))
+    | select(.name | startswith("cwsb-") | not) | [.path, .bounds[0] - $o[0], .bounds[1] - $o[1], .bounds[2], .bounds[3]] | map(if type == "number" then round else . end)]'; }
+  row=$(ui_names "^$w/tools-[0-9]+-[0-9]+\$" | sed -n 1p)
+  [ -n "$row" ] && reads "$row" 'Read 2 files' || { fail "the first group of the reply is not \"Read 2 files\": ${ui_read:-}"; return 1; }
+  live_park; wait_still; before=$(m32_chat)
+  click_on "$row" 0.2 0.5 && wait_rest tools-panel || { fail "a click on the group row opened no panel"; return 1; }
+  # its right side is at the chat's left edge
+  awk -v p="$(at tools-panel 1 0.5 | cut -d' ' -f1)" -v c="$(at "$w" 0 0.5 | cut -d' ' -f1)" 'BEGIN { d = p - c; exit !(d > -30 && d < 30) }' ||
+    { fail "the panel is not at the chat's left edge: $(ui_box tools-panel) beside $(ui_box "$w")"; return 1; }
+  keys -k Escape
+  wait_gone tools-panel || { fail "Esc did not close the panel"; return 1; }
+  live_park; wait_still
+  [ "$(m32_chat)" = "$before" ] || { fail "the chat is not as it was after the panel closed: $before -> $(m32_chat)"; return 1; }
+  row_msg="the group row opened a panel at the chat's left edge, Esc closed it and the chat is as it was"
 }
 view_kinds() { q view.list '{"project_id":1}' | jq -c '[.[] | "\(.item.kind):\(.item.title)"] | sort'; }
 views_are() { [ "$(view_kinds)" = "$1" ]; }

@@ -45,7 +45,7 @@ C20	Expand: camera to 80%, window fills between top 58 and bar 62 with 8 px side
 C21	A chat and its branches and Views are one section: rounded r=22 outline with a folder tab (32) drawn as one path, padding 14, gap 14, head 12, tab row 26.
 C22	Section tab dot shows chat state (idle, working, waiting, done); waiting turns the outline brick.
 C23	Split-tree tiling: main chat is the left column (min 390); open branches (min 440) and one Views column (min 340, tile min 200) fill the rest; a new branch goes after the last branch, Views last.
-C24	Adding or removing a tile grows or shrinks the section by that width and refits the camera after 40 ms; minimums grow the section.
+C24	The first tile beside a chat widens its section by its own width and the camera fits it after 40 ms; a further tile takes room in the same width, and the section grows only by what the minimums lack.
 C25	A tile that leaves and returns gets its old place and share.
 C26	Tile changes glide 260 ms ease-out cubic with clipping; a returning card fades in 200 ms; reduced motion is instant.
 C27	Gutters between main and tiles and between splits drag to change shares; undo "resize in the section".

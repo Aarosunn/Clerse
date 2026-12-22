@@ -899,17 +899,18 @@ b_close_sheet() { keys -k Escape -s 300; keys -k Escape -s 300; }
 row_S2() { # the Waiting badge shows with a pending request and is gone at 0
   b_hw || return 1
   keys -k Escape -s 300
-  local a b c
+  local a b c box # the Waiting button alone: the list's "32 min ago" goes on by itself
+  wait_rest menu-waiting || { fail "the sidebar has no Waiting button"; return 1; }
+  box=$(ui_box menu-waiting | awk '{ printf "%dx%d+%d+%d", $3, $4, $1, $2 }')
   a=$(snap s2-a)
   b_card || { fail "no pending card"; return 1; }
-  sleep 1.5; b_wiggle; sleep 0.5
-  b=$(snap s2-b)
-  [ "$(ae "$a" "$b")" -gt 100 ] || { fail "the sidebar did not change with a request waiting ($(ae "$a" "$b") px)"; return 1; }
+  s2_badge() { b_wiggle; b=$(snap s2-b); [ "$(crop_ae "$a" "$b" "$box")" -gt 40 ]; } # a whole badge measures 71
+  until_ok 5 s2_badge || { fail "the Waiting button did not change with a request waiting ($(crop_ae "$a" "$b" "$box") px)"; return 1; }
   q permission.respond "{\"request_id\":\"$B_RID\",\"decision\":\"allow\"}" >/dev/null
   b_settle_turns >/dev/null; sleep 1.5; b_wiggle; sleep 0.5
   c=$(snap s2-c)
-  [ "$(ae "$a" "$c")" -lt 100 ] || { fail "the badge stayed after the request was answered ($(ae "$a" "$c") px from the start)"; return 1; }
-  row_msg="with one request waiting the sidebar changed $(ae "$a" "$b" || true) px (badge), after the answer it matched the start again"
+  [ "$(crop_ae "$a" "$c" "$box")" -lt 10 ] || { fail "the badge stayed after the request was answered ($(crop_ae "$a" "$c" "$box") px from the start)"; return 1; }
+  row_msg="with one request waiting the Waiting button changed $(crop_ae "$a" "$b" "$box" || true) px (badge), after the answer it was as at the start"
 }
 row_S27() { # Waiting lists the request with its tool and canvas
   b_hw || return 1

@@ -193,7 +193,7 @@ turn_done() {
   [ -z "$real" ] || n=160 # a real model answers in seconds, not milliseconds
   for i in $(seq "$n"); do
     if [ "$(streaming_count)" = 0 ]; then return 0; fi
-    if [ "$(q events.subscribe '{"project_id":1}' | jq length)" != 0 ]; then keys y; sleep 1; else sleep 0.5; fi
+    if [ "$(q events.subscribe '{"project_id":1}' | jq length)" != 0 ]; then live_answer_card y; sleep 1; else sleep 0.5; fi
   done
   fail "a turn did not finish in $((n / 2)) s"; return 1
 }
@@ -609,7 +609,7 @@ only_b=1
 for a in "${ids[@]}"; do case "${B_IDS:- }" in *" $a "*) ;; *) only_b= ;; esac; done
 [ ${#ids[@]} -gt 0 ] || only_b=
 if ! want M33 && [ -z "$only_b" ]; then
-  first_chat && prompt "$p_hello" && retitle_first && until_ok 15 pending_is 1 && keys y && turn_done
+  first_chat && prompt "$p_hello" && retitle_first && until_ok 15 pending_is 1 && answer y && turn_done
 fi
 row M33 s_M33
 row M34 s_M34

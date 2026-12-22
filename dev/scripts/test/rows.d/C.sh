@@ -564,27 +564,41 @@ row_C25() { # A tile that leaves (docked) and returns (u) gets its old place and
   row_msg="branch 1 docked and returned: section tree and shares as before"
 }
 
-row_C24() { # Adding or removing a tile grows/shrinks section and refits camera
+row_C24() { # the first tile beside a chat widens its section and the camera fits it; a further one takes room in the same width
   c_world_sec || return 1
-  # Use a fresh single-chat + 1-branch world or dock br2 + close Views to see zoom change when adding a tile
-  q branch.dock "{\"node_id\":$C_BR2,\"docked\":true}" >/dev/null
+  # The chat alone, at 100 %: both branches docked, the View closed.
+  local id
+  for id in "$C_BR1" "$C_BR2"; do q branch.dock "{\"node_id\":$id,\"docked\":true}" >/dev/null; done
+  q view.update "{\"view_id\":$C_VIEW,\"state\":\"closed\"}" >/dev/null
   sleep 1.2; c_settle
-  # Reset camera below 0.65 so refit acts
-  q canvas.set '{"project_id":1,"layout":{"camera":{"x":-100,"y":-100,"zoom":0.55},"windows":[],"sections":[]}}' >/dev/null
+  q canvas.set '{"project_id":1,"layout":{"camera":{"x":100,"y":0,"zoom":1.0},"windows":[],"sections":[]}}' >/dev/null
   live_stop_ui; live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
-  sleep 1.5; c_settle
-  local z0 z1 w0 w1 # as drawn: the app does not save a camera nobody moved
-  c24_width() { ui_jq --arg s "chat-section-$C_CHAT" '.zoom as $z | [.marks[] | select(.name == $s)][0].bounds[2] / $z | round'; }
-  wait_still; z0=$(ui_jq .zoom) w0=$(c24_width)
-  # Undock branch 2 -> section grows by a branch tile, camera refits (zoom decreases to fit wider section)
-  q branch.dock "{\"node_id\":$C_BR2,\"docked\":false}" >/dev/null
-  wait_for "win-$C_BR2" || { fail "the undocked branch is not drawn"; return 1; }
+  c24_check; local rc=$?
+  q view.update "{\"view_id\":$C_VIEW,\"state\":\"open\"}" >/dev/null # as the next rows expect it
+  return $rc
+}
+c24_look() { # WIDTH ZOOM CAMERA of the section as drawn (world px)
   wait_still
-  z1=$(ui_jq .zoom) w1=$(c24_width)
-  [ "$w1" -gt $((w0 + 200)) ] || { fail "adding a branch tile did not widen the section ($w0 -> $w1 world px, zoom $z0 -> $z1)"; return 1; }
-  awk -v a="$z0" -v b="$z1" 'BEGIN { exit !(b < a - 0.02) }' || { fail "adding branch tile did not shrink camera zoom to fit wider section ($w0 -> $w1 world px, zoom $z0 -> $z1)"; return 1; }
-  row_msg="adding branch tile grew section and refitted camera zoom $z0 -> $z1"
+  ui_jq -r --arg s "chat-section-$C_CHAT" '.zoom as $z | "\([.marks[] | select(.name == $s)][0].bounds[2] / $z | round) \($z) \(.cam | join(","))"'
+}
+c24_check() {
+  local w0 z0 c0 w1 z1 c1 w2 z2 c2 tile
+  read -r w0 z0 c0 < <(c24_look)
+  q branch.dock "{\"node_id\":$C_BR1,\"docked\":false}" >/dev/null
+  wait_for "win-$C_BR1" || { fail "the first branch is not drawn"; return 1; }
+  read -r w1 z1 c1 < <(c24_look)
+  tile=$(ui_jq --arg s "win-$C_BR1" '.zoom as $z | [.marks[] | select(.name == $s)][0].bounds[2] / $z | round')
+  # wider by the tile and the gap beside it (14 px), to 4 px of rounding
+  [ $((w1 - w0 - tile - 14)) -ge -4 ] && [ $((w1 - w0 - tile - 14)) -le 4 ] || { fail "the first tile ($tile wide) took the section from $w0 to $w1 world px"; return 1; }
+  # the camera moved and the whole section is on the page (at the old zoom and place its right end would be outside)
+  [ "$z1 $c1" != "$z0 $c0" ] && ui_is "[.marks[] | select(.name == \"chat-section-$C_CHAT\")][0] | .x == .bounds[0] and .w == .bounds[2] and .y == .bounds[1] and .h == .bounds[3]" ||
+    { fail "the camera did not fit the wider section ($w0 -> $w1 world px, zoom $z0 -> $z1, camera $c0 -> $c1): $(ui_jq -c --arg s "chat-section-$C_CHAT" '[.marks[] | select(.name == $s)][0]')"; return 1; }
+  q branch.dock "{\"node_id\":$C_BR2,\"docked\":false}" >/dev/null
+  wait_for "win-$C_BR2" || { fail "the second branch is not drawn"; return 1; }
+  read -r w2 z2 c2 < <(c24_look)
+  [ "$w2 $z2 $c2" = "$w1 $z1 $c1" ] || { fail "a second tile changed the width or the camera: $w1 $z1 $c1 -> $w2 $z2 $c2"; return 1; }
+  row_msg="the first branch ($tile wide) widened the section $w0 -> $w1 and the camera went $z0 -> $z1; the second took room in the same width, the camera stayed"
 }
 
 row_C8() { # Camera fit: zoom clamped 0.4-1.0, keeps zoom if >= 0.7
@@ -1379,10 +1393,9 @@ row_V32() { # Empty Views list shows "No Views yet in this chat."
   c_views_clear
   c_views_reset null || return 1
   keys -k Escape -s 200 a; sleep 0.8; c_settle
-  local txt
-  txt=$(screen_text "450x400+65+80")
+  wait_rest views-panel || { fail "a opened no Views list"; return 1; }
+  reads views-panel "No Views yet in this chat" || { fail "empty Views list did not say 'No Views yet in this chat.': $ui_read"; return 1; }
   keys -k Escape -s 200
-  grep -qi "No Views yet" <<<"$txt" || { fail "empty Views list did not say 'No Views yet in this chat.': $txt"; return 1; }
   row_msg="empty Views list says 'No Views yet in this chat.' (OCR)"
 }
 
