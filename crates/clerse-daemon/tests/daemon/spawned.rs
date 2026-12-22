@@ -100,7 +100,11 @@ impl Mcp {
     pub async fn start(argv: &str) -> Mcp {
         let (_, config) = argv.split_once("--mcp-config ").expect("it has the tools");
         let config: Value = serde_json::from_str(config).unwrap();
-        let server = &config["mcpServers"]["clerse"];
+        Self::serve(&config["mcpServers"]["clerse"]).await
+    }
+
+    /// `server`: it as the CLI's settings name it.
+    pub async fn serve(server: &Value) -> Mcp {
         let args = server["args"].as_array().unwrap();
         let env = server["env"].as_object().unwrap();
         let mut relay = Command::new(server["command"].as_str().unwrap())
@@ -133,7 +137,7 @@ impl Mcp {
     }
 
     /// Err: what the tool says is wrong.
-    async fn call(&mut self, tool: &str, input: Value) -> Result<Value, String> {
+    pub async fn call(&mut self, tool: &str, input: Value) -> Result<Value, String> {
         let params = json!({"name": tool, "arguments": input});
         let said = (self.ask("tools/call", params).await).ok_or("closed")?;
         let text = said["content"][0]["text"].as_str().unwrap().to_owned();
