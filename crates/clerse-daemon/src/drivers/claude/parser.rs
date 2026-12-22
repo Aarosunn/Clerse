@@ -1,6 +1,6 @@
 //! Parsing `claude`'s stream-json stdout into `CliEvent`s. Defensive: unknown types are ignored.
 
-use clerse_protocol::{FileChange, FilePatch, PatchHunk, ToolKind, UsageWindow};
+use clerse_protocol::{EndReason, FileChange, FilePatch, PatchHunk, ToolKind, UsageWindow};
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -190,6 +190,19 @@ pub struct AskLine {
 /// or the uuid is not in it (the second is from the 2.1.332 binary's strings, not recorded).
 pub(crate) fn is_resume_miss(text: &str) -> bool {
     text.contains("No conversation found") || text.contains("No message found with message.uuid")
+}
+
+/// Why a `result` line ended the turn. Shape verified for a 404 (`api_error.ndjson`); an overload
+/// that arrives some other way is `CliError` and its text is still shown.
+pub(crate) fn classify(is_error: bool, api_status: Option<u16>) -> EndReason {
+    match (is_error, api_status) {
+        (false, _) => EndReason::Completed,
+        (true, Some(529)) => EndReason::Overloaded,
+        (true, Some(429)) => EndReason::RateLimited,
+        (true, Some(401 | 403)) => EndReason::Auth,
+        (true, Some(_)) => EndReason::ApiError,
+        (true, None) => EndReason::CliError,
+    }
 }
 
 /// The line the CLI prints for every few tokens, read as just the fields used: no JSON tree per

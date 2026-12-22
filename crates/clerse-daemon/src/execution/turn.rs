@@ -4,9 +4,9 @@
 use crate::control::permissions::{self, Ask, PermUpdate};
 use crate::data::store::{cancel_pending, end_thinking, now_ms};
 use crate::drivers::claude::{
-    CliEvent, classify, is_resume_miss, parse_line, spawn_error, warn_unlisted,
+    self, CliEvent, Live, classify, is_resume_miss, parse_line, spawn_error, warn_unlisted,
 };
-use crate::execution::pool::{self, Key, Live};
+use crate::execution::pool::{self, Key};
 use crate::features::agents::TurnAgents;
 use crate::features::context;
 use crate::features::plan::PlanNote;
@@ -464,7 +464,7 @@ impl Turn {
                 }
             }
             CliEvent::OtherControl { request_id } => {
-                let _ = stdin.send(permissions::unsupported_line(&request_id));
+                let _ = stdin.send(claude::unsupported_line(&request_id));
             }
             CliEvent::RateLimit(windows) => {
                 crate::features::usage::record(&self.app, self.key.cli.account, windows);
@@ -587,8 +587,8 @@ impl Turn {
                 // missing answer costs only the snapshot. The CLI is still open for input here.
                 if !is_error {
                     self.settling = Some(pool::Pool::settling(&self.app, id));
-                    let _ = stdin.send(context::request_line(id));
-                    self.ctx_req = Some(context::request_id(id));
+                    let _ = stdin.send(claude::context_request_line(id));
+                    self.ctx_req = Some(claude::context_request_id(id));
                     self.ctx_deadline = Some(
                         tokio::time::Instant::now()
                             + Duration::from_secs(context::ANSWER_WAIT_SECS),
@@ -779,7 +779,6 @@ impl Turn {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drivers::claude;
     use crate::features::accounts::Cli;
     use clerse_protocol::{NodeContent, Role};
 

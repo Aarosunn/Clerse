@@ -1,6 +1,7 @@
-//! Building the `claude -p` command: argv, the `--tools` allowlist, env scrubbing, process-group kill.
+//! Building the `claude -p` command: argv, the `--tools` allowlist, the account's folder.
 
 use crate::App;
+use crate::drivers::process::scrub_inherited_env;
 use crate::execution::start::setting_str;
 use crate::features::accounts::Cli;
 use clerse_protocol::PermissionMode;
@@ -66,29 +67,6 @@ pub(crate) fn spawn_error(bin: &Path, e: &std::io::Error) -> String {
     format!("failed to start {}: {e}", bin.display())
 }
 
-/// What carries or picks a login: `claude` must find its own (keychain / its config), never
-/// inherit one from us. The names below the first three are in the 2.1.354 binary; what each does
-/// was not tested. The settings folder is not here: [`start`] sets or removes it per account.
-const SCRUBBED_ENV: &[&str] = &[
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "ANTHROPIC_FEDERATION_RULE_ID",
-    "ANTHROPIC_IDENTITY_TOKEN_FILE",
-    "ANTHROPIC_PROFILE",
-    "CLAUDE_CODE_HOST_CREDS_FILE",
-    "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
-    "CLAUDE_SECURESTORAGE_CONFIG_DIR",
-];
-/// Also dropped by prefix. `CLERSE_*` keeps the agent (and its Bash) from finding our socket.
-const SCRUBBED_ENV_PREFIXES: &[&str] = &[
-    "CLAUDE_CODE_API_KEY_",
-    "CLAUDE_CODE_GATEWAY_TOKEN_",
-    "CLAUDE_CODE_OAUTH_",
-    "CLAUDE_CODE_USE_",
-    "CLERSE_",
-];
-
 /// The label `claude` reports to Anthropic as its entrypoint. Without it
 /// `claude -p` says `sdk-cli`, which the probe of 2026-12-11 measured using the 5-hour limit about
 /// 2.5x faster than the interactive CLI for the same work. Our own honest name: never `cli`.
@@ -105,6 +83,12 @@ const THINKING_DISPLAY: &str = "summarized";
 
 /// The CLI's settings folder, which is its login (`accounts::Cli::config_dir`).
 pub(crate) const CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
+
+/// The CLI keeps a task list per session id, and every spawn forks a new session (empty list).
+/// We name the list instead (recorded: `btw_tasks.ndjson` vs `btw_fork_notasks.ndjson`), so a
+/// chat's plan survives respawns and a btw's TaskUpdate reaches it. Not scrubbed.
+/// The daemon never reads `~/.claude/tasks`: the plan is built from the stream.
+pub(crate) const TASK_LIST_ENV: &str = "CLAUDE_CODE_TASK_LIST_ID";
 
 /// The entrypoint label for a child: a non-empty override, else [`ENTRYPOINT`].
 fn entrypoint_label(over: Option<std::ffi::OsString>) -> std::ffi::OsString {
@@ -324,48 +308,10 @@ fn finish_command(mut cmd: Command, cwd: &Path) -> Command {
     cmd
 }
 
-/// Removes from `cmd` what `claude` must never inherit from this process: [`SCRUBBED_ENV`] and
-/// every variable starting with one of [`SCRUBBED_ENV_PREFIXES`].
-pub(crate) fn scrub_inherited_env(cmd: &mut Command) {
-    scrub_env(cmd, std::env::vars_os().map(|(k, _)| k));
-}
-
-fn scrub_env(cmd: &mut Command, inherited: impl Iterator<Item = std::ffi::OsString>) {
-    for k in SCRUBBED_ENV {
-        cmd.env_remove(k);
-    }
-    for k in inherited {
-        let name = k.to_string_lossy();
-        if SCRUBBED_ENV_PREFIXES.iter().any(|p| name.starts_with(p)) {
-            cmd.env_remove(&k);
-        }
-    }
-}
-
-/// SIGKILLs the child's whole process group when dropped (turn end, cancel, panic, shutdown), so
-/// grandchildren (tool subprocesses) never outlive their turn. The child is its own group leader
-/// (`process_group(0)`), so pgid == pid.
-// ponytail: after the child is reaped its pid could in theory be reused by an unrelated group
-// before this drop; the window is microseconds. Upgrade path: pidfd, or kill before reaping.
-pub(crate) struct KillGroup(pub(crate) Option<u32>);
-impl KillGroup {
-    pub(crate) fn kill(&self) {
-        #[cfg(unix)]
-        if let Some(pid) = self.0 {
-            // SAFETY: plain syscall; a stale/missing group just returns ESRCH.
-            unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
-        }
-    }
-}
-impl Drop for KillGroup {
-    fn drop(&mut self) {
-        self.kill();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::drivers::process::SCRUBBED_ENV;
 
     /// Launched from the app menu, `PATH` may lack the folder `claude` is in.
     #[tokio::test]
@@ -555,45 +501,6 @@ mod tests {
         for k in SCRUBBED_ENV {
             assert!(removed.contains(&k.to_string()), "{k} not scrubbed");
         }
-    }
-
-    /// On made-up environments (changing our own would race other tests).
-    #[test]
-    fn inherited_login_variables_are_removed() {
-        let gone = [
-            "ANTHROPIC_API_KEY",
-            "ANTHROPIC_AUTH_TOKEN",
-            "ANTHROPIC_FEDERATION_RULE_ID",
-            "ANTHROPIC_IDENTITY_TOKEN_FILE",
-            "ANTHROPIC_PROFILE",
-            "CLAUDE_CODE_API_KEY_X",
-            "CLAUDE_CODE_GATEWAY_TOKEN_X",
-            "CLAUDE_CODE_HOST_CREDS_FILE",
-            "CLAUDE_CODE_OAUTH_TOKEN",
-            "CLAUDE_CODE_OAUTH_X",
-            "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
-            "CLAUDE_CODE_USE_BEDROCK",
-            "CLAUDE_SECURESTORAGE_CONFIG_DIR",
-            "CLERSE_DATA_DIR",
-            "CLERSE_SOCKET",
-            "CLERSE_TRANSCRIPTS_DIR",
-        ];
-        // The user's network and tools, and the folder `start` decides on.
-        let kept = [
-            "ANTHROPIC_BASE_URL",
-            "HTTPS_PROXY",
-            "NODE_EXTRA_CA_CERTS",
-            "PATH",
-            CONFIG_DIR_ENV,
-        ];
-        let mut cmd = Command::new("claude");
-        scrub_env(&mut cmd, gone.iter().chain(&kept).map(Into::into));
-        let mut removed: Vec<_> = (cmd.as_std().get_envs())
-            .filter(|(_, v)| v.is_none())
-            .map(|(k, _)| k.to_string_lossy().into_owned())
-            .collect();
-        removed.sort();
-        assert_eq!(removed, gone);
     }
 
     #[test]

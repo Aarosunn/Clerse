@@ -1,5 +1,5 @@
-//! Driving `claude -p`: building the command (`command`), parsing its stream-json stdout
-//! (`parser`). What a turn does with it: `execution/turn.rs`.
+//! Driving `claude -p`: building the command (`command`), its process (`process`), parsing its
+//! stream-json stdout (`parser`), writing its stdin (`lines`). What a turn does with it: `execution/turn.rs`.
 //!
 //! Wire format verified against claude 2.1.332, and re-checked on 2.1.339 by the captures listed
 //! in `dev/fixtures/claude/README.md` (replayed in `tests.rs`); see ADR 0001.
@@ -7,24 +7,32 @@
 use clerse_protocol::{Capabilities, Model, PermissionMode};
 
 mod command;
+mod lines;
 mod parser;
+mod process;
 #[cfg(test)]
 mod tests;
-mod turn;
 
 pub(crate) use command::{
-    CONFIG_DIR_ENV, KillGroup, aside_command, claude_bin, command, describe_command, installed,
-    scrub_inherited_env, spawn_error, warn_unlisted,
+    CONFIG_DIR_ENV, TASK_LIST_ENV, aside_command, claude_bin, command, describe_command, installed,
+    spawn_error, warn_unlisted,
+};
+pub(crate) use lines::{
+    allow_line, context_request_id, context_request_line, deny_line, unsupported_line, user_content,
 };
 #[cfg(test)]
 pub(crate) use parser::AskLine;
 pub(crate) use parser::{
     CliEvent, CommandMeta, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
-    TaskNotificationLine, TaskProgressLine, TaskStartedLine, is_resume_miss, parse_line, truncate,
+    TaskNotificationLine, TaskProgressLine, TaskStartedLine, classify, is_resume_miss, parse_line,
+    truncate,
 };
-pub(crate) use turn::{AbortOnDrop, STDERR_TAIL_BYTES, TASK_LIST_ENV, classify, user_content};
+pub(crate) use process::Live;
 
 // Not the driver's: here only until their callers name the new places.
+pub(crate) use crate::drivers::process::{
+    AbortOnDrop, KillGroup, STDERR_TAIL_BYTES, scrub_inherited_env,
+};
 pub(crate) use crate::errors::{bad_request, internal, not_found};
 pub(crate) use crate::execution::start::{
     check_model, check_options, check_prompt, not_hidden, resend_turn, restore_attempt, root_of,
