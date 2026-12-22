@@ -573,6 +573,7 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         pinned,
         &mine,
         &model.question_answers,
+        |t| t.kind == ToolKind::Agent && model.agent_of_call(n.id, &t.id).is_some(),
         left,
         &shells,
         ctx.now_ms,

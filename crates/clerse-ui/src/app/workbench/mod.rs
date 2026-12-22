@@ -287,6 +287,8 @@ pub struct Workbench {
     pub(crate) expanded: Option<crate::canvas::expand::Expand>,
     /// `--fixture canvas-expanded`: expand the selected chat on the first canvas frame.
     pub(crate) expand_on_open: bool,
+    /// `--fixture canvas-agent-tabs`: the first chat's agents and their list open then.
+    pub(crate) sides_on_open: bool,
     /// The view before the agents and shells lists and windows (`popups::slide`).
     pub(crate) side_view: Option<crate::popups::Slide>,
     /// The row of tabs of each open agents or shells window.
@@ -588,6 +590,7 @@ impl Workbench {
             side_rows: HashMap::new(),
             side_opened: None,
             expand_on_open: false,
+            sides_on_open: false,
             fixture_stats: None,
         }
     }

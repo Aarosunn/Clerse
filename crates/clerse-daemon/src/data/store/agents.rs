@@ -17,10 +17,12 @@ struct Info {
     tool_call_count: u32,
     recent_tools: Vec<String>,
     steps: Vec<PlanTask>,
+    answer: Option<String>,
 }
 
 const COLUMNS: &str = "id, project_id, chat_id, parent_node_id, tool_call_id, child_node_id, \
-                       status, info_json, started_at, ended_at";
+                       status, info_json, started_at, ended_at, \
+                       (SELECT n.agent_id FROM nodes n WHERE n.id = agents.parent_node_id)";
 
 fn from_row(r: &Row) -> DbResult<Agent> {
     let status: String = r.get(6)?;
@@ -31,6 +33,7 @@ fn from_row(r: &Row) -> DbResult<Agent> {
         project_id: r.get(1)?,
         chat_id: r.get(2)?,
         parent_node_id: r.get(3)?,
+        parent_agent_id: r.get(10)?,
         tool_call_id: r.get(4)?,
         child_node_id: r.get(5)?,
         description: info.description,
@@ -41,6 +44,7 @@ fn from_row(r: &Row) -> DbResult<Agent> {
         tool_call_count: info.tool_call_count,
         recent_tools: info.recent_tools,
         steps: info.steps,
+        answer: info.answer,
         started_at: r.get(8)?,
         ended_at: r.get(9)?,
     })
@@ -55,7 +59,18 @@ fn info(a: &Agent) -> String {
         tool_call_count: a.tool_call_count,
         recent_tools: a.recent_tools.clone(),
         steps: a.steps.clone(),
+        answer: a.answer.clone(),
     })
+}
+
+/// `now`, a change that could not be written, filed where the stored `row` of the same agent is.
+fn filed(now: &Agent, row: &Agent) -> Agent {
+    Agent {
+        chat_id: row.chat_id,
+        parent_node_id: row.parent_node_id,
+        parent_agent_id: row.parent_agent_id,
+        ..now.clone()
+    }
 }
 
 /// Writes what changes of the stored agent `a`.
@@ -87,10 +102,11 @@ impl Store {
     }
 
     /// Stores `a` as it is now, by the tool call that started it, and returns the record. The store
-    /// gives `id` and `chat_id`, the caller's are ignored: a new one is filed under the chat its
-    /// reply is in now (`/clear` can make a branch a chat of its own while its turn runs), and
-    /// [`Store::detach_branch_to_root`] moves it. `native_id`: what its CLI calls it. A change that
-    /// cannot be written is kept in memory for the next save that works, like a node's.
+    /// gives `id`, `chat_id` and `parent_agent_id`, the caller's are ignored: a new one is filed
+    /// under the chat its reply is in now (`/clear` can make a branch a chat of its own while its
+    /// turn runs), and [`Store::detach_branch_to_root`] moves it. `native_id`: what its CLI calls
+    /// it. A change that cannot be written is kept in memory for the next save that works, like a
+    /// node's.
     pub fn save_agent(&self, a: &Agent, native_id: Option<&str>) -> DbResult<Agent> {
         let db = self.db();
         let sql = format!(
@@ -133,7 +149,8 @@ impl Store {
             Err(e) if a.id != 0 => {
                 eprintln!("clerse-daemon: could not save agent {}: {e}", a.id);
                 self.late().agents.insert(a.id, a.clone());
-                Ok(a.clone())
+                let row = format!("SELECT {COLUMNS} FROM agents WHERE id = ?1");
+                Ok(filed(a, &db.query_row(&row, [a.id], from_row)?))
             }
             Err(e) => Err(e),
         }
@@ -178,12 +195,7 @@ impl Store {
         stmt.query_map([chat_id], from_row)?
             .map(|a| {
                 a.map(|a| match late.agents.get(&a.id) {
-                    // Where it is filed is the row's.
-                    Some(now) => Agent {
-                        chat_id: a.chat_id,
-                        parent_node_id: a.parent_node_id,
-                        ..now.clone()
-                    },
+                    Some(now) => filed(now, &a),
                     None => a,
                 })
             })
@@ -242,6 +254,7 @@ mod tests {
             project_id: 1,
             chat_id,
             parent_node_id,
+            parent_agent_id: None,
             tool_call_id: call.into(),
             child_node_id: None,
             description: String::new(),
@@ -252,6 +265,7 @@ mod tests {
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],
+            answer: None,
             started_at: 1,
             ended_at: None,
         }
@@ -332,10 +346,10 @@ mod tests {
             s.get_node(head).unwrap().unwrap().parent_id,
         );
         let mut under = head;
-        let mut made = vec![];
+        let mut made: Vec<i64> = vec![];
         for call in ["outer", "middle", "inner"] {
             let a = s.save_agent(&agent(0, under, call), None).unwrap();
-            assert_eq!(a.chat_id, chat);
+            assert_eq!((a.chat_id, a.parent_agent_id), (chat, made.last().copied()));
             let own = NodeContent {
                 agent_id: Some(a.id),
                 cost_usd: Some(1.0),
@@ -354,6 +368,10 @@ mod tests {
         assert_eq!(by_chat, [(chat, 3.0)]);
 
         s.detach_branch_to_root(branch.unwrap(), chat).unwrap();
+        let starters: Vec<_> = (s.agents(branch.unwrap()).unwrap().iter())
+            .map(|a| a.parent_agent_id)
+            .collect();
+        assert_eq!(starters, [None, Some(made[0]), Some(made[1])]);
         let ids = |list: Vec<Agent>| list.iter().map(|a| a.id).collect::<Vec<_>>();
         assert_eq!(ids(s.agents(branch.unwrap()).unwrap()), made);
         assert_eq!(ids(s.agents(chat).unwrap()), [other]);

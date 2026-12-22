@@ -1639,6 +1639,7 @@ mod tests {
             project_id: 1,
             chat_id: 10,
             parent_node_id: 11,
+            parent_agent_id: None,
             tool_call_id: "toolu_1".into(),
             child_node_id: None,
             description: "Read files".into(),
@@ -1649,6 +1650,7 @@ mod tests {
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],
+            answer: None,
             started_at: 1000,
             ended_at: None,
         };
@@ -1673,7 +1675,9 @@ mod tests {
 
         let ev = Event::AgentUpdated {
             agent: Agent {
+                parent_agent_id: Some(2),
                 child_node_id: Some(40),
+                answer: Some("Two files, no notes".into()),
                 agent_type: Some("general-purpose".into()),
                 model: Some("claude-haiku-5-5".into()),
                 status: AgentStatus::Done,
@@ -1693,6 +1697,8 @@ mod tests {
         let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
         assert_eq!(v["event"], "agent_updated");
         assert_eq!(v["agent"]["child_node_id"], 40);
+        assert_eq!(v["agent"]["parent_agent_id"], 2);
+        assert_eq!(v["agent"]["answer"], "Two files, no notes");
         assert_eq!(v["agent"]["status"], "done");
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
     }

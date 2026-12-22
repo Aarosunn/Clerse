@@ -267,6 +267,7 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **An agent started by an agent** is a record of its own under the reply that started it, in the first agent's chat. Its `chat_id` is the outer chat, so `agent.list`, the cost of the chat, a purge and `/clear` find it without knowing how deep it is.
 - **An agent in the background** (Claude says so when it starts) outlives its turn: what it does goes on into its chat while the session is idle or runs the next turn, and it ends when the CLI says so. If its process ends first, it is `stopped`. Any other agent is over with its turn; one that speaks after its call was answered runs again until then.
 - **An agent's report is its text.** Since CLI 2.1.355 Claude's agents send it with a tool (`SubagentHandback`); it is shown as what the agent says, not as a tool call.
+- **The record says what a list of agents needs** without reading their chats: who started it (`parent_agent_id`, looked up from the reply, so rows from before have it too) and the first line of its last words (`answer`, taken from its chat when it ends).
 - **A later message to an agent** (`SendMessage`, Codex's `interacted`) is not shown: no recording has one. What the agent then says goes on in the same reply.
 
 ## ADR 0027: One fresh v0.2.0 schema in a new file

@@ -22,19 +22,14 @@ impl Workbench {
         self.scene.windows.iter().find(|w| w.id == id)?.side.key()
     }
 
-    /// `--fixture canvas-agent-tabs`: the first chat's agents, a tab each, and their list (the
-    /// opening fit comes after it, so the canvas has not made room for it); `full`: the chat in
-    /// full screen, its list one click on the chip away.
-    pub fn show_sides(&mut self, full: bool, cx: &mut Context<Self>) {
-        let key = SideKey {
-            kind: SideKind::Agents,
-            owner: 1,
-        };
+    /// `--fixture canvas-agent-tabs`: the first chat's agents, a tab each, and their list; `full`:
+    /// the chat in full screen, its list one click on the chip away. On the first canvas frame, as
+    /// [`Self::show_expanded`]: the canvas makes room for what opens from the camera it has.
+    pub fn show_sides(&mut self, full: bool) {
         if full {
             self.show_expanded();
         } else {
-            self.open_all_sides(key, cx);
-            self.toggle_side_list(key, cx);
+            self.sides_on_open = true;
         }
     }
 
@@ -53,6 +48,26 @@ impl Workbench {
                 m.shell_ask = Some(crate::state::shells::ShellAsk { shells, back: true });
             }
             crate::fixtures::shells::write_output(m)
+        });
+    }
+
+    /// The first canvas frame of `--fixture canvas-agent-tabs`. It opens after this frame, which is
+    /// being drawn.
+    pub(crate) fn sides_opened(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.sides_on_open) {
+            return;
+        }
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            let key = SideKey {
+                kind: SideKind::Agents,
+                owner: 1,
+            };
+            this.update(cx, |t, cx| {
+                t.open_all_sides(key, cx);
+                t.toggle_side_list(key, cx);
+            })
+            .ok();
         });
     }
 
@@ -161,6 +176,17 @@ impl Workbench {
         });
         l.dirty = true;
         cx.notify();
+    }
+
+    /// The agent that tool use `t` of the reply `node` started, a chat's reply or an agent's, and
+    /// the list it is in: its window is the one of whoever shows the reply.
+    pub(crate) fn agent_of_tool(&self, node: NodeId, t: usize) -> Option<(SideKey, SideId)> {
+        let l = self.live_ref()?;
+        let call = l.model.message(node)?.content.tools.get(t)?;
+        let id = l.model.agent_of_call(node, &call.id)?.id;
+        let mut lists = l.sides.iter().filter(|(k, _)| k.kind == SideKind::Agents);
+        let (key, _) = lists.find(|(_, list)| list.iter().any(|e| e.id == id))?;
+        Some((*key, id))
     }
 
     /// Row `tab` of list `key`: it has a tab at the end of its owner's window, shown and selected;

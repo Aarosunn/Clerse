@@ -78,6 +78,11 @@ impl Model {
         self.agents.find(id)
     }
 
+    /// The agent that the call `call` of the reply `node` (a chat's, or an agent's) started.
+    pub fn agent_of_call(&self, node: NodeId, call: &str) -> Option<&Agent> {
+        self.agents.of_call(node, call)
+    }
+
     /// The read of the subagents of the chat window `win` belongs to, once per chat and
     /// connection (when the window is first shown); `agent_updated` keeps the list fresh.
     pub fn agents_request(&mut self, win: NodeId) -> Option<Call> {

@@ -655,6 +655,9 @@ impl Workbench {
                 let (kind, owner) = (SideKind::Shells, win as NodeId);
                 return self.open_side(SideKey { kind, owner }, id, cx);
             }
+            if let Some((key, agent)) = self.agent_of_tool(node, t) {
+                return self.open_side(key, agent, cx);
+            }
             self.open_tool(node, t, cx);
             return self.flash_window(FlashAt::Tool(node, t), FLASH_TOOL_MS, cx);
         }

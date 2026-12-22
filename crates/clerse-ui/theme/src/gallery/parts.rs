@@ -110,9 +110,10 @@ fn tab_row_demo(few: bool) -> impl IntoElement {
         .child(div())
 }
 
-/// The list of a chat's agents, with one of each state.
+/// The list of a chat's agents, with one of each state, and two started by another one.
 fn side_list_demo() -> Div {
-    let row = |mark, name: &str, now: &str, on| SideRow {
+    let row = |depth, mark, name: &str, now: &str, on| SideRow {
+        depth,
         mark,
         name: s(name),
         icon: Some((Icon::AgentClaude, s("Haiku 5.5"))),
@@ -123,10 +124,12 @@ fn side_list_demo() -> Div {
         stop: false,
     };
     let rows = vec![
-        row(SideMark::Asks, "Tester", "Run cargo test", false),
-        row(SideMark::Running, "Reviewer", "Read src/clock.rs", true),
-        row(SideMark::Done, "Explorer", "Three call sites", false),
-        row(SideMark::Failed, "Writer", "No such file", false),
+        row(0, SideMark::Asks, "Tester", "Run cargo test", false),
+        row(0, SideMark::Running, "Reviewer", "Read src/clock.rs", true),
+        row(1, SideMark::Running, "Counter", "Grep \"sleep\"", false),
+        row(2, SideMark::Done, "Adder", "156", false),
+        row(0, SideMark::Done, "Explorer", "Three call sites", false),
+        row(0, SideMark::Failed, "Writer", "No such file", false),
     ];
     let words = SideWords {
         title: "Agents",

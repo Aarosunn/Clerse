@@ -289,6 +289,7 @@ pub(super) fn reply_items(
     plan_pinned: bool,
     pending: &[&PermissionRequest],
     question_answers: &HashMap<String, String>,
+    started: impl Fn(&ToolCall) -> bool,
     left: &Left,
     shells: &[&Shell],
     now_ms: i64,
@@ -381,6 +382,7 @@ pub(super) fn reply_items(
             }
         }
         let mut row = tool_row(n, i, t, pending, now_ms);
+        row.opens |= started(t);
         if let Some(s) = shells.iter().find(|s| s.tool_call_id == t.id) {
             shells::show_on(&mut row, s);
         }
@@ -963,6 +965,7 @@ mod tests {
             false,
             &[],
             &answers,
+            |_| false,
             &Left::Nothing,
             &[],
             0,

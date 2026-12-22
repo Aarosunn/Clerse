@@ -229,7 +229,7 @@ fn main() {
                             }
                             let model = fixtures::sides::model();
                             let mut wb = Workbench::with_model(model, window, cx);
-                            wb.show_sides(sides.is_some_and(|n| n.ends_with("-full")), cx);
+                            wb.show_sides(sides.is_some_and(|n| n.ends_with("-full")));
                             wb
                         })
                     })
