@@ -1016,8 +1016,8 @@ row_S36() { # Cost page: 30-day total
   settings_to 3
   local from t
   from=$(date -d '29 days ago' '+%b %-d') # 30 days with today
-  t=$(screen_text 500x80+500+110)
-  grep -qi "cost" <<<"$t" && grep -qF "$from" <<<"$t" || { fail "Cost page: no Cost title with a range from $from: $t"; return 1; }
+  s36_page() { t=$(screen_text 500x80+500+110); grep -qi "cost" <<<"$t" && grep -qF "$from" <<<"$t"; }
+  until_ok 5 s36_page || { fail "Cost page: no Cost title with a range from $from: $t"; return 1; }
   row_msg="Cost page open with its 30 day range from $from (OCR: $t)"
 }
 row_S37() { # c cycles Where it went: Canvas, Section, Model
