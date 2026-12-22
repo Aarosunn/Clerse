@@ -127,7 +127,7 @@ impl Workbench {
             self.refresh(cx);
         }
         let own = (self.scene.windows.iter())
-            .find(|w| w.id == id && w.chat && !w.folded)
+            .find(|w| w.id == id && w.is_chat() && !w.folded)
             .map(|w| w.rect);
         let Some(own) = own.filter(|_| self.scene.selected == Some(id)) else {
             return;

@@ -38,7 +38,7 @@ pub fn rows(scene: &Scene) -> Vec<Row> {
             .filter(|w| w.kind == WinKind::Thread && w.section.is_some_and(|s| s >= MAIN))
     };
     let mut out: Vec<(Option<u32>, Row)> = threads()
-        .filter(|w| w.chat)
+        .filter(|w| w.is_chat())
         .map(|w| {
             let mates = || threads().filter(|o| o.section == w.section);
             let dot = match &w.status {
@@ -153,11 +153,11 @@ mod tests {
         a.id = 1;
         a.section = Some(MAIN);
         a.branch = Some("main".into());
-        a.chat = true;
+        a.pane = Some(crate::chat::pane::WindowKind::Chat);
         let mut b = a.clone();
         b.id = 5;
         b.branch = Some("try".into());
-        b.chat = false;
+        b.pane = Some(crate::chat::pane::WindowKind::Branch);
         let mut c = a.clone();
         c.id = 9;
         c.section = Some(MAIN + 1);

@@ -155,7 +155,7 @@ pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
         agents: None,
         scale: 1.0,
         branch: None,
-        chat: false,
+        pane: None,
         rect,
         body,
     }

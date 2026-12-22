@@ -23,6 +23,7 @@ use crate::canvas::branches::Spawn;
 use crate::canvas::scene::*;
 use crate::canvas::section::{self, Drawn, Home, Open};
 use crate::canvas::{layout, placement, views_window};
+use crate::chat::pane;
 use crate::markdown;
 use crate::state::{Mode, Model, is_question, is_task_tool, questions};
 use crate::viewer;
@@ -742,7 +743,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             agents: None,
             scale: 1.0,
             branch: None,
-            chat: false,
+            pane: None,
             rect: *rect,
             body: Body::Terminal {
                 lines: f.lines.clone(),

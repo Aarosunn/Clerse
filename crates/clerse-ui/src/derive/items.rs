@@ -555,7 +555,7 @@ mod tests {
             linked: false,
             scale: 1.0,
             branch: None,
-            chat: false,
+            pane: Some(pane::WindowKind::Branch),
             rect: ZERO,
             body: Body::Thread {
                 items,

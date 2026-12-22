@@ -126,7 +126,7 @@ mod tests {
             agents: None,
             scale: 1.,
             branch: None,
-            chat: false,
+            pane: (kind == WinKind::Thread).then_some(crate::chat::pane::WindowKind::Branch),
             rect: Rect {
                 x: 1.,
                 y: 2.,

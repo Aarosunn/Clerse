@@ -13,14 +13,17 @@ impl ThreadWindow {
     /// words; the words fade in by themselves, `chat::reveal`).
     pub(super) fn arriving(&self, i: usize, it: &Item, big: bool, el: AnyElement) -> AnyElement {
         use clerse_theme::motion;
-        let Some(k) = self.keys.get(i) else { return el };
+        let Some(k) = self.rows.ids().get(i) else {
+            return el;
+        };
         if self.settled.as_ref().is_none_or(|s| s.contains(k)) {
             return el;
         }
         let key =
             gpui::ElementId::Name(format!("bump-{}-{}-{}-{}", self.win.id, k.0, k.1, k.2).into());
         let rises = matches!(it, Item::User { .. });
-        let handoff = rises && self.queue_slide > 0 && i + 1 >= self.keys.len().saturating_sub(1);
+        let handoff =
+            rises && self.queue_slide > 0 && i + 1 >= self.rows.ids().len().saturating_sub(1);
         if handoff {
             return motion::animate_eased(
                 div().relative().child(el),
@@ -64,9 +67,9 @@ impl ThreadWindow {
         let Body::Thread { items, .. } = &self.win.body else {
             return None;
         };
-        match (items.get(i)?, self.win.chat) {
-            (Item::User { .. }, true) => Some(ui::MessageMark::Bar),
-            (Item::User { .. } | Item::Assistant { .. }, false) => Some(ui::MessageMark::Outline),
+        match items.get(i)? {
+            Item::User { .. } => self.look()?.message_mark,
+            Item::Assistant { .. } => self.look()?.reply_mark,
             _ => None,
         }
     }
@@ -243,6 +246,11 @@ impl ThreadWindow {
                     true,
                 )
             }
+            Item::Output(line) => ui::output_row(&syntax_runs(
+                crate::viewer::highlight::output(line),
+                CODE_TEXT,
+            ))
+            .into_any_element(),
             Item::Permission(p) if p.is_question() => {
                 // Claude asks (UX page `.tq`): the answers stacked, a click is the answer's key.
                 let rows = p
@@ -359,7 +367,7 @@ impl ThreadWindow {
             );
         }
         if let Some(t) = self.turn_times.iter().find(|t| t.item == i) {
-            let hover = match self.keys.get(i).copied() {
+            let hover = match self.rows.ids().get(i).copied() {
                 Some(k) if self.hover.shown() == Some(k) => TurnHover::On,
                 Some(k) if self.hover.leaving() == Some(k) => TurnHover::Leaving,
                 _ => TurnHover::Off,
@@ -387,7 +395,8 @@ impl ThreadWindow {
         // the text column's, not the row's: the row runs under the margin icons of the messages
         // above, and taking their press would leave them dead.
         // Ctrl + press on a message of yours or a finished reply may start pulling it out.
-        let grabbable = !self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i)
+        let grabbable = self.look().is_some_and(|l| l.gives_messages)
+            && !self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i)
             && matches!(
                 it,
                 Item::User { .. }

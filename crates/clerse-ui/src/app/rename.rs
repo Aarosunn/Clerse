@@ -73,7 +73,10 @@ mod tests {
             agents: None,
             scale: 1.0,
             branch: branch.map(str::to_string),
-            chat: branch == Some("main"),
+            pane: (kind == WinKind::Thread).then_some(match branch {
+                Some("main") => crate::chat::pane::WindowKind::Chat,
+                _ => crate::chat::pane::WindowKind::Branch,
+            }),
             rect: Rect {
                 x: 0.,
                 y: 0.,

@@ -39,7 +39,7 @@ pub(super) fn view_window(
         linked: v.linked_id.is_some(),
         scale: 1.0,
         branch: None,
-        chat: false,
+        pane: None,
         rect,
         body,
     }
@@ -212,6 +212,13 @@ pub(super) fn thread_win(
         .map(|&i| &model.nodes[i]);
     // A chat (a thread that starts at a root node) carries its metadata on that root.
     let chat_root = head_node.filter(|n| n.parent_id.is_none());
+    // The empty project's placeholder (no head) is a chat too.
+    let kind = if head.is_some() && chat_root.is_none() {
+        pane::WindowKind::Branch
+    } else {
+        pane::WindowKind::Chat
+    };
+    let is_branch = kind == pane::WindowKind::Branch;
     // The daemon's window the chain on screen continues: its mode and `/clear` epoch.
     let daemon = head.and(nodes.last()).map(|tip| DaemonWindow {
         tip: tip.id,
@@ -275,23 +282,7 @@ pub(super) fn thread_win(
         match n.role {
             Role::User => {
                 if !n.content.text.is_empty() {
-                    // M27: attached files are listed above your bubble text (refs from the daemon).
-                    let body = parsed(n.id, 0, &n.content.text, false);
-                    let blocks = if n.content.attachments.is_empty() {
-                        body
-                    } else {
-                        let names: Vec<_> = n
-                            .content
-                            .attachments
-                            .iter()
-                            .map(|a| a.name.as_str())
-                            .collect();
-                        let mut combined = markdown::paragraph(vec![markdown::Inline::plain(
-                            format!("Attached: {}", names.join(", ")),
-                        )]);
-                        combined.extend(body.iter().cloned());
-                        Blocks::from(combined)
-                    };
+                    let blocks = asked(n);
                     // The shown version of a message with several carries its `‹ n/N ›` pill;
                     // "ran tools" when the reply under it (next in the chain) used a tool.
                     let ran_tools = shown_nodes.get(i + 1).is_some_and(|r| {
@@ -323,62 +314,13 @@ pub(super) fn thread_win(
                 }
             }
             Role::Assistant => {
-                let streaming = n.status == NodeStatus::Streaming;
-                // M26: display-only reply edit; toggle back to original via `reply_show_orig`.
-                let edit = (n.content.display_text.as_deref())
-                    .filter(|e| !e.is_empty() && !ctx.ui.reply_show_orig.contains(&n.id));
-                let whole = n.content.hidden || ctx.ui.reply_editing == Some(n.id);
-                let instead = edit.or(whole.then_some(n.content.text.as_str()));
-                let pieces = reply_pieces(&n.content, instead);
-                // The margin icons of all its tools hang beside its first piece.
-                let mut attachments: Vec<Attachment> = (n.content.tools.iter())
-                    .filter_map(|t| attach_kind(&t.name))
-                    .map(|kind| Attachment {
-                        kind,
-                        opens: None,
-                        active: false,
-                    })
-                    .collect();
-                let last = pieces.len() - 1;
-                let said = (pieces.into_iter().enumerate())
-                    .map(|(k, (at, text))| {
-                        let it = Item::Assistant {
-                            blocks: parsed(n.id, k, text, streaming && k == last),
-                            attachments: std::mem::take(&mut attachments),
-                            streaming,
-                            after: Default::default(),
-                        };
-                        (at, it)
-                    })
-                    .collect();
-                let mine: Vec<&PermissionRequest> = model
-                    .permissions
-                    .iter()
-                    .filter(|r| Some(r.project_id) == model.project && r.node_id == n.id)
-                    .collect();
                 let plan = plan.as_deref().filter(|_| plan_anchor == Some(n.id));
-                let pinned = plan.is_some() && viewer::plan_pinned(model, n.id);
-                for it in reply_items(
-                    n,
-                    said,
-                    ctx.ui,
-                    plan,
-                    pinned,
-                    &mine,
-                    &model.permission_reasons,
-                    &model.question_answers,
-                    ctx.now_ms,
-                ) {
+                for it in reply_rows(ctx, n, plan) {
                     push(&mut items, it);
                 }
             }
         }
-        if n.status == NodeStatus::Error {
-            let it = if was_cancelled(n) {
-                Item::Stopped(turn_ms(n).map(format_duration))
-            } else {
-                Item::Failed(failure_text(n))
-            };
+        if let Some(it) = ended_row(n) {
             push(&mut items, it);
         }
     }
@@ -416,12 +358,11 @@ pub(super) fn thread_win(
         .cloned()
         .or_else(|| chat_root.and_then(|n| n.content.title.clone()));
     // An empty branch is named like its slug ("branch"); only a chat starts as "New chat".
-    let unnamed = if head.is_some() && chat_root.is_none() {
+    let unnamed = if is_branch {
         slug("")
     } else {
         "New chat".to_string()
     };
-    let is_branch = head.is_some() && chat_root.is_none();
     let first_msg = visible_nodes
         .iter()
         .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
@@ -435,7 +376,7 @@ pub(super) fn thread_win(
     });
     // Every chat's own chain is its "main" (rows = chats); a branch is named after its renamed
     // title (when set) or its first message.
-    let branch = if head.is_none() || chat_root.is_some() {
+    let branch = if !is_branch {
         "main".to_string()
     } else {
         slug(
@@ -447,60 +388,14 @@ pub(super) fn thread_win(
                 .unwrap_or(&title),
         )
     };
-    let composer = {
-        // The daemon's snapshot at the end of the thread's last finished turn (exact total and
-        // window); without one, the header-only meter from the last `result` event.
-        let snapshot = visible_nodes
-            .iter()
-            .rev()
-            .find_map(|n| model.context.get(&n.id));
-        let tokens = snapshot.map(|u| u.total_tokens).or_else(|| {
-            (!visible_nodes.is_empty())
-                .then(|| head.and_then(|h| ctx.ui.context_tokens.get(&h)).copied())
-                .flatten()
-        });
-        let window = snapshot.map_or(CONTEXT_MAX, |u| u.max_tokens as f64);
-        let linked = chat_root.map_or(0, |r| {
-            (viewer::linked_tokens(model, r.id).iter())
-                .map(|(_, t)| t)
-                .sum()
-        });
-        let selected = ctx.selected_win == Some(id);
-        let label = thread_model_label(
-            &visible_nodes,
-            model.model_name.as_deref(),
-            model.model_label(),
-        );
-        Composer::Full {
-            branch: branch.clone(),
-            placeholder: if items.is_empty() {
-                "How can I help you today?".into()
-            } else {
-                "Reply, or press / for commands".into()
-            },
-            mode: if selected {
-                match model.mode {
-                    Mode::Normal => "normal",
-                    Mode::Insert => "insert",
-                    Mode::Modal => "request",
-                    Mode::AddProject => "add-project",
-                }
-            } else {
-                "normal"
-            }
-            .into(),
-            context_tokens: tokens.map(format_tokens).unwrap_or_default(),
-            context_fill: tokens.map_or(0., |t| (t as f64 / window).min(1.) as f32),
-            context: Box::new(context_data(
-                snapshot,
-                tokens,
-                linked,
-                window as u64,
-                &label,
-            )),
-            model: label,
-        }
-    };
+    let composer = composer(
+        ctx,
+        id,
+        chat_root,
+        &visible_nodes,
+        &branch,
+        items.is_empty(),
+    );
     Win {
         id,
         section: Some(layout::MAIN),
@@ -527,29 +422,179 @@ pub(super) fn thread_win(
         linked: false,
         scale: 1.0,
         branch: Some(branch),
-        chat: head.is_none() || chat_root.is_some(),
+        pane: Some(kind),
         rect,
-        about: if let Some(root) = chat_root.filter(|_| !items.is_empty()) {
-            Some(About {
-                text: root.content.description.clone().unwrap_or_default(),
-                by_agent: root.content.described_by == Some(Author::Agent),
-                rewriting: model.rewriting(root.id),
-            })
-        } else if is_branch {
-            let said: Vec<&str> = (visible_nodes.iter())
-                .filter(|n| n.role == Role::User)
-                .map(|n| n.content.text.as_str())
-                .collect();
-            working_on(&said).map(|text| About {
-                text,
-                by_agent: false,
-                rewriting: false,
-            })
-        } else {
-            None
-        },
+        about: about(model, kind, chat_root, &visible_nodes, items.is_empty()),
         agents: chat_root.and_then(|root| model.agents_strip(root.id, ctx.now_ms)),
         body: Body::Thread { items, composer },
+    }
+}
+
+/// The rows of an agent's answer: its words, tool lines, plan and settled requests, in order.
+fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>) -> Vec<Item> {
+    let model = ctx.model;
+    let streaming = n.status == NodeStatus::Streaming;
+    // M26: display-only reply edit; toggle back to original via `reply_show_orig`.
+    let edit = (n.content.display_text.as_deref())
+        .filter(|e| !e.is_empty() && !ctx.ui.reply_show_orig.contains(&n.id));
+    let whole = n.content.hidden || ctx.ui.reply_editing == Some(n.id);
+    let instead = edit.or(whole.then_some(n.content.text.as_str()));
+    let pieces = reply_pieces(&n.content, instead);
+    // The margin icons of all its tools hang beside its first piece.
+    let mut attachments: Vec<Attachment> = (n.content.tools.iter())
+        .filter_map(|t| attach_kind(&t.name))
+        .map(|kind| Attachment {
+            kind,
+            opens: None,
+            active: false,
+        })
+        .collect();
+    let last = pieces.len() - 1;
+    let said = (pieces.into_iter().enumerate())
+        .map(|(k, (at, text))| {
+            let it = Item::Assistant {
+                blocks: parsed(n.id, k, text, streaming && k == last),
+                attachments: std::mem::take(&mut attachments),
+                streaming,
+                after: Default::default(),
+            };
+            (at, it)
+        })
+        .collect();
+    let mine: Vec<&PermissionRequest> = model
+        .permissions
+        .iter()
+        .filter(|r| Some(r.project_id) == model.project && r.node_id == n.id)
+        .collect();
+    let pinned = plan.is_some() && viewer::plan_pinned(model, n.id);
+    reply_items(
+        n,
+        said,
+        ctx.ui,
+        plan,
+        pinned,
+        &mine,
+        &model.permission_reasons,
+        &model.question_answers,
+        ctx.now_ms,
+    )
+}
+
+/// The row that says how a turn ended when it did not end well.
+fn ended_row(n: &Node) -> Option<Item> {
+    (n.status == NodeStatus::Error).then(|| {
+        if was_cancelled(n) {
+            Item::Stopped(turn_ms(n).map(format_duration))
+        } else {
+            Item::Failed(failure_text(n))
+        }
+    })
+}
+
+/// The text of a message of yours, its attached files (refs from the daemon) named above it (M27).
+fn asked(n: &Node) -> Blocks {
+    let body = parsed(n.id, 0, &n.content.text, false);
+    if n.content.attachments.is_empty() {
+        body
+    } else {
+        let names: Vec<_> = n
+            .content
+            .attachments
+            .iter()
+            .map(|a| a.name.as_str())
+            .collect();
+        let mut combined = markdown::paragraph(vec![markdown::Inline::plain(format!(
+            "Attached: {}",
+            names.join(", ")
+        ))]);
+        combined.extend(body.iter().cloned());
+        Blocks::from(combined)
+    }
+}
+
+/// The text box under a thread: what its session runs on and how full it is.
+fn composer(
+    ctx: &Ctx,
+    id: WinId,
+    chat_root: Option<&Node>,
+    nodes: &[&Node],
+    branch: &str,
+    empty: bool,
+) -> Composer {
+    let model = ctx.model;
+    // The daemon's snapshot at the end of the thread's last finished turn (exact total and
+    // window); without one, the header-only meter from the last `result` event.
+    let snapshot = nodes.iter().rev().find_map(|n| model.context.get(&n.id));
+    let tokens = snapshot.map(|u| u.total_tokens).or_else(|| {
+        (!nodes.is_empty())
+            .then(|| ctx.ui.context_tokens.get(&(id as NodeId)).copied())
+            .flatten()
+    });
+    let window = snapshot.map_or(CONTEXT_MAX, |u| u.max_tokens as f64);
+    let linked = chat_root.map_or(0, |r| {
+        (viewer::linked_tokens(model, r.id).iter())
+            .map(|(_, t)| t)
+            .sum()
+    });
+    let selected = ctx.selected_win == Some(id);
+    let label = thread_model_label(nodes, model.model_name.as_deref(), model.model_label());
+    Composer::Full {
+        branch: branch.to_string(),
+        placeholder: if empty {
+            "How can I help you today?".into()
+        } else {
+            "Reply, or press / for commands".into()
+        },
+        mode: if selected {
+            match model.mode {
+                Mode::Normal => "normal",
+                Mode::Insert => "insert",
+                Mode::Modal => "request",
+                Mode::AddProject => "add-project",
+            }
+        } else {
+            "normal"
+        }
+        .into(),
+        context_tokens: tokens.map(format_tokens).unwrap_or_default(),
+        context_fill: tokens.map_or(0., |t| (t as f64 / window).min(1.) as f32),
+        context: Box::new(context_data(
+            snapshot,
+            tokens,
+            linked,
+            window as u64,
+            &label,
+        )),
+        model: label,
+    }
+}
+
+/// The row above the messages: a chat's description, or what a branch works on.
+fn about(
+    model: &Model,
+    kind: pane::WindowKind,
+    chat_root: Option<&Node>,
+    nodes: &[&Node],
+    empty: bool,
+) -> Option<About> {
+    if let Some(root) = chat_root.filter(|_| !empty) {
+        Some(About {
+            text: root.content.description.clone().unwrap_or_default(),
+            by_agent: root.content.described_by == Some(Author::Agent),
+            rewriting: model.rewriting(root.id),
+        })
+    } else if kind == pane::WindowKind::Branch {
+        let said: Vec<&str> = (nodes.iter())
+            .filter(|n| n.role == Role::User)
+            .map(|n| n.content.text.as_str())
+            .collect();
+        working_on(&said).map(|text| About {
+            text,
+            by_agent: false,
+            rewriting: false,
+        })
+    } else {
+        None
     }
 }
 

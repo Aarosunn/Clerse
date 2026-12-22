@@ -1,19 +1,5 @@
 use super::*;
-
-#[test]
-fn item_keys_survive_folding_tool_lines() {
-    let reply = || Item::reply(Vec::<crate::canvas::scene::Block>::new(), vec![], false);
-    let tool = || Item::ToolsFolded(vec![]);
-    let open = vec![Item::user(vec![]), tool(), reply(), tool()];
-    let folded = vec![Item::user(vec![]), reply(), tool()];
-    let a = item_keys(&open, &[Some(1), Some(1), Some(1), Some(1)]);
-    let b = item_keys(&folded, &[Some(1), Some(1), Some(1)]);
-    assert_eq!(a[2], b[1], "the reply keeps its key");
-    assert_eq!(a[0], b[0]);
-    // Without node ids (fixtures) each index is its own key.
-    let c = item_keys(&open, &[]);
-    assert_eq!(c.iter().collect::<HashSet<_>>().len(), 4);
-}
+use crate::chat::pane::WindowKind;
 
 #[test]
 fn messages_keep_a_centred_reading_column_and_full_screen_widens_it_to_1000() {
@@ -212,7 +198,7 @@ fn text_after_a_tool_does_not_refollow() {
 fn the_message_buttons_outlast_the_pointer_until_their_timer_runs_out() {
     let mut h = HoverHold::default();
     use HoverPart::{Buttons, Message};
-    let (m3, m5): (ItemKey, ItemKey) = ((3, 1, 0), (5, 0, 0));
+    let (m3, m5): (RowId, RowId) = ((3, 1, 0), (5, 0, 0));
     assert!(
         h.enter(m3, Message),
         "the pointer on message 3 shows its buttons"
@@ -434,7 +420,7 @@ fn found(cx: &mut gpui::VisualTestContext, sel: String) -> Option<Bounds<Pixels>
 }
 
 /// A thread of one message of yours and its reply, as window 1.
-fn one_turn(chat: bool) -> Win {
+fn one_turn(kind: WindowKind) -> Win {
     let mut windows = crate::fixtures::load("canvas-1")
         .unwrap()
         .windows
@@ -448,33 +434,29 @@ fn one_turn(chat: bool) -> Win {
         items[..],
         [Item::User { .. }, Item::Assistant { .. }]
     ));
-    w.chat = chat;
+    w.pane = Some(kind);
     w
 }
 
-/// A chat and a branch differ in these and nothing else that a click can reach: the buttons
-/// under a message of yours, the mark of a picked message, the body's fill, what the arrows do.
+/// The kinds differ in these and nothing else that a click can reach: the buttons under a message
+/// of yours, the mark of a picked message, what the arrows do.
 #[gpui::test]
-fn a_chat_and_a_branch_differ_only_where_the_page_says(cx: &mut gpui::TestAppContext) {
+fn the_kinds_differ_only_where_the_page_says(cx: &mut gpui::TestAppContext) {
     use clerse_theme::components::MessageMark::{Bar, Outline};
+    let outlines = (Some(Outline), Some(Outline));
     let cases = [
-        (true, WINDOW, (Some(Bar), None), [true; 4]),
-        (
-            false,
-            BRANCH_WINDOW,
-            (Some(Outline), Some(Outline)),
-            [false, false, true, true],
-        ),
+        (WindowKind::Chat, (Some(Bar), None), [true; 4]),
+        (WindowKind::Branch, outlines, [false, false, true, true]),
+        (WindowKind::Agent, outlines, [false, false, true, false]),
     ];
-    for (chat, fill, marks, buttons) in cases {
-        let (told, t, cx) = draw_alone(one_turn(chat), cx);
+    for (kind, marks, buttons) in cases {
+        let (told, t, cx) = draw_alone(one_turn(kind), cx);
         t.update(cx, |t, _| {
-            assert_eq!(t.fill(), fill);
             let mut at = |i| {
                 t.cursor = Some(i);
                 t.mark(i)
             };
-            assert_eq!((at(0), at(1)), marks, "chat: {chat}");
+            assert_eq!((at(0), at(1)), marks, "{kind:?}");
             t.cursor = None;
         });
         let mine = found(cx, "msg-1-0".into()).expect("your message is drawn");
@@ -482,22 +464,66 @@ fn a_chat_and_a_branch_differ_only_where_the_page_says(cx: &mut gpui::TestAppCon
         cx.run_until_parked();
         let drawn =
             ["retry", "edit", "copy", "branch"].map(|b| found(cx, format!("{b}-1-0")).is_some());
-        assert_eq!(drawn, buttons, "chat: {chat}");
+        assert_eq!(drawn, buttons, "{kind:?}");
         let reply = found(cx, "reply-1-1".into()).expect("the reply is drawn");
         cx.simulate_mouse_move(reply.center(), None, gpui::Modifiers::default());
         cx.run_until_parked();
         let drawn = ["rcopy", "rhide", "redit"].map(|b| found(cx, format!("{b}-1-1")).is_some());
-        assert_eq!(drawn, [true; 3], "chat: {chat}");
+        assert_eq!(drawn, [true; 3], "{kind:?}");
         let arrows = cx
             .debug_bounds("win-max-frame-1")
             .expect("the arrows are drawn");
         told.borrow_mut().clear();
         cx.simulate_click(arrows.center(), gpui::Modifiers::default());
-        let want = if chat {
+        let want = if kind == WindowKind::Chat {
             WinEvent::Expand(1)
         } else {
             WinEvent::Focus(1)
         };
         assert!(told.borrow().contains(&want), "{:?}", told.borrow());
     }
+}
+
+/// An agent's text box is there but takes no click; a chat's does.
+#[gpui::test]
+fn only_a_window_you_type_in_has_live_composer_controls(cx: &mut gpui::TestAppContext) {
+    for (kind, live) in [(WindowKind::Chat, true), (WindowKind::Agent, false)] {
+        let (_, _, cx) = draw_alone(one_turn(kind), cx);
+        assert_eq!(
+            found(cx, "composer-attach".into()).is_some(),
+            live,
+            "{kind:?}"
+        );
+    }
+}
+
+/// A shell is lines of output from edge to edge: no text box, no mark after them.
+#[gpui::test]
+fn a_shell_is_lines_of_output_and_nothing_else(cx: &mut gpui::TestAppContext) {
+    let mut shell = (crate::fixtures::load("canvas-panes")
+        .unwrap()
+        .windows
+        .into_iter())
+    .find(|w| w.pane == Some(WindowKind::Shell))
+    .unwrap();
+    // More than the window shows, so the scroll range tells their height.
+    let lines = 60;
+    shell.body = Body::Thread {
+        items: (0..lines)
+            .map(|i| Item::Output(format!("line {i}")))
+            .collect(),
+        composer: Composer::Absent,
+    };
+    let (_, t, cx) = draw_alone(shell, cx);
+    assert!(found(cx, "composer-attach".into()).is_none());
+    t.update(cx, |t, _| {
+        assert_eq!(t.rows.ids().len(), lines);
+        assert!(matches!(t.work, crate::chat::work::Work::Still));
+        // One plain line each, and the padding: nothing between or after them.
+        let line = clerse_theme::tokens::CODE_SIZE * clerse_theme::tokens::CODE_LINE;
+        let want = 2. * SHELL_PAD_Y + lines as f32 * line;
+        let drawn =
+            f32::from(t.scroll.max_offset().height) + f32::from(t.scroll.bounds().size.height);
+        assert!((drawn - want).abs() < 1., "{drawn} {want}");
+    });
 }
