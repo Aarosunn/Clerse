@@ -17,15 +17,14 @@ pub enum PlanMark {
 
 /// The status mark at the left of a progress list row (artifact `.cp-st`): a 9 px circle for
 /// todo, a green check for done, a turning spinner for doing.
-pub(super) fn progress_mark(mark: PlanMark, spin_key: usize) -> AnyElement {
+pub(super) fn progress_mark(mark: PlanMark) -> AnyElement {
     let inner: AnyElement = match mark {
         PlanMark::Done => icon(Icon::Check, u(12.), color(TOOL_OK)).into_any_element(),
-        PlanMark::Doing => crate::motion::pulse(
-            icon(Icon::LoaderCircle, u(12.), color(ACCENT_TEXT)),
-            ("prog-spin", spin_key),
-            crate::motion::SPINNER,
-            |i, t| i.with_transformation(gpui::Transformation::rotate(gpui::percentage(t))),
-        ),
+        PlanMark::Doing => {
+            let (icon, m) = (Icon::LoaderCircle, crate::motion::SPINNER);
+            let spinner = crate::motion::turning(icon, m, color(ACCENT_TEXT));
+            spinner.flex_none().size(u(12.)).into_any_element()
+        }
         PlanMark::Todo => div()
             .size(u(9.))
             .rounded_full()
@@ -51,7 +50,6 @@ pub fn progress_list(
     size: f32,
     plan: Vec<(String, PlanMark)>,
     mine: Vec<(String, bool)>,
-    key: usize,
     on_toggle: ItemHandler,
     input: AnyElement,
 ) -> Div {
@@ -77,14 +75,14 @@ pub fn progress_list(
             d
         }
     };
-    let plan_rows = plan.into_iter().enumerate().map(|(i, (t, m))| {
+    let plan_rows = plan.into_iter().map(|(t, m)| {
         div()
             .flex()
             .items_start()
             .gap(u(9.))
             .px(u(10.))
             .py(u(4.))
-            .child(progress_mark(m, key.wrapping_add(i)))
+            .child(progress_mark(m))
             .child(row_text(t, m))
             .into_any_element()
     });
@@ -100,7 +98,7 @@ pub fn progress_list(
             .px(u(10.))
             .py(u(4.))
             .cursor_pointer()
-            .child(progress_mark(mark, key.wrapping_add(1000 + i)))
+            .child(progress_mark(mark))
             .child(row_text(t, mark))
             .on_click(move |_, w, cx| on(i, w, cx))
             .into_any_element()
@@ -219,7 +217,7 @@ pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
             }
         });
     let body = p.open.then(|| {
-        let rows = p.steps.into_iter().enumerate().map(|(i, (t, m))| {
+        let rows = p.steps.into_iter().map(|(t, m)| {
             let c = match m {
                 PlanMark::Done => PLAN_MUTED,
                 PlanMark::Doing => TEXT,
@@ -236,7 +234,7 @@ pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
                 .items_start()
                 .gap(u(9.))
                 .py(u(4.))
-                .child(progress_mark(m, i))
+                .child(progress_mark(m))
                 .child(if m == PlanMark::Done {
                     t.line_through()
                 } else {

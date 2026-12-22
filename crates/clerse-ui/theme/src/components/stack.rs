@@ -50,7 +50,7 @@ fn folded_tab(lead: TabLead, title: &str, meta: &str, pill: Option<Pill>) -> Div
         .h_full()
         .min_h(u(tab_h + 14.))
         .child(if waiting {
-            waiting_frame(sliver, "wait-sliver")
+            waiting_frame(sliver)
         } else {
             sliver.into_any_element()
         })

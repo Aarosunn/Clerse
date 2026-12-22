@@ -620,30 +620,6 @@ pub fn status_glyph(size: f32, k: f32, mark: ToolMark) -> Div {
 /// window it is in keeps its drawing.
 pub(super) fn tool_spinner(k: f32) -> Div {
     let d = TOOL_SPIN * k;
-    let turning = gpui::live(|b, window, cx| {
-        let turn = crate::motion::SPINNER;
-        let moves = !crate::motion::disabled();
-        let t = match moves {
-            true => (now_ms() / turn.ms as f64).fract() as f32,
-            false => 0.,
-        };
-        let mid = b.center().scale(window.scale_factor());
-        let turned = gpui::TransformationMatrix::unit()
-            .translate(mid)
-            .rotate(gpui::percentage((turn.ease)(t)).into())
-            .translate(mid * -1.);
-        // An icon that is not there draws nothing, as any other.
-        let _ = window.paint_svg(
-            b,
-            Icon::SpinArc.path().into(),
-            turned,
-            color(ACCENT_TEXT),
-            cx,
-        );
-        if moves {
-            window.request_animation_frame();
-        }
-    });
     div()
         .relative()
         .flex_none()
@@ -656,7 +632,11 @@ pub(super) fn tool_spinner(k: f32) -> Div {
                 .border(u(1.5 * k))
                 .border_color(color(TOOL_SPIN_TRACK)),
         )
-        .child(turning.absolute().size_full())
+        .child(
+            crate::motion::turning(Icon::SpinArc, crate::motion::SPINNER, color(ACCENT_TEXT))
+                .absolute()
+                .size_full(),
+        )
 }
 
 /// One tool line of a thread (owner's preview): wrench, a bright `text[0]` ("Read 3 files", "$",
