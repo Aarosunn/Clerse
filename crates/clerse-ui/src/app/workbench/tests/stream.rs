@@ -297,6 +297,9 @@ fn a_reopened_chat_opens_at_its_tail(cx: &mut TestAppContext) {
 /// for it: the chat is not rendered again.
 #[gpui::test]
 fn the_working_mark_moves_without_rendering_its_chat(cx: &mut TestAppContext) {
+    if clerse_theme::motion::disabled() {
+        return; // This is about motion; without it: `motion_off::a_waiting_chat_draws_nothing`.
+    }
     let (wb, cx) = open_live(cx);
     start_turn(&wb, cx);
     // What came with the turn fades in first, on the clock.
