@@ -9,7 +9,7 @@ use std::sync::Arc;
 use clerse_protocol::{Account, AccountId, FIRST_ACCOUNT, TurnOptions};
 use clerse_theme::components::{PickAt, PickerAccount, PickerRows, PickerView};
 
-use crate::derive::{agent_look, model_display, with_account};
+use crate::derive::{agent_look, effort_label, model_display, with_account};
 
 /// The one row of an account whose models are not known (yet): its CLI picks.
 const DEFAULT_MODEL: &str = "Default";
@@ -84,18 +84,6 @@ pub fn label(accounts: &[Account], own: Own, choice: Option<&TurnOptions>) -> St
         }
         (None, Some(a)) if id != own.account => a.name.clone(),
         (None, _) => own.label,
-    }
-}
-
-/// An effort level in words: the page's names, else the CLI's own word.
-pub fn effort_label(level: &str) -> String {
-    match level {
-        "xhigh" => "Extra high".into(),
-        _ => {
-            let mut rest = level.chars();
-            let first = rest.next().map(|c| c.to_uppercase().to_string());
-            first.unwrap_or_default() + rest.as_str()
-        }
     }
 }
 

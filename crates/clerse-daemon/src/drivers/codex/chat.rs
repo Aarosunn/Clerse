@@ -24,9 +24,11 @@ use crate::drivers::event::{
 };
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop};
 use crate::features::accounts::Cli;
+use crate::features::agent_tools::{self, Given};
 use crate::features::attachments::text_block;
+use crate::features::spawned::Calls;
 use clerse_protocol::{AttachmentKind, EndReason, PermissionMode, TaskStatus, ToolKind};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::pin::pin;
@@ -131,6 +133,8 @@ pub(crate) struct CodexSession {
     work: JoinSet<Done>,
     /// The chats hold the process: it ends with the last one of them.
     connection: Arc<Connection>,
+    /// Kept as long as the thread: with it goes its key.
+    agent_tools: Option<Given>,
 }
 
 impl CodexSession {
@@ -149,12 +153,16 @@ impl CodexSession {
                 ephemeral,
             },
         };
+        // A side question has no MCP server at all (`turn_tools_off`), so not ours either.
+        let agent_tools = (!ephemeral)
+            .then(|| agent_tools::give(app, setup))
+            .flatten();
         let options = ThreadOptions {
             cwd: setup.cwd.clone(),
             model: setup.model.clone(),
             effort: setup.effort.clone(),
             access: access(&setup.purpose),
-            config: Default::default(),
+            config: agent_tools.as_ref().map(tools_config).unwrap_or_default(),
         };
         let failed = |e: Error| not_open(app, cli, &e);
         let connection = (app.codex.get(&launch, Limits::default()).await).map_err(failed)?;
@@ -180,6 +188,7 @@ impl CodexSession {
             ])));
         }
         let mut session = Self::new(app, setup, connection, Some(thread), opened.model);
+        session.agent_tools = agent_tools;
         let (app, connection) = (app.clone(), session.connection.clone());
         session.work.spawn(async move {
             app.codex.learn_models(&launch, &connection).await;
@@ -227,6 +236,7 @@ impl CodexSession {
             gone: None,
             work: JoinSet::new(),
             connection,
+            agent_tools: None,
         }
     }
 
@@ -382,6 +392,7 @@ impl CodexSession {
     fn end(&mut self, gone: Gone) {
         self.gone.get_or_insert(gone);
         self.thread = None;
+        self.agent_tools = None;
         if matches!(self.phase, Phase::Running { .. }) {
             // A Stop on its way must arrive: dropping the thread sends no second one.
             self.work.detach_all();
@@ -559,6 +570,18 @@ impl CodexSession {
     }
 
     fn tool_start(&mut self, tool: translate::ToolStart) {
+        // Ours: an agent that starts with it is the daemon's, not one of Codex.
+        let ours = (tool.name.strip_prefix(agent_tools::SERVER))
+            .and_then(|name| name.strip_prefix('.'))
+            .and_then(|name| agent_tools::row(name, &tool.input));
+        if let Some((name, kind, input)) = ours {
+            return self.ready.push_back(DriverEvent::ToolStart(ToolStart {
+                id: tool.id,
+                name: name.into(),
+                kind,
+                input,
+            }));
+        }
         let agent = (tool.kind == ToolKind::Agent).then(|| agent_started(&tool.id));
         self.ready.push_back(DriverEvent::ToolStart(ToolStart {
             id: tool.id,
@@ -798,6 +821,7 @@ impl Session for CodexSession {
         was.cli == wanted.cli
             && was.cwd == wanted.cwd
             && was.purpose == wanted.purpose
+            && was.agent_tools == wanted.agent_tools
             && !default_again(&was.model, &wanted.model)
             && !default_again(&was.effort, &wanted.effort)
     }
@@ -805,6 +829,19 @@ impl Session for CodexSession {
     fn pid(&self) -> Option<u32> {
         self.connection.pid()
     }
+
+    fn agent_calls(&self) -> Option<&Arc<Calls>> {
+        self.agent_tools.as_ref()?.calls.as_ref()
+    }
+}
+
+/// The settings of a thread that has the agent tools (ADR 0031), beside the user's own servers. Codex
+/// ends a call after `tool_timeout_sec`, so that is more than the longest wait.
+fn tools_config(given: &Given) -> Map<String, Value> {
+    let mut server = given.server();
+    server["tool_timeout_sec"] = (agent_tools::MAX_WAIT_SECS + 20).into();
+    let servers = json!({ agent_tools::SERVER: server });
+    Map::from_iter([("mcp_servers".to_owned(), servers)])
 }
 
 /// A subagent's own id, by which its asks name it, is that of its call.
@@ -1070,6 +1107,7 @@ mod tests {
         assert!(!but(|s| s.cwd = "/q".into()));
         assert!(!but(|s| s.cli.config_dir = Some("/other".into())));
         assert!(!but(|s| s.cli.account = 3));
+        assert!(!but(|s| s.agent_tools = true));
         let mut named = auto.clone();
         named.model = Some("n".into());
         assert!(!CodexSession::fits(&named, &auto), "Codex would keep it");

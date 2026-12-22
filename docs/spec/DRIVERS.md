@@ -234,6 +234,7 @@ Use the **MCP server for all three**: one piece of code, and no experimental fea
 - **Limits.** `max_concurrent_turns` is 2 (ADR 0008). A parent and one child would fill it, so children need their own cap. Depth 1: children cannot spawn.
 - **Stop.** Stopping the parent stops its children.
 - **Decision:** ADR 0031 settles all of these; SPEC §4.7 names the exception.
+- **Built** for Claude (`--mcp-config`) and Codex (`mcp_servers.clerse` in the settings of each thread that a chat opens, never a side question's, which has no MCP server). No real Codex has run it yet. Not yet for agy.
 - The artifact disables "message a running agent". With daemon-owned children it becomes a normal queued message.
 
 **Background shells.** *Today:* the driver tells them (`DriverEvent::Background`), a process with one is not idle, and the Claude driver interrupts a turn the CLI starts by itself (ADR 0009). *Codex:* `thread/backgroundTerminals/list` and `terminate`, experimental. *agy:* the turn stays open until ordinary background tasks finish, and later output can arrive after the turn.

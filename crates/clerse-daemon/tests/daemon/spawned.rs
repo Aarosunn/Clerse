@@ -100,7 +100,11 @@ impl Mcp {
     pub async fn start(argv: &str) -> Mcp {
         let (_, config) = argv.split_once("--mcp-config ").expect("it has the tools");
         let config: Value = serde_json::from_str(config).unwrap();
-        let server = &config["mcpServers"]["clerse"];
+        Self::serve(&config["mcpServers"]["clerse"]).await
+    }
+
+    /// `server`: it as the CLI's settings name it.
+    pub async fn serve(server: &Value) -> Mcp {
         let args = server["args"].as_array().unwrap();
         let env = server["env"].as_object().unwrap();
         let mut relay = Command::new(server["command"].as_str().unwrap())
@@ -133,7 +137,7 @@ impl Mcp {
     }
 
     /// Err: what the tool says is wrong.
-    async fn call(&mut self, tool: &str, input: Value) -> Result<Value, String> {
+    pub async fn call(&mut self, tool: &str, input: Value) -> Result<Value, String> {
         let params = json!({"name": tool, "arguments": input});
         let said = (self.ask("tools/call", params).await).ok_or("closed")?;
         let text = said["content"][0]["text"].as_str().unwrap().to_owned();
@@ -364,6 +368,44 @@ async fn a_bypass_parent_gets_an_auto_child() {
     let argv = &log_of(&env, "argv ")[0];
     assert!(argv.contains("--permission-mode auto"), "{argv}");
     assert!(!argv.contains("bypass"), "{argv}");
+}
+
+/// The first is denied, the second has the same task and is allowed: that one starts, as it says.
+#[tokio::test]
+async fn a_denied_call_starts_nothing_later_either() {
+    let on = |account: i64| json!({"name": "n", "task": "t", "account": account});
+    let asks = |id: &str, account: i64| {
+        json!({"type": "control_request", "request_id": id, "request": {
+            "subtype": "can_use_tool", "tool_name": "mcp__clerse__spawn_agent",
+            "tool_use_id": id, "input": on(account)}})
+        .to_string()
+    };
+    let lines = [
+        init_line(),
+        spawn_line("no", on(1)),
+        asks("no", 1),
+        spawn_line("yes", on(2)),
+        asks("yes", 2),
+    ];
+    let env = chat(&lines, HOLD).await;
+    let mut c = env.client().await;
+    second_account(&env, &mut c, &[init_line(), result_line("ok")], "").await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.start(root, "go").await.unwrap();
+    for (decision, account) in [("deny", "Claude"), ("allow", "Second")] {
+        let ask = c.control_request().await;
+        let says = format!("Auto mode on the account \u{201c}{account}\u{201d}");
+        assert!(ask.details[0].contains(&says), "{:?}", ask.details);
+        let answer = json!({"request_id": ask.request_id, "decision": decision});
+        c.call("permission.respond", answer).await;
+    }
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let id = mcp.spawn(&json!({"name": "n", "task": "t"})).await.unwrap();
+    let agent = ended(&mut c, id).await;
+    assert_eq!(
+        (&agent.tool_call_id[..], agent.account_id),
+        ("yes", Some(2))
+    );
 }
 
 /// The key alone starts nothing: the agent's shell can read it.

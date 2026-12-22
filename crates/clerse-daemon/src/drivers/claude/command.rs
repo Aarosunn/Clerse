@@ -1,7 +1,6 @@
 //! Building the `claude -p` command: argv, the `--tools` allowlist, the account's folder.
 
 use crate::App;
-use crate::communication::agent_socket::RELAY_ARG;
 use crate::drivers::process::scrub_inherited_env;
 use crate::execution::start::setting_str;
 use crate::features::accounts::Cli;
@@ -194,18 +193,10 @@ pub(crate) fn command(
 
 /// Gives the CLI the agent tools (ADR 0031): our own MCP server, beside those of the user (never
 /// `--strict-mcp-config`). Nothing is allowed by it: its calls ask as those of any other server do.
-/// `alwaysLoad`: the model has the tools without a search for them. The two variables stand here and
-/// not in the CLI's own environment, which every command of the agent would inherit.
+/// `alwaysLoad`: the model has the tools without a search for them.
 pub(crate) fn give_agent_tools(cmd: &mut Command, given: &Given) {
-    let env: serde_json::Map<_, _> = (given.env().into_iter())
-        .map(|(name, value)| (name.to_owned(), value.into()))
-        .collect();
-    let server = json!({
-        "command": given.program(),
-        "args": [RELAY_ARG],
-        "env": env,
-        "alwaysLoad": true,
-    });
+    let mut server = given.server();
+    server["alwaysLoad"] = true.into();
     let config = json!({"mcpServers": {SERVER: server}});
     cmd.args(["--mcp-config", &config.to_string()]);
 }
