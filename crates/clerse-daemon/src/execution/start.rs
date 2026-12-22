@@ -300,7 +300,9 @@ pub async fn restore_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, Rp
         .ok_or_else(|| not_found(format!("no node {node_id}")))?;
     agents::refuse_agents_chat(&node)?;
     if node.role != Role::User || node.status == NodeStatus::Draft {
-        return Err(bad_request("only a message that was sent can be brought back"));
+        return Err(bad_request(
+            "only a message that was sent can be brought back",
+        ));
     }
     let by = tokio::time::Instant::now() + STOP_WAIT;
     loop {
