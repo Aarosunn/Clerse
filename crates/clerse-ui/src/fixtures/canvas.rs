@@ -900,6 +900,7 @@ pub(super) fn canvas_panes() -> Scene {
                         placeholder: "Agents are read only for now".into(),
                         mode: "normal".into(),
                         context_tokens: "9.2k".into(),
+                        agents: 0,
                         context_fill: 0.1,
                         context: Box::new(sample_context()),
                         model: "Haiku 5.5".into(),

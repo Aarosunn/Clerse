@@ -93,6 +93,10 @@ pub(crate) trait Session {
     fn refuse(&mut self, ask: AskId, why: &str);
     /// Asks the CLI to end the running turn and to keep the conversation.
     fn interrupt(&mut self) -> Stop;
+    /// Does an agent work in it that an interrupt would end, or may one, by what only the driver knows?
+    fn agents_open(&self) -> bool {
+        false
+    }
     /// Ends one task in the background, by the CLI's id for it; [`DriverEvent::Background`] says when.
     /// It may have ended already.
     fn stop_task(&mut self, task: &str);
@@ -272,6 +276,10 @@ impl AnySession {
 
     pub(crate) fn interrupt(&mut self) -> Stop {
         each!(self, s => s.interrupt())
+    }
+
+    pub(crate) fn agents_open(&self) -> bool {
+        each!(self, s => s.agents_open())
     }
 
     pub(crate) fn stop_task(&mut self, task: &str) {

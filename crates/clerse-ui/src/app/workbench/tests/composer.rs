@@ -1407,7 +1407,7 @@ fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes
 }
 
 /// An empty project's window has the pill too (the page: "a window starts in auto"). The mode
-/// picked there is the first chat's: it is set before the prompt goes.
+/// picked there is the first chat's: the prompt goes once it is set, and comes back if it cannot be.
 #[gpui::test]
 fn the_mode_picked_in_an_empty_project_is_its_first_chats(cx: &mut TestAppContext) {
     use clerse_protocol::PermissionMode as P;
@@ -1438,20 +1438,53 @@ fn the_mode_picked_in_an_empty_project_is_its_first_chats(cx: &mut TestAppContex
     };
     let mut made = node(5, None, Role::User);
     made.status = clerse_protocol::NodeStatus::Draft;
-    let next = wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        l.model.on_response(create, Ok(json!(made)))
+    let answer = |cx: &mut VisualTestContext,
+                  call: &Call,
+                  v: Result<serde_json::Value, clerse_protocol::RpcError>| {
+        wb.update_in(cx, |t, w, cx| {
+            let mut next = vec![];
+            t.with_live(w, cx, |l| {
+                next = l.model.on_response(call, v);
+                l.dirty = true;
+            });
+            next
+        })
+    };
+    let next = answer(cx, create, Ok(json!(made)));
+    let [set] = &next[..] else {
+        panic!("the message waits for the mode: {next:?}");
+    };
+    assert_eq!(
+        *set,
+        Call::ChatSetMode {
+            node_id: 5,
+            mode: P::Bypass
+        }
+    );
+    let mode_and_text = |cx: &mut VisualTestContext| {
+        (
+            mode(cx),
+            wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string()),
+        )
+    };
+    assert_eq!(mode_and_text(cx), (Some(P::Bypass), String::new()));
+    // Refused: the text is back in the box, and the pill still shows the pick.
+    let no = clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Internal, "disk full");
+    assert_eq!(answer(cx, set, Err(no)), vec![]);
+    assert_eq!(mode_and_text(cx), (Some(P::Bypass), "hi".to_string()));
+    sent(&wb, cx);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&wb, cx), vec![set.clone()], "set again first");
+    let done = json!(clerse_protocol::ChatMode {
+        node_id: 5,
+        mode: P::Bypass
     });
+    let next = answer(cx, set, Ok(done));
     assert!(
-        matches!(
-            &next[..],
-            [
-                Call::ChatSetMode { node_id: 5, mode: P::Bypass },
-                Call::TurnSend { node_id: 5, prompt, .. },
-            ] if prompt == "hi"
-        ),
+        matches!(&next[..], [Call::TurnSend { node_id: 5, prompt, .. }] if prompt == "hi"),
         "{next:?}"
     );
+    assert_eq!(mode_and_text(cx), (Some(P::Bypass), String::new()));
     let first_mode = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.first_mode());
     assert_eq!(first_mode, P::Auto, "only the first chat's");
 }

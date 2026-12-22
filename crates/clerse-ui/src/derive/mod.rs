@@ -12,9 +12,9 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use clerse_protocol::{
-    Author, Driver, EndReason, FIRST_ACCOUNT, FileChange, FilePatch, Node, NodeId, NodeStatus,
-    PermissionOutcome, PermissionRequest, PlanTask, ProjectId, Role, SectionLayout, SectionTile,
-    TaskStatus, ToolCall, ToolKind, WindowKind,
+    AgentStatus, Author, Driver, EndReason, FIRST_ACCOUNT, FileChange, FilePatch, Node, NodeId,
+    NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, ProjectId, Role, SectionLayout,
+    SectionTile, TaskStatus, ToolCall, ToolKind, WindowKind,
 };
 use serde_json::Value;
 
@@ -1147,6 +1147,7 @@ mod folder;
 mod format;
 mod items;
 mod parse_cache;
+mod quiet;
 mod shells;
 mod sides;
 mod tool_rows;

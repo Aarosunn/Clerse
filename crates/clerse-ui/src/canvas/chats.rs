@@ -163,7 +163,7 @@ impl Workbench {
         if let Some(s) =
             (self.live_ref()).and_then(|l| l.sections.iter().find(|s| Some(s.id) == section))
         {
-            self.section_fit = Some((s.fitted(), true));
+            self.section_fit = Some((s.footprint(), true));
         }
         cx.notify();
     }

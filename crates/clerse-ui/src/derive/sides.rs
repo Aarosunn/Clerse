@@ -368,7 +368,11 @@ fn conversation(ctx: &Ctx, d: &mut Derived, id: WinId, a: &Agent) -> Vec<Item> {
     {
         let rows = match n.role {
             Role::User => vec![Item::user(parsed(n.id, 0, &n.content.text, false))],
-            Role::Assistant => reply_rows(ctx, n, None, &Left::Words),
+            Role::Assistant => {
+                let mut rows = reply_rows(ctx, n, None, &Left::Words);
+                rows.extend(quiet::line(ctx.model, n, ctx.now_ms).map(Item::Quiet));
+                rows
+            }
             Role::Unknown => vec![],
         };
         for it in rows {
@@ -469,6 +473,7 @@ fn off_box(via: String, going: bool, model: String) -> Composer {
         },
         mode: "normal".into(),
         context_tokens: String::new(),
+        agents: 0,
         context_fill: 0.,
         context: Box::new(context_data(None, None, 0, CONTEXT_MAX as u64, &model)),
         model,

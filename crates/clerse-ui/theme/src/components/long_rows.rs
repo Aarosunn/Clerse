@@ -14,7 +14,7 @@ use gpui::{
     breaks_before, font, px, size,
 };
 
-use crate::tokens::{TEXT, color, mono_font};
+use crate::tokens::mono_font;
 
 /// The rows of a [`LongRows`]. Lengths are in window px.
 pub trait RowSource: 'static {
@@ -113,7 +113,7 @@ fn shape(text: &str, window: &Window) -> std::sync::Arc<LineLayout> {
     let run = TextRun {
         len: text.len(),
         font: font(mono_font()),
-        color: color(TEXT),
+        color: Default::default(), // measured, never painted
         background_color: None,
         underline: None,
         strikethrough: None,

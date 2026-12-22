@@ -65,12 +65,6 @@ impl Scene {
             && (self.sections.iter()).any(|s| Some(s.id) == w.section && tiles(s))
     }
 
-    /// Window `w` is a chat alone in its section.
-    pub fn alone(&self, w: &Win) -> bool {
-        let alone = |s: &Section| s.tiled.as_ref().is_some_and(|t| t.alone.is_some());
-        w.is_chat() && (self.sections.iter()).any(|s| Some(s.id) == w.section && alone(s))
-    }
-
     /// A chat window is in full screen: Views, View links and the minimap are hidden, the left
     /// popups stay shut and the hover radials do not show (C12, owner plan).
     pub fn is_expanded(&self) -> bool {
@@ -631,6 +625,8 @@ pub enum Item {
     PlanNote { done: usize, total: usize },
     /// A turn the user stopped: the reply above stays; the tag says how long it ran, if known.
     Stopped(Option<String>),
+    /// Nothing has come of the running reply above for some minutes: a quiet line that says so.
+    Quiet(String),
     /// A turn that ended in an error: a quiet line with the reason.
     Failed(String),
     /// An inline approval card.
@@ -644,6 +640,8 @@ pub enum Item {
         question: String,
         options: Vec<String>,
     },
+    /// Claude went on by itself: a quiet line where the user's message would stand, with what woke it.
+    Woken(String),
     /// A background command ended by itself: a quiet line, with a button that has the model told
     /// until it was (`told`).
     ShellEnded {
@@ -936,6 +934,8 @@ pub enum Composer {
         /// totals only when the daemon has no breakdown.
         context: Box<clerse_theme::components::ContextData>,
         model: String,
+        /// Agents that a Stop in this window ends too.
+        agents: usize,
     },
     /// Every other window: just a reply box.
     Compact { placeholder: String },
