@@ -2,8 +2,11 @@
 # Row-by-row functional pass of the real app against dev/scripts/test/rows.d/rows.txt (the 205 behaviour rows,
 # one `id<TAB>behaviour` per line).
 #
-#   dev/scripts/test/rows.sh <out-dir> [--real] [row-id ...]
+#   dev/scripts/test/rows.sh <out-dir> [--real] [--jobs=N] [row-id ...]
 #
+# --jobs=N runs N sessions side by side. Rows that share a world are one session (`row_units`), with its own sway, daemon
+# and data in <out>/<its first row>, so no row leans on a session before it; the next one starts as soon as one ends.
+# rows.csv and summary.md of all are in <out>. Not with --real (real runs share one ledger lock).
 # One long session (dev/scripts/lib/live.sh: private sway, daemon, app, 10 s sampler). Every row with a step is
 # driven through the REAL WINDOW (the virtual keyboard and pointer of dev/scripts/lib/drive.sh), then asserted
 # on daemon state over the socket (node.list, canvas.get, chat.get_mode, view.list, allow_rule.list, ...)
@@ -23,18 +26,92 @@
 # Env: LIVE_REAL_MAX (processes allowed in --real, $0.50 each, default 80).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
-out=${1:?usage: rows.sh <out-dir> [--real] [row-id ...]}
+out=${1:?usage: rows.sh <out-dir> [--real] [--jobs=N] [row-id ...]}
 shift
 real=
 ids=()
+jobs=1
 for a in "$@"; do
-  if [ "$a" = --real ]; then real=--real; else ids+=("$a"); fi
+  case $a in
+    --real) real=--real ;;
+    --jobs=*[!0-9]* | --jobs= | --jobs=0) echo "rows.sh: --jobs takes a number of sessions" >&2; exit 2 ;;
+    --jobs=*) jobs=${a#--jobs=} ;;
+    *) ids+=("$a") ;;
+  esac
 done
+if [ -n "$real" ] && [ "$jobs" -gt 1 ]; then
+  echo "rows.sh: --real runs one session at a time (real runs share one ledger lock); drop --jobs" >&2
+  exit 2
+fi
 export LIVE_NO_MOTION=1 # deterministic shots; break.sh runs with motion on
 # shellcheck source=lib/live.sh
 source "$root/dev/scripts/lib/live.sh"
 [ -z "$real" ] || live_real_guard test/rows.sh "${LIVE_REAL_MAX:-80}" "$out" bash "$0" "$out" "$@"
+# --jobs: the rows that share a world and run in one session, a string of ids each. rows.d/A.sh adds its groups; a row
+# named in none goes with the flow of this file.
+row_units=(
+  "P1 P2 P3 P4 P5 P6 P7 P8 P9 P10 P11 P12 P13 P14 P15 P17 P18 P19 P20 P21 P22 P24"
+  "S5 S6 S8 S19"
+  "S2 S9 S11 S12 S17 S18 S20 S21 S22 S23 S24"
+  "S27 S29 S30 S32 S33 S34 S35 S36 S37 S38"
+  "S7 S10 S13 S14 S15 S16 S25 S28"
+  "S1 C1 C3 C6 C7 C10 C12 C13 C14"
+  "C18 C11 C19 C20 C32"
+  "C21 C22 C23 C24 C25 C27"
+  "C8 C28 C29 C30 C34 C35 V12"
+  "C9 C15 C16 C17 C31 C37"
+  "C38"
+  "V1 V2 V3 V4 V5 V6 V8 V9 V10"
+  "V11 V14 V15 V16 V17 V18 V19 V21 V23"
+  "V24 V25 V26 V27 V28 V30 V31 V32"
+)
 for f in "$(dirname "$0")"/rows.d/*.sh; do [ -r "$f" ] && . "$f"; done
+want() { [ ${#ids[@]} -eq 0 ] && return 0; local i; for i in "${ids[@]}"; do [ "$i" = "$1" ] && return 0; done; return 1; }
+# summary <what the sessions were>: <out>/summary.md from <out>/rows.csv
+summary() {
+  {
+    echo "# Rows pass: $(basename "$out") ($1)"
+    echo
+    awk -F, 'NR > 1 { c[$2]++ } END { for (k in c) printf "- %s: %d\n", k, c[k] }' "$out/rows.csv" | sort
+    echo
+    echo "## Failures"
+    awk -F, 'NR > 1 && $2 == "FAIL"' "$out/rows.csv" | sed 's/^/- /'
+    echo
+    for f in "$out"/FAILED "$out"/*/FAILED; do [ ! -e "$f" ] || echo "- a crash: $f"; done
+    echo
+    echo "See soak.md (of each session) for memory/CPU, crashes and leftover processes."
+  } >"$out/summary.md"
+  cat "$out/summary.md"
+}
+if [ "$jobs" -gt 1 ]; then
+  all=$(cut -f1 "$root/dev/scripts/test/rows.d/rows.txt")
+  declare -A unit_of=() unit=() dir_of=()
+  for u in "${row_units[@]}"; do for id in $u; do unit_of[$id]=${u%% *}; done; done
+  for id in $all; do want "$id" && unit[${unit_of[$id]:-flow}]+="$id "; done
+  mkdir -p "$out"
+  # the longest first: the flow, then by the number of rows
+  for u in $(for u in "${!unit[@]}"; do
+    n=$(wc -w <<<"${unit[$u]}"); [ "$u" != flow ] || n=999
+    echo "$n $u"
+  done | sort -k1,1rn -k2 | cut -d' ' -f2); do
+    while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do wait -n; done
+    for id in ${unit[$u]}; do dir_of[$id]=$u; done
+    # shellcheck disable=SC2086 # the ids of the session
+    "$0" "$out/$u" ${unit[$u]} >"$out/$u.log" 2>&1 &
+  done
+  wait
+  {
+    echo 'id,status,detail,shot'
+    for id in $all; do
+      want "$id" || continue
+      u=${dir_of[$id]}
+      line=$(grep "^$id," "$out/$u/rows.csv" 2>/dev/null | tail -n 1 | sed "s#,rows/\([^,]*\)\$#,$u/rows/\1#")
+      echo "${line:-$id,FAIL,\"its session ended before it, see $u.log\",}"
+    done
+  } >"$out/rows.csv"
+  summary "fake claude, ${#unit[@]} sessions, $jobs side by side"
+  exit 0
+fi
 live_init "$out" $real || exit 1
 mkdir -p "$live_out/rows"
 printf 'id,status,detail,shot\n' >"$live_out/rows.csv"
@@ -45,7 +122,6 @@ row_msg=
 row_id=
 crashed=
 # ---------------------------------------------------------------- recording
-want() { [ ${#ids[@]} -eq 0 ] && return 0; local i; for i in "${ids[@]}"; do [ "$i" = "$1" ] && return 0; done; return 1; }
 record() { # id status detail shot
   local d=${3//\"/\'}
   d=${d//$'\n'/ }
@@ -89,9 +165,20 @@ row() {
     row_take_shot "$shot"
     cp "$CLERSE_UI_MAP" "$live_out/rows/$id.map.json" 2>/dev/null # the names there were
     record "$id" FAIL "${row_msg:-check failed}" "$shot"
+    row_clean
   fi
   keys -k Escape -s 200 2>/dev/null # leave any popup the step left open
 }
+# row_clean: after a row that failed, so that the next one fails only for a reason of its own: no turn of the first
+# chat runs (its card goes with it) and the text box is empty.
+row_clean() {
+  [ -n "$(chat 2>/dev/null)" ] || return 0
+  if ! streaming_is0; then
+    q turn.cancel "{\"node_id\":$(chat)}" >/dev/null
+    until_ok 6 streaming_is0
+  fi
+  live_focus_composer 2>/dev/null && keys -M ctrl a -m ctrl -k BackSpace
+} 2>/dev/null
 # unreliable <id> <step> <reason>: a step that was written and run but did not give the same answer on every
 # run in the headless sway (a pointer press lost, a layout save that did not appear), so a FAIL from it
 # would say nothing about the app. Recorded NOT-AUTOMATED with the reason unless LIVE_INCLUDE_UNRELIABLE=1.
@@ -281,7 +368,7 @@ s_M73() { # what one types never answers a card: neither right after a send, nor
 }
 typed_not_answered() { # <how>: the card still waits and the whole text is in the composer, which is emptied
   local whole=
-  until_ok 10 reads "$(cw)/composer-box" "$text" 2>/dev/null && whole=1 # all keys are through once the text is drawn
+  until_ok 10 reads "$(cw)/composer-box/note-field" "$text" 2>/dev/null && whole=1 # all keys are through once the text is drawn
   pending_is 1 || { fail "$1: the text answered the card (claude got: $(grep -ao '"behavior":"[a-z]*"' "$FAKE_CLAUDE_LOG" | tail -n 1))"; return 1; }
   [ -n "$whole" ] || { fail "$1: the composer reads: ${ui_read:-}"; return 1; }
   keys -M ctrl a -m ctrl -k BackSpace
@@ -369,7 +456,7 @@ s_M58() { # + menu: New note makes a note View
   local n
   n=$(q view.list '{"project_id":1}' | jq length)
   click_on "$(cw)/composer-attach" && wait_for popover-row-3 || { fail "+ opened no menu"; return 1; }
-  keys -k j -k j -k Return
+  keys -k j -k j -k j -k Return # a menu opened by a click has no row lit: the first j lights the first
   until_ok 8 views_n_gt "$n" ||
     { fail "New note made no View"; return 1; }
   row_msg="New note: $(q view.list '{"project_id":1}' | jq -c '[.[] | {kind: .item.kind, state}]')"
@@ -594,8 +681,8 @@ s_S31() { opens_and_closes click_on rail-Settings; }
 # a group of rows that clicks fixed spots starts from here.
 reset_view() {
   [ -z "${only_b:-}" ] || return 0 # only batch B's rows run: they prepare their own world
+  live_stop_ui # first: the app saves its own camera when it goes, over what is set here
   q canvas.set '{"project_id":1,"layout":{"camera":{"x":-102.4444580078125,"y":-11.333333015441896,"zoom":0.8999999761581421},"windows":[]}}' >/dev/null
-  live_stop_ui
   live_launch_ui || return 1
   click_on ws-row-0 # the app starts on the Hub, its only canvas selected: a click opens it
   until_ok 10 live_canvas_ready || echo "rows: the canvas did not come back after reset_view" >&2
@@ -605,7 +692,7 @@ reset_view() {
 # ================================================================ run, in flow order
 # A run of chosen rows still needs a chat with a finished turn.
 only_b=1
-for a in "${ids[@]}"; do case "${B_IDS:- }" in *" $a "*) ;; *) only_b= ;; esac; done
+for a in "${ids[@]}"; do case "${B_IDS:- }${!A_GROUP_OF[*]} " in *" $a "*) ;; *) only_b= ;; esac; done
 [ ${#ids[@]} -gt 0 ] || only_b=
 if ! want M33 && [ -z "$only_b" ]; then
   first_chat && prompt "$p_hello" && retitle_first && until_ok 15 pending_is 1 && answer y && turn_done
@@ -684,14 +771,5 @@ done
 # ================================================================ summary
 live_stop
 trap - EXIT
-{
-  echo "# Rows pass: $(basename "$live_out") ($([ -n "$real" ] && echo real || echo fake) claude)"
-  echo
-  awk -F, 'NR > 1 { c[$2]++ } END { for (k in c) printf "- %s: %d\n", k, c[k] }' "$live_out/rows.csv" | sort
-  echo
-  echo "## Failures"
-  awk -F, 'NR > 1 && $2 == "FAIL"' "$live_out/rows.csv" | sed 's/^/- /'
-  echo
-  echo "See soak.md for memory/CPU, crashes and leftover processes."
-} >"$live_out/summary.md"
-cat "$live_out/summary.md"
+out=$live_out
+summary "$([ -n "$real" ] && echo real || echo fake) claude"

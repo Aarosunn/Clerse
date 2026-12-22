@@ -1223,6 +1223,22 @@ fn open_new_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTest
     (wb, cx)
 }
 
+/// The crumb's title opens the list of chats in a workspace that has only its "New chat" too.
+#[gpui::test]
+fn the_crumbs_list_opens_on_an_empty_workspace(cx: &mut TestAppContext) {
+    let (wb, cx) = open_new_chat(cx);
+    click_on(cx, "crumb-title");
+    wb.read_with(cx, |t, _| {
+        let rows = crate::app::switcher::rows(&t.scene);
+        assert_eq!(
+            rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(),
+            ["New chat"]
+        );
+        assert_eq!(t.switcher, Some(0));
+    });
+    assert!(cx.debug_bounds("chat-switcher").is_some());
+}
+
 /// The "New chat" window moves by its head, resizes by its section's edge, like any chat
 /// (UX page); there is nothing to minimise, so it has no `-`. No node exists to store it under, so nothing is sent; the first
 /// chat takes the box over.

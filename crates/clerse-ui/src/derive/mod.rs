@@ -544,7 +544,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         .map(|(ci, (_, main, branches))| {
             let mut win = |ti: Option<usize>| {
                 let mut w = thread_win(&ctx, &mut d, ti.map(|ti| threads[ti].head), ZERO);
-                w.section = ti.map(|_| layout::chat_section(ci));
+                // The empty workspace's "New chat" stands in its section as every chat does.
+                w.section = Some(layout::chat_section(ci));
                 w
             };
             let mut m = win(*main);
