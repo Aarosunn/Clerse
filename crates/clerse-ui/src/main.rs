@@ -218,7 +218,7 @@ fn main() {
                         cx.new(|cx| {
                             let model = clerse_ui::fixtures::sides::model();
                             let mut wb = clerse_ui::app::Workbench::with_model(model, window, cx);
-                            wb.show_sides(sides == Some(true), cx);
+                            wb.show_sides(sides == Some(true));
                             wb
                         })
                     })

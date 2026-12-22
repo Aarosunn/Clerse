@@ -645,6 +645,9 @@ impl Workbench {
         if let ToolClick::Open(t) = c
             && canvas
         {
+            if let Some((key, agent)) = self.agent_of_tool(node, t) {
+                return self.open_side(key, agent, cx);
+            }
             self.open_tool(node, t, cx);
             return self.flash_window(FlashAt::Tool(node, t), FLASH_TOOL_MS, cx);
         }

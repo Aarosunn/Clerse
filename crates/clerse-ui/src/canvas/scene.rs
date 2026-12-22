@@ -741,7 +741,8 @@ pub struct ToolRow {
     pub state: ToolState,
     /// Position among its reply's tool uses (`NodeContent::tools`): which attachment it is.
     pub index: usize,
-    /// A click opens its attachment window (an edit, a command, a read; live threads only).
+    /// A click opens its attachment window (an edit, a command, a read; live threads only), or the
+    /// window of the agent it started.
     pub opens: bool,
     /// Another window of the project also edited this file (M55): a warning, never a block.
     pub also: Option<AlsoEdited>,

@@ -130,6 +130,7 @@ impl Workbench {
         };
         let rows = (of.iter())
             .map(|e| SideRow {
+                depth: e.depth,
                 mark: e.mark,
                 name: e.name.clone().into(),
                 icon: e.whose.clone().map(|(i, tip)| (i, tip.into())),
