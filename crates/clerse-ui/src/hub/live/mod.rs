@@ -36,13 +36,16 @@
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use clerse_protocol::{
-    AccountUsage, AllowRule, Call, Collection, CollectionId, CostReport, Decision, INBOX,
-    ItemState, Node, NodeId, NodeStatus, PermissionRequest, Project, ProjectId, Role, ToolKind,
+    AccountUsage, AllowRule, Call, Collection, CollectionId, CostReport, Decision, FilePatch,
+    INBOX, ItemState, Node, NodeId, NodeStatus, PermissionRequest, Project, ProjectId, Role,
+    ToolKind,
 };
 use serde_json::{Value, json};
 
-use crate::canvas::scene::Dot;
-use crate::derive::{str_of, target, threads, title_of};
+use crate::canvas::scene::{AskFile, Dot};
+use crate::derive::{
+    agent_name, ask_files, file_count, plain_line, str_of, target, threads, title_of,
+};
 use crate::hub::model::*;
 use crate::state::questions;
 

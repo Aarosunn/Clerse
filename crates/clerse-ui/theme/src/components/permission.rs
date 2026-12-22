@@ -241,6 +241,58 @@ pub fn permission_card_with_soon(
     )
 }
 
+/// Under a request's head: what else the answer covers, a quiet line each (a long one wraps, none
+/// is cut), then the files of an edit.
+pub fn perm_facts(details: Vec<SharedString>, files: Vec<Div>) -> Div {
+    let line = |(i, d): (usize, SharedString)| {
+        text(TYPE_PERM_KEY, PERM_MUTED)
+            .debug_selector(move || format!("perm-detail-{i}"))
+            .line_height(relative(PERM_LINE))
+            .whitespace_normal()
+            .child(d)
+    };
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(u(4.))
+        .children(details.into_iter().enumerate().map(line))
+        .children(
+            (files.into_iter().enumerate())
+                .map(|(i, f)| f.debug_selector(move || format!("perm-file-{i}"))),
+        )
+}
+
+/// One file of an edit request: its whole path, "new" or "deleted", how many lines it gains and
+/// loses, and its change under it.
+pub fn perm_file(
+    path: impl Into<SharedString>,
+    change: Option<&'static str>,
+    counts: Option<(usize, usize)>,
+    diff: Option<Div>,
+) -> Div {
+    let count = |sign: &str, n: usize, ink| {
+        mono(TYPE_PERM_DIFF, ink)
+            .flex_none()
+            .child(SharedString::from(format!("{sign}{n}")))
+    };
+    let head = div()
+        .flex()
+        .items_baseline()
+        .gap(u(6.))
+        .child(
+            mono(TYPE_PERM_CODE, CREAM)
+                .min_w_0()
+                .line_height(relative(PERM_LINE))
+                .whitespace_normal()
+                .child(path.into()),
+        )
+        .children(change.map(|c| text(TYPE_PERM_KEY, PERM_MUTED).flex_none().child(c)))
+        .children(counts.map(|(added, _)| count("+", added, PERM_DIFF_ADD)))
+        .children(counts.map(|(_, removed)| count("\u{2212}", removed, PERM_DIFF_DEL)));
+    div().w_full().flex().flex_col().child(head).children(diff)
+}
+
 /// Claude asks a question (UX page `.tperm.tq`): the question, then its answers stacked, each
 /// a [`question_option`] row 3 px apart. The app's requests time out, so the countdown stays.
 pub fn question_card(question: &str, time_left: &str, soon: bool, rows: Vec<AnyElement>) -> Div {

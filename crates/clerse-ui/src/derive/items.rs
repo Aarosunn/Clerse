@@ -50,6 +50,62 @@ pub(super) fn failure_text(n: &Node) -> String {
     format!("{label} \u{b7} {detail}")
 }
 
+/// What the user calls the agent of a chat.
+pub(crate) fn agent_name(driver: Driver) -> &'static str {
+    match driver {
+        Driver::Claude => "Claude",
+        Driver::Codex => "Codex",
+        Driver::Unknown => "Agent",
+    }
+}
+
+/// Text of a request that a model or a server wrote, for a line the user decides by: characters
+/// that draw nothing or turn the line around (control, bidi and zero-width ones) are made visible.
+pub(crate) fn plain_line(s: &str) -> String {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+    };
+    s.chars()
+        .map(|c| if hidden(c) { '\u{fffd}' } else { c })
+        .collect()
+}
+
+/// The files of an edit request: every one, and [`PREVIEW_ROWS`] rows of their changes in all.
+pub(crate) fn ask_files(files: &[FilePatch]) -> Vec<AskFile> {
+    let mut room = PREVIEW_ROWS;
+    files
+        .iter()
+        .map(|f| {
+            let count = |sign: char| {
+                let lines = f.hunks.iter().flat_map(|h| &h.lines);
+                lines.filter(|l| l.starts_with(sign)).count()
+            };
+            let mut rows = patch_rows(&f.hunks);
+            let more = rows.len().saturating_sub(room);
+            rows.truncate(room);
+            room -= rows.len();
+            AskFile {
+                path: plain_line(&f.path),
+                change: match f.change {
+                    FileChange::Added => Some("new"),
+                    FileChange::Deleted => Some("deleted"),
+                    FileChange::Edited | FileChange::Unknown => None,
+                },
+                added: count('+'),
+                removed: count('-'),
+                rows,
+                more,
+            }
+        })
+        .collect()
+}
+
+/// "1 file", "3 files".
+pub(crate) fn file_count(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "file" } else { "files" })
+}
+
 pub(super) fn card(
     model: &Model,
     req: &PermissionRequest,
@@ -86,13 +142,21 @@ pub(super) fn card(
             options,
             preview: vec![],
             preview_more: 0,
+            files: vec![],
+            details: req.details.iter().map(|d| plain_line(d)).collect(),
         };
     }
+    let who = agent_name(req.driver);
+    let files = ask_files(&req.files);
     let (title, command) = match req.kind {
-        ToolKind::Command => ("Claude wants to run".into(), str_of(&req.input, "command")),
-        ToolKind::Edit => ("Claude wants to edit".into(), target(&req.input)),
+        ToolKind::Command => (format!("{who} wants to run"), str_of(&req.input, "command")),
+        // The files are named one by one below.
+        ToolKind::Edit if !files.is_empty() => {
+            (format!("{who} wants to edit"), file_count(files.len()))
+        }
+        ToolKind::Edit => (format!("{who} wants to edit"), target(&req.input)),
         _ => (
-            format!("Claude wants to use {}", req.tool_name),
+            format!("{who} wants to use {}", req.tool_name),
             String::new(),
         ),
     };
@@ -102,7 +166,7 @@ pub(super) fn card(
         command
     };
     // An edit shows what it would change.
-    let mut preview = if req.kind == ToolKind::Edit {
+    let mut preview = if req.kind == ToolKind::Edit && files.is_empty() {
         let (old, new) = edit_pair(&req.input);
         unified(&old, &new)
     } else {
@@ -112,18 +176,23 @@ pub(super) fn card(
     preview.truncate(PREVIEW_ROWS);
     // The page's lower-case wording (UX page `.tperm-keys`): an edit is "always allow edits"
     // and "reject", a command "always allow Bash", "deny" and "deny and tell Claude why".
-    let always = format!("always allow {}", req.tool_name);
+    // Another CLI's rule is named by what it covers, edits too.
+    let always = match (req.driver, req.kind) {
+        (Driver::Claude, ToolKind::Edit) => "always allow edits".into(),
+        _ => format!("always allow {}", plain_line(&req.tool_name)),
+    };
+    let deny_why = format!("deny and tell {who} why");
     let mut options = match req.kind {
         ToolKind::Command => vec![
             opt("y", "allow once", true),
             opt("a", &always, false),
             opt("n", "deny", false),
             opt("d", "defer", false),
-            opt("r", "deny and tell Claude why", false),
+            opt("r", &deny_why, false),
         ],
         ToolKind::Edit => vec![
             opt("y", "allow once", true),
-            opt("a", "always allow edits", false),
+            opt("a", &always, false),
             opt("n", "reject", false),
             opt("d", "defer", false),
         ],
@@ -145,6 +214,8 @@ pub(super) fn card(
         seconds_left,
         preview,
         preview_more,
+        files,
+        details: req.details.iter().map(|d| plain_line(d)).collect(),
         options,
     }
 }

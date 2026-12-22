@@ -1023,6 +1023,14 @@ pub struct PermissionRequest {
     #[serde(default)]
     pub allow: Allow,
     pub input: Value,
+    /// What an edit would change, when the input does not say it (one Codex patch can change
+    /// several files). A client names every file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FilePatch>,
+    /// What else an allow covers (another folder, a host, more rights), one line each. A client
+    /// shows every line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub details: Vec<String>,
     /// The `ToolCall.id` this request is for, when the CLI said (links the card to the tool row).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_use_id: Option<String>,

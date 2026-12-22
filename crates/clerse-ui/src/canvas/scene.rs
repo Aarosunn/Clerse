@@ -752,6 +752,25 @@ pub struct PermissionCard {
     pub preview: Vec<DiffLine>,
     /// Rows left out of `preview`.
     pub preview_more: usize,
+    /// The files of an edit whose input does not name them, every one; empty for Claude, whose
+    /// one file is `command` and `preview`.
+    pub files: Vec<AskFile>,
+    /// What else an allow covers, one line each.
+    pub details: Vec<String>,
+}
+
+/// One file an edit request would change.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AskFile {
+    pub path: String,
+    /// "new" or "deleted".
+    pub change: Option<&'static str>,
+    pub added: usize,
+    pub removed: usize,
+    /// Its first rows, as long as the card has room for them.
+    pub rows: Vec<DiffLine>,
+    /// Rows left out of `rows`.
+    pub more: usize,
 }
 
 impl PermissionCard {
