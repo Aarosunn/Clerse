@@ -105,14 +105,6 @@ impl Live {
         (self.win_of_node.get(&(line as NodeId))).map_or(line, |&w| w)
     }
 
-    /// The `/clear` epoch thread window `win` is in.
-    pub fn epoch(&self, win: crate::canvas::scene::WinId) -> u32 {
-        (self.daemon_window.get(&win))
-            .and_then(|w| self.model.index_of(w.own_head))
-            .and_then(|i| self.model.nodes[i].content.window_session_epoch)
-            .unwrap_or(0)
-    }
-
     pub fn new(cwd: &str) -> Self {
         Live {
             model: Model::new(cwd),

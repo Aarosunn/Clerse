@@ -78,6 +78,7 @@ impl ThreadWindow {
     }
 
     /// The focus handle of the row (for Enter on it).
+    #[cfg(test)]
     pub fn about_focus(&self) -> Option<gpui::FocusHandle> {
         self.about_focus.clone()
     }

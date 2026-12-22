@@ -13,29 +13,18 @@ use gpui::{
 
 pub use super::sidebar::sidebar;
 
-/// Menu glyph to theme icon. `Info`, `Filter` and `Terminal`-like extras without a theme icon
-/// borrow the nearest one.
+/// Menu glyph to theme icon.
 pub fn icon_of(g: Glyph) -> Icon {
     match g {
         Glyph::Clock => Icon::Clock,
         Glyph::Alert => Icon::CircleAlert,
-        Glyph::Info => Icon::Info,
         Glyph::Archive => Icon::Archive,
         Glyph::Folder | Glyph::FolderOpen => Icon::FolderClosed,
-        Glyph::File => Icon::File,
-        Glyph::FileText => Icon::FileLines,
         Glyph::Diff => Icon::Diff,
         Glyph::Terminal => Icon::TerminalWide,
         Glyph::Search => Icon::Search,
-        Glyph::Check => Icon::Check,
         Glyph::Message => Icon::ChatBubble,
-        Glyph::Note => Icon::Note,
-        Glyph::Workflow => Icon::Flow,
-        Glyph::Gear => Icon::Settings,
         Glyph::Server => Icon::Server,
-        Glyph::List => Icon::List,
-        Glyph::PanelTop => Icon::AppWindow,
-        Glyph::Plus => Icon::Plus,
         Glyph::Gauge => Icon::Gauge,
         Glyph::Coins => Icon::Coins,
         Glyph::FileDiff => Icon::FileDiff,
@@ -140,11 +129,7 @@ pub fn top_bar(t: &TopBar, m: &fit::MenuFit, brand_from: Option<f32>, tx: &Tx) -
                 .items_center()
                 // Live data has no session count: 0 hides the chip, and its gap.
                 .children((t.live > 0).then(|| {
-                    div().flex_none().mr(u(15.)).child(
-                        chip(format!("{} live", t.live))
-                            .dot(DotState::Running)
-                            .tall(),
-                    )
+                    div().flex_none().mr(u(15.)).child(live_count(t.live))
                 }))
                 // menu.css `.cm-ctl`: the 43 px settings button, then 24 to the edge (67 in all).
                 .child(

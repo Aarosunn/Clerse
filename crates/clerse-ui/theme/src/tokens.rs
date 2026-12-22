@@ -308,10 +308,8 @@ pub const DIFF_REMOVED_BG: u32 = 0x2F2221;
 
 /// Minimap tile inside the viewport. Sampled from the canvas-1-workbench mockup at (2900,1782); not in the handoff table.
 pub const MINIMAP_TILE_IN_VIEW: u32 = 0x514B48;
-/// Raised button fill (`ButtonKind::Raised`, the composer's hover and pressed controls; first seen on Organize's "Move to", cut in H1). Sampled from the menu-4-organize mockup at (600,190); not in the handoff table.
+/// Fill of the composer's hovered and pressed controls (first seen on Organize's "Move to", cut in H1). Sampled from the menu-4-organize mockup at (600,190); not in the handoff table.
 pub const RAISED_BUTTON_FILL: u32 = 0x3C3735;
-/// Raised button outline (`ButtonKind::Raised`). Sampled from the menu-4-organize mockup at (583,190); not in the handoff table.
-pub const RAISED_BUTTON_BORDER: u32 = 0x544E4B;
 
 /// Open attachment chip (its window is showing). Sampled from the canvas-1-workbench mockup at (1720,1142); not in the handoff table.
 pub const ATTACH_OPEN: u32 = 0x403B39;

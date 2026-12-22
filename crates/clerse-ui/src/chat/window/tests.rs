@@ -680,10 +680,11 @@ impl gpui::Render for Ask {
         let preview = crate::chat::items::perm_preview(&self.0, "0", on_more);
         gpui::div()
             .w(gpui::px(self.1))
-            .child(clerse_theme::components::permission_card_with(
+            .child(clerse_theme::components::permission_card_with_soon(
                 &self.0.title,
                 &self.0.command,
                 "",
+                false,
                 vec![],
                 preview,
             ))
