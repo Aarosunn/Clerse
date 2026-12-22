@@ -292,7 +292,7 @@ fn an_empty_list_says_why() {
 }
 
 #[test]
-fn thread_counts_are_heads_and_fork_heads_count() {
+fn a_branch_is_a_thread_but_no_chat() {
     // u1 → a2 → u3 → a4, and a draft u5 forked from the leaf a4 with `f`.
     let mut ns = turn(1, None, "root", NOW);
     ns.extend(turn(3, Some(2), "next", NOW));
@@ -306,15 +306,23 @@ fn thread_counts_are_heads_and_fork_heads_count() {
         let row = home_of(l, &MenuState::default()).table.groups[0].rows[0].threads;
         (workspaces(l)[0].threads.len(), row)
     };
-    // Without the fork-head record the draft reads as a continuation.
+    // A draft that heads no branch reads as a continuation.
     assert_eq!(counts(&l), (1, 1));
-    l.fork_heads.insert(1, BTreeSet::from([5]));
+    let draft = l.nodes.get_mut(&1).unwrap().last_mut().unwrap();
+    draft.content.branch_head = true;
     assert_eq!(counts(&l), (2, 1));
     // A second child of a reply is its own thread either way.
     let mut side = user(6, Some(2), "side", NOW);
     side.project_id = 1;
     l.nodes.get_mut(&1).unwrap().push(side);
     assert_eq!(counts(&l), (3, 1));
+    // So is a branch at the chat's first message, which has no parent.
+    let mut beside = user(7, None, "beside", NOW);
+    beside.project_id = 1;
+    beside.content.branch_head = true;
+    beside.content.branch_of = Some(1);
+    l.nodes.get_mut(&1).unwrap().push(beside);
+    assert_eq!(counts(&l), (4, 1));
 }
 
 /// A long Unicode chat title is cut by char where the Hub shows it (Waiting's place line), and

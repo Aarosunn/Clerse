@@ -118,16 +118,13 @@ impl Model {
     // of thousands of nodes. Upgrade: make `hub::live::Live` borrow (`Live<'a>` over slices).
     pub fn menu_live(&self, now_ms: i64) -> menu_live::Live {
         let mut nodes = self.menu_nodes.clone();
-        let mut fork_heads = self.menu_forks.clone();
         if let Some(p) = self.project {
             nodes.insert(p, self.nodes.clone());
-            fork_heads.insert(p, self.window_heads());
         }
         menu_live::Live {
             projects: self.projects.clone(),
             collections: self.collections.clone(),
             nodes,
-            fork_heads,
             pending: self.permissions.clone(),
             timeout_secs: self.timeout_secs,
             model: self.model_name.clone(),

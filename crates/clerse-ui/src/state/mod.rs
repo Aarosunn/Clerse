@@ -375,18 +375,14 @@ pub struct Model {
     error_status: Option<String>,
     /// The status text that belongs to one node's window (a turn's "streaming…"), with it.
     status_node: Option<(NodeId, String)>,
-    /// Nodes made with `f` (ADR 0004 D6): each starts its own thread window. Persisted per project
-    /// with `settings.set project:<id> ui.fork_heads`.
-    pub fork_heads: BTreeSet<NodeId>,
     /// The menu's cursor, screen and text fields (`hub::live`).
     pub menu: MenuState,
     /// UI prefs and the file they persist to; `None` until the real app calls `load_prefs`
     /// (tests never touch the data dir).
     prefs: Option<(std::path::PathBuf, crate::app::prefs::UiPrefs)>,
-    /// The last `node.list` of every other project and their fork heads, for the menu; refreshed
-    /// each time it opens (events arrive for the current project only).
+    /// The last `node.list` of every other project, for the menu; refreshed each time it opens
+    /// (events arrive for the current project only).
     pub menu_nodes: HashMap<ProjectId, Vec<Node>>,
-    menu_forks: HashMap<ProjectId, BTreeSet<NodeId>>,
     /// Which agents each project's replies came from (`hub::live::Live::agents`): read when its
     /// nodes or the accounts come in and when the menu opens, not when it is drawn.
     menu_agents: HashMap<ProjectId, Vec<Driver>>,
@@ -509,12 +505,10 @@ impl Model {
             daemon_paths,
             error_status: None,
             status_node: None,
-            fork_heads: BTreeSet::new(),
             turns_out: Vec::new(),
             menu: MenuState::default(),
             prefs: None,
             menu_nodes: HashMap::new(),
-            menu_forks: HashMap::new(),
             menu_agents: HashMap::new(),
             left_selection: HashMap::new(),
             timeout_secs: None,
@@ -578,15 +572,6 @@ impl Model {
 
     pub fn status_is_error(&self) -> bool {
         self.error_status.as_deref() == Some(self.status.as_str())
-    }
-
-    /// Nodes that start a window of their own: the persisted fork heads plus every btw's branch
-    /// (a btw turned into a branch at the newest reply is that reply's only child, and must
-    /// still draw as a branch). UI-only: nothing is written back (review-p4).
-    pub fn window_heads(&self) -> BTreeSet<NodeId> {
-        let mut heads = self.fork_heads.clone();
-        heads.extend(self.asides.iter().filter_map(|a| a.branch_node_id));
-        heads
     }
 
     /// Window `head`'s stored permission mode (`auto` until the daemon says otherwise).
@@ -794,9 +779,6 @@ pub use answer::{Left, leaves_question};
 /// Claude's plan tools: the daemon builds the plan from them; the plan card stands
 /// in for their tool lines.
 pub use clerse_protocol::is_task_tool;
-
-/// Settings key holding a project's fork heads (scope `project:<id>`).
-pub const FORK_HEADS_KEY: &str = "ui.fork_heads";
 
 /// Status when a branch is closed while a turn in it runs (`Model::delete_branch`).
 pub const BRANCH_STILL_RUNNING: &str = "Stop the branch's running turn first, then close it";

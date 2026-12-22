@@ -11,5 +11,9 @@ Written by the hourly review (`.runs/run3/speed`). Goal of the owner: 3x. Slot m
 Checked from the hour before (03:49): the train works. Repeated gate rounds went from about 7 to 2, one of them begun before the train
 existed; no lane stood behind a failed one yet, so that cost is unknown. Merges per hour: 8 against about 4.
 
-To check at the next review: "still waiting" wake-ups (14 of 32); whether the one-go build is in the gate and what it saved; how fast the
+Trial of 04:01: tests and app in one go took 54 and 45 s, one after the other 35 and 57 s, each under another load: no clear gain, so the
+gate stays as it is. A lane behind a failed one has now happened once (L5 behind L9, 03:52): 6 minutes of gate repeated for a test that failed
+under load; that test is fixed at its cause.
+
+To check at the next review: "still waiting" wake-ups (14 of 32); how fast the
 rows start at 05:20 and 06:12.

@@ -99,9 +99,8 @@ impl Model {
     /// The question reply `node` waits with, unless the chat went on after it.
     pub fn open_question(&self, node: NodeId) -> Option<Question> {
         let n = &self.nodes[self.index_of(node)?];
-        let heads = self.window_heads();
         let next = self.nodes.iter().find(|c| {
-            c.parent_id == Some(node) && c.status != NodeStatus::Draft && !heads.contains(&c.id)
+            c.parent_id == Some(node) && c.status != NodeStatus::Draft && !self.heads_branch(c)
         });
         match self.left(n, next) {
             Left::Open(q) => Some(q),

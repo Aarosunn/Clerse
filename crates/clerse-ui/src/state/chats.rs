@@ -234,7 +234,7 @@ impl Model {
         self.nodes
             .iter()
             .filter(|n| {
-                n.parent_id.is_none()
+                n.is_chat()
                     && n.content.resend_of.is_none()
                     && !n.content.off_canvas
                     && n.content.state != clerse_protocol::ItemState::Archived
@@ -698,12 +698,18 @@ impl Model {
         self.left_popup = None;
     }
 
-    /// The chats on the canvas: roots without `off_canvas`, oldest first. A retried first message
+    /// Message `n` is the first of a branch, whichever attempt at it `n` is.
+    pub(super) fn heads_branch(&self, n: &Node) -> bool {
+        let first = n.content.resend_of.and_then(|id| self.index_of(id));
+        first.map_or(n, |i| &self.nodes[i]).is_branch()
+    }
+
+    /// The chats on the canvas: those without `off_canvas`, oldest first. A retried first message
     /// is a root of the same chat, not another one ([`chat_root`]).
     pub fn chat_roots(&self) -> Vec<&Node> {
         self.nodes
             .iter()
-            .filter(|n| n.parent_id.is_none() && !n.content.off_canvas)
+            .filter(|n| n.is_chat() && !n.content.off_canvas)
             .filter(|n| chat_root(&self.nodes, n.id) == Some(n.id))
             .collect()
     }
@@ -711,7 +717,7 @@ impl Model {
     /// The chats closed (`chat.canvas`): roots with `off_canvas`.
     pub fn closed_roots(&self) -> std::collections::BTreeSet<NodeId> {
         (self.nodes.iter())
-            .filter(|n| n.parent_id.is_none() && n.content.off_canvas)
+            .filter(|n| n.is_chat() && n.content.off_canvas)
             .map(|n| n.id)
             .collect()
     }
@@ -743,8 +749,8 @@ impl Model {
     }
 
     /// The newest node of chat `root`, branches and the retries of its first message included.
-    /// Per root of the chat, one pass over its nodes: preorder puts them right after that root,
-    /// until the next depth-0 node.
+    /// Per root in the chat (its own, those retries, the branches beside them), one pass over its
+    /// nodes: preorder puts them right after that root, until the next depth-0 node.
     pub fn chat_newest(&self, root: NodeId) -> Option<NodeId> {
         let roots = (self.nodes.iter().enumerate())
             .filter(|(_, n)| n.parent_id.is_none() && chat_root(&self.nodes, n.id) == Some(root));
@@ -816,14 +822,16 @@ impl Model {
         }
     }
 
-    /// `node_deleted`: drop the node and its subtree; a selection inside moves to its parent.
+    /// `node_deleted`: drop message `id`, every attempt at it (the daemon deletes them together and
+    /// names each) and all under them; a selection inside moves to what it hung off.
     pub(super) fn drop_subtree(&mut self, id: NodeId) {
         let Some(i) = self.index_of(id) else {
             return;
         };
-        let parent = self.nodes[i].parent_id;
+        let up = self.nodes[i].toward_chat();
         // Preorder: every parent comes before its children, so one pass finds the subtree.
-        let mut gone = BTreeSet::from([id]);
+        let mut gone: BTreeSet<NodeId> =
+            (crate::derive::attempts_of(&self.nodes, id).into_iter()).collect();
         for n in &self.nodes[i..] {
             if n.parent_id.is_some_and(|p| gone.contains(&p)) {
                 gone.insert(n.id);
@@ -836,7 +844,7 @@ impl Model {
         if self.selected.is_some_and(|s| gone.contains(&s)) {
             self.selected = None;
             self.followed = None;
-            self.select(parent);
+            self.select(up);
         }
     }
 
@@ -907,18 +915,19 @@ impl Model {
     }
 }
 
-/// The chat (root node) `id` belongs to: up its parents to a root, then, when that root is a
-/// retry or edit of a chat's first message (a root of its own, ADR 0024), its first attempt. That
-/// is the chat's window id in `derive` and the root the daemon keys a chat's turns, commands and
-/// subagents by. `None` when `id` (or a parent) is not loaded.
+/// The chat (root node) `id` belongs to, up from message to message ([`Node::toward_chat`]). That
+/// is the chat's window id in `derive` and the root the daemon keys a chat's commands and
+/// subagents by. `None` when `id` (or a parent) is not loaded; a root whose first attempt or
+/// message beside it is not loaded stands for its chat.
 pub(crate) fn chat_root(nodes: &[Node], id: NodeId) -> Option<NodeId> {
     let find = |id: NodeId| nodes.iter().find(|n| n.id == id);
     let mut n = find(id)?;
-    while let Some(p) = n.parent_id {
-        n = find(p)?;
+    while let Some(up) = n.toward_chat() {
+        n = match find(up) {
+            Some(up) => up,
+            None if n.parent_id.is_none() => break,
+            None => return None,
+        };
     }
-    let first = (n.content.resend_of)
-        .and_then(find)
-        .filter(|o| o.parent_id.is_none());
-    Some(first.unwrap_or(n).id)
+    Some(n.id)
 }

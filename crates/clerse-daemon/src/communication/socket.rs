@@ -785,7 +785,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             Ok(Value::Null)
         }
         // ponytail: the layout is one settings row per project (`project:<id>/canvas_layout`),
-        // no table of its own: always read and written whole, like the UI's `ui.fork_heads`.
+        // no table of its own: always read and written whole.
         Call::CanvasGet { project_id } => {
             project_exists(project_id)?;
             let v = store

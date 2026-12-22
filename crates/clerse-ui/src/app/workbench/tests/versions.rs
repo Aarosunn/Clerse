@@ -19,11 +19,10 @@ fn open_versions(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTest
         said(2, Some(1), Role::Assistant, "A clamped field"),
         said(3, Some(2), Role::User, "Deny when the timer fires"),
         said(4, Some(3), Role::Assistant, "Done"),
-        said(5, Some(2), Role::User, "Try a table keyed by tool"),
+        heads_branch(said(5, Some(2), Role::User, "Try a table keyed by tool")),
         said(6, Some(5), Role::Assistant, "Bash 30 s"),
     ];
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
-    m.fork_heads.insert(5);
     m.on_response(
         &Call::CanvasGet { project_id: 1 },
         Ok(json!(CanvasLayout::default())),
@@ -392,20 +391,7 @@ fn ctrl_dragging_a_reply_makes_a_note_view_and_hides_it_in_one_undo_step(cx: &mu
 fn a_counter_dropped_in_the_section_opens_its_branch_there_in_one_undo_step(
     cx: &mut TestAppContext,
 ) {
-    drop_counter(cx, true);
-}
-
-/// The same for a branch made outside this app, which is in no list of fork heads.
-#[gpui::test]
-fn a_counter_of_a_branch_made_elsewhere_lands_where_it_is_dropped(cx: &mut TestAppContext) {
-    drop_counter(cx, false);
-}
-
-fn drop_counter(cx: &mut TestAppContext, own: bool) {
     let (wb, cx) = open_versions(cx);
-    if !own {
-        wb.update(cx, |t, _| t.live_mut().unwrap().model.fork_heads.clear());
-    }
     let ask = docked_in_place(&wb, cx);
     let count = cx
         .debug_bounds(sel(format!("att-1-{ask}-count")))
