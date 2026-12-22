@@ -34,7 +34,7 @@ impl Splash {
     /// Starts at `now`, with the motion tokens' durations (zero with motion off).
     pub fn new(now: Instant) -> Self {
         let launch = (clerse_theme::mark::LAUNCH_SECS * 1000.) as u64 + motion::SPLASH_HOLD_MS;
-        Self::with_durations(now, motion::dur(launch), motion::dur(motion::SPLASH_OUT_MS))
+        Self::with_durations(now, motion::dur(launch), motion::SPLASH_OUT.dur())
     }
 
     fn with_durations(started: Instant, launch: Duration, out: Duration) -> Self {

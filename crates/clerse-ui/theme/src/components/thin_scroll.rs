@@ -1,5 +1,5 @@
 //! The scrollbar of a Hub list (the UX page's native thin bar, `#float-sb`): a thumb on the
-//! list's right edge that shows while it scrolls and goes [`SHOWN_MS`] after the last move.
+//! list's right edge that shows while it scrolls and goes [`motion::LIST_THUMB_MS`] after the last move.
 //! Only a sign of where you are; the wheel scrolls.
 
 use super::*;
@@ -8,9 +8,6 @@ use gpui::{
     App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, ScrollHandle,
     Styled, Window, div,
 };
-
-/// How long the thumb stays after the list last moved (`data-sc`, `ux.html`).
-pub const SHOWN_MS: u64 = 900;
 
 /// Whether a list scrolled recently. The first offset seen is where it starts, not a scroll.
 #[derive(Debug, Default, Clone, Copy)]
@@ -24,7 +21,8 @@ impl ScrollShown {
         if self.offset.replace(offset).is_some_and(|o| o != offset) {
             self.moved_at = Some(now_ms);
         }
-        self.moved_at.is_some_and(|t| now_ms - t < SHOWN_MS as f64)
+        self.moved_at
+            .is_some_and(|t| now_ms - t < motion::LIST_THUMB_MS as f64)
     }
 }
 

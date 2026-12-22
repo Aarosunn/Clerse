@@ -403,16 +403,13 @@ fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> AnyElement {
                 .child(l)
         }))
         .children((more > 0).then(|| {
-            motion::animate(
+            motion::play(
                 mono(TYPE_META, TEXT_PLACEHOLDER)
                     .relative()
                     .child(format!("+{more} more")),
                 ("queue-more", more),
-                motion::dur(motion::QUEUE_MORE_MS),
-                |d, t| {
-                    d.top(u(motion::QUEUE_MORE_RISE * (1. - t)))
-                        .opacity(t.clamp(0., 1.))
-                },
+                motion::QUEUE_MORE,
+                |d, t| d.top(u(motion::QUEUE_MORE_RISE * (1. - t))).opacity(t),
             )
         }));
     let edit = clickable_tip(
@@ -471,14 +468,11 @@ fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> AnyElement {
         .child(rows)
         .child(edit)
         .child(clear);
-    motion::animate(
+    motion::play(
         tray.relative(),
         "queue-tray-in",
-        motion::dur(motion::QUEUE_IN_MS),
-        |d, t| {
-            let e = motion::ease_out_cubic(t);
-            d.top(u(motion::QUEUE_IN_RISE * (1. - e))).opacity(e)
-        },
+        motion::QUEUE_IN,
+        |d, t| d.top(u(motion::QUEUE_IN_RISE * (1. - t))).opacity(t),
     )
 }
 

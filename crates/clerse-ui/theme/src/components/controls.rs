@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::icons::{Icon, icon};
+use crate::motion::Motion;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
@@ -19,8 +20,7 @@ pub struct TurningIcon {
     size: f32,
     color: u32,
     angle: f32,
-    ms: u64,
-    ease: fn(f32) -> f32,
+    motion: Motion,
 }
 
 pub fn turning_icon(
@@ -29,8 +29,7 @@ pub fn turning_icon(
     size: f32,
     color: u32,
     angle: f32,
-    ms: u64,
-    ease: fn(f32) -> f32,
+    motion: Motion,
 ) -> TurningIcon {
     TurningIcon {
         id: id.into(),
@@ -38,14 +37,13 @@ pub fn turning_icon(
         size,
         color,
         angle,
-        ms,
-        ease,
+        motion,
     }
 }
 
 impl RenderOnce for TurningIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let angle = crate::motion::tween(self.id, self.angle, self.ms, self.ease, window, cx);
+        let angle = crate::motion::glide(self.id, self.angle, self.motion, window, cx);
         icon(self.icon, u(self.size), color(self.color))
             .with_transformation(Transformation::rotate(radians(angle)))
     }

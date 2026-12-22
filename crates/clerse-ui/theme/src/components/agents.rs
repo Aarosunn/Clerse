@@ -10,7 +10,7 @@ use gpui::{
 
 use super::{ClickHandler, ItemHandler, PlanMark, mono, progress_mark, text, text_tip, text_w};
 use crate::icons::{Icon, icon};
-use crate::motion;
+use crate::motion::{self, Motion};
 use crate::tokens::*;
 
 /// How a tab's agent stands (its dot).
@@ -32,7 +32,11 @@ pub struct AgentTabView {
 
 const AGENT_EYE: f32 = 10.;
 const EYE_RADIUS: f32 = 2.5;
-const EYE_MS: u64 = 2600;
+const EYE_LOOK: Motion = Motion {
+    ms: 2600,
+    delay_ms: 0,
+    ease: motion::ease_look,
+};
 
 /// The running eye at phase `t` of its loop: (degrees turned, scale). UX `agLook`: it rests for
 /// an eighth of the loop, then turns a quarter over the next eighth; half way round it is 0.9.
@@ -57,7 +61,7 @@ fn eye_pose(t: f32) -> (f32, f32) {
         .unwrap_or(0)
         .min(KEYS.len() - 3);
     let (a, b) = (KEYS[i], KEYS[i + 1]);
-    let e = motion::ease_look((t - a.0) / (b.0 - a.0));
+    let e = (EYE_LOOK.ease)((t - a.0) / (b.0 - a.0));
     (a.1 + (b.1 - a.1) * e, a.2 + (b.2 - a.2) * e)
 }
 
@@ -100,7 +104,9 @@ pub fn agent_bar(summary: &str, running: bool, open: bool, marks: &[PlanMark]) -
     let eye = if running {
         // Quarter turns for as long as something runs (UX `agLook`); a square turned a quarter
         // looks the same, so it is painted, turning, rather than laid out.
-        motion::pulse(eye, "agent-eye", EYE_MS, |eye, t| eye.child(turned_eye(t)))
+        motion::pulse(eye, "agent-eye", EYE_LOOK, |eye, t| {
+            eye.child(turned_eye(t))
+        })
     } else {
         eye.rounded(u(EYE_RADIUS))
             .bg(color(AGENT_MUTE_INK))
@@ -181,7 +187,7 @@ pub fn agent_panel(
             AgentDot::Running => motion::pulse(
                 dot.bg(color(AGENT_DOT_LIVE)),
                 ("agent-dot", key * 64 + i),
-                motion::BREATH_MS,
+                motion::BREATH,
                 |d, t| d.opacity(1. - 0.65 * motion::breath(t)),
             ),
             AgentDot::Done => dot.bg(color(TEXT_FAINT)).into_any_element(),
@@ -392,7 +398,11 @@ pub fn agent_detail(
         }))
 }
 
-const PANEL_IN_MS: u64 = 200;
+const PANEL_IN: Motion = Motion {
+    ms: 200,
+    delay_ms: 0,
+    ease: motion::ease_lift,
+};
 const PANEL_SLIDE: f32 = 10.;
 
 /// The whole strip: `bar` fused to the window, and the open `panel` above it, or in full
@@ -403,13 +413,9 @@ pub fn agent_strip(bar: impl IntoElement, panel: Option<Div>, down: bool) -> Div
     // It opens out of the bar (UX `agUp`, in full screen `agDown`).
     let from = if down { -PANEL_SLIDE } else { PANEL_SLIDE };
     let panel = panel.map(|p| {
-        motion::animate_eased(
-            p.relative(),
-            "agent-panel",
-            motion::dur(PANEL_IN_MS),
-            motion::ease_lift,
-            move |d, t| d.top(u(from * (1. - t))).opacity(t),
-        )
+        motion::play(p.relative(), "agent-panel", PANEL_IN, move |d, t| {
+            d.top(u(from * (1. - t))).opacity(t)
+        })
     });
     match (panel, down) {
         (Some(p), false) => strip.child(p).child(bar),

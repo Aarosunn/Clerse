@@ -191,7 +191,7 @@ impl RenderOnce for FolderTab {
             )
         };
         let shape = if waiting {
-            motion::pulse(div(), "wait-tab", WAIT_PULSE_MS, move |_, t| {
+            motion::pulse(div(), "wait-tab", motion::WAIT_PULSE, move |_, t| {
                 div()
                     .absolute()
                     .size_full()
@@ -242,7 +242,7 @@ fn wait_border(t: f32) -> gpui::Hsla {
 
 /// A waiting window's frame: its border pulses (see [`wait_border`]).
 pub(super) fn waiting_frame(frame: Div, id: &'static str) -> AnyElement {
-    motion::pulse(frame, id, WAIT_PULSE_MS, |f, t| {
+    motion::pulse(frame, id, motion::WAIT_PULSE, |f, t| {
         f.border_color(wait_border(t))
     })
 }
@@ -319,14 +319,14 @@ pub(super) fn status_pill(pill: Pill, word: &str, size: PillSize) -> Div {
     let dot = move |scale: f32| div().flex_none().size(u(d * scale)).bg(color(mark));
     let mark: AnyElement = match pill {
         // Halfway through a breath the dot is at 35% opacity and 70% size.
-        Pill::Live => motion::pulse(slot, "pill-breath", motion::BREATH_MS, move |slot, t| {
+        Pill::Live => motion::pulse(slot, "pill-breath", motion::BREATH, move |slot, t| {
             let b = motion::breath(t);
             slot.child(dot(1. - 0.3 * b).rounded_full().opacity(1. - 0.65 * b))
         }),
         // On the cursor row's accent the dot does not ping (preview `.cm-tr.cur .cm-pill.ask>i`).
         Pill::Waiting if on_cursor => slot.child(dot(1.).rounded_full()).into_any_element(),
         // A ring grows 5 px out of the dot and fades, done by 70% of the period.
-        Pill::Waiting => motion::pulse(slot, "pill-ping", motion::PING_MS, move |slot, t| {
+        Pill::Waiting => motion::pulse(slot, "pill-ping", motion::PING, move |slot, t| {
             let p = (t / 0.7).min(1.);
             slot.child(
                 div()
@@ -470,7 +470,7 @@ pub(super) fn tab_label_with(
             swap(
                 ElementId::Name(format!("pill-swap-{key}").into()),
                 format!("{p:?} {m}"),
-                motion::TAB_SWAP_MS,
+                motion::PILL_SWAP,
                 status_pill(p, m, size),
             )
             .into_any_element(),

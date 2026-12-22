@@ -290,11 +290,10 @@ fn name_field(typed: &str, tx: &Tx) -> AnyElement {
         .overflow_hidden()
         .on_mouse_down_out(move |_, w, cx| away.send(Click::FieldAway, w, cx))
         .child(menu_name_field(typed, FIELD_HINT));
-    clerse_theme::motion::animate_eased(
+    clerse_theme::motion::play(
         div().w_full().flex_none().child(field),
         ("menu-name-field", 0usize),
-        clerse_theme::motion::slide_open(),
-        clerse_theme::motion::ease_slide,
+        clerse_theme::motion::FIELD_IN,
         |d, k| d.h(u(ROW_H * k)).opacity(k).overflow_hidden(),
     )
 }
@@ -309,11 +308,10 @@ fn closing_field(typed: &str, n: u64) -> AnyElement {
         .flex_none()
         .overflow_hidden()
         .child(menu_name_field(typed, FIELD_HINT));
-    clerse_theme::motion::animate_eased(
+    clerse_theme::motion::play(
         div().w_full().flex_none().child(field),
         ("menu-name-field-closing", n as usize),
-        clerse_theme::motion::slide_close(),
-        clerse_theme::motion::ease_slide,
+        clerse_theme::motion::FIELD_OUT,
         |d, k| d.h(u(ROW_H * (1. - k))).opacity(1. - k).overflow_hidden(),
     )
 }
@@ -343,11 +341,10 @@ enum Lead {
 
 impl RenderOnce for SideIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let grow = motion::tween(
+        let grow = motion::glide(
             ElementId::Name(format!("menu-grow-{}", name(self.item)).into()),
             if self.hot { 1. } else { 0. },
-            motion::BULGE_ICON_MS,
-            motion::ease_drawer_in,
+            motion::BULGE_ICON,
             window,
             cx,
         );

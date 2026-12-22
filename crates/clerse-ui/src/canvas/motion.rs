@@ -6,11 +6,11 @@
 //! keys and gestures act on it at once. Only the drawing lags: when a section's layout changes
 //! by itself (a fold, a tile dropped, the chat moved to the other end, the default layout, an
 //! undo, a View that leaves or comes back) every rect of it tweens from where it was drawn last
-//! frame to its new place over [`motion::TILE_GLIDE_MS`], ease-out cubic. What is folding away
+//! frame to its new place over [`motion::TILE_GLIDE`], ease-out cubic. What is folding away
 //! stays where it was, clipped by the shrinking frame like a blind; what comes in is clipped by
 //! the growing one. A View card that comes back into its Views window fades in over
-//! [`motion::TILE_FADE_MS`]. A section that only moved (pushed out of another's way) glides over
-//! [`motion::RELAX_MS`]. A press of the pointer lands every glide at once ([`Motion::finish`]).
+//! [`motion::TILE_FADE`]. A section that only moved (pushed out of another's way) glides over
+//! [`motion::RELAX`]. A press of the pointer lands every glide at once ([`Motion::finish`]).
 //! With motion off every duration is 0 and the end state is drawn at once.
 //!
 //! A section held by its chat's head lifts the chat a touch ([`motion::LIFT_SCALE`]) and eases it
@@ -196,9 +196,9 @@ impl Motion {
                     (r.x - f.x, r.y - f.y, r.w, r.h) == (dx, dy, f.w, f.h)
                 });
             let ms = ms(if pushed {
-                motion::RELAX_MS
+                motion::RELAX.ms
             } else {
-                motion::TILE_GLIDE_MS
+                motion::TILE_GLIDE.ms
             });
             if ms <= 0. {
                 self.glides.remove(&s.id);
@@ -267,9 +267,9 @@ impl Motion {
     fn lift_scale(&self, now: f64, ms: &impl Fn(u64) -> f64) -> Option<(WinId, f32, bool)> {
         let l = self.lift?;
         let span = ms(if l.held {
-            motion::LIFT_MS
+            motion::CHAT_LIFT.ms
         } else {
-            motion::DROP_MS
+            motion::CHAT_DROP.ms
         });
         let k = if span <= 0. {
             1.
@@ -325,13 +325,13 @@ impl Motion {
                 r = lerp(g.from.get(&id).copied().unwrap_or(r), r, e);
                 look.clip = clip(f, r);
                 if g.fade.contains(&id) {
-                    let fade = ms(motion::TILE_FADE_MS);
+                    let fade = ms(motion::TILE_FADE.ms);
                     let k = if fade <= 0. {
                         1.
                     } else {
                         ((now - g.t0) / fade).clamp(0., 1.) as f32
                     };
-                    look.opacity = motion::ease_hub_out(k);
+                    look.opacity = motion::ease_out(k);
                 }
             }
             wins.insert(id, (r, sec));

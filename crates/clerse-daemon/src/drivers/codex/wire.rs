@@ -1,0 +1,960 @@
+//! The part of the app-server protocol we use, as types. Pure: bytes in, values out.
+//!
+//! Defensive by design: a method, item type or field we do not know is ignored, and a field with
+//! an unexpected shape becomes its default, so that a new Codex can never make us lose the end of
+//! a turn. Only the ids that say where a message belongs are required.
+
+use super::command::path_text;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// Reads any JSON value; one that does not fit `T` becomes `T::default()`.
+fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(d: D) -> Result<T, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
+}
+
+/// Codex's requests and ours count separately; the two kinds of id are never mixed.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum RequestId {
+    Number(i64),
+    Text(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+pub struct RpcError {
+    #[serde(default, deserialize_with = "lenient")]
+    pub code: i64,
+    #[serde(default, deserialize_with = "lenient")]
+    pub message: String,
+}
+
+/// One line from Codex.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Incoming {
+    /// The answer to one of our requests.
+    Reply {
+        id: RequestId,
+        result: Result<Value, RpcError>,
+    },
+    /// Codex waits until this is answered.
+    Request {
+        id: RequestId,
+        request: ServerRequest,
+    },
+    Event {
+        thread_id: String,
+        event: ThreadEvent,
+    },
+    /// Of the account, not of a thread.
+    RateLimits(RateLimits),
+    /// Known not to matter, unknown, or broken.
+    Ignored,
+}
+
+#[derive(Deserialize)]
+struct Envelope {
+    #[serde(default, deserialize_with = "lenient")]
+    id: Option<RequestId>,
+    #[serde(default, deserialize_with = "lenient")]
+    method: Option<String>,
+    #[serde(default)]
+    params: Value,
+    #[serde(default)]
+    result: Value,
+    #[serde(default, deserialize_with = "lenient")]
+    error: Option<RpcError>,
+}
+
+pub fn parse_line(line: &[u8]) -> Incoming {
+    let Ok(m) = serde_json::from_slice::<Envelope>(line) else {
+        return Incoming::Ignored;
+    };
+    match (m.id, m.method) {
+        (Some(id), Some(method)) => Incoming::Request {
+            id,
+            request: ServerRequest::parse(method, m.params),
+        },
+        (Some(id), None) => Incoming::Reply {
+            id,
+            result: m.error.map_or(Ok(m.result), Err),
+        },
+        (None, Some(method)) => notification(&method, m.params).unwrap_or(Incoming::Ignored),
+        (None, None) => Incoming::Ignored,
+    }
+}
+
+/// What happened in a thread.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ThreadEvent {
+    TurnStarted {
+        turn_id: String,
+    },
+    TurnCompleted(Turn),
+    ItemStarted(Item),
+    ItemCompleted(Item),
+    TextDelta(Delta),
+    /// The summary of the model's thinking; `index` counts its paragraphs.
+    ThinkingSummary(Delta),
+    /// The thinking itself, where the model gives it out.
+    ThinkingRaw(Delta),
+    OutputDelta(Delta),
+    PatchUpdated {
+        item_id: String,
+        changes: Vec<FileChange>,
+    },
+    Plan(Vec<PlanStep>),
+    Usage {
+        turn_id: String,
+        usage: TokenUsage,
+    },
+    Error {
+        error: TurnError,
+        will_retry: bool,
+    },
+    /// A request of Codex needs no answer any more (we answered, or the turn moved on).
+    RequestResolved(RequestId),
+    Warning(String),
+    ModelRerouted {
+        to: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Delta {
+    pub item_id: String,
+    #[serde(rename = "delta")]
+    pub text: String,
+    #[serde(
+        default,
+        alias = "summaryIndex",
+        alias = "contentIndex",
+        deserialize_with = "lenient"
+    )]
+    pub index: i64,
+}
+
+/// The params of every notification we use, in one struct: each names its own few fields.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Params {
+    thread_id: String,
+    #[serde(default, deserialize_with = "lenient")]
+    turn_id: String,
+    #[serde(default, deserialize_with = "lenient")]
+    turn: Turn,
+    #[serde(default, deserialize_with = "lenient")]
+    item: Item,
+    #[serde(default, deserialize_with = "lenient")]
+    item_id: String,
+    #[serde(default, deserialize_with = "lenient")]
+    changes: Vec<FileChange>,
+    #[serde(default, deserialize_with = "lenient")]
+    plan: Vec<PlanStep>,
+    #[serde(default, deserialize_with = "lenient")]
+    token_usage: Option<TokenUsage>,
+    #[serde(default, deserialize_with = "lenient")]
+    error: TurnError,
+    #[serde(default, deserialize_with = "lenient")]
+    will_retry: bool,
+    #[serde(default, deserialize_with = "lenient")]
+    request_id: Option<RequestId>,
+    #[serde(default, deserialize_with = "lenient")]
+    message: String,
+    #[serde(default, deserialize_with = "lenient")]
+    to_model: String,
+}
+
+/// The deltas come many times a second, so they skip [`Params`].
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeltaParams {
+    thread_id: String,
+    #[serde(flatten)]
+    delta: Delta,
+}
+
+fn notification(method: &str, params: Value) -> Option<Incoming> {
+    let delta: Option<fn(Delta) -> ThreadEvent> = match method {
+        "item/agentMessage/delta" => Some(ThreadEvent::TextDelta),
+        "item/reasoning/summaryTextDelta" => Some(ThreadEvent::ThinkingSummary),
+        "item/reasoning/textDelta" => Some(ThreadEvent::ThinkingRaw),
+        "item/commandExecution/outputDelta" => Some(ThreadEvent::OutputDelta),
+        _ => None,
+    };
+    if let Some(event) = delta {
+        let p: DeltaParams = serde_json::from_value(params).ok()?;
+        return Some(Incoming::Event {
+            thread_id: p.thread_id,
+            event: event(p.delta),
+        });
+    }
+    if method == "account/rateLimits/updated" {
+        let limits = params.get("rateLimits")?;
+        return Some(Incoming::RateLimits(RateLimits::deserialize(limits).ok()?));
+    }
+    // Named before the params are read, so that messages we skip cost nothing more.
+    let event: fn(Params) -> Option<ThreadEvent> = match method {
+        "turn/started" => |p| Some(ThreadEvent::TurnStarted { turn_id: p.turn.id }),
+        "turn/completed" => |p| Some(ThreadEvent::TurnCompleted(p.turn)),
+        "item/started" => |p| Some(ThreadEvent::ItemStarted(p.item)),
+        "item/completed" => |p| Some(ThreadEvent::ItemCompleted(p.item)),
+        "item/fileChange/patchUpdated" => |p| {
+            Some(ThreadEvent::PatchUpdated {
+                item_id: p.item_id,
+                changes: p.changes,
+            })
+        },
+        "turn/plan/updated" => |p| Some(ThreadEvent::Plan(p.plan)),
+        "thread/tokenUsage/updated" => |p| {
+            Some(ThreadEvent::Usage {
+                turn_id: p.turn_id,
+                usage: p.token_usage?,
+            })
+        },
+        "error" => |p| {
+            Some(ThreadEvent::Error {
+                error: p.error,
+                will_retry: p.will_retry,
+            })
+        },
+        "serverRequest/resolved" => |p| Some(ThreadEvent::RequestResolved(p.request_id?)),
+        "warning" => |p| Some(ThreadEvent::Warning(p.message)),
+        "model/rerouted" => |p| Some(ThreadEvent::ModelRerouted { to: p.to_model }),
+        _ => return None,
+    };
+    let mut p: Params = serde_json::from_value(params).ok()?;
+    let thread_id = std::mem::take(&mut p.thread_id);
+    Some(Incoming::Event {
+        thread_id,
+        event: event(p)?,
+    })
+}
+
+/// The state of a turn, a tool call or a plan step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Status {
+    Pending,
+    InProgress,
+    Completed,
+    Failed,
+    Declined,
+    Interrupted,
+    #[default]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Turn {
+    #[serde(default, deserialize_with = "lenient")]
+    pub id: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub status: Status,
+    #[serde(default, deserialize_with = "lenient")]
+    pub error: Option<TurnError>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub duration_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnError {
+    #[serde(default, deserialize_with = "lenient")]
+    pub message: String,
+    /// A name, or an object with one key (the name) and details.
+    #[serde(default)]
+    pub codex_error_info: Value,
+    #[serde(default, deserialize_with = "lenient")]
+    pub additional_details: Option<String>,
+}
+
+/// One step of a turn. `id` is the call's id; asks and deltas name it.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Item {
+    AgentMessage {
+        id: String,
+        #[serde(default, deserialize_with = "lenient")]
+        text: String,
+        /// Set (`delivery: "async"`) when the message is a question to the user; the turn ends
+        /// and the next user message is the answer.
+        #[serde(default, deserialize_with = "lenient")]
+        questions: Vec<AsyncQuestion>,
+    },
+    Reasoning {
+        id: String,
+        #[serde(default, deserialize_with = "lenient")]
+        summary: Vec<String>,
+        #[serde(default, deserialize_with = "lenient")]
+        content: Vec<String>,
+    },
+    CommandExecution {
+        id: String,
+        #[serde(default, deserialize_with = "lenient")]
+        command: String,
+        #[serde(default, deserialize_with = "lenient")]
+        cwd: String,
+        /// Codex's name for the terminal, not an OS process id.
+        #[serde(default, deserialize_with = "lenient")]
+        process_id: Option<String>,
+        #[serde(default, deserialize_with = "lenient")]
+        status: Status,
+        #[serde(default, deserialize_with = "lenient")]
+        command_actions: Vec<CommandAction>,
+        #[serde(default, deserialize_with = "lenient")]
+        aggregated_output: Option<String>,
+        #[serde(default, deserialize_with = "lenient")]
+        exit_code: Option<i64>,
+    },
+    FileChange {
+        id: String,
+        #[serde(default, deserialize_with = "lenient")]
+        changes: Vec<FileChange>,
+        #[serde(default, deserialize_with = "lenient")]
+        status: Status,
+    },
+    McpToolCall {
+        id: String,
+        #[serde(default, deserialize_with = "lenient")]
+        server: String,
+        #[serde(default, deserialize_with = "lenient")]
+        tool: String,
+        #[serde(default, deserialize_with = "lenient")]
+        status: Status,
+        #[serde(default)]
+        arguments: Value,
+        #[serde(default, deserialize_with = "lenient")]
+        result: Option<McpResult>,
+        #[serde(default, deserialize_with = "lenient")]
+        error: Option<McpError>,
+    },
+    /// The model's own calls to start, message or wait for subagents.
+    CollabAgentToolCall {
+        id: String,
+        #[serde(default, deserialize_with = "lenient")]
+        tool: String,
+        #[serde(default, deserialize_with = "lenient")]
+        status: Status,
+        #[serde(default, deserialize_with = "lenient")]
+        prompt: Option<String>,
+    },
+    /// A subagent started or stopped; it is a thread of its own.
+    SubAgentActivity {
+        #[serde(default, deserialize_with = "lenient")]
+        kind: AgentActivity,
+        agent_thread_id: String,
+        /// Its name as a path, e.g. `/root/list_files`.
+        #[serde(default, deserialize_with = "lenient")]
+        agent_path: String,
+        #[serde(default, deserialize_with = "lenient")]
+        model: Option<String>,
+    },
+    WebSearch {
+        id: String,
+        #[serde(default, deserialize_with = "lenient")]
+        query: String,
+        #[serde(default)]
+        action: Value,
+    },
+    ImageView {
+        id: String,
+        #[serde(default, deserialize_with = "lenient")]
+        path: String,
+    },
+    ImageGeneration {
+        id: String,
+        #[serde(default, deserialize_with = "lenient")]
+        revised_prompt: Option<String>,
+        #[serde(default, deserialize_with = "lenient")]
+        saved_path: Option<String>,
+        #[serde(default)]
+        failure: Value,
+    },
+    ContextCompaction {},
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentActivity {
+    Started,
+    Completed,
+    Interrupted,
+    /// Includes `interacted`: the parent wrote to it.
+    #[default]
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AsyncQuestion {
+    #[serde(default, deserialize_with = "lenient")]
+    pub title: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub options: Vec<String>,
+}
+
+/// What Codex thinks a shell command does.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CommandAction {
+    #[serde(rename = "type", default, deserialize_with = "lenient")]
+    pub kind: String,
+    /// The command without its shell wrapper.
+    #[serde(default, deserialize_with = "lenient")]
+    pub command: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct FileChange {
+    #[serde(default, deserialize_with = "lenient")]
+    pub path: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub kind: ChangeKind,
+    #[serde(default, deserialize_with = "lenient")]
+    pub diff: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ChangeKind {
+    Add,
+    Delete,
+    Update {
+        #[serde(default, deserialize_with = "lenient")]
+        move_path: Option<String>,
+    },
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct McpResult {
+    #[serde(default, deserialize_with = "lenient")]
+    pub content: Vec<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct McpError {
+    #[serde(default, deserialize_with = "lenient")]
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PlanStep {
+    #[serde(rename = "step", default, deserialize_with = "lenient")]
+    pub text: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub status: Status,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenUsage {
+    /// Of the thread so far, earlier turns included.
+    #[serde(default, deserialize_with = "lenient")]
+    pub total: Tokens,
+    /// Of the last request to the model: what is in its context now.
+    #[serde(default, deserialize_with = "lenient")]
+    pub last: Tokens,
+    #[serde(default, deserialize_with = "lenient")]
+    pub model_context_window: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tokens {
+    #[serde(rename = "totalTokens", default, deserialize_with = "lenient")]
+    pub total: u64,
+    /// Includes the cached ones.
+    #[serde(rename = "inputTokens", default, deserialize_with = "lenient")]
+    pub input: u64,
+    #[serde(rename = "cachedInputTokens", default, deserialize_with = "lenient")]
+    pub cached_input: u64,
+    /// Includes the thinking ones.
+    #[serde(rename = "outputTokens", default, deserialize_with = "lenient")]
+    pub output: u64,
+    #[serde(
+        rename = "reasoningOutputTokens",
+        default,
+        deserialize_with = "lenient"
+    )]
+    pub thinking: u64,
+}
+
+impl Tokens {
+    pub fn since(self, base: Tokens) -> Tokens {
+        Tokens {
+            total: self.total.saturating_sub(base.total),
+            input: self.input.saturating_sub(base.input),
+            cached_input: self.cached_input.saturating_sub(base.cached_input),
+            output: self.output.saturating_sub(base.output),
+            thinking: self.thinking.saturating_sub(base.thinking),
+        }
+    }
+}
+
+/// The usage windows of one limit. An update may leave out what did not change.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RateLimits {
+    #[serde(default, deserialize_with = "lenient")]
+    pub limit_id: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub limit_name: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub primary: Option<RateWindow>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub secondary: Option<RateWindow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RateWindow {
+    /// 0 to 100.
+    pub used_percent: f64,
+    #[serde(default, deserialize_with = "lenient")]
+    pub window_duration_mins: Option<u32>,
+    /// Unix **seconds**.
+    #[serde(default, deserialize_with = "lenient")]
+    pub resets_at: Option<i64>,
+}
+
+/// Something Codex waits for. Nothing in this module answers one by itself.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ServerRequest {
+    Command(CommandAsk),
+    FileChange(FileAsk),
+    Permissions(PermissionsAsk),
+    UserInput(UserInputAsk),
+    Elicitation(ElicitationAsk),
+    /// A request we do not serve: a tool of the client's, a token refresh, an older protocol.
+    Unsupported {
+        method: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandAsk {
+    pub thread_id: String,
+    pub item_id: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub reason: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub command: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub cwd: Option<String>,
+    /// Set when the ask is about reaching a host.
+    #[serde(default, deserialize_with = "lenient")]
+    pub network_approval_context: Option<NetworkContext>,
+    #[serde(default)]
+    pub additional_permissions: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct NetworkContext {
+    pub host: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub protocol: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileAsk {
+    pub thread_id: String,
+    pub item_id: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub reason: Option<String>,
+    /// Allowing also opens this folder for writing until the session ends.
+    #[serde(default, deserialize_with = "lenient")]
+    pub grant_root: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionsAsk {
+    pub thread_id: String,
+    pub item_id: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub reason: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub cwd: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub permissions: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserInputAsk {
+    pub thread_id: String,
+    pub item_id: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub questions: Vec<InputQuestion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InputQuestion {
+    pub id: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub header: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub question: String,
+    /// The user may also type an answer.
+    #[serde(default, deserialize_with = "lenient")]
+    pub is_other: bool,
+    #[serde(default, deserialize_with = "lenient")]
+    pub is_secret: bool,
+    #[serde(default, deserialize_with = "lenient")]
+    pub options: Vec<InputOption>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct InputOption {
+    pub label: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub description: String,
+}
+
+/// An MCP server asks the user something through Codex.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ElicitationAsk {
+    pub thread_id: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub server_name: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub mode: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub message: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub requested_schema: Value,
+}
+
+/// What the user decided. Always for this one request: "always allow" is our own memory
+/// (`docs/spec/DRIVERS.md` §4.3), so `acceptForSession` and the like are never sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    Allow,
+    Deny,
+    /// Question id → chosen labels or typed text.
+    Choices(BTreeMap<String, Vec<String>>),
+}
+
+impl ServerRequest {
+    fn parse(method: String, params: Value) -> Self {
+        fn read<T: DeserializeOwned>(
+            params: Value,
+            ask: fn(T) -> ServerRequest,
+        ) -> Option<ServerRequest> {
+            serde_json::from_value(params).ok().map(ask)
+        }
+        let known = match method.as_str() {
+            "item/commandExecution/requestApproval" => read(params, Self::Command),
+            "item/fileChange/requestApproval" => read(params, Self::FileChange),
+            "item/permissions/requestApproval" => read(params, Self::Permissions),
+            "item/tool/requestUserInput" => read(params, Self::UserInput),
+            "mcpServer/elicitation/request" => read(params, Self::Elicitation),
+            _ => None,
+        };
+        known.unwrap_or(Self::Unsupported { method })
+    }
+
+    pub fn thread_id(&self) -> Option<&str> {
+        match self {
+            Self::Command(a) => Some(&a.thread_id),
+            Self::FileChange(a) => Some(&a.thread_id),
+            Self::Permissions(a) => Some(&a.thread_id),
+            Self::UserInput(a) => Some(&a.thread_id),
+            Self::Elicitation(a) => Some(&a.thread_id),
+            Self::Unsupported { .. } => None,
+        }
+    }
+
+    /// Can [`Answer::Allow`] be sent? An MCP form with fields needs values we have no UI for.
+    pub fn can_allow(&self) -> bool {
+        match self {
+            Self::Command(_) | Self::FileChange(_) | Self::Permissions(_) => true,
+            Self::Elicitation(a) => match a.mode.as_str() {
+                "url" => true,
+                "form" | "openai/form" | "openaiForm" => (a.requested_schema.get("properties"))
+                    .and_then(Value::as_object)
+                    .is_none_or(Map::is_empty),
+                _ => false,
+            },
+            Self::UserInput(_) | Self::Unsupported { .. } => false,
+        }
+    }
+
+    /// The `result` to send for `answer`; `None` if this request cannot take it.
+    pub fn result(&self, answer: &Answer) -> Option<Value> {
+        let allow = match answer {
+            Answer::Allow if self.can_allow() => true,
+            Answer::Deny => false,
+            Answer::Choices(choices) => {
+                let Self::UserInput(_) = self else {
+                    return None;
+                };
+                let answers: Map<String, Value> = (choices.iter())
+                    .map(|(id, picked)| (id.clone(), json!({ "answers": picked })))
+                    .collect();
+                return Some(json!({ "answers": answers }));
+            }
+            Answer::Allow => return None,
+        };
+        Some(match self {
+            Self::Command(_) | Self::FileChange(_) => {
+                json!({ "decision": if allow { "accept" } else { "decline" } })
+            }
+            Self::Permissions(ask) => {
+                // The request has `null` for what it does not want; the grant leaves it out.
+                let granted: Map<String, Value> = (ask.permissions.iter())
+                    .filter(|(_, v)| allow && !v.is_null())
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                json!({ "permissions": granted, "scope": "turn" })
+            }
+            Self::UserInput(_) => json!({ "answers": {} }),
+            Self::Elicitation(ask) => json!({
+                "action": if allow { "accept" } else { "decline" },
+                "content": if allow && ask.mode != "url" { json!({}) } else { Value::Null },
+                "_meta": null,
+            }),
+            Self::Unsupported { .. } => return None,
+        })
+    }
+}
+
+/// What a thread may do without asking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// Commands run inside Codex's sandbox (the project folder); leaving it asks us.
+    Auto,
+    /// No sandbox, no asks. Only from the user's own pick of Bypass for this chat.
+    Bypass,
+    /// Reads only, and what would ask is refused by Codex: a side question.
+    Aside,
+}
+
+impl Access {
+    const ALL: [Self; 3] = [Self::Auto, Self::Bypass, Self::Aside];
+
+    fn sandbox(self) -> &'static str {
+        match self {
+            Self::Auto => "workspace-write",
+            Self::Bypass => "danger-full-access",
+            Self::Aside => "read-only",
+        }
+    }
+
+    /// The name of the same sandbox in a `SandboxPolicy` object.
+    fn policy(self) -> &'static str {
+        match self {
+            Self::Auto => "workspaceWrite",
+            Self::Bypass => "dangerFullAccess",
+            Self::Aside => "readOnly",
+        }
+    }
+
+    fn approval(self) -> &'static str {
+        match self {
+            Self::Auto => "on-request",
+            Self::Bypass | Self::Aside => "never",
+        }
+    }
+
+    /// The access a thread reports, so that a chat shows the real one.
+    fn of(opened: &Value) -> Option<Self> {
+        (Self::ALL.into_iter()).find(|a| {
+            opened["sandbox"]["type"] == a.policy()
+                && opened["approvalPolicy"] == a.approval()
+                && opened["approvalsReviewer"] == REVIEWER
+        })
+    }
+}
+
+/// The user decides, whatever their Codex config says (it can name a model as the reviewer).
+const REVIEWER: &str = "user";
+
+/// Settings of a thread, sent whenever one is opened so that nothing comes from a config by
+/// accident.
+#[derive(Debug, Clone)]
+pub struct ThreadOptions {
+    pub cwd: PathBuf,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub access: Access,
+    /// More Codex config for this thread only (e.g. `mcp_servers`).
+    pub config: Map<String, Value>,
+}
+
+/// Which conversation to open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Open {
+    New,
+    Resume {
+        thread_id: String,
+    },
+    /// A copy that ends after `last_turn_id` (`None`: the whole thread).
+    Fork {
+        thread_id: String,
+        last_turn_id: Option<String>,
+        /// Not saved by Codex.
+        ephemeral: bool,
+    },
+}
+
+impl Open {
+    pub(super) fn request(&self, options: &ThreadOptions) -> (&'static str, Value) {
+        let mut config = options.config.clone();
+        if let Some(effort) = &options.effort {
+            config.insert("model_reasoning_effort".into(), json!(effort));
+        }
+        let mut params = json!({
+            "cwd": path_text(&options.cwd),
+            "sandbox": options.access.sandbox(),
+            "approvalPolicy": options.access.approval(),
+            "approvalsReviewer": REVIEWER,
+            "config": config,
+        });
+        if let Some(model) = &options.model {
+            params["model"] = json!(model);
+        }
+        let method = match self {
+            Self::New => "thread/start",
+            Self::Resume { thread_id } => {
+                params["threadId"] = json!(thread_id);
+                "thread/resume"
+            }
+            Self::Fork {
+                thread_id,
+                last_turn_id,
+                ephemeral,
+            } => {
+                params["threadId"] = json!(thread_id);
+                params["ephemeral"] = json!(ephemeral);
+                if let Some(turn) = last_turn_id {
+                    params["lastTurnId"] = json!(turn);
+                }
+                "thread/fork"
+            }
+        };
+        if *self != Self::New {
+            // Our database has the history; an ephemeral fork even refuses to send it.
+            params["excludeTurns"] = json!(true);
+        }
+        (method, params)
+    }
+}
+
+/// A thread as Codex opened it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opened {
+    pub thread_id: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// `None`: a mix we did not ask for.
+    pub access: Option<Access>,
+}
+
+impl Opened {
+    pub(super) fn parse(result: &Value) -> Option<Self> {
+        let text = |v: &Value| v.as_str().map(str::to_owned);
+        Some(Self {
+            thread_id: text(&result["thread"]["id"])?,
+            model: text(&result["model"]),
+            effort: text(&result["reasoningEffort"]),
+            access: Access::of(result),
+        })
+    }
+}
+
+/// One part of a user message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Input {
+    Text {
+        text: String,
+    },
+    LocalImage {
+        path: PathBuf,
+    },
+    /// The text must also name it, as `$name`.
+    Skill {
+        name: String,
+        path: PathBuf,
+    },
+}
+
+/// A user message. `None` keeps the thread's setting; a value also holds for later turns.
+#[derive(Debug, Clone)]
+pub struct TurnStart {
+    pub thread_id: String,
+    pub input: Vec<Input>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub access: Option<Access>,
+}
+
+impl TurnStart {
+    pub(super) fn params(&self) -> Value {
+        let mut params = json!({ "threadId": self.thread_id, "input": self.input });
+        if let Some(model) = &self.model {
+            params["model"] = json!(model);
+        }
+        if let Some(effort) = &self.effort {
+            params["effort"] = json!(effort);
+        }
+        if let Some(access) = self.access {
+            params["sandboxPolicy"] = json!({ "type": access.policy() });
+            params["approvalPolicy"] = json!(access.approval());
+            params["approvalsReviewer"] = json!(REVIEWER);
+        }
+        params
+    }
+}
+
+/// A model of the account's list.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Model {
+    /// What `model` takes in [`ThreadOptions`] and [`TurnStart`].
+    pub model: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub display_name: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub description: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub hidden: bool,
+    #[serde(default, deserialize_with = "lenient")]
+    pub is_default: bool,
+    #[serde(default, deserialize_with = "lenient")]
+    pub default_reasoning_effort: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub supported_reasoning_efforts: Vec<Effort>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub input_modalities: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Effort {
+    #[serde(rename = "reasoningEffort")]
+    pub name: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub description: String,
+}

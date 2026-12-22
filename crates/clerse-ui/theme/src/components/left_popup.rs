@@ -98,7 +98,7 @@ pub fn left_popup_seam(popup: Bounds<f32>, k: f32) -> Bounds<f32> {
 /// The left popup: `body` laid out in a 300 px column (padding and row gap from the artifact),
 /// at most `max_h` design px tall. `lit` = the lighter hairline (btw, tool panel). `reveal`
 /// keys the open (or, with `closing`, the close) animation; a closing popup stays drawn until
-/// the caller drops it after `LEFT_POPUP_CLOSE_MS`. Place it at [`left_popup_origin`].
+/// the caller drops it after `motion::LEFT_POPUP_OUT`. Place it at [`left_popup_origin`].
 /// A popup's padding: top, right, bottom, left (design px). `.vlib`'s is [`LEFT_POPUP_PAD`]; a
 /// panel that pads its own parts passes [`LEFT_POPUP_BARE`].
 pub type Pad = (f32, f32, f32, f32);
@@ -224,21 +224,16 @@ pub fn left_popup(
 /// finished and draw the popup shut at once.
 fn wipe(clip: gpui::Div, reveal: ElementId, closing: bool, full: f32) -> AnyElement {
     if closing {
-        motion::animate_eased(
+        motion::play(
             clip,
             (reveal, "close"),
-            motion::dur(LEFT_POPUP_CLOSE_MS),
-            motion::ease_drawer_out,
+            motion::LEFT_POPUP_OUT,
             move |d, t| d.w(u(full * (1. - t))),
         )
     } else {
-        motion::animate_eased(
-            clip,
-            reveal,
-            motion::dur(LEFT_POPUP_OPEN_MS),
-            motion::ease_lift,
-            move |d, t| d.w(u(full * t)),
-        )
+        motion::play(clip, reveal, motion::LEFT_POPUP_IN, move |d, t| {
+            d.w(u(full * t))
+        })
     }
 }
 

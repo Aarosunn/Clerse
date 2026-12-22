@@ -94,7 +94,7 @@ pub fn mode_pill(
     let word = super::swap(
         ElementId::Name(format!("mp-swap-{id}").into()),
         label.clone(),
-        crate::motion::MODE_SWAP_MS,
+        crate::motion::MODE_SWAP,
         mono(12., look.text)
             .font_weight(WEIGHT_MEDIUM)
             .group_hover(group.clone(), move |st| {
