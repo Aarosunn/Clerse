@@ -1434,23 +1434,44 @@ async fn a_deleted_branch_hides_until_restored() {
     assert_eq!(none, json!([]), "not deleted: nothing to restore");
 }
 
+/// Its turn is stopped first, whether the branch is a window of its own or a message in one.
 #[tokio::test]
-async fn a_running_branch_cannot_be_deleted() {
-    let env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='400'").await;
+async fn deleting_a_working_branch_stops_it() {
+    // Every turn waits for an answer to its permission request.
+    let env = Env::new("deny").await;
     let mut c = env.client().await;
-    let (_, root) = c.setup(&env.proj()).await;
-    let a1 = c.turn(root, "hi").await;
-    let started = c
-        .call("turn.send", json!({"node_id": a1, "prompt": "slow"}))
-        .await;
-    let err = c
-        .try_call(
-            "node.delete",
-            json!({"node_id": started["user_node"]["id"]}),
+    let (pid, root) = c.setup(&env.proj()).await;
+    let started = c.start(root, "hi").await.unwrap();
+    let a1 = started["assistant_node"]["id"].as_i64().unwrap();
+    c.call("turn.cancel", json!({"node_id": a1})).await;
+    c.finished(a1).await;
+    let branch = c
+        .call(
+            "branch.create",
+            json!({"project_id": pid, "message_id": root}),
         )
-        .await
-        .unwrap_err();
-    assert_eq!(err.0, "bad_request", "{err:?}");
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    for from in [branch, a1] {
+        let turn = c.start(from, "go").await.unwrap();
+        let user = turn["user_node"]["id"].as_i64().unwrap();
+        let reply = turn["assistant_node"]["id"].as_i64().unwrap();
+        c.control_request().await;
+        c.call("node.delete", json!({"node_id": user})).await;
+        // The turn's last word came before its nodes went.
+        c.finished(reply).await;
+        c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == reply))
+            .await;
+        c.wait_event(|e| matches!(e, Event::NodeDeleted { node_id } if *node_id == user))
+            .await;
+        let left = c.nodes(pid).await;
+        assert_eq!(left.iter().map(|n| n.id).collect::<Vec<_>>(), [root, a1]);
+        let back = c.call("node.restore", json!({"node_id": user})).await;
+        assert_eq!(back[1]["id"], reply, "{back}");
+        assert_eq!(back[1]["content"]["end"], "cancelled", "{back}");
+        c.call("node.delete", json!({"node_id": user})).await;
+    }
 }
 
 #[tokio::test]

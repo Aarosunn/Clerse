@@ -9,7 +9,7 @@ use crate::data::store::{cancel_pending, now_ms};
 use crate::execution::pool::{self, Key, Live};
 use crate::features::plan::PlanNote;
 use crate::features::{accounts, clear, context, mode};
-use crate::{App, TurnSlot};
+use crate::{App, STOP_WAIT, TurnSlot};
 use clerse_protocol::{
     AccountId, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Driver, EndReason,
     ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, ProjectId, Role,
@@ -386,30 +386,37 @@ pub fn resend_turn(
     )
 }
 
-/// `turn.restore`: put attempt `node_id` back in its message's place (ADR 0024). Nothing runs.
-pub fn restore_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, RpcError> {
+/// `turn.restore`: put attempt `node_id` back in its message's place (ADR 0024), once the turn
+/// that runs in its window is stopped. Nothing runs after it.
+pub async fn restore_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, RpcError> {
     let node = (app.store.get_node(node_id).map_err(internal)?)
         .ok_or_else(|| not_found(format!("no node {node_id}")))?;
-    not_hidden(app, node_id)?;
     if node.role != Role::User || node.status == NodeStatus::Draft {
         return Err(bad_request("turn.restore takes a sent user message"));
     }
-    // No turn starts in the window, and nothing clears it, between the checks and the change.
-    let _order = app.clear_changes();
-    let head = mode::window_head(&app.store, node_id)?;
-    if app.is_window_busy(head) {
-        return Err(RpcError::new(
-            ErrorCode::Busy,
-            "wait for this window's turn to finish",
-        ));
+    let by = tokio::time::Instant::now() + STOP_WAIT;
+    loop {
+        let head = {
+            // No turn starts in the window, and nothing clears it or deletes the message, between
+            // the checks and the change.
+            let _order = app.clear_changes();
+            not_hidden(app, node_id)?;
+            let head = mode::window_head(&app.store, node_id)?;
+            if node.content.session_epoch != app.store.window_epoch(head).map_err(internal)? {
+                return Err(bad_request(BEFORE_CLEAR));
+            }
+            let stands = app.store.standing(node_id).map_err(internal)? == node_id;
+            if stands || !app.is_window_busy(head) {
+                for n in app.store.stand(node_id).map_err(internal)? {
+                    app.emit(n.project_id, Event::NodeUpdated { node: n });
+                }
+                return (app.store.get_node(node_id).map_err(internal)?)
+                    .ok_or_else(|| internal("node vanished"));
+            }
+            head
+        };
+        app.stop_turns(&[head], by).await?;
     }
-    if node.content.session_epoch != app.store.window_epoch(head).map_err(internal)? {
-        return Err(bad_request(BEFORE_CLEAR));
-    }
-    for n in app.store.stand(node_id).map_err(internal)? {
-        app.emit(n.project_id, Event::NodeUpdated { node: n });
-    }
-    (app.store.get_node(node_id).map_err(internal)?).ok_or_else(|| internal("node vanished"))
 }
 
 /// Why a cleared message is neither re-asked nor restored: Claude's session no longer has it, and
@@ -474,6 +481,7 @@ fn begin_turn(
     let (slot, epoch) = {
         let _clear_order = app.clear_changes();
         let slot = app.claim_turn(existing_head, max_turns(app))?; // any early return frees it
+        not_hidden(app, node_id)?; // `node.delete` finds the slot, or was first
         let epoch = if let Some(head) = existing_head {
             app.store.window_epoch(head).map_err(internal)?
         } else {
@@ -1551,8 +1559,7 @@ impl Turn {
                 if !is_error {
                     crate::features::chat::on_turn_completed(&self.app, self.window_head);
                 }
-                self.slot = None;
-                self.emit(Event::Result {
+                self.end_with(Event::Result {
                     node_id: id,
                     text,
                     cost_usd,
@@ -1560,9 +1567,6 @@ impl Turn {
                     usage,
                     is_error,
                     reason: Some(reason),
-                });
-                self.emit(Event::NodeUpdated {
-                    node: self.node.clone(),
                 });
                 // Ask the same process what fills its window; the turn is already saved, so a
                 // missing answer costs only the snapshot. The CLI is still open for input here.
@@ -1694,13 +1698,22 @@ impl Turn {
             true,
         );
         self.return_plan_note();
-        // Before the events: a client reacting to `error` must not be told `busy`.
-        self.slot = None;
-        self.emit(Event::Error {
+        self.end_with(Event::Error {
             node_id: Some(self.node.id),
             message: msg,
             reason: Some(reason),
         });
+    }
+
+    /// The turn is over: free its slot and say so with `ended` and the final node.
+    fn end_with(&mut self, ended: Event) {
+        // A `node.delete` or `turn.restore` that waits for the slot goes on after these events:
+        // an update sent after `node_deleted` would bring the node back in the clients.
+        let app = self.app.clone();
+        let _order = app.clear_changes();
+        // Before the events: a client reacting to them must not be told `busy`.
+        self.slot = None;
+        self.emit(ended);
         self.emit(Event::NodeUpdated {
             node: self.node.clone(),
         });

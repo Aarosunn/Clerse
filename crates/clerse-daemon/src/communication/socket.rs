@@ -243,6 +243,38 @@ fn spawn_async_response<F>(
     });
 }
 
+/// [`spawn_async_response`] for a request that only waits when a turn has to stop first. Else it is
+/// done here and now, so the connection's next request finds it done, as with any other.
+fn answer_or_spawn<F>(
+    app: &Arc<App>,
+    id: u64,
+    resp_tx: &tokio::sync::mpsc::UnboundedSender<String>,
+    fut: F,
+) -> Option<Response>
+where
+    F: std::future::Future<Output = Result<Value, RpcError>> + Send + 'static,
+{
+    let mut fut = Box::pin(fut);
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    match fut.as_mut().poll(&mut cx) {
+        std::task::Poll::Ready(r) => Some(Response {
+            id,
+            outcome: outcome(r),
+        }),
+        std::task::Poll::Pending => {
+            spawn_async_response(app, id, resp_tx, fut);
+            None
+        }
+    }
+}
+
+fn outcome(r: Result<Value, RpcError>) -> Outcome {
+    match r {
+        Ok(v) => Outcome::Result(v),
+        Err(e) => Outcome::Error(e),
+    }
+}
+
 /// Answers one async request exactly once: with the handler's result, or, when the handler
 /// unwinds or is cancelled without one, with an `internal` error.
 struct Answer {
@@ -255,10 +287,7 @@ impl Answer {
         let Some(tx) = self.tx.take() else { return };
         let resp = Response {
             id: self.id,
-            outcome: match res {
-                Ok(v) => Outcome::Result(v),
-                Err(e) => Outcome::Error(e),
-            },
+            outcome: outcome(res),
         };
         // Err only means the connection is gone.
         let _ = tx.send(encode(&resp));
@@ -282,10 +311,6 @@ fn handle_line(
     sub: &mut Sub,
     resp_tx: &tokio::sync::mpsc::UnboundedSender<String>,
 ) -> Option<Response> {
-    let outcome = |r: Result<Value, RpcError>| match r {
-        Ok(v) => Outcome::Result(v),
-        Err(e) => Outcome::Error(e),
-    };
     match serde_json::from_str::<Request>(line) {
         Ok(Request {
             id,
@@ -313,6 +338,26 @@ fn handle_line(
                     .and_then(to_value)
             });
             None
+        }
+        Ok(Request {
+            id,
+            call: Call::TurnRestore { node_id },
+        }) => {
+            let app_c = app.clone();
+            answer_or_spawn(app, id, resp_tx, async move {
+                let node = claude::restore_attempt(&app_c, node_id).await?;
+                to_value(node)
+            })
+        }
+        Ok(Request {
+            id,
+            call: Call::NodeDelete { node_id },
+        }) => {
+            let app_c = app.clone();
+            answer_or_spawn(app, id, resp_tx, async move {
+                chat::delete_branch(&app_c, node_id).await?;
+                Ok(Value::Null)
+            })
         }
         Ok(req) => Some(Response {
             id: req.id,
@@ -570,10 +615,6 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 .collect();
             to_value(ordered)
         }
-        Call::NodeDelete { node_id } => {
-            chat::delete_branch(app, node_id)?;
-            Ok(Value::Null)
-        }
         Call::NodeRestore { node_id } => to_value(chat::restore_branch(app, node_id)?),
         Call::BranchCreate {
             project_id,
@@ -661,7 +702,6 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::TurnResend { node_id, prompt } => {
             to_value(claude::resend_turn(app, node_id, prompt)?)
         }
-        Call::TurnRestore { node_id } => to_value(claude::restore_attempt(app, node_id)?),
         Call::ContextUsage { node_id } => {
             let node = store
                 .get_node(node_id)
@@ -832,7 +872,10 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
         Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),
         Call::SubagentList { node_id } => to_value(subagents::list(app, node_id)?),
-        Call::ChatDescribe { .. } | Call::ProjectFiles { .. } => {
+        Call::ChatDescribe { .. }
+        | Call::ProjectFiles { .. }
+        | Call::NodeDelete { .. }
+        | Call::TurnRestore { .. } => {
             unreachable!("handled asynchronously in handle_line")
         }
     }

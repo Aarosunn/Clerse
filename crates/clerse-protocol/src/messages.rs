@@ -133,8 +133,10 @@ pub enum Call {
     #[serde(rename = "node.list")]
     NodeList { project_id: ProjectId },
     /// → `null`. Deletes the branch that starts at `node_id` (soft: it and everything under it
-    /// leave `node.list`; `node.restore` undoes). Emits `node_deleted`. `bad_request` for a root
-    /// (archive a chat with `chat.update`) or while a turn runs in it; `not_found` if unknown or hidden.
+    /// leave `node.list`; `node.restore` undoes). Turns running in it are stopped first, as by
+    /// `turn.cancel`; the answer comes when it is gone. Emits `view_updated` for the cards made in
+    /// it (`View::call`), then `node_deleted`. `bad_request` for a chat (archive it with
+    /// `chat.update`), `not_found` if unknown or hidden, `busy` if a turn does not stop.
     #[serde(rename = "node.delete")]
     NodeDelete { node_id: NodeId },
     /// → `Node[]`: what came back, in preorder (`[]` when `node_id` was not deleted). Emits
@@ -281,10 +283,11 @@ pub enum Call {
         prompt: Option<String>,
     },
     /// → `Node`: attempt `node_id`, now standing in its message's place: undo of a retry or an edit
-    /// with the old attempt, redo with the new one (ADR 0024). Runs nothing. Emits `node_updated`
-    /// for the attempt it replaces and for itself; no-op when it already stands. Errors:
-    /// `not_found`, `bad_request` (not a sent user message, or one from before the window's last
-    /// `/clear`), `busy` (a turn runs in that window).
+    /// with the old attempt, redo with the new one (ADR 0024). A turn running in that window is
+    /// stopped first, as by `turn.cancel`; the answer comes when it is done. Runs nothing. Emits
+    /// `node_updated` for the attempt it replaces and for itself; no-op when it already stands.
+    /// Errors: `not_found`, `bad_request` (not a sent user message, or one from before the window's
+    /// last `/clear`), `busy` (the turn does not stop).
     #[serde(rename = "turn.restore")]
     TurnRestore { node_id: NodeId },
     /// → [`ContextUsage`](crate::ContextUsage) snapshot taken when assistant node `node_id`'s turn ended, or `null` when

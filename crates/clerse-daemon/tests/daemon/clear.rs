@@ -190,14 +190,10 @@ async fn chat_clear_clears_the_replaced_attempts_too() {
     let resent = c.call("turn.resend", json!({"node_id": root})).await;
     let retry = resent["user_node"]["id"].as_i64().unwrap();
     let tip = resent["assistant_node"]["id"].as_i64().unwrap();
-    // One window: while the retry's turn runs, a clear or a restore by any of its nodes waits.
-    for (method, node) in [
-        ("chat.clear", tip),
-        ("chat.clear", first),
-        ("turn.restore", root),
-    ] {
-        let err = c.try_call(method, json!({"node_id": node})).await;
-        assert_eq!(err.unwrap_err().0, "busy", "{method} {node}");
+    // One window: while the retry's turn runs, a clear by any of its nodes waits.
+    for node in [tip, first] {
+        let err = c.try_call("chat.clear", json!({"node_id": node})).await;
+        assert_eq!(err.unwrap_err().0, "busy", "{node}");
     }
     finish(&mut c, tip).await;
 

@@ -69,6 +69,8 @@ pub(crate) struct App {
     /// Running turns (ADR 0008): at most one per window (a chat, or a branch of it), at most
     /// `max_turns` in all.
     turns: Mutex<Vec<ActiveTurn>>,
+    /// Rings each time a turn slot is free again, for [`App::stop_turns`].
+    turn_ended: Notify,
     /// Running side questions (ADR 0007): wakes one to kill it. Independent of `turns`.
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
     /// Chats currently running a one-shot `chat.describe` aside (ADR 0014).
@@ -92,6 +94,10 @@ struct ActiveTurn {
     /// Wakes the turn's reader on `turn.cancel`. The slot's identity too.
     cancel: Arc<Notify>,
 }
+
+/// How long `turn.restore` and `node.delete` wait for the turn they stop. A kill takes a moment;
+/// this also leaves room for a CLI that is first asked to end the turn by itself.
+pub(crate) const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// A running turn's place among [`App::turns`], from [`App::claim_turn`]: free again when dropped
 /// (turn finished, failed, or aborted).
@@ -117,6 +123,7 @@ impl TurnSlot {
 impl Drop for TurnSlot {
     fn drop(&mut self) {
         self.app.turns().retain(|t| !self.is(t));
+        self.app.turn_ended.notify_waiters();
     }
 }
 
@@ -230,8 +237,9 @@ impl App {
         self.mode_changes.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Hold while clearing a window or claiming a turn's epoch so `chat.clear` and `turn.send`
-    /// never race between `is_window_busy` and `window_epoch`. Taken before `turns` and store
+    /// Hold while claiming a turn, ending one, or changing what a window holds while none runs in
+    /// it (`chat.clear`, `turn.restore`, `node.delete`), so none of them acts on what another is
+    /// just changing. Taken before `turns` and store
     /// locks, never inside them.
     pub(crate) fn clear_changes(&self) -> std::sync::MutexGuard<'_, ()> {
         self.clear_changes.lock().unwrap_or_else(|e| e.into_inner())
@@ -291,6 +299,45 @@ impl App {
         notified
     }
 
+    /// Stop what runs in the windows `heads` and wait until nothing does: `busy` when that takes
+    /// until `by`. A message may be sent there right after, so a caller that needs them idle looks
+    /// again under [`App::clear_changes`].
+    pub(crate) async fn stop_turns(
+        &self,
+        heads: &[NodeId],
+        by: tokio::time::Instant,
+    ) -> Result<(), RpcError> {
+        let idle = async {
+            loop {
+                // Listening before the look: a turn that ends in between is not missed.
+                let mut ended = std::pin::pin!(self.turn_ended.notified());
+                ended.as_mut().enable();
+                let mut running = false;
+                for &h in heads {
+                    running |= self.cancel_turns(Some(h));
+                }
+                if !running {
+                    return;
+                }
+                ended.await;
+            }
+        };
+        tokio::time::timeout_at(by, idle).await.map_err(|_| {
+            RpcError::new(
+                ErrorCode::Busy,
+                "the running turn did not stop in time: try again",
+            )
+        })
+    }
+
+    /// The windows among `nodes` (their heads) that run a turn.
+    pub(crate) fn busy_windows(&self, nodes: &std::collections::HashSet<NodeId>) -> Vec<NodeId> {
+        let turns = self.turns();
+        (turns.iter().filter_map(|t| t.window_head))
+            .filter(|h| nodes.contains(h))
+            .collect()
+    }
+
     pub fn spawn(&self, fut: impl Future<Output = ()> + Send + 'static) {
         let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
         // Reap finished tasks so a long-lived daemon doesn't accumulate them.
@@ -311,6 +358,7 @@ impl App {
             clear_changes: Mutex::new(()),
             activity: Mutex::new(Default::default()),
             turns: Mutex::new(Default::default()),
+            turn_ended: Notify::new(),
             asides: Mutex::new(Default::default()),
             describing: Mutex::new(Default::default()),
             live: Default::default(),
@@ -366,6 +414,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 clear_changes: Mutex::new(()),
                 activity: Mutex::new(Default::default()),
                 turns: Mutex::new(Default::default()),
+                turn_ended: Notify::new(),
                 asides: Mutex::new(Default::default()),
                 describing: Mutex::new(Default::default()),
                 live: Default::default(),

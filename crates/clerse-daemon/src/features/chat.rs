@@ -5,9 +5,9 @@
 //! columns (its collection is a row of `collections`). Archive is
 //! soft: nothing here deletes a row.
 
-use crate::App;
 use crate::drivers::claude::{bad_request, check_options, describe_command, internal};
 use crate::features::{accounts, btw, collections, mode, views};
+use crate::{App, STOP_WAIT};
 use clerse_protocol::{
     Author, ChatDescribed, CollectionId, EndReason, ErrorCode, Event, ItemState, Node, NodeContent,
     NodeId, NodeStatus, Project, ProjectId, ProjectPatch, Role, RpcError, TurnOptions, preorder,
@@ -200,8 +200,9 @@ pub fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Result<Node
     Ok(node)
 }
 
-/// `node.delete`: the branch that starts at message `node_id`, every attempt at it.
-pub fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
+/// `node.delete`: the branch that starts at message `node_id`, every attempt at it, once the turns
+/// that run in it are stopped.
+pub async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
     let first = app.store.first_attempt(node_id).map_err(internal)?;
     let node =
         (app.store.get_node(first).map_err(internal)?).ok_or_else(|| not_found("node", node_id))?;
@@ -211,19 +212,36 @@ pub fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
             "a chat goes to the archive: chat.update with state \"archived\"",
         ));
     }
-    let attempts = app.store.attempts(node_id).map_err(internal)?;
-    let under = nodes_under(app, &attempts)?;
-    if under.iter().any(|n| n.status == NodeStatus::Streaming) {
-        return Err(bad_request("stop the branch's turn before deleting it"));
+    let by = tokio::time::Instant::now() + STOP_WAIT;
+    loop {
+        let running = {
+            // No turn starts in the branch between the look and the delete.
+            let _order = app.clear_changes();
+            let attempts = app.store.attempts(node_id).map_err(internal)?;
+            let under = nodes_under(app, &attempts)?;
+            let ids: HashSet<NodeId> = under.iter().map(|n| n.id).collect();
+            // Its windows (a turn that has no node yet too), and, when `node_id` is a message in
+            // the middle of a window, that one if its reply is among them.
+            let mut running = app.busy_windows(&ids);
+            for n in under.iter().filter(|n| n.status == NodeStatus::Streaming) {
+                let head = mode::window_head(&app.store, n.id)?;
+                if app.is_window_busy(head) {
+                    running.push(head);
+                }
+            }
+            if running.is_empty() {
+                app.store.soft_delete_node(node_id).map_err(internal)?;
+                // The cards get their content before the nodes that had it go.
+                views::announce_calls(app, node.project_id, &ids)?;
+                for node_id in attempts {
+                    app.emit(node.project_id, Event::NodeDeleted { node_id });
+                }
+                return Ok(());
+            }
+            running
+        };
+        app.stop_turns(&running, by).await?;
     }
-    app.store.soft_delete_node(node_id).map_err(internal)?;
-    // The cards get their content before the nodes that had it go.
-    let under = under.iter().map(|n| n.id).collect();
-    views::announce_calls(app, node.project_id, &under)?;
-    for node_id in attempts {
-        app.emit(node.project_id, Event::NodeDeleted { node_id });
-    }
-    Ok(())
 }
 
 /// The messages `attempts` and everything after them.
