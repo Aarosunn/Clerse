@@ -6,7 +6,7 @@ Orchestrator session: ebcf39de-dfff-4250-915f-595a58066d23. Lanes: `.runs/wt-L1`
 Briefs: `.runs/briefs/V-<row>.md` (common part `.runs/briefs/V-COMMON.md`). Gate: `.runs/run3/gate L<n> "<msg>"`.
 
 ## Now
-Phase 1, foundations.
+Phase 2, features and drivers. Phase 1 closed on `9c5680b3` at 03:35: 2065 tests, doc tests, clippy, clippy with replay, fmt all green; only the complete `e2e.sh` run is still open (row E2E).
 
 ## Rows
 Status: todo, build (lane), review, merged (commit), blocked. A row is merged only with its proof (a named test or a shot).
@@ -29,7 +29,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | RF1 (xhigh), RF5 (xhigh), RP1 reviews; CLEAN list | done | claude2 | started 01:22 CLEAN list: `.runs/briefs/CLEAN.findings.md`, for phase C. |
 | PROBE five real Haiku questions | done | session, $0.07 | `.runs/tmp/PROBE/FINDINGS.md`; added to the briefs of P4, P6, P11c. Fork during a turn works; the self-started turn can be stopped for almost nothing |
 | FX fixes from RP3 and RP78, with P1's fixes from RP1 | merged 03:13 with F5 | L13, session | interface lanes go through the gate one at a time from here on |
-| D1 Codex above the trait (parts A-G of `V-D1.md`) | A, B, C merged 02:18; E-G todo after F2 | L10 | nothing ran against a real Codex yet. For E: `app.codex.get(&Launch::new(bin, neutral_folder), limits)`, only sessions keep the `Arc`; `accounts::cli` still refuses Codex; fill the account's `models`; `TurnStart.access` stays `None`. Review hotspots: `Access::differs`, `Rights` (wire.rs), `happened`, `forget_thread`, `unfollowed`, `leave` (connection.rs), `shared.rs` `get` holds its lock while a process starts. To prove by a real run: the folder stays unmarked, edits work after widening, a subagent's turn can be interrupted |
+| D1 Codex above the trait (parts A-G of `V-D1.md`) | A, B, C merged 02:18; E-G build since 03:36 | L7 (`v020-L7b`), session | nothing ran against a real Codex yet. For E: `app.codex.get(&Launch::new(bin, neutral_folder), limits)`, only sessions keep the `Arc`; `accounts::cli` still refuses Codex; fill the account's `models`; `TurnStart.access` stays `None`. Review hotspots: `Access::differs`, `Rights` (wire.rs), `happened`, `forget_thread`, `unfollowed`, `leave` (connection.rs), `shared.rs` `get` holds its lock while a process starts. To prove by a real run: the folder stays unmarked, edits work after widening, a subagent's turn can be interrupted |
 | D2 Codex permissions, questions, limits (A-F of `V-D2.md`) | todo | B, F before F2; A after D1-C; rest after F2 | about 13 short real Codex turns for D1 + D2, through `.runs/bin/real-codex` (40 turns at most) |
 | P3b tab order, symbols, other section (5 commits of `V-P3b.md`) | todo | needs P1 merged, P5a | a View keeps its owner and is sent with the chat it stands in |
 | P9 /clear keeps places (4 commits of `V-P9.md`) | todo | needs P1, P4 part 5 | |
@@ -39,7 +39,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | BENCH scripts for the first benchmark | written, dry runs only | L8, `.runs/tmp/BENCH/README.md` | no real frame time yet. **22 Dec about 21:00: trial build, then `prepare.sh <main>`** (two full release builds, up to 90 min each; must end before 01:50). Night command in the README (sets the performance profile and puts the old one back). Two patches to look at: `tools-120hz.patch`, `wheel.patch` |
 | FEEL tools and checklist for phase V | ready | `.runs/tmp/FEEL/` | `compare.py` (names a late, slow, linear or wrong move), `record-app.sh <action>` (81 of 160 actions have a line, 71 to write), `CHECKLIST.md` (156 behaviours in 5 packages split by file). Seen: the chat's tab is 28 px too wide. Needs from the UI map: `opacity`, unclipped `bounds`, `cam`. Timings only with a release build in the quiet window |
 | P4a branches, daemon half | merged 02:18 | L9, folder target-L6 (link target-L9) | xhigh review on claude2 after 06:12; hotspots `end_with`, `begin_turn`, `restore_attempt` (turn.rs), `delete_branch`, `stop_turns`, `answer_or_spawn`. For P4b: the UI must use `Node::is_branch`, `is_chat`, `toward_chat`, else archiving a first-message branch answers `bad_request`. For F2: `claim_turn` gives a `TurnSlot` guard, end turns through `end_with`. Known: the cost report counts a first-message branch as its own chat |
-| P4b branches, UI half (4-9) | todo | needs P4a, P1 | one real run needed: can the CLI fork a chat while it runs; from P1: dragging the counter on the chat's own line opens the first folded branch, ctrl-dragging your message makes a new branch (artifact; main does neither) |
+| P4b branches, UI half (4-9) | build since 03:36, L1, session | needs P4a, P1 | one real run needed: can the CLI fork a chat while it runs; from P1: dragging the counter on the chat's own line opens the first folded branch, ctrl-dragging your message makes a new branch (artifact; main does neither) |
 | P5a tab row, tab state (commits 1-2 of `V-P5.md`) | build | L7, session | prompt ready |
 | P5b agent windows (3-7) | todo | needs P1, P7a, F1 | the row stores Claude agents' conversations (`--forward-subagent-text`) |
 | P6 shells | todo | daemon half needs F1, F2; UI half needs P5 | one real Haiku run first: interrupt of a self-started turn, a failing shell, a shell ending inside a turn |
