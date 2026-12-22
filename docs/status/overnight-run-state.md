@@ -291,6 +291,10 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - **The schema changed without a migration step** (`nodes.made_from`, FIXS): every v0.2.0 development database is unusable now, also the empty one that the slip of 12:32 left in the owner's `~/.local/share/clerse`. Before the owner opens v0.2.0 it must be gone or be told apart; check what the app says with such a file.
 - `~/.debug` (owner's perf cache, 1.5 GB, mostly older) got about 224 MB from BN's trial: owner asked whether today's part may go, no answer yet.
 
+- 15:25, limits reset, eight agents at work: FIXB (L13, acda0121985c8e88b, merges main itself), FIXC (L10, ac1318609bd80aed9), S2b (L7, a3e13385bc118048d, merges main itself), ROWS (L5, a4a0d20cf65dcd618, `--jobs`), H2 (L15, a3657942e359d4637), FIXS2 (L11, a333b560a5abb0b97: an old development database is put aside), REV3 (a97b6318f4c660ae9, xhigh, findings `.runs/tmp/REV2/E.md`), E (a2e61699e3b36ef64: evidence page and report draft in `.runs/tmp/E`). FIXU and FIXA are done; their last commits are in the gate.
+- **H2's long run** (f1f12714, ended 15:13): all checks passed, but with many chats the app fell up to 60 s behind and the daemon grew to 94 MB with 12 idle processes. H2 looks for the cause on today's main. Must be solved or explained before the release.
+- After 16:10 also: `CLERSE_REAL=1 python3 .runs/tmp/FIXA/real.py .runs/target-L4/debug` (2 processes, $0.03; without `touch=`: that would touch the owner's settings file), FIXB's recording.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
