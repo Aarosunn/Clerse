@@ -512,6 +512,9 @@ impl Model {
                 message: None,
             }];
         }
+        if !req.allow.takes(Decision::Allow) {
+            return vec![];
+        }
         let qs = questions(req);
         let Some(q) = qs.get(self.answers.len()) else {
             return vec![];

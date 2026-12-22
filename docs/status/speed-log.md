@@ -25,3 +25,4 @@ Checked at 04:49: "still waiting" wake-ups went from 14 of 32 to 0 of 14. No lin
 Checked at 05:50: the rows started one to two minutes after 05:21; gates repeated or failed: 0 (5 the hour before).
 
 To check at the next review: merges in a full hour with four builders and claude2 back (aim 8 or more); disk stays above 28 GB.
+Changed at 06:20: `cap-build` takes the build folder from the code that is compiled, not from the shell (over 30 builds ran from another folder; one compiled into the folder of a running gate, one builder edited in the merge lane, two gates lost). Check: no gate fails because of files of another row.

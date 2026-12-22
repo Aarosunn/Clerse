@@ -305,6 +305,23 @@ fn command_ask(node_id: clerse_protocol::NodeId, now: i64) -> clerse_protocol::P
     }
 }
 
+/// A question that Clerse must not take an answer to.
+fn secret_ask(node_id: clerse_protocol::NodeId, now: i64) -> clerse_protocol::PermissionRequest {
+    let question = "What is the password of the staging database? I need it to run the migration \
+                    against a copy of the real data.";
+    let secret = "asks for a secret: Clerse would store the answer; use Codex in a terminal";
+    clerse_protocol::PermissionRequest {
+        allow: clerse_protocol::Allow::No,
+        tool_name: "question".into(),
+        kind: clerse_protocol::ToolKind::Question,
+        input: serde_json::json!({ "questions": [{ "question": question, "header": "Password",
+            "options": [{ "label": "Skip it", "description": "" }] }] }),
+        files: vec![],
+        details: vec![secret.into()],
+        ..several_files_ask(node_id, now)
+    }
+}
+
 /// The states `canvas_tiles` shows its section in.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Tiles {
@@ -312,6 +329,7 @@ pub(super) enum Tiles {
     Waiting,
     Ask,
     Command,
+    Secret,
     Column,
     Drag,
     Views,
@@ -474,6 +492,9 @@ pub(super) fn canvas_tiles(variant: Tiles) -> (Scene, Option<Posed>) {
     }
     if variant == Tiles::Command {
         m.apply(Event::ControlRequest(command_ask(4, NOW)));
+    }
+    if variant == Tiles::Secret {
+        m.apply(Event::ControlRequest(secret_ask(4, NOW)));
     }
     let mut ui = crate::derive::UiState {
         new_chat_size: Some(size),
