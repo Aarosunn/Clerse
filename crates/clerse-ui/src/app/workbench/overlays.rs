@@ -94,6 +94,7 @@ impl Workbench {
                 views,
                 hand,
                 mark,
+                renamed_in: self.renamed_in(),
             },
             cam,
         );

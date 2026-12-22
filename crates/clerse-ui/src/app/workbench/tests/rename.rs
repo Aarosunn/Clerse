@@ -272,15 +272,21 @@ fn a_daemon_message_does_not_steal_focus_from_the_field_in_insert(cx: &mut TestA
     assert!(in_composer, "focus returns to the composer in Insert");
 }
 
-/// The `ChatUpdate` titles sent since the last call; each comes back as the
-/// daemon would send it.
+/// The `ChatUpdate` titles sent since the last call; the daemon answers each, and it comes back as
+/// the daemon would send it.
 fn names_sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(i64, String)> {
-    let names: Vec<_> = (sent(wb, cx).into_iter())
-        .filter_map(|c| match c {
-            Call::ChatUpdate { node_id, title, .. } => Some((node_id, title?)),
-            _ => None,
-        })
-        .collect();
+    let mut names = vec![];
+    for c in sent(wb, cx) {
+        if let Call::ChatUpdate {
+            node_id,
+            title: Some(t),
+            ..
+        } = &c
+        {
+            names.push((*node_id, t.clone()));
+            answer(wb, cx, &c, Ok(json!(null)));
+        }
+    }
     for (id, t) in &names {
         let mut n = node(*id, None, Role::User);
         n.content.title = Some(t.clone()).filter(|t| !t.is_empty());
@@ -290,6 +296,21 @@ fn names_sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(i64, S
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     names
+}
+
+fn answer(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    call: &Call,
+    result: Result<serde_json::Value, clerse_protocol::RpcError>,
+) {
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        l.model.on_response(call, result);
+        l.dirty = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
 }
 
 /// Whether chat 1's own tab shows its name (else "Chat").
@@ -335,6 +356,8 @@ fn the_chat_tab_says_chat_until_it_is_named_there(cx: &mut TestAppContext) {
     double_click(cx, tab.center());
     cx.simulate_input("Planner");
     cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(!tab_named(&wb, cx), "not before the daemon has it");
     assert_eq!(names_sent(&wb, cx), [(1, "Planner".to_string())]);
     assert!(tab_named(&wb, cx));
     // Named elsewhere it follows.
@@ -363,6 +386,101 @@ fn the_chat_tab_says_chat_until_it_is_named_there(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(!tab_named(&wb, cx), "cleared");
+}
+
+/// The daemon refuses the name: the Chat tab still says "Chat", and there is nothing to undo.
+#[gpui::test]
+fn a_refused_name_leaves_the_chat_tab_alone(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    sent(&wb, cx);
+    draw(cx);
+    let tab = cx.debug_bounds("win-title").unwrap().center();
+    double_click(cx, tab);
+    cx.simulate_input("Planner");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    let [call @ Call::ChatUpdate { .. }] = &calls[..] else {
+        panic!("{calls:?}")
+    };
+    let no = clerse_protocol::RpcError {
+        code: clerse_protocol::ErrorCode::Internal,
+        message: "no".into(),
+    };
+    answer(&wb, cx, call, Err(no));
+    draw(cx);
+    assert!(!tab_named(&wb, cx));
+    cx.simulate_keystrokes("u");
+    assert!(sent(&wb, cx).is_empty(), "nothing to undo");
+}
+
+/// The daemon went away while a name was typed: Enter keeps the field and the text, and saves it
+/// once the daemon is back. Esc still cancels.
+#[gpui::test]
+fn a_name_typed_offline_stays_in_its_field(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    sent(&wb, cx);
+    draw(cx);
+    let tab = cx.debug_bounds("win-title").unwrap().center();
+    double_click(cx, tab);
+    cx.simulate_input("Planner");
+    let online = |cx: &mut VisualTestContext, on| {
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.connected = on)
+    };
+    let typed = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| {
+            let f = t.renaming.as_ref()?;
+            Some(f.input.read(cx).content.to_string())
+        })
+    };
+    online(cx, false);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(typed(cx).as_deref(), Some("Planner"));
+    assert!(sent(&wb, cx).is_empty());
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(status, "not connected");
+    online(cx, true);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(typed(cx), None);
+    assert_eq!(names_sent(&wb, cx), [(1, "Planner".to_string())]);
+
+    double_click(cx, tab);
+    cx.simulate_input("Other");
+    online(cx, false);
+    cx.simulate_keystrokes("enter escape");
+    assert_eq!(typed(cx), None, "cancelled");
+}
+
+/// A name being typed stays open, and typed, while its window or section is panned off screen.
+#[gpui::test]
+fn panning_a_name_field_off_screen_keeps_it_open(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.activate_window());
+    for title in ["win-title", "section-title"] {
+        draw(cx);
+        sent(&wb, cx);
+        let at = cx.debug_bounds(title).unwrap().center();
+        double_click(cx, at);
+        cx.simulate_input("Half a na");
+        let pan = wb.update(cx, |t, cx| {
+            let old = t.camera.pan;
+            t.camera.pan = point(-20000., -20000.);
+            cx.notify();
+            old
+        });
+        // The frame it leaves in, and the one its focus would be found gone in.
+        draw(cx);
+        draw(cx);
+        assert!(sent(&wb, cx).is_empty(), "{title}: nothing saved");
+        cx.simulate_input("me");
+        let typed = wb.read_with(cx, |t, cx| {
+            let f = t.renaming.as_ref();
+            f.map(|f| f.input.read(cx).content.to_string())
+        });
+        assert_eq!(typed.as_deref(), Some("Half a name"), "{title}");
+        cx.simulate_keystrokes("escape");
+        wb.update(cx, |t, _| t.camera.pan = pan);
+    }
 }
 
 /// `3064c138`: the crumb edits the chat's name in place, also while a branch is selected.

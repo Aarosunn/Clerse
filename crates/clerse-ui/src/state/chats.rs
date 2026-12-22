@@ -39,8 +39,8 @@ impl Model {
     }
 
     /// Name chat `root` (the one name its section, the crumb and the chat list show) in one undo
-    /// step `label`, `tab` being what the Chat tab shows from then on. Returns the calls to send:
-    /// none offline, and then nothing changed.
+    /// step `label`, `tab` being what the Chat tab shows once the daemon has the name. Returns the
+    /// calls to send: none offline, and then nothing changed.
     pub fn name_chat(
         &mut self,
         label: &str,
@@ -121,10 +121,6 @@ impl Model {
             return vec![];
         };
         let e = e.clone();
-        if let Some(l) = &e.local {
-            self.local_steps
-                .push(if back { l.reversed() } else { l.clone() });
-        }
         let (word, calls) = if let Some(p) = &e.placements {
             let mut calls = self.placements_step(p, back);
             let (word, mut views) = if back {
@@ -152,8 +148,13 @@ impl Model {
             (true, false) => format!("Redid: {}", e.label),
             (false, _) => format!("{word} {}", e.label),
         };
-        // A refusal of what goes out now drops the entry (`on_response`).
-        self.undo.sent(e.id(), &calls);
+        let local = (e.local.as_ref()).map(|l| if back { l.reversed() } else { l.clone() });
+        if calls.is_empty() {
+            self.local_steps.extend(local);
+        } else {
+            // A refusal of what goes out now drops the entry, and with it `local` (`respond`).
+            self.undo.sent(e.id(), local, &calls);
+        }
         // `canvas.set` has no event: the layout it puts back shows at once.
         for c in &calls {
             if let Call::CanvasSet { project_id, layout } = c

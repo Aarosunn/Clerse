@@ -429,6 +429,8 @@ pub struct World<'a> {
     pub hand: Option<crate::canvas::carrying::InHand>,
     /// The box where it would land, and how strongly it shows.
     pub mark: Option<(Rect, f32)>,
+    /// Drawn off screen too: the window, or the section of the chat, with the open name field.
+    pub renamed_in: Option<WinId>,
 }
 
 /// What a press on a chat section's title, edge or gutter does (`ui::SectionHit`).
@@ -616,6 +618,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         mut views,
         hand,
         mark,
+        renamed_in,
     } = world;
     let visible = camera.visible(screen);
     let lifted = |id: WinId| (hand.iter()).any(|h| h.windows.iter().any(|(w, _)| *w == id));
@@ -632,7 +635,8 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     let sections = (scene.sections.iter())
         .filter(|s| {
             let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
-            intersects(section_reach(s, rect), visible)
+            let renamed = (s.tiled.as_ref()).is_some_and(|t| renamed_in == Some(t.chat as WinId));
+            renamed || intersects(section_reach(s, rect), visible)
         })
         .map(|s| match &s.tiled {
             // A chat's section: its outline and folder tab, its edges and gutters (canvas::drag).
@@ -720,7 +724,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .collect();
     let wins = rects
         .iter()
-        .filter(|(id, r)| intersects(*r, visible) && !lifted(*id))
+        .filter(|(id, r)| (renamed_in == Some(*id) || intersects(*r, visible)) && !lifted(*id))
         // Cached views: a window nobody notified, at the same bounds, reuses last frame's layout
         // and paint (only the streaming window rebuilds per delta). Its probes do not run then;
         // its lines use the offsets measured when it last rendered (`LastOffsets`).
