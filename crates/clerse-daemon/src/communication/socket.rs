@@ -3,7 +3,7 @@
 use crate::control::permissions;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start;
-use crate::execution::start::MAX_TURNS;
+use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
 use crate::features::{
     accounts, agents, chat, clear, collections, commands, context, files, mode, shells,
 };
@@ -874,13 +874,15 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                     "{key} must be \"continue\", \"stop\" or null"
                 )));
             }
-            // Persistent processes (ADR 0009): idle ones kept (0-8) and how long (seconds).
-            let live_range = match (scope.as_str(), key.as_str()) {
+            // Persistent processes (ADR 0009): idle ones kept and how long (seconds). Agents that
+            // chats start, at once (ADR 0031).
+            let range = match (scope.as_str(), key.as_str()) {
                 ("global", "max_live_processes") => Some(0..=8),
                 ("global", "live_idle_secs") => Some(1..=86_400),
+                ("global", "max_agents") => Some(0..=MAX_AGENTS),
                 _ => None,
             };
-            if let Some(range) = live_range
+            if let Some(range) = range
                 && !value.is_null()
                 && !value.as_u64().is_some_and(|n| range.contains(&n))
             {

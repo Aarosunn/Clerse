@@ -91,6 +91,8 @@ pub fn model() -> Model {
         description: name.into(),
         agent_type: None,
         model: Some("claude-haiku-5-5".into()),
+        account_id: None,
+        effort: None,
         status,
         stuck: None,
         tool_call_count: 8,

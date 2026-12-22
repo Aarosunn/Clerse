@@ -1,7 +1,7 @@
 //! Child chats: the agents replies started (table `agents`, ADR 0026).
 
 use super::{DbResult, NODE_SELECT, Store, chat_of, enum_str, node_from_row, to_json};
-use clerse_protocol::{Agent, AgentId, AgentStatus, Node, NodeId, PlanTask};
+use clerse_protocol::{AccountId, Agent, AgentId, AgentStatus, Node, NodeId, PlanTask};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,6 +13,8 @@ struct Info {
     description: String,
     agent_type: Option<String>,
     model: Option<String>,
+    account_id: Option<AccountId>,
+    effort: Option<String>,
     stuck: Option<String>,
     tool_call_count: u32,
     recent_tools: Vec<String>,
@@ -39,6 +41,8 @@ fn from_row(r: &Row) -> DbResult<Agent> {
         description: info.description,
         agent_type: info.agent_type,
         model: info.model,
+        account_id: info.account_id,
+        effort: info.effort,
         status: serde_json::from_value(Value::String(status)).unwrap_or(AgentStatus::Unknown),
         stuck: info.stuck,
         tool_call_count: info.tool_call_count,
@@ -55,6 +59,8 @@ fn info(a: &Agent) -> String {
         description: a.description.clone(),
         agent_type: a.agent_type.clone(),
         model: a.model.clone(),
+        account_id: a.account_id,
+        effort: a.effort.clone(),
         stuck: a.stuck.clone(),
         tool_call_count: a.tool_call_count,
         recent_tools: a.recent_tools.clone(),
@@ -260,6 +266,8 @@ mod tests {
             description: String::new(),
             agent_type: None,
             model: None,
+            account_id: None,
+            effort: None,
             status: AgentStatus::Running,
             stuck: Some("no answer".into()),
             tool_call_count: 0,
@@ -288,7 +296,11 @@ mod tests {
         };
         let parent = reply(&s, p, None, cost(1.0));
         let chat = root(&s, parent);
-        let a = agent(chat, parent, "t1");
+        let a = Agent {
+            account_id: Some(2),
+            effort: Some("low".into()),
+            ..agent(chat, parent, "t1")
+        };
         let id = s.save_agent(&a, Some("thread-1")).unwrap().id;
         let own = |usd| NodeContent {
             cost_usd: usd,

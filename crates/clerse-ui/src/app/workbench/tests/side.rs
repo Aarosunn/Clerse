@@ -24,6 +24,8 @@ fn agent(id: i64, parent: i64, name: &str) -> Agent {
         description: name.into(),
         agent_type: None,
         model: Some("claude-haiku".into()),
+        account_id: None,
+        effort: None,
         status: AgentStatus::Running,
         stuck: None,
         tool_call_count: 3,

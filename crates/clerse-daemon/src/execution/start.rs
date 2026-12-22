@@ -73,6 +73,10 @@ pub(crate) fn not_hidden(app: &App, id: NodeId) -> Result<(), RpcError> {
 /// The most `global/max_concurrent_turns` can be set to.
 pub(crate) const MAX_TURNS: u64 = 12;
 
+/// The most agents that chats start themselves can run at once, and how many may unless
+/// `global/max_agents` says less (ADR 0031).
+pub(crate) const MAX_AGENTS: u64 = 3;
+
 /// `global/max_concurrent_turns`: 1 to [`MAX_TURNS`], default 2 (the quota guard, ADR 0008).
 fn max_turns(app: &App) -> usize {
     app.store
@@ -244,6 +248,7 @@ pub fn resend_turn(
 pub async fn restore_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, RpcError> {
     let node = (app.store.get_node(node_id).map_err(internal)?)
         .ok_or_else(|| not_found(format!("no node {node_id}")))?;
+    agents::refuse_agents_chat(&node)?;
     if node.role != Role::User || node.status == NodeStatus::Draft {
         return Err(bad_request("turn.restore takes a sent user message"));
     }
@@ -350,6 +355,7 @@ fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), Rp
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no node {node_id}")))?;
     not_hidden(app, node_id)?;
+    agents::refuse_agents_chat(&target)?;
     let project = app
         .store
         .get_project(target.project_id)
