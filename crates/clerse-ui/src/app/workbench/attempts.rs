@@ -172,9 +172,7 @@ impl Workbench {
                     if end == EditEnd::Save && !typed.is_empty() && typed != edit.old.trim() {
                         let prev = l
                             .model
-                            .nodes
-                            .iter()
-                            .find(|n| n.id == edit.node)
+                            .message(edit.node)
                             .and_then(|n| n.content.display_text.clone());
                         l.ui.reply_show_orig.remove(&edit.node);
                         let calls = l.model.edit_reply_display(edit.node, prev, typed);
@@ -237,7 +235,7 @@ impl Workbench {
         let Some((node, cur)) = l
             .node_of_item
             .get(&(win, item))
-            .and_then(|&id| l.model.nodes.iter().find(|n| n.id == id))
+            .and_then(|&id| l.model.message(id))
             .filter(|n| n.role == clerse_protocol::Role::Assistant)
             .filter(|n| n.status != clerse_protocol::NodeStatus::Streaming)
             .map(|n| {

@@ -270,7 +270,7 @@ impl Carrying {
         if chat != self.chat && !landing::over(d, p) {
             return Asked::Next;
         }
-        let now = (self.solved.entry(chat)).or_insert_with(|| section::solve(&d.layout, &d.open));
+        let now = (self.solved.entry(chat)).or_insert_with(|| section::solve(&d.layout));
         if matches!(self.held, Held::Card(_)) && d.frame().contains(p) {
             let places = tabs.borrow();
             let row = places.iter().filter(|(k, _)| k.0 == chat);
@@ -390,7 +390,7 @@ impl Workbench {
             return;
         };
         let top = views_window::top(&d.layout, &d.open, w);
-        let now = section::solve(&d.layout, &d.open);
+        let now = section::solve(&d.layout);
         let (Some(tile), Some(win)) = (
             now.tile(SectionTile::Views(top)),
             views_window::find(&d.layout, w),

@@ -5,7 +5,7 @@ use crate::canvas::section::tests::{B2, B3, CHAT, W1, column, drawn, leaf, open,
 use crate::canvas::section::{TAB, solve};
 
 fn rect(d: &Drawn, t: SectionTile) -> Rect {
-    solve(&d.layout, &d.open).tile(t).unwrap()
+    solve(&d.layout).tile(t).unwrap()
 }
 /// The point this far (0..1) across tile `t`.
 fn on(d: &Drawn, t: SectionTile, (x, y): (f32, f32)) -> (f32, f32) {
@@ -106,7 +106,7 @@ fn two_windows() -> Drawn {
     let id = windows::make(&mut s);
     s.windows[1].cards.push(8);
     let d = drawn(&s, &open(&[], &[7, 8]));
-    assert_eq!((id, solve(&d.layout, &d.open).tiles.len()), (2, 2));
+    assert_eq!((id, solve(&d.layout).tiles.len()), (2, 2));
     d
 }
 
@@ -119,7 +119,7 @@ fn a_window_stacks_on_another_and_leaves_by_its_tab() {
     let r = rect(&d, W1);
     for at in [on(&d, W1, (0.5, 0.5)), (r.x + 4., r.y + TAB as f32 / 2.)] {
         assert_eq!(
-            target(&d, &solve(&d.layout, &d.open), Held::Tile(w2), &[], at),
+            target(&d, &solve(&d.layout), Held::Tile(w2), &[], at),
             Some(Target::Stack(1))
         );
     }
@@ -136,7 +136,7 @@ fn a_window_stacks_on_another_and_leaves_by_its_tab() {
     let (s, mark) = drop_at(&d, Held::Tab(2), at).unwrap();
     assert!(s.stacks.is_empty());
     assert_eq!(s.tree.as_ref().map(shape), Some(row(leaf(W1), leaf(w2))));
-    assert_eq!(mark, solve(&s, &d.open).tile(w2));
+    assert_eq!(mark, solve(&s).tile(w2));
 }
 
 /// A card lands beside another in its own window or in another one; the window it left stays only
@@ -144,20 +144,20 @@ fn a_window_stacks_on_another_and_leaves_by_its_tab() {
 #[test]
 fn a_card_moves_within_and_between_windows() {
     let d = with(&open(&[], &[7, 8]));
-    let card = |d: &Drawn, v| solve(&d.layout, &d.open).card(v).unwrap();
+    let card = |d: &Drawn, v| solve(&d.layout).card(v).unwrap();
     let (r7, r8) = (card(&d, 7), card(&d, 8));
     let into = |d: &Drawn, v, at| drop_at(d, Held::Card(v), at);
     assert_eq!(into(&d, 8, (r8.x + r8.w / 2., r8.y + r8.h / 2.)), None);
     let (s, mark) = into(&d, 8, (r7.x + 3., r7.y + r7.h / 2.)).unwrap();
     assert_eq!(s.windows[0].tree, Some(row(leaf(8), leaf(7))));
-    assert_eq!(mark, solve(&s, &d.open).card(8));
+    assert_eq!(mark, solve(&s).card(8));
 
     let d = two_windows();
     let r7 = card(&d, 7);
     let (s, mark) = into(&d, 8, (r7.x + r7.w / 2., r7.y + r7.h - 3.)).unwrap();
     assert_eq!(s.windows[0].tree, Some(column(leaf(7), leaf(8))));
     assert_eq!(s.tree, Some(leaf(W1)));
-    assert_eq!(mark, solve(&s, &d.open).card(8));
+    assert_eq!(mark, solve(&s).card(8));
 }
 
 /// A loose card over a section without a Views window gets one.
@@ -167,7 +167,7 @@ fn a_loose_card_makes_a_window_where_there_is_none() {
     let (s, mark) = drop_at(&d, Held::Card(7), on(&d, B2, (0.5, 0.5))).unwrap();
     assert_eq!(s.windows[0].cards, [7]);
     let after = drawn(&s, &open(&[2], &[7]));
-    assert_eq!(mark, solve(&after.layout, &after.open).card(7));
+    assert_eq!(mark, solve(&after.layout).card(7));
 }
 
 /// The only tab of its stack that shows, pulled onto another window: its tile goes with it (once
@@ -191,7 +191,7 @@ fn the_last_open_tab_of_a_stack_takes_its_tile_along() {
     let d = drawn(&s, &d.open);
     assert_eq!(windows::tabs(&d.layout, &d.open, third), [third]);
     let (s, mark) = preview(&d, Held::Tab(third), Target::Stack(1), &[]).unwrap();
-    let tiles: Vec<_> = solve(&s, &d.open).tiles.iter().map(|(t, _)| *t).collect();
+    let tiles: Vec<_> = solve(&s).tiles.iter().map(|(t, _)| *t).collect();
     assert_eq!(tiles, [SectionTile::Views(third)]);
     assert_eq!(windows::tabs(&s, &d.open, third), [1, third]);
     assert!(mark.is_some());
@@ -213,7 +213,7 @@ fn stacked() -> Drawn {
 #[test]
 fn a_tab_takes_its_place_in_the_row_by_the_middles_of_the_others() {
     let d = stacked();
-    let now = solve(&d.layout, &d.open);
+    let now = solve(&d.layout);
     let tile = now.tile(SectionTile::Views(3)).unwrap();
     // Scrolled by 30: the first tab starts left of the row.
     let mut x = tile.x - 30.;
@@ -259,7 +259,7 @@ fn a_symbol_takes_a_card() {
     s.windows[1].cards.push(9);
     windows::minimise(&mut s, 2, true);
     let d = drawn(&s, &open(&[], &[7, 8, 9]));
-    let now = solve(&d.layout, &d.open);
+    let now = solve(&d.layout);
     let symbol = windows::symbol_rect(d.frame(), 0, 1);
     let at = (symbol.x + 12., symbol.y + 12.);
     let over = |d: &Drawn, v| target(d, &now, Held::Card(v), &[], at);
@@ -284,7 +284,7 @@ fn a_symbol_takes_a_card() {
     let after = drawn(&s, &d.open);
     assert_eq!(windows::minimised(&after.layout, &after.open), [(2, 3)]);
     assert!(
-        solve(&after.layout, &after.open).tiles.is_empty(),
+        solve(&after.layout).tiles.is_empty(),
         "the window it left empty is gone"
     );
 }
@@ -299,7 +299,7 @@ fn a_stack_keeps_an_opened_tab_only_with_the_card_in_it() {
     let d = drawn(&d.layout, &d.open);
     let mut opened = d.clone();
     opened.layout = tab_back(&d.layout, 1, &d.home, &d.open);
-    assert_eq!(solve(&opened.layout, &d.open).tiles[0].0, W1);
+    assert_eq!(solve(&opened.layout).tiles[0].0, W1);
     let left = |t| {
         let (s, _) = preview(&opened, Held::Card(31), t, &[]).unwrap();
         left_stack(s, 3, 31, &d.home, &d.open).stacks[0].shown
@@ -312,7 +312,7 @@ fn a_stack_keeps_an_opened_tab_only_with_the_card_in_it() {
 #[test]
 fn a_hidden_tab_is_found_under_the_pointer() {
     let d = stacked();
-    let now = solve(&d.layout, &d.open);
+    let now = solve(&d.layout);
     let t = now.tile(SectionTile::Views(3)).unwrap();
     let place = |id, x| {
         let r = Rect {
@@ -342,7 +342,7 @@ fn a_card_that_crosses_is_in_the_other_section_only() {
     let from = with(&open(&[], &[10]));
     let to = with(&open(&[3], &[]));
     let at = (to.frame().x + 40., to.frame().y + 40.);
-    let now = solve(&to.layout, &to.open);
+    let now = solve(&to.layout);
     let t = target(&to, &now, Held::Card(10), &[], at);
     assert_eq!(t, Some(Target::NewWindow));
     let (there, rect) = preview(&to, Held::Card(10), Target::NewWindow, &[]).unwrap();
