@@ -1,0 +1,322 @@
+use super::*;
+use serde_json::json;
+
+#[test]
+fn project_files_request_and_response_round_trip() {
+    let minimal: Request = serde_json::from_value(json!({
+        "id": 1,
+        "method": "project.files",
+        "params": {"project_id": 7}
+    }))
+    .unwrap();
+    assert_eq!(
+        minimal.call,
+        Call::ProjectFiles {
+            project_id: 7,
+            query: String::new(),
+            limit: None,
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(&minimal).unwrap(),
+        json!({"id": 1, "method": "project.files", "params": {"project_id": 7}})
+    );
+
+    let full = Request {
+        id: 2,
+        call: Call::ProjectFiles {
+            project_id: 7,
+            query: "input".into(),
+            limit: Some(25),
+        },
+    };
+    let encoded = encode(&full);
+    assert_eq!(serde_json::from_str::<Request>(&encoded).unwrap(), full);
+    assert_eq!(
+        serde_json::to_value(&full).unwrap(),
+        json!({
+            "id": 2,
+            "method": "project.files",
+            "params": {"project_id": 7, "query": "input", "limit": 25}
+        })
+    );
+
+    let out = ProjectFiles {
+        files: vec![
+            "crates/clerse-ui/src/views/input.rs".into(),
+            "docs/spec/PROTOCOL.md".into(),
+        ],
+        truncated: true,
+    };
+    let v = serde_json::to_value(&out).unwrap();
+    assert_eq!(
+        v,
+        json!({
+            "files": [
+                "crates/clerse-ui/src/views/input.rs",
+                "docs/spec/PROTOCOL.md"
+            ],
+            "truncated": true
+        })
+    );
+    assert_eq!(serde_json::from_value::<ProjectFiles>(v).unwrap(), out);
+
+    // `truncated` defaults to false if omitted by an older or hand-written payload.
+    let bare: ProjectFiles = serde_json::from_value(json!({"files": ["a.rs"]})).unwrap();
+    assert_eq!(
+        bare,
+        ProjectFiles {
+            files: vec!["a.rs".into()],
+            truncated: false,
+        }
+    );
+}
+
+#[test]
+fn chat_mode_rpc_and_event_round_trip() {
+    for (wire, mode) in [
+        ("auto", PermissionMode::Auto),
+        ("bypass", PermissionMode::Bypass),
+    ] {
+        let req: Request = serde_json::from_value(json!({
+            "id": 10,
+            "method": "chat.set_mode",
+            "params": {"node_id": 42, "mode": wire}
+        }))
+        .unwrap();
+        let set = |account_id| Call::ChatSetMode {
+            node_id: 42,
+            mode,
+            account_id,
+        };
+        assert_eq!(req.call, set(None));
+        let encoded = encode(&req);
+        assert!(!encoded.contains("account_id"), "{encoded}");
+        assert_eq!(serde_json::from_str::<Request>(&encoded).unwrap(), req);
+        let params = json!({"node_id": 42, "mode": wire, "account_id": 4});
+        let call = json!({"method": "chat.set_mode", "params": params});
+        assert_eq!(serde_json::from_value::<Call>(call).unwrap(), set(Some(4)));
+
+        let ev = Event::ChatModeUpdated { node_id: 42, mode };
+        let ev_val: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(
+            ev_val,
+            json!({"event": "chat_mode_updated", "node_id": 42, "mode": wire})
+        );
+        assert_eq!(serde_json::from_value::<Event>(ev_val).unwrap(), ev);
+    }
+
+    let get: Request = serde_json::from_value(json!({
+        "id": 11,
+        "method": "chat.get_mode",
+        "params": {"node_id": 42}
+    }))
+    .unwrap();
+    assert_eq!(get.call, Call::ChatGetMode { node_id: 42 });
+
+    let resp = ChatMode {
+        node_id: 42,
+        mode: PermissionMode::Bypass,
+    };
+    let v = serde_json::to_value(&resp).unwrap();
+    assert_eq!(v, json!({"node_id": 42, "mode": "bypass"}));
+    assert_eq!(serde_json::from_value::<ChatMode>(v).unwrap(), resp);
+
+    // Read from a newer daemon, an unknown mode is `auto`, never `bypass`; sent, it is refused.
+    for unknown in ["ask", "bypassPermissions"] {
+        let said = json!({"node_id": 42, "mode": unknown});
+        let read: ChatMode = serde_json::from_value(said).unwrap();
+        assert_eq!(read.mode, PermissionMode::Auto);
+        let said = json!({"event": "chat_mode_updated", "node_id": 42, "mode": unknown});
+        let mode = PermissionMode::Auto;
+        assert_eq!(
+            serde_json::from_value::<Event>(said).unwrap(),
+            Event::ChatModeUpdated { node_id: 42, mode }
+        );
+    }
+    for bad in ["ask", "plan", "bypassPermissions", "acceptEdits", "dontAsk"] {
+        let err: Result<Request, _> = serde_json::from_value(json!({
+            "id": 12,
+            "method": "chat.set_mode",
+            "params": {"node_id": 42, "mode": bad}
+        }));
+        assert!(err.is_err(), "{bad} must not parse");
+    }
+}
+
+#[test]
+fn node_content_epoch_fields_default_and_round_trip() {
+    let req: Request = serde_json::from_value(json!({
+        "id": 20,
+        "method": "chat.clear",
+        "params": {"node_id": 42}
+    }))
+    .unwrap();
+    assert_eq!(req.call, Call::ChatClear { node_id: 42 });
+    let encoded = encode(&req);
+    assert_eq!(serde_json::from_str::<Request>(&encoded).unwrap(), req);
+
+    let resp = ChatCleared {
+        node_id: 42,
+        session_epoch: 2,
+    };
+    let rv = serde_json::to_value(&resp).unwrap();
+    assert_eq!(rv, json!({"node_id": 42, "session_epoch": 2}));
+    assert_eq!(serde_json::from_value::<ChatCleared>(rv).unwrap(), resp);
+
+    let ev = Event::ChatCleared {
+        node_id: 42,
+        session_epoch: 2,
+    };
+    let ev_val: Value = serde_json::from_str(&encode(&ev)).unwrap();
+    assert_eq!(
+        ev_val,
+        json!({"event": "chat_cleared", "node_id": 42, "session_epoch": 2})
+    );
+    assert_eq!(serde_json::from_value::<Event>(ev_val).unwrap(), ev);
+
+    let empty = crate::NodeContent::default();
+    let ev_empty = serde_json::to_value(&empty).unwrap();
+    assert!(ev_empty.get("session_epoch").is_none());
+    assert!(ev_empty.get("window_session_epoch").is_none());
+
+    let old: crate::NodeContent = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
+    assert_eq!(old.session_epoch, 0);
+    assert_eq!(old.window_session_epoch, None);
+    assert_eq!(old.detached_from, None);
+    assert!(ev_empty.get("detached_from").is_none());
+
+    let cleared = crate::NodeContent {
+        text: "hi".into(),
+        session_epoch: 1,
+        window_session_epoch: Some(2),
+        detached_from: Some(7),
+        ..Default::default()
+    };
+    let cv = serde_json::to_value(&cleared).unwrap();
+    assert_eq!(cv["session_epoch"], 1);
+    assert_eq!(cv["window_session_epoch"], 2);
+    assert_eq!(cv["detached_from"], 7);
+    assert_eq!(
+        serde_json::from_value::<crate::NodeContent>(cv).unwrap(),
+        cleared
+    );
+}
+
+#[test]
+fn reply_update_and_node_content_display_fields_round_trip() {
+    let req: Request = serde_json::from_value(json!({
+        "id": 30,
+        "method": "reply.update",
+        "params": {"node_id": 7, "hidden": true, "display_text": "edited"}
+    }))
+    .unwrap();
+    assert_eq!(
+        req.call,
+        Call::ReplyUpdate {
+            node_id: 7,
+            hidden: Some(true),
+            display_text: Some("edited".into()),
+        }
+    );
+    assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+
+    let minimal: Request = serde_json::from_value(json!({
+        "id": 31,
+        "method": "reply.update",
+        "params": {"node_id": 7, "hidden": false}
+    }))
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(&minimal).unwrap(),
+        json!({"id": 31, "method": "reply.update", "params": {"node_id": 7, "hidden": false}})
+    );
+
+    let old: crate::NodeContent = serde_json::from_str(r#"{"text":"original"}"#).unwrap();
+    assert!(!old.hidden);
+    assert_eq!(old.display_text, None);
+    let v_old = serde_json::to_value(&old).unwrap();
+    assert!(v_old.get("hidden").is_none());
+    assert!(v_old.get("display_text").is_none());
+
+    let edited = crate::NodeContent {
+        text: "original".into(),
+        hidden: true,
+        display_text: Some("shortened".into()),
+        ..Default::default()
+    };
+    let v = serde_json::to_value(&edited).unwrap();
+    assert_eq!(v["hidden"], true);
+    assert_eq!(v["display_text"], "shortened");
+    assert_eq!(
+        serde_json::from_value::<crate::NodeContent>(v).unwrap(),
+        edited
+    );
+}
+
+#[test]
+fn branch_dock_and_node_content_docked_round_trip() {
+    let req: Request = serde_json::from_value(json!({
+        "id": 32,
+        "method": "branch.dock",
+        "params": {"node_id": 12, "docked": true}
+    }))
+    .unwrap();
+    assert_eq!(
+        req.call,
+        Call::BranchDock {
+            node_id: 12,
+            docked: true,
+        }
+    );
+    assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+
+    let old: crate::NodeContent = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
+    assert!(!old.docked);
+    assert!(serde_json::to_value(&old).unwrap().get("docked").is_none());
+
+    let docked = crate::NodeContent {
+        text: "hi".into(),
+        docked: true,
+        ..Default::default()
+    };
+    let v = serde_json::to_value(&docked).unwrap();
+    assert_eq!(v["docked"], true);
+    assert_eq!(
+        serde_json::from_value::<crate::NodeContent>(v).unwrap(),
+        docked
+    );
+}
+
+#[test]
+fn turn_restore_and_a_branch_beside_a_message_round_trip() {
+    let req: Request = serde_json::from_value(json!({
+        "id": 33,
+        "method": "turn.restore",
+        "params": {"node_id": 15}
+    }))
+    .unwrap();
+    assert_eq!(req.call, Call::TurnRestore { node_id: 15 });
+    assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+    let req: Request = serde_json::from_value(json!({
+        "id": 34,
+        "method": "branch.create",
+        "params": {"project_id": 1, "message_id": 15, "account_id": 2, "model": "opus",
+            "effort": "high"}
+    }))
+    .unwrap();
+    assert_eq!(
+        req.call,
+        Call::BranchCreate {
+            project_id: 1,
+            parent_id: None,
+            message_id: Some(15),
+            options: crate::TurnOptions {
+                account_id: Some(2),
+                model: Some("opus".into()),
+                effort: Some("high".into()),
+            },
+        }
+    );
+    assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+}
