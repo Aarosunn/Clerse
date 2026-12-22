@@ -115,6 +115,27 @@ fn a_new_branch_joins_the_section_and_the_camera_fits_it(cx: &mut TestAppContext
     );
 }
 
+/// A chat under the pointer is only moved: neither its window nor another is drawn again.
+#[gpui::test]
+fn a_dragged_chat_is_moved_and_no_window_is_drawn_again(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    let (m, left) = (Modifiers::default(), MouseButton::Left);
+    let title = bounds(cx, "section-title").center();
+    cx.simulate_mouse_move(title, None, m);
+    cx.simulate_mouse_down(title, left, m);
+    cx.simulate_mouse_move(title + point(px(40.), px(30.)), left, m);
+    let state = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        let drawn = cx.update(|w, _| w.draw_counters());
+        (rect_of(wb, cx, 1), drawn.draws, drawn.views)
+    };
+    let (rect, draws, views) = state(&wb, cx);
+    cx.simulate_mouse_move(title + point(px(80.), px(60.)), left, m);
+    let after = state(&wb, cx);
+    assert_eq!((after.0.x - rect.x, after.0.y - rect.y), (100., 75.));
+    assert!(after.1 > draws, "the canvas is drawn");
+    assert_eq!(after.2, views, "its windows are not");
+}
+
 /// C30: the title drags the whole section, saved once, one undo step; `u` puts it back.
 #[gpui::test]
 fn a_title_drag_moves_the_section_in_one_save_and_undo_step(cx: &mut TestAppContext) {

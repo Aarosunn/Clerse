@@ -192,6 +192,58 @@ pub struct Win {
 }
 
 impl Win {
+    /// Whether the window looks the same as `other`, wherever on the canvas either stands: one
+    /// that is only moved need not be drawn again.
+    pub fn looks_like(&self, other: &Win) -> bool {
+        // By name, so a new field has to be thought of here.
+        let Win {
+            id,
+            section,
+            kind,
+            title,
+            meta,
+            status,
+            turn_time,
+            mode,
+            folded,
+            stack,
+            dimmed,
+            clay,
+            scroll_end,
+            picked,
+            linked,
+            scale,
+            branch,
+            chat,
+            rect,
+            body,
+            about,
+            agents,
+        } = self;
+        *id == other.id
+            && *section == other.section
+            && *kind == other.kind
+            && *title == other.title
+            && *meta == other.meta
+            && *status == other.status
+            && *turn_time == other.turn_time
+            && *mode == other.mode
+            && *folded == other.folded
+            && *stack == other.stack
+            && *dimmed == other.dimmed
+            && *clay == other.clay
+            && *scroll_end == other.scroll_end
+            && *picked == other.picked
+            && *linked == other.linked
+            && *scale == other.scale
+            && *branch == other.branch
+            && *chat == other.chat
+            && (rect.w, rect.h) == (other.rect.w, other.rect.h)
+            && *body == other.body
+            && *about == other.about
+            && *agents == other.agents
+    }
+
     /// How far the window's box reaches above its rect: a chat's subagent strip stands above its
     /// head (artifact `C.agTop`, which `bbox(true)` adds to the box).
     pub fn strip_h(&self) -> f32 {
@@ -885,6 +937,21 @@ mod tests {
 
     /// Owner 2026-12-20 (5.png): the page has no "Add a description" line and no note; the row
     /// is the description alone, whoever wrote it and whether Claude is rewriting it.
+    #[test]
+    fn a_window_that_only_moved_looks_the_same_and_a_resized_one_does_not() {
+        let scene = fixtures::load("canvas-1").unwrap();
+        let win = &scene.windows[0];
+        let mut other = win.clone();
+        other.rect.x += 10.;
+        other.rect.y -= 10.;
+        assert!(win.looks_like(&other));
+        other.rect.w += 1.;
+        assert!(!win.looks_like(&other));
+        other.rect = win.rect;
+        other.title.push('!');
+        assert!(!win.looks_like(&other));
+    }
+
     #[test]
     fn the_description_row_is_the_description_alone_and_absent_without_one() {
         let about = |text: &str, by_agent, rewriting| About {

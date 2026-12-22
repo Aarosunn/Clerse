@@ -244,7 +244,8 @@ pub struct ReplyMeta {
 }
 
 pub struct ThreadWindow {
-    /// Shared, replaced only when the scene's window actually changed (no clone per frame).
+    /// Shared, replaced only when the scene's window actually changed (no clone per frame). Only
+    /// the size of its rect counts: its place may be an old one.
     pub win: Rc<Win>,
     pub selected: bool,
     /// Message cursor (j/k), drawn as a light grey marker. Never orange (ADR 0004 D5).
@@ -478,7 +479,7 @@ impl ThreadWindow {
         }
         changed
     }
-    /// Where the window is drawn (canvas px): its full-screen rect while expanded, else its own.
+    /// The size the window is drawn at (canvas px): full-screen while expanded, else its own.
     pub fn rect(&self) -> crate::canvas::scene::Rect {
         self.expanded.unwrap_or(self.win.rect)
     }
