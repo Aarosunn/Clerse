@@ -1070,14 +1070,25 @@ pub(super) fn own_place(app: &Arc<App>, whose: &Parked, apart: bool) -> Result<O
 }
 
 /// The turn that the CLI of `live` has started by itself gets its reply: a message nobody wrote says
-/// what `woke` it.
+/// what `woke` it. An error gives `live` back: nothing goes on in it.
 pub(super) fn start_own_turn(
     app: &Arc<App>,
     whose: Parked,
     place: OwnPlace,
     woke: &Woke,
     live: Live,
-) -> Result<(), RpcError> {
+) -> Result<(), (RpcError, Box<Live>)> {
+    let turn = match own_turn(app, whose, place, woke) {
+        Ok(turn) => turn,
+        Err(e) => return Err((e, Box::new(live))),
+    };
+    in_task(app, turn.project_id, turn.node.id, turn.go_on(live));
+    Ok(())
+}
+
+/// Stores that turn's message and its reply, which nothing may follow that can fail: it would stay
+/// `streaming`.
+fn own_turn(app: &Arc<App>, whose: Parked, place: OwnPlace, woke: &Woke) -> Result<Turn, RpcError> {
     let OwnPlace { slot, head, epoch } = place;
     let (project, mode) = (whose.project_id, whose.mode());
     let text = woke_words(woke);
@@ -1096,6 +1107,11 @@ pub(super) fn start_own_turn(
         content.title = crate::features::chat::auto_branch_title(&text);
         content.title_by = Some(clerse_protocol::Author::Agent);
     }
+    let tip = app.store.get_node(whose.tip).map_err(internal)?;
+    let cost_base = match tip.and_then(|n| n.claude_session_id) {
+        Some(sid) => app.store.session_cost_base(&sid).map_err(internal)?,
+        None => None,
+    };
     let account = Some(whose.setup.cli.account);
     let insert = |parent, role, status, content| {
         (app.store
@@ -1124,18 +1140,11 @@ pub(super) fn start_own_turn(
     if whose.setup.agent_tools {
         slot.starts_agents(reply.id);
     }
-    let tip = app.store.get_node(whose.tip).map_err(internal)?;
-    let cost_base = match tip.and_then(|n| n.claude_session_id) {
-        Some(sid) => app.store.session_cost_base(&sid).map_err(internal)?,
-        None => None,
-    };
-    let (id, head) = (reply.id, head.unwrap_or(message.id));
-    let turn = Turn {
+    let head = head.unwrap_or(message.id);
+    Ok(Turn {
         cost_base,
         ..new_turn(app, slot, reply, whose.chat_root, head, whose.setup, mode)
-    };
-    in_task(app, project, id, turn.go_on(live));
-    Ok(())
+    })
 }
 
 fn woke_words(woke: &Woke) -> String {

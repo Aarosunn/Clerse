@@ -1463,7 +1463,10 @@ mod tests {
         let place = own_place(&app, &whose, true).ok().expect("a branch");
         let deleted = crate::features::chat::delete_branch(&app, message).await;
         deleted.expect("it sees no turn there");
-        assert!(start_own_turn(&app, whose, place, &Woke::Unknown, live).is_err());
+        let lost = start_own_turn(&app, whose, place, &Woke::Unknown, live);
+        let (_, live) = lost.expect_err("its place is gone");
+        assert!(script.open());
+        drop(live);
         assert!(!script.open());
         assert_eq!(app.store.subtree(message).unwrap().len(), 2);
     }

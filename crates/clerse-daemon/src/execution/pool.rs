@@ -366,13 +366,15 @@ async fn watch(
             match own_place(&app, &whose, apart) {
                 // No longer here: somebody asked for it.
                 Ok(place) if app.live.remove(id) => {
-                    if let Err(e) = start_own_turn(&app, whose, place, &woke, live) {
-                        eprintln!(
-                            "clerse-daemon: a turn of the CLI's own is lost: {}",
-                            e.message
-                        );
-                    }
-                    return;
+                    let Err((e, back)) = start_own_turn(&app, whose, place, &woke, live) else {
+                        return;
+                    };
+                    eprintln!(
+                        "clerse-daemon: a turn of the CLI's own is lost: {}",
+                        e.message
+                    );
+                    live = *back;
+                    break;
                 }
                 Ok(_) | Err(NoPlace::Busy) => {
                     // Not read meanwhile: what the CLI says is for who gets the session.
@@ -922,6 +924,32 @@ mod tests {
             }
             drop(ours);
         }
+    }
+
+    /// Such a turn comes only while an agent works: it ends with the process.
+    #[tokio::test]
+    async fn an_agent_is_over_when_the_clis_own_turn_cannot_be_stored() {
+        let (_dir, app) = app(&[]);
+        let (message, tip) = chat(&app);
+        let (session, script) = script::session(1);
+        let mut live = live(&app, session);
+        live.agents = TurnAgents::new(1, tip);
+        let agent = live.agents.on_spawn("a", &serde_json::json!({}), 1);
+        live.agents.publish(&app, agent);
+        let whose = Parked {
+            tip,
+            project_id: 1,
+            chat_root: message,
+            setup: setup(PermissionMode::Auto),
+        };
+        park(&app, whose, live);
+        app.store.refuse_replies();
+        script.says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
+        until(|| !script.open()).await;
+        until(|| app.work().agents == 0).await;
+        let agents = crate::features::agents::list(&app, tip).unwrap();
+        assert_eq!(agents[0].status, AgentStatus::Stopped);
+        assert_eq!(app.work().turns, 0);
     }
 
     #[tokio::test(start_paused = true)]
