@@ -101,6 +101,7 @@ the probe went on with mode and model changes.
 |---|---|---|
 | `interrupt_text` | 0.006334 (0.005548 the stopped turn) | interrupted while it counted; asked in the next turn for the last number it wrote, it knows |
 | `interrupt_tool` | 0.003880 (0.003115 the stopped turn) | interrupted in a foreground `sleep 47`: the tool fails, the process of the tool is gone, the next turn works |
+| `subagent_forwarded` | 0.006773 | thinking, then a Haiku subagent with `--forward-subagent-text` and nothing interrupted: its task and its answer are whole `user` and `assistant` lines with its `parent_tool_use_id`, no deltas. The turn's own `usage` has 0 five-minute cache tokens, `modelUsage` has 21,489, those of the subagent's message: its cost is in the turn's |
 
 ### CLI 2.1.339 (batch B4, 2026-12-08, Haiku unless named)
 
@@ -164,8 +165,8 @@ Git history note: commits before B4 of `api_error`, `aside_A`, `aside_deny`, `at
   `per_turn_effort_active: true`).
 - The subagent can use the Task tools (it created and completed task #1). Nothing was asked:
   no control_request for the spawn, Glob, Read or the Task tools under `manual`.
-- `parse_line` drops every line with a `parent_tool_use_id`, so the daemon sees only the
-  `Agent` call, its result and the main reply.
+- The subagent's own words are not among its lines without `--forward-subagent-text`
+  (`subagent_forwarded` has it).
 
 **(b) Permission modes** (`mode_auto`, `mode_plan`)
 - `--permission-mode auto`: init `permissionMode: "auto"` (not mapped to `acceptEdits`). A Write
