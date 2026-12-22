@@ -399,6 +399,28 @@ fn an_edit_ask_carries_the_diff_of_every_file() {
         if end.outcome == ToolOutcome::Stopped && end.files.is_empty())));
 }
 
+/// The file would land somewhere the card does not name.
+#[test]
+fn a_move_whose_target_cannot_be_read_cannot_be_allowed() {
+    let can_allow = |target: Value| {
+        let item = json!({ "type": "fileChange", "id": "e", "status": "inProgress", "changes": [
+            { "path": "/a", "kind": { "type": "update", "move_path": target },
+              "diff": "@@ -1 +1 @@\n-a\n+b\n" },
+        ] });
+        let events = feed(
+            &mut Translator::new("t"),
+            &[
+                ("item/started", json!({ "item": item })),
+                ("item/fileChange/requestApproval", json!({ "itemId": "e" })),
+            ],
+        );
+        asks(&events)[0].can_allow
+    };
+    assert!(can_allow(json!(null)));
+    assert!(can_allow(json!("/b")));
+    assert!(!can_allow(json!({ "to": "/b" })));
+}
+
 #[test]
 fn thinking_output_plan_and_retries() {
     let delta =
