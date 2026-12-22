@@ -1067,7 +1067,7 @@ fn a_list_that_does_not_read_keeps_what_is_shown_and_is_asked_once_more() {
     let mut m = model();
     let list = Call::NodeList { project_id: 1 };
     let again = m.on_response(&list, Ok(json!([{"id": "?"}])));
-    assert_eq!(again, [list.clone()]);
+    assert_eq!(again, std::slice::from_ref(&list));
     assert_eq!(m.nodes.len(), 4);
     assert!(m.status_is_error());
     let refused = Err(rpc(ErrorCode::Internal));
