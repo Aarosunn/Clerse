@@ -804,7 +804,7 @@ impl Workbench {
             return;
         };
         self.with_live(window, cx, |l| {
-            let calls = l.model.answer_folder(choice);
+            let calls = l.model.answer_folder(choice, l.now_ms());
             l.send_all(calls);
         });
     }

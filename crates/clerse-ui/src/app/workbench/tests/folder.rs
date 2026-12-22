@@ -33,7 +33,16 @@ fn asked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext)
     });
     draw(cx);
     draw(cx);
+    let early = cx.debug_bounds("folder-yes-1").expect("the card").center();
+    cx.simulate_click(early, Default::default());
+    assert_eq!(sent(&wb, cx), [], "nobody can have read it yet");
+    read_it(cx);
     (wb, cx)
+}
+
+fn read_it(cx: &mut VisualTestContext) {
+    let time = std::time::Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
+    cx.executor().advance_clock(time);
 }
 
 fn click(cx: &mut VisualTestContext, sel: &'static str) {
@@ -105,6 +114,7 @@ fn an_agent_that_waits_for_the_folder_shows_the_card_where_it_was_started(cx: &m
     assert_eq!(sent(&wb, cx), [], "read once");
     assert!(cx.debug_bounds("folder-no-1").is_some());
     assert_eq!(cx.debug_bounds("folder-later-1"), None);
+    read_it(cx);
     click(cx, "folder-yes-1");
     let yes = Call::FolderAnswer {
         project_id: 1,
