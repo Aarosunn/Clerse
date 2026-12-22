@@ -9,6 +9,13 @@ use std::time::Duration;
 thread_local! {
     /// What the desktop last said. The UI thread's own, so it never changes inside a frame.
     static DESKTOP: Cell<bool> = const { Cell::new(false) };
+    static FORCED_ON: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Motion plays on this thread whatever `CLERSE_NO_MOTION` says, for tests of what only motion does.
+#[doc(hidden)]
+pub fn force_on() {
+    FORCED_ON.set(true);
 }
 
 /// The desktop asks for less motion, or no longer does. It can say so at any moment, so what plays
@@ -21,7 +28,8 @@ pub fn desktop_asks(less: bool) {
 /// Nothing should move.
 pub fn disabled() -> bool {
     static ENV: OnceLock<bool> = OnceLock::new();
-    *ENV.get_or_init(|| std::env::var("CLERSE_NO_MOTION").is_ok_and(|v| v == "1")) || DESKTOP.get()
+    let env = *ENV.get_or_init(|| std::env::var("CLERSE_NO_MOTION").is_ok_and(|v| v == "1"));
+    env && !FORCED_ON.get() || DESKTOP.get()
 }
 
 /// `ms` as a duration, or zero when motion is off.

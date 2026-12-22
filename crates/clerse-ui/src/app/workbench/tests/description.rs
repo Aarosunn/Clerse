@@ -114,7 +114,8 @@ fn the_field_holds_200_characters_and_unchanged_text_sends_nothing(cx: &mut Test
     let (wb, cx) = open_about(cx);
     describe(&wb, cx, "a");
     click_on(cx, "about-text");
-    cx.simulate_input(&"a".repeat(230));
+    paste(cx, &"a".repeat(195));
+    cx.simulate_input(&"a".repeat(10));
     cx.simulate_keystrokes("enter");
     assert_eq!(sent(&wb, cx), vec![update(&"a".repeat(200))]);
     turn_ends(&wb, cx, described(&"a".repeat(200), Author::Owner));
@@ -276,15 +277,16 @@ fn a_tall_field_stops_growing_and_scrolls(cx: &mut TestAppContext) {
     describe(&wb, cx, "first");
     click_on(cx, "about-text");
     let lines = |cx: &mut VisualTestContext, n: usize| {
-        for _ in 0..n {
-            cx.simulate_input("line");
-            cx.simulate_keystrokes("shift-enter");
-        }
+        paste(cx, &"line\n".repeat(n - 1));
+        cx.simulate_input("line");
+        cx.simulate_keystrokes("shift-enter");
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
         cx.debug_bounds("about-form").expect("the form").size.height
     };
-    let tall = lines(cx, 12);
+    let short = lines(cx, 2);
+    let tall = lines(cx, 10);
+    assert!(tall > short, "it grew: {short} to {tall}");
     let taller = lines(cx, 12);
     assert!(editing(&wb, cx));
     assert_eq!(taller, tall, "capped: more lines scroll inside the field");

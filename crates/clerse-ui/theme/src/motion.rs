@@ -42,7 +42,7 @@ mod tween;
 
 pub use curves::*;
 pub use old::*;
-pub use reduced::{desktop_asks, disabled, dur, follow_desktop};
+pub use reduced::{desktop_asks, disabled, dur, follow_desktop, force_on};
 pub use table::*;
 pub use tween::{Mix, Tween};
 
