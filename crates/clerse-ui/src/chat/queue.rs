@@ -3,40 +3,50 @@
 
 use std::collections::HashMap;
 
-use clerse_protocol::{NodeId, NodeStatus};
+use clerse_protocol::{NodeId, NodeStatus, ProjectId};
 
 use crate::canvas::scene::WinId;
 
 #[derive(Default)]
 pub struct Queue {
-    /// Per window: the streaming reply being waited on, and the held paragraphs, oldest first.
-    held: HashMap<WinId, (NodeId, Vec<String>)>,
+    held: HashMap<WinId, Held>,
+}
+
+/// What one window holds.
+struct Held {
+    project: ProjectId,
+    /// The streaming reply being waited on.
+    node: NodeId,
+    /// Oldest first.
+    paragraphs: Vec<String>,
 }
 
 impl Queue {
-    /// Hold `text` for `win` until `node` (its running reply) ends. Later sends add a paragraph.
-    pub fn hold(&mut self, win: WinId, node: NodeId, text: &str) {
-        self.held
-            .entry(win)
-            .or_insert((node, vec![]))
-            .1
-            .push(text.trim().to_string());
+    /// Hold `text` for `win` until `node` (its running reply, in `project`) ends. Later sends add a
+    /// paragraph.
+    pub fn hold(&mut self, win: WinId, project: ProjectId, node: NodeId, text: &str) {
+        let held = self.held.entry(win).or_insert(Held {
+            project,
+            node,
+            paragraphs: vec![],
+        });
+        held.paragraphs.push(text.trim().to_string());
     }
 
     pub fn paragraphs(&self, win: WinId) -> &[String] {
-        self.held.get(&win).map_or(&[], |h| &h.1)
+        self.held.get(&win).map_or(&[], |h| &h.paragraphs)
     }
 
     /// Take everything held for `win` as one text (paragraphs split by a blank line).
     pub fn take(&mut self, win: WinId) -> Option<String> {
-        self.held.remove(&win).map(|h| h.1.join("\n\n"))
+        self.held.remove(&win).map(|h| h.paragraphs.join("\n\n"))
     }
 
     /// Pop the most recently queued paragraph for `win` (M70: Up in an empty box edits the last queued).
     pub fn pop_last(&mut self, win: WinId) -> Option<String> {
         let h = self.held.get_mut(&win)?;
-        let last = h.1.pop()?;
-        if h.1.is_empty() {
+        let last = h.paragraphs.pop()?;
+        if h.paragraphs.is_empty() {
             self.held.remove(&win);
         }
         Some(last)
@@ -45,10 +55,10 @@ impl Queue {
     /// Remove the held paragraph `i` (the tray's x on a line); the last one empties the window.
     pub fn remove(&mut self, win: WinId, i: usize) {
         if let Some(h) = self.held.get_mut(&win) {
-            if i < h.1.len() {
-                h.1.remove(i);
+            if i < h.paragraphs.len() {
+                h.paragraphs.remove(i);
             }
-            if h.1.is_empty() {
+            if h.paragraphs.is_empty() {
                 self.held.remove(&win);
             }
         }
@@ -56,18 +66,23 @@ impl Queue {
 
     /// Windows whose awaited reply is no longer streaming: `(win, node, text, done)`, taken out
     /// of the queue. `done` is true only for a reply that finished normally (not stopped, not
-    /// failed, not gone).
+    /// failed, not gone). A reply `status` does not know is gone only if `known` says that its
+    /// workspace is loaded; else nothing is known of it, and its text waits.
     pub fn ended(
         &mut self,
         status: impl Fn(NodeId) -> Option<NodeStatus>,
+        known: impl Fn(ProjectId) -> bool,
     ) -> Vec<(WinId, NodeId, String, bool)> {
         let wins: Vec<WinId> = (self.held.iter())
-            .filter(|(_, (n, _))| status(*n) != Some(NodeStatus::Streaming))
+            .filter(|(_, h)| match status(h.node) {
+                Some(s) => s != NodeStatus::Streaming,
+                None => known(h.project),
+            })
             .map(|(w, _)| *w)
             .collect();
         wins.into_iter()
             .filter_map(|w| {
-                let node = self.held[&w].0;
+                let node = self.held[&w].node;
                 let done = status(node) == Some(NodeStatus::Done);
                 self.take(w).map(|t| (w, node, t, done))
             })
@@ -82,8 +97,8 @@ mod tests {
     #[test]
     fn sends_append_as_paragraphs_and_take_joins_them() {
         let mut q = Queue::default();
-        q.hold(1, 7, " first ");
-        q.hold(1, 7, "second");
+        q.hold(1, 1, 7, " first ");
+        q.hold(1, 1, 7, "second");
         assert_eq!(q.paragraphs(1), ["first", "second"]);
         assert_eq!(q.take(1).as_deref(), Some("first\n\nsecond"));
         assert!(q.paragraphs(1).is_empty());
@@ -92,8 +107,8 @@ mod tests {
     #[test]
     fn remove_drops_one_line_and_the_last_one_empties_the_window() {
         let mut q = Queue::default();
-        q.hold(1, 7, "a");
-        q.hold(1, 7, "b");
+        q.hold(1, 1, 7, "a");
+        q.hold(1, 1, 7, "b");
         q.remove(1, 0);
         assert_eq!(q.paragraphs(1), ["b"]);
         q.remove(1, 0);
@@ -103,8 +118,11 @@ mod tests {
     #[test]
     fn nothing_leaves_while_the_reply_streams() {
         let mut q = Queue::default();
-        q.hold(1, 7, "a");
-        assert!(q.ended(|_| Some(NodeStatus::Streaming)).is_empty());
+        q.hold(1, 1, 7, "a");
+        assert!(
+            q.ended(|_| Some(NodeStatus::Streaming), |_| true)
+                .is_empty()
+        );
         assert_eq!(q.paragraphs(1), ["a"]);
     }
 
@@ -116,24 +134,33 @@ mod tests {
             (None, false),
         ] {
             let mut q = Queue::default();
-            q.hold(1, 7, "a");
-            assert_eq!(q.ended(|_| st), vec![(1, 7, "a".to_string(), done)]);
+            q.hold(1, 1, 7, "a");
+            assert_eq!(
+                q.ended(|_| st, |_| true),
+                vec![(1, 7, "a".to_string(), done)]
+            );
             assert!(q.paragraphs(1).is_empty());
         }
     }
 
     #[test]
+    fn a_reply_of_a_workspace_that_is_not_loaded_is_waited_for() {
+        let mut q = Queue::default();
+        q.hold(1, 1, 7, "a");
+        assert!(q.ended(|_| None, |project| project == 2).is_empty());
+        assert_eq!(q.paragraphs(1), ["a"]);
+    }
+
+    #[test]
     fn windows_are_independent() {
         let mut q = Queue::default();
-        q.hold(1, 7, "a");
-        q.hold(2, 8, "b");
-        let out = q.ended(|n| {
-            Some(if n == 7 {
-                NodeStatus::Done
-            } else {
-                NodeStatus::Streaming
-            })
-        });
+        q.hold(1, 1, 7, "a");
+        q.hold(2, 1, 8, "b");
+        let status = |n| match n {
+            7 => Some(NodeStatus::Done),
+            _ => Some(NodeStatus::Streaming),
+        };
+        let out = q.ended(status, |_| true);
         assert_eq!(out, vec![(1, 7, "a".to_string(), true)]);
         assert_eq!(q.paragraphs(2), ["b"]);
     }
@@ -141,8 +168,8 @@ mod tests {
     #[test]
     fn pop_last_edits_only_the_last_queued_paragraph() {
         let mut q = Queue::default();
-        q.hold(1, 7, "first");
-        q.hold(1, 7, "second");
+        q.hold(1, 1, 7, "first");
+        q.hold(1, 1, 7, "second");
         assert_eq!(q.pop_last(1).as_deref(), Some("second"));
         assert_eq!(q.paragraphs(1), ["first"]);
         assert_eq!(q.pop_last(1).as_deref(), Some("first"));

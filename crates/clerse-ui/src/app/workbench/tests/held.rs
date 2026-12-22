@@ -430,3 +430,41 @@ fn a_click_keeps_the_keys_where_it_put_them_when_an_event_arrives(cx: &mut TestA
     cx.simulate_input("z");
     assert_eq!(box_text(&wb, cx), "", "the canvas has the keys");
 }
+
+/// REV2 D4: opening another workspace says nothing about the reply a message is held for.
+#[gpui::test]
+fn a_held_message_waits_while_another_workspace_is_open(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    cx.simulate_input("then run the tests");
+    cx.simulate_keystrokes("enter");
+    let open = |cx: &mut VisualTestContext, project_id, nodes: Vec<clerse_protocol::Node>| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| drop(l.model.open_project(project_id)));
+            // The list is still on its way.
+            t.with_live(w, cx, |_| {});
+            t.with_live(w, cx, |l| {
+                let list = Call::NodeList { project_id };
+                let next = l.model.on_response(&list, Ok(json!(nodes)));
+                l.send_all(next);
+            });
+        });
+        draw(cx);
+    };
+    let mut other = node(20, None, Role::User);
+    other.project_id = 2;
+    open(cx, 2, vec![other]);
+    assert_eq!(held(&wb, cx), ["then run the tests"]);
+    sent(&wb, cx);
+    // Its reply ended meanwhile.
+    let there = vec![node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
+    open(cx, 1, there);
+    let calls = sent(&wb, cx);
+    let turns: Vec<_> = (calls.iter())
+        .filter(|c| matches!(c, Call::TurnSend { .. }))
+        .collect();
+    assert!(
+        matches!(&turns[..], [Call::TurnSend { node_id: 2, prompt, .. }] if prompt == "then run the tests"),
+        "{calls:?}"
+    );
+    assert!(held(&wb, cx).is_empty());
+}

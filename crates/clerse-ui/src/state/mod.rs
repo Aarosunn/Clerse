@@ -264,6 +264,8 @@ pub struct Model {
     pub project: Option<ProjectId>,
     /// Current project's nodes in tree preorder; `depth[i]` belongs to `nodes[i]`.
     pub nodes: Vec<Node>,
+    /// The workspace whose nodes those are; `None` until the opened one's list has come.
+    pub nodes_of: Option<ProjectId>,
     pub depth: Vec<usize>,
     pub selected: Option<NodeId>,
     /// The reply the selection just moved to by itself because its turn started (`follow_turn`):
@@ -506,6 +508,7 @@ impl Model {
             collections: vec![],
             project: None,
             nodes: vec![],
+            nodes_of: None,
             depth: vec![],
             selected: None,
             followed: None,

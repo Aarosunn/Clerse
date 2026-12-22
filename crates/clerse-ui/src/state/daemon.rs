@@ -221,7 +221,7 @@ impl Model {
     }
 
     /// Subscribe to and load project `id`.
-    pub(super) fn open_project(&mut self, id: ProjectId) -> Vec<Call> {
+    pub(crate) fn open_project(&mut self, id: ProjectId) -> Vec<Call> {
         if self.project != Some(id) {
             // The status said something about where we were: the workspace we leave (e.g.
             // "redid delete branch"), or there being none yet.
@@ -234,6 +234,7 @@ impl Model {
                 }
             }
             self.nodes.clear();
+            self.nodes_of = None;
             self.asides.clear();
             self.views.clear();
             self.views_made.clear();
@@ -405,6 +406,7 @@ impl Model {
             return vec![];
         }
         self.nodes = nodes;
+        self.nodes_of = Some(project_id);
         self.reorder();
         self.first_mode_moves();
         self.read_agents(project_id);

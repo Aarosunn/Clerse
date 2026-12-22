@@ -22,10 +22,11 @@ impl Workbench {
         let Source::Live(l) = &mut self.source else {
             return;
         };
-        let nodes = &l.model.nodes;
-        let ended = self
-            .queue
-            .ended(|id| nodes.iter().find(|n| n.id == id).map(|n| n.status));
+        let m = &l.model;
+        let ended = self.queue.ended(
+            |id| m.index_of(id).map(|i| m.nodes[i].status),
+            |project| m.nodes_of == Some(project),
+        );
         let mut back = vec![];
         let mut sent_wins = vec![];
         for (win, node, text, done) in ended {
@@ -113,8 +114,10 @@ impl Workbench {
             && let Some(win) = self.composer_win
             && let Some(node) = self.running_reply(win)
         {
-            if !text.trim().is_empty() {
-                self.queue.hold(win, node, &text);
+            if !text.trim().is_empty()
+                && let Some(project) = self.live_ref().and_then(|l| l.model.project)
+            {
+                self.queue.hold(win, project, node, &text);
             }
             if let Some(h) = self.history.get_mut(&self.history_key()) {
                 h.reset();
