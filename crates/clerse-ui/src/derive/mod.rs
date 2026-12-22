@@ -335,6 +335,7 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     ui.image_cache.sweep();
     ui.card_bodies.sweep();
     sweep_parsed();
+    sweep_test_counts();
     d
 }
 
@@ -1141,6 +1142,7 @@ mod parse_cache;
 mod quiet;
 mod shells;
 mod sides;
+mod tested;
 mod tool_rows;
 mod windows;
 pub(crate) use ask::*;
@@ -1160,6 +1162,7 @@ pub use shells::command_line;
 pub(crate) use shells::{run_time, shell_ran, shell_word};
 pub(crate) use sides::agent_text;
 pub use sides::{SideSel, Sides};
+use tested::{sweep_test_counts, test_counts};
 pub(crate) use tool_rows::*;
 pub(crate) use windows::written;
 pub(crate) use windows::*;

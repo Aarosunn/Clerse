@@ -808,7 +808,7 @@ pub struct ToolRow {
     pub verb: String,
     /// Command, path or pattern.
     pub target: String,
-    /// Lines changed by an edit: "+22 −4".
+    /// Lines changed by an edit: "+22 −4"; how a command ended: "exit 1", "12 passed ·".
     pub stat: Option<String>,
     /// How long it ran ("1.2s"): only for a tool this UI saw start and finish.
     pub time: Option<String>,

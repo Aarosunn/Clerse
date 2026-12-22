@@ -119,20 +119,22 @@ fn a_summary_lines_counts_stand_after_its_words(cx: &mut gpui::TestAppContext) {
 /// UX page `.trow .tm`: a narrow line cuts the path, never the counts at its end.
 #[gpui::test]
 fn a_narrow_line_keeps_its_counts(cx: &mut gpui::TestAppContext) {
-    let texts = [
-        "Write",
-        "/tmp/some/deeper/folder/probe.txt",
-        "",
-        "+12 \u{2212}3",
-    ];
-    let mut width = |w: f32| {
-        let (_, cx) = cx.add_window_view(|_, _| Line(texts, w));
-        cx.run_until_parked();
-        cx.debug_bounds("tool-note").unwrap().size.width
-    };
-    let whole = width(900.);
-    assert!(whole > px(40.));
-    assert_eq!(width(300.), whole);
+    let path = "/tmp/some/deeper/folder/probe.txt";
+    let command = "cargo test -p clerse-daemon permissions";
+    for (lead, target, note, narrow) in [
+        ("Write", path, "+12 \u{2212}3", 300.),
+        // The line has 150 px of "also edited" as well.
+        ("$", command, "2 failed, 10 passed \u{b7}  12.3s", 460.),
+    ] {
+        let mut width = |w: f32| {
+            let (_, cx) = cx.add_window_view(|_, _| Line([lead, target, "", note], w));
+            cx.run_until_parked();
+            cx.debug_bounds("tool-note").unwrap().size.width
+        };
+        let whole = width(900.);
+        assert!(whole > px(40.));
+        assert_eq!(width(narrow), whole, "{note}");
+    }
 }
 
 /// W verify4 12: in a narrow window the long status text gives way first; the path keeps its
