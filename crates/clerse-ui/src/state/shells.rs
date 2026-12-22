@@ -29,16 +29,13 @@ impl Model {
         self.shells.of(root)
     }
 
-    /// The shells reply `node` started, of those of its chat. The chat is looked up only when there
-    /// are any: this is asked for every reply on each refresh.
-    pub fn shells_of_reply(&self, node: NodeId) -> Vec<&Shell> {
-        let its = |s: &&Shell| s.parent_node_id == node;
-        if !self.shells.all().any(|s| its(&s)) {
-            return vec![];
+    /// The shells of the open project by the reply that started them, oldest first.
+    pub fn shells_by_reply(&self) -> HashMap<NodeId, Vec<&Shell>> {
+        let mut by: HashMap<NodeId, Vec<&Shell>> = HashMap::new();
+        for s in self.shells.all() {
+            by.entry(s.parent_node_id).or_default().push(s);
         }
-        let root = self.root_of(node);
-        let of = root.map_or(&[][..], |r| self.shells_of(r));
-        of.iter().filter(its).collect()
+        by
     }
 
     pub fn shell(&self, id: ShellId) -> Option<&Shell> {

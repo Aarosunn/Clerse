@@ -861,12 +861,12 @@ impl Model {
     }
 
     /// The chats on the canvas: those without `off_canvas`, oldest first. A retried first message
-    /// is a root of the same chat, not another one ([`chat_root`]).
+    /// is a root of the same chat, not another one ([`Self::root_of`]).
     pub fn chat_roots(&self) -> Vec<&Node> {
         self.nodes
             .iter()
             .filter(|n| n.is_chat() && !n.content.off_canvas)
-            .filter(|n| chat_root(&self.nodes, n.id) == Some(n.id))
+            .filter(|n| self.root_of(n.id) == Some(n.id))
             .collect()
     }
 
@@ -909,7 +909,7 @@ impl Model {
     /// nodes: preorder puts them right after that root, until the next depth-0 node.
     pub fn chat_newest(&self, root: NodeId) -> Option<NodeId> {
         let roots = (self.nodes.iter().enumerate())
-            .filter(|(_, n)| n.parent_id.is_none() && chat_root(&self.nodes, n.id) == Some(root));
+            .filter(|(_, n)| n.parent_id.is_none() && self.root_of(n.id) == Some(root));
         roots
             .flat_map(|(start, _)| {
                 self.nodes[start..]
@@ -1025,9 +1025,24 @@ impl Model {
         }
     }
 
-    /// The root of the chat `id` belongs to (see [`chat_root`]).
+    /// The chat (root node) `id` belongs to, up from message to message ([`Node::toward_chat`]). That
+    /// is the chat's window id in `derive` and the root the daemon keys a chat's commands and
+    /// subagents by. `None` when `id` (or a parent) is not loaded; a root whose first attempt or
+    /// message beside it is not loaded stands for its chat.
     pub(crate) fn root_of(&self, id: NodeId) -> Option<NodeId> {
-        chat_root(&self.nodes, id)
+        let nodes = &self.nodes;
+        let mut at = self.index_of(id)?;
+        while let Some(up) = nodes[at].toward_chat() {
+            // Nearly always just before it (preorder): looked for from there, a long chat is walked
+            // in one pass, not one per message.
+            let before = nodes[..at].iter().rposition(|n| n.id == up);
+            at = match before.or_else(|| self.index_of(up)) {
+                Some(up) => up,
+                None if nodes[at].parent_id.is_none() => break,
+                None => return None,
+            };
+        }
+        Some(nodes[at].id)
     }
 
     /// `E`: edit the selected chat's description in the composer (one line; Enter saves, Esc
@@ -1048,24 +1063,4 @@ impl Model {
         self.desc_armed = Some(root);
         self.status = "description: Enter saves, Esc cancels".into();
     }
-}
-
-/// The chat (root node) `id` belongs to, up from message to message ([`Node::toward_chat`]). That
-/// is the chat's window id in `derive` and the root the daemon keys a chat's commands and
-/// subagents by. `None` when `id` (or a parent) is not loaded; a root whose first attempt or
-/// message beside it is not loaded stands for its chat.
-pub(crate) fn chat_root(nodes: &[Node], id: NodeId) -> Option<NodeId> {
-    let mut at = nodes.iter().position(|n| n.id == id)?;
-    while let Some(up) = nodes[at].toward_chat() {
-        // Nearly always just before it (preorder): looked for from there, a long chat is walked in
-        // one pass, not one per message.
-        let is_up = |n: &Node| n.id == up;
-        let before = nodes[..at].iter().rposition(is_up);
-        at = match before.or_else(|| nodes.iter().position(is_up)) {
-            Some(up) => up,
-            None if nodes[at].parent_id.is_none() => break,
-            None => return None,
-        };
-    }
-    Some(nodes[at].id)
 }
