@@ -302,6 +302,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 16:20: main `919a5b2b`: FIXA2 and FIXA3 (permission card) in, 2784 tests. `e2e.sh shells` failed once after FIXA3: a tooltip under the resting pointer covered the line the test reads (test fixed with `park`, 3 of 3). Real runs on claude2, all in `.runs/tmp/REAL-1612/`: folder card with NO and YES as designed; a hook written during a reply is held (control without our settings: it ran); context by resume ok on every line; a command moved to the background recorded; an inner agent's request carries its own id and is heard after the main result. Unproven: plugins among the skills (folder not trusted). At work: RESUME (L4, a6e075679505140cb), FIXB1 (L11, acda0121985c8e88b), D3b, H2, S2b, V6, on claude2 D4b and P11c (resumed 16:12).
 
+- 16:26: **known fault on main since 022178e7 (15:59): a click on a kept element (composer's button row) can get lost if the page draws between press and release.** S2b fixes it alone on `v020-S2b-click`, merge at once; not in the 21:00 trial build without it. Then S2b's canvas step (668a9c76: tiles-20 layouts 9542 -> 5064) and the tab. D3b goes on with step 2 (picker, pill); xhigh review of it runs (a6ff58bb4c4aa8ded -> `.runs/tmp/REV2/G.md`): must-fix findings before its merge. Real check 27 passes. Asked the owner: may `agy` be named in the CLAUDE.md hard rules.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
