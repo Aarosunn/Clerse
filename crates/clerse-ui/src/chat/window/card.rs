@@ -182,8 +182,10 @@ impl ThreadWindow {
                             .overflow_scroll()
                             .track_scroll(&self.scroll)
                             // A row, so the column inside takes its own width (a block parent
-                            // would stretch it to the card's).
+                            // would stretch it to the card's), and its own height: stretched to
+                            // the card's, it could not be scrolled down.
                             .flex()
+                            .items_start()
                             .child(
                                 // As wide as its longest line, at least as wide as the card
                                 // (rows stretch to this, so the scroll range is the line's).

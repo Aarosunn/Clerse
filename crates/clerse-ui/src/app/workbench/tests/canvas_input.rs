@@ -191,6 +191,9 @@ fn a_file_view_wider_than_its_card_scrolls_sideways(cx: &mut TestAppContext) {
         "a plain wheel leaves the sideways place"
     );
     assert!(offset(cx).y < px(0.), "it scrolls down");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(offset(cx).y, px(-30.), "and stays there in the next frame");
 }
 
 #[gpui::test]
