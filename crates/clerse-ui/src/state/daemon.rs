@@ -45,8 +45,8 @@ impl Model {
 
     /// There is no daemon to work with, told again at each try.
     pub fn on_unreachable(&mut self, mut no: NoDaemon) {
-        if let NoDaemon::Old { restarting, .. } = &mut no {
-            *restarting = self.restart_daemon; // pressed while this try was under way
+        if self.restart_daemon {
+            no.press(); // while this try was under way
         }
         let why = no.why();
         if self.status != why {
@@ -73,6 +73,8 @@ impl Model {
         self.commands_asked.clear();
         // And their agents.
         self.agents.forget_asked();
+        self.shells.forget_asked();
+        self.shell_ask = None;
         self.agent_chats.forget_asked();
         // The Hub's adds in flight died with the socket too, and so did any undo or redo step
         // no connection drained (`on_lost` gives up the drained ones first).
@@ -183,6 +185,8 @@ impl Model {
                     self.restore_prompt(&p);
                 }
             }
+            // Asked again once the daemon is back.
+            Call::AttachmentGet { id } => self.fetched.push((*id, Fetched::Lost)),
             // The Hub's New that never got an answer: nothing to wait for.
             Call::ProjectAdd { .. } => {
                 menu_live::add_answered(&mut self.menu, call);
@@ -230,6 +234,8 @@ impl Model {
             self.followed = None;
             // Its chats' subagents are read again on return (events stopped meanwhile).
             self.agents.clear();
+            self.shells.clear();
+            self.shell_ask = None;
             self.agent_chats = Default::default();
             // So are their modes: `chat_mode_updated` only comes for the subscribed project.
             self.modes_asked.clear();
@@ -325,9 +331,23 @@ impl Model {
             {
                 return vec![];
             }
+            // What is shown of it stays; it is not asked for again.
+            Err(_) if matches!(call, Call::ShellOutput { .. }) => {
+                if let Call::ShellOutput { shell_id, .. } = call {
+                    self.shells.output_answer(*shell_id, None);
+                }
+                return vec![];
+            }
             Err(e) if matches!(call, Call::ChatDescribe { .. }) => {
                 if let Call::ChatDescribe { node_id } = call {
                     self.describe_refused(*node_id, &e);
+                }
+                return vec![];
+            }
+            // The message keeps the file's name.
+            Err(_) if matches!(call, Call::AttachmentGet { .. }) => {
+                if let Call::AttachmentGet { id } = call {
+                    self.fetched.push((*id, Fetched::Refused));
                 }
                 return vec![];
             }
@@ -402,6 +422,12 @@ impl Model {
                         vec![]
                     }
                 }
+            }
+            Call::AttachmentGet { id } => {
+                let got = parse::<clerse_protocol::Attachment>(value)
+                    .map_or(Fetched::Refused, |a| Fetched::Data(a.data));
+                self.fetched.push((*id, got));
+                vec![]
             }
             // `d d`'s answer: the workspaces the daemon moved to the Inbox (PROTOCOL.md). The
             // undo restores exactly those (the reducer's were this client's view), and the toast
@@ -508,7 +534,7 @@ impl Model {
             Call::AsideAsk { .. } => {
                 if let Some(a) = parse::<Aside>(value) {
                     self.upsert_aside(a);
-                    self.status = "side question asked".into();
+                    self.status.clear();
                 }
                 vec![]
             }
@@ -531,7 +557,7 @@ impl Model {
                 {
                     if let Some(id) = a.branch_node_id {
                         self.select(Some(id));
-                        self.status = "btw turned into a branch".into();
+                        self.status.clear();
                     }
                     self.upsert_aside(a);
                 }
@@ -617,7 +643,6 @@ impl Model {
                     return vec![]; // the workspace changed meanwhile
                 }
                 let id = node.id;
-                let is_branch = node.is_branch();
                 let beside = message_id.and_then(|m| self.index_of(m));
                 let text = beside.map(|i| self.nodes[i].content.text.clone());
                 self.upsert(node);
@@ -637,9 +662,7 @@ impl Model {
                     self.scope_status(id);
                 } else {
                     self.focus_composer_over_card();
-                    let what = if is_branch { "branch" } else { "chat" };
-                    self.status = format!("new {what} #{id} — type a prompt, Enter sends");
-                    self.scope_status(id);
+                    self.status.clear();
                 }
                 calls
             }
@@ -721,6 +744,22 @@ impl Model {
                 if let Some(list) = parse::<Vec<clerse_protocol::Agent>>(value) {
                     self.agents.replace(*node_id, list);
                 }
+                vec![]
+            }
+            Call::ShellList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
+                if let Some(list) = parse(value) {
+                    self.shells.replace(*node_id, list);
+                }
+                vec![]
+            }
+            Call::ShellOutput { shell_id, .. } => {
+                match self.shells.output_answer(*shell_id, parse(value)) {
+                    true => self.shells_read(&[*shell_id]),
+                    false => vec![],
+                }
+            }
+            Call::ShellRunning {} => {
+                self.running_shells = parse(value).unwrap_or_default();
                 vec![]
             }
             Call::AgentNodes { agent_id } => {
@@ -947,11 +986,11 @@ impl Model {
                 if outcome == Some(PermissionOutcome::TimedOut) {
                     crate::hub::live::timed_out(&mut self.menu, &req, self.home.as_deref());
                 }
+                // The tool's line shows the answer; only a reason has nowhere else to stand.
                 let verdict = if allowed { "allowed" } else { "denied" };
-                self.status = if reason.is_empty() {
-                    format!("{} {verdict}", req.tool_name)
-                } else {
-                    format!("{} {verdict}: {reason}", req.tool_name)
+                self.status = match reason.is_empty() {
+                    true => String::new(),
+                    false => format!("{} {verdict}: {reason}", req.tool_name),
                 };
             }
             Event::Result {
@@ -982,13 +1021,10 @@ impl Model {
                     } else {
                         format!("turn failed: {why}")
                     });
+                    self.scope_status(node_id);
                 } else {
-                    self.status = match cost_usd {
-                        Some(c) => format!("turn done · ${c:.4}"),
-                        None => "turn done".into(),
-                    };
+                    self.status.clear();
                 }
-                self.scope_status(node_id);
             }
             // The breakdown is fetched by the view layer (`chat/live.rs`) with `context.usage`.
             Event::ContextUsage { .. } => {}
@@ -1049,8 +1085,14 @@ impl Model {
                     self.agents.update(agent);
                 }
             }
-            // Nothing shows background shells yet.
-            Event::ShellUpdated { .. } => {}
+            Event::ShellUpdated { shell } => {
+                if shell.status != clerse_protocol::ShellStatus::Running {
+                    self.running_shells.retain(|s| s.id != shell.id);
+                }
+                if self.nodes.iter().any(|n| n.id == shell.chat_id) {
+                    self.shells.update(shell);
+                }
+            }
             // Both name a window head, which is its own window's head.
             Event::ChatModeUpdated { node_id, mode } => {
                 self.remember_window(node_id, node_id);
@@ -1079,7 +1121,7 @@ impl Model {
                     n.content.end = reason.or(n.content.end);
                 }
                 if reason == Some(EndReason::Cancelled) {
-                    self.status = "turn cancelled".into();
+                    self.status.clear(); // the reply says "stopped"
                 } else {
                     self.set_error(message);
                 }

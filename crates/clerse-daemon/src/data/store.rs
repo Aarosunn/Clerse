@@ -2,8 +2,8 @@
 //! always-allowed tools.
 
 use clerse_protocol::{
-    AccountId, Aside, AsideId, Attachment, AttachmentId, AttachmentInput, AttachmentRef,
-    CollectionId, FIRST_ACCOUNT, ItemState, Node, NodeContent, NodeId, NodeStatus,
+    AccountId, Agent, AgentId, Aside, AsideId, Attachment, AttachmentId, AttachmentInput,
+    AttachmentRef, CollectionId, FIRST_ACCOUNT, ItemState, Node, NodeContent, NodeId, NodeStatus,
     PermissionOutcome, PlanTask, Project, ProjectId, ProjectPatch, Role, Thinking, ToolCall, View,
     ViewId, ViewItem, ViewState,
 };
@@ -22,9 +22,11 @@ mod backup;
 mod clear;
 mod collections;
 mod cost;
+mod shells;
 pub use accounts::AccountRow;
 pub use clear::ReplacedSession;
 pub use collections::{Outcome, Refusal};
+pub use shells::ShellEnd;
 
 /// Applied in order; `PRAGMA user_version` records how many have run. Append only once released.
 const MIGRATIONS: &[&str] = &[include_str!("../../migrations/0001_v0.2.0.sql")];
@@ -80,18 +82,35 @@ pub type DbResult<T> = rusqlite::Result<T>;
 // log scan) would stall the tokio worker; upgrade to a pool + spawn_blocking if that ever shows up.
 pub struct Store {
     conn: Mutex<Connection>,
-    /// Text of streaming nodes newer than their row (deltas since the last save; backend item
-    /// 11). Node reads overlay it, `save_node` drops it. Only touched while `conn` is held by
+    /// What of a node is newer than its row: the text of a streaming one (deltas since the last
+    /// save; backend item 11), all of one whose save failed. Node reads overlay it, `save_node`
+    /// drops it. Only touched while `conn` is held by
     /// readers and `save_node`, so a read never sees a row older than a dropped entry.
     live_text: Mutex<HashMap<NodeId, LiveText>>,
+    late: Mutex<Late>,
 }
 
-/// What came since a streaming node's last save: each part whole, not only the new piece.
+/// Btws and agents whose last save failed, as they should have been: reads give these, and the next
+/// save that works writes them. Touched like `live_text`: while `conn` is held.
+#[derive(Default)]
+struct Late {
+    asides: HashMap<AsideId, Aside>,
+    agents: HashMap<AgentId, Agent>,
+}
+
+/// What came since a node's last save: each part whole, not only the new piece.
 #[derive(Default)]
 struct LiveText {
+    unsaved: Option<Unsaved>,
     text: Option<String>,
     /// The open stretch of thinking, and its index in `NodeContent::thinking`.
     thinking: Option<(usize, Thinking)>,
+}
+
+/// A node as it should have been saved (the disk is full, say), and why it was not, for the user.
+struct Unsaved {
+    node: Node,
+    why: String,
 }
 
 pub fn now_ms() -> i64 {
@@ -111,20 +130,23 @@ impl Store {
         // A refused file keeps its bytes: closing it must not write a leftover `-wal` into it.
         conn.set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
         refuse_foreign(&conn, path)?;
-        let version = refuse_newer(&conn, migrations.len())?;
+        let version = refuse_newer(&conn, path, migrations.len())?;
         conn.set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         // WAL lets a second reader (sqlite3 CLI while debugging) look while the daemon writes.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?; // safe with WAL
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         if (1..migrations.len()).contains(&version) {
+            crate::log::tell_starter("Copying your canvases before an upgrade");
             backup::before_migration(&conn, path, version)?;
+            crate::log::tell_starter("Upgrading your canvases");
         }
         migrate(&conn, migrations)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         Ok(Store {
             conn: Mutex::new(conn),
             live_text: Mutex::default(),
+            late: Mutex::default(),
         })
     }
 
@@ -135,6 +157,27 @@ impl Store {
 
     fn live(&self) -> MutexGuard<'_, HashMap<NodeId, LiveText>> {
         self.live_text.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn late(&self) -> MutexGuard<'_, Late> {
+        self.late.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A save worked: write what could not be written before. Call with `conn` held as `db`.
+    fn save_late(&self, db: &Connection) {
+        self.live().retain(|_, l| match l {
+            // Not one that goes on since: its own next save has more.
+            LiveText {
+                unsaved: Some(u),
+                text: None,
+                thinking: None,
+            } => save_node_on(db, &u.node).is_err(),
+            _ => true,
+        });
+        let mut late = self.late();
+        late.asides.retain(|_, a| save_aside_on(db, a).is_err());
+        late.agents
+            .retain(|_, a| agents::write_late(db, a).is_err());
     }
 
     /// `delta` was added to streaming node `id`, whose text is now `whole`: kept in memory until
@@ -156,20 +199,55 @@ impl Store {
         }
     }
 
-    /// Clean shutdown: write every in-memory text into its row.
+    /// Clean shutdown: write everything in memory into its row. The first error, after trying all.
     pub fn flush_live_text(&self) -> DbResult<()> {
         let ids: Vec<NodeId> = self.live().keys().copied().collect();
+        let mut done = Ok(());
         for id in ids {
-            if let Some(n) = self.get_node(id)? {
-                self.save_node(&n)?;
-            }
+            let saved = (self.get_node(id)).and_then(|n| n.map_or(Ok(()), |n| self.save_node(&n)));
+            done = done.and(saved);
         }
-        Ok(())
+        let db = self.db();
+        let late = self.late();
+        for a in late.asides.values() {
+            done = done.and(save_aside_on(&db, a));
+        }
+        for a in late.agents.values() {
+            done = done.and(agents::write_late(&db, a));
+        }
+        done
     }
 
-    /// `n` with its in-memory text, if newer than the row. Call with `conn` held.
+    /// Why node `id` could not be saved, for the user; `None`: it was. Until it is, reads give the
+    /// node as it should have been.
+    pub fn unsaved(&self, id: NodeId) -> Option<String> {
+        Some(self.live().get(&id)?.unsaved.as_ref()?.why.clone())
+    }
+
+    /// `e`, which kept an answer from being saved, in words for the user.
+    pub fn why_unsaved(&self, e: &rusqlite::Error) -> String {
+        why_unsaved(&self.db(), e)
+    }
+
+    /// The disk has no room for a row that grows, or has again.
+    #[cfg(test)]
+    pub(crate) fn fill_disk(&self, full: bool) {
+        // SQLite takes the size the file has for a limit below that.
+        let pages = if full { 1 } else { 1 << 30 };
+        let set = format!("PRAGMA max_page_count = {pages}");
+        self.db().query_row(&set, [], |_| Ok(())).unwrap();
+    }
+
+    /// `n` with what is in memory of it, if newer than the row. Call with `conn` held.
     fn overlay(&self, mut n: Node) -> Node {
         if let Some(live) = self.live().get(&n.id) {
+            if let Some(Unsaved { node, .. }) = &live.unsaved {
+                // What `save_node` writes.
+                n.status = node.status;
+                n.content.clone_from(&node.content);
+                n.claude_session_id.clone_from(&node.claude_session_id);
+                n.account_id = node.account_id;
+            }
             if let Some(t) = &live.text {
                 n.content.text.clone_from(t);
             }
@@ -304,71 +382,38 @@ impl Store {
         parent_id: Option<NodeId>,
         role: Role,
         status: NodeStatus,
-        mut content: NodeContent,
+        content: NodeContent,
     ) -> DbResult<Node> {
-        let now = now_ms();
         let mut db = self.db();
-        let db = db.transaction()?;
-        let account_id = match (account, parent_id) {
-            (Some(a), _) => a,
-            (None, Some(p)) => account_of(&db, p)?,
-            (None, None) => FIRST_ACCOUNT,
-        };
-        if let Some(of) = content.resend_of {
-            let first = attempts::first_attempt(&db, of)?;
-            attempts::replace_all(&db, first)?;
-            content.resend_of = Some(first);
-        }
-        if let (None, Some(beside)) = (
-            content.agent_id,
-            parent_id.or(content.resend_of).or(content.branch_of),
-        ) {
-            content.agent_id = db
-                .query_row("SELECT agent_id FROM nodes WHERE id = ?1", [beside], |r| {
-                    r.get(0)
-                })
-                .optional()?
-                .flatten();
-        }
-        db.execute(
-            "INSERT INTO nodes (project_id, parent_id, role, status, content_json, created_at, updated_at, session_epoch, account_id, resend_of, agent_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                project_id,
-                parent_id,
-                enum_str(&role),
-                enum_str(&status),
-                to_json(&content),
-                now,
-                content.session_epoch as i64,
-                account_id,
-                content.resend_of,
-                content.agent_id
-            ],
-        )?;
-        let id = db.last_insert_rowid();
-        db.commit()?;
-        Ok(Node {
-            id,
-            project_id,
-            parent_id,
-            role,
-            status,
-            content,
-            account_id,
-            claude_session_id: None,
-            x: 0.0,
-            y: 0.0,
-            created_at: now,
-        })
+        let tx = db.transaction()?;
+        let node = insert_node_on(&tx, account, project_id, parent_id, role, status, content)?;
+        tx.commit()?;
+        Ok(node)
     }
 
-    /// Writes the mutable fields (status, content, account, session id) of `node`.
+    /// Writes the mutable fields (status, content, account, session id) of `node`. If that fails it
+    /// is kept in memory ([`Self::unsaved`]) and written with the next save that works.
     pub fn save_node(&self, node: &Node) -> DbResult<()> {
         let db = self.db();
-        save_node_on(&db, node)?;
-        self.live().remove(&node.id);
-        Ok(())
+        let saved = save_node_on(&db, node);
+        match &saved {
+            Ok(()) => {
+                self.live().remove(&node.id);
+                self.save_late(&db);
+            }
+            Err(e) => {
+                let unsaved = Some(Unsaved {
+                    node: node.clone(),
+                    why: why_unsaved(&db, e),
+                });
+                let whole = LiveText {
+                    unsaved,
+                    ..Default::default()
+                };
+                self.live().insert(node.id, whole);
+            }
+        }
+        saved
     }
 
     /// Read, change and write node `id` under ONE hold of the store lock, so two writers (the
@@ -409,12 +454,14 @@ impl Store {
         else {
             return Ok(None);
         };
+        node = self.overlay(node);
         let before = node.clone();
         if let Err(e) = f(&mut node) {
             return Ok(Some(Err(e)));
         }
         if before != node {
             save_node_on(&db, &node)?;
+            self.live().remove(&id);
         }
         Ok(Some(Ok(node)))
     }
@@ -561,13 +608,21 @@ impl Store {
     /// When the project's oldest `streaming` node outside deleted branches was made (what
     /// `project_activity` carries), or None when none streams.
     pub fn running_since(&self, project_id: ProjectId) -> DbResult<Option<i64>> {
-        self.db().query_row(
+        let db = self.db();
+        // Those that ended while they could not be saved.
+        let over: Vec<NodeId> = (self.live().values())
+            .filter_map(|l| l.unsaved.as_ref())
+            .filter(|u| u.node.status != NodeStatus::Streaming)
+            .map(|u| u.node.id)
+            .collect();
+        db.query_row(
             "WITH RECURSIVE gone(id) AS (
                  SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
                  UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)
              SELECT MIN(created_at) FROM nodes
-             WHERE project_id = ?1 AND status = 'streaming' AND id NOT IN gone",
-            [project_id],
+             WHERE project_id = ?1 AND status = 'streaming' AND id NOT IN gone
+               AND id NOT IN (SELECT value FROM json_each(?2))",
+            params![project_id, to_json(&over)],
             |r| r.get(0),
         )
     }
@@ -744,6 +799,7 @@ impl Store {
             name: a.name.clone(),
             media_type: a.media_type.clone(),
             size,
+            view_id,
         })
     }
 
@@ -804,7 +860,7 @@ impl Store {
     pub fn get_attachment(&self, id: AttachmentId) -> DbResult<Option<Attachment>> {
         self.db()
             .query_row(
-                "SELECT id, kind, name, media_type, size, data FROM attachments WHERE id = ?1",
+                "SELECT id, kind, name, media_type, size, data, view_id FROM attachments WHERE id = ?1",
                 [id],
                 |r| {
                     let kind: String = r.get(1)?;
@@ -822,6 +878,7 @@ impl Store {
                             name: r.get(2)?,
                             media_type: r.get(3)?,
                             size: r.get::<_, i64>(4)? as u64,
+                            view_id: r.get(6)?,
                         },
                         data: r.get(5)?,
                     })
@@ -983,23 +1040,39 @@ impl Store {
             .unwrap_or(false))
     }
 
-    /// Writes the mutable fields (status, content) of `a`.
+    /// Writes the mutable fields (status, content) of `a`. If that fails it is kept in memory and
+    /// written with the next save that works, like a node.
     pub fn save_aside(&self, a: &Aside) -> DbResult<()> {
-        self.db().execute(
-            "UPDATE asides SET status = ?2, content_json = ?3, updated_at = ?4 WHERE id = ?1",
-            params![a.id, enum_str(&a.status), to_json(&a.content), now_ms()],
-        )?;
-        Ok(())
+        let db = self.db();
+        let saved = save_aside_on(&db, a);
+        if saved.is_ok() {
+            self.late().asides.remove(&a.id);
+            self.save_late(&db);
+        } else {
+            self.late().asides.insert(a.id, a.clone());
+        }
+        saved
+    }
+
+    /// `a` as it should have been saved last. Call with `conn` held.
+    fn overlay_aside(&self, mut a: Aside) -> Aside {
+        if let Some(late) = self.late().asides.get(&a.id) {
+            a.status = late.status;
+            a.content.clone_from(&late.content);
+        }
+        a
     }
 
     pub fn get_aside(&self, id: AsideId) -> DbResult<Option<Aside>> {
-        self.db()
+        let db = self.db();
+        let a = db
             .query_row(
                 &format!("{ASIDE_SELECT} WHERE id = ?1 AND status != 'internal'"),
                 [id],
                 aside_from_row,
             )
-            .optional()
+            .optional()?;
+        Ok(a.map(|a| self.overlay_aside(a)))
     }
 
     /// Newest first, deleted and internal ones left out.
@@ -1008,7 +1081,9 @@ impl Store {
         let mut stmt = db.prepare(&format!(
             "{ASIDE_SELECT} WHERE project_id = ?1 AND deleted_at IS NULL AND status != 'internal' ORDER BY id DESC"
         ))?;
-        stmt.query_map([project_id], aside_from_row)?.collect()
+        stmt.query_map([project_id], aside_from_row)?
+            .map(|a| a.map(|a| self.overlay_aside(a)))
+            .collect()
     }
 
     /// Stamps `deleted_at`; false when it already was.
@@ -1336,6 +1411,69 @@ fn chat_of(db: &Connection, node: NodeId) -> DbResult<NodeId> {
     }
 }
 
+/// [`Store::insert_node_as`] in the caller's transaction.
+fn insert_node_on(
+    db: &Connection,
+    account: Option<AccountId>,
+    project_id: ProjectId,
+    parent_id: Option<NodeId>,
+    role: Role,
+    status: NodeStatus,
+    mut content: NodeContent,
+) -> DbResult<Node> {
+    let now = now_ms();
+    let account_id = match (account, parent_id) {
+        (Some(a), _) => a,
+        (None, Some(p)) => account_of(db, p)?,
+        (None, None) => FIRST_ACCOUNT,
+    };
+    if let Some(of) = content.resend_of {
+        let first = attempts::first_attempt(db, of)?;
+        attempts::replace_all(db, first)?;
+        content.resend_of = Some(first);
+    }
+    if let (None, Some(beside)) = (
+        content.agent_id,
+        parent_id.or(content.resend_of).or(content.branch_of),
+    ) {
+        content.agent_id = db
+            .query_row("SELECT agent_id FROM nodes WHERE id = ?1", [beside], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .flatten();
+    }
+    db.execute(
+        "INSERT INTO nodes (project_id, parent_id, role, status, content_json, created_at, updated_at, session_epoch, account_id, resend_of, agent_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            project_id,
+            parent_id,
+            enum_str(&role),
+            enum_str(&status),
+            to_json(&content),
+            now,
+            content.session_epoch as i64,
+            account_id,
+            content.resend_of,
+            content.agent_id
+        ],
+    )?;
+    Ok(Node {
+        id: db.last_insert_rowid(),
+        project_id,
+        parent_id,
+        role,
+        status,
+        content,
+        account_id,
+        claude_session_id: None,
+        x: 0.0,
+        y: 0.0,
+        created_at: now,
+    })
+}
+
 /// The open stretch of thinking, if there is one, is over since `at`.
 pub fn end_thinking(c: &mut NodeContent, at: i64) {
     if let Some(open) = (c.thinking.last_mut()).filter(|t| t.finished_at.is_none()) {
@@ -1369,18 +1507,29 @@ fn schema_version(conn: &Connection) -> DbResult<i64> {
 
 /// Refuse, untouched, a database that has run migrations this build does not have: its queries
 /// could fail on the newer schema or write rows the newer version misreads. Else its version.
-fn refuse_newer(conn: &Connection, known: usize) -> DbResult<usize> {
+fn refuse_newer(conn: &Connection, path: &Path, known: usize) -> DbResult<usize> {
     let version = schema_version(conn)?;
     if let Ok(v) = usize::try_from(version)
         && v <= known
     {
         return Ok(v);
     }
+    let part = |p: &Path| p.file_name().unwrap_or_default().display().to_string();
+    let back = backup::newest(path, known).map_or_else(String::new, |copy| {
+        format!(
+            " Or go back to the copy made before the upgrade: move {db}, {db}-wal and {db}-shm out \
+             of {}, then copy {} to {db}.",
+            path.parent().unwrap_or(path).display(),
+            part(&copy),
+            db = part(path),
+        )
+    });
     Err(rusqlite::Error::SqliteFailure(
         rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA),
         Some(format!(
-            "this data was upgraded by a newer Clerse (schema {version}, this version knows \
-             {known}); install that version or restore your copy"
+            "{} was upgraded by a newer Clerse (schema {version}, this version knows {known}). \
+             Install that version again.{back}",
+            path.display()
         )),
     ))
 }
@@ -1429,6 +1578,32 @@ fn migrate(conn: &Connection, migrations: &[&str]) -> DbResult<()> {
 }
 
 const PROJECT_COLS: &str = "id, path, name, created_at, collection_id, state, restored_at";
+
+fn save_aside_on(db: &Connection, a: &Aside) -> DbResult<()> {
+    db.execute(
+        "UPDATE asides SET status = ?2, content_json = ?3, updated_at = ?4 WHERE id = ?1",
+        params![a.id, enum_str(&a.status), to_json(&a.content), now_ms()],
+    )?;
+    Ok(())
+}
+
+fn why_unsaved(db: &Connection, e: &rusqlite::Error) -> String {
+    let file = db.path().unwrap_or_default();
+    let dir = Path::new(file)
+        .parent()
+        .unwrap_or(Path::new(file))
+        .display();
+    if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
+        return format!(
+            "This answer could not be saved: the disk with {dir} is full. Free some space, then \
+             try again."
+        );
+    }
+    format!(
+        "This answer could not be saved in {dir}: {e}. Check that this folder can be written to, \
+         then try again."
+    )
+}
 
 fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
     db.execute(
@@ -1527,6 +1702,7 @@ fn to_json<T: serde::Serialize>(v: &T) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clerse_protocol::AgentStatus;
 
     fn note_item() -> ViewItem {
         ViewItem {
@@ -1592,6 +1768,79 @@ mod tests {
             Some("t199")
         );
         assert!(s.patch_node(999, |_| Ok::<(), ()>(())).unwrap().is_none());
+    }
+
+    /// A btw and an agent that end while nothing can be written: read as over, and written later.
+    #[test]
+    fn what_could_not_be_saved_is_read_as_it_should_be_and_saved_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let s = Store::open(&path).unwrap();
+        let p = s.add_project("/p", "p").unwrap().id;
+        let reply = s
+            .insert_node(
+                p,
+                None,
+                Role::Assistant,
+                NodeStatus::Done,
+                Default::default(),
+            )
+            .unwrap();
+        let mut btw = s.insert_aside(p, Some(reply.id), None, "why?").unwrap();
+        let mut agent = Agent {
+            id: 0,
+            project_id: p,
+            chat_id: 0,
+            parent_node_id: reply.id,
+            parent_agent_id: None,
+            tool_call_id: "a".into(),
+            child_node_id: None,
+            description: "x".into(),
+            agent_type: None,
+            model: None,
+            account_id: None,
+            effort: None,
+            status: AgentStatus::Running,
+            stuck: None,
+            tool_call_count: 0,
+            recent_tools: vec![],
+            steps: vec![],
+            answer: None,
+            started_at: 1,
+            ended_at: None,
+        };
+        agent = s.save_agent(&agent, None).unwrap();
+        let raw = rusqlite::Connection::open(&path).unwrap();
+        for table in ["asides", "agents"] {
+            let full = format!(
+                "CREATE TRIGGER {table}_full BEFORE UPDATE ON {table}
+                 BEGIN SELECT RAISE(ABORT, 'full'); END"
+            );
+            raw.execute_batch(&full).unwrap();
+        }
+        btw.status = NodeStatus::Done;
+        btw.content.text = "because".into();
+        assert!(s.save_aside(&btw).is_err());
+        (agent.status, agent.ended_at) = (AgentStatus::Done, Some(2));
+        agent.answer = Some("because".into());
+        // A turn's own copy does not know where the store filed it.
+        let copy = Agent {
+            chat_id: 0,
+            parent_agent_id: Some(99),
+            ..agent.clone()
+        };
+        assert_eq!(s.save_agent(&copy, None).unwrap(), agent);
+        assert_eq!(s.get_aside(btw.id).unwrap().unwrap(), btw);
+        assert_eq!(s.list_asides(p).unwrap(), [btw.clone()]);
+        assert_eq!(s.agents(reply.id).unwrap(), [agent.clone()]);
+
+        raw.execute_batch("DROP TRIGGER asides_full; DROP TRIGGER agents_full")
+            .unwrap();
+        s.save_node(&reply).unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.get_aside(btw.id).unwrap().unwrap(), btw);
+        assert_eq!(s.agents(reply.id).unwrap(), [agent]);
     }
 
     #[test]

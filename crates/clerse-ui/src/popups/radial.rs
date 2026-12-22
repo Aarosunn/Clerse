@@ -133,6 +133,7 @@ impl Workbench {
         // controls popover, the launch splash) takes the pointer: no fan opens, and an open one
         // closes.
         let modal = l.model.help
+            || l.model.shell_ask.is_some()
             || self.add_open
             || self.switcher.is_some()
             || self.controls.open.is_some()
@@ -441,7 +442,9 @@ impl Workbench {
             badge: badges[0].and_then(Badge::count),
             on_click: act(|t, w, win, cx| t.ring_collection(w, win, cx)),
         }];
-        out.extend(crate::chat::side::LISTED.map(|kind| {
+        let kinds = (crate::chat::side::FAN.into_iter())
+            .filter(|k| *k == SideKind::Agents || l.model.has_shells(id as NodeId));
+        out.extend(kinds.map(|kind| {
             let this = this.clone();
             let key = SideKey {
                 kind,
@@ -456,9 +459,9 @@ impl Workbench {
                     SideKind::Shells => Icon::SquareTerminal,
                 },
                 lit: self.side_list_owner() == Some(key),
-                badge: Badge::count(of.len()).map(|b| Badge {
-                    hot: of.iter().any(|e| e.mark.hot()),
-                    ..b
+                badge: crate::chat::side::badge(kind, of).map(|(text, hot)| Badge {
+                    text: text.into(),
+                    hot,
                 }),
                 on_click: Rc::new(move |_, cx| {
                     this.update(cx, |t, cx| t.toggle_side_list(key, cx)).ok();
@@ -526,6 +529,7 @@ impl Workbench {
                     .h(gpui::px(c.y + c.h))
                     .child(crate::canvas::paint::ZoomScope {
                         scale: cam.zoom,
+                        glyphs: Some(self.picture_zoom()),
                         child: Some(world.into_any_element()),
                     }),
             )
@@ -638,12 +642,13 @@ mod tests {
         wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox))
     }
 
-    /// Draw once the fan's open motion has run: its buttons fly out over real time (gpui
-    /// animations read the wall clock), and one still at zero is not drawn.
+    /// Draw once the fan's open motion has run: its buttons fly out, and one still at zero is
+    /// not drawn.
     fn settle(cx: &mut VisualTestContext) {
-        std::thread::sleep(std::time::Duration::from_millis(
-            clerse_theme::components::fan_duration_ms(3, false) + 30,
-        ));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(
+                clerse_theme::components::fan_duration_ms(3, false) + 30,
+            ));
         redraw(cx);
     }
 
@@ -652,12 +657,13 @@ mod tests {
         cx.run_until_parked();
     }
 
-    /// Draw once a left popup has opened: it wipes in over real time (gpui animations read the
-    /// wall clock), and until then its rows are partly clipped, so a click on one can miss.
+    /// Draw once a left popup has opened: it wipes in, and until then its rows are partly
+    /// clipped, so a click on one can miss.
     fn settle_popup(cx: &mut VisualTestContext) {
-        std::thread::sleep(std::time::Duration::from_millis(
-            clerse_theme::motion::LEFT_POPUP_IN.ms + 30,
-        ));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(
+                clerse_theme::motion::LEFT_POPUP_IN.ms + 30,
+            ));
         redraw(cx);
     }
 
@@ -1000,7 +1006,7 @@ mod tests {
                 t.controls.open = on.then_some((crate::app::ui_state::Menu::Model, 1))
             }),
             ("splash", |t, on| {
-                t.splash = on.then(|| crate::chat::splash::Splash::new(std::time::Instant::now()))
+                t.splash = on.then(|| crate::chat::splash::Splash::new(clerse_theme::motion::now()))
             }),
         ];
         for (what, set) in overlays {
@@ -1223,7 +1229,7 @@ mod tests {
             l.model.asides.insert(0, a);
             l.dirty = true;
         });
-        redraw(cx);
+        settle_popup(cx);
         let pin = cx
             .debug_bounds("btw-pin")
             .expect("pin shown when done")
@@ -1250,6 +1256,7 @@ mod tests {
         wb.update(cx, |t, _| t.live_mut().unwrap().model.asides.push(aside(7)));
         cx.simulate_keystrokes("B");
         redraw(cx);
+        settle_popup(cx);
         let mode = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
             wb.read_with(cx, |t, _| t.live_ref().unwrap().model.btw_mode())
         };

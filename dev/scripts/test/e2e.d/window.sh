@@ -18,11 +18,11 @@ retitle "$chat0" third
 type_in /clear
 wait_for suggest-row-0 || fail "clear: /clear opened no list"
 keys -k Return
-until_ok 5 epoch_is 1 || fail "clear: /clear + Enter did not move the chat's window epoch to 1"
+until_ok $patience epoch_is 1 || fail "clear: /clear + Enter did not move the chat's window epoch to 1"
 [ "$(sent_count)" = "$users" ] || fail "clear: /clear went out as a turn"
 messages_now() { ui_names "^$w0/(msg|reply)-$chat0-"; }
 no_messages() { [ -z "$(messages_now)" ]; }
-until_ok 5 no_messages || fail "clear: the window still shows the old session: $(messages_now)"
+until_ok $patience no_messages || fail "clear: the window still shows the old session: $(messages_now)"
 wait_still
 shot cleared                                       # the empty chat's welcome: the old session's messages are not drawn
 [ -n "$real" ] || spawned=$(spawns)
@@ -44,6 +44,9 @@ else
 fi
 list | jq -e --arg t "$p_fourth" '[.[] | select(.content.text == $t)][0].content.session_epoch == 1' >/dev/null ||
   fail "clear: the message after /clear is not in epoch 1"
+# The daemon has the turn before the app has drawn it: wait for the message and its reply, then for rest, and look again.
+just_the_new() { [ "$(ui_names "^$w0/msg-$chat0-[0-9]+$" | wc -l)" = 1 ] && [ -n "$(ui_names "^$w0/reply-$chat0-")" ]; }
+until_ok $patience just_the_new || fail "clear: the window does not show the new message and its reply: $(messages_now)"
 wait_still
 [ "$(ui_names "^$w0/msg-$chat0-" | wc -l)" = 1 ] || fail "clear: the window does not show just the new message: $(messages_now)"
 shot cleared-next                                  # the new session only: its message and the reply
@@ -55,12 +58,13 @@ echo mention >"$live_work/project/mention-target.txt"
 users=$(sent_count)
 type_in "see @mention-t"
 wait_for suggest-row-0 || fail "mention: no file list over the composer"
-reads suggest-row-0 "mention-target" || fail "mention: the list's first row is not mention-target.txt"
+wait_still
+until_ok $patience reads suggest-row-0 "mention-target" || fail "mention: the list's first row is not mention-target.txt"
 shot mention                                       # the file list over the composer, mention-target.txt in it
 keys -k Return
 wait_gone suggest-row-0 || fail "mention: the list is still open after Enter"
 [ "$(sent_count)" = "$users" ] || fail "mention: picking the file sent a turn"
-reads "$w0/composer-box" "see @mention-target.txt" || fail "mention: the composer does not hold the picked file"
+until_ok $patience reads "$w0/composer-box" "see @mention-target.txt" || fail "mention: the composer does not hold the picked file"
 shot mention-picked                                # the composer reads "see @mention-target.txt "
 sent_with_mention() { nodes_ok '[.[] | select(.role == "user" and (.content.text | contains("see @mention-target.txt")))] | length == 1'; }
 keys -k Return
@@ -78,13 +82,14 @@ views_before=$(q view.list '{"project_id":1}' | jq length)
 keys -M ctrl u -m ctrl
 wait_for popover-row-3 || fail "plus: the menu does not show its four rows"
 shot plus                                          # the + menu over the composer, four rows with their notes
-reads popover-row-2 "note" || fail "plus: the third row is not New note"
+wait_still
+until_ok $patience reads popover-row-2 "note" || fail "plus: the third row is not New note"
 keys -k j -k j -k Return
 note_view_linked() {
   q view.list '{"project_id":1}' | jq -e --argjson c "$chat0" --argjson b "$views_before" \
     'length == $b + 1 and (map(select(.item.kind == "note" and .linked_id == $c)) | length == 1)' >/dev/null
 }
-until_ok 10 note_view_linked || fail "plus: New note did not make one linked note View; views: $(q view.list '{"project_id":1}')"
+until_ok $patience note_view_linked || fail "plus: New note did not make one linked note View; views: $(q view.list '{"project_id":1}')"
 linked=$(q view.list '{"project_id":1}' | jq '[.[] | select(.linked_id != null)][0].linked_id')
 list | jq -e --argjson c "$chat0" --argjson v "$linked" \
   '(map({(.id | tostring): .parent_id}) | add) as $p | [$v | recurse(if $p[tostring] != null then $p[tostring] else empty end)] | index($c) != null' >/dev/null ||
@@ -103,13 +108,13 @@ described_by_claude() { [[ $(desc_of) == *"|agent" ]]; }
 q chat.update "{\"node_id\":$chat0,\"description\":\"Seeded note\",\"by\":\"agent\"}" >/dev/null ||
   fail "description: chat.update could not seed Claude's description"
 row_reads() { reads "$w0/about-text" "$1"; }
-until_ok 5 row_reads "Seeded" || fail "description: the row with Claude's text is not under the chat's head"
+until_ok $patience row_reads "Seeded" || fail "description: the row with Claude's text is not under the chat's head"
 click_on "$w0/about-text"
 wait_for "$w0/about-form" || fail "description: a click on the row opened no field"
 shot description-field                             # the field with its bar, "Let Claude write it" at the right
 keys -M ctrl a -m ctrl -s 200 Timeouts -k Return   # the field opens holding Claude's text: select it, type over it
-until_ok 5 desc_is "Timeouts|owner" || fail "description: typing + Enter did not store the owner's text; the chat reads $(desc_of)"
-until_ok 5 row_reads "Timeouts" || fail "description: the row does not read the owner's text"
+until_ok $patience desc_is "Timeouts|owner" || fail "description: typing + Enter did not store the owner's text; the chat reads $(desc_of)"
+until_ok $patience row_reads "Timeouts" || fail "description: the row does not read the owner's text"
 shot description                                   # the row now reads "Timeouts"
 click_on "$w0/about-text"
 wait_for "$w0/about-form/about-hand" || fail "description: the field has no \"Let Claude write it\" button"

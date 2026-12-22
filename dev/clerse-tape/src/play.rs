@@ -141,7 +141,7 @@ fn reply_for(plan: &mut Plan, method: &str, id: Value) -> Value {
         let version = DaemonVersion {
             version: env!("CARGO_PKG_VERSION").into(),
             protocol: PROTOCOL,
-            turns: 0,
+            work: Default::default(),
         };
         return json!({"id": id, "result": version});
     }

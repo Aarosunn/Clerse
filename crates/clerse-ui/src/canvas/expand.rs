@@ -131,6 +131,7 @@ impl Workbench {
             self.click_window(id, None, cx);
             self.refresh(cx);
         }
+        self.unfold_chat(id, cx);
         let own = (self.scene.windows.iter())
             .find(|w| w.id == id && w.is_chat() && !w.folded)
             .map(|w| w.rect);
@@ -140,15 +141,12 @@ impl Workbench {
         self.win_drag = None;
         self.carry_home(cx);
         self.cancel_hold();
-        let mut to = self.target_camera();
-        // An open subagent directory moved the camera to show itself: undo that first (artifact
-        // `agQuiet(true)`), so putting back returns to the view from before it opened.
-        to.pan.y -= self.take_agents_pan();
         let there = opening(own, c);
+        let camera = self.view_before_sides();
         self.expanded = Some(Expand {
             win: id,
             rect: pinned(c, there.snapped(c)),
-            camera: ((to.pan.x, to.pan.y), to.zoom),
+            camera,
             arriving: true,
         });
         self.shut_left_popups();
@@ -238,9 +236,9 @@ impl Workbench {
         });
     }
 
-    /// A camera move of full screen's: no fit or follow after it; scroll offsets follow the zoom
+    /// A camera move to a place: no fit or follow after it; scroll offsets follow the zoom
     /// at once when the glide landed at once (motion off).
-    fn glide_camera(&mut self, pan: (f32, f32), zoom: f32, cx: &mut Context<Self>) {
+    pub(crate) fn glide_camera(&mut self, pan: (f32, f32), zoom: f32, cx: &mut Context<Self>) {
         self.camera_auto = false;
         let from = self.camera.zoom;
         self.glide_eased(pan, zoom, clerse_theme::motion::CAM_GO.ms, Ease::Cubic);

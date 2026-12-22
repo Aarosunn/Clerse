@@ -99,6 +99,7 @@ fn recorded_init_tools_are_all_in_the_allowlist_and_extras_are_named() {
     assert!(unlisted_tools(tools).is_empty(), "{tools:?}");
     let mut more = tools.clone();
     more.push("mcp__x__y".into());
+    more.push("mcp__clerse__spawn_agent".into()); // ours (ADR 0031)
     assert_eq!(unlisted_tools(&more), ["mcp__x__y"]);
 }
 
@@ -211,6 +212,9 @@ fn a_turns_cost_is_the_clis_figure_whether_or_not_the_total_is_inherited() {
     // The subagent's own spend is part of the turn's: the figure is the whole total.
     assert_eq!(micros_of("subagent"), [11148]);
     assert_eq!(micros_of("subagent_forwarded"), [6773]);
+    assert_eq!(micros_of("agent_nested"), [9774]);
+    // What an agent in the background spends after the turn is in the CLI's own next one.
+    assert_eq!(micros_of("agent_background"), [2849, 2097, 0]);
 }
 
 /// Recorded with `--forward-subagent-text`: its task and its words come as its own.
@@ -685,7 +689,8 @@ fn told(t: &mut Translator, evs: Vec<CliEvent>) -> Out {
 }
 
 /// The recording `name` as events. A message was sent before its first line and before each later
-/// init, except in `bg_idle`, where the CLI woke up by itself.
+/// init, except in `bg_idle` and after the first result of `agent_background`, where the CLI woke up
+/// by itself.
 fn told_all(name: &str) -> Vec<DriverEvent> {
     // The one recorded context answer is from its process's second turn; here it is the first.
     let text = fixture_text(name).replace("clerse-ctx-2", "clerse-ctx-1");
@@ -698,7 +703,7 @@ fn told_all(name: &str) -> Vec<DriverEvent> {
         let over = matches!(ev, CliEvent::Result { .. });
         t.push(ev, &mut out);
         // The line after a result starts the next turn, unless it answers our own question.
-        sent = !over || name == "tasks_chat";
+        sent = !over || matches!(name, "tasks_chat" | "agent_background");
     }
     out.events.into()
 }
@@ -727,10 +732,13 @@ fn in_short(evs: &[DriverEvent]) -> String {
                     End::Failed { .. } => "error",
                     End::SessionGone => "gone",
                 },
-                DriverEvent::SelfTurn => "self-turn",
+                DriverEvent::OwnTurn { .. } => "own turn",
+                DriverEvent::Background(_) => "background",
                 // Claude has none of these.
+                DriverEvent::SelfTurn => "self-turn",
                 DriverEvent::ToolOutput { .. } => "output",
                 DriverEvent::AskGone(_) => "ask gone",
+                DriverEvent::YesNotSaid { .. } => "yes not said",
                 DriverEvent::Warning(_) => "warning",
                 DriverEvent::Plan(_) => "plan",
                 DriverEvent::Commands(_) | DriverEvent::Limits(_) | DriverEvent::ResumeAt(_) => {
@@ -745,7 +753,16 @@ fn in_short(evs: &[DriverEvent]) -> String {
 
 /// Every recording, with what it has to say. The right side was read off the recordings, not
 /// printed by the code under test.
-const TOLD: [(&str, &str); 33] = [
+const TOLD: [(&str, &str); 35] = [
+    (
+        "agent_background",
+        "opened model thinking end Agent agent background done agent start text end completed agent \
+         background own turn",
+    ),
+    (
+        "agent_nested",
+        "opened model thinking end Agent agent done agent thinking end start text end completed",
+    ),
     ("allow", "opened model Bash done start text end completed"),
     ("api_error", "opened model error"),
     ("aside_A", "opened model start text end completed"),
@@ -758,7 +775,7 @@ const TOLD: [(&str, &str); 33] = [
         "opened model AskUserQuestion ask done start text end completed",
     ),
     ("attach", "opened model Read done start text end completed"),
-    ("bg_idle", "self-turn"),
+    ("bg_idle", "agent own turn"),
     (
         "btw_fork_notasks",
         "opened model TaskUpdate done TaskList done start text end completed",
@@ -866,7 +883,11 @@ fn a_told_turn_has_its_text_once_its_last_uuid_and_the_model_that_answered() {
             }
         }
         // The recorded whole blocks of the last turn: nothing twice, nothing missing.
-        let lines = raw(name);
+        let mut lines = raw(name);
+        if *name == "agent_background" {
+            let over = lines.iter().position(|v| v["type"] == "result").unwrap();
+            lines.truncate(over); // then the CLI wakes up by itself
+        }
         let last_init = lines.iter().rposition(|v| v["subtype"] == "init").unwrap();
         let replies: Vec<&Value> = lines[last_init..]
             .iter()
@@ -1034,6 +1055,7 @@ fn an_ask_says_what_may_be_answered() {
             decision_reason: None,
             requires_user_interaction,
             agent_id: Some("a9c".into()),
+            unknown: vec![("later".into(), "x".into())],
         });
         match told(&mut t, vec![ask]).events.pop_front() {
             Some(DriverEvent::Ask(a)) => {
@@ -1041,6 +1063,7 @@ fn an_ask_says_what_may_be_answered() {
                     (a.tool_id.as_deref(), a.agent.as_deref()),
                     (Some("t"), Some("a9c"))
                 );
+                assert_eq!(a.details, ["Clerse does not know this part: later = \"x\""]);
                 a.allow
             }
             other => panic!("{other:?}"),
@@ -1112,9 +1135,10 @@ fn what_only_a_turn_prints_is_a_turn_of_its_own_once_ours_is_over() {
     let mut t = chat();
     t.begin();
     told(&mut t, fixture("resume"));
-    let evs = Vec::from(told(&mut t, fixture("bg_idle")).events);
-    assert!(evs.len() > 1);
-    assert!(evs.iter().all(|e| *e == DriverEvent::SelfTurn), "{evs:?}");
+    let out = told(&mut t, fixture("bg_idle"));
+    assert!(out.interrupt, "it is ended as soon as it begins");
+    // The end of the task comes first, and is none of it.
+    assert_eq!(in_short(&Vec::from(out.events)), "agent own turn", "once");
 
     // An ask nobody waits for gets no card and no answer; the CLI must not be told anything.
     for name in ["deny", "ask"] {
@@ -1123,7 +1147,8 @@ fn what_only_a_turn_prints_is_a_turn_of_its_own_once_ours_is_over() {
             .filter(|e| matches!(e, CliEvent::CanUseTool(_)))
             .collect();
         let out = told(&mut t, ask);
-        assert_eq!(out.events, [DriverEvent::SelfTurn], "{name}");
+        assert_eq!(out.events, [], "{name}");
+        assert!(t.own_turn());
         assert!(out.lines.is_empty());
     }
 

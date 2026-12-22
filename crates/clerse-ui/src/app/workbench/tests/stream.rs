@@ -42,7 +42,7 @@ fn stream_lines(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     incoming(wb, cx, Incoming::msg(ServerMsg::event(delta)));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    advance_chats(wb, cx, 3.);
+    advance_chats(cx, 3.);
 }
 
 /// Window 1: following its tail, scroll offset, largest offset.
@@ -300,16 +300,127 @@ fn the_working_mark_moves_without_rendering_its_chat(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     start_turn(&wb, cx);
     // What came with the turn fades in first, on the clock.
-    std::thread::sleep(clerse_theme::motion::dur(600));
+    cx.executor().advance_clock(clerse_theme::motion::dur(1000));
+    cx.next_frame();
     cx.next_frame();
     let before = cx.update(|w, _| w.draw_counters());
     let scene = cx.scene();
     for _ in 0..5 {
-        std::thread::sleep(clerse_theme::motion::dur(20));
+        cx.executor().advance_clock(clerse_theme::motion::dur(20));
         cx.next_frame();
     }
     let after = cx.update(|w, _| w.draw_counters());
     assert_eq!(after.draws - before.draws, 5);
     assert_eq!(after.views, before.views);
     assert_ne!(cx.scene(), scene, "the mark moved");
+}
+
+/// Chat 1 -> 2 whose reply is far taller than its window, at rest at its end, with branch 3
+/// selected beside it.
+fn long_chat_beside_a_branch(
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = super::sections::open_small(cx);
+    super::sections::with_branches(&wb, cx, &[3]);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        n.content.text = "a line\n\n".repeat(80);
+        l.model.select(Some(3));
+        l.dirty = true;
+    });
+    super::sections::settle(&wb, cx);
+    (wb, cx)
+}
+
+/// The chat is made full screen and goes back.
+fn full_screen_and_back(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+) -> [(Pixels, Pixels); 2] {
+    [(); 2].map(|_| {
+        click_on(cx, "win-max-frame-1");
+        super::sections::settle(wb, cx);
+        let (_, at, max) = follow_state(wb, cx);
+        (at, max)
+    })
+}
+
+/// A chat resting at its end stays there when its window changes size: full screen, back, and a
+/// tile stacked under it. The clicks for that select the chat, which must not move its text.
+#[gpui::test]
+fn a_chat_at_its_end_stays_there_when_its_size_changes(cx: &mut TestAppContext) {
+    let (wb, cx) = long_chat_beside_a_branch(cx);
+    let (_, at, max) = follow_state(&wb, cx);
+    assert!(
+        max > px(0.) && at == -max,
+        "it opens at its end: {at:?} {max:?}"
+    );
+    for (at, max) in full_screen_and_back(&wb, cx) {
+        assert_eq!(at, -max, "full screen and back");
+    }
+    let (_, _, tall) = follow_state(&wb, cx);
+    let chat = rect_of(&wb, cx, 1);
+    let m = Modifiers::default();
+    let grab = super::windows::head_of(cx, 3).center();
+    let to = super::sections::screen(&wb, cx, (chat.x + chat.w / 2., chat.y + chat.h - 20.));
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
+    super::sections::settle(&wb, cx);
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    super::sections::settle(&wb, cx);
+    let (_, at, max) = follow_state(&wb, cx);
+    assert!(rect_of(&wb, cx, 1).h < chat.h && max > tall, "it is lower");
+    assert_eq!(at, -max, "a tile under it");
+}
+
+/// Scrolled up, the same clicks and sizes leave the text where the user reads it.
+#[gpui::test]
+fn a_chat_scrolled_up_stays_where_it_is_read(cx: &mut TestAppContext) {
+    let (wb, cx) = long_chat_beside_a_branch(cx);
+    let read_at = px(-120.);
+    wb.update(cx, |t, cx| {
+        t.windows[&1].update(cx, |w, _| {
+            w.scroll.set_offset(point(px(0.), read_at));
+            w.user_scrolled(read_at);
+        })
+    });
+    super::sections::settle(&wb, cx);
+    click_on(cx, "win-head-frame-1");
+    super::sections::settle(&wb, cx);
+    let selected = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected);
+    assert_eq!(selected, Some(2), "the click selected the chat");
+    assert_eq!(follow_state(&wb, cx).1, read_at, "and moved nothing");
+    let [_, (at, max)] = full_screen_and_back(&wb, cx);
+    assert!(at > -max * 0.5, "not at its end: {at:?} of {max:?}");
+}
+
+/// j onto the last message brings its end into view: the chat rests at its end again.
+#[gpui::test]
+fn a_chat_brought_to_its_end_by_a_key_rests_there(cx: &mut TestAppContext) {
+    let (wb, cx) = long_chat_beside_a_branch(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let mut n = |id, text: String| {
+            l.model
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == id)
+                .unwrap()
+                .content
+                .text = text;
+        };
+        n(1, "a line\n\n".repeat(80));
+        n(2, "Short".into());
+        l.model.select(Some(1));
+        l.dirty = true;
+    });
+    super::sections::settle(&wb, cx);
+    for key in ["k", "j"] {
+        cx.simulate_keystrokes(key);
+        super::sections::settle(&wb, cx);
+    }
+    let (follow, at, max) = follow_state(&wb, cx);
+    assert_eq!((follow, at), (true, -max));
 }

@@ -114,6 +114,12 @@ fn the_sidebar_lists_collections_in_order_with_their_counts_and_a_new_collection
     assert_eq!((sb.waiting.count, sb.waiting.alert), (Some(1), true));
     assert!(sb.canvas_off);
     assert_eq!(sb.daemon, "Daemon stopped");
+    // Not when one runs that this window can't work with.
+    l.unreachable = Some(NoDaemon::Newer { replaced: true });
+    assert_eq!(sidebar_of(&l, &st).daemon, "Other version runs");
+    l.unreachable = Some(NoDaemon::Starting(None));
+    assert_eq!(sidebar_of(&l, &st).daemon, "Daemon starting");
+    l.unreachable = None;
     // H2b review: Waiting is never the current row, not even with its sheet open.
     // H6: the sheet sits over the list, so the list's location (Recent) stays current behind
     // it (menu.js `go('inbox')` sets only the overlay).

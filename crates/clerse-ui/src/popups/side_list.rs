@@ -14,7 +14,7 @@ use crate::app::workbench::Workbench;
 use crate::canvas::scene::{Rect, WinId};
 use crate::chat::side::{Entry, can_open_all, note, words};
 use crate::popups::after_close;
-use crate::state::side_windows::SideKey;
+use crate::state::side_windows::{SideKey, SideKind};
 
 #[derive(Clone, Copy)]
 struct Shown {
@@ -87,6 +87,7 @@ impl Workbench {
                     serial: self.side_list.serial,
                     closing: false,
                 });
+                self.keep_side_view();
                 self.pan_for_left_popup(key.owner as WinId);
             }
             (None, Some(s)) if !s.closing => {
@@ -123,16 +124,26 @@ impl Workbench {
         let all = can_open_all(of, |id| l.ui.sides.has(s.key, id));
         let said = SideWords {
             title: w.title,
-            note: note(of).into(),
+            note: note(s.key.kind, of).into(),
             empty: w.none[usize::from(branch)],
             all: all.then_some(w.all),
         };
+        let now = crate::chat::live::unix_ms();
         let rows = (of.iter())
             .map(|e| SideRow {
+                depth: e.depth,
                 mark: e.mark,
                 name: e.name.clone().into(),
                 icon: e.whose.clone().map(|(i, tip)| (i, tip.into())),
-                now: e.now.clone().into(),
+                mono: s.key.kind == SideKind::Shells,
+                now: match e.since {
+                    None => e.now.clone().into(),
+                    Some(at) => {
+                        let ran = crate::derive::run_time((now - at) / 1000);
+                        format!("{} \u{b7} {ran}", e.now).into()
+                    }
+                },
+                stop: e.since.is_some(),
                 nums: e.nums.clone().into(),
                 on: open.is_some_and(|o| o.shown == e.id),
             })
@@ -144,6 +155,11 @@ impl Workbench {
                 SideListHit::Row(i) => {
                     if let Some(&id) = ids.get(i) {
                         t.open_side(key, id, cx);
+                    }
+                }
+                SideListHit::Stop(i) => {
+                    if let Some(&id) = ids.get(i) {
+                        t.stop_shell(id, cx);
                     }
                 }
                 SideListHit::All => t.open_all_sides(key, cx),

@@ -231,9 +231,9 @@ async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_o
         .content
         .attachments
         .iter()
-        .map(|a| a.name.as_str())
+        .map(|a| (a.name.as_str(), a.view_id))
         .collect();
-    assert_eq!(names, ["idea"]);
+    assert_eq!(names, [("idea", linked["id"].as_i64())]);
     // Re-link the Claude-made tool tab to another chat: that chat does not have `a1`, so `tool_text`
     // resolves it from the DAG and sends it once.
     let root2 = c.new_chat(pid).await;

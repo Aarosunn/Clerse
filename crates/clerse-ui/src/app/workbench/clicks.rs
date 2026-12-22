@@ -1,5 +1,6 @@
 //! Clicks: rail, drawer, crumb, windows, attachments and the buttons under items.
 
+use crate::state::side_windows::{SideKey, SideKind};
 use clerse_theme::motion::FLASH_TOOL_MS;
 
 use super::*;
@@ -239,7 +240,6 @@ impl Workbench {
         let last = match self.scene.windows.iter().find(|w| w.id == id) {
             Some(Win {
                 body: Body::Thread { items, .. },
-                folded: false,
                 ..
             }) if !items.is_empty() => Some((
                 id,
@@ -268,6 +268,7 @@ impl Workbench {
                 if let Some(n) = last.and_then(|c| l.node_of_item.get(&c).copied()) {
                     l.model.select(Some(n));
                     l.dirty = true;
+                    self.clicked = true;
                     cx.notify();
                 }
             }
@@ -282,8 +283,8 @@ impl Workbench {
     }
 
     /// Window `w` follows its tail again: the selection followed a turn that just started onto
-    /// its reply. Stopped, as for any turn, by the user scrolling the window or by the next
-    /// `scroll_to` (j/k, a click on a message).
+    /// its reply. Stopped, as for any turn, by the user scrolling the window or by a `scroll_to`
+    /// (j/k, a jump) that leaves its end.
     pub(crate) fn follow_tail(&mut self, w: WinId, cx: &mut Context<Self>) {
         if let Some(e) = self.windows.get(&w) {
             e.update(cx, |t, _| t.follow_tail = true);
@@ -407,50 +408,21 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// m / z / p: UI-only toggles (live: `UiState`; fixture: the scene's own flags).
+    /// m / z: UI-only toggles (live: `UiState`; fixture: the scene's own flags).
     pub(crate) fn toggle(&mut self, what: Toggle, cx: &mut Context<Self>) {
         if !self.on_canvas() {
             return;
         }
         let selected = self.scene.selected;
-        // The selection can outlive its window (its section folded): nothing to fold there.
-        if let Toggle::Park(win) = &what
-            && let Some(w) = (*win).or(selected)
-            && !self.scene.windows.iter().any(|x| x.id == w)
-        {
-            return;
-        }
-        if let Toggle::Park(win) = &what
-            && self.fold_refused((*win).or(selected))
-        {
-            return cx.notify();
-        }
-        // The empty workspace's "New chat" is no thread to park.
-        if let Toggle::Park(win) = &what
-            && (*win).or(selected) == Some(crate::derive::EMPTY_WIN)
-        {
-            return;
-        }
-        // In a section a branch folds onto its message's version switcher (M52).
-        if let Toggle::Park(win) = &what
-            && let Some(w) = (*win).or(selected)
-            && self.fold_branch(w, cx)
-        {
-            return;
-        }
         match &mut self.source {
             Source::Live(l) => {
                 match what {
                     Toggle::Minimap => l.ui.minimap = !l.ui.minimap,
-                    Toggle::Focus => l.ui.focus = !l.ui.focus,
-                    // No folding while a window is expanded (owner's preview): leave focus first.
-                    Toggle::Park(_) if l.ui.focus => return,
-                    Toggle::Park(win) => {
-                        // WinId is the thread's head node (ADR 0004 "Streaming").
-                        if let Some(head) = win.or(selected).map(|w| w as NodeId)
-                            && !l.ui.parked.remove(&head)
-                        {
-                            l.ui.parked.insert(head);
+                    Toggle::Focus => {
+                        l.ui.focus = !l.ui.focus;
+                        // What is put in the middle is seen whole.
+                        if let Some(w) = selected {
+                            l.ui.folded_chats.remove(&(w as NodeId));
                         }
                     }
                 }
@@ -459,11 +431,64 @@ impl Workbench {
             Source::Fixture { .. } => match what {
                 Toggle::Minimap => self.scene.minimap = !self.scene.minimap,
                 Toggle::Focus => self.scene.focus = !self.scene.focus,
-                // ponytail: fixtures have no park state; their folded windows are data.
-                Toggle::Park(_) => {}
             },
         }
         cx.notify();
+    }
+
+    /// The dash or square of window `win` (`None`: the selected one, `p`). A chat folds in place
+    /// to its head and a strip, or opens again; what stands beside it stays (UX page `bMin`). A
+    /// branch folds onto its message's version switcher (M52). No undo step, as on the page.
+    pub(crate) fn fold(&mut self, win: Option<WinId>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = win.or(self.scene.selected).filter(|_| self.on_canvas()) else {
+            return;
+        };
+        // The selection can outlive its window, and the empty workspace's "New chat" is no thread.
+        if id == crate::derive::EMPTY_WIN || !self.scene.windows.iter().any(|w| w.id == id) {
+            return;
+        }
+        if self.fold_refused(Some(id)) {
+            return cx.notify();
+        }
+        if self.fold_branch(id, cx) {
+            return;
+        }
+        let selected = self.scene.selected == Some(id);
+        let Some(l) = self.live_mut() else {
+            return; // a fixture's folded windows are data
+        };
+        // On the focus stage nothing folds: leave it first.
+        if l.ui.focus {
+            return;
+        }
+        l.dirty = true;
+        cx.notify();
+        let chat = id as NodeId;
+        if l.ui.folded_chats.remove(&chat) {
+            return;
+        }
+        l.ui.folded_chats.insert(chat);
+        // Nothing hangs from a folded chat, and nothing in it has the keys.
+        let btw = self.btw.panel.is_some();
+        self.shut_left_popups();
+        if self.perm_reply.as_ref().is_some_and(|r| r.win == id) {
+            self.perm_reply = None;
+        }
+        if selected || btw {
+            window.focus(&self.focus);
+            self.adopt_focus(window, cx);
+        }
+    }
+
+    /// Chat `id` is open again if it was folded, and the scene knows at once.
+    pub(crate) fn unfold_chat(&mut self, id: WinId, cx: &mut Context<Self>) {
+        if let Some(l) = self.live_mut()
+            && l.ui.folded_chats.remove(&(id as NodeId))
+        {
+            l.dirty = true;
+            self.refresh(cx);
+            cx.notify();
+        }
     }
 
     /// A click in a canvas window: the same action its key would take, on that window.
@@ -480,18 +505,18 @@ impl Workbench {
                 self.click_window(id, None, cx)
             }
             WinEvent::Message(id, i) => self.click_window(id, Some(i), cx),
-            WinEvent::Park(id) => self.toggle(Toggle::Park(Some(id)), cx),
+            WinEvent::Park(id) => self.fold(Some(id), window, cx),
             WinEvent::Focus(_) => {
                 if !std::mem::take(&mut self.suppress_head_click) {
                     self.toggle(Toggle::Focus, cx);
                 }
             }
             WinEvent::Expand(id) => self.toggle_expand(id, window, cx),
-            WinEvent::Agents(id, hit) => self.agents_hit(id, hit, window, cx),
             WinEvent::Attachment(id, i, k) => self.toggle_attachment_at(id, i, Some(k), cx),
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
             WinEvent::Mode(id) => self.step_mode(id, window, cx),
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
+            WinEvent::AskMore(id, i) => self.show_all_of_ask(id, i, cx),
             WinEvent::Answer(id, i, k) => self.click_answer(id, i, k, window, cx),
             WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
             WinEvent::Edit(id, i) => self.start_msg_edit(id, i, window, cx),
@@ -586,6 +611,12 @@ impl Workbench {
         if let ToolClick::Window(w) = c {
             return self.go_to_window(w, cx);
         }
+        if let ToolClick::TellShell(id) = c {
+            return self.tell_shell(id, cx);
+        }
+        if let ToolClick::StopShell(id) = c {
+            return self.stop_shell(id, cx);
+        }
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -605,6 +636,14 @@ impl Workbench {
                 crate::views::window::reveal(l, v);
             }
             l.dirty = true;
+            if let Some(v) = view {
+                self.show_abroad(v, win, cx);
+            }
+            return cx.notify();
+        }
+        if c == ToolClick::DismissPlan {
+            l.ui.plan_hidden.insert(node);
+            l.dirty = true;
             return cx.notify();
         }
         if c == ToolClick::Plan {
@@ -616,29 +655,33 @@ impl Workbench {
                     crate::views::window::reveal(l, v);
                 }
                 l.dirty = true;
+                if let Some(v) = view {
+                    self.show_abroad(v, win, cx);
+                }
                 return cx.notify();
             }
-            let restored = l.ui.plan_hidden.remove(&node);
-            if !restored {
-                l.ui.plan_hidden.insert(node);
-            }
+            l.ui.plan_hidden.remove(&node);
             l.dirty = true;
-            // The card is much taller than its note: bring it into view (F verify4 05: it sat
-            // half under the composer). It takes a note line's item index, or comes right after
-            // the reply whose words the note followed; the scroll applies at the next layout.
-            if restored {
-                let inline = self.scene.windows.iter().any(|w| {
-                    w.id == win
-                        && matches!(&w.body, Body::Thread { items, .. }
-                            if matches!(items.get(item), Some(Item::Assistant { .. })))
+            if let Some(w) = self.windows.get(&win) {
+                w.update(cx, |w, cx| {
+                    w.plan_open = true;
+                    cx.notify();
                 });
-                self.scroll_to(win, item + usize::from(inline), cx);
             }
             return cx.notify();
         }
         if let ToolClick::Open(t) = c
             && canvas
         {
+            let call = (l.model.message(node)).and_then(|n| n.content.tools.get(t));
+            let shell = call.and_then(|c| l.model.shell_of_call(node, &c.id));
+            if let Some(id) = shell.map(|s| s.id) {
+                let (kind, owner) = (SideKind::Shells, win as NodeId);
+                return self.open_side(SideKey { kind, owner }, id, cx);
+            }
+            if let Some((key, agent)) = self.agent_of_tool(node, t) {
+                return self.open_side(key, agent, cx);
+            }
             self.open_tool(node, t, cx);
             return self.flash_window(FlashAt::Tool(node, t), FLASH_TOOL_MS, cx);
         }
@@ -673,9 +716,11 @@ impl Workbench {
         };
         let head = (self.scene.windows.iter()).find(|w| w.id == win);
         let text = match head.and_then(|w| w.side.head.as_ref()) {
-            Some(h) => crate::derive::agent_text(&l.model, h.shown, item),
-            None => (l.node_of_item.get(&(win, item)))
-                .and_then(|id| l.model.nodes.iter().find(|n| n.id == *id))
+            Some(h) if !l.node_of_item.contains_key(&(win, item)) => {
+                crate::derive::agent_text(&l.model, h.shown, item)
+            }
+            _ => (l.node_of_item.get(&(win, item)))
+                .and_then(|id| l.model.message(*id))
                 .map(|n| n.content.text.clone()),
         };
         let Some(text) = text else {
@@ -720,10 +765,29 @@ impl Workbench {
             return;
         }
         if key == "r" {
-            self.start_perm_reply(window, cx);
+            self.start_perm_reply(Some(win), window, cx);
             return;
         }
         self.model_key(key, false, window, cx);
+    }
+
+    /// The request card at (`win`, `item`) shows all of its change, until it is answered. The window
+    /// stays where it is: at its end, the click would take the user past what they opened.
+    fn show_all_of_ask(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let Some(id) = l.request_of_item.get(&(win, item)).cloned() else {
+            return;
+        };
+        let waits = |id: &String| l.model.permissions.iter().any(|p| p.request_id == *id);
+        l.ui.asks_open.retain(waits);
+        l.ui.asks_open.insert(id);
+        l.dirty = true;
+        if let Some(w) = self.windows.get(&win) {
+            w.update(cx, |t, _| t.follow_tail = false);
+        }
+        cx.notify();
     }
 
     /// A click on answer `k` of the question the reply at (`win`, `item`) left. The message goes
@@ -752,14 +816,28 @@ impl Workbench {
         });
     }
 
-    /// Open the inline deny-reason box inside the front Bash permission card (M36).
-    pub(crate) fn start_perm_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Open the inline deny-reason box inside the front Bash permission card (M36): the one in
+    /// window `on`, which was clicked. By key: in the agents window with the colour when it has
+    /// the card, else in the chat's or branch's.
+    pub(crate) fn start_perm_reply(
+        &mut self,
+        on: Option<WinId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let lit = (self.scene.windows.iter())
+            .find(|w| w.side.head.as_ref().is_some_and(|h| h.lit))
+            .map(|w| w.id);
         let Some((win, request_id, who)) = self.live_ref().and_then(|l| {
             let req = l.model.front()?;
             if req.kind != clerse_protocol::ToolKind::Command {
                 return None;
             }
-            let win = l.win_of_node.get(&req.node_id).copied()?;
+            let has = |win: &WinId| {
+                (l.request_of_item.iter()).any(|(at, r)| at.0 == *win && *r == req.request_id)
+            };
+            let win =
+                (on.or(lit.filter(has))).or_else(|| l.win_of_node.get(&req.node_id).copied())?;
             Some((
                 win,
                 req.request_id.clone(),

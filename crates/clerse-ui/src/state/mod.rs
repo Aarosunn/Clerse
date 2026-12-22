@@ -10,10 +10,11 @@
 //! `"end"`; control chords are `"ctrl-n"` etc.
 
 use clerse_protocol::{
-    Account, AccountUsage, AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout,
-    Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event, Inbox, Node, NodeId,
-    NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError,
-    Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted, ViewId, preorder,
+    Account, AccountUsage, AllowRule, Aside, AsideId, AttachmentId, AttachmentInput, Call,
+    CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event, Inbox,
+    Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId,
+    Role, RpcError, Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted, ViewId,
+    preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -26,6 +27,17 @@ use crate::undo::{Entry, Placements, Surface, Token, Undo};
 pub enum View {
     Canvas,
     Menu,
+}
+
+/// What came of asking the daemon for an attachment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Fetched {
+    /// Its `data`: a picture's base64.
+    Data(String),
+    /// The daemon does not have it.
+    Refused,
+    /// No answer will come: the connection went.
+    Lost,
 }
 
 /// The popups that grow out of a chat's left edge (artifact `.vlib`, `.cside`, `.tpanel`): only
@@ -259,6 +271,9 @@ pub struct Model {
     /// (`select`: j/k, a click) drops it, and moving onto a streaming reply never sets it, so
     /// that move only scrolls to the reply.
     pub followed: Option<NodeId>,
+    /// The chat closed last while the selection was in it: once it is gone the camera goes to the
+    /// chat the selection went to. Closing any other chat leaves the camera where it is.
+    pub left: Option<NodeId>,
     pub mode: Mode,
     pub view: View,
     /// Where `tab` in the menu goes back to.
@@ -306,6 +321,12 @@ pub struct Model {
     commands_rev: u64,
     /// Each chat's subagents (`agent.list`, then `agent_updated`) and its strip's state.
     agents: crate::chat::agents::Book,
+    /// Each chat's background shells, and the output of those whose tab is open.
+    shells: crate::chat::shells::Book,
+    /// The shells that run in any project, as the daemon last said (`shell.running`): for the Hub.
+    pub running_shells: Vec<clerse_protocol::Shell>,
+    /// A step waits for the user's word about shells that run in what it deletes.
+    pub shell_ask: Option<shells::ShellAsk>,
     /// What the agents whose windows are open did and said (`agent.nodes`, then the node events).
     agent_chats: agents::AgentChats,
     /// Side questions of the open project, newest first (`aside.list`, then events). The daemon
@@ -357,6 +378,8 @@ pub struct Model {
     /// Chips above the text box: what the next turn carries (`attach`).
     pub attachments: Vec<AttachmentInput>,
     queued_attachments: Vec<AttachmentInput>,
+    /// What came of each `attachment.get`, until the workbench takes it (`chat::pictures`).
+    pub(crate) fetched: Vec<(AttachmentId, Fetched)>,
     pub help: bool,
     pub connected: bool,
     /// The daemon has answered the first `project.list` of this run (the launch splash waits for it).
@@ -385,7 +408,7 @@ pub struct Model {
     error_status: Option<String>,
     /// Why no daemon answers ([`Self::on_unreachable`]); None once connected.
     unreachable: Option<NoDaemon>,
-    /// "Restart now" was pressed: the connection loop takes this before its next try.
+    /// "Restart now" or "Try again" was pressed: the connection loop takes this before its next try.
     pub restart_daemon: bool,
     /// The status text that belongs to one node's window (a turn's "streaming…"), with it.
     status_node: Option<(NodeId, String)>,
@@ -470,6 +493,7 @@ impl Model {
             depth: vec![],
             selected: None,
             followed: None,
+            left: None,
             mode: Mode::Normal,
             view: View::Canvas,
             view_before_menu: View::Canvas,
@@ -491,6 +515,9 @@ impl Model {
             commands_asked: BTreeSet::new(),
             commands_rev: 0,
             agents: Default::default(),
+            shells: Default::default(),
+            running_shells: vec![],
+            shell_ask: None,
             agent_chats: Default::default(),
             asides: vec![],
             views: vec![],
@@ -512,6 +539,7 @@ impl Model {
             describing: BTreeSet::new(),
             attachments: vec![],
             queued_attachments: vec![],
+            fetched: vec![],
             turn_options: Default::default(),
             help: false,
             connected: false,
@@ -599,7 +627,12 @@ impl Model {
 
     /// Window `head`'s stored permission mode (`auto` until the daemon says otherwise).
     pub fn permission_mode(&self, head: NodeId) -> clerse_protocol::PermissionMode {
-        self.modes.get(&head).copied().unwrap_or_default()
+        self.known_mode(head).unwrap_or_default()
+    }
+
+    /// That mode, once the daemon has said it.
+    pub fn known_mode(&self, head: NodeId) -> Option<clerse_protocol::PermissionMode> {
+        self.modes.get(&head).copied()
     }
 
     /// Window `head` is now in `epoch` (`chat.clear` answer or `chat_cleared`): its head node
@@ -755,6 +788,16 @@ impl Model {
 
     // ---------- reading ----------
 
+    /// Every message that is known: of the chats, and of the agents whose windows are open.
+    pub fn messages(&self) -> impl Iterator<Item = &Node> {
+        self.nodes.iter().chain(self.agent_chats.nodes())
+    }
+
+    /// Message `id`, of a chat or of an agent's own.
+    pub fn message(&self, id: NodeId) -> Option<&Node> {
+        self.messages().find(|n| n.id == id)
+    }
+
     pub fn index_of(&self, id: NodeId) -> Option<usize> {
         self.nodes.iter().position(|n| n.id == id)
     }
@@ -765,16 +808,6 @@ impl Model {
 
     pub fn current_project(&self) -> Option<&Project> {
         self.projects.iter().find(|p| Some(p.id) == self.project)
-    }
-
-    /// Model label for the status line: the setting, else the latest one claude reported.
-    pub fn model_label(&self) -> Option<String> {
-        self.model_name.clone().or_else(|| {
-            self.nodes
-                .iter()
-                .rev()
-                .find_map(|n| n.content.model.clone())
-        })
     }
 
     /// "main" while the selection is on the first-child chain from its root,
@@ -855,6 +888,7 @@ mod keys;
 mod nav;
 pub mod no_daemon;
 mod send;
+pub mod shells;
 pub mod side_windows;
 
 #[cfg(test)]

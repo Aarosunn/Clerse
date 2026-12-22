@@ -166,6 +166,30 @@ pub fn section_reach(s: &crate::canvas::scene::Section, rect: Rect) -> Rect {
     views.fold(pad(rect), union)
 }
 
+/// While the zoom moves the text is drawn from glyph pictures of one size, scaled, instead of new
+/// ones each percent: this is that size over the `drawn` zoom's. A glide takes the larger of its
+/// ends, `(from, to)`: those of its start are there already, those of its end stay. Halved while
+/// that is no less than what is drawn: a picture scaled to under half loses parts of its strokes.
+/// Under the fingers (`by_hand`) no end is known: the next 10%. At rest it is 1, the exact size.
+pub(crate) fn picture_zoom(drawn: f32, glide: Option<(f32, f32)>, by_hand: bool) -> f32 {
+    let pictures = match glide {
+        Some((from, to)) => {
+            let mut size = quantize_zoom(from).max(quantize_zoom(to));
+            while size / 2. > drawn - 0.001 {
+                size /= 2.;
+            }
+            size
+        }
+        None if by_hand => ((drawn * 10. + 0.001).floor() + 1.) / 10.,
+        None => drawn,
+    };
+    if (pictures - drawn).abs() < 0.001 {
+        1.
+    } else {
+        pictures / drawn
+    }
+}
+
 // ---------------------------------------------------------------- ZoomScope
 
 /// The scale everything inside the current zoom scope is drawn at (1.0 = design px).
@@ -179,12 +203,27 @@ pub fn scale_of(window: &Window) -> f32 {
 pub struct ZoomScope {
     /// Scale relative to the enclosing rem size.
     pub scale: f32,
+    /// What size of glyph pictures the text inside is drawn from ([`picture_zoom`]); `None`: as
+    /// the scope around it.
+    pub glyphs: Option<f32>,
     pub child: Option<AnyElement>,
 }
 
 impl ZoomScope {
     fn rem(&self, window: &Window) -> Pixels {
         px(16. * nested_zoom(scale_of(window) * self.scale))
+    }
+
+    fn with_glyphs(&self, window: &mut Window, f: impl FnOnce(&mut Window)) {
+        let zoom = self.glyphs.unwrap_or_else(|| {
+            let (around, outer) = (scale_of(window), window.glyph_zoom());
+            if outer == 1. {
+                return 1.;
+            }
+            // By the whole percents of both sizes, or each step had a size of picture of its own.
+            nested_zoom(around * outer * self.scale) / nested_zoom(around * self.scale)
+        });
+        window.with_glyph_zoom(zoom, f);
     }
 }
 
@@ -227,7 +266,9 @@ impl gpui::Element for ZoomScope {
         cx: &mut App,
     ) {
         let rem = self.rem(window);
-        window.with_rem_size(Some(rem), |w| child.prepaint(w, cx));
+        self.with_glyphs(window, |w| {
+            w.with_rem_size(Some(rem), |w| child.prepaint(w, cx));
+        });
     }
     fn paint(
         &mut self,
@@ -240,7 +281,9 @@ impl gpui::Element for ZoomScope {
         cx: &mut App,
     ) {
         let rem = self.rem(window);
-        window.with_rem_size(Some(rem), |w| child.paint(w, cx));
+        self.with_glyphs(window, |w| {
+            w.with_rem_size(Some(rem), |w| child.paint(w, cx));
+        });
     }
 }
 
@@ -441,6 +484,8 @@ pub struct World<'a> {
     pub mark: Option<(Rect, f32)>,
     /// Drawn off screen too: the window, or the section of the chat, with the open name field.
     pub renamed_in: Option<WinId>,
+    /// [`picture_zoom`] of this frame.
+    pub glyphs: f32,
     /// Sections (by their chat) that keep another title for now: `/clear` plays.
     pub held_titles: HashMap<clerse_protocol::NodeId, gpui::SharedString>,
 }
@@ -599,6 +644,7 @@ fn in_hand(
     .opacity(h.pose.opacity)
     .child(ZoomScope {
         scale: s,
+        glyphs: None,
         child: Some(inside.into_any_element()),
     })
 }
@@ -624,6 +670,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         hand,
         mark,
         renamed_in,
+        glyphs,
         held_titles,
     } = world;
     let visible = camera.visible(screen);
@@ -748,15 +795,16 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
 
     let rect_of: HashMap<WinId, Rect> = rects.iter().copied().collect();
     let dimmed = |id: WinId| scene.windows.iter().any(|w| w.id == id && w.dimmed);
-    // A folded window is its tab on a base: lines meet it at the base (the routing's "tab height"
-    // and "middle of the rect" then land mid-base). Only the routed rect shrinks, not the obstacle.
+    // A folded window is its head on a strip: lines meet it at the strip (the routing's "tab
+    // height" and "middle of the rect" then land mid-strip). Only the routed rect shrinks, not the
+    // obstacle.
     let routed = |id: WinId| -> Option<Rect> {
         let r = *rect_of.get(&id)?;
         let folded = scene.windows.iter().any(|w| w.id == id && w.folded);
         Some(if folded {
             Rect {
-                y: r.y + FOLD_TAB,
-                h: (r.h - FOLD_TAB).max(1.),
+                y: r.y + (r.h - FOLD_STRIP).max(0.),
+                h: r.h.min(FOLD_STRIP),
                 ..r
             }
         } else {
@@ -869,6 +917,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .children(stream)
         .child(ZoomScope {
             scale: camera.zoom,
+            glyphs: Some(glyphs),
             child: Some(world.into_any_element()),
         });
     // Clipped to the canvas rect: nothing in the world paints over the frame or the rail. The
@@ -1028,6 +1077,31 @@ mod tests {
             };
             drawn_window(rect(0., 0., 10., 10.), look, window_view(&self.inner))
         }
+    }
+
+    #[test]
+    fn a_moving_zoom_draws_from_pictures_of_one_size() {
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-4, "{a} {b}");
+        // From the larger end of a glide, both ways; at that end from the exact size.
+        for ends in [(2., 1.), (1., 2.)] {
+            near(1.3 * picture_zoom(1.3, Some(ends), false), 2.);
+            assert_eq!(picture_zoom(2., Some(ends), false), 1.);
+        }
+        assert_eq!(picture_zoom(0.83, Some((0.83, 0.83)), false), 1., "a pan");
+        // From no more than twice the size, over a long way too.
+        for pct in 20..=100 {
+            let drawn = pct as f32 / 100.;
+            for ends in [(0.2, 1.), (1., 0.2)] {
+                let by = picture_zoom(drawn, Some(ends), false);
+                assert!((0.999..2.01).contains(&by), "{pct}%: {by}");
+                let halvings = (drawn * by).log2();
+                near(halvings, halvings.round());
+            }
+        }
+        // Under the fingers from the next 10%, never the exact size: that is for rest.
+        near(0.83 * picture_zoom(0.83, None, true), 0.9);
+        near(0.9 * picture_zoom(0.9, None, true), 1.);
+        assert_eq!(picture_zoom(0.83, None, false), 1., "at rest");
     }
 
     /// A card fading in where it stands shows at the opacity of each step, the full one too (it

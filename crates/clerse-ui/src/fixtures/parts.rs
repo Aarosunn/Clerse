@@ -11,10 +11,15 @@ pub(crate) fn edit_card() -> Item {
     };
     p.title = "Claude wants to edit".into();
     p.command = "src/settings.rs".into();
-    p.preview = crate::derive::unified(
-        "pub timeout: u64,",
-        "/// Seconds before denying.\npub timeout: u64,\npub per_tool: HashMap<String, u64>,",
-    );
+    let new = "/// Seconds before denying.\npub timeout: u64,\npub per_tool: HashMap<String, u64>,";
+    p.files = [AskFile {
+        path: p.command.clone(),
+        change: None,
+        added: 3,
+        removed: 1,
+        rows: crate::derive::unified("pub timeout: u64,", new),
+    }]
+    .into();
     Item::Permission(p)
 }
 
@@ -30,6 +35,7 @@ pub(crate) fn edit_group(running: bool, open: bool) -> Item {
         index,
         opens: false,
         also: None,
+        shell: None,
     };
     let last = if running {
         ToolState::Running
@@ -140,7 +146,6 @@ pub(crate) fn folded(
     let (meta, status) = tab(kind, Some(meta), dot);
     Win {
         about: None,
-        agents: None,
         side: Default::default(),
         id,
         section: Some(section),
@@ -193,9 +198,8 @@ pub(crate) fn perm_card() -> Item {
             opt("n", "deny", false),
             opt("d", "defer", false),
         ],
-        preview: vec![],
-        preview_more: 0,
-        files: vec![],
+        files: Default::default(),
+        open: false,
         details: vec![],
     })
 }
@@ -344,7 +348,6 @@ pub(crate) fn win(
     let (meta, status) = tab(kind, meta, dot);
     Win {
         about: None,
-        agents: None,
         side: Default::default(),
         id,
         section: Some(section),
@@ -384,6 +387,7 @@ pub(crate) fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {
         index: 0,
         opens: false,
         also: None,
+        shell: None,
     })
 }
 
@@ -398,6 +402,7 @@ pub(crate) fn tool_group() -> Item {
         index,
         opens: false,
         also: None,
+        shell: None,
     };
     Item::ToolGroup(crate::canvas::scene::ToolGroup {
         lead: "Read 2 files".into(),

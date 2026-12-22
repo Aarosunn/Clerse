@@ -2,8 +2,9 @@
 //! branch's head, and the head and facts of the window that shows them.
 
 use super::*;
-use crate::chat::side::{Chip, Head, state_word, words};
-use clerse_theme::components::{RowTab, SideChip, SideFacts, TabTone};
+use crate::chat::live::unix_ms;
+use crate::chat::side::{Chip, Facts, Head, ShellTime, state_word, words};
+use clerse_theme::components::{RowTab, RunTime, SideChip, SideFacts, TabTone};
 
 impl ThreadWindow {
     pub(super) fn side_chip(&self, c: &Chip) -> (SideChip, ui::RingHandler) {
@@ -35,13 +36,14 @@ impl ThreadWindow {
                 shown: t.id == h.shown,
                 own: false,
                 mark: Some(t.mark),
-                tip: Some(format!("{}: {}", t.name, state_word(t.mark).to_lowercase()).into()),
+                tip: Some(t.tip.clone().into()),
             })
             .collect();
         let on = self.on_event.clone();
         let row = ui::tab_row(w.tab, tone, tabs, "Close this tab", move |hit, w, cx| {
             on(WinEvent::Side(id, SideHit::Tab(hit)), w, cx)
-        });
+        })
+        .place(self.tab_row.clone());
         let hit = |h| self.emit_click(WinEvent::Side(id, h));
         frame
             .tab_row(row)
@@ -54,7 +56,31 @@ impl ThreadWindow {
 
     /// The facts under the head.
     pub(super) fn side_facts(&self) -> Option<gpui::Div> {
-        let f = &self.win.side.head.as_ref()?.facts;
+        let f = match &self.win.side.head.as_ref()?.facts {
+            Facts::Agent(f) => f,
+            Facts::Shell(f) => {
+                let running = matches!(f.time, ShellTime::Since(_));
+                let stop = running.then(|| {
+                    ui::quiet_button("shell-stop", "Stop", SIDE_NOTE)
+                        .on_click(self.emit_click(WinEvent::Side(self.win.id, SideHit::Stop)))
+                        .into_any_element()
+                });
+                let time = match &f.time {
+                    ShellTime::Ran(t) => RunTime::Over(t.clone().into()),
+                    &ShellTime::Since(at) => RunTime::Going(
+                        Rc::new(move || (unix_ms() - at) / 1000),
+                        crate::derive::run_time,
+                    ),
+                };
+                return Some(ui::shell_facts(
+                    f.command.clone().into(),
+                    f.mark,
+                    f.state.clone().into(),
+                    time,
+                    stop,
+                ));
+            }
+        };
         Some(ui::side_facts(SideFacts {
             task: f.task.clone().into(),
             mark: f.mark,
@@ -65,6 +91,57 @@ impl ThreadWindow {
             nums: f.nums.clone().into(),
             why: f.why.clone().map(Into::into),
         }))
+    }
+
+    /// The number of the newest line of output, in a window that has any.
+    fn newest_line(&self) -> Option<u64> {
+        let Body::Thread { items, .. } = &self.win.body else {
+            return None;
+        };
+        match items.last() {
+            Some(Item::Output { n, .. }) => Some(*n),
+            _ => None,
+        }
+    }
+
+    /// The output follows what is written: all of it is read.
+    pub(super) fn read_output(&mut self) {
+        if self.follow_tail {
+            self.read_to = self.newest_line();
+        }
+    }
+
+    /// What the button back to the output's end says; `None`: it is not there.
+    pub(crate) fn to_end_label(&self) -> Option<String> {
+        let newest = self.newest_line().filter(|_| !self.follow_tail)?;
+        let fresh = newest.saturating_sub(self.read_to.unwrap_or(newest));
+        Some(match fresh {
+            0 => "\u{2193} Latest".to_string(),
+            1 => "\u{2193} 1 new line".to_string(),
+            n => format!("\u{2193} {n} new lines"),
+        })
+    }
+
+    pub(super) fn to_end(&self) -> Option<AnyElement> {
+        let label = self.to_end_label()?;
+        let me = self.me.clone();
+        let go = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            if let Some(m) = me.as_ref().and_then(|m| m.upgrade()) {
+                m.update(cx, |t, cx| {
+                    t.follow_tail = true;
+                    cx.notify();
+                });
+            }
+        };
+        Some(ui::to_end_button(label).on_click(go).into_any_element())
+    }
+
+    /// How near its end a list follows it.
+    pub(super) fn follow_slack(&self) -> Pixels {
+        px(match self.rows_are(Rows::Output) {
+            true => SHELL_FOLLOW_SLACK,
+            false => FOLLOW_SLACK,
+        })
     }
 
     /// It stands at once instead of fading in: another tab of its window was there before it.

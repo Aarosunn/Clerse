@@ -3,36 +3,29 @@
 use crate::control::permissions;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start;
-use crate::execution::start::MAX_TURNS;
+use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
 use crate::features::{
-    accounts, agents, chat, clear, collections, commands, context, files, folder, mode,
+    accounts, agents, chat, clear, collections, commands, context, files, folder, mode, shells,
 };
-use crate::{App, NO_PROJECT, execution};
+use crate::{App, NO_PROJECT, execution, lock};
 use clerse_protocol::{
-    AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Outcome, PROTOCOL, ProjectId,
-    Request, Response, RpcError, SectionLayout, SectionTile, SplitDir, TileTree, encode, preorder,
+    AwayTile, Call, CanvasLayout, DaemonVersion, Event, Outcome, PROTOCOL, ProjectId, Request,
+    Response, RpcError, SectionLayout, SectionTile, SplitDir, TileTree, encode, preorder,
 };
 use serde_json::{Value, json};
-use std::fs::{File, TryLockError};
+use std::fs::File;
 use std::io;
-use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::broadcast;
 
-/// How long a daemon that holds the lock without listening may take to come up or to end.
-const HOLDER_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
-
 /// Claim the socket's path, refusing to steal it from a live daemon. Returns the lock file, which
 /// the caller must keep for the daemon's lifetime: the exclusive lock on `<socket>.lock` is what
 /// makes two daemons racing here resolve to exactly one winner. Nothing answers on the path until
 /// [`listen`].
-///
-/// A daemon that is stopping removes its socket a moment before it lets go of the lock (it closes
-/// its database in between), and one that is starting takes the lock before it listens: while the
-/// lock is held and nobody answers, wait for which of the two it is.
 pub async fn claim(path: &Path) -> io::Result<File> {
     if let Some(dir) = path.parent() {
         // The socket is the whole API; only this user may reach it (the socket itself is 0600).
@@ -47,33 +40,16 @@ pub async fn claim(path: &Path) -> io::Result<File> {
             ),
         )
     };
-    let mut lock_path = path.as_os_str().to_owned();
-    lock_path.push(".lock");
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(&lock_path)?;
-    // Never removed: unlinking a lock file lets two daemons lock different inodes.
-    let until = tokio::time::Instant::now() + HOLDER_WAIT;
-    loop {
-        match lock.try_lock() {
-            Ok(()) => break,
-            Err(TryLockError::WouldBlock) => {}
-            Err(TryLockError::Error(e)) => return Err(e),
-        }
-        if UnixStream::connect(path).await.is_ok() || tokio::time::Instant::now() > until {
-            return Err(in_use());
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    let Some(lock) = lock::take(path, || Some(path.to_owned())).await? else {
+        return Err(in_use());
+    };
     // We are the only daemon starting now. Anything at `path` is stale or someone else's.
     if let Ok(meta) = std::fs::symlink_metadata(path) {
         if !meta.file_type().is_socket() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 format!(
-                    "{} exists and is not a socket; not removing it",
+                    "{} is in the way (it is not a socket): move it away, then try again.",
                     path.display()
                 ),
             ));
@@ -82,25 +58,42 @@ pub async fn claim(path: &Path) -> io::Result<File> {
             return Err(in_use());
         }
         // Nobody answers: a stale file from a daemon that crashed.
-        std::fs::remove_file(path)?;
+        std::fs::remove_file(path).map_err(|e| lock::named(path, e))?;
     }
     Ok(lock)
 }
 
 /// Bind the claimed path: from here on clients connect.
 pub fn listen(path: &Path) -> io::Result<UnixListener> {
-    let listener = UnixListener::bind(path)
-        .map_err(|e| io::Error::new(e.kind(), format!("cannot bind {}: {e}", path.display())))?;
+    let listener = UnixListener::bind(path).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!("Clerse can't listen on {}: {e}", path.display()),
+        )
+    })?;
     crate::private(path, 0o600)?;
     Ok(listener)
 }
 
-pub async fn accept_loop(app: Arc<App>, listener: UnixListener) {
+/// Serves each connection to `listener` with `serve`, for as long as the daemon runs.
+pub async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
+    app: Arc<App>,
+    listener: UnixListener,
+    serve: fn(Arc<App>, UnixStream) -> F,
+) {
+    let mut said = None;
     loop {
         match listener.accept().await {
-            Ok((stream, _)) => app.spawn(serve(app.clone(), stream)),
+            Ok((stream, _)) => {
+                said = None;
+                app.spawn(serve(app.clone(), stream));
+            }
             Err(e) => {
-                eprintln!("clerse-daemon: accept failed: {e}");
+                // Once, not ten times a second for as long as it lasts (too many open files, say).
+                if said != Some(e.kind()) {
+                    eprintln!("clerse-daemon: accept failed, trying on: {e}");
+                    said = Some(e.kind());
+                }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
         }
@@ -112,7 +105,7 @@ pub async fn accept_loop(app: Arc<App>, listener: UnixListener) {
 /// events it caused, before anything about its next request. Long-running or blocking async RPCs
 /// (`chat.describe`, `project.files`) run on spawned tasks and deliver their responses through
 /// `resp_tx` so events and other RPCs on the same connection never block.
-async fn serve(app: Arc<App>, stream: UnixStream) {
+pub async fn serve(app: Arc<App>, stream: UnixStream) {
     let (rd, mut wr) = stream.into_split();
     let mut rd = BufReader::new(rd);
     let mut buf = Vec::new();
@@ -130,7 +123,7 @@ async fn serve(app: Arc<App>, stream: UnixStream) {
                 None => { sub.rx = None; continue } // channel closed; don't spin on it
             },
             Some(resp) = resp_rx.recv() => resp,
-            line = read_line(&mut rd, &mut buf) => match line {
+            line = read_line(&mut rd, &mut buf, MAX_LINE) => match line {
                 Line::Got(line) if line.trim().is_empty() => continue,
                 Line::Got(line) => match handle_line(&app, &line, &mut sub, &resp_tx) {
                     Some(resp) => encode(&resp),
@@ -171,15 +164,19 @@ async fn serve(app: Arc<App>, stream: UnixStream) {
 /// Longest request line: 20 MB of images as base64 plus slack (review-5 #7).
 const MAX_LINE: usize = 32 * 1024 * 1024;
 
-enum Line {
+pub(super) enum Line {
     Got(String),
     TooLong,
     Eof,
 }
 
-/// One `\n`-terminated line, never buffering more than `MAX_LINE`. `buf` keeps a partial line
+/// One `\n`-terminated line, never buffering more than `max` bytes. `buf` keeps a partial line
 /// between calls, so a `select!` that drops this future loses nothing.
-async fn read_line(rd: &mut BufReader<tokio::net::unix::OwnedReadHalf>, buf: &mut Vec<u8>) -> Line {
+pub(super) async fn read_line(
+    rd: &mut BufReader<tokio::net::unix::OwnedReadHalf>,
+    buf: &mut Vec<u8>,
+    max: usize,
+) -> Line {
     loop {
         let chunk = match rd.fill_buf().await {
             Ok(c) if !c.is_empty() => c,
@@ -189,7 +186,7 @@ async fn read_line(rd: &mut BufReader<tokio::net::unix::OwnedReadHalf>, buf: &mu
             Some(i) => (i + 1, true),
             None => (chunk.len(), false),
         };
-        if buf.len() + take > MAX_LINE {
+        if buf.len() + take > max {
             return Line::TooLong;
         }
         buf.extend_from_slice(&chunk[..take]);
@@ -368,6 +365,17 @@ fn handle_line(
             });
             None
         }
+        // It waits until the shell is over.
+        Ok(Request {
+            id,
+            call: Call::ShellStop { shell_id },
+        }) => {
+            let app_c = app.clone();
+            spawn_async_response(app, id, resp_tx, async move {
+                shells::stop(&app_c, shell_id).await.and_then(to_value)
+            });
+            None
+        }
         Ok(Request {
             id,
             call: Call::TurnRestore { node_id },
@@ -407,7 +415,7 @@ fn handle_line(
 }
 
 /// `canvas.set` input: finite numbers, zoom > 0, sizes >= 0, known kinds, at most 4096 windows,
-/// and every section sound ([`check_section`]).
+/// every section sound ([`check_section`]), and each View in one of them.
 fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
     let bad = |m: &str| Err(bad_request(m));
     if l.windows.len() > 4096 || l.sections.len() > 4096 {
@@ -432,6 +440,11 @@ fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
             return bad("one section per chat");
         }
         check_section(s).map_err(bad_request)?;
+    }
+    let cards = |s: &SectionLayout| s.windows.iter().flat_map(|w| w.cards.clone()).collect();
+    let cards: Vec<Vec<_>> = l.sections.iter().map(cards).collect();
+    if !distinct(&cards.concat()) {
+        return bad("a View may be in one section");
     }
     Ok(())
 }
@@ -821,6 +834,11 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             to_value(
                 // `settings.set` can write the row around `canvas.set`: never hand out a bad one.
                 v.and_then(|v| serde_json::from_value::<CanvasLayout>(v).ok())
+                    // One stored before that was refused may list a View in two sections.
+                    .map(|mut l| {
+                        l.one_place(&[]);
+                        l
+                    })
                     .filter(|l| check_layout(l).is_ok())
                     .unwrap_or_default(),
             )
@@ -884,13 +902,15 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                     "{key} must be \"continue\", \"stop\" or null"
                 )));
             }
-            // Persistent processes (ADR 0009): idle ones kept (0-8) and how long (seconds).
-            let live_range = match (scope.as_str(), key.as_str()) {
+            // Persistent processes (ADR 0009): idle ones kept and how long (seconds). Agents that
+            // chats start, at once (ADR 0031).
+            let range = match (scope.as_str(), key.as_str()) {
                 ("global", "max_live_processes") => Some(0..=8),
                 ("global", "live_idle_secs") => Some(1..=86_400),
+                ("global", "max_agents") => Some(0..=MAX_AGENTS),
                 _ => None,
             };
-            if let Some(range) = live_range
+            if let Some(range) = range
                 && !value.is_null()
                 && !value.as_u64().is_some_and(|n| range.contains(&n))
             {
@@ -928,22 +948,22 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::DaemonVersion {} => to_value(DaemonVersion {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol: PROTOCOL,
-            turns: app.running_turns(),
+            work: app.work(),
         }),
         Call::DaemonStop { force } => {
-            if !force && app.is_busy() {
-                return Err(RpcError::new(
-                    ErrorCode::Busy,
-                    "a reply is still being written",
-                ));
-            }
+            app.accept_stop(force)?;
             sub.stop = true;
             Ok(Value::Null)
         }
         Call::AgentList { node_id } => to_value(agents::list(app, node_id)?),
         Call::AgentNodes { agent_id } => to_value(agents::nodes(app, agent_id)?),
+        Call::ShellList { node_id } => to_value(shells::list(app, node_id)?),
+        Call::ShellRunning {} => to_value(app.store.running_shells().map_err(internal)?),
+        Call::ShellOutput { shell_id, from } => to_value(shells::output(app, shell_id, from)?),
+        Call::ShellTell { shell_id } => to_value(shells::tell(app, shell_id)?),
         Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
+        | Call::ShellStop { .. }
         | Call::NodeDelete { .. }
         | Call::TurnRestore { .. } => {
             unreachable!("handled asynchronously in handle_line")

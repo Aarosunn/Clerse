@@ -846,9 +846,7 @@ fn plan_card_hides_to_note_while_the_progress_card_is_pinned_and_returns_when_cl
     let has_card = |m: &Model| {
         let d = crate::derive::derive(m, &crate::derive::UiState::default(), 0);
         d.scene.windows.iter().any(|w| match &w.body {
-            Body::Thread { items, .. } => items
-                .iter()
-                .any(|i| matches!(i, crate::canvas::scene::Item::Plan(_))),
+            Body::Thread { items, .. } => items.iter().any(|i| i.plan_card().is_some()),
             _ => false,
         })
     };
@@ -1111,4 +1109,41 @@ fn a_card_keeps_its_content_when_its_branch_is_deleted() {
     assert!(tool_of(&m, &v.item).is_none());
     assert_eq!(view_window(&m, &v, &cache), before);
     assert_eq!(view_tokens(&m, &v), tokens);
+}
+
+/// `cardIn`: into another chat's section a card is linked to that chat, whatever its link was, and
+/// the undo puts link and place back.
+#[test]
+fn a_card_that_crosses_is_linked_to_the_chat_it_stands_in() {
+    let mut m = model();
+    let mut v = view(
+        4,
+        ViewState::Open,
+        item_of_kind(ViewKind::Note, Some(""), None),
+    );
+    let place = place::place_of(Rect {
+        x: 5.,
+        y: 6.,
+        w: 420.,
+        h: 300.,
+    });
+    for (link, loose) in [(Some(1), None), (None, None), (None, Some(place))] {
+        (v.linked_id, v.place) = (link, loose);
+        m.apply(Event::ViewUpdated { view: v.clone() });
+        let (undo, redo) = place::cross(&m, 4, 10).unwrap();
+        let said = |c: &[Call]| match c {
+            [
+                Call::ViewUpdate {
+                    linked_id,
+                    unlink,
+                    place,
+                    tile,
+                    ..
+                },
+            ] => (*linked_id, *unlink, *place, *tile),
+            c => panic!("{c:?}"),
+        };
+        assert_eq!(said(&redo), (Some(10), false, None, true));
+        assert_eq!(said(&undo), (link, link.is_none(), loose, loose.is_none()));
+    }
 }

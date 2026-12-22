@@ -3,16 +3,26 @@
 //!
 //! The CLI says most things twice (as deltas, then whole), names a model in up to four places, and
 //! can start a turn of its own; all of that is settled here, so that nothing after it has to know.
+//!
+//! # Turns the CLI starts by itself
+//!
+//! When something in the background ends, the CLI starts a turn to tell the model, unasked. It is
+//! interrupted as it begins ([`Out::interrupt`]) and nothing of it is told but its cost. Recorded
+//! 2026-12-22 (CLI 2.1.355): its `init` comes within 0.1 s of the end, or of our turn's `result`; its
+//! own `result` has an `origin`; each ended task has such a turn. Until it came, the task is `owed`.
+//! Its `init` looks like any other: when a message of ours crossed with it, what comes is kept back
+//! until its `result` says whose it was.
 
 use super::command::warn_unlisted;
 use super::lines::{self, Line};
 use super::parser::{CliEvent, classify, is_resume_miss};
 use crate::drivers::event::{
-    AgentLine, Ask, AskId, CommandsLine, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd,
+    AgentLine, Ask, AskId, BackgroundLine, CommandsLine, ContextNow, DriverEvent, End, ToolEnd,
+    ToolStart, TurnEnd,
 };
-use clerse_protocol::{Allow, ToolKind};
+use clerse_protocol::{Allow, ShellStatus, ToolKind};
 use serde_json::Value;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// What one line leads to.
 #[derive(Default)]
@@ -20,6 +30,21 @@ pub(crate) struct Out {
     pub events: VecDeque<DriverEvent>,
     /// To write to the CLI: answers it waits for, and questions of ours.
     pub lines: Vec<Line>,
+    /// The CLI has started a turn by itself: interrupt it.
+    pub interrupt: bool,
+}
+
+struct Task {
+    /// An agent started it: its end gives no turn.
+    by_agent: bool,
+}
+
+/// A background task that ended, and that the model was not told of.
+struct Owed {
+    task: String,
+    run: Option<String>,
+    /// It ended in the turn that runs.
+    in_turn: bool,
 }
 
 #[derive(Default)]
@@ -43,11 +68,22 @@ pub(crate) struct Translator {
     tools_checked: bool,
     /// Ask after each completed turn what fills the context window.
     ask_context: bool,
-    /// The asks of this turn that wait for an answer.
+    /// The asks that wait for an answer: this turn's, and those of agents in the background.
     asks: HashMap<AskId, OpenAsk>,
     /// How many times we asked, and the open one's id.
     asked_context: u64,
+    /// The calls agents made: when a task one of these started ends, the CLI stays asleep.
+    agent_calls: HashSet<String>,
     context_request: Option<String>,
+    /// What goes on in the background, by the CLI's ids.
+    background: HashMap<String, Task>,
+    owed: Vec<Owed>,
+    /// A turn the CLI started by itself runs.
+    own: bool,
+    /// A turn that began while one of the CLI's own was due: kept back until it is known whose it is.
+    unsure: Option<Vec<CliEvent>>,
+    /// The running turn turned out to be ours.
+    sure: bool,
 }
 
 /// A `can_use_tool` as the CLI knows it.
@@ -55,6 +91,8 @@ pub(crate) struct OpenAsk {
     pub request_id: String,
     /// The tool's input: an allow has to repeat it.
     pub input: Value,
+    /// The agent whose tool it is.
+    agent: Option<String>,
 }
 
 impl Translator {
@@ -73,8 +111,28 @@ impl Translator {
             tools_checked: self.tools_checked,
             ask_context: self.ask_context,
             asked_context: self.asked_context,
+            background: std::mem::take(&mut self.background),
+            owed: std::mem::take(&mut self.owed),
+            agent_calls: std::mem::take(&mut self.agent_calls),
+            asks: std::mem::take(&mut self.asks),
             ..Default::default()
         };
+        self.owed.iter_mut().for_each(|o| o.in_turn = false);
+    }
+
+    /// The CLI runs a turn by itself.
+    pub(crate) fn own_turn(&self) -> bool {
+        self.own
+    }
+
+    /// The CLI is about to start a turn by itself.
+    pub(crate) fn own_turn_due(&self) -> bool {
+        !self.owed.is_empty()
+    }
+
+    /// That turn did not come: the model was told another way.
+    pub(crate) fn forget_due(&mut self) {
+        self.owed.clear();
     }
 
     /// May the running turn be interrupted? Not recorded, so not done: before the CLI has begun, and
@@ -88,11 +146,78 @@ impl Translator {
         self.asks.remove(&ask)
     }
 
-    pub(crate) fn push(&mut self, ev: CliEvent, out: &mut Out) {
-        if !self.in_turn && starts_a_turn(&ev) {
-            out.events.push_back(DriverEvent::SelfTurn);
-            return;
+    /// `ev` if it is about a turn of ours or about none; what belongs to a turn of the CLI's own ends
+    /// here.
+    fn whose(&mut self, ev: CliEvent, out: &mut Out) -> Option<CliEvent> {
+        let of_a_turn = starts_a_turn(&ev) || ev == CliEvent::Requesting;
+        if of_a_turn && let Some(mut kept) = self.unsure.take() {
+            match &ev {
+                CliEvent::Result {
+                    origin: Some(_), ..
+                } => {} // the CLI's: what was kept is dropped
+                // Ours ends, or waits for an answer: it cannot be kept back any longer.
+                CliEvent::Result { .. }
+                | CliEvent::CanUseTool(_)
+                | CliEvent::OtherControl { .. } => {
+                    self.sure = true;
+                    kept.into_iter().for_each(|e| self.push(e, out));
+                }
+                _ => {
+                    kept.push(ev);
+                    self.unsure = Some(kept);
+                    return None;
+                }
+            }
         }
+        match &ev {
+            CliEvent::Result {
+                origin: Some(_), ..
+            } => {
+                self.own_turn_over(&ev, out);
+                return None;
+            }
+            CliEvent::Init { .. }
+                if self.in_turn && !self.opened && !self.sure && self.own_turn_due() =>
+            {
+                self.unsure = Some(vec![ev]);
+                return None;
+            }
+            _ => {}
+        }
+        if self.in_turn || !starts_a_turn(&ev) {
+            return Some(ev);
+        }
+        match ev {
+            CliEvent::Result { .. } => self.own_turn_over(&ev, out),
+            _ if self.own => {}
+            _ => (self.own, out.interrupt) = (true, true),
+        }
+        None
+    }
+
+    fn own_turn_over(&mut self, result: &CliEvent, out: &mut Out) {
+        let CliEvent::Result {
+            turn_cost_usd,
+            origin,
+            ..
+        } = result
+        else {
+            return;
+        };
+        self.own = false;
+        match origin {
+            // A hand-over names no run: the turn for the agent's end is still to come.
+            Some(origin) => (self.owed).retain(|o| origin.run.is_none() || o.run != origin.run),
+            None => drop(self.owed.drain(..self.owed.len().min(1))),
+        }
+        let cost = *turn_cost_usd;
+        out.events.push_back(DriverEvent::OwnTurn { cost });
+    }
+
+    pub(crate) fn push(&mut self, ev: CliEvent, out: &mut Out) {
+        let Some(ev) = self.whose(ev, out) else {
+            return;
+        };
         match ev {
             CliEvent::Init {
                 session_id,
@@ -195,6 +320,7 @@ impl Translator {
                 let open = OpenAsk {
                     request_id: a.request_id,
                     input: a.input.clone(),
+                    agent: a.agent_id.clone(),
                 };
                 self.asks.insert(id, open);
                 out.events.push_back(DriverEvent::Ask(Ask {
@@ -211,7 +337,10 @@ impl Translator {
                     kind: a.kind,
                     input: a.input,
                     files: vec![], // the input names the one file, and its change
-                    details: vec![],
+                    moves_to: vec![],
+                    details: (a.unknown.iter())
+                        .map(|(name, v)| format!("Clerse does not know this part: {name} = {v}"))
+                        .collect(),
                     description: a.description,
                     reason: a.decision_reason,
                 }));
@@ -230,7 +359,10 @@ impl Translator {
                 }
             }
             CliEvent::RateLimit(windows) => out.events.push_back(DriverEvent::Limits(windows)),
-            CliEvent::SubagentToolUse(l) => agent(AgentLine::ToolUse(l), out),
+            CliEvent::SubagentToolUse(l) => {
+                self.agent_calls.insert(l.tool_use_id.clone());
+                agent(AgentLine::ToolUse(l), out);
+            }
             CliEvent::SubagentToolResult(l) => agent(AgentLine::ToolResult(l), out),
             CliEvent::SubagentSaid { call, said } => agent(AgentLine::Said { call, said }, out),
             CliEvent::TaskStarted(l) => agent(AgentLine::Started(l), out),
@@ -240,6 +372,56 @@ impl Translator {
             } => agent(AgentLine::Updated { task_id, status }, out),
             CliEvent::TaskNotification(l) => agent(AgentLine::Notification(l), out),
             CliEvent::SubagentResult(l) => agent(AgentLine::Result(l), out),
+            CliEvent::BackgroundStarted {
+                task,
+                call,
+                title,
+                shell,
+            } => {
+                let by_agent = call.as_ref().is_some_and(|c| self.agent_calls.contains(c));
+                self.background.insert(task.clone(), Task { by_agent });
+                let shell = call.filter(|_| shell).map(|call| (call, title));
+                background(BackgroundLine::Started { task, shell }, out);
+            }
+            CliEvent::BackgroundOutput { task, path } => {
+                if self.background.contains_key(&task) {
+                    let ours = false;
+                    background(BackgroundLine::Output { task, path, ours }, out);
+                }
+            }
+            CliEvent::TaskEnded {
+                task,
+                run,
+                status,
+                exit_code,
+                output,
+            } => {
+                let Some(was) = self.background.remove(&task) else {
+                    return; // it ran in the foreground
+                };
+                // Recorded: a stopped one gives no turn.
+                if status != ShellStatus::Stopped && !was.by_agent {
+                    self.owed.push(Owed {
+                        task: task.clone(),
+                        run,
+                        in_turn: self.in_turn,
+                    });
+                }
+                let ended = BackgroundLine::Ended {
+                    task,
+                    status,
+                    exit_code,
+                    output,
+                };
+                background(ended, out);
+            }
+            CliEvent::Requesting => {
+                if self.in_turn {
+                    for o in self.owed.drain(..).filter(|o| o.in_turn) {
+                        background(BackgroundLine::Told { task: o.task }, out);
+                    }
+                }
+            }
             CliEvent::Result {
                 text,
                 is_error,
@@ -251,9 +433,13 @@ impl Translator {
                 api_status,
                 model,
                 denials,
+                origin: _,
             } => {
                 self.in_turn = false;
-                self.asks.clear();
+                let works_on = |o: &OpenAsk| {
+                    (o.agent.as_ref()).is_some_and(|a| self.background.contains_key(a))
+                };
+                self.asks.retain(|_, o| works_on(o));
                 let end = if aborted {
                     End::Interrupted
                 } else if !is_error {
@@ -323,9 +509,12 @@ fn agent(line: AgentLine, out: &mut Out) {
     out.events.push_back(DriverEvent::Agent(line));
 }
 
-/// Something only a turn prints: outside of one, the CLI woke up by itself (a finished background
-/// shell does it, recorded: `bg_idle.ndjson`). A late context answer, usage windows and the CLI's
-/// bookkeeping of tasks are not.
+fn background(line: BackgroundLine, out: &mut Out) {
+    out.events.push_back(DriverEvent::Background(line));
+}
+
+/// Something only a turn prints: outside of one, the CLI woke up by itself. A late context answer,
+/// usage windows, the CLI's bookkeeping of tasks and what an agent asks are not.
 fn starts_a_turn(ev: &CliEvent) -> bool {
     match ev {
         CliEvent::Init { .. }
@@ -339,10 +528,9 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
         | CliEvent::AssistantText(_)
         | CliEvent::ToolUse { .. }
         | CliEvent::ToolResult { .. }
-        | CliEvent::CanUseTool(_)
         | CliEvent::OtherControl { .. }
-        | CliEvent::TaskNotification(_)
         | CliEvent::Result { .. } => true,
+        CliEvent::CanUseTool(ask) => ask.agent_id.is_none(),
         CliEvent::CommandsChanged(_)
         | CliEvent::ControlResponse { .. }
         | CliEvent::RateLimit(_)
@@ -352,6 +540,11 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
         | CliEvent::TaskStarted(_)
         | CliEvent::TaskProgress(_)
         | CliEvent::TaskUpdated { .. }
+        | CliEvent::TaskNotification(_)
+        | CliEvent::BackgroundStarted { .. }
+        | CliEvent::BackgroundOutput { .. }
+        | CliEvent::TaskEnded { .. }
+        | CliEvent::Requesting
         | CliEvent::SubagentResult(_) => false,
     }
 }

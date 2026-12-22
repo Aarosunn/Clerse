@@ -1,4 +1,4 @@
-//! The settings a folder brings along for Claude (ADR 0030). A repo can ship hooks and MCP servers
+//! The settings a folder brings along for Claude (ADR 0032). A repo can ship hooks and MCP servers
 //! that Claude runs without a permission card, so the user is asked once per folder whether to use
 //! them. This reads what the files hold, for the question, and keeps the answer.
 

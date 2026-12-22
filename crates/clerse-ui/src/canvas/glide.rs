@@ -6,9 +6,12 @@ use crate::app::chrome;
 use crate::app::workbench::{Workbench, glide_ms, stream_on};
 use crate::canvas::camera::{self, Ease, Glide, zoom_snap};
 use crate::canvas::fit;
-use crate::canvas::paint::{Camera, GRID_PHASE, quantize_zoom, size_f};
+use crate::canvas::paint::{Camera, GRID_PHASE, picture_zoom, quantize_zoom, size_f};
 use crate::canvas::scene::Rect;
 use crate::canvas::select::drawn_rects;
+
+/// How long after the last step of a wheel or a pinch the zoom counts as at rest.
+const ZOOM_REST_MS: u64 = 120;
 
 impl Workbench {
     pub(crate) fn now_ms(&self) -> f64 {
@@ -16,7 +19,7 @@ impl Workbench {
         if let Some(ms) = self.frozen_ms {
             return ms;
         }
-        self.clock.elapsed().as_secs_f64() * 1e3
+        clerse_theme::motion::since(self.clock).as_secs_f64() * 1e3
     }
 
     /// The camera the canvas is drawn with ([`Camera::snapped`]): the one to turn a pointer
@@ -84,7 +87,9 @@ impl Workbench {
             camera::cam_fit(around, c)
         };
         let from = self.camera.zoom;
+        let was = crate::popups::cam_of(self.target_camera());
         self.glide_eased(pan, zoom, clerse_theme::motion::CAM_FIT.ms, Ease::Glide);
+        self.hold_side_view(was);
         if self.glide.is_none() {
             self.rescale_scrolls(from, zoom, cx);
         }
@@ -123,7 +128,22 @@ impl Workbench {
             }
         }
         self.rescale_scrolls(from, self.camera.zoom, cx);
+        self.zooming = Some(cx.spawn(async move |this, cx| {
+            let rest = std::time::Duration::from_millis(ZOOM_REST_MS);
+            cx.background_executor().timer(rest).await;
+            this.update(cx, |t, cx| {
+                t.zooming = None;
+                cx.notify();
+            })
+            .ok();
+        }));
         cx.notify();
+    }
+
+    /// [`picture_zoom`] for the frame about to be drawn.
+    pub(crate) fn picture_zoom(&self) -> f32 {
+        let glide = self.glide.map(|g| (g.from.1, g.to.1));
+        picture_zoom(self.drawn_camera().zoom, glide, self.zooming.is_some())
     }
 
     /// Zoom keys `+` / `-` / `0` (and the bottom bar): zoom about the canvas centre, eased;

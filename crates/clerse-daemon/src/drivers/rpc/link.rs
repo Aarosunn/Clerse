@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -44,6 +44,8 @@ pub struct Limits {
     pub stall: Duration,
     /// Messages a chat may have waiting.
     pub queue: usize,
+    /// Bytes of the lines those came in, all together.
+    pub queue_bytes: usize,
 }
 
 impl Default for Limits {
@@ -54,6 +56,7 @@ impl Default for Limits {
             stop: Duration::from_secs(5),
             stall: Duration::from_secs(1),
             queue: 1024,
+            queue_bytes: 2 * MAX_LINE_BYTES,
         }
     }
 }
@@ -91,10 +94,8 @@ pub enum Error {
     /// This ask cannot take that answer; it is still open.
     WrongAnswer,
     /// No chat has this conversation open.
-    #[allow(dead_code)] // The ACP driver uses it.
     NotOpen,
     /// The agent runs in a mode that allows more than was asked for.
-    #[allow(dead_code)] // The ACP driver uses it.
     WrongMode(String),
     /// The conversation has other rights than were asked for, in words. It was given up again.
     OtherRights(Vec<String>),
@@ -195,6 +196,8 @@ pub struct Link {
     pub limits: Limits,
     /// Only the reader uses it.
     patience: Mutex<Patience>,
+    /// How long the line is that the reader is at. Only the reader uses it.
+    line_bytes: AtomicUsize,
     outgoing: mpsc::Sender<String>,
     refusals: mpsc::UnboundedSender<String>,
     next: AtomicI64,
@@ -249,6 +252,7 @@ impl Link {
             agent,
             versioned,
             patience: Mutex::new(Patience::new(limits.stall)),
+            line_bytes: AtomicUsize::new(0),
             limits,
             outgoing,
             refusals,
@@ -269,6 +273,15 @@ impl Link {
 
     pub(super) fn patience(&self) -> MutexGuard<'_, Patience> {
         self.patience.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The reader is at a line of so many bytes.
+    pub fn reads(&self, bytes: usize) {
+        self.line_bytes.store(bytes, Ordering::Relaxed);
+    }
+
+    pub(super) fn line_bytes(&self) -> usize {
+        self.line_bytes.load(Ordering::Relaxed)
     }
 
     fn line(&self, mut message: Value) -> String {

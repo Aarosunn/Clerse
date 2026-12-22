@@ -11,7 +11,8 @@
 //! So a renderer can keep built rows: walk the ids near the view (`heights::Plan` names them),
 //! reuse what it kept under `(id, version)`, build the rest, drop ids no longer listed. Two things
 //! are not in the version, because they are not the row's content:
-//! - what every row shares: `heights::Basis` (zoom, width, type size). A new basis drops all.
+//! - what every row shares: `heights::Basis` (zoom, width, type size). A new
+//!   width or type size drops all; another zoom keeps the heights, scaled.
 //! - passing state, which few rows have at a time: hover and its buttons, the j / k mark, the copy
 //!   tick, an open editor, the flash after a jump, a reply being revealed, a row arriving or
 //!   leaving (`hold`), a permission card's reason box. A row in such a state is built every frame.
@@ -20,7 +21,8 @@
 
 use super::*;
 
-/// (node id, or `-(index + 1)` without one; kind tag; nth item of that kind in the node).
+/// (node id, or `-(index + 1)` without one, or the number of a line of output; kind tag; nth item of
+/// that kind in the node).
 pub(super) type RowId = (i64, u8, usize);
 
 /// Stable identity per item: the same reply keeps its id when tool lines fold or unfold.
@@ -30,6 +32,10 @@ pub(super) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>])
         .iter()
         .enumerate()
         .map(|(i, it)| {
+            // A line of output keeps its number while older ones go.
+            if let Item::Output { n, .. } = it {
+                return (*n as i64, 3, 0);
+            }
             let node = nodes.get(i).copied().flatten().unwrap_or(-(i as i64) - 1);
             let tag = match it {
                 Item::User { .. } => 0,

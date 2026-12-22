@@ -380,6 +380,67 @@ fn e_shows_all_of_a_long_request_and_less_again() {
     assert!(!expanded(&st));
 }
 
+/// The Hub must not offer to allow an edit without a way to see it.
+#[test]
+fn e_shows_what_an_edit_changes() {
+    let mut l = asks();
+    let write = json!({"file_path": "/x/y.rs", "content": "fn a() {}\nlet \u{202e}b = 1;"});
+    l.pending = vec![req("a", 2, 4, "Write", write)];
+    let mut st = opened(&l);
+    let shown = |st: &MenuState| {
+        let code = open_row(&waiting_of(&l, st)).1.code;
+        let text = |line: &Vec<Tok>| line.iter().map(|t| t.text.as_str()).collect::<String>();
+        (code.change, code.lines.iter().map(text).collect::<Vec<_>>())
+    };
+    let path = "Write /x/y.rs +2 \u{2212}0".to_string();
+    assert_eq!(shown(&st), (true, vec![path.clone()]));
+    key(&mut st, &l, "e");
+    let rows = ["+ fn a() {}".into(), "+ let \u{fffd}b = 1;".into()];
+    assert_eq!(shown(&st).1, [&[path][..], &rows].concat());
+    // An edit that says nothing of its change has nothing to open, and the row says so.
+    l.pending = vec![req(
+        "b",
+        2,
+        4,
+        "Edit",
+        json!({"file_path": "/x/\u{202e}y.rs"}),
+    )];
+    let w = waiting_of(&l, &opened(&l));
+    let open = open_row(&w).1;
+    assert!(!open.code.change);
+    assert_eq!(open.code.lines[0].last().unwrap().text, "\u{fffd}y.rs");
+    assert_eq!(open.details, ["does not say what it changes"]);
+}
+
+/// The code box lays a request out by the parts it knows; the others are said under it.
+#[test]
+fn a_request_of_claudes_says_all_of_its_input() {
+    let mut l = asks();
+    let mut open = |tool: &str, input: Value| {
+        l.pending = vec![req("a", 2, 4, tool, input)];
+        let o = open_row(&waiting_of(&l, &opened(&l))).1;
+        let text = |line: &Vec<Tok>| line.iter().map(|t| t.text.as_str()).collect::<String>();
+        let code: Vec<_> = o.code.lines.iter().map(text).collect();
+        (code.join("\n"), o.details, o.reason)
+    };
+    let fetch = json!({"url": "https://a.example/x", "prompt": "Read it"});
+    let (code, details, _) = open("WebFetch", fetch);
+    assert_eq!(code, "Fetch https://a.example/x");
+    assert_eq!(details, ["prompt = \"Read it\""]);
+    let search = json!({"query": "q", "allowed_domains": ["a.example"]});
+    let (_, details, _) = open("WebSearch", search);
+    assert_eq!(details, ["allowed_domains = [\"a.example\"]"]);
+    let run = json!({"command": "ls", "description": "List", "dangerouslyDisableSandbox": true});
+    let (_, details, reason) = open("Bash", run);
+    assert_eq!(details, ["runs outside the sandbox"]);
+    assert_eq!(reason.as_deref(), Some("List"));
+    // In a shape we do not know: as it came.
+    for tool in ["Bash", "WebFetch"] {
+        let (code, ..) = open(tool, json!({"command": ["ls"], "url": 5}));
+        assert!(code.contains("\"ls\"") && code.contains("5"), "{code}");
+    }
+}
+
 #[test]
 fn the_keys_sheet_is_modal() {
     let l = asks();

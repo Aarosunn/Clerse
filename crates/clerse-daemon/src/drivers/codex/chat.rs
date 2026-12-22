@@ -12,32 +12,46 @@
 use super::asks;
 use super::command::{Launch, path_text};
 use super::connection::{AskNumber, Connection, Error, Limits, ThreadEnd};
-use super::images::Images;
+use super::images::{self, Images};
+use super::left::{Left, Stop as Ending};
 use super::session::Session as Thread;
-use super::translate::{self, AskKind, Event, Failure, FailureKind, InputQuestion, Status, usage};
+use super::translate::{
+    self, AskKind, Event, Failure, FailureKind, InputQuestion, Status, ToolOutcome, usage,
+};
 use super::wire::{Access, Answer, Input, Open, PlanStep as Step, ThreadOptions, TurnStart};
 use crate::App;
 use crate::control::permissions::{Say, Verdict};
 use crate::drivers::event::{
-    AgentLine, AskId, ContextNow, DriverEvent, End, PlanStep, Said, SubagentToolResultLine,
-    SubagentToolUseLine, TaskStartedLine, ToolEnd, ToolStart, TurnEnd,
+    AgentLine, AskId, BackgroundLine, ContextNow, DriverEvent, End, PlanStep, Said,
+    SubagentToolResultLine, SubagentToolUseLine, TaskStartedLine, ToolEnd, ToolStart, TurnEnd,
 };
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop};
 use crate::features::accounts::Cli;
+use crate::features::agent_tools::{self, Given};
 use crate::features::attachments::text_block;
-use clerse_protocol::{AttachmentKind, EndReason, PermissionMode, TaskStatus, ToolKind};
-use serde_json::{Value, json};
-use std::collections::{HashMap, VecDeque};
+use crate::features::spawned::Calls;
+use clerse_protocol::{
+    AttachmentKind, EndReason, PermissionMode, ShellStatus, TaskStatus, ToolKind,
+};
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Waker};
 use std::time::Duration;
 use tokio::task::JoinSet;
+use tokio::time::{Instant, sleep_until};
 
 /// How long a turn may take to end after a Stop: a little more than the request itself may take
 /// ([`Limits::stop`]).
 const STOP_LIMIT: Duration = Duration::from_secs(6);
+
+/// How often Codex is asked what still runs in the background. It tells each end by itself: this is
+/// for one that got lost, so that nothing is shown as running for ever.
+const LOOK_EVERY: Duration = Duration::from_secs(5);
+/// How long after a Stop: a command mostly ends at once, and says so.
+const LOOK_AFTER_STOP: Duration = Duration::from_secs(3);
 
 /// The one place that says what Codex may do without asking. Only the mode the user picked for the
 /// chat gives more than reading.
@@ -52,6 +66,9 @@ fn access(purpose: &Purpose) -> Access {
         Purpose::Aside | Purpose::Describe => Access::Aside,
     }
 }
+
+/// Why a yes was not said.
+const GONE: &str = "Codex no longer asked this";
 
 /// The message that is a command: Codex compacts the conversation, in a turn of its own.
 const COMPACT: &str = "/compact";
@@ -76,9 +93,27 @@ enum Done {
         n: u64,
         reply: Result<Option<String>, Error>,
     },
-    /// With what did not go as the user said.
+    /// With what did not go as it should.
     Answered(Option<String>),
+    /// A yes that did not get there: [`DriverEvent::YesNotSaid`].
+    NotSaid {
+        ask: AskId,
+        told_no: bool,
+        why: String,
+    },
     Interrupted(Result<(), Error>),
+    /// Codex was asked to end the command of this call.
+    EndAsked {
+        id: String,
+        reply: Result<(), Error>,
+    },
+    /// What still runs in the background of `thread`. `asked`: those that Codex had been asked to end
+    /// before the look.
+    Looked {
+        thread: String,
+        asked: Vec<String>,
+        runs: Result<HashMap<String, String>, Error>,
+    },
     Asked,
 }
 
@@ -116,12 +151,25 @@ pub(crate) struct CodexSession {
     said: String,
     /// Those of the running turn.
     images: Images,
+    /// The commands that run on after their turn, by their calls.
+    left: HashMap<String, Left>,
+    /// When to ask Codex next which of them still run.
+    look_at: Instant,
+    /// It is being asked.
+    looking: bool,
+    /// Codex lists them. Not every version does.
+    can_look: bool,
+    /// The user sees this conversation, so what it leaves running is a shell of theirs. What a side
+    /// question or a description leaves ends with it.
+    is_chat: bool,
     /// What Codex said and nobody has taken yet.
     ready: VecDeque<DriverEvent>,
     gone: Option<Gone>,
     work: JoinSet<Done>,
     /// The chats hold the process: it ends with the last one of them.
     connection: Arc<Connection>,
+    /// Kept as long as the thread: with it goes its key.
+    agent_tools: Option<Given>,
 }
 
 impl CodexSession {
@@ -140,12 +188,16 @@ impl CodexSession {
                 ephemeral,
             },
         };
+        // A side question has no MCP server at all (`turn_tools_off`), so not ours either.
+        let agent_tools = (!ephemeral)
+            .then(|| agent_tools::give(app, setup))
+            .flatten();
         let options = ThreadOptions {
             cwd: setup.cwd.clone(),
             model: setup.model.clone(),
             effort: setup.effort.clone(),
             access: access(&setup.purpose),
-            config: Default::default(),
+            config: agent_tools.as_ref().map(tools_config).unwrap_or_default(),
         };
         let failed = |e: Error| not_open(app, cli, &e);
         let connection = (app.codex.get(&launch, Limits::default()).await).map_err(failed)?;
@@ -171,6 +223,7 @@ impl CodexSession {
             ])));
         }
         let mut session = Self::new(app, setup, connection, Some(thread), opened.model);
+        session.agent_tools = agent_tools;
         let (app, connection) = (app.clone(), session.connection.clone());
         session.work.spawn(async move {
             app.codex.learn_models(&launch, &connection).await;
@@ -214,15 +267,22 @@ impl CodexSession {
             asks: HashMap::new(),
             said: String::new(),
             images: Images::default(),
+            left: HashMap::new(),
+            look_at: Instant::now(),
+            looking: false,
+            can_look: true,
+            is_chat: matches!(setup.purpose, Purpose::Chat { .. }),
             ready: VecDeque::new(),
             gone: None,
             work: JoinSet::new(),
             connection,
+            agent_tools: None,
         }
     }
 
     /// Takes in one thing: a reply, or a word of the thread. Cancel safe.
     async fn read(&mut self) {
+        let looks = self.can_look && !self.looking && !self.left.is_empty();
         let Some(thread) = &mut self.thread else {
             return;
         };
@@ -239,6 +299,7 @@ impl CodexSession {
                 Ok(event) => self.tell(event, None),
                 Err(end) => self.over(end),
             },
+            _ = sleep_until(self.look_at), if looks => self.look(),
         }
     }
 
@@ -246,10 +307,19 @@ impl CodexSession {
         match done {
             Done::Started { n, reply } if n == self.sent => self.replied(reply),
             Done::Answered(Some(warning)) => self.warn(warning),
+            Done::NotSaid { ask, told_no, why } => {
+                (self.ready).push_back(DriverEvent::YesNotSaid { ask, told_no, why });
+            }
             Done::Interrupted(Err(e)) => {
                 self.deaf |= matches!(e, Error::TimedOut { .. });
                 self.warn(format!("Codex did not take a Stop: {e}"));
             }
+            Done::EndAsked { id, reply } => self.end_asked(id, reply),
+            Done::Looked {
+                thread,
+                asked,
+                runs,
+            } => self.looked(&thread, &asked, runs),
             Done::Started { .. }
             | Done::Answered(None)
             | Done::Interrupted(Ok(()))
@@ -369,7 +439,8 @@ impl CodexSession {
 
     fn end(&mut self, gone: Gone) {
         self.gone.get_or_insert(gone);
-        self.thread = None;
+        self.close_thread();
+        self.agent_tools = None;
         if matches!(self.phase, Phase::Running { .. }) {
             // A Stop on its way must arrive: dropping the thread sends no second one.
             self.work.detach_all();
@@ -377,6 +448,13 @@ impl CodexSession {
         self.work = JoinSet::new();
         self.images = Images::default();
         self.asks.clear();
+    }
+
+    /// Gives the thread up, with all that runs in it. The process stays until that is ended.
+    fn close_thread(&mut self) {
+        if self.thread.take().is_some() {
+            self.connection.outlive_commands(&self.thread_id);
+        }
     }
 
     /// Reads what is there already. False: the thread is over, or something of it runs.
@@ -402,6 +480,18 @@ impl CodexSession {
                 self.asks.remove(&id);
                 DriverEvent::AskGone(id)
             }
+            Event::LeftRunning {
+                id,
+                command,
+                output,
+            } => return self.left_running(id, command, &output, child),
+            Event::LeftOutput { id, text } => return self.left_wrote(&id, &text),
+            Event::LeftEnded {
+                id,
+                outcome,
+                exit_code,
+                output,
+            } => return self.left_ended(&id, outcome, exit_code, &output),
             event if child.is_some() => return self.tell_of(child.unwrap_or_default(), event),
             Event::TurnStart { turn_id } => return self.started(turn_id),
             Event::SelfTurn => DriverEvent::SelfTurn,
@@ -458,6 +548,187 @@ impl CodexSession {
             | Event::Commands(_) => return,
         };
         self.ready.push_back(event);
+    }
+
+    /// The command of the call `id` runs on without its turn: from now on it is a background shell.
+    fn left_running(&mut self, id: String, command: String, output: &str, child: Option<&str>) {
+        if !self.is_chat || self.left.contains_key(&id) {
+            return;
+        }
+        let thread = child.unwrap_or(&self.thread_id);
+        let folder = images::folder(&self.app.data_dir);
+        let (mut left, path) = match Left::new(thread, &folder) {
+            Ok((left, path)) => (left, Some(path)),
+            Err(e) => {
+                let left = Left::without_file(thread);
+                self.warn(format!("what a command writes is not kept: {e}"));
+                (left, None)
+            }
+        };
+        let written = left.wrote(output);
+        if self.left.is_empty() {
+            self.look_at = Instant::now() + LOOK_EVERY;
+        }
+        self.left.insert(id.clone(), left);
+        self.background(BackgroundLine::Started {
+            task: id.clone(),
+            shell: Some((id.clone(), command)),
+        });
+        if let Some(path) = path {
+            self.background(BackgroundLine::Output {
+                task: id,
+                path,
+                ours: true,
+            });
+        }
+        self.kept(written);
+    }
+
+    fn left_wrote(&mut self, id: &str, text: &str) {
+        if let Some(left) = self.left.get_mut(id) {
+            let written = left.wrote(text);
+            self.kept(written);
+        }
+    }
+
+    fn kept(&mut self, written: std::io::Result<()>) {
+        if let Err(e) = written {
+            self.warn(format!("what a command writes is not kept any more: {e}"));
+        }
+    }
+
+    /// Codex says how it ended. One that it ended itself has the exit code -1 (after `terminate`) or
+    /// that of a signal (after `clean`): after a Stop of the user's that is `stopped`. A code of its
+    /// own means that it was over before the Stop reached it.
+    fn left_ended(&mut self, id: &str, outcome: ToolOutcome, code: Option<i64>, output: &str) {
+        let Some(left) = self.left.get_mut(id) else {
+            return;
+        };
+        // A process has no exit code below 0.
+        let code = code.filter(|c| *c >= 0);
+        let its_own = code.is_some_and(|c| c < 128);
+        let stopped = left.stop != Ending::No && !its_own
+            || matches!(outcome, ToolOutcome::Stopped | ToolOutcome::Declined);
+        let written = left.wrote_in_all(output);
+        self.kept(written);
+        let (status, code) = match (outcome, code) {
+            _ if stopped => (ShellStatus::Stopped, None),
+            (ToolOutcome::Done, None) | (_, Some(0)) => (ShellStatus::Done, code),
+            _ => (ShellStatus::Failed, code),
+        };
+        self.over_with(id, status, code.and_then(|c| i32::try_from(c).ok()));
+    }
+
+    fn over_with(&mut self, id: &str, status: ShellStatus, exit_code: Option<i32>) {
+        if self.left.remove(id).is_some() {
+            self.background(BackgroundLine::Ended {
+                task: id.to_owned(),
+                status,
+                exit_code,
+                output: None,
+            });
+        }
+    }
+
+    fn background(&mut self, line: BackgroundLine) {
+        self.ready.push_back(DriverEvent::Background(line));
+    }
+
+    fn end_asked(&mut self, id: String, reply: Result<(), Error>) {
+        let Some(left) = self.left.get_mut(&id) else {
+            return; // it is over
+        };
+        match reply {
+            Ok(()) if self.can_look => {
+                left.stop = Ending::Asked;
+                self.look_at = Instant::now() + LOOK_AFTER_STOP;
+            }
+            // There is nothing to look at: Codex's word must do.
+            Ok(()) => self.over_with(&id, ShellStatus::Stopped, None),
+            Err(Error::Closed(_)) => {} // it ends with its process, which the thread says next
+            Err(e) => {
+                let why = match e.not_served() {
+                    true => "this version of Codex cannot end a single command; it still runs. \
+                             Update Codex, or end it in a terminal"
+                        .into(),
+                    false => format!("{e}; it may still run"),
+                };
+                self.not_ended(id, why);
+            }
+        }
+    }
+
+    fn not_ended(&mut self, id: String, why: String) {
+        if let Some(left) = self.left.get_mut(&id) {
+            left.stop = Ending::No;
+            self.background(BackgroundLine::NotEnded { task: id, why });
+        }
+    }
+
+    /// Asks Codex what still runs, in each thread that left something.
+    fn look(&mut self) {
+        self.looking = true;
+        self.look_at = Instant::now() + LOOK_EVERY;
+        let threads: BTreeSet<_> = self.left.values().map(|l| l.thread.clone()).collect();
+        for thread in threads {
+            let asked = (self.left.iter())
+                .filter(|(_, l)| l.thread == thread && l.stop == Ending::Asked)
+                .map(|(id, _)| id.clone())
+                .collect();
+            let connection = self.connection.clone();
+            self.work.spawn(async move {
+                let runs = connection.left_running(&thread).await;
+                Done::Looked {
+                    thread,
+                    asked,
+                    runs,
+                }
+            });
+        }
+    }
+
+    /// Codex lists what runs. A command that it lists no more is over, though it may be about to say
+    /// how: so that counts the second time, or at once after a Stop.
+    fn looked(
+        &mut self,
+        thread: &str,
+        asked: &[String],
+        runs: Result<HashMap<String, String>, Error>,
+    ) {
+        self.looking = false;
+        let runs: HashSet<String> = match runs {
+            Ok(runs) => runs.into_keys().collect(),
+            Err(Error::Closed(_)) => return, // the thread says next that all is over
+            Err(e) => {
+                self.can_look &= !e.not_served();
+                self.warn(format!("Codex did not say which commands still run: {e}"));
+                // A Stop must get its answer.
+                for id in asked {
+                    let why = "Codex did not say whether it has ended; it may still run";
+                    self.not_ended(id.clone(), why.into());
+                }
+                return;
+            }
+        };
+        let here: Vec<_> = (self.left.iter())
+            .filter(|(_, l)| l.thread == thread)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in here {
+            let was_asked = asked.contains(&id);
+            let Some(left) = self.left.get_mut(&id) else {
+                continue;
+            };
+            let missing = !runs.contains(&id);
+            match (missing, was_asked) {
+                (true, true) => self.over_with(&id, ShellStatus::Stopped, None),
+                (true, false) if left.missing => self.over_with(&id, ShellStatus::Unknown, None),
+                (false, true) => {
+                    self.not_ended(id, "Codex was asked to end it, and it still runs".into());
+                }
+                _ => left.missing = missing,
+            }
+        }
     }
 
     /// What the subagent `agent` does goes into its own chat.
@@ -547,6 +818,18 @@ impl CodexSession {
     }
 
     fn tool_start(&mut self, tool: translate::ToolStart) {
+        // Ours: an agent that starts with it is the daemon's, not one of Codex.
+        let ours = (tool.name.strip_prefix(agent_tools::SERVER))
+            .and_then(|name| name.strip_prefix('.'))
+            .and_then(|name| agent_tools::row(name, &tool.input));
+        if let Some((name, kind, input)) = ours {
+            return self.ready.push_back(DriverEvent::ToolStart(ToolStart {
+                id: tool.id,
+                name: name.into(),
+                kind,
+                input,
+            }));
+        }
         let agent = (tool.kind == ToolKind::Agent).then(|| agent_started(&tool.id));
         self.ready.push_back(DriverEvent::ToolStart(ToolStart {
             id: tool.id,
@@ -621,26 +904,36 @@ impl CodexSession {
         let no = (answer != Answer::Deny).then(|| say(Answer::Deny));
         let said = say(answer);
         self.work.spawn(async move {
-            // After any other error the ask is still open.
-            let open = |said: Result<(), Error>| {
-                (said.err()).filter(|e| !matches!(e, Error::AskGone | Error::Closed(_)))
+            let could_not = |e| format!("Codex could not take a no: {e}");
+            let Some(no) = no else {
+                return Done::Answered(match (said.await, words) {
+                    (Ok(()), Some(words)) => words.await,
+                    (Ok(()) | Err(Error::AskGone | Error::Closed(_)), _) => None,
+                    (Err(e), _) => Some(could_not(e)),
+                });
             };
-            let said = said.await;
-            if let (Ok(()), Some(words)) = (&said, words) {
-                return Done::Answered(words.await);
-            }
-            let Some(mut e) = open(said) else {
-                return Done::Answered(None);
+            let (told_no, why) = match said.await {
+                Ok(()) => return Done::Answered(None),
+                Err(Error::AskGone | Error::Closed(_)) => (false, GONE.to_owned()),
+                // The ask is still open.
+                Err(e) => match no.await {
+                    Ok(()) => (
+                        true,
+                        format!("Codex could not take the yes; it was told no: {e}"),
+                    ),
+                    Err(Error::AskGone | Error::Closed(_)) => (false, GONE.to_owned()),
+                    Err(e) => (false, could_not(e)),
+                },
             };
-            if let Some(no) = no {
-                let Some(again) = open(no.await) else {
-                    let why = "Codex could not take the answer; it was told no";
-                    return Done::Answered(Some(format!("{why}: {e}")));
-                };
-                e = again;
-            }
-            Done::Answered(Some(format!("Codex could not take a no: {e}")))
+            Done::NotSaid { ask, told_no, why }
         });
+    }
+
+    /// The bridge has said yes to `ask`, and nothing of it goes to Codex: `told_no`, or nothing at
+    /// all. Said before what is in `ready`: that can be the same ask with another change.
+    fn yes_not_said(&mut self, ask: AskId, told_no: bool, why: &str) {
+        let why = why.to_owned();
+        (self.ready).push_front(DriverEvent::YesNotSaid { ask, told_no, why });
     }
 }
 
@@ -661,7 +954,14 @@ impl Session for CodexSession {
         if !self.free() {
             return Err(NotSent);
         }
-        self.ready.clear(); // about the turn before
+        // About the turn before. But what became of a yes, and of what runs in the background, still
+        // has to be said.
+        (self.ready).retain(|e| {
+            matches!(
+                e,
+                DriverEvent::YesNotSaid { .. } | DriverEvent::Background(_)
+            )
+        });
         self.said.clear();
         (self.stop_wanted, self.stopping, self.deaf) = (false, false, false);
         match Images::write(&self.app.data_dir, &prompt.attachments) {
@@ -709,26 +1009,28 @@ impl Session for CodexSession {
     /// what Codex asked: it cannot be told to do something else instead. A question gets what the
     /// user picked, or a no.
     fn answer(&mut self, verdict: Verdict) {
-        if self.stopping {
-            return;
-        }
         let ask = verdict.ask();
-        let Some(open) = self.asks.get(&ask) else {
-            return;
-        };
-        let (answer, words) = match verdict.into_say() {
-            Say::Allow { input } => {
+        let open = self.asks.get(&ask).filter(|_| !self.stopping);
+        let (answer, words) = match (verdict.into_say(), open) {
+            (Say::Allow { .. }, None) => {
+                let stopped = "the turn was being stopped";
+                let why = if self.stopping { stopped } else { GONE };
+                return self.yes_not_said(ask, false, why);
+            }
+            (Say::Deny(_), None) => return,
+            (Say::Allow { input }, Some(open)) => {
                 let answer = match (&open.questions, input) {
                     (None, None) => Some(Answer::Allow),
                     (Some(questions), Some(input)) => asks::choices(questions, &input),
                     (None, Some(_)) | (Some(_), None) => None,
                 };
                 if answer.is_none() {
-                    self.warn("this is no answer to what Codex asked; it was told no".into());
+                    let why = "this is no answer to what Codex asked; it was told no";
+                    self.yes_not_said(ask, true, why);
                 }
                 (answer.unwrap_or(Answer::Deny), None)
             }
-            Say::Deny(no) => (Answer::Deny, asks::words(no, open.by_agent)),
+            (Say::Deny(no), Some(open)) => (Answer::Deny, asks::words(no, open.by_agent)),
         };
         self.reply(ask, answer, words);
     }
@@ -744,6 +1046,21 @@ impl Session for CodexSession {
         self.stopping = true;
         self.stop();
         Stop::Asked(STOP_LIMIT)
+    }
+
+    /// Codex can end one command and no other. That it has ended, its own end says, or a look at
+    /// Codex's list; if it has not, [`BackgroundLine::NotEnded`] says so.
+    fn stop_task(&mut self, task: &str) {
+        let Some(left) = self.left.get_mut(task).filter(|l| l.stop == Ending::No) else {
+            return;
+        };
+        left.stop = Ending::Asking;
+        let (id, thread) = (task.to_owned(), left.thread.clone());
+        let connection = self.connection.clone();
+        self.work.spawn(async move {
+            let reply = connection.end_command(&thread, &id).await;
+            Done::EndAsked { id, reply }
+        });
     }
 
     /// Ends only this conversation: others live in the same process. Giving the thread up stops its
@@ -770,12 +1087,33 @@ impl Session for CodexSession {
         was.cli == wanted.cli
             && was.cwd == wanted.cwd
             && was.purpose == wanted.purpose
+            && was.agent_tools == wanted.agent_tools
             && !default_again(&was.model, &wanted.model)
             && !default_again(&was.effort, &wanted.effort)
     }
 
     fn pid(&self) -> Option<u32> {
         self.connection.pid()
+    }
+
+    fn agent_calls(&self) -> Option<&Arc<Calls>> {
+        self.agent_tools.as_ref()?.calls.as_ref()
+    }
+}
+
+/// The settings of a thread that has the agent tools (ADR 0031), beside the user's own servers. Codex
+/// ends a call after `tool_timeout_sec`, so that is more than the longest wait.
+fn tools_config(given: &Given) -> Map<String, Value> {
+    let mut server = given.server();
+    server["tool_timeout_sec"] = (agent_tools::MAX_WAIT_SECS + 20).into();
+    let servers = json!({ agent_tools::SERVER: server });
+    Map::from_iter([("mcp_servers".to_owned(), servers)])
+}
+
+/// Dropped as it is, too: the user's commands must not lose their process before they are ended.
+impl Drop for CodexSession {
+    fn drop(&mut self) {
+        self.close_thread();
     }
 }
 
@@ -787,6 +1125,7 @@ fn agent_started(id: &str) -> DriverEvent {
         description: None,
         subagent_type: None,
         task_type: None,
+        background: false,
     }))
 }
 
@@ -876,6 +1215,7 @@ mod tests {
             effort: None,
             purpose: Purpose::Chat { mode },
             chat_key: String::new(),
+            agent_tools: false,
         }
     }
 
@@ -945,6 +1285,17 @@ mod tests {
             }
         }
 
+        /// The user's yes to `asked` did not get there: was Codex told no?
+        async fn yes_not_said(&mut self, asked: AskId) -> &'static str {
+            match self.next().await {
+                DriverEvent::YesNotSaid { ask, told_no, why } => {
+                    assert_eq!((ask, why.contains("it was told no")), (asked, told_no));
+                    if told_no { "told no" } else { "gone" }
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+
         fn deny(&mut self, ask: AskId, no: No) {
             self.session.answer(Verdict::for_test(ask, Say::Deny(no)));
         }
@@ -990,6 +1341,288 @@ mod tests {
         }
     }
 
+    const LIST: &str = "thread/backgroundTerminals/list";
+    const TERMINATE: &str = "thread/backgroundTerminals/terminate";
+
+    impl Chat {
+        /// A turn that leaves the command `c` running; returns the file with what it writes.
+        async fn leaves_one(&mut self) -> std::path::PathBuf {
+            self.runs("x").await;
+            let item = json!({ "type": "commandExecution", "id": "c", "command": "make",
+                "processId": "7" });
+            let started = json!({ "item": item });
+            self.codex.tells("item/started", "t", started).await;
+            self.wrote("one\n").await;
+            let end = turn("x", "completed");
+            self.codex.tells("turn/completed", "t", end).await;
+            let mut file = None;
+            loop {
+                match self.next().await {
+                    DriverEvent::Background(BackgroundLine::Started { task, shell }) => {
+                        assert_eq!(
+                            (task.as_str(), shell),
+                            ("c", Some(("c".into(), "make".into())))
+                        );
+                    }
+                    DriverEvent::Background(BackgroundLine::Output { path, ours, .. }) => {
+                        assert!(ours);
+                        file = Some(path);
+                    }
+                    DriverEvent::TurnEnd(_) => return file.expect("before the turn's end"),
+                    _ => {}
+                }
+            }
+        }
+
+        async fn wrote(&self, text: &str) {
+            let delta = json!({ "itemId": "c", "turnId": "x", "delta": text });
+            let method = "item/commandExecution/outputDelta";
+            self.codex.tells(method, "t", delta).await;
+        }
+
+        async fn over(&self, code: i64) {
+            let item = json!({ "type": "commandExecution", "id": "c", "status": "failed",
+                "exitCode": code });
+            let ended = json!({ "item": item });
+            self.codex.tells("item/completed", "t", ended).await;
+        }
+
+        /// The next line about the background; Codex answers with `replies` meanwhile.
+        async fn hears(&mut self, replies: Vec<(&str, Value)>) -> BackgroundLine {
+            let codex = &mut self.codex;
+            let session = &mut self.session;
+            let answers = async {
+                for (method, reply) in replies {
+                    codex.serves(method, reply).await;
+                }
+                std::future::pending::<()>().await;
+            };
+            let line = async {
+                loop {
+                    if let DriverEvent::Background(line) = session.next().await.unwrap() {
+                        return line;
+                    }
+                }
+            };
+            tokio::select! {
+                line = timeout(LOOK_EVERY * 8, line) => line.expect("a line"),
+                () = answers => unreachable!(),
+            }
+        }
+    }
+
+    fn ended(status: ShellStatus, exit_code: Option<i32>) -> BackgroundLine {
+        BackgroundLine::Ended {
+            task: "c".into(),
+            status,
+            exit_code,
+            output: None,
+        }
+    }
+
+    fn listed(ids: &[&str]) -> (&'static str, Value) {
+        let entries = ids
+            .iter()
+            .map(|id| json!({ "itemId": id, "processId": "7" }));
+        let data: Vec<_> = entries.collect();
+        (
+            LIST,
+            json!({ "result": { "data": data, "nextCursor": null } }),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_command_left_running_is_a_shell_through_the_next_turn() {
+        let mut chat = chat(Limits::default()).await;
+        let file = chat.leaves_one().await;
+        chat.wrote("two\n").await;
+        // Unread when the next message goes out: that must not lose its end.
+        chat.over(3).await;
+        chat.send("more").unwrap();
+        let line = chat.next().await;
+        let failed = ended(ShellStatus::Failed, Some(3));
+        assert_eq!(line, DriverEvent::Background(failed));
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "one\ntwo\n");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_ends_one_command_or_says_that_it_did_not() {
+        let asked = || (TERMINATE, json!({ "result": { "terminated": true } }));
+        let refusal = json!({ "error": { "code": -32601, "message": "?" } });
+        for (replies, says) in [
+            (vec![asked(), listed(&[])], None),
+            (vec![asked(), listed(&["c"])], Some("it still runs")),
+            (
+                vec![(TERMINATE, refusal.clone())],
+                Some("cannot end a single command"),
+            ),
+            (vec![asked(), (LIST, refusal)], Some("may still run")),
+        ] {
+            let mut chat = chat(Limits::default()).await;
+            chat.leaves_one().await;
+            chat.session.stop_task("c");
+            match (chat.hears(replies).await, says) {
+                (line, None) => assert_eq!(line, ended(ShellStatus::Stopped, None)),
+                (BackgroundLine::NotEnded { why, .. }, Some(says)) => {
+                    assert!(why.contains(says), "{why}");
+                    // It can be tried again.
+                    chat.session.stop_task("c");
+                    let sent = chat.hears(vec![asked(), listed(&[])]);
+                    assert_eq!(sent.await, ended(ShellStatus::Stopped, None));
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        // Codex says its end by itself (recorded: exit code 143).
+        let mut chat = chat(Limits::default()).await;
+        chat.leaves_one().await;
+        chat.session.stop_task("c");
+        chat.over(143).await;
+        let line = chat.hears(vec![asked()]).await;
+        assert_eq!(line, ended(ShellStatus::Stopped, None));
+    }
+
+    /// `background-terminals`: a turn leaves three commands running. One ends by itself with exit 3,
+    /// one is ended by a Stop, one goes on.
+    #[tokio::test]
+    async fn the_recorded_commands_end_as_they_did() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../dev/fixtures/codex/background-terminals.jsonl");
+        let text = std::fs::read_to_string(file).unwrap();
+        let mut lines = text
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap());
+        let start = lines.next().unwrap()["msg"].take();
+        assert_eq!(start["method"], "turn/start");
+        let recorded = start["params"]["threadId"].as_str().unwrap().to_owned();
+        let mut chat = chat(Limits::default()).await;
+        chat.send("hi").unwrap();
+
+        let mut files = HashMap::new();
+        let mut names: HashMap<String, String> = HashMap::new();
+        let mut ends = HashMap::new();
+        // Until the thread is given up.
+        for mut line in lines.take_while(|l| l["msg"]["method"] != "thread/unsubscribe") {
+            let mut msg = line["msg"].take();
+            if line["dir"] == "send" {
+                if msg["method"] == TERMINATE {
+                    let id = names["stop"].clone();
+                    chat.session.stop_task(&id);
+                }
+                continue;
+            }
+            if msg["params"]["threadId"] == *recorded {
+                msg["params"]["threadId"] = json!("t");
+            }
+            if msg["result"]["turn"].is_object() {
+                chat.codex.serves("turn/start", msg).await;
+            } else if msg["result"]["terminated"].is_boolean() {
+                let next = chat.session.next();
+                let sent = tokio::select! {
+                    event = next => panic!("{event:?}"),
+                    sent = chat.codex.serves(TERMINATE, msg) => sent,
+                };
+                assert_eq!(sent["threadId"], "t");
+            } else if msg["method"].is_string() && msg["method"] != "thread/started" {
+                chat.codex.says(msg).await;
+            }
+            while let Ok(event) = timeout(Duration::from_millis(1), chat.session.next()).await {
+                match event.unwrap() {
+                    DriverEvent::Background(BackgroundLine::Started { task, shell }) => {
+                        let name = shell.unwrap().1[2..6].to_owned();
+                        names.insert(name, task);
+                    }
+                    DriverEvent::Background(BackgroundLine::Output { task, path, .. }) => {
+                        files.insert(task, path);
+                    }
+                    DriverEvent::Background(BackgroundLine::Ended {
+                        task,
+                        status,
+                        exit_code,
+                        ..
+                    }) => {
+                        ends.insert(task, (status, exit_code));
+                    }
+                    DriverEvent::Background(line) => panic!("{line:?}"),
+                    _ => {}
+                }
+            }
+        }
+        let end = |name: &str| ends.get(&names[name]).copied();
+        assert_eq!(end("ends"), Some((ShellStatus::Failed, Some(3))));
+        assert_eq!(end("stop"), Some((ShellStatus::Stopped, None)));
+        assert_eq!(end("left"), None, "it still runs");
+        let wrote = |name: &str| std::fs::read_to_string(&files[&names[name]]).unwrap();
+        let lines = |name: &str, from: i32, to: i32| -> String {
+            (from..=to).map(|i| format!("{name} {i}\n")).collect()
+        };
+        // Codex sends no piece with the first line: it comes with the end.
+        assert_eq!(wrote("ends"), lines("ends", 1, 20));
+        assert_eq!(wrote("stop"), lines("stop", 1, 22));
+        assert!(wrote("left").starts_with("left 2\n"));
+    }
+
+    /// It was over before Codex got the Stop.
+    #[tokio::test]
+    async fn an_exit_code_of_its_own_stands_after_a_stop() {
+        for (code, end) in [
+            (3, ended(ShellStatus::Failed, Some(3))),
+            (0, ended(ShellStatus::Done, Some(0))),
+            (-1, ended(ShellStatus::Stopped, None)),
+        ] {
+            let mut chat = chat(Limits::default()).await;
+            chat.leaves_one().await;
+            chat.session.stop_task("c");
+            chat.over(code).await;
+            let asked = (TERMINATE, json!({ "result": { "terminated": false } }));
+            assert_eq!(chat.hears(vec![asked]).await, end, "{code}");
+        }
+        // Nobody here asked for it.
+        let mut chat = chat(Limits::default()).await;
+        chat.leaves_one().await;
+        chat.over(-1).await;
+        assert_eq!(chat.hears(vec![]).await, ended(ShellStatus::Failed, None));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_command_that_codex_lists_no_more_is_over() {
+        let mut chat = chat(Limits::default()).await;
+        chat.leaves_one().await;
+        let looks = vec![
+            listed(&["c"]),
+            listed(&[]),
+            listed(&["c"]),
+            listed(&[]),
+            listed(&[]),
+        ];
+        let line = chat.hears(looks).await;
+        assert_eq!(line, ended(ShellStatus::Unknown, None));
+        chat.codex.is_quiet().await;
+    }
+
+    #[tokio::test]
+    async fn what_a_side_question_leaves_running_is_no_shell_and_ends_with_it() {
+        let mut chat = chat(Limits::default()).await;
+        chat.session.is_chat = false;
+        chat.runs("x").await;
+        let item = json!({ "type": "commandExecution", "id": "c", "processId": "7" });
+        let started = json!({ "item": item });
+        chat.codex.tells("item/started", "t", started).await;
+        let end = turn("x", "completed");
+        chat.codex.tells("turn/completed", "t", end).await;
+        loop {
+            match chat.next().await {
+                DriverEvent::Background(line) => panic!("{line:?}"),
+                DriverEvent::TurnEnd(_) => break,
+                _ => {}
+            }
+        }
+        drop(chat.session);
+        let ended = json!({ "result": { "terminated": true } });
+        let sent = chat.codex.serves(TERMINATE, ended).await;
+        assert_eq!(sent["processId"], "7");
+    }
+
     fn decision(id: i64, says: &str) -> Value {
         json!({ "id": id, "result": { "decision": says } })
     }
@@ -1029,6 +1662,7 @@ mod tests {
         assert!(!but(|s| s.cwd = "/q".into()));
         assert!(!but(|s| s.cli.config_dir = Some("/other".into())));
         assert!(!but(|s| s.cli.account = 3));
+        assert!(!but(|s| s.agent_tools = true));
         let mut named = auto.clone();
         named.model = Some("n".into());
         assert!(!CodexSession::fits(&named, &auto), "Codex would keep it");
@@ -1077,10 +1711,11 @@ mod tests {
             (Allow::Always, &json!("ls"))
         );
         chat.allow(ask.id);
-        chat.allow(ask.id);
+        chat.allow(ask.id); // the bridge gives no second one
         chat.session.refuse(ask.id, "no");
         let end = turn("x", "completed");
         assert_eq!(chat.codex.sent().await, decision(5, "accept"));
+        assert_eq!(chat.yes_not_said(ask.id).await, "gone");
         // Codex confirms it: the card is gone already.
         let resolved = json!({ "requestId": 5 });
         chat.codex
@@ -1095,6 +1730,7 @@ mod tests {
         let ask = chat.ask().await;
         assert_eq!(chat.next().await, DriverEvent::AskGone(ask.id));
         chat.allow(ask.id); // a late click
+        assert_eq!(chat.yes_not_said(ask.id).await, "gone");
         chat.codex.tells("turn/completed", "t", end).await;
         assert_eq!(chat.next().await, DriverEvent::ResumeAt("x".into()));
         assert_eq!(chat.ends().await.end, End::Completed);
@@ -1121,15 +1757,12 @@ mod tests {
         assert_eq!((ask.kind, ask.allow), (ToolKind::Edit, Allow::No));
         chat.allow(ask.id);
         assert_eq!(chat.codex.sent().await, decision(5, "decline"));
-        let DriverEvent::Warning(said) = chat.next().await else {
-            panic!("a warning");
-        };
-        assert!(said.contains("it was told no"), "{said}");
+        assert_eq!(chat.yes_not_said(ask.id).await, "told no");
         chat.codex.is_quiet().await;
     }
 
     /// Between the click and the moment the answer is written Codex sends the change again. The
-    /// chat has not read that yet, but a yes would be for it.
+    /// chat has not read that yet, but a yes would be for it. It is asked anew, with what it is now.
     #[tokio::test]
     async fn a_yes_that_waits_to_be_sent_is_only_for_what_was_shown() {
         let changes = |line: &str| {
@@ -1143,9 +1776,9 @@ mod tests {
         let item = json!({ "type": "fileChange", "id": "e", "changes": changes("b") });
         let over = ("item/completed", json!({ "item": item }));
         for (meanwhile, heard) in [
-            (updated("b"), "accept"),
-            (updated("evil"), "decline"),
-            (over, "decline"),
+            (updated("b"), Some("accept")),
+            (updated("evil"), None),
+            (over, Some("decline")),
         ] {
             let mut chat = chat_with_queue(Limits::default(), 1).await;
             chat.runs("x").await;
@@ -1167,18 +1800,68 @@ mod tests {
             let (method, params) = meanwhile;
             chat.codex.tells(method, "t", params).await;
             assert_eq!(chat.codex.sent().await["method"], "model/list");
-            assert_eq!(chat.codex.sent().await, decision(5, heard));
+            if let Some(heard) = heard {
+                assert_eq!(chat.codex.sent().await, decision(5, heard));
+            }
             chat.codex.is_quiet().await;
-            let told_no = loop {
-                match timeout(Duration::from_millis(50), chat.session.next()).await {
-                    Ok(Ok(DriverEvent::Warning(said))) => break said.contains("it was told no"),
-                    Ok(Ok(_)) => {}
-                    Ok(Err(gone)) => panic!("{gone:?}"),
-                    Err(_) => break false,
-                }
-            };
-            assert_eq!(told_no, heard == "decline");
+            if heard == Some("accept") {
+                let more = timeout(Duration::from_millis(50), chat.session.next()).await;
+                assert!(more.is_err(), "{more:?}");
+                continue;
+            }
+            let told = if heard.is_some() { "told no" } else { "gone" };
+            assert_eq!(chat.yes_not_said(ask.id).await, told);
+            if heard.is_none() {
+                let again = chat.ask().await;
+                assert_eq!(again.files[0].hunks[0].lines, ["-a", "+evil"]);
+                assert_eq!((again.allow, again.tool_id), (ask.allow, ask.tool_id));
+                chat.allow(again.id);
+                assert_eq!(chat.codex.sent().await, decision(5, "accept"));
+            }
         }
+    }
+
+    /// Codex changes an edit while its card is open: that card goes, and a new one shows the change.
+    /// A yes to the old one says nothing to Codex.
+    #[tokio::test]
+    async fn an_edit_that_changes_is_asked_again() {
+        let mut chat = chat(Limits::default()).await;
+        chat.runs("x").await;
+        let changes = |line: &str| json!([{ "path": "/q/x", "kind": { "type": "add" }, "diff": format!("{line}\n") }]);
+        let item = json!({ "type": "fileChange", "id": "e", "changes": changes("a") });
+        let started = json!({ "item": item });
+        chat.codex.tells("item/started", "t", started).await;
+        let method = "item/fileChange/requestApproval";
+        let params = json!({ "threadId": "t", "itemId": "e" });
+        let ask = json!({ "id": 5, "method": method, "params": params });
+        chat.codex.says(ask).await;
+        assert!(matches!(chat.next().await, DriverEvent::ToolStart(_)));
+        let mut shown = chat.ask().await;
+        for line in ["b", "c"] {
+            let params = json!({ "itemId": "e", "changes": changes(line) });
+            chat.codex
+                .tells("item/fileChange/patchUpdated", "t", params)
+                .await;
+            assert_eq!(chat.next().await, DriverEvent::AskGone(shown.id));
+            // The answer to the card before crosses with the new one, and is told of first.
+            chat.allow(shown.id);
+            assert_eq!(chat.yes_not_said(shown.id).await, "gone");
+            shown = chat.ask().await;
+            assert_eq!(shown.files[0].hunks[0].lines, [format!("+{line}")]);
+        }
+        chat.codex.is_quiet().await;
+        chat.allow(shown.id);
+        assert_eq!(chat.codex.sent().await, decision(5, "accept"));
+        // It was answered: what still comes of it asks nobody.
+        let params = json!({ "itemId": "e", "changes": changes("d") });
+        chat.codex
+            .tells("item/fileChange/patchUpdated", "t", params)
+            .await;
+        chat.codex
+            .tells("warning", "t", json!({ "message": "m" }))
+            .await;
+        assert!(matches!(chat.next().await, DriverEvent::Warning(_)));
+        chat.codex.is_quiet().await;
     }
 
     #[tokio::test]
@@ -1191,7 +1874,7 @@ mod tests {
         chat.session
             .answer(Verdict::for_test(ask, Say::Allow { input }));
         assert_eq!(chat.codex.sent().await, decision(5, "decline"));
-        assert!(matches!(chat.next().await, DriverEvent::Warning(_)));
+        assert_eq!(chat.yes_not_said(ask).await, "told no");
     }
 
     #[tokio::test]
@@ -1219,7 +1902,7 @@ mod tests {
             assert_eq!(ask.allow, Allow::Once);
             chat.session.answer(Verdict::for_test(ask.id, say));
             if warned {
-                assert!(matches!(chat.next().await, DriverEvent::Warning(_)));
+                assert_eq!(chat.yes_not_said(ask.id).await, "told no");
             }
             let sent = chat.codex.sent().await;
             assert_eq!(sent, json!({ "id": 5, "result": heard }));
@@ -1400,6 +2083,7 @@ mod tests {
             );
             assert!(why.contains(says), "{why}");
             chat.allow(ask);
+            assert_eq!(chat.yes_not_said(ask).await, "gone");
             let stop = chat.codex.serves("turn/interrupt", done()).await;
             assert_eq!(
                 (&stop["threadId"], &stop["turnId"]),
@@ -1497,6 +2181,7 @@ mod tests {
         chat.codex.is_quiet().await;
         let end = turn("x", "interrupted");
         chat.codex.tells("turn/completed", "t", end).await;
+        assert_eq!(chat.yes_not_said(ask).await, "gone");
         assert_eq!(chat.next().await, DriverEvent::AskGone(ask));
         while !matches!(chat.next().await, DriverEvent::TurnEnd(_)) {}
         let mut refused = chat.codex.refusals();

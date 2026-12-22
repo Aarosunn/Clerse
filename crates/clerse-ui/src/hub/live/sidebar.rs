@@ -5,6 +5,7 @@
 //! re-orders under it; [`focus_item`] turns it into the scene's row index.
 
 use super::*;
+use crate::state::NoDaemon;
 
 /// Where Home is, as drawn: a collection that is not in the list (deleted, or the list has not
 /// come yet) reads Recent.
@@ -214,6 +215,17 @@ pub(super) fn add(st: &mut MenuState, live: &Live) -> Option<Action> {
     Some(Action::Send(Call::CollectionAdd { name }))
 }
 
+/// What the daemon does, on the sidebar's card and in the settings.
+pub(super) fn daemon_state(live: &Live) -> (&'static str, &'static str) {
+    match &live.unreachable {
+        _ if live.connected => ("Daemon running", "Running"),
+        None | Some(NoDaemon::Down(_)) => ("Daemon stopped", "Stopped"),
+        Some(NoDaemon::Starting(_)) => ("Daemon starting", "Starting"),
+        // One runs, but this window does not go on with it.
+        Some(_) => ("Other version runs", "Other version runs"),
+    }
+}
+
 /// "13 canvases, 81 chats": the daemon card's detail line and the Daemon page's count row. Canvases
 /// that are not archived; chats in every workspace.
 pub(super) fn daemon_counts(cx: &Ctx) -> String {
@@ -383,11 +395,7 @@ pub(super) fn sidebar(cx: &Ctx) -> Sidebar {
         collapsed: st.sidebar_collapsed,
         wide_anyway: st.wide_anyway,
         focus: focus_item(live, st),
-        daemon: s(if live.connected {
-            "Daemon running"
-        } else {
-            "Daemon stopped"
-        }),
+        daemon: s(daemon_state(live).0),
         daemon_detail: daemon_counts(cx),
     }
 }

@@ -15,8 +15,8 @@
 //! H8a);
 //! a row's mark is its newest reply's agent, the others show on the cursor row (P10);
 //! "N live" chip → hidden (0); settings sheet → Daemon
-//! (status, counts, the real paths), Permissions (H7b: the timeout, what a timeout does, the
-//! model, and the always-allowed tools the daemon stores, removable with `d d` / `x` and `u`;
+//! (status, counts, the real paths), Permissions (H7b: the timeout, what a timeout does,
+//! and the always-allowed tools the daemon stores, removable with `d d` / `x` and `u`;
 //! misc-7's toggles and per-tool timeouts have no backend and are gone), Usage (H7c: each
 //! account's plan limits) and Cost (H7d: 30-day Claude spend);
 //! `global/claude_bin` is never shown. Gone with the H1 port batch (menu.js has none of them):
@@ -43,10 +43,10 @@ use clerse_protocol::{
 };
 use serde_json::{Value, json};
 
-use crate::canvas::scene::{AskFile, Dot};
+use crate::canvas::scene::{CodeLang, DiffKind, DiffLine, Dot};
 use crate::derive::{
-    agent_name, ask_files, file_count, other_ask, plain_line, plain_text, str_of, target, threads,
-    title_of,
+    agent_name, ask_details, ask_files, by_agent, file_count, input_beside, option_text, other_ask,
+    plain_line, plain_text, str_of, target, threads, title_of,
 };
 use crate::hub::model::*;
 use crate::state::questions;
@@ -140,6 +140,8 @@ pub struct Live {
     pub agents: HashMap<ProjectId, Vec<Driver>>,
     /// `usage.cost`: aggregated 30-day per-turn spend and recorded token counts.
     pub cost_report: Option<CostReport>,
+    /// Every background shell that runs, in any workspace (`shell.running`).
+    pub shells: Vec<clerse_protocol::Shell>,
 }
 
 /// Where Home is, the location: the sidebar's Recent or Archive row (menu.js `NAV`),
@@ -217,8 +219,6 @@ pub enum Editing {
     Filter,
     /// `N` in Waiting: the reason sent with the deny (the open row's reply box).
     Why,
-    /// Enter on the model row of the settings sheet.
-    Model,
     /// The sidebar's name field: a new collection's name.
     Collection,
 }
@@ -238,7 +238,7 @@ pub struct MenuState {
     pub ws: Option<ProjectId>,
     /// Waiting's selected request. Decisions answer only this one ([`pin`]).
     pub request: Option<String>,
-    /// Cursor on the settings sheet's Permissions page (0 timeout, 1 choice, 2 model, 3+ rules);
+    /// Cursor on the settings sheet's Permissions page (0 timeout, 1 choice, 2+ rules);
     /// in Waiting, the selected row's index, where the selection falls when its request leaves the
     /// list (menu.js `leave`: the next one slides into place).
     pub row: usize,
@@ -273,8 +273,6 @@ pub struct MenuState {
     /// The pointer moved since the last key (menu.js `!S.kbd`): the sidebar's focus mark hides
     /// until the next key.
     pub mouse: bool,
-    /// UI-only controls: the model pick (see `ui`).
-    pub ui: MenuUi,
     /// The first key of a doubled command (`d d`, `< <`, `> >`) was pressed; any other key
     /// clears it.
     pub armed: Option<char>,
@@ -334,22 +332,17 @@ impl MenuState {
         self.toast.as_ref().map(|t| t.text.as_str())
     }
 
-    /// Close the dropdowns and drop a half-typed model: what a key could still be going to while the
+    /// Close the timeout's choice: what a key could still be going to while the
     /// keys have moved elsewhere (to the section list, under the keys sheet, off a closed sheet).
-    pub fn drop_open_controls(&mut self) {
-        self.ui.apply(UiAction::Close);
+    pub fn drop_open_choice(&mut self) {
         self.sheet.when = None;
-        if self.editing == Editing::Model {
-            self.editing = Editing::None;
-            self.text.clear();
-        }
     }
 
     /// A sheet (Waiting, Settings) opens over the list: nothing under it keeps the keys (an open
     /// dropdown, the list's `?` sheet, a text field and its text), and an existing canvas still
     /// waiting out its toast stays shut (its open would close the sheet).
     pub(super) fn cover_list(&mut self) {
-        self.drop_open_controls();
+        self.drop_open_choice();
         self.keys = false;
         self.editing = Editing::None;
         self.text.clear();
@@ -360,7 +353,7 @@ impl MenuState {
     /// no marks, range or cut, the list has the keyboard and the keyboard is in use. Archive goes
     /// back to Recent; a viewed collection stays (menu.js keeps `S.coll`).
     pub fn opened(&mut self) {
-        self.drop_open_controls();
+        self.drop_open_choice();
         self.layer = Layer::None;
         self.alone = false;
         self.sheet.keys = false;
@@ -454,7 +447,8 @@ pub enum Action {
     /// The folder picker for a new workspace (the view's `ctrl-o`); the Hub stays open, as it
     /// does for `ctrl-o` pressed there.
     PickFolder,
-    /// Stop the old daemon with what it runs, and start this version's.
+    /// The button beside the reason there is no daemon: stop the old one with what it runs, or try
+    /// to start ours again.
     RestartDaemon,
     /// Waiting's `c`: put this text on the clipboard (the request as asked, not as laid out).
     Copy(String),

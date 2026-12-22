@@ -115,6 +115,7 @@ impl Env {
                 claude_bin: d.join("claude.sh"),
                 codex_bin: self.codex_bin.clone(),
                 transcripts_dir: d.join("transcripts"),
+                agent_tools: Some(env!("CARGO_BIN_EXE_clerse-daemon").into()),
             };
             match start(config).await {
                 Ok(h) => return self.daemon = Some(h),

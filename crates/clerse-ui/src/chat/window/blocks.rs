@@ -3,10 +3,17 @@
 //! stands the rest in as two blank boxes of their height. A streaming reply then lays out and
 //! paints its tail per delta, not everything it has written so far.
 //!
+//! Heights are kept in design px: text wraps the same at every zoom, so a zoom step needs only
+//! the blocks near the view laid out again, not the whole reply. They are not quite right there
+//! (a border is 1 px at any zoom, and boxes end on whole px), and a block that turns out taller as
+//! it comes into view from above would push down what shows. So once the zoom rests, the next
+//! ones above are laid out again ahead of that, a few a frame ([`BlockHeights::beside`]).
+//!
 //! Pure: heights in, a `BlockSpan` out. Px are screen px at the current scale.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 
 use clerse_theme::components::{Block, BlockSpan};
 
@@ -24,11 +31,23 @@ pub(super) fn block_hash(b: &Block) -> u64 {
     h.finish()
 }
 
+/// Blocks laid out again beside a reply in one frame: long paragraphs take a while to shape.
+const BESIDE: usize = 4;
+
+/// A block as last laid out.
+#[derive(Clone, Copy, Debug)]
+struct Known {
+    hash: u64,
+    /// Height in design px, and the scale it was laid out at.
+    h: f32,
+    scale: f32,
+}
+
 #[derive(Debug, Default)]
 struct Reply {
     basis: Option<Basis>,
-    /// Per top-level block: (hash of the block, height) as last laid out.
-    rows: Vec<Option<(u64, f32)>>,
+    /// Per top-level block.
+    rows: Vec<Option<Known>>,
 }
 
 #[derive(Debug, Default)]
@@ -45,17 +64,56 @@ impl BlockHeights {
         }
     }
 
-    /// Block `i` of reply `key`, holding what hashes to `hash`, was laid out `h` px tall by `basis`.
-    pub fn laid(&mut self, basis: Basis, key: RowId, i: usize, hash: u64, h: f32) {
+    pub fn forget(&mut self, key: RowId) {
+        self.replies.remove(&key);
+    }
+
+    /// Block `i` of reply `key`, holding what hashes to `hash`, was laid out `h` px tall by
+    /// `basis`. How much taller that is than it was held to be, if it was.
+    pub fn laid(&mut self, basis: Basis, key: RowId, i: usize, hash: u64, h: f32) -> Option<f32> {
         let r = self.replies.entry(key).or_default();
-        if r.basis != Some(basis) {
-            r.basis = Some(basis);
+        if !r.basis.is_some_and(|b| b.wraps_as(basis)) {
             r.rows.clear();
         }
+        r.basis = Some(basis);
         if r.rows.len() <= i {
             r.rows.resize(i + 1, None);
         }
-        r.rows[i] = Some((hash, h));
+        let known = Known {
+            hash,
+            h: h / basis.scale,
+            scale: basis.scale,
+        };
+        let was = r.rows[i].replace(known).filter(|k| k.hash == hash);
+        was.map(|k| h - k.h * basis.scale)
+    }
+
+    /// The next blocks of reply `key` above the `shown` ones to lay out beside it: they have a
+    /// height of another zoom and end within `reach` px of those (with `gap` px between two).
+    pub fn beside(
+        &self,
+        basis: Basis,
+        key: RowId,
+        hashes: &[u64],
+        gap: f32,
+        shown: &Range<usize>,
+        reach: f32,
+    ) -> Range<usize> {
+        let rows = self.replies.get(&key).map_or(&[][..], |r| &r.rows);
+        let mut away = 0.;
+        for i in (0..shown.start.min(rows.len())).rev() {
+            let Some(k) = rows[i].filter(|k| k.hash == hashes[i]) else {
+                break;
+            };
+            if away > reach {
+                break;
+            }
+            if k.scale != basis.scale {
+                return (i + 1).saturating_sub(BESIDE)..i + 1;
+            }
+            away += k.h * basis.scale + gap;
+        }
+        0..0
     }
 
     /// The blocks of reply `key` (their `hashes`, `gap` px apart) to build when the view runs from
@@ -70,10 +128,11 @@ impl BlockHeights {
         lo: f32,
         hi: f32,
     ) -> Option<BlockSpan> {
-        let r = self.replies.get(&key).filter(|r| r.basis == Some(basis))?;
+        let wraps = |r: &&Reply| r.basis.is_some_and(|b| b.wraps_as(basis));
+        let r = self.replies.get(&key).filter(wraps)?;
         let known = |k: usize| -> Option<f32> {
             match r.rows.get(k).copied().flatten() {
-                Some((h, px)) if h == hashes[k] => Some(px),
+                Some(b) if b.hash == hashes[k] => Some(b.h * basis.scale),
                 _ => None,
             }
         };
@@ -98,7 +157,8 @@ impl BlockHeights {
                 end = k + 1;
             }
         }
-        let first = first.unwrap_or(hashes.len());
+        // None is near: the view is above them all, or below.
+        let first = first.unwrap_or(if hi < 0. { 0 } else { hashes.len() });
         let end = end.max(first);
         if first == 0 && end == hashes.len() {
             return None;
@@ -114,6 +174,7 @@ impl BlockHeights {
             shown: first..end,
             above: sum(0..first),
             below: sum(end..hashes.len()),
+            beside: 0..0,
         })
     }
 }
@@ -175,12 +236,12 @@ mod tests {
     #[test]
     fn unknown_heights_build_everything_from_there() {
         let (b, hashes) = laid(20);
-        // Another zoom: nothing is known, all is built.
-        let half = Basis {
-            scale: 0.5,
+        // Another width: nothing is known, all is built.
+        let narrow = Basis {
+            width: 400.,
             ..BASIS
         };
-        assert_eq!(b.span(half, KEY, &hashes, 10., 0., 100.), None);
+        assert_eq!(b.span(narrow, KEY, &hashes, 10., 0., 100.), None);
         // A block in the middle changed: it and every block after it are built.
         let mut changed = hashes.clone();
         changed[10] = 99;
@@ -190,6 +251,60 @@ mod tests {
             (6..20, 6. * 40. + 5. * 10., 0.)
         );
         assert_eq!(b.span(BASIS, (8, 1, 0), &hashes, 10., 0., 100.), None);
+    }
+
+    /// A zoom step builds what is near the view, at any zoom, and the blanks scale with it.
+    #[test]
+    fn another_zoom_keeps_the_heights() {
+        let (mut b, hashes) = laid(100);
+        let half = Basis {
+            scale: 0.5,
+            ..BASIS
+        };
+        let s = b.span(half, KEY, &hashes, 5., 500., 600.).unwrap();
+        assert_eq!(
+            (s.shown, s.above, s.below),
+            (20..25, 20. * 20. + 19. * 5., 75. * 20. + 74. * 5.)
+        );
+        // What is laid out at the new zoom joins what was at the old one.
+        b.laid(half, KEY, 20, 20, 21.);
+        let s = b.span(BASIS, KEY, &hashes, 10., 0., 100.).unwrap();
+        assert_eq!(s.shown, 0..3);
+        assert_eq!(s.below, 96. * 40. + 42. + 96. * 10.);
+    }
+
+    /// After a zoom the next blocks above the view are laid out again beside the reply, those
+    /// closest to it first, and no more than a scroll may show next.
+    #[test]
+    fn heights_of_another_zoom_are_taken_again_ahead_of_a_scroll_up() {
+        let (mut b, hashes) = laid(200);
+        let half = Basis {
+            scale: 0.5,
+            ..BASIS
+        };
+        let shown = 100..104;
+        let next = |b: &BlockHeights, basis: Basis, reach: f32| {
+            b.beside(basis, KEY, &hashes, 5., &shown, reach)
+        };
+        assert_eq!(next(&b, BASIS, 500.), 0..0, "all are of this zoom");
+        assert_eq!(next(&b, half, -1.), 0..0, "not asked for");
+        let mut turns = vec![];
+        loop {
+            // A block and its gap take 25 px, 26 once laid out again.
+            let turn = next(&b, half, 200.);
+            if turn.is_empty() {
+                break;
+            }
+            for i in turn.clone() {
+                assert_eq!(b.laid(half, KEY, i, hashes[i], 21.), Some(1.));
+            }
+            turns.push(turn);
+        }
+        assert_eq!(turns, [96..100, 92..96]);
+        // One that holds something else by now has no height: it is built with the reply.
+        let mut other = hashes.clone();
+        other[99] = 999;
+        assert_eq!(b.beside(half, KEY, &other, 5., &shown, 900.), 0..0);
     }
 
     #[test]

@@ -26,18 +26,26 @@
 //! - Every ask of the CLI becomes a [`DriverEvent::Ask`], or a no. A yes needs a [`Verdict`], and is
 //!   for that one call: never tell a CLI "always".
 //! - `next` is cancel safe, and says `Gone` only when the process is reaped or the conversation over.
-//! - What the CLI does outside a turn is [`DriverEvent::SelfTurn`], never text of the last turn.
+//! - What the CLI does outside a turn is never text of the last turn. A driver that can end a turn the
+//!   CLI started by itself, and keep what runs in the background, does so and says
+//!   [`DriverEvent::OwnTurn`]; [`DriverEvent::SelfTurn`] costs the session.
+//! - All a CLI leaves running is told as [`DriverEvent::Background`]: a session with something
+//!   running is not idle.
 //! - Killing a session kills all it started; in a shared process, its neighbours must hear of it.
 
 use crate::App;
 use crate::control::permissions::Verdict;
 use crate::features::accounts::Cli;
+use crate::features::agent_tools;
+use crate::features::spawned::Calls;
 use clerse_protocol::{AttachmentInput, Capabilities, Driver, EndReason, Model, PermissionMode};
 use event::{AskId, DriverEvent};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[allow(dead_code)] // Row D3 connects it to the turns.
+mod acp;
 pub mod claude;
 pub mod codex;
 pub(crate) mod event;
@@ -71,8 +79,9 @@ pub(crate) trait Session {
     /// if it was its own, reaped; every later call says so again.
     async fn next(&mut self) -> Result<DriverEvent, Gone>;
     /// Starts a turn, without waiting for the CLI: one [`DriverEvent::TurnEnd`] follows, or `Gone`.
-    /// Never called while a turn runs, and only with a `setup` that fits. `NotSent`: the session
-    /// cannot take it any more, open another one. A new session always takes its first message.
+    /// Never called while a turn of ours runs, and only with a `setup` that fits. The message may wait
+    /// in the driver while the CLI ends a turn of its own. `NotSent`: the session cannot take it any
+    /// more, open another one. A new session always takes its first message.
     fn send(&mut self, prompt: &Prompt, setup: &Setup) -> Result<(), NotSent>;
     /// Tells the CLI what the permission bridge decided. The only way to say yes, and no driver can
     /// make a [`Verdict`]. Nothing is sent for an ask that is not open (any more) in this turn.
@@ -81,6 +90,9 @@ pub(crate) trait Session {
     fn refuse(&mut self, ask: AskId, why: &str);
     /// Asks the CLI to end the running turn and to keep the conversation.
     fn interrupt(&mut self) -> Stop;
+    /// Ends one task in the background, by the CLI's id for it; [`DriverEvent::Background`] says when.
+    /// It may have ended already.
+    fn stop_task(&mut self, task: &str);
     /// Ends the conversation now, with everything it started. [`Self::next`] then says `Gone`.
     fn kill(&mut self);
     /// May an idle session whose last turn ran as `was` run one as `wanted`? Each driver knows what
@@ -88,6 +100,11 @@ pub(crate) trait Session {
     fn fits(was: &Setup, wanted: &Setup) -> bool;
     /// Sessions in one process have the same.
     fn pid(&self) -> Option<u32>;
+    /// Where its turns note what they call of the agent tools; `None`: its CLI has them not, or only for
+    /// show.
+    fn agent_calls(&self) -> Option<&Arc<Calls>> {
+        None
+    }
 }
 
 /// What came of [`Session::interrupt`].
@@ -110,6 +127,8 @@ pub(crate) struct Setup {
     pub purpose: Purpose,
     /// Names what a CLI keeps for a whole chat (Claude's task list).
     pub chat_key: String,
+    /// Its CLI gets the agent tools, if its driver has a way to give them ([`agent_tools::give`]).
+    pub agent_tools: bool,
 }
 
 /// What a session is for, which says who decides about its tools.
@@ -200,7 +219,9 @@ impl AnySession {
     ) -> Result<AnySession, Gone> {
         match setup.cli.driver {
             Driver::Claude => {
-                claude::ClaudeSession::open(setup, origin).map(|s| AnySession::Claude(Box::new(s)))
+                let tools = agent_tools::give(app, setup);
+                claude::ClaudeSession::open(setup, origin, tools)
+                    .map(|s| AnySession::Claude(Box::new(s)))
             }
             Driver::Codex => (codex::CodexSession::open(app, setup, origin).await)
                 .map(|s| AnySession::Codex(Box::new(s))),
@@ -232,6 +253,10 @@ impl AnySession {
         each!(self, s => s.interrupt())
     }
 
+    pub(crate) fn stop_task(&mut self, task: &str) {
+        each!(self, s => s.stop_task(task));
+    }
+
     pub(crate) fn kill(&mut self) {
         each!(self, s => s.kill());
     }
@@ -247,5 +272,9 @@ impl AnySession {
 
     pub(crate) fn pid(&self) -> Option<u32> {
         each!(self, s => s.pid())
+    }
+
+    pub(crate) fn agent_calls(&self) -> Option<&Arc<Calls>> {
+        each!(self, s => s.agent_calls())
     }
 }

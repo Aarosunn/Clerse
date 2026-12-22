@@ -25,13 +25,22 @@ struct BladeAtlasState {
     tiles_by_key: FxHashMap<AtlasKey, AtlasTile>,
     initializations: Vec<AtlasTextureId>,
     uploads: Vec<PendingUpload>,
+    /// Removed textures that the frame on the GPU may still read (`free_removed`).
+    removed: Vec<BladeAtlasTexture>,
 }
 
 #[cfg(gles)]
 unsafe impl Send for BladeAtlasState {}
 
 impl BladeAtlasState {
+    fn free_removed(&mut self) {
+        for mut texture in self.removed.drain(..) {
+            texture.destroy(&self.gpu);
+        }
+    }
+
     fn destroy(&mut self) {
+        self.free_removed();
         self.storage.destroy(&self.gpu);
         self.upload_belt.destroy(&self.gpu);
     }
@@ -54,6 +63,7 @@ impl BladeAtlas {
             tiles_by_key: Default::default(),
             initializations: Vec::new(),
             uploads: Vec::new(),
+            removed: Vec::new(),
         }))
     }
 
@@ -69,6 +79,12 @@ impl BladeAtlas {
     pub fn after_frame(&self, sync_point: &gpu::SyncPoint) {
         let mut lock = self.0.lock();
         lock.upload_belt.flush(sync_point);
+    }
+
+    /// Destroys the textures removed before the frame just submitted. Call it once the GPU is done
+    /// with the frame before that one, the last that can show them.
+    pub fn free_removed(&self) {
+        self.0.lock().free_removed();
     }
 
     pub fn get_texture_info(&self, id: AtlasTextureId) -> BladeTextureInfo {
@@ -118,7 +134,11 @@ impl PlatformAtlas for BladeAtlas {
                 lock.storage[id.kind]
                     .free_list
                     .push(texture.id.index as usize);
-                texture.destroy(&lock.gpu);
+                lock.removed.push(texture);
+                // An image can go before the frame that would have uploaded it: the next flush
+                // must not look for its texture (or write into the one that takes its slot).
+                lock.initializations.retain(|waiting| *waiting != id);
+                lock.uploads.retain(|upload| upload.id != id);
             } else {
                 *texture_slot = Some(texture);
             }

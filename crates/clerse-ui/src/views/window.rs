@@ -237,7 +237,7 @@ pub(crate) fn arrange(
     let calls = match label {
         Some(label) => drag::arrange(&mut l.model, &l.sections, &was, now, mover, label),
         None => {
-            let mut new = section::pushed(&l.sections, Some(&now), Some(mover));
+            let mut new = section::pushed(&l.sections, std::slice::from_ref(&now), Some(mover));
             new.push(now);
             let drawn: Vec<SectionLayout> = l.sections.iter().map(|s| s.layout.clone()).collect();
             l.model.arrange(&drawn, &new, None)
@@ -463,7 +463,7 @@ impl Workbench {
         change(l, key.0, back, &format!("bring back {name}"));
         self.light_views(key);
         if let Some(l) = self.live_mut() {
-            l.model.status = format!("{name} is back");
+            l.model.status.clear();
         }
         cx.notify();
     }
@@ -496,7 +496,7 @@ impl Workbench {
             section: d.id,
             dir: None,
         };
-        let mut new = section::pushed(&l.sections, Some(&now), Some(mover));
+        let mut new = section::pushed(&l.sections, std::slice::from_ref(&now), Some(mover));
         new.push(now);
         let drawn: Vec<SectionLayout> = l.sections.iter().map(|s| s.layout.clone()).collect();
         let label = format!("close {name}");
@@ -555,6 +555,9 @@ impl Workbench {
     /// window, empty: a tab in the one used last, if one is open. It takes the colour. A chat in
     /// full screen goes back first: the window stands beside it.
     pub(crate) fn add_views_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(chat) = self.live_ref().and_then(|l| l.selected_section()) {
+            self.unfold_chat(chat as u64, cx);
+        }
         let Some(l) = self.live_mut() else {
             return;
         };
@@ -587,7 +590,7 @@ impl Workbench {
     }
 
     /// Window `key`, just changed and used last already, takes the colour.
-    fn light_views(&mut self, (chat, id): WinKey) {
+    pub(crate) fn light_views(&mut self, (chat, id): WinKey) {
         if let Some(l) = self.live_mut() {
             let over = (l.model.selected).and_then(|n| l.win_of_node.get(&n).copied());
             l.ui.views_sel = Some(Selected { chat, id, over });

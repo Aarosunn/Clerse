@@ -1,27 +1,28 @@
 //! Starting a turn (`turn.send`, `turn.resend`, `turn.restore`): check the request, claim the
 //! window's slot, plan what the CLI is told, store the nodes, and launch the [`Turn`].
 
-use crate::control::permissions;
+use crate::control::permissions::Asks;
 use crate::data::store::{cancel_pending, end_thinking, now_ms};
 use crate::drivers::process::AbortOnDrop;
 use crate::drivers::{self, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::history::Replay;
-use crate::execution::turn::Turn;
+use crate::execution::turn::{Reuse, Turn, has_begun};
 use crate::features::agents::{self, TurnAgents};
 use crate::features::attachments::{base64_len, check_attachments};
 use crate::features::plan::PlanNote;
-use crate::features::{accounts, clear, mode};
+use crate::features::shells::Running;
+use crate::features::spawned::{self, Spawned};
+use crate::features::{accounts, agent_tools, clear, mode};
 use crate::{App, STOP_WAIT, TurnSlot};
 use clerse_protocol::{
-    AccountId, AgentStatus, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Driver,
-    EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionMode, Project,
-    ProjectId, Role, RpcError, TurnOptions, TurnStarted, ViewId,
+    AccountId, Agent, AgentStatus, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef,
+    Driver, EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionMode,
+    Project, ProjectId, Role, RpcError, ShellId, TurnOptions, TurnStarted, ViewId,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::sync::mpsc;
 
 const MAX_PROMPT_CHARS: usize = 1_000_000;
 /// The note the first turn on a btw branch gets when the btw had tool calls denied (one-time, like
@@ -41,10 +42,15 @@ pub(crate) fn task_list_id(app: &App, node: NodeId, epoch: u32) -> Result<String
         .get_node(root)
         .map_err(internal)?
         .map_or(0, |n| n.created_at);
+    Ok(task_list_of(root, created, epoch))
+}
+
+/// The list of the chat whose first message is `root`.
+fn task_list_of(root: NodeId, created_at: i64, epoch: u32) -> String {
     if epoch == 0 {
-        Ok(format!("clerse-{root}-{created}"))
+        format!("clerse-{root}-{created_at}")
     } else {
-        Ok(format!("clerse-{root}-{created}-e{epoch}"))
+        format!("clerse-{root}-{created_at}-e{epoch}")
     }
 }
 
@@ -72,6 +78,25 @@ pub(crate) fn not_hidden(app: &App, id: NodeId) -> Result<(), RpcError> {
 
 /// The most `global/max_concurrent_turns` can be set to.
 pub(crate) const MAX_TURNS: u64 = 12;
+
+/// The most agents that chats start themselves can run at once, and how many may unless
+/// `global/max_agents` says less (ADR 0031).
+pub(crate) const MAX_AGENTS: u64 = 3;
+
+/// The mode of every agent that a chat starts, whatever that chat's own is, and never read from
+/// anywhere else (ADR 0031). An agent must not have more rights than its chat, and there is no mode
+/// below this one: if one comes, an agent gets the lower of the two.
+pub(crate) const AGENT_MODE: PermissionMode = PermissionMode::Auto;
+
+/// What an agent is told before its task. Not stored: the user sees the task.
+const AGENT_NOTE: &str = "You were started by another chat. Your last message is returned to it.";
+
+/// `global/max_agents`: 0 (no chat can start one) to [`MAX_AGENTS`], the default.
+pub(crate) fn max_agents(app: &App) -> usize {
+    let set = app.store.get_setting("global", "max_agents").ok().flatten();
+    let n = set.and_then(|v| v.as_u64()).unwrap_or(MAX_AGENTS);
+    n.min(MAX_AGENTS) as usize
+}
 
 /// `global/max_concurrent_turns`: 1 to [`MAX_TURNS`], default 2 (the quota guard, ADR 0008).
 fn max_turns(app: &App) -> usize {
@@ -127,6 +152,7 @@ pub fn start_turn(
         prompt: Some(prompt),
         resend: false,
         new_window: None,
+        shell: None,
         options,
         attachments: attachments.into_iter().zip(sizes).collect(),
     };
@@ -151,6 +177,27 @@ pub(crate) fn start_branch_turn(
         prompt: Some(prompt),
         resend: false,
         new_window: Some(mode),
+        shell: None,
+        options,
+        attachments: vec![],
+    };
+    begin_turn(app, asked)
+}
+
+/// A turn from `node_id` that says how shell `shell` ended: `report` is ours, nobody wrote it.
+pub(crate) fn start_shell_turn(
+    app: &Arc<App>,
+    node_id: NodeId,
+    report: String,
+    options: TurnOptions,
+    shell: ShellId,
+) -> Result<TurnStarted, RpcError> {
+    let asked = Request {
+        node_id,
+        prompt: Some(report),
+        resend: false,
+        new_window: None,
+        shell: Some(shell),
         options,
         attachments: vec![],
     };
@@ -210,6 +257,7 @@ pub fn resend_turn(
         prompt,
         resend: true,
         new_window: None,
+        shell: None,
         options: TurnOptions::default(),
         attachments: vec![],
     };
@@ -221,6 +269,7 @@ pub fn resend_turn(
 pub async fn restore_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, RpcError> {
     let node = (app.store.get_node(node_id).map_err(internal)?)
         .ok_or_else(|| not_found(format!("no node {node_id}")))?;
+    agents::refuse_agents_chat(&node)?;
     if node.role != Role::User || node.status == NodeStatus::Draft {
         return Err(bad_request("turn.restore takes a sent user message"));
     }
@@ -272,6 +321,8 @@ struct Request {
     resend: bool,
     /// The turn starts a branch of its own in this mode, whatever follows `node_id`.
     new_window: Option<PermissionMode>,
+    /// Nobody wrote the message: it says how this shell ended.
+    shell: Option<ShellId>,
     options: TurnOptions,
     /// New ones, with their decoded sizes. A resend has the original's.
     attachments: Vec<(AttachmentInput, u64)>,
@@ -325,6 +376,7 @@ fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), Rp
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no node {node_id}")))?;
     not_hidden(app, node_id)?;
+    agents::refuse_agents_chat(&target)?;
     let project = app
         .store
         .get_project(target.project_id)
@@ -414,6 +466,8 @@ struct Plan {
     /// What the user wrote and chose, as their message keeps it.
     prompt: String,
     options: TurnOptions,
+    /// See [`Request`]; a resend has the original's.
+    shell: Option<ShellId>,
     /// Who runs it: this turn's choice, else the account the chat last used.
     account: AccountId,
     /// The message before this one since the last `/clear`.
@@ -429,7 +483,7 @@ struct Plan {
     /// The resumed session's total so far.
     cost_base: Option<f64>,
     /// See [`Turn`].
-    reuse_tip: Option<NodeId>,
+    reuse: Option<Reuse>,
 }
 
 fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, RpcError> {
@@ -507,7 +561,25 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
     // instead of spawning (ADR 0009; the turn task looks, so it can wait out a finishing turn).
     // Never for a resend (always a fork), never across a `/clear` boundary (`last` is None), nor
     // without a resume point (a later fork from this node could not cut the session there).
-    let reuse_tip = last.filter(|_| resume_at.is_some() && !place.resend);
+    // After a reply that was stopped, that process has it, but no session to fork from is known to:
+    // without the process, the history goes as text. A reply that said nothing yet may never have
+    // reached the CLI.
+    let stopped = epoch_chain.last().filter(|n| {
+        n.account_id == account && n.content.end == Some(EndReason::Cancelled) && has_begun(n)
+    });
+    let reuse = match (last, stopped) {
+        _ if place.resend => None,
+        (Some(tip), None) => resume_at.is_some().then_some(Reuse { tip, stopped: None }),
+        (Some(tip), Some(n)) => {
+            let base = match n.claude_session_id.as_deref() {
+                Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
+                None => None,
+            };
+            let stopped = Some((prompt.clone(), base));
+            Some(Reuse { tip, stopped })
+        }
+        (None, _) => None,
+    };
 
     // Linked Views missing from this epoch's context or changed since it last got them: with the
     // client's own attachments they must fit one message's limits. `windows` keeps the full chain so
@@ -539,6 +611,7 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         effort: options.effort.clone(),
         purpose: Purpose::Chat { mode },
         chat_key: task_list,
+        agent_tools: agent_tools::offered(app),
     };
     Ok(Plan {
         epoch,
@@ -546,6 +619,11 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         prompt,
         options,
         account,
+        shell: if place.resend {
+            target.content.shell_id
+        } else {
+            asked.shell
+        },
         last,
         linked,
         setup,
@@ -553,7 +631,7 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         text,
         retry,
         cost_base,
-        reuse_tip,
+        reuse,
     })
 }
 
@@ -757,6 +835,7 @@ fn store_message(
         effort: plan.options.effort.clone(),
         permission_mode: Some(plan.mode),
         session_epoch: plan.epoch,
+        shell_id: plan.shell,
         ..Default::default()
     };
     if starts_window && let Some(p) = parent {
@@ -799,6 +878,7 @@ fn store_message(
     } else if !place.resend
         && let Some(head) = place.head
         && plan.last.is_none()
+        && plan.shell.is_none()
     {
         // First message after `/clear`: set initial auto-title (and branch description) on the
         // cleared window head unless the owner already wrote one.
@@ -835,55 +915,191 @@ fn launch(app: &Arc<App>, place: Place, plan: Plan, stored: Stored, slot: TurnSl
     let Stored {
         user, assistant, ..
     } = stored;
-    let project = place.project.id;
-    let (perm_tx, perm_rx) = mpsc::unbounded_channel();
+    if plan.setup.agent_tools {
+        slot.starts_agents(assistant.id);
+    }
+    let head = place.head.unwrap_or(user.id);
     let turn = Turn {
         cost_base: plan.cost_base,
         plan_note: stored.plan_note,
-        setup: plan.setup,
-        mode: plan.mode,
-        reuse_tip: plan.reuse_tip,
-        settling: None,
-        resume_at: None,
-        perm_tx,
-        perm_rx,
-        ctx_deadline: None,
+        reuse: plan.reuse,
         retry: plan.retry,
-        resume_miss: false,
-        early: HashMap::new(),
-        agents: TurnAgents::new(project, assistant.id),
-        app: app.clone(),
-        project_id: project,
-        chat_root: place.root,
-        window_head: place.head.unwrap_or(user.id),
-        node: assistant.clone(),
-        cancel: slot.cancel.clone(),
-        slot: Some(slot),
+        ..new_turn(
+            app,
+            slot,
+            assistant.clone(),
+            place.root,
+            head,
+            plan.setup,
+            plan.mode,
+        )
     };
     let prompt = Prompt {
         text: plan.text,
         attachments: stored.attachments,
     };
-    let run = AbortOnDrop(tokio::spawn(turn.run(plan.origin, prompt)));
-    app.spawn(supervise(app.clone(), project, assistant.id, run));
+    run(app, turn, plan.origin, prompt);
     TurnStarted {
         user_node: user,
         assistant_node: assistant,
     }
 }
 
+/// A turn that writes `reply`, in a session of its own from its first message on.
+fn new_turn(
+    app: &Arc<App>,
+    slot: TurnSlot,
+    reply: Node,
+    chat_root: NodeId,
+    window_head: NodeId,
+    setup: Setup,
+    mode: PermissionMode,
+) -> Turn {
+    let project = reply.project_id;
+    Turn {
+        cost_base: Some(0.0),
+        plan_note: None,
+        setup,
+        mode,
+        reuse: None,
+        own_cost: 0.0,
+        settling: None,
+        resume_at: None,
+        asks: Asks::new(app),
+        running: Running::new(app, project),
+        ctx_deadline: None,
+        retry: None,
+        resume_miss: false,
+        early: HashMap::new(),
+        agents: TurnAgents::new(project, reply.id),
+        calls: None,
+        spawned: None,
+        app: app.clone(),
+        project_id: project,
+        chat_root,
+        window_head,
+        node: reply,
+        cancel: slot.cancel.clone(),
+        slot: Some(slot),
+    }
+}
+
+/// Runs `turn` in a task of its own.
+fn run(app: &Arc<App>, turn: Turn, origin: Origin, prompt: Prompt) {
+    let (project, reply) = (turn.project_id, turn.node.id);
+    let run = AbortOnDrop(tokio::spawn(turn.run(origin, prompt)));
+    app.spawn(supervise(app.clone(), project, reply, run));
+}
+
+/// What a reply asks an agent to do.
+pub(crate) struct AgentTask {
+    pub reply: NodeId,
+    /// What the turn of that reply runs with.
+    pub by: Setup,
+    /// Its tool call.
+    pub call: String,
+    pub name: String,
+    pub task: String,
+    pub account: AccountId,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+/// Starts an agent for a reply (`spawn_agent`, ADR 0031): a chat of its own, in the same folder, with
+/// one message and one turn. As in [`begin_turn`], nothing is stored before all that can be refused has
+/// been.
+pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent, RpcError> {
+    check_prompt(&asked.task)?;
+    if let Some(m) = &asked.model {
+        check_model(m)?;
+    }
+    if let Some(e) = &asked.effort {
+        check_effort(e)?;
+    }
+    let cli = accounts::cli(app, asked.account)?;
+    check_mode(cli.driver, AGENT_MODE)?;
+    let parent = (app.store.get_node(asked.reply).map_err(internal)?)
+        .ok_or_else(|| not_found("the reply that asked for it is gone"))?;
+    agents::refuse_agents_chat(&parent)?; // an agent starts none
+    let slot = app.claim_agent(parent.id, max_agents(app))?; // any early return frees it
+
+    let agent = Agent {
+        id: 0, // the store gives it, and the chat
+        project_id: parent.project_id,
+        chat_id: 0,
+        parent_node_id: parent.id,
+        parent_agent_id: None,
+        tool_call_id: asked.call,
+        child_node_id: None,
+        description: asked.name,
+        agent_type: None,
+        model: asked.model.clone(),
+        account_id: Some(asked.account),
+        effort: asked.effort.clone(),
+        status: AgentStatus::Running,
+        stuck: None,
+        tool_call_count: 0,
+        recent_tools: vec![],
+        steps: vec![],
+        answer: None,
+        started_at: now_ms(),
+        ended_at: None,
+    };
+    let task = NodeContent {
+        text: asked.task.clone(),
+        model: asked.model.clone(),
+        effort: asked.effort.clone(),
+        permission_mode: Some(AGENT_MODE),
+        ..Default::default()
+    };
+    let (agent, task, reply) =
+        (app.store.insert_agent(&agent, task, NodeContent::default())).map_err(internal)?;
+    slot.in_window(task.id);
+    for node in [&task, &reply] {
+        app.emit(node.project_id, Event::NodeCreated { node: node.clone() });
+    }
+    app.emit(
+        agent.project_id,
+        Event::AgentUpdated {
+            agent: agent.clone(),
+        },
+    );
+
+    let other_cli = cli.driver != asked.by.cli.driver;
+    let setup = Setup {
+        cli,
+        cwd: asked.by.cwd,
+        model: asked.model,
+        effort: asked.effort,
+        purpose: Purpose::Chat { mode: AGENT_MODE },
+        chat_key: task_list_of(task.id, task.created_at, 0),
+        agent_tools: false,
+    };
+    let turn = Turn {
+        spawned: Some(Spawned::new(agent.clone(), other_cli)),
+        ..new_turn(app, slot, reply, task.id, task.id, setup, AGENT_MODE)
+    };
+    let prompt = Prompt {
+        text: format!("{AGENT_NOTE}\n\n{}", asked.task),
+        attachments: vec![],
+    };
+    run(app, turn, Origin::New, prompt);
+    Ok(agent)
+}
+
 /// Waits for the turn task. If it panicked, the node must not stay `streaming` forever
-/// (`Turn`'s drop already freed its slot and killed the process group while unwinding).
+/// (`Turn`'s drop already freed its slot, killed the process group, and ended what earlier turns had
+/// left in it, while unwinding).
 async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut run: AbortOnDrop) {
     let Err(e) = (&mut run.0).await else { return };
     eprintln!("clerse-daemon: turn task for node {node_id} died: {e}");
-    permissions::cancel_node(&app, node_id, "turn ended");
+    app.stop_agents(node_id);
     agents::settle(&app, node_id, AgentStatus::Failed);
     let Ok(Some(mut n)) = app.store.get_node(node_id) else {
         return;
     };
     if n.status != NodeStatus::Streaming {
-        return;
+        return spawned::settle(&app, &n);
     }
     let msg = format!("turn task failed: {e}");
     n.status = NodeStatus::Error;
@@ -895,6 +1111,7 @@ async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut ru
     if let Err(e) = app.store.save_node(&n) {
         eprintln!("clerse-daemon: could not save node {node_id}: {e}");
     }
+    spawned::settle(&app, &n);
     app.emit(
         project_id,
         Event::Error {

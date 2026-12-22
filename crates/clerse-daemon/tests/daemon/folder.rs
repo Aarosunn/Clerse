@@ -1,4 +1,4 @@
-//! A folder's own Claude settings: what `folder.*` answers and keeps (ADR 0030).
+//! A folder's own Claude settings: what `folder.*` answers and keeps (ADR 0032).
 
 use crate::harness::*;
 use clerse_protocol::*;

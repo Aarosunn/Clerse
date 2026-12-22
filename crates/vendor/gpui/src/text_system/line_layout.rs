@@ -56,6 +56,23 @@ pub struct ShapedGlyph {
 }
 
 impl LineLayout {
+    /// This line at `font_size`, by a text system that scales with it.
+    fn scaled_to(&self, font_size: Pixels) -> Self {
+        let ratio = font_size / self.font_size;
+        let mut runs = self.runs.clone();
+        for glyph in runs.iter_mut().flat_map(|run| &mut run.glyphs) {
+            glyph.position = glyph.position.map(|p| p * ratio);
+        }
+        Self {
+            font_size,
+            width: self.width * ratio,
+            ascent: self.ascent * ratio,
+            descent: self.descent * ratio,
+            runs,
+            len: self.len,
+        }
+    }
+
     /// The index for the character at the given x coordinate
     pub fn index_for_x(&self, x: Pixels) -> Option<usize> {
         if x >= self.width {
@@ -403,6 +420,68 @@ pub(crate) struct LineLayoutCache {
 struct FrameCache {
     lines: FxHashMap<Arc<CacheKey>, Arc<LineLayout>>,
     wrapped_lines: FxHashMap<Arc<CacheKey>, Arc<WrappedLineLayout>>,
+    /// The font sizes of all these lines.
+    sizes: SmallVec<[Pixels; 8]>,
+    /// The lines by their text and fonts, of whatever size. Made in a frame that draws text at a
+    /// size the one before did not have (a zoom), which else would shape every line again.
+    any_size: Option<FxHashMap<u64, (Arc<CacheKey>, Arc<LineLayout>)>>,
+}
+
+impl FrameCache {
+    fn insert_line(&mut self, key: Arc<CacheKey>, layout: Arc<LineLayout>) {
+        self.add_size(key.font_size);
+        self.lines.insert(key, layout);
+    }
+
+    fn insert_wrapped(&mut self, key: Arc<CacheKey>, layout: Arc<WrappedLineLayout>) {
+        self.add_size(key.font_size);
+        self.wrapped_lines.insert(key, layout);
+    }
+
+    fn add_size(&mut self, size: Pixels) {
+        if !self.sizes.contains(&size) {
+            self.sizes.push(size);
+        }
+    }
+
+    fn clear(&mut self) {
+        self.lines.clear();
+        self.wrapped_lines.clear();
+        self.sizes.clear();
+        self.any_size = None;
+    }
+
+    /// This text in these fonts at a size other than `font_size`, if no line here has that size.
+    fn at_another_size(
+        &mut self,
+        text: &str,
+        font_size: Pixels,
+        runs: &[FontRun],
+    ) -> Option<Arc<LineLayout>> {
+        if self.sizes.is_empty() || self.sizes.contains(&font_size) {
+            return None;
+        }
+        let any_size = self.any_size.get_or_insert_with(|| {
+            let wrapped = (self.wrapped_lines.iter()).map(|(k, l)| (k, &l.unwrapped_layout));
+            (self.lines.iter().chain(wrapped))
+                // A forced width moved the glyphs.
+                .filter(|(key, line)| key.force_width.is_none() && line.font_size > px(0.))
+                .map(|(key, line)| {
+                    let by = text_hash(&key.text, &key.runs);
+                    (by, (key.clone(), line.clone()))
+                })
+                .collect()
+        });
+        (any_size.get(&text_hash(text, runs)))
+            .filter(|(key, _)| key.text.as_ref() == text && key.runs.as_slice() == runs)
+            .map(|(_, line)| line.clone())
+    }
+}
+
+fn text_hash(text: &str, runs: &[FontRun]) -> u64 {
+    let mut hasher = collections::FxHasher::default();
+    (text, runs).hash(&mut hasher);
+    hasher.finish()
 }
 
 /// The lines of one part of a window that is rendered on its own: those of its last render, to
@@ -451,8 +530,7 @@ impl LineLayoutCache {
         let mut prev_frame = self.previous_frame.lock();
         let mut curr_frame = self.current_frame.write();
         std::mem::swap(&mut *prev_frame, &mut *curr_frame);
-        curr_frame.lines.clear();
-        curr_frame.wrapped_lines.clear();
+        curr_frame.clear();
     }
 
     pub fn layout_wrapped_line<Text>(
@@ -483,7 +561,7 @@ impl LineLayoutCache {
         let previous_frame_entry = self.previous_frame.lock().wrapped_lines.remove_entry(key);
         if let Some((key, layout)) = previous_frame_entry {
             let mut current_frame = RwLockUpgradableReadGuard::upgrade(current_frame);
-            current_frame.wrapped_lines.insert(key, layout.clone());
+            current_frame.insert_wrapped(key, layout.clone());
             layout
         } else {
             drop(current_frame);
@@ -508,7 +586,7 @@ impl LineLayoutCache {
             });
 
             let mut current_frame = self.current_frame.write();
-            current_frame.wrapped_lines.insert(key, layout.clone());
+            current_frame.insert_wrapped(key, layout.clone());
 
             layout
         }
@@ -540,14 +618,23 @@ impl LineLayoutCache {
 
         let mut current_frame = RwLockUpgradableReadGuard::upgrade(current_frame);
         if let Some((key, layout)) = self.previous_frame.lock().lines.remove_entry(key) {
-            current_frame.lines.insert(key, layout.clone());
+            current_frame.insert_line(key, layout.clone());
             layout
         } else {
             let text = SharedString::from(text);
-            self.shaped.fetch_add(1, Ordering::Relaxed);
-            let mut layout = self
-                .platform_text_system
-                .layout_line(&text, font_size, runs);
+            let known = (self.platform_text_system.scales_with_font_size())
+                .then(|| {
+                    let mut previous = self.previous_frame.lock();
+                    previous.at_another_size(&text, font_size, runs)
+                })
+                .flatten();
+            let mut layout = match known {
+                Some(line) => line.scaled_to(font_size),
+                None => {
+                    self.shaped.fetch_add(1, Ordering::Relaxed);
+                    (self.platform_text_system).layout_line(&text, font_size, runs)
+                }
+            };
 
             if let Some(force_width) = force_width {
                 let mut glyph_pos = 0;
@@ -569,7 +656,7 @@ impl LineLayoutCache {
                 force_width,
             });
             let layout = Arc::new(layout);
-            current_frame.lines.insert(key, layout.clone());
+            current_frame.insert_line(key, layout.clone());
             layout
         }
     }
@@ -651,5 +738,111 @@ impl<'a> Borrow<dyn AsCacheKeyRef + 'a> for Arc<CacheKey> {
 impl AsCacheKeyRef for CacheKeyRef<'_> {
     fn as_cache_key_ref(&self) -> CacheKeyRef<'_> {
         *self
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::platform::CosmicTextSystem;
+
+    /// A zoom step takes the lines of the frame before, scaled: the same as shaping them anew.
+    #[test]
+    fn a_line_at_another_size_is_scaled_not_shaped() {
+        let platform = Arc::new(CosmicTextSystem::new());
+        let font = include_bytes!("../../../../clerse-ui/theme/assets/fonts/Geist-Regular.ttf");
+        platform.add_fonts(vec![font.as_slice().into()]).unwrap();
+        let font_id = platform.font_id(&crate::font("Geist")).unwrap();
+        let text = SharedString::from("Token batch 792 updates, AVA fi ffi.");
+        let runs = [FontRun {
+            len: text.len(),
+            font_id,
+        }];
+        let cache = LineLayoutCache::new(platform.clone());
+        let wrap = Some(px(90.));
+
+        cache.layout_wrapped_line(&text, px(28.), &runs, wrap, None);
+        assert_eq!(cache.lines_shaped(), 1);
+        for pct in (100..200).rev() {
+            cache.finish_frame();
+            let size = px(14. * pct as f32 / 100.);
+            let line = cache.layout_wrapped_line(&text, size, &runs, wrap, None);
+            let anew = platform.layout_line(&text, size, &runs);
+            let line = &line.unwrapped_layout;
+            let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.01);
+            assert!(near(line.width, anew.width) && line.font_size == size);
+            assert!(near(line.ascent, anew.ascent) && near(line.descent, anew.descent));
+            for (a, b) in line.runs.iter().zip(&anew.runs) {
+                assert_eq!((a.font_id, a.glyphs.len()), (b.font_id, b.glyphs.len()));
+                for (a, b) in a.glyphs.iter().zip(&b.glyphs) {
+                    assert_eq!((a.id, a.index), (b.id, b.index));
+                    assert!(near(a.position.x, b.position.x), "{pct}%: {a:?} {b:?}");
+                }
+            }
+        }
+        assert_eq!(cache.lines_shaped(), 1, "no step shaped it again");
+
+        // Other text is shaped.
+        let other = SharedString::from("other");
+        cache.finish_frame();
+        cache.layout_wrapped_line(&text, px(14.), &runs, wrap, None);
+        cache.layout_line(&other, px(20.), &[], None);
+        assert_eq!(cache.lines_shaped(), 2);
+
+        // So is a line at a size that the frame before has: that is no zoom, but text in two
+        // sizes on one screen.
+        cache.finish_frame();
+        cache.layout_line(&other, px(14.), &[], None);
+        assert_eq!(cache.lines_shaped(), 3);
+        // At a size it does not have, it is scaled.
+        cache.layout_line(&other, px(15.), &[], None);
+        assert_eq!(cache.lines_shaped(), 3);
+    }
+
+    /// A line put together from words shaped before is the line a new text system shapes, also
+    /// after so much text that words were dropped in between.
+    #[test]
+    fn a_line_of_known_words_is_as_if_shaped_anew() {
+        let new_system = || {
+            let system = CosmicTextSystem::new();
+            let fonts = [
+                &include_bytes!("../../../../clerse-ui/theme/assets/fonts/Geist-Regular.ttf")[..],
+                &include_bytes!("../../../../clerse-ui/theme/assets/fonts/GeistMono-Regular.ttf")[..],
+            ];
+            system.add_fonts(fonts.map(|f| f.into()).to_vec()).unwrap();
+            let sans = system.font_id(&crate::font("Geist")).unwrap();
+            let mono = system.font_id(&crate::font("Geist Mono")).unwrap();
+            assert_ne!(sans, mono);
+            (system, sans, mono)
+        };
+        let (known, sans, mono) = new_system();
+        let size = px(13.);
+        // The same words in other places, in the other font, and beside other words.
+        let lines = [
+            ("To office, AV. caf\u{e9} \u{2014} office", 10),
+            ("office AV. To, \u{201c}office\u{201d} caf\u{e9}", 6),
+            ("AV. To office", 0),
+            ("AV. To office", 13),
+        ];
+        for round in 0..3 {
+            for (text, in_mono) in lines {
+                let runs: Vec<FontRun> = [(in_mono, mono), (text.len() - in_mono, sans)]
+                    .into_iter()
+                    .filter(|(len, _)| *len > 0)
+                    .map(|(len, font_id)| FontRun { len, font_id })
+                    .collect();
+                let line = known.layout_line(text, size, &runs);
+                let anew = new_system().0.layout_line(text, size, &runs);
+                assert_eq!(format!("{line:?}"), format!("{anew:?}"), "round {round}");
+            }
+            let other = format!("word{round} ").repeat(40_000 / 6);
+            let run = FontRun {
+                len: other.len(),
+                font_id: sans,
+            };
+            for _ in 0..2 {
+                known.layout_line(&other, size, &[run]);
+            }
+        }
     }
 }

@@ -7,7 +7,9 @@ use crate::App;
 use crate::control::permissions::PermUpdate;
 use crate::data::store::{end_thinking, now_ms};
 use crate::drivers::event::{ToolEnd, ToolStart};
-use clerse_protocol::{Event, Node, PermissionOutcome, Thinking, ToolCall, ToolPermission};
+use clerse_protocol::{
+    Event, Node, NodeId, PermissionOutcome, RpcError, Thinking, ToolCall, ToolPermission,
+};
 
 pub(crate) fn save(app: &App, node: &Node) {
     if let Err(e) = app.store.save_node(node) {
@@ -152,6 +154,14 @@ pub(crate) fn ask_tool(app: &App, node: &mut Node, tool_id: &str) -> bool {
 
 /// The bridge answered the request for one of the reply's calls. False: it is for none of them.
 pub(crate) fn answer_tool(app: &App, node: &mut Node, u: &PermUpdate) -> bool {
+    let found = set_answer(node, u);
+    if found {
+        save(app, node);
+    }
+    found
+}
+
+fn set_answer(node: &mut Node, u: &PermUpdate) -> bool {
     let tool = (node.content.tools.iter_mut()).find(|t| t.id == u.tool_use_id);
     let Some(p) = tool.and_then(|t| t.permission.as_mut()) else {
         return false;
@@ -159,6 +169,19 @@ pub(crate) fn answer_tool(app: &App, node: &mut Node, u: &PermUpdate) -> bool {
     p.outcome = u.outcome;
     p.resolved_at = Some(u.resolved_at.max(p.requested_at));
     p.message.clone_from(&u.message);
-    save(app, node);
     true
+}
+
+/// The same for the reply `node_id`, whose turn is over: nobody holds it any more.
+pub(crate) fn answer_late(app: &App, node_id: NodeId, u: &PermUpdate) {
+    let mut found = false;
+    let patched = app.store.patch_node(node_id, |node| {
+        found = set_answer(node, u);
+        Ok::<(), RpcError>(())
+    });
+    match patched {
+        Ok(Some(Ok(node))) if found => app.emit(node.project_id, Event::NodeUpdated { node }),
+        Ok(_) => {}
+        Err(e) => eprintln!("clerse-daemon: could not save node {node_id}: {e}"),
+    }
 }

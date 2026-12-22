@@ -7,7 +7,7 @@ use super::AskNumber;
 use super::message::lenient;
 use clerse_protocol::{EndReason, FilePatch, PatchHunk, ToolKind};
 use serde::{Deserialize, Deserializer};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 /// Tool output kept per call (the same limit as the Claude driver's).
@@ -37,6 +37,26 @@ pub enum Event {
     StillRunning {
         ids: Vec<String>,
     },
+    /// The command of this call goes on after its turn. Comes after the call's [`Event::ToolEnd`].
+    LeftRunning {
+        id: String,
+        command: String,
+        /// The end of what it wrote so far.
+        output: String,
+    },
+    /// More that a command left running wrote.
+    LeftOutput {
+        id: String,
+        text: String,
+    },
+    /// A command left running is over.
+    LeftEnded {
+        id: String,
+        outcome: ToolOutcome,
+        exit_code: Option<i64>,
+        /// All it wrote, if the agent says that at the end.
+        output: String,
+    },
     Ask(Ask),
     /// The ask needs no answer any more. Also follows our own answer.
     AskGone(AskNumber),
@@ -48,17 +68,15 @@ pub enum Event {
     },
     /// The conversation was compacted.
     Compacted,
-    /// The agent answers with this model from now on, although nobody asked for it.
+    /// The agent answers with this model from now on. Mostly nobody asked for it.
     Model(String),
     /// The agent runs in this mode from now on, in its own word. It can allow more than the mode
     /// that was asked for.
-    #[allow(dead_code)] // The ACP driver uses it.
     Mode(String),
     /// The agent may do something else from now on than was asked for; in words, what. The chat must
     /// not go on.
     OtherRights(Vec<String>),
     /// Always the whole list.
-    #[allow(dead_code)] // The ACP driver uses it.
     Commands(Vec<SlashCommand>),
     /// The agent works although nobody sent a message, e.g. because a background task ended. In place
     /// of a [`Event::TurnStart`], once until the next turn. What it does and says then is reported
@@ -156,8 +174,7 @@ pub struct Ask {
     /// show all that would be allowed.
     pub can_allow: bool,
     pub what: AskKind,
-    /// All the agent sent about it, as it wrote it, where `what` does not hold it all (`null`: it
-    /// does).
+    /// What the agent sent about it that `what` does not hold, as it wrote it (`null`: nothing).
     pub details: Value,
 }
 
@@ -197,7 +214,6 @@ pub enum AskKind {
         meta: Value,
     },
     /// Use a tool that is none of the above.
-    #[allow(dead_code)] // The ACP driver uses it.
     Tool {
         kind: ToolKind,
         name: String,
@@ -283,6 +299,8 @@ pub enum ChangeKind {
 #[serde(rename_all = "camelCase")]
 pub enum Status {
     Pending,
+    /// ACP writes it with an underscore.
+    #[serde(alias = "in_progress")]
     InProgress,
     Completed,
     Failed,
@@ -362,6 +380,8 @@ pub struct InputQuestion {
     pub multiple: bool,
     #[serde(default, deserialize_with = "lenient")]
     pub options: Vec<InputOption>,
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 /// A flag that asks for more care: on, unless it says that it is off.
@@ -377,6 +397,8 @@ pub struct InputOption {
     pub label: String,
     #[serde(default, deserialize_with = "lenient")]
     pub description: String,
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 /// What the user decided. Always for this one request: "always allow" is our own memory

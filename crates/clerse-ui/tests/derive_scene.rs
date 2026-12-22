@@ -980,7 +980,20 @@ fn the_model_button_names_the_model_in_use() {
     assert_eq!(label(&m), "Opus 4.1");
     // What the next turn is sent with beats any reply.
     m.model_name = Some("haiku".into());
+    m.accounts = clerse_ui::fixtures::accounts();
     assert_eq!(label(&m), "Haiku 5.5");
+    // The setting is Claude's: on the second Claude account it counts too, and the account is named.
+    let on = |m: &mut Model, account| {
+        let of_thread = m.nodes.iter_mut().filter(|n| n.id >= 5);
+        of_thread.for_each(|n| n.account_id = account);
+    };
+    on(&mut m, 2);
+    assert_eq!(label(&m), "Haiku 5.5 \u{b7} Claude 2");
+    // A Codex chat takes neither it nor another account's replies.
+    on(&mut m, 4);
+    assert_eq!(label(&m), "Codex");
+    m.nodes.last_mut().unwrap().content.model = Some("gpt-5.6-sol".into());
+    assert_eq!(label(&m), "GPT-5.6 Sol");
 }
 
 #[test]
@@ -1196,19 +1209,29 @@ fn a_held_section_moves_its_tiles_by_one_delta() {
     );
 }
 
+/// UX page `.cwin.min`: the head and a 32 px strip, in its place; its branch and everything the
+/// chat holds stay.
 #[test]
-fn parked_threads_fold_and_drop_their_lines() {
+fn a_folded_chat_is_shorter_and_nothing_else_changes() {
     let mut nodes = chain();
-    nodes.extend([u(5, Some(2)), a(6, 5)]);
+    nodes.extend([b(5, Some(2)), a(6, 5)]);
+    let m = model(nodes);
+    let open = run(&m, &UiState::default());
     let ui = UiState {
-        parked: [5].into(),
+        folded_chats: [1].into(),
         ..Default::default()
     };
-    let d = run(&model(nodes), &ui);
-    let w = win(&d, 5);
-    assert!(w.folded && w.body == Body::Empty);
-    assert!(d.scene.links.is_empty());
-    assert!(!d.node_of_item.keys().any(|k| k.0 == 5));
+    let mut d = run(&m, &ui);
+    assert_eq!((win(&d, 1).folded, win(&d, 1).rect.h), (true, 58.));
+    let chat = |d: &mut Derived| {
+        let w = d.scene.windows.iter_mut().find(|w| w.id == 1).unwrap();
+        (w.folded, w.rect.h) = (false, 0.);
+    };
+    let mut open = open;
+    chat(&mut d);
+    chat(&mut open);
+    assert_eq!(d.scene, open.scene);
+    assert_eq!(d.node_of_item, open.node_of_item);
 }
 
 #[test]
@@ -1439,10 +1462,10 @@ fn an_edit_request_card_previews_the_change_and_a_denied_edit_reads_rejected() {
         panic!()
     };
     assert_eq!(card.command, "a.rs");
-    assert_eq!(card.preview.len(), 9, "cut to 9 rows (M35)");
-    assert_eq!(card.preview_more, 4);
-    assert_eq!(card.preview[0].kind, DiffKind::Removed);
-    assert_eq!(card.preview[1].kind, DiffKind::Added);
+    let rows = &card.files[0].rows;
+    assert_eq!(rows.len(), 13, "all of the change");
+    assert_eq!(rows[0].kind, DiffKind::Removed);
+    assert_eq!(rows[1].kind, DiffKind::Added);
 
     let mut nodes = chain();
     nodes[3].content.tools = vec![tool(
@@ -1509,7 +1532,7 @@ fn a_tool_row_shows_its_run_time_and_a_live_running_time() {
     });
     let r = row(vec![t.clone()], NodeStatus::Streaming, 99_000);
     assert_eq!(r.time.as_deref(), Some("0.5s"));
-    // Still pending: no run time at all, and the row waits.
+    // Still pending: no run time at all, and the row says that it waits.
     let mut w = tool("Bash", json!({"command": "ls"}), None, false);
     w.started_at = Some(10_000);
     w.permission = Some(ToolPermission {
@@ -1519,7 +1542,10 @@ fn a_tool_row_shows_its_run_time_and_a_live_running_time() {
         message: None,
     });
     let r = row(vec![w], NodeStatus::Streaming, 30_000);
-    assert_eq!((r.state, r.time), (ToolState::Waiting, None));
+    assert_eq!(
+        (r.state, r.time.as_deref()),
+        (ToolState::Waiting, Some("waiting"))
+    );
     // A row from before the daemon recorded times shows none.
     let r = row(
         vec![tool("Bash", json!({"command": "ls"}), Some("ok"), false)],
@@ -1584,7 +1610,7 @@ fn the_daemon_plan_is_a_card_where_the_thread_last_used_a_task_tool() {
     let mut m = model(nodes);
     // No plan from the daemon yet: Task tool lines still draw nothing.
     let d = run(&m, &UiState::default());
-    assert!(!items(&d, 1).iter().any(|i| matches!(i, Item::Plan(_))));
+    assert!(!items(&d, 1).iter().any(|i| i.plan_card().is_some()));
     assert!(
         !items(&d, 1)
             .iter()
@@ -1601,13 +1627,7 @@ fn the_daemon_plan_is_a_card_where_the_thread_last_used_a_task_tool() {
     });
     let d = run(&m, &UiState::default());
     let its = items(&d, 1);
-    let plans: Vec<_> = its
-        .iter()
-        .filter_map(|i| match i {
-            Item::Plan(p) => Some(p),
-            _ => None,
-        })
-        .collect();
+    let plans: Vec<_> = its.iter().filter_map(|i| i.plan_card()).collect();
     assert_eq!(plans.len(), 1, "one card per thread");
     let states: Vec<_> = plans[0].iter().map(|s| s.state).collect();
     assert_eq!(states, [PlanState::Done, PlanState::Doing, PlanState::Todo]);
@@ -1618,7 +1638,7 @@ fn the_daemon_plan_is_a_card_where_the_thread_last_used_a_task_tool() {
 }
 
 #[test]
-fn a_user_bubble_lists_what_was_attached() {
+fn a_message_carries_what_was_attached_apart_from_its_text() {
     let mut nodes = chain();
     nodes[0].content.attachments = vec![clerse_protocol::AttachmentRef {
         id: 1,
@@ -1626,15 +1646,30 @@ fn a_user_bubble_lists_what_was_attached() {
         name: "shot.png".into(),
         media_type: Some("image/png".into()),
         size: 8,
+        view_id: None,
     }];
-    let d = run(&model(nodes), &UiState::default());
-    let Item::User { blocks: u, .. } = &items(&d, 1)[0] else {
+    let sent = nodes[0].content.attachments.clone();
+    // A card linked to the chat went along too: the card shows that, not the message.
+    nodes[0]
+        .content
+        .attachments
+        .push(clerse_protocol::AttachmentRef {
+            id: 2,
+            kind: clerse_protocol::AttachmentKind::Note,
+            name: "idea".into(),
+            media_type: None,
+            size: 5,
+            view_id: Some(9),
+        });
+    let bare = run(&model(chain()), &UiState::default());
+    let Item::User { blocks: text, .. } = &items(&bare, 1)[0] else {
         panic!()
     };
-    assert_eq!(
-        u.first(),
-        Some(&Block::Paragraph(vec![Span::plain("Attached: shot.png")]))
-    );
+    let d = run(&model(nodes), &UiState::default());
+    let Item::User { blocks, files, .. } = &items(&d, 1)[0] else {
+        panic!()
+    };
+    assert_eq!((files, blocks), (&sent, text));
 }
 
 #[test]
@@ -2063,7 +2098,10 @@ fn a_retry_keeps_its_windows_mode_and_clear_epoch() {
         let d = run(&m, &UiState::default());
         assert_eq!(threads(&d), [1]);
         assert_eq!(d.daemon_window.get(&1).map(|w| w.head), Some(1));
-        assert_eq!(win(&d, 1).mode, Some(P::Bypass));
+        assert_eq!(
+            win(&d, 1).mode,
+            Some((P::Bypass, clerse_protocol::Driver::Claude))
+        );
         // Cleared (M72): the chat is empty whichever attempt stands.
         assert!(!items(&d, 1).is_empty());
         m.apply(Event::ChatCleared {
@@ -2318,16 +2356,15 @@ fn a_branch_cut_loose_has_its_own_section_while_the_old_chat_is_closed() {
     assert_eq!(win(&d, 5).pane, Some(WindowKind::Chat));
 }
 
-/// The subagent strip stands inside the section, above the chat (UX page `head = THEAD +
-/// C.agTop`): the section keeps its box, the chat starts under the strip.
+/// A chat's agents show as a chip in its head: neither the chat nor its section moves for them.
 #[test]
-fn a_chats_subagent_strip_takes_room_inside_its_section() {
+fn a_chats_agents_take_no_room_until_their_window_opens() {
     use clerse_protocol::{Agent, AgentStatus};
     use clerse_ui::canvas::layout::MAIN;
     let mut m = model(chain());
     let before = run(&m, &UiState::default());
     let frame = |d: &Derived| d.scene.sections.iter().find(|s| s.id >= MAIN).unwrap().rect;
-    assert!(win(&before, 1).agents.is_none());
+    assert!(win(&before, 1).side.chips.is_empty());
 
     m.apply(Event::AgentUpdated {
         agent: Agent {
@@ -2335,27 +2372,28 @@ fn a_chats_subagent_strip_takes_room_inside_its_section() {
             project_id: 1,
             chat_id: 1,
             parent_node_id: 2,
+            parent_agent_id: None,
             tool_call_id: "t".into(),
             child_node_id: None,
             description: "scan".into(),
             agent_type: None,
             model: None,
+            account_id: None,
+            effort: None,
             status: AgentStatus::Running,
             stuck: None,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],
+            answer: None,
             started_at: NOW,
             ended_at: None,
         },
     });
     let after = run(&m, &UiState::default());
-    assert!(win(&after, 1).agents.is_some());
-    let up = clerse_ui::chat::agents::STRIP_H;
-    assert_eq!(up, 26.);
-    assert_eq!(frame(&after), frame(&before), "the section keeps its box");
-    let (r0, r1) = (win(&before, 1).rect, win(&after, 1).rect);
-    assert_eq!((r1.x, r1.y, r1.w, r1.h), (r0.x, r0.y + up, r0.w, r0.h - up));
+    assert_eq!(win(&after, 1).side.chips.len(), 1);
+    assert_eq!(frame(&after), frame(&before));
+    assert_eq!(win(&after, 1).rect, win(&before, 1).rect);
 }
 
 /// V21: a diff card knows if its edit writes a whole new file, how many changes it holds, and
@@ -2624,8 +2662,7 @@ fn ask_card(req: PermissionRequest) -> clerse_ui::canvas::scene::PermissionCard 
     card.clone()
 }
 
-/// What the user is shown is what is approved: a file past the preview's room is still named, with
-/// how much of it is not shown.
+/// What the user is shown is what is approved: every file is named, with all of its change.
 #[test]
 fn every_file_of_an_edit_ask_is_named() {
     use clerse_protocol::FileChange::{Added, Deleted, Edited};
@@ -2644,34 +2681,50 @@ fn every_file_of_an_edit_ask_is_named() {
         ("Codex wants to edit", "4 files")
     );
     let files: Vec<_> = (card.files.iter())
-        .map(|f| (f.path.as_str(), f.change, f.added, f.rows.len(), f.more))
+        .map(|f| (f.path.as_str(), f.change, f.added, f.rows.len()))
         .collect();
     assert_eq!(
         files,
         [
-            ("a.rs", None, 7, 7, 0),
-            ("/x/b.rs", Some("new"), 5, 2, 3),
-            ("c.rs", Some("deleted"), 0, 0, 0),
-            ("d\u{fffd}sr.rs\u{fffd}", None, 3, 0, 3),
+            ("a.rs", None, 7, 7),
+            ("/x/b.rs", Some("new"), 5, 5),
+            ("c.rs", Some("deleted"), 0, 0),
+            ("d\u{fffd}sr.rs\u{fffd}", None, 3, 3),
         ]
     );
-    assert!(card.preview.is_empty());
     // The rule is named by what it covers, never "edits".
     let always = card.options.iter().find(|o| o.key == "a").unwrap();
-    assert_eq!(always.label, "always allow edits outside this folder");
+    assert_eq!(
+        always.label,
+        "always, in this project: edits outside this folder"
+    );
 }
 
-/// Claude's input says what its card shows: same words, nothing added.
+/// Claude's input says what its card shows, and what it says beside the change is a line of its own.
 #[test]
-fn a_claude_card_is_unchanged() {
+fn a_claude_card_says_what_its_edit_does() {
     let input = json!({"file_path": "a.rs", "old_string": "x", "new_string": "y"});
     let card = ask_card(request("r1", 1, 4, "Edit", input));
     assert_eq!(
         (card.title.as_str(), card.command.as_str()),
         ("Claude wants to edit", "a.rs")
     );
-    assert_eq!((card.preview.len(), card.preview_more), (2, 0));
-    assert!(card.files.is_empty() && card.details.is_empty());
+    let [file] = &card.files[..] else {
+        panic!("{:?}", card.files)
+    };
+    assert_eq!((file.path.as_str(), file.rows.len()), ("a.rs", 2));
+    assert!(card.details.is_empty());
+    let input =
+        json!({"file_path": "a.rs", "old_string": "x", "new_string": "y", "replace_all": true});
+    let all = ask_card(request("r1", 1, 4, "Edit", input));
+    assert_eq!(
+        all.details,
+        ["in every place of the file that has this text"]
+    );
+    let input = json!({"notebook_path": "a.ipynb", "cell_id": "c1", "edit_mode": "delete"});
+    let cell = ask_card(request("r1", 1, 4, "NotebookEdit", input));
+    assert_eq!(cell.command, "a.ipynb");
+    assert_eq!(cell.details, ["delete: cell c1"]);
     let labels: Vec<_> = card.options.iter().map(|o| o.label.as_str()).collect();
     assert_eq!(
         labels,
@@ -2713,10 +2766,10 @@ fn a_plan_without_task_lines_is_shown() {
     let mut m = codex_model(chain());
     m.apply(one_task(2));
     let d = run(&m, &UiState::default());
-    // After the words of the reply whose turn made it.
-    let at = items(&d, 1).iter().position(|i| matches!(i, Item::Plan(_)));
+    // With the words of the reply whose turn made it.
+    let at = items(&d, 1).iter().position(|i| i.plan_card().is_some());
     assert_eq!(at.map(|i| d.node_of_item[&(1, i)]), Some(2));
-    assert_eq!(at, Some(2));
+    assert_eq!(at, Some(1));
 }
 
 #[test]
@@ -2725,7 +2778,7 @@ fn claudes_plan_card_stays_where_it_was() {
     let mut m = model(chain());
     m.apply(one_task(4));
     let d = run(&m, &UiState::default());
-    assert!(!items(&d, 1).iter().any(|i| matches!(i, Item::Plan(_))));
+    assert!(!items(&d, 1).iter().any(|i| i.plan_card().is_some()));
 }
 
 #[test]

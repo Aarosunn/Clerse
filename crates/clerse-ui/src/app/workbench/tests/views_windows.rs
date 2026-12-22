@@ -359,7 +359,9 @@ fn a_card_lights_its_window_and_the_chat_lights_its_cards(cx: &mut TestAppContex
 
 /// [`open_with_views`] with View 1 made in branch 31 of the chat (31 asks, 32 answers), its reply
 /// selected.
-fn open_with_branch_card(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+pub(super) fn open_with_branch_card(
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_with_views(cx);
     let branch = |id, parent, role| {
         wb.read_with(cx, |t, _| {
@@ -576,4 +578,48 @@ fn a_card_dropped_on_a_symbol_goes_into_its_window(cx: &mut TestAppContext) {
     let (views, symbols, _) = shown(&wb, cx);
     assert_eq!((views[0].id, symbols[0].cards), (2, 1));
     assert!(has_card(&wb, cx, 2));
+}
+
+/// `stPeek`: a card held over a hidden tab opens it after 450 ms and can land in its window. Sent
+/// home, the stack shows what it showed and nothing was stored.
+#[gpui::test]
+fn a_card_held_over_a_hidden_tab_opens_it(cx: &mut TestAppContext) {
+    use super::sections::{screen, settle};
+    let (wb, cx) = open_stacked(cx);
+    let top = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| shown(wb, cx).0[0].id;
+    let (m, left) = (Modifiers::default(), Some(MouseButton::Left));
+    for drop in [false, true] {
+        draw(cx);
+        let tab = cx.debug_bounds("views-tab-1").expect("the tab").center();
+        let grab = super::windows::head_of(cx, view_win(2)).center();
+        cx.simulate_mouse_move(grab, None, m);
+        cx.simulate_mouse_down(grab, MouseButton::Left, m);
+        cx.simulate_mouse_move(tab, left, m);
+        cx.run_until_parked();
+        assert_eq!(top(&wb, cx), 2, "not at once");
+        settle(&wb, cx);
+        assert_eq!(top(&wb, cx), 1, "it opened");
+        assert!(wb.read_with(cx, |t, _| t.in_hand()), "the card is held on");
+        assert!(sent(&wb, cx).is_empty(), "nothing is stored");
+        let r = rect_of(&wb, cx, view_win(1));
+        let to = screen(&wb, cx, (r.x + r.w / 2., r.y + r.h - 4.));
+        if drop {
+            cx.simulate_mouse_move(to, left, m);
+            settle(&wb, cx);
+            cx.simulate_mouse_up(to, MouseButton::Left, m);
+        } else {
+            cx.simulate_keystrokes("escape");
+            cx.simulate_mouse_up(tab, MouseButton::Left, m);
+        }
+        settle(&wb, cx);
+        assert!(wb.read_with(cx, |t, _| t.carrying.is_none()));
+        assert_eq!(top(&wb, cx), if drop { 1 } else { 2 });
+        assert!(has_card(&wb, cx, 2));
+        assert_eq!(sent(&wb, cx).is_empty(), !drop);
+    }
+    assert!(has_card(&wb, cx, 1), "both are in window 1");
+    assert_eq!(said(&wb, cx).0.as_deref(), Some("move View ls"));
+    cx.simulate_keystrokes("escape u");
+    let s = layout(&wb, cx);
+    assert_eq!((s.stacks[0].shown, &s.windows[1].cards[..]), (2, &[2][..]));
 }

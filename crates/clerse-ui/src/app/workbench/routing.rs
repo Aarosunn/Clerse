@@ -51,6 +51,20 @@ impl Workbench {
         if blocked {
             return false;
         }
+        // What a key would answer is hidden in a folded chat: the key opens the chat, and only the
+        // next one answers what is then seen.
+        let answers = matches!(key, "y" | "a" | "n" | "N" | "d") && l.model.mode == Mode::Modal
+            || key.parse::<u8>().is_ok() && l.model.mode != Mode::Insert;
+        if answers
+            && !menu
+            && let Some(chat) = (l.model.selected).and_then(|n| l.win_of_node.get(&n))
+            && l.ui.folded_chats.remove(&(*chat as NodeId))
+        {
+            l.dirty = true;
+            l.restart_guard();
+            cx.notify();
+            return false;
+        }
         if menu {
             l.model.menu.narrow = menu_narrow(window);
         }
@@ -69,10 +83,6 @@ impl Workbench {
         // The tool panel is open: Esc closes it.
         if key == "escape" && !menu && l.model.mode == Mode::Normal && l.model.tools_open() {
             self.close_tools_panel(cx);
-            return true;
-        }
-        // A subagent directory is open: Esc closes it.
-        if key == "escape" && !menu && self.on_canvas() && self.agents_escape(cx) {
             return true;
         }
         self.model_step(key, window, cx);
@@ -254,6 +264,10 @@ impl Workbench {
 
     /// Esc: back to normal mode; the canvas takes the keys.
     pub(crate) fn focus_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Esc on the question about running shells: the branch stays.
+        if self.live_ref().is_some_and(|l| l.model.shell_ask.is_some()) {
+            return self.answer_shells(ShellAnswer::Cancel, cx);
+        }
         // Esc with the `?` keys sheet open closes it first, before btw or anything behind it.
         if self.live_ref().is_some_and(|l| l.model.help) {
             if let Some(l) = self.live_mut() {
@@ -296,7 +310,7 @@ impl Workbench {
         self.add_open
             || self.switcher.is_some()
             || self.controls.open.is_some()
-            || self.live_ref().is_some_and(|l| l.model.help)
+            || (self.live_ref()).is_some_and(|l| l.model.help || l.model.shell_ask.is_some())
             || self.input.read(cx).focus.is_focused(window)
             || self.path_input.read(cx).focus.is_focused(window)
             || self.renaming.is_some()
@@ -327,6 +341,14 @@ impl Workbench {
         }
         if self.controls.open.is_some() {
             return self.popover_key(e, window, cx);
+        }
+        // The question about running shells is modal: Esc leaves all as it is.
+        if self.live_ref().is_some_and(|l| l.model.shell_ask.is_some()) {
+            cx.stop_propagation();
+            if e.keystroke.key == "escape" {
+                self.answer_shells(ShellAnswer::Cancel, cx);
+            }
+            return;
         }
         // The `?` keys sheet is modal: `?` and Esc close it, everything else is swallowed.
         if self.live_ref().is_some_and(|l| l.model.help) {
@@ -404,7 +426,7 @@ impl Workbench {
             })
         {
             cx.stop_propagation();
-            self.start_perm_reply(window, cx);
+            self.start_perm_reply(None, window, cx);
             return;
         }
         // Canvas `e`: rename the selected chat or branch (the same field a double click opens).

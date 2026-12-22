@@ -2,6 +2,7 @@
 //! cards, minimised tool lines, shared-edit marks and titles.
 
 use super::*;
+use clerse_protocol::Shell;
 
 /// The daemon's plan (`PlanTask`s, built from Claude's Task tools) as card rows.
 pub(crate) fn plan_steps(tasks: &[PlanTask]) -> Vec<PlanStep> {
@@ -17,9 +18,6 @@ pub(crate) fn plan_steps(tasks: &[PlanTask]) -> Vec<PlanStep> {
         })
         .collect()
 }
-
-/// Rows of an edit's diff a permission card shows (M35: first 9 lines, then "... N more lines").
-pub(super) const PREVIEW_ROWS: usize = 9;
 
 /// `turn.cancel` ends the turn as an error whose typed end reason is `cancelled`.
 pub(crate) fn was_cancelled(n: &Node) -> bool {
@@ -60,15 +58,15 @@ pub(crate) fn agent_name(driver: Driver) -> &'static str {
 }
 
 /// Text of a request that a model or a server wrote, for a line the user decides by: characters
-/// that draw nothing or turn the line around (control, bidi, zero-width and tag ones, fillers) are
-/// made visible.
+/// that draw nothing, turn the line around or look like a plain space and are none (control, bidi,
+/// zero-width and tag ones, fillers, variation selectors, the other spaces) are made visible.
 pub(crate) fn plain_line(s: &str) -> String {
     let hidden = |c: char| {
         c.is_control()
-            || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}'
-                | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
-                | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+            || matches!(c, '\u{a0}' | '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}'
+                | '\u{1680}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}'
+                | '\u{2000}'..='\u{200f}' | '\u{2028}'..='\u{202f}' | '\u{205f}'..='\u{206f}'
+                | '\u{2800}' | '\u{3000}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
     };
     s.chars()
         .map(|c| if hidden(c) { '\u{fffd}' } else { c })
@@ -84,43 +82,26 @@ pub(crate) fn plain_text(s: &str) -> String {
     lines.join("\n")
 }
 
+/// Who asks when it is not the chat itself but one of its agents, by its `name` if that is known.
+pub(crate) fn by_agent(name: Option<&str>) -> String {
+    match name {
+        Some(name) => plain_line(&format!("asked by its agent \u{201c}{name}\u{201d}")),
+        None => "asked by an agent it started".into(),
+    }
+}
+
 /// All of a request that has no layout of its own: what asks, and the input as it came.
 pub(crate) fn other_ask(req: &PermissionRequest) -> String {
     let input = serde_json::to_string_pretty(&req.input).unwrap_or_default();
     plain_text(&format!("{}\n{input}", req.tool_name))
 }
 
-/// The files of an edit request: every one, and [`PREVIEW_ROWS`] rows of their changes in all.
-pub(crate) fn ask_files(files: &[FilePatch]) -> Vec<AskFile> {
-    let mut room = PREVIEW_ROWS;
-    files
-        .iter()
-        .map(|f| {
-            let count = |sign: char| {
-                let lines = f.hunks.iter().flat_map(|h| &h.lines);
-                lines.filter(|l| l.starts_with(sign)).count()
-            };
-            let mut rows = patch_rows(&f.hunks, &mut Some(1));
-            let more = rows.len().saturating_sub(room);
-            rows.truncate(room);
-            room -= rows.len();
-            for row in &mut rows {
-                row.text = plain_text(&row.text);
-            }
-            AskFile {
-                path: plain_line(&f.path),
-                change: match f.change {
-                    FileChange::Added => Some("new"),
-                    FileChange::Deleted => Some("deleted"),
-                    FileChange::Edited | FileChange::Unknown => None,
-                },
-                added: count('+'),
-                removed: count('-'),
-                rows,
-                more,
-            }
-        })
-        .collect()
+/// An option of a question with what picking it means, if that is said.
+pub(crate) fn option_text((label, means): &(String, String)) -> String {
+    match means.trim() {
+        "" => plain_line(label),
+        means => plain_line(&format!("{label}: {means}")),
+    }
 }
 
 /// "1 file", "3 files".
@@ -128,10 +109,12 @@ pub(crate) fn file_count(n: usize) -> String {
     format!("{n} {}", if n == 1 { "file" } else { "files" })
 }
 
+/// The card of request `req`. `front`: the keys answer this one; `open`: it shows all of its change.
 pub(super) fn card(
     model: &Model,
     req: &PermissionRequest,
     front: bool,
+    open: bool,
     now_ms: i64,
 ) -> PermissionCard {
     let opt = |key: &str, label: &str, primary| PermOption {
@@ -144,7 +127,16 @@ pub(super) fn card(
         Driver::Unknown => model.agent_of(req.node_id),
         known => agent_name(known),
     };
-    let details: Vec<_> = req.details.iter().map(|d| plain_line(d)).collect();
+    let mut details = ask_details(req);
+    let asker = req.agent_id.map(|id| {
+        let agent = model.agent(id).map(|a| a.description.trim());
+        by_agent(agent.filter(|name| !name.is_empty()))
+    });
+    details.splice(..0, asker);
+    if (req.driver, req.kind) == (Driver::Claude, ToolKind::Command) {
+        let words = str_of(&req.input, "description");
+        details.extend((!words.is_empty()).then(|| plain_line(&format!("{who} says: {words}"))));
+    }
     if is_question(req) {
         // The model answers one question at a time; only the front request has a cursor.
         let qs = questions(req);
@@ -159,9 +151,8 @@ pub(super) fn card(
                 whole: true,
                 seconds_left,
                 options: vec![decline],
-                preview: vec![],
-                preview_more: 0,
-                files: vec![],
+                files: Default::default(),
+                open,
                 details,
             };
         }
@@ -169,10 +160,10 @@ pub(super) fn card(
             .options
             .iter()
             .enumerate()
-            .map(|(i, (label, _))| {
+            .map(|(i, option)| {
                 opt(
                     &(i + 1).to_string(),
-                    &plain_line(label),
+                    &option_text(option),
                     front && i == model.option_cursor,
                 )
             })
@@ -184,25 +175,22 @@ pub(super) fn card(
             whole: false,
             seconds_left,
             options,
-            preview: vec![],
-            preview_more: 0,
-            files: vec![],
+            files: Default::default(),
+            open,
             details,
         };
     }
-    let files = ask_files(&req.files);
-    // What Claude asks is its input, one line beside the title. Another CLI's sandbox is what the
-    // answer opens, so all of that request is shown, on rows of its own.
-    let whole = req.driver != Driver::Claude && files.is_empty();
+    let named = !req.files.is_empty();
+    // What Claude asks is its input, beside the title. Another CLI's sandbox is what the answer
+    // opens, so that request has rows of its own.
+    let whole = req.driver != Driver::Claude && !named;
     let (title, command) = match req.kind {
         ToolKind::Command => (format!("{who} wants to run"), str_of(&req.input, "command")),
         ToolKind::Edit if whole => (format!("{who} wants to edit"), target(&req.input)),
         ToolKind::Web if whole => (format!("{who} wants to reach"), target(&req.input)),
         _ if whole => (format!("{who} wants to use"), other_ask(req)),
         // The files are named one by one below.
-        ToolKind::Edit if !files.is_empty() => {
-            (format!("{who} wants to edit"), file_count(files.len()))
-        }
+        ToolKind::Edit if named => (format!("{who} wants to edit"), file_count(req.files.len())),
         ToolKind::Edit => (format!("{who} wants to edit"), target(&req.input)),
         _ => (
             format!("{who} wants to use {}", req.tool_name),
@@ -216,22 +204,14 @@ pub(super) fn card(
     } else {
         command
     };
-    let command = if whole { plain_text(&command) } else { command };
-    // An edit shows what it would change.
-    let mut preview = if req.kind == ToolKind::Edit && files.is_empty() {
-        let (old, new) = edit_pair(&req.input);
-        unified(&old, &new)
-    } else {
-        vec![]
-    };
-    let preview_more = preview.len().saturating_sub(PREVIEW_ROWS);
-    preview.truncate(PREVIEW_ROWS);
+    let command = plain_text(&command);
     // The page's lower-case wording (UX page `.tperm-keys`): an edit is "always allow edits"
     // and "reject", a command "always allow Bash", "deny" and "deny and tell Claude why".
-    // Another CLI's rule is named by what it covers, edits too.
+    // Another CLI's rule is named by what it covers, edits too, and says where.
     let always = match (req.driver, req.kind) {
         (Driver::Claude, ToolKind::Edit) => "always allow edits".into(),
-        _ => format!("always allow {}", plain_line(&req.tool_name)),
+        (Driver::Claude, _) => format!("always allow {}", plain_line(&req.tool_name)),
+        _ => format!("always, in this project: {}", plain_line(&req.tool_name)),
     };
     let deny_why = format!("deny and tell {who} why");
     let mut options = match req.kind {
@@ -265,9 +245,8 @@ pub(super) fn card(
         command,
         whole,
         seconds_left,
-        preview,
-        preview_more,
-        files,
+        files: ask_files(req),
+        open,
         details,
         options,
     }
@@ -324,7 +303,9 @@ pub(super) fn reply_items(
     plan_pinned: bool,
     pending: &[&PermissionRequest],
     question_answers: &HashMap<String, String>,
+    started: impl Fn(&ToolCall) -> bool,
     left: &Left,
+    shells: &[&Shell],
     now_ms: i64,
 ) -> Vec<Item> {
     // 1: reads and searches, 2: file edits.
@@ -346,12 +327,8 @@ pub(super) fn reply_items(
         }
     };
     let show_plan = |steps: &[PlanStep], items: &mut Vec<Item>| {
-        if plan_pinned || ui.plan_hidden.contains(&n.id) {
-            let done = steps.iter().filter(|s| s.state == PlanState::Done).count();
-            plan_note(items, (done, steps.len()));
-        } else {
-            items.push(Item::Plan(steps.to_vec()));
-        }
+        let hidden = plan_pinned || ui.plan_hidden.contains(&n.id);
+        plan_note(items, steps, (!hidden).then(|| steps.to_vec()));
     };
     let about_question = |i: usize, verb: &str, target: String| {
         Item::Tool(ToolRow {
@@ -363,6 +340,7 @@ pub(super) fn reply_items(
             index: i,
             opens: false,
             also: None,
+            shell: None,
         })
     };
     let first_left = n.content.tools.iter().position(leaves_question);
@@ -413,7 +391,11 @@ pub(super) fn reply_items(
                 continue;
             }
         }
-        let row = tool_row(n, i, t, pending, now_ms);
+        let mut row = tool_row(n, i, t, pending, now_ms);
+        row.opens |= started(t);
+        if let Some(s) = shells.iter().find(|s| s.tool_call_id == t.id) {
+            shells::show_on(&mut row, s);
+        }
         let c = class(t.kind);
         if c == 0 || run.first().is_some_and(|(_, f)| class(f.kind) != c) {
             flush(&mut run, &mut items);
@@ -432,14 +414,18 @@ pub(super) fn reply_items(
     if ui.tools_min { minimise(items) } else { items }
 }
 
-/// The quiet Progress note (`done`, `total`) at the end of `items`: after the sentence before it
-/// when there is one (UX page `planNote`: `.tplan-in`), else a line of its own.
-fn plan_note(items: &mut Vec<Item>, (done, total): (usize, usize)) {
-    match items.last_mut() {
-        Some(Item::Assistant { blocks, after, .. }) if !blocks.is_empty() => {
-            after.plan = Some((done, total))
+/// The quiet Progress note of `steps` at the end of `items`: after the sentence before it when
+/// there is one (UX page `planNote`: `.tplan-in`), else a line of its own. `card`: the steps, when
+/// their card floats over the chat.
+fn plan_note(items: &mut Vec<Item>, steps: &[PlanStep], card: Option<Vec<PlanStep>>) {
+    let done = steps.iter().filter(|s| s.state == PlanState::Done).count();
+    let total = steps.len();
+    match (items.last_mut(), card) {
+        (Some(Item::Assistant { blocks, after, .. }), card) if !blocks.is_empty() => {
+            (after.plan, after.card) = (Some((done, total)), card);
         }
-        _ => items.push(Item::PlanNote { done, total }),
+        (_, Some(steps)) => items.push(Item::Plan(steps)),
+        (_, None) => items.push(Item::PlanNote { done, total }),
     }
 }
 
@@ -450,7 +436,7 @@ fn plan_note(items: &mut Vec<Item>, (done, total): (usize, usize)) {
 /// still runs stays a line.
 pub(crate) fn minimise(items: Vec<Item>) -> Vec<Item> {
     let finished = |it: &Item| match it {
-        Item::Tool(r) => !r.state.busy() && r.verb != "You chose:",
+        Item::Tool(r) => r.over() && r.verb != "You chose:",
         Item::ToolGroup(g) => !g.state.busy(),
         _ => false,
     };
@@ -637,6 +623,7 @@ mod tests {
                 index: 0,
                 opens: true,
                 also: None,
+                shell: None,
             })
         };
         let words = || {
@@ -657,7 +644,10 @@ mod tests {
                 blocks,
                 attachments: vec![],
                 streaming: false,
-                after: crate::canvas::scene::After { plan: None, tools },
+                after: crate::canvas::scene::After {
+                    tools,
+                    ..Default::default()
+                },
             }
         };
         // After a sentence: its wrench; a running line stays, and the next finished one after
@@ -682,11 +672,20 @@ mod tests {
             vec![silent(), Item::ToolsFolded(vec![done])]
         );
         // The Progress note follows the sentence the same way.
+        let steps = [PlanState::Done, PlanState::Doing, PlanState::Todo].map(|state| PlanStep {
+            text: "step".into(),
+            state,
+        });
         let mut items = vec![words()];
-        plan_note(&mut items, (1, 3));
+        plan_note(&mut items, &steps, None);
         assert_eq!(items[0].plan_note(), Some((1, 3)));
+        assert_eq!(items[0].plan_card(), None);
+        // While its card shows too.
+        plan_note(&mut items, &steps, Some(steps.to_vec()));
+        assert_eq!((items.len(), items[0].plan_note()), (1, Some((1, 3))));
+        assert_eq!(items[0].plan_card(), Some(&steps[..]));
         let mut items = vec![silent()];
-        plan_note(&mut items, (1, 3));
+        plan_note(&mut items, &steps, None);
         assert_eq!(items[1], Item::PlanNote { done: 1, total: 3 });
     }
 
@@ -713,9 +712,24 @@ mod tests {
             mode: Default::default(),
         };
         let shown = |driver, kind, input| {
-            let card = card(&Model::new("/p"), &ask(driver, kind, input), true, 0);
+            let card = card(&Model::new("/p"), &ask(driver, kind, input), true, false, 0);
             (card.title, card.command, card.whole)
         };
+        for hides in [
+            '\u{a0}',
+            '\u{1680}',
+            '\u{2000}',
+            '\u{200a}',
+            '\u{202f}',
+            '\u{205f}',
+            '\u{3000}',
+            '\u{fe00}',
+            '\u{fe0f}',
+            '\u{e0100}',
+        ] {
+            let line = plain_line(&format!("rm{hides}x"));
+            assert_eq!(line, "rm\u{fffd}x", "{hides:?}");
+        }
         let hides = "ls\n\trm \u{202e}fr-\u{061c}\u{3164}";
         let command = serde_json::json!({ "command": hides, "cwd": "/p" });
         assert_eq!(
@@ -728,8 +742,26 @@ mod tests {
         );
         assert_eq!(
             shown(Driver::Claude, ToolKind::Command, command),
-            ("Claude wants to run".into(), hides.into(), false)
+            (
+                "Claude wants to run".into(),
+                "ls\n    rm \u{fffd}fr-\u{fffd}\u{fffd}".into(),
+                false
+            )
         );
+        let said = serde_json::json!({ "command": "ls", "description": "List \u{202e}all" });
+        let request = ask(Driver::Claude, ToolKind::Command, said);
+        assert_eq!(
+            card(&Model::new("/p"), &request, true, false, 0).details,
+            ["a\u{fffd}b", "Claude says: List \u{fffd}all"]
+        );
+        let options = serde_json::json!([
+            { "label": "A", "description": "keeps\u{202e} it" }, { "label": "B" }]);
+        let question = serde_json::json!({ "questions": [
+            { "question": "Which?", "header": "H", "options": options }] });
+        let request = ask(Driver::Claude, ToolKind::Question, question);
+        let options = card(&Model::new("/p"), &request, true, false, 0).options;
+        let labels: Vec<_> = options.iter().map(|o| o.label.as_str()).collect();
+        assert_eq!(labels, ["A: keeps\u{fffd} it", "B", "decline"]);
         let host = serde_json::json!({ "url": "https://a.example" });
         assert_eq!(
             shown(Driver::Codex, ToolKind::Web, host),
@@ -760,18 +792,26 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert_eq!(ask_files(&[patch])[0].rows[0].text, "    x \u{fffd}y");
-    }
+        let edit = PermissionRequest {
+            files: vec![patch],
+            ..ask(Driver::Codex, ToolKind::Edit, Value::Null)
+        };
+        assert_eq!(ask_files(&edit)[0].rows[0].text, "    x \u{fffd}y");
 
-    #[test]
-    fn preview_is_capped_at_nine_lines() {
-        assert_eq!(PREVIEW_ROWS, 9);
+        // Another CLI's rule says how far it reaches; one of an agent says whose it is.
+        let by_agent = PermissionRequest {
+            agent_id: Some(7),
+            ..edit
+        };
+        let card = card(&Model::new("/p"), &by_agent, true, false, 0);
+        assert_eq!(card.details[0], "asked by an agent it started");
+        let always = card.options.iter().find(|o| o.key == "a").unwrap();
+        assert_eq!(always.label, "always, in this project: mail\u{fffd}");
     }
 
     fn bare_thread(id: WinId, title: &str, items: Vec<Item>) -> Win {
         Win {
             about: None,
-            agents: None,
             side: Default::default(),
             id,
             section: None,
@@ -806,6 +846,7 @@ mod tests {
     fn a_branch_points_at_the_message_it_forks_and_says_which_turn() {
         let user = || Item::User {
             blocks: Blocks::default(),
+            files: vec![],
             attempts: vec![],
             unsent: false,
         };
@@ -842,6 +883,7 @@ mod tests {
             index,
             opens: true,
             also: None,
+            shell: None,
         };
         let group = |rows: Vec<ToolRow>| {
             Item::ToolGroup(ToolGroup {
@@ -974,7 +1016,9 @@ mod tests {
             false,
             &[],
             &answers,
+            |_| false,
             &Left::Nothing,
+            &[],
             0,
         );
         assert_eq!(items.len(), 1);

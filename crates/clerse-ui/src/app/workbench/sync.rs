@@ -4,10 +4,10 @@ use super::*;
 use crate::app::ui_state::ComposerView;
 use crate::canvas::section;
 use crate::chat::pane::WindowKind;
+use crate::state::side_windows::SideKind;
 use clerse_protocol::SectionLayout;
 
-/// What the camera follows (`camera::Follow`): the selected window `win` of `l` at `rect`, its
-/// footprint (`Win::footprint`: a chat's subagent strip with it), so a reveal shows the strip.
+/// What the camera follows (`camera::Follow`): the selected window `win` of `l` at `rect`.
 fn follow_target(l: &Live, win: WinId, rect: Rect, section: Option<Rect>) -> Target {
     Target {
         project: l.model.project,
@@ -21,6 +21,28 @@ fn follow_target(l: &Live, win: WinId, rect: Rect, section: Option<Rect>) -> Tar
 }
 
 impl Live {
+    /// A folded chat that is written in, or that a left popup opens from, unfolds first (UX page
+    /// `unfoldFirst`): both belong to what the fold hides.
+    fn unfold_asked(&mut self) {
+        if self.ui.folded_chats.is_empty() {
+            return;
+        }
+        let m = &self.model;
+        let chat = match (
+            m.side_list(),
+            m.left_popup.is_some() || m.mode == Mode::Insert,
+        ) {
+            (Some(key), _) => Some(key.owner),
+            (None, true) => (m.selected)
+                .and_then(|n| self.win_of_node.get(&n))
+                .map(|w| *w as NodeId),
+            (None, false) => None,
+        };
+        if let Some(chat) = chat {
+            self.ui.folded_chats.remove(&chat);
+        }
+    }
+
     /// The first chat of a workspace whose "New chat" the user had arranged takes its box over,
     /// as on the page where both are one window. A chat with a stored place keeps it.
     fn hand_over_new_chat_box(&mut self) {
@@ -69,7 +91,7 @@ impl Live {
 
 impl Workbench {
     /// Camera, wheel, drag and the canvas toggles act only while the canvas is shown, so its
-    /// pan, zoom and parked windows are as they were after a round trip through the menu.
+    /// pan, zoom and folded chats are as they were after a round trip through the menu.
     pub(crate) fn on_canvas(&self) -> bool {
         self.view() == View::Canvas
     }
@@ -100,6 +122,7 @@ impl Workbench {
             return;
         }
         l.dirty = false;
+        l.unfold_asked();
         l.hand_over_new_chat_box();
         let t = std::time::Instant::now();
         l.ui.reply_editing = (self.msg_edit.as_ref())
@@ -131,11 +154,18 @@ impl Workbench {
             .find(|w| Some(w.id) == d.scene.selected)
             .and_then(|w| w.section);
         let now = (d.sections.iter()).find(|s| Some(s.id) == selected);
+        let mut tile_fit = false;
         if l.canvas_shown
             && let Some(s) = now
         {
             // A chat came or went: keep the zoom. A tile did: fit anew.
-            if let Some(f) = section::chats_changed(&l.sections, &d.sections, s, &l.closed_chats) {
+            let left = l.model.left;
+            let shown = section::chats_changed(&l.sections, &d.sections, s, &l.closed_chats, left);
+            if let Some(f) = shown {
+                // The answer may be here before the next frame: the wait for it is over too.
+                if l.model.left.take().is_some() {
+                    self.keep_camera = false;
+                }
                 // Only a chat that just appeared is placed: closing one moves no other, a
                 // reopened one goes back to its row, and the "New chat" window (shown once the
                 // last chat closed) is no chat, so no place of its own is stored.
@@ -147,7 +177,11 @@ impl Workbench {
                 self.section_fit = Some((placed.unwrap_or(f), true));
             } else if let Some(f) = section::refitted(&l.sections, s) {
                 self.section_fit = Some((f, false));
+                tile_fit = true;
             }
+        }
+        if self.keep_camera {
+            self.section_fit = None;
         }
         // The chat a branch was cut from by `/clear` closed: the branch has a section now, which
         // goes under the others as a new chat's does, selected or not.
@@ -167,7 +201,7 @@ impl Workbench {
         }
         // What is open now is what the section is from here on: a stored one is stored again (no
         // undo step), so the next launch finds it as it was left.
-        let held = l.ui.section_hold.is_some();
+        let held = l.ui.section_hold.is_some() || !l.ui.peeked.is_empty();
         if l.canvas_shown && !held {
             let changed: Vec<SectionLayout> = (d.sections.iter())
                 .filter(|s| {
@@ -236,20 +270,39 @@ impl Workbench {
         // A window's stored mode (its pill) and its head are the daemon's: read them when a
         // window's chain first shows with that tip (a new message, or a retry shown, may be
         // another daemon window).
-        let asks: Vec<clerse_protocol::Call> = (scene.windows.iter())
+        let mut asks: Vec<clerse_protocol::Call> = (scene.windows.iter())
             .filter(|w| w.mode.is_some())
             .filter_map(|w| l.daemon_window.get(&w.id))
             .filter_map(|dw| l.model.mode_request(dw.tip))
             .collect();
-        // So are a chat's subagents (its windows share the one read).
-        let asks: Vec<clerse_protocol::Call> = asks
-            .into_iter()
-            .chain(
-                (scene.windows.iter())
-                    .filter(|w| w.mode.is_some())
-                    .filter_map(|w| l.model.agents_request(w.id as NodeId)),
-            )
+        // So are a chat's subagents and background shells (its windows share the one read).
+        for w in scene.windows.iter().filter(|w| w.mode.is_some()) {
+            let win = w.id as NodeId;
+            asks.extend(l.model.agents_request(win));
+            asks.extend(l.model.shells_request(win));
+        }
+        // An agent whose tab shows has its own chat read; one with an open tab keeps it.
+        let tabs: Vec<_> = (l.ui.sides.iter())
+            .filter(|(k, _)| k.kind == SideKind::Agents)
+            .flat_map(|(_, w)| w.tabs.iter().copied())
             .collect();
+        l.model.agent_chats_keep(&tabs);
+        let chats = (scene.windows.iter())
+            .filter_map(|w| w.side.head.as_ref())
+            .filter(|h| h.key.kind == SideKind::Agents)
+            .filter_map(|h| l.model.agent_chat_open(h.shown));
+        asks.extend(chats);
+        // A shell whose tab shows was looked at, and its output is read.
+        let open: Vec<_> = (l.ui.sides.iter())
+            .filter(|(k, _)| k.kind == SideKind::Shells)
+            .flat_map(|(_, w)| w.tabs.iter().copied())
+            .collect();
+        let shown: Vec<_> = (scene.windows.iter())
+            .filter_map(|w| w.side.head.as_ref())
+            .filter(|h| h.key.kind == SideKind::Shells)
+            .map(|h| h.shown)
+            .collect();
+        asks.extend(l.model.shells_shown(&open, &shown));
         // (`send_all` marks the model dirty: with nothing to send that would re-derive forever.)
         if !asks.is_empty() {
             l.send_all(asks);
@@ -266,6 +319,7 @@ impl Workbench {
             l.model.followed = None;
         }
         self.cursor = d.cursor;
+        let clicked = std::mem::take(&mut self.clicked);
         // The selection following a turn onto its reply marks nothing (only j / k does).
         if followed {
             self.cursor_shown = false;
@@ -295,6 +349,10 @@ impl Workbench {
         self.cut_lines
             .extend(cut.map(|from| (from as WinId, until)));
         self.scene = scene;
+        // A tile came or went: the camera leaves room for what stands beside it.
+        if tile_fit && let Some((f, keep)) = self.section_fit.take() {
+            self.section_fit = Some((self.box_with_sides(f), keep));
+        }
         if let Some(win) = hidden_sel {
             self.click_window(win, None, cx);
         }
@@ -305,7 +363,7 @@ impl Workbench {
         {
             if followed {
                 self.follow_tail(w, cx);
-            } else {
+            } else if !clicked {
                 self.scroll_to(w, i, cx);
             }
         }
@@ -325,14 +383,15 @@ impl Workbench {
             .windows
             .iter()
             .find(|w| w.id == sel)
-            .map(Win::footprint)
+            .map(|w| w.rect)
         else {
             return;
         };
         let t = follow_target(l, sel, r, section);
         // A window held by the pointer: the camera does not chase it (`Follow::track`). Nor in
         // full screen: the camera stays where the expand put it (artifact `refill`, a no-op).
-        let held = self.win_hold.is_some() || self.in_hand();
+        let still = std::mem::take(&mut self.keep_camera);
+        let held = self.win_hold.is_some() || self.in_hand() || still;
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -362,7 +421,9 @@ impl Workbench {
             } else {
                 motion::BASE_MS
             };
+            let was = crate::popups::cam_of(self.target_camera());
             self.glide_to(pan, zoom, ms);
+            self.hold_side_view(was);
         }
     }
 
@@ -370,7 +431,6 @@ impl Workbench {
     /// only windows whose view changed are notified. Then move the drafts with the composer.
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
         self.settle_expanded(cx);
-        self.settle_agents(cx);
         // A card flying into its window's symbol is drawn until it is there.
         let ids: HashSet<WinId> = (self.windows.keys().copied())
             .filter(|id| self.motion.keeps(*id))
@@ -422,6 +482,9 @@ impl Workbench {
         }
         self.windows.retain(|id, _| ids.contains(id));
         self.hidden.retain(|id| ids.contains(id));
+        if let Source::Live(l) = &self.source {
+            (self.side_rows).retain(|k, _| l.ui.sides.get(*k).is_some());
+        }
         if let Source::Live(l) = &self.source
             && (l.model.layout.is_some() || !l.model.nodes.is_empty())
         {
@@ -457,7 +520,8 @@ impl Workbench {
         // A status pinned to a node (its turn) shows only in that node's window.
         let (status, status_win) = match &self.source {
             Source::Live(l) => (
-                Some((l.model.status.clone(), l.model.status_is_error())),
+                (!l.model.status.is_empty())
+                    .then(|| (l.model.status.clone(), l.model.status_is_error())),
                 l.model
                     .status_scope()
                     .map(|n| l.win_of_node.get(&n).copied()),
@@ -466,17 +530,21 @@ impl Workbench {
         };
         let shown = self.cursor_shown;
         self.sync_chips(cx);
+        self.sync_pictures(cx);
+        if let Source::Live(l) = &self.source {
+            self.controls.set_accounts(&l.model.accounts);
+        }
         let this = cx.entity().downgrade();
         let on_event: EventHandler = Rc::new(move |ev, w, cx| {
             this.update(cx, |t, cx| t.win_event(ev, w, cx)).ok();
         });
-        let open_chat_count = self
-            .scene
-            .windows
-            .iter()
-            .filter(|w| w.is_own_chat() && w.id != crate::derive::EMPTY_WIN)
-            .count();
-        let can_close_chat = open_chat_count >= 2;
+        // The last chat has no x (UX page: `chats.length > 1`). A branch cut loose is no chat of
+        // its own there, but its x is the only way to put it away.
+        let open = |own: fn(&crate::canvas::scene::Win) -> bool| {
+            let of = |w: &&_| own(w) && w.id != crate::derive::EMPTY_WIN;
+            self.scene.windows.iter().filter(of).count()
+        };
+        let (chats, own_chats) = (open(|w| w.is_chat()), open(|w| w.is_own_chat()));
         // Looked up per item below: built once per sync, not searched per item per window.
         let (mut turn_times, node_at) = match &self.source {
             Source::Live(l) => (
@@ -535,35 +603,61 @@ impl Workbench {
                     composer: Composer::Full { model, .. },
                     ..
                 } if full => {
-                    if let Source::Live(l) = &self.source {
-                        self.controls.seed(
-                            line,
-                            &l.model.inherited_options(line as clerse_protocol::NodeId),
-                        );
+                    if let Source::Live(l) = &self.source
+                        && !self.controls.chosen(line)
+                    {
+                        // From its last message: a chat may have changed its model on the way.
+                        let tip = l.daemon_window.get(&id).map_or(line as NodeId, |w| w.tip);
+                        self.controls.seed(line, l.model.inherited_options(tip));
                     }
                     Some(ComposerView {
                         suggest: self.slash.view(),
-                        ..self.controls.composer(line, model)
+                        ..self.controls.composer(line, self.own(id, model))
                     })
                 }
                 _ => None,
             };
+            let can_close_chat = match v.win.is_chat() {
+                true => chats >= 2,
+                false => own_chats >= 2,
+            };
+            // The line whose panel is open stays lit (UX page `.tsel`).
+            let panel = self.tools.panel.as_ref().filter(|p| p.win == id);
+            let lit_line = panel.and_then(|p| {
+                let (Source::Live(l), Body::Thread { items, .. }) = (&self.source, &v.win.body)
+                else {
+                    return None;
+                };
+                items.iter().enumerate().position(|(i, it)| {
+                    let Item::ToolGroup(g) = it else {
+                        return false;
+                    };
+                    l.node_of_item.get(&(id, i)) == Some(&p.node)
+                        && g.rows.iter().any(|r| r.index == p.first)
+                })
+            });
             let turn_times = turn_times.remove(&id).unwrap_or_default();
             let queue = self.queue.paragraphs(line).to_vec();
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
             let anchors = self.anchors.clone();
             let on = on_event.clone();
+            let pictures = self.pictures.clone();
             // Another tab of its agents window was there: this one does not come in.
             let stood =
                 (v.win.side.key().filter(|_| !self.windows.contains_key(&id))).is_some_and(|k| {
                     (self.windows.values()).any(|e| e.read(cx).win.side.key() == Some(k))
                 });
+            let tab_row = (v.win.side.key())
+                .map(|k| self.side_rows.entry(k).or_default().clone())
+                .unwrap_or_default();
             let entity = self
                 .windows
                 .entry(id)
                 .or_insert_with(|| {
                     cx.new(|_| {
                         let mut t = ThreadWindow::new(v.win.clone(), anchors, on);
+                        t.pictures = Some(pictures);
+                        t.tab_row = tab_row;
                         if stood {
                             t.stand();
                         }
@@ -585,7 +679,8 @@ impl Workbench {
                                 let Some(nid) = l.node_of_item.get(&(id, i)).copied() else {
                                     return Default::default();
                                 };
-                                let Some(n) = node_at.get(&nid).map(|&k| &l.model.nodes[k]) else {
+                                let n = node_at.get(&nid).map(|&k| &l.model.nodes[k]);
+                                let Some(n) = n.or_else(|| l.model.message(nid)) else {
                                     return Default::default();
                                 };
                                 // One "edited" mark per reply, after its last words.
@@ -606,6 +701,7 @@ impl Workbench {
                     ),
                     _ => None,
                 };
+            let has_bypass = v.win.mode.is_none() || self.has_bypass(id);
             let branch_from =
                 crate::derive::branch_point(&self.scene.windows, &self.scene.links, id)
                     .map(|b| b.2);
@@ -676,6 +772,14 @@ impl Workbench {
                 }
                 if t.branch_from != branch_from {
                     t.branch_from = branch_from;
+                    changed = true;
+                }
+                if t.has_bypass != has_bypass {
+                    t.has_bypass = has_bypass;
+                    changed = true;
+                }
+                if t.lit_line != lit_line {
+                    t.lit_line = lit_line;
                     changed = true;
                 }
                 if t.can_close_chat != can_close_chat {

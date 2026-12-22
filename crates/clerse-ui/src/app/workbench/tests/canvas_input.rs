@@ -512,13 +512,13 @@ fn the_bottom_bar_is_focus_and_zoom(cx: &mut TestAppContext) {
 #[gpui::test]
 fn nothing_folds_while_a_window_is_expanded(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    let parked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
-        wb.read_with(cx, |t, _| t.live_ref().unwrap().ui.parked.len())
+    let folded = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().ui.folded_chats.len())
     };
     cx.simulate_keystrokes("z p");
-    assert_eq!(parked(&wb, cx), 0, "expanded: p does nothing");
+    assert_eq!(folded(&wb, cx), 0, "expanded: p does nothing");
     cx.simulate_keystrokes("z p");
-    assert_eq!(parked(&wb, cx), 1, "back on the canvas: p folds");
+    assert_eq!(folded(&wb, cx), 1, "back on the canvas: p folds");
 }
 
 #[gpui::test]
@@ -1006,13 +1006,14 @@ fn floating_scrollbar_sits_outside_window_edges_and_interacts(cx: &mut TestAppCo
 #[gpui::test]
 fn a_lit_pill_is_in_step_and_draws_only_while_it_fades(cx: &mut TestAppContext) {
     use clerse_theme::motion::{SCROLL_FADE_MS, SCROLLBAR_OUT};
-    use std::{thread::sleep, time::Duration};
+    use std::time::Duration;
     let (wb, cx) = open(fixtures::load("perf-long-chat").unwrap(), cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.run_until_parked();
     // Opening the chat lights the pill too. That light has to be over, however slow the machine:
     // a frame it still wants would be counted below.
-    sleep(Duration::from_millis(SCROLL_FADE_MS) + SCROLLBAR_OUT.dur());
+    cx.executor()
+        .advance_clock(Duration::from_millis(SCROLL_FADE_MS) + SCROLLBAR_OUT.dur());
     cx.next_frame();
     cx.next_frame();
     let views = |cx: &mut VisualTestContext| cx.update(|w, _| w.draw_counters().views);
@@ -1040,14 +1041,12 @@ fn a_lit_pill_is_in_step_and_draws_only_while_it_fades(cx: &mut TestAppContext) 
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     assert_eq!(thumb(cx), after, "no second frame had to put it right");
-    // The pill goes by the wall clock, its timer by the test's.
     let lit = views(cx);
     let hold = Duration::from_millis(SCROLL_FADE_MS);
-    sleep(hold);
     cx.executor().advance_clock(hold);
     cx.run_until_parked();
     assert!(views(cx) > lit, "the end of the hold starts the fade");
-    sleep(SCROLLBAR_OUT.dur());
+    cx.executor().advance_clock(SCROLLBAR_OUT.dur());
     cx.next_frame();
     cx.next_frame();
     let gone = views(cx);
@@ -1099,6 +1098,235 @@ fn a_chat_windows_pill_drags_the_list_and_its_track_pages(cx: &mut TestAppContex
     cx.simulate_mouse_down(above, MouseButton::Left, none);
     cx.simulate_mouse_up(above, MouseButton::Left, none);
     cx.run_until_parked();
+    // It glides there.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.next_frame();
     let paged = offset(&wb, cx);
     assert!(paged > dragged, "paged up: {dragged:?} -> {paged:?}");
+}
+
+/// Glyph pictures made so far.
+fn glyphs(cx: &mut VisualTestContext) -> u64 {
+    cx.update(|w, _| w.draw_counters().glyphs)
+}
+
+/// A glide of the zoom makes a chat's glyph pictures once, for the end that has none yet, and a
+/// wheel once per 10%: not anew for every percent, which took most of such a frame.
+#[gpui::test]
+fn a_zoom_makes_glyph_pictures_once(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    wb.update(cx, |t, cx| t.set_zoom(1., point(800., 500.), cx));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    let at_100 = glyphs(cx);
+    assert!(at_100 > 0, "the chat has text");
+
+    // 100% to 200%.
+    let glide = |t: &mut Workbench, ms: f64, cx: &mut gpui::Context<Workbench>| {
+        t.frozen_ms = Some(ms);
+        cx.notify();
+    };
+    wb.update(cx, |t, cx| {
+        let pan = (t.camera.pan.x, t.camera.pan.y);
+        t.glide = Some(crate::canvas::camera::Glide {
+            from: (pan, 1.),
+            to: (pan, 2.),
+            start_ms: 0.,
+            dur_ms: 200.,
+            ease: Default::default(),
+        });
+        glide(t, 10., cx);
+    });
+    cx.run_until_parked();
+    let made = glyphs(cx);
+    assert!(made > at_100, "those of its end");
+    let mut zooms = vec![];
+    for ms in [20., 40., 70., 120.] {
+        wb.update(cx, |t, cx| glide(t, ms, cx));
+        cx.run_until_parked();
+        zooms.push(wb.read_with(cx, |t, _| t.drawn_camera().zoom));
+    }
+    zooms.dedup();
+    assert!(zooms.len() > 2, "it moved: {zooms:?}");
+    let moving = glyphs(cx) - made;
+    wb.update(cx, |t, cx| glide(t, 200., cx));
+    cx.run_until_parked();
+    assert_eq!(
+        wb.read_with(cx, |t, _| (t.glide.is_some(), t.camera.zoom)),
+        (false, 2.)
+    );
+    let ended = glyphs(cx) - made - moving;
+    // Moving, a glyph has one picture; at its exact size up to four, by where in a pixel it
+    // stands, and one of them is there.
+    let each = made - at_100;
+    assert_eq!(moving, 0, "{each} first");
+    assert!(ended <= 3 * each, "{each} first, {ended} at the end");
+
+    // By hand: one more size on the way from 1.5 to 1.58, its own once it rests.
+    let to = |cx: &mut VisualTestContext, zoom: f32| {
+        wb.update(cx, |t, cx| t.set_zoom(zoom, point(800., 500.), cx));
+        cx.run_until_parked();
+    };
+    to(cx, 1.51);
+    let first = glyphs(cx);
+    for pct in 152..=158 {
+        to(cx, pct as f32 / 100.);
+    }
+    let by_hand = glyphs(cx) - first;
+    assert_eq!(by_hand, 0, "1.6 serves them all");
+    let before = glyphs(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    assert!(glyphs(cx) > before, "sharp at rest");
+}
+
+/// Inside something drawn smaller on the canvas (a held tile) sizes go in whole percents of their
+/// own: its glyph pictures too stay the same over a wheel's steps within 10%.
+#[gpui::test]
+fn a_scope_inside_the_zoom_keeps_its_glyph_pictures(cx: &mut TestAppContext) {
+    struct Held(f32);
+    impl gpui::Render for Held {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use crate::canvas::paint::{ZoomScope, picture_zoom};
+            let text = gpui::div().text_size(gpui::rems(0.875)).child("held");
+            ZoomScope {
+                scale: self.0,
+                glyphs: Some(picture_zoom(self.0, None, true)),
+                child: Some(gpui::IntoElement::into_any_element(ZoomScope {
+                    scale: 0.55,
+                    glyphs: None,
+                    child: Some(gpui::IntoElement::into_any_element(text)),
+                })),
+            }
+        }
+    }
+    let (held, cx) = cx.add_window_view(|_, _| Held(1.51));
+    cx.run_until_parked();
+    let first = glyphs(cx);
+    assert!(first > 0);
+    for pct in 152..160 {
+        held.update(cx, |h, cx| {
+            h.0 = pct as f32 / 100.;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+    assert_eq!(glyphs(cx), first);
+}
+
+/// Heights taken at 20% are not a fifth of those at 100%: borders are 1 px at both. Once the zoom
+/// is back and rests, scrolling up to where a long reply was out of view moves what shows by the
+/// step and no more; and coming to rest does not lay the whole of it out.
+#[gpui::test]
+fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
+    let text: String = (0..60)
+        .map(|i| match i % 6 {
+            2 => "| a | b |\n|---|---|\n".to_string() + &"| 1 | 2 |\n".repeat(10) + "\n",
+            4 => "---\n\n".to_string(),
+            _ => format!("Paragraph {i} of a long reply.\n\n"),
+        })
+        .collect();
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes.push(node(3, Some(2), Role::User));
+        l.model.nodes.push(node(4, Some(3), Role::Assistant));
+        for n in &mut l.model.nodes {
+            if n.role == Role::Assistant {
+                n.content.text = text.clone();
+            }
+        }
+        l.dirty = true;
+    });
+    let to = |cx: &mut VisualTestContext, zoom: f32| {
+        wb.update(cx, |t, cx| t.set_zoom(zoom, point(800., 500.), cx));
+        cx.run_until_parked();
+    };
+    let rest = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        cx.run_until_parked();
+    };
+    to(cx, 1.);
+    rest(cx);
+    let win = wb.read_with(cx, |t, _| t.windows[&1].clone());
+    let scroll = win.read_with(cx, |w, _| w.scroll.clone());
+    let tall = scroll.max_offset().height;
+    assert!(tall > px(3000.), "{tall:?}");
+    // The view in the middle of the second reply.
+    win.update(cx, |w, cx| {
+        w.follow_tail = false;
+        scroll.set_offset(point(px(0.), tall * -0.8));
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    // Few steps, as a glide on a slow machine: most of it is last laid out at 20%.
+    for zoom in [0.6, 0.2, 0.6, 1.] {
+        to(cx, zoom);
+    }
+    let layouts = |cx: &mut VisualTestContext| cx.update(|w, _| w.draw_counters().layouts);
+    let moving = layouts(cx);
+    rest(cx);
+    let resting = layouts(cx) - moving;
+    assert!(resting < 1800, "{resting} layouts to come to rest");
+
+    // Where the boxes in the list begin (cells of its tables, rules), in device px (half a px);
+    // without the scrollbar at its right edge.
+    let boxes = |cx: &mut VisualTestContext| -> Vec<(f32, f32)> {
+        let b = scroll.bounds();
+        (cx.scene().iter())
+            .filter(|p| p.contains(" quad "))
+            .map(|p| {
+                let mut n = p.split(' ').map(|n| n.parse::<f32>().unwrap());
+                (n.next().unwrap(), n.next().unwrap())
+            })
+            .filter(|(x, y)| b.contains(&point(px(x / 2. + 40.), px(y / 2.))))
+            .collect()
+    };
+    let mut before = boxes(cx);
+    for step in 0..24 {
+        let at = scroll.offset();
+        scroll.set_offset(at + point(px(0.), px(200.)));
+        win.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let after = boxes(cx);
+        let low = f32::from(scroll.bounds().bottom()) * 2. - 4.;
+        let moved: Vec<_> = (before.iter())
+            .filter(|b| !after.contains(b))
+            .map(|(x, y)| (*x, y + 400.))
+            .filter(|(_, y)| *y < low)
+            .collect();
+        assert!(moved.len() > 5, "step {step}: {moved:?}");
+        for (x, y) in moved {
+            let off = (after.iter().filter(|a| a.0 == x))
+                .map(|a| a.1 - y)
+                .min_by(|a, b| a.abs().total_cmp(&b.abs()));
+            assert!(
+                off.is_some_and(|o| o.abs() <= 2.),
+                "step {step}: the box now at {x} {y} is {off:?} off"
+            );
+        }
+        before = after;
+    }
+
+    // A hidden reply never lays its blocks out: nothing waits for them.
+    let item = win.read_with(cx, |w, _| match &w.win.body {
+        crate::canvas::scene::Body::Thread { items, .. } => items.len() - 1,
+        _ => panic!("a chat"),
+    });
+    wb.update(cx, |t, cx| t.hide_reply(1, item, cx));
+    cx.run_until_parked();
+    to(cx, 0.5);
+    rest(cx);
+    assert!(scroll.max_offset().height < tall);
 }

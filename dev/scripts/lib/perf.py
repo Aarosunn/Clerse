@@ -163,7 +163,7 @@ def gen_stream(out_path: Path) -> None:
 
 
 # Work per frame, counted by the app (`app::stats::Counts`): unlike time, the same under any load.
-COUNTS = ("views", "layouts", "shapes", "primitives", "allocs")
+COUNTS = ("views", "layouts", "shapes", "glyphs", "primitives", "allocs")
 
 
 def _counts_per_frame(counts: dict | None) -> dict | None:
