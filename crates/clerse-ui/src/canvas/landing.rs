@@ -10,9 +10,10 @@ use clerse_protocol::{
 };
 
 use crate::canvas::scene::Rect;
-use crate::canvas::section::{self, Drawn, Open, Solved, chat_own, settle_from, solve};
+use crate::canvas::section::{self, Drawn, Home, Open, Solved, chat_own, settle_from, solve};
 use crate::canvas::split_tree::{self, drop_side, insert_at, same, split};
 use crate::canvas::views_window as windows;
+use clerse_theme::tokens::VIEWS_WIN_TAB_KEEP;
 
 /// How far outside a section its nearest tile still counts for something new (canvas px).
 const NEAR: f32 = 160.;
@@ -257,6 +258,48 @@ fn tab_target(
         return (on != top).then_some(Target::Stack(on));
     }
     drop_side(now.all(), at, false).map(beside)
+}
+
+/// The hidden tab of section `d` at `at`: `places` says where the tabs stand. Not one scrolled out
+/// of its row, which ends before the window's buttons.
+pub fn hidden_tab(
+    d: &Drawn,
+    now: &Solved,
+    places: impl Iterator<Item = (ViewsWindowId, Rect)>,
+    at: (f32, f32),
+) -> Option<ViewsWindowId> {
+    let in_row = |id| {
+        let tile = now.tile(SectionTile::Views(windows::top(&d.layout, &d.open, id)));
+        tile.is_some_and(|t| t.x <= at.0 && at.0 < t.x + t.w - VIEWS_WIN_TAB_KEEP)
+    };
+    (places.filter(|(_, r)| r.contains(at)).map(|(id, _)| id))
+        .find(|&id| !windows::shown(&d.layout, &d.open, id) && in_row(id))
+}
+
+/// Section `s`, whose stack of window `id` shows that window again.
+pub fn tab_back(s: &SectionLayout, id: ViewsWindowId, home: &Home, open: &Open) -> SectionLayout {
+    let mut s = s.clone();
+    windows::show(&mut s, id);
+    section::settle(&s, home, open)
+}
+
+/// `layout` after card `v` of window `from` was let go in it: a tab opened on the way in the stack
+/// it left goes back, unless the card landed in the window that shows there now (`end`).
+pub fn left_stack(
+    layout: SectionLayout,
+    from: ViewsWindowId,
+    v: ViewId,
+    home: &Home,
+    open: &Open,
+) -> SectionLayout {
+    let stays = windows::of_card(&layout, v).is_some_and(|w| {
+        let row = (layout.stacks.iter()).find(|k| k.tabs.contains(&from));
+        row.is_some_and(|k| k.shown == w.id)
+    });
+    match stays {
+        true => layout,
+        false => tab_back(&layout, from, home, open),
+    }
 }
 
 /// The symbols of section `d`'s minimised windows, over its top edge.

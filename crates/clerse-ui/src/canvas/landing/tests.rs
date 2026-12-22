@@ -288,3 +288,45 @@ fn a_symbol_takes_a_card() {
         "the window it left empty is gone"
     );
 }
+
+/// `end` of `cardDrag`: the stack a card left shows its window again, but not when the card went
+/// into the tab it opened there.
+#[test]
+fn a_stack_keeps_an_opened_tab_only_with_the_card_in_it() {
+    let mut d = stacked();
+    d.open.views.push(31);
+    d.layout.windows[2].cards.push(31);
+    let d = drawn(&d.layout, &d.open);
+    let mut opened = d.clone();
+    opened.layout = tab_back(&d.layout, 1, &d.home, &d.open);
+    assert_eq!(solve(&opened.layout, &d.open).tiles[0].0, W1);
+    let left = |t| {
+        let (s, _) = preview(&opened, Held::Card(31), t, &[]).unwrap();
+        left_stack(s, 3, 31, &d.home, &d.open).stacks[0].shown
+    };
+    assert_eq!(left(Target::CardBeside(1, 10, TileSide::Right)), 1);
+    assert_eq!(left(Target::NewWindow), 3);
+}
+
+/// Only a tab that does not show opens, and only where its row can be seen.
+#[test]
+fn a_hidden_tab_is_found_under_the_pointer() {
+    let d = stacked();
+    let now = solve(&d.layout, &d.open);
+    let t = now.tile(SectionTile::Views(3)).unwrap();
+    let place = |id, x| {
+        let r = Rect {
+            x,
+            y: t.y + 3.,
+            w: 100.,
+            h: 23.,
+        };
+        (id, r)
+    };
+    let end = t.x + t.w - VIEWS_WIN_TAB_KEEP;
+    let row = [place(3, t.x), place(1, t.x + 130.), place(2, end - 50.)];
+    let at = |x| hidden_tab(&d, &now, row.into_iter(), (x, t.y + 10.));
+    assert_eq!(at(t.x + 50.), None, "it shows");
+    assert_eq!(at(t.x + 150.), Some(1));
+    assert_eq!((at(end - 10.), at(end + 10.)), (Some(2), None));
+}

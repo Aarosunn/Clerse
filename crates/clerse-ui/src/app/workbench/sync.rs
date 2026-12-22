@@ -148,7 +148,7 @@ impl Workbench {
         }
         // What is open now is what the section is from here on: a stored one is stored again (no
         // undo step), so the next launch finds it as it was left.
-        let held = l.ui.section_hold.is_some();
+        let held = l.ui.section_hold.is_some() || !l.ui.peeked.is_empty();
         if l.canvas_shown && !held {
             let changed: Vec<SectionLayout> = (d.sections.iter())
                 .filter(|s| {

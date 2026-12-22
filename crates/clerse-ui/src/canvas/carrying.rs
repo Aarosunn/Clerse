@@ -20,7 +20,7 @@ use clerse_theme::tokens::{PULL_GRAB, TAB_GRAB};
 use gpui::{AppContext as _, Context, Entity, Pixels, Point, Window};
 
 use crate::app::workbench::{Source, Workbench, glide_ms};
-use crate::canvas::carry::{Carry, Place, Pose, Pt};
+use crate::canvas::carry::{Carry, Peek, Place, Pose, Pt};
 use crate::canvas::drag::{arrange_live, moves};
 use crate::canvas::landing::{self, Held, TabAt, Target};
 use crate::canvas::motion::{Shown, lerp};
@@ -53,6 +53,8 @@ pub(crate) struct Small {
     pub from: Rect,
     /// From its corner to the point it is held by.
     pub grab: Pt,
+    /// It is the window itself, whose place is not drawn just now: back there, it is that again.
+    pub lifted: bool,
 }
 
 /// A message, reply or version on its way out of its window (`app::workbench::versions`).
@@ -100,6 +102,11 @@ pub(crate) struct Carrying {
     solved: Option<Solved>,
     /// The last place asked for, and what it gives.
     last: Option<(Target, Option<(SectionLayout, Rect)>)>,
+    /// The hidden tab under a held card, as last looked up, and for how long it has been there.
+    tab: Option<WinKey>,
+    peek: Peek<WinKey>,
+    /// What the stacks showed whose tabs it opened, the first one last.
+    showed: Vec<WinKey>,
     /// Where the thing stood when it was let go.
     left: Rect,
     /// The scale it was drawn at last: its windows' scroll offsets are screen px. While it is a
@@ -204,6 +211,7 @@ impl Carrying {
 
     /// The place at canvas point `p`, and its box; `None`: none, so it goes home.
     fn place(&mut self, l: &Live, scene: &Scene, tabs: &TabPlaces, p: Pt) -> Option<(Place, Rect)> {
+        self.tab = None;
         if let Some(from) = &self.pulled {
             let own = scene.windows.iter().find(|w| w.id == from.win)?;
             if own.rect.contains(p) || matches!(from.what, Pull::Stays(_)) {
@@ -215,6 +223,16 @@ impl Carrying {
         let d = l.sections.iter().find(|d| d.layout.root == self.chat);
         if let Some(d) = d {
             let now = (self.solved).get_or_insert_with(|| section::solve(&d.layout, &d.open));
+            if matches!(self.held, Held::Card(_)) && d.frame().contains(p) {
+                let places = tabs.borrow();
+                let own = (places.iter()).filter(|(k, _)| k.0 == self.chat);
+                let own = own.map(|(k, t)| (k.1, t.rect));
+                if let Some(tab) = landing::hidden_tab(d, now, own, p) {
+                    self.tab = Some((self.chat, tab));
+                    return None;
+                }
+                self.peek.off();
+            }
             let row = own_row(d, self.held, tabs);
             if let Some(t) = landing::target(d, now, self.held, &row, p) {
                 if self.last.as_ref().is_none_or(|(last, _)| *last != t) {
@@ -303,6 +321,9 @@ impl Workbench {
             looked: None,
             solved: None,
             last: None,
+            tab: None,
+            peek: Peek::default(),
+            showed: vec![],
             left: home,
             drawn: 1.,
             _keys: None,
@@ -338,6 +359,7 @@ impl Workbench {
             size: (tile.w, tile.h),
             from: tab,
             grab: TAB_GRAB,
+            lifted: false,
         };
         self.start_carry(Held::Tab(w), chat, at, Some(small), cx);
     }
@@ -392,6 +414,7 @@ impl Workbench {
             size,
             from,
             grab: PULL_GRAB,
+            lifted: false,
         };
         self.start_carry(held, chat, at, Some(small), cx);
         if let Some(c) = &mut self.carrying {
@@ -520,6 +543,7 @@ impl Workbench {
         if let Some(c) = &mut self.carrying {
             c.go_home(now);
         }
+        self.tabs_back();
         // The button is still down: its release must not click what is under it.
         self.suppress_head_click = true;
         cx.notify();
@@ -557,12 +581,7 @@ impl Workbench {
                     {
                         // It leaves the canvas with this: what goes into the symbol is its window
                         // as it was.
-                        c.small = (self.windows.get(&viewer::view_win(v))).map(|w| Small {
-                            draw: Mini::Window(w.clone()),
-                            size: (lifted.w, lifted.h),
-                            from: lifted,
-                            grab: (c.on.as_ref()).map_or((0., 0.), Carry::grab),
-                        });
+                        c.lift(self.windows.get(&viewer::view_win(v)), lifted);
                     }
                     if let Some(on) = &mut c.on {
                         on.over(p, to, rect, now);
@@ -584,7 +603,54 @@ impl Workbench {
                 c.go_home(now);
             }
         }
+        self.tabs_back();
         cx.notify();
+        true
+    }
+
+    /// The tabs a held card opened on its way are as they were; what a drop kept is stored.
+    fn tabs_back(&mut self) {
+        if let Some(l) = self.live_mut()
+            && !l.ui.peeked.is_empty()
+        {
+            l.ui.peeked.clear();
+            l.dirty = true;
+        }
+    }
+
+    /// The held card has been over a hidden tab for long enough: the tab opens, for as long as the
+    /// card is held. It is no undo step and nothing is stored. True: another frame is wanted.
+    fn peek_frame(&mut self, now: f64) -> bool {
+        let Source::Live(l) = &mut self.source else {
+            return false;
+        };
+        let Some(c) = self.carrying.as_mut().filter(|c| c.in_hand()) else {
+            return false;
+        };
+        let Some((chat, tab)) = c.tab else {
+            return false;
+        };
+        if !c.peek.over((chat, tab), now) {
+            return true;
+        }
+        let Some(d) = l.sections.iter().find(|d| d.layout.root == chat) else {
+            return false;
+        };
+        c.showed
+            .insert(0, (chat, views_window::top(&d.layout, &d.open, tab)));
+        // A card of the window that is covered now leaves the canvas with it, but not the hand.
+        if let Held::Card(v) = c.held
+            && c.small.is_none()
+            && d.open.views.contains(&v)
+            && let Some(own) = views_window::of_card(&d.layout, v)
+            && views_window::tabs(&d.layout, &d.open, tab).contains(&own.id)
+            && let Some((at, _)) = standing(&self.scene, chat, c.held)
+        {
+            c.lift(self.windows.get(&viewer::view_win(v)), at);
+        }
+        c.tab = None;
+        l.ui.peeked.push((chat, tab));
+        l.dirty = true;
         true
     }
 
@@ -606,6 +672,7 @@ impl Workbench {
     /// The drag is over: the box fades, the windows are drawn at their places again.
     fn drop_carry(&mut self, cx: &mut Context<Self>) {
         self.dim_pulled(false, cx);
+        self.tabs_back();
         let now = self.now_ms();
         let Some(c) = self.carrying.take() else {
             return;
@@ -644,11 +711,12 @@ impl Workbench {
     ) -> (Option<InHand>, Option<(Rect, f32)>) {
         let now = self.now_ms();
         let hand = self.hand_frame(shown, now, cx);
+        let waits = self.peek_frame(now);
         if let Some(h) = hand {
             let mut mark = None;
             if let Some(on) = self.carrying.as_ref().and_then(|c| c.on.as_ref()) {
                 mark = Some((on.box_at(now), on.box_opacity(now)));
-                if on.running(now) {
+                if on.running(now) || waits {
                     window.request_animation_frame();
                 }
             }
@@ -674,8 +742,8 @@ impl Workbench {
         let mut home = standing(&self.scene, c.chat, c.real());
         let landing = !c.in_hand();
         if landing
-            && c.small.is_some()
-            && c.on.as_ref().is_some_and(Carry::goes_in)
+            && let Some(s) = &c.small
+            && (c.on.as_ref()).is_some_and(|on| on.goes_in() || s.lifted && on.goes_home())
             && let Some((r, _)) = &home
         {
             c.on.as_mut()?.becomes(r.w);
@@ -855,6 +923,25 @@ impl Workbench {
 }
 
 impl Carrying {
+    /// Its window `w`, which stood at `at`, is held without a place on the canvas from here.
+    fn lift(&mut self, w: Option<&Entity<ThreadWindow>>, at: Rect) {
+        self.small = w.map(|w| Small {
+            draw: Mini::Window(w.clone()),
+            size: (at.w, at.h),
+            from: at,
+            grab: (self.on.as_ref()).map_or((0., 0.), Carry::grab),
+            lifted: true,
+        });
+    }
+
+    /// Section `d` as it was before the card opened tabs in it.
+    fn before(&self, d: &Drawn) -> SectionLayout {
+        let own = self.showed.iter().filter(|k| k.0 == d.layout.root);
+        own.fold(d.layout.clone(), |s, k| {
+            landing::tab_back(&s, k.1, &d.home, &d.open)
+        })
+    }
+
     fn go_home(&mut self, now: f64) {
         self._keys = None;
         if let Some(on) = &mut self.on {
@@ -915,7 +1002,16 @@ fn put_down(
         return false;
     };
     let (tile, tab) = match c.held {
-        Held::Card(v) => return tile_card(l, v, &d, layout, target),
+        Held::Card(v) => {
+            let mut layout = layout;
+            // The stack it was in, if it opened another tab there.
+            let left = views_window::of_card(&d.layout, v).filter(|_| d.open.views.contains(&v));
+            if let Some(w) = left.filter(|w| c.showed.contains(&(chat, w.id))) {
+                layout = landing::left_stack(layout, w.id, v, &d.home, &d.open);
+            }
+            let was = c.before(&d);
+            return tile_card(l, v, &d, &was, layout, target);
+        }
         Held::Tile(t) => (t, false),
         Held::Tab(w) => (SectionTile::Views(w), true),
     };
@@ -988,9 +1084,16 @@ fn pull_out(l: &mut Live, what: &Pull) -> Option<Comes> {
     made.then_some(comes)
 }
 
-/// Card `view` lands in a Views window of section `d`, which is `layout` then. False: nothing
-/// changed.
-fn tile_card(l: &mut Live, view: ViewId, d: &Drawn, layout: SectionLayout, target: Target) -> bool {
+/// Card `view` lands in a Views window of section `d`, which was `was` and is `layout` then. False:
+/// nothing changed.
+fn tile_card(
+    l: &mut Live,
+    view: ViewId,
+    d: &Drawn,
+    was: &SectionLayout,
+    layout: SectionLayout,
+    target: Target,
+) -> bool {
     let Some(v) = l.model.views.iter().find(|v| v.id == view) else {
         return false;
     };
@@ -1017,13 +1120,13 @@ fn tile_card(l: &mut Live, view: ViewId, d: &Drawn, layout: SectionLayout, targe
     let moved = match step {
         // It was loose: the section's change and the View's own are one step.
         Some((undo, redo)) => {
-            let (drawn, new) = moves(&l.sections, &d.layout, layout, mover(d));
+            let (drawn, new) = moves(&l.sections, was, layout, mover(d));
             let calls = l.model.arrange_with(&drawn, &new, &label, undo, redo);
             let moved = !calls.is_empty();
             l.send_all(calls);
             moved
         }
-        None => arrange_live(l, &d.layout, layout, mover(d), &label),
+        None => arrange_live(l, was, layout, mover(d), &label),
     };
     if moved {
         l.ui.card_max.take_if(|v| *v == view);

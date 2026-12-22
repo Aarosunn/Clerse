@@ -60,6 +60,9 @@ pub struct UiState {
     pub new_chat_boxes: HashMap<ProjectId, SectionLayout>,
     /// The section the pointer holds (moved, or resized), as it is now.
     pub section_hold: Option<SectionLayout>,
+    /// Tabs a held card opened on its way (`canvas::carrying`): drawn as shown, not stored. A later
+    /// one of the same stack wins.
+    pub peeked: Vec<(NodeId, clerse_protocol::ViewsWindowId)>,
     /// Pinned file windows minimised to tab + base (a View's state is the daemon's).
     pub win_min: BTreeSet<WinId>,
     /// The selected View (clicked last), drawn with the lighter tab.
@@ -638,7 +641,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let home = (ui.homes.get(root).copied())
             .unwrap_or_else(|| Home::new(ui.new_chat_size(), !open.views.is_empty()));
         let at = (f64::from(flow.0), f64::from(flow.1));
-        let base = stored_section(model, ui, *root)
+        let mut base = stored_section(model, ui, *root)
             .or_else(|| {
                 let was = ui.laid.get(root)?.clone();
                 Some(SectionLayout {
@@ -648,6 +651,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 })
             })
             .unwrap_or_else(|| home.layout(*root, at));
+        for (_, tab) in ui.peeked.iter().filter(|(chat, _)| chat == root) {
+            views_window::show(&mut base, *tab);
+        }
         let drawn = Drawn {
             id,
             layout: section::settle(&base, &home, &open),
