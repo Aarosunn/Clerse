@@ -337,6 +337,8 @@ pub struct Model {
     pub refused_ask: Option<(NodeId, String)>,
     /// The daemon refused a `chat.clear` because a turn is running, until the UI says so.
     pub clear_busy: bool,
+    /// Windows just cleared, by their heads, until the workbench closed what hung from them.
+    cleared: Vec<NodeId>,
     /// The files of the last `project.files` answer, with the letters it was asked for, until
     /// the composer's `@` list takes it.
     files_answer: Option<(String, Vec<String>)>,
@@ -493,6 +495,7 @@ impl Model {
             btw_armed: false,
             refused_ask: None,
             clear_busy: false,
+            cleared: vec![],
             files_answer: None,
             files_asked: None,
             desc_armed: None,
@@ -611,6 +614,7 @@ impl Model {
     /// epoch and says so; the other repeats it and says nothing (no-op clears say nothing).
     fn on_cleared(&mut self, head: NodeId, epoch: u32) {
         if self.remember_epoch(head, epoch) {
+            self.cleared.push(head);
             self.status = "chat cleared: your next message starts a fresh session".into();
             self.scope_status(head);
         }
@@ -632,6 +636,11 @@ impl Model {
     /// the daemon's order.
     pub fn take_files_answer(&mut self) -> Option<(String, Vec<String>)> {
         self.files_answer.take()
+    }
+
+    /// The windows cleared since the last call, each clear once.
+    pub fn take_cleared(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.cleared)
     }
 
     /// The refusal of a `chat.clear` (a turn is running), once, for the composer to show.

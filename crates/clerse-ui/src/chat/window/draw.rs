@@ -283,7 +283,7 @@ impl ThreadWindow {
             .expanded(self.expanded.is_some())
             .tile(self.tile)
             .clay(w.clay)
-            .fixed(id == crate::derive::EMPTY_WIN)
+            .fixed(id == crate::derive::EMPTY_WIN || look.is_some_and(|l| !l.minimises))
             .on_minimize(self.emit_click(WinEvent::Park(id)))
             .on_maximize(self.emit_click(arrows))
             // A double click on the tab = z (the first click already selected the window); a
@@ -372,6 +372,9 @@ impl ThreadWindow {
         }
         if let Some(m) = tab_meta(w).filter(|_| tile.is_none()) {
             frame = frame.meta(m);
+        }
+        if let Some(m) = w.meta.clone().filter(|_| tile.is_some()) {
+            frame = frame.cut_from(m, crate::derive::CUT_TIP);
         }
         match pill(&w.status) {
             Some(Pill::Waiting) if tile.is_some() => frame = frame.waiting(true),
