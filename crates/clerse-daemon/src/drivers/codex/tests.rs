@@ -570,9 +570,47 @@ fn a_command_belongs_to_the_turn_that_a_stop_would_end_it_with() {
     );
 }
 
-/// As `interrupt-steer` has it: the end comes later, under the turn that started it.
+/// The end comes later, under the turn that started it. What came before the turn's end is told with
+/// the start.
 #[test]
 fn a_command_left_running_is_told_until_it_ends() {
+    let events = translate("background-terminals", "073", "073");
+    let left = events.iter().filter_map(|e| match e {
+        Event::LeftRunning {
+            id,
+            command,
+            output,
+        } => Some((&command[2..6], id.as_str(), output.as_str())),
+        _ => None,
+    });
+    let left: Vec<_> = left.collect();
+    assert_eq!(left.len(), 3);
+    assert!(left.iter().all(|(_, _, output)| output.is_empty()));
+    let ends = |name: &str| {
+        let id = left.iter().find(|l| l.0 == name).unwrap().1;
+        let mut pieces = 0;
+        let end = events.iter().find_map(|e| match e {
+            Event::LeftOutput { id: of, .. } if of == id => {
+                pieces += 1;
+                None
+            }
+            Event::LeftEnded {
+                id: of,
+                outcome,
+                exit_code,
+                output,
+            } if of == id => Some((*outcome, *exit_code, output.lines().count())),
+            _ => None,
+        });
+        (pieces, end)
+    };
+    assert_eq!(ends("ends"), (19, Some((ToolOutcome::Failed, Some(3), 20))));
+    assert_eq!(
+        ends("stop"),
+        (21, Some((ToolOutcome::Failed, Some(-1), 22)))
+    );
+    assert_eq!(ends("left").1, None);
+
     let item = |more: Value| {
         let mut item = json!({ "type": "commandExecution", "id": "c", "command": "make" });
         item.as_object_mut()
@@ -1322,6 +1360,7 @@ fn broken_messages_are_never_fatal() {
         "resume-badmodel",
         "fork",
         "models-limits",
+        "background-terminals",
     ] {
         for message in received(name) {
             let message = sorted(message);
