@@ -1,3 +1,5 @@
-//! DRIVERS: how the daemon talks to a coding agent (today only the `claude` CLI).
+//! DRIVERS: how the daemon talks to a coding agent. The app uses the `claude` CLI; `codex` is not
+//! connected to it yet.
 
 pub mod claude;
+pub mod codex;
