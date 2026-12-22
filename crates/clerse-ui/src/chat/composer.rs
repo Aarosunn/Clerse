@@ -472,10 +472,10 @@ impl Workbench {
                 return;
             };
             match l.daemon_window.get(&win) {
-                Some(dw) => l.send_all(vec![Call::ChatSetMode {
-                    node_id: dw.tip,
-                    mode,
-                }]),
+                Some(dw) => {
+                    let set = l.model.pick_mode(dw.tip, mode);
+                    l.send_all(set);
+                }
                 None => {
                     l.model.set_first_mode(mode);
                     l.dirty = true;

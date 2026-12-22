@@ -10,6 +10,7 @@ mod chats;
 mod daemon;
 mod keys;
 mod menu;
+mod picked_mode;
 
 /// A done node of project 1 (shared by the state, workbench, btw and radial tests).
 pub(crate) fn node(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {

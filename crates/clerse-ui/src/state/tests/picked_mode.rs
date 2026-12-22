@@ -1,0 +1,209 @@
+//! A mode the user picked is set before the message it was picked for, or the message is not sent.
+
+use super::*;
+use clerse_protocol::{AttachmentInput, AttachmentKind, ChatMode, PermissionMode as P};
+
+fn set(node_id: NodeId, mode: P) -> Call {
+    Call::ChatSetMode { node_id, mode }
+}
+
+fn told(node_id: NodeId, mode: P) -> Result<Value, RpcError> {
+    Ok(json!(ChatMode { node_id, mode }))
+}
+
+fn draft(id: NodeId) -> Node {
+    let mut n = node(id, None, Role::User);
+    n.status = NodeStatus::Draft;
+    n
+}
+
+fn picture() -> AttachmentInput {
+    AttachmentInput {
+        name: "a.png".into(),
+        media_type: Some("image/png".into()),
+        kind: AttachmentKind::Image,
+        data: "AAAA".into(),
+    }
+}
+
+/// Project 1 is empty, Bypass is picked in its window and "hi" with a picture is sent: the
+/// `branch.create` that went out.
+fn first_message() -> (Model, Call) {
+    let mut m = Model::new("/");
+    m.on_connected();
+    m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
+    m.set_first_mode(P::Bypass);
+    m.attach(picture());
+    let mut calls = m.submit("hi");
+    assert!(
+        matches!(calls[..], [Call::BranchCreate { .. }]),
+        "{calls:?}"
+    );
+    (m, calls.remove(0))
+}
+
+fn is_turn(calls: &[Call], id: NodeId, text: &str) -> bool {
+    matches!(calls, [Call::TurnSend { node_id, prompt, .. }] if *node_id == id && prompt == text)
+}
+
+fn in_the_box(m: &Model) -> (&str, usize) {
+    (&m.prompt.text, m.attachments.len())
+}
+
+#[test]
+fn the_first_message_goes_once_its_mode_is_set_and_only_once() {
+    let (mut m, create) = first_message();
+    // Enter again before the chat is there: that text stays, the first one is not lost.
+    assert_eq!(m.submit("more"), []);
+    assert_eq!(m.prompt.take(), "more");
+    let calls = m.on_response(&create, Ok(json!(draft(5))));
+    assert_eq!(calls, [set(5, P::Bypass)], "the message waits");
+    assert_eq!(m.permission_mode(5), P::Bypass, "the pill shows the pick");
+    // Another Enter meanwhile, and the read of the new window's mode, send nothing.
+    assert_eq!(m.submit("more"), []);
+    assert_eq!(m.prompt.take(), "more");
+    let read = Call::ChatGetMode { node_id: 5 };
+    assert_eq!(m.on_response(&read, told(5, P::Auto)), []);
+    assert_eq!(m.permission_mode(5), P::Bypass);
+    m.apply(Event::ChatModeUpdated {
+        node_id: 5,
+        mode: P::Bypass,
+    });
+    let calls = m.on_response(&set(5, P::Bypass), told(5, P::Bypass));
+    assert!(is_turn(&calls, 5, "hi"), "{calls:?}");
+    assert!(matches!(&calls[0], Call::TurnSend { attachments, .. } if attachments.len() == 1));
+    // Nothing is left that could send it again.
+    assert_eq!(m.on_response(&set(5, P::Bypass), told(5, P::Bypass)), []);
+    m.on_disconnected("gone");
+    assert_eq!(in_the_box(&m), ("", 0));
+}
+
+#[test]
+fn a_mode_that_cannot_be_set_gives_the_message_back() {
+    let (mut m, create) = first_message();
+    m.on_response(&create, Ok(json!(draft(5))));
+    let calls = m.on_response(&set(5, P::Bypass), Err(rpc(ErrorCode::Internal)));
+    assert_eq!(calls, [], "not in Auto either");
+    assert_eq!(in_the_box(&m), ("hi", 1));
+    assert_eq!(m.permission_mode(5), P::Bypass, "the pill keeps the pick");
+    assert_eq!(m.status, "not sent: the mode could not be set (boom)");
+    assert!(m.status_is_error());
+    // The next Enter sets it first again.
+    assert_eq!(m.submit("hi"), [set(5, P::Bypass)]);
+    let calls = m.on_response(&set(5, P::Bypass), told(5, P::Bypass));
+    assert!(is_turn(&calls, 5, "hi"), "{calls:?}");
+    // From here on the chat is in it: nothing to wait for.
+    assert!(is_turn(&m.submit("next"), 5, "next"));
+}
+
+#[test]
+fn a_connection_lost_before_the_mode_is_set_gives_the_message_back() {
+    let (mut m, create) = first_message();
+    m.on_response(&create, Ok(json!(draft(5))));
+    m.on_lost(9, &set(5, P::Bypass));
+    m.on_disconnected("gone");
+    assert_eq!(in_the_box(&m), ("hi", 1));
+    assert!(m.status.starts_with("daemon disconnected"), "{}", m.status);
+    m.on_connected();
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([draft(5)])));
+    assert_eq!(m.permission_mode(5), P::Bypass);
+    assert_eq!(m.submit("hi"), [set(5, P::Bypass)]);
+}
+
+/// The daemon made the chat, but nobody heard: the message is typed there again, in its mode.
+#[test]
+fn a_connection_lost_before_the_chat_is_known_keeps_the_pick() {
+    let (mut m, create) = first_message();
+    m.on_lost(9, &create);
+    m.on_disconnected("gone");
+    assert_eq!(in_the_box(&m), ("hi", 1));
+    assert_eq!(m.first_mode(), P::Bypass);
+    m.on_connected();
+    let other = node(4, None, Role::User);
+    let list = json!([other, draft(5)]);
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(list));
+    assert_eq!(m.selected, Some(5));
+    assert_eq!(m.permission_mode(5), P::Bypass);
+    assert_eq!(m.permission_mode(4), P::Auto, "not the other chat's");
+    assert_eq!(m.submit("hi"), [set(5, P::Bypass)]);
+}
+
+#[test]
+fn the_picked_mode_goes_to_the_messages_chat_whatever_appeared() {
+    let (mut m, create) = first_message();
+    let mut other = draft(4);
+    m.apply(Event::NodeCreated {
+        node: other.clone(),
+    });
+    other.status = NodeStatus::Done;
+    m.apply(Event::NodeUpdated { node: other });
+    let calls = m.on_response(&create, Ok(json!(draft(5))));
+    assert_eq!(calls, [set(5, P::Bypass)]);
+    assert_eq!(m.permission_mode(4), P::Auto, "not the other chat's");
+}
+
+/// The message used to stay behind and go into the next chat made, in another workspace.
+#[test]
+fn a_message_whose_workspace_was_left_still_goes_to_its_own_chat() {
+    let (mut m, create) = first_message();
+    m.projects.push(project(7, "b"));
+    m.open_project(7);
+    assert_eq!(m.first_mode(), P::Auto, "another workspace");
+    let calls = m.on_response(&create, Ok(json!(draft(5))));
+    assert_eq!(calls, [set(5, P::Bypass)]);
+    let calls = m.on_response(&set(5, P::Bypass), told(5, P::Bypass));
+    assert!(is_turn(&calls, 5, "hi"), "{calls:?}");
+}
+
+#[test]
+fn a_new_chat_without_a_message_takes_the_pick_until_someone_else_sends_in_it() {
+    let (mut m, _) = first_message();
+    m.on_disconnected("gone");
+    m.on_connected();
+    m.prompt.take();
+    // The daemon's event comes before the answer.
+    m.apply(Event::NodeCreated { node: draft(5) });
+    assert_eq!(m.permission_mode(5), P::Bypass);
+    let calls = m.new_root_chat();
+    let calls = m.on_response(&calls[0], Ok(json!(draft(5))));
+    assert_eq!(calls, [set(5, P::Bypass)]);
+    m.on_response(&set(5, P::Bypass), Err(rpc(ErrorCode::Internal)));
+    // Its turn runs in the stored mode: the pill must not say another.
+    m.apply(Event::NodeUpdated {
+        node: node(5, None, Role::User),
+    });
+    assert_eq!(m.permission_mode(5), P::Auto);
+}
+
+/// The same in a chat that has messages: pick, then Enter before the daemon has answered.
+#[test]
+fn a_turn_waits_for_a_pick_that_is_still_on_its_way() {
+    // The branch 4, 5: its reply is what a message goes on from.
+    let mut m = model();
+    m.apply(Event::NodeCreated {
+        node: node(5, Some(4), Role::Assistant),
+    });
+    m.select(Some(5));
+    assert!(is_turn(&m.submit("before"), 5, "before"), "nothing picked");
+    assert_eq!(m.pick_mode(5, P::Bypass), [set(5, P::Bypass)]);
+    assert_eq!(m.submit("go"), []);
+    assert_eq!(m.prompt.text, "", "taken");
+    assert_eq!(m.retry(4), [], "one at a time");
+    // A newer pick: the turn waits for that one too.
+    assert_eq!(m.pick_mode(5, P::Auto), [set(5, P::Auto)]);
+    assert_eq!(m.on_response(&set(5, P::Bypass), told(4, P::Bypass)), []);
+    let calls = m.on_response(&set(5, P::Auto), told(4, P::Auto));
+    assert!(is_turn(&calls, 5, "go"), "{calls:?}");
+    // Refused, it comes back, and the pill shows the mode the chat is in.
+    m.pick_mode(5, P::Bypass);
+    assert_eq!(m.submit("again"), []);
+    let refused = Err(rpc(ErrorCode::Internal));
+    assert_eq!(m.on_response(&set(5, P::Bypass), refused), []);
+    assert_eq!(m.prompt.text, "again");
+    assert_eq!(m.permission_mode(4), P::Auto);
+    // Another chat's message does not wait.
+    m.pick_mode(5, P::Bypass);
+    m.apply(Event::NodeCreated { node: draft(9) });
+    assert!(is_turn(&m.submit_to(9, "other"), 9, "other"));
+}
