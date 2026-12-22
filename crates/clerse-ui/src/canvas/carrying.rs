@@ -136,12 +136,12 @@ enum Goes {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Comes {
+    /// A folded branch, unfolded.
     Branch(NodeId),
+    /// A version that becomes a branch: there once it is a window's head.
+    Promoted(NodeId),
     /// The note View of a reply, newer than View `after`.
-    Note {
-        reply: NodeId,
-        after: ViewId,
-    },
+    Note { reply: NodeId, after: ViewId },
 }
 
 /// Where `held` of chat `chat` stands in `scene`, and the windows that go with it. `None`: it is
@@ -732,10 +732,10 @@ impl Workbench {
             return;
         };
         let (held, made_by) = match a.what {
-            Comes::Branch(n) => {
-                let there = (l.model.nodes.iter())
-                    .any(|m| m.id == n && !m.content.docked && l.model.fork_heads.contains(&n));
-                if !there {
+            Comes::Branch(n) | Comes::Promoted(n) => {
+                let known = matches!(a.what, Comes::Branch(_)) || l.model.fork_heads.contains(&n);
+                let open = |m: &clerse_protocol::Node| m.id == n && !m.content.docked;
+                if !known || !l.model.nodes.iter().any(open) {
                     return;
                 }
                 let by = Call::BranchDock {
@@ -884,7 +884,7 @@ fn pull_out(l: &mut Live, what: &Pull) -> Option<Comes> {
             l.ui.dock_pick.remove(on);
             (l.model.dock_branch(*head, false), Comes::Branch(*head))
         }
-        Pull::Promote(node) => (l.model.promote_attempt(*node), Comes::Branch(*node)),
+        Pull::Promote(node) => (l.model.promote_attempt(*node), Comes::Promoted(*node)),
         Pull::Reply { node, text } => {
             let after = l.model.views.iter().map(|v| v.id).max().unwrap_or(0);
             let comes = Comes::Note {

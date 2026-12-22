@@ -330,7 +330,20 @@ fn ctrl_dragging_a_reply_makes_a_note_view_and_hides_it_in_one_undo_step(cx: &mu
 fn a_counter_dropped_in_the_section_opens_its_branch_there_in_one_undo_step(
     cx: &mut TestAppContext,
 ) {
+    drop_counter(cx, true);
+}
+
+/// The same for a branch made outside this app, which is in no list of fork heads.
+#[gpui::test]
+fn a_counter_of_a_branch_made_elsewhere_lands_where_it_is_dropped(cx: &mut TestAppContext) {
+    drop_counter(cx, false);
+}
+
+fn drop_counter(cx: &mut TestAppContext, own: bool) {
     let (wb, cx) = open_versions(cx, false);
+    if !own {
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.fork_heads.clear());
+    }
     docked(&wb, cx, true);
     let ask = item_of(&wb, cx, 3);
     click_on(cx, sel(format!("att-1-{ask}-next")));
