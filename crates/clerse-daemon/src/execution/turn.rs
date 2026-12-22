@@ -577,13 +577,7 @@ impl Turn {
             // Its chat runs on another CLI: what the user allowed this one is not for that chat to use.
             a.without_rules();
         }
-        if agent_tools::ours(&a.tool) == Some(agent_tools::SPAWN) {
-            let says = spawned::start_says(&self.app, self.setup.cli.account, &a.input);
-            a.details.extend(says);
-        }
-        if let (Some(calls), Some(call)) = (&self.calls, &a.tool_id) {
-            calls.asked(call);
-        }
+        self.ask_of_start(&mut a);
         // Mark the tool pending before the bridge can answer, so updates arrive in order.
         if let Some(tid) = &a.tool_id
             && !reply::ask_tool(&self.app, &mut self.node, tid)
@@ -599,6 +593,33 @@ impl Turn {
             ..permissions::Ask::new(a, self.setup.cli.driver, self.mode, agent)
         };
         self.asks.ask(self.project_id, self.node.id, ask);
+    }
+
+    /// If `a` is about the start of an agent, its card says all that starts, and nothing starts
+    /// before the answer.
+    fn ask_of_start(&self, a: &mut Ask) {
+        let ours = agent_tools::ours(&a.tool) == Some(agent_tools::SPAWN);
+        let shown = ours.then(|| a.input.clone());
+        let mut start = shown.clone();
+        if let Some(calls) = &self.calls {
+            match &a.tool_id {
+                Some(call) => {
+                    // Codex can ask about a call without a word of what that says.
+                    let said = calls.said(call).filter(|_| !ours);
+                    a.details
+                        .extend(said.iter().map(|s| format!("it is about this call: {s}")));
+                    calls.asked(call, shown.unwrap_or_default());
+                    start = start.or(said);
+                }
+                None if a.agent.is_none() && a.tool == agent_tools::SERVER => calls.asked_of_one(),
+                None => {}
+            }
+        }
+        if let Some(input) = start {
+            // A rule goes by the tool's name: it would cover every account.
+            a.without_rules();
+            (a.details).extend(spawned::start_says(&self.app, &self.setup, &input));
+        }
     }
 
     fn turn_end(&mut self, turn: TurnEnd) -> Then {
