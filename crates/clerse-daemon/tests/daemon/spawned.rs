@@ -41,7 +41,7 @@ pub async fn chat(lines: &[String], extra: &str) -> Env {
 }
 
 /// A second account, whose `claude` prints `lines` and logs to its own file ([`log_of`]).
-async fn second_account(env: &Env, c: &mut Client, lines: &[String], extra: &str) -> i64 {
+pub async fn second_account(env: &Env, c: &mut Client, lines: &[String], extra: &str) -> i64 {
     let d = env.dir.path();
     let (bin, fixture) = (d.join("second.sh"), d.join("second.ndjson"));
     std::fs::write(&fixture, lines.join("\n")).unwrap();
@@ -68,7 +68,7 @@ fn log_of(env: &Env, what: &str) -> Vec<String> {
 }
 
 /// Waits for what no event tells.
-async fn until(what: &str, is: impl Fn() -> bool) {
+pub async fn until(what: &str, is: impl Fn() -> bool) {
     let wait = async {
         while !is() {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -175,13 +175,13 @@ pub async fn ended(c: &mut Client, id: i64) -> Agent {
 }
 
 /// Waits until agent `id` has made a tool call: its process is there and works.
-async fn works(c: &mut Client, id: i64) {
+pub async fn works(c: &mut Client, id: i64) {
     let works = |a: &Agent| a.id == id && a.tool_call_count == 1;
     c.wait_event(|e| matches!(e, Event::AgentUpdated { agent } if works(agent)))
         .await;
 }
 
-async fn agents(c: &mut Client, node: i64) -> Vec<Agent> {
+pub async fn agents(c: &mut Client, node: i64) -> Vec<Agent> {
     serde_json::from_value(c.call("agent.list", json!({"node_id": node})).await).unwrap()
 }
 
@@ -196,7 +196,7 @@ fn count_files(account: i64) -> Value {
         "model": "opus", "effort": "low"})
 }
 
-fn bash_line() -> String {
+pub fn bash_line() -> String {
     json!({"type": "assistant", "parent_tool_use_id": null, "message": {
         "model": "claude-opus-5-5",
         "content": [{"type": "tool_use", "id": "b", "name": "Bash", "input": {"command": "ls"}}]}})
