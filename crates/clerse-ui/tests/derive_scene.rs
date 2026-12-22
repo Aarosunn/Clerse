@@ -1761,7 +1761,8 @@ fn rows_of(body: &Body) -> Vec<&str> {
 }
 
 /// V1: two edits of one file are one View whose item is the newer edit: the daemon answers the
-/// second `view.create` with the same View, and its event replaces the card's diff.
+/// second `view.create` with the same View, and its event replaces the card's diff. Edits with
+/// nothing between them are one line in the chat and one diff (artifact `editLines`).
 #[test]
 fn a_newer_edit_of_a_file_replaces_the_diff_in_its_one_card() {
     let mut nodes = chain();
@@ -1792,6 +1793,12 @@ fn a_newer_edit_of_a_file_replaces_the_diff_in_its_one_card() {
         .filter(|w| w.kind == WinKind::Diff)
         .count();
     assert_eq!(cards, 1, "one card");
+    assert_eq!(rows_of(&win(&d, view1()).body), ["first", "second"]);
+    // With words between them each has its own line, and the newer one's diff is its own.
+    m.nodes[3].content.text = "First. Then.".into();
+    m.nodes[3].content.tools[0].text_offset = Some(6);
+    m.nodes[3].content.tools[1].text_offset = Some(12);
+    let d = run(&m, &UiState::default());
     assert_eq!(rows_of(&win(&d, view1()).body), ["second"]);
 }
 
@@ -1843,7 +1850,7 @@ fn pill(d: &Derived, win: WinId, node: NodeId) -> Option<clerse_theme::component
         .unwrap()
         .0;
     match &items(d, win)[i] {
-        Item::User { attempts, .. } => *attempts,
+        Item::User { attempts, .. } => attempts.clone(),
         other => panic!("{other:?}"),
     }
 }

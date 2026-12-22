@@ -393,6 +393,9 @@ pub struct Model {
     /// `view.create` calls the daemon refused since the view last took this count: each one's
     /// View will never arrive, so the spot waiting for it is dropped (`views::PendingViews`).
     pub views_refused: usize,
+    /// The Views that answered `view.create` calls since the view last took them. The daemon may
+    /// have handed back one that stood already, out of sight (`views::window::reveal`).
+    pub views_made: Vec<clerse_protocol::ViewId>,
     /// Replies moved into a note View whose `view.create` has not answered: the reply and the
     /// note's text. The answer gives the View its id, which the one undo step needs (M23).
     pub reply_notes: Vec<(NodeId, String)>,
@@ -505,6 +508,7 @@ impl Model {
             menu_list_pending: false,
             pick_folder: false,
             views_refused: 0,
+            views_made: vec![],
             reply_notes: Vec::new(),
             clipboard: None,
             tz: Default::default(),
@@ -754,9 +758,7 @@ impl Model {
 
 /// Claude's plan tools: the daemon builds the plan from them; the plan card stands
 /// in for their tool lines.
-pub fn is_task_tool(name: &str) -> bool {
-    matches!(name, "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet")
-}
+pub use clerse_protocol::is_task_tool;
 
 /// Settings key holding a project's fork heads (scope `project:<id>`).
 pub const FORK_HEADS_KEY: &str = "ui.fork_heads";

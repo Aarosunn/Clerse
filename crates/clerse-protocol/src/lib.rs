@@ -10,15 +10,18 @@
 //!
 //! Modules (all re-exported flat, so paths stay `clerse_protocol::X`):
 //! `records` = data types + `preorder`, `accounts` = accounts, models, limits, `messages` = requests/responses/envelope,
-//! `events` = server-pushed events, `paths` = socket and data dirs.
+//! `events` = server-pushed events, `paths` = socket and data dirs, `edits` = which edits of a
+//! reply one diff shows.
 
 mod accounts;
+mod edits;
 mod events;
 mod messages;
 mod paths;
 mod records;
 
 pub use accounts::*;
+pub use edits::*;
 pub use events::*;
 pub use messages::*;
 pub use paths::*;

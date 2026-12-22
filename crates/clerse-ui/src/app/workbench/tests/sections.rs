@@ -391,7 +391,11 @@ fn with_branches(
 }
 
 /// The screen point of canvas point `(x, y)`.
-fn screen(wb: &Entity<Workbench>, cx: &mut VisualTestContext, (x, y): (f32, f32)) -> Point<Pixels> {
+pub(super) fn screen(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    (x, y): (f32, f32),
+) -> Point<Pixels> {
     wb.read_with(cx, |t, _| {
         let c = t.camera;
         point(px(c.pan.x + x * c.zoom), px(c.pan.y + y * c.zoom))
@@ -399,7 +403,7 @@ fn screen(wb: &Entity<Workbench>, cx: &mut VisualTestContext, (x, y): (f32, f32)
 }
 
 /// Long enough on a frozen clock for the box to follow the pointer, and for a drop to land.
-fn settle(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+pub(super) fn settle(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     for _ in 0..3 {
         wb.update(cx, |t, cx| {
             t.frozen_ms = Some(t.now_ms() + 400.);
@@ -601,6 +605,29 @@ fn a_held_tile_goes_home_without_an_undo_step(cx: &mut TestAppContext) {
         cx.update(|w, _| w.activate_window());
         cx.run_until_parked();
     }
+}
+
+/// Let go with the daemon away, a tile goes back: nothing is stored, and the status does not say
+/// that it moved.
+#[gpui::test]
+fn a_tile_dropped_offline_goes_home_and_says_why(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    with_branches(&wb, cx, &[3, 4]);
+    let layout = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.layout.clone())
+    };
+    let (own, saved) = (rect_of(&wb, cx, 4), layout(&wb, cx));
+    let chat = rect_of(&wb, cx, 1);
+    let to = screen(&wb, cx, (chat.x + 30., chat.y + chat.h / 2.));
+    let at = head_of(cx, 4).center();
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.connected = false);
+    drag(cx, at, to - at);
+    settle(&wb, cx);
+    assert_eq!(rect_of(&wb, cx, 4), own);
+    assert_eq!(layout(&wb, cx), saved);
+    assert!(sent(&wb, cx).is_empty());
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(status, "not connected");
 }
 
 /// A tab of a stack is pulled out as a miniature of its window; let go beside the chat it is a tile

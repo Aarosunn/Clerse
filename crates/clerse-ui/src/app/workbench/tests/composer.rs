@@ -86,7 +86,8 @@ fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppCon
 }
 
 /// `5fc18a02`: a branch's model picker hangs over the Views window beside it, whole and on top: the
-/// part past the branch's edge takes the press, not the View card under it.
+/// part past the branch's edge takes the press, not the View card under it. A guard: the app's
+/// popover never had the page's bug, so this passed before that change too.
 #[gpui::test]
 fn a_branchs_model_picker_hangs_over_the_views_beside_it(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-tiles").unwrap(), cx);
@@ -329,6 +330,29 @@ fn a_picture_chip_has_a_thumbnail_made_once_and_freed_with_it(cx: &mut TestAppCo
     assert_eq!(chip_names(&wb, cx), ["broken.png"]);
     assert_eq!(wb.read_with(cx, |t, _| t.thumbs.len()), 1);
     assert!(freed.upgrade().is_none(), "nothing holds the picture");
+}
+
+/// Many pictures at once are decoded two at a time, each in its turn.
+#[gpui::test]
+fn pictures_are_decoded_two_at_a_time(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let mut png = std::io::Cursor::new(vec![]);
+    image::RgbImage::new(64, 40)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    wb.update(cx, |t, cx| {
+        for i in 0..5 {
+            let name = format!("{i}.png");
+            let a = crate::chat::attach::image_input(&name, "image/png", png.get_ref()).unwrap();
+            t.live_mut().unwrap().model.attach(a);
+        }
+        t.sync_chips(cx);
+        let making = t.thumbs.iter().filter(|t| t.making.is_some()).count();
+        assert_eq!((t.thumbs.len(), making), (5, crate::chat::thumbs::AT_ONCE));
+    });
+    let marks: Vec<_> = chips(&wb, cx).into_iter().map(|c| c.mark).collect();
+    let made = |m: &ChipMark| matches!(m, ChipMark::Picture(Some(_)));
+    assert!(marks.len() == 5 && marks.iter().all(made), "{marks:?}");
 }
 
 #[gpui::test]

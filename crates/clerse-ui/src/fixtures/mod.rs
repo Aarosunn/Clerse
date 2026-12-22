@@ -775,6 +775,10 @@ fn canvas_attempts(docked: bool) -> Scene {
                         count: 3,
                         ran_tools: true,
                         branch: docked,
+                        names: vec![
+                            "Try a table keyed by tool".into(),
+                            "Read it from the environment".into(),
+                        ],
                     }),
                 },
                 asst(

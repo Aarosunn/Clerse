@@ -846,16 +846,6 @@ impl RenderOnce for WindowFrame {
             .when(card, |d| d.border_color(color(WINDOW_HAIRLINE)))
             .when(self.clay && !card, |d| d.border_color(color(CLAY_HAIRLINE)))
             .mt(u(th))
-            .when(self.lit > 0. && !card, |d| {
-                let mut shadows = vec![gpui::BoxShadow {
-                    color: color_a(FLASH_BODY_RING).opacity(self.lit),
-                    offset: gpui::point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(5. * k),
-                }];
-                shadows.extend(body_shadow(k));
-                d.shadow(shadows)
-            })
             .child(
                 div()
                     .size_full()
@@ -1031,7 +1021,7 @@ impl RenderOnce for WindowFrame {
             .size_full()
             .flex()
             .flex_col()
-            .children(flash_layers(self.lit, card))
+            .children(flash_layers(self.lit, card, th))
             // The tab before the body, as on the UX page (`.cwin-head` comes before `.cwin-body`):
             // the body's top border runs along the tab's foot, and its shadow darkens the tab's
             // lower part (painted by the tab itself, `shapes::paint_tab_shade`: gpui orders a
@@ -1053,9 +1043,13 @@ impl RenderOnce for WindowFrame {
     }
 }
 
+/// How wide the ring around a lit branch's body is.
+const BODY_RING: f32 = 5.;
+
 /// What lies behind a lit window, at `strength`: a card's patch padded 9 px all round (the fill
-/// and its ring are one colour); a branch's fill over its box and a 6 px ring outside it.
-fn flash_layers(strength: f32, card: bool) -> Vec<Div> {
+/// and its ring are one colour); a branch's fill over its box, a 6 px ring outside it and a 5 px
+/// one around its body, which begins `tab` below its top.
+fn flash_layers(strength: f32, card: bool, tab: f32) -> Vec<Div> {
     if strength <= 0. {
         return vec![];
     }
@@ -1074,18 +1068,15 @@ fn flash_layers(strength: f32, card: bool) -> Vec<Div> {
                 .bg(color_a(FLASH_CARD).opacity(strength)),
         ];
     }
-    let mut ring = around(6.).rounded(u(6. + 6.));
-    ring.style().border_widths = gpui::EdgesRefinement {
-        top: Some(u(6.).into()),
-        right: Some(u(6.).into()),
-        bottom: Some(u(6.).into()),
-        left: Some(u(6.).into()),
-    };
     vec![
-        ring.border_color(color_a(FLASH_RING).opacity(strength)),
+        ring(0., 6., 6.).border_color(color_a(FLASH_RING).opacity(strength)),
         around(0.)
             .rounded(u(6.))
             .bg(color_a(FLASH_FILL).opacity(strength)),
+        ring(0., BODY_RING, WINDOW_RADIUS)
+            .top(u(tab - BODY_RING))
+            .rounded_tl(u(0.))
+            .border_color(color_a(FLASH_BODY_RING).opacity(strength)),
     ]
 }
 
@@ -1103,6 +1094,26 @@ mod tests {
             close_tip(Icon::Trash2, false),
             "Delete this branch (u undoes)"
         );
+    }
+
+    /// Artifact `bFlashW`: the body's ring stands 5 px outside it on every side, square at the
+    /// corner under the tab. (As a shadow without blur it was never drawn.)
+    #[test]
+    fn a_lit_branch_has_a_ring_around_its_body() {
+        use gpui::{AbsoluteLength, Styled};
+        let mut layers = flash_layers(1., false, 42.);
+        assert_eq!(layers.len(), 3);
+        let s = layers[2].style().clone();
+        assert_eq!(
+            (s.inset.top, s.inset.left),
+            (Some(u(37.).into()), Some(u(-5.).into()))
+        );
+        assert_eq!(s.border_widths.bottom, Some(AbsoluteLength::Rems(u(5.))));
+        assert_eq!(s.corner_radii.top_left, Some(u(0.).into()));
+        assert_eq!(s.corner_radii.top_right, Some(u(17.).into()));
+        assert_eq!(s.border_color, Some(color_a(FLASH_BODY_RING)));
+        assert_eq!(flash_layers(1., true, 42.).len(), 1, "a card's one patch");
+        assert!(flash_layers(0., false, 42.).is_empty());
     }
 
     /// Artifact `.cwin-body` (index.html 368, measured in Chromium 2026-12-11): border 2 px,

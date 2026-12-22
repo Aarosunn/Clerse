@@ -93,7 +93,8 @@ pub(crate) struct Carrying {
     last: Option<(Target, Option<(SectionLayout, Rect)>)>,
     /// Where the thing stood when it was let go.
     left: Rect,
-    /// The scale its windows were drawn at last: their scroll offsets are screen px.
+    /// The scale it was drawn at last: its windows' scroll offsets are screen px. While it is a
+    /// miniature its windows are not in the hand, and this is not theirs.
     drawn: f32,
     /// Esc comes here first while it is held.
     _keys: Option<gpui::Subscription>,
@@ -325,7 +326,10 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let chat = (self.live_ref()).and_then(|l| {
-            let own = l.sections.iter().find(|d| d.open.views.contains(&view));
+            // Tiled or loose: its section knows it, even when its message is gone.
+            let win = viewer::view_win(view);
+            let own = (l.sections.iter())
+                .find(|d| d.open.views.contains(&view) || d.views.contains(&win));
             let v = l.model.views.iter().find(|v| v.id == view)?;
             let root = || v.node_id.and_then(|n| l.model.root_of(n));
             own.map(|d| d.layout.root).or_else(root).or(Some(0))
@@ -505,12 +509,15 @@ impl Workbench {
         match place {
             Some((to, rect)) => {
                 c.left = standing(&self.scene, c.chat, c.real()).map_or(rect, |(r, _)| r);
-                if let Some(on) = &mut c.on {
-                    on.over(p, to, rect, now);
-                    on.let_go(to, rect, now);
+                if put_down(l, &self.scene, c, to, rect, &mut self.arriving) {
+                    if let Some(on) = &mut c.on {
+                        on.over(p, to, rect, now);
+                        on.let_go(to, rect, now);
+                    }
+                    c._keys = None;
+                } else {
+                    c.go_home(now);
                 }
-                c._keys = None;
-                put_down(l, &self.scene, c, to, rect, &mut self.arriving);
                 l.dirty = true;
             }
             None => {
@@ -553,8 +560,10 @@ impl Workbench {
             return;
         };
         self.box_fade = Some((on.box_at(now), now));
-        let wins = standing(&self.scene, c.chat, c.real()).map_or(vec![], |(_, w)| w);
-        self.rescale_held(&wins, c.drawn, 1., cx);
+        if c.small.is_none() {
+            let wins = standing(&self.scene, c.chat, c.real()).map_or(vec![], |(_, w)| w);
+            self.rescale_held(&wins, c.drawn, 1., cx);
+        }
     }
 
     /// Windows `wins`, drawn at `from` of their size, are drawn at `to` from now on.
@@ -616,7 +625,8 @@ impl Workbench {
             && let Some((r, _)) = &home
         {
             c.on.as_mut()?.becomes(r.w);
-            (c.small, c.left) = (None, *r);
+            // What it was a miniature of stood at full size all along.
+            (c.small, c.left, c.drawn) = (None, *r, 1.);
         }
         if c.small.is_none() && home.is_none() {
             // It is gone (closed, deleted elsewhere).
@@ -803,7 +813,8 @@ fn name_of(scene: &Scene, s: &SectionLayout, t: SectionTile) -> String {
 }
 
 /// What letting go of `c` at `to` does, in one undo step. What was pulled out is made first, and
-/// takes its place when it is there (`arriving`).
+/// takes its place when it is there (`arriving`). False: nothing changed (the daemon is away, and
+/// the status says so).
 fn put_down(
     l: &mut Live,
     scene: &Scene,
@@ -811,7 +822,7 @@ fn put_down(
     to: Place,
     rect: Rect,
     arriving: &mut Option<Arriving>,
-) {
+) -> bool {
     if let Some(p) = &c.pulled {
         let to = match to {
             Place::In(_, t) => Goes::In(t),
@@ -819,20 +830,20 @@ fn put_down(
         };
         let chat = c.chat;
         *arriving = pull_out(l, &p.what).map(|what| Arriving { chat, what, to });
-        return;
+        return arriving.is_some();
     }
     let Place::In(chat, target) = to else {
         if let (Held::Card(v), Place::Free) = (c.held, to) {
-            float_card(l, v, c.chat, rect);
+            return float_card(l, v, c.chat, rect);
         }
-        return;
+        return false;
     };
     let layout = c.last.as_ref().and_then(|(_, got)| got.as_ref());
     let (Some((layout, _)), Some(d)) = (
         layout.cloned(),
         l.sections.iter().find(|d| d.layout.root == chat).cloned(),
     ) else {
-        return;
+        return false;
     };
     let (tile, tab) = match c.held {
         Held::Card(v) => return tile_card(l, v, &d, layout),
@@ -854,8 +865,11 @@ fn put_down(
         ),
         _ => ("move a tile".into(), format!("{name} moved (u undoes)")),
     };
-    arrange_live(l, &d.layout, layout, mover(&d), &label);
-    l.model.status = said;
+    let moved = arrange_live(l, &d.layout, layout, mover(&d), &label);
+    if moved {
+        l.model.status = said;
+    }
+    moved
 }
 
 fn mover(d: &Drawn) -> Mover {
@@ -869,8 +883,11 @@ fn mover(d: &Drawn) -> Mover {
 fn pull_out(l: &mut Live, what: &Pull) -> Option<Comes> {
     let (calls, comes) = match what {
         Pull::Undock { head, on } => {
-            l.ui.dock_pick.remove(on);
-            (l.model.dock_branch(*head, false), Comes::Branch(*head))
+            let calls = l.model.dock_branch(*head, false);
+            if !calls.is_empty() {
+                l.ui.dock_pick.remove(on);
+            }
+            (calls, Comes::Branch(*head))
         }
         Pull::Reply { node, text } => {
             let after = l.model.views.iter().map(|v| v.id).max().unwrap_or(0);
@@ -887,50 +904,55 @@ fn pull_out(l: &mut Live, what: &Pull) -> Option<Comes> {
     made.then_some(comes)
 }
 
-/// Card `view` lands in a Views window of section `d`, which is `layout` then.
-fn tile_card(l: &mut Live, view: ViewId, d: &Drawn, layout: SectionLayout) {
+/// Card `view` lands in a Views window of section `d`, which is `layout` then. False: nothing
+/// changed.
+fn tile_card(l: &mut Live, view: ViewId, d: &Drawn, layout: SectionLayout) -> bool {
     let Some(v) = l.model.views.iter().find(|v| v.id == view) else {
-        return;
+        return false;
     };
     let (name, chat) = (v.item.title.clone(), d.layout.root);
-    if l.ui.card_max == Some(view) {
-        l.ui.card_max = None;
-    }
-    let said = match place::step(&l.model, view, None, chat) {
+    let (moved, said) = match place::step(&l.model, view, None, chat) {
         // It was loose: the section's change and the View's own are one step.
         Some((undo, redo)) => {
             let (drawn, new) = moves(&l.sections, &d.layout, layout, mover(d));
             let label = format!("tile View {name}");
             let calls = l.model.arrange_with(&drawn, &new, &label, undo, redo);
+            let moved = !calls.is_empty();
             l.send_all(calls);
-            format!("View {name} tiled (u undoes)")
+            (moved, format!("View {name} tiled (u undoes)"))
         }
         None => {
             let label = format!("move View {name}");
-            arrange_live(l, &d.layout, layout, mover(d), &label);
-            format!("View {name} moved (u undoes)")
+            let moved = arrange_live(l, &d.layout, layout, mover(d), &label);
+            (moved, format!("View {name} moved (u undoes)"))
         }
     };
-    l.model.status = said;
+    if moved {
+        l.ui.card_max.take_if(|v| *v == view);
+        l.model.status = said;
+    }
+    moved
 }
 
-/// Card `view` floats at `rect`.
-fn float_card(l: &mut Live, view: ViewId, chat: NodeId, rect: Rect) {
+/// Card `view` floats at `rect`. False: nothing changed.
+fn float_card(l: &mut Live, view: ViewId, chat: NodeId, rect: Rect) -> bool {
     let Some(v) = l.model.views.iter().find(|v| v.id == view) else {
-        return;
+        return false;
     };
     let (name, loose) = (v.item.title.clone(), v.place.is_some());
-    if l.ui.card_max == Some(view) {
-        l.ui.card_max = None;
-    }
     let label = if loose {
         format!("move View {name}")
     } else {
         format!("pull View {name} out")
     };
     let calls = place::put(&mut l.model, view, Some(rect), chat, &label);
-    if !loose && !calls.is_empty() {
-        l.model.status = format!("View {name} pulled out of the section: it floats (u undoes)");
+    let moved = !calls.is_empty();
+    if moved {
+        l.ui.card_max.take_if(|v| *v == view);
+        if !loose {
+            l.model.status = format!("View {name} pulled out of the section: it floats (u undoes)");
+        }
     }
     l.send_all(calls);
+    moved
 }

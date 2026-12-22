@@ -51,8 +51,9 @@ pub struct Expand {
     pub rect: Rect,
     /// The camera (pan, zoom) to go back to: where it was, or was going, on expand.
     pub camera: ((f32, f32), f32),
-    /// The camera is still gliding there: the window waits at its end place.
-    arriving: bool,
+    /// The camera is still gliding there: the window waits at its end place. A zoom key ends that:
+    /// its glide goes elsewhere.
+    pub(crate) arriving: bool,
 }
 
 /// Where full screen is on the canvas `c` (window px) under `camera` (the drawn one), in canvas px:
