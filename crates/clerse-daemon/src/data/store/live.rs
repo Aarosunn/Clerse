@@ -1,0 +1,267 @@
+//! What memory holds that is newer than the rows: the text of a running reply or btw, and what
+//! could not be saved.
+
+use super::{DbResult, Store, agents, save_aside_on, save_node_on};
+use clerse_protocol::{Agent, AgentId, Aside, AsideId, Node, NodeId, Thinking};
+use rusqlite::Connection;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::path::Path;
+use std::sync::MutexGuard;
+
+/// Btws and agents whose last save failed, as they should have been: reads give these, and the next
+/// save that works writes them. Touched like `live_text`: while `conn` is held.
+#[derive(Default)]
+pub(super) struct Late {
+    pub(super) asides: HashMap<AsideId, Aside>,
+    pub(super) agents: HashMap<AgentId, Agent>,
+}
+
+/// What came since a node's last save: each part whole, not only the new piece.
+#[derive(Default)]
+pub(super) struct LiveText {
+    pub(super) unsaved: Option<Unsaved>,
+    pub(super) text: Option<String>,
+    /// The open stretch of thinking, and its index in `NodeContent::thinking`.
+    pub(super) thinking: Option<(usize, Thinking)>,
+}
+
+/// A node as it should have been saved (the disk is full, say), and why it was not, for the user.
+pub(super) struct Unsaved {
+    pub(super) node: Node,
+    pub(super) why: String,
+}
+
+impl Store {
+    pub(super) fn live(&self) -> MutexGuard<'_, HashMap<NodeId, LiveText>> {
+        self.live_text.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(super) fn live_asides(&self) -> MutexGuard<'_, HashMap<AsideId, String>> {
+        self.live_asides.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(super) fn late(&self) -> MutexGuard<'_, Late> {
+        self.late.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A save worked: write what could not be written before. Call with `conn` held as `db`.
+    pub(super) fn save_late(&self, db: &Connection) {
+        self.live().retain(|_, l| match l {
+            // Not one that goes on since: its own next save has more.
+            LiveText {
+                unsaved: Some(u),
+                text: None,
+                thinking: None,
+            } => save_node_on(db, &u.node).is_err(),
+            _ => true,
+        });
+        let mut late = self.late();
+        late.asides.retain(|_, a| save_aside_on(db, a).is_err());
+        late.agents
+            .retain(|_, a| agents::write_late(db, a).is_err());
+    }
+
+    /// `delta` was added to streaming node `id`, whose text is now `whole`: kept in memory until
+    /// the node's next `save_node`. Reads of the node see it at once; a daemon crash before that
+    /// save loses it (a clean shutdown saves it, see [`Self::flush_live_text`]). Appends in place,
+    /// so a long reply is not copied for every token.
+    pub fn append_live_text(&self, id: NodeId, delta: &str, whole: &str) {
+        match &mut self.live().entry(id).or_default().text {
+            Some(text) => text.push_str(delta),
+            none => *none = Some(whole.to_owned()),
+        }
+    }
+
+    /// [`Self::append_live_text`] for the node's `index`-th stretch of thinking, now `whole`.
+    pub fn append_live_thinking(&self, id: NodeId, index: usize, delta: &str, whole: &Thinking) {
+        match &mut self.live().entry(id).or_default().thinking {
+            Some((i, open)) if *i == index => open.text.push_str(delta),
+            other => *other = Some((index, whole.clone())),
+        }
+    }
+
+    /// [`Self::append_live_text`] for running btw `id`.
+    pub fn append_live_aside(&self, id: AsideId, delta: &str, whole: &str) {
+        match self.live_asides().entry(id) {
+            Entry::Occupied(mut text) => text.get_mut().push_str(delta),
+            Entry::Vacant(none) => {
+                none.insert(whole.to_owned());
+            }
+        }
+    }
+
+    /// Clean shutdown: write everything in memory into its row. The first error, after trying all.
+    pub fn flush_live_text(&self) -> DbResult<()> {
+        let ids: Vec<NodeId> = self.live().keys().copied().collect();
+        let mut done = Ok(());
+        for id in ids {
+            let saved = (self.get_node(id)).and_then(|n| n.map_or(Ok(()), |n| self.save_node(&n)));
+            done = done.and(saved);
+        }
+        let db = self.db();
+        let late = self.late();
+        for a in late.asides.values() {
+            done = done.and(save_aside_on(&db, a));
+        }
+        for a in late.agents.values() {
+            done = done.and(agents::write_late(&db, a));
+        }
+        done
+    }
+
+    /// Why node `id` could not be saved, for the user; `None`: it was. Until it is, reads give the
+    /// node as it should have been.
+    pub fn unsaved(&self, id: NodeId) -> Option<String> {
+        Some(self.live().get(&id)?.unsaved.as_ref()?.why.clone())
+    }
+
+    /// `e`, which kept an answer from being saved, in words for the user.
+    pub fn why_unsaved(&self, e: &rusqlite::Error) -> String {
+        why_unsaved(&self.db(), e)
+    }
+
+    /// The disk has no room for a row that grows, or has again.
+    #[cfg(test)]
+    pub(crate) fn fill_disk(&self, full: bool) {
+        // SQLite takes the size the file has for a limit below that.
+        let pages = if full { 1 } else { 1 << 30 };
+        let set = format!("PRAGMA max_page_count = {pages}");
+        self.db().query_row(&set, [], |_| Ok(())).unwrap();
+    }
+
+    /// No reply can be stored any more.
+    #[cfg(test)]
+    pub(crate) fn refuse_replies(&self) {
+        let trigger = "CREATE TRIGGER no_replies BEFORE INSERT ON nodes WHEN NEW.role = 'assistant'
+                       BEGIN SELECT RAISE(ABORT, 'no room'); END";
+        self.db().execute_batch(trigger).unwrap();
+    }
+
+    /// No branch can be cut loose any more.
+    #[cfg(test)]
+    pub(crate) fn refuse_detaching(&self) {
+        let trigger = "CREATE TRIGGER no_detaching BEFORE UPDATE OF parent_id ON nodes
+                       BEGIN SELECT RAISE(ABORT, 'no room'); END";
+        self.db().execute_batch(trigger).unwrap();
+    }
+
+    /// `n` with what is in memory of it, if newer than the row. Call with `conn` held.
+    pub(super) fn overlay(&self, mut n: Node) -> Node {
+        if let Some(live) = self.live().get(&n.id) {
+            if let Some(Unsaved { node, .. }) = &live.unsaved {
+                // What `save_node` writes.
+                n.status = node.status;
+                n.content.clone_from(&node.content);
+                n.claude_session_id.clone_from(&node.claude_session_id);
+                n.account_id = node.account_id;
+            }
+            if let Some(t) = &live.text {
+                n.content.text.clone_from(t);
+            }
+            if let Some((i, open)) = &live.thinking {
+                n.content.thinking.truncate(*i);
+                n.content.thinking.push(open.clone());
+            }
+        }
+        n
+    }
+}
+
+pub(super) fn why_unsaved(db: &Connection, e: &rusqlite::Error) -> String {
+    let file = db.path().unwrap_or_default();
+    let dir = Path::new(file)
+        .parent()
+        .unwrap_or(Path::new(file))
+        .display();
+    if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
+        return format!(
+            "This answer could not be saved: the disk with {dir} is full. Free some space, then \
+             try again."
+        );
+    }
+    format!(
+        "This answer could not be saved in {dir}: {e}. Check that this folder can be written to, \
+         then try again."
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clerse_protocol::{AgentStatus, NodeStatus, Role};
+
+    /// A btw and an agent that end while nothing can be written: read as over, and written later.
+    #[test]
+    fn what_could_not_be_saved_is_read_as_it_should_be_and_saved_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let s = Store::open(&path).unwrap();
+        let p = s.add_project("/p", "p").unwrap().id;
+        let reply = s
+            .insert_node(
+                p,
+                None,
+                Role::Assistant,
+                NodeStatus::Done,
+                Default::default(),
+            )
+            .unwrap();
+        let mut btw = s.insert_aside(p, Some(reply.id), None, "why?").unwrap();
+        let mut agent = Agent {
+            id: 0,
+            project_id: p,
+            chat_id: 0,
+            parent_node_id: reply.id,
+            parent_agent_id: None,
+            tool_call_id: "a".into(),
+            child_node_id: None,
+            description: "x".into(),
+            agent_type: None,
+            model: None,
+            account_id: None,
+            effort: None,
+            status: AgentStatus::Running,
+            stuck: None,
+            asks_folder: false,
+            tool_call_count: 0,
+            recent_tools: vec![],
+            steps: vec![],
+            answer: None,
+            started_at: 1,
+            ended_at: None,
+        };
+        agent = s.save_agent(&agent, None).unwrap();
+        let raw = rusqlite::Connection::open(&path).unwrap();
+        for table in ["asides", "agents"] {
+            let full = format!(
+                "CREATE TRIGGER {table}_full BEFORE UPDATE ON {table}
+                 BEGIN SELECT RAISE(ABORT, 'full'); END"
+            );
+            raw.execute_batch(&full).unwrap();
+        }
+        btw.status = NodeStatus::Done;
+        btw.content.text = "because".into();
+        assert!(s.save_aside(&btw).is_err());
+        (agent.status, agent.ended_at) = (AgentStatus::Done, Some(2));
+        agent.answer = Some("because".into());
+        // A turn's own copy does not know where the store filed it.
+        let copy = Agent {
+            chat_id: 0,
+            parent_agent_id: Some(99),
+            ..agent.clone()
+        };
+        assert_eq!(s.save_agent(&copy, None).unwrap(), agent);
+        assert_eq!(s.get_aside(btw.id).unwrap().unwrap(), btw);
+        assert_eq!(s.list_asides(p).unwrap(), [btw.clone()]);
+        assert_eq!(s.agents(reply.id).unwrap(), [agent.clone()]);
+
+        raw.execute_batch("DROP TRIGGER asides_full; DROP TRIGGER agents_full")
+            .unwrap();
+        s.save_node(&reply).unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.get_aside(btw.id).unwrap().unwrap(), btw);
+        assert_eq!(s.agents(reply.id).unwrap(), [agent]);
+    }
+}

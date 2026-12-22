@@ -200,7 +200,7 @@ fn busy_turn_send_gives_the_prompt_back() {
         Err(RpcError::new(ErrorCode::Busy, "a turn is running")),
     );
     assert_eq!(m.returned, [(5, "x".into())]);
-    assert!(m.status.contains("turn.send"));
+    assert_eq!(m.status, "A turn is running");
 }
 
 #[test]
