@@ -14,7 +14,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | Row | Status | Lane / runs on | Notes |
 |---|---|---|---|
 | F1 protocol and schema | merged 02:53 | L1, session xhigh | RF1's 8 findings fixed. Open: `cost.rs` `by_chat` counts a first-message branch as its own chat; the 9 tapes are not re-recorded (`.runs/tmp/F1/tapes.py`, never run). Dev databases older than `e4788b4e` must be deleted |
-| F2 driver trait | steps 2 to 4 merged 02:58; steps 5 to 9 in the gate (`d59e41ce`, lane L9, behind D2-F); step 10 (Stop by interrupt) in work | L16, session xhigh, folder target-L2 until 06:00, then target-L1 | review on claude2; also decides the limit of 8 turns at once. Turn code is now `execution/turn.rs` and `start.rs`, allow/deny lines `drivers/claude/lines.rs` |
+| F2 driver trait | steps 2 to 4 merged 02:58; steps 5 to 9 merged 03:19; steps 10 to 12 in the gate (`f16b5490`, lane L1) | L16, session xhigh, folder target-L2 until 06:00, then target-L1 | review on claude2; also decides the limit of 8 turns at once. Turn code is now `execution/turn.rs` and `start.rs`, allow/deny lines `drivers/claude/lines.rs` |
 | F3 section layout, pure | merged, reviewed | L3, claude2; review here | 11 findings (`.runs/briefs/RF3.findings.md`): 2, 4, 5, 8, 11 go into P1, the rest into P3a. 123,000 random layouts agree with the page but for finding 5. ADR 0028. `e2e.sh` needs its pointer spots after the `view` shot measured again (**before phase 1 ends**) |
 | P1 + P2 drags, box, stacking; P5a tab row | merged 02:32 | L7 (contained L4) | RP1's 6 findings in work in L4. For V: dragging a tab, zoom while dragging, lost pointer and focus, loose card back in. P3b (tab ordering) and P5b are free to start: `on_hold_tab` gives the tab's box; the row does not report all boxes yet |
 | P3a Views windows, symbols, tabs, light | merged | L7, session | no dragging |
@@ -165,6 +165,10 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - From F5: code that keeps absolute bounds while drawing adds `window.cached_view_offset(view)`. A lane that changes how often something is drawn runs
   `dev/scripts/tools/perf-gate.sh --update` and says why. `CLAUDE.md` and the `justfile` do not name `perf-gate.sh` yet (phase C).
   `.runs/tmp/F5/quiet-window.sh` measures `c6f22322`, not main: build it for main before the quiet window. After the merge gpui's own tests run once.
+
+- From F2: a new CLI is an `impl Session`, a variant of `AnySession` and an arm in `open`, `fits`, `capabilities`, `models` (`drivers/mod.rs` explains it).
+  Old imports from `drivers::claude`: the new places are in the message of `f16b5490`. P6 replaces `pool::self_turn` and must park a stopped session
+  (else a Stop still ends its shells, and the next message sends the whole chat again as text; ADR 0009 "Open"). `CLAUDE.md`'s layout line is old (phase C).
 
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
