@@ -412,7 +412,7 @@ pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<
 pub fn perm_preview(
     p: &crate::canvas::scene::PermissionCard,
     key: &str,
-    on_more: Rc<dyn Fn(&mut Window, &mut App)>,
+    on_more: Rc<impl Fn(&mut Window, &mut App) + 'static>,
 ) -> Option<AnyElement> {
     if p.files.is_empty() && p.details.is_empty() && !p.whole {
         return None;

@@ -110,18 +110,7 @@ pub(super) fn card(
         Driver::Unknown => model.agent_of(req.node_id),
         known => agent_name(known),
     };
-    let mut details: Vec<_> = req.details.iter().map(|d| plain_line(d)).collect();
-    if req.input.get("replace_all") == Some(&Value::Bool(true)) {
-        details.push("in every place of the file that has this text".into());
-    }
-    if req.input.get("notebook_path").is_some() {
-        let or = |key, other: &str| match str_of(&req.input, key) {
-            said if said.is_empty() => other.to_owned(),
-            said => plain_line(&said),
-        };
-        let mode = or("edit_mode", "replace");
-        details.push(format!("{mode}: cell {}", or("cell_id", "at the start")));
-    }
+    let details = ask_details(req);
     if is_question(req) {
         // The model answers one question at a time; only the front request has a cursor.
         let qs = questions(req);

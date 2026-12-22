@@ -397,10 +397,19 @@ fn e_shows_what_an_edit_changes() {
     key(&mut st, &l, "e");
     let rows = ["+ fn a() {}".into(), "+ let \u{fffd}b = 1;".into()];
     assert_eq!(shown(&st).1, [&[path][..], &rows].concat());
-    // An edit that says nothing of its change has nothing to open.
-    l.pending = vec![req("b", 2, 4, "Edit", json!({"file_path": "/x/y.rs"}))];
-    let code = open_row(&waiting_of(&l, &opened(&l))).1.code;
-    assert!(!code.change);
+    // An edit that says nothing of its change has nothing to open, and the row says so.
+    l.pending = vec![req(
+        "b",
+        2,
+        4,
+        "Edit",
+        json!({"file_path": "/x/\u{202e}y.rs"}),
+    )];
+    let w = waiting_of(&l, &opened(&l));
+    let open = open_row(&w).1;
+    assert!(!open.code.change);
+    assert_eq!(open.code.lines[0].last().unwrap().text, "\u{fffd}y.rs");
+    assert_eq!(open.details, ["does not say what it changes"]);
 }
 
 #[test]

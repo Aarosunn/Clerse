@@ -64,9 +64,10 @@ fn command(r: &PermissionRequest) -> String {
     plain_text(&str_of(&r.input, "command"))
 }
 
+/// The path as asked: `c` copies it.
 fn path_of(r: &PermissionRequest) -> String {
     if let [one] = &r.files[..] {
-        return plain_line(&one.path);
+        return one.path.clone();
     }
     let p = str_of(&r.input, "file_path");
     if p.is_empty() {
@@ -80,9 +81,9 @@ fn pretty(v: &Value) -> String {
     serde_json::to_string_pretty(v).unwrap_or_default()
 }
 
-/// Every path an edit whose input names no file would change.
+/// Every path an edit whose input names no file would change, as asked.
 fn paths(r: &PermissionRequest, home: Option<&str>) -> Vec<String> {
-    let path = |f: &FilePatch| crate::state::tildify(&plain_line(&f.path), home);
+    let path = |f: &FilePatch| crate::state::tildify(&f.path, home);
     r.files.iter().map(path).collect()
 }
 
@@ -239,7 +240,7 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
         Kind::Search => (
             vec![vec![
                 tok("Search ", Tone::Dim),
-                tok(str_of(&r.input, "query"), Tone::Lit),
+                tok(plain_line(&str_of(&r.input, "query")), Tone::Lit),
             ]],
             false,
         ),
@@ -257,10 +258,10 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
             false,
         ),
         Kind::Other if r.driver != Driver::Claude => (plain(&other_ask(r)), false),
-        Kind::Other => (plain(&pretty(&r.input)), false),
+        Kind::Other => (plain(&plain_text(&pretty(&r.input))), false),
     };
     let lines = if lines.is_empty() && limited(r) {
-        plain(&pretty(&r.input))
+        plain(&plain_text(&pretty(&r.input)))
     } else {
         lines
     };
@@ -278,10 +279,7 @@ fn edit_lines(r: &PermissionRequest, home: Option<&str>, change: bool) -> Vec<Ve
     let path = |path: &str, end: String| {
         let p = crate::state::tildify(path, home);
         let cut = p.rfind('/').map_or(0, |i| i + 1);
-        let mut line = vec![
-            tok(&p[..cut], Tone::Dim),
-            tok(&p[cut..], Tone::Lit),
-        ];
+        let mut line = vec![tok(&p[..cut], Tone::Dim), tok(&p[cut..], Tone::Lit)];
         if !end.is_empty() {
             line.push(tok(end, Tone::Dim));
         }
@@ -292,7 +290,7 @@ fn edit_lines(r: &PermissionRequest, home: Option<&str>, change: bool) -> Vec<Ve
     };
     let files = ask_files(r);
     if files.is_empty() {
-        return vec![path(&path_of(r), String::new())];
+        return vec![path(&plain_line(&path_of(r)), String::new())];
     }
     let mut lines = vec![];
     for f in files.iter() {
@@ -455,7 +453,7 @@ pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
             let open = (Some(&r.request_id) == sel.as_ref()).then(|| WaitOpen {
                 bar: countdown(r, live.now_ms),
                 agent: agent_name(r.driver),
-                details: r.details.iter().map(|d| plain_line(d)).collect(),
+                details: ask_details(r),
                 reason: (r.description.as_deref())
                     .filter(|d| !d.trim().is_empty())
                     .map(plain_text),
