@@ -3,7 +3,7 @@
 //! "In a turn" starts when a message is sent, not when the CLI says that a turn began. What a CLI
 //! does outside a turn is only [`DriverEvent::SelfTurn`]: its text, tools and asks belong to no node.
 
-use clerse_protocol::{EndReason, FilePatch, ToolKind, UsageWindow};
+use clerse_protocol::{EndReason, FilePatch, TaskStatus, ToolKind, UsageWindow};
 use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -36,6 +36,8 @@ pub(crate) enum DriverEvent {
     /// Something about an agent the reply started.
     Agent(AgentLine),
     Commands(CommandsLine),
+    /// The CLI's list of steps: always the whole list, and empty when it has none any more.
+    Plan(Vec<PlanStep>),
     /// The account's usage windows that this report names.
     Limits(Vec<UsageWindow>),
     /// How full the context window is. `None`: the CLI has answered, but not with that.
@@ -96,10 +98,20 @@ pub(crate) struct Ask {
     pub tool: String,
     pub kind: ToolKind,
     pub input: Value,
+    /// What an edit would change, when `input` does not say it.
+    pub files: Vec<FilePatch>,
+    /// What else an allow covers, one line each: the user sees every one of them.
+    pub details: Vec<String>,
     pub description: Option<String>,
     pub reason: Option<String>,
     /// What the CLI takes for an answer.
     pub allow: clerse_protocol::Allow,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct PlanStep {
+    pub text: String,
+    pub status: TaskStatus,
 }
 
 #[derive(Debug, PartialEq)]

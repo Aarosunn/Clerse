@@ -241,8 +241,8 @@ pub(super) fn several_files_ask(
         project_id: 1,
         node_id,
         agent_id: None,
-        allow: clerse_protocol::Allow::Always,
-        tool_name: "edits outside this folder".into(),
+        allow: clerse_protocol::Allow::Once,
+        tool_name: "any edit outside the sandbox".into(),
         kind: clerse_protocol::ToolKind::Edit,
         input: serde_json::json!({}),
         files: vec![
@@ -274,7 +274,8 @@ pub(super) fn several_files_ask(
         ],
         details: vec![
             "moves src/timer.rs to src/deadline.rs".into(),
-            "also opens /srv/shared for writing until this chat's session ends".into(),
+            "also opens /srv/shared for writing until this chat's Codex session ends".into(),
+            "Codex says: The timeouts are shared with the other tools.".into(),
         ],
         tool_use_id: None,
         description: None,
@@ -285,12 +286,50 @@ pub(super) fn several_files_ask(
     }
 }
 
+/// A command that has to leave the sandbox, longer than a card is wide.
+fn command_ask(node_id: clerse_protocol::NodeId, now: i64) -> clerse_protocol::PermissionRequest {
+    let command = "/usr/bin/zsh -lc 'cargo build --release -p clerse-daemon && install -Dm755 \
+                   target/release/clerse-daemon /srv/shared/clerse/bin/clerse-daemon && systemctl \
+                   --user restart clerse-daemon.service'";
+    clerse_protocol::PermissionRequest {
+        allow: clerse_protocol::Allow::Always,
+        tool_name: "any command outside the sandbox".into(),
+        kind: clerse_protocol::ToolKind::Command,
+        input: serde_json::json!({ "command": command, "cwd": "/srv/shared/clerse" }),
+        files: vec![],
+        details: vec![
+            "in the folder /srv/shared/clerse".into(),
+            "Codex says: Do you want to allow installing the new daemon?".into(),
+        ],
+        ..several_files_ask(node_id, now)
+    }
+}
+
+/// A question that Clerse must not take an answer to.
+fn secret_ask(node_id: clerse_protocol::NodeId, now: i64) -> clerse_protocol::PermissionRequest {
+    let question = "What is the password of the staging database? I need it to run the migration \
+                    against a copy of the real data.";
+    let secret = "asks for a secret: Clerse would store the answer; use Codex in a terminal";
+    clerse_protocol::PermissionRequest {
+        allow: clerse_protocol::Allow::No,
+        tool_name: "question".into(),
+        kind: clerse_protocol::ToolKind::Question,
+        input: serde_json::json!({ "questions": [{ "question": question, "header": "Password",
+            "options": [{ "label": "Skip it", "description": "" }] }] }),
+        files: vec![],
+        details: vec![secret.into()],
+        ..several_files_ask(node_id, now)
+    }
+}
+
 /// The states `canvas_tiles` shows its section in.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Tiles {
     Plain,
     Waiting,
     Ask,
+    Command,
+    Secret,
     Column,
     Drag,
     Views,
@@ -451,6 +490,12 @@ pub(super) fn canvas_tiles(variant: Tiles) -> (Scene, Option<Posed>) {
     if variant == Tiles::Ask {
         m.apply(Event::ControlRequest(several_files_ask(4, NOW)));
     }
+    if variant == Tiles::Command {
+        m.apply(Event::ControlRequest(command_ask(4, NOW)));
+    }
+    if variant == Tiles::Secret {
+        m.apply(Event::ControlRequest(secret_ask(4, NOW)));
+    }
     let mut ui = crate::derive::UiState {
         new_chat_size: Some(size),
         zoom_percent: 100,
@@ -476,7 +521,7 @@ pub(super) fn canvas_tiles(variant: Tiles) -> (Scene, Option<Posed>) {
     if variant == Tiles::Column {
         let under = Target::Beside(SectionTile::Chat, TileSide::Bottom);
         let held = landing::Held::Tile(SectionTile::Branch(5));
-        ui.section_hold = landing::preview(s, held, under).map(|(s, _)| s);
+        ui.section_hold = landing::preview(s, held, under, &[]).map(|(s, _)| s);
     }
     (crate::derive::derive(&m, &ui, NOW).scene, posed)
 }

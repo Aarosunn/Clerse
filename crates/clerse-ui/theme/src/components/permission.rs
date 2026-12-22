@@ -87,6 +87,7 @@ pub fn perm_key_button(
         .id(id)
         .group("perm-key")
         .flex_none()
+        .max_w_full()
         .flex()
         .items_center()
         .gap(u(6.))
@@ -99,8 +100,10 @@ pub fn perm_key_button(
         .on_click(on_click)
         .child(perm_kbd(key.into(), primary))
         .child(
+            // It says what the answer covers: a long one wraps.
             text(TYPE_PERM_KEY, PERM_MUTED)
-                .whitespace_nowrap()
+                .min_w_0()
+                .whitespace_normal()
                 .group_hover("perm-key", |s| s.text_color(color(CREAM)))
                 .child(label.into()),
         )
@@ -243,9 +246,24 @@ pub fn permission_card_with_soon(
     )
 }
 
-/// Under a request's head: what else the answer covers, a quiet line each (a long one wraps, none
-/// is cut), then the files of an edit.
-pub fn perm_facts(details: Vec<SharedString>, files: Vec<Div>) -> Div {
+/// All that a request is about, over as many rows as it takes: nothing of it is cut, because the
+/// user decides by it.
+fn perm_whole(what: SharedString) -> Div {
+    mono(TYPE_PERM_CODE, CREAM)
+        .debug_selector(|| "perm-whole".into())
+        .w_full()
+        .px(u(8.))
+        .py(u(5.))
+        .rounded(u(4.))
+        .bg(color_a(PERM_CODE_BG))
+        .line_height(relative(PERM_LINE))
+        .whitespace_normal()
+        .child(what)
+}
+
+/// Under a request's head: what it is about, if the head does not say it; what else the answer
+/// covers, a quiet line each (a long one wraps, none is cut); then the files of an edit.
+pub fn perm_facts(whole: Option<SharedString>, details: Vec<SharedString>, files: Vec<Div>) -> Div {
     let line = |(i, d): (usize, SharedString)| {
         text(TYPE_PERM_KEY, PERM_MUTED)
             .debug_selector(move || format!("perm-detail-{i}"))
@@ -258,6 +276,7 @@ pub fn perm_facts(details: Vec<SharedString>, files: Vec<Div>) -> Div {
         .flex()
         .flex_col()
         .gap(u(4.))
+        .children(whole.map(perm_whole))
         .children(details.into_iter().enumerate().map(line))
         .children(
             (files.into_iter().enumerate())

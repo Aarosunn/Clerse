@@ -194,7 +194,7 @@ impl Workbench {
 
     /// Window `win`'s panel closed: the camera goes back by what opening it moved it, if nothing
     /// else has moved the camera since.
-    fn agents_hide(&mut self, win: WinId) {
+    pub(crate) fn agents_hide(&mut self, win: WinId) {
         let now = cam_of(self.target_camera());
         let back = self.agents_pans.closed(win, now);
         if back != 0. {

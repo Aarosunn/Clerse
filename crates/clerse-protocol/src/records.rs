@@ -175,9 +175,9 @@ pub struct Node {
 /// keeps what belongs to the message's place.
 impl Node {
     /// It heads a branch: a window made from a message or a reply of another one. `/clear` of that
-    /// window makes it a chat of its own (`content.detached_from_clear`).
+    /// window makes it a chat of its own (`content.detached_from`).
     pub fn is_branch(&self) -> bool {
-        self.content.branch_head && !self.content.detached_from_clear
+        self.content.branch_head && self.content.detached_from.is_none()
     }
 
     /// It heads a chat. Not every root does: a branch made at a chat's first message has nothing
@@ -192,6 +192,29 @@ impl Node {
             .or(self.content.resend_of)
             .or(self.content.branch_of.filter(|_| self.is_branch()))
     }
+}
+
+/// The chat in whose section the window of chat `root` stands: the one it was cut from by `/clear`
+/// (`content.detached_from`), again if that one was cut loose too, else `root` itself. Stops where
+/// `node` finds nothing (deleted) and at a chat it has already been to.
+pub fn section_chat<'a>(node: impl Fn(NodeId) -> Option<&'a Node>, root: NodeId) -> NodeId {
+    let mut seen = vec![root];
+    let mut at = root;
+    while let Some(cut_from) = node(at).and_then(|n| n.content.detached_from) {
+        let mut path = vec![];
+        let mut next = Some(cut_from);
+        while let Some(id) = next.filter(|id| !path.contains(id)) {
+            let Some(n) = node(id) else { return at };
+            path.push(id);
+            next = n.toward_chat();
+        }
+        let Some(&chat) = path.last().filter(|c| !seen.contains(c)) else {
+            return at;
+        };
+        seen.push(chat);
+        at = chat;
+    }
+    at
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -321,10 +344,11 @@ pub struct NodeContent {
     /// switcher rather than shown as its own tile. Persisted in `content_json`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub docked: bool,
-    /// Root node only: set when this chat was detached from a cleared parent chat by `chat.clear`,
-    /// so clients label it "forked from a cleared chat".
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub detached_from_clear: bool,
+    /// Root node only: `chat.clear` cut this chat loose from the messages it cleared, and here is
+    /// the head of the window that was cleared. The chat is on its own (session, sends, lists);
+    /// its window stays where it was ([`section_chat`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detached_from: Option<NodeId>,
 }
 
 fn is_zero_u32(v: &u32) -> bool {
@@ -1519,7 +1543,7 @@ mod tests {
         let mut retry = node(4, None);
         retry.content.resend_of = Some(3);
         let mut detached = branch(6, None, Some(3));
-        detached.content.detached_from_clear = true;
+        detached.content.detached_from = Some(1);
         // (node, is_branch, is_chat, toward_chat)
         for (n, is_branch, is_chat, up) in [
             (node(1, None), false, true, None),
@@ -1531,6 +1555,39 @@ mod tests {
         ] {
             let got = (n.is_branch(), n.is_chat(), n.toward_chat());
             assert_eq!(got, (is_branch, is_chat, up), "node {}", n.id);
+        }
+    }
+
+    #[test]
+    fn a_detached_chat_stands_in_the_section_it_was_cut_from() {
+        let cut = |id, from| {
+            let mut n = node(id, None);
+            n.content.branch_head = true;
+            n.content.detached_from = Some(from);
+            n
+        };
+        let nodes = [
+            node(1, None),
+            node(2, Some(1)),
+            // Cut from chat 1; from the branch that starts at 2; from 3, itself cut loose.
+            cut(3, 1),
+            cut(4, 2),
+            cut(5, 3),
+            // Each cut from the other; cut from a deleted one.
+            cut(6, 7),
+            cut(7, 6),
+            cut(8, 99),
+        ];
+        let section = |root| section_chat(|id| nodes.iter().find(|n| n.id == id), root);
+        for (root, want, what) in [
+            (1, 1, "never cut"),
+            (3, 1, "one step"),
+            (4, 1, "from a branch"),
+            (5, 1, "two steps"),
+            (6, 7, "a loop ends"),
+            (8, 8, "from a missing node"),
+        ] {
+            assert_eq!(section(root), want, "{what}");
         }
     }
 }

@@ -142,7 +142,7 @@ impl Workbench {
         {
             return vec![];
         }
-        let Some(chat) = l.model.selected.map(|s| root_of(&l.model.nodes, s)) else {
+        let Some(chat) = l.selected_section() else {
             return vec![];
         };
         crate::canvas::select::drawn_rects(&self.scene, &self.hidden)
@@ -152,13 +152,13 @@ impl Workbench {
                     .windows
                     .iter()
                     .any(|w| w.id == *id && w.kind == WinKind::Thread && !w.dimmed)
-                    && root_of(&l.model.nodes, *id as NodeId) == chat
+                    && l.section_of(*id as NodeId) == chat
             })
             .collect()
     }
 
     /// The window the open left popup (btw panel, tool panel or Views list) hangs from.
-    fn left_popup_owner(&self) -> Option<WinId> {
+    pub(crate) fn left_popup_owner(&self) -> Option<WinId> {
         if self.btw_mode().is_some() {
             return self.btw.panel.as_ref().map(|p| p.win);
         }

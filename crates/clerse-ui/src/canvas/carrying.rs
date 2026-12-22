@@ -22,7 +22,7 @@ use gpui::{AppContext as _, Context, Entity, Pixels, Point, Window};
 use crate::app::workbench::{Source, Workbench, glide_ms};
 use crate::canvas::carry::{Carry, Place, Pose, Pt};
 use crate::canvas::drag::{arrange_live, moves};
-use crate::canvas::landing::{self, Held, Target};
+use crate::canvas::landing::{self, Held, TabAt, Target};
 use crate::canvas::motion::{Shown, lerp};
 use crate::canvas::paint::nested_zoom;
 use crate::canvas::relax::Mover;
@@ -32,6 +32,7 @@ use crate::canvas::views_window::{self, ViewsWin};
 use crate::chat::live::Live;
 use crate::chat::window::ThreadWindow;
 use crate::viewer::{self, place};
+use crate::views::window::{TabPlaces, WinKey};
 
 /// Screen px the pointer travels before a press is a drag (`winDrag`: 5).
 pub const CARRY_SLOP: f32 = 5.;
@@ -176,6 +177,20 @@ fn tiled(scene: &Scene, v: ViewId) -> bool {
     (scene.windows.iter()).any(|w| w.id == id && w.section.is_some())
 }
 
+/// The row of held tab `held` in section `d` as drawn; empty when a tab of it is not.
+fn own_row(d: &Drawn, held: Held, places: &TabPlaces) -> Vec<(ViewsWindowId, TabAt)> {
+    let Held::Tab(w) = held else {
+        return vec![];
+    };
+    let places = places.borrow();
+    let at = |id| Some((id, *places.get(&(d.layout.root, id))?));
+    let row = views_window::tabs(&d.layout, &d.open, w);
+    row.into_iter()
+        .map(at)
+        .collect::<Option<_>>()
+        .unwrap_or_default()
+}
+
 impl Carrying {
     /// Past the slop and not let go yet.
     fn in_hand(&self) -> bool {
@@ -188,7 +203,7 @@ impl Carrying {
     }
 
     /// The place at canvas point `p`, and its box; `None`: none, so it goes home.
-    fn place(&mut self, l: &Live, scene: &Scene, p: Pt) -> Option<(Place, Rect)> {
+    fn place(&mut self, l: &Live, scene: &Scene, tabs: &TabPlaces, p: Pt) -> Option<(Place, Rect)> {
         if let Some(from) = &self.pulled {
             let own = scene.windows.iter().find(|w| w.id == from.win)?;
             if own.rect.contains(p) || matches!(from.what, Pull::Stays(_)) {
@@ -200,9 +215,10 @@ impl Carrying {
         let d = l.sections.iter().find(|d| d.layout.root == self.chat);
         if let Some(d) = d {
             let now = (self.solved).get_or_insert_with(|| section::solve(&d.layout, &d.open));
-            if let Some(t) = landing::target(d, now, self.held, p) {
+            let row = own_row(d, self.held, tabs);
+            if let Some(t) = landing::target(d, now, self.held, &row, p) {
                 if self.last.as_ref().is_none_or(|(last, _)| *last != t) {
-                    let got = landing::preview(d, self.held, t);
+                    let got = landing::preview(d, self.held, t, &row);
                     self.last = Some((t, got.and_then(|(s, r)| Some((s, r?)))));
                 }
                 let (_, got) = self.last.as_ref()?;
@@ -404,6 +420,15 @@ impl Workbench {
         self.carrying.as_ref().is_some_and(Carrying::in_hand)
     }
 
+    /// The tab in the hand, or on its way back into its row.
+    pub(crate) fn held_tab(&self) -> Option<WinKey> {
+        let c = self.carrying.as_ref()?;
+        match c.held {
+            Held::Tab(w) if c.on.is_some() => Some((c.chat, w)),
+            _ => None,
+        }
+    }
+
     /// The pointer is down on something that a move would pick up, or holds it.
     pub(crate) fn may_carry(&self) -> bool {
         (self.carrying.as_ref()).is_some_and(|c| c.on.as_ref().is_none_or(Carry::held))
@@ -517,15 +542,28 @@ impl Workbench {
         let Some(c) = &mut self.carrying else {
             return false;
         };
-        let place = c.place(l, &self.scene, p);
+        let place = c.place(l, &self.scene, &self.tab_places, p);
         // Over its own window a message just goes back: nothing to say.
         let over_own = (c.pulled.as_ref()).is_some_and(|f| {
             (self.scene.windows.iter()).any(|w| w.id == f.win && w.rect.contains(p))
         });
         match place {
             Some((to, rect)) => {
-                c.left = standing(&self.scene, c.chat, c.real()).map_or(rect, |(r, _)| r);
+                let lifted = standing(&self.scene, c.chat, c.real()).map_or(rect, |(r, _)| r);
+                c.left = lifted;
                 if put_down(l, &self.scene, c, to, rect, &mut self.arriving) {
+                    if let (Held::Card(v), Place::In(_, Target::Symbol(_))) = (c.held, to)
+                        && c.small.is_none()
+                    {
+                        // It leaves the canvas with this: what goes into the symbol is its window
+                        // as it was.
+                        c.small = (self.windows.get(&viewer::view_win(v))).map(|w| Small {
+                            draw: Mini::Window(w.clone()),
+                            size: (lifted.w, lifted.h),
+                            from: lifted,
+                            grab: (c.on.as_ref()).map_or((0., 0.), Carry::grab),
+                        });
+                    }
                     if let Some(on) = &mut c.on {
                         on.over(p, to, rect, now);
                         on.let_go(to, rect, now);
@@ -653,7 +691,7 @@ impl Workbench {
             && !landing
             && c.looked != Some(p)
         {
-            let place = c.place(l, &self.scene, p);
+            let place = c.place(l, &self.scene, &self.tab_places, p);
             c.looked = Some(p);
             let on = c.on.as_mut()?;
             let at_home = c.small.as_ref().map(|s| s.from);
@@ -791,7 +829,7 @@ impl Workbench {
                 let Some(d) = l.sections.iter().find(|d| d.layout.root == a.chat) else {
                     return;
                 };
-                let Some((layout, _)) = landing::preview(d, held, target) else {
+                let Some((layout, _)) = landing::preview(d, held, target, &[]) else {
                     return;
                 };
                 let (drawn, new) = moves(&l.sections, &d.layout, layout, mover(d));
@@ -877,7 +915,7 @@ fn put_down(
         return false;
     };
     let (tile, tab) = match c.held {
-        Held::Card(v) => return tile_card(l, v, &d, layout),
+        Held::Card(v) => return tile_card(l, v, &d, layout, target),
         Held::Tile(t) => (t, false),
         Held::Tab(w) => (SectionTile::Views(w), true),
     };
@@ -890,6 +928,10 @@ fn put_down(
                 format!("{name} is a tab beside {on} now (u undoes)"),
             )
         }
+        Target::Row(_) => (
+            "move a tab".into(),
+            format!("{name} moved in the row (u undoes)"),
+        ),
         _ if tab => (
             format!("unstack {name}"),
             format!("{name} has a place of its own (u undoes)"),
@@ -948,26 +990,40 @@ fn pull_out(l: &mut Live, what: &Pull) -> Option<Comes> {
 
 /// Card `view` lands in a Views window of section `d`, which is `layout` then. False: nothing
 /// changed.
-fn tile_card(l: &mut Live, view: ViewId, d: &Drawn, layout: SectionLayout) -> bool {
+fn tile_card(l: &mut Live, view: ViewId, d: &Drawn, layout: SectionLayout, target: Target) -> bool {
     let Some(v) = l.model.views.iter().find(|v| v.id == view) else {
         return false;
     };
     let (name, chat) = (v.item.title.clone(), d.layout.root);
-    let (moved, said) = match place::step(&l.model, view, None, chat) {
+    let into = match target {
+        Target::Symbol(id) => views_window::find(&d.layout, id).map(views_window::name),
+        _ => None,
+    };
+    let step = place::step(&l.model, view, None, chat);
+    let (label, said) = match (into, &step) {
+        (Some(w), _) => (
+            format!("put View {name} into {w}"),
+            format!("View {name} is in {w}, which stays minimised (u undoes)"),
+        ),
+        (None, Some(_)) => (
+            format!("tile View {name}"),
+            format!("View {name} tiled (u undoes)"),
+        ),
+        (None, None) => (
+            format!("move View {name}"),
+            format!("View {name} moved (u undoes)"),
+        ),
+    };
+    let moved = match step {
         // It was loose: the section's change and the View's own are one step.
         Some((undo, redo)) => {
             let (drawn, new) = moves(&l.sections, &d.layout, layout, mover(d));
-            let label = format!("tile View {name}");
             let calls = l.model.arrange_with(&drawn, &new, &label, undo, redo);
             let moved = !calls.is_empty();
             l.send_all(calls);
-            (moved, format!("View {name} tiled (u undoes)"))
+            moved
         }
-        None => {
-            let label = format!("move View {name}");
-            let moved = arrange_live(l, &d.layout, layout, mover(d), &label);
-            (moved, format!("View {name} moved (u undoes)"))
-        }
+        None => arrange_live(l, &d.layout, layout, mover(d), &label),
     };
     if moved {
         l.ui.card_max.take_if(|v| *v == view);

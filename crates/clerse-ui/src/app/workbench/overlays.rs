@@ -74,6 +74,7 @@ impl Workbench {
         };
         let views = self.views_parts(cx);
         let (hand, mark) = self.carry_frame(&shown, window, cx);
+        self.tab_places.borrow_mut().clear();
         let cam = self.drawn_camera();
         let scene = self.world_scene();
         let moving = self.glide.is_some()

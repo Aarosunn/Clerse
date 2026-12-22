@@ -15,8 +15,8 @@ use crate::drivers::event::AskId;
 use crate::errors::{bad_request, internal};
 use clerse_protocol::{
     AgentId, Allow, AllowRule, AllowRuleId, DecidedPermission, Decision, Driver, ErrorCode, Event,
-    Inbox, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId, RpcError,
-    ToolKind,
+    FilePatch, Inbox, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId,
+    RpcError, ToolKind,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -49,9 +49,24 @@ pub(crate) struct Verdict {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Say {
     /// This once. `input`: what the tool gets instead of its own (a question's answers).
-    Allow { input: Option<Value> },
-    /// `note` is for the CLI.
-    Deny { note: String },
+    Allow {
+        input: Option<Value>,
+    },
+    Deny(No),
+}
+
+/// How it was denied. Each driver has its own words for its CLI.
+#[derive(Debug, PartialEq)]
+pub(crate) enum No {
+    /// Without a word.
+    Plain,
+    /// A question that the user did not answer.
+    Unanswered,
+    /// With the user's own words.
+    Because(String),
+    PutOff,
+    /// Nobody answered before the deadline.
+    TimedOut,
 }
 
 impl Verdict {
@@ -61,6 +76,11 @@ impl Verdict {
 
     pub(crate) fn into_say(self) -> Say {
         self.say
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(ask: AskId, say: Say) -> Self {
+        Self { ask, say }
     }
 }
 
@@ -166,6 +186,9 @@ pub(crate) struct Ask {
     pub tool_name: String,
     pub kind: ToolKind,
     pub input: Value,
+    /// As in [`PermissionRequest`].
+    pub files: Vec<FilePatch>,
+    pub details: Vec<String>,
     pub description: Option<String>,
     pub decision_reason: Option<String>,
     /// What the CLI takes for an answer. Less than `Always`: an answer here is the user's input,
@@ -280,8 +303,8 @@ pub(crate) fn on_request(
         tool_use_id: ask.tool_use_id,
         description: ask.description,
         decision_reason: ask.decision_reason,
-        files: vec![],
-        details: vec![],
+        files: ask.files,
+        details: ask.details,
         requested_at: Some(asked),
         deadline_ms,
         mode: ask.mode,
@@ -333,13 +356,12 @@ fn on_timeout_expired(app: &Arc<App>, node_id: NodeId, public_id: &str) {
     // waiting (it cannot act, or finish the turn) when its turn is stopped below; if the window
     // cannot be found or no turn slot is notified, we fall back to telling it no, so the CLI is
     // never left waiting. A no-op if a client already answered: then the turn is left alone.
-    let msg = "Timed out waiting for approval in Clerse";
     let res = resolve(
         app,
         public_id,
         Decision::Deny,
         None,
-        Some(msg.into()),
+        None,
         PermissionOutcome::TimedOut,
         stop.is_none(),
     );
@@ -458,16 +480,13 @@ fn resolve(
                 input: updated_input,
             }
         }
-        Decision::Deny => Say::Deny {
-            note: match (&custom_deny, p.req.kind) {
-                (Some(m), _) => m.clone(),
-                (None, ToolKind::Question) => "The user declined to answer".into(),
-                (None, _) => "User denied in Clerse".into(),
-            },
-        },
-        Decision::Defer => Say::Deny {
-            note: "The user put this off: go on without it for now".into(),
-        },
+        Decision::Deny => Say::Deny(match (&custom_deny, p.req.kind) {
+            _ if outcome == PermissionOutcome::TimedOut => No::TimedOut,
+            (Some(words), _) => No::Because(words.clone()),
+            (None, ToolKind::Question) => No::Unanswered,
+            (None, _) => No::Plain,
+        }),
+        Decision::Defer => Say::Deny(No::PutOff),
     };
     let verdict = Verdict { ask: p.ask, say };
     let reason = match (outcome, decision) {
@@ -718,6 +737,8 @@ mod tests {
             tool_name: "Bash".into(),
             kind: ToolKind::Command,
             input: json!({"command": "ls"}),
+            files: vec![],
+            details: vec![],
             description: None,
             decision_reason: None,
             allow: Allow::Always,
@@ -917,11 +938,20 @@ mod tests {
             }),
             answer(json!({"behavior": "allow", "updatedInput": input}))
         );
-        assert_eq!(
-            read(Say::Deny {
-                note: "not\nnow".into()
-            }),
-            answer(json!({"behavior": "deny", "message": "not\nnow"}))
-        );
+        for (no, message) in [
+            (No::Plain, "User denied in Clerse"),
+            (No::Unanswered, "The user declined to answer"),
+            (No::Because("not\nnow".into()), "not\nnow"),
+            (
+                No::PutOff,
+                "The user put this off: go on without it for now",
+            ),
+            (No::TimedOut, "Timed out waiting for approval in Clerse"),
+        ] {
+            assert_eq!(
+                read(Say::Deny(no)),
+                answer(json!({"behavior": "deny", "message": message}))
+            );
+        }
     }
 }

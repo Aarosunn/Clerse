@@ -468,7 +468,7 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
         .map_err(internal)?;
 
     // P15: detach visible branches hanging off this window's cleared messages as their own root
-    // chats labelled `detached_from_clear = true` (sub-branches stay under their branch). One made
+    // chats that name it in `detached_from` (sub-branches stay under their branch). One made
     // at the first message of the chat, or after an earlier `/clear`, has no parent among them.
     let window_ids: HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
     let epoch_ids: HashSet<NodeId> = epoch_nodes.iter().map(|n| n.id).collect();
@@ -487,7 +487,7 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
         .map(|n| n.id)
         .collect();
     for bid in branch_heads {
-        for detached in app.store.detach_branch_to_root(bid).map_err(internal)? {
+        for detached in (app.store.detach_branch_to_root(bid, head)).map_err(internal)? {
             app.emit(node.project_id, Event::NodeUpdated { node: detached });
         }
     }

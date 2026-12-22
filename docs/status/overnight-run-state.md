@@ -193,6 +193,23 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - D1 complete on main (E, F, G). P4b complete, last part in the gate as L1; what it changes for the scripts: `.runs/tmp/E2E/P4B-NEWS.md`. For the final report: a deleted branch's card that joined several edits of one file shows only one of them; unsent text in a branch is dimmed, not italic.
 
+- 05:23: this account's window renewed (week 34%). Started: D2 parts C to E (xhigh, L7, `V-D2.l7.prompt.md`), P9 (L1, `V-P9.l1`), P5b (L5, `V-P5b.l5`), P3b (L11, `V-P3b.l11`). E2E still runs its rows (L3). Next free builder: P6 daemon half once P11b is through (both in `pool.rs`), P6 UI after P5b's engine. claude2 from 06:12: its four jobs, then reviews one at a time: Codex security, F2, P4.
+
+- 05:25: all 13 real Codex checks of REAL.md done (19 of 40 turns, 22 of 60 processes), all as expected: image, restart (goes on by fork), mode change (new thread), btw, describe, branch of a btw, Stop in 0.3 s with the other chat running on and no command left, killed process (turn ends `crashed`, no command left, next message works), unknown fork refused. Script `.runs/tmp/D1/real2.py`.
+
+- 05:52: on main: P9 part 1, P3b parts 1 and 2, D2 part C (Codex asks can be allowed). In the gate: P9 parts 2 and 3 (L4). In work: D2 a re-check of a changed diff, then D and E; P9 part 4; P5b; P3b part 3 to 5.
+- Real Codex asks (28 of 40 turns, 24 of 60 processes): allow once, Stop with an open card, always and its removal, an edit outside the folder, the network, all as expected. NOT proven: an ask of a subagent (the model ran the command itself). Script `.runs/tmp/D2/asks.py <daemon> <parts>`.
+- For the owner: "Always allow" for Codex covers any command (or any edit) outside the sandbox in that project, and its button says so. The test log `.runs/tmp/D2/lines.log` held replies with the owner's Codex settings for about a minute; those lines were removed unread.
+
+- 06:06: P9 parts 2 and 3 on main; P5b's engine in the gate (L6); P5c (an agent's whole conversation: daemon, Claude, Codex) started in L4, prompt `V-P5c.l4`; P5b goes on with camera, removal of the old strip, fixtures.
+
+- 06:12: P9 part 4 (motion of `/clear`) in the gate (L1), D2 part D (questions, no with words, plan, `/compact`) in L9, P5b's engine in L6. D2 goes on with part E. Real Codex turns 7 to 10 of `.runs/tmp/D2/REAL.md` wait for the daemon of part D.
+- P9 leaves for row V, all differences from the page: the empty chat's box has its full height from the start of its glide (the page lets it grow); the section's tab jumps to the width of "New chat" (the page animates it); a cut-loose branch's head line turns into its stored description (the page keeps "Working on: ..."). Test `a_clear_lasts_to_the_last_messages_fade...` fails under `CLERSE_NO_MOTION=1` (older than P9).
+- Codex questions that approve an MCP tool (`mcp_tool_call_approval`, read in its binary, not seen live) can only be declined: they do not show the tool's input.
+
+- 06:24: D2 part D on main and right against the real Codex: a no with words and "put off" reach the running turn (`turn/steer` after `decline`), `/compact` ends by itself in 3 s and the chat still remembers, also after a restart of the daemon. Codex offers no plan tool on gpt-6-luna nor gpt-6.1-terra, so its plan is only tested with hand-written data. 7 more real turns used: 35 of 40, keep the last 5 for the security review and D6.
+- Claude2 since 06:12: P11b, P7b, D3a, and RSEC1 (security review of the Codex driver at `26b132b6`, prompt `V-RSEC1`). RP5a's findings: `.runs/reviews/RP5a.md`, with P5b.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;

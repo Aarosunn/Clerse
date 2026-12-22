@@ -409,7 +409,7 @@ pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<
 /// edit over its change. Claude's edit is one file, named in the head: its change alone.
 pub fn perm_preview(p: &crate::canvas::scene::PermissionCard) -> Option<AnyElement> {
     let change = perm_diff(&p.command, &p.preview, p.preview_more);
-    if p.files.is_empty() && p.details.is_empty() {
+    if p.files.is_empty() && p.details.is_empty() && !p.whole {
         return change.map(IntoElement::into_any_element);
     }
     let details = p.details.iter().map(|d| d.clone().into()).collect();
@@ -418,7 +418,8 @@ pub fn perm_preview(p: &crate::canvas::scene::PermissionCard) -> Option<AnyEleme
         let diff = perm_diff(&f.path, &f.rows, f.more);
         ui::perm_file(f.path.clone(), f.change, counts, diff)
     });
-    Some(ui::perm_facts(details, files.chain(change).collect()).into_any_element())
+    let whole = p.whole.then(|| p.command.clone().into());
+    Some(ui::perm_facts(whole, details, files.chain(change).collect()).into_any_element())
 }
 
 /// The rows of a change in the colours of the file's language (UX page `askEdit`:

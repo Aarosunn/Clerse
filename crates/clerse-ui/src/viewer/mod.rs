@@ -550,7 +550,7 @@ impl CollectionRow {
 
 /// The Views list of window `owner` (artifact `vwList`), oldest first, in whatever state (open,
 /// minimised, hidden, closed). A branch's has the Views made at one of its turns; its chat's has
-/// all of the section, the branches' too, and those whose branch was deleted. A list follows
+/// all of the section, the branches' too (those `/clear` cut loose as well), and those whose branch was deleted. A list follows
 /// where a View was MADE (`node_id`), not what it is linked to now: a View made from a tool click
 /// is unlinked from the start, and closing unlinks the rest. One made with no message
 /// (`node_id: None`) is no window's.
@@ -567,8 +567,10 @@ pub fn collection(
         };
         match win_of_node.get(&node) {
             Some(win) => {
-                let chat = model.root_of(node).and_then(|r| win_of_node.get(&r));
-                *win == owner || chat == Some(&owner)
+                let root = model.root_of(node);
+                let chat = root.and_then(|r| win_of_node.get(&r));
+                let here = |s: &Drawn| root.is_some_and(|r| s.open.branches.contains(&r));
+                *win == owner || chat == Some(&owner) || section.is_some_and(here)
             }
             None => section.is_some_and(|s| {
                 model.index_of(node).is_none() && views_window::of_card(&s.layout, v.id).is_some()

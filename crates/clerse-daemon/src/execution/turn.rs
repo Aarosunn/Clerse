@@ -9,7 +9,7 @@ use crate::drivers::event::{
 use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup, Stop};
 use crate::execution::pool::{self, Parked};
 use crate::features::agents::TurnAgents;
-use crate::features::plan::PlanNote;
+use crate::features::plan::{self, PlanNote};
 use crate::features::{commands, context, usage};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
@@ -344,6 +344,9 @@ impl Turn {
             DriverEvent::Commands(line) => {
                 commands::record(&self.app, self.project_id, self.chat_root, &line);
             }
+            DriverEvent::Plan(steps) => {
+                plan::replace(&self.app, self.project_id, self.node.id, steps);
+            }
             DriverEvent::Limits(windows) => {
                 usage::record(&self.app, self.setup.cli.account, windows);
             }
@@ -434,7 +437,7 @@ impl Turn {
         let agent = (self.agents).on_spawn_tool_result(&tool.id, tool.is_error, now_ms());
         self.agents.publish(&self.app, agent);
         if let Some(t) = task_tool {
-            crate::features::plan::on_result(&self.app, self.project_id, id, &t);
+            plan::on_result(&self.app, self.project_id, id, &t);
         }
     }
 
@@ -465,6 +468,8 @@ impl Turn {
             tool_name: a.tool,
             kind: a.kind,
             input: a.input,
+            files: a.files,
+            details: a.details,
             description: a.description,
             decision_reason: a.reason,
             allow: a.allow,
@@ -866,6 +871,8 @@ mod tests {
             tool: "Bash".into(),
             kind: ToolKind::Command,
             input: serde_json::json!({"command": "ls"}),
+            files: vec![],
+            details: vec![],
             description: None,
             reason: None,
             allow: Allow::Always,
@@ -890,6 +897,8 @@ mod tests {
             tool: "Bash".into(),
             kind: ToolKind::Command,
             input: serde_json::json!({"command": "pwd"}),
+            files: vec![],
+            details: vec![],
             description: None,
             reason: None,
             allow: Allow::Always,
@@ -953,6 +962,8 @@ mod tests {
             tool: "Bash".into(),
             kind: ToolKind::Command,
             input: serde_json::json!({"command": "ls"}),
+            files: vec![],
+            details: vec![],
             description: None,
             reason: None,
             allow: Allow::Always,
