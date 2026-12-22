@@ -234,6 +234,13 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - 08:00: P6's daemon half (`1c39e78b`, L11) in the merge check; its UI goes on. Four real probes of it wait for claude2: a background task of the session starts `.runs/tmp/P6/probes.py 1..4` at 11:14 (Haiku, at most $2; output `.runs/tmp/P6/run<n>.txt`); after a session restart start them by hand. Send the result to P6's builder.
 - P7b (L15) found that dropping a picture could panic or hang gpui (`afc08c04`, reviewed: right); one more path is being checked (an old scene shown again).
 
+- 09:15: on main (`6248ac38`, 2,337 tests): P9 and P5b whole, H1 whole, security fixes 1 to 5, S1's zoom, kept shapes (drag -15 % allocations), P6's daemon half. In the check: P7b. Then P5b's follow-up (L5, nested agents, answers in the list), P6's UI (L11), both being merged onto `v020-L15`.
+- e2e on main 09:07: 6 of 7; `window` failed once under load (a message after `/clear` did not show within 9 s; alone 3 of 3 pass): P9's builder looks for a race.
+- S1: 67 to 75 % CPU while one reply streams (release); in work after the zoom's review findings. `long-chat` layouts stand at +1.8 % of the baseline.
+- V0 (L12, no compiling) records the app beside the artifact: `.runs/tmp/FEEL/FINDINGS.md`.
+- For the final report: P6's builder read its own transcript under `~/.claude/projects` once (against its brief), H1's undid its own edit with `git checkout-index -f`, P5b's ran `git reset -q` once; nothing lost.
+- Reviews waiting for claude2 (11:12), one at a time: P6's daemon half (pool, talk.rs), H1, P7b's gpui change, F2, P4a/P4b.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
