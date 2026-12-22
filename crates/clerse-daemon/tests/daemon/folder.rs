@@ -191,15 +191,19 @@ async fn a_look_at_the_context_uses_the_folders_settings_only_after_a_yes() {
             }
             claude => drop(say(&mut c, pid, claude).await),
         }
-        // A question from before the answer may still run: the second one from now is after it.
+        // This CLI never says it. That is remembered, so it is forgotten here for the next look.
+        let mut failed = json!({"scope": format!("node:{reply}"), "key": "context_failed"});
+        failed["value"] = Value::Null;
+        c.call("settings.set", failed.clone()).await;
         let before = processes(&env).len();
         let since = std::time::Instant::now();
-        while processes(&env).len() < before + 2 {
+        while c.call("settings.get", failed.clone()).await.is_null() {
             c.call("context.refresh", json!({"node_id": reply})).await;
             assert!(since.elapsed().as_secs() < 8, "{}", env.log());
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
-        let argv = &processes(&env)[before + 1];
+        assert_eq!(processes(&env).len(), before + 1);
+        let argv = &processes(&env)[before];
         assert!(argv.contains("--resume ") && argv.contains("--no-session-persistence"));
         // Of two the CLI would take one: the switch is the only one.
         let given: Vec<_> = argv.split("--settings ").skip(1).collect();

@@ -36,8 +36,12 @@ const BY_RESUME: &str = "context_by_resume";
 const MAX_STORED_BYTES: usize = 256 * 1024;
 
 pub const SETTING_KEY: &str = "context_usage";
-/// In the stored value: see [`resumed_as`].
+/// In the stored value: see [`resumed_as`]. Not there: the chat's own process has said it.
 const RESUMED: &str = "resumed";
+/// Beside it: when a process started for the question gave no answer (unix ms).
+const FAILED_KEY: &str = "context_failed";
+/// How long no other process is started for that reply then.
+const TRY_AGAIN_MS: i64 = 60 * 60_000;
 
 pub fn setting_scope(node_id: NodeId) -> String {
     format!("node:{node_id}")
@@ -227,14 +231,26 @@ async fn ask(app: &Arc<App>, node: &Node) -> Option<(ContextNow, Option<Value>)>
     let (setup, origin) = resumed(app, node)
         .inspect_err(|e| eprintln!("clerse-daemon: node {}: {}", node.id, e.message))
         .ok()??;
-    // Without a process nothing changes what fills the window: one answer holds.
+    // Without a process nothing changes what fills the window: one answer holds, first of all that
+    // of the chat's own process, which has all that the chat has.
     let resumed = resumed_as(&setup, &origin);
-    let stored = app.store.get_setting(&setting_scope(node.id), SETTING_KEY);
-    if stored.ok().flatten().is_some_and(|s| s[RESUMED] == resumed) {
+    let scope = setting_scope(node.id);
+    let known = |key| app.store.get_setting(&scope, key).ok().flatten();
+    let number = known(SETTING_KEY).filter(|s| normalise(s, node.id).is_some());
+    if number.is_some_and(|s| s[RESUMED].is_null() || s[RESUMED] == resumed) {
+        return None;
+    }
+    let failed = known(FAILED_KEY).and_then(|at| at.as_i64());
+    if failed.is_some_and(|at| (0..TRY_AGAIN_MS).contains(&(now_ms() - at))) {
         return None;
     }
     let asked = drivers::ask_once(app, &setup, &origin, Question::Context);
-    Some((timeout(START_LIMIT, asked).await.ok()??, Some(resumed)))
+    let Some(now) = timeout(START_LIMIT, asked).await.ok().flatten() else {
+        let kept = (app.store).set_setting(&scope, FAILED_KEY, &now_ms().into());
+        kept.unwrap_or_else(|e| eprintln!("clerse-daemon: node {}: {e}", node.id));
+        return None;
+    };
+    Some((now, Some(resumed)))
 }
 
 /// What the answer of a process started for the question holds for: this account and model, and the
