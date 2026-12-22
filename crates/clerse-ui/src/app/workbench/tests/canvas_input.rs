@@ -1,4 +1,5 @@
 use super::*;
+use gpui::ScrollHandle;
 
 #[gpui::test]
 fn the_rail_logo_opens_the_menu_like_tab(cx: &mut TestAppContext) {
@@ -1234,11 +1235,14 @@ fn a_scope_inside_the_zoom_keeps_its_glyph_pictures(cx: &mut TestAppContext) {
     assert_eq!(glyphs(cx), first);
 }
 
-/// Heights taken at 20% are not a fifth of those at 100%: borders are 1 px at both. Once the zoom
-/// is back and rests, scrolling up to where a long reply was out of view moves what shows by the
-/// step and no more; and coming to rest does not lay the whole of it out.
-#[gpui::test]
-fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
+/// A chat with two long replies in a big window at 100%, the view in the middle of the second.
+fn in_a_long_reply(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Workbench>,
+    Entity<ThreadWindow>,
+    &mut VisualTestContext,
+) {
     let text: String = (0..60)
         .map(|i| match i % 6 {
             2 => "| a | b |\n|---|---|\n".to_string() + &"| 1 | 2 |\n".repeat(10) + "\n",
@@ -1259,28 +1263,55 @@ fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
         }
         l.dirty = true;
     });
-    let to = |cx: &mut VisualTestContext, zoom: f32| {
-        wb.update(cx, |t, cx| t.set_zoom(zoom, point(800., 500.), cx));
-        cx.run_until_parked();
-    };
-    let rest = |cx: &mut VisualTestContext| {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(500));
-        cx.run_until_parked();
-    };
-    to(cx, 1.);
-    rest(cx);
+    zoom_to(&wb, cx, 1.);
+    zoom_rests(cx);
     let win = wb.read_with(cx, |t, _| t.windows[&1].clone());
-    let scroll = win.read_with(cx, |w, _| w.scroll.clone());
-    let tall = scroll.max_offset().height;
-    assert!(tall > px(3000.), "{tall:?}");
-    // The view in the middle of the second reply.
     win.update(cx, |w, cx| {
+        let tall = w.scroll.max_offset().height;
+        assert!(tall > px(3000.), "{tall:?}");
         w.follow_tail = false;
-        scroll.set_offset(point(px(0.), tall * -0.8));
+        w.scroll.set_offset(point(px(0.), tall * -0.8));
         cx.notify();
     });
     cx.run_until_parked();
+    (wb, win, cx)
+}
+
+fn zoom_to(wb: &Entity<Workbench>, cx: &mut VisualTestContext, zoom: f32) {
+    wb.update(cx, |t, cx| t.set_zoom(zoom, point(800., 500.), cx));
+    cx.run_until_parked();
+}
+
+fn zoom_rests(cx: &mut VisualTestContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+}
+
+/// Where the boxes in the list begin (cells of its tables, rules), in device px (half a px);
+/// without the scrollbar at its right edge.
+fn boxes_in(scroll: &ScrollHandle, cx: &mut VisualTestContext) -> Vec<(f32, f32)> {
+    let b = scroll.bounds();
+    (cx.scene().iter())
+        .filter(|p| p.contains(" quad "))
+        .map(|p| {
+            let mut n = p.split(' ').map(|n| n.parse::<f32>().unwrap());
+            (n.next().unwrap(), n.next().unwrap())
+        })
+        .filter(|(x, y)| b.contains(&point(px(x / 2. + 40.), px(y / 2.))))
+        .collect()
+}
+
+/// Heights taken at 20% are not a fifth of those at 100%: borders are 1 px at both. Once the zoom
+/// is back and rests, scrolling up to where a long reply was out of view moves what shows by the
+/// step and no more; and coming to rest does not lay the whole of it out.
+#[gpui::test]
+fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
+    let (wb, win, cx) = in_a_long_reply(cx);
+    let to = |cx: &mut VisualTestContext, zoom: f32| zoom_to(&wb, cx, zoom);
+    let rest = zoom_rests;
+    let scroll = win.read_with(cx, |w, _| w.scroll.clone());
+    let tall = scroll.max_offset().height;
 
     // Few steps, as a glide on a slow machine: most of it is last laid out at 20%.
     for zoom in [0.6, 0.2, 0.6, 1.] {
@@ -1292,19 +1323,7 @@ fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
     let resting = layouts(cx) - moving;
     assert!(resting < 1800, "{resting} layouts to come to rest");
 
-    // Where the boxes in the list begin (cells of its tables, rules), in device px (half a px);
-    // without the scrollbar at its right edge.
-    let boxes = |cx: &mut VisualTestContext| -> Vec<(f32, f32)> {
-        let b = scroll.bounds();
-        (cx.scene().iter())
-            .filter(|p| p.contains(" quad "))
-            .map(|p| {
-                let mut n = p.split(' ').map(|n| n.parse::<f32>().unwrap());
-                (n.next().unwrap(), n.next().unwrap())
-            })
-            .filter(|(x, y)| b.contains(&point(px(x / 2. + 40.), px(y / 2.))))
-            .collect()
-    };
+    let boxes = |cx: &mut VisualTestContext| boxes_in(&scroll, cx);
     let mut before = boxes(cx);
     for step in 0..24 {
         let at = scroll.offset();
@@ -1341,4 +1360,41 @@ fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
     to(cx, 0.5);
     rest(cx);
     assert!(scroll.max_offset().height < tall);
+}
+
+/// After a zoom, the scrollbar's thumb dragged far up lands among blocks that were last laid out at
+/// 20%: they show at once, and stay where they are when the thumb is let go and all is at rest.
+#[gpui::test]
+fn after_a_zoom_the_scrollbar_jumps_far_up_and_stays(cx: &mut TestAppContext) {
+    let (wb, win, cx) = in_a_long_reply(cx);
+    let scroll = win.read_with(cx, |w, _| w.scroll.clone());
+    for zoom in [0.6, 0.2, 0.6, 1.] {
+        zoom_to(&wb, cx, zoom);
+    }
+    zoom_rests(cx);
+    let from = scroll.offset().y;
+
+    let none = Modifiers::default();
+    let thumb = cx.debug_bounds("cwsb-v-1-thumb").expect("thumb").center();
+    let up = thumb - point(px(0.), scroll.bounds().size.height * 0.5);
+    cx.simulate_mouse_move(thumb, None, none);
+    cx.simulate_mouse_down(thumb, MouseButton::Left, none);
+    cx.simulate_mouse_move(up, MouseButton::Left, none);
+    cx.run_until_parked();
+    let jumped = scroll.offset().y - from;
+    assert!(jumped > px(2000.), "{jumped:?}");
+    let landed = boxes_in(&scroll, cx);
+    assert!(landed.len() > 5, "something shows there: {landed:?}");
+
+    cx.simulate_mouse_up(up, MouseButton::Left, none);
+    zoom_rests(cx);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let rested = boxes_in(&scroll, cx);
+    for (x, y) in landed {
+        assert!(
+            (rested.iter()).any(|b| b.0 == x && (b.1 - y).abs() <= 2.),
+            "the box at {x} {y} moved: {rested:?}"
+        );
+    }
 }
