@@ -888,7 +888,7 @@ pub fn failed_retry(size: f32) -> Div {
 }
 
 /// The line above the first message that another account answers ("now on Codex"): thin and quiet,
-/// nothing to click.
+/// nothing to click. Words too long for the window go on below: how much was left out stands last.
 pub fn account_line(k: f32, words: impl Into<SharedString>) -> Div {
     let rule = || {
         div()
@@ -907,7 +907,9 @@ pub fn account_line(k: f32, words: impl Into<SharedString>) -> Div {
         .child(
             text(TYPE_LABEL * k, TEXT_HINT)
                 .min_w_0()
-                .truncate()
+                .whitespace_normal()
+                .text_center()
+                .debug_selector(|| "account-line-words".into())
                 .child(words.into()),
         )
         .child(rule())
