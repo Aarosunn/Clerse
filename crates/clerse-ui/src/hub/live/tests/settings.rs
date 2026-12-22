@@ -1044,8 +1044,11 @@ fn an_account_is_added_with_a_name_and_a_folder_and_a_refusal_keeps_the_text() {
     }));
     assert_eq!(key(&mut st, &l, "enter"), sent);
     assert_eq!(key(&mut st, &l, "enter"), None, "sent once");
+    let Some(Action::Send(call)) = &sent else {
+        unreachable!()
+    };
 
-    assert!(account_answered(&mut st, Some("already used".into())));
+    assert!(account_answered(&mut st, call, Some("already used".into())));
     let form = add_account_row(&l, &st).form.expect("open");
     let shown = AccountForm {
         name: "Spare".into(),
@@ -1059,7 +1062,7 @@ fn an_account_is_added_with_a_name_and_a_folder_and_a_refusal_keeps_the_text() {
     assert_eq!(add_account_row(&l, &st).form.expect("open").refused, None);
     type_in(&mut st, &l, "3");
     assert_eq!(key(&mut st, &l, "enter"), sent);
-    assert!(account_answered(&mut st, None));
+    assert!(account_answered(&mut st, call, None));
     assert_eq!(add_account_row(&l, &st).form, None);
     assert_eq!(st.editing, Editing::None);
     assert_eq!(usage_page(&l, &st).len(), 2);
@@ -1070,10 +1073,12 @@ fn an_account_is_added_with_a_name_and_a_folder_and_a_refusal_keeps_the_text() {
     key(&mut st, &l, "enter");
     click(&mut st, &l, Click::AccountField(AccountField::Folder));
     type_in(&mut st, &l, "x");
-    assert!(key(&mut st, &l, "enter").is_some());
+    let Some(Action::Send(call)) = key(&mut st, &l, "enter") else {
+        panic!("sent");
+    };
     key(&mut st, &l, "escape");
     assert_eq!(add_account_row(&l, &st).form, None);
-    assert!(!account_answered(&mut st, Some("no".into())));
+    assert!(!account_answered(&mut st, &call, Some("no".into())));
     // A click outside the sheet closes the open form first.
     click(&mut st, &l, Click::AddAccount);
     click(&mut st, &l, Click::Dismiss);
@@ -1315,23 +1320,29 @@ fn a_folders_answer_is_a_row_and_a_click_turns_it_round() {
     assert_eq!(click(&mut st, &l, Click::Folder(1)), None);
 }
 
-/// REV4: fails until the answer is matched with what the form sent. The first form is closed before
-/// its answer; the second one was sent and waits for its own.
+/// The first form is closed before its answer; the second one was sent and waits for its own, also
+/// when something was typed in it since.
 #[test]
 fn the_answer_to_a_closed_form_does_not_count_for_the_next_one() {
     let l = two_accounts();
     let mut st = opened(Section::Usage);
-    let send = |st: &mut MenuState, name: &str| {
+    let send = |st: &mut MenuState, name: &str| -> Call {
         click(st, &l, Click::AddAccount);
         type_in(st, &l, name);
         key(st, &l, "enter");
         type_in(st, &l, &format!("/home/me/{name}"));
-        assert!(key(st, &l, "enter").is_some());
+        match key(st, &l, "enter") {
+            Some(Action::Send(call)) => call,
+            other => panic!("{other:?}"),
+        }
     };
-    send(&mut st, "First");
+    let first = send(&mut st, "First");
     key(&mut st, &l, "escape");
-    send(&mut st, "Second");
-    account_answered(&mut st, None); // the first was added
+    let second = send(&mut st, "Second");
+    assert!(!account_answered(&mut st, &first, None)); // the first was added
     let form = add_account_row(&l, &st).form.expect("still waits");
     assert_eq!(form.name, "Second");
+    type_in(&mut st, &l, "x");
+    assert!(account_answered(&mut st, &second, None));
+    assert_eq!(add_account_row(&l, &st).form, None);
 }

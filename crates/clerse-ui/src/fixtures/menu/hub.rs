@@ -193,7 +193,13 @@ pub fn load(name: &str) -> Option<MenuScene> {
             }
             live::key(&mut st, &l, "enter");
             let why = "account Claude 2 already uses /home/me/.claude-2";
-            live::account_answered(&mut st, Some(why.into()));
+            let sent = Call::AccountAdd {
+                driver: Driver::Claude,
+                name: "Spare".into(),
+                bin: None,
+                config_dir: Some("/home/me/.claude-2".into()),
+            };
+            live::account_answered(&mut st, &sent, Some(why.into()));
         }
         "hub-settings-rename-account" => {
             live::open_settings(&mut st, Some(crate::hub::model::Section::Usage));

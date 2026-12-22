@@ -156,7 +156,7 @@ pub enum SheetZone {
 
 /// The settings sheet's own state. The section stays when the sheet closes: the top bar's button
 /// reopens it there.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct SheetState {
     pub section: Section,
     pub zone: SheetZone,
@@ -178,12 +178,12 @@ pub struct SheetState {
 }
 
 /// The account being added (Settings > Usage).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct NewAccount {
     name: String,
     folder: String,
-    /// The daemon has it and has not answered.
-    sent: bool,
+    /// The daemon has this and has not answered. (The fields can have changed since.)
+    sent: Option<Call>,
     /// Why the daemon did not add it, until the next change.
     refused: Option<String>,
 }
@@ -482,28 +482,28 @@ pub(super) fn open_new_account(st: &mut MenuState, live: &Live, field: AccountFi
 /// Enter in the folder's field: ask the daemon for the account. It checks both fields; a second
 /// Enter before its answer sends nothing.
 pub(super) fn add_account(st: &mut MenuState) -> Option<Action> {
-    let new = st.sheet.adding.as_mut()?;
-    if std::mem::replace(&mut new.sent, true) {
-        return None;
-    }
+    let new = st.sheet.adding.as_mut().filter(|n| n.sent.is_none())?;
     new.refused = None;
     let folder = new.folder.trim();
-    Some(Action::Send(Call::AccountAdd {
+    let call = Call::AccountAdd {
         driver: Driver::Claude,
         name: new.name.trim().to_string(),
         bin: None,
         config_dir: (!folder.is_empty()).then(|| folder.to_string()),
-    }))
+    };
+    new.sent = Some(call.clone());
+    Some(Action::Send(call))
 }
 
-/// The daemon's answer to the account the form sent. Added: the form closes (the block comes with
-/// `accounts_updated`). Refused: it says why and keeps what was typed. False: the form that sent
+/// The daemon's answer to `call`, the account a form sent. Added: the form closes (the block comes
+/// with `accounts_updated`). Refused: it says why and keeps what was typed. False: the form that sent
 /// it is closed, so the reason is not shown here.
-pub fn account_answered(st: &mut MenuState, refused: Option<String>) -> bool {
-    let Some(new) = st.sheet.adding.as_mut().filter(|n| n.sent) else {
+pub fn account_answered(st: &mut MenuState, call: &Call, refused: Option<String>) -> bool {
+    let sent_it = |n: &&mut NewAccount| n.sent.as_ref() == Some(call);
+    let Some(new) = st.sheet.adding.as_mut().filter(sent_it) else {
         return false;
     };
-    new.sent = false;
+    new.sent = None;
     if refused.is_some() {
         new.refused = refused;
         return true;
