@@ -150,6 +150,9 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   The session's own window stood at 41% (renews 05:20) and rose about 0.7% a minute: **the windows are the second limit beside the compile slots**. Until
   05:20 start nothing that no other row waits for; first F1, F5, L4 + L7, P4a, DA, DB. After 06:12 big writing jobs go to claude2, xhigh reviews one at a time.
 
+- 01:40: DA's nine review fixes (`20d90fbd`) go to main with DB's parts 1 and 2 (merge both into L11, one gate). DA merges D3a's `59d4ce37` (`drivers/rpc`)
+  into L10 and ports the fixes; D3a (L2, claude2) merges main afterwards (`.runs/tmp/D3a/NEWS.md`: tell it so when it is resumed).
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
