@@ -453,7 +453,10 @@ fn fits_section(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) {
         (
             t.target_camera(),
             camera::cam_fit(
-                camera::chat_fit_box(s.tiled.as_ref().and_then(|t| t.alone).unwrap_or(s.rect)),
+                camera::chat_fit_box(
+                    (s.tiled.as_ref().and_then(|t| t.alone))
+                        .map_or(s.rect, crate::canvas::section::fitted_alone),
+                ),
                 vp,
             ),
         )

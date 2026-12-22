@@ -888,7 +888,10 @@ fn the_only_chat_closed_and_reopened_stores_no_place_and_is_shown(cx: &mut TestA
         let vp = t.last_canvas.unwrap();
         (
             t.target_camera(),
-            camera::cam_fit(camera::chat_fit_box(chat), vp),
+            camera::cam_fit(
+                camera::chat_fit_box(crate::canvas::section::fitted_alone(chat)),
+                vp,
+            ),
         )
     });
     let ((x, y), zoom) = want;

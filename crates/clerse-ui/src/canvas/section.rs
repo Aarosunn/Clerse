@@ -788,6 +788,10 @@ impl Drawn {
         footprint(&self.layout)
     }
 
+    pub fn fitted(&self) -> Rect {
+        fitted(&self.layout)
+    }
+
     /// It has the tiles `other` has, whatever their order. A stack of Views windows is one tile,
     /// whichever of its tabs shows.
     pub fn same_tiles(&self, other: &Drawn) -> bool {
@@ -812,7 +816,7 @@ impl Drawn {
 pub fn refitted(was: &[Drawn], now: &Drawn) -> Option<Rect> {
     let before = was.iter().find(|w| w.layout.root == now.layout.root)?;
     let wider = before.layout.w != now.layout.w;
-    (wider && !before.same_tiles(now)).then(|| now.footprint())
+    (wider && !before.same_tiles(now)).then(|| now.fitted())
 }
 
 /// The box of the selected chat's section `now` when the chats on the canvas changed (one was
@@ -838,7 +842,7 @@ pub fn chats_changed(
     let closed = left.is_some_and(|r| before.contains(&r) && !after.contains(&r));
     let opened = !before.contains(&now.layout.root);
     let reopened = !was.is_empty() && was_closed.contains(&now.layout.root);
-    ((!before.is_empty() && (closed || opened)) || reopened).then(|| now.footprint())
+    ((!before.is_empty() && (closed || opened)) || reopened).then(|| now.fitted())
 }
 
 /// Where a newly made chat's section `new` goes: its chat stands [`layout::next_top`] under the
@@ -866,11 +870,27 @@ pub fn alone(s: &SectionLayout) -> bool {
 }
 
 /// What a section takes on the canvas: its box, or the window of a chat [`alone`]. Pushes keep
-/// their distance from it and the camera fits it (UX page `C.rects`, `C.bbox`).
+/// their distance from it (UX page `C.rects`).
 pub fn footprint(s: &SectionLayout) -> Rect {
     match alone(s) {
         true => areas(s).0.into(),
         false => boxed(s),
+    }
+}
+
+/// What the camera fits: a section's box, for a chat [`alone`] the one it has once tiled.
+pub fn fitted(s: &SectionLayout) -> Rect {
+    boxed(s)
+}
+
+/// [`fitted`] of a chat [`alone`] whose window is `chat`.
+pub fn fitted_alone(chat: Rect) -> Rect {
+    let (m, top) = (PAD as f32, HEAD as f32);
+    Rect {
+        x: chat.x - m,
+        y: chat.y - top,
+        w: chat.w + 2. * m,
+        h: chat.h + top + m,
     }
 }
 

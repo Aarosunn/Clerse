@@ -670,11 +670,11 @@ fn a_chat_made_or_closed_is_shown_at_the_held_zoom_but_opening_a_canvas_is_not()
     // Made or reopened.
     assert_eq!(
         chats_changed(&one, &both, &b, &none, None),
-        Some(b.footprint())
+        Some(b.fitted())
     );
     // The selected one closed: the chat now selected is shown. Another one: nothing moves.
     let left = |root| chats_changed(&both, &one, &a, &none, root);
-    assert_eq!(left(Some(10)), Some(a.footprint()));
+    assert_eq!(left(Some(10)), Some(a.fitted()));
     assert_eq!(left(None), None);
     assert_eq!(chats_changed(&both, &both, &a, &none, None), None);
     // The canvas being opened, or the empty project's first chat.
@@ -705,7 +705,7 @@ fn the_only_chat_reopened_from_the_new_chat_window_is_shown() {
             &closed,
             None
         ),
-        Some(a.footprint())
+        Some(a.fitted())
     );
     // The canvas being opened with that chat closed before: its saved camera stays.
     assert_eq!(
