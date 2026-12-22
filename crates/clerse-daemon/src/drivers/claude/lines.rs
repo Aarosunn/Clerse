@@ -82,6 +82,16 @@ fn control_response(response: Value) -> Line {
     Line::new(&json!({"type": "control_response", "response": response}))
 }
 
+/// Ends the running turn, whose `result` then says `terminal_reason: "aborted_…"`; the process takes
+/// the next message (recorded: `interrupt_text.ndjson`, `interrupt_tool.ndjson`). `n`: how often
+/// this process was told.
+pub(crate) fn interrupt_line(n: u64) -> Line {
+    Line::new(
+        &json!({"type": "control_request", "request_id": format!("clerse-stop-{n}"),
+        "request": {"subtype": "interrupt"}}),
+    )
+}
+
 /// `n`: how often this process was asked. A late answer must not pass for the next turn's.
 pub(crate) fn context_request_id(n: u64) -> String {
     format!("clerse-ctx-{n}")

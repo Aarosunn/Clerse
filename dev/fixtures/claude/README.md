@@ -89,6 +89,19 @@ lines are kept as they are. Rules:
 
 Cost is the CLI's own `total_cost_usd` (cumulative per session) from the file's `result` lines.
 
+### CLI 2.1.354 (2026-12-22, Haiku)
+
+Recorded by the v0.2.0 run's own probe, not by the recorder above: `claude` in stream-json mode,
+`--permission-mode default` as its init says, one process per file, `interrupt` written to its stdin
+while it worked. Its log had both directions with times and `<redacted>` for some values; these files
+are the lines received, unchanged but for `sanitize`. `interrupt_text` ends after the second turn;
+the probe went on with mode and model changes.
+
+| fixture | cost | shows |
+|---|---|---|
+| `interrupt_text` | 0.006334 (0.005548 the stopped turn) | interrupted while it counted; asked in the next turn for the last number it wrote, it knows |
+| `interrupt_tool` | 0.003880 (0.003115 the stopped turn) | interrupted in a foreground `sleep 47`: the tool fails, the process of the tool is gone, the next turn works |
+
 ### CLI 2.1.339 (batch B4, 2026-12-08, Haiku unless named)
 
 | fixture | route and flags | cost | shows |

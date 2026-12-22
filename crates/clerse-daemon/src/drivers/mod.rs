@@ -9,6 +9,7 @@ use clerse_protocol::{AttachmentInput, Capabilities, Driver, EndReason, Model, P
 use event::{AskId, DriverEvent};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub mod claude;
 pub mod codex;
@@ -50,6 +51,8 @@ pub(crate) trait Session {
     fn answer(&mut self, verdict: Verdict);
     /// Answers an ask with no, without asking the user: `why` goes to the CLI.
     fn refuse(&mut self, ask: AskId, why: &str);
+    /// Asks the CLI to end the running turn and to keep the conversation.
+    fn interrupt(&mut self) -> Stop;
     /// Ends the conversation now, with everything it started. [`Self::next`] then says `Gone`.
     fn kill(&mut self);
     /// May an idle session whose last turn ran as `was` run one as `wanted`? Each driver knows what
@@ -57,6 +60,15 @@ pub(crate) trait Session {
     fn fits(was: &Setup, wanted: &Setup) -> bool;
     /// Sessions in one process have the same.
     fn pid(&self) -> Option<u32>;
+}
+
+/// What came of [`Session::interrupt`].
+pub(crate) enum Stop {
+    /// The CLI knows: read on until the turn's end, which is [`event::End::Interrupted`] unless it had
+    /// ended anyway. A CLI that takes longer than this is killed.
+    Asked(Duration),
+    /// It cannot be asked now.
+    MustKill,
 }
 
 /// What a turn runs with.
@@ -181,6 +193,10 @@ impl AnySession {
 
     pub(crate) fn refuse(&mut self, ask: AskId, why: &str) {
         each!(self, s => s.refuse(ask, why));
+    }
+
+    pub(crate) fn interrupt(&mut self) -> Stop {
+        each!(self, s => s.interrupt())
     }
 
     pub(crate) fn kill(&mut self) {

@@ -122,6 +122,8 @@ pub(crate) struct TurnEnd {
 #[derive(Debug, PartialEq)]
 pub(crate) enum End {
     Completed,
+    /// By `Session::interrupt`: what was said and done until then has been told.
+    Interrupted,
     Failed {
         reason: EndReason,
         api_status: Option<u16>,

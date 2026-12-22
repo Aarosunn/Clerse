@@ -700,6 +700,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
                 DriverEvent::Context(_) => "context",
                 DriverEvent::TurnEnd(t) => match t.end {
                     End::Completed => "completed",
+                    End::Interrupted => "stopped",
                     End::Failed { .. } => "error",
                     End::SessionGone => "gone",
                 },
@@ -716,7 +717,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
 
 /// Every recording, with what it has to say. The right side was read off the recordings, not
 /// printed by the code under test.
-const TOLD: [(&str, &str); 30] = [
+const TOLD: [(&str, &str); 32] = [
     ("allow", "opened model Bash done start text end completed"),
     ("api_error", "opened model error"),
     ("aside_A", "opened model start text end completed"),
@@ -745,6 +746,14 @@ const TOLD: [(&str, &str); 30] = [
     ("fork_at", "opened model start text end completed"),
     ("gone", "gone"),
     ("gone_uuid", "gone"),
+    (
+        "interrupt_text",
+        "opened model start text end stopped opened model start text end completed",
+    ),
+    (
+        "interrupt_tool",
+        "opened model Bash failed stopped opened model start text end completed",
+    ),
     (
         "mode_auto",
         "opened model Write done Bash done start text end completed",
@@ -1153,4 +1162,55 @@ fn an_ask_is_open_until_it_is_answered_or_its_turn_ends() {
     );
     told(&mut t, fixture("resume")); // its turn ends
     assert!(t.close_ask(second.id).is_none(), "too late");
+}
+
+#[test]
+fn a_stopped_turn_has_its_own_cost_and_the_session_remembers_it() {
+    for (name, cost) in [("interrupt_text", 0.005548), ("interrupt_tool", 0.00311497)] {
+        let evs = told_all(name);
+        let ends = turn_ends(&evs);
+        assert_eq!(ends[0].end, End::Interrupted, "{name}");
+        assert_eq!(ends[0].cost_turn, Some(cost), "{name}");
+        assert!(!ends[0].context_follows, "{name}");
+        assert_eq!(ends[1].end, End::Completed, "{name}");
+        assert_eq!(ends[0].session_id, ends[1].session_id, "{name}");
+    }
+    // It was counting when it was stopped, and was then asked for the last number it wrote.
+    let evs = told_all("interrupt_text");
+    let cut = evs
+        .iter()
+        .position(|e| matches!(e, DriverEvent::TurnEnd(_)));
+    let said: String = evs[..cut.unwrap()]
+        .iter()
+        .filter_map(|e| match e {
+            DriverEvent::Text(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said.lines().last(), Some(turn_ends(&evs)[1].text.trim()));
+}
+
+#[test]
+fn a_turn_is_interrupted_only_while_it_works() {
+    let mut t = chat();
+    assert!(!t.can_interrupt(), "no turn");
+    t.begin();
+    assert!(!t.can_interrupt(), "the CLI has not begun with it");
+    let mut asked = None;
+    for ev in fixture("deny") {
+        let ends = matches!(ev, CliEvent::Result { .. });
+        for ev in told(&mut t, vec![ev]).events {
+            match ev {
+                DriverEvent::Opened { .. } => assert!(t.can_interrupt()),
+                DriverEvent::Ask(a) => asked = Some(a.id),
+                _ => {}
+            }
+        }
+        if let Some(id) = asked.take() {
+            assert!(!t.can_interrupt(), "it waits for an answer");
+            t.close_ask(id);
+            assert!(t.can_interrupt());
+        }
+        assert!(!ends || !t.can_interrupt(), "the turn is over");
+    }
 }

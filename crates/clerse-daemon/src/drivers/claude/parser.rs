@@ -96,6 +96,8 @@ pub(crate) enum CliEvent {
     Result {
         text: String,
         is_error: bool,
+        /// Our `interrupt` ended it (`terminal_reason` `aborted_streaming` or `aborted_tools`).
+        aborted: bool,
         session_id: Option<String>,
         cost_usd: Option<f64>,
         usage: Value,
@@ -452,6 +454,7 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                     .join("; ")
             }),
             is_error: v["is_error"].as_bool().unwrap_or(false),
+            aborted: (v["terminal_reason"].as_str()).is_some_and(|r| r.starts_with("aborted_")),
             session_id: s(&v["session_id"]),
             cost_usd: v["total_cost_usd"].as_f64(),
             turn_cost_usd: turn_cost(&v),
