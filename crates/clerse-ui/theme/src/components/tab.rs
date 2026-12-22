@@ -38,6 +38,7 @@ pub struct FolderTab {
     viewer: bool,
     picked: bool,
     tile: bool,
+    window: bool,
     clay: bool,
     card: bool,
     own: bool,
@@ -57,6 +58,7 @@ pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
         viewer: false,
         picked: false,
         tile: false,
+        window: false,
         clay: false,
         card: false,
         own: false,
@@ -96,6 +98,11 @@ impl FolderTab {
     /// long tail (`shapes::tile_tab_outline`).
     pub fn tile(mut self, on: bool) -> Self {
         self.tile = on;
+        self
+    }
+    /// The high tab of a chat or branch that is no tile (`shapes::window_tab_outline`).
+    pub fn window(mut self, on: bool) -> Self {
+        self.window = on;
         self
     }
     /// The tab of a window of a chat that is not the selected one: clay, no outline.
@@ -138,6 +145,7 @@ impl RenderOnce for FolderTab {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (picked, clay, card, own) = (self.picked, self.clay, self.card, self.own);
         let tile = self.tile || card;
+        let high = self.window;
         let (selected, plain, two_sided, waiting, viewer, h) = (
             self.selected,
             self.plain,
@@ -194,9 +202,18 @@ impl RenderOnce for FolderTab {
                         shapes::paint_curves(window, bounds, &o, k, style.fill, line);
                         return;
                     }
+                    if high {
+                        let (w, h) = (bounds.size.width / px(k), bounds.size.height / px(k));
+                        let o = shapes::window_tab_outline(w, h, WINDOW_BORDER);
+                        let line = style.outline.map(|c| (1., c));
+                        shapes::paint_curves(window, bounds, &o, k, style.fill, line);
+                        shapes::paint_tab_shade(window, bounds, o.filled(bounds, k), k);
+                        return;
+                    }
                     shapes::paint_tab(window, bounds, &g, &style);
                     if !plain {
-                        shapes::paint_tab_shade(window, bounds, &g, k);
+                        let tab = shapes::tab_fill(bounds, &g).and_then(|o| o.to_path(None));
+                        shapes::paint_tab_shade(window, bounds, tab, k);
                     }
                 },
             )
@@ -293,6 +310,32 @@ pub(super) enum PillSize {
     RowCursor,
 }
 
+/// A dot `d` px wide that `paint`s itself at phase 0..1 of `m`, over and over (0 with motion off).
+/// The window it is in is not rendered for its frames (gpui `live`).
+fn pulsing_dot(
+    d: f32,
+    m: motion::Motion,
+    paint: impl Fn(f32, gpui::Bounds<gpui::Pixels>, &mut Window) + 'static,
+) -> AnyElement {
+    gpui::live(move |at, window, _| {
+        if motion::disabled() {
+            return paint(0., at, window);
+        }
+        let ms = m.ms as f64;
+        paint((super::now_ms() % ms / ms) as f32, at, window);
+        window.request_animation_frame();
+    })
+    .size(u(d))
+    .flex_none()
+    .into_any_element()
+}
+
+/// A round dot over the middle of `at`, `scale` times its size.
+fn round(at: gpui::Bounds<gpui::Pixels>, scale: f32, c: gpui::Hsla, window: &mut Window) {
+    let b = at.dilate(at.size.width * (scale - 1.) / 2.);
+    window.paint_quad(gpui::fill(b, c).corner_radii(b.size.width / 2.));
+}
+
 /// The pill itself: a mark, then `word` in mono.
 pub(super) fn status_pill(pill: Pill, word: &str, size: PillSize) -> Div {
     let big = size == PillSize::Tab;
@@ -330,26 +373,18 @@ pub(super) fn status_pill(pill: Pill, word: &str, size: PillSize) -> Div {
     let dot = move |scale: f32| div().flex_none().size(u(d * scale)).bg(color(mark));
     let mark: AnyElement = match pill {
         // Halfway through a breath the dot is at 35% opacity and 70% size.
-        Pill::Live => motion::pulse(slot, "pill-breath", motion::BREATH, move |slot, t| {
+        Pill::Live => pulsing_dot(d, motion::BREATH, move |t, at, window| {
             let b = motion::breath(t);
-            slot.child(dot(1. - 0.3 * b).rounded_full().opacity(1. - 0.65 * b))
+            round(at, 1. - 0.3 * b, color(mark).opacity(1. - 0.65 * b), window)
         }),
         // On the cursor row's accent the dot does not ping (preview `.cm-tr.cur .cm-pill.ask>i`).
         Pill::Waiting if on_cursor => slot.child(dot(1.).rounded_full()).into_any_element(),
         // A ring grows 5 px out of the dot and fades, done by 70% of the period.
-        Pill::Waiting => motion::pulse(slot, "pill-ping", motion::PING, move |slot, t| {
+        Pill::Waiting => pulsing_dot(d, motion::PING, move |t, at, window| {
             let p = (t / 0.7).min(1.);
-            slot.child(
-                div()
-                    .absolute()
-                    .top(u(-5. * p))
-                    .left(u(-5. * p))
-                    .size(u(d + 10. * p))
-                    .rounded_full()
-                    .bg(color_a(PILL_WAITING_RING_A))
-                    .opacity(1. - p),
-            )
-            .child(dot(1.).rounded_full())
+            let ring = color_a(PILL_WAITING_RING_A).opacity(1. - p);
+            round(at, 1. + 10. * p / d, ring, window);
+            round(at, 1., color(mark), window)
         }),
         Pill::Failed => slot.child(dot(1.).rounded_full()).into_any_element(),
         Pill::Stopped => slot.child(dot(1.).rounded(u(1.5))).into_any_element(),
@@ -400,15 +435,22 @@ pub(super) fn tab_label(
     tab_label_at(selected, tsize, lead, title, meta, pill)
 }
 
-/// A running turn's time so far, after the status on a tab: quiet mono, no pill.
+/// A running turn's time so far, after the status on a tab: mono, on the high tab in a chip of its
+/// own (UX page `.play .ctab span`).
 pub(super) fn tab_time(selected: bool, time: &str) -> Div {
     let (size, c) = if selected {
-        (TYPE_TAB_PILL, TAB_META_ON_ACCENT)
+        (TYPE_TAB_PILL, TAB_TIME_ON_ACCENT)
     } else {
         (TYPE_TAB_PILL_SMALL, TEXT_HINT)
     };
     mono(size, c)
         .flex_none()
+        .when(selected, |d| {
+            d.px(u(8.))
+                .py(u(3.))
+                .rounded(u(6.))
+                .bg(color_a(PILL_DARK_A))
+        })
         .child(SharedString::from(time.to_string()))
 }
 

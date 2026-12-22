@@ -745,10 +745,12 @@ impl WindowFrame {
             .viewer(self.viewer)
             .picked(self.picked)
             .tile(full_tab)
+            .window(!full_tab && !card)
             .clay(self.clay)
             .card(card)
             .own(self.own)
             .pad_left(look.pad_left)
+            .when(!full_tab && !card, |t| t.pad_right(WINDOW_TAB_TAIL))
             .gap(match (self.viewer, big) {
                 (false, true) => 11.,
                 (_, true) => 9.,

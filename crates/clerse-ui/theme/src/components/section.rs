@@ -62,6 +62,7 @@ pub struct SectionFrame {
     size: (f32, f32),
     gutters: Vec<GutterSpec>,
     dim: bool,
+    plain: bool,
     on_down: Option<SectionHandler>,
     field: Option<(NameField, f32)>,
 }
@@ -77,6 +78,7 @@ pub fn section_frame(
         size,
         gutters: vec![],
         dim: false,
+        plain: false,
         on_down: None,
         field: None,
     }
@@ -92,6 +94,13 @@ impl SectionFrame {
     /// clay's ink at medium weight and the box takes a little more fill.
     pub fn dim(mut self, on: bool) -> Self {
         self.dim = on;
+        self
+    }
+
+    /// A chat alone in it: a plain rounded box in fainter colours, the title standing free above it
+    /// (UX page `.psection` without `.spd`). It does not turn brick while something waits.
+    pub fn plain(mut self, on: bool) -> Self {
+        self.plain = on;
         self
     }
 
@@ -228,7 +237,28 @@ impl RenderOnce for SectionFrame {
             },
         )
         .absolute()
-        .size_full();
+        .size_full()
+        .into_any_element();
+        let shape = if self.plain {
+            let (fill, line) = match self.dim {
+                true => (SECTION_ALONE_DIM_A, FRAME),
+                false => (SECTION_ALONE_A, SECTION_ALONE_LINE),
+            };
+            let line = (
+                shapes::hairline(u(SECTION_LINE_WIDTH).to_pixels(window.rem_size())),
+                line,
+            );
+            div()
+                .absolute()
+                .size_full()
+                .rounded(u(SECTION_RADIUS))
+                .bg(color_a(fill))
+                .border(line.0)
+                .border_color(color(line.1))
+                .into_any_element()
+        } else {
+            shape
+        };
         let dot = div()
             .flex_none()
             .size(u(DOT))

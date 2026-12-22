@@ -48,6 +48,20 @@ fn section_demo(r: R) -> Div {
         .child(at((r.0 + r.2 / 2., r.1 + 12., r.2 / 2. - 14., r.3 - 26.)).child(landing_box()))
 }
 
+/// A chat that stands alone in its section: the high tab with title, state and time.
+fn alone_demo(r: R) -> Div {
+    at(r)
+        .child(section_frame("Parser", SectionState::Working, (r.2, r.3)).plain(true))
+        .child(
+            at((28., 50., r.2 - 56., r.3 - 78.)).child(
+                window_frame(true, "Parser")
+                    .pill(Pill::Live)
+                    .meta("writing")
+                    .time("6s"),
+            ),
+        )
+}
+
 /// Three Views windows that share a place: the second shows, the third holds cards of the
 /// selected window.
 fn views_stack_demo() -> impl IntoElement {
@@ -713,6 +727,8 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((1446., 800., 60., 70.)).child(landing_box()))
         .child(at((40., 1180., 260., 16.)).child(caption("Views windows in one place; symbols")))
         .child(at((40., 1206., 400., 110.)).child(views_stack_demo()))
+        .child(at((600., 1150., 300., 16.)).child(caption("section: a chat alone in it")))
+        .child(alone_demo((600., 1206., 410., 126.)))
         .child(at((40., 1336., 400., 16.)).child(caption("agents window: a tab each, in a window's head")))
         .child(at((40., 1362., 640., 100.)).child(tab_row_demo(false)))
         .child(at((700., 1362., 300., 100.)).child(tab_row_demo(true)))
