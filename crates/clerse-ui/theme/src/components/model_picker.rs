@@ -140,12 +140,11 @@ pub fn model_picker(
 
 impl RenderOnce for ModelPicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let wrap = div().relative().flex_none().child(self.anchor);
         let id = ElementId::from("composer-model-menu");
         let open = self.view.is_some();
         let fade = close_fade(&id, open, window, cx);
         if !open && fade.is_none() {
-            return wrap;
+            return self.anchor;
         }
         // What it showed last is what rolls up.
         let last = window.use_keyed_state("composer-model-last", cx, |_, _| None);
@@ -156,7 +155,7 @@ impl RenderOnce for ModelPicker {
             last.clone()
         });
         let Some(view) = view else {
-            return wrap;
+            return self.anchor;
         };
         let on = self.on_hit.filter(|_| open);
         let to = if view.levels_lit() { 1. } else { DIM };
@@ -178,7 +177,11 @@ impl RenderOnce for ModelPicker {
             )
             .with_priority(2),
         );
-        wrap.children(backdrop).child(marker)
+        (div().relative().flex_none())
+            .child(self.anchor)
+            .children(backdrop)
+            .child(marker)
+            .into_any_element()
     }
 }
 
