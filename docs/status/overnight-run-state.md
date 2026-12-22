@@ -201,6 +201,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - Real Codex asks (28 of 40 turns, 24 of 60 processes): allow once, Stop with an open card, always and its removal, an edit outside the folder, the network, all as expected. NOT proven: an ask of a subagent (the model ran the command itself). Script `.runs/tmp/D2/asks.py <daemon> <parts>`.
 - For the owner: "Always allow" for Codex covers any command (or any edit) outside the sandbox in that project, and its button says so. The test log `.runs/tmp/D2/lines.log` held replies with the owner's Codex settings for about a minute; those lines were removed unread.
 
+- 06:06: P9 parts 2 and 3 on main; P5b's engine in the gate (L6); P5c (an agent's whole conversation: daemon, Claude, Codex) started in L4, prompt `V-P5c.l4`; P5b goes on with camera, removal of the old strip, fixtures.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
