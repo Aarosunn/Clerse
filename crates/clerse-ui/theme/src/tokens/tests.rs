@@ -155,6 +155,8 @@ fn no_colour_literals_outside_tokens() {
     ];
     let theme = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let app = theme.parent().unwrap().join("src");
+    // The table and this file, which checks it.
+    let tokens = ["src/tokens.rs", "src/tokens/tests.rs"].map(|f| theme.join(f));
     let mut dirs = vec![theme.join("src"), app.clone()];
     let mut bad = vec![];
     while let Some(d) = dirs.pop() {
@@ -162,9 +164,7 @@ fn no_colour_literals_outside_tokens() {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 dirs.push(path);
-            } else if path.extension().is_some_and(|e| e == "rs")
-                && path != theme.join("src/tokens.rs")
-            {
+            } else if path.extension().is_some_and(|e| e == "rs") && !tokens.contains(&path) {
                 let text = std::fs::read_to_string(&path).unwrap();
                 let in_app = path.starts_with(&app);
                 let known = |line: &str| {
