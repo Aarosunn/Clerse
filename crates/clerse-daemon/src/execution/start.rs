@@ -57,15 +57,7 @@ fn task_list_of(root: NodeId, created_at: i64, epoch: u32) -> String {
 /// The chat a node belongs to, by its first message's first attempt: what the task list, the slash
 /// commands and the subagents go by, all windows of the chat together ([`Node::toward_chat`]).
 pub(crate) fn root_of(app: &App, id: NodeId) -> Result<NodeId, RpcError> {
-    let mut node = (app.store.get_node(id).map_err(internal)?)
-        .ok_or_else(|| not_found(format!("no node {id}")))?;
-    while let Some(up) = node.toward_chat() {
-        let Some(n) = app.store.get_node(up).map_err(internal)? else {
-            break;
-        };
-        node = n;
-    }
-    Ok(node.id)
+    (app.store.chat_head(id).map_err(internal)?).ok_or_else(|| not_found(format!("no node {id}")))
 }
 
 /// `not_found` for a node in a deleted branch: nothing grows there until it is restored.
@@ -446,7 +438,7 @@ fn claim(
             .map(|id| app.store.window_path(id))
             .transpose();
         let path = path.map_err(internal)?.flatten();
-        if path.is_some_and(|p| Some(p.head) == place.head && !p.stands()) {
+        if path.is_some_and(|p| Some(p.head) == place.head && !p.stands) {
             return Err(bad_request(
                 "a retry or an edit replaced that part of the chat: turn.restore it first",
             ));
