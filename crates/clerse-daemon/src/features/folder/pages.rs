@@ -4,10 +4,13 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
+use std::fs::DirEntry;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use super::{Kind, Named, Place, Roots, SERVERS, Unsure, Way, home, rules, script, text, way};
+use super::{
+    Kind, Named, Place, Roots, SERVERS, Steps, Unsure, Way, home, rules, script, text, way,
+};
 
 /// Entries looked at for one folder. More is said on the card, so that nothing hides behind a crowd.
 const MAX_LOOKED_AT: usize = 5000;
@@ -65,11 +68,11 @@ pub(super) struct Shelf {
     pub unseen: Vec<(PathBuf, String)>,
 }
 
-pub(super) fn shelf(folder: &Path, roots: &Roots) -> Shelf {
+pub(super) fn shelf(steps: &Steps, folder: &Path, roots: &Roots) -> Shelf {
     let mut shelf = Shelf::default();
     for up in claude_folders(folder, roots) {
         for of in ["skills", "commands", "agents", WORKFLOWS] {
-            shelf.fill(folder, &up, of);
+            shelf.fill(steps, folder, &up, of);
         }
     }
     shelf
@@ -81,7 +84,7 @@ const OWN_FOLDERS: [&str; 4] = [".agents", ".agent", "_agents", "_agent"];
 /// What Antigravity reads for `folder`: `AGENTS.md`, `GEMINI.md` and all that lies in [`OWN_FOLDERS`];
 /// `.gemini/settings.json` and `.mcp.json` are a guess (ADR 0035). Nothing of the home folder: that is the
 /// user's own, and `.gemini` there holds the login.
-pub(super) fn own_shelf(folder: &Path, roots: &Roots) -> Shelf {
+pub(super) fn own_shelf(steps: &Steps, folder: &Path, roots: &Roots) -> Shelf {
     let mut shelf = Shelf::default();
     let root = roots.top.as_ref();
     let root = root.filter(|root| home().as_ref() != Some(root));
@@ -92,11 +95,11 @@ pub(super) fn own_shelf(folder: &Path, roots: &Roots) -> Shelf {
         let words = ["AGENTS.md", "GEMINI.md"].map(|name| (name, Kind::Words));
         let settings = [(".gemini/settings.json", Kind::Own), (SERVERS, Kind::Own)];
         for (name, kind) in words.into_iter().chain(settings) {
-            let way = way(&up, name.as_ref());
+            let way = way(steps, &up, name.as_ref());
             shelf.own(folder, within, up.join(name), way, kind);
         }
         for name in OWN_FOLDERS {
-            shelf.fill_own(folder, &up, within, name);
+            shelf.fill_own(steps, folder, &up, within, name);
         }
     }
     shelf
@@ -175,13 +178,13 @@ impl Shelf {
     }
 
     /// All that lies in the folder `name` of `up`, level by level.
-    fn fill_own(&mut self, folder: &Path, up: &Path, within: &Path, name: &str) {
+    fn fill_own(&mut self, steps: &Steps, folder: &Path, up: &Path, within: &Path, name: &str) {
         let top = up.join(name);
         let is_inside = |way: &Way| match way {
             Way::To(real, meta) if meta.is_dir() && real.starts_with(within) => Some(real.clone()),
             _ => None,
         };
-        let way_there = way(up, name.as_ref());
+        let way_there = way(steps, up, name.as_ref());
         let Some(real) = is_inside(&way_there) else {
             return self.own(folder, within, top, way_there, Kind::Own);
         };
@@ -190,23 +193,20 @@ impl Shelf {
         let path = top.clone();
         let mut next = VecDeque::from([Dir { path, real }]);
         while let Some(dir) = next.pop_front() {
-            let entries = std::fs::read_dir(&dir.real);
-            let names = entries.and_then(|all| all.map(|e| Ok(e?.file_name())).collect());
-            let mut names: Vec<OsString> = match names {
-                Ok(names) => names,
+            let entries = match list(steps, &dir.real) {
+                Ok(entries) => entries,
                 Err(e) => {
                     self.cannot(dir.path, Unsure::unread(&dir.real, &e));
                     continue;
                 }
             };
-            names.sort();
-            for name in names {
+            for name in entries.iter().map(DirEntry::file_name) {
                 if left == 0 {
                     self.unseen.push((top, TOO_MANY.into()));
                     return;
                 }
                 left -= 1;
-                let (path, way) = (dir.path.join(&name), way(&dir.real, name.as_ref()));
+                let (path, way) = (dir.path.join(&name), way(steps, &dir.real, name.as_ref()));
                 match is_inside(&way) {
                     Some(real) if seen.insert(real.clone()) => next.push_back(Dir { path, real }),
                     Some(_) => {}
@@ -217,10 +217,10 @@ impl Shelf {
     }
 
     /// Level by level, so that what lies deep never keeps out what lies in front.
-    fn fill(&mut self, folder: &Path, up: &Path, of: &str) {
+    fn fill(&mut self, steps: &Steps, folder: &Path, up: &Path, of: &str) {
         let skills = of == "skills";
         let top = Path::new(".claude").join(of);
-        let real = match way(up, &top) {
+        let real = match way(steps, up, &top) {
             Way::To(real, meta) if meta.is_dir() => real,
             Way::To(_, meta) if meta.is_file() => return, // nobody finds a file in it
             Way::Nothing => return,
@@ -234,8 +234,7 @@ impl Shelf {
         let path = top.clone();
         let mut next = VecDeque::from([(Dir { path, real }, None::<Dir>)]);
         while let Some((dir, plugin)) = next.pop_front() {
-            let entries = std::fs::read_dir(&dir.real).and_then(Iterator::collect);
-            let mut entries: Vec<_> = match entries {
+            let entries = match list(steps, &dir.real) {
                 Ok(entries) => entries,
                 Err(e) => {
                     self.cannot(dir.path, Unsure::unread(&dir.real, &e));
@@ -244,14 +243,13 @@ impl Shelf {
             };
             let plugin = plugin.or_else(|| {
                 let is_one = skills
-                    && match way(&dir.real, ".claude-plugin".as_ref()) {
+                    && match way(steps, &dir.real, ".claude-plugin".as_ref()) {
                         Way::Nothing => false,
                         Way::To(_, meta) => meta.is_dir(),
                         Way::Unsure(_) => true, // it is on the card, and with it what it may bring
                     };
                 is_one.then(|| dir.clone())
             });
-            entries.sort_by_key(std::fs::DirEntry::file_name);
             for entry in entries {
                 if left == 0 {
                     self.unseen.push((top, TOO_MANY.into()));
@@ -268,7 +266,7 @@ impl Shelf {
                 if is_other && entry.file_type().is_ok_and(|t| t.is_file()) {
                     continue;
                 }
-                let way = match way(&dir.real, entry.file_name().as_ref()) {
+                let way = match way(steps, &dir.real, entry.file_name().as_ref()) {
                     // Nothing in it can be looked at.
                     Way::Unsure(unsure) if unsure.at == dir.real => {
                         self.cannot(dir.path, unsure);
@@ -309,6 +307,14 @@ impl Shelf {
             }
         }
     }
+}
+
+/// What is in `dir`, by name.
+fn list(steps: &Steps, dir: &Path) -> std::io::Result<Vec<DirEntry>> {
+    let all = std::fs::read_dir(dir)?.take_while(|_| steps.take());
+    let mut all = all.collect::<Result<Vec<_>, _>>()?;
+    all.sort_by_cached_key(DirEntry::file_name);
+    Ok(all)
 }
 
 fn is_page(path: &Path, skills: bool) -> bool {
@@ -534,8 +540,9 @@ fn commands(raw: &str) -> Vec<Range<usize>> {
     let inline = (raw.match_indices("!`"))
         .filter(|(at, _)| is_free(*at))
         .map(|(at, _)| {
-            let line = raw[at..].lines().next().map_or(0, str::len);
-            at..end(at + 2, "`").unwrap_or(at + line)
+            // Only then: a line can be long and hold thousands of them.
+            let line = || at + raw[at..].lines().next().map_or(0, str::len);
+            at..end(at + 2, "`").unwrap_or_else(line)
         });
     let mut all: Vec<_> = blocks.chain(inline).collect();
     all.sort_by_key(|at| at.start);
