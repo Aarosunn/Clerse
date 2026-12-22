@@ -1,7 +1,8 @@
 //! Persistence for `/clear` session epochs and replaced transcripts (ADR 0015).
 
+use super::accounts::driver;
 use super::{DbResult, Store, chat_of};
-use clerse_protocol::{AccountId, Node, NodeId, NodeStatus, Role};
+use clerse_protocol::{AccountId, Driver, Node, NodeId, NodeStatus, Role};
 use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -82,6 +83,8 @@ pub(crate) fn line_epoch(cleared: Option<u32>, head: u32, last: u32) -> u32 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplacedSession {
     pub id: i64,
+    /// Whose session it is.
+    pub driver: Driver,
     /// The settings folder its account had then; `None`: the CLI's default one.
     pub config_dir: Option<String>,
     pub session_id: String,
@@ -352,9 +355,9 @@ impl Store {
     pub fn list_replaced_sessions(&self) -> DbResult<Vec<ReplacedSession>> {
         let db = self.db();
         let mut stmt = db.prepare(
-            "SELECT id, session_id, cwd, replaced_at, config_dir
-             FROM replaced_sessions
-             ORDER BY replaced_at ASC, id ASC",
+            "SELECT s.id, s.session_id, s.cwd, s.replaced_at, s.config_dir, a.driver
+             FROM replaced_sessions s JOIN accounts a ON a.id = s.account_id
+             ORDER BY s.replaced_at ASC, s.id ASC",
         )?;
         stmt.query_map([], |r| {
             Ok(ReplacedSession {
@@ -363,6 +366,7 @@ impl Store {
                 cwd: r.get(2)?,
                 replaced_at: r.get(3)?,
                 config_dir: r.get(4)?,
+                driver: driver(r, 5)?,
             })
         })?
         .collect()

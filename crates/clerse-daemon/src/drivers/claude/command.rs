@@ -28,24 +28,34 @@ pub(crate) fn claude_bin(app: &App) -> PathBuf {
     if app.claude_bin != Path::new(CLAUDE) {
         return app.claude_bin.clone();
     }
+    installed(CLAUDE, &[])
+}
+
+/// The installed CLI called `name`: on `PATH`, else in the usual folders, else in `more`.
+pub(crate) fn installed(name: &str, more: &[&str]) -> PathBuf {
     let home = directories::BaseDirs::new().map(|d| d.home_dir().to_owned());
     let folders = (home.iter())
         .flat_map(|h| HOME_FOLDERS.map(|f| h.join(f)))
-        .chain(SYSTEM_FOLDERS.map(PathBuf::from));
-    find_claude(std::env::var_os("PATH").as_deref(), folders)
+        .chain(SYSTEM_FOLDERS.map(PathBuf::from))
+        .chain(more.iter().map(PathBuf::from));
+    find_cli(name, std::env::var_os("PATH").as_deref(), folders)
 }
 
-/// The first `claude` file on `path`, else in `folders` (a launch from the app menu often has a
+/// The first file called `name` on `path`, else in `folders` (a launch from the app menu often has a
 /// `PATH` without `~/.local/bin`). None: the bare name, which [`spawn_error`] explains.
-fn find_claude(path: Option<&OsStr>, folders: impl IntoIterator<Item = PathBuf>) -> PathBuf {
+fn find_cli(
+    name: &str,
+    path: Option<&OsStr>,
+    folders: impl IntoIterator<Item = PathBuf>,
+) -> PathBuf {
     path.into_iter()
         .flat_map(std::env::split_paths)
         // A relative entry would be read against another folder when spawned.
         .filter(|dir| dir.is_absolute())
         .chain(folders)
-        .map(|dir| dir.join(CLAUDE))
+        .map(|dir| dir.join(name))
         .find(|file| file.is_file())
-        .unwrap_or_else(|| CLAUDE.into())
+        .unwrap_or_else(|| name.into())
 }
 
 /// Why `bin` did not start, for the chat.
@@ -364,7 +374,7 @@ mod tests {
         let (on_path, usual) = (dir.path().join("bin"), dir.path().join(".local/bin"));
         std::fs::create_dir_all(&on_path).unwrap();
         std::fs::create_dir_all(&usual).unwrap();
-        let find = || find_claude(Some(on_path.as_os_str()), [usual.clone()]);
+        let find = || find_cli(CLAUDE, Some(on_path.as_os_str()), [usual.clone()]);
 
         // None anywhere: spawning the bare name fails, and the chat says how to install it.
         let bin = find();
@@ -383,10 +393,33 @@ mod tests {
         assert_eq!(find(), on_path.join("claude"), "PATH wins");
     }
 
+    #[test]
+    fn a_cli_is_looked_for_by_its_own_name_and_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let [on_path, usual, last] = ["path", "usual", "last"].map(|f| dir.path().join(f));
+        let find = || {
+            find_cli(
+                "codex",
+                Some(on_path.as_os_str()),
+                [usual.clone(), last.clone()],
+            )
+        };
+        for folder in [&on_path, &usual, &last] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join("claude"), "").unwrap();
+        }
+        assert_eq!(find(), Path::new("codex"), "another CLI is not taken");
+        for folder in [&last, &usual, &on_path] {
+            std::fs::write(folder.join("codex"), "").unwrap();
+            assert_eq!(find(), folder.join("codex"));
+        }
+    }
+
     /// The first account's CLI.
     fn claude() -> Cli {
         Cli {
             account: 1,
+            driver: Default::default(),
             bin: "claude".into(),
             config_dir: None,
         }

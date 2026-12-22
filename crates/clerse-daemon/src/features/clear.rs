@@ -25,7 +25,7 @@ use crate::App;
 use crate::data::store::{ReplacedSession, Store, now_ms};
 use crate::drivers::claude::{internal, not_found, not_hidden};
 use crate::features::mode;
-use clerse_protocol::{ChatCleared, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError};
+use clerse_protocol::{ChatCleared, Driver, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError};
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::io::ErrorKind;
@@ -315,7 +315,8 @@ pub(crate) struct SweepReport {
 
 /// Run one retention sweep over `replaced_sessions` at `now` (unix ms UTC). `root` is the
 /// transcripts root of the CLI's default folder; the session of an account with its own folder is in
-/// the `projects` of the one it had at the `/clear`. Removes rows whose transcript was deleted or was
+/// the `projects` of the one it had at the `/clear`. Sessions of other CLIs than Claude are left
+/// alone: their files are theirs, and elsewhere. Removes rows whose transcript was deleted or was
 /// already gone; keeps everything else.
 pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> SweepReport {
     let mut report = SweepReport::default();
@@ -337,6 +338,9 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
         }
     };
     for row in rows {
+        if row.driver != Driver::Claude {
+            continue;
+        }
         if row.replaced_at.saturating_add(RETENTION_MS) > now {
             report.skipped_retention += 1;
             continue;
@@ -985,6 +989,37 @@ mod tests {
         assert_eq!(report.deleted, 1);
         assert!(!second_file.exists(), "the second account's transcript");
         assert!(first_file.exists(), "not the first account's");
+    }
+
+    #[test]
+    fn the_sweep_ignores_codex_sessions() {
+        let guard = TranscriptsEnvGuard::new();
+        let store = test_store(guard.temp_path());
+        let own = guard.temp_path().join("codex");
+        let add = |config_dir| {
+            let row = crate::data::store::AccountRow {
+                id: 0,
+                driver: Driver::Codex,
+                name: "Codex".into(),
+                bin: None,
+                config_dir,
+            };
+            store.add_account(&row).unwrap()
+        };
+        let cwd = "/tmp/proj";
+        // The same ids as files where a Claude session would be.
+        let files = [
+            write_transcript(&guard.root(), cwd, UUID_A),
+            write_transcript(&own.join("projects"), cwd, UUID_B),
+        ];
+        let with_folder = Some(own.to_string_lossy().into_owned());
+        for (account, id) in [(add(None), UUID_A), (add(with_folder), UUID_B)] {
+            (store.record_replaced_session(account, id, cwd, 1_000)).unwrap();
+        }
+        let report = sweep_replaced_sessions(&store, &guard.root(), 1_000 + RETENTION_MS);
+        assert_eq!((report.deleted, report.already_gone), (0, 0));
+        assert!(files.iter().all(|f| f.exists()));
+        assert_eq!(store.list_replaced_sessions().unwrap().len(), 2);
     }
 
     #[test]

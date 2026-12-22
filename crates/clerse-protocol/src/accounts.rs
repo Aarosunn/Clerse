@@ -18,6 +18,7 @@ pub fn first_account() -> AccountId {
 pub enum Driver {
     #[default]
     Claude,
+    Codex,
     #[serde(other)]
     Unknown,
 }
@@ -35,6 +36,10 @@ pub struct Account {
     /// The CLI's own settings folder for this login; absent = the CLI's default folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_dir: Option<String>,
+    /// What the CLI calls its version, when it matters: for Codex, once it has been started, with
+    /// ", not tested with this Clerse" behind it if so. Only for showing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_version: Option<String>,
     pub capabilities: Capabilities,
     /// In the order a picker shows them. Empty = not known: the CLI picks its default.
     #[serde(default)]
@@ -134,6 +139,7 @@ mod tests {
             name: "Claude 2".into(),
             bin: None,
             config_dir: Some("/home/u/.claude-2".into()),
+            cli_version: None,
             capabilities: Capabilities {
                 modes: vec![PermissionMode::Auto, PermissionMode::Bypass],
                 thinking: true,
@@ -148,7 +154,17 @@ mod tests {
         let v = wire(&account);
         assert_eq!(v["driver"], "claude");
         assert!(v.get("bin").is_none(), "{v}");
+        assert!(v.get("cli_version").is_none(), "{v}");
         assert_eq!(serde_json::from_value::<Account>(v).unwrap(), account);
+
+        let codex: Account = serde_json::from_value(json!({
+            "id": 3, "driver": "codex", "name": "Codex", "cli_version": "0.179.0",
+            "capabilities": {}
+        }))
+        .unwrap();
+        assert_eq!(codex.driver, Driver::Codex);
+        assert_eq!(wire(&codex)["driver"], "codex");
+        assert_eq!(wire(&codex)["cli_version"], "0.179.0");
 
         // A driver, a mode and a capability this build does not know.
         let newer: Account = serde_json::from_value(json!({

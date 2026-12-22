@@ -8,7 +8,7 @@ use crate::data::store::now_ms;
 use crate::drivers::claude::{
     AbortOnDrop, CliEvent, KillGroup, STDERR_TAIL_BYTES, TASK_LIST_ENV, aside_command, bad_request,
     check_model, check_prompt, classify, internal, not_found, parse_line, per_turn_cost,
-    setting_str, spawn_error, task_list_id,
+    spawn_error, task_list_id,
 };
 use crate::execution::history::Replay;
 use crate::features::accounts::{self, Cli};
@@ -358,10 +358,13 @@ pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Node]) -> Result<ForkContext
             .filter(|n| n.role == Role::User)
             .collect(),
     };
-    let model = asked
-        .iter()
-        .find_map(|n| n.content.model.clone())
-        .or_else(|| setting_str(app, "model"));
+    let account = (fork_idx.map(|i| &chain[i]))
+        .or(chain.last())
+        .map_or(FIRST_ACCOUNT, |n| n.account_id);
+    let model = match asked.iter().find_map(|n| n.content.model.clone()) {
+        Some(m) => Some(m),
+        None => accounts::default_model(app, account)?,
+    };
     if let Some(m) = &model {
         check_model(m)?;
     }
@@ -376,9 +379,6 @@ pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Node]) -> Result<ForkContext
         Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
         None => Some(0.0),
     };
-    let account = (fork_idx.map(|i| &chain[i]))
-        .or(chain.last())
-        .map_or(FIRST_ACCOUNT, |n| n.account_id);
     Ok(ForkContext {
         fork_idx,
         account,
