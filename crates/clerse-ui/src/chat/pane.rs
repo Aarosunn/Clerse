@@ -83,6 +83,9 @@ pub struct Look {
     pub fill: u32,
     pub rows: Rows,
     pub text_box: TextBox,
+    /// Empty, it asks what to work on, with its text box in the middle. Without: the box stands at
+    /// the foot from the start.
+    pub asks_first: bool,
     /// The buttons under a message of yours.
     pub message_actions: &'static [MsgAction],
     /// The buttons under a reply.
@@ -107,6 +110,7 @@ static CHAT: Look = Look {
     fill: WINDOW,
     rows: Rows::Messages,
     text_box: TextBox::On,
+    asks_first: true,
     message_actions: &MsgAction::ALL,
     reply_actions: &ReplyAction::ALL,
     message_mark: Some(MessageMark::Bar),
@@ -127,6 +131,7 @@ const BRANCH: Look = Look {
     fill: BRANCH_WINDOW,
     rows: Rows::Messages,
     text_box: TextBox::On,
+    asks_first: false,
     message_actions: &MsgAction::ALL,
     reply_actions: &ReplyAction::ALL,
     message_mark: Some(MessageMark::Outline),
@@ -157,6 +162,7 @@ static AGENT: Look = Look {
     fill: BRANCH_WINDOW,
     rows: Rows::Messages,
     text_box: TextBox::Off,
+    asks_first: false,
     message_actions: &[MsgAction::Copy],
     reply_actions: &ReplyAction::ALL,
     message_mark: Some(MessageMark::Outline),
@@ -170,6 +176,7 @@ static SHELL: Look = Look {
     fill: BRANCH_WINDOW,
     rows: Rows::Output,
     text_box: TextBox::Absent,
+    asks_first: false,
     message_actions: &[],
     reply_actions: &[],
     message_mark: None,

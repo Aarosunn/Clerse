@@ -336,6 +336,8 @@ pub struct ThreadWindow {
     anchors: Anchors,
     /// Streaming windows stick to the bottom until the user scrolls them.
     pub follow_tail: bool,
+    /// What stands in the text box of a window without an editor (a new branch in the hand).
+    pub(crate) draft: Option<SharedString>,
     /// While it follows its tail: a request that waits is shown from its start, even if its end is
     /// out of view then. What is asked has to be seen before it is answered. Until the user scrolls.
     card_first: bool,
@@ -647,6 +649,7 @@ impl ThreadWindow {
             plan_open: false,
             anchors,
             follow_tail,
+            draft: None,
             card_first: true,
             read_to: None,
             laid_out_zoom: 0.,
@@ -801,11 +804,9 @@ impl ThreadWindow {
         let Some(input) = &self.input else {
             return;
         };
-        let new_chat = matches!(
-            &self.win.body,
-            Body::Thread { items, composer: Composer::Full { .. } } if items.is_empty()
-        );
-        let roomy = new_chat.then(|| self.box_glide());
+        let full = matches!(&self.win.body, Body::Thread { composer, .. }
+            if matches!(composer, Composer::Full { .. }));
+        let roomy = (full && asks_first(&self.win)).then(|| self.box_glide());
         input.update(cx, |e, cx| e.set_roomy(roomy, cx));
     }
 
@@ -866,6 +867,11 @@ impl ThreadWindow {
 /// Whether `b` is a thread with no messages yet.
 fn is_empty_thread(b: &Body) -> bool {
     matches!(b, Body::Thread { items, .. } if items.is_empty())
+}
+
+/// Whether `w` shows the first-prompt screen.
+fn asks_first(w: &Win) -> bool {
+    is_empty_thread(&w.body) && w.pane.is_some_and(|k| k.look().asks_first)
 }
 
 /// Whether a scroll view (`offset` is 0 at the top and goes negative, `max` is the furthest it
