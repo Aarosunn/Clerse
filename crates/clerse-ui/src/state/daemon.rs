@@ -202,7 +202,6 @@ impl Model {
             self.commands.clear();
             self.commands_asked.clear();
             self.commands_rev = self.commands_rev.wrapping_add(1);
-            self.permission_reasons.clear();
             self.question_answers.clear();
             self.layout = None;
             self.left_popup = None;
@@ -879,15 +878,9 @@ impl Model {
                 tool_use_id,
                 outcome,
                 resolved_at,
+                message,
             } => {
                 // The node learns the typed outcome now; `node_updated` at turn end says the same.
-                if let Some(tid) = &tool_use_id
-                    && !allowed
-                    && !reason.trim().is_empty()
-                {
-                    self.permission_reasons
-                        .insert(tid.clone(), reason.trim().to_string());
-                }
                 if let (Some(tid), Some(outcome), Some(at)) = (&tool_use_id, outcome, resolved_at)
                     && let Some(t) = self
                         .nodes
@@ -900,6 +893,7 @@ impl Model {
                         outcome,
                         requested_at,
                         resolved_at: Some(at),
+                        message,
                     });
                 }
                 let answered = self

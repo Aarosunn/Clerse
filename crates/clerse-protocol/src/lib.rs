@@ -439,6 +439,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(t.permission.unwrap().outcome, PermissionOutcome::TimedOut);
+        let deny = json!({"id": "t", "name": "X", "input": {}, "permission":
+            {"outcome": "denied", "requested_at": 1, "resolved_at": 2, "message": "use rg"}});
+        let t: ToolCall = serde_json::from_value(deny.clone()).unwrap();
+        let p = t.permission.clone().unwrap();
+        assert_eq!(
+            (p.outcome, p.message.as_deref()),
+            (PermissionOutcome::Denied, Some("use rg"))
+        );
+        assert_eq!(
+            serde_json::to_value(&t).unwrap()["permission"],
+            deny["permission"]
+        );
+        let t: ToolCall = serde_json::from_str(
+            r#"{"id":"t","name":"X","input":{},"permission":{"outcome":"deferred","requested_at":1}}"#,
+        )
+        .unwrap();
+        assert_eq!(t.permission.unwrap().outcome, PermissionOutcome::Deferred);
         let t: ToolCall = serde_json::from_str(
             r#"{"id":"t","name":"X","input":{},"permission":{"outcome":"later","requested_at":1}}"#,
         )

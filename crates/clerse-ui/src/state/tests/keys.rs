@@ -282,6 +282,7 @@ fn permission_keys_map_to_decisions() {
             reason: String::new(),
             outcome: None,
             resolved_at: None,
+            message: None,
             tool_use_id: None,
         });
         assert_eq!(m.mode, Mode::Normal);
@@ -305,6 +306,7 @@ fn modal_returns_to_insert_and_keeps_the_draft() {
         reason: "timed out".into(),
         outcome: None,
         resolved_at: None,
+        message: None,
         tool_use_id: None,
     });
     assert_eq!(m.mode, Mode::Insert);

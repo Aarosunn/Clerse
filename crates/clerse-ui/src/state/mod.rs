@@ -255,8 +255,6 @@ pub struct Model {
     pub path_input: Input,
     /// Pending permission requests, oldest first; the front one is on screen.
     pub permissions: Vec<PermissionRequest>,
-    /// Resolved denial/deferral reason text by `tool_use_id` (M37: carries custom reply text).
-    pub permission_reasons: HashMap<String, String>,
     /// Answered AskUserQuestion choice labels by `tool_use_id` (M38: "You chose: X").
     pub question_answers: HashMap<String, String>,
     /// AskUserQuestion: highlighted option, and answers so far (question → label).
@@ -441,7 +439,6 @@ impl Model {
             prompt: Input::default(),
             path_input: Input::default(),
             permissions: vec![],
-            permission_reasons: HashMap::new(),
             question_answers: HashMap::new(),
             option_cursor: 0,
             answers: Map::new(),

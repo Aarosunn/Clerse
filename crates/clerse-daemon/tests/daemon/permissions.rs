@@ -74,6 +74,7 @@ async fn deny_ends_turn_gracefully() {
     assert_eq!(nodes[1].status, NodeStatus::Done);
     let p = perm_of(&nodes);
     assert_eq!(p.outcome, PermissionOutcome::Denied);
+    assert_eq!(p.message, None, "nothing was written");
     assert_eq!(p.resolved_at, resolved_at);
     assert!(p.resolved_at.unwrap() >= p.requested_at);
     let again = c
@@ -460,7 +461,9 @@ async fn permission_events_cross_projects_and_node_list_is_live() {
     a.call("turn.send", json!({"node_id": root, "prompt": "hi"}))
         .await;
     let req = b.control_request().await;
-    assert_eq!(req.request_id, format!("{}:r1", req.node_id));
+    let node = format!("{}:", req.node_id);
+    let ours = req.request_id.strip_prefix(&node).expect(&req.request_id);
+    assert!(ours.parse::<u64>().is_ok(), "not the CLI's id: {ours}");
 
     // Mid-turn, mid-block: node.list text is the deltas so far.
     let nodes = a.nodes(pid_a).await;
@@ -542,7 +545,7 @@ async fn a_request_that_arrives_before_its_tool_use_is_still_recorded_on_the_too
 async fn deny_with_written_reason_reaches_the_cli() {
     let env = Env::new("deny").await;
     let mut c = env.client().await;
-    let (_pid, root) = c.setup(&env.proj()).await;
+    let (pid, root) = c.setup(&env.proj()).await;
 
     let started = c
         .call("turn.send", json!({"node_id": root, "prompt": "run cmd"}))
@@ -570,6 +573,7 @@ async fn deny_with_written_reason_reaches_the_cli() {
         allowed,
         reason,
         outcome,
+        message,
         ..
     } = c
         .wait_event(|e| matches!(e, Event::PermissionResolved { .. }))
@@ -580,9 +584,13 @@ async fn deny_with_written_reason_reaches_the_cli() {
     assert!(!allowed);
     assert_eq!(outcome, Some(PermissionOutcome::Denied));
     assert_eq!(reason, "use rg instead of grep");
+    assert_eq!(message.as_deref(), Some("use rg instead of grep"));
 
     c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == aid))
         .await;
+    // Kept with the tool call, so it shows after a restart too.
+    let p = perm_of(&c.nodes(pid).await);
+    assert_eq!(p.message.as_deref(), Some("use rg instead of grep"));
 
     // Verify the exact control_response written to fake-claude's stdin carried the custom message.
     let log = env.log();

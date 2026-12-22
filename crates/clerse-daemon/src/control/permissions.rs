@@ -16,6 +16,7 @@ use clerse_protocol::{
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
@@ -27,6 +28,8 @@ pub struct PermUpdate {
     pub tool_use_id: String,
     pub outcome: PermissionOutcome,
     pub resolved_at: i64,
+    /// What the user wrote with a deny.
+    pub message: Option<String>,
 }
 
 const DEFAULT_TIMEOUT_SECS: f64 = 60.0;
@@ -34,6 +37,8 @@ const DEFAULT_TIMEOUT_SECS: f64 = 60.0;
 #[derive(Default)]
 pub struct Permissions {
     inner: Mutex<Inner>,
+    /// The last ask's number: ids are ours, since a CLI may number its requests per process.
+    last_ask: AtomicU64,
     /// Held while a rule is changed and `allow_rules_updated` sent, so those events go out in
     /// the order the changes were stored. Taken before the store lock, never inside it.
     rule_changes: Mutex<()>,
@@ -47,7 +52,6 @@ struct Inner {
 struct Pending {
     req: PermissionRequest,
     /// The CLI's own id for the request: the one its process expects back on stdin.
-    /// `req.request_id` (what clients see and answer with) is namespaced per turn.
     cli_id: String,
     stdin: UnboundedSender<String>,
     /// The owning turn's channel for `PermUpdate`s.
@@ -119,6 +123,7 @@ pub fn inbox(app: &App, since: i64) -> Result<Inbox, RpcError> {
 pub struct Ask {
     /// The CLI that asks: a rule is for one CLI's tool.
     pub driver: Driver,
+    /// The CLI's own id for the request.
     pub request_id: String,
     pub tool_use_id: Option<String>,
     pub tool_name: String,
@@ -177,10 +182,10 @@ pub fn on_request(
     ask: Ask,
 ) {
     let interactive = is_interactive(&ask);
-    // Each `claude` process numbers its requests on its own (the fake does; the real CLI uses
-    // UUIDs), so two live turns could send the same id: clients see it prefixed with the node, and
-    // `Pending` keeps the CLI's id (ADR 0008). Also on the auto-allowed path.
-    let public_id = format!("{node_id}:{}", ask.request_id);
+    // Ours, not the CLI's: each process numbers its requests on its own, so two live turns could
+    // send the same id (`Pending` keeps the CLI's). Also on the auto-allowed path.
+    let ask_no = app.perms.last_ask.fetch_add(1, Ordering::Relaxed) + 1;
+    let public_id = format!("{node_id}:{ask_no}");
     let remembered = !interactive
         && app
             .store
@@ -198,6 +203,7 @@ pub fn on_request(
             ask.tool_use_id.clone(),
             PermissionOutcome::Allowed,
             now,
+            None,
         );
         app.emit(
             project_id,
@@ -208,6 +214,7 @@ pub fn on_request(
                 tool_use_id: ask.tool_use_id,
                 outcome: Some(PermissionOutcome::Allowed),
                 resolved_at: Some(now),
+                message: None,
             },
         );
         return;
@@ -306,7 +313,8 @@ pub fn respond(
 ) -> Result<(), RpcError> {
     let outcome = match decision {
         Decision::Allow | Decision::AllowAlways => PermissionOutcome::Allowed,
-        Decision::Deny | Decision::Defer => PermissionOutcome::Denied,
+        Decision::Deny => PermissionOutcome::Denied,
+        Decision::Defer => PermissionOutcome::Deferred,
     };
     match resolve(
         app,
@@ -376,20 +384,26 @@ fn resolve(
         }
         Decision::Deny => deny_line(
             &p.cli_id,
-            custom_deny.as_deref().unwrap_or("User denied in Clerse"),
+            match (&custom_deny, p.req.kind) {
+                (Some(m), _) => m,
+                (None, ToolKind::Question) => "The user declined to answer",
+                (None, _) => "User denied in Clerse",
+            },
         ),
-        Decision::Defer => deny_line(&p.cli_id, "Deferred (not supported in v0)"),
+        Decision::Defer => deny_line(&p.cli_id, "The user put this off: go on without it for now"),
     };
     let reason = match (outcome, decision) {
         (PermissionOutcome::TimedOut, _) => "timed out".to_owned(),
         (_, Decision::Allow) => "allowed".to_owned(),
         (_, Decision::AllowAlways) => "allowed always".to_owned(),
-        (_, Decision::Deny) => custom_deny.unwrap_or_else(|| "denied".to_owned()),
+        (_, Decision::Deny) => custom_deny.clone().unwrap_or_else(|| "denied".to_owned()),
         (_, Decision::Defer) => "deferred".to_owned(),
     };
     let now = now_ms();
     // The turn hears first, so its node shows the outcome before the CLI's tool_result lands.
-    notify_turn(&p.turn, p.req.tool_use_id.clone(), outcome, now);
+    let message = custom_deny.filter(|_| outcome == PermissionOutcome::Denied);
+    let tool = p.req.tool_use_id.clone();
+    notify_turn(&p.turn, tool, outcome, now, message.clone());
     let out = if tell_cli {
         // Err means the process already exited; nothing left to tell it.
         let _ = p.stdin.send(line);
@@ -409,6 +423,7 @@ fn resolve(
             tool_use_id: p.req.tool_use_id,
             outcome: Some(outcome),
             resolved_at: Some(now),
+            message,
         },
     );
     out
@@ -488,6 +503,7 @@ fn notify_turn(
     tool_use_id: Option<String>,
     outcome: PermissionOutcome,
     resolved_at: i64,
+    message: Option<String>,
 ) {
     if let Some(tool_use_id) = tool_use_id {
         // Err: the turn is over; its end-of-turn sweep already marked the tool cancelled.
@@ -495,6 +511,7 @@ fn notify_turn(
             tool_use_id,
             outcome,
             resolved_at,
+            message,
         });
     }
 }
@@ -523,6 +540,7 @@ pub fn cancel_node(app: &Arc<App>, node_id: NodeId, reason: &str) {
                 tool_use_id: p.req.tool_use_id,
                 outcome: Some(PermissionOutcome::Cancelled),
                 resolved_at: Some(now_ms()),
+                message: None,
             },
         );
     }
@@ -651,7 +669,7 @@ mod tests {
             turn_tx,
             bash_ask("r1", PermissionMode::Auto),
         );
-        let pub1 = format!("{asst}:r1");
+        let pub1 = app.perms.pending()[0].request_id.clone();
         on_timeout_expired(&app, asst, &pub1);
         tokio::time::timeout(Duration::from_millis(100), slot.notified())
             .await
@@ -678,7 +696,7 @@ mod tests {
             turn_tx,
             bash_ask("r2", PermissionMode::Auto),
         );
-        let pub2 = format!("{asst}:r2");
+        let pub2 = app.perms.pending()[0].request_id.clone();
         on_timeout_expired(&app, asst, &pub2);
         let line = stdin_rx
             .try_recv()
@@ -725,7 +743,7 @@ mod tests {
                 other => panic!("expected ControlRequest, got {other:?}"),
             }
 
-            let pub_id = format!("{asst}:{req_id}");
+            let pub_id = pending[0].request_id.clone();
             respond(&app, &pub_id, Decision::Deny, None, None).unwrap();
             let line = stdin_rx
                 .try_recv()

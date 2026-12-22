@@ -83,6 +83,9 @@ pub enum Event {
         outcome: Option<PermissionOutcome>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resolved_at: Option<i64>,
+        /// Same as the tool's `permission.message`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
     },
     Result {
         node_id: NodeId,

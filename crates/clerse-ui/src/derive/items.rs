@@ -256,7 +256,6 @@ pub(super) fn reply_items(
     plan: Option<&[PlanStep]>,
     plan_pinned: bool,
     pending: &[&PermissionRequest],
-    permission_reasons: &HashMap<String, String>,
     question_answers: &HashMap<String, String>,
     now_ms: i64,
 ) -> Vec<Item> {
@@ -327,14 +326,7 @@ pub(super) fn reply_items(
                 continue;
             }
         }
-        let row = tool_row(
-            n,
-            i,
-            t,
-            pending,
-            permission_reasons.get(&t.id).map(String::as_str),
-            now_ms,
-        );
+        let row = tool_row(n, i, t, pending, now_ms);
         let c = class(t.kind);
         if c == 0 || run.first().is_some_and(|(_, f)| class(f.kind) != c) {
             flush(&mut run, &mut items);
@@ -394,7 +386,6 @@ pub(super) fn tool_row(
     index: usize,
     t: &ToolCall,
     pending: &[&PermissionRequest],
-    deny_reason: Option<&str>,
     now_ms: i64,
 ) -> ToolRow {
     // It waits while an approval card names this tool use, or the node says it is still asking.
@@ -425,7 +416,7 @@ pub(super) fn tool_row(
         verb,
         target,
         // A denied, deferred, timed-out, or replied-denied tool says so where its counts were (M37).
-        stat: if let Some(why) = rejection_stat(t, deny_reason) {
+        stat: if let Some(why) = rejection_stat(t) {
             Some(why)
         } else if failed_edit(t) {
             Some(format!("did not apply \u{b7} {}", reason(t)))
@@ -460,46 +451,29 @@ fn answer_from_input(input: &Value) -> Option<String> {
     (!vals.is_empty()).then(|| vals.join(", "))
 }
 
-/// The user denied the tool, or the approval timed out (the daemon's typed outcome).
+/// The user denied the tool or put it off, or the approval timed out (the daemon's typed outcome).
 pub(crate) fn rejected(t: &ToolCall) -> bool {
     rejection_label(t).is_some()
 }
 
-/// Quiet label for a denied or timed-out tool call (M37).
+/// Quiet label for a denied, deferred or timed-out tool call (M37).
 pub(super) fn rejection_label(t: &ToolCall) -> Option<&'static str> {
     match t.permission.as_ref().map(|p| p.outcome) {
         Some(PermissionOutcome::Denied) => Some("denied"),
+        Some(PermissionOutcome::Deferred) => Some("deferred"),
         Some(PermissionOutcome::TimedOut) => Some("timed out"),
         _ => None,
     }
 }
 
-/// Format M37 rejection label plus optional `you: “text”` subline from `permission_resolved.reason`.
-pub(crate) fn rejection_stat(t: &ToolCall, reason: Option<&str>) -> Option<String> {
-    match t.permission.as_ref().map(|p| p.outcome)? {
-        PermissionOutcome::TimedOut => Some("timed out".into()),
-        PermissionOutcome::Denied => {
-            let r = reason.map(str::trim).unwrap_or("");
-            if r.to_ascii_lowercase().starts_with("deferred") {
-                Some("deferred".into())
-            } else if !r.is_empty()
-                && !matches!(
-                    r,
-                    "denied"
-                        | "denied by user"
-                        | "User denied in Clerse"
-                        | "timed out"
-                        | "turn cancelled"
-                        | "turn ended"
-                )
-            {
-                Some(format!("denied with a reply\nyou: \u{201c}{r}\u{201d}"))
-            } else {
-                Some("denied".into())
-            }
-        }
-        _ => None,
-    }
+/// The rejection label, and what the user wrote with a deny on a line below it (M37).
+pub(crate) fn rejection_stat(t: &ToolCall) -> Option<String> {
+    let label = rejection_label(t)?;
+    let wrote = t.permission.as_ref().and_then(|p| p.message.as_deref());
+    Some(match wrote {
+        Some(m) => format!("{label} with a reply\nyou: \u{201c}{m}\u{201d}"),
+        None => label.into(),
+    })
 }
 
 /// An edit tool that errored for a reason other than the user's denial: it changed nothing.
@@ -1174,6 +1148,7 @@ mod group2_tests {
                 outcome,
                 requested_at: 0,
                 resolved_at: None,
+                message: None,
             }),
             text_offset: None,
         };
@@ -1223,7 +1198,7 @@ mod group2_tests {
             permission: None,
             text_offset: None,
         };
-        let row = tool_row(&n, 0, &t, &[], None, 500);
+        let row = tool_row(&n, 0, &t, &[], 500);
         assert_eq!(row.state, ToolState::Stopped);
         assert_eq!(row.time.as_deref(), Some("not run"));
     }
@@ -1371,7 +1346,7 @@ mod group2_tests {
             ..Default::default()
         };
         let n = reply(NodeStatus::Done, EndReason::Completed);
-        let row = tool_row(&n, 0, &t, &[], None, 0);
+        let row = tool_row(&n, 0, &t, &[], 0);
         assert_eq!(
             (row.verb.as_str(), row.target.as_str(), row.stat.as_deref()),
             ("Edit", "src/a.rs +1", Some("+3 \u{2212}1"))
@@ -1393,7 +1368,7 @@ mod group2_tests {
 
     #[test]
     fn rejection_stat_distinguishes_denied_deferred_timed_out_and_replied() {
-        let mk = |outcome| ToolCall {
+        let mk = |outcome, message: Option<&str>| ToolCall {
             files: vec![],
             id: "t1".into(),
             name: "Bash".into(),
@@ -1407,27 +1382,24 @@ mod group2_tests {
                 outcome,
                 requested_at: 0,
                 resolved_at: Some(10),
+                message: message.map(Into::into),
             }),
             text_offset: None,
         };
         assert_eq!(
-            rejection_stat(&mk(PermissionOutcome::Denied), None).as_deref(),
+            rejection_stat(&mk(PermissionOutcome::Denied, None)).as_deref(),
             Some("denied")
         );
         assert_eq!(
-            rejection_stat(&mk(PermissionOutcome::TimedOut), Some("timed out")).as_deref(),
+            rejection_stat(&mk(PermissionOutcome::TimedOut, None)).as_deref(),
             Some("timed out")
         );
         assert_eq!(
-            rejection_stat(
-                &mk(PermissionOutcome::Denied),
-                Some("deferred by user (v0: treated as deny)")
-            )
-            .as_deref(),
+            rejection_stat(&mk(PermissionOutcome::Deferred, None)).as_deref(),
             Some("deferred")
         );
         assert_eq!(
-            rejection_stat(&mk(PermissionOutcome::Denied), Some("use rg instead")).as_deref(),
+            rejection_stat(&mk(PermissionOutcome::Denied, Some("use rg instead"))).as_deref(),
             Some("denied with a reply\nyou: \u{201c}use rg instead\u{201d}")
         );
     }
@@ -1517,7 +1489,6 @@ mod group2_tests {
             None,
             false,
             &[],
-            &HashMap::new(),
             &answers,
             0,
         );

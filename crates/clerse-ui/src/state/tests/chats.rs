@@ -383,6 +383,7 @@ fn the_hub_loads_the_inbox_and_a_resolved_request_leaves_it() {
         tool_use_id: None,
         outcome: Some(PermissionOutcome::Allowed),
         resolved_at: Some(9),
+        message: None,
     });
     assert!(m.permissions.is_empty());
 
@@ -399,6 +400,7 @@ fn the_hub_loads_the_inbox_and_a_resolved_request_leaves_it() {
         tool_use_id: None,
         outcome: Some(PermissionOutcome::Allowed),
         resolved_at: Some(10),
+        message: None,
     });
     assert!(m.permissions.is_empty());
     assert_eq!(m.mode, Mode::Normal);

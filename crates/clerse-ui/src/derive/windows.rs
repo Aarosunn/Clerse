@@ -361,7 +361,6 @@ pub(super) fn thread_win(
                     plan,
                     pinned,
                     &mine,
-                    &model.permission_reasons,
                     &model.question_answers,
                     ctx.now_ms,
                 ) {

@@ -834,6 +834,7 @@ fn waiting_c_leaves_text_for_the_clipboard_and_a_timeout_is_said() {
         reason: "timed out".into(),
         outcome: Some(clerse_protocol::PermissionOutcome::TimedOut),
         resolved_at: None,
+        message: None,
         tool_use_id: None,
     });
     assert_eq!(

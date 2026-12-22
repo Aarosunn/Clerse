@@ -1250,7 +1250,8 @@ impl Turn {
                                 .as_ref()
                                 .map_or(PermissionOutcome::Pending, |u| u.outcome),
                             requested_at,
-                            resolved_at: answer.map(|u| u.resolved_at.max(requested_at)),
+                            resolved_at: answer.as_ref().map(|u| u.resolved_at.max(requested_at)),
+                            message: answer.and_then(|u| u.message),
                         });
                 let text_offset = u32::try_from(self.node.content.text.len()).ok();
                 self.node.content.tools.push(ToolCall {
@@ -1353,6 +1354,7 @@ impl Turn {
                         outcome: PermissionOutcome::Pending,
                         requested_at: now_ms(),
                         resolved_at: None,
+                        message: None,
                     });
                     self.save();
                 } else if let Some(tid) = a.tool_use_id.clone()
@@ -1669,6 +1671,7 @@ impl Turn {
         {
             p.outcome = u.outcome;
             p.resolved_at = Some(u.resolved_at.max(p.requested_at));
+            p.message = u.message;
             self.save();
         } else if let Some(e) = self.early.get_mut(&u.tool_use_id) {
             e.1 = Some(u);

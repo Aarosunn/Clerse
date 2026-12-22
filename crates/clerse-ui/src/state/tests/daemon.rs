@@ -218,6 +218,7 @@ fn branch_reply_during_modal_takes_the_keys_for_its_composer() {
         reason: String::new(),
         outcome: None,
         resolved_at: None,
+        message: None,
         tool_use_id: None,
     });
     assert_eq!(m.mode, Mode::Normal);
@@ -351,6 +352,7 @@ fn a_request_selects_its_thread_unless_typing() {
         reason: String::new(),
         outcome: None,
         resolved_at: None,
+        message: None,
         tool_use_id: None,
     });
     assert_eq!(m.mode, Mode::Normal);
@@ -822,7 +824,6 @@ fn switching_projects_clears_per_project_node_maps() {
             categories: None,
         },
     );
-    m.permission_reasons.insert("t1".into(), "no".into());
     m.question_answers.insert("q1".into(), "yes".into());
     m.apply(Event::ChatModeUpdated {
         node_id: 10,
@@ -837,7 +838,6 @@ fn switching_projects_clears_per_project_node_maps() {
     m.open_project(2);
     assert_eq!(m.project, Some(2));
     assert!(m.context.is_empty());
-    assert!(m.permission_reasons.is_empty());
     assert!(m.question_answers.is_empty());
     assert_eq!(
         m.permission_mode(10),

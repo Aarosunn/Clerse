@@ -813,8 +813,10 @@ pub enum PermissionOutcome {
     Pending,
     /// `allow`, `allow_always`, or auto-allowed from "allow always" memory.
     Allowed,
-    /// `deny`, or `defer` (v0 treats it as deny).
+    /// `deny`.
     Denied,
+    /// `defer`: for the CLI a deny, for the user "not now".
+    Deferred,
     /// The deadline denied it.
     TimedOut,
     /// The turn ended or was stopped first.
@@ -832,12 +834,16 @@ pub struct ToolPermission {
     /// Unix ms: when it was answered. `None` while pending.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_at: Option<i64>,
+    /// What the user wrote with a deny (`permission.respond`'s `message`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 /// A pending tool approval. A question arrives here too (`kind` `question`): `input.questions`
 /// holds the questions; answer with `allow` + `updated_input` carrying `answers`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct PermissionRequest {
+    /// The daemon's own id, `"<node_id>:<n>"`: opaque, and no CLI's.
     pub request_id: String,
     pub project_id: ProjectId,
     pub node_id: NodeId,

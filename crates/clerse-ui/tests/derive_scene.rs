@@ -880,6 +880,7 @@ fn a_pending_request_outranks_a_live_turn_and_only_chats_have_a_status() {
         reason: String::new(),
         outcome: None,
         resolved_at: None,
+        message: None,
         tool_use_id: None,
     });
     assert_eq!(win(&run(&m, &ui), 1).status, TabStatus::Running);
@@ -1389,12 +1390,14 @@ fn an_edit_request_card_previews_the_change_and_a_denied_edit_reads_rejected() {
         if r.stat.as_deref() != Some("denied") && r.state == ToolState::Failed));
     for (outcome, expected) in [
         (PermissionOutcome::Denied, "denied"),
+        (PermissionOutcome::Deferred, "deferred"),
         (PermissionOutcome::TimedOut, "timed out"),
     ] {
         nodes[3].content.tools[0].permission = Some(ToolPermission {
             outcome,
             requested_at: 1,
             resolved_at: Some(2),
+            message: None,
         });
         let d = run(&model(nodes.clone()), &UiState::default());
         assert!(matches!(&items(&d, 1)[4], Item::Tool(r)
@@ -1435,6 +1438,7 @@ fn a_tool_row_shows_its_run_time_and_a_live_running_time() {
         outcome: PermissionOutcome::Allowed,
         requested_at: 10_100,
         resolved_at: Some(10_750),
+        message: None,
     });
     let r = row(vec![t.clone()], NodeStatus::Streaming, 99_000);
     assert_eq!(r.time.as_deref(), Some("0.5s"));
@@ -1445,6 +1449,7 @@ fn a_tool_row_shows_its_run_time_and_a_live_running_time() {
         outcome: PermissionOutcome::Pending,
         requested_at: 10_100,
         resolved_at: None,
+        message: None,
     });
     let r = row(vec![w], NodeStatus::Streaming, 30_000);
     assert_eq!((r.state, r.time), (ToolState::Waiting, None));
@@ -2213,6 +2218,7 @@ fn a_diff_card_carries_its_new_file_flag_hunk_count_and_banner() {
                 outcome: clerse_protocol::PermissionOutcome::Denied,
                 requested_at: 0,
                 resolved_at: Some(1),
+                message: None,
             });
             t
         },
