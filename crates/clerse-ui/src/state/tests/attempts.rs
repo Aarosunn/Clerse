@@ -24,7 +24,7 @@ fn retried_chat() -> Model {
 fn a_retried_first_message_is_one_chat_named_by_its_first_attempt() {
     let mut m = retried_chat();
     assert_eq!(m.root_of(4), Some(1));
-    assert_eq!(crate::btw::root_of(&m.nodes, 4), 1);
+    assert_eq!(crate::btw::root_of(&m, 4), 1);
     let roots: Vec<NodeId> = m.chat_roots().iter().map(|n| n.id).collect();
     assert_eq!(roots, [1, 5]);
     // `[` / `]` land on a chat's newest node, the retry's reply included.

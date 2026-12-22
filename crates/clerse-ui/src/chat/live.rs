@@ -89,10 +89,7 @@ impl Live {
     pub fn section_of(&self, win: NodeId) -> NodeId {
         let tiled =
             (self.sections.iter()).find(|d| d.layout.root == win || d.open.branches.contains(&win));
-        tiled.map_or_else(
-            || crate::btw::root_of(&self.model.nodes, win),
-            |d| d.layout.root,
-        )
+        tiled.map_or_else(|| crate::btw::root_of(&self.model, win), |d| d.layout.root)
     }
 
     /// The chat of the section the selection is in.

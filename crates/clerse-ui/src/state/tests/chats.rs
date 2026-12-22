@@ -1430,12 +1430,37 @@ fn a_messages_chat_is_found_in_any_order() {
         node(10, Some(9), Role::Assistant),
         node(20, Some(19), Role::User), // its parent is not loaded
     ];
+    let mut m = Model::new("/w");
     for _ in 0..2 {
+        m.nodes = nodes.clone(); // the places kept from the order before count no more
         for id in [1, 2, 3, 9, 10] {
-            assert_eq!(chat_root(&nodes, id), Some(1), "message {id}");
+            assert_eq!(m.root_of(id), Some(1), "message {id}");
         }
-        assert_eq!(chat_root(&nodes, 20), None);
-        assert_eq!(chat_root(&nodes, 99), None);
+        assert_eq!(m.root_of(20), None);
+        assert_eq!(m.root_of(99), None);
         nodes.reverse();
     }
+}
+
+/// A reply sends many versions of itself: each takes its place, and the order holds, also once a
+/// message moved under another one.
+#[test]
+fn a_new_version_of_a_message_keeps_the_order() {
+    let mut m = two_chats();
+    let order = |m: &Model| m.nodes.iter().map(|n| n.id).collect::<Vec<_>>();
+    let before = order(&m);
+    let last = m.nodes.len() - 1;
+    let mut new = m.nodes[last].clone();
+    new.content.text = "a new version".into();
+    m.apply(Event::NodeUpdated { node: new.clone() });
+    assert_eq!(order(&m), before);
+    assert_eq!(m.nodes[last].content.text, "a new version");
+    new.parent_id = Some(m.nodes[0].id);
+    m.apply(Event::NodeUpdated { node: new.clone() });
+    let at = m.index_of(new.id).unwrap();
+    assert_eq!(m.nodes[at].parent_id, new.parent_id);
+    let sorted: Vec<_> = (clerse_protocol::preorder(&m.nodes).iter())
+        .map(|&(i, _)| i)
+        .collect();
+    assert_eq!(sorted, (0..m.nodes.len()).collect::<Vec<_>>());
 }

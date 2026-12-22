@@ -96,7 +96,7 @@ pub(crate) fn fan_badges(
 ) -> [Option<usize>; 2] {
     let count = |n: usize| (n > 0).then_some(n);
     let btws = crate::btw::window_asides(&model.nodes, win_of_node, &model.asides, win).len();
-    let chat = root_of(&model.nodes, win as NodeId) == win as NodeId;
+    let chat = root_of(model, win as NodeId) == win as NodeId;
     let views = if chat {
         crate::viewer::collection(model, win_of_node, sections, win).len()
     } else {
