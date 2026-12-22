@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 const PREFIX: &str = "codex-image-";
 
-fn folder(data_dir: &Path) -> PathBuf {
+pub(super) fn folder(data_dir: &Path) -> PathBuf {
     data_dir.join("tmp")
 }
 
@@ -56,7 +56,7 @@ impl Drop for Images {
 }
 
 /// Never one that is there already, nor through a link.
-fn private_file(path: &Path) -> io::Result<std::fs::File> {
+pub(super) fn private_file(path: &Path) -> io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -73,13 +73,19 @@ fn remove(path: &Path) {
     }
 }
 
-/// Removes what a daemon that was killed left behind. At the start only: no turn runs yet.
-pub(crate) fn remove_old_images(app: &App) {
+/// Removes what a daemon that was killed left behind, the output of its shells too. At the start only:
+/// no turn runs yet.
+pub(crate) fn remove_old_files(app: &App) {
     let Ok(entries) = std::fs::read_dir(folder(&app.data_dir)) else {
-        return; // no message had an image yet
+        return; // nothing was written yet
     };
     for entry in entries.flatten() {
-        if entry.file_name().to_string_lossy().starts_with(PREFIX) {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if [PREFIX, super::left::PREFIX]
+            .iter()
+            .any(|p| name.starts_with(p))
+        {
             remove(&entry.path());
         }
     }

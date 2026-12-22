@@ -1477,7 +1477,8 @@ pub enum ShellStatus {
     Failed,
     /// Ended from outside: by the user, or with the process it ran in.
     Stopped,
-    /// A value this build does not know (a newer daemon).
+    /// It is over, and its CLI did not say how. Also a value this build does not know (a newer
+    /// daemon).
     #[serde(other)]
     Unknown,
 }

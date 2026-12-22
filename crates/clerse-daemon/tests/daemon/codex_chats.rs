@@ -3,8 +3,8 @@
 
 use crate::harness::*;
 use clerse_protocol::{
-    Account, Allow, AllowRule, Driver, EndReason, Event, Node, NodeStatus, PermissionOutcome,
-    ToolCall, ToolKind,
+    Account, Allow, AllowRule, Driver, EndReason, Event, Node, NodeStatus, PermissionMode,
+    PermissionOutcome, Shell, ShellStatus, ToolCall, ToolKind,
 };
 use serde_json::{Value, json};
 use std::ops::RangeInclusive;
@@ -1008,4 +1008,116 @@ async fn a_subagents_run_is_a_chat_of_its_own() {
     let nodes = chat.c.nodes(chat.project).await;
     let reply = nodes.iter().find(|n| n.id == id).unwrap();
     assert_eq!(reply.content.tools.len(), 1, "only the agent's call");
+}
+
+/// `sleep 41` of `interrupt-steer`, which goes on after its turn. Made here: the turn ends by itself,
+/// and `terminate` answers as the schema has it. That the command's end comes then, and what it says,
+/// is recorded (after `clean`).
+fn leaves_one_running() -> Vec<Value> {
+    let mut all = recorded("interrupt-steer", 0..=12);
+    let mut end = recorded("interrupt-steer", 18..=18).remove(0);
+    assert_eq!(end["msg"]["method"], "turn/completed");
+    end["msg"]["params"]["turn"]["status"] = json!("completed");
+    all.push(end);
+    let terminate = json!({ "id": 90, "method": "thread/backgroundTerminals/terminate" });
+    let reply = json!({ "id": 90, "result": { "terminated": true } });
+    all.push(json!({ "dir": "send", "msg": terminate }));
+    all.push(json!({ "dir": "recv", "msg": reply }));
+    let ended = recorded("interrupt-steer", 24..=24);
+    assert_eq!(ended[0]["msg"]["method"], "item/completed");
+    all.extend(ended);
+    all
+}
+
+impl Chat {
+    async fn shells(&mut self) -> Vec<Shell> {
+        let list = json!({ "node_id": self.root });
+        serde_json::from_value(self.c.call("shell.list", list).await).unwrap()
+    }
+
+    /// Waits until Codex got a request with this method.
+    async fn got(&self, method: &str) {
+        for _ in 0..500 {
+            if !self.sent(method).is_empty() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("no {method} in {}", self.log());
+    }
+}
+
+#[tokio::test]
+async fn a_command_of_bypass_runs_on_in_auto_as_a_shell_and_can_be_stopped() {
+    let mut all = leaves_one_running();
+    all.extend(fork("workspaceWrite", "on-request"));
+    let mut chat = chat(&all).await;
+    let mode = |mode: &str| json!({ "node_id": chat.root, "mode": mode });
+    let (bypass, auto) = (mode("bypass"), mode("auto"));
+    chat.c.call("chat.set_mode", bypass).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    let reply = chat.node(first).await;
+    let shells = chat.shells().await;
+    assert_eq!(shells.len(), 1);
+    let shell = &shells[0];
+    assert_eq!(
+        (shell.command.as_str(), shell.title.as_str(), shell.status),
+        ("sleep 41", "", ShellStatus::Running)
+    );
+    assert_eq!(shell.parent_node_id, first);
+    assert_eq!(shell.tool_call_id, reply.content.tools[0].id);
+    // A client tells by this which rights it has.
+    let asked = chat.node(reply.parent_id.unwrap()).await;
+    assert_eq!(asked.content.permission_mode, Some(PermissionMode::Bypass));
+
+    chat.c.call("chat.set_mode", auto).await;
+    let second = chat.goes_on(first).await;
+    chat.c.finished(second).await;
+    assert_eq!(chat.sent("thread/fork")[0]["sandbox"], "workspace-write");
+    assert_ne!(
+        chat.node(second).await.claude_session_id,
+        reply.claude_session_id
+    );
+    assert_eq!(chat.shells().await[0].status, ShellStatus::Running);
+    let terminate = "thread/backgroundTerminals/terminate";
+    assert!(chat.sent(terminate).is_empty());
+    assert!(chat.sent("thread/unsubscribe").is_empty());
+
+    let stop = json!({ "shell_id": shell.id });
+    chat.c.call("shell.stop", stop).await;
+    let ended = &chat.shells().await[0];
+    assert_eq!(
+        (ended.status, ended.exit_code),
+        (ShellStatus::Stopped, None)
+    );
+    let asked = chat.sent(terminate);
+    let named = json!({ "threadId": reply.claude_session_id, "processId": "29024" });
+    assert_eq!(asked, [named]);
+    // Its thread was open only for it.
+    chat.got("thread/unsubscribe").await;
+    let left = &chat.sent("thread/unsubscribe")[0];
+    assert_eq!(left["threadId"], json!(reply.claude_session_id));
+}
+
+#[tokio::test]
+async fn a_codex_shell_ends_with_its_process_and_with_the_daemon() {
+    let exits = "FAKE_CODEX_EXIT_ON=thread/backgroundTerminals/terminate";
+    for daemon in [false, true] {
+        let mut chat = chat_with(&leaves_one_running(), exits).await;
+        let first = chat.start().await;
+        chat.c.finished(first).await;
+        let shell = chat.shells().await.remove(0);
+        assert_eq!(shell.status, ShellStatus::Running);
+        match daemon {
+            true => chat.restart().await,
+            false => {
+                let stop = json!({ "shell_id": shell.id });
+                chat.c.call("shell.stop", stop).await;
+            }
+        }
+        assert_eq!(chat.shells().await[0].status, ShellStatus::Stopped);
+        let output = json!({ "shell_id": shell.id });
+        assert_eq!(chat.c.call("shell.output", output).await["text"], "");
+    }
 }

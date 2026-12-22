@@ -75,16 +75,23 @@ pub(crate) enum BackgroundLine {
         task: String,
         shell: Option<(String, String)>,
     },
-    /// Where its output goes.
-    Output { task: String, path: PathBuf },
+    /// Where its output goes. `ours`: the driver writes that file for a CLI that has none; whoever
+    /// is told removes it when the task is over.
+    Output {
+        task: String,
+        path: PathBuf,
+        ours: bool,
+    },
     /// Exactly one for each start, unless the process ends first.
     Ended {
         task: String,
-        /// `Done`, `Failed` or `Stopped`.
+        /// `Done`, `Failed` or `Stopped`; `Unknown` if the CLI only says that it is gone.
         status: ShellStatus,
         exit_code: Option<i32>,
         output: Option<PathBuf>,
     },
+    /// The user wanted it ended, and the CLI could not: it still runs, or may.
+    NotEnded { task: String, why: String },
     /// It ended in the turn that runs, and the model knows.
     Told { task: String },
 }
