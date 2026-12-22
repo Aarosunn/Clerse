@@ -779,9 +779,20 @@ mod tests {
         }
         assert_eq!(cache.lines_shaped(), 1, "no step shaped it again");
 
-        // Other text, and a size the frame before has, are shaped.
+        // Other text is shaped.
+        let other = SharedString::from("other");
         cache.finish_frame();
-        cache.layout_line(&SharedString::from("other"), px(20.), &runs[..0], None);
+        cache.layout_wrapped_line(&text, px(14.), &runs, wrap, None);
+        cache.layout_line(&other, px(20.), &[], None);
         assert_eq!(cache.lines_shaped(), 2);
+
+        // So is a line at a size that the frame before has: that is no zoom, but text in two
+        // sizes on one screen.
+        cache.finish_frame();
+        cache.layout_line(&other, px(14.), &[], None);
+        assert_eq!(cache.lines_shaped(), 3);
+        // At a size it does not have, it is scaled.
+        cache.layout_line(&other, px(15.), &[], None);
+        assert_eq!(cache.lines_shaped(), 3);
     }
 }
