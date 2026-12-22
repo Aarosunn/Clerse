@@ -14,9 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
-pub use crate::drivers::rpc::event::{
-    Answer, ChangeKind, InputOption, InputQuestion, PlanStep, Status, Tokens,
-};
+pub use crate::drivers::rpc::event::{Answer, ChangeKind, InputQuestion, PlanStep, Status, Tokens};
 pub use crate::drivers::rpc::message::{RequestId, RpcError, Shown};
 
 /// One line from Codex.
@@ -899,9 +897,8 @@ pub enum Open {
         /// Not saved by Codex.
         ephemeral: bool,
     },
-    Resume {
-        thread_id: String,
-    },
+    #[allow(dead_code)] // Chats fork (`chat`); the tests hold its shape against the schema.
+    Resume { thread_id: String },
     /// A copy that ends after `last_turn_id` (`None`: the whole thread).
     Fork {
         thread_id: String,
@@ -1010,6 +1007,7 @@ pub enum Input {
         path: PathBuf,
     },
     /// The text must also name it, as `$name`.
+    #[allow(dead_code)] // Until a skill can be picked for Codex.
     Skill {
         name: String,
         path: PathBuf,

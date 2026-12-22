@@ -36,6 +36,7 @@ impl Session {
     /// Answers an ask of this chat, as [`Connection::answer`] does; `connection` is the one the
     /// chat was opened on. The only way to it from outside this driver, because only the translator
     /// knows whether the user could see all that `Allow` allows: an edit's diff is not in its ask.
+    #[allow(dead_code)] // Until Codex's cards offer it.
     pub async fn answer(
         &self,
         connection: &Connection,

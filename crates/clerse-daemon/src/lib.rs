@@ -2,8 +2,8 @@
 //! bridges permission prompts, and serves the `clerse_protocol` API on a Unix socket.
 //!
 //! Module map: `data` (SQLite store) · `control` (permission bridge) · `execution` (starting and running a turn, pool of
-//! persistent processes) · `communication` (socket server, request dispatch) · `drivers` (`claude`: command, process, lines
-//! in and out) · `features` (btw side questions, chat, plan, context snapshots, Views) · `errors` (a request's refusals).
+//! persistent processes) · `communication` (socket server, request dispatch) · `drivers` (`claude`, `codex`: command,
+//! process, lines in and out) · `features` (btw side questions, chat, plan, context snapshots, Views) · `errors` (a request's refusals).
 
 mod communication;
 mod control;
@@ -29,8 +29,10 @@ pub fn scrub_claude_env(cmd: &mut tokio::process::Command) {
     drivers::process::scrub_inherited_env(cmd);
 }
 
-/// Public for the tests of its connection (`tests/daemon/codex.rs`).
-pub use drivers::codex;
+/// The `codex` on this computer, for [`Config::codex_bin`].
+pub fn find_codex() -> Option<PathBuf> {
+    drivers::codex::command::found()
+}
 pub use features::clear::{TRANSCRIPTS_DIR_ENV, transcripts_dir};
 
 pub struct Config {

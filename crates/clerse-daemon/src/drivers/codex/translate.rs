@@ -22,10 +22,10 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 pub use crate::drivers::rpc::event::{
-    Ask, AskKind, AskedPatch, Event, Failure, FailureKind, InputOption, InputQuestion, Status,
-    Tokens, ToolEnd, ToolOutcome, ToolStart, TurnEnd, usage,
+    Ask, AskKind, Event, Failure, FailureKind, InputQuestion, Status, Tokens, ToolEnd, ToolOutcome,
+    ToolStart, TurnEnd, usage,
 };
-pub use clerse_protocol::{FilePatch, ToolKind};
+pub use clerse_protocol::ToolKind;
 
 /// One usage window of an account.
 #[derive(Debug, Clone, PartialEq)]
@@ -120,6 +120,7 @@ impl Translator {
 
     /// May this ask be allowed? `None`: it is not open. Can turn to `false` after the ask was
     /// shown, see [`Thread::changed`].
+    #[allow(dead_code)] // Until Codex's cards offer it.
     pub(super) fn can_allow(&self, ask: AskNumber) -> Option<bool> {
         let mut asks = self.threads.values().flat_map(|t| &t.asks);
         asks.find(|a| a.number == ask).map(|a| a.can_allow)

@@ -1,6 +1,7 @@
-//! Side questions ("btw", ADR 0007): a second, short-lived `claude -p` that forks the chat's last
-//! finished session, is never given an approval (tools the CLI runs without asking still run, ADR 0007), and whose question and answer live in the
-//! `asides` table, not in the DAG. It never takes a turn slot (`App::claim_turn`), so it runs while a turn runs.
+//! Side questions ("btw", ADR 0007): a second, short-lived session of the chat's CLI that forks the
+//! chat's last finished one, is never given an approval (tools the CLI runs without asking still run,
+//! ADR 0007; with Codex those can only read), and whose question and answer live in the `asides`
+//! table, not in the DAG. It never takes a turn slot (`App::claim_turn`), so it runs while a turn runs.
 
 use crate::App;
 use crate::data::store::now_ms;
@@ -12,8 +13,8 @@ use crate::execution::start::{check_model, check_prompt, task_list_id};
 use crate::execution::turn::per_turn_cost;
 use crate::features::{accounts, mode, usage};
 use clerse_protocol::{
-    AccountId, Aside, AsideId, EndReason, ErrorCode, Event, FIRST_ACCOUNT, Node, NodeContent,
-    NodeId, NodeStatus, Role, RpcError, ToolCall, TurnOptions, TurnUsage,
+    AccountId, Aside, AsideId, Driver, EndReason, ErrorCode, Event, FIRST_ACCOUNT, Node,
+    NodeContent, NodeId, NodeStatus, Role, RpcError, ToolCall, TurnOptions, TurnUsage,
 };
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -53,14 +54,15 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     let epoch = chain.last().expect("pushed").content.session_epoch;
     let epoch_chain = crate::features::clear::epoch_suffix(&chain, epoch);
     let fork = resolve_fork(app, &epoch_chain)?;
+    let cli = accounts::cli(app, fork.account)?;
     let mut ask_prompt = format!("{FRAMING}\n\n{prompt}");
-    if crate::features::plan::has_plan(app, node_id) {
+    // The hint names Claude's tool for it.
+    if cli.driver == Driver::Claude && crate::features::plan::has_plan(app, node_id) {
         ask_prompt.push_str(crate::features::plan::BTW_HINT);
     }
     let history = Replay::load(app, Path::new(&project.path), &epoch_chain, fork.account)?;
     let (text, fallback) = compose_prompt(&history, fork.fork_idx, &ask_prompt);
 
-    let cli = accounts::cli(app, fork.account)?;
     // The parent chat's task list: a btw's TaskUpdate changes the real plan (ADR 0010). Before
     // the row and the slot: an error here must not leave a `streaming` btw holding a slot.
     let task_list = task_list_id(app, node_id, epoch)?;
