@@ -15,16 +15,17 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 |---|---|---|---|
 | F1 protocol and schema | build | L1, session xhigh | |
 | F2 driver trait | todo | needs F1 | |
-| F3 section layout, pure | merged, review runs | L3, claude2; review here | 630 of the page's layouts match rect for rect. ADR 0028. `e2e.sh` needs its pointer spots after the `view` shot measured again (**before phase 1 ends**) |
+| F3 section layout, pure | merged, reviewed | L3, claude2; review here | 11 findings (`.runs/briefs/RF3.findings.md`): 2, 4, 5, 8, 11 go into P1, the rest into P3a. 123,000 random layouts agree with the page but for finding 5. ADR 0028. `e2e.sh` needs its pointer spots after the `view` shot measured again (**before phase 1 ends**) |
 | P1 + P2 drags, box, stacking | build | L4, session | |
-| P3a Views windows, symbols, tabs, light | build | L7, session | no dragging |
-| E2E finds windows by name, not pixels | build | L3, claude2 | app writes `CLERSE_UI_MAP` for tests; replaces "measure the spots again" |
-| D3a ACP below the trait | build | L2, claude2 | shares `drivers/rpc` with Codex |
-| RD1a review of the Codex lower half | review | claude2, xhigh | read-only |
-| P7a picker, thumbnails, right radial | queued | L6, claude2 | starts when P8 ends |
+| P3a Views windows, symbols, tabs, light | merged | L7, session | no dragging |
+| E2E finds windows by name, not pixels | paused to 01:12 | L3, claude2 | app writes `CLERSE_UI_MAP` for tests; replaces "measure the spots again" |
+| D3a ACP below the trait | paused to 01:12 | L2, claude2 | shares `drivers/rpc` with Codex |
+| RD1a review of the Codex lower half | done | claude2, xhigh | 11 findings: `.runs/briefs/RD1a.findings.md` |
+| D1b fixes of those findings | merged | L8, session | all 11 were real. The "not proven" list in `drivers/codex/mod.rs` needs one real Codex run with D1/D2; the second security review (H) reads `connection.rs` `answer`, `deliver`, `end_commands` and `wire.rs` `can_allow` |
+| P7a picker, thumbnails, right radial | build | L7, session | started 00:05 instead of waiting for claude2 |
 | P3b tab drag, card to another section | todo | needs P1, P3a | |
 | F4 one window engine | merged | L4, claude2 | 50 of 50 canvas fixtures pixel-identical. P5/P6: set `pane`, fill `Body::Thread`, one `ThreadWindow` per agent or shell; `reply_rows` builds an agent's answer |
-| P8 names, full screen, small things | build | L6, claude2 | started on F4's branch |
+| P8 names, full screen, small things | merged | L6, session (taken over 23:35) | all six parts done. Not checked: motion by eye, the waiting state against its recording, renaming a branch from its own tab in the live app |
 | F5 render base and counters | build | L5, session xhigh | |
 | F6 motion base | merged | L6, claude2 | not watched in motion yet: phase V. `app/` and `chat/window/` still use `motion/old.rs` |
 | CAP recordings for the drivers | done | session, Sonnet | `.runs/tmp/CAP/FINDINGS.md` + recordings; F2, D1, D2, P6 read it, it wins over DRIVERS.md |
@@ -97,6 +98,17 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - Codex: interrupt leaves the running command alive as a background terminal; D1a ends what the stopped turn started.
 - S: a pending approval wakes the daemon once a second (wall clock, so that sleep counts); one timer that counts sleep would do.
 - P4: when only the UI loses a fork mark, a draft sent there can take the chat's main place while the daemon keeps it a branch (`derive/`).
+- P4: "this chat was named in its tab" is lost on a restart (the Chat tab says "Chat" again); it needs a protocol field.
+- P4 or V: a file edited twice shows its total counts, but its row opens only the first diff (the artifact opens one combined diff). The
+  tool line's +/- counts stand at the right; the artifact has them after the title and the time at the right. Opening a diff can push the
+  open file panel partly under the rail.
+- V: gpui draws nothing for a shadow with zero blur, so `focus_ring()` and the flash ring in `window.rs` are probably invisible.
+- P3b: tab dragging starts at the free end of a stack's row today; tab hits are in `ViewsWinHit`. In very narrow sections symbols can cover the title.
+- P4: the branch window's delete button goes (owner, 2026-12-21; hidden in the artifact).
+- P4: a deleted branch's card stays but its diff or output is gone; the artifact keeps the content.
+- D1: keep the `Connection` alive (dropping it ends the process); `answer(thread, ask_number, answer)`, never save ask numbers; offer Allow only if
+  `Ask::can_allow` (for edits without a diff the connection does not enforce it: the driver must); `ChildStart` can repeat; `Opened::access == None`
+  must not be shown as Auto.
 - D1: ask about the folder before `thread/start` (it marks it trusted), together with P11's repo settings question. An async question is
   answered by the next user message. After `TooSlow` interrupt the turn; after a timed-out interrupt decide on `kill()` (ends every
   chat of the process). Make `codex` private in `lib.rs`. Add the folder, bin and fixtures to CLAUDE.md's layout.
