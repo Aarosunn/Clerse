@@ -50,7 +50,7 @@ impl Now {
         // The label names account and model, so it finds the model of a chat nobody picked for.
         let shown = || {
             let a = account(accounts, id).filter(|_| id == own.account)?;
-            let is_it = |name: &str| with_account(accounts, id, name) == own.label;
+            let is_it = |name: &str| with_account(accounts, id, name.into()) == own.label;
             a.models
                 .iter()
                 .find(|m| is_it(&m.name))
@@ -73,17 +73,17 @@ impl Now {
 }
 
 /// The composer's model label: what was picked, else what the scene says.
-pub fn label(accounts: &[Account], own: &Own, choice: Option<&TurnOptions>) -> String {
+pub fn label(accounts: &[Account], own: Own, choice: Option<&TurnOptions>) -> String {
     let id = choice.and_then(|c| c.account_id).unwrap_or(own.account);
     let a = account(accounts, id);
     match (choice.and_then(|c| c.model.as_deref()), a) {
         (Some(model), a) => {
             let listed = a.and_then(|a| a.models.iter().find(|m| m.id == model));
             let name = listed.map_or_else(|| model_display(accounts, model), |m| m.name.clone());
-            with_account(accounts, id, &name)
+            with_account(accounts, id, name)
         }
         (None, Some(a)) if id != own.account => a.name.clone(),
-        (None, _) => own.label.clone(),
+        (None, _) => own.label,
     }
 }
 

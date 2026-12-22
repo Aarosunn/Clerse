@@ -203,7 +203,7 @@ fn thread_model_label(model: &Model, visible: &[&Node]) -> String {
         (None, Some(a)) if !claude => return a.name.clone(),
         (None, _) => "Model".into(),
     };
-    with_account(&model.accounts, account, &name)
+    with_account(&model.accounts, account, name)
 }
 
 /// The `/clear` epoch of the daemon window with head `head`: a thread's messages from before it

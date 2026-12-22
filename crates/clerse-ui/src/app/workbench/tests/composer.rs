@@ -5,7 +5,7 @@ use clerse_theme::components::{ChipMark, FileChip, PickAt};
 
 /// The model label of `win`, which runs on `label` while nothing was picked.
 fn model_label(t: &Workbench, win: WinId, label: &str) -> String {
-    t.controls.model_label(win, &Own::first(label))
+    t.controls.model_label(win, Own::first(label))
 }
 
 /// The open model picker: (the account shown, the cursor).
@@ -127,7 +127,7 @@ fn a_branchs_model_picker_hangs_over_the_views_beside_it(cx: &mut TestAppContext
         assert_eq!(t.controls.open, None, "picked");
         assert_eq!(
             t.controls
-                .composer(branch, &Own::first(""))
+                .composer(branch, Own::first(""))
                 .effort
                 .as_deref(),
             Some("Medium")
@@ -263,10 +263,7 @@ fn the_cache_cue_shows_after_a_change_and_not_after_the_same_pick(cx: &mut TestA
     cx.run_until_parked();
     let cue = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
-            t.controls
-                .composer(1, &Own::first("Opus 5.5"))
-                .cue
-                .is_some()
+            t.controls.composer(1, Own::first("Opus 5.5")).cue.is_some()
         })
     };
     pick_model(&wb, cx, 0, PickAt::Model(1));

@@ -292,7 +292,7 @@ impl Controls {
     }
 
     /// The model label of thread `win`.
-    pub fn model_label(&self, win: WinId, own: &Own) -> String {
+    pub fn model_label(&self, win: WinId, own: Own) -> String {
         picker::label(&self.accounts, own, self.choice.get(&win))
     }
 
@@ -314,7 +314,7 @@ impl Controls {
     }
 
     /// Thread `win`'s composer.
-    pub fn composer(&self, win: WinId, own: &Own) -> ComposerView {
+    pub fn composer(&self, win: WinId, own: Own) -> ComposerView {
         let effort = self.choice.get(&win).and_then(|c| c.effort.as_deref());
         ComposerView {
             model: self.model_label(win, own),
@@ -420,16 +420,16 @@ mod tests {
     #[test]
     fn the_picker_opens_on_the_chats_model_and_a_pick_is_that_chats_alone() {
         let mut c = controls();
-        assert_eq!(c.model_label(1, &own("Opus 5.5")), "Opus 5.5");
+        assert_eq!(c.model_label(1, own("Opus 5.5")), "Opus 5.5");
         open(&mut c, 1, "Opus 5.5");
         assert_eq!(at(&c), (0, Mod(1)));
-        let v = c.composer(1, &own("Opus 5.5")).picker.unwrap();
+        let v = c.composer(1, own("Opus 5.5")).picker.unwrap();
         assert_eq!((v.rows.account, v.rows.model), (Some(0), Some(1)));
-        assert_eq!(c.composer(2, &own("Opus 5.5")).picker, None);
+        assert_eq!(c.composer(2, own("Opus 5.5")).picker, None);
         keys(&mut c, "j j enter");
         assert_eq!(c.open, None);
         assert_eq!(c.options(1), picked(1, "haiku", None));
-        assert_eq!(c.model_label(1, &own("Opus 5.5")), "Haiku 5.5");
+        assert_eq!(c.model_label(1, own("Opus 5.5")), "Haiku 5.5");
         assert_eq!(
             c.options(2),
             TurnOptions::default(),
@@ -439,11 +439,11 @@ mod tests {
         open(&mut c, 2, "Model");
         assert_eq!(at(&c), (0, Mod(0)));
         c.apply(UiAction::PickRow(Mod(2)));
-        assert_eq!(c.model_label(2, &own("Model")), "Sonnet 5.5");
+        assert_eq!(c.model_label(2, own("Model")), "Sonnet 5.5");
         // The label again closes it.
         open(&mut c, 2, "Model");
         c.apply(c.hit(Hit::Model, 2, own("Model")));
-        assert_eq!((c.open, c.composer(2, &own("")).picker), (None, None));
+        assert_eq!((c.open, c.composer(2, own("")).picker), (None, None));
     }
 
     #[test]
@@ -465,7 +465,7 @@ mod tests {
         c.apply(UiAction::PickRow(Mod(1)));
         assert_eq!(c.options(1), picked(2, "opus", None));
         let label = "Opus 5.5 \u{b7} Claude 2";
-        assert_eq!(c.model_label(1, &own("Opus 5.5")), label);
+        assert_eq!(c.model_label(1, own("Opus 5.5")), label);
         open(&mut c, 1, "Opus 5.5");
         assert_eq!(at(&c), (1, Mod(1)), "opens on its own account");
     }
@@ -485,13 +485,13 @@ mod tests {
             ..Default::default()
         };
         c.seed(1, inherited);
-        assert_eq!(c.model_label(1, &own), own.label);
+        assert_eq!(c.model_label(1, own.clone()), own.label);
         // A rename shows.
         c.seed(3, picked(2, "opus", None));
         let mut renamed = accounts();
         renamed[1].name = "Work".into();
         c.set_accounts(&renamed);
-        assert_eq!(c.model_label(3, &own), "Opus 5.5 \u{b7} Work");
+        assert_eq!(c.model_label(3, own), "Opus 5.5 \u{b7} Work");
     }
 
     #[test]
@@ -528,15 +528,12 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(c.options(1), max, "the model is untouched");
-        assert_eq!(c.model_label(1, &own("Opus 5.5")), "Opus 5.5");
+        assert_eq!(c.model_label(1, own("Opus 5.5")), "Opus 5.5");
         open(&mut c, 1, "Opus 5.5");
         c.apply(UiAction::PickRow(Acct(3)));
         c.apply(UiAction::PickRow(Mod(0)));
         assert_eq!(c.options(1), picked(4, "gpt-5.6-sol", Some("xhigh")));
-        assert_eq!(
-            c.composer(1, &own("")).effort.as_deref(),
-            Some("Extra high")
-        );
+        assert_eq!(c.composer(1, own("")).effort.as_deref(), Some("Extra high"));
     }
 
     #[test]
@@ -574,7 +571,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(c.options(1), codex);
-        assert_eq!(c.model_label(1, &own("Opus 5.5")), "Codex");
+        assert_eq!(c.model_label(1, own("Opus 5.5")), "Codex");
     }
 
     #[test]
@@ -670,13 +667,13 @@ mod tests {
         let inherited = picked(1, "opus", Some("low"));
         c.seed(2, inherited.clone());
         assert_eq!(c.options(2), inherited);
-        assert_eq!(c.model_label(2, &own("x")), "Opus 5.5");
+        assert_eq!(c.model_label(2, own("x")), "Opus 5.5");
         c.seed(2, picked(1, "haiku", None));
         assert_eq!(c.options(2), inherited, "it has a choice");
         c.seed(3, TurnOptions::default());
         assert!(!c.chosen(3));
         c.seed(4, picked(4, "gpt-4", None));
-        assert_eq!(c.model_label(4, &own("x")), "gpt-4");
+        assert_eq!(c.model_label(4, own("x")), "gpt-4");
         assert_eq!(c.options(4), picked(4, "gpt-4", None), "and is still sent");
     }
 
@@ -734,7 +731,7 @@ mod tests {
         open(&mut c, 1, "Haiku 5.5");
         assert_eq!(at(&c), (0, Mod(3)));
         c.apply(c.hit(Hit::Attach, 4, own("")));
-        let shown = |win| c.composer(win, &own("x"));
+        let shown = |win| c.composer(win, own("x"));
         assert_eq!(shown(4).menu.map(|m| m.0), Some(Menu::Attach));
         assert_eq!((shown(1).picker, shown(5).menu), (None, None));
         c.apply(c.hit(Hit::Dismiss, 4, own("")));
@@ -751,7 +748,7 @@ mod tests {
         c.retain(|w| w == 2);
         assert_eq!(c.options(1).model, None);
         assert_eq!(c.options(2).model.as_deref(), Some("opus"));
-        assert_eq!(c.composer(1, &own("")).cue, None);
-        assert!(c.composer(2, &own("")).cue.is_some());
+        assert_eq!(c.composer(1, own("")).cue, None);
+        assert!(c.composer(2, own("")).cue.is_some());
     }
 }

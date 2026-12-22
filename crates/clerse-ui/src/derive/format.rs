@@ -56,13 +56,13 @@ pub fn model_display(accounts: &[Account], raw: &str) -> String {
 
 /// What a chat on `account` shows for the model called `name`: with the account's own name behind it
 /// when another account of the same CLI comes first ("Opus 5.5 \u{b7} Claude 2").
-pub fn with_account(accounts: &[Account], account: AccountId, name: &str) -> String {
+pub fn with_account(accounts: &[Account], account: AccountId, name: String) -> String {
     let own = accounts.iter().find(|a| a.id == account);
     match own {
         Some(a) if accounts.iter().any(|b| b.driver == a.driver && b.id < a.id) => {
             format!("{name} \u{b7} {}", a.name)
         }
-        _ => name.to_string(),
+        _ => name,
     }
 }
 
@@ -232,7 +232,7 @@ mod tests {
     #[test]
     fn only_a_later_account_of_the_same_cli_is_named_beside_the_model() {
         let accounts = crate::fixtures::accounts();
-        let label = |id| with_account(&accounts, id, "M");
+        let label = |id| with_account(&accounts, id, "M".into());
         assert_eq!(label(1), "M");
         assert_eq!(label(2), "M \u{b7} Claude 2");
         assert_eq!(label(4), "M", "the only Codex");

@@ -573,7 +573,7 @@ impl Workbench {
                     }
                     Some(ComposerView {
                         suggest: self.slash.view(),
-                        ..self.controls.composer(line, &self.own(id, model))
+                        ..self.controls.composer(line, self.own(id, model))
                     })
                 }
                 _ => None,
