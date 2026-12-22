@@ -67,8 +67,13 @@ impl Left {
         written
     }
 
-    pub(super) fn wrote_nothing(&self) -> bool {
-        self.file.as_ref().is_some_and(|f| f.len == 0)
+    /// Its end came with `output`, all it wrote. What it wrote before its first piece came is only
+    /// there (`background-terminals` has such a line).
+    pub(super) fn wrote_in_all(&mut self, output: &str) -> io::Result<()> {
+        match &mut self.file {
+            Some(file) if file.told < output.len() as u64 => file.begin_again(output),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -76,6 +81,8 @@ struct Output {
     path: PathBuf,
     file: File,
     len: u64,
+    /// The bytes that came, those that were cut off too.
+    told: u64,
 }
 
 impl Output {
@@ -83,21 +90,33 @@ impl Output {
         crate::create_private_dir(folder, 0o700)?;
         static LAST: AtomicU64 = AtomicU64::new(0);
         let n = LAST.fetch_add(1, Ordering::Relaxed);
-        let path = folder.join(format!("{PREFIX}{}-{n}.output", now_ms()));
+        // The process too: tests of several processes share a folder.
+        let (ms, pid) = (now_ms(), std::process::id());
+        let path = folder.join(format!("{PREFIX}{ms}-{pid}-{n}.output"));
         let file = private_file(&path)?;
-        Ok(Self { path, file, len: 0 })
+        Ok(Self {
+            path,
+            file,
+            len: 0,
+            told: 0,
+        })
     }
 
     fn add(&mut self, text: &str, most: u64) -> io::Result<()> {
+        self.told += text.len() as u64;
         if self.len + text.len() as u64 > most {
             let mut kept = std::fs::read_to_string(&self.path)?;
             kept.push_str(text);
             let from = kept.ceil_char_boundary(kept.len().saturating_sub(KEPT));
             // A reader that was further on sees that there is less now, and begins again.
-            self.file = File::create(&self.path)?;
-            self.len = 0;
-            return self.put(&kept[from..]);
+            return self.begin_again(&kept[from..]);
         }
+        self.put(text)
+    }
+
+    fn begin_again(&mut self, text: &str) -> io::Result<()> {
+        self.file = File::create(&self.path)?;
+        self.len = 0;
         self.put(text)
     }
 

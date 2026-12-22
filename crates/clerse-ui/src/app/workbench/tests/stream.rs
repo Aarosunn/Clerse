@@ -42,7 +42,7 @@ fn stream_lines(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     incoming(wb, cx, Incoming::msg(ServerMsg::event(delta)));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    advance_chats(wb, cx, 3.);
+    advance_chats(cx, 3.);
 }
 
 /// Window 1: following its tail, scroll offset, largest offset.
@@ -297,15 +297,19 @@ fn a_reopened_chat_opens_at_its_tail(cx: &mut TestAppContext) {
 /// for it: the chat is not rendered again.
 #[gpui::test]
 fn the_working_mark_moves_without_rendering_its_chat(cx: &mut TestAppContext) {
+    if clerse_theme::motion::disabled() {
+        return; // This is about motion; without it: `motion_off::a_waiting_chat_draws_nothing`.
+    }
     let (wb, cx) = open_live(cx);
     start_turn(&wb, cx);
     // What came with the turn fades in first, on the clock.
-    std::thread::sleep(clerse_theme::motion::dur(600));
+    cx.executor().advance_clock(clerse_theme::motion::dur(1000));
+    cx.next_frame();
     cx.next_frame();
     let before = cx.update(|w, _| w.draw_counters());
     let scene = cx.scene();
     for _ in 0..5 {
-        std::thread::sleep(clerse_theme::motion::dur(20));
+        cx.executor().advance_clock(clerse_theme::motion::dur(20));
         cx.next_frame();
     }
     let after = cx.update(|w, _| w.draw_counters());

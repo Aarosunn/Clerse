@@ -54,13 +54,13 @@ pub(crate) fn glide_ms(ms: u64) -> f64 {
     }
 }
 
-/// The dot stream (the canvas's cursor effect) plays unless motion is off (`CLERSE_NO_MOTION=1`:
-/// shots stay still) or it is switched off with `CLERSE_CURSOR=off`. Read once.
+/// The dot stream (the canvas's cursor effect) plays unless motion is off or it is switched off
+/// with `CLERSE_CURSOR=off`. Only the variable is read once: the desktop's word on motion comes
+/// after the start, and can change.
 pub(crate) fn stream_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !motion::disabled() && !std::env::var("CLERSE_CURSOR").is_ok_and(|v| v == "off")
-    })
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    !motion::disabled()
+        && !*OFF.get_or_init(|| std::env::var("CLERSE_CURSOR").is_ok_and(|v| v == "off"))
 }
 
 /// Where the scene comes from.
@@ -569,7 +569,7 @@ impl Workbench {
             keep_camera: false,
             motion: Default::default(),
             stream: Stream::default(),
-            clock: std::time::Instant::now(),
+            clock: clerse_theme::motion::now(),
             #[cfg(test)]
             frozen_ms: None,
             splash: None,

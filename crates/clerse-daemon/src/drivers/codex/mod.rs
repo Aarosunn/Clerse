@@ -34,7 +34,8 @@
 //!   not end is told to the chat (`Event::StillRunning`), and is a shell of it from then on.
 //! - What a turn leaves running when it ends by itself is told as a background shell. It keeps the
 //!   rights it was started with, also when the chat's mode changes: its thread stays open for it, and
-//!   the next message goes to another one. It is ended with its chat's thread, never left alone.
+//!   the next message goes to another one. It is ended with its chat's thread, never left alone:
+//!   Codex does not end it for a `thread/unsubscribe`, only when its own process ends.
 //! - A shell is over when Codex says how it ended, or lists it no more. A Stop that Codex could not
 //!   carry out is told to the user (`BackgroundLine::NotEnded`), and ends nothing else.
 //! - A Stop ends one chat's turn. The process is killed only if it did not answer the Stop
@@ -52,9 +53,7 @@
 //! - that a subagent's asks name its own thread, and that an old subagent is announced as
 //!   `interacted` after a restart;
 //! - that a subagent's turn can be interrupted like any other;
-//! - that Codex tells the end of a command that ends by itself between turns, and what it writes there
-//!   (we look at `backgroundTerminals/list` too, so its end is noticed either way);
-//! - that commands end with the process, and that a resumed thread sends refused asks again;
+//! - that a resumed thread sends refused asks again;
 //! - that the folder stays unmarked after the first message of a widened thread, and that edits work
 //!   in it without an ask (nothing was sent when that was tried);
 //! - that `enabled: false` for a server, and `apps` and `plugins` off, leave a side question's thread
@@ -68,8 +67,7 @@
 //!
 //! Wire format checked against 0.179.0-alpha.5.1: recordings and pinned schema in
 //! `dev/fixtures/codex/` (its README says what each shows). Not in a recording, only in the
-//! schema: file, permission, MCP and `requestUserInput` asks, thinking, live command output,
-//! the plan list, `terminate`, and the diff text of an added or deleted file. Seen from the real one
+//! schema: file, permission, MCP and `requestUserInput` asks, thinking, the plan list, and the diff text of an added or deleted file. Seen from the real one
 //! on 2026-12-22 but not kept as a recording: file asks, a message after a `decline`, and a
 //! compaction, which is a turn with an id of its own and no items, and can be forked after.
 

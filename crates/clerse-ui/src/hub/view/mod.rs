@@ -78,7 +78,7 @@ fn name_field(s: &MenuScene) -> Option<&str> {
 /// A toggle's serial while its slide can still be playing: the animation's state is dropped when
 /// its element is not drawn, so an old serial would replay on reopen or resize. Afterwards `None`.
 fn playing(s: Option<(u64, Instant)>) -> Option<u64> {
-    s.filter(|(_, at)| at.elapsed() < Duration::from_millis(motion::SIDEBAR.ms + 50))
+    s.filter(|(_, at)| motion::since(*at) < Duration::from_millis(motion::SIDEBAR.ms + 50))
         .map(|(n, _)| n)
 }
 
@@ -340,21 +340,22 @@ impl MenuView {
     /// from its first draw, so a slow frame can not skip it.
     fn closing(&self) -> Option<(String, u64)> {
         let (text, n, at) = self.field_closing.as_ref()?;
-        at.is_none_or(|at| at.elapsed() < Duration::from_millis(motion::FIELD_OUT.ms + 50))
+        at.is_none_or(|at| motion::since(at) < Duration::from_millis(motion::FIELD_OUT.ms + 50))
             .then(|| (text.clone(), *n))
     }
 
     /// The newly selected Waiting row opening in place, while it still opens.
     fn wait_opening_row(&self) -> Option<(String, u64)> {
         let (id, n, at) = self.wait_opening.as_ref()?;
-        (at.elapsed() < Duration::from_millis(motion::WAIT_OPEN.ms + 50)).then(|| (id.clone(), *n))
+        (motion::since(*at) < Duration::from_millis(motion::WAIT_OPEN.ms + 50))
+            .then(|| (id.clone(), *n))
     }
 
     /// The answered Waiting row collapsing, while it still collapses.
     fn wait_leaving_row(&self) -> Option<waiting::WaitLeaving> {
         let (row, at) = self.wait_leaving.as_ref()?;
         at.is_none_or(|at| {
-            at.elapsed() < Duration::from_millis(motion::WAIT_LEAVE_FOLD.total_ms() + 50)
+            motion::since(at) < Duration::from_millis(motion::WAIT_LEAVE_FOLD.total_ms() + 50)
         })
         .then(|| row.clone())
     }
@@ -362,7 +363,7 @@ impl MenuView {
     /// The leaving Waiting row is being drawn: start its timer once and schedule cleanup redraw.
     fn wait_leaving_drawn(&mut self, cx: &mut Context<Self>) {
         if let Some((_, at @ None)) = self.wait_leaving.as_mut() {
-            *at = Some(Instant::now());
+            *at = Some(motion::now());
             let wait = Duration::from_millis(motion::WAIT_LEAVE_FOLD.total_ms() + 60);
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(wait).await;
@@ -376,31 +377,31 @@ impl MenuView {
     /// it away is asked for.
     fn closing_drawn(&mut self, cx: &mut Context<Self>) {
         if let Some((_, _, at @ None)) = self.field_closing.as_mut() {
-            *at = Some(Instant::now());
+            *at = Some(motion::now());
             Self::redraw_after_slide(cx);
         }
     }
 
     /// How far the logo's turn is since the Hub was entered; asks for frames while it turns.
     fn logo_turn(&mut self, window: &mut Window) -> f32 {
-        let at = *self.entered.get_or_insert_with(Instant::now);
+        let at = *self.entered.get_or_insert_with(motion::now);
         let dur = motion::HUB_TURN.dur();
-        if at.elapsed() >= dur {
+        if motion::since(at) >= dur {
             return 1.;
         }
         window.request_animation_frame();
-        at.elapsed().as_secs_f32() / dur.as_secs_f32()
+        motion::since(at).as_secs_f32() / dur.as_secs_f32()
     }
 
     /// The labelled sidebar's text opacity and count swells in a window `w` px wide; asks for
     /// frames while either moves.
     fn sidebar_motion(&mut self, w: f32, window: &mut Window) -> (f32, Vec<(SideItem, f32)>) {
         let dur = Duration::from_millis(motion::COUNT_BUMP.ms);
-        self.bumped.retain(|(_, at)| at.elapsed() < dur);
+        self.bumped.retain(|(_, at)| motion::since(*at) < dur);
         let bumps: Vec<(SideItem, f32)> = self
             .bumped
             .iter()
-            .map(|(i, at)| (*i, at.elapsed().as_secs_f32() / dur.as_secs_f32()))
+            .map(|(i, at)| (*i, motion::since(*at).as_secs_f32() / dur.as_secs_f32()))
             .collect();
         let expanding = |s: &Screen| {
             let (collapsed, wide) = self.slide_from;
@@ -408,7 +409,7 @@ impl MenuView {
         };
         let ink = match (self.side_slide, &self.scene.screen) {
             (Some((_, at)), Some(s)) if !motion::disabled() && expanding(s) => {
-                motion::SIDEBAR_LABEL_IN.at(at.elapsed().as_secs_f32() * 1000.)
+                motion::SIDEBAR_LABEL_IN.at(motion::since(at).as_secs_f32() * 1000.)
             }
             _ => 1.,
         };
@@ -528,10 +529,7 @@ impl MenuView {
                 && now != before
             {
                 self.slide_from = before;
-                self.side_slide = Some((
-                    self.side_slide.map_or(0, |(n, _)| n + 1),
-                    std::time::Instant::now(),
-                ));
+                self.side_slide = Some((self.side_slide.map_or(0, |(n, _)| n + 1), motion::now()));
                 Self::redraw_after_slide(cx);
                 // The row under the pointer is not the one it was.
                 self.side_on = (None, None);
@@ -542,7 +540,7 @@ impl MenuView {
                 self.side_on.1 = None;
             }
             if !motion::disabled() {
-                let now = Instant::now();
+                let now = motion::now();
                 for item in grown(&self.scene, &scene) {
                     self.bumped.retain(|(i, _)| *i != item);
                     self.bumped.push((item, now));
@@ -568,7 +566,7 @@ impl MenuView {
                         && was != now
                     {
                         let serial = self.wait_opening.as_ref().map_or(0, |(_, n, _)| n + 1);
-                        self.wait_opening = Some((now, serial, Instant::now()));
+                        self.wait_opening = Some((now, serial, motion::now()));
                         let wait = Duration::from_millis(motion::WAIT_OPEN.ms + 60);
                         cx.spawn(async move |this, cx| {
                             cx.background_executor().timer(wait).await;
@@ -624,7 +622,7 @@ fn showing(
     cx: &mut Context<MenuView>,
 ) -> bool {
     if at.map(|(n, _)| n) != Some(serial) {
-        *at = Some((serial, Instant::now()));
+        *at = Some((serial, motion::now()));
         let wait = Duration::from_millis(ms + 20);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
@@ -632,7 +630,7 @@ fn showing(
         })
         .detach();
     }
-    at.is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(ms))
+    at.is_some_and(|(_, t)| motion::since(t) < Duration::from_millis(ms))
 }
 
 /// The sheet in a `w` x `h` window. Settings: 84 from the top, centred across (240 at 1600 wide),
