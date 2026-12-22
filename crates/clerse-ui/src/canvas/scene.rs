@@ -65,6 +65,12 @@ impl Scene {
             && (self.sections.iter()).any(|s| Some(s.id) == w.section && tiles(s))
     }
 
+    /// Window `w` is a chat alone in its section.
+    pub fn alone(&self, w: &Win) -> bool {
+        let alone = |s: &Section| s.tiled.as_ref().is_some_and(|t| t.alone.is_some());
+        w.is_chat() && (self.sections.iter()).any(|s| Some(s.id) == w.section && alone(s))
+    }
+
     /// A chat window is in full screen: Views, View links and the minimap are hidden, the left
     /// popups stay shut and the hover radials do not show (C12, owner plan).
     pub fn is_expanded(&self) -> bool {
