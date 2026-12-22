@@ -195,6 +195,7 @@ impl Model {
             self.nodes.clear();
             self.asides.clear();
             self.views.clear();
+            self.views_made.clear();
             self.plans.clear();
             self.context.clear();
             self.modes.clear();
@@ -548,6 +549,7 @@ impl Model {
                 if let Some(v) = parse::<clerse_protocol::View>(value) {
                     if matches!(call, Call::ViewCreate { .. }) {
                         self.reply_note_made(&v);
+                        self.views_made.push(v.id);
                     }
                     self.upsert_view(v);
                 }

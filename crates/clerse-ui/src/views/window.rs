@@ -525,7 +525,8 @@ impl Workbench {
     }
 
     /// Add > View (UX `C.addView("view")`): the selected chat's section gets one more Views
-    /// window, empty: a tab in the one used last, if one is open. It takes the colour.
+    /// window, empty: a tab in the one used last, if one is open. It takes the colour. A chat in
+    /// full screen goes back first: the window stands beside it.
     pub(crate) fn add_views_window(&mut self, cx: &mut Context<Self>) {
         let Some(l) = self.live_mut() else {
             return;
@@ -539,6 +540,10 @@ impl Workbench {
             .find(|s| s.layout.root == chat)
             .map(|s| s.open.clone())
         else {
+            return;
+        };
+        self.put_back(cx);
+        let Some(l) = self.live_mut() else {
             return;
         };
         let mut made = None;

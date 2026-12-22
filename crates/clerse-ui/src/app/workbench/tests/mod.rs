@@ -170,6 +170,11 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     calls
 }
 
+fn draw(cx: &mut VisualTestContext) {
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
 fn responses(calls: &[Call]) -> Vec<(String, Decision)> {
     calls
         .iter()

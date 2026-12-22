@@ -190,6 +190,35 @@ pub(super) fn thread_model_label(
         .map_or_else(|| "Model".into(), |m| model_display(&m))
 }
 
+/// The `/clear` epoch of the daemon window with head `head`: a thread's messages from before it
+/// are not shown.
+fn epoch_of(ctx: &Ctx, head: Option<NodeId>) -> u32 {
+    head.and_then(|h| ctx.index.get(&h))
+        .and_then(|&i| ctx.model.nodes[i].content.window_session_epoch)
+        .unwrap_or(0)
+}
+
+/// The first message among `visible`, cut to a title.
+fn first_message(visible: &[&Node]) -> Option<String> {
+    (visible.iter())
+        .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
+        .map(|n| title_of(&n.content.text))
+}
+
+/// The word of docked branch `t`, which has no window: what its window's `Win::branch` would say.
+pub(super) fn folded_branch(ctx: &Ctx, t: &Thread) -> String {
+    let nodes: Vec<&Node> = t.nodes.iter().map(|&i| &ctx.model.nodes[i]).collect();
+    let head = nodes.last();
+    let epoch = epoch_of(
+        ctx,
+        head.map(|tip| known_or_guessed_head(ctx.model, &nodes, tip)),
+    );
+    let visible: Vec<&Node> = (nodes.into_iter())
+        .filter(|n| n.content.session_epoch >= epoch)
+        .collect();
+    slug(first_message(&visible).as_deref().unwrap_or(""))
+}
+
 /// A thread window (or the empty project's "New chat" when `head` is None). Fills the item maps.
 pub(super) fn thread_win(
     ctx: &Ctx,
@@ -225,15 +254,10 @@ pub(super) fn thread_win(
         d.daemon_window.insert(id, w);
     }
     let session_head = daemon.map(|w| w.head);
-    let session_node = session_head
-        .and_then(|h| ctx.index.get(&h))
-        .map(|&i| &model.nodes[i]);
     // M72: `/clear` starts a fresh session in the same window; only nodes from the current
     // `session_epoch` are shown so a freshly cleared chat displays the empty-chat welcome screen
     // instead of pre-clear history behind a divider.
-    let current_epoch = session_node
-        .and_then(|h| h.content.window_session_epoch)
-        .unwrap_or(0);
+    let current_epoch = epoch_of(ctx, session_head);
     let visible: Vec<(usize, &Node)> = chain
         .iter()
         .zip(nodes.iter())
@@ -360,10 +384,7 @@ pub(super) fn thread_win(
     } else {
         "New chat".to_string()
     };
-    let first_msg = visible_nodes
-        .iter()
-        .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
-        .map(|n| title_of(&n.content.text));
+    let first_msg = first_message(&visible_nodes);
     let title = stored.unwrap_or_else(|| {
         if is_branch {
             "Branch".to_string()

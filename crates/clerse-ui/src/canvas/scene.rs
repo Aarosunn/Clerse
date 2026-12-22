@@ -349,16 +349,16 @@ pub enum Body {
         before: Vec<DiffLine>,
         after: Vec<DiffLine>,
     },
-    /// One edit: path header, then its removed and added rows drawn side by side (old left, new
-    /// right), each numbered from 1 in its own text (the file is not read). `banner` is set when
-    /// the edit did not apply.
+    /// One file's edits: path header, then the removed and added rows drawn side by side (old left,
+    /// new right), under their numbers in the file where the CLI gave them, else numbered from 1
+    /// in the edit's own text. `banner` is set when the edit did not apply.
     Unified {
         path: String,
         rows: Vec<DiffLine>,
         banner: Option<DiffBanner>,
         /// The edit writes a whole new file (a Write): its head says so.
         new_file: bool,
-        /// How many separate changes the edit holds (a MultiEdit has several): "hunk 1 of n".
+        /// How many separate changes the edits hold (a MultiEdit has several): "hunk 1 of n".
         hunks: usize,
     },
     /// A file's lines under their numbers, in `lang`'s colours; `first` is the first line's

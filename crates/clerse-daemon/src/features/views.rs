@@ -400,23 +400,26 @@ fn progress_text(app: &App, v: &View) -> Option<String> {
     }
 }
 
-/// A Claude-made item's content from its tool call in the DAG: a diff's input (the edit), else
-/// the result (or the written `content`). Returns `None` when the node is missing or soft-deleted.
+/// A Claude-made item's content from its tool call in the DAG: the inputs of the edits its diff
+/// shows ([`clerse_protocol::NodeContent::diff_of`]), else the result (or the written `content`).
+/// Returns `None` when the node is missing or soft-deleted.
 fn tool_text(app: &App, t: &ViewItem) -> Option<String> {
     let node_id = t.node_id?;
     if app.store.is_hidden(node_id).ok().unwrap_or(true) {
         return None;
     }
     let node = app.store.get_node(node_id).ok()??;
-    let tool = node
-        .content
-        .tools
-        .into_iter()
-        .find(|x| Some(&x.id) == t.tool_use_id.as_ref())?;
+    let tools = &node.content.tools;
+    let at = (tools.iter()).position(|x| Some(&x.id) == t.tool_use_id.as_ref())?;
+    let tool = &tools[at];
     match t.kind {
-        ViewKind::Diff => serde_json::to_string_pretty(&tool.input).ok(),
+        ViewKind::Diff => (node.content.diff_of(at).into_iter())
+            .map(|i| serde_json::to_string_pretty(&tools[i].input).ok())
+            .collect::<Option<Vec<_>>>()
+            .map(|edits| edits.join("\n")),
         _ => tool
             .result
+            .clone()
             .or_else(|| tool.input["content"].as_str().map(str::to_owned)),
     }
 }
@@ -1156,6 +1159,36 @@ mod tests {
             media_type: None,
             data: None,
         }
+    }
+
+    /// A diff View shows its file's edits of one run, so a chat it is linked to gets them all:
+    /// those that applied.
+    #[test]
+    fn a_linked_diff_sends_every_edit_it_shows() {
+        let f = Fixture::new();
+        let edit = |id: &str, new: &str, is_error| ToolCall {
+            id: id.into(),
+            name: "Edit".into(),
+            kind: clerse_protocol::ToolKind::Edit,
+            input: json!({"file_path": "/p/a.rs", "old_string": "x", "new_string": new}),
+            result: Some("ok".into()),
+            is_error,
+            ..Default::default()
+        };
+        let root = f.node(None, Role::User, NodeContent::default());
+        let tools = vec![
+            edit("t1", "one", false),
+            edit("t2", "two", true),
+            edit("t3", "three", false),
+        ];
+        let content = NodeContent {
+            tools,
+            ..Default::default()
+        };
+        let a1 = f.node(Some(root.id), Role::Assistant, content);
+        let text = tool_text(&f.app, &file_edit("/p/a.rs", "t3", a1.id)).unwrap();
+        let has = ["one", "two", "three"].map(|s| text.contains(&format!("\"{s}\"")));
+        assert_eq!(has, [true, false, true], "{text}");
     }
 
     #[test]

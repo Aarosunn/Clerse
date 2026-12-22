@@ -101,6 +101,35 @@ fn a_tool_click_makes_a_card_and_a_second_click_on_an_open_one_does_nothing() {
     }
 }
 
+/// The edits a reply made to one file in a row are one diff, whichever of them it was opened by.
+#[test]
+fn a_file_edited_twice_has_one_view_with_both_edits() {
+    let mut m = model();
+    let edit = |id: &str, old: &str, new: &str| ToolCall {
+        id: id.into(),
+        name: "Edit".into(),
+        kind: clerse_protocol::ToolKind::Edit,
+        input: json!({"file_path": "/w/a.rs", "old_string": old, "new_string": new}),
+        result: Some("ok".into()),
+        ..Default::default()
+    };
+    m.nodes[1].content.tools = vec![edit("a", "1", "2"), edit("b", "3", "4\n5")];
+    let item = item_for_tool(&m.nodes[1], 1).unwrap();
+    let Body::Unified { rows, .. } = item_window(&m, &item).2 else {
+        panic!("a diff")
+    };
+    let text: Vec<_> = rows.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(text, ["1", "2", "3", "4", "5"]);
+    m.apply(Event::ViewUpdated {
+        view: view_of(5, item),
+    });
+    assert_eq!(
+        (find_tool(&m, 2, 0), find_tool(&m, 2, 1)),
+        (Some(5), Some(5))
+    );
+    assert!(open_tool(&m, 2, 0).is_empty(), "it is open");
+}
+
 fn view_of(id: ViewId, item: ViewItem) -> View {
     view(id, ViewState::Open, item)
 }

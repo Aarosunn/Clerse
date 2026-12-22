@@ -48,6 +48,22 @@ fn the_arrows_expand_a_chat_and_put_it_back_exactly_sending_nothing(cx: &mut Tes
     assert!(sent(&wb, cx).is_empty(), "nothing for the daemon");
 }
 
+/// Add > View in full screen: the new window stands beside the chat, so the chat goes back first
+/// (artifact `C.addView`).
+#[gpui::test]
+fn a_new_views_window_puts_the_expanded_chat_back(cx: &mut TestAppContext) {
+    let (wb, cx) = open_chat(cx);
+    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Expand(1), w, cx));
+    assert_eq!(expanded(&wb, cx), Some(1));
+    wb.update(cx, |t, cx| t.add_views_window(cx));
+    assert_eq!(expanded(&wb, cx), None);
+    fits_section(&wb, cx, 1);
+    wb.read_with(cx, |t, _| {
+        let tiled = t.scene.sections[0].tiled.as_ref().unwrap();
+        assert_eq!((tiled.views.len(), t.scene.views_lit), (1, true));
+    });
+}
+
 /// R-A6: only a chat goes full screen, even a branch whose title slugs to "main".
 #[gpui::test]
 fn a_branch_titled_main_does_not_expand(cx: &mut TestAppContext) {

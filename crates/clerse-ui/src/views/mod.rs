@@ -258,13 +258,17 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Before a derive: a View made from a menu has arrived; a new empty note takes the keyboard
-    /// (artifact `vwNewNote`: focus when empty), on the frame it comes in, before its editor is
-    /// made (`note_made`).
+    /// Before a derive: the Views asked for have arrived. One the daemon had already (a later edit
+    /// of its file) comes to sight (artifact `cardShow`); a new empty note made from a menu takes
+    /// the keyboard (artifact `vwNewNote`: focus when empty), on the frame it comes in, before its
+    /// editor is made (`note_made`).
     pub(crate) fn place_new_view(&mut self) {
         let Source::Live(l) = &mut self.source else {
             return;
         };
+        for v in std::mem::take(&mut l.model.views_made) {
+            window::reveal(l, v);
+        }
         self.new_view_at
             .refused(std::mem::take(&mut l.model.views_refused));
         for id in self.new_view_at.arrived(l.model.views.iter().map(|v| v.id)) {

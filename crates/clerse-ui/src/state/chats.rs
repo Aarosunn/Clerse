@@ -543,6 +543,37 @@ impl Model {
         self.arrange(&[], &stored, None)
     }
 
+    /// A View whose message was deleted belongs to a chat only by the stored section that has its
+    /// card: those of sections `drawn` with such a card that are not stored yet are stored as they
+    /// stand, with no undo step, so the next launch still has it. `owners`: the Views whose message
+    /// is there.
+    pub fn keep_orphans(
+        &mut self,
+        drawn: &[section::Drawn],
+        owners: &HashMap<clerse_protocol::ViewId, crate::derive::ViewOwner>,
+    ) -> Vec<Call> {
+        let Some(saved) = &self.layout else {
+            return vec![];
+        };
+        let orphans: Vec<_> = (self.views.iter())
+            .filter(|v| v.node_id.is_some() && !owners.contains_key(&v.id))
+            .map(|v| v.id)
+            .collect();
+        if orphans.is_empty() {
+            return vec![];
+        }
+        let new: Vec<SectionLayout> = (drawn.iter().map(|s| &s.layout))
+            .filter(|s| {
+                s.windows
+                    .iter()
+                    .any(|w| w.cards.iter().any(|c| orphans.contains(c)))
+            })
+            .filter(|s| saved.sections.iter().all(|o| o.root != s.root))
+            .cloned()
+            .collect();
+        self.arrange(&[], &new, None)
+    }
+
     /// [`Model::act`] for a canvas move: `p` is what it changed, `set` its `canvas.set`.
     fn act_placements(&mut self, label: &str, p: Placements, set: Vec<Call>) -> Vec<Call> {
         if !self.connected {
