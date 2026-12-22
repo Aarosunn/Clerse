@@ -151,7 +151,7 @@ pub(super) fn home(cx: &Ctx, cur: bool) -> Home {
     }
 }
 
-/// Why the list is empty (menu.js `homeScreen`, first match): a collection with no canvas in
+/// Why the list is empty: no daemon to list the canvases, else (menu.js `homeScreen`, first match) a collection with no canvas in
 /// it; no canvas at all (with the button that starts one); a filter that matches none; an empty
 /// Recent or Archive.
 fn empty(cx: &Ctx, collection: Option<&Collection>) -> Empty {
@@ -160,6 +160,9 @@ fn empty(cx: &Ctx, collection: Option<&Collection>) -> Empty {
         sub: sub.map(s),
         new_canvas: None,
     };
+    if let Some(why) = &cx.live.unreachable {
+        return says(s("Your canvases can't be opened"), Some(why));
+    }
     let filtering = cx.s.filter.as_deref().is_some_and(|f| !f.is_empty());
     if let Some(c) = collection
         && !cx.live.projects.iter().any(|p| cx.view.passes(p))

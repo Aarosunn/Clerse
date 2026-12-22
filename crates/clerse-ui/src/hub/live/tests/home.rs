@@ -232,6 +232,24 @@ fn each_location_heads_its_list_and_a_collection_drops_its_column() {
     }
 }
 
+/// Without a daemon an empty list says so, wherever the Hub is: "No canvases yet" would read as
+/// lost data.
+#[test]
+fn an_empty_list_without_a_daemon_gives_the_reason() {
+    let mut l = live(vec![]);
+    l.unreachable = Some("clerse-daemon: newer data".into());
+    for home_view in HomeView::NAV {
+        let st = MenuState {
+            home_view,
+            ..MenuState::default()
+        };
+        let e = home_of(&l, &st).empty.unwrap();
+        assert_eq!(e.message, "Your canvases can't be opened");
+        assert_eq!(e.sub.as_deref(), Some("clerse-daemon: newer data"));
+        assert_eq!(e.new_canvas, None);
+    }
+}
+
 /// An empty list (menu.js `homeScreen`) says why, the first that applies: a
 /// collection with no canvas; no canvas at all (with the button that starts one); a filter
 /// that matches none; an empty Archive or Recent.

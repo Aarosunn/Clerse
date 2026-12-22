@@ -360,6 +360,8 @@ pub struct Model {
     pub daemon_paths: (String, String),
     /// The status text that is an error, if the current status is one.
     error_status: Option<String>,
+    /// Why no daemon answers ([`Self::on_unreachable`]); None once connected.
+    unreachable: Option<String>,
     /// The status text that belongs to one node's window (a turn's "streaming…"), with it.
     status_node: Option<(NodeId, String)>,
     /// Nodes made with `f` (ADR 0004 D6): each starts its own thread window. Persisted per project
@@ -485,6 +487,7 @@ impl Model {
             home,
             daemon_paths,
             error_status: None,
+            unreachable: None,
             status_node: None,
             fork_heads: BTreeSet::new(),
             turns_out: Vec::new(),

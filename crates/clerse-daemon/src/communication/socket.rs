@@ -20,10 +20,11 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::broadcast;
 
-/// Bind the socket, refusing to steal it from a live daemon. Returns the listener and the
-/// lock file, which the caller must keep for the daemon's lifetime: the exclusive lock on
-/// `<socket>.lock` is what makes two daemons racing here resolve to exactly one winner.
-pub async fn bind(path: &Path) -> io::Result<(UnixListener, File)> {
+/// Claim the socket's path, refusing to steal it from a live daemon. Returns the lock file, which
+/// the caller must keep for the daemon's lifetime: the exclusive lock on `<socket>.lock` is what
+/// makes two daemons racing here resolve to exactly one winner. Nothing answers on the path until
+/// [`listen`].
+pub async fn claim(path: &Path) -> io::Result<File> {
     if let Some(dir) = path.parent() {
         // The socket is the whole API; only this user may reach it (the socket itself is 0600).
         crate::create_private_dir(dir, 0o700)?;
@@ -67,10 +68,15 @@ pub async fn bind(path: &Path) -> io::Result<(UnixListener, File)> {
         // Nobody answers: a stale file from a daemon that crashed.
         std::fs::remove_file(path)?;
     }
+    Ok(lock)
+}
+
+/// Bind the claimed path: from here on clients connect.
+pub fn listen(path: &Path) -> io::Result<UnixListener> {
     let listener = UnixListener::bind(path)
         .map_err(|e| io::Error::new(e.kind(), format!("cannot bind {}: {e}", path.display())))?;
     crate::private(path, 0o600)?;
-    Ok((listener, lock))
+    Ok(listener)
 }
 
 pub async fn accept_loop(app: Arc<App>, listener: UnixListener) {

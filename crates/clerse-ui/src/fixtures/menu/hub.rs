@@ -15,6 +15,8 @@
 //! - `hub-list-collection`: the Clerse collection (folder title, no Collection column).
 //! - `hub-list-archive`: Archive.
 //! - `hub-list-empty`: no canvas at all ("No canvases yet" and its New canvas button).
+//! - `hub-list-refused`: no daemon answers, with the longest reason one gives (data of a newer
+//!   Clerse).
 //! - `hub-list-filter`: `/ee` typed, the field still has the keys.
 //! - `hub-list-filter-open`: `/` alone: the "Filter" placeholder, the list without its groups.
 //! - `hub-list-narrow`: the sidebar opened in a narrow window: shoot at 760 wide, where Chats
@@ -149,17 +151,17 @@ pub fn load(name: &str) -> Option<MenuScene> {
 }
 
 fn list(name: &str) -> Option<MenuScene> {
-    let mut l = if name == "hub-list-empty" {
-        empty()
-    } else {
-        list_data()
+    let mut l = match name {
+        "hub-list-empty" => empty(),
+        "hub-list-refused" => refused(),
+        _ => list_data(),
     };
     let mut st = MenuState::default();
     let keys = |st: &mut MenuState, l: &Live, ks: &[&str]| -> Vec<Action> {
         ks.iter().filter_map(|k| live::key(st, l, k)).collect()
     };
     match name {
-        "hub-list" | "hub-list-empty" => {}
+        "hub-list" | "hub-list-empty" | "hub-list-refused" => {}
         "hub-list-collection" => {
             live::click(&mut st, &l, Click::Collection(1));
             live::click(&mut st, &l, Click::List);
@@ -461,6 +463,19 @@ const ARCHIVED: [(&str, u32); 4] = [
     ("notes-app", 2),
     ("sketches", 1),
 ];
+
+/// The daemon refused to start: nothing was ever listed.
+fn refused() -> Live {
+    Live {
+        now_ms: LIST_NOW,
+        unreachable: Some(
+            "clerse-daemon: this data was upgraded by a newer Clerse (schema 2, this version \
+             knows 1); install that version or restore your copy"
+                .into(),
+        ),
+        ..Live::default()
+    }
+}
 
 fn data() -> Live {
     let mut l = Live {
@@ -1073,6 +1088,7 @@ mod tests {
             "hub-list-collection",
             "hub-list-archive",
             "hub-list-empty",
+            "hub-list-refused",
             "hub-list-filter",
             "hub-list-narrow",
             "hub-list-marks",

@@ -21,11 +21,14 @@ fn is_delta(m: &Incoming) -> bool {
 }
 
 /// Connects (spawning the daemon on first try), pumps messages into the model, and reconnects
-/// every second after the daemon goes away. On reconnect the model reloads the tree.
+/// every second after the daemon goes away. On reconnect the model reloads the tree. Until then
+/// the first failure stays on screen: why the daemon did not start says more than the "can't
+/// reach" of each later try.
 pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
     cx.spawn_in(window, async move |this, cx| {
         let socket = socket_path();
         let mut first = true;
+        let mut failure: Option<String> = None;
         loop {
             let path = socket.clone();
             let spawn_ok = first;
@@ -44,6 +47,7 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
             first = false;
             match result {
                 Ok((conn, mut rx)) => {
+                    failure = None;
                     let ok = this.update_in(cx, |v, window, cx| {
                         v.with_live(window, cx, |l| {
                             l.conn = Some(conn);
@@ -95,12 +99,9 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                     }
                 }
                 Err(e) => {
+                    let why = failure.get_or_insert(e).clone();
                     let ok = this.update_in(cx, |v, window, cx| {
-                        v.with_live(window, cx, |l| {
-                            if l.model.status != e {
-                                l.model.set_error(e.clone());
-                            }
-                        });
+                        v.with_live(window, cx, |l| l.model.on_unreachable(why));
                     });
                     if ok.is_err() {
                         return;

@@ -134,6 +134,18 @@ fn a_retried_first_message_is_followed_from_its_chat() {
 }
 
 #[test]
+fn why_the_daemon_did_not_start_shows_until_one_answers() {
+    let mut m = Model::new("/w");
+    m.on_unreachable("newer data".into());
+    assert_eq!(m.status, "newer data");
+    assert!(m.status_is_error());
+    assert_eq!(m.menu_live(0).unreachable.as_deref(), Some("newer data"));
+    m.on_connected();
+    assert!(!m.status_is_error());
+    assert_eq!(m.menu_live(0).unreachable, None);
+}
+
+#[test]
 fn send_when_disconnected_keeps_the_prompt() {
     let mut m = model();
     press(&mut m, &["enter"]);

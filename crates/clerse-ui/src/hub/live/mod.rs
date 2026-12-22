@@ -105,6 +105,8 @@ pub struct Live {
     /// `global/model`; None or empty = claude's default.
     pub model: Option<String>,
     pub connected: bool,
+    /// Why no daemon answers: an empty list says it, as the canvases are not gone.
+    pub unreachable: Option<String>,
     pub now_ms: i64,
     /// The user's home folder: Waiting writes paths under it as `~/...` (menu.js shows them so).
     pub home: Option<String>,

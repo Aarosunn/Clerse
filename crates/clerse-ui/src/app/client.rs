@@ -10,11 +10,13 @@
 use clerse_protocol::{Call, Request, ServerMsg, encode};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use std::collections::HashMap;
+use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 pub enum Incoming {
@@ -62,30 +64,75 @@ impl Conn {
     }
 }
 
-/// Connect, starting the daemon if nobody is listening. Blocks up to ~3 s.
+/// How long a daemon we started may take to answer.
+const START_WAIT: Duration = Duration::from_secs(3);
+/// How long after ours exited another app's daemon may take to answer: two apps opened together
+/// both start one, and the second to claim the socket exits.
+const OTHER_WAIT: Duration = Duration::from_millis(300);
+
+/// Connect, starting the daemon if nobody is listening. Blocks up to ~3 s. A daemon that
+/// refuses to start (data of a newer Clerse, say) gives its own reason.
 pub fn connect_or_spawn(socket: &Path) -> Result<(Conn, UnboundedReceiver<Incoming>), String> {
     if let Ok(c) = connect(socket) {
         return Ok(c);
     }
-    spawn_daemon()?;
-    let start = Instant::now();
+    let log = clerse_protocol::data_dir().join("daemon.log");
+    let mut daemon = spawn_daemon(&log)?;
+    let answer = first_answer(&mut daemon, socket, &log);
+    // Reap it when it exits so it doesn't linger as a zombie while we run.
+    std::thread::spawn(move || daemon.wait());
+    answer
+}
+
+/// Connect to the daemon just started, or say why it does not answer.
+fn first_answer(
+    daemon: &mut Child,
+    socket: &Path,
+    log: &Path,
+) -> Result<(Conn, UnboundedReceiver<Incoming>), String> {
+    let mut until = Instant::now() + START_WAIT;
+    let mut ended = None;
     // A new daemon answers within tens of milliseconds: ask soon, then ever less often.
     let mut wait = Duration::from_millis(2);
     loop {
-        match connect(socket) {
+        let error = match connect(socket) {
             Ok(c) => return Ok(c),
-            Err(e) if start.elapsed() > Duration::from_secs(3) => {
-                return Err(format!(
-                    "can't reach clerse-daemon at {}: {e}",
-                    socket.display()
-                ));
-            }
-            Err(_) => {
-                std::thread::sleep(wait);
-                wait = (wait * 2).min(Duration::from_millis(100));
-            }
+            Err(e) => e,
+        };
+        if ended.is_none()
+            && let Ok(Some(status)) = daemon.try_wait()
+        {
+            ended = Some(status);
+            until = until.min(Instant::now() + OTHER_WAIT);
         }
+        if Instant::now() > until {
+            return Err(match ended {
+                Some(status) => why_it_ended(log, status),
+                None => format!("can't reach clerse-daemon at {}: {error}", socket.display()),
+            });
+        }
+        std::thread::sleep(wait);
+        wait = (wait * 2).min(Duration::from_millis(100));
     }
+}
+
+/// The last line a daemon that exited at start wrote, if it is the daemon's own message (not, say,
+/// the end of a panic); else where to look.
+fn why_it_ended(log: &Path, status: ExitStatus) -> String {
+    let text = std::fs::read(log).unwrap_or_default();
+    String::from_utf8_lossy(&text)
+        .lines()
+        .rfind(|l| !l.trim().is_empty())
+        .filter(|l| l.starts_with("clerse-daemon: "))
+        .map_or_else(
+            || {
+                format!(
+                    "clerse-daemon stopped at start ({status}), see {}",
+                    log.display()
+                )
+            },
+            str::to_owned,
+        )
 }
 
 pub fn connect(socket: &Path) -> std::io::Result<(Conn, UnboundedReceiver<Incoming>)> {
@@ -128,25 +175,38 @@ fn read_loop(stream: UnixStream, mut deliver: impl FnMut(ServerMsg) -> bool) -> 
     "socket closed".into()
 }
 
+/// The daemon's log, private and empty. A file, not a pipe: the daemon outlives this app, and
+/// writing to a pipe nobody reads would block or end it. Appending, so a daemon still writing to
+/// it carries on at the new end.
+fn open_log(path: &Path) -> std::io::Result<File> {
+    if let Some(dir) = path.parent() {
+        DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    }
+    let log = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)?;
+    log.set_len(0)?;
+    Ok(log)
+}
+
 /// Start `clerse-daemon` from next to our own binary (dev builds and installs
-/// put them side by side), else from PATH. Detached into its own process group
-/// so it outlives this window and a Ctrl-C in our terminal.
-fn spawn_daemon() -> Result<(), String> {
+/// put them side by side), else from PATH, its messages going to `log`. Detached into its own
+/// process group so it outlives this window and a Ctrl-C in our terminal.
+fn spawn_daemon(log: &Path) -> Result<Child, String> {
     let beside = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|d| d.join("clerse-daemon")))
         .filter(|p| p.exists());
     let program = beside.unwrap_or_else(|| "clerse-daemon".into());
+    let messages = open_log(log).map_err(|e| format!("can't write {}: {e}", log.display()))?;
     super::gpu::own_environment(&mut Command::new(&program))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(messages)
         .process_group(0)
         .spawn()
-        .map(|mut child| {
-            // Reap it when it exits so it doesn't linger as a zombie while we run.
-            std::thread::spawn(move || child.wait());
-        })
         .map_err(|e| match e.kind() {
             // `cargo run -p clerse-ui` builds only this binary, not the daemon beside it.
             std::io::ErrorKind::NotFound => {
@@ -164,6 +224,42 @@ mod tests {
     use clerse_protocol::{Event, Outcome, Response};
     use std::io::{BufRead, Write};
     use std::os::unix::net::UnixListener;
+
+    /// `script` run as the daemon, its messages in `<dir>/daemon.log`, asked on a socket nobody
+    /// serves.
+    fn start_error(dir: &Path, script: &str) -> String {
+        let log = dir.join("daemon.log");
+        let mut daemon = Command::new("sh")
+            .args(["-c", script])
+            .stderr(open_log(&log).unwrap())
+            .spawn()
+            .unwrap();
+        first_answer(&mut daemon, &dir.join("s.sock"), &log)
+            .err()
+            .expect("nobody listens")
+    }
+
+    #[test]
+    fn a_daemon_that_refuses_to_start_gives_its_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().join("data"); // made by `open_log`
+        let refused = "echo 'clerse-daemon: an older line' >&2; \
+                       echo 'clerse-daemon: this data was upgraded' >&2; exit 1";
+        assert_eq!(
+            start_error(&dir, refused),
+            "clerse-daemon: this data was upgraded"
+        );
+        // Not its own message: where to look. The line of the start before is gone.
+        let said = start_error(&dir, "echo 'note: run with RUST_BACKTRACE=1' >&2; exit 101");
+        assert!(said.contains("exit status: 101"), "{said}");
+        assert!(said.contains("daemon.log"), "{said}");
+        assert!(start_error(&dir, "exit 1").contains("daemon.log"));
+
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&dir.join("daemon.log")), 0o600);
+    }
 
     #[test]
     fn round_trip_over_a_real_socket() {

@@ -7,6 +7,7 @@ impl Model {
     /// list's answer also loads the other projects (see `on_response`).
     pub fn on_connected(&mut self) -> Vec<Call> {
         self.connected = true;
+        self.unreachable = None;
         self.status = "connected".into();
         let mut calls = vec![
             Call::ProjectList {},
@@ -33,6 +34,14 @@ impl Model {
             });
         }
         calls
+    }
+
+    /// The daemon can't be reached, or did not start: `why`, told again at each try.
+    pub fn on_unreachable(&mut self, why: String) {
+        if self.status != why {
+            self.set_error(why.clone());
+        }
+        self.unreachable = Some(why);
     }
 
     pub fn on_disconnected(&mut self, why: &str) {

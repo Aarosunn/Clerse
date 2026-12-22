@@ -135,6 +135,7 @@ pub const MENU: [&str; 40] = [
     "hub-list-collection",
     "hub-list-archive",
     "hub-list-empty",
+    "hub-list-refused",
     "hub-list-filter",
     "hub-list-filter-open",
     "hub-list-narrow",
