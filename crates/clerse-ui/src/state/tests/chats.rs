@@ -392,6 +392,62 @@ fn a_change_refused_after_another_windows_goes_on_top_of_it() {
     assert_eq!(m.layout, Some(theirs));
 }
 
+/// What a window stores by itself (a tile opened) comes from its copy of the layout: when that is
+/// old, the other window's arrangement stands. What its user did goes on top as before.
+#[test]
+fn a_window_nobody_touched_takes_nothing_back() {
+    let section = |w: f64, chat_w: f64| {
+        let home = crate::canvas::section::Home::new((860., 900.), false);
+        clerse_protocol::SectionLayout {
+            w,
+            chat_w,
+            ..home.layout(1, (0., 0.))
+        }
+    };
+    let canvas = |s: &clerse_protocol::SectionLayout, x| CanvasLayout {
+        camera: Some(clerse_protocol::Camera { x, y: 0., zoom: 1. }),
+        sections: vec![s.clone()],
+        ..Default::default()
+    };
+    let get = Call::CanvasGet { project_id: 1 };
+    let conflict = || Err(RpcError::new(ErrorCode::Conflict, ""));
+    let (stored, opened) = (section(800., 400.), section(900., 400.));
+    let theirs = canvas(&section(900., 300.), 5.);
+
+    let mut m = model();
+    m.on_response(&get, Ok(json!(canvas(&stored, 0.))));
+    let own = m.restore_sections(vec![opened.clone()]);
+    assert_eq!(own.len(), 1);
+    assert_eq!(m.on_response(&own[0], conflict()), vec![get.clone()]);
+    assert_eq!(m.on_response(&get, Ok(json!(theirs))), vec![]);
+    assert_eq!(m.layout, Some(theirs.clone()));
+
+    // The user resized it as well, before or after.
+    let resized = section(900., 500.);
+    for user_first in [true, false] {
+        let mut m = model();
+        m.on_response(&get, Ok(json!(canvas(&stored, 0.))));
+        let step = |m: &mut Model| m.arrange(&[], std::slice::from_ref(&resized), Some("resize"));
+        let sent = if user_first {
+            let sent = step(&mut m);
+            m.restore_sections(vec![section(950., 500.)]);
+            sent
+        } else {
+            let sent = m.restore_sections(vec![opened.clone()]);
+            step(&mut m);
+            sent
+        };
+        let own = m.layout.clone().unwrap().sections;
+        m.on_response(&sent[0], conflict());
+        let again = m.on_response(&get, Ok(json!(theirs)));
+        let [Call::CanvasSet { layout, .. }] = &again[..] else {
+            panic!("{again:?}")
+        };
+        assert_eq!(layout.sections, own);
+        assert_eq!(layout.camera, theirs.camera, "nobody moved it here");
+    }
+}
+
 #[test]
 fn a_labelled_layout_save_offline_changes_nothing() {
     let mut m = model();
@@ -1050,27 +1106,45 @@ fn a_chats_slash_commands_are_read_once_by_its_root_and_kept_fresh_by_events() {
     };
     let mut m = model();
     assert!(
-        m.slash_commands(3).is_empty(),
+        m.slash_commands(3, 1).is_empty(),
         "nothing before the daemon says"
     );
-    // Asked by the chat's root, from any window in it, once.
-    let ask = Call::ChatCommands { node_id: 1 };
-    assert_eq!(m.commands_request(3), Some(ask.clone()));
-    assert_eq!(m.commands_request(2), None);
-    m.on_response(&ask, Ok(json!([cmd("simplify")])));
-    assert_eq!(m.slash_commands(4), &[cmd("simplify")]);
+    // Asked by the chat's root, from any window in it, once for each account.
+    let ask = |account| Call::ChatCommands {
+        node_id: 1,
+        account_id: Some(account),
+    };
+    assert_eq!(m.commands_request(3, 1), Some(ask(1)));
+    assert_eq!(m.commands_request(2, 1), None);
+    m.on_response(&ask(1), Ok(json!([cmd("simplify")])));
+    assert_eq!(m.slash_commands(4, 1), &[cmd("simplify")]);
     m.apply(Event::ChatCommandsUpdated {
         node_id: 1,
+        account_id: 1,
         commands: vec![cmd("verify")],
     });
-    assert_eq!(m.slash_commands(1), &[cmd("verify")]);
+    assert_eq!(m.slash_commands(1, 1), &[cmd("verify")]);
+    // What another account has there is its own.
+    assert!(m.slash_commands(1, 2).is_empty());
+    assert_eq!(m.commands_request(1, 2), Some(ask(2)));
+    m.apply(Event::ChatCommandsUpdated {
+        node_id: 1,
+        account_id: 2,
+        commands: vec![cmd("work")],
+    });
+    assert_eq!(m.slash_commands(1, 2), &[cmd("work")]);
+    assert_eq!(m.slash_commands(1, 1), &[cmd("verify")]);
     // A lost socket: the stored list shows until the new socket's read answers.
     m.on_disconnected("gone");
-    assert_eq!(m.commands_request(3), None, "not while disconnected");
+    assert_eq!(m.commands_request(3, 1), None, "not while disconnected");
     m.on_connected();
-    assert_eq!(m.slash_commands(2), &[cmd("verify")]);
-    assert_eq!(m.commands_request(3), Some(ask));
-    assert_eq!(m.commands_request(99), None, "an unknown node has no chat");
+    assert_eq!(m.slash_commands(2, 1), &[cmd("verify")]);
+    assert_eq!(m.commands_request(3, 1), Some(ask(1)));
+    assert_eq!(
+        m.commands_request(99, 1),
+        None,
+        "an unknown node has no chat"
+    );
 }
 
 // ---------- @file completion (C22u) ----------
@@ -1200,6 +1274,33 @@ fn a_chat_is_named_and_unnamed_only_with_the_daemon() {
         [name("Auto", Some(false))],
         "the refused one is gone"
     );
+}
+
+/// The undo of a rename gives an automatic title back as one, so that the daemon may still better it.
+#[test]
+fn an_automatic_title_is_automatic_again_after_an_undo() {
+    use clerse_protocol::Author::{Agent, Owner};
+    let mut m = model();
+    let name = |t: &str, tab_named, by| Call::ChatUpdate {
+        node_id: 1,
+        title: Some(t.into()),
+        tab_named,
+        description: None,
+        by,
+        collection: None,
+        state: None,
+    };
+    let i = m.index_of(1).unwrap();
+    m.nodes[i].content.title = Some("Auto".into());
+    m.nodes[i].content.title_by = Some(Agent);
+    m.name_thread("rename", 1, "A".into(), Some(true));
+    // An agent may not write over the owner's title, nor say what the tab shows.
+    let back = [name("", Some(false), Owner), name("Auto", None, Agent)];
+    assert_eq!(m.undo(), back);
+    for c in &back {
+        m.on_response(c, Ok(json!(null)));
+    }
+    assert_eq!(m.redo(), [name("A", Some(true), Owner)]);
 }
 
 /// R-A9: `u` on a canvas move before the reopened workspace's layout has loaded changes
@@ -1347,12 +1448,37 @@ fn a_messages_chat_is_found_in_any_order() {
         node(10, Some(9), Role::Assistant),
         node(20, Some(19), Role::User), // its parent is not loaded
     ];
+    let mut m = Model::new("/w");
     for _ in 0..2 {
+        m.nodes = nodes.clone(); // the places kept from the order before count no more
         for id in [1, 2, 3, 9, 10] {
-            assert_eq!(chat_root(&nodes, id), Some(1), "message {id}");
+            assert_eq!(m.root_of(id), Some(1), "message {id}");
         }
-        assert_eq!(chat_root(&nodes, 20), None);
-        assert_eq!(chat_root(&nodes, 99), None);
+        assert_eq!(m.root_of(20), None);
+        assert_eq!(m.root_of(99), None);
         nodes.reverse();
     }
+}
+
+/// A reply sends many versions of itself: each takes its place, and the order holds, also once a
+/// message moved under another one.
+#[test]
+fn a_new_version_of_a_message_keeps_the_order() {
+    let mut m = two_chats();
+    let order = |m: &Model| m.nodes.iter().map(|n| n.id).collect::<Vec<_>>();
+    let before = order(&m);
+    let last = m.nodes.len() - 1;
+    let mut new = m.nodes[last].clone();
+    new.content.text = "a new version".into();
+    m.apply(Event::NodeUpdated { node: new.clone() });
+    assert_eq!(order(&m), before);
+    assert_eq!(m.nodes[last].content.text, "a new version");
+    new.parent_id = Some(m.nodes[0].id);
+    m.apply(Event::NodeUpdated { node: new.clone() });
+    let at = m.index_of(new.id).unwrap();
+    assert_eq!(m.nodes[at].parent_id, new.parent_id);
+    let sorted: Vec<_> = (clerse_protocol::preorder(&m.nodes).iter())
+        .map(|&(i, _)| i)
+        .collect();
+    assert_eq!(sorted, (0..m.nodes.len()).collect::<Vec<_>>());
 }

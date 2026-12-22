@@ -9,7 +9,7 @@ use crate::errors::internal;
 use crate::features::clear::epoch_suffix;
 use clerse_protocol::{
     AccountId, AttachmentId, AttachmentKind, AttachmentRef, FileChange, FilePatch, Node, NodeId,
-    NodeStatus, PermissionOutcome, Role, RpcError, ToolCall, ToolKind, ToolStop,
+    NodeStatus, PermissionOutcome, Role, RpcError, ToolCall, ToolKind, ToolStop, ViewId,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -39,13 +39,15 @@ pub(crate) struct Replay<'a> {
     /// Who reads it: a reply by another account carries that account's name.
     account: AccountId,
     names: HashMap<AccountId, String>,
+    /// The Views that go with the new message once more: here they are only named.
+    along: Vec<ViewId>,
     budget: usize,
 }
 
 /// Where the messages of a chain are.
 trait Said {
     fn node(&self, id: NodeId) -> Result<Option<Node>, RpcError>;
-    /// The first part of these text attachments, without those a linked View added.
+    /// The first part of these text attachments.
     fn texts(&self, ids: &[AttachmentId]) -> Result<HashMap<AttachmentId, String>, RpcError>;
 }
 
@@ -74,8 +76,9 @@ pub(crate) enum Retry {
 }
 
 impl Retry {
-    /// `None`: the chat could not be read (it says so in the log).
-    pub(crate) fn text(self, app: &App) -> Option<String> {
+    /// `along`: the Views that go with it ([`Replay::along`]). `None`: the chat could not be read
+    /// (it says so in the log).
+    pub(crate) fn text(self, app: &App, along: Vec<ViewId>) -> Option<String> {
         let (last, root, account, prompt) = match self {
             Retry::Text(text) => return Some(text),
             Retry::History {
@@ -88,7 +91,9 @@ impl Retry {
         let told = || {
             let path = app.store.context(last).map_err(internal)?;
             let epoch = path.last().map_or(0, |s| s.session_epoch);
-            Replay::load(app, &root, epoch_suffix(&path, epoch), account)?.before(&prompt)
+            Replay::load(app, &root, epoch_suffix(&path, epoch), account)?
+                .along(along)
+                .before(&prompt)
         };
         told()
             .inspect_err(|e| eprintln!("clerse-daemon: node {last}: {}", e.message))
@@ -110,30 +115,33 @@ impl<'a> Replay<'a> {
             root,
             account,
             names: names.into_iter().map(|a| (a.id, a.name)).collect(),
+            along: vec![],
             budget: BUDGET,
         })
     }
 
-    /// The session of the parent reply `parent` (the chain's last) if this turn can resume it, and
-    /// the turn's text: `prompt`, after the history when a fresh session would not know it. A
+    /// Views `along` go with the new message. The text of every other one is told as it was sent,
+    /// also of one that is not linked any more: that means no news of it, not that it was never said.
+    pub(crate) fn along(self, along: Vec<ViewId>) -> Self {
+        Self { along, ..self }
+    }
+
+    /// The session of the parent reply `parent` (the chain's last) if this turn can resume it. A
     /// session belongs to the account that made it: another account starts fresh.
-    pub(crate) fn plan_resume(
-        &self,
-        parent: Option<&Node>,
-        prompt: &str,
-    ) -> Result<(Option<String>, String), RpcError> {
-        if let Some(parent) = parent
-            && parent.role == Role::Assistant
-            && parent.status == NodeStatus::Done
-            && parent.account_id == self.account
-            && let Some(sid) = &parent.claude_session_id
-        {
-            return Ok((Some(sid.clone()), prompt.to_owned()));
-        }
+    pub(crate) fn session(&self, parent: Option<&Node>) -> Option<String> {
+        parent
+            .filter(|p| p.role == Role::Assistant && p.status == NodeStatus::Done)
+            .filter(|p| p.account_id == self.account)?
+            .claude_session_id
+            .clone()
+    }
+
+    /// The text of a turn that starts afresh: `prompt`, after the history when there is one.
+    pub(crate) fn afresh(&self, prompt: &str) -> Result<String, RpcError> {
         if !self.chain.iter().any(|n| n.role == Role::Assistant) {
-            return Ok((None, prompt.to_owned()));
+            return Ok(prompt.to_owned());
         }
-        Ok((None, self.before(prompt)?))
+        self.before(prompt)
     }
 
     /// [`Self::before`] for later. `None`: there is nothing before.
@@ -225,6 +233,7 @@ say what was done there. Do not write such lines yourself.]\n\n{said}{prompt}"
         }
         let texts: Vec<AttachmentId> = (c.attachments.iter())
             .filter(|a| a.kind != AttachmentKind::Image)
+            .filter(|a| a.view_id.is_none_or(|v| !self.along.contains(&v)))
             .map(|a| a.id)
             .collect();
         let texts = self.said.texts(&texts)?;
@@ -519,6 +528,7 @@ mod tests {
             root: Path::new("/w"),
             account: 1,
             names: HashMap::from([(1, "Claude".into()), (2, "Claude 2".into())]),
+            along: vec![],
             budget: BUDGET,
         }
     }

@@ -111,9 +111,9 @@ pub(crate) struct PermReply {
     pub _sub: gpui::Subscription,
 }
 
-/// Cached base `/` rows for a `(composer_win, commands_rev)` pair.
+/// Cached base `/` rows for `Workbench::slash_rows_key`.
 pub(crate) struct SlashRowsCache {
-    pub(crate) key: (Option<u64>, u64, clerse_protocol::Driver),
+    pub(crate) key: crate::chat::SlashRowsKey,
     pub(crate) rev: u64,
     pub(crate) rows: std::sync::Arc<[crate::chat::slash::Row]>,
 }
@@ -237,7 +237,7 @@ pub struct Workbench {
     pub(crate) refocus_input: bool,
     /// The composer's `/` list (C20b): filtered from the input's text, drawn on the composer.
     pub(crate) slash: crate::chat::slash::SlashMenu,
-    /// Cached base `/` rows for `(composer_win, commands_rev)` with a monotonic revision id.
+    /// Cached base `/` rows with a monotonic revision id.
     pub(crate) slash_rows_cache: Option<SlashRowsCache>,
     /// A drag that started on the minimap pans the canvas to follow it, through the projection
     /// the map was drawn with when it started (the map refits as the view moves).

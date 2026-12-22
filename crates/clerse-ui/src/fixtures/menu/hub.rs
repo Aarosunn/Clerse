@@ -18,6 +18,7 @@
 //! - `hub-list-no-daemon`: ours did not start, with the longest reason it gives (data of a newer
 //!   Clerse); "Try again". `hub-list-no-daemon-file`: a file it may not write.
 //!   `hub-list-no-daemon-copy`: no room for the copy before an upgrade.
+//!   `hub-list-put-aside`: the data was a development build's.
 //!   `hub-list-no-daemon-rows`: it went away while the list was shown.
 //! - `hub-list-starting`: ours copies the data before an upgrade.
 //! - `hub-list-old-daemon`: the daemon of the version before an update still works; "Restart now".
@@ -81,6 +82,8 @@
 //! - `hub-settings-usage-empty`: Usage before any `rate_limit_event` arrived.
 //! - `hub-settings-usage-accounts`: Usage with three accounts (P10): two of Claude's, the second
 //!   focused, and one of a CLI this app does not know, without a report.
+//! - `hub-settings-add-account`: the same with "Add a Claude account" open and refused (D4).
+//! - `hub-settings-rename-account`: the second account's name being edited.
 //! - `hub-settings-cost`: Settings > Cost with 30 days of Claude fixture data (H7d).
 //! - `hub-settings-cost-empty`: Cost before any turn has recorded cost.
 
@@ -108,7 +111,10 @@ pub fn load(name: &str) -> Option<MenuScene> {
     if name == "hub-settings-usage-empty" {
         l.usage.clear();
     }
-    if name == "hub-settings-usage-accounts" {
+    if matches!(
+        name,
+        "hub-settings-usage-accounts" | "hub-settings-add-account" | "hub-settings-rename-account"
+    ) {
         l.accounts.push(crate::fixtures::account(2, "Claude 2"));
         l.accounts.push(Account {
             driver: Driver::Unknown,
@@ -174,6 +180,24 @@ pub fn load(name: &str) -> Option<MenuScene> {
         "hub-settings-usage-accounts" => {
             live::click(&mut st, &l, Click::Settings);
             keys(&mut st, &["j", "j", "l", "j"]);
+        }
+        "hub-settings-add-account" => {
+            live::open_settings(&mut st, Some(crate::hub::model::Section::Usage));
+            live::click(&mut st, &l, Click::AddAccount);
+            for k in "Spare".chars() {
+                live::key(&mut st, &l, &k.to_string());
+            }
+            live::key(&mut st, &l, "enter");
+            for k in "/home/me/.claude-2".chars() {
+                live::key(&mut st, &l, &k.to_string());
+            }
+            live::key(&mut st, &l, "enter");
+            let why = "account Claude 2 already uses /home/me/.claude-2";
+            live::account_answered(&mut st, Some(why.into()));
+        }
+        "hub-settings-rename-account" => {
+            live::open_settings(&mut st, Some(crate::hub::model::Section::Usage));
+            live::click(&mut st, &l, Click::AccountName(2));
         }
         "hub-settings-cost" | "hub-settings-cost-empty" => {
             live::click(&mut st, &l, Click::Settings);
@@ -556,6 +580,9 @@ fn no_daemon(name: &str) -> Option<NoDaemon> {
             },
             restarting: false,
         },
+        "hub-list-put-aside" => {
+            NoDaemon::PutAside("/home/me/.local/share/clerse/canvas.db.old".into())
+        }
         "hub-list-newer-daemon" => NoDaemon::Newer { replaced: false },
         "hub-list-old-window" => NoDaemon::Newer { replaced: true },
         _ => return None,
@@ -1233,6 +1260,7 @@ mod tests {
             "hub-list-no-daemon-file",
             "hub-list-no-daemon-copy",
             "hub-list-no-daemon-rows",
+            "hub-list-put-aside",
             "hub-list-starting",
             "hub-list-old-daemon",
             "hub-list-old-daemon-rows",

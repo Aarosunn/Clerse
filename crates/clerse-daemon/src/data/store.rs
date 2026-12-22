@@ -11,7 +11,7 @@ use rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 mod accounts;
@@ -22,6 +22,7 @@ mod backup;
 mod clear;
 mod collections;
 mod cost;
+mod shape;
 mod shells;
 pub use accounts::AccountRow;
 pub use clear::ReplacedSession;
@@ -88,6 +89,8 @@ pub struct Store {
     /// readers and `save_node`, so a read never sees a row older than a dropped entry.
     live_text: Mutex<HashMap<NodeId, LiveText>>,
     late: Mutex<Late>,
+    /// See [`Store::put_aside`].
+    put_aside: Mutex<Option<PathBuf>>,
 }
 
 /// Btws and agents whose last save failed, as they should have been: reads give these, and the next
@@ -147,6 +150,18 @@ impl Store {
         refuse_foreign(&conn, path)?;
         let version = refuse_newer(&conn, path, migrations.len())?;
         conn.set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
+        if version > 0 && !shape::fits(&conn, &migrations[..version])? {
+            let kept = shape::put_aside(conn, path)?;
+            eprintln!(
+                "clerse-daemon: {} was made by a development version of Clerse 0.2.0, which this \
+                 one can't read: kept as {}, starting with an empty one",
+                path.display(),
+                kept.display()
+            );
+            let store = Self::open_with(path, migrations)?;
+            *store.put_aside.lock().unwrap_or_else(|e| e.into_inner()) = Some(kept);
+            return Ok(store);
+        }
         // WAL lets a second reader (sqlite3 CLI while debugging) look while the daemon writes.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?; // safe with WAL
@@ -162,7 +177,16 @@ impl Store {
             conn: Mutex::new(conn),
             live_text: Mutex::default(),
             late: Mutex::default(),
+            put_aside: Mutex::default(),
         })
+    }
+
+    /// Where the database went that a development build had made and [`Self::open`] found in its
+    /// place, for the user; said once.
+    pub fn put_aside(&self) -> Option<PathBuf> {
+        (self.put_aside.lock())
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
@@ -391,6 +415,7 @@ impl Store {
     // ---------- nodes ----------
 
     /// A new node on its parent's account (a root: [`FIRST_ACCOUNT`]).
+    #[cfg(test)]
     pub fn insert_node(
         &self,
         project_id: ProjectId,
@@ -706,16 +731,16 @@ impl Store {
             .filter(|u| u.node.status != NodeStatus::Streaming)
             .map(|u| u.node.id)
             .collect();
-        db.query_row(
-            "WITH RECURSIVE gone(id) AS (
-                 SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
-                 UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)
-             SELECT MIN(created_at) FROM nodes
-             WHERE project_id = ?1 AND status = 'streaming' AND id NOT IN gone
-               AND id NOT IN (SELECT value FROM json_each(?2))",
-            params![project_id, to_json(&over)],
-            |r| r.get(0),
-        )
+        let running: Vec<(NodeId, i64)> = db
+            .prepare_cached(RUNNING)?
+            .query_map([project_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<DbResult<_>>()?;
+        for (id, since) in running {
+            if !over.contains(&id) && !is_hidden_db(&db, id)? {
+                return Ok(Some(since));
+            }
+        }
+        Ok(None)
     }
 
     /// `id` and everything under it, unordered.
@@ -971,8 +996,7 @@ impl Store {
         .collect()
     }
 
-    /// The first `chars` characters of the text attachments among `ids`, without those a linked
-    /// View added ([`Self::view_attachments`]) and without pictures.
+    /// The first `chars` characters of the text attachments among `ids`, without pictures.
     pub fn attachment_texts(
         &self,
         ids: &[AttachmentId],
@@ -984,7 +1008,7 @@ impl Store {
         let db = self.db();
         let mut stmt = db.prepare(
             "SELECT id, substr(data, 1, ?2) FROM attachments
-             WHERE view_id IS NULL AND kind != 'image'
+             WHERE kind != 'image'
                AND id IN (SELECT value FROM json_each(?1))",
         )?;
         stmt.query_map(params![to_json(&ids), chars as i64], |r| {
@@ -1080,11 +1104,40 @@ impl Store {
     }
 
     pub fn set_aside_branch(&self, id: AsideId, node: NodeId) -> DbResult<()> {
-        self.db().execute(
-            "UPDATE asides SET branch_node_id = ?2 WHERE id = ?1",
-            params![id, node],
+        set_aside_branch_on(&self.db(), id, node)
+    }
+
+    /// The branch made of btw `a`, in `mode` under `parent`: its question as `message`, and as the
+    /// answer `reply` with the btw's `session`. All of it or nothing, the btw's link to it too. A
+    /// deny note that was already taken is owed again: the same transcript, denials included, is
+    /// resumed afresh.
+    pub fn insert_aside_branch(
+        &self,
+        a: &Aside,
+        parent: NodeId,
+        message: NodeContent,
+        reply: NodeContent,
+        session: String,
+        mode: PermissionMode,
+    ) -> DbResult<(Node, Node)> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let insert = |parent, role, content| {
+            let done = NodeStatus::Done;
+            insert_node_on(&tx, None, a.project_id, Some(parent), role, done, content)
+        };
+        let message = insert(parent, Role::User, message)?;
+        mark_head_on(&tx, message.id, mode)?;
+        let mut reply = insert(message.id, Role::Assistant, reply)?;
+        reply.claude_session_id = Some(session);
+        save_node_on(&tx, &reply)?;
+        tx.execute(
+            "UPDATE asides SET deny_note = 1 WHERE id = ?1 AND deny_note = 2",
+            [a.id],
         )?;
-        Ok(())
+        set_aside_branch_on(&tx, a.id, message.id)?;
+        tx.commit()?;
+        Ok((message, reply))
     }
 
     /// The btw's own session (from its init), for `aside.branch`.
@@ -1102,16 +1155,6 @@ impl Store {
         self.db().execute(
             "UPDATE asides SET deny_note = ?2 WHERE id = ?1",
             params![id, i64::from(denied)],
-        )?;
-        Ok(())
-    }
-
-    /// A new branch resumed from a btw whose note was already taken owes it again: the same
-    /// transcript, denials included, is resumed afresh.
-    pub fn rearm_deny_note(&self, id: AsideId) -> DbResult<()> {
-        self.db().execute(
-            "UPDATE asides SET deny_note = 1 WHERE id = ?1 AND deny_note = 2",
-            [id],
         )?;
         Ok(())
     }
@@ -1781,6 +1824,14 @@ fn mark_head_on(db: &Connection, head: NodeId, mode: PermissionMode) -> DbResult
     set_setting_on(db, &scope, "permission_mode", &mode)
 }
 
+fn set_aside_branch_on(db: &Connection, id: AsideId, node: NodeId) -> DbResult<()> {
+    db.execute(
+        "UPDATE asides SET branch_node_id = ?2 WHERE id = ?1",
+        params![id, node],
+    )?;
+    Ok(())
+}
+
 fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
     db.execute(
         "UPDATE nodes SET status = ?2, content_json = ?3, claude_session_id = ?4, updated_at = ?5,
@@ -1822,6 +1873,11 @@ fn account_of(db: &Connection, id: NodeId) -> DbResult<AccountId> {
         .optional()?;
     Ok(a.unwrap_or(FIRST_ACCOUNT))
 }
+
+/// The replies of project `?1` that run, oldest first. They are few: whether one is deleted is looked up
+/// from it, not by a walk down from every deleted message.
+const RUNNING: &str = "SELECT id, created_at FROM nodes
+     WHERE project_id = ?1 AND status = 'streaming' ORDER BY created_at";
 
 /// True when `id` or one of its ancestors is soft-deleted.
 fn is_hidden_db(db: &Connection, id: NodeId) -> DbResult<bool> {
@@ -2361,6 +2417,31 @@ mod tests {
     }
 
     #[test]
+    fn a_project_runs_since_its_oldest_reply_that_is_not_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("runs.db")).unwrap();
+        let p = s.add_project("/p", "p").unwrap().id;
+        let running_reply = |at: i64| {
+            let content = NodeContent::default;
+            let (user, done, runs) = (Role::User, NodeStatus::Done, NodeStatus::Streaming);
+            let root = s.insert_node(p, None, user, done, content()).unwrap().id;
+            let reply = (s.insert_node(p, Some(root), Role::Assistant, runs, content())).unwrap();
+            let sql = "UPDATE nodes SET created_at = ?2 WHERE id = ?1";
+            s.db().execute(sql, [reply.id, at]).unwrap();
+            (root, reply.id)
+        };
+        assert_eq!(s.running_since(p).unwrap(), None);
+        let (_, newer) = running_reply(20);
+        let (root, _) = running_reply(10);
+        assert_eq!(s.running_since(p).unwrap(), Some(10));
+        assert_eq!(s.running_since(p + 1).unwrap(), None, "another project");
+        s.soft_delete_node(root).unwrap();
+        assert_eq!(s.running_since(p).unwrap(), Some(20), "under a deleted one");
+        s.soft_delete_node(newer).unwrap();
+        assert_eq!(s.running_since(p).unwrap(), None);
+    }
+
+    #[test]
     fn a_btw_branch_owes_the_deny_note_once() {
         let dir = tempfile::tempdir().unwrap();
         let s = Store::open(&dir.path().join("fresh.db")).unwrap();
@@ -2694,7 +2775,7 @@ mod tests {
             .unwrap();
         s.set_setting(&branch_win, "permission_mode", &serde_json::json!("bypass"))
             .unwrap();
-        s.set_setting(&branch_chat, "slash_commands", &serde_json::json!([]))
+        s.set_setting(&branch_chat, "slash_commands:1", &serde_json::json!([]))
             .unwrap();
         s.set_setting(
             &branch_node,
@@ -2713,7 +2794,7 @@ mod tests {
                 .is_none()
         );
         assert!(
-            s.get_setting(&branch_chat, "slash_commands")
+            s.get_setting(&branch_chat, "slash_commands:1")
                 .unwrap()
                 .is_none()
         );

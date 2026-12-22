@@ -10,18 +10,31 @@
 //! `"end"`; control chords are `"ctrl-n"` etc.
 
 use clerse_protocol::{
-    Account, AccountUsage, AllowRule, Aside, AsideId, AttachmentId, AttachmentInput, Call,
-    CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event,
+    Account, AccountId, AccountUsage, AllowRule, Aside, AsideId, AttachmentId, AttachmentInput,
+    Call, CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event,
     FolderAnswered, Inbox, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
-    PlanTask, Project, ProjectId, Role, RpcError, Thinking, ToolCall, ToolKind, ToolPermission,
-    TurnOptions, TurnStarted, preorder,
+    PlanTask, Project, ProjectId, Role, RpcError, SectionLayout, Thinking, ToolCall, ToolKind,
+    ToolPermission, TurnOptions, TurnStarted, preorder,
 };
 use serde_json::{Map, Value};
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
 use crate::chat::queue::Message;
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Placements, Surface, Token, Undo};
+
+/// The CLI of an account and what the user calls who answers there. One that is not known (yet) is
+/// taken for Claude.
+fn driver_and_agent(account: Option<&Account>) -> (Driver, &str) {
+    match account {
+        Some(a) if a.driver == Driver::Unknown => (a.driver, &a.name),
+        a => {
+            let driver = a.map_or(Driver::Claude, |a| a.driver);
+            (driver, crate::derive::agent_name(driver))
+        }
+    }
+}
 
 /// The top-level view in live mode (`c`, `tab`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,6 +281,8 @@ pub struct Model {
     /// The workspace whose nodes those are; `None` until the opened one's list has come.
     pub nodes_of: Option<ProjectId>,
     pub depth: Vec<usize>,
+    /// Where messages were found in `nodes` ([`Model::index_of`]).
+    places: RefCell<HashMap<NodeId, usize>>,
     pub selected: Option<NodeId>,
     /// The reply the selection just moved to by itself because its turn started (`follow_turn`):
     /// the view takes it (`Workbench::refresh`) and follows that reply's stream. A user move
@@ -314,11 +329,12 @@ pub struct Model {
     /// `chat.get_mode` / `chat.set_mode` / `chat.clear` answer for that node (ADR 0013). Kept
     /// across a lost socket (shown meanwhile); the next read replaces it.
     daemon_windows: std::collections::HashMap<NodeId, NodeId>,
-    /// The slash commands Claude's CLI reported, by chat root (`chat.commands`, then
-    /// `chat_commands_updated`): the composer's `/` list. Absent = not read yet.
-    commands: HashMap<NodeId, Vec<clerse_protocol::SlashCommand>>,
-    /// Chat roots whose commands this connection has asked for (once; forgotten on a lost socket).
-    commands_asked: BTreeSet<NodeId>,
+    /// The slash commands an account's CLI reported in a chat, by chat root and account
+    /// (`chat.commands`, then `chat_commands_updated`): the composer's `/` list. Absent = not read
+    /// yet.
+    commands: HashMap<(NodeId, AccountId), Vec<clerse_protocol::SlashCommand>>,
+    /// The lists this connection has asked for (once each; forgotten on a lost socket).
+    commands_asked: BTreeSet<(NodeId, AccountId)>,
     /// Bumped whenever `commands` changes (answer, event, or project switch), so the composer's
     /// `/` list only rebuilds and re-filters when the commands actually changed.
     commands_rev: u64,
@@ -365,6 +381,9 @@ pub struct Model {
     /// Another window had stored the canvas when this one's change came: the change goes on top of
     /// what the next `canvas.get` brings.
     pub(super) layout_refused: bool,
+    /// Sections this window changed by itself (a tile opened), as it did, until the daemon has them.
+    /// Made from its copy of the layout: they never go on top of another window's.
+    pub(super) layout_derived: HashMap<NodeId, SectionLayout>,
     /// `canvas.get` brought another layout than the one shown: a drag that began on that one
     /// ends unsaved (taken by the workbench's refresh).
     pub layout_came: bool,
@@ -525,6 +544,7 @@ impl Model {
             nodes: vec![],
             nodes_of: None,
             depth: vec![],
+            places: RefCell::default(),
             selected: None,
             followed: None,
             left: None,
@@ -565,6 +585,7 @@ impl Model {
             layout_old: false,
             layout_stored: None,
             layout_refused: false,
+            layout_derived: HashMap::new(),
             layout_came: false,
             answered: vec![],
             left_popup: None,
@@ -759,37 +780,46 @@ impl Model {
         Some(Call::ChatGetMode { node_id: tip })
     }
 
-    /// The slash commands of the chat window `win` belongs to (empty until its CLI ran once and
-    /// the daemon told this client).
-    pub fn slash_commands(&self, win: NodeId) -> &[clerse_protocol::SlashCommand] {
+    /// The slash commands `account` has in the chat window `win` belongs to (empty until its CLI
+    /// ran there once and the daemon told this client).
+    pub fn slash_commands(
+        &self,
+        win: NodeId,
+        account: AccountId,
+    ) -> &[clerse_protocol::SlashCommand] {
         (self.root_of(win))
-            .and_then(|root| self.commands.get(&root))
+            .and_then(|root| self.commands.get(&(root, account)))
             .map_or(&[], Vec::as_slice)
     }
 
-    /// The read of window `win`'s chat's slash commands, once per chat and connection (when the
-    /// composer first needs them); `chat_commands_updated` keeps them fresh after that. Those
+    /// The read of `account`'s slash commands in window `win`'s chat, once per chat, account and
+    /// connection (when the composer first needs them); `chat_commands_updated` keeps them fresh after that. Those
     /// stored show meanwhile, and after a lost socket until the new read answers.
-    pub fn commands_request(&mut self, win: NodeId) -> Option<Call> {
+    pub fn commands_request(&mut self, win: NodeId, account: AccountId) -> Option<Call> {
         let root = self.root_of(win)?;
-        if !self.connected || !self.commands_asked.insert(root) {
+        if !self.connected || !self.commands_asked.insert((root, account)) {
             return None;
         }
-        Some(Call::ChatCommands { node_id: root })
+        Some(Call::ChatCommands {
+            node_id: root,
+            account_id: Some(account),
+        })
     }
 
     /// The CLI the chat of `node` runs on. Until the accounts are known it is taken for Claude.
     pub fn driver_of(&self, node: NodeId) -> Driver {
-        self.account_of(node).map_or(Driver::Claude, |a| a.driver)
+        driver_and_agent(self.account_of(node)).0
     }
 
     /// What the user calls who answers in the chat of `node`: "Claude", "Codex", else the
     /// account's own name.
     pub fn agent_of(&self, node: NodeId) -> &str {
-        match (self.driver_of(node), self.account_of(node)) {
-            (Driver::Unknown, Some(a)) => &a.name,
-            (d, _) => crate::derive::agent_name(d),
-        }
+        driver_and_agent(self.account_of(node)).1
+    }
+
+    /// [`Self::driver_of`] and [`Self::agent_of`] of an account.
+    pub fn cli_of(&self, account: AccountId) -> (Driver, &str) {
+        driver_and_agent(self.accounts.iter().find(|a| a.id == account))
     }
 
     fn account_of(&self, node: NodeId) -> Option<&Account> {
@@ -804,13 +834,17 @@ impl Model {
         self.commands_rev
     }
 
-    /// Chat `root`'s commands, as the daemon answered or announced them.
-    fn remember_commands(&mut self, root: NodeId, commands: Vec<clerse_protocol::SlashCommand>) {
-        self.commands_asked.insert(root);
-        if self.commands.get(&root).map(Vec::as_slice) == Some(commands.as_slice()) {
+    /// The commands `of` a chat's root and an account, as the daemon answered or announced them.
+    fn remember_commands(
+        &mut self,
+        of: (NodeId, AccountId),
+        commands: Vec<clerse_protocol::SlashCommand>,
+    ) {
+        self.commands_asked.insert(of);
+        if self.commands.get(&of) == Some(&commands) {
             return;
         }
-        self.commands.insert(root, commands);
+        self.commands.insert(of, commands);
         self.commands_rev = self.commands_rev.wrapping_add(1);
     }
 
@@ -842,8 +876,17 @@ impl Model {
         self.messages().find(|n| n.id == id)
     }
 
+    /// Where message `id` is in `nodes`. Each window asks on each derive, so the places are kept; one
+    /// counts only while that message still stands there.
     pub fn index_of(&self, id: NodeId) -> Option<usize> {
-        self.nodes.iter().position(|n| n.id == id)
+        let stands = |i: &usize| self.nodes.get(*i).is_some_and(|n| n.id == id);
+        let kept = self.places.borrow().get(&id).copied().filter(stands);
+        kept.or_else(|| {
+            let at = self.nodes.iter().position(|n| n.id == id)?;
+            let places = self.nodes.iter().enumerate().map(|(i, n)| (n.id, i));
+            *self.places.borrow_mut() = places.collect();
+            Some(at)
+        })
     }
 
     pub fn selected_index(&self) -> Option<usize> {
@@ -903,7 +946,7 @@ mod agents;
 mod answer;
 pub use about::{DESCRIPTION_MAX, edited};
 mod chats;
-pub(crate) use chats::{ADD_VIEWS_WINDOW, chat_root};
+pub(crate) use chats::ADD_VIEWS_WINDOW;
 mod daemon;
 mod folder;
 mod heard;

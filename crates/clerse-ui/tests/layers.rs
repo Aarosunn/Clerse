@@ -5,8 +5,8 @@ use gpui::prelude::*;
 use gpui::{
     AnyView, App, Asset, Bounds, Context, Entity, EntityInputHandler, FocusHandle, KeyBinding,
     Mark, Modifiers, MouseButton, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent,
-    StyleRefinement, TestAppContext, UTF16Selection, VisualTestContext, WeakEntity, Window,
-    actions, canvas, deferred, div, fill, live, point, px, size,
+    SharedString, StyleRefinement, TestAppContext, UTF16Selection, VisualTestContext, WeakEntity,
+    Window, actions, canvas, deferred, div, fill, kept, live, point, px, relative, size,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -458,19 +458,23 @@ fn a_frame_for_a_live_painter_renders_nothing(cx: &mut TestAppContext) {
     assert_eq!(tiles[0].read_with(cx, |t, _| t.presses.len()), 1);
 }
 
-/// Out of sight it does not run, so it asks for no frames either.
+/// Out of sight it does not run, so it asks for no frames either; also when the rest of its view
+/// still shows.
 #[gpui::test]
 fn a_live_painter_rests_while_its_view_is_out_of_sight(cx: &mut TestAppContext) {
     let (board, tiles, cx) = open(cx);
     let dial = tiles[0].read_with(cx, |t, _| t.dial.clone());
     dial.spins.set(true);
-    pan(&board, point(px(2000.), px(0.)), cx);
-    cx.next_frame();
-    let paints = dial.paints.get();
-    cx.next_frame();
-    assert_eq!(dial.paints.get(), paints);
-    pan(&board, point(px(-2000.), px(0.)), cx);
-    assert_eq!(dial.paints.get(), paints + 1);
+    // The board is 600 px wide, and the dial stands 80 px from its tile's left edge.
+    for away in [2000., 540.] {
+        pan(&board, point(px(away), px(0.)), cx);
+        cx.next_frame();
+        let paints = dial.paints.get();
+        cx.next_frame();
+        assert_eq!(dial.paints.get(), paints, "{away} px away");
+        pan(&board, point(px(-away), px(0.)), cx);
+        assert_eq!(dial.paints.get(), paints + 1);
+    }
 }
 
 #[gpui::test]
@@ -1008,4 +1012,542 @@ fn a_long_line_breaks_at_spaces(cx: &mut TestAppContext) {
         broken("src/views/input.rs", 12., cx),
         ["src/views/", "input.rs"]
     );
+}
+
+/// A text that counts how often it is drawn.
+#[derive(Clone)]
+struct Words {
+    text: SharedString,
+    draws: Rc<Cell<usize>>,
+}
+
+impl Words {
+    fn new(text: impl Into<SharedString>) -> Self {
+        Words {
+            text: text.into(),
+            draws: Rc::default(),
+        }
+    }
+}
+
+impl PartialEq for Words {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+    }
+}
+
+fn draw_words(words: &Words, _: &mut Window, _: &mut App) -> gpui::AnyElement {
+    words.draws.set(words.draws.get() + 1);
+    let name = words.text.to_string();
+    // Two boxes whose edges fall between pixels: where they go depends on where the text stands.
+    div()
+        .id("words")
+        .debug_selector(move || name)
+        .text_size(px(11.3))
+        .line_height(relative(1.37))
+        .hover(|s| s.bg(gpui::red()))
+        .child(words.text.clone())
+        .child(div().h(px(3.3)).bg(gpui::blue()))
+        .child(div().h(px(2.4)).bg(gpui::green()))
+        .into_any_element()
+}
+
+/// Kept texts under each other, in a cached view.
+struct Page {
+    lines: Vec<Words>,
+    lead: f32,
+    top: f32,
+    width: f32,
+}
+
+impl Render for Page {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let lines = (self.lines.iter().enumerate())
+            .map(|(i, words)| kept(("line", i), px(self.width), words.clone(), draw_words));
+        let column = div()
+            .absolute()
+            .top(px(self.top))
+            .left(px(10.3))
+            .w(px(self.width))
+            .flex()
+            .flex_col()
+            .gap(px(1.7))
+            .child(div().h(px(self.lead)));
+        div().size_full().child(column.children(lines))
+    }
+}
+
+struct Shelf(Entity<Page>);
+
+impl Render for Shelf {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let whole = StyleRefinement::default().size_full();
+        (div().size_full()).child(AnyView::from(self.0.clone()).cached(whole))
+    }
+}
+
+fn open_page(cx: &mut TestAppContext) -> (Entity<Page>, &mut VisualTestContext) {
+    let page = cx.new(|_| Page {
+        lines: (0..4)
+            .map(|i| Words::new(format!("line {i} of a page")))
+            .collect(),
+        lead: 5.,
+        top: 0.,
+        width: 90.,
+    });
+    let shelf = page.clone();
+    let (_, cx) = cx.add_window_view(|_, _| Shelf(shelf));
+    cx.simulate_resize(size(px(800.), px(600.)));
+    cx.run_until_parked();
+    (page, cx)
+}
+
+fn edit(page: &Entity<Page>, cx: &mut VisualTestContext, change: impl FnOnce(&mut Page)) {
+    page.update(cx, |page, cx| {
+        change(page);
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+/// Changes the page, draws it, and says how often each line was drawn for that.
+fn turn(
+    page: &Entity<Page>,
+    cx: &mut VisualTestContext,
+    change: impl FnOnce(&mut Page),
+) -> Vec<usize> {
+    let draws = |page: &Page| -> Vec<usize> { page.lines.iter().map(|l| l.draws.get()).collect() };
+    let mut before = page.read_with(cx, |page, _| draws(page));
+    edit(page, cx, change);
+    let after = page.read_with(cx, |page, _| draws(page));
+    before.resize(after.len(), 0);
+    (after.iter().zip(before)).map(|(a, b)| a - b).collect()
+}
+
+/// Of a view that changes only the kept elements that differ are drawn, and no line is shaped
+/// twice; also when they are laid out anew for another width.
+#[gpui::test]
+fn a_view_that_changes_draws_only_what_differs_in_it(cx: &mut TestAppContext) {
+    let (page, cx) = open_page(cx);
+    let shapes = |cx: &mut VisualTestContext| cx.update(|w, _| w.draw_counters().shapes);
+    let shaped = shapes(cx);
+    assert_eq!(turn(&page, cx, |_| {}), [0; 4], "nothing differs");
+    assert_eq!(turn(&page, cx, |p| p.top -= 30.), [0; 4], "scrolled");
+    assert_eq!(turn(&page, cx, |p| p.lead += 7.), [0; 4], "pushed down");
+    let another = Words::new("another line");
+    assert_eq!(turn(&page, cx, |p| p.lines.push(another)), [0, 0, 0, 0, 1]);
+    assert_eq!(shapes(cx), shaped + 1);
+    let of_another = |p: &mut Page| p.lines[2].text = "line 2 said otherwise".into();
+    assert_eq!(turn(&page, cx, of_another), [0, 0, 1, 0, 0]);
+    assert_eq!(shapes(cx), shaped + 2);
+    assert_eq!(turn(&page, cx, |p| p.width = 70.), [1; 5], "wrapped anew");
+    assert_eq!(turn(&page, cx, |p| p.lead += 0.4), [1; 5], "rounded anew");
+    assert_eq!(shapes(cx), shaped + 2, "of the lines known before");
+    checked_scene(cx);
+}
+
+/// Whatever changes around them: where they stand, how they are rounded and how high they are is
+/// as in a page laid out anew as a whole.
+#[gpui::test]
+fn kept_elements_always_look_like_fresh_ones(cx: &mut TestAppContext) {
+    let (page, cx) = open_page(cx);
+    let mut rng = Rng::new(7);
+    for step in 0..80 {
+        let (by, i) = (rng.f(-9., 9.), rng.n(0, 3));
+        let words = Words::new(format!("words of step {step} ").repeat(rng.n(1, 5)));
+        edit(&page, cx, |p| match step % 6 {
+            0 => p.lead = (p.lead + by).abs(),
+            1 => p.top = (p.top + by).round(),
+            2 => p.lines[i] = words,
+            3 => p.width = 90. + by,
+            4 => p.lines.push(words),
+            _ => drop(p.lines.remove(i)),
+        });
+        checked_scene(cx);
+    }
+}
+
+/// The pointer over one draws that one again, where it stands now.
+#[gpui::test]
+fn a_kept_element_reacts_to_the_pointer(cx: &mut TestAppContext) {
+    let (page, cx) = open_page(cx);
+    edit(&page, cx, |p| p.top = 40.);
+    let draws = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |p, _| {
+            p.lines.iter().map(|l| l.draws.get()).collect::<Vec<_>>()
+        })
+    };
+    let (before, quads) = (draws(cx), cx.scene().len());
+    let at = cx.debug_bounds("line 1 of a page").unwrap().center();
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    rest(cx);
+    let after = draws(cx);
+    assert!(after[1] > before[1], "it is lit");
+    assert_eq!(
+        (after[0], after[2], after[3]),
+        (before[0], before[2], before[3])
+    );
+    assert_eq!(cx.scene().len(), quads + 1, "and shows its ground");
+    checked_scene(cx);
+}
+
+/// What a kept element can have between two frames: a list that scrolls, the keyboard, a press, a
+/// drag, a tooltip, a state of its own, a view that is no cached one.
+#[derive(Clone)]
+struct Busy {
+    look: usize,
+    told: Rc<Told>,
+    inner: Entity<Inner>,
+}
+
+#[derive(Default)]
+struct Told {
+    draws: Cell<usize>,
+    /// How often the state made in it began anew.
+    begun: Cell<usize>,
+    clicks: Cell<usize>,
+    keys: Cell<usize>,
+    tips: Rc<Cell<usize>>,
+    drops: Cell<usize>,
+}
+
+impl PartialEq for Busy {
+    fn eq(&self, other: &Self) -> bool {
+        self.look == other.look
+    }
+}
+
+struct Inner(f32);
+
+impl Render for Inner {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().h(px(4.)).w(px(self.0)).bg(gpui::yellow())
+    }
+}
+
+fn draw_busy(busy: &Busy, window: &mut Window, cx: &mut App) -> gpui::AnyElement {
+    let told = &busy.told;
+    told.draws.set(told.draws.get() + 1);
+    window.use_keyed_state("own", cx, |_, _| told.begun.set(told.begun.get() + 1));
+    let (clicks, keys, tips, drops) = (told.clone(), told.clone(), told.tips.clone(), told.clone());
+    let list = div().id("list").h(px(20.)).overflow_y_scroll();
+    let list = list.child((div().h(px(90.))).debug_selector(|| "in the list".into()));
+    let dragged = div()
+        .id("dragged")
+        .h(px(10.))
+        .debug_selector(|| "dragged".into());
+    let dragged = dragged.on_drag(7_usize, |_, _, _, cx| cx.new(|_| Inner(3.)));
+    let taking = div()
+        .id("taking")
+        .h(px(10.))
+        .debug_selector(|| "taking".into());
+    let taking = taking.on_drop(move |_: &usize, _, _| drops.drops.set(drops.drops.get() + 1));
+    div()
+        .id("busy")
+        .debug_selector(|| "busy".into())
+        .h(px(100.))
+        .w_full()
+        .pl(px(busy.look as f32))
+        .focusable()
+        .cursor_pointer()
+        .hover(|s| s.bg(gpui::red()))
+        .focus(|s| s.border_1().border_color(gpui::blue()))
+        .on_click(move |_, _, _| clicks.clicks.set(clicks.clicks.get() + 1))
+        .on_key_down(move |_, _, _| keys.keys.set(keys.keys.get() + 1))
+        .tooltip(move |_, cx| cx.new(|_| Tip(tips.clone())).into())
+        .child(list)
+        .child(dragged)
+        .child(taking)
+        .child(busy.inner.clone())
+        .into_any_element()
+}
+
+/// `Busy` kept in a view; that view is cached or is the window's own.
+struct Room {
+    busy: Busy,
+    at: Point<f32>,
+    width: f32,
+}
+
+impl Render for Room {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let place = div().absolute().left(px(self.at.x)).top(px(self.at.y));
+        let busy = kept("busy", px(0.), self.busy.clone(), draw_busy);
+        (div().size_full()).child(place.w(px(self.width)).child(busy))
+    }
+}
+
+struct House(Entity<Room>);
+
+impl Render for House {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let whole = StyleRefinement::default().size_full();
+        (div().size_full()).child(AnyView::from(self.0.clone()).cached(whole))
+    }
+}
+
+fn open_room(cached: bool, cx: &mut TestAppContext) -> (Entity<Room>, &mut VisualTestContext) {
+    let inner = cx.new(|_| Inner(30.));
+    let room = Room {
+        busy: Busy {
+            look: 0,
+            told: Rc::default(),
+            inner,
+        },
+        at: point(50., 50.),
+        width: 200.,
+    };
+    let (room, cx) = if cached {
+        let room = cx.new(|_| room);
+        let (_, cx) = cx.add_window_view(|_, _| House(room.clone()));
+        (room, cx)
+    } else {
+        cx.add_window_view(|_, _| room)
+    };
+    cx.simulate_resize(size(px(800.), px(600.)));
+    cx.run_until_parked();
+    (room, cx)
+}
+
+type Between = fn(&mut Room);
+
+/// What can come between two frames that use the states of the kept element.
+const BETWEEN: [(&str, usize, Between); 6] = [
+    ("the view around it is drawn", 3, |_| ()),
+    ("it is drawn again", 2, |r| r.busy.look += 1),
+    ("it moves", 1, |r| r.at.x += 4.),
+    ("it moves by part of a pixel", 1, |r| r.at.y += 0.3),
+    ("it is laid out for another width", 1, |r| r.width -= 2.),
+    ("it is kept for many frames", 40, |_| ()),
+];
+
+/// Draws the room as `between` says, and then the element anew.
+fn between(
+    room: &Entity<Room>,
+    cx: &mut VisualTestContext,
+    (_, times, change): (&str, usize, Between),
+) {
+    for _ in 0..times {
+        room.update(cx, |room, cx| {
+            change(room);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+    room.update(cx, |room, cx| {
+        room.busy.look += 1;
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+fn told(room: &Entity<Room>, cx: &mut VisualTestContext) -> Rc<Told> {
+    room.read_with(cx, |r, _| r.busy.told.clone())
+}
+
+fn middle(cx: &mut VisualTestContext, name: &'static str) -> Point<Pixels> {
+    cx.debug_bounds(name)
+        .unwrap_or_else(|| panic!("{name}"))
+        .center()
+}
+
+/// Runs `test` for a kept element in the window's own view and in a cached one, and for all that
+/// can come between.
+fn for_all_between(
+    cx: &mut TestAppContext,
+    test: impl Fn(&Entity<Room>, &mut VisualTestContext, (&'static str, usize, Between)),
+) {
+    for cached in [false, true] {
+        for change in BETWEEN {
+            let (room, cx) = open_room(cached, cx);
+            test(&room, cx, change);
+        }
+    }
+}
+
+/// A kept element is laid out in the frame around it when that changes, and by itself when only it
+/// does. Its states are the same ones: a press is still a click when the pointer goes up.
+#[gpui::test]
+fn a_press_on_a_kept_element_becomes_a_click(cx: &mut TestAppContext) {
+    for_all_between(cx, |room, cx, change| {
+        let (none, left) = (Modifiers::default(), MouseButton::Left);
+        for click in 1..=2 {
+            let at = middle(cx, "busy") + point(px(0.), px(20.));
+            cx.simulate_mouse_down(at, left, none);
+            between(room, cx, change);
+            cx.simulate_mouse_up(at, left, none);
+            assert_eq!(told(room, cx).clicks.get(), click, "{}", change.0);
+            between(room, cx, change);
+        }
+        assert_eq!(told(room, cx).begun.get(), 1, "{}: its own state", change.0);
+    });
+}
+
+#[gpui::test]
+fn a_kept_element_stays_lit_under_the_pointer(cx: &mut TestAppContext) {
+    for_all_between(cx, |room, cx, change| {
+        let at = middle(cx, "busy") + point(px(0.), px(20.));
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        assert_eq!(painted(cx, gpui::red()).len(), 1);
+        between(room, cx, change);
+        assert_eq!(painted(cx, gpui::red()).len(), 1, "{}", change.0);
+        cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+        between(room, cx, change);
+        assert_eq!(painted(cx, gpui::red()).len(), 0, "{}", change.0);
+    });
+}
+
+#[gpui::test]
+fn a_list_in_a_kept_element_stays_scrolled(cx: &mut TestAppContext) {
+    for_all_between(cx, |room, cx, change| {
+        let place = |cx: &mut VisualTestContext| {
+            let (list, busy) = (cx.debug_bounds("in the list"), cx.debug_bounds("busy"));
+            (list.unwrap().top() - busy.unwrap().top()).round()
+        };
+        let position = middle(cx, "in the list") - point(px(0.), px(40.));
+        assert_eq!(place(cx), px(0.));
+        cx.simulate_event(ScrollWheelEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-25.))),
+            ..Default::default()
+        });
+        assert_eq!(place(cx), px(-25.));
+        between(room, cx, change);
+        assert_eq!(place(cx), px(-25.), "{}", change.0);
+    });
+}
+
+#[gpui::test]
+fn a_kept_element_stays_focused_and_hears_keys(cx: &mut TestAppContext) {
+    for_all_between(cx, |room, cx, change| {
+        let at = middle(cx, "busy") + point(px(0.), px(20.));
+        cx.simulate_click(at, Modifiers::default());
+        let focus = cx
+            .update(|w, cx| w.focused(cx))
+            .expect("a press focuses it");
+        between(room, cx, change);
+        let now = cx.update(|w, cx| w.focused(cx));
+        assert_eq!(now, Some(focus), "{}", change.0);
+        cx.simulate_keystrokes("a");
+        assert_eq!(told(room, cx).keys.get(), 1, "{}", change.0);
+        let line = format!("{:?}", gpui::blue());
+        assert!(cx.scene().iter().any(|q| q.contains(&line)), "{}", change.0);
+    });
+}
+
+#[gpui::test]
+fn a_drag_out_of_a_kept_element_goes_on(cx: &mut TestAppContext) {
+    for_all_between(cx, |room, cx, change| {
+        let (none, left) = (Modifiers::default(), MouseButton::Left);
+        let at = middle(cx, "dragged");
+        cx.simulate_mouse_down(at, left, none);
+        between(room, cx, change);
+        cx.simulate_mouse_move(at + point(px(9.), px(0.)), left, none);
+        between(room, cx, change);
+        let to = middle(cx, "taking");
+        cx.simulate_mouse_move(to, left, none);
+        cx.simulate_mouse_up(to, left, none);
+        assert_eq!(told(room, cx).drops.get(), 1, "{}", change.0);
+    });
+}
+
+/// The tooltip comes though the element is drawn again while the pointer waits on it, and stays.
+#[gpui::test]
+fn a_kept_element_shows_its_tooltip(cx: &mut TestAppContext) {
+    for_all_between(cx, |room, cx, change| {
+        let at = middle(cx, "busy") + point(px(0.), px(20.));
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        let tips = told(room, cx).tips.clone();
+        assert!(tips.get() > 0, "{}: it comes", change.0);
+        if !change.0.contains("moves") && !change.0.contains("width") {
+            tips.set(0);
+            room.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            assert!(tips.get() > 0, "{}: it stays", change.0);
+        }
+        cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+        between(room, cx, change);
+        tips.set(0);
+        room.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(tips.get(), 0, "{}: it goes", change.0);
+    });
+}
+
+/// A view in a kept element is drawn when it changes, though the frames before only placed it.
+#[gpui::test]
+fn a_view_in_a_kept_element_is_drawn_when_it_changes(cx: &mut TestAppContext) {
+    for_all_between(cx, |room, cx, change| {
+        for wide in [41., 52.] {
+            between(room, cx, change);
+            room.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            let inner = room.read_with(cx, |r, _| r.busy.inner.clone());
+            inner.update(cx, |inner, cx| {
+                inner.0 = wide;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let drawn = painted(cx, gpui::yellow())[0][2] / 2.;
+            assert_eq!(drawn, wide, "{}", change.0);
+        }
+    });
+}
+
+/// The states of a kept element go with it, and no earlier.
+#[gpui::test]
+fn the_states_of_a_kept_element_go_with_it(cx: &mut TestAppContext) {
+    let (page, cx) = open_page(cx);
+    let states = |cx: &mut VisualTestContext| cx.update(|w, _| w.element_states());
+    let before = states(cx);
+    for step in 0..30 {
+        edit(&page, cx, |p| p.lead = step as f32 * 0.4);
+        assert_eq!(states(cx), before, "step {step}");
+    }
+    edit(&page, cx, |p| p.lines.truncate(2));
+    let of_two = states(cx);
+    assert!(of_two < before, "{of_two} of {before}");
+    edit(&page, cx, |p| p.lines.clear());
+    assert_eq!(before - states(cx), 2 * (before - of_two));
+}
+
+/// What is painted in `color`: left, top, width and height in device pixels.
+fn painted(cx: &mut VisualTestContext, color: gpui::Hsla) -> Vec<[f32; 4]> {
+    let color = format!("{:?}", gpui::Background::from(color));
+    let place = |line: &String| -> Option<[f32; 4]> {
+        let (place, _) = line.split_once(" seen ")?;
+        let numbers = place.split([' ', 'x']).map(|n| n.parse().unwrap());
+        numbers.collect::<Vec<_>>().try_into().ok()
+    };
+    let scene = cx.scene();
+    let painted = scene.iter().filter(|line| line.contains(&color));
+    let mut places: Vec<_> = painted.filter_map(place).collect();
+    places.sort_by(|a, b| a[1].total_cmp(&b[1]));
+    places
+}
+
+/// Boxes that touch share their edge on screen, wherever between two pixels they stand: none lies
+/// on its neighbour and nothing shows between them. Each ends on whole pixels.
+#[gpui::test]
+fn boxes_that_touch_neither_overlap_nor_leave_a_gap(cx: &mut TestAppContext) {
+    let (page, cx) = open_page(cx);
+    for scale in [1., 1.25, 1.5, 2.] {
+        cx.simulate_scale(scale);
+        for step in 0..40 {
+            edit(&page, cx, |page| {
+                page.top = step as f32 * 0.35;
+                page.lead = step as f32 * 0.85;
+            });
+            let upper = painted(cx, gpui::blue());
+            let lower = painted(cx, gpui::green());
+            assert_eq!((upper.len(), lower.len()), (4, 4));
+            for (up, low) in upper.iter().zip(&lower) {
+                let of = format!("scale {scale}, step {step}: {up:?} {low:?}");
+                assert_eq!(up[1] + up[3], low[1], "{of}");
+                assert!((up.iter().chain(low)).all(|v| v.fract() == 0.), "{of}");
+            }
+        }
+    }
 }

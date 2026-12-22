@@ -256,7 +256,7 @@ pub fn slider(fraction: f32, width: f32) -> Div {
 
 /// The context meter in the text box (index.html `.cmeter`, `.cnum`): how much of the model's
 /// window the chat fills, and the number beside it.
-#[derive(IntoElement, Clone, Debug, Default)]
+#[derive(IntoElement, Clone, Debug, Default, PartialEq)]
 pub struct ContextMeter {
     /// The filled share, 0 to 1. `None`: not known, nothing is filled.
     pub share: Option<f32>,

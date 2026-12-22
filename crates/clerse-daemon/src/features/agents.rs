@@ -1106,6 +1106,82 @@ mod tests {
         TurnAgents::new(1, 20)
     }
 
+    /// Its request comes while the reply still runs, and stays when that is over: the one in the
+    /// background waits for it (recorded after the reply's end: `agent_nested_ask`).
+    #[test]
+    fn what_an_agent_of_a_background_agent_asks_is_its_own_and_outlives_the_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::for_test(Store::open(&dir.path().join("clerse.db")).unwrap());
+        let p = app.store.add_project("/tmp/nested", "demo").unwrap().id;
+        let reply = (app.store)
+            .insert_node(
+                p,
+                None,
+                Role::Assistant,
+                NodeStatus::Done,
+                Default::default(),
+            )
+            .unwrap()
+            .id;
+        let mut c = TurnAgents::new(p, reply);
+        let outer = c.on_spawn("a", &json!({"description": "outer"}), 1);
+        c.publish(&app, outer);
+        let started = |call: &str, task: &str, background| {
+            AgentLine::Started(TaskStartedLine {
+                task_id: Some(task.into()),
+                tool_use_id: Some(call.into()),
+                description: None,
+                subagent_type: None,
+                task_type: Some("local_agent".into()),
+                background,
+            })
+        };
+        let makes = |by: &str, id: &str, name: &str, kind, input| {
+            AgentLine::ToolUse(Box::new(SubagentToolUseLine {
+                parent_tool_use_id: by.into(),
+                tool_use_id: id.into(),
+                name: name.into(),
+                kind,
+                input,
+                model: None,
+                agent_id: None,
+                subagent_type: None,
+                task_description: None,
+            }))
+        };
+        for line in [
+            started("a", "task-a", true),
+            makes(
+                "a",
+                "b",
+                "Agent",
+                ToolKind::Agent,
+                json!({"description": "inner"}),
+            ),
+            started("b", "task-b", false),
+            makes(
+                "b",
+                "t",
+                "Bash",
+                ToolKind::Command,
+                json!({"command": "ls"}),
+            ),
+        ] {
+            c.on_event(&app, line, Path::new("/tmp/nested"), None);
+        }
+        let inner = c.by_call["b"].agent.id;
+        assert_ne!(inner, c.by_call["a"].agent.id);
+        for over in [false, true] {
+            if over {
+                c.turn_over(&app, AgentStatus::Done);
+            }
+            for call in [Some("t"), None] {
+                let asks = c.asking(call, Some("task-b"));
+                assert_eq!(asks, Some((inner, true)), "{over} {call:?}");
+            }
+        }
+    }
+
     #[test]
     fn an_agents_lines_give_its_model_tools_steps_and_end() {
         let mut c = turn();

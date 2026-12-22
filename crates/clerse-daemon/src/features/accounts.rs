@@ -49,6 +49,29 @@ fn row(app: &App, id: AccountId) -> Result<AccountRow, RpcError> {
     (app.store.account(id).map_err(internal)?).ok_or_else(|| not_found(format!("no account {id}")))
 }
 
+/// The error of a turn that `cli` ended for want of a login: what to do first, then what it said.
+/// Codex's driver says it itself (`drivers/codex/chat.rs`).
+pub(crate) fn not_signed_in(app: &App, cli: &Cli, said: String) -> String {
+    match (cli.driver, row(app, cli.account)) {
+        (Driver::Claude, Ok(a)) => {
+            format!(
+                "{}\n{said}",
+                sign_in_hint(&a.name, cli.config_dir.as_deref())
+            )
+        }
+        _ => said,
+    }
+}
+
+/// The command is for the user to run: Clerse never does.
+fn sign_in_hint(name: &str, folder: Option<&Path>) -> String {
+    let folder = folder.map_or_else(String::new, |f| {
+        let quoted = f.to_string_lossy().replace('\'', r"'\''");
+        format!("{}='{quoted}' ", claude::CONFIG_DIR_ENV)
+    });
+    format!("{name} is not signed in. In a terminal: {folder}claude auth login")
+}
+
 /// The model of a turn that names none; `None`: the CLI picks. The `global/model` setting holds a
 /// Claude model, so no other CLI gets it.
 pub(crate) fn default_model(app: &App, id: AccountId) -> Result<Option<String>, RpcError> {
@@ -282,6 +305,19 @@ mod tests {
 
     fn codex(app: &Arc<App>, bin: Option<String>) -> Account {
         add(app, Driver::Codex, "Codex".into(), bin, None).unwrap()
+    }
+
+    #[test]
+    fn the_sign_in_hint_is_a_line_a_shell_reads_right() {
+        let hint = |folder| sign_in_hint("Claude 2", folder);
+        assert_eq!(
+            hint(None),
+            "Claude 2 is not signed in. In a terminal: claude auth login"
+        );
+        assert_eq!(
+            hint(Some(Path::new("/my work/it's; $(x)"))),
+            r"Claude 2 is not signed in. In a terminal: CLAUDE_CONFIG_DIR='/my work/it'\''s; $(x)' claude auth login"
+        );
     }
 
     #[tokio::test]

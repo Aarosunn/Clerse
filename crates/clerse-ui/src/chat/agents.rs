@@ -35,8 +35,12 @@ impl Book {
         self.chats.get(&root).map_or(&[], Vec::as_slice)
     }
 
+    pub fn all(&self) -> impl Iterator<Item = &Agent> {
+        self.chats.values().flatten()
+    }
+
     pub fn find(&self, id: AgentId) -> Option<&Agent> {
-        self.chats.values().flatten().find(|a| a.id == id)
+        self.all().find(|a| a.id == id)
     }
 
     /// The agents that wait for the user's answer about the folder of `project`.

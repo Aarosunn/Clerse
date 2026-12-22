@@ -1,21 +1,34 @@
-//! Per-chat CLI slash commands and skills (`chat.commands`, `chat_commands_updated`).
+//! CLI slash commands and skills per chat and account (`chat.commands`, `chat_commands_updated`):
+//! they live in a login's settings folder, so two accounts in one chat have different ones.
 //!
 //! Captured from Claude's `system:init` (`slash_commands`, `skills`, `terminal_slash_commands`)
 //! and enriched by `system:commands_changed` (`menuDescription`, `description`, `argumentHint`).
-//! Stored in the existing `settings` table under `chat:<root>/slash_commands` so the list
-//! survives both UI reconnects and daemon restarts with no schema migration.
+//! Stored in the existing `settings` table under
+//! `chat:<root>/slash_commands:<account>` so the list survives both UI reconnects and daemon restarts with no schema migration.
 
 use crate::App;
 use crate::drivers::event::{CommandMeta, CommandsLine};
-use crate::errors::internal;
+use crate::errors::{internal, not_found};
 use crate::execution::start::root_of;
-use clerse_protocol::{Event, NodeId, ProjectId, RpcError, SlashCommand};
+use crate::features::accounts;
+use clerse_protocol::{AccountId, Event, NodeId, ProjectId, RpcError, SlashCommand};
 use std::collections::{HashMap, HashSet};
 
-const SETTING_KEY: &str = "slash_commands";
+/// The chat and the account a list belongs to.
+#[derive(Clone, Copy)]
+pub(crate) struct Whose {
+    pub chat_root: NodeId,
+    pub account: AccountId,
+}
 
-fn scope(chat_root: NodeId) -> String {
-    format!("chat:{chat_root}")
+impl Whose {
+    fn scope(self) -> String {
+        format!("chat:{}", self.chat_root)
+    }
+
+    fn key(self) -> String {
+        format!("slash_commands:{}", self.account)
+    }
 }
 
 fn clean_name(raw: &str) -> Option<&str> {
@@ -97,8 +110,8 @@ pub(crate) fn apply_changed(prev: &[SlashCommand], meta: &[CommandMeta]) -> Vec<
     out
 }
 
-fn load_for_root(app: &App, chat_root: NodeId) -> Result<Vec<SlashCommand>, rusqlite::Error> {
-    let stored = app.store.get_setting(&scope(chat_root), SETTING_KEY)?;
+fn load(app: &App, whose: Whose) -> Result<Vec<SlashCommand>, rusqlite::Error> {
+    let stored = app.store.get_setting(&whose.scope(), &whose.key())?;
     Ok(stored
         .and_then(|v| serde_json::from_value::<Vec<SlashCommand>>(v).ok())
         .unwrap_or_default())
@@ -107,7 +120,7 @@ fn load_for_root(app: &App, chat_root: NodeId) -> Result<Vec<SlashCommand>, rusq
 fn save_if_changed(
     app: &App,
     project_id: ProjectId,
-    chat_root: NodeId,
+    whose: Whose,
     prev: &[SlashCommand],
     next: Vec<SlashCommand>,
 ) {
@@ -115,14 +128,18 @@ fn save_if_changed(
         return;
     }
     let val = serde_json::to_value(&next).expect("SlashCommand[] serializes");
-    if let Err(e) = app.store.set_setting(&scope(chat_root), SETTING_KEY, &val) {
-        eprintln!("clerse-daemon: could not store slash commands for chat {chat_root}: {e}");
+    if let Err(e) = (app.store).set_setting(&whose.scope(), &whose.key(), &val) {
+        eprintln!(
+            "clerse-daemon: could not store slash commands for chat {}: {e}",
+            whose.chat_root
+        );
         return;
     }
     app.emit(
         project_id,
         Event::ChatCommandsUpdated {
-            node_id: chat_root,
+            node_id: whose.chat_root,
+            account_id: whose.account,
             commands: next,
         },
     );
@@ -130,7 +147,7 @@ fn save_if_changed(
 
 /// Keep what a CLI said about its commands. A line without a name (e.g. older reduced fixtures) is
 /// ignored, so it neither wipes the stored commands nor sends an update.
-pub(crate) fn record(app: &App, project_id: ProjectId, chat_root: NodeId, line: &CommandsLine) {
+pub(crate) fn record(app: &App, project_id: ProjectId, whose: Whose, line: &CommandsLine) {
     let empty = match line {
         CommandsLine::Names {
             commands, skills, ..
@@ -141,10 +158,13 @@ pub(crate) fn record(app: &App, project_id: ProjectId, chat_root: NodeId, line: 
         return;
     }
     let _guard = app.commands_changes();
-    let prev = match load_for_root(app, chat_root) {
+    let prev = match load(app, whose) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("clerse-daemon: could not read slash commands for chat {chat_root}: {e}");
+            eprintln!(
+                "clerse-daemon: could not read slash commands for chat {}: {e}",
+                whose.chat_root
+            );
             return;
         }
     };
@@ -156,14 +176,24 @@ pub(crate) fn record(app: &App, project_id: ProjectId, chat_root: NodeId, line: 
         } => from_init(commands, skills, terminal, &prev),
         CommandsLine::About(meta) => apply_changed(&prev, meta),
     };
-    save_if_changed(app, project_id, chat_root, &prev, next);
+    save_if_changed(app, project_id, whose, &prev, next);
 }
 
-/// `chat.commands`: return the latest CLI commands for `node_id`'s chat (`[]` before any process
-/// has run for that chat).
-pub(crate) fn list(app: &App, node_id: NodeId) -> Result<Vec<SlashCommand>, RpcError> {
-    let root = root_of(app, node_id)?;
-    load_for_root(app, root).map_err(internal)
+/// `chat.commands`: the latest commands of `account` (`None`: `node_id`'s own) in `node_id`'s chat
+/// (`[]` before any process of it has run there).
+pub(crate) fn list(
+    app: &App,
+    node_id: NodeId,
+    account: Option<AccountId>,
+) -> Result<Vec<SlashCommand>, RpcError> {
+    let own = (app.store.get_node(node_id).map_err(internal)?)
+        .ok_or_else(|| not_found(format!("no node {node_id}")))?;
+    let chat_root = root_of(app, node_id)?;
+    let account = match account {
+        Some(id) => accounts::cli(app, id)?.account,
+        None => own.account_id,
+    };
+    load(app, Whose { chat_root, account }).map_err(internal)
 }
 
 #[cfg(test)]

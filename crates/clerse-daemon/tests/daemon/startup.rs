@@ -291,6 +291,31 @@ async fn a_full_disk_ends_the_reply_and_not_the_daemon() {
     assert_eq!(status, "error");
 }
 
+/// A database that a development build made: the daemon starts on an empty one, keeps the old one
+/// and says where, once.
+#[tokio::test]
+async fn a_database_of_a_development_build_is_put_aside_and_told_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("data/clerse.db");
+    std::fs::create_dir(dir.path().join("data")).unwrap();
+    let old = include_str!("../../src/data/store/old/v0.2.0-dev.sql");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(old).unwrap();
+    conn.pragma_update(None, "user_version", 1).unwrap();
+    drop(conn);
+    let env = Env::build(dir, "allow", "").await;
+    let mut c = env.client().await;
+    let kept = env.dir.path().join("data/clerse.db.old");
+    assert!(kept.exists());
+    let first = c.call("daemon.version", json!({})).await;
+    assert_eq!(first["put_aside"], json!(kept));
+    let second = c.call("daemon.version", json!({})).await;
+    assert!(second.get("put_aside").is_none(), "{second}");
+    let (pid, root) = c.setup(&env.proj()).await;
+    let nodes = c.nodes(pid).await;
+    assert_eq!(nodes.iter().map(|n| n.id).collect::<Vec<_>>(), [root]);
+}
+
 /// The app shows what a daemon says about its start: the file, what is wrong with it, what to do.
 #[tokio::test]
 async fn a_start_that_fails_tells_the_app_which_file() {

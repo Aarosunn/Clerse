@@ -17,6 +17,9 @@ pub enum NoDaemon {
     /// A newer one. `replaced`: this window worked with an older one before, so it is the old part;
     /// else the installation is.
     Newer { replaced: bool },
+    /// Ours runs, on an empty canvas: the data it found was a development build's, and is at this
+    /// path now. Shown until the user has read it.
+    PutAside(String),
 }
 
 impl NoDaemon {
@@ -25,6 +28,7 @@ impl NoDaemon {
             NoDaemon::Down(_) => "Your canvases can't be opened",
             NoDaemon::Starting(_) => "Opening your canvases",
             NoDaemon::Newer { replaced: false } => "A newer Clerse still runs",
+            NoDaemon::PutAside(_) => "Clerse starts empty",
             _ => "Clerse was updated",
         }
     }
@@ -51,6 +55,10 @@ impl NoDaemon {
                 one again, or close its windows and run `pkill -x clerse-daemon` (it saves and \
                 exits); this window then goes on."
                 .into(),
+            NoDaemon::PutAside(kept) => format!(
+                "The canvases here were made by a development version of Clerse 0.2.0, which this \
+                 one can't read. Nothing was deleted: they are in {kept}."
+            ),
         }
     }
 
@@ -61,6 +69,7 @@ impl NoDaemon {
             NoDaemon::Old {
                 restarting: false, ..
             } => Some("Restart now"),
+            NoDaemon::PutAside(_) => Some("Go on"),
             _ => None,
         }
     }
@@ -68,7 +77,7 @@ impl NoDaemon {
     /// That button was pressed: what shows until the next try has ended.
     pub fn press(&mut self) {
         match self {
-            NoDaemon::Down(_) => *self = NoDaemon::Starting(None),
+            NoDaemon::Down(_) | NoDaemon::PutAside(_) => *self = NoDaemon::Starting(None),
             NoDaemon::Old { restarting, .. } => *restarting = true,
             _ => {}
         }
@@ -164,6 +173,7 @@ mod tests {
                 version: version.into(),
                 protocol,
                 work,
+                put_aside: None,
             }))
             .unwrap()
         };

@@ -1,7 +1,7 @@
 //! Commands left running in the background (ADR 0026): the fake CLI's run until a test ends them.
 
 use crate::harness::{
-    Client, Env, command_gone, give_command, init_line, last_stdin, result_line, spawns,
+    Client, Env, command_gone, give_command, init_line, last_stdin, result_line, setting, spawns,
     tool_result_line,
 };
 use clerse_protocol::{Event, Node, NodeStatus, Shell, ShellStatus};
@@ -144,6 +144,53 @@ async fn an_unanswered_interrupt_kills_and_marks_the_rest_stopped() {
     assert_eq!(output["text"], "said by b2\n");
     c.turn(a1, "go on").await;
     assert_eq!(spawns(&env), 2, "{}", env.log());
+}
+
+/// A command the reply waited for, until its time was up (`moved_to_background`): it is a shell like
+/// one that began there.
+#[tokio::test]
+async fn a_command_that_was_moved_to_the_background_is_a_shell_and_keeps_its_process() {
+    const RECORDED: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../dev/fixtures/claude/moved_to_background.ndjson"
+    );
+    let text = std::fs::read_to_string(RECORDED).unwrap();
+    let mut lines = text
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap());
+    let started = lines.find(|v| v["subtype"] == "task_started").unwrap();
+    let task = started["task_id"].as_str().unwrap();
+    for by_user in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let ends_in = format!("FAKE_CLAUDE_SHELLS='{}'", dir.path().display());
+        let env = Env::build(dir, RECORDED, &ends_in).await;
+        let mut c = env.client().await;
+        let (pid, root) = c.setup(&env.proj()).await;
+        setting(&mut c, "live_idle_secs", json!(1)).await;
+        let reply = c.turn(root, "sleep").await;
+        let shell = shells(&mut c, reply).await.remove(0);
+        let call = node(&mut c, pid, reply).await.content.tools.remove(0);
+        assert_eq!(call.input["run_in_background"], json!(false));
+        assert_eq!(shell.tool_call_id, call.id);
+        assert_eq!(shell.command, "sleep 20");
+        let v = c.call("daemon.version", json!({})).await;
+        assert_eq!(v["shells"], json!(1));
+
+        setting(&mut c, "max_live_processes", json!(0)).await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let now = shells(&mut c, reply).await.remove(0);
+        assert_eq!(now.status, ShellStatus::Running, "neither limit ends it");
+
+        if by_user {
+            c.call("shell.stop", json!({"shell_id": shell.id})).await;
+            becomes(&mut c, shell.id, ShellStatus::Stopped).await;
+        } else {
+            end(&env, task, 0);
+            let ended = becomes(&mut c, shell.id, ShellStatus::Done).await;
+            assert_eq!(ended.exit_code, Some(0));
+        }
+        assert_eq!(spawns(&env), 1);
+    }
 }
 
 /// The process dies by itself, and what it ran has another parent before we hear of it.

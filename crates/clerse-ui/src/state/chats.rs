@@ -49,29 +49,37 @@ impl Model {
         name: String,
         tab: Option<bool>,
     ) -> Vec<Call> {
+        use clerse_protocol::Author::{Agent, Owner};
         if !self.connected {
             self.status = "not connected".into();
             return vec![];
         }
-        let title = |t: String, tab_named| {
-            vec![Call::ChatUpdate {
-                node_id: head,
-                title: Some(t),
-                tab_named,
-                description: None,
-                by: clerse_protocol::Author::Owner,
-                collection: None,
-                state: None,
-            }]
+        let title = |t: String, tab_named, by| Call::ChatUpdate {
+            node_id: head,
+            title: Some(t),
+            tab_named,
+            description: None,
+            by,
+            collection: None,
+            state: None,
         };
         // One never named goes back to that: an empty title clears it.
         let was = (self.index_of(head)).map(|i| &self.nodes[i].content);
         let old = was.and_then(|c| c.title.clone()).unwrap_or_default();
         let old_tab = tab.map(|_| was.is_some_and(|c| c.tab_named));
-        let redo = title(name, tab);
+        // An automatic one is given back as such, or the daemon would never better it: cleared
+        // first, since an agent's never replaces the owner's.
+        let undo = if was.is_some_and(|c| c.title_by == Some(Agent)) && !old.is_empty() {
+            vec![
+                title(String::new(), old_tab, Owner),
+                title(old, None, Agent),
+            ]
+        } else {
+            vec![title(old, old_tab, Owner)]
+        };
+        let redo = vec![title(name, tab, Owner)];
         if let Some(s) = self.surface() {
-            self.undo
-                .push(s, Entry::new(label, title(old, old_tab), redo.clone()));
+            self.undo.push(s, Entry::new(label, undo, redo.clone()));
         }
         redo
     }
@@ -442,7 +450,8 @@ impl Model {
 
     /// `canvas.get`'s answer. One that does not read is no empty canvas: nothing is saved over it.
     /// A change that was refused because another window's came first goes on top of it, whole
-    /// sections and places apart ([`Placements`]), and is saved again.
+    /// sections and places apart ([`Placements`]), and is saved again. Not what this window changed
+    /// by itself: a tile the other layout lacks is drawn all the same, and stored with the next change.
     pub(super) fn layout_answered(&mut self, value: Value) -> Vec<Call> {
         let layout = match value.is_null() {
             true => Some(CanvasLayout::default()),
@@ -452,14 +461,25 @@ impl Model {
             self.notice("the saved canvas could not be read: changes to it are not saved".into());
         }
         let mut next = layout.clone();
+        let derived = std::mem::take(&mut self.layout_derived);
         if std::mem::take(&mut self.layout_refused)
             && let Some(project) = self.project
             && let (Some(theirs), Some(before), Some(own)) =
                 (&layout, &self.layout_stored, &self.layout)
         {
-            let own_change = Placements::between(project, before, own);
+            let mut steps = own.clone();
+            steps.sections.retain_mut(|s| {
+                if derived.get(&s.root) != Some(s) {
+                    return true;
+                }
+                let was = before.sections.iter().find(|b| b.root == s.root);
+                was.map(|b| *s = b.clone()).is_some()
+            });
+            let own_change = Placements::between(project, before, &steps);
             let mut on_top = own_change.applied(theirs, false);
-            on_top.camera = own.camera.or(on_top.camera);
+            if own.camera != before.camera {
+                on_top.camera = own.camera;
+            }
             next = Some(on_top);
         }
         self.layout_came |= next != self.layout;
@@ -707,7 +727,30 @@ impl Model {
                 (self.layout.as_ref()).is_some_and(|l| l.sections.iter().any(|s| s.root == n.root))
             })
             .collect();
-        self.arrange(&[], &stored, None)
+        self.arrange_itself(&stored)
+    }
+
+    /// [`Model::arrange`] for what no step of the user changed. A section that has one on its way
+    /// counts as the user's still.
+    fn arrange_itself(&mut self, new: &[SectionLayout]) -> Vec<Call> {
+        let of = |l: &Option<CanvasLayout>, root| {
+            let sections = l.iter().flat_map(|l| &l.sections);
+            sections.into_iter().find(|s| s.root == root).cloned()
+        };
+        let own: Vec<SectionLayout> = (new.iter())
+            .filter(|n| {
+                let now = of(&self.layout, n.root);
+                now == of(&self.layout_stored, n.root)
+                    || now.as_ref() == self.layout_derived.get(&n.root)
+            })
+            .cloned()
+            .collect();
+        let calls = self.arrange(&[], new, None);
+        if !calls.is_empty() {
+            self.layout_derived
+                .extend(own.into_iter().map(|s| (s.root, s)));
+        }
+        calls
     }
 
     /// A View whose message was deleted belongs to a chat only by the stored section that has its
@@ -738,7 +781,7 @@ impl Model {
             .filter(|s| saved.sections.iter().all(|o| o.root != s.root))
             .cloned()
             .collect();
-        self.arrange(&[], &new, None)
+        self.arrange_itself(&new)
     }
 
     /// [`Model::act`] for a canvas move: `p` is what it changed, `set` its `canvas.set`.
@@ -861,12 +904,12 @@ impl Model {
     }
 
     /// The chats on the canvas: those without `off_canvas`, oldest first. A retried first message
-    /// is a root of the same chat, not another one ([`chat_root`]).
+    /// is a root of the same chat, not another one ([`Self::root_of`]).
     pub fn chat_roots(&self) -> Vec<&Node> {
         self.nodes
             .iter()
             .filter(|n| n.is_chat() && !n.content.off_canvas)
-            .filter(|n| chat_root(&self.nodes, n.id) == Some(n.id))
+            .filter(|n| self.root_of(n.id) == Some(n.id))
             .collect()
     }
 
@@ -909,7 +952,7 @@ impl Model {
     /// nodes: preorder puts them right after that root, until the next depth-0 node.
     pub fn chat_newest(&self, root: NodeId) -> Option<NodeId> {
         let roots = (self.nodes.iter().enumerate())
-            .filter(|(_, n)| n.parent_id.is_none() && chat_root(&self.nodes, n.id) == Some(root));
+            .filter(|(_, n)| n.parent_id.is_none() && self.root_of(n.id) == Some(root));
         roots
             .flat_map(|(start, _)| {
                 self.nodes[start..]
@@ -1025,9 +1068,24 @@ impl Model {
         }
     }
 
-    /// The root of the chat `id` belongs to (see [`chat_root`]).
+    /// The chat (root node) `id` belongs to, up from message to message ([`Node::toward_chat`]). That
+    /// is the chat's window id in `derive` and the root the daemon keys a chat's commands and
+    /// subagents by. `None` when `id` (or a parent) is not loaded; a root whose first attempt or
+    /// message beside it is not loaded stands for its chat.
     pub(crate) fn root_of(&self, id: NodeId) -> Option<NodeId> {
-        chat_root(&self.nodes, id)
+        let nodes = &self.nodes;
+        let mut at = self.index_of(id)?;
+        while let Some(up) = nodes[at].toward_chat() {
+            // Nearly always just before it (preorder): looked for from there, a long chat is walked
+            // in one pass, not one per message.
+            let before = nodes[..at].iter().rposition(|n| n.id == up);
+            at = match before.or_else(|| self.index_of(up)) {
+                Some(up) => up,
+                None if nodes[at].parent_id.is_none() => break,
+                None => return None,
+            };
+        }
+        Some(nodes[at].id)
     }
 
     /// `E`: edit the selected chat's description in the composer (one line; Enter saves, Esc
@@ -1048,24 +1106,4 @@ impl Model {
         self.desc_armed = Some(root);
         self.status = "description: Enter saves, Esc cancels".into();
     }
-}
-
-/// The chat (root node) `id` belongs to, up from message to message ([`Node::toward_chat`]). That
-/// is the chat's window id in `derive` and the root the daemon keys a chat's commands and
-/// subagents by. `None` when `id` (or a parent) is not loaded; a root whose first attempt or
-/// message beside it is not loaded stands for its chat.
-pub(crate) fn chat_root(nodes: &[Node], id: NodeId) -> Option<NodeId> {
-    let mut at = nodes.iter().position(|n| n.id == id)?;
-    while let Some(up) = nodes[at].toward_chat() {
-        // Nearly always just before it (preorder): looked for from there, a long chat is walked in
-        // one pass, not one per message.
-        let is_up = |n: &Node| n.id == up;
-        let before = nodes[..at].iter().rposition(is_up);
-        at = match before.or_else(|| nodes.iter().position(is_up)) {
-            Some(up) => up,
-            None if nodes[at].parent_id.is_none() => break,
-            None => return None,
-        };
-    }
-    Some(nodes[at].id)
 }

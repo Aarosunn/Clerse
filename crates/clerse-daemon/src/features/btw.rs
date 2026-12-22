@@ -234,59 +234,39 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     };
     let user = match session {
         Some(sid) => {
-            let user = app
-                .store
-                .insert_node(
-                    a.project_id,
-                    Some(chain[fork].id),
-                    Role::User,
-                    NodeStatus::Done,
-                    NodeContent {
-                        text: a.question.clone(),
-                        model: options.model,
-                        effort: options.effort,
-                        session_epoch: fork_epoch,
-                        branch_head: true,
-                        branch_of: crate::features::chat::next_message(app, chain[fork].id)?,
-                        title: crate::features::chat::auto_branch_title(&a.question),
-                        title_by: crate::features::chat::auto_branch_title(&a.question)
-                            .map(|_| clerse_protocol::Author::Agent),
-                        description: crate::features::chat::auto_branch_description(&a.question),
-                        described_by: crate::features::chat::auto_branch_description(&a.question)
-                            .map(|_| clerse_protocol::Author::Agent),
-                        ..Default::default()
-                    },
-                )
-                .map_err(internal)?;
-            mode::mark_window_head(&app.store, user.id, kept)?;
-            app.emit(a.project_id, Event::NodeCreated { node: user.clone() });
-            mode::announce(app, &user, kept);
+            let (title, about) = (
+                crate::features::chat::auto_branch_title(&a.question),
+                crate::features::chat::auto_branch_description(&a.question),
+            );
+            let agent = clerse_protocol::Author::Agent;
+            let message = NodeContent {
+                text: a.question.clone(),
+                model: options.model,
+                effort: options.effort,
+                session_epoch: fork_epoch,
+                branch_head: true,
+                branch_of: crate::features::chat::next_message(app, chain[fork].id)?,
+                title_by: title.is_some().then_some(agent),
+                title,
+                described_by: about.is_some().then_some(agent),
+                description: about,
+                ..Default::default()
+            };
             // The btw's answer, tools and session. Its cost was the btw's: this copy cost nothing.
             // Its session starts its total again: the btw's process is killed right after its
             // result, so a resume of its transcript counts from 0 (P2 real smoke: next turn's
             // total 0.00085 < the btw's 0.00716).
-            let content = NodeContent {
+            let reply = NodeContent {
                 cost_usd: Some(0.0),
                 session_cost_usd: Some(0.0),
                 session_epoch: fork_epoch,
                 ..a.content.clone()
             };
-            let mut reply = app
-                .store
-                .insert_node(
-                    a.project_id,
-                    Some(user.id),
-                    Role::Assistant,
-                    NodeStatus::Done,
-                    content,
-                )
+            let (user, reply) = (app.store)
+                .insert_aside_branch(&a, chain[fork].id, message, reply, sid, kept)
                 .map_err(internal)?;
-            reply.claude_session_id = Some(sid);
-            app.store.save_node(&reply).map_err(internal)?;
-            app.store.rearm_deny_note(id).map_err(internal)?;
-            // Linked before any client hears of the reply: a `turn.send` on it as soon as it
-            // appears must find its btw (`take_deny_note` looks the branch up).
-            app.store.set_aside_branch(id, user.id).map_err(internal)?;
+            app.emit(a.project_id, Event::NodeCreated { node: user.clone() });
+            mode::announce(app, &user, kept);
             app.emit(a.project_id, Event::NodeCreated { node: reply });
             user
         }
@@ -440,7 +420,7 @@ pub(crate) async fn run_one_shot(
     };
     let mut outcome = first.run(&mut sink).await;
     if matches!(outcome, AttemptOutcome::ResumeMiss)
-        && let Some(text) = retry.and_then(|r| r.text(app))
+        && let Some(text) = retry.and_then(|r| r.text(app, vec![]))
     {
         sink = OneShotSink::default();
         let again = Attempt {
@@ -643,7 +623,12 @@ impl Attempt<'_> {
             }) if self.can_retry => AttemptOutcome::ResumeMiss,
             Ok(turn) => {
                 sink.on_denials(turn.denied);
-                AttemptOutcome::Done(answered(turn, said, self.cost_base))
+                let mut data = answered(turn, said, self.cost_base);
+                if data.end == EndReason::Auth {
+                    let hint = |said| accounts::not_signed_in(self.app, &self.setup.cli, said);
+                    data.error = data.error.map(hint);
+                }
+                AttemptOutcome::Done(data)
             }
             Err(why) => AttemptOutcome::Done(AttemptData {
                 text: said,
@@ -813,7 +798,7 @@ impl Run {
         if self.attempt(origin, text).await
             && let Some(retry) = self.retry.take()
         {
-            let Some(text) = retry.text(&self.app) else {
+            let Some(text) = retry.text(&self.app, vec![]) else {
                 let why =
                     "the CLI no longer has this chat's session, and the chat could not be read";
                 self.finish(EndReason::CliError, Some(why.into()));
@@ -880,5 +865,44 @@ impl Run {
         }
         self.app
             .emit(a.project_id, Event::AsideUpdated { aside: a.clone() });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Else a message without its answer stands in the chat, and the next press makes another one.
+    #[tokio::test]
+    async fn a_branch_that_cannot_be_stored_whole_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("btw.db")).unwrap();
+        let app = App::for_test(store);
+        let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;
+        let node = |parent, role| {
+            let done = NodeStatus::Done;
+            (app.store
+                .insert_node(p, parent, role, done, NodeContent::default()))
+            .unwrap()
+        };
+        let root = node(None, Role::User);
+        let mut reply = node(Some(root.id), Role::Assistant);
+        reply.claude_session_id = Some("s0".into());
+        app.store.save_node(&reply).unwrap();
+        let mut a = (app
+            .store
+            .insert_aside(p, Some(reply.id), Some(reply.id), "why?"))
+        .unwrap();
+        a.status = NodeStatus::Done;
+        app.store.save_aside(&a).unwrap();
+        app.store.set_aside_session(a.id, "s1").unwrap();
+        app.store.refuse_replies();
+        let before = app.store.list_visible_nodes(p).unwrap();
+        let mut events = app.events.subscribe();
+        assert!(branch(&app, a.id).is_err());
+        assert_eq!(app.store.list_visible_nodes(p).unwrap(), before);
+        let now = app.store.get_aside(a.id).unwrap().unwrap();
+        assert_eq!(now.branch_node_id, None);
+        assert!(events.try_recv().is_err(), "nothing has happened");
     }
 }

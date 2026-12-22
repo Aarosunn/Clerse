@@ -870,6 +870,20 @@ impl gpui::Render for Column {
     }
 }
 
+/// Where the tinted rows of `scene` start and end, from above.
+fn row_ends(scene: &[String]) -> Vec<(f32, f32)> {
+    let ends = |line: &String| {
+        let (place, look) = line.split_once(" seen ")?;
+        look.contains(" quad ").then_some(())?;
+        let mut numbers = place.split([' ', 'x']).map(|n| n.parse::<f32>().unwrap());
+        let (top, height) = (numbers.nth(1)?, numbers.nth(1)?);
+        Some((top, top + height))
+    };
+    let mut rows: Vec<_> = scene.iter().filter_map(ends).collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows
+}
+
 /// Rows that are not built take exactly the room they have when they are, and those that show are
 /// painted on the same pixels: in every kind of column, at widths that wrap them in different
 /// places, wherever it is scrolled.
@@ -889,6 +903,7 @@ fn rows_out_of_view_take_their_own_room(cx: &mut gpui::TestAppContext) {
         || rows(|| ui::output_rows("rows", rows_of_all_kinds())),
         || rows(|| ui::code_rows("rows", 1, rows_of_all_kinds())),
     ];
+    let mut touching = 0;
     for (kind, make) in kinds.iter().enumerate() {
         for (width, rem) in [(233., 16.), (420., 11.52), (777.7, 17.3)] {
             // The scroll range, and what is painted that far down.
@@ -919,8 +934,20 @@ fn rows_out_of_view_take_their_own_room(cx: &mut gpui::TestAppContext) {
             let of = format!("kind {kind}, {width} px, rem {rem}");
             assert!((all - shown).abs() <= 1., "{of}: {all} {shown}");
             assert_eq!(whole, part, "{of}");
+            // The preview's rows touch: no tint lies on the next, no card shows between two.
+            if kind == 2 {
+                for scene in &part {
+                    let ends = row_ends(scene);
+                    for row in ends.windows(2) {
+                        let apart = row[1].0 - row[0].1;
+                        assert!(apart == 0. || apart > 10., "{of}: {row:?}");
+                        touching += usize::from(apart == 0.);
+                    }
+                }
+            }
             // The diffs tint rows and gaps, so there is something to compare.
             assert!(kind > 2 || whole.iter().any(|s| !s.is_empty()), "{of}");
         }
     }
+    assert!(touching > 20, "{touching} rows that touch");
 }

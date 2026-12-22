@@ -209,13 +209,49 @@ async fn linked_views_go_again_when_the_history_goes_as_text() {
     assert!(!last_stdin(&env).contains("try x"), "{}", last_stdin(&env));
 }
 
+/// That a View is not linked any more means no news of it, not that it was never said.
+#[tokio::test]
+async fn the_history_as_text_tells_the_views_that_no_longer_go_along() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let mut ids = vec![];
+    for text in ["still linked", "since unlinked", "since deleted"] {
+        let made = c
+            .call(
+                "view.create",
+                json!({"project_id": pid, "linked_id": root,
+                    "item": {"kind": "note", "title": "idea", "text": text}}),
+            )
+            .await;
+        ids.push(made["id"].clone());
+    }
+    let a1 = c.turn(root, "hi").await;
+    let unlink = json!({"view_id": ids[1], "unlink": true});
+    c.call("view.update", unlink).await;
+    c.call("view.delete", json!({"view_id": ids[2]})).await;
+    let gone = json!(env.dir.path().join("no-such-claude"));
+    setting(&mut c, "claude_bin", gone).await;
+    let started = (c.call("turn.send", json!({"node_id": a1, "prompt": "and?"}))).await;
+    let failed = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Error { node_id: Some(n), .. } if *n == failed))
+        .await;
+    setting(&mut c, "claude_bin", json!("")).await;
+    c.turn(failed, "again").await;
+    let line = last_stdin(&env);
+    assert!(line.contains("Earlier conversation"), "{line}");
+    for text in ["still linked", "since unlinked", "since deleted"] {
+        assert_eq!(line.matches(text).count(), 1, "{text}: {line}");
+    }
+}
+
 /// The same when it turns out only later that the session is gone.
 #[tokio::test]
 async fn linked_views_go_again_when_the_session_is_gone() {
     let env = Env::with_resumed("allow", "gone").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
-    setting(&mut c, "max_live_processes", json!(0)).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
     for text in ["try x", "try y"] {
         c.call(
             "view.create",

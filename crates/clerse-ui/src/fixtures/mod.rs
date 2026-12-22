@@ -231,6 +231,7 @@ pub const MENU: &[&str] = &[
     "hub-list-no-daemon-file",
     "hub-list-no-daemon-copy",
     "hub-list-no-daemon-rows",
+    "hub-list-put-aside",
     "hub-list-starting",
     "hub-list-old-daemon",
     "hub-list-old-daemon-rows",
@@ -278,6 +279,8 @@ pub const MENU: &[&str] = &[
     "hub-settings-usage-folded",
     "hub-settings-usage-empty",
     "hub-settings-usage-accounts",
+    "hub-settings-add-account",
+    "hub-settings-rename-account",
     // Cost (H7d): 30-day Claude spend and empty state.
     "hub-settings-cost",
     "hub-settings-cost-empty",
