@@ -219,6 +219,13 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - One real Codex turn with a subagent (`asks.py <daemon> s`, counts 2 turns) runs on the first daemon that has P5c. Two Claude recordings for P5c wait too: a background agent, and an agent that starts an agent (prompts in its report, both Haiku).
 - P7b has the folder `target-L15` and compiles on claude2. `.runs/run3/clean-caches` now also deletes old units of our own crates (8 GB per lane and day).
 
+- 07:10: on main: P5c (agents' conversations), P9 part 4 (`/clear` plays its motion). In one joint check from L6: P3b parts 3 to 5 (row complete), P11b (row complete), D3a (ACP driver, not connected). P5b parts 5 and 6 (`dcb2b23e`) go in after it: its builder merges them onto L6 first.
+- Real Codex: the ask of a subagent carries `agent_id`, no false alarm of the rights check. 37 of 40 turns, 28 of 60 processes. Real Claude: two recordings with agents, $0.0147 ($0.856 of $50 used).
+- Started 07:01: P6 daemon half (L11, session), P11c (L14, claude2; the idle budget only after P6), D4 (L2, claude2). P5c's builder follows up the recordings (L4).
+- Real runs waiting for me: D4 (its brief's list, `not_logged_in` recording), P11c (one Haiku run with "no").
+- From P3b, for V: dropped on another chat a card opens a Views window there, on the page it lands loose; motion was compared by stills only. For the owner: undo of a deleted chat does not bring back a card that stood in it.
+- From P11b, for H: `eprintln!` can panic on a full disk (the daemon logs to a file now).
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
