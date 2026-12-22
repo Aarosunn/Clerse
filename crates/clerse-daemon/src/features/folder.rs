@@ -27,12 +27,13 @@ use files::{Look, Prints};
 
 const SETTING_KEY: &str = "folder_claude";
 const SCOPE: &str = "project:";
-/// A file that changed twice in this time (ms), and was asked about each time, is one that is written
-/// all the time.
-const OFTEN: i64 = 24 * 60 * 60 * 1000;
+/// In ms. A file that is asked about twice within it is one that is written all the time, and such a file
+/// is not asked about for as long.
+const DAY: i64 = 24 * 60 * 60 * 1000;
 /// Why a card is shown again, behind a file's name. What such a yes counts for has to stand there.
-const AGAIN: &str = "changed again. A yes counts for its later changes too";
-const LATE: &str = "changed while this card was up. A yes counts for its later changes too";
+const AGAIN: &str = "changed again. After a yes its changes are not asked about for a day";
+const LATE: &str =
+    "changed while this card was up. After a yes its changes are not asked about for a day";
 
 /// The user's answer, as it is stored.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -48,9 +49,9 @@ struct Answer {
     /// Files that the settings name, which this yes was asked about because they had changed.
     #[serde(default)]
     changed: BTreeSet<String>,
-    /// Such files that may change without a question: a card said so.
+    /// Such files that may change without a question, as a card said, and until when (unix ms).
     #[serde(default)]
-    free: BTreeSet<String>,
+    free_until: BTreeMap<String, i64>,
 }
 
 /// What [`FolderSettings::seen`] says of a card. A client only gives it back.
@@ -60,16 +61,18 @@ struct Card {
     shown: String,
     /// [`Look::named_prints`].
     named: Prints,
-    /// Files that a yes to it lets change ([`Answer::free`]).
-    free: BTreeSet<String>,
+    /// Files of which it says that they may change after a yes ([`Answer::free_until`]).
+    told: BTreeSet<String>,
 }
 
 impl Card {
-    /// The files it names that are not as they were, without its saying so.
-    fn late(&self, now: &Look) -> BTreeSet<String> {
+    /// The files it names that are not as they were, and of which neither it nor the last answer says
+    /// that they may change.
+    fn late(&self, now: &Look, answer: Option<&Answer>) -> BTreeSet<String> {
         let now = now.named_prints();
+        let may = |n: &String| self.told.contains(n) || answer.is_some_and(|a| a.lets_change(n));
         let all = self.named.keys().chain(now.keys());
-        all.filter(|n| self.named.get(*n) != now.get(*n) && !self.free.contains(*n))
+        all.filter(|n| self.named.get(*n) != now.get(*n) && !may(n))
             .cloned()
             .collect()
     }
@@ -109,19 +112,18 @@ fn card(app: &App, id: ProjectId, before: Option<Card>) -> Result<FolderSettings
         Stands::Ask(changed) => (None, changed),
         _ => (answer.as_ref().map(|a| a.claude), BTreeMap::new()),
     };
-    let mut free = BTreeSet::new();
+    let mut told = BTreeSet::new();
     if let Some(answer) = &answer {
-        free.extend(answer.free.iter().filter(|n| look.names(n)).cloned());
-        let is_again = |n: &&String| changed.contains_key(*n) && look.names(n);
-        if now_ms() - answer.at < OFTEN {
-            let again: Vec<_> = answer.changed.iter().filter(is_again).cloned().collect();
-            free.extend(again.iter().cloned());
-            changed.extend(again.into_iter().map(|name| (name, AGAIN)));
+        for (name, how) in &mut changed {
+            if look.names(name) && answer.asked_lately(name) {
+                *how = AGAIN;
+                told.insert(name.clone());
+            }
         }
     }
     if let Some(before) = before.filter(|_| claude.is_none()) {
-        for name in before.late(&look).into_iter().chain(before.free) {
-            if free.insert(name.clone()) {
+        for name in (before.late(&look, answer.as_ref()).into_iter()).chain(before.told) {
+            if told.insert(name.clone()) {
                 changed.insert(name, LATE);
             }
         }
@@ -129,7 +131,7 @@ fn card(app: &App, id: ProjectId, before: Option<Card>) -> Result<FolderSettings
     let seen = Card {
         shown: look.shown(),
         named: look.named_prints(),
-        free,
+        told,
     };
     Ok(FolderSettings {
         project_id: id,
@@ -142,8 +144,8 @@ fn card(app: &App, id: ProjectId, before: Option<Card>) -> Result<FolderSettings
 
 /// `folder.answer`. `seen`: the [`FolderSettings::seen`] of what the user was shown. A yes to files
 /// that are not those any more is no answer: the record says what to ask now. A file of which the card
-/// shows the name alone asks once more, then it may change: one that is written all the time must not make
-/// every yes too late.
+/// shows the name alone asks once more, then it may change for a day: one that is written all the time
+/// must not make every yes too late.
 pub fn answer(
     app: &App,
     id: ProjectId,
@@ -162,7 +164,7 @@ pub fn answer(
         let mut new = Answer::new(claude, None);
         new.at = now_ms();
         match (same, claude) {
-            (Some((now, seen)), FolderChoice::Yes) if !seen.late(&now).is_empty() => {
+            (Some((now, seen)), FolderChoice::Yes) if !seen.late(&now, old.as_ref()).is_empty() => {
                 drop(_order);
                 return card(app, id, Some(seen));
             }
@@ -174,11 +176,18 @@ pub fn answer(
                 if let Stands::Ask(changed) = stands(old.as_ref(), || &now) {
                     new.changed = changed.into_keys().filter(|n| now.names(n)).collect();
                 }
-                (new.free, new.seen) = (seen.free, Some(now.prints));
+                // Another file's day goes on as it was said: this card did not speak of it.
+                let running = old.into_iter().flat_map(|a| a.free_until);
+                new.free_until = running
+                    .filter(|(n, until)| *until > new.at && now.names(n))
+                    .collect();
+                let told = seen.told.into_iter().map(|name| (name, new.at + DAY));
+                new.free_until.extend(told);
+                new.seen = Some(now.prints);
             }
             // What changed while the card was up nobody has seen: a yes in Settings asks about it.
             (Some((mut now, seen)), FolderChoice::No) => {
-                let late = seen.late(&now);
+                let late = seen.late(&now, None);
                 now.prints.retain(|name, _| !late.contains(name));
                 new.seen = Some(now.prints);
             }
@@ -334,7 +343,7 @@ fn stands<L: Borrow<Look>>(answer: Option<&Answer>, now: impl FnOnce() -> L) -> 
         return Stands::Ask(BTreeMap::new());
     };
     // Not if it holds settings itself now: then the card shows it.
-    let is_free = |n: &String| answer.free.contains(n) && (look.names(n) || !now.contains_key(n));
+    let is_free = |n: &String| answer.lets_change(n) && (look.names(n) || !now.contains_key(n));
     let how = |name: &String| match (seen.get(name), now.get(name)) {
         (Some(was), Some(is)) => (was != is).then_some("changed"),
         (None, _) => Some("is new"),
@@ -355,8 +364,22 @@ impl Answer {
             seen,
             at: 0,
             changed: BTreeSet::new(),
-            free: BTreeSet::new(),
+            free_until: BTreeMap::new(),
         }
+    }
+
+    fn lets_change(&self, name: &String) -> bool {
+        self.free_until
+            .get(name)
+            .is_some_and(|until| *until > now_ms())
+    }
+
+    /// Whether a change of this file now is one of many: it was asked about in the last day, or its day
+    /// without a question has ended in the last one.
+    fn asked_lately(&self, name: &String) -> bool {
+        let until = self.changed.contains(name).then_some(self.at);
+        let since = until.max(self.free_until.get(name).copied());
+        since.is_some_and(|since| now_ms() - since < DAY)
     }
 
     /// Before 2026-12-22 the choice alone was stored.
@@ -846,6 +869,23 @@ mod tests {
             assert_eq!(said.claude, Some(FolderChoice::Yes), "{:?}", said.changed);
         }
 
+        fn stored(&self) -> Answer {
+            stored(&self.app, self.project.id).unwrap().unwrap()
+        }
+
+        /// As if the last answer had been given that long before.
+        fn wait(&self, ms: i64) {
+            let mut answer = self.stored();
+            answer.at -= ms;
+            answer
+                .free_until
+                .values_mut()
+                .for_each(|until| *until -= ms);
+            let scope = format!("{SCOPE}{}", self.project.id);
+            let value = json!(answer);
+            (self.app.store.set_setting(&scope, SETTING_KEY, &value)).unwrap();
+        }
+
         /// Why a message is refused now. Empty: it is not.
         fn why(&self) -> String {
             let turn = for_turn(&self.app, &self.project, Driver::Claude);
@@ -864,7 +904,8 @@ mod tests {
         d.write("now", "2");
         let again = d.say(yes, &card);
         assert_eq!(again.claude, None);
-        let line = "now changed while this card was up. A yes counts for its later changes too";
+        let line = "now changed while this card was up. \
+                    After a yes its changes are not asked about for a day";
         assert_eq!(again.changed, [line]);
         assert_eq!(
             d.say(yes, &card).claude,
@@ -887,7 +928,14 @@ mod tests {
         let late = d.say(yes, &again);
         assert_eq!(late.claude, None, "that is not what the card showed");
         d.write("now", "6");
+        let until = |d: &Desk| d.stored().free_until["now"];
+        let first = until(&d);
         assert_eq!(d.say(yes, &late).claude, Some(yes), "he was told before");
+        assert_eq!(
+            until(&d),
+            first,
+            "a card that does not speak of it gives no new day"
+        );
         d.write("now", "7");
         assert_eq!(d.why(), "");
 
@@ -903,7 +951,7 @@ mod tests {
 
     /// A hook that writes a file it names, with each reply.
     #[test]
-    fn a_script_that_changes_after_each_yes_asks_twice_and_then_no_more() {
+    fn a_script_that_changes_after_each_yes_asks_twice_and_then_not_for_a_day() {
         let d = Desk::new();
         d.yes();
         d.write("now", "2");
@@ -912,29 +960,31 @@ mod tests {
         assert_eq!(d.why(), "");
         d.write("now", "3");
         assert!(d.why().contains("(now changed)"));
-        let line = "now changed again. A yes counts for its later changes too";
+        let line = "now changed again. After a yes its changes are not asked about for a day";
         assert_eq!(d.card().changed, [line]);
         d.yes();
         d.write("now", "4");
         assert_eq!(d.why(), "");
 
-        // Long after: one more change like the first.
-        let stored = |change: &dyn Fn(&mut Answer)| {
-            let scope = format!("{SCOPE}{}", d.project.id);
-            let mut answer = stored(&d.app, d.project.id).unwrap().unwrap();
-            change(&mut answer);
-            let value = json!(answer);
-            d.app
-                .store
-                .set_setting(&scope, SETTING_KEY, &value)
-                .unwrap();
-        };
-        stored(&|a| {
-            a.free.clear();
-            a.changed.insert("now".into());
-            a.at -= OFTEN;
-        });
+        d.wait(DAY - 60_000);
+        assert_eq!(d.why(), "", "still the same day");
+
+        // Its day is over: what changed in it is asked about, once for the next day.
+        d.wait(60_000);
+        assert!(d.why().contains("(now changed)"), "{}", d.why());
+        assert_eq!(d.card().changed, [line]);
+        d.yes();
+        d.write("now", "5");
+        assert_eq!(d.why(), "");
+
+        // Nobody was asked for a day after that one: like the first time.
+        d.wait(2 * DAY);
         assert_eq!(d.card().changed, ["now changed"]);
+        d.yes();
+        d.write("now", "6");
+        assert_eq!(d.card().changed, [line], "twice in a day");
+        d.wait(DAY);
+        assert_eq!(d.card().changed, ["now changed"], "not twice in a day");
     }
 
     /// What may change is a file whose content the card does not show, not one that it does.

@@ -310,7 +310,7 @@ fn ask_about_folder(m: &mut crate::state::Model, node_id: clerse_protocol::NodeI
     let record = serde_json::json!({
         "project_id": 1,
         "changed": [".mcp.json is new", "scripts/check-command.js changed while this card was up. \
-                    A yes counts for its later changes too"],
+                    After a yes its changes are not asked about for a day"],
         "files": [".claude/settings.json", ".mcp.json", ".claude/commands/ship.md"],
         "named": ["scripts/after-check.sh", "scripts/check-command.js"],
         "found": [
