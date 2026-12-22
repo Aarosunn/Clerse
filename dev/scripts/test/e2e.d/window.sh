@@ -55,6 +55,7 @@ echo mention >"$live_work/project/mention-target.txt"
 users=$(sent_count)
 type_in "see @mention-t"
 wait_for suggest-row-0 || fail "mention: no file list over the composer"
+wait_still
 reads suggest-row-0 "mention-target" || fail "mention: the list's first row is not mention-target.txt"
 shot mention                                       # the file list over the composer, mention-target.txt in it
 keys -k Return
@@ -78,6 +79,7 @@ views_before=$(q view.list '{"project_id":1}' | jq length)
 keys -M ctrl u -m ctrl
 wait_for popover-row-3 || fail "plus: the menu does not show its four rows"
 shot plus                                          # the + menu over the composer, four rows with their notes
+wait_still
 reads popover-row-2 "note" || fail "plus: the third row is not New note"
 keys -k j -k j -k Return
 note_view_linked() {
