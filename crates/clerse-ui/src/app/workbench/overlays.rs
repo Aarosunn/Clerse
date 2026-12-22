@@ -102,6 +102,7 @@ impl Workbench {
                 hand,
                 mark,
                 renamed_in: self.renamed_in(),
+                held_titles: self.held_titles(cx),
             },
             cam,
         );
@@ -212,6 +213,7 @@ impl Workbench {
                 (self.renaming.as_ref())
                     .filter(|f| f.at == FieldAt::Crumb)
                     .map(|f| f.field("crumb-rename", cx)),
+                self.crumb_title(window, cx),
             ))
             .overlay(self.switcher_overlay(c, cx))
             .overlay(chrome::bottom_bar(

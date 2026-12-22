@@ -153,6 +153,9 @@ pub struct Workbench {
     pub(crate) anchors: Anchors,
     pub(crate) last: LastOffsets,
     pub(crate) routes: RouteCache,
+    /// Windows just cleared that had open branches, and until when those branches' lines take
+    /// ([`Workbench::now_ms`]).
+    pub(crate) cut_lines: HashMap<WinId, f64>,
     /// Unsent composer text per window. The input follows the composer from window to window;
     /// its text stays with the window it was typed in, whatever changed the scene.
     pub(crate) drafts: HashMap<WinId, String>,
@@ -499,6 +502,7 @@ impl Workbench {
             anchors: Rc::default(),
             last: Rc::new(RefCell::new(HashMap::new())),
             routes: Rc::default(),
+            cut_lines: HashMap::new(),
             drafts: HashMap::new(),
             queue: Default::default(),
             queue_slide: HashMap::new(),

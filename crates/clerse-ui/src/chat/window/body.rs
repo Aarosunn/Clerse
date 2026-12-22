@@ -8,10 +8,16 @@ const FIRST_PROMPT_TYPE: f32 = 27.;
 /// (`.cwin.empty .cwin-msgs`: `gap: 16px`, `padding-bottom: 26px`).
 const FIRST_PROMPT_GAP: f32 = 16.;
 const FIRST_PROMPT_BELOW: f32 = 26.;
+/// How far the question rises as it comes in after `/clear` (page `translateY(6px)`).
+const HELLO_RISE: f32 = 6.;
+/// From the full composer to the window's bottom edge.
+const COMPOSER_BELOW: f32 = 16.;
 
 /// An empty thread's middle: the idling mark (the page's brick and cream) and the question,
-/// centred in the space the messages will fill.
-fn first_prompt(mark: gpui::AnyElement) -> gpui::Div {
+/// centred in the space the messages will fill. `since_clear`: the question comes in ([`HELLO_RISE`]
+/// px up).
+fn first_prompt(mark: gpui::AnyElement, since_clear: Option<f32>) -> gpui::Div {
+    let e = since_clear.map_or(1., |ms| clerse_theme::motion::CLEAR_HELLO_IN.at(ms));
     div()
         .flex_1()
         .flex()
@@ -24,6 +30,9 @@ fn first_prompt(mark: gpui::AnyElement) -> gpui::Div {
         .child(
             ui::text(FIRST_PROMPT_TYPE, TEXT)
                 .line_height(gpui::relative(1.25))
+                .relative()
+                .top(u(HELLO_RISE * (1. - e)))
+                .opacity(e)
                 .child("What are we working on?"),
         )
 }
@@ -39,7 +48,7 @@ impl ThreadWindow {
     /// What stands between the list and the window's edge, and how far from the edge it stands.
     fn foot(&self, composer: &Composer, new_chat: bool, big: bool) -> (Option<AnyElement>, f32) {
         match composer {
-            Composer::Full { .. } => (self.full_foot(composer, new_chat), 16.),
+            Composer::Full { .. } => (self.full_foot(composer, new_chat), COMPOSER_BELOW),
             Composer::Compact { placeholder } => {
                 let (inset, size) = if big {
                     (15., TYPE_BODY)
@@ -104,10 +113,15 @@ impl ThreadWindow {
         let w = self.rect().w / self.win.scale;
         // The box's width: 16 px in from the sides and at most 712 px (a new chat's card: 540),
         // or full screen's column.
-        let composer_w = match self.expanded {
-            _ if new_chat => empty_composer_width(w),
+        let in_thread = match self.expanded {
             Some(_) => full_composer_width(self.body_width()),
             None => composer_width(w),
+        };
+        let composer_w = if new_chat {
+            let (e, to) = (self.box_glide(), empty_composer_width(w));
+            in_thread + (to - in_thread) * e
+        } else {
+            in_thread
         };
         let composer = full_composer(
             slot,
@@ -132,17 +146,20 @@ impl ThreadWindow {
         Some(self.glide(el, new_chat))
     }
 
+    /// How far the box of a chat just cleared is on its way from the foot to the middle, 0..1.
+    fn box_glide(&self) -> f32 {
+        (self.since_clear(self.now)).map_or(1., |ms| clerse_theme::motion::CLEAR_COMPOSER.at(ms))
+    }
+
     /// The composer moving: after `/clear`, after a chat's first send, after any send.
     fn glide(&self, el: gpui::Div, new_chat: bool) -> AnyElement {
-        if self.clear_glide > 0 && new_chat {
-            clerse_theme::motion::play(
-                el.relative(),
-                gpui::ElementId::Name(
-                    format!("clear-glide-{}-{}", self.win.id, self.clear_glide).into(),
-                ),
-                clerse_theme::motion::CLEAR_COMPOSER,
-                |d, e| d.top(u(60. * (1. - e))).opacity(0.6 + 0.4 * e),
-            )
+        if self.cleared.is_some() && new_chat {
+            FromFoot {
+                body: self.body_at.clone(),
+                left: 1. - self.box_glide(),
+                child: el.into_any_element(),
+            }
+            .into_any_element()
         } else if self.first_send_glide > 0 {
             clerse_theme::motion::play(
                 el.relative(),
@@ -223,13 +240,15 @@ impl ThreadWindow {
         // Claude's first-prompt screen); the prompt and composer sit centred together.
         if new_chat {
             return div()
+                .relative()
                 .size_full()
                 .flex()
                 .flex_col()
                 .justify_center()
                 // `.cwin.empty .cwin-body { padding-bottom: 5% }`
                 .pb(u(self.rect().h / self.win.scale * 0.05))
-                .child(first_prompt(self.idle_mark()).flex_none())
+                .child(self.body_probe())
+                .child(first_prompt(self.idle_mark(), self.since_clear(self.now)).flex_none())
                 .children(foot)
                 .into_any_element();
         }
@@ -240,7 +259,7 @@ impl ThreadWindow {
             .flex()
             .flex_col()
             .pb(u(below))
-            .children(self.about())
+            .children(self.held_about())
             .children(self.side_facts())
             .child(
                 div()
@@ -253,5 +272,82 @@ impl ThreadWindow {
             )
             .children(foot)
             .into_any_element()
+    }
+}
+
+impl ThreadWindow {
+    /// Keeps where the body is this frame; prepainted before the box that asks ([`FromFoot`]).
+    fn body_probe(&self) -> impl IntoElement + use<> {
+        let at = self.body_at.clone();
+        canvas(move |b, _, _| at.set(b), |_, _, _, _| {})
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+    }
+}
+
+/// The box of a chat just cleared, drawn on its way from where a thread's composer stands (the
+/// body's foot) to its own place. Where that is, only layout knows, so it is moved in prepaint; its
+/// clicks move with it.
+struct FromFoot {
+    body: Rc<Cell<Bounds<Pixels>>>,
+    /// How much of the way is left, 0..1.
+    left: f32,
+    child: AnyElement,
+}
+
+impl IntoElement for FromFoot {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl gpui::Element for FromFoot {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let foot = self.body.get().bottom() - window.rem_size() * (COMPOSER_BELOW / 16.);
+        let down = (foot - bounds.bottom()) * self.left;
+        window.with_element_offset(gpui::point(gpui::px(0.), down), |w| {
+            self.child.prepaint(w, cx)
+        });
+    }
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
     }
 }

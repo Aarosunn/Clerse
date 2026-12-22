@@ -1395,7 +1395,8 @@ pub struct Agent {
     pub project_id: ProjectId,
     /// First message of the chat it was started in.
     pub chat_id: NodeId,
-    /// The reply that started it, by its tool call `tool_call_id` (kind `agent`).
+    /// The reply that started it, by its tool call `tool_call_id` (kind `agent`). Of an agent that
+    /// another agent started: the reply in that one's own chat; `chat_id` is the outer chat.
     pub parent_node_id: NodeId,
     pub tool_call_id: String,
     /// First message of the agent's own chat (its nodes carry `content.agent_id`), when the daemon

@@ -441,6 +441,8 @@ pub struct World<'a> {
     pub mark: Option<(Rect, f32)>,
     /// Drawn off screen too: the window, or the section of the chat, with the open name field.
     pub renamed_in: Option<WinId>,
+    /// Sections (by their chat) that keep another title for now: `/clear` plays.
+    pub held_titles: HashMap<clerse_protocol::NodeId, gpui::SharedString>,
 }
 
 /// What a press on a chat section's title, edge or gutter does (`ui::SectionHit`).
@@ -622,6 +624,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         hand,
         mark,
         renamed_in,
+        held_titles,
     } = world;
     let visible = camera.visible(screen);
     let lifted = |id: WinId| (hand.iter()).any(|h| h.windows.iter().any(|(w, _)| *w == id));
@@ -661,11 +664,13 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                     .iter()
                     .any(|w| w.section == Some(s.id) && !w.clay);
                 let chat = t.chat;
+                let title =
+                    (held_titles.get(&chat).cloned()).unwrap_or_else(|| s.label.clone().into());
                 at(rect)
                     .debug_selector(move || crate::app::ui_map::section_mark(chat))
                     .opacity(stage)
                     .child(
-                        ui::section_frame(s.label.clone(), t.state, (rect.w, rect.h))
+                        ui::section_frame(title, t.state, (rect.w, rect.h))
                             .gutters(gutters)
                             .dim(!accent)
                             .map(|f| {
