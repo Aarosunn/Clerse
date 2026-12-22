@@ -245,6 +245,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 09:50: main `a9920066` (2387 tests, PERF ok; the check took 2.5 min at 45 W): security fixes 1 and 2, zoom fixes, P6 background shells. Four tests read the wall clock and failed on the faster CPU: they wait for the opening now. V0 (feel comparison) done: 25 findings in `.runs/tmp/FEEL/FINDINGS.md`. Building: D6 (L15, xhigh), V1 canvas feel (L5), V2 chat feel (L11), S1 streaming (L3), P9 late message (L1). Open row: F9, commands Codex leaves running (needs them as shells, ADR 0026/0029). claude2 back 11:10 (P11c, D4), then its reviews: P6 daemon half, the security fixes, H1, P7b's gpui change.
 
+- 10:10: main has D6 parts 1 to 3 (ADR 0031; tools not offered yet), P9's follow-up (the message after /clear was late in debug builds under load, not lost), V2's first three; 2405 tests, e2e 8 of 8. `gate-many` clicks through the app by itself after a merge (`after-merge`). L1 now makes the UI tests independent of the wall clock. P11c's lane (L14) calls its ADR 0030: make it 0032 when it merges. CLAUDE.md layout line for `agent_socket`, `agents`, `agent_tools`: in the cleanup phase.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
