@@ -2,7 +2,7 @@
 status: RUNNING
 until: 2026-12-24 08:00
 plan: docs/plans/v020-run.md (rules: docs/plans/autonomous-runs.md). Tag before the run: `pre-v020-run`.
-Orchestrator session: ebcf39de-dfff-4250-915f-595a58066d23. Lanes: `.runs/wt-L1`..`wt-L6`, target `.runs/target-L<n>`.
+Orchestrator session: ebcf39de-dfff-4250-915f-595a58066d23. Lanes: `.runs/wt-L1`..`wt-L7`, target `.runs/target-L<n>`.
 Briefs: `.runs/briefs/V-<row>.md` (common part `.runs/briefs/V-COMMON.md`). Gate: `.runs/run3/gate L<n> "<msg>"`.
 
 ## Now
@@ -21,6 +21,9 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | F6 motion base | build | L6, claude2 | |
 | CAP recordings for the drivers | done | session, Sonnet | `.runs/tmp/CAP/FINDINGS.md` + recordings; F2, D1, D2, P6 read it, it wins over DRIVERS.md |
 | RES speed research | done | session, Sonnet | `.runs/tmp/RES/speed.md`; input for F5 and phase 4. gpui 0.3.0 exists: backport pieces, no upgrade in this run |
+| P11a fixes without protocol | build | L2, session | find `claude`, six bugs, logo (P10) |
+| D1a Codex below the trait | build | L7, session | wire, connection, translate, fake server; new files only |
+| REF artifact recordings | build | session, Sonnet | `.runs/tmp/REF/INDEX.md`; for P1-P9 and V |
 | P1-P11 | todo | | split below |
 | D1-D6 | todo | | split below |
 | S, V, H, C, E | todo | | phases 3-6 |
@@ -62,6 +65,11 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - 2026-12-21: `codex app-server` adds every folder it opens to the trusted projects in the owner's Codex config. The recording left one
   entry there, `.runs/tmp/CAP/repo`. Not removed (it is the owner's file): **for the owner's report**. D1 must look for a way to avoid it.
 - 2026-12-21: Gemini weekly quota on agy is at 0.6%, so D3's three prompts may not be possible; D3 is proven on the fake agent then.
+
+- 2026-12-21 22:20, owner: "pick up the speed by 1.5x if possible". Claude2's 5-hour window and the three compile slots were the limits, not
+  ideas or memory. Done: smaller debug info (cap-build, cap-run); work that hardly compiles starts before F1 is merged (P11a, D1a, REF), so
+  7 build folders and 7 builders instead of 6; when claude2 hits its limit this session takes the row at once: `touch
+  .runs/logs/<row>.superseded`, stop `<row>.retry.pid`, continue in the same worktree. Still at most 3 compiles.
 
 ## Facts that later rows need
 - Claude CLI: when a background shell ends, the CLI starts a paid turn by itself. The artifact waits for "Tell Claude" (P6, F2 must hold it).
