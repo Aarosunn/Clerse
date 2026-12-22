@@ -307,7 +307,7 @@ impl Translator {
                 let allow = a.allow_name().map(str::to_owned);
                 let PermissionAsk {
                     tool_call, meta, ..
-                } = a;
+                } = *a;
                 let tool = &mut self.open[at];
                 tool.apply(tool_call);
                 tool.start(out);
