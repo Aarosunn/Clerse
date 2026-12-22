@@ -15,7 +15,7 @@ fn mock_window(r: R) -> Div {
 }
 
 /// A waiting section at `r` (design px) with its chat, the zones its handles take outlined, its
-/// fold dash, and a landing box over the chat's right half.
+/// fold dash, its name being edited, and a landing box over the chat's right half.
 fn section_demo(r: R) -> Div {
     let rect = Bounds::new(point(r.0, r.1), size(r.2, r.3));
     let zones = (HandleSpec::SECTION.rects(rect).into_iter()).map(|(_, b)| {
@@ -29,6 +29,10 @@ fn section_demo(r: R) -> Div {
         .child(
             at(r).child(
                 section_frame("Fix the parser", SectionState::Waiting, (r.2, r.3))
+                    .title_field(
+                        name_field("Fix the parser", "Fix the parser"),
+                        r.2 - SECTION_NAME_KEEP,
+                    )
                     .on_down(|_, _, _, _| {}),
             ),
         )

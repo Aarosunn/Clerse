@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use crate::app::rename::Rename;
-use crate::app::workbench::Workbench;
+use crate::app::workbench::{RenameField, Workbench};
 use crate::canvas::drag;
 use crate::canvas::relax::Mover;
 use crate::canvas::scene::Rect;
@@ -28,9 +28,9 @@ pub type ViewsPress = Rc<dyn Fn(NodeId, ViewsWinHit, &mut Window, &mut App)>;
 /// window that has its rename field or + menu open.
 pub struct Parts {
     pub on: ViewsPress,
-    pub field: Option<(NodeId, AnyElement)>,
-    /// The rename field of a chat's section tab, and its width (design px).
-    pub section_field: Option<(NodeId, AnyElement, f32)>,
+    pub field: Option<(NodeId, ui::NameField)>,
+    /// The rename field of a chat's section tab, and the room it has (design px).
+    pub section_field: Option<(NodeId, ui::NameField, f32)>,
     pub menu: Option<(NodeId, AnyElement)>,
 }
 
@@ -48,8 +48,10 @@ pub const FLASH_MS: i64 = clerse_theme::motion::FLASH_TOOL_MS as i64;
 /// `accent`: true when this section is the selected chat's section (UX `.psection.csel`).
 pub fn element(v: &ViewsWin, section: Rect, accent: bool, parts: &mut Parts) -> AnyElement {
     let chat = v.chat;
-    let mine = |p: &mut Option<(NodeId, AnyElement)>| p.take_if(|(c, _)| *c == chat).map(|p| p.1);
-    let (field, menu) = (mine(&mut parts.field), mine(&mut parts.menu));
+    let (field, menu) = (
+        parts.field.take_if(|(c, _)| *c == chat).map(|p| p.1),
+        parts.menu.take_if(|(c, _)| *c == chat).map(|p| p.1),
+    );
     let tab = v.tab();
     let on = parts.on.clone();
     let (w, h) = (v.frame.w, v.frame.h + tab.h);
@@ -149,14 +151,22 @@ impl Workbench {
         let on: ViewsPress = Rc::new(move |chat, hit, w, cx| {
             this.update(cx, |t, cx| t.views_hit(chat, hit, w, cx)).ok();
         });
+        let named = |f: &RenameField, tag: &'static str| {
+            let input = div()
+                .debug_selector(move || tag.to_string())
+                .child(f.input.clone());
+            ui::name_field(f.input.read(cx).content.clone(), input)
+        };
         let field = self.renaming.as_ref().and_then(|f| match f.key {
-            TitleKey::ViewsWindow(chat) => Some((
-                chat,
-                ui::rename_pill(crate::app::rename::field_width("Views"), f.input.clone())
-                    .debug_selector(|| "views-win-rename".to_string())
-                    .into_any_element(),
-            )),
+            TitleKey::ViewsWindow(chat) => Some((chat, named(f, "views-win-rename"))),
             _ => None,
+        });
+        let section_field = (self.renaming.as_ref()).and_then(|f| {
+            let chat = f.section?;
+            let section = (self.scene.sections.iter())
+                .find(|s| s.tiled.as_ref().is_some_and(|t| t.chat == chat))?;
+            let room = section.rect.w - ui::SECTION_NAME_KEEP;
+            Some((chat, named(f, "section-rename"), room))
         });
         let menu = self.views_menu.map(|chat| {
             let rows = (MENU.iter())
@@ -179,18 +189,6 @@ impl Workbench {
                     .ok();
                 });
             (chat, pop.into_any_element())
-        });
-        let section_field = (self.renaming.as_ref()).and_then(|f| {
-            let chat = f.section?;
-            let title = (self.scene.windows.iter())
-                .find(|w| w.id == f.r.win)
-                .map_or("", |w| w.title.as_str());
-            let width = crate::app::rename::field_width(title);
-            let field = div()
-                .debug_selector(|| "section-rename".to_string())
-                .child(f.input.clone())
-                .into_any_element();
-            Some((chat, field, width))
         });
         Parts {
             on,

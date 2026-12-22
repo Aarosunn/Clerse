@@ -1,5 +1,6 @@
 //! A chat section's Views window: its folder tab and frame.
 
+use super::name_field::NAME_FIELD_PAD;
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::prelude::FluentBuilder;
@@ -36,7 +37,7 @@ pub fn views_window(
     size: (f32, f32),
     folded: bool,
     look: (bool, bool, bool),
-    field: Option<gpui::AnyElement>,
+    field: Option<NameField>,
     menu: Option<gpui::AnyElement>,
     on: ViewsWinHandler,
 ) -> Div {
@@ -68,7 +69,11 @@ pub fn views_window(
                     .pad_left(12.)
                     .pad_right(VIEWS_WIN_TAB_PAD_R)
                     .child(match field {
-                        Some(f) => f,
+                        Some(f) => div()
+                            .ml(u(-NAME_FIELD_PAD))
+                            .min_w_0()
+                            .child(f)
+                            .into_any_element(),
                         None => label.into_any_element(),
                     }),
             )
@@ -191,24 +196,4 @@ pub fn views_window(
             let x = tab_w + 6. + VIEWS_WIN_BTN - VIEWS_WIN_MENU_W;
             div().absolute().left(u(x)).top(u(2.)).child(m)
         }))
-}
-
-/// The rename field of a Views window's tab (UX `.sx-in`): a dark pill with a light ring, over
-/// where the name was. `field` is the text input.
-pub fn rename_pill(width: f32, field: impl IntoElement) -> Div {
-    div()
-        .w(u(width))
-        .h(u(20.))
-        .ml(u(-4.))
-        .px(u(6.))
-        .flex()
-        .items_center()
-        .rounded(u(5.))
-        .bg(color(RENAME_FILL))
-        .border(u(1.5))
-        .border_color(color(VIEWS_WIN_BTN_FG))
-        .text_size(u(12.5))
-        .text_color(color(TEXT))
-        .font_weight(WEIGHT_MEDIUM)
-        .child(field)
 }

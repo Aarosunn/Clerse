@@ -306,10 +306,9 @@ impl ThreadWindow {
         }
         if let Some(input) = &self.rename {
             let field = div()
-                .w_full()
                 .debug_selector(move || format!("rename-{id}"))
                 .child(input.clone());
-            frame = frame.title_field(field, crate::app::rename::field_width(&w.title));
+            frame = frame.title_field(ui::name_field(input.read(cx).content.clone(), field));
         }
         if look.is_none() {
             let on = self.on_event.clone();
