@@ -312,6 +312,8 @@ pub struct ThreadWindow {
     pub closed: Vec<WinId>,
     /// In full screen (C12): the rect it is drawn at instead of its own (`Win::rect`).
     pub expanded: Option<crate::canvas::scene::Rect>,
+    /// The miniature of what is pulled out of a chat, in the hand: the wheel is not its own.
+    pub carried: bool,
     /// Tiled in its chat's section (`WinView::tile`).
     pub tile: bool,
     /// See `WinView::quiet`.
@@ -640,6 +642,7 @@ impl ThreadWindow {
             closed: vec![],
             pictures: None,
             expanded: None,
+            carried: false,
             tile: false,
             quiet: false,
             staged: false,
@@ -1005,17 +1008,9 @@ fn prose(size: f32, spans: &[Span], streaming: bool) -> ui::Prose {
 
 fn diff_lines(v: &[crate::canvas::scene::DiffLine]) -> Vec<ui::DiffLine> {
     v.iter()
-        .map(|l| {
-            let k = match l.kind {
-                DiffKind::Added => ui::DiffKind::Added,
-                DiffKind::Removed => ui::DiffKind::Removed,
-                DiffKind::Context => ui::DiffKind::Context,
-                DiffKind::Gap => ui::DiffKind::Gap,
-            };
-            ui::DiffLine {
-                new_n: l.new_number,
-                ..ui::diff_line(l.number, l.text.clone(), k)
-            }
+        .map(|l| ui::DiffLine {
+            new_n: l.new_number,
+            ..ui::diff_line(l.number, l.text.clone(), l.kind.into())
         })
         .collect()
 }
@@ -1033,6 +1028,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::Plan(_)
         | Item::PlanNote { .. }
         | Item::Stopped(_)
+        | Item::Quiet(_)
         | Item::Failed(_)
         | Item::ShellEnded { .. }
         | Item::ShellRights { .. } => 1,

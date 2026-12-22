@@ -201,6 +201,12 @@ pub fn tool_view(
         }
         // "stopped · 12s", small and right-aligned like a turn's time (UX page `.tdur.stopped`).
         Item::Stopped(t) => ui::stopped_row(size, t.as_deref()).into_any_element(),
+        Item::Quiet(text) => {
+            let k = size / TOOL_ROW_TYPE;
+            ui::shell_news(k, text.clone(), div())
+                .debug_selector(|| "reply-quiet".to_string())
+                .into_any_element()
+        }
         Item::Failed(why) => {
             let retry = on.map(|on| {
                 ui::failed_retry(size)
@@ -454,7 +460,16 @@ pub fn perm_preview(
                 .debug_selector(move || sel.clone())
                 .into_any_element()
         });
-        let diff = perm_diff(&f.path, &f.rows[..shown], more);
+        let diff = (shown > 0 || more.is_some()).then(|| {
+            let rows = AskRows {
+                files: p.files.clone(),
+                file: i,
+                shown,
+                lang: crate::canvas::scene::CodeLang::of_path(&f.path),
+            };
+            let id = SharedString::from(format!("ask-rows-{key}-{i}"));
+            ui::diff_preview(id, rows, more)
+        });
         if p.files.len() == 1 && f.path == p.command {
             return diff.unwrap_or_else(gpui::div);
         }
@@ -465,32 +480,61 @@ pub fn perm_preview(
     Some(ui::perm_facts(whole, details, files.collect()).into_any_element())
 }
 
-/// The rows of a change in the colours of the file's language (UX page `askEdit`:
+/// The first `shown` rows of file `file` in the colours of the file's language (UX page `askEdit`:
 /// `highlight(line, lang)` by the path's extension, as the diff View does).
-fn perm_diff(
-    path: &str,
-    rows: &[crate::canvas::scene::DiffLine],
-    more: Option<AnyElement>,
-) -> Option<gpui::Div> {
-    use crate::canvas::scene::{CodeLang, DiffKind as K};
-    let lang = CodeLang::of_path(path);
-    (!rows.is_empty() || more.is_some()).then(|| {
-        let rows = rows.iter().map(|l| {
-            let kind = match l.kind {
-                K::Added => ui::DiffKind::Added,
-                K::Removed => ui::DiffKind::Removed,
-                K::Context => ui::DiffKind::Context,
-                K::Gap => ui::DiffKind::Gap,
-            };
-            let mut line = ui::diff_line(l.number, l.text.clone(), kind);
-            if kind != ui::DiffKind::Gap {
-                let runs = crate::viewer::highlight::highlight(&l.text, lang);
-                line.runs = syntax_runs(runs, PERM_CARD_TEXT);
-            }
-            line
-        });
-        ui::diff_preview(rows.collect(), more)
-    })
+struct AskRows {
+    files: std::sync::Arc<[crate::canvas::scene::AskFile]>,
+    file: usize,
+    shown: usize,
+    lang: crate::canvas::scene::CodeLang,
+}
+
+impl AskRows {
+    fn row(&self, i: usize) -> &crate::canvas::scene::DiffLine {
+        &self.files[self.file].rows[i]
+    }
+}
+
+impl ui::Lines for AskRows {
+    fn count(&self) -> usize {
+        self.shown
+    }
+    fn text(&self, i: usize) -> &str {
+        &self.row(i).text
+    }
+    fn runs(&self, i: usize) -> Vec<ui::CodeRun> {
+        let row = self.row(i);
+        if row.kind == crate::canvas::scene::DiffKind::Gap {
+            return vec![];
+        }
+        let runs = crate::viewer::highlight::highlight(&row.text, self.lang);
+        syntax_runs(runs, PERM_CARD_TEXT)
+    }
+    fn same(&self, was: &Self) -> bool {
+        // The same `Arc` is equal at once.
+        (self.file, self.shown) == (was.file, was.shown) && self.files == was.files
+    }
+}
+
+impl ui::DiffLines for AskRows {
+    fn kind(&self, i: usize) -> ui::DiffKind {
+        self.row(i).kind.into()
+    }
+    fn number(&self, i: usize) -> (u32, Option<u32>) {
+        (self.row(i).number, self.row(i).new_number)
+    }
+}
+
+impl From<crate::canvas::scene::DiffKind> for ui::DiffKind {
+    fn from(kind: crate::canvas::scene::DiffKind) -> Self {
+        use crate::canvas::scene::DiffKind as K;
+        match kind {
+            K::Added => ui::DiffKind::Added,
+            K::Removed => ui::DiffKind::Removed,
+            K::Context => ui::DiffKind::Context,
+            K::Gap => ui::DiffKind::Gap,
+        }
+    }
 }
 
 /// The key a click on option `o` of card `p` stands for: permission card decisions (`y`, `a`, `n`,

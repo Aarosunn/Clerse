@@ -103,7 +103,11 @@ fn item_window_with(
     call: Option<&ToolCall>,
     decode: impl FnOnce(&ViewItem) -> Option<(String, std::sync::Arc<[u8]>)>,
 ) -> (WinKind, Option<String>, Body) {
-    let lines = |s: &str| s.lines().map(str::to_string).collect::<Vec<_>>();
+    let lines = |s: &str| {
+        s.lines()
+            .map(str::to_string)
+            .collect::<std::sync::Arc<[_]>>()
+    };
     let text = |kind, footer: Option<String>| {
         (
             kind,
@@ -132,7 +136,7 @@ fn item_window_with(
                     WinKind::File,
                     None,
                     Body::Terminal {
-                        lines: vec!["gone: the message that made it was deleted".into()],
+                        lines: ["gone: the message that made it was deleted".into()].into(),
                         footer: None,
                     },
                 ),
@@ -175,7 +179,7 @@ fn item_window_with(
                 WinKind::File,
                 None,
                 Body::Terminal {
-                    lines: vec!["image could not be read".into()],
+                    lines: ["image could not be read".into()].into(),
                     footer: tab.path.clone(),
                 },
             ),

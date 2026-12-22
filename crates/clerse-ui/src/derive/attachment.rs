@@ -138,7 +138,13 @@ pub(crate) fn attachment_window(id: WinId, uses: &[&ToolCall], rect: Rect) -> Wi
                 .result
                 .as_ref()
                 .map(|_| if t.is_error { "failed" } else { "ok" }.to_string());
-            (cmd, Body::Terminal { lines: out, footer })
+            (
+                cmd,
+                Body::Terminal {
+                    lines: out.into(),
+                    footer,
+                },
+            )
         }
         _ => {
             let path = str_of(&t.input, "file_path");
@@ -147,7 +153,7 @@ pub(crate) fn attachment_window(id: WinId, uses: &[&ToolCall], rect: Rect) -> Wi
                 file_name(&path),
                 Body::Code {
                     lang: CodeLang::of_path(&path),
-                    lines,
+                    lines: lines.into(),
                     first,
                     footer: None,
                 },

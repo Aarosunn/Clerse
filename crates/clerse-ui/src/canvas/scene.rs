@@ -401,7 +401,7 @@ pub enum Body {
     /// in the edit's own text. `banner` is set when the edit did not apply.
     Unified {
         path: String,
-        rows: Vec<DiffLine>,
+        rows: std::sync::Arc<[DiffLine]>,
         banner: Option<DiffBanner>,
         /// The edit writes a whole new file (a Write): its head says so.
         new_file: bool,
@@ -411,7 +411,7 @@ pub enum Body {
     /// A file's lines under their numbers, in `lang`'s colours; `first` is the first line's
     /// number. `footer` is a small line under them (a path, a size).
     Code {
-        lines: Vec<String>,
+        lines: std::sync::Arc<[String]>,
         lang: CodeLang,
         first: u32,
         footer: Option<String>,
@@ -420,7 +420,7 @@ pub enum Body {
     Blank { want: Want },
     /// Command output.
     Terminal {
-        lines: Vec<String>,
+        lines: std::sync::Arc<[String]>,
         footer: Option<String>,
     },
     /// Board card: the latest text of a thread plus a status footer ("writing +22 −4").
@@ -631,6 +631,8 @@ pub enum Item {
     PlanNote { done: usize, total: usize },
     /// A turn the user stopped: the reply above stays; the tag says how long it ran, if known.
     Stopped(Option<String>),
+    /// Nothing has come of the running reply above for some minutes: a quiet line that says so.
+    Quiet(String),
     /// A turn that ended in an error: a quiet line with the reason.
     Failed(String),
     /// An inline approval card.

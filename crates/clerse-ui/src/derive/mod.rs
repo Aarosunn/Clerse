@@ -904,7 +904,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             pane: None,
             rect: *rect,
             body: Body::Terminal {
-                lines: f.lines.clone(),
+                lines: f.lines.clone().into(),
                 footer: Some(f.path.clone()),
             },
         });
@@ -1147,6 +1147,7 @@ mod folder;
 mod format;
 mod items;
 mod parse_cache;
+mod quiet;
 mod shells;
 mod sides;
 mod tool_rows;
