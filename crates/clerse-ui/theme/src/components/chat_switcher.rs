@@ -28,12 +28,12 @@ type DismissFn = Rc<dyn Fn(&mut Window, &mut App)>;
 #[derive(IntoElement)]
 pub struct ChatSwitcher {
     rows: Vec<SwitcherRow>,
-    cursor: usize,
+    cursor: Option<usize>,
     on_pick: Option<PickFn>,
     on_dismiss: Option<DismissFn>,
 }
 
-pub fn chat_switcher(rows: Vec<SwitcherRow>, cursor: usize) -> ChatSwitcher {
+pub fn chat_switcher(rows: Vec<SwitcherRow>, cursor: Option<usize>) -> ChatSwitcher {
     ChatSwitcher {
         rows,
         cursor,
@@ -65,7 +65,10 @@ impl RenderOnce for ChatSwitcher {
             };
             let row = div()
                 .id(i)
-                .debug_selector(move || format!("switcher-row-{i}"))
+                .debug_selector(move || match Some(i) == cursor {
+                    true => format!("switcher-row-{i}-on"),
+                    false => format!("switcher-row-{i}"),
+                })
                 .flex()
                 .items_center()
                 .gap(u(10.))
@@ -73,7 +76,7 @@ impl RenderOnce for ChatSwitcher {
                 .py(u(8.))
                 .rounded(u(9.))
                 .cursor_pointer()
-                .when(i == cursor, |d| d.bg(color(SWITCHER_ROW_ON)))
+                .when(Some(i) == cursor, |d| d.bg(color(SWITCHER_ROW_ON)))
                 .hover(|s| s.bg(color(SWITCHER_ROW_ON)))
                 .child(
                     div()

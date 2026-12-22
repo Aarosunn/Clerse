@@ -91,6 +91,7 @@ impl Workbench {
 
     fn toggle_switcher(&mut self) {
         self.switcher_at = self.now_ms();
+        self.switcher_keyed = false;
         let rows = switcher::rows(&self.scene);
         self.switcher = match self.switcher {
             Some(_) => None,
@@ -108,7 +109,7 @@ impl Workbench {
         let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
         switcher::list(
             &rows,
-            cursor.min(rows.len().saturating_sub(1)),
+            (self.switcher_keyed).then(|| cursor.min(rows.len().saturating_sub(1))),
             (c.x, c.y + SWITCHER_TOP, c.w),
             Rc::new(move |i, w, cx| {
                 a.update(cx, |t, cx| t.switcher_pick(i, w, cx)).ok();
@@ -136,7 +137,10 @@ impl Workbench {
         };
         let n = switcher::rows(&self.scene).len();
         match (key, switcher::step(cursor, n, key)) {
-            (_, Some(next)) => self.switcher = Some(next),
+            (_, Some(next)) => {
+                self.switcher = Some(next);
+                self.switcher_keyed = true;
+            }
             ("enter", _) => return self.switcher_pick(cursor, window, cx),
             _ => self.switcher = None,
         }

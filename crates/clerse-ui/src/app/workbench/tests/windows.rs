@@ -72,7 +72,13 @@ fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
     );
     let rows = wb.read_with(cx, |t, _| crate::app::switcher::rows(&t.scene));
     assert_eq!(rows.len(), 2, "{rows:?}");
+    let on = |cx: &mut VisualTestContext| {
+        ["switcher-row-0-on", "switcher-row-1-on"].map(|r| cx.debug_bounds(r).is_some())
+    };
+    assert_eq!(on(cx), [false, false], "a click fills no row");
     cx.simulate_keystrokes("down");
+    draw(cx);
+    assert_eq!(on(cx), [false, true], "the keys' row is filled");
     assert_eq!(wb.read_with(cx, |t, _| t.switcher), Some(1));
     cx.simulate_keystrokes("enter");
     cx.update(|w, _| w.refresh());
