@@ -267,24 +267,24 @@ fn a_wheel_moves_a_cost_page_taller_than_the_sheet(cx: &mut TestAppContext) {
 /// brings its row into view.
 #[gpui::test]
 fn a_long_canvas_list_scrolls_and_follows_the_cursor(cx: &mut TestAppContext) {
-    let (_, cx) = open_menu_with(cx, 40);
-    cx.simulate_resize(size(px(1200.), px(700.)));
+    let (_, cx) = open_menu_with(cx, 16);
+    cx.simulate_resize(size(px(1200.), px(420.)));
     cx.run_until_parked();
     let b = |cx: &mut gpui::VisualTestContext, sel| cx.debug_bounds(sel).expect(sel);
     let view = b(cx, "menu-main-scroll");
     let first = b(cx, "ws-row-0");
     wheel(cx, view.center(), 300.);
     assert_eq!(b(cx, "ws-row-0").top(), first.top() - px(300.));
-    for _ in 0..39 {
+    for _ in 0..15 {
         cx.simulate_keystrokes("j");
     }
     next_frame(cx);
-    let last = b(cx, "ws-row-39");
+    let last = b(cx, "ws-row-15");
     assert!(
         last.bottom() <= view.bottom() && last.top() >= view.top(),
         "{last:?}"
     );
-    for _ in 0..39 {
+    for _ in 0..15 {
         cx.simulate_keystrokes("k");
     }
     next_frame(cx);

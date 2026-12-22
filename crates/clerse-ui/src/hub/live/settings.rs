@@ -513,14 +513,6 @@ pub(super) fn format_tokens(v: u64) -> String {
     }
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
-    if n == 1 {
-        format!("1 {one}")
-    } else {
-        format!("{n} {many}")
-    }
-}
-
 fn format_range(first: jiff::civil::Date, last: jiff::civil::Date) -> String {
     format!(
         "{} \u{2013} {}, {}",
@@ -540,6 +532,15 @@ fn default_date_range(now_ms: i64, tz: &jiff::tz::TimeZone) -> String {
     format_range(first, last)
 }
 
+/// The three token cells when nothing is known.
+fn no_tokens() -> [CostTokenCell; 3] {
+    ["Input \u{00b7} uncached", "Input \u{00b7} cached", "Output"].map(|label| CostTokenCell {
+        label: s(label),
+        value: s(EM_DASH),
+        sub: String::new(),
+    })
+}
+
 /// The Cost page and its date-range subtitle (menu.js `costHtml` 589-626, Claude only).
 fn cost_section(live: &Live, st: &MenuState) -> (String, Cost) {
     let by = st.sheet.cost_by;
@@ -547,23 +548,7 @@ fn cost_section(live: &Live, st: &MenuState) -> (String, Cost) {
         empty: true,
         total: s("$0"),
         provider_sub: s("100%"),
-        token_cells: [
-            CostTokenCell {
-                label: s("Input \u{00b7} uncached"),
-                value: s(EM_DASH),
-                sub: String::new(),
-            },
-            CostTokenCell {
-                label: s("Input \u{00b7} cached"),
-                value: s(EM_DASH),
-                sub: String::new(),
-            },
-            CostTokenCell {
-                label: s("Output"),
-                value: s(EM_DASH),
-                sub: String::new(),
-            },
-        ],
+        token_cells: no_tokens(),
         y_max: s("$0"),
         max_day_usd: 0.0,
         avg_cents: s("$0.00"),
@@ -643,26 +628,7 @@ fn cost_section(live: &Live, st: &MenuState) -> (String, Cost) {
                 ],
             )
         }
-        None => (
-            s("100%"),
-            [
-                CostTokenCell {
-                    label: s("Input \u{00b7} uncached"),
-                    value: s(EM_DASH),
-                    sub: String::new(),
-                },
-                CostTokenCell {
-                    label: s("Input \u{00b7} cached"),
-                    value: s(EM_DASH),
-                    sub: String::new(),
-                },
-                CostTokenCell {
-                    label: s("Output"),
-                    value: s(EM_DASH),
-                    sub: String::new(),
-                },
-            ],
-        ),
+        None => (s("100%"), no_tokens()),
     };
 
     let days: Vec<CostDayBar> = rep

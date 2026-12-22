@@ -236,7 +236,7 @@ pub(super) fn daemon_counts(cx: &Ctx) -> String {
         .filter(|p| p.state.is_active())
         .count();
     let chats: usize = cx.all.iter().map(Ws::chat_count).sum();
-    format!("{}, {}", canvases(active), plural(chats, "chat"))
+    format!("{}, {}", canvases(active), plural(chats, "chat", "chats"))
 }
 
 /// "3 canvases", "1 canvas".

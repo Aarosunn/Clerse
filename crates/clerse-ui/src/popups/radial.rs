@@ -1154,9 +1154,7 @@ mod tests {
     /// UX `spClose` / `libOut`: a closed left popup stays drawn for its 190 ms wipe.
     #[gpui::test]
     fn a_closed_left_popup_is_drawn_until_its_wipe_is_over(cx: &mut TestAppContext) {
-        if clerse_theme::motion::disabled() {
-            return;
-        }
+        clerse_theme::motion::force_on();
         let (wb, cx) = open(cx);
         let wipe = std::time::Duration::from_millis(clerse_theme::motion::LEFT_POPUP_OUT.ms);
         type Drawn = fn(&Workbench) -> bool;

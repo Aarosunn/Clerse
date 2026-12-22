@@ -100,7 +100,14 @@ async fn an_idle_process_is_killed_after_the_idle_timeout() {
     let (_, root) = c.setup(&env.proj()).await;
     setting(&mut c, "live_idle_secs", json!(1)).await;
     let a1 = c.turn(root, "one").await;
-    tokio::time::sleep(Duration::from_millis(1600)).await;
+    let first = fake_pids(&env)[0];
+    let killed = async {
+        while !is_dead(first) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let killed = tokio::time::timeout(Duration::from_secs(10), killed).await;
+    killed.expect("the idle process is killed");
     c.turn(a1, "two").await;
     assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
     assert!(env.argv(1).contains("--resume "));

@@ -82,8 +82,6 @@ section_is() { [ "$(section_now)" = "$1" ]; }
 sections_now() { canvas_now | jq -c '[.sections // [] | sort_by(.root)[]]'; }
 sections_are() { [ "$(sections_now)" = "$1" ]; }
 drawn_zoom() { ui_jq .zoom; }
-# A real turn runs on for seconds after its card is answered or its node appears: wait it out.
-real_idle() { [ -z "$real" ] || wait_ok 30 streaming_is0 || fail "a real turn did not end"; }
 # retitle <node> <title>: with the real claude the title derived from its longer prompt, replaced by the fake run's.
 retitle() {
   [ -z "$real" ] ||

@@ -883,36 +883,21 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let key = TitleKey::File(f.path.clone());
         d.title_key.insert(pinned_win(i), key.clone());
         d.scene.windows.push(Win {
-            id: pinned_win(i),
             section: Some(layout::PINNED),
-            kind: WinKind::File,
-            title: ui
-                .titles
-                .get(&key)
-                .cloned()
-                .unwrap_or_else(|| file_name(&f.path)),
             meta: Some("pinned".into()),
-            status: TabStatus::None,
-            turn_time: None,
-            mode: None,
-            folded: false,
-            stack: None,
-            dimmed: false,
-            clay: false,
-            own: false,
-            scroll_end: false,
-            picked: false,
-            linked: false,
-            about: None,
-            side: Default::default(),
-            scale: 1.0,
-            branch: None,
-            pane: None,
-            rect: *rect,
-            body: Body::Terminal {
-                lines: f.lines.clone().into(),
-                footer: Some(f.path.clone()),
-            },
+            ..Win::new(
+                pinned_win(i),
+                WinKind::File,
+                ui.titles
+                    .get(&key)
+                    .cloned()
+                    .unwrap_or_else(|| file_name(&f.path)),
+                *rect,
+                Body::Terminal {
+                    lines: f.lines.clone().into(),
+                    footer: Some(f.path.clone()),
+                },
+            )
         });
     }
 

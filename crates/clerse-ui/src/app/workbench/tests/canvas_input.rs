@@ -718,7 +718,10 @@ fn shift_hjkl_pans_quarter_screen(cx: &mut TestAppContext) {
     if clerse_theme::motion::disabled() {
         return; // This is about motion; without it: `motion_off::a_key_pan_is_there_at_once`.
     }
-    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    // One window: the pan takes some thirty frames each way, and each is drawn.
+    let mut scene = fixtures::load("canvas-1").unwrap();
+    scene.windows.truncate(1);
+    let (wb, cx) = open(scene, cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.run_until_parked();
     let c = crate::app::chrome::canvas_rect(1600., 1000.);

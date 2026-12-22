@@ -27,7 +27,6 @@ pub const QUEUE_SLIDE_MS: u64 = QUEUE_SLIDE.ms;
 pub const CLEAR_FADE_MS: u64 = CLEAR_OUT.ms;
 pub const FOLD_MS: u64 = TOOL_FOLD.ms;
 pub const UNFOLD_MS: u64 = TOOL_UNFOLD.ms;
-pub const DRAWER_IN_MS: u64 = DRAWER_IN.ms;
 pub const DRAWER_OUT_MS: u64 = DRAWER_OUT.ms;
 pub const SPLASH_OUT_MS: u64 = SPLASH_OUT.total_ms();
 

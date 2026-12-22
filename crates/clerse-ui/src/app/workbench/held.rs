@@ -105,7 +105,7 @@ impl Workbench {
         // A turn is running in this window: hold the message instead of sending (an edit-and-resend
         // is not a continuation of the running turn: it goes to the daemon, which says `busy`).
         // A description (`E`) or a side question (`b`) is not a prompt at all: never held, never
-        // sent as a turn later (review-6 #3).
+        // sent as a turn later.
         let resending = self.live_ref().is_some_and(|l| {
             l.model.resend.is_some() || l.model.desc_armed.is_some() || l.model.btw_armed
         });

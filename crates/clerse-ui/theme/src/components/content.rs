@@ -956,22 +956,6 @@ pub fn attach_icon(i: Icon, open: bool) -> Div {
         .child(icon(i, u(11.), color(if open { TEXT } else { TEXT_HINT })))
 }
 
-/// Thin countdown line under a request title: `fraction` of the time is left.
-pub fn countdown_bar(fraction: f32) -> Div {
-    div()
-        .w_full()
-        .h(u(3.))
-        .rounded_full()
-        .bg(color(PILL))
-        .child(
-            div()
-                .h_full()
-                .w(gpui::relative(fraction.clamp(0., 1.)))
-                .rounded_full()
-                .bg(color(COUNTDOWN_FILL)),
-        )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

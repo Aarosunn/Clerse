@@ -10,7 +10,7 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
 
 ## Queued batch (sent to the Clerse chat 2026-12-21; remove an item when it is done)
 7. **Subagents design, what is left** (the design itself is in `ux` since 2026-12-21): the message box to an agent, once it is
-   known how a message reaches a running agent; and the port to the app, a later batch.
+   known how a message reaches a running agent. The rest is in the app (row P5 of the v0.2.0 run).
 22. **Branches share the project's files**: two branches that both edit code can collide (noted with the owner, 2026-12-21; later).
 
 ## Owner's review of `ux` and the Feature map (remove a line when the owner has checked it)

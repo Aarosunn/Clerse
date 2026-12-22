@@ -921,8 +921,6 @@ EOF
 
 # Views window screen crops (world x=868..1566, y=112..846 at cam (-20,-40) zoom 0.85 -> screen 755..1348, 129..753)
 V_CROP="580x620+755+130"
-V_TITLE_CROP="320x600+755+140"
-V_HEAD_CROP="180x36+755+122"
 
 c_register V1 V2 V3 V4 V5 V6 V8 V9 V10 V11 V12 V14 V15 V16 V17 V18 V19 V21 V23 V24 V25 V26 V27 V28 V30 V31 V32
 
@@ -1067,19 +1065,23 @@ row_V9() { # Dropping a card outside the section makes it loose (min 420x300); u
   row_msg="card pulled out loose ($pl) and u tiled it back"
 }
 
-row_V10() { # Loose card dropped on Views window tiles again; elsewhere it just moves
+# c_loose_card <title>: a note loose on the canvas right of the section, both on screen at zoom 0.65; $loose = its id.
+c_loose_card() {
+  local lay
   c_world_views || return 1
   c_views_clear
-  local v1
-  v1=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"LooseOne\",\"text\":\"hi\"}}" | jq .id)
-  q view.update "{\"view_id\":$v1,\"place\":{\"x\":1620,\"y\":160,\"w\":420,\"h\":300}}" >/dev/null
-  # Zoom 0.65 so both section (80..1580) and loose card (1620..2040) fit on 1600px screen
-  local lay
+  loose=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"$1\",\"text\":\"hi\"}}" | jq .id)
+  q view.update "{\"view_id\":$loose,\"place\":{\"x\":1620,\"y\":160,\"w\":420,\"h\":300}}" >/dev/null
   lay="{\"camera\":{\"x\":-20,\"y\":-40,\"zoom\":0.65},\"windows\":[],\"sections\":[{\"root\":$CV_CHAT,\"x\":80,\"y\":100,\"w\":1500,\"h\":760,\"chat_w\":760,\"tree\":{\"leaf\":{\"views\":1}},\"windows\":[{\"id\":1,\"empty\":true}]}]}"
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
   live_stop_ui; live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
   sleep 1.0; c_settle
+}
+
+row_V10() { # Loose card dropped on Views window tiles again; elsewhere it just moves
+  c_loose_card LooseOne || return 1
+  local v1=$loose
   # First move loose card slightly down on bare canvas (stay loose)
   local fx fy tx ty
   read -r fx fy < <(c_w2s 1760 174)
@@ -1100,17 +1102,8 @@ row_V10() { # Loose card dropped on Views window tiles again; elsewhere it just 
 }
 
 row_V11() { # Loose card has chain and close only (no minimise)
-  c_world_views || return 1
-  c_views_clear
-  local v1
-  v1=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"LooseBtn\",\"text\":\"hi\"}}" | jq .id)
-  q view.update "{\"view_id\":$v1,\"place\":{\"x\":1620,\"y\":160,\"w\":420,\"h\":300}}" >/dev/null
-  local lay
-  lay="{\"camera\":{\"x\":-20,\"y\":-40,\"zoom\":0.65},\"windows\":[],\"sections\":[{\"root\":$CV_CHAT,\"x\":80,\"y\":100,\"w\":1500,\"h\":760,\"chat_w\":760,\"tree\":{\"leaf\":{\"views\":1}},\"windows\":[{\"id\":1,\"empty\":true}]}]}"
-  q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
-  live_stop_ui; live_launch_ui || return 1; sleep 1
-  c_open_canvas || return 1
-  sleep 1.0; c_settle
+  c_loose_card LooseBtn || return 1
+  local v1=$loose
   # Click close `x` at right end of loose card header (world x = 1620+420-8 = 2032, y = 174)
   local cx cy
   read -r cx cy < <(c_w2s 2032 174)
@@ -1137,17 +1130,8 @@ row_V12() { # Views window tab drags to another side of the section like a branc
 }
 
 row_V14() { # Free View corner resizes it (min 300x220)
-  c_world_views || return 1
-  c_views_clear
-  local v1
-  v1=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"FreeResize\",\"text\":\"hi\"}}" | jq .id)
-  q view.update "{\"view_id\":$v1,\"place\":{\"x\":1620,\"y\":160,\"w\":420,\"h\":300}}" >/dev/null
-  local lay
-  lay="{\"camera\":{\"x\":-20,\"y\":-40,\"zoom\":0.65},\"windows\":[],\"sections\":[{\"root\":$CV_CHAT,\"x\":80,\"y\":100,\"w\":1500,\"h\":760,\"chat_w\":760,\"tree\":{\"leaf\":{\"views\":1}},\"windows\":[{\"id\":1,\"empty\":true}]}]}"
-  q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
-  live_stop_ui; live_launch_ui || return 1; sleep 1
-  c_open_canvas || return 1
-  sleep 1.0; c_settle
+  c_loose_card FreeResize || return 1
+  local v1=$loose
   # Drag bottom-right corner of loose card (world 1620+420=2040, 160+300=460) by (+50, +40) screen px
   local cx cy
   read -r cx cy < <(c_w2s 2040 460)

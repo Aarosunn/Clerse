@@ -106,8 +106,6 @@ pub const TEXT_FAINT: u32 = 0x5A5450;
 // ---- Accent (solid orange appears once per screen, on the one selected thing) ----
 /// Selected window's tab; the cursor row in the menu.
 pub const ACCENT: u32 = 0x8A4A3B;
-/// Faint outline on unselected tabs: rgba(176,98,74,.34).
-pub const ACCENT_OUTLINE_FAINT_A: u32 = 0xB0624A57;
 /// Stronger outline: selected tab, marked rows, keyboard focus.
 pub const ACCENT_OUTLINE: u32 = 0xB0614C;
 /// Waiting state (countdowns, "waiting on you").
@@ -121,11 +119,6 @@ pub const SUCCESS: u32 = 0x8DB592;
 /// Deletions, denied.
 pub const DANGER: u32 = 0xDA8A7E;
 
-// ---- Lines ----
-/// Heavy grey connection (message icon to attachment window).
-pub const LINE_ATTACHMENT: u32 = 0x8F8883;
-/// Viewer body fill (the frame's interior, behind its tab strip; the folded base).
-pub const VIEWER_BODY: u32 = VIEW_STRIP;
 /// Viewer content surface and its active inner tab: a step lighter than the page.
 pub const VIEWER_SURFACE: u32 = VIEW_CODE;
 /// Viewer link line width and end-dot diameter, design px.
@@ -194,11 +187,6 @@ pub const CTX_PROMPT: u32 = 0xE3C27D;
 pub const CTX_MEMORY: u32 = 0xC79BC0;
 pub const CTX_MCP: u32 = 0x7FB8A8;
 pub const CTX_AGENTS: u32 = 0xA9A7A2;
-pub const CTX_FREE: u32 = 0x383634;
-pub const CTX_RESERVE: u32 = 0x5A5450;
-pub const CTX_PALETTE: [u32; 7] = [
-    CTX_MSG, CTX_TOOLS, CTX_SKILLS, CTX_PROMPT, CTX_MEMORY, CTX_MCP, CTX_AGENTS,
-];
 /// The context panel (UX page `.ctxpop`): a 340 px card, radius 16, padding 14 / 14 / 10 / 14;
 /// its bar 10 px high; its rows (icon, name, tokens, share bar, chevron) 5 px / 6 px padded.
 pub const CTX_PANEL_W: f32 = 340.;
@@ -261,8 +249,6 @@ pub const MIN_VIEW_W: f32 = 240.;
 /// A streaming chat keeps following its end while the view is within this many px of it;
 /// scrolling further up stops the follow (owner's preview).
 pub const FOLLOW_SLACK: f32 = 40.;
-/// Waiting pill text and dot, dark on the orange.
-pub const PILL_WAITING_TEXT: u32 = 0x2A1A12;
 /// The ring that expands from the waiting dot, at its start: rgba(42,26,18,.5).
 pub const PILL_WAITING_RING_A: u32 = 0x2A1A1280;
 /// Failed pill fill: rgba(30,6,4,.38).
@@ -273,8 +259,6 @@ pub const PILL_FAILED_TEXT: u32 = 0xFFC2B5;
 pub const PILL_FAILED_DOT: u32 = 0xFF7B66;
 /// Selected text in the title field (preview `.tt-in::selection`: rgba(241,227,200,.35)).
 pub const TITLE_SELECTION_A: u32 = 0xF1E3C859;
-/// Marked row tint (`ws_table` rows with `marked`; Hub marks return in H4a). Sampled from the menu-4-organize mockup at (1400,975); not in the handoff table.
-pub const MARKED_TINT: u32 = 0x241F1E;
 /// Filled checkbox (the `checkbox` atom, markdown task lists). Sampled from the menu-4-organize mockup at (570,975); not in the handoff table.
 pub const CHECKBOX_FILL: u32 = 0xE1DBD2;
 /// Empty checkbox outline (the `checkbox` atom, markdown task lists, a window's scrollbar). Sampled from the menu-4-organize mockup at (564,415); not in the handoff table.
@@ -306,8 +290,6 @@ pub const WINDOW_TAB_TAIL: f32 = 84.;
 pub const TEXT_PROSE: u32 = 0xDED8CF;
 /// Diff removed-row tint. Sampled from the canvas-4-lanes mockup at (2100,466); not in the handoff table.
 pub const DIFF_REMOVED_BG: u32 = 0x2F2221;
-/// Countdown bar fill and meter accent (misc-6). Sampled from the misc-6-permission-inbox mockup at the bar under "Allow Claude to run this command?"; not in the handoff table.
-pub const COUNTDOWN_FILL: u32 = 0xDCA197;
 
 /// Minimap tile inside the viewport. Sampled from the canvas-1-workbench mockup at (2900,1782); not in the handoff table.
 pub const MINIMAP_TILE_IN_VIEW: u32 = 0x514B48;
@@ -336,8 +318,6 @@ pub const SCRIM_A: u32 = 0x00000070;
 pub const SCRIM_MENU_A: u32 = 0x0F0B_0AAD;
 /// The dim of a sheet alone over the canvas (`.cm-root.cm-only`), a shade lighter.
 pub const SCRIM_ONLY_A: u32 = 0x0F0B_0AA3;
-/// A swatch's name over its colour in the type specimen example (white at 75%).
-pub const SWATCH_LABEL_A: u32 = 0xFFFFFFC0;
 /// Opacity of windows that recede in the focus stage: lands the mockup's titles on #8A8885.
 pub const DIM_OPACITY: f32 = 0.55;
 /// The composer's branch tab, which stands over the end of the messages (UX page `.cbranch`:
@@ -372,7 +352,6 @@ pub const WINDOW_RADIUS: f32 = 12.0;
 /// Window body border, design px: it zooms with the canvas (artifact `.cwin-body`, 2px).
 pub const WINDOW_BORDER: f32 = 2.0;
 pub const DOT_GRID: f32 = 24.0;
-pub const LINE_ATTACHMENT_WIDTH: f32 = 2.5;
 pub const LINE_BRANCH_WIDTH: f32 = 2.;
 /// Tab heights: selected window, other windows, stacked folders (their step is `STACK_STEP`).
 /// The selected tab is the artifact's `.play .ctab { height: 50px }` (measured 50 world px in
@@ -470,8 +449,6 @@ pub const TYPE_MONO_CODE: f32 = 12.5;
 pub const TYPE_CONTROL: f32 = 12.7;
 /// Large control label ("New").
 pub const TYPE_CONTROL_LARGE: f32 = 14.0;
-/// Segmented toggle label.
-pub const TYPE_SEGMENT: f32 = 12.3;
 /// Mode tag letter (Geist Mono), in its MODE_TAG square.
 pub const TYPE_MODE_TAG: f32 = 12.0;
 /// Mode tag square side.
@@ -679,8 +656,6 @@ pub const HISTORY_DELETE: u32 = 0xE0A08C;
 /// A View's window tab and the selected View's.
 pub const VIEW_TAB: u32 = 0x3A3533;
 pub const VIEW_TAB_PICKED: u32 = 0x4A4542;
-/// A View's tab strip (the frame's fill) and its code body (and the shown tab's chip).
-pub const VIEW_STRIP: u32 = 0x2E2927;
 pub const VIEW_CODE: u32 = 0x1F1D1C;
 /// A linked View's line.
 pub const VIEW_LINK_ON: u32 = 0x8D8781;
@@ -1318,8 +1293,6 @@ pub const SHELL_TELL: u32 = 0xE0A08C;
 pub const QUESTION_SHEET_W: f32 = 440.;
 /// A file card's padding above and below its lines.
 pub const CODE_PAD_Y: f32 = 12.;
-/// A step not yet started (`.cp-list li`), and an empty card with a file held over it.
-pub const PLAN_TODO_TEXT: u32 = 0xCCC6BE;
 pub const BLANK_DROP_BG: u32 = 0x25211F;
 /// The padding of a left popup whose parts pad themselves (`.tpanel`, the btw column).
 pub const LEFT_POPUP_BARE: (f32, f32, f32, f32) = (0., 0., 0., 0.);
@@ -1341,7 +1314,7 @@ mod tests {
 
     #[test]
     fn colours_match_handoff_table() {
-        let table: [(&str, u32, u32); 22] = [
+        let table: [(&str, u32, u32); 20] = [
             ("FRAME", FRAME, 0x2F221E),
             // rgba(47, 34, 30, .5): alpha .5 * 255 = 127.5 -> 0x80
             ("FRAME_A", FRAME_A, 0x2F221E80),
@@ -1358,13 +1331,10 @@ mod tests {
             ("TEXT_HINT", TEXT_HINT, 0x7B7570),
             ("TEXT_FAINT", TEXT_FAINT, 0x5A5450),
             ("ACCENT", ACCENT, 0x8A4A3B),
-            // rgba(176,98,74,.34): alpha .34 * 255 = 86.7 -> 0x57
-            ("ACCENT_OUTLINE_FAINT_A", ACCENT_OUTLINE_FAINT_A, 0xB0624A57),
             ("ACCENT_OUTLINE", ACCENT_OUTLINE, 0xB0614C),
             ("ACCENT_TEXT", ACCENT_TEXT, 0xE0A08C),
             ("SUCCESS", SUCCESS, 0x8DB592),
             ("DANGER", DANGER, 0xDA8A7E),
-            ("LINE_ATTACHMENT", LINE_ATTACHMENT, 0x8F8883),
             ("LINE_BRANCH", LINE_BRANCH, 0x8C4A3E),
             ("WINDOW_HAIRLINE", WINDOW_HAIRLINE, 0x3B3634),
         ];
@@ -1481,33 +1451,47 @@ mod tests {
             "let c = tokens::INK; // #8A4A3B, black()",
             r##"let url = "http://x"; // "#fff""##,
             "let off = off_white();",
+            "let n = 3; // #123 is fine",
         ] {
             assert!(!colour_literal(fine), "{fine}");
         }
     }
 
-    /// Every colour of the theme is a token: no colour literal ([`colour_literal`]) in any other
-    /// file of this crate, its examples included (`clerse-ui`'s `no_colour_literals` guards the
-    /// app the same way).
+    /// Every colour is a token: no colour literal ([`colour_literal`]) in any other file of this
+    /// crate or of the app (`clerse-ui/src`, where `hsla(` is refused on variables too).
     #[test]
     fn no_colour_literals_outside_tokens() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut dirs = vec![root.join("src"), root.join("examples")];
+        // What only reads like a colour: the end of its file's path, and the code.
+        const NO_COLOURS: [(&str, &str); 2] = [
+            ("src/chat/stream.rs", ".wrapping_mul(0x"), // a hash's multipliers
+            (
+                "src/chat/window/tests.rs",
+                "CodeRun::new(text.clone(), 0xffffff)",
+            ),
+        ];
+        let theme = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let app = theme.parent().unwrap().join("src");
+        let mut dirs = vec![theme.join("src"), app.clone()];
         let mut bad = vec![];
         while let Some(d) = dirs.pop() {
-            let Ok(entries) = std::fs::read_dir(&d) else {
-                continue;
-            };
-            for entry in entries {
+            for entry in std::fs::read_dir(&d).unwrap() {
                 let path = entry.unwrap().path();
                 if path.is_dir() {
                     dirs.push(path);
                 } else if path.extension().is_some_and(|e| e == "rs")
-                    && path.file_name().is_some_and(|n| n != "tokens.rs")
+                    && path != theme.join("src/tokens.rs")
                 {
                     let text = std::fs::read_to_string(&path).unwrap();
+                    let in_app = path.starts_with(&app);
+                    let known = |line: &str| {
+                        (NO_COLOURS.iter())
+                            .any(|(f, code)| path.ends_with(f) && line.contains(code))
+                    };
                     for (i, line) in text.lines().enumerate() {
-                        if !line.trim_start().starts_with("//") && colour_literal(line) {
+                        if !line.trim_start().starts_with("//")
+                            && !known(line)
+                            && (colour_literal(line) || in_app && line.contains("hsla("))
+                        {
                             bad.push(format!("{}:{}: {}", path.display(), i + 1, line.trim()));
                         }
                     }

@@ -516,7 +516,8 @@ fn a_section_name_is_edited_inside_its_tab(cx: &mut TestAppContext) {
     assert_eq!(bounds(cx, "section-title").left(), title.left(), "the dot");
     assert_eq!(long.left(), short.left(), "and the text stay");
     assert!(long.size.width > short.size.width, "it grew");
-    cx.simulate_input(&" and more".repeat(20));
+    paste(cx, &" and more".repeat(19));
+    cx.simulate_input(" and more");
     // Drawn on whole screen px, so it may be one of them wider.
     let most = f32::from(field(cx).size.width) + 12. * z;
     assert!(most <= (w - 160.).min(320.) * z + 1., "{most} in {w}");

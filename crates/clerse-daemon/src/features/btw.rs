@@ -633,7 +633,7 @@ impl Attempt<'_> {
         session.kill(); // the answer is in (or we gave up): nothing more is needed from it
         session.ended().await;
         match ended {
-            // Not the aside's end: the caller asks again (review-5 #5).
+            // Not the aside's end: the caller asks again.
             Ok(TurnEnd {
                 end: End::SessionGone,
                 ..

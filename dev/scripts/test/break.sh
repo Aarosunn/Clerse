@@ -167,7 +167,6 @@ cvs() { q canvas.get '{"project_id":1}'; }
 secpos() { cvs | jq -c '[[(.sections // [])[] | [.x, .y]], [(.windows // [])[] | [.x, .y]]]'; }
 # window_seen: a chat's head is on screen, wherever the window stands
 window_seen() { look_for_tab; [ -n "$TX" ]; }
-window_gone() { ! window_seen; }
 relaunch_ui() { # the app again, the canvas opened from the Hub
   live_stop_ui; live_launch_ui
   sleep 2

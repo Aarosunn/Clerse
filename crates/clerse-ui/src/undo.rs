@@ -699,10 +699,12 @@ impl Undo {
         }
     }
 
+    #[cfg(test)]
     pub fn can_undo(&self, s: Surface) -> bool {
         self.stacks.get(&s).is_some_and(|st| !st.done.is_empty())
     }
 
+    #[cfg(test)]
     pub fn can_redo(&self, s: Surface) -> bool {
         self.stacks.get(&s).is_some_and(|st| !st.undone.is_empty())
     }
