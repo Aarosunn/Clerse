@@ -135,8 +135,6 @@ pub struct Workbench {
     keys_fixture: bool,
     /// The Hub showed on the last frame, and how many times it has closed: the rail's logo turns
     /// into place each time (index.html `logoTurn`).
-    /// The Hub / sheet is fading out over `HUB_FADE_OUT_MS` (140 ms, S7) after returning to Canvas.
-    pub(crate) menu_leaving: bool,
     menu_was_shown: bool,
     pub(crate) logo_turn: u64,
     pub(crate) parts: parts::Parts,
@@ -230,6 +228,8 @@ pub struct Workbench {
     pub(crate) camera_auto: bool,
     /// Live menu (created the first time `tab` is pressed); draws `hub::live::scene`.
     pub menu_view: Option<Entity<crate::hub::view::MenuView>>,
+    /// How far the Hub covers the canvas: they cross-fade.
+    menu_fade: clerse_theme::motion::Tween,
     pub source: Source,
     /// UI-only control state (composer popovers, per-thread model label).
     pub controls: Controls,
@@ -567,13 +567,13 @@ impl Workbench {
             last_canvas: None,
             camera_auto: false,
             menu_view: None,
+            menu_fade: clerse_theme::motion::Tween::at_rest(0.),
             source,
             controls: Controls::default(),
             add_open: false,
             add_leaving: false,
             views_menu: None,
             keys_fixture: false,
-            menu_leaving: false,
             menu_was_shown: false,
             logo_turn: 0,
             parts: Default::default(),
@@ -715,31 +715,8 @@ impl Render for Workbench {
             None => (false, self.keys_fixture),
         };
         let menu_shown = self.view() == View::Menu;
-        if menu_shown {
-            self.menu_leaving = false;
-        } else if self.menu_was_shown {
+        if self.menu_was_shown && !menu_shown {
             self.logo_turn += 1;
-            let fade_out = motion::hub_fade_out();
-            if !fade_out.is_zero() && self.menu_view.is_some() {
-                self.menu_leaving = true;
-                let turn = self.logo_turn;
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor()
-                        .timer(fade_out + std::time::Duration::from_millis(20))
-                        .await;
-                    this.update(cx, |t, cx| {
-                        if t.menu_leaving && t.logo_turn == turn {
-                            t.menu_leaving = false;
-                            if let Some(v) = &t.menu_view {
-                                v.update(cx, |m, _| m.leave());
-                            }
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-                })
-                .detach();
-            }
         }
         self.menu_was_shown = menu_shown;
         let splash = self.splash_overlay(window, cx);
@@ -761,30 +738,9 @@ impl Render for Workbench {
         } else {
             self.canvas_frame(window, cx)
         };
-        let menu = if alone {
-            None
-        } else if menu_shown {
-            Some(self.menu(window, cx))
-        } else {
-            if let Some(v) = &self.menu_view {
-                v.update(cx, |m, _| m.leave());
-            }
-            self.menu_leaving.then(|| {
-                motion::animate_eased(
-                    div()
-                        .debug_selector(|| "menu-fade-out".into())
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .bg(color(clerse_theme::tokens::MENU_APP)),
-                    ("menu-fade-out", self.logo_turn as usize),
-                    motion::hub_fade_out(),
-                    motion::ease_hub_out,
-                    |d, t| d.opacity(1. - t),
-                )
-            })
-        };
+        let menu = (!alone)
+            .then(|| self.menu_layer(menu_shown, window, cx))
+            .flatten();
         let win_h = size_f(window.viewport_size()).1;
         // A held head or handle keeps its cursor wherever the pointer goes, on the canvas only.
         // A pan (Space or Shift drag, middle drag) grabs; Space held alone offers to.
@@ -799,22 +755,6 @@ impl Render for Workbench {
             .filter(|_| self.on_canvas())
             .map(crate::canvas::drag::hold_cursor);
 
-        // A short fade-in from the canvas colour when the view changes (Canvas, Menu).
-        // An overlay, not the content's opacity: cached window views would keep a faded paint.
-        let view = self.view();
-        let fade = (!motion::fast().is_zero()).then(|| {
-            motion::animate(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .bg(color(CANVAS)),
-                ("view-fade", view as usize),
-                motion::fast(),
-                |d, t| d.opacity(1. - t),
-            )
-        });
         let root = div()
             .id("workbench")
             // In the menu no canvas binding fires: every key reaches `on_key` and the model.
@@ -1017,7 +957,6 @@ impl Render for Workbench {
             .children(help.then(|| self.help_overlay(cx)))
             .children(self.shell_ask_overlay(win_h, cx))
             .children(splash)
-            .children(fade)
             .children(hold_cursor)
             .child(release::anywhere(cx));
         if let Some(t) = started {
