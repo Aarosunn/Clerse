@@ -33,7 +33,8 @@ impl Images {
                 .media_type
                 .as_deref()
                 .and_then(|m| m.strip_prefix("image/"));
-            let name = format!("{PREFIX}{}-{n}.{}", now_ms(), kind.unwrap_or("png"));
+            let (ms, pid) = (now_ms(), std::process::id());
+            let name = format!("{PREFIX}{ms}-{pid}-{n}.{}", kind.unwrap_or("png"));
             let path = folder.join(name);
             let mut file = private_file(&path)?;
             images.0.push(path); // before the write: half a file is removed too
