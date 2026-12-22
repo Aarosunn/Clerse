@@ -8,7 +8,9 @@ use std::rc::Rc;
 use clerse_protocol::{NodeId, SectionLayout, SectionTile, ViewId, ViewState, ViewsWindowId};
 use clerse_theme::components::{self as ui, TabTone, ViewsWinHit};
 use clerse_theme::tokens::u;
-use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window, div};
+use gpui::{
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+};
 
 use crate::app::rename::Rename;
 use crate::app::workbench::{FieldAt, Workbench};
@@ -76,6 +78,7 @@ pub fn element(v: &ViewsWin, section: Rect, accent: bool, parts: &mut Parts) -> 
         .top(u(tab.y - section.y))
         .w(u(w))
         .h(u(h))
+        .debug_selector(|| format!("views-win-{}-{}", key.0, key.1))
         .child(el)
         .into_any_element()
 }

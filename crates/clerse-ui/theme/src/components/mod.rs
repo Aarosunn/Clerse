@@ -3,6 +3,7 @@
 //! zoom with the canvas; `px()` appears only for 1 px hairlines. Colours and fonts come from `tokens`.
 
 mod about;
+mod agent_look;
 mod agents;
 mod attempts;
 mod basic;
@@ -48,6 +49,7 @@ mod views_window;
 mod window;
 
 pub use about::*;
+pub use agent_look::*;
 pub use agents::*;
 pub use attempts::*;
 pub use basic::*;

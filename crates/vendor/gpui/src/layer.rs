@@ -283,6 +283,7 @@ impl Window {
             }
             let live = painted.live.clone();
             drop(painted);
+            window.place_marks(&cached, opacity);
             if let Some(lifted) = lifted {
                 // A painter that asks for the next frame asks for one of the view around this one.
                 let own = window.rendered_entity_stack.pop();
@@ -293,6 +294,23 @@ impl Window {
             }
             ((), cached)
         })
+    }
+
+    /// Passes on the named elements of a layer that shows, from where it stands now.
+    fn place_marks(&mut self, cached: &CachedView, opacity: f32) {
+        let painted = cached.layer.frame.borrow();
+        if painted.marks.is_empty() || opacity <= 0. {
+            return;
+        }
+        let clip = self.content_mask().bounds;
+        let around = self.mark_depth;
+        let placed = painted.marks.iter().map(|mark| crate::Mark {
+            name: mark.name.clone(),
+            depth: mark.depth + around,
+            bounds: mark.bounds + cached.offset,
+            visible: (mark.visible + cached.offset).intersect(&clip),
+        });
+        self.next_frame.marks.extend(placed);
     }
 
     /// Paints with `paint` within `bounds` in this frame and in all that keep the layer it is in.
@@ -366,7 +384,9 @@ impl Window {
         // A cached view inside this one is rendered with it.
         let refreshing = mem::replace(&mut self.refreshing, true);
         let in_layer = mem::replace(&mut self.in_layer, true);
+        let mark_depth = mem::take(&mut self.mark_depth);
         let result = f(self);
+        self.mark_depth = mark_depth;
         self.in_layer = in_layer;
         self.refreshing = refreshing;
         self.element_opacity = opacity;

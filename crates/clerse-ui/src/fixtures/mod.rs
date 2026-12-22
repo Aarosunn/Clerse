@@ -2,7 +2,7 @@
 
 use crate::canvas::scene::*;
 use crate::markdown::{self, paragraph};
-use clerse_protocol::ToolKind;
+use clerse_protocol::{Account, AccountId, Driver, ToolKind};
 
 pub fn names() -> &'static [&'static str] {
     &["canvas-1", "canvas-2", "canvas-3", "canvas-4", "canvas-5"]
@@ -19,6 +19,19 @@ pub fn kind_of(name: &str) -> ToolKind {
         "Agent" => ToolKind::Agent,
         "AskUserQuestion" => ToolKind::Question,
         _ => ToolKind::Other,
+    }
+}
+
+/// A Claude account with no models and no abilities given, for scenes and tests.
+pub fn account(id: AccountId, name: &str) -> Account {
+    Account {
+        id,
+        driver: Driver::Claude,
+        name: name.into(),
+        bin: None,
+        config_dir: None,
+        capabilities: Default::default(),
+        models: vec![],
     }
 }
 
@@ -119,7 +132,7 @@ pub const DEV: [&str; 43] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 40] = [
+pub const MENU: [&str; 42] = [
     "menu-1",
     "misc-7",
     // The live Hub's sidebar (H2b): `menu::hub`.
@@ -147,6 +160,8 @@ pub const MENU: [&str; 40] = [
     "hub-list-archived",
     // An archive taken back with `u` (H8b).
     "hub-list-undone",
+    // The marks of more than one agent (P10): `menu::hub`.
+    "hub-list-agents",
     // Dragging rows onto a collection (H4b): `menu::hub`.
     "hub-list-drag",
     "hub-list-dropped",
@@ -167,10 +182,11 @@ pub const MENU: [&str; 40] = [
     // Permissions (H7b): its choice open, and no always-allowed tool.
     "hub-settings-dropdown",
     "hub-settings-norules",
-    // Usage (H7c): both bars, folded header, and empty state.
+    // Usage (H7c): both bars, folded header, and empty state; several accounts (P10).
     "hub-settings-usage",
     "hub-settings-usage-folded",
     "hub-settings-usage-empty",
+    "hub-settings-usage-accounts",
     // Cost (H7d): 30-day Claude spend and empty state.
     "hub-settings-cost",
     "hub-settings-cost-empty",

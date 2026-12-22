@@ -683,6 +683,7 @@ pub(crate) struct Frame {
     pub(crate) live: Vec<LivePaint>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
+    pub(crate) marks: Vec<crate::Mark>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -726,6 +727,7 @@ impl Frame {
 
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds: FxHashMap::default(),
+            marks: Vec::new(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -747,6 +749,7 @@ impl Frame {
         self.layers.clear();
         self.painted_layers.clear();
         self.live.clear();
+        self.marks.clear();
         self.hitboxes.clear();
         self.window_control_hitboxes.clear();
         self.deferred_draws.clear();
@@ -790,6 +793,9 @@ pub struct Window {
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
+    /// Named elements being painted around the current one ([`crate::Mark::depth`]), counted from
+    /// the layer it is in.
+    pub(crate) mark_depth: usize,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     pub(crate) image_cache_stack: Vec<AnyImageCache>,
@@ -1186,6 +1192,7 @@ impl Window {
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
+            mark_depth: 0,
             requested_autoscroll: None,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
@@ -1975,6 +1982,7 @@ impl Window {
         self.invalidator.set_phase(DrawPhase::None);
         self.needs_present.set(true);
         self.watch_moving_layers(cx);
+        crate::marks::tell(&self.rendered_frame.marks, self.viewport_size);
 
         ArenaClearNeeded
     }
@@ -2227,6 +2235,34 @@ impl Window {
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
             layers_index: self.next_frame.layers.len(),
         }
+    }
+
+    /// Keep the element being painted as a [`crate::Mark`] when it has a name, someone listens and
+    /// it shows at all. True: the caller ends it with [`Self::pop_mark`].
+    pub(crate) fn push_mark(
+        &mut self,
+        name: Option<&str>,
+        bounds: Bounds<Pixels>,
+        opacity: Option<f32>,
+    ) -> bool {
+        let Some(name) = name.filter(|_| crate::marks_on()) else {
+            return false;
+        };
+        if self.element_opacity * opacity.unwrap_or(1.) <= 0. {
+            return false;
+        }
+        self.next_frame.marks.push(crate::Mark {
+            name: name.to_owned(),
+            depth: self.mark_depth,
+            bounds,
+            visible: bounds.intersect(&self.content_mask().bounds),
+        });
+        self.mark_depth += 1;
+        true
+    }
+
+    pub(crate) fn pop_mark(&mut self, pushed: bool) {
+        self.mark_depth -= usize::from(pushed);
     }
 
     /// Push a text style onto the stack, and call a function with that style active.

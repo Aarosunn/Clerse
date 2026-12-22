@@ -832,6 +832,7 @@ impl RenderOnce for Composer {
                     })
                     .bg(color(if typing { PILL_FOCUS } else { PILL }))
                     .when(off, |d| d.cursor(gpui::CursorStyle::OperationNotAllowed))
+                    .debug_selector(|| "composer-box".into())
                     .relative()
                     .child(probe(geo.boxed.clone()))
                     .children((!self.queue.is_empty()).then(|| queue_tray(self.queue, &on)))

@@ -77,6 +77,9 @@ pub const LIFT_ORIGIN: (f32, f32) = (0.3, 0.1);
 pub const KEYS_RISE: f32 = 16.;
 pub const WAIT_POP_RISE: f32 = 8.;
 pub const WAIT_POP_SCALE: f32 = 0.985;
+/// The selected row's agents pill comes from this far left, at this much of its size (`cmAgPop`).
+pub const ROW_CHIP_SLIDE: f32 = 8.;
+pub const ROW_CHIP_SCALE: f32 = 0.8;
 /// A grown count at the top of its swell.
 pub const COUNT_BUMP_SCALE: f32 = 1.5;
 /// `/clear`: messages below this one start together with it.

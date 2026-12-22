@@ -76,6 +76,7 @@ fn live(ps: Vec<(Project, Vec<Node>)>) -> Live {
     let mut l = Live {
         connected: true,
         now_ms: NOW,
+        accounts: vec![crate::fixtures::account(1, "Claude Code")],
         collections: vec![Collection {
             id: INBOX,
             name: "Inbox".into(),

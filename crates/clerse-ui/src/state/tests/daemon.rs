@@ -164,6 +164,30 @@ fn failed_send_restores_prompt_only_into_an_empty_input() {
     assert!(m.status_is_error());
 }
 
+/// The accounts are asked for on every connect, on the canvas and on the Hub, and replaced whole
+/// by `accounts_updated`; an answer that does not read, and a lost connection, keep them.
+#[test]
+fn the_accounts_are_read_on_connect_and_replaced_by_the_event() {
+    let account = crate::fixtures::account;
+    let mut m = Model::new("/");
+    assert!(m.accounts.is_empty());
+    for view in [View::Canvas, View::Menu] {
+        m.view = view;
+        assert!(m.on_connected().contains(&Call::AccountList {}), "{view:?}");
+    }
+    let one = vec![account(1, "Claude Code")];
+    m.on_response(&Call::AccountList {}, Ok(json!(one)));
+    assert_eq!(m.accounts, one);
+    let two = vec![account(1, "Claude Code"), account(2, "Work")];
+    m.apply(Event::AccountsUpdated {
+        accounts: two.clone(),
+    });
+    assert_eq!(m.accounts, two);
+    m.on_response(&Call::AccountList {}, Ok(Value::Null));
+    m.on_disconnected("gone");
+    assert_eq!(m.accounts, two);
+}
+
 /// The launch splash ("Connecting to the daemon") waits for the first project list, not for the
 /// socket: a daemon that has connected but not answered yet is still being waited for.
 #[test]

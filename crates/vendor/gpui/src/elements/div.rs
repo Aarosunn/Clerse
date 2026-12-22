@@ -703,21 +703,14 @@ pub trait InteractiveElement: Sized {
         self
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    /// Set a key that can be used to look up this element's bounds
-    /// in the [`crate::VisualTestContext::debug_bounds`] map
-    /// This is a noop in release builds
-    fn debug_selector(mut self, f: impl FnOnce() -> String) -> Self {
-        self.interactivity().debug_selector = Some(f());
-        self
-    }
-
-    #[cfg(not(any(test, feature = "test-support")))]
-    /// Set a key that can be used to look up this element's bounds
-    /// in the [`crate::VisualTestContext::debug_bounds`] map
-    /// This is a noop in release builds
+    /// Name this element: its bounds are looked up by the name in the
+    /// [`crate::VisualTestContext::debug_bounds`] map (tests), and told to the
+    /// [`crate::on_marks`] listener. The name is not even made when neither is there.
     #[inline]
-    fn debug_selector(self, _: impl FnOnce() -> String) -> Self {
+    fn debug_selector(mut self, f: impl FnOnce() -> String) -> Self {
+        if cfg!(any(test, feature = "test-support")) || crate::marks_on() {
+            self.interactivity().debug_selector = Some(f());
+        }
         self
     }
 
@@ -1530,7 +1523,6 @@ pub struct Interactivity {
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) source_location: Option<&'static core::panic::Location<'static>>,
 
-    #[cfg(any(test, feature = "test-support"))]
     pub(crate) debug_selector: Option<String>,
 }
 
@@ -1811,6 +1803,8 @@ impl Interactivity {
                     return ((), element_state);
                 }
 
+                let marked = window.push_mark(self.debug_selector.as_deref(), bounds, style.opacity);
+
                 let mut tab_group = None;
                 if self.tab_group {
                     tab_group = self.tab_index;
@@ -1883,6 +1877,7 @@ impl Interactivity {
                         });
                     });
                 });
+                window.pop_mark(marked);
 
                 ((), element_state)
             },

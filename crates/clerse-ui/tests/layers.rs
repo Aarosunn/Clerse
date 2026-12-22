@@ -4,7 +4,7 @@
 use gpui::prelude::*;
 use gpui::{
     AnyView, App, Asset, Bounds, Context, Entity, EntityInputHandler, FocusHandle, KeyBinding,
-    Modifiers, MouseButton, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent,
+    Mark, Modifiers, MouseButton, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent,
     StyleRefinement, TestAppContext, UTF16Selection, VisualTestContext, WeakEntity, Window,
     actions, canvas, deferred, div, fill, live, point, px, size,
 };
@@ -12,6 +12,7 @@ use std::{
     cell::{Cell, RefCell},
     ops::Range,
     rc::{Rc, Weak},
+    sync::Mutex,
     time::Duration,
 };
 
@@ -289,6 +290,7 @@ impl Render for Board {
                     .overflow_hidden()
                     .children(self.tiles.iter().map(|(tile, at, w)| {
                         div()
+                            .debug_selector(|| "slot".into())
                             .absolute()
                             .left(at.x)
                             .top(at.y)
@@ -654,6 +656,58 @@ fn an_open_popup_moves_with_its_view_above_the_others(cx: &mut TestAppContext) {
     let before = renders(&tiles, cx);
     pan(&board, point(px(7.), px(3.)), cx);
     assert_eq!(renders(&tiles, cx), before);
+}
+
+/// The marks of the last frame that had a tile called "marked" (other tests of this process may
+/// draw meanwhile).
+static MARKS: Mutex<Vec<Mark>> = Mutex::new(Vec::new());
+
+/// `CLERSE_UI_MAP` tells scripts where to click: a view that only moved gives its names from where
+/// it stands now, inside the same elements and cut off at the same edge as if it were drawn anew.
+#[gpui::test]
+fn a_moved_layer_tells_where_its_named_elements_are(cx: &mut TestAppContext) {
+    gpui::on_marks(|marks, _| {
+        if marks.iter().any(|m| m.name == "marked-button") {
+            *MARKS.lock().unwrap() = marks.to_vec();
+        }
+    });
+    let told = || std::mem::take(&mut *MARKS.lock().unwrap());
+    let (board, _, cx) = open(cx);
+    let tile = board.update(cx, |b, cx| {
+        let tile = cx.new(|cx| Tile::new("marked", cx));
+        let at = point(px(500.), px(100.));
+        b.tiles.push((tile.clone(), at, 150.));
+        cx.notify();
+        tile
+    });
+    cx.run_until_parked();
+    let button = |marks: &[Mark]| {
+        let at = marks.iter().position(|m| m.name == "marked-button");
+        let at = at.expect("the button has its name");
+        assert_eq!((marks[at - 1].name.as_str(), marks[at].depth), ("slot", 1));
+        marks[at].clone()
+    };
+    let before = button(&told());
+    assert_eq!(before.visible, before.bounds);
+    let rendered = tile.read_with(cx, |t, _| t.renders);
+    let by = point(px(70.), px(6.));
+    pan(&board, by, cx);
+    assert_eq!(tile.read_with(cx, |t, _| t.renders), rendered);
+    let kept = told();
+    let after = button(&kept);
+    assert_eq!(after.bounds, before.bounds + by);
+    // The board shows 600 px from 20 on.
+    assert_eq!(after.visible.right(), px(620.));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert_eq!(kept, told());
+    // A view nobody can see has nothing to click.
+    board.update(cx, |b, cx| {
+        b.opacity = 0.;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(told(), []);
 }
 
 /// Any mix of moves, changes and input shows what rendering everything anew would show.
