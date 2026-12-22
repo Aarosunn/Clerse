@@ -173,6 +173,7 @@ pub(crate) fn attachment_window(id: WinId, uses: &[&ToolCall], rect: Rect) -> Wi
         linked: false,
         about: None,
         agents: None,
+        side: Default::default(),
         scale: 1.0,
         branch: None,
         pane: None,

@@ -26,7 +26,7 @@ use crate::canvas::landing::{self, Held, TabAt, Target};
 use crate::canvas::motion::{Shown, lerp};
 use crate::canvas::paint::nested_zoom;
 use crate::canvas::relax::Mover;
-use crate::canvas::scene::{Rect, Scene, WinId};
+use crate::canvas::scene::{Rect, Scene, Win, WinId};
 use crate::canvas::section::{self, Drawn, Solved};
 use crate::canvas::views_window::{self, ViewsWin};
 use crate::chat::live::Live;
@@ -167,7 +167,10 @@ fn standing(scene: &Scene, chat: NodeId, held: Held) -> Option<(Rect, Vec<WinId>
             let drawn = |id: &WinId| scene.windows.iter().any(|w| w.id == *id);
             Some((v.tile(), v.cards.iter().copied().filter(drawn).collect()))
         }
-        Held::Tile(_) => None,
+        Held::Tile(t) => {
+            let is = |w: &&Win| w.side.key().is_some_and(|k| k.tile() == t);
+            window(scene.windows.iter().find(is)?.id)
+        }
     }
 }
 

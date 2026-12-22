@@ -143,6 +143,9 @@ struct State {
     left: HashSet<String>,
     /// Who waits for the new settings of a thread.
     settings: HashMap<String, oneshot::Sender<Value>>,
+    /// New threads that do not have their access yet ([`Open::widen`]): what they say of it is of no
+    /// use to a chat.
+    narrow: HashSet<String>,
     limits: BTreeMap<String, RateLimits>,
 }
 
@@ -371,8 +374,12 @@ impl Connection {
         };
         // Its messages follow the reply at once, so the reader itself must put it in place.
         let shared = self.shared.clone();
+        let narrow = open.widen(options.access, "").is_some();
         let opens = move |result: &Value| {
             if let Some(thread_id) = result["thread"]["id"].as_str() {
+                if narrow {
+                    shared.state().narrow.insert(thread_id.to_owned());
+                }
                 shared.give_thread(thread_id, slot);
             }
         };
@@ -391,6 +398,7 @@ impl Connection {
             None => Rights::opened(&reply),
         };
         let mut differs = options.access.differs(&rights);
+        opened.cwd = rights.cwd.clone();
         if let Some(before) = trusted {
             let now = self.trusted_folders(options).await?.unwrap_or_default();
             let marked = now.difference(&before);
@@ -870,11 +878,17 @@ impl Shared {
     }
 
     async fn happened(self: &Arc<Self>, thread_id: String, mut event: ThreadEvent) {
-        if let ThreadEvent::Settings(settings) = event {
-            if let Some(tell) = self.state().settings.remove(&thread_id) {
-                let _ = tell.send(settings);
+        if let ThreadEvent::Settings(settings) = &event {
+            let mut state = self.state();
+            if let Some(tell) = state.settings.remove(&thread_id) {
+                // From here on every change is for the chat.
+                state.narrow.remove(&thread_id);
+                let _ = tell.send(settings.clone());
+                return;
             }
-            return;
+            if state.narrow.contains(&thread_id) {
+                return;
+            }
         }
         let turn_over = matches!(event, ThreadEvent::TurnCompleted(_));
         let mut asks;
@@ -963,6 +977,7 @@ impl Shared {
         state.threads.remove(&thread_id);
         state.left.insert(thread_id.clone());
         state.settings.remove(&thread_id);
+        state.narrow.remove(&thread_id);
         let gone = state.take_asks(|ask| ask.root == thread_id);
         let turns = state.stop_all(&thread_id);
         drop(state);
@@ -1011,6 +1026,7 @@ fn warn(what: &str, error: &Error) {
 pub(super) mod tests {
     use super::super::session::Session;
     use super::super::translate::Event;
+    use super::super::wire::Granted;
     use super::*;
     use crate::drivers::rpc::inbox::Patience;
     use crate::drivers::rpc::link;
@@ -1154,6 +1170,13 @@ pub(super) mod tests {
                     let method = "thread/settings/updated";
                     lines.push(json!({ "method": method, "params": params }));
                 }
+                if sent["method"] == "thread/start" && access != Access::Aside {
+                    // What it may do before it gets its access must not reach the chat.
+                    let settings = settings_of(Access::Aside);
+                    let params = json!({ "threadId": thread, "threadSettings": settings });
+                    let method = "thread/settings/updated";
+                    lines.push(json!({ "method": method, "params": params }));
+                }
                 for line in lines {
                     shared.receive(line.to_string().as_bytes()).await;
                 }
@@ -1182,6 +1205,18 @@ pub(super) mod tests {
 
     pub(in super::super) fn done() -> Value {
         json!({ "result": {} })
+    }
+
+    /// The settings of a thread in "/p" with these rights.
+    pub(in super::super) fn settings_of(access: Access) -> Value {
+        let (sandbox, approval) = match access {
+            Access::Auto => ("workspaceWrite", "on-request"),
+            Access::Bypass => ("dangerFullAccess", "never"),
+            Access::Aside => ("readOnly", "never"),
+        };
+        let mut settings = settings(json!({ "type": sandbox }));
+        settings["approvalPolicy"] = json!(approval);
+        settings
     }
 
     /// A thread's settings with the rights of `Access::Auto` and this sandbox.
@@ -1432,7 +1467,11 @@ pub(super) mod tests {
             (Some(good), Some(updated), false),
         ] {
             let mut codex = play(Limits::default(), 8);
-            let mut chat = Session::new(codex.opens("t").await);
+            let granted = Granted {
+                access: Access::Auto,
+                cwd: json!("/p"),
+            };
+            let mut chat = Session::new(codex.opens("t").await, granted);
             if let Some(diff) = &diff {
                 codex.tells("item/started", "t", edit(diff.clone())).await;
             }
