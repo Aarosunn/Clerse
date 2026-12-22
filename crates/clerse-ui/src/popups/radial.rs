@@ -105,15 +105,9 @@ pub(crate) fn fan_badges(
     [count(views), count(btws)]
 }
 
-/// The edge of the bump: the window's own border colour (waiting, selected, or plain).
-pub(crate) fn edge_line(selected: bool, waiting: bool) -> u32 {
-    if waiting {
-        WAITING
-    } else if selected {
-        SELECTED_BODY_BORDER
-    } else {
-        WINDOW_HAIRLINE
-    }
+/// The edge of the bump: the window's own border colour (waiting or plain).
+pub(crate) fn edge_line(waiting: bool) -> u32 {
+    if waiting { WAITING } else { WINDOW_HAIRLINE }
 }
 
 // ---------------------------------------------------------------- hover
@@ -157,6 +151,7 @@ impl Workbench {
                     .any(|w| w.id == *id && w.kind == WinKind::Thread && !w.dimmed)
                     && l.section_of(*id as NodeId) == chat
             })
+            .map(|(id, r)| (id, self.under_tab(id, r)))
             .collect()
     }
 
@@ -363,7 +358,7 @@ impl Workbench {
                 .windows
                 .iter()
                 .any(|w| w.id == id && w.status == TabStatus::Waiting);
-            let edge = edge_line(self.scene.selected == Some(id), waiting);
+            let edge = edge_line(waiting);
             let buttons = self.fan_buttons(l, id, cx);
             let at = fan_anchor(*r);
             out.push(
@@ -601,9 +596,8 @@ mod tests {
 
     #[test]
     fn the_bump_edge_takes_the_windows_border_colour() {
-        assert_eq!(edge_line(false, false), WINDOW_HAIRLINE);
-        assert_eq!(edge_line(true, false), SELECTED_BODY_BORDER);
-        assert_eq!(edge_line(true, true), WAITING, "waiting wins");
+        assert_eq!(edge_line(false), WINDOW_HAIRLINE);
+        assert_eq!(edge_line(true), WAITING);
     }
 
     // ---------------------------------------------------------------- through gpui
@@ -801,7 +795,9 @@ mod tests {
         redraw(cx);
         let r = chat_rect(&wb, cx);
         let f = wb.read_with(cx, |t, _| t.ring_windows()[0].1);
-        assert_eq!(f, r, "the fans hang off the window's own rect");
+        // Off the window's own box, over which its tab stands (page: `ringGeo`).
+        let tab = clerse_theme::tokens::TAB_SELECTED;
+        assert_eq!((f.x, f.y, f.w, f.h), (r.x, r.y + tab, r.w, r.h - tab));
         assert!(zone_rect(f).x + RADIAL_ZONE <= r.x, "left zone outside");
     }
 
@@ -1158,9 +1154,7 @@ mod tests {
     /// UX `spClose` / `libOut`: a closed left popup stays drawn for its 190 ms wipe.
     #[gpui::test]
     fn a_closed_left_popup_is_drawn_until_its_wipe_is_over(cx: &mut TestAppContext) {
-        if clerse_theme::motion::disabled() {
-            return;
-        }
+        clerse_theme::motion::force_on();
         let (wb, cx) = open(cx);
         let wipe = std::time::Duration::from_millis(clerse_theme::motion::LEFT_POPUP_OUT.ms);
         type Drawn = fn(&Workbench) -> bool;

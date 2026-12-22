@@ -145,29 +145,12 @@ pub(crate) fn folded(
 ) -> Win {
     let (meta, status) = tab(kind, Some(meta), dot);
     Win {
-        about: None,
-        side: Default::default(),
-        id,
         section: Some(section),
-        kind,
-        title: title.into(),
         meta,
         status,
-        turn_time: None,
-        mode: None,
         folded: true,
-        stack: None,
-        dimmed: false,
-        clay: false,
-        own: false,
-        scroll_end: false,
-        picked: false,
-        linked: false,
-        scale: 1.0,
-        branch: None,
         pane: (kind == WinKind::Thread).then_some(crate::chat::pane::WindowKind::Branch),
-        rect,
-        body: Body::Empty,
+        ..Win::new(id, kind, title, rect, Body::Empty)
     }
 }
 
@@ -270,7 +253,10 @@ pub(crate) fn sample_context() -> clerse_theme::components::ContextData {
             },
         ]),
     };
-    crate::derive::context_data(Some(&usage), Some(108_274), 0, 1_000_000, "Opus 5.5")
+    clerse_theme::components::ContextData {
+        age: "2 min ago".into(),
+        ..crate::derive::context_data(Some(&usage), Some(108_274), 0, 1_000_000, "Opus 5.5")
+    }
 }
 
 pub(crate) fn main_composer() -> Composer {
@@ -279,6 +265,7 @@ pub(crate) fn main_composer() -> Composer {
         placeholder: "Reply, or press / for commands".into(),
         mode: "normal".into(),
         context_tokens: "11.8k".into(),
+        agents: 0,
         context_fill: 0.1,
         context: Box::new(sample_context()),
         model: "Opus 5.5".into(),
@@ -347,29 +334,11 @@ pub(crate) fn win(
 ) -> Win {
     let (meta, status) = tab(kind, meta, dot);
     Win {
-        about: None,
-        side: Default::default(),
-        id,
         section: Some(section),
-        kind,
-        title: title.into(),
         meta,
         status,
-        turn_time: None,
-        mode: None,
-        folded: false,
-        stack: None,
-        dimmed: false,
-        clay: false,
-        own: false,
-        scroll_end: false,
-        picked: false,
-        linked: false,
-        scale: 1.0,
-        branch: None,
         pane: (kind == WinKind::Thread).then_some(crate::chat::pane::WindowKind::Branch),
-        rect,
-        body,
+        ..Win::new(id, kind, title, rect, body)
     }
 }
 

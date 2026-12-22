@@ -124,6 +124,16 @@ impl WindowInvalidator {
         }
     }
 
+    /// Whether `view` was notified since the draw began; if so, that is answered now.
+    pub fn take_view(&self, view: EntityId) -> bool {
+        self.inner.borrow_mut().dirty_views.remove(&view)
+    }
+
+    /// Like [`Self::take_view`], but leaves it to be answered.
+    pub fn has_view(&self, view: EntityId) -> bool {
+        self.inner.borrow().dirty_views.contains(&view)
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.inner.borrow().dirty
     }
@@ -679,8 +689,12 @@ pub(crate) struct Frame {
     pub(crate) layers: Vec<PlacedLayer>,
     /// Those of them that were painted, in that order.
     pub(crate) painted_layers: Vec<PaintedLayer>,
-    /// In the frame of a layer: what is painted anew each time the layer is placed.
+    /// What is painted anew in every frame. In the frame of a layer: each time that is placed.
     pub(crate) live: Vec<LivePaint>,
+    /// What those painted, until it is joined with the rest.
+    pub(crate) live_scene: Scene,
+    /// All but what those painted, while they ask for frames.
+    pub(crate) still: Option<Rc<Scene>>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     pub(crate) marks: Vec<crate::Mark>,
@@ -724,6 +738,8 @@ impl Frame {
             layers: Vec::new(),
             painted_layers: Vec::new(),
             live: Vec::new(),
+            live_scene: Scene::default(),
+            still: None,
 
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds: FxHashMap::default(),
@@ -749,6 +765,10 @@ impl Frame {
         self.layers.clear();
         self.painted_layers.clear();
         self.live.clear();
+        self.live_scene.clear();
+        if let Some(still) = self.still.as_mut().and_then(Rc::get_mut) {
+            still.clear();
+        }
         self.marks.clear();
         self.hitboxes.clear();
         self.window_control_hitboxes.clear();
@@ -788,7 +808,7 @@ pub struct Window {
     /// See [`Window::with_glyph_zoom`].
     glyph_zoom: f32,
     pub(crate) viewport_size: Size<Pixels>,
-    layout_engine: Option<TaffyLayoutEngine>,
+    pub(crate) layout_engine: Option<TaffyLayoutEngine>,
     pub(crate) root: Option<AnyView>,
     pub(crate) element_id_stack: SmallVec<[ElementId; 32]>,
     pub(crate) text_style_stack: Vec<TextStyleRefinement>,
@@ -813,6 +833,10 @@ pub struct Window {
     pub(crate) layers_moved: bool,
     /// What is painted now goes into a layer.
     pub(crate) in_layer: bool,
+    /// The live painters run ([`crate::live`]).
+    pub(crate) painting_live: bool,
+    /// One of them asked for the next frame.
+    pub(crate) live_asks: Rc<Cell<bool>>,
     /// When a layer last moved; `None` once the one under the pointer was rendered in place.
     pub(crate) layers_moved_at: Option<Instant>,
     next_hitbox_id: HitboxId,
@@ -847,6 +871,7 @@ pub struct Window {
     prompt: Option<RenderablePromptHandle>,
     pub(crate) client_inset: Option<Pixels>,
     pub(crate) counters: DrawCounters,
+    pub(crate) quiet: crate::quiet::QuietWatch,
     #[cfg(any(feature = "inspector", debug_assertions))]
     inspector: Option<Entity<Inspector>>,
 }
@@ -966,6 +991,7 @@ impl Window {
         let active = Rc::new(Cell::new(platform_window.is_active()));
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
+        let live_asks = Rc::new(Cell::new(false));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
         let last_input_timestamp = Rc::new(Cell::new(Instant::now()));
 
@@ -996,6 +1022,7 @@ impl Window {
             let invalidator = invalidator.clone();
             let active = active.clone();
             let needs_present = needs_present.clone();
+            let live_asks = live_asks.clone();
             let next_frame_callbacks = next_frame_callbacks.clone();
             let last_input_timestamp = last_input_timestamp.clone();
             move |request_frame_options| {
@@ -1023,9 +1050,12 @@ impl Window {
                             })
                             .log_err();
                     })
-                } else if needs_present {
+                } else if live_asks.get() || needs_present {
                     handle
-                        .update(&mut cx, |_, window, _| window.present())
+                        .update(&mut cx, |_, window, cx| {
+                            window.draw_live(cx);
+                            window.present();
+                        })
                         .log_err();
                 }
 
@@ -1204,6 +1234,8 @@ impl Window {
             awaited_assets: FxHashSet::default(),
             layers_moved: false,
             in_layer: false,
+            painting_live: false,
+            live_asks,
             layers_moved_at: None,
             next_frame_callbacks,
             next_hitbox_id: HitboxId(0),
@@ -1236,6 +1268,7 @@ impl Window {
             prompt: None,
             client_inset: None,
             counters: DrawCounters::default(),
+            quiet: Default::default(),
             image_cache_stack: Vec::new(),
             #[cfg(any(feature = "inspector", debug_assertions))]
             inspector: None,
@@ -1654,7 +1687,12 @@ impl Window {
     /// It will cause the window to redraw on the next frame, even if no other changes have occurred.
     ///
     /// If called from within a view, it will notify that view on the next frame. Otherwise, it will refresh the entire window.
+    /// Clerse: called by a live element ([`crate::live`]), it notifies none: that element is painted again.
     pub fn request_animation_frame(&self) {
+        if self.painting_live {
+            self.live_asks.set(true);
+            return;
+        }
         let entity = self.current_view();
         self.on_next_frame(move |_, cx| cx.notify(entity));
     }
@@ -1969,7 +2007,7 @@ impl Window {
         self.layout_engine.as_mut().unwrap().clear();
         self.text_system().finish_frame();
         self.drop_released_element_states();
-        self.next_frame.scene.finish();
+        self.next_frame.finish_scene(self.live_asks.get());
         self.counters.draws += 1;
         self.counters.primitives += self.next_frame.scene.len() as u64;
 
@@ -2014,6 +2052,7 @@ impl Window {
         self.invalidator.set_phase(DrawPhase::None);
         self.needs_present.set(true);
         self.watch_moving_layers(cx);
+        self.wait_for_quiet(cx);
         crate::marks::tell(&self.rendered_frame.marks, self.viewport_size);
 
         ArenaClearNeeded
@@ -2142,6 +2181,8 @@ impl Window {
         } else if let Some(mut tooltip_element) = tooltip_element {
             tooltip_element.paint(self, cx);
         }
+
+        self.run_live_painters(cx);
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         self.paint_inspector_hitbox(cx);
@@ -3249,6 +3290,35 @@ impl Window {
         bounds
     }
 
+    /// How far past a device pixel the given LayoutId stands in its tree before it was rounded.
+    /// Sizes are rounded by where they stand, so an element that lays its content out as a tree of
+    /// its own starts it there to get the same sizes.
+    ///
+    /// This method should only be called as part of element drawing, after the layout.
+    pub fn layout_fraction(&mut self, layout_id: LayoutId) -> Point<Pixels> {
+        let scale_factor = self.scale_factor();
+        let engine = self.layout_engine.as_mut().unwrap();
+        (engine.layout_fraction(layout_id, scale_factor)).map(|v| px(v / scale_factor))
+    }
+
+    /// The size of the given LayoutId before it was rounded to device pixels.
+    ///
+    /// This method should only be called as part of element drawing, after the layout.
+    pub fn exact_layout_size(&self, layout_id: LayoutId) -> Size<Pixels> {
+        let scale_factor = self.scale_factor();
+        let engine = self.layout_engine.as_ref().unwrap();
+        (engine.exact_size(layout_id)).map(|v| px(v / scale_factor))
+    }
+
+    /// How much of a column the given LayoutId takes, with its margins, before it was rounded to
+    /// device pixels.
+    ///
+    /// This method should only be called as part of element drawing, after the layout.
+    pub(crate) fn exact_layout_room(&self, layout_id: LayoutId) -> Pixels {
+        let engine = self.layout_engine.as_ref().unwrap();
+        px(engine.exact_room(layout_id) / self.scale_factor())
+    }
+
     /// This method should be called during `prepaint`. You can use
     /// the returned [Hitbox] during `paint` or in an event handler
     /// to determine whether the inserted hitbox was the topmost.
@@ -3612,7 +3682,10 @@ impl Window {
                     })
                 }
                 FileDropEvent::Exited => {
-                    cx.active_drag.take();
+                    if cx.active_drag.take().is_some() {
+                        // A view that shows where the files would go hears of it by being drawn.
+                        self.refresh();
+                    }
                     PlatformInput::FileDrop(FileDropEvent::Exited)
                 }
             },

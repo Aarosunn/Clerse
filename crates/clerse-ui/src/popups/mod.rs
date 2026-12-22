@@ -17,6 +17,23 @@ pub(crate) use views_list::ViewsPopup;
 use gpui::Context;
 
 use crate::app::workbench::Workbench;
+use crate::canvas::scene::{Rect, WinId};
+use clerse_theme::tokens::{TAB_SELECTED, TILE_TAB};
+
+impl Workbench {
+    /// The box of window `id` under its tab, `r` being both: what hangs at a window's left edge
+    /// (the fan, every left popup) goes by it. On the page the tab stands above the window's own
+    /// box (`ringGeo`, index.html 2951).
+    pub(crate) fn under_tab(&self, id: WinId, r: Rect) -> Rect {
+        let tiled = (self.scene.windows.iter()).any(|w| w.id == id && self.scene.tiled(w));
+        let tab = if tiled { TILE_TAB } else { TAB_SELECTED };
+        Rect {
+            y: r.y + tab,
+            h: (r.h - tab).max(0.),
+            ..r
+        }
+    }
+}
 
 /// Run `done` once a left popup's close wipe is over: until then the popup is still drawn.
 pub(crate) fn after_close(

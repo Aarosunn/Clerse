@@ -129,6 +129,8 @@ pub struct Live {
     /// The always-allowed tools (`allow_rule.list`, kept current by `allow_rules_updated`),
     /// newest first.
     pub allow_rules: Vec<AllowRule>,
+    /// Whether Claude uses each folder's own settings, where the user has said (by workspace).
+    pub folders: Vec<clerse_protocol::FolderAnswered>,
     /// `global/permission_on_timeout` ("continue" or "stop"); None = the daemon default.
     pub on_timeout: Option<String>,
     /// Every account, by id (`account.list`, kept current by `accounts_updated`).
@@ -333,6 +335,7 @@ impl MenuState {
         self.toasts
     }
 
+    #[cfg(test)]
     pub fn toast_text(&self) -> Option<&str> {
         self.toast.as_ref().map(|t| t.text.as_str())
     }

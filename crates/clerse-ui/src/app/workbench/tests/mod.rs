@@ -20,6 +20,7 @@ mod description;
 mod drawer;
 mod expand;
 mod fold;
+mod folder;
 mod held;
 mod hub_tapes;
 mod items;
@@ -28,6 +29,7 @@ mod motion_off;
 mod new_canvas;
 mod notes;
 mod panels;
+mod parts;
 mod pictures;
 mod rail;
 mod rename;
@@ -35,6 +37,7 @@ mod requests;
 mod sections;
 mod shells;
 mod side;
+mod start;
 mod stream;
 mod tab_row;
 mod tips;
@@ -126,6 +129,12 @@ fn opened(cx: &mut VisualTestContext) {
     draw(cx);
 }
 
+/// Puts `text` in the focused field in one edit (typing draws the window once per key).
+fn paste(cx: &mut VisualTestContext, text: &str) {
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
+    cx.simulate_keystrokes("ctrl-v");
+}
+
 /// Click the centre of the element with debug selector `sel`, once what opens stands.
 fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
     opened(cx);
@@ -203,13 +212,17 @@ fn sent_all(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
 }
 
 /// What the owner's actions sent since the last call: without the `chat.get_mode` and
-/// `agent.list` reads a window makes when it first shows (they have their own tests).
+/// `agent.list` reads a window makes when it first shows, and the `usage.refresh` after a reply (they
+/// have their own tests).
 fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     let mut calls = sent_all(wb, cx);
     calls.retain(|c| {
         !matches!(
             c,
-            Call::ChatGetMode { .. } | Call::AgentList { .. } | Call::ShellList { .. }
+            Call::ChatGetMode { .. }
+                | Call::AgentList { .. }
+                | Call::ShellList { .. }
+                | Call::UsageRefresh { .. }
         )
     });
     calls
@@ -326,6 +339,17 @@ fn play_tape_lines(
     name: &str,
     range: std::ops::Range<usize>,
 ) {
+    play_tape_drawn(wb, cx, name, range, 1);
+}
+
+/// [`play_tape_lines`], the window drawn after every `every` lines instead of after each.
+fn play_tape_drawn(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    name: &str,
+    range: std::ops::Range<usize>,
+    every: usize,
+) {
     let path = format!(
         "{}/../../dev/fixtures/tapes/{name}",
         env!("CARGO_MANIFEST_DIR")
@@ -340,20 +364,17 @@ fn play_tape_lines(
         let r: clerse_protocol::Request = serde_json::from_value(v["msg"].clone()).unwrap();
         calls.insert(r.id, r.call);
     }
-    for v in tape.iter().skip(range.start).take(range.len()) {
-        if v["dir"] == "c2d" {
-            let r: clerse_protocol::Request = serde_json::from_value(v["msg"].clone()).unwrap();
-            // The recording client sent its prompt from its selection: be there too.
-            if let Call::TurnSend { node_id, .. } = &r.call {
-                let id = *node_id;
-                wb.update_in(cx, |t, w, cx| {
-                    t.with_live(w, cx, |l| l.model.select(Some(id)))
-                });
+    let play =
+        |t: &mut Workbench, v: &serde_json::Value, w: &mut Window, cx: &mut Context<Workbench>| {
+            if v["dir"] == "c2d" {
+                let r: clerse_protocol::Request = serde_json::from_value(v["msg"].clone()).unwrap();
+                // The recording client sent its prompt from its selection: be there too.
+                if let Call::TurnSend { node_id, .. } = r.call {
+                    t.with_live(w, cx, |l| l.model.select(Some(node_id)));
+                }
+                return;
             }
-            continue;
-        }
-        let msg: ServerMsg = serde_json::from_value(v["msg"].clone()).unwrap();
-        wb.update_in(cx, |t, w, cx| {
+            let msg: ServerMsg = serde_json::from_value(v["msg"].clone()).unwrap();
             t.with_live(w, cx, |l| match msg {
                 ServerMsg::Event(e) => l.model.apply(*e),
                 ServerMsg::Response(r) => {
@@ -364,6 +385,13 @@ fn play_tape_lines(
                     l.model.on_response(&calls[&r.id], res);
                 }
             })
+        };
+    let lines = &tape[range.start.min(tape.len())..range.end.min(tape.len())];
+    for together in lines.chunks(every) {
+        wb.update_in(cx, |t, w, cx| {
+            for v in together {
+                play(t, v, w, cx);
+            }
         });
         cx.run_until_parked();
     }
@@ -438,7 +466,7 @@ fn tool_item(
     })
 }
 
-/// The camera's target fits the section of window `id` (`camera::cam_fit` on its frame), as a
+/// The camera's target fits the section of window `id` (`camera::cam_fit` on what it takes), as a
 /// section that grew (a new tile) refits it (UX page `refit`).
 fn fits_section(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) {
     cx.update(|w, _| w.refresh());
@@ -452,7 +480,10 @@ fn fits_section(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) {
         let vp = t.last_canvas.unwrap();
         (
             t.target_camera(),
-            camera::cam_fit(camera::chat_fit_box(s.rect), vp),
+            camera::cam_fit(
+                camera::chat_fit_box(s.tiled.as_ref().and_then(|t| t.alone).unwrap_or(s.rect)),
+                vp,
+            ),
         )
     });
     let ((x, y), zoom) = want;

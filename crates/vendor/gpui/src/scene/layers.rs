@@ -52,21 +52,26 @@ pub(super) struct Runs {
 }
 
 impl Runs {
-    pub(super) fn of(drawn: &Primitives) -> Self {
-        fn runs<P: Placed>(list: &[P]) -> Vec<Run> {
-            let mut runs = Vec::new();
-            push_runs(list, &mut runs);
-            runs
-        }
-        Runs {
-            shadows: runs(&drawn.shadows),
-            quads: runs(&drawn.quads),
-            paths: runs(&drawn.paths),
-            underlines: runs(&drawn.underlines),
-            monochrome_sprites: runs(&drawn.monochrome_sprites),
-            polychrome_sprites: runs(&drawn.polychrome_sprites),
-            surfaces: runs(&drawn.surfaces),
-        }
+    /// The runs of `drawn`, in place of those before.
+    pub(super) fn read(&mut self, drawn: &Primitives) {
+        self.clear();
+        push_runs(&drawn.shadows, &mut self.shadows);
+        push_runs(&drawn.quads, &mut self.quads);
+        push_runs(&drawn.paths, &mut self.paths);
+        push_runs(&drawn.underlines, &mut self.underlines);
+        push_runs(&drawn.monochrome_sprites, &mut self.monochrome_sprites);
+        push_runs(&drawn.polychrome_sprites, &mut self.polychrome_sprites);
+        push_runs(&drawn.surfaces, &mut self.surfaces);
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.shadows.clear();
+        self.quads.clear();
+        self.paths.clear();
+        self.underlines.clear();
+        self.monochrome_sprites.clear();
+        self.polychrome_sprites.clear();
+        self.surfaces.clear();
     }
 }
 
@@ -117,8 +122,8 @@ impl Scene {
         clip: Bounds<ScaledPixels>,
         opacity: f32,
     ) -> Option<DrawOrder> {
-        let reach = scene.reach?;
-        let reach = reach + offset;
+        let reach = scene.reach? + offset;
+        let blurred = scene.blurred_reach? + offset;
         let visible = reach.intersect(&clip);
         if visible.is_empty() || opacity <= 0. {
             return None;
@@ -126,9 +131,9 @@ impl Scene {
         let order = self
             .primitive_bounds
             .insert_span(visible, scene.primitive_bounds.max_order());
-        self.reach = Some(self.reach.map_or(visible, |r| r.union(&visible)));
+        self.add_reach(visible, blurred.intersect(&clip));
         self.layers.push(SceneLayer {
-            clip: (!reach.is_contained_within(&clip)).then_some(clip),
+            clip: (!blurred.is_contained_within(&clip)).then_some(clip),
             scene,
             offset,
             opacity,
@@ -454,6 +459,33 @@ mod tests {
             height: ScaledPixels(500.),
         },
     };
+
+    /// A shadow is drawn beyond its bounds, so a layer may need its clip though all bounds in it
+    /// lie within that.
+    #[test]
+    fn the_blur_of_a_shadow_ends_at_the_clip() {
+        let mut scene = Scene::default();
+        scene.insert_primitive(Shadow {
+            order: 0,
+            blur_radius: px(10.),
+            bounds: rect(5., 100., 50., 50.),
+            corner_radii: Default::default(),
+            content_mask: ContentMask {
+                bounds: rect(-1000., -1000., 4000., 4000.),
+            },
+            color: hsla(0., 0., 0., 1.),
+        });
+        scene.finish_layer();
+        let scene = Rc::new(scene);
+        // At the edge, and in the middle, where nothing has to be cut.
+        for (offset, cut) in [(0., true), (200., false)] {
+            let mut around = Scene::default();
+            around.insert_layer(scene.clone(), point(px(offset), px(0.)), ALL, 1.);
+            around.finish();
+            let mask = around.drawn.shadows[0].content_mask.bounds;
+            assert_eq!(mask == ALL, cut, "{offset}: {mask:?}");
+        }
+    }
 
     fn at(q: &Quad) -> (f32, f32, u32) {
         (q.bounds.origin.x.0, q.bounds.origin.y.0, q.order)

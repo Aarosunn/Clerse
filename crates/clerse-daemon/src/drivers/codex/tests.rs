@@ -8,8 +8,10 @@ use super::translate::{
 };
 use super::wire::*;
 use crate::drivers::event::AskId;
+use crate::drivers::harm::{harmed, harms};
 use crate::drivers::rpc::message;
 use clerse_protocol::{EndReason, ToolKind};
+use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -783,7 +785,7 @@ fn a_calls_end_in_words() {
         (Failed, None, "no", "no", true),
         (Failed, None, "", "failed", true),
         (Declined, None, "", "declined", true),
-        (Stopped, None, "so far", "stopped\nso far", true),
+        (Stopped, None, "so far", "so far", true),
         (
             Background,
             None,
@@ -1294,6 +1296,49 @@ fn a_request_that_cannot_be_read_still_has_its_id() {
     let cut = &line(r#""id":7,"#)[..60];
     assert_eq!(unread_request(cut.as_bytes()), Some(seven()));
     assert_eq!(unread_request(br#"{"id":7,"result":{"x":"#), None);
+}
+
+#[test]
+fn half_a_line_costs_not_the_line_that_follows_it() {
+    let whole = r#"{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u"}}}"#;
+    let glued = |half: &str| parse_line(format!("{half}{whole}").as_bytes());
+    let half = r#"{"method":"item/completed","params":{"item":{"text":"a {\"b"#;
+    assert_eq!(glued(half), parse_line(whole.as_bytes()));
+    // An answer to us is not left waiting.
+    let reply = Incoming::UnreadReply(RequestId::Number(3));
+    assert_eq!(glued(r#"{"id":3,"result":{"#), reply);
+}
+
+proptest! {
+    /// Whatever happens to the lines of a turn before its end: nothing panics, and the turn ends.
+    #[test]
+    fn a_damaged_turn_still_ends(
+        name in proptest::sample::select(&["approvals-edit", "interrupt-steer", "subagent-question"]),
+        harms in harms(),
+    ) {
+        let mut lines = received(name);
+        let end = lines.iter().position(|m| m["method"] == "turn/completed").unwrap();
+        lines.truncate(end + 1);
+        let end = lines.pop().unwrap();
+        let root = end["params"]["threadId"].as_str().unwrap();
+        let mut translator = Translator::new(root);
+        let (mut router, mut out) = (Router::default(), VecDeque::new());
+        translator.sent(true);
+        let lines = harmed(lines.iter().map(Value::to_string).collect(), &harms);
+        // A start that names another turn is no damage: the end of this one says nothing about that.
+        let id = |m: &Value| m["params"]["turn"]["id"].as_str().map(str::to_owned);
+        let other = lines.iter().filter_map(|l| serde_json::from_str::<Value>(l).ok()).any(|m| {
+            m["method"] == "turn/started" && id(&m).is_some_and(|now| Some(now) != id(&end))
+        });
+        prop_assume!(!other);
+        for line in lines.into_iter().chain([end.to_string()]) {
+            if let Some(routed) = router.route(parse_line(line.as_bytes())) {
+                translator.push(routed, &mut out);
+            }
+        }
+        let ends = |e: &Event| matches!(e, Event::TurnEnd { .. });
+        prop_assert!(out.iter().any(ends));
+    }
 }
 
 /// Without it the chat would go on "working".
@@ -1809,4 +1854,27 @@ fn recordings_name_nobody() {
             );
         }
     }
+}
+
+/// The end of a long output says how the command went; a file's lines are kept from the first on.
+#[test]
+fn a_command_keeps_the_end_of_a_long_output_and_a_read_its_start() {
+    let long = format!("FIRST\n{}LAST", "line\n".repeat(2000));
+    let kept = |actions: Value| {
+        let item = json!({ "type": "commandExecution", "id": "c", "command": "x", "status": "completed",
+            "exitCode": 0, "commandActions": actions, "aggregatedOutput": long });
+        let over = [("item/completed", json!({ "turnId": "x", "item": item }))];
+        let events = feed(&mut Translator::new("t"), &over);
+        let end = events.into_iter().find_map(|e| match e {
+            Event::ToolEnd(end) => Some(end.output),
+            _ => None,
+        });
+        end.unwrap()
+    };
+    let ran = kept(json!([]));
+    let read = kept(json!([{ "type": "read", "command": "cat a", "name": "a", "path": "/a" }]));
+    assert!(ran.len() <= 4096 && read.len() <= 4096);
+    assert!(ran.starts_with("FIRST\n") && ran.ends_with("LAST"), "{ran}");
+    assert_eq!(ran.matches("\n[truncated by clerse]\n").count(), 1);
+    assert!(read.starts_with("FIRST\n") && read.ends_with("\n[truncated by clerse]"));
 }

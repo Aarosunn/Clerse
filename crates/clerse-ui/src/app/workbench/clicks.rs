@@ -4,6 +4,7 @@ use crate::state::side_windows::{SideKey, SideKind};
 use clerse_theme::motion::FLASH_TOOL_MS;
 
 use super::*;
+use crate::chat::queue::Message;
 
 impl Workbench {
     /// Rail buttons. Add opens the drawer, `?` the keys sheet, the logo and Clerse the Hub;
@@ -211,25 +212,33 @@ impl Workbench {
         let text = self.input.read(cx).text().to_string();
         let from = self.composer_win.filter(|&w| w != EMPTY_WIN);
         self.composer_win = to;
-        let Some(from) = from else {
-            if text.is_empty()
-                && let Some(d) = to.and_then(|w| self.drafts.remove(&w))
-            {
-                self.input.update(cx, |i, cx| {
-                    i.fill(d);
-                    cx.notify();
-                });
+        let mut files = (self.live_mut())
+            .map(|l| std::mem::take(&mut l.model.attachments))
+            .unwrap_or_default();
+        let restored = if let Some(from) = from {
+            if text.is_empty() && files.is_empty() {
+                self.drafts.remove(&from);
+            } else {
+                let files = std::mem::take(&mut files);
+                self.drafts.insert(from, Message { text, files });
             }
-            return;
-        };
-        if text.is_empty() {
-            self.drafts.remove(&from);
+            to.and_then(|w| self.drafts.remove(&w)).unwrap_or_default()
         } else {
-            self.drafts.insert(from, text);
+            let draft = (to.filter(|_| text.is_empty())).and_then(|w| self.drafts.remove(&w));
+            let Some(mut draft) = draft else {
+                if let Some(l) = self.live_mut() {
+                    l.model.attachments = files;
+                }
+                return;
+            };
+            draft.files.append(&mut files);
+            draft
+        };
+        if let Some(l) = self.live_mut() {
+            l.model.attachments = restored.files;
         }
-        let restored = to.and_then(|w| self.drafts.remove(&w)).unwrap_or_default();
         self.input.update(cx, |i, cx| {
-            i.fill(restored);
+            i.fill(restored.text);
             cx.notify();
         });
     }
@@ -518,6 +527,7 @@ impl Workbench {
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
             WinEvent::AskMore(id, i) => self.show_all_of_ask(id, i, cx),
             WinEvent::Answer(id, i, k) => self.click_answer(id, i, k, window, cx),
+            WinEvent::Folder(id, choice) => self.click_folder(id, choice, window, cx),
             WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
             WinEvent::Edit(id, i) => self.start_msg_edit(id, i, window, cx),
             WinEvent::Retry(id, i) => self.retry_message(id, i, cx),
@@ -788,6 +798,40 @@ impl Workbench {
             w.update(cx, |t, _| t.follow_tail = false);
         }
         cx.notify();
+    }
+
+    /// A click on the card about the folder's own settings. The text box keeps the keyboard.
+    fn click_folder(
+        &mut self,
+        win: WinId,
+        choice: Option<clerse_protocol::FolderChoice>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(choice) = choice else {
+            self.folder_not_now(win, window, cx);
+            return;
+        };
+        self.with_live(window, cx, |l| {
+            let calls = l.model.answer_folder(choice, l.now_ms());
+            l.send_all(calls);
+        });
+    }
+
+    /// "Not now" on the card in window `win`: what waits there goes back to its text box. False
+    /// when nothing does.
+    pub(crate) fn folder_not_now(
+        &mut self,
+        win: WinId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mut any = false;
+        self.with_live(window, cx, |l| {
+            let wins = &l.win_of_node;
+            any = (l.model).folder_not_now(|n| wins.get(&n) == Some(&win));
+        });
+        any
     }
 
     /// A click on answer `k` of the question the reply at (`win`, `item`) left. The message goes

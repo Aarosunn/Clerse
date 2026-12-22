@@ -5,7 +5,7 @@
 //! - [`glide`]: a value of an element that is rebuilt every frame follows its target (a CSS
 //!   `transition`): retargeted half way, it goes on from where it is.
 //! - [`Tween`]: the same for state you keep yourself; positions, sizes, opacity, colours.
-//! - [`pulse`]: for as long as the element is drawn. [`drain`], [`linger`]: a clock, a turn's time.
+//! - [`pulse_live`]: for as long as the element is drawn. [`drain`], [`linger`]: a clock, a turn's time.
 //!
 //! Reduced motion (`CLERSE_NO_MOTION=1`, or the desktop's setting) is handled here: each of
 //! these then gives the end state and asks for no frames. Code with a clock of its own asks
@@ -13,7 +13,7 @@
 //!
 //! Rules: motion never blocks input (keys act on the target state at once), and it lives in the
 //! views, never in the model (an animation must not force a re-derive per frame). Nothing is
-//! redrawn at rest, except under a [`pulse`].
+//! redrawn at rest, except under a [`pulse_live`].
 //!
 //! Which v0.2.0 row uses what (besides the shared ones at the top of the table):
 //!
@@ -42,7 +42,7 @@ mod tween;
 
 pub use curves::*;
 pub use old::*;
-pub use reduced::{desktop_asks, disabled, dur, follow_desktop};
+pub use reduced::{desktop_asks, disabled, dur, follow_desktop, force_on};
 pub use table::*;
 pub use tween::{Mix, Tween};
 
@@ -191,7 +191,6 @@ pub struct ClearSchedule {
     pub item_delays_ms: Vec<u64>,
     pub fade_ms: u64,
     pub lines_ms: u64,
-    pub composer_ms: u64,
 }
 
 impl ClearSchedule {
@@ -201,7 +200,6 @@ impl ClearSchedule {
                 item_delays_ms: vec![0; item_count],
                 fade_ms: 0,
                 lines_ms: 0,
-                composer_ms: 0,
             };
         }
         let item_delays_ms = (0..item_count)
@@ -211,7 +209,6 @@ impl ClearSchedule {
             item_delays_ms,
             fade_ms: CLEAR_OUT.ms,
             lines_ms: CLEAR_LINE.ms,
-            composer_ms: CLEAR_COMPOSER.ms,
         }
     }
 
@@ -371,28 +368,10 @@ pub fn linger<E: IntoElement + 'static>(
     })
 }
 
-/// Repeat `f(element, phase)` for as long as the element is drawn: the phase runs 0..1 every
-/// round of `m`, linearly (shape it in `f`: the motion's own curve, or [`breath`]). Keyed by
-/// `id`. With motion off the element is drawn at phase 0, which must be its rest state.
-///
-/// While one of these is on screen the view it is in, and those around it, are rendered every
-/// frame: for a state that can last, use [`pulse_live`].
-pub fn pulse<E: IntoElement + 'static>(
-    el: E,
-    id: impl Into<ElementId>,
-    m: Motion,
-    f: impl Fn(E, f32) -> E + 'static,
-) -> AnyElement {
-    if disabled() {
-        return f(el, 0.).into_any_element();
-    }
-    el.with_animation(id, Animation::new(Duration::from_millis(m.ms)).repeat(), f)
-        .into_any_element()
-}
-
-/// A [`pulse`] of something that needs no layout: `paint(bounds, phase)` in every frame, without
-/// rendering the view it is in. For a state that can last: a running turn or tool. All that
-/// repeat the same `m` are in step. With motion off it is painted once, at phase 0.
+/// Repeat `paint(bounds, phase)` in every frame for as long as this is drawn, without rendering the
+/// view it is in: a running turn or tool. The phase runs 0..1 every round of `m`, linearly (shape
+/// it in `paint`: the motion's own curve, or [`breath`]). All that repeat the same `m` are in step.
+/// With motion off it is painted once, at phase 0, which must be its rest state.
 pub fn pulse_live(
     m: Motion,
     paint: impl Fn(Bounds<Pixels>, f32, &mut Window, &mut App) + 'static,

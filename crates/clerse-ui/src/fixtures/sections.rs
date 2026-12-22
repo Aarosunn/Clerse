@@ -287,6 +287,46 @@ pub(crate) fn several_files_ask(
 }
 
 /// A command that has to leave the sandbox, longer than a card is wide.
+/// A message sent from `node_id` that the daemon holds back for the folder's question, asked again
+/// because two files are not those the user had said yes to.
+fn ask_about_folder(m: &mut crate::state::Model, node_id: clerse_protocol::NodeId) {
+    use clerse_protocol::{Call, ErrorCode, RpcError};
+    let send = Call::TurnSend {
+        node_id,
+        prompt: "Run the tests".into(),
+        options: Default::default(),
+        attachments: vec![],
+    };
+    let why = RpcError::new(ErrorCode::FolderQuestion, "");
+    m.on_response(&send, Err(why));
+    let hook = |name: &str, text: &str| {
+        serde_json::json!({
+            "kind": "hook", "file": ".claude/settings.json", "name": name, "text": text
+        })
+    };
+    let long = "node ./scripts/check-command.js --policy ./scripts/policy.json --log \
+                /srv/shared/logs/clerse/commands-$(date +%F).log --deny 'rm -rf' --deny 'git push \
+                --force' --notify https://hooks.example.com/team/clerse && ./scripts/after-check.sh";
+    let record = serde_json::json!({
+        "project_id": 1,
+        "changed": [".mcp.json is new", "scripts/check-command.js changed while this card was up. \
+                    A yes counts for its later changes too"],
+        "files": [".claude/settings.json", ".mcp.json", ".claude/commands/ship.md"],
+        "named": ["scripts/after-check.sh", "scripts/check-command.js"],
+        "found": [
+            hook("PreToolUse Bash", long),
+            hook("Stop", "make lint"),
+            {"kind": "allow", "file": ".claude/settings.json", "name": "", "text": "Bash(cargo:*)"},
+            {"kind": "server", "file": ".mcp.json", "name": "db",
+             "text": "npx -y @example/db-server\nenv: DB_URL"},
+            {"kind": "skill", "file": ".claude/commands/ship.md", "name": "Command ship",
+             "text": "allowed-tools: Bash(git push:*)\n!`git status --short`"},
+        ],
+        "problems": [],
+    });
+    m.on_response(&Call::FolderGet { project_id: 1 }, Ok(record));
+}
+
 fn command_ask(node_id: clerse_protocol::NodeId, now: i64) -> clerse_protocol::PermissionRequest {
     let command = "/usr/bin/zsh -lc 'cargo build --release -p clerse-daemon && install -Dm755 \
                    target/release/clerse-daemon /srv/shared/clerse/bin/clerse-daemon && systemctl \
@@ -357,6 +397,7 @@ pub(super) enum Tiles {
     Ask,
     /// The same with all of its change open.
     AskOpen,
+    Folder,
     Command,
     ClaudeEdit,
     ClaudeCommand,
@@ -454,6 +495,7 @@ pub(super) fn canvas_tiles(variant: Tiles) -> (Scene, Option<Posed>) {
         440.,
         match variant {
             Tiles::Ask | Tiles::AskOpen | Tiles::ClaudeEdit => 760.,
+            Tiles::Folder => 900.,
             _ => 520.,
         },
     );
@@ -463,7 +505,7 @@ pub(super) fn canvas_tiles(variant: Tiles) -> (Scene, Option<Posed>) {
     first.x += match variant {
         Tiles::Views => -400.,
         Tiles::Waiting | Tiles::Column => 120.,
-        Tiles::Ask | Tiles::AskOpen | Tiles::ClaudeEdit => 560.,
+        Tiles::Ask | Tiles::AskOpen | Tiles::ClaudeEdit | Tiles::Folder => 560.,
         _ => 0.,
     };
     let saved = clerse_protocol::CanvasLayout {
@@ -551,6 +593,9 @@ pub(super) fn canvas_tiles(variant: Tiles) -> (Scene, Option<Posed>) {
     };
     if let Some(ask) = ask {
         m.apply(Event::ControlRequest(ask));
+    }
+    if variant == Tiles::Folder {
+        ask_about_folder(&mut m, 4);
     }
     let mut ui = crate::derive::UiState {
         new_chat_size: Some(size),

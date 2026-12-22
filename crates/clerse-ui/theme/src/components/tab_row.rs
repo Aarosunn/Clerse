@@ -80,6 +80,8 @@ pub struct TabRow {
     tabs: Vec<RowTab>,
     field: Option<AnyElement>,
     place: Option<TabRowPlace>,
+    /// What stays free at the end, whatever the tabs need.
+    free: f32,
     all: EveryTab,
 }
 
@@ -177,6 +179,7 @@ pub fn tab_row(
         tabs,
         field: None,
         place: None,
+        free: 0.,
         all: EveryTab {
             name,
             close_tip,
@@ -198,6 +201,12 @@ impl TabRow {
     /// another tab shows.
     pub fn place(mut self, place: TabRowPlace) -> Self {
         self.place = Some(place);
+        self
+    }
+    /// The row keeps a free end, to hold the whole place by where a tab holds only itself
+    /// (`.vptab.stk { padding: 0 22px 0 0 }`; an agents' row has none).
+    pub fn free_end(mut self) -> Self {
+        self.free = STACK_ROW_FREE;
         self
     }
     /// A tab can be dragged: `f` starts the drag at the press, with the tab's id, the pointer and
@@ -399,6 +408,10 @@ fn row_tab(
     let bare = field.is_none();
     let text = field.unwrap_or_else(|| {
         row_label(TYPE_STACK_TAB, ink, t.label.clone())
+            // A set height: without one taffy lays the text out as wide as it likes each time it
+            // measures this box, and keeps that when the box itself was laid out before. The
+            // text was then cut hard by the box instead of ending in "\u{2026}".
+            .h(u((TYPE_STACK_TAB * 1.25).ceil()))
             .font_weight(if shown { WEIGHT_BOLD } else { WEIGHT_SEMIBOLD })
             .when(!shown && !hot, |d| {
                 d.group_hover(group.clone(), |s| s.text_color(color(STACK_TAB_HOVER_TEXT)))
@@ -567,7 +580,8 @@ impl RenderOnce for TabRow {
         if moves {
             window.request_animation_frame();
         }
-        let (free, scrolls) = (all.on, handle.clone());
+        let (end, scrolls) = (self.free, handle.clone());
+        let free = all.on;
         div()
             .on_children_prepainted(move |_, window, _| {
                 let follows = at.is_some_and(|at| place.0.borrow_mut().follow(shown, at, moves));
@@ -579,7 +593,7 @@ impl RenderOnce for TabRow {
             .debug_selector(move || format!("{name}-row"))
             .w_full()
             .h(u(TILE_TAB))
-            .pr(u(STACK_ROW_FREE))
+            .pr(u(end))
             .flex()
             .items_end()
             .gap(u(ROW_GAP))

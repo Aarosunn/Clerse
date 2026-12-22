@@ -31,6 +31,7 @@ pub(crate) fn start_text(app: &App, node: &mut Node) {
 }
 
 pub(crate) fn push_text(app: &App, node: &mut Node, t: String) {
+    let offset = u32::try_from(node.content.text.len()).ok();
     node.content.text.push_str(&t);
     // Not saved per delta (backend item 11): the store keeps the text in memory for reads and
     // the row is written at block end, on tools and when the reply ends.
@@ -40,6 +41,7 @@ pub(crate) fn push_text(app: &App, node: &mut Node, t: String) {
         Event::AssistantDelta {
             node_id: node.id,
             text: t,
+            offset,
         },
     );
 }
@@ -58,6 +60,7 @@ pub(crate) fn push_thinking(app: &App, node: &mut Node, t: String) {
     }
     let index = c.thinking.len() - 1;
     let open = &mut c.thinking[index];
+    let offset = u32::try_from(open.text.len()).ok();
     open.text.push_str(&t);
     let started_at = new.then_some(open.started_at);
     app.store.append_live_thinking(node.id, index, &t, open);
@@ -67,6 +70,7 @@ pub(crate) fn push_thinking(app: &App, node: &mut Node, t: String) {
             node_id: node.id,
             index: u32::try_from(index).unwrap_or(u32::MAX),
             text: t,
+            offset,
             started_at,
         },
     );
@@ -120,6 +124,7 @@ pub(crate) fn end_tool(app: &App, node: &mut Node, tool: ToolEnd) {
         finished_at = Some(now.max(t.started_at.unwrap_or(now)));
         t.result = Some(tool.output.clone());
         t.is_error = tool.is_error;
+        t.stopped = tool.stopped;
         t.files = tool.files.clone();
         t.finished_at = finished_at;
     }
@@ -131,6 +136,7 @@ pub(crate) fn end_tool(app: &App, node: &mut Node, tool: ToolEnd) {
             tool_use_id: tool.id,
             content: tool.output,
             is_error: tool.is_error,
+            stopped: tool.stopped,
             finished_at,
             files: tool.files,
         },
@@ -172,16 +178,33 @@ fn set_answer(node: &mut Node, u: &PermUpdate) -> bool {
     true
 }
 
-/// The same for the reply `node_id`, whose turn is over: nobody holds it any more.
+/// The same for the reply `node_id`, whose turn is over.
 pub(crate) fn answer_late(app: &App, node_id: NodeId, u: &PermUpdate) {
-    let mut found = false;
+    change_late(app, node_id, |node| set_answer(node, u));
+}
+
+/// Changes the reply `node_id`, whose turn is over: nobody holds it any more. `change` says whether it
+/// did.
+pub(crate) fn change_late(app: &App, node_id: NodeId, change: impl FnOnce(&mut Node) -> bool) {
+    let mut changed = false;
     let patched = app.store.patch_node(node_id, |node| {
-        found = set_answer(node, u);
+        changed = change(node);
         Ok::<(), RpcError>(())
     });
     match patched {
-        Ok(Some(Ok(node))) if found => app.emit(node.project_id, Event::NodeUpdated { node }),
+        Ok(Some(Ok(node))) if changed => tell_late(app, node),
         Ok(_) => {}
         Err(e) => eprintln!("clerse-daemon: could not save node {node_id}: {e}"),
+    }
+}
+
+/// Tells the clients of `node`, which no turn holds any more: `node.delete` did not wait for this. Not
+/// if it is in a deleted branch: an update would bring it back in the clients.
+pub(crate) fn tell_late(app: &App, node: Node) {
+    let _order = app.clear_changes(); // a delete is before this, or after it
+    match app.store.is_hidden(node.id) {
+        Ok(false) => app.emit(node.project_id, Event::NodeUpdated { node }),
+        Ok(true) => {}
+        Err(e) => eprintln!("clerse-daemon: could not read node {}: {e}", node.id),
     }
 }

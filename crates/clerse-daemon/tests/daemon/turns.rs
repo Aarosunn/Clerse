@@ -30,7 +30,9 @@ async fn turn_streams_deltas_and_persists_done_node() {
     let (mut ev_started, mut ev_finished) = (None, None);
     loop {
         match c.wait_event(|_| true).await {
-            Event::AssistantDelta { node_id, text: t } if node_id == aid => text.push_str(&t),
+            Event::AssistantDelta {
+                node_id, text: t, ..
+            } if node_id == aid => text.push_str(&t),
             Event::ToolUse {
                 name, started_at, ..
             } => {
@@ -614,17 +616,29 @@ async fn a_cli_that_never_answers_neither_blocks_the_next_turn_nor_hangs() {
 }
 
 #[tokio::test]
-async fn a_failed_turn_asks_nothing() {
-    let env = Env::synthetic(&[
-        init_line(),
-        json!({"type":"result","is_error":true,"result":"x","session_id":"s"}).to_string(),
-    ])
-    .await;
-    let mut c = env.client().await;
-    let (_, root) = c.setup(&env.proj()).await;
-    c.turn(root, "go").await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(!env.log().contains("get_context_usage"), "{}", env.log());
+async fn a_stopped_and_a_failed_turn_store_their_context_too() {
+    let failed = json!({"type":"result","is_error":true,"result":"x","session_id":"s"});
+    for (last, stop) in [(failed.to_string(), false), (delta_line("half"), true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = dir.path().join("fixture.ndjson");
+        std::fs::write(&fixture, [init_line(), text_start_line(), last].join("\n")).unwrap();
+        let extra = format!("FAKE_CLAUDE_HOLD=1 FAKE_CLAUDE_CONTEXT='{CONTEXT_SAMPLE}'");
+        let env = Env::build(dir, fixture.to_str().unwrap(), &extra).await;
+        let mut c = env.client().await;
+        let (_, root) = c.setup(&env.proj()).await;
+        let sent = json!({"node_id": root, "prompt": "go"});
+        let started = c.call("turn.send", sent).await;
+        let id = started["assistant_node"]["id"].as_i64().unwrap();
+        if stop {
+            c.wait_event(|e| matches!(e, Event::AssistantDelta { .. }))
+                .await;
+            c.call("turn.cancel", json!({"node_id": id})).await;
+        }
+        let told = |e: &Event| matches!(e, Event::ContextUsage { node_id, .. } if *node_id == id);
+        c.wait_event(told).await;
+        let now = c.call("context.usage", json!({"node_id": id})).await;
+        assert_eq!(now["total_tokens"], 19_538, "{stop}");
+    }
 }
 
 #[tokio::test]
@@ -667,7 +681,7 @@ async fn a_missing_resume_session_reruns_once_with_the_history_as_text() {
 #[tokio::test]
 async fn a_missing_resume_message_uuid_reruns_once_with_the_history_as_text() {
     // `gone_uuid.ndjson`: NOT recorded. `gone` with the text the 2.1.332 binary prints for a
-    // `--resume-session-at` uuid that is not in the session (taken from its strings, review-7 #1).
+    // `--resume-session-at` uuid that is not in the session (taken from its strings).
     let env = Env::with_resumed("allow", "gone_uuid").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -1011,7 +1025,7 @@ async fn the_concurrent_turn_cap_is_a_setting_defaulting_to_two() {
 
 /// A chat whose first turn is done, and an empty branch made at its reply. Every turn waits for
 /// an answer to its permission request (`deny`): it runs until it gets one. (project, reply, branch)
-async fn chat_and_branch(env: &Env, c: &mut Client) -> (i64, i64, i64) {
+pub async fn chat_and_branch(env: &Env, c: &mut Client) -> (i64, i64, i64) {
     let (pid, root) = c.setup(&env.proj()).await;
     let started = c.start(root, "one").await.unwrap();
     let a1 = started["assistant_node"]["id"].as_i64().unwrap();
@@ -1029,7 +1043,7 @@ async fn deny_next(c: &mut Client, aid: i64) {
 }
 
 /// The permission requests of the running replies `aids`, in whichever order they come.
-async fn asks<const N: usize>(c: &mut Client, aids: [i64; N]) -> [String; N] {
+pub async fn asks<const N: usize>(c: &mut Client, aids: [i64; N]) -> [String; N] {
     let mut ids = [const { String::new() }; N];
     while ids.iter().any(String::is_empty) {
         let r = c.control_request().await;
@@ -1061,14 +1075,15 @@ async fn a_chat_and_its_branch_stream_at_once() {
     for running in [main, branch] {
         assert_eq!(c.start(running, "more").await.unwrap_err().0, "busy");
     }
+    let [of_main, of_branch] = asks(&mut c, [main, branch]).await;
     // The branch left the session at the reply it was made at, not in the middle of the turn that
-    // the chat runs in it (ADR 0008).
+    // the chat runs in it (ADR 0008). Read once both have asked: before that the
+    // second process may not have written down how it was started.
     assert!(
         env.argv(1).contains("--resume-session-at"),
         "{}",
         env.argv(1)
     );
-    let [of_main, of_branch] = asks(&mut c, [main, branch]).await;
     deny(&mut c, &of_main, main).await;
     deny(&mut c, &of_branch, branch).await;
 }
@@ -1232,11 +1247,12 @@ async fn text_deltas_stream_to_clients_but_are_saved_per_block_not_per_delta() {
     let aid = started["assistant_node"]["id"].as_i64().unwrap();
     let streamed = std::cell::RefCell::new((0usize, String::new()));
     c.wait_event(|e| {
-        if let Event::AssistantDelta { node_id, text } = e
+        if let Event::AssistantDelta { node_id, text, offset } = e
             && *node_id == aid
         {
             let mut s = streamed.borrow_mut();
             s.0 += 1;
+            assert_eq!(*offset, u32::try_from(s.1.len()).ok(), "the text before it");
             s.1.push_str(text);
         }
         matches!(e, Event::NodeUpdated { node } if node.id == aid && node.status == NodeStatus::Done)
@@ -1328,12 +1344,13 @@ async fn thinking_streams_in_its_place_and_survives_a_restart() {
         if let Event::ThinkingDelta {
             index,
             text,
+            offset,
             started_at,
             ..
         } = e
         {
             seen.borrow_mut()
-                .push((*index, text.clone(), started_at.is_some()));
+                .push((*index, text.clone(), *offset, started_at.is_some()));
         }
         matches!(e, Event::ControlRequest(_))
     })
@@ -1341,9 +1358,9 @@ async fn thinking_streams_in_its_place_and_survives_a_restart() {
     assert_eq!(
         seen.into_inner(),
         [
-            (0, "Let me".to_owned(), true),
-            (0, " see.".to_owned(), false),
-            (1, "And".to_owned(), true),
+            (0, "Let me".to_owned(), Some(0), true),
+            (0, " see.".to_owned(), Some(6), false),
+            (1, "And".to_owned(), Some(0), true),
         ],
         "the whole block repeats nothing"
     );

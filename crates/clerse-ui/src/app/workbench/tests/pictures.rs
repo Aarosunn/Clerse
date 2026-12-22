@@ -169,3 +169,126 @@ fn a_lost_picture_is_asked_for_again_a_refused_one_is_not(cx: &mut TestAppContex
         "its name stays"
     );
 }
+
+/// The canvas with an image View, and that View's window and picture as gpui knows it.
+fn open_image_view(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Workbench>,
+    &mut VisualTestContext,
+    WinId,
+    std::sync::Arc<gpui::Image>,
+) {
+    let scene = fixtures::load("canvas-image").unwrap();
+    let (id, bytes) = (scene.windows.iter())
+        .find_map(|w| match &w.body {
+            Body::Image { bytes, .. } => Some((w.id, bytes.0.to_vec())),
+            _ => None,
+        })
+        .unwrap();
+    let (wb, cx) = open(scene, cx);
+    draw(cx);
+    draw(cx);
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes);
+    (wb, cx, id, std::sync::Arc::new(image))
+}
+
+fn decoded(
+    image: &std::sync::Arc<gpui::Image>,
+    cx: &mut VisualTestContext,
+) -> std::sync::Weak<gpui::RenderImage> {
+    let picture = cx.update(|w, cx| image.clone().get_render_image(w, cx));
+    std::sync::Arc::downgrade(&picture.expect("decoded when it was drawn"))
+}
+
+/// Shows other windows, and lets the time pass for which a picture without one stays.
+fn with_windows(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    then: std::time::Duration,
+    change: impl FnOnce(&mut Vec<Win>),
+) {
+    wb.update(cx, |t, cx| {
+        change(&mut t.scene.windows);
+        t.sync(cx);
+        cx.notify();
+    });
+    draw(cx);
+    draw(cx);
+    cx.executor().advance_clock(then);
+    draw(cx);
+}
+
+const LONG: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Decoded it is megabytes, in memory and on the GPU: with its View it goes, and not before the
+/// last View of the same picture.
+#[gpui::test]
+fn the_picture_of_an_image_view_goes_with_the_last_window_that_shows_it(cx: &mut TestAppContext) {
+    let (wb, cx, id, image) = open_image_view(cx);
+    let picture = decoded(&image, cx);
+    let twin = id + 1000;
+    with_windows(&wb, cx, LONG, |all| {
+        let mut second = all.iter().find(|w| w.id == id).unwrap().clone();
+        second.id = twin;
+        all.push(second);
+    });
+    with_windows(&wb, cx, LONG, |all| all.retain(|w| w.id != id));
+    assert!(picture.upgrade().is_some(), "the other still shows it");
+    with_windows(&wb, cx, LONG, |all| all.retain(|w| w.id != twin));
+    assert!(picture.upgrade().is_none(), "nothing holds the picture");
+}
+
+/// A View that is minimised and comes back, or goes on in another window, has its picture at once.
+#[gpui::test]
+fn the_picture_of_a_view_that_comes_back_is_still_there(cx: &mut TestAppContext) {
+    let (wb, cx, id, image) = open_image_view(cx);
+    let picture = decoded(&image, cx);
+    let mut view = None;
+    let at_once = std::time::Duration::ZERO;
+    with_windows(&wb, cx, at_once, |all| {
+        view = all.iter().position(|w| w.id == id).map(|i| all.remove(i));
+    });
+    with_windows(&wb, cx, LONG, |all| all.extend(view.take()));
+    assert!(picture.upgrade().is_some(), "not decoded again");
+}
+
+/// "Replace image": the old picture goes, the new one stays.
+#[gpui::test]
+fn a_replaced_picture_goes(cx: &mut TestAppContext) {
+    let (wb, cx, id, image) = open_image_view(cx);
+    let picture = decoded(&image, cx);
+    use base64::Engine;
+    let new = base64::engine::general_purpose::STANDARD
+        .decode(fixtures::picture(40, 20))
+        .unwrap();
+    let bytes: std::sync::Arc<[u8]> = new.clone().into();
+    with_windows(&wb, cx, LONG, |all| {
+        let view = all.iter_mut().find(|w| w.id == id).unwrap();
+        view.body = Body::Image {
+            name: "new.png".into(),
+            media_type: "image/png".into(),
+            bytes: bytes.into(),
+        };
+    });
+    assert!(picture.upgrade().is_none(), "nothing holds the old picture");
+    let new = std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, new));
+    assert!(decoded(&new, cx).upgrade().is_some());
+}
+
+/// A file dragged over a chat that leaves the app (Esc, or a fast pointer) takes the "drop here"
+/// with it, though nothing else moves.
+#[gpui::test]
+fn drop_here_goes_when_the_file_leaves_the_app(cx: &mut TestAppContext) {
+    let (_wb, cx) = open_live(cx);
+    draw(cx);
+    let position = cx.debug_bounds("win-1").unwrap().center();
+    let paths = gpui::ExternalPaths(vec!["/w/a.txt".into()].into());
+    cx.simulate_event(gpui::FileDropEvent::Entered { position, paths });
+    cx.simulate_event(gpui::FileDropEvent::Pending { position });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("chat-drop-overlay").is_some());
+    cx.simulate_event(gpui::FileDropEvent::Exited);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("chat-drop-overlay").is_none());
+}

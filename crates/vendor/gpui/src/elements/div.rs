@@ -1367,11 +1367,13 @@ impl Element for Div {
         } else if let Some(scroll_handle) = self.interactivity.tracked_scroll_handle.as_ref() {
             let mut state = scroll_handle.0.borrow_mut();
             state.child_bounds = Vec::with_capacity(request_layout.child_layout_ids.len());
+            state.child_heights.clear();
             for child_layout_id in &request_layout.child_layout_ids {
                 let child_bounds = window.layout_bounds(*child_layout_id);
                 child_min = child_min.min(&child_bounds.origin);
                 child_max = child_max.max(&child_bounds.bottom_right());
                 state.child_bounds.push(child_bounds);
+                (state.child_heights).push(window.exact_layout_room(*child_layout_id));
             }
             (child_max - child_min).into()
         } else {
@@ -1404,7 +1406,11 @@ impl Element for Div {
                     return hitbox;
                 }
 
-                window.with_element_offset(scroll_offset, |window| {
+                // By whole device pixels: between two, edges are soft, and what snaps to pixels by
+                // itself (text, kept layers) moves against what does not.
+                let scale = window.scale_factor();
+                let scrolled = scroll_offset.map(|v| (v * scale).round() / scale);
+                window.with_element_offset(scrolled, |window| {
                     for child in &mut self.children {
                         child.prepaint(window, cx);
                     }
@@ -3074,6 +3080,7 @@ struct ScrollHandleState {
     bounds: Bounds<Pixels>,
     max_offset: Size<Pixels>,
     child_bounds: Vec<Bounds<Pixels>>,
+    child_heights: Vec<Pixels>,
     scroll_to_bottom: bool,
     overflow: Point<Overflow>,
     active_item: Option<ScrollActiveItem>,
@@ -3161,6 +3168,12 @@ impl ScrollHandle {
     /// Return the bounds into which this child is painted
     pub fn bounds(&self) -> Bounds<Pixels> {
         self.0.borrow().bounds
+    }
+
+    /// How tall a specific child is, with its margins, before it is rounded to device pixels: a blank
+    /// of this height in its place leaves those below it where they are, to the fraction.
+    pub fn exact_height_of_item(&self, ix: usize) -> Option<Pixels> {
+        self.0.borrow().child_heights.get(ix).copied()
     }
 
     /// Get the bounds for a specific child.

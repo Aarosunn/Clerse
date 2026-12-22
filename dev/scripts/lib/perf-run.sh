@@ -31,6 +31,7 @@ unset CLERSE_NO_MOTION || true
 daemon_pid=
 sway_pid=
 
+source "$root/dev/scripts/lib/sway.sh"
 cleanup() {
   if [ -n "${sway_pid:-}" ]; then
     kill "$sway_pid" 2>/dev/null || true
@@ -41,16 +42,11 @@ cleanup() {
     wait "$daemon_pid" 2>/dev/null || true
   fi
   # Stop any daemon spawned by the UI on our private socket.
-  for pid in $(pgrep -u "$(id -u)" -x clerse-daemon || true); do
-    if { tr '\0' '\n' <"/proc/$pid/environ"; } 2>/dev/null | grep -qx "CLERSE_SOCKET=$work/clerse.sock"; then
-      kill "$pid" 2>/dev/null || true
-    fi
-  done
+  stop_daemon_at "$work/clerse.sock"
   rm -rf "$work"
 }
 trap cleanup EXIT
 
-source "$root/dev/scripts/lib/sway.sh"
 sway_start "$work" 1600 1000 1 perf-run || exit 1
 
 # shellcheck source=dev/scripts/lib/drive.sh
@@ -119,7 +115,7 @@ t0=$(date +%s.%N)
 case "$scenario" in
   idle)
     start_daemon
-    launch_ui ""
+    launch_ui --home
     sleep 0.5
     keys -k space
     sleep 0.8
@@ -155,7 +151,7 @@ case "$scenario" in
     export FAKE_CLAUDE_FIXTURE="$work/stream.ndjson"
     export FAKE_CLAUDE_DELAY_MS=10
     start_daemon
-    launch_ui ""
+    launch_ui --home
     sleep 0.5
     keys -k space
     sleep 0.8
@@ -192,7 +188,7 @@ case "$scenario" in
       done
     done
     q canvas.set '{"project_id":1,"layout":{"windows":[],"camera":{"x":0,"y":0,"zoom":0.35}}}' >/dev/null
-    launch_ui ""
+    launch_ui --home
     sleep 0.5
     keys -k space
     sleep 0.8
@@ -222,7 +218,7 @@ case "$scenario" in
         sleep 0.2
       done
     done
-    launch_ui ""
+    launch_ui --home
     sleep 0.5
     keys -k space
     sleep 0.8

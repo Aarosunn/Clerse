@@ -107,7 +107,8 @@ fn the_permissions_page_is_the_timeout_its_choice_the_model_and_the_rules() {
             ),
             (
                 "Deny and stop".into(),
-                "The turn stops until you're back.".into()
+                "The turn stops until you're back; if agents work, only the request is denied."
+                    .into()
             ),
         ]
     );
@@ -699,6 +700,7 @@ fn report(
         account_id: account,
         windows,
         received_at: NOW - ago * MIN,
+        refresh_failed: false,
     }
 }
 
@@ -764,6 +766,33 @@ fn the_usage_page_shows_every_reported_window_or_the_empty_state() {
             ),
         ]
     );
+}
+
+/// Limits go old by themselves: after 15 minutes, or when their CLI was asked and did not say, they
+/// are the last known. The text changes with the minute only.
+#[test]
+fn old_limits_and_those_that_could_not_be_had_again_are_marked() {
+    let mut l = live(vec![]);
+    let st = opened(Section::Usage);
+    let five = || vec![window("five_hour", "Current session", 0.34, 60)];
+    for (min, failed, updated, old) in [
+        (0, false, "updated just now", false),
+        (15, false, "updated 15 min ago", false),
+        (16, false, "last known 16 min ago", true),
+        (2, true, "last known 2 min ago", true),
+    ] {
+        l.usage = vec![report(1, min, five())];
+        l.usage[0].refresh_failed = failed;
+        let page = usage_page(&l, &st);
+        assert_eq!((page[0].updated.as_str(), page[0].old), (updated, old));
+        assert_eq!(page[0].rows[0].percent, 34, "the number stays");
+        l.now_ms += 59_000;
+        let later = &usage_page(&l, &st)[0];
+        if min < 15 {
+            assert_eq!(later.updated, updated, "not before the minute is full");
+        }
+        l.now_ms -= 59_000;
+    }
 }
 
 /// The reset line goes by the time left, whatever the window: under a day how long, else the day
@@ -1262,4 +1291,26 @@ fn the_cost_page_renders_empty_populated_and_no_token_states_and_cycles_with_c()
             .all(|cell| cell.value == "\u{2014}" && cell.sub.is_empty())
     );
     assert!(c.rows.iter().all(|r| r.tokens == "\u{2014}"));
+}
+
+/// A row per folder the user was asked about; a click on its answer gives the other one.
+#[test]
+fn a_folders_answer_is_a_row_and_a_click_turns_it_round() {
+    use clerse_protocol::{FolderAnswered, FolderChoice};
+    let mut l = with_rules();
+    let mut st = opened(Section::Permissions);
+    assert!(perms(&l, &st).folders.is_empty());
+    l.folders = vec![FolderAnswered {
+        project_id: 2,
+        claude: FolderChoice::Yes,
+    }];
+    let rows = perms(&l, &st).folders;
+    assert_eq!((rows[0].project.as_str(), rows[0].used), ("dotfiles", true));
+    let turned = Action::Send(Call::FolderAnswer {
+        project_id: 2,
+        claude: FolderChoice::No,
+        seen: None,
+    });
+    assert_eq!(click(&mut st, &l, Click::Folder(2)), Some(turned));
+    assert_eq!(click(&mut st, &l, Click::Folder(1)), None);
 }

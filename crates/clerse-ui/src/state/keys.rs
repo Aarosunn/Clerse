@@ -78,6 +78,7 @@ impl Model {
             },
             Call::InboxList { since: 0 },
             Call::AllowRuleList {},
+            Call::FolderList {},
             Call::ShellRunning {},
             Call::SettingsGet {
                 scope: "global".into(),
@@ -139,6 +140,7 @@ impl Model {
             socket: self.daemon_paths.0.clone(),
             data_dir: self.daemon_paths.1.clone(),
             allow_rules: self.allow_rules.clone(),
+            folders: self.folders.clone(),
             on_timeout: self.on_timeout.clone(),
             accounts: self.accounts.clone(),
             usage: self.usage.clone(),
@@ -146,6 +148,13 @@ impl Model {
             cost_report: self.cost_report.clone(),
             shells: self.running_shells.clone(),
         }
+    }
+
+    /// The accounts' limits are on screen: Settings > Usage.
+    pub fn shows_usage(&self) -> bool {
+        self.view == View::Menu
+            && self.menu.layer == menu_live::Layer::Settings
+            && self.menu.sheet.section == crate::hub::model::Section::Usage
     }
 
     /// Whether the view's 1 s tick redraws at `now_ms`, the last redraw it asked for having been

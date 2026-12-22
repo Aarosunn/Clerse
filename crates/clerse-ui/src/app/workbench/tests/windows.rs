@@ -72,7 +72,13 @@ fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
     );
     let rows = wb.read_with(cx, |t, _| crate::app::switcher::rows(&t.scene));
     assert_eq!(rows.len(), 2, "{rows:?}");
+    let on = |cx: &mut VisualTestContext| {
+        ["switcher-row-0-on", "switcher-row-1-on"].map(|r| cx.debug_bounds(r).is_some())
+    };
+    assert_eq!(on(cx), [false, false], "a click fills no row");
     cx.simulate_keystrokes("down");
+    draw(cx);
+    assert_eq!(on(cx), [false, true], "the keys' row is filled");
     assert_eq!(wb.read_with(cx, |t, _| t.switcher), Some(1));
     cx.simulate_keystrokes("enter");
     cx.update(|w, _| w.refresh());
@@ -755,12 +761,9 @@ fn a_chat_dropped_onto_another_pushes_it_and_one_undo_puts_both_back(cx: &mut Te
         (c1_1.y - (c1_0.y + dy_canvas)).abs() < 1.,
         "{c1_0:?} {c1_1:?}"
     );
-    // Section boxes 80 clear: chat 1's section ends PAD under it, chat 2's tiles start HEAD in.
-    let (pad, head) = (
-        crate::canvas::section::PAD as f32,
-        crate::canvas::section::HEAD as f32,
-    );
-    let expected_c2_y = c1_1.y + c1_1.h + pad + crate::canvas::relax::GAP + head;
+    // Two chats alone in their sections stand 80 apart, chat to chat (UX page `C.rects`); their
+    // boxes then nearly touch.
+    let expected_c2_y = c1_1.y + c1_1.h + crate::canvas::relax::GAP;
     assert!(
         (c2_1.y - expected_c2_y).abs() < 1. && (c2_1.x - c2_0.x).abs() < 1.,
         "chat 2 pushed down clear of chat 1: {c2_0:?} -> {c2_1:?} (expected y {expected_c2_y})"

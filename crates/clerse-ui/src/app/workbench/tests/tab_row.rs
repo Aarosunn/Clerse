@@ -243,3 +243,17 @@ fn hidden_tabs_shrink_before_the_row_scrolls(cx: &mut TestAppContext) {
     rest(&view, cx);
     assert_eq!(bounds(cx, "agent-tab-2").size.width, px(88.));
 }
+
+/// Tabs that need the room take the row to its end, up to the window's buttons: the room a row of
+/// Views windows keeps free is not taken from an agents' window, whose tabs hold it themselves.
+#[gpui::test]
+fn the_tabs_of_an_agents_window_use_the_whole_row(cx: &mut TestAppContext) {
+    let (view, cx) = row(3, cx);
+    view.update(cx, |t, _| {
+        (t.long, t.width) = (Some("Read the files and report first"), 440.);
+    });
+    rest(&view, cx);
+    let (row, last) = (bounds(cx, "agent-tab-row"), bounds(cx, "agent-tab-3"));
+    let end = last.right() + px(clerse_theme::tokens::STACK_TAB_ROOM);
+    assert!((row.right() - end).abs() < px(1.), "{row:?} {last:?}");
+}

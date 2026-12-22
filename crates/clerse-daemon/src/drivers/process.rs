@@ -1,12 +1,18 @@
-//! What every driver's child process shares: which inherited variables it never sees, and that
-//! nothing of it outlives its owner.
+//! What every driver's child process shares: which inherited variables it never sees, how its lines
+//! are read, and that nothing of it outlives its owner.
 
 use std::collections::HashSet;
+use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
+use tokio::time::{Duration, Instant};
 
 /// What is kept of a process's stderr, for the message when it dies.
 pub(crate) const STDERR_TAIL_BYTES: usize = 2048;
+/// A longer line is skipped, not kept in memory. Command output comes whole at a command's end.
+pub(crate) const MAX_LINE_BYTES: usize = 32 * 1024 * 1024;
+/// What is kept of a skipped line's end, where its id can be.
+pub(crate) const LINE_END_BYTES: usize = 256;
 
 /// What carries or picks a login: `claude` must find its own (keychain / its config), never
 /// inherit one from us. The names below the first three are in the 2.1.354 binary; what each does
@@ -62,9 +68,18 @@ fn scrub_env(cmd: &mut Command, inherited: impl Iterator<Item = std::ffi::OsStri
 /// this one must come first.
 pub(crate) struct KillTree {
     root: Option<Proc>,
-    /// Descendants seen before: they are ended too if the child is dead by the time of the kill.
+    /// Its descendants when it was last looked at: they are ended too if the child is dead by the time
+    /// of the kill.
     seen: Vec<Proc>,
+    /// The next look, and how long after it the one after that comes.
+    look: Option<(Instant, Duration)>,
 }
+
+/// The first look after a command may have started or ended.
+const FIRST_LOOK: Duration = Duration::from_millis(100);
+/// Each later one waits longer, as a command may wait before it starts. The last is after 34 s.
+const LOOK_FACTOR: u32 = 4;
+const LAST_WAIT: Duration = Duration::from_secs(30);
 
 /// A process that cannot be mistaken for a later one with the same id.
 #[derive(Clone, Copy, PartialEq)]
@@ -77,6 +92,8 @@ struct Proc {
 struct Row {
     proc: Proc,
     parent: i32,
+    /// It has ended, and nobody has asked how: what it started has another parent already.
+    ended: bool,
 }
 
 /// How often the tree is looked at again for what was started meanwhile.
@@ -89,27 +106,70 @@ impl KillTree {
             let pid = pid as i32;
             row(pid).map_or(Proc { pid, started: None }, |r| r.proc)
         });
-        Self { root, seen: vec![] }
+        Self {
+            root,
+            seen: vec![],
+            look: None,
+        }
     }
 
-    /// Remembers what runs in it now, for a child that may end before it is killed.
+    /// Remembers what runs in it now, for a child that may end before it is killed. What has left the
+    /// tree since the last time is forgotten, unless it left because the child is dead.
     pub(crate) fn note(&mut self) {
-        self.seen.retain(Proc::lives);
-        let known: Vec<_> = self.root.into_iter().chain(self.seen.drain(..)).collect();
-        let below = descendants(&known, &rows());
-        self.seen = known.into_iter().chain(below).collect();
-        self.seen.retain(|p| Some(*p) != self.root);
+        let mut known = self.known();
+        let mut below = descendants(&known, &rows());
+        if self.known() != known {
+            // The child died while we looked: what it had started is no longer below it.
+            known = self.known();
+            below = descendants(&known, &rows());
+        }
+        known.extend(below);
+        known.retain(|p| Some(*p) != self.root && p.lives());
+        self.seen = known;
+    }
+
+    /// A command may start or end about now: [`Self::note`] is due a few times ([`Self::look_at`]).
+    /// It is known from the first time its shell is seen: what that starts later is found by it.
+    pub(crate) fn expect_change(&mut self) {
+        self.look = Some((Instant::now() + FIRST_LOOK, FIRST_LOOK * LOOK_FACTOR));
+    }
+
+    /// When whoever owns this has to call [`Self::look`]. `None`: nothing has changed for a while.
+    pub(crate) fn look_at(&self) -> Option<Instant> {
+        self.look.map(|(at, _)| at)
+    }
+
+    pub(crate) fn look(&mut self) {
+        self.note();
+        self.look = (self.look)
+            .filter(|(_, wait)| *wait <= LAST_WAIT)
+            .map(|(_, wait)| (Instant::now() + wait, wait * LOOK_FACTOR));
+    }
+
+    /// Where a search for the whole tree begins.
+    fn known(&self) -> Vec<Proc> {
+        let runs = |p: &Proc| row(p.pid).is_some_and(|now| now.proc == *p && !now.ended);
+        match self.root {
+            Some(root) if root.started.is_some() && runs(&root) => vec![root],
+            root => root.into_iter().chain(self.seen.iter().copied()).collect(),
+        }
     }
 
     pub(crate) fn kill(&self) {
-        let mut tree: Vec<_> = self.root.iter().chain(&self.seen).copied().collect();
+        // Stopped first, so that nobody starts another one, or ends and frees its id, while the rest
+        // is looked up.
+        self.signal_group(libc::SIGSTOP);
+        let mut tree = self.known();
         if tree.iter().any(Proc::lives) {
-            // Stopped first, so that nobody starts another one, or ends and frees its id, while the
-            // rest is looked up.
-            self.signal_group(libc::SIGSTOP);
-            self.seen.iter().for_each(|p| p.signal(libc::SIGSTOP));
+            tree.iter().for_each(|p| p.signal(libc::SIGSTOP));
             for _ in 0..LOOKS {
-                let new = descendants(&tree, &rows());
+                let mut new = descendants(&tree, &rows());
+                // More than before if the child has died since: see `note`.
+                let known = self.known().into_iter();
+                let more: Vec<_> = known
+                    .filter(|p| !tree.contains(p) && !new.contains(p))
+                    .collect();
+                new.extend(more);
                 if new.is_empty() {
                     break;
                 }
@@ -123,7 +183,7 @@ impl KillTree {
 
     /// The child is reaped and its group killed: nothing is left to do.
     pub(crate) fn forget(&mut self) {
-        (self.root, self.seen) = (None, vec![]);
+        (self.root, self.seen, self.look) = (None, vec![], None);
     }
 
     /// To the child's group, which outlives it as long as somebody is in it. Not if the id went to
@@ -199,10 +259,15 @@ fn row(pid: i32) -> Option<Row> {
 #[cfg(target_os = "linux")]
 fn parse_stat(pid: i32, stat: &str) -> Option<Row> {
     let mut rest = stat[stat.rfind(')')? + 1..].split_ascii_whitespace();
-    let parent = rest.nth(1)?.parse().ok()?;
+    let ended = matches!(rest.next()?, "Z" | "X");
+    let parent = rest.next()?.parse().ok()?;
     let started = Some(rest.nth(17)?.parse().ok()?);
     let proc = Proc { pid, started };
-    Some(Row { proc, parent })
+    Some(Row {
+        proc,
+        parent,
+        ended,
+    })
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -223,9 +288,75 @@ impl<T> Drop for AbortOnDrop<T> {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Read {
+    Whole,
+    /// The output ended without a line end: what a dying process was saying.
+    Last,
+    /// With its last [`LINE_END_BYTES`].
+    TooLong {
+        end: Vec<u8>,
+    },
+    End,
+}
+
+/// Reads one line into `line`, without its end. Of a line over `max` bytes only the start is kept.
+pub(crate) async fn read_line(
+    from: &mut (impl AsyncBufRead + Unpin),
+    line: &mut Vec<u8>,
+    max: usize,
+) -> std::io::Result<Read> {
+    line.clear();
+    let mut tail: Option<Vec<u8>> = None;
+    loop {
+        let bytes = from.fill_buf().await?;
+        let end = bytes.iter().position(|b| *b == b'\n');
+        let part = &bytes[..end.unwrap_or(bytes.len())];
+        let (used, last) = (part.len() + usize::from(end.is_some()), bytes.is_empty());
+        if tail.is_none() && line.len() + part.len() > max {
+            tail = Some(line[line.len().saturating_sub(LINE_END_BYTES)..].to_vec());
+        }
+        match &mut tail {
+            None => line.extend_from_slice(part),
+            Some(tail) => {
+                tail.extend_from_slice(part);
+                let excess = tail.len().saturating_sub(LINE_END_BYTES);
+                tail.drain(..excess);
+            }
+        }
+        from.consume(used);
+        if last && line.is_empty() && tail.is_none() {
+            return Ok(Read::End);
+        }
+        if last || end.is_some() {
+            let read = if last { Read::Last } else { Read::Whole };
+            return Ok(tail.map_or(read, |end| Read::TooLong { end }));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::BufReader;
+
+    #[tokio::test]
+    async fn lines_are_split_and_a_huge_one_is_skipped() {
+        let mut from = BufReader::with_capacity(3, &b"abcd\n\n0123456789\nef"[..]);
+        let mut line = Vec::new();
+        let mut seen = Vec::new();
+        loop {
+            let read = read_line(&mut from, &mut line, 5).await.unwrap();
+            let text = String::from_utf8(line.clone()).unwrap();
+            match read {
+                Read::Whole => seen.push(text),
+                Read::Last => seen.push(format!("last {text}")),
+                Read::TooLong { .. } => seen.push("skipped".into()),
+                Read::End => break,
+            }
+        }
+        assert_eq!(seen, ["abcd", "", "skipped", "last ef"]);
+    }
 
     #[cfg(target_os = "linux")]
     mod tree {
@@ -295,6 +426,49 @@ mod tests {
             all_gone(&started).await;
         }
 
+        /// `setsid x &` of a command: noted while its shell ran, and nobody's by the time of the kill.
+        #[tokio::test]
+        async fn what_left_the_tree_after_it_was_noted_lives_on() {
+            let (mut child, started) = child("wait").await;
+            let mut tree = KillTree::new(&child);
+            tree.note();
+            // The shell with a `sleep` below it ends: that has another parent then.
+            let below = |of: &Proc| {
+                let child = |p: &&Proc| row(p.pid).unwrap().parent == of.pid;
+                started.iter().find(child).copied()
+            };
+            let two = started.iter().find_map(|p| Some((*p, below(p)?)));
+            let (shell, left) = two.expect("a shell and its command");
+            let other = started.iter().find(|p| **p != shell && **p != left);
+            let stays = *other.unwrap();
+            shell.signal(libc::SIGKILL);
+            all_gone(&[shell]).await;
+            tree.note();
+            assert!(!tree.seen.contains(&left) && tree.seen.contains(&stays));
+            tree.kill();
+            all_gone(&[stays]).await;
+            child.wait().await.unwrap();
+            assert!(left.lives());
+            left.signal(libc::SIGKILL);
+        }
+
+        /// A look reads all of `/proc`: only around a change, and never without end.
+        #[tokio::test(start_paused = true)]
+        async fn a_change_is_followed_by_a_few_looks() {
+            let (child, _started) = child("wait").await;
+            let mut tree = KillTree::new(&child);
+            assert_eq!(tree.look_at(), None);
+            tree.expect_change();
+            let (start, mut looks) = (Instant::now(), vec![]);
+            while let Some(at) = tree.look_at() {
+                tokio::time::sleep_until(at).await;
+                looks.push(start.elapsed().as_millis() / 100);
+                tree.look();
+            }
+            assert_eq!(looks, [1, 5, 21, 85, 341]);
+            assert_eq!(tree.seen.len(), 3);
+        }
+
         /// Their ids went to other processes meanwhile.
         #[tokio::test]
         async fn a_process_with_the_same_id_and_another_start_is_left_alone() {
@@ -307,6 +481,7 @@ mod tests {
             drop(KillTree {
                 root: real.root.as_ref().map(older),
                 seen: started.iter().map(older).collect(),
+                look: None,
             });
             tokio::time::sleep(Duration::from_millis(100)).await;
             assert!(child.try_wait().unwrap().is_none());

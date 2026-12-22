@@ -1,5 +1,5 @@
 //! Menu additions: the workspace table header whose first column starts at the row icon (menu-1,
-//! menu-4), not at the name text like [`table_header`].
+//! menu-4), not at the name text.
 
 use super::*;
 use crate::icons::{Icon, icon};
@@ -9,8 +9,8 @@ use gpui::{
 };
 use std::{cell::Cell as StdCell, rc::Rc};
 
-/// Like [`table_header`] without the icon spacer: the first column is widened by the icon box and
-/// gap (16 + 12 px) so every later column still lines up with [`table_row`].
+/// Width of a row's leading icon box. The head has no icon: its first column is widened by the box
+/// and the gap (16 + 12 px), so every later column still lines up with the rows.
 const LEAD_W: f32 = 16.;
 
 /// Apply a column's sizing to a cell box.
@@ -378,8 +378,7 @@ impl Default for RowFx {
     }
 }
 
-/// Sidebar item: [`side_row`] with the menu mockups' text offset, count position and
-/// the folder-closed glyph left to the caller.
+/// Sidebar item: icon, label and count (mono, accent text when `alert`).
 pub fn menu_side_row(
     i: Icon,
     label: &str,

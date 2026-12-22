@@ -123,7 +123,7 @@ impl Model {
         let text = (picks.len() == qs.len()).then(|| answer_text(&qs, &picks));
         self.picks = Some((node, picks));
         self.status.clear();
-        text.map_or_else(Vec::new, |t| self.submit_to(node, &t))
+        text.map_or_else(Vec::new, |t| self.submit_to(node, t.as_str()))
     }
 
     /// `prompt` was not taken by the daemon: if it was the card's answer, the card asks again

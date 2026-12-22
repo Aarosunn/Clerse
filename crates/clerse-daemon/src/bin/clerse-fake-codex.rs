@@ -3,7 +3,8 @@
 //! Env: `FAKE_CODEX_FIXTURE` (a recording from `dev/fixtures/codex/`), `FAKE_CODEX_LOG` (append
 //! argv, the names of `OPENAI_*` / `CODEX_*` / `CLERSE_*` variables, and every stdin line),
 //! `FAKE_CODEX_DELAY_MS` (pause between lines), `FAKE_CODEX_SILENT` (comma-separated methods that
-//! get no answer), `FAKE_CODEX_EXIT_ON` (a method that makes it write to stderr and exit 7).
+//! get no answer), `FAKE_CODEX_EXIT_ON` (a method that makes it write to stderr and exit 7),
+//! `FAKE_BREAK` (a file): one line comes damaged, or the process dies there (`fake/damage.rs`).
 //!
 //! A recording is cut into steps: one line the client sent, and all that Codex wrote until the
 //! client's next line. A line on stdin plays the first unplayed step with the same method (one
@@ -28,6 +29,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Write};
 use std::process::exit;
 use std::time::Duration;
+
+#[path = "fake/damage.rs"]
+mod damage;
 
 struct Step {
     sent: Value,
@@ -67,7 +71,7 @@ fn main() {
 
     let terminals = RefCell::new(BTreeMap::new());
     let mut started: HashMap<String, Value> = HashMap::new();
-    let mut out = std::io::stdout().lock();
+    let mut out = damage::Damaged::new(std::io::stdout().lock());
     let mut write = |message: &Value| {
         note_terminals(message, &mut terminals.borrow_mut());
         if let Some(delay) = delay {

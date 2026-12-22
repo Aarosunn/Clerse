@@ -1,7 +1,7 @@
 //! The folder tab: geometry, outline, fill, stroke and painters.
 
 use super::*;
-use gpui::{Bounds, Corners, Edges, Hsla, Pixels, Point, Window, point, px, quad, size};
+use gpui::{Bounds, Hsla, Pixels, Window, point, px};
 
 // ---------------------------------------------------------------------------------------------
 // Folder tab.
@@ -91,7 +91,8 @@ fn tab_polygon(b: Bounds<f32>, g: &TabGeom, low: f32) -> (Vec<P>, Vec<f32>) {
 
 /// The tab's outer contour, open: up the left side, across the top, down the slant, along the
 /// foot to the box's right edge. Its extent is exactly `bounds`.
-pub fn tab_outline(bounds: Bounds<Pixels>, g: &TabGeom) -> Option<Outline> {
+#[cfg(test)]
+pub(super) fn tab_outline(bounds: Bounds<Pixels>, g: &TabGeom) -> Option<Outline> {
     let b = bf(bounds);
     let (pts, rs) = tab_polygon(b, g, b.origin.y + b.size.height);
     round_corners(&pts, &rs, false)
@@ -122,6 +123,8 @@ pub fn tab_stroke(bounds: Bounds<Pixels>, g: &TabGeom, width: Pixels) -> Option<
 #[derive(Clone, Copy, Debug)]
 pub struct TabStyle {
     pub fill: Hsla,
+    /// The body's shadow falls on its foot ([`shaded`]), at this canvas zoom.
+    pub shade: Option<f32>,
     pub outline: Option<Hsla>,
     pub outline_width: Pixels,
 }
@@ -133,6 +136,7 @@ impl TabStyle {
         use crate::tokens::*;
         TabStyle {
             fill: color(TAB_SELECTED_FILL),
+            shade: None,
             outline: None,
             outline_width: hairline(px(zoom)),
         }
@@ -143,17 +147,28 @@ impl TabStyle {
         use crate::tokens::*;
         TabStyle {
             fill: color(TAB_UNSELECTED_FILL),
+            shade: None,
             outline: None,
             outline_width: hairline(px(zoom)),
         }
     }
 }
 
-/// Paint a folder tab in `bounds` (tab top to body top). The folded shapes below paint it after
-/// their body strip, so its fill covers the strip's top border; an open window's frame paints
-/// its tab before the body instead (UX page order: the body's shadow falls over the tab's foot).
+impl TabStyle {
+    /// What fills a tab `h` high that reaches `cover` further down.
+    pub fn background(&self, h: Pixels, cover: Pixels) -> gpui::Background {
+        match self.shade {
+            Some(k) => shaded(self.fill, h, cover, k),
+            None => self.fill.into(),
+        }
+    }
+}
+
+/// Paint a folder tab in `bounds` (tab top to body top). A window's frame paints it before
+/// the body (UX page order: the body's shadow falls over the tab's foot).
 pub fn paint_tab(window: &mut Window, bounds: Bounds<Pixels>, g: &TabGeom, s: &TabStyle) {
-    paint_outline(window, tab_fill(bounds, g), None, s.fill);
+    let fill = s.background(bounds.size.height, g.cover);
+    paint_outline(window, tab_fill(bounds, g), None, fill);
     if let Some(c) = s.outline {
         paint_outline(
             window,
@@ -183,145 +198,41 @@ fn erfc(x: f32) -> f32 {
     p * (-x * x).exp()
 }
 
-/// The open window body's shadow where it falls over the tab's foot (UX page: `.cwin-head` paints
-/// before `.cwin-body`, whose `0 10px 28px` shadow darkens the tab towards the body by up to
-/// ~10%). gpui orders a shadow by its box, not its blur, so the body's own shadow paints under
-/// the tab; this paints its part over the tab instead: the tab's fill again in bands up from its
-/// foot, each a gradient between [`body_shade`] at its ends. `k`: the canvas zoom.
-pub fn paint_tab_shade(window: &mut Window, bounds: Bounds<Pixels>, g: &TabGeom, k: f32) {
-    use crate::tokens::*;
-    let foot = f(bounds.origin.y + bounds.size.height);
-    let edges = [0., 5., 11., 19., 30.].map(|e: f32| e * k);
-    for w in edges.windows(2) {
-        let (low, high) = (w[0], w[1]);
-        let band = Bounds::new(
-            point(bounds.origin.x, px(foot - high)),
-            size(bounds.size.width, px(high - low)),
-        );
-        let shade = |e: f32| Hsla {
-            a: body_shade(e, k),
-            ..color_a(WINDOW_SHADOW_A)
-        };
-        let fill = gpui::linear_gradient(
-            180.,
-            gpui::linear_color_stop(shade(high), 0.),
-            gpui::linear_color_stop(shade(low), 1.),
-        );
-        window.with_content_mask(Some(gpui::ContentMask { bounds: band }), |window| {
-            if let Some(path) = tab_fill(bounds, g).and_then(|o| o.to_path(None)) {
-                window.paint_path(path, fill);
+/// How far up a tab the body's shadow is seen, design px.
+const SHADE_REACH: f32 = 16.;
+
+/// The fill of a tab `h` high that reaches `cover` further down, with the open window body's shadow
+/// on its foot (UX page: `.cwin-head` paints before `.cwin-body`, whose `0 10px 28px` shadow darkens
+/// the tab towards the body by up to ~10%). gpui orders a shadow by its box, not its blur, so the
+/// body's own shadow paints under the tab. A straight line for the shadow's curve: within 1.5 % of
+/// [`body_shade`], and no more to draw than the plain tab. `k`: the canvas zoom.
+fn shaded(fill: Hsla, h: Pixels, cover: Pixels, k: f32) -> gpui::Background {
+    let (h, whole) = (f(h), f(h + cover));
+    let dark = Hsla {
+        a: body_shade(0., k),
+        ..crate::tokens::color_a(crate::tokens::WINDOW_SHADOW_A)
+    };
+    gpui::linear_gradient(
+        180.,
+        gpui::linear_color_stop(fill, (h - SHADE_REACH * k).max(0.) / whole),
+        gpui::linear_color_stop(fill.blend(dark), h / whole),
+    )
+}
+
+#[cfg(test)]
+mod shade_tests {
+    use super::*;
+
+    /// The straight line [`shaded`] draws for the shadow's curve.
+    #[test]
+    fn a_tabs_shade_follows_the_bodys_shadow() {
+        for k in [0.4, 1.] {
+            for e in 0..=20 {
+                let e = e as f32;
+                let drawn = body_shade(0., k) * (1. - e / SHADE_REACH).max(0.);
+                let off = (drawn - body_shade(e * k, k)).abs();
+                assert!(off < 0.015, "{off} at {e} px up");
             }
-        });
-    }
-}
-
-/// A body strip: rounded rect with a hairline border, the visible part of a folded or stacked
-/// folder's body. Corner radii in clockwise order from top-left.
-pub fn paint_body(
-    window: &mut Window,
-    bounds: Bounds<Pixels>,
-    radii: Corners<Pixels>,
-    fill: Hsla,
-    border: Hsla,
-    border_width: Pixels,
-) {
-    window.paint_quad(quad(
-        bounds,
-        radii,
-        fill,
-        Edges::all(border_width),
-        border,
-        Default::default(),
-    ));
-}
-
-/// Folded form (parked and context items): tab over a thin sliver of body.
-/// `bounds` covers both; the tab is `tab_width` x `tab_height`, the sliver is the rest.
-#[allow(clippy::too_many_arguments)]
-pub fn paint_folded(
-    window: &mut Window,
-    bounds: Bounds<Pixels>,
-    tab_width: Pixels,
-    tab_height: Pixels,
-    radius: Pixels,
-    style: &TabStyle,
-    body: Hsla,
-    border: Hsla,
-) {
-    let body_b = Bounds::new(
-        point(bounds.origin.x, bounds.origin.y + tab_height),
-        size(bounds.size.width, bounds.size.height - tab_height),
-    );
-    let r = radius.min(body_b.size.height / 2.);
-    paint_body(
-        window,
-        body_b,
-        Corners {
-            top_left: px(0.),
-            top_right: r,
-            bottom_right: r,
-            bottom_left: r,
-        },
-        body,
-        border,
-        style.outline_width,
-    );
-    let tab = Bounds::new(bounds.origin, size(tab_width, tab_height));
-    paint_tab(window, tab, &TabGeom::for_height(tab_height), style);
-}
-
-/// Stacked form (several windows of one kind): folders back to front, each tab further right and
-/// one `step` lower, each body strip hidden behind the next folder. `tabs` are (left offset, width)
-/// of each tab from `origin`; the last is the front folder, whose body the caller draws below
-/// `origin.y + (n-1) * step + tab_height`. Inner tabs slant on both sides.
-#[allow(clippy::too_many_arguments)]
-pub fn paint_tab_stack(
-    window: &mut Window,
-    origin: Point<Pixels>,
-    width: Pixels,
-    tabs: &[(Pixels, Pixels)],
-    tab_height: Pixels,
-    step: Pixels,
-    radius: Pixels,
-    styles: &[TabStyle],
-    body: Hsla,
-    border: Hsla,
-) {
-    for (i, &(x, w)) in tabs.iter().enumerate() {
-        let top = origin.y + step * i as f32;
-        let Some(style) = styles.get(i).or(styles.last()) else {
-            return;
-        };
-        let body_top = top + tab_height;
-        if i + 1 < tabs.len() {
-            // Strip down to where the next folder's body starts (its rounded corners show on top).
-            let strip = Bounds::new(point(origin.x, body_top), size(width, step + radius));
-            let tl = if i == 0 && x == px(0.) {
-                px(0.)
-            } else {
-                radius
-            };
-            paint_body(
-                window,
-                strip,
-                Corners {
-                    top_left: tl,
-                    top_right: radius,
-                    bottom_right: px(0.),
-                    bottom_left: px(0.),
-                },
-                body,
-                border,
-                style.outline_width,
-            );
         }
-        let mut g = TabGeom::for_height(tab_height);
-        g.two_sided = x > px(0.);
-        paint_tab(
-            window,
-            Bounds::new(point(origin.x + x, top), size(w, tab_height)),
-            &g,
-            style,
-        );
     }
 }

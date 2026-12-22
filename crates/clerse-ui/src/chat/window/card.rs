@@ -1,10 +1,12 @@
 //! The body of a View card: a diff, code, output, a picture, a checklist or a note.
 
 use super::*;
+use crate::canvas::scene::CodeLang;
+use crate::viewer::highlight;
 use std::sync::Arc;
 
 /// gpui's format for a View image's `image/*` type (the four the attachment rules allow).
-fn image_format(media_type: &str) -> Option<gpui::ImageFormat> {
+pub(super) fn image_format(media_type: &str) -> Option<gpui::ImageFormat> {
     use gpui::ImageFormat as F;
     match media_type {
         "image/png" => Some(F::Png),
@@ -69,23 +71,70 @@ fn shift_wheel_sideways(scroll: ScrollHandle) -> impl IntoElement {
     .size_full()
 }
 
-impl ThreadWindow {
-    /// The picture of an image tab, decoded once per `bytes`; `None` for a type gpui cannot draw.
-    fn picture(&self, media_type: &str, bytes: &Arc<[u8]>) -> Option<Arc<gpui::Image>> {
-        let mut cached = self.image.borrow_mut();
-        if let Some((b, img)) = cached.as_ref()
-            && Arc::ptr_eq(b, bytes)
-        {
-            return Some(img.clone());
-        }
-        let img = Arc::new(gpui::Image::from_bytes(
-            image_format(media_type)?,
-            bytes.to_vec(),
-        ));
-        *cached = Some((bytes.clone(), img.clone()));
-        Some(img)
-    }
+/// The rows of an edit in the colours of its file's language.
+struct EditRows {
+    rows: Arc<[crate::canvas::scene::DiffLine]>,
+    lang: CodeLang,
+}
 
+impl ui::Lines for EditRows {
+    fn count(&self) -> usize {
+        self.rows.len()
+    }
+    fn text(&self, i: usize) -> &str {
+        &self.rows[i].text
+    }
+    fn runs(&self, i: usize) -> Vec<ui::CodeRun> {
+        let runs = highlight::highlight(&self.rows[i].text, self.lang);
+        syntax_runs(runs, CODE_TEXT)
+    }
+    fn same(&self, was: &Self) -> bool {
+        // The same `Arc` is equal at once.
+        self.lang == was.lang && self.rows == was.rows
+    }
+}
+
+impl ui::DiffLines for EditRows {
+    fn kind(&self, i: usize) -> ui::DiffKind {
+        self.rows[i].kind.into()
+    }
+    fn number(&self, i: usize) -> (u32, Option<u32>) {
+        (self.rows[i].number, self.rows[i].new_number)
+    }
+}
+
+/// What the lines of a text are coloured as.
+#[derive(Clone, Copy, PartialEq)]
+enum Colours {
+    Code(CodeLang),
+    Output,
+}
+
+struct TextRows {
+    lines: Arc<[String]>,
+    colours: Colours,
+}
+
+impl ui::Lines for TextRows {
+    fn count(&self) -> usize {
+        self.lines.len()
+    }
+    fn text(&self, i: usize) -> &str {
+        &self.lines[i]
+    }
+    fn runs(&self, i: usize) -> Vec<ui::CodeRun> {
+        let runs = match self.colours {
+            Colours::Code(lang) => highlight::highlight(&self.lines[i], lang),
+            Colours::Output => highlight::output(&self.lines[i]),
+        };
+        syntax_runs(runs, CODE_TEXT)
+    }
+    fn same(&self, was: &Self) -> bool {
+        self.colours == was.colours && self.lines == was.lines
+    }
+}
+
+impl ThreadWindow {
     /// What a View card shows.
     pub(super) fn card_body(&self) -> AnyElement {
         match &self.win.body {
@@ -113,31 +162,23 @@ impl ThreadWindow {
                     .map(|b| ui::diff_banner(&b.text, b.failed).into_any_element())
                     .collect();
                 // Side by side from 480 px wide, stacked below that.
-                let lang = crate::canvas::scene::CodeLang::of_path(path);
-                let mut rows = diff_lines(rows);
-                for l in rows.iter_mut().filter(|l| l.kind != ui::DiffKind::Gap) {
-                    let runs = crate::viewer::highlight::highlight(&l.text, lang);
-                    l.runs = syntax_runs(runs, CODE_TEXT);
-                }
-                let rows = if diff_stacked(self.win.rect.w) {
-                    ui::diff_stacked(rows)
-                } else {
-                    ui::diff_split(rows)
+                let rows = EditRows {
+                    rows: rows.clone(),
+                    lang: crate::canvas::scene::CodeLang::of_path(path),
                 };
-                v.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .pt(u(6.))
-                        .children(rows)
-                        .into_any_element(),
-                );
+                v.push(if diff_stacked(self.win.rect.w) {
+                    ui::diff_stacked("rows", rows)
+                        .pad_top(6.)
+                        .into_any_element()
+                } else {
+                    ui::diff_split("rows", rows).pad_top(6.).into_any_element()
+                });
                 // The head stays put; the rows scroll under it.
                 div()
                     .size_full()
                     .flex()
                     .flex_col()
-                    .child(head)
+                    .child(head.debug_selector(|| "diff-head".into()))
                     .child(
                         div()
                             .id(("scroll", self.win.id as usize))
@@ -158,18 +199,16 @@ impl ThreadWindow {
                 first,
                 footer,
             } => {
-                let rows = lines.iter().enumerate().map(|(i, l)| {
-                    let runs = crate::viewer::highlight::highlight(l, *lang);
-                    ui::code_row(first + i as u32, &syntax_runs(runs, CODE_TEXT)).into_any_element()
-                });
-                let mut v: Vec<AnyElement> = rows.collect();
-                v.extend(footer.iter().map(|f| {
+                let lines = TextRows {
+                    lines: lines.clone(),
+                    colours: Colours::Code(*lang),
+                };
+                let footer = footer.iter().map(|f| {
                     ui::mono(TYPE_MONO_TINY, TEXT_HINT)
                         .px(u(CODE_PAD_X))
                         .mt(u(6.))
                         .child(SharedString::from(f.clone()))
-                        .into_any_element()
-                }));
+                });
                 // Long lines are not wrapped (the page's `white-space: pre`): the card scrolls
                 // sideways, by two-finger swipe or Shift + wheel.
                 div()
@@ -182,8 +221,10 @@ impl ThreadWindow {
                             .overflow_scroll()
                             .track_scroll(&self.scroll)
                             // A row, so the column inside takes its own width (a block parent
-                            // would stretch it to the card's).
+                            // would stretch it to the card's), and its own height: stretched to
+                            // the card's, it could not be scrolled down.
                             .flex()
+                            .items_start()
                             .child(
                                 // As wide as its longest line, at least as wide as the card
                                 // (rows stretch to this, so the scroll range is the line's).
@@ -192,8 +233,9 @@ impl ThreadWindow {
                                     .flex_col()
                                     .flex_none()
                                     .min_w_full()
-                                    .py(u(CODE_PAD_Y))
-                                    .children(v),
+                                    .pb(u(CODE_PAD_Y))
+                                    .child(ui::code_rows("rows", *first, lines).pad_top(CODE_PAD_Y))
+                                    .children(footer),
                             ),
                     )
                     .child(shift_wheel_sideways(self.scroll.clone()))
@@ -213,19 +255,15 @@ impl ThreadWindow {
                 )
             }
             Body::Terminal { lines, footer } => {
-                let rows = lines.iter().map(|l| {
-                    let runs = crate::viewer::highlight::output(l);
-                    ui::output_row(&syntax_runs(runs, CODE_TEXT)).into_any_element()
+                let lines = TextRows {
+                    lines: lines.clone(),
+                    colours: Colours::Output,
+                };
+                let footer = footer.iter().map(|f| {
+                    ui::mono(TYPE_MONO_TINY, TEXT_HINT)
+                        .mt(u(6.))
+                        .child(SharedString::from(f.clone()))
                 });
-                let mut v: Vec<AnyElement> = rows.collect();
-                if let Some(f) = footer {
-                    v.push(
-                        ui::mono(TYPE_MONO_TINY, TEXT_HINT)
-                            .mt(u(6.))
-                            .child(SharedString::from(f.clone()))
-                            .into_any_element(),
-                    );
-                }
                 div()
                     .id(("scroll", self.win.id as usize))
                     .size_full()
@@ -234,8 +272,9 @@ impl ThreadWindow {
                     .flex()
                     .flex_col()
                     .px(u(OUTPUT_PAD_X))
-                    .py(u(OUTPUT_PAD_Y))
-                    .children(v)
+                    .pb(u(OUTPUT_PAD_Y))
+                    .child(ui::output_rows("rows", lines).pad_top(OUTPUT_PAD_Y))
+                    .children(footer)
                     .into_any_element()
             }
             Body::Summary {
@@ -335,7 +374,7 @@ impl ThreadWindow {
                 let on = self.on_event.clone();
                 let label = crate::viewer::image_bar_label(name, &bytes.0);
                 let natural = crate::viewer::image_dimensions(&bytes.0);
-                let content = match self.picture(media_type, &bytes.0) {
+                let content = match self.picture() {
                     // Contain (gpui's default): the whole picture, aspect kept, inside the tab.
                     // A small picture stays its own size.
                     Some(p) => gpui::img(p)

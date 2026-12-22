@@ -133,17 +133,6 @@ pub fn intersects(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
-/// The smallest rect holding both.
-fn union(a: Rect, b: Rect) -> Rect {
-    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-    Rect {
-        x,
-        y,
-        w: (a.x + a.w).max(b.x + b.w) - x,
-        h: (a.y + a.h).max(b.y + b.h) - y,
-    }
-}
-
 /// Everything a section at `rect` draws (world px): its box with its label or folder tab above
 /// and its shadow at the sides, and the Views window beside it. Off screen, none of it is built.
 pub fn section_reach(s: &crate::canvas::scene::Section, rect: Rect) -> Rect {
@@ -156,14 +145,14 @@ pub fn section_reach(s: &crate::canvas::scene::Section, rect: Rect) -> Rect {
     };
     // Placed from the section's own rect: they move with a glide.
     let views = s.tiled.iter().flat_map(|t| &t.views).map(|v| {
-        let r = union(v.frame, v.tab());
+        let r = super::select::union(v.frame, v.tab());
         pad(Rect {
             x: r.x + rect.x - s.rect.x,
             y: r.y + rect.y - s.rect.y,
             ..r
         })
     });
-    views.fold(pad(rect), union)
+    views.fold(pad(rect), super::select::union)
 }
 
 /// While the zoom moves the text is drawn from glyph pictures of one size, scaled, instead of new
@@ -295,7 +284,6 @@ struct LineJob {
     kind: LinkKind,
     from_win: WinId,
     from_item: usize,
-    from_att: Option<usize>,
     from_rect: Rect,
     to_rect: Rect,
     /// Touches a window that recedes in the focus stage.
@@ -346,13 +334,10 @@ fn paint_lines(
     let specs: Vec<LinkSpec> = jobs
         .iter()
         .map(|j| {
-            let key = match j.from_att {
-                Some(k) => Anchor::Icon(j.from_win, j.from_item, k),
-                None => Anchor::Msg(j.from_win, j.from_item),
-            };
+            let key = Anchor::Msg(j.from_win, j.from_item);
             let left = exits_left(&j.from_rect, &j.to_rect);
             // The line leaves from the window edge facing its gutter, level with its anchor (a
-            // margin icon, a tool row or a message line); the stroke never crosses the body
+            // tool row or a message line); the stroke never crosses the body
             // (canvas-1, canvas-4).
             let x = if left {
                 j.from_rect.x
@@ -412,16 +397,12 @@ fn paint_lines(
             .iter()
             .map(|p| point(px(ox + p.x * z), px(oy + p.y * z)))
             .collect();
-        let viewer = j.kind == LinkKind::ViewLinked;
-        // View lines: linked solid, unlinked dotted.
-        let dash = match j.kind {
-            LinkKind::Attachment => Some(VIEW_DOT),
-            _ => None,
-        };
-        let (w, c) = match j.kind {
-            LinkKind::Attachment => (VIEWER_LINK_WIDTH, VIEW_LINK_OFF),
-            LinkKind::ViewLinked => (VIEWER_LINK_WIDTH, VIEW_LINK_ON),
-            LinkKind::Branch => (LINE_BRANCH_WIDTH, j.tone.colour()),
+        let branch = j.kind == LinkKind::Branch;
+        let (w, r, c) = if branch {
+            (LINE_BRANCH_WIDTH, LINE_BRANCH_RADIUS, j.tone.colour())
+        } else {
+            // One solid smooth curve (wide bends) with a dot at each end.
+            (VIEWER_LINK_WIDTH, VIEWER_LINK_RADIUS, VIEW_LINK_ON)
         };
         // In the focus stage the whole line layer recedes (UX `.focus-stage .blinks`).
         let c = if stage < 1. {
@@ -431,21 +412,11 @@ fn paint_lines(
         } else {
             color(c)
         };
-        if let Some((d, g)) = dash {
-            shapes::paint_dashed_line(window, &screen, (d * z, g * z), px(w * z), c);
-        } else if viewer {
-            // One solid smooth curve (wide bends) with a dot at each end.
-            shapes::paint_boxy_line(window, &screen, px(VIEWER_LINK_RADIUS * z), px(w * z), c);
+        shapes::paint_boxy_line(window, &screen, px(r * z), px(w * z), c);
+        if !branch {
             for end in [screen.first(), screen.last()].into_iter().flatten() {
                 shapes::paint_dot(window, *end, px((VIEWER_LINK_DOT * z).max(2.)), c);
             }
-        } else {
-            let radius = if j.kind == LinkKind::Branch {
-                LINE_BRANCH_RADIUS
-            } else {
-                10.
-            };
-            shapes::paint_boxy_line(window, &screen, px(radius * z), px(w * z), c);
         }
     }
 }
@@ -506,25 +477,16 @@ pub const GRID_PHASE: (f32, f32) = (
 /// Paint the dot stream's lit dots on top of their grid dots. `origin` is where grid cell (0, 0)
 /// is on screen. Only these few quads: the grid itself is not touched.
 fn paint_stream(window: &mut Window, origin: Point<Pixels>, zoom: f32, lit: &[Lit]) {
-    let step = DOT_GRID * zoom;
-    if step <= 0. || !step.is_finite() {
+    let Some(step) = shapes::dot_step(zoom) else {
         return;
-    }
-    // Zoomed far out the grid thins (`shapes::paint_dot_grid` doubles its spacing below
-    // 8 px): light only the dots it still draws.
-    let mut thin = 1;
-    while step * (thin as f32) < 8. {
-        thin *= 2;
-    }
-    let (fresh, old) = (gpui::rgb(STREAM_FRESH), gpui::rgb(ACCENT));
-    for c in lit.iter().filter(|c| c.i % thin == 0 && c.j % thin == 0) {
+    };
+    let brick = gpui::rgb(BRICK);
+    for c in lit {
         let d = ((STREAM_DOT_MIN + (STREAM_DOT_MAX - STREAM_DOT_MIN) * c.glow) * zoom).max(1.);
-        let mix = |a: f32, b: f32| a + (b - a) * c.age;
+        // One colour: age fades it through the opacity alone.
         let colour = gpui::Rgba {
-            r: mix(fresh.r, old.r),
-            g: mix(fresh.g, old.g),
-            b: mix(fresh.b, old.b),
             a: STREAM_ALPHA * c.glow.powf(0.7),
+            ..brick
         };
         let corner = point(
             px(c.i as f32 * step - d / 2.),
@@ -642,6 +604,10 @@ fn in_hand(
     })
     .debug_selector(|| "in-hand".into())
     .opacity(h.pose.opacity)
+    // A window in the hand covers what it is over; a miniature lets the wheel through to it.
+    .when(!h.small, |d| {
+        d.on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+    })
     .child(ZoomScope {
         scale: s,
         glyphs: None,
@@ -720,6 +686,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                         ui::section_frame(title, t.state, (rect.w, rect.h))
                             .gutters(gutters)
                             .dim(!accent)
+                            .plain(t.alone.is_some())
                             .map(|f| {
                                 let renamed =
                                     (views.section_field).take_if(|(chat, ..)| *chat == t.chat);
@@ -820,7 +787,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                 kind: l.kind,
                 from_win: l.from_win,
                 from_item: l.from_item,
-                from_att: l.from_attachment,
                 from_rect: routed(l.from_win)?,
                 to_rect: routed(l.to_win)?,
                 dim: dimmed(l.from_win) || dimmed(l.to_win),
@@ -1063,10 +1029,15 @@ mod tests {
         opacity: f32,
     }
     struct Counted(std::rc::Rc<std::cell::Cell<usize>>);
+    fn ink() -> gpui::Hsla {
+        clerse_theme::tokens::color(clerse_theme::tokens::TEXT)
+    }
     impl gpui::Render for Counted {
         fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
             self.0.set(self.0.get() + 1);
-            div().size_full().bg(gpui::black())
+            div()
+                .size_full()
+                .bg(clerse_theme::tokens::color(clerse_theme::tokens::TEXT))
         }
     }
     impl gpui::Render for Faded {
@@ -1121,10 +1092,7 @@ mod tests {
                 cx.notify();
             });
             cx.run_until_parked();
-            let faded = format!(
-                "{:?}",
-                gpui::Background::from(gpui::black().opacity(opacity))
-            );
+            let faded = format!("{:?}", gpui::Background::from(ink().opacity(opacity)));
             let scene = cx.scene();
             assert!(
                 scene.len() == 1 && scene[0].contains(&faded),

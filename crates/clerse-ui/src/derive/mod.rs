@@ -12,13 +12,13 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use clerse_protocol::{
-    Author, Driver, EndReason, FIRST_ACCOUNT, FileChange, FilePatch, Node, NodeId, NodeStatus,
-    PermissionOutcome, PermissionRequest, PlanTask, ProjectId, Role, SectionLayout, SectionTile,
-    TaskStatus, ToolCall, ToolKind, WindowKind,
+    AgentStatus, Author, Driver, EndReason, FIRST_ACCOUNT, FileChange, FilePatch, Node, NodeId,
+    NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, ProjectId, Role, SectionLayout,
+    SectionTile, TaskStatus, ToolCall, ToolKind, ToolStop, WindowKind,
 };
 use serde_json::Value;
 
-use clerse_theme::tokens::{FOLD_STRIP, FOLD_TAB, MIN_VIEW_W};
+use clerse_theme::tokens::{FOLD_STRIP, FOLD_TAB, MIN_VIEW_W, TAB_SELECTED, TILE_TAB};
 
 use crate::canvas::scene::*;
 use crate::canvas::section::{self, Drawn, Home, Open};
@@ -84,10 +84,15 @@ pub struct UiState {
     pub laid: HashMap<NodeId, SectionLayout>,
     /// Decoded image tabs cached by `(ViewId, tab)` and content fingerprint across `derive()`s.
     pub image_cache: viewer::ImageCache,
+    /// What the file, output and diff cards showed in the last `derive()`.
+    pub card_bodies: viewer::Bodies,
     /// Edited assistant replies currently toggled to show their original text (M26).
     pub reply_show_orig: BTreeSet<NodeId>,
     /// The reply whose display text is being edited: drawn whole, under one editor.
     pub reply_editing: Option<NodeId>,
+    /// The line whose context panel is open: only its numbers say how old they are, so no other
+    /// window changes with the minute.
+    pub context_open: Option<WinId>,
     /// The Views window with the colour.
     pub views_sel: Option<views_window::Selected>,
     /// Whose each View is, as last known: the message it was made at may be deleted while the
@@ -323,12 +328,14 @@ pub const NO_CHAT: NodeId = 0;
 /// Context meter scale.
 const CONTEXT_MAX: f64 = 200_000.;
 
-/// The scene and lookups for `model`. Image bytes and parsed Markdown of items no longer shown
+/// The scene and lookups for `model`. Images, cards and parsed Markdown of items no longer shown
 /// are dropped from their caches afterwards.
 pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     let d = derive_scene(model, ui, now_ms);
     ui.image_cache.sweep();
+    ui.card_bodies.sweep();
     sweep_parsed();
+    sweep_test_counts();
     d
 }
 
@@ -537,7 +544,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         .map(|(ci, (_, main, branches))| {
             let mut win = |ti: Option<usize>| {
                 let mut w = thread_win(&ctx, &mut d, ti.map(|ti| threads[ti].head), ZERO);
-                w.section = ti.map(|_| layout::chat_section(ci));
+                // The empty workspace's "New chat" stands in its section as every chat does.
+                w.section = Some(layout::chat_section(ci));
                 w
             };
             let mut m = win(*main);
@@ -695,7 +703,21 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             d.title_key
                 .insert(views_window::window_id(*root, w.id), key);
         }
-        top = layout::next_top(top + solved.frame.h);
+        let mut chat = solved.chat;
+        let mut frame = solved.frame;
+        let alone = section::alone(&drawn.layout);
+        // Folded, it keeps its tile: only the window in it is its head and a strip. Alone, its
+        // section closes round that.
+        if main.folded {
+            let head = if alone { TAB_SELECTED } else { TILE_TAB };
+            chat.h = head + FOLD_STRIP;
+            if alone {
+                frame = section::around(chat);
+            }
+        }
+        let foot = section::footprint(&drawn.layout);
+        let below = foot.y + foot.h - drawn.layout.y as f32;
+        top = section::top_under(top + below) as f32;
         widest = widest.max(layout::right(&solved.frame));
         d.scene.sections.push(Section {
             id,
@@ -704,9 +726,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             detail: None,
             dot: Dot::None,
             label_inset: 0.,
-            rect: solved.frame,
+            rect: frame,
             tiled: Some(Tiled {
                 chat: *root,
+                alone: alone.then_some(chat),
                 state: section_state(&main, &bw),
                 gutters: solved.gutters.clone(),
                 views: views_wins,
@@ -737,11 +760,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         }
         d.scene.views_lit |=
             (side_wins.iter()).any(|w| w.side.head.as_ref().is_some_and(|h| h.lit));
-        // Folded, it keeps its tile: only the window in it is its head and a strip.
-        let mut chat = solved.chat;
-        if main.folded {
-            chat.h = section::TAB as f32 + FOLD_STRIP;
-        }
         d.scene.windows.push(placed(main, chat));
         d.scene.windows.extend(side_wins);
         for w in bw {
@@ -867,36 +885,21 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let key = TitleKey::File(f.path.clone());
         d.title_key.insert(pinned_win(i), key.clone());
         d.scene.windows.push(Win {
-            id: pinned_win(i),
             section: Some(layout::PINNED),
-            kind: WinKind::File,
-            title: ui
-                .titles
-                .get(&key)
-                .cloned()
-                .unwrap_or_else(|| file_name(&f.path)),
             meta: Some("pinned".into()),
-            status: TabStatus::None,
-            turn_time: None,
-            mode: None,
-            folded: false,
-            stack: None,
-            dimmed: false,
-            clay: false,
-            own: false,
-            scroll_end: false,
-            picked: false,
-            linked: false,
-            about: None,
-            side: Default::default(),
-            scale: 1.0,
-            branch: None,
-            pane: None,
-            rect: *rect,
-            body: Body::Terminal {
-                lines: f.lines.clone(),
-                footer: Some(f.path.clone()),
-            },
+            ..Win::new(
+                pinned_win(i),
+                WinKind::File,
+                ui.titles
+                    .get(&key)
+                    .cloned()
+                    .unwrap_or_else(|| file_name(&f.path)),
+                *rect,
+                Body::Terminal {
+                    lines: f.lines.clone().into(),
+                    footer: Some(f.path.clone()),
+                },
+            )
         });
     }
 
@@ -1133,11 +1136,14 @@ mod attachment;
 mod attempts;
 mod context;
 mod docked;
+mod folder;
 mod format;
 mod items;
 mod parse_cache;
+mod quiet;
 mod shells;
 mod sides;
+mod tested;
 mod tool_rows;
 mod windows;
 pub(crate) use ask::*;
@@ -1148,6 +1154,7 @@ pub use context::{LINKED_ROW, context_data};
 pub(crate) use docked::Stretch;
 pub(crate) use docked::branch_name;
 pub use docked::{Dock, can_dock, pull_out};
+pub(crate) use folder::folder_card;
 pub use format::*;
 pub(crate) use items::*;
 pub use items::{CUT_TIP, branch_point};
@@ -1156,6 +1163,7 @@ pub use shells::command_line;
 pub(crate) use shells::{run_time, shell_ran, shell_word};
 pub(crate) use sides::agent_text;
 pub use sides::{SideSel, Sides};
+use tested::{sweep_test_counts, test_counts};
 pub(crate) use tool_rows::*;
 pub(crate) use windows::written;
 pub(crate) use windows::*;

@@ -2,35 +2,9 @@
 
 use super::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder,
+    AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
 };
-
-/// One decision of a permission card.
-pub struct PermOption {
-    pub key: SharedString,
-    pub label: SharedString,
-    pub kind: ButtonKind,
-    /// Unused since the gate review (every option label is TEXT_SECONDARY); remove with the next API pass.
-    pub muted: bool,
-}
-
-/// "Allow Claude to run this command?": title with the time left, the command, then the options.
-/// The options are drawn only: the keys answer.
-pub fn permission_card(
-    title: &str,
-    command: &str,
-    time_left: &str,
-    options: Vec<PermOption>,
-    preview: Option<AnyElement>,
-) -> Div {
-    let buttons = options
-        .into_iter()
-        .map(|o| button(o.label, o.kind).key(o.key).into_any_element())
-        .collect();
-    permission_card_with(title, command, time_left, buttons, preview)
-}
 
 /// Whether a permission card's countdown is urgent (red at 10 s or less, M34).
 pub fn perm_timeout_soon(seconds_left: u32) -> bool {
@@ -42,7 +16,7 @@ pub fn perm_timeout_label(seconds_left: u32) -> String {
     format!("times out in {seconds_left}s")
 }
 
-/// [`permission_card`] with the caller's own option buttons (the canvas card's can be clicked).
+/// The card of a permission request, with the caller's own answer buttons.
 pub fn permission_card_with(
     title: &str,
     command: &str,
@@ -386,12 +360,12 @@ pub fn permission_card_reply(
                         .child("Enter sends the reply and denies \u{b7} Esc backs out"),
                 )
                 .child(
-                    perm_reply_button("Back", false)
+                    perm_button("Back", false)
                         .id("perm-reply-back")
                         .on_click(move |_, w, cx| on_back(w, cx)),
                 )
                 .child(
-                    perm_reply_button("Send and deny", true)
+                    perm_button("Send and deny", true)
                         .id("perm-reply-send")
                         .on_click(move |_, w, cx| on_send(w, cx)),
                 ),
@@ -404,8 +378,61 @@ pub fn permission_card_reply(
     )
 }
 
-/// Back and Send of the deny-reason box (UX page `.tperm-ra button`, `.go`).
-fn perm_reply_button(label: &'static str, go: bool) -> Div {
+/// The card that asks about a folder's own Claude settings: each thing they hold (what it is,
+/// then its text, whole), the question, the answers, and what they mean. Its answers have no
+/// keycaps: only a click gives one.
+pub fn folder_card(
+    parts: impl Iterator<Item = (SharedString, Option<SharedString>)>,
+    question: SharedString,
+    buttons: impl IntoIterator<Item = AnyElement>,
+) -> Div {
+    let line = |ink, size, words: SharedString| {
+        text(size, ink)
+            .line_height(relative(PERM_LINE))
+            .whitespace_normal()
+            .child(words)
+    };
+    perm_place(
+        perm_box()
+            .child(line(
+                PERM_CARD_TEXT,
+                TYPE_PERM,
+                "This folder has its own Claude settings".into(),
+            ))
+            .children(parts.map(|(label, whole)| {
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(u(4.))
+                    .child(line(PERM_MUTED, TYPE_PERM_KEY, label))
+                    .children(whole.map(perm_whole))
+            }))
+            .child(line(PERM_CARD_TEXT, TYPE_PERM, question))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_x(u(6.))
+                    .gap_y(u(4.))
+                    .children(buttons),
+            )
+            .child(line(
+                PERM_MUTED,
+                TYPE_PERM_KEY,
+                "What you sent, or the agent, waits for the answer. No keeps CLAUDE.md, and leaves \
+                 out the folder's hooks, MCP servers, allow rules, skills and commands, \
+                 CLAUDE.local.md and the CLAUDE.md of folders above. Asked again only when one of \
+                 these files is new or changed. The answer can be changed in Settings."
+                    .into(),
+            )),
+    )
+}
+
+/// Back and Send of the deny-reason box (UX page `.tperm-ra button`, `.go`), and the answers of
+/// [`folder_card`].
+pub fn perm_button(label: &'static str, go: bool) -> Div {
     let b = div()
         .flex_none()
         .px(u(10.))

@@ -15,6 +15,7 @@
 #   - the app draws a frame within 10 s of input (a pointer wiggle changes the screen),
 #   - every message the case typed and sent is stored as a user node (none lost),
 #   - no assistant node is stuck `streaming` after the case's own wait.
+# A case <name>_kill is <name> with the daemon killed (SIGKILL) at its roughest moment and started again.
 # After the session, `claude` processes still carrying the session's socket are a FAIL ("leftover").
 # <out>/break.csv: case,round,status,detail,shot. <out>/summary.md, <out>/soak.md, <out>/samples.csv.
 # Fake claude (default): the deny fixture replays (a Write card per turn) for card cases, a 800-chunk
@@ -42,8 +43,8 @@ for a in "$@"; do
     *) minutes=$a ;;
   esac
 done
-all_cases="drag_outside drag_esc drag_20x resize_during_drag fast_typing odd_keys send_while_running stop_midstream resize_during_stream zoom_limits_stream clear_during_turn permission_timeout oversize_attachment daemon_kill socket_removed long_thread 12_chats"
-quick_cases="fast_typing odd_keys send_while_running stop_midstream drag_esc drag_20x resize_during_stream zoom_limits_stream clear_during_turn"
+all_cases="drag_outside drag_esc drag_20x resize_during_drag fast_typing odd_keys send_while_running stop_midstream resize_during_stream zoom_limits_stream clear_during_turn permission_timeout oversize_attachment daemon_kill socket_removed clear_midstream two_branches fold_asking branch_gone_busy undo_redo_burst clear_midstream_kill two_branches_kill fold_asking_kill branch_gone_busy_kill undo_redo_burst_kill long_thread 12_chats"
+quick_cases="fast_typing odd_keys send_while_running stop_midstream drag_esc drag_20x resize_during_stream zoom_limits_stream clear_during_turn clear_midstream two_branches fold_asking undo_redo_burst"
 # --cases=a,b,c (or LIVE_CASES="a b c") runs just those cases once (proof runs); LIVE_QUICK sets the repeated ones.
 [ -z "${LIVE_CASES:-}" ] || all_cases=$LIVE_CASES
 [ -z "${LIVE_QUICK:-}" ] || quick_cases=$LIVE_QUICK
@@ -166,7 +167,6 @@ cvs() { q canvas.get '{"project_id":1}'; }
 secpos() { cvs | jq -c '[[(.sections // [])[] | [.x, .y]], [(.windows // [])[] | [.x, .y]]]'; }
 # window_seen: a chat's head is on screen, wherever the window stands
 window_seen() { look_for_tab; [ -n "$TX" ]; }
-window_gone() { ! window_seen; }
 relaunch_ui() { # the app again, the canvas opened from the Hub
   live_stop_ui; live_launch_ui
   sleep 2
@@ -524,6 +524,213 @@ c_socket_removed() {
   quiesce 60 || { fail "turn did not end"; return 1; }
   detail="socket file removed under a running app: it kept drawing; after a daemon restart a message went through"
 }
+
+# ---- what v0.2.0 brought: two windows at work, shells, /clear and folds, each also with the daemon killed at that moment
+branch_heads() { q node.list '{"project_id":1}' | jq -c '[.[] | select(.content.branch_head and (.content.docked | not)) | .id] | sort'; }
+drawn_branches() { ui_jq -c '[.windows[] | select(.kind == "Branch") | .id] | sort'; }
+# agree: the app draws the branches the daemon has.
+agree() { [ "$(drawn_branches)" = "$(branch_heads)" ]; }
+leave_composer() { ui_is '.typing == null' || { keys -k Escape && wait_ui '.typing == null'; }; }
+select_window() { click_on "win-$1/composer-box" && wait_ui "any(.windows[]; .id == $1 and .selected)"; }
+streaming_is() { [ "$(streaming_count)" = "$1" ]; }
+no_stop_drawn() { [ -z "$(ui_names 'composer-stop$')" ]; }
+follows() { # the app draws a title given over the socket
+  local t="t$RANDOM"
+  q chat.update "{\"node_id\":$(root_id),\"title\":\"$t\",\"by\":\"owner\"}" >/dev/null
+  wait_ui "any(.sections[]; .title == \"$t\")" 2
+}
+# branch_off: b on a finished reply of the first chat; new_branch is its id. The case takes it away again with drop_branch.
+branch_off() {
+  local had
+  select_window "$(root_id)" && leave_composer && wait_still || { fail "the chat could not be selected"; return 1; }
+  had=$(drawn_branches)
+  keys -k G -s 200 b
+  wait_ui "[.windows[] | select(.kind == \"Branch\") | .id] - $had | length == 1" || { fail "b opened no branch"; return 1; }
+  new_branch=$(ui_jq "[.windows[] | select(.kind == \"Branch\") | .id] - $had | .[0]")
+  wait_still
+}
+# to_branch <text>: a message into the new branch.
+to_branch() { branch_text=$1; select_window "$new_branch" && send_msg "$1" || { fail "the branch took no message"; return 1; }; }
+# goes_with_branch: the branch is about to be deleted; its message is there, and is no loss afterwards.
+goes_with_branch() {
+  has_text "$branch_text" || { fail "the branch's message was not stored"; return 1; }
+  grep -vxF -- "$branch_text" "$live_work/sent.txt" >"$live_work/sent.keep"
+  mv "$live_work/sent.keep" "$live_work/sent.txt"
+}
+drop_branch() {
+  goes_with_branch || return 1
+  q node.delete "{\"node_id\":$new_branch}" >/dev/null
+  until_ok 10 agree || { fail "the deleted branch is still drawn"; return 1; }
+}
+# killed: SIGKILL to the daemon now, a new one, and all that must hold whatever ran.
+killed() {
+  live_stop_daemon kill
+  sleep 1
+  ui_responsive 10 || { fail "the app stopped drawing with the daemon gone"; return 1; }
+  [ "$(claude_n)" = 0 ] || { fail "$(claude_n) claude process(es) left after the daemon was killed"; return 1; }
+  live_start_daemon || { fail "the daemon did not start again"; return 1; }
+  until_ok 20 follows || { fail "the app does not follow the new daemon"; return 1; }
+  [ "$(streaming_count)" = 0 ] || { fail "a turn still streams after the restart"; return 1; }
+  [ "$(pending_n)" = 0 ] || { fail "a request still waits after the restart"; return 1; }
+  [ "$(q shell.running '{}')" = "[]" ] || { fail "a shell is said to run after the restart: $(q shell.running '{}')"; return 1; }
+  until_ok 10 no_stop_drawn || { fail "the app still offers Stop after the restart"; return 1; }
+  [ -z "$(ui_names 'perm-card$')" ] || { fail "the app still draws a card after the restart"; return 1; }
+  until_ok 10 agree || { fail "the app draws the branches $(drawn_branches), the daemon has $(branch_heads)"; return 1; }
+}
+# goes_on: the first chat takes a message and answers it.
+goes_on() {
+  local t
+  t=$(msg "on$RANDOM")
+  select_window "$(root_id)" || { fail "the chat could not be selected afterwards"; return 1; }
+  send_msg "$t" && until_ok 20 has_text "$t" || { fail "the next message was not stored"; return 1; }
+  quiesce 90 || { fail "the next turn did not end"; return 1; }
+}
+epoch() { q node.list '{"project_id":1}' | jq "[.[] | select(.id == $(root_id))][0].content.window_session_epoch // 0"; }
+epoch_is() { [ "$(epoch)" = "$1" ]; }
+
+c_clear_midstream() { # [kill]
+  profile slow
+  local before
+  before=$(epoch)
+  send_msg "$(stream_prompt)"
+  until_ok 20 streaming_is 1 || { fail "no stream started"; return 1; }
+  keys -s 200 /clear -s 500 -k Return -s 500
+  has_text /clear && { fail "/clear went out as a message"; return 1; }
+  if [ "${1:-}" = kill ]; then
+    killed || return 1
+  else
+    [ "$(streaming_count)" = 0 ] || press_stop || { fail "no stop square after /clear"; return 1; }
+    until_ok 10 streaming_is0 || { fail "the turn could not be stopped after /clear"; return 1; }
+  fi
+  profile text
+  if epoch_is "$before"; then # refused while the turn ran: now it works
+    live_focus_composer && keys -M ctrl a -m ctrl -k BackSpace -s 200 /clear -s 500 -k Return
+  fi
+  until_ok 10 epoch_is $((before + 1)) || { fail "/clear moved the session from $before to $(epoch), not by one"; return 1; }
+  wait_still
+  goes_on || return 1
+  detail="/clear typed while a reply streamed${1:+, then the daemon killed}: session $before -> $(epoch), the next message was answered"
+}
+c_two_branches() { # [kill]
+  profile text
+  send_msg "$(msg two)" && until_ok 20 has_text "$(msg two)" && quiesce 30 || { fail "the first turn did not end"; return 1; }
+  branch_off || return 1
+  profile slow
+  to_branch "$(stream_prompt)" || return 1
+  until_ok 20 streaming_is 1 || { fail "no stream in the branch"; return 1; }
+  select_window "$(root_id)" && send_msg "$(stream_prompt)" || { fail "the chat took no message beside its branch"; return 1; }
+  until_ok 20 streaming_is 2 || { fail "the chat and its branch do not stream together"; return 1; }
+  if [ "${1:-}" = kill ]; then
+    killed || return 1
+  else
+    click_on "win-$new_branch/composer-stop" || { fail "no stop square in the branch"; return 1; }
+    until_ok 10 streaming_is 1 || { fail "Stop in the branch left $(streaming_count) turns"; return 1; }
+    press_stop && until_ok 10 streaming_is0 || { fail "Stop in the chat did not end its turn"; return 1; }
+  fi
+  profile text
+  goes_on || return 1
+  drop_branch || return 1
+  detail="a chat and its branch streamed together${1:+, the daemon was killed}: each ended, the chat went on"
+}
+c_fold_asking() { # [kill]
+  profile cards
+  local w
+  w=win-$(root_id)
+  send_msg "$(msg fold)"
+  until_ok 15 pending_gt0 || { fail "no request came"; return 1; }
+  wait_for "$w/perm-card" || { fail "the card is not drawn"; return 1; }
+  leave_composer; wait_still
+  click_on "$w/win-min-frame-$(root_id)" || { fail "no fold button"; return 1; }
+  wait_gone "$w/perm-card" || { fail "the card is still drawn in the folded chat"; return 1; }
+  wait_still
+  live_shot break/fold_asking-folded.png
+  [ "$(pending_n)" = 1 ] || { fail "the fold answered the request"; return 1; }
+  [ "${1:-}" != kill ] || killed || return 1
+  click_on "$w/win-min-frame-$(root_id)" || { fail "no unfold button"; return 1; }
+  wait_for "$w/composer-box" || { fail "the chat did not unfold"; return 1; }
+  if [ "${1:-}" != kill ]; then
+    live_answer_card y "$w" || { fail "the card did not come back with the chat"; return 1; }
+    until_ok 10 pending_is 0 || { fail "y did not answer the request"; return 1; }
+  fi
+  quiesce 30 || { fail "the turn did not end"; return 1; }
+  goes_on || return 1
+  detail="folded while it asked${1:+, the daemon killed}, unfolded: the card could be answered, the chat went on"
+}
+# shell_stream: a turn that leaves the command b1 running and then streams.
+shell_stream() {
+  printf 'said by b1\n' >"$live_work/tasks/b1.output"
+  jq -nc --arg out "$live_work/tasks/b1.output" '
+    {type: "system", subtype: "init", session_id: "s", model: "m"},
+    {type: "assistant", parent_tool_use_id: null, session_id: "s", message: {content: [{type: "tool_use", id: "toolu_b1",
+      name: "Bash", input: {command: "run b1", run_in_background: true}}]}},
+    {type: "system", subtype: "task_started", task_id: "b1", tool_use_id: "toolu_b1", description: "Wait",
+      is_backgrounded: true, task_type: "local_bash"},
+    {type: "user", parent_tool_use_id: null, session_id: "s", message: {role: "user", content: [{type: "tool_result",
+      tool_use_id: "toolu_b1", is_error: false, content: "Command running in background"}]},
+      tool_use_result: {backgroundTaskId: "b1", backgroundOutputPath: $out}}'
+  grep -v '"init"' "$live_work/stream.ndjson"
+}
+shells_run() { [ "$(q shell.running '{}' | jq length)" = "$1" ]; }
+c_branch_gone_busy() { # [kill]
+  profile text
+  send_msg "$(msg gone)" && until_ok 20 has_text "$(msg gone)" && quiesce 30 || { fail "the first turn did not end"; return 1; }
+  branch_off || return 1
+  shell_stream >"$live_work/shell-stream.ndjson"
+  export FAKE_CLAUDE_SHELLS=$live_work/tasks
+  daemon_with "$fake_bin" "$live_work/shell-stream.ndjson" 60
+  unset FAKE_CLAUDE_SHELLS
+  profile_now=
+  to_branch "$(stream_prompt)" || return 1
+  until_ok 20 shells_run 1 && until_ok 10 streaming_is 1 || { fail "the branch has no shell and stream"; return 1; }
+  goes_with_branch || return 1
+  leave_composer; wait_still
+  keys u
+  wait_for question-sheet || { fail "u did not ask about the running shell"; return 1; }
+  click_on question-sheet/shells-leave || { fail "no \"leave\" in the question"; return 1; }
+  branch_away() { [ "$(branch_heads | jq "index($new_branch)")" = null ]; }
+  until_ok 10 branch_away || { fail "the branch was not deleted"; return 1; }
+  until_ok 10 streaming_is0 || { fail "the deleted branch still streams"; return 1; }
+  shells_run 1 || { fail "\"leave\" did not leave the shell"; return 1; }
+  if [ "${1:-}" = kill ]; then
+    killed || return 1
+  else
+    q shell.stop "$(q shell.running '{}' | jq -c '{shell_id: .[0].id}')" >/dev/null
+    until_ok 10 shells_run 0 || { fail "the shell of the deleted branch cannot be stopped"; return 1; }
+  fi
+  until_ok 10 agree || { fail "the app draws the branches $(drawn_branches), the daemon has $(branch_heads)"; return 1; }
+  profile text
+  goes_on || return 1
+  detail="a branch with a stream and a running shell deleted${1:+, the daemon killed}: the turn ended, the shell was left and is over now"
+}
+c_undo_redo_burst() { # [kill]
+  profile text
+  send_msg "$(msg burst)" && until_ok 20 has_text "$(msg burst)" && quiesce 30 || { fail "the first turn did not end"; return 1; }
+  branch_off || return 1
+  profile slow
+  to_branch "$(stream_prompt)" || return 1
+  until_ok 20 streaming_is 1 || { fail "no stream in the branch"; return 1; }
+  leave_composer
+  keys -k u -M ctrl r -m ctrl -k u -M ctrl r -m ctrl -k u -M ctrl r -m ctrl -k u -M ctrl r -m ctrl -k u -M ctrl r -m ctrl
+  [ "${1:-}" != kill ] || killed || return 1
+  sleep 2
+  until_ok 15 agree || { fail "after the burst the app draws the branches $(drawn_branches), the daemon has $(branch_heads)"; return 1; }
+  quiesce 60 || { fail "a turn still streams after the burst"; return 1; }
+  local back=
+  if ! has_text "$branch_text"; then # the burst was cut short with the branch undone
+    [ "${1:-}" = kill ] || { fail "the burst ended without the branch"; return 1; }
+    leave_composer; keys -M ctrl r -m ctrl
+    until_ok 10 has_text "$branch_text" || { fail "ctrl+r does not bring back the branch that was undone when the daemon died"; return 1; }
+    until_ok 10 agree || { fail "the branch that came back is not drawn"; return 1; }
+    back=", ctrl+r brought the branch back"
+  fi
+  profile text
+  goes_on || return 1
+  detail="u and ctrl+r five times each while the branch streamed${1:+, the daemon killed}: app and daemon agree on $(branch_heads)$back"
+  drop_branch
+}
+for c in clear_midstream two_branches fold_asking branch_gone_busy undo_redo_burst; do
+  eval "c_${c}_kill() { c_$c kill; }"
+done
 
 # ---------------------------------------------------------------- runner
 # A chat with content first: a still empty New chat window is not saved when it is moved, so drag cases need a turn.

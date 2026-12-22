@@ -8,8 +8,11 @@ mod answer;
 mod attempts;
 mod chats;
 mod daemon;
+mod folder;
 mod keys;
 mod menu;
+mod picked_mode;
+mod start;
 
 /// A done node of project 1 (shared by the state, workbench, btw and radial tests).
 pub(crate) fn node(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {
@@ -34,7 +37,7 @@ pub(crate) fn heads_branch(mut n: Node) -> Node {
     n
 }
 
-fn project(id: ProjectId, name: &str) -> Project {
+pub(crate) fn project(id: ProjectId, name: &str) -> Project {
     Project {
         id,
         path: format!("/tmp/{name}"),
@@ -101,7 +104,7 @@ fn press(m: &mut Model, keys: &[&str]) -> Vec<Call> {
     keys.iter().flat_map(|k| m.key(k)).collect()
 }
 
-fn permission(id: &str, tool: &str, input: Value) -> PermissionRequest {
+pub(crate) fn permission(id: &str, tool: &str, input: Value) -> PermissionRequest {
     PermissionRequest {
         driver: clerse_protocol::Driver::Claude,
         request_id: id.into(),
@@ -138,8 +141,9 @@ fn respond_call(id: &str) -> Call {
 
 /// An armed edit of sent message `id` holding `text`, the way one arises since C18: the bubble's
 /// Save sends `turn.resend` with the text and the daemon refuses it (`busy`), so the text comes
-/// back in the box and the next Enter resends it.
+/// back in the box and the next Enter resends it. The user is in the chat of that message.
 fn armed_edit(m: &mut Model, id: NodeId, text: &str) {
+    m.select(Some(id));
     let calls = m.resend_edited(id, text);
     let [call @ Call::TurnResend { .. }] = calls.as_slice() else {
         panic!("{calls:?}")

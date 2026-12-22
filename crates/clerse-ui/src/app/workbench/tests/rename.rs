@@ -254,6 +254,7 @@ fn a_daemon_message_does_not_steal_focus_from_the_field_in_insert(cx: &mut TestA
         Incoming::msg(ServerMsg::event(Event::AssistantDelta {
             node_id: 2,
             text: "x".into(),
+            offset: None,
         })),
     );
     let field_focused = wb.update_in(cx, |t, w, cx| {
@@ -351,7 +352,8 @@ fn the_chat_tab_says_chat_until_it_is_named_there(cx: &mut TestAppContext) {
     double_click(cx, tab.center());
     assert_eq!(field_at(&wb, cx), Some(FieldAt::Window));
     // As long as a name gets, it ends before the tab's slope and the window's buttons.
-    cx.simulate_input(&"long ".repeat(40));
+    paste(cx, &"long ".repeat(39));
+    cx.simulate_input("long ");
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     let field = cx.debug_bounds("rename-1").unwrap();

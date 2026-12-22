@@ -2,9 +2,9 @@
 
 use crate::accounts::{Account, AccountUsage, first_account};
 use crate::records::{
-    AccountId, Agent, AllowRule, Aside, AsideId, Collection, EndReason, FilePatch, Node, NodeId,
-    PermissionMode, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Shell,
-    SlashCommand, ToolKind, View, ViewId,
+    AccountId, Agent, AllowRule, Aside, AsideId, Collection, EndReason, FilePatch, FolderAnswered,
+    Node, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, PlanTask, Project,
+    ProjectId, Shell, SlashCommand, ToolKind, ToolStop, View, ViewId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -23,9 +23,14 @@ pub enum Event {
     NodeDeleted {
         node_id: NodeId,
     },
+    /// A piece of the reply's text: append to `content.text`.
     AssistantDelta {
         node_id: NodeId,
         text: String,
+        /// Length of `content.text` before this piece, in bytes. A node read while the reply runs may
+        /// have the piece already, whole or in part: the client leaves out what it has.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<u32>,
     },
     /// A piece of what the model thinks (append to `content.thinking[index].text`; an `index` one
     /// past the end starts a new stretch, after the text and tool calls the reply has so far).
@@ -34,6 +39,9 @@ pub enum Event {
         node_id: NodeId,
         index: u32,
         text: String,
+        /// As in [`Event::AssistantDelta`], of the stretch's text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<u32>,
         /// The stretch's `started_at`, with its first piece.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         started_at: Option<i64>,
@@ -56,6 +64,9 @@ pub enum Event {
         tool_use_id: String,
         content: String,
         is_error: bool,
+        /// The call's [`ToolCall::stopped`](crate::ToolCall).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stopped: Option<ToolStop>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         finished_at: Option<i64>,
         /// The call's [`ToolCall::files`](crate::ToolCall).
@@ -134,6 +145,9 @@ pub enum Event {
     AllowRulesUpdated {
         rules: Vec<AllowRule>,
     },
+    /// The user said whether Claude uses a folder's own settings, or changed the answer
+    /// (`folder.answer`). Sent to every connection, like `allow_rules_updated`.
+    FolderAnswered(FolderAnswered),
     /// An account was added or changed: every account, by id, as `account.list` answers. Sent to
     /// every connection, like `allow_rules_updated`.
     AccountsUpdated {

@@ -191,6 +191,29 @@ pub(crate) fn command(
     finish_command(cmd, cwd)
 }
 
+/// `--add-dir` alone does not read the folder's `CLAUDE.md`; with this it does, `@import`s too.
+const ADDED_DIRS_CLAUDE_MD_ENV: &str = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD";
+
+/// Leaves out the settings the folder brings along (ADR 0032): its hooks, MCP servers, allow rules,
+/// skills and commands (probed 2026-12-22, CLI 2.1.355). Its `CLAUDE.md` stays. For every process of
+/// the chat alike, side questions too: another prompt prefix loses the cache.
+pub(crate) fn leave_out_own_settings(cmd: &mut Command, cwd: &Path) {
+    // `--add-dir` takes all that follows it up to the next flag, so one stands behind it.
+    cmd.arg("--add-dir").arg(cwd);
+    cmd.args(["--setting-sources", "user"]);
+    cmd.env(ADDED_DIRS_CLAUDE_MD_ENV, "1");
+}
+
+/// Holds the folder's own settings and skills as they are when the CLI starts (ADR 0032): else it reads them again
+/// whenever they change, and runs a hook that a chat has just written, in a reply that runs. The CLI
+/// asks this hook of ours before it does so; exit code 2 is the no.
+pub(crate) fn keep_own_settings(cmd: &mut Command) {
+    let no = json!({"type": "command", "command": "exit 2"});
+    let hook = json!({"matcher": "project_settings|local_settings|skills", "hooks": [no]});
+    let settings = json!({"hooks": {"ConfigChange": [hook]}});
+    cmd.args(["--settings", &settings.to_string()]);
+}
+
 /// Gives the CLI the agent tools (ADR 0031): our own MCP server, beside those of the user (never
 /// `--strict-mcp-config`). Nothing is allowed by it: its calls ask as those of any other server do.
 /// `alwaysLoad`: the model has the tools without a search for them.
@@ -259,6 +282,28 @@ pub(crate) fn describe_command(
         persist_session: false,
         model,
         effort: None,
+        resume,
+        resume_at,
+    })
+}
+
+/// Only answers questions about itself (ADR 0033): as a side question, which nothing is allowed, and
+/// no transcript. A chat's tools, model and effort, because they fill its context window too.
+pub(crate) fn question_command(
+    cli: &Cli,
+    cwd: &Path,
+    model: Option<&str>,
+    effort: Option<&str>,
+    resume: Option<&str>,
+    resume_at: Option<&str>,
+) -> Command {
+    build_aside_command(AsideCommandSpec {
+        cli,
+        cwd,
+        tools: TOOLS,
+        persist_session: false,
+        model,
+        effort,
         resume,
         resume_at,
     })
@@ -401,6 +446,44 @@ mod tests {
             aside_command(cli, p, None, None, None, None),
             describe_command(cli, p, None, None, None),
         ]
+    }
+
+    #[test]
+    fn a_folders_own_settings_are_left_out_of_every_command_with_no_right_given() {
+        for mut cmd in every_command(&claude()) {
+            let args = |cmd: &Command| -> Vec<String> {
+                let args = cmd.as_std().get_args();
+                args.map(|a| a.to_string_lossy().into_owned()).collect()
+            };
+            let before = args(&cmd);
+            assert_eq!(env_of(&cmd, ADDED_DIRS_CLAUDE_MD_ENV), None);
+            leave_out_own_settings(&mut cmd, Path::new("/my repo"));
+            let after = args(&cmd);
+            assert_eq!(after[..before.len()], before);
+            assert_eq!(
+                after[before.len()..],
+                ["--add-dir", "/my repo", "--setting-sources", "user"]
+            );
+            assert_eq!(env_of(&cmd, ADDED_DIRS_CLAUDE_MD_ENV).as_deref(), Some("1"));
+        }
+    }
+
+    /// The CLI's own words for it: exit code 2 of this hook stops the reload.
+    #[test]
+    fn settings_that_are_used_are_held_as_they_were_at_the_start() {
+        let mut cmd = Command::new("claude");
+        keep_own_settings(&mut cmd);
+        let args: Vec<_> = cmd.as_std().get_args().collect();
+        assert_eq!(args[0], "--settings");
+        let settings: serde_json::Value = serde_json::from_str(args[1].to_str().unwrap()).unwrap();
+        let change = &settings["hooks"]["ConfigChange"][0];
+        assert_eq!(change["matcher"], "project_settings|local_settings|skills");
+        assert_eq!(change["hooks"][0]["command"], "exit 2");
+        assert_eq!(
+            settings.as_object().unwrap().len(),
+            1,
+            "it sets nothing else"
+        );
     }
 
     /// Account 1 is the CLI's default folder, also when the daemon was started from a shell with

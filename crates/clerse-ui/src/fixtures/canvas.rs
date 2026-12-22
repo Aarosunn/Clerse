@@ -56,97 +56,54 @@ pub(super) fn canvas_1() -> Scene {
     ];
 
     let main = Win {
-        id: 1,
         section: Some(3),
-        kind: WinKind::Thread,
-        title: "Permission timeouts".into(),
-        meta: None,
         status: TabStatus::Waiting,
-        turn_time: None,
-        mode: None,
-        folded: false,
-        stack: None,
-        dimmed: false,
-        clay: false,
-        own: false,
         // As live: a thread that waits on a card shows the whole card (its four options wrap).
         scroll_end: true,
-        picked: false,
-        linked: false,
-        about: None,
-        side: Default::default(),
-        scale: 1.0,
-        branch: None,
         pane: Some(crate::chat::pane::WindowKind::Chat),
-        rect: r(382.0, 124.0, 511.0, 773.0),
-        body: Body::Thread {
-            items: main_items,
-            composer: main_composer(),
-        },
+        ..Win::new(
+            1,
+            WinKind::Thread,
+            "Permission timeouts",
+            r(382.0, 124.0, 511.0, 773.0),
+            Body::Thread {
+                items: main_items,
+                composer: main_composer(),
+            },
+        )
     };
 
     let survive = Win {
-        id: 2,
         section: Some(4),
-        kind: WinKind::Thread,
-        title: "Survive a daemon restart".into(),
-        meta: None,
         status: TabStatus::Idle("1 h ago".into()),
-        turn_time: None,
-        mode: None,
-        folded: false,
-        stack: None,
-        dimmed: false,
-        clay: false,
-        own: false,
-        scroll_end: false,
-        picked: false,
-        linked: false,
-        about: None,
-        side: Default::default(),
-        scale: 1.0,
-        branch: None,
         pane: Some(crate::chat::pane::WindowKind::Chat),
-        rect: r(960.0, 121.0, 588.0, 186.0),
-        body: Body::Thread {
-            items: vec![
-                user("Is that worth doing for v0?"),
-                asst(
-                    vec![s(
-                        "Probably not. Restarts mid-request are rare and a denied request is easy to retry. I'd note it as a known limitation.",
-                    )],
-                    vec![],
-                ),
-            ],
-            composer: compact("Reply on restart"),
-        },
+        ..Win::new(
+            2,
+            WinKind::Thread,
+            "Survive a daemon restart",
+            r(960.0, 121.0, 588.0, 186.0),
+            Body::Thread {
+                items: vec![
+                    user("Is that worth doing for v0?"),
+                    asst(
+                        vec![s(
+                            "Probably not. Restarts mid-request are rare and a denied request is easy to retry. I'd note it as a known limitation.",
+                        )],
+                        vec![],
+                    ),
+                ],
+                composer: compact("Reply on restart"),
+            },
+        )
     };
 
     let per_tool = Win {
-        id: 3,
-        section: Some(4),
-        kind: WinKind::Thread,
-        title: "Per-tool timeouts".into(),
-        meta: None,
-        status: TabStatus::Writing,
-        // Not in the mockup: a live turn shows its seconds after the pill.
-        turn_time: Some("12s".into()),
-        mode: None,
-        folded: false,
-        stack: None,
-        dimmed: false,
-        clay: false,
-        own: false,
-        scroll_end: false,
-        picked: false,
-        linked: false,
-        about: None,
-        side: Default::default(),
-        scale: 1.0,
-        branch: None,
-        pane: Some(crate::chat::pane::WindowKind::Chat),
-        rect: r(960.0, 338.0, 588.0, 187.0),
-        body: Body::Thread {
+section: Some(4),
+status: TabStatus::Writing,
+// Not in the mockup: a live turn shows its seconds after the pill.
+turn_time: Some("12s".into()),
+pane: Some(crate::chat::pane::WindowKind::Chat),
+..Win::new(3, WinKind::Thread, "Per-tool timeouts", r(960.0, 338.0, 588.0, 187.0), Body::Thread {
             items: vec![
                 // Scrolled: the top of this message is cut off in the mockup.
                 asst(
@@ -171,46 +128,32 @@ pub(super) fn canvas_1() -> Scene {
                 },
             ],
             composer: compact("Reply on per-tool"),
-        },
-    };
+        })
+};
 
     let diff = Win {
-        id: 7,
         section: Some(5),
-        kind: WinKind::Diff,
-        title: "settings.rs".into(),
         meta: Some("+18 −2".into()),
-        status: TabStatus::None,
-        turn_time: None,
-        mode: None,
-        folded: false,
-        stack: None,
-        dimmed: false,
-        clay: false,
-        own: false,
-        scroll_end: false,
-        picked: false,
-        linked: false,
-        about: None,
-        side: Default::default(),
-        scale: 1.0,
-        branch: None,
-        pane: None,
-        rect: r(960.0, 624.0, 583.0, 171.0),
-        body: Body::Diff {
-            before: vec![
-                dl(12, "pub struct PermissionSettings {", DiffKind::Context),
-                dl(13, "    pub enabled: bool,", DiffKind::Context),
-                dl(14, "}", DiffKind::Context),
-            ],
-            after: vec![
-                dl(12, "pub struct PermissionSettings {", DiffKind::Context),
-                dl(13, "    pub enabled: bool,", DiffKind::Context),
-                dl(14, "    /// Seconds before denying.", DiffKind::Added),
-                dl(15, "    pub timeout: u64,", DiffKind::Added),
-                dl(16, "}", DiffKind::Context),
-            ],
-        },
+        ..Win::new(
+            7,
+            WinKind::Diff,
+            "settings.rs",
+            r(960.0, 624.0, 583.0, 171.0),
+            Body::Diff {
+                before: vec![
+                    dl(12, "pub struct PermissionSettings {", DiffKind::Context),
+                    dl(13, "    pub enabled: bool,", DiffKind::Context),
+                    dl(14, "}", DiffKind::Context),
+                ],
+                after: vec![
+                    dl(12, "pub struct PermissionSettings {", DiffKind::Context),
+                    dl(13, "    pub enabled: bool,", DiffKind::Context),
+                    dl(14, "    /// Seconds before denying.", DiffKind::Added),
+                    dl(15, "    pub timeout: u64,", DiffKind::Added),
+                    dl(16, "}", DiffKind::Context),
+                ],
+            },
+        )
     };
 
     let windows = vec![
@@ -900,6 +843,7 @@ pub(super) fn canvas_panes() -> Scene {
                         placeholder: "Agents are read only for now".into(),
                         mode: "normal".into(),
                         context_tokens: "9.2k".into(),
+                        agents: 0,
                         context_fill: 0.1,
                         context: Box::new(sample_context()),
                         model: "Haiku 5.5".into(),

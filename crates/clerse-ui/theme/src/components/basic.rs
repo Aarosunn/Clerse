@@ -4,8 +4,8 @@ use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion;
 use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, Styled, Window, div, relative,
+    AnyElement, App, Bounds, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
+    RenderOnce, SharedString, Styled, Window, canvas, div, fill, point, px, relative, size,
 };
 
 /// A ring `w` wide, `gap` outside the box of the positioned element it is put in, whose corners
@@ -21,6 +21,15 @@ pub(super) fn ring(gap: f32, w: f32, radius: f32) -> Div {
         .left(u(-out))
         .rounded(u(radius + out))
         .border(u(w))
+}
+
+/// The x that closes a list or a panel: a character of the UI face, as on the page
+/// (`.cside-x`, `.tp-x`, `.cx-x`: `&times;` at 15 px), thinner than the icon. It lights with `group`.
+pub(super) fn close_x(ink: u32, group: &'static str) -> Div {
+    text(TYPE_CLOSE_X, ink)
+        .line_height(relative(1.))
+        .group_hover(group, |s| s.text_color(color(TEXT)))
+        .child("\u{d7}")
 }
 
 /// A keycap: 18 x 18 minimum, hairline outline, Geist Mono. `on_warm` is for keys inside the
@@ -117,21 +126,6 @@ impl RenderOnce for Kbd {
     }
 }
 
-/// A keycap holding an icon (the return key).
-pub fn kbd_icon(i: Icon) -> Div {
-    div()
-        .h(u(18.))
-        .min_w(u(18.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(u(4.5))
-        .border_1()
-        .border_color(color(KEYCAP_BORDER))
-        .flex_none()
-        .child(icon(i, u(11.), color(TEXT_HINT)))
-}
-
 /// State of a thread: the small dot beside its title.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DotState {
@@ -200,23 +194,6 @@ pub fn badge(n: u32) -> Div {
         .child(SharedString::from(n.to_string()))
 }
 
-/// 16 px checkbox: empty outline, or filled with a check.
-pub fn checkbox(checked: bool) -> Div {
-    let b = div()
-        .size(u(16.))
-        .flex_none()
-        .rounded(u(4.))
-        .flex()
-        .items_center()
-        .justify_center();
-    if checked {
-        b.bg(color(CHECKBOX_FILL))
-            .child(icon(Icon::Check, u(12.), color(MENU_CARD)))
-    } else {
-        b.border_1().border_color(color(CHECKBOX_BORDER))
-    }
-}
-
 /// 36 x 21 toggle. On: light track, dark knob at the right. Off: dark track, grey knob at the left.
 pub fn toggle(on: bool) -> Div {
     let knob = div()
@@ -279,19 +256,27 @@ pub fn slider(fraction: f32, width: f32) -> Div {
 
 /// Context meter: ten 3 x 11 bars, the first `filled` bright, then the "11.8k" label in mono.
 pub fn context_meter(filled: usize, label: &str) -> Div {
-    let bars = (0..10).map(|i| {
-        div()
-            .w(u(3.))
-            .h(u(11.))
-            .flex_none()
-            .rounded(u(1.))
-            .bg(color(if i < filled { TEXT_SECONDARY } else { TAG_FILL }))
-    });
+    let (w, h, gap) = (3., 11., 2.);
+    // One element, not ten: it is laid out in every frame of the chat it is in.
+    let bars = canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let k = b.size.height / h;
+            for i in 0..10 {
+                let at = b.origin + point(k * (i as f32 * (w + gap)), px(0.));
+                let c = color(if i < filled { TEXT_SECONDARY } else { TAG_FILL });
+                window.paint_quad(fill(Bounds::new(at, size(k * w, k * h)), c).corner_radii(k));
+            }
+        },
+    )
+    .flex_none()
+    .w(u(10. * (w + gap) - gap))
+    .h(u(h));
     div()
         .flex()
         .items_center()
         .gap(u(8.))
-        .child(div().flex().items_center().gap(u(2.)).children(bars))
+        .child(bars)
         .child(mono(TYPE_KEYCAP, TEXT_HINT).child(SharedString::from(label.to_string())))
 }
 

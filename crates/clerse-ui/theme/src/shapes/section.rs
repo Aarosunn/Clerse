@@ -2,11 +2,9 @@
 //! folder tab as one line, and the stretched tab of a tile. Both end their tab in the same long
 //! tail. Pure geometry in design px from the shape's top-left corner; painting scales it.
 
-use super::kept::Kept;
 use super::*;
 use crate::tokens::{SECTION_RADIUS, SECTION_TAB};
 use gpui::{Bounds, Hsla, PathBuilder, Pixels, Point, Window, point, px};
-use std::cell::RefCell;
 
 /// One piece of a [`CurvePath`]; the last point is where it ends.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,6 +49,24 @@ pub fn section_outline(w: f32, h: f32, tab_w: f32) -> CurvePath {
             Curve::Quad(p(w, h), p(w - r, h)),
             Curve::Line(p(r, h)),
             Curve::Quad(p(0., h), p(0., h - r)),
+        ],
+    }
+}
+
+/// The tab of a chat or branch that is no tile, `w` x `h` (UX page `.ctab-bg`: a 300 x 42 path
+/// stretched to the tab), reaching `cover` px further down.
+pub fn window_tab_outline(w: f32, h: f32, cover: f32) -> CurvePath {
+    let p = |x: f32, y: f32| point(x * w / 300., y * h / 42.);
+    let low = |x: f32| point(x, h + cover);
+    CurvePath {
+        start: low(0.),
+        curves: vec![
+            Curve::Line(p(0., 11.)),
+            Curve::Quad(p(0., 0.), p(11., 0.)),
+            Curve::Line(p(236., 0.)),
+            Curve::Cubic(p(251., 0.), p(256., 9.), p(261., 21.)),
+            Curve::Cubic(p(266., 33.), p(273., 42.), p(290., 42.)),
+            Curve::Line(low(290. * w / 300.)),
         ],
     }
 }
@@ -110,6 +126,25 @@ pub fn card_tab_outline(w: f32, h: f32) -> CurvePath {
 }
 
 impl CurvePath {
+    /// The shape filled, or with a pen its line, from the top-left of `bounds`, `k` px per design
+    /// px. Its triangles are cut once.
+    fn kept(
+        &self,
+        pen: Option<Pixels>,
+        bounds: Bounds<Pixels>,
+        k: f32,
+    ) -> Option<gpui::Path<Pixels>> {
+        CURVES.with_borrow_mut(|kept| {
+            let cut = || {
+                let b = pen.map_or_else(PathBuilder::fill, PathBuilder::stroke);
+                let path = self.path(b, Point::default(), k)?;
+                Some(((self.clone(), k, pen), path))
+            };
+            let path = kept.path(|(s, at, w)| *at == k && *w == pen && s == self, cut);
+            path.map(|p| p.moved(bounds.origin))
+        })
+    }
+
     fn path(&self, mut b: PathBuilder, at: Point<Pixels>, k: f32) -> Option<gpui::Path<Pixels>> {
         let q = |p: P| at + point(px(p.x * k), px(p.y * k));
         b.move_to(q(self.start));
@@ -138,26 +173,17 @@ pub fn paint_curves(
     bounds: Bounds<Pixels>,
     shape: &CurvePath,
     k: f32,
-    fill: Hsla,
+    fill: impl Into<gpui::Background>,
     line: Option<(f32, Hsla)>,
 ) {
-    let mut paint = |pen: Option<Pixels>, color: Hsla| {
-        let path = CURVES.with_borrow_mut(|kept| {
-            let cut = || {
-                let b = pen.map_or_else(PathBuilder::fill, PathBuilder::stroke);
-                let path = shape.path(b, Point::default(), k)?;
-                Some(((shape.clone(), k, pen), path))
-            };
-            let path = kept.path(|(s, at, w)| *at == k && *w == pen && s == shape, cut);
-            path.map(|p| p.moved(bounds.origin))
-        });
-        if let Some(path) = path {
+    let mut paint = |pen: Option<Pixels>, color: gpui::Background| {
+        if let Some(path) = shape.kept(pen, bounds, k) {
             window.paint_path(path, color);
         }
     };
-    paint(None, fill);
+    paint(None, fill.into());
     if let Some((w, c)) = line {
-        paint(Some(hairline(px(w * k))), c);
+        paint(Some(hairline(px(w * k))), c.into());
     }
 }
 
@@ -191,6 +217,18 @@ mod tests {
                 (0., 378.),
             ]
         );
+    }
+
+    /// UX page `.ctab-bg`: its 300 x 42 path, stretched both ways.
+    #[test]
+    fn a_windows_tab_is_the_pages_path_stretched() {
+        let o = window_tab_outline(150., 84., 2.);
+        assert_eq!(o.curves[2], Curve::Line(point(118., 0.)));
+        assert_eq!(
+            o.curves[4],
+            Curve::Cubic(point(133., 66.), point(136.5, 84.), point(145., 84.))
+        );
+        assert_eq!(o.curves[5], Curve::Line(point(145., 86.)));
     }
 
     /// The tail takes the same room in a narrow and a wide tile.

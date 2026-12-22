@@ -4,14 +4,14 @@
 use clerse_protocol::{
     AccountId, Agent, AgentId, Aside, AsideId, Attachment, AttachmentId, AttachmentInput,
     AttachmentRef, CollectionId, FIRST_ACCOUNT, ItemState, Node, NodeContent, NodeId, NodeStatus,
-    PermissionOutcome, PlanTask, Project, ProjectId, ProjectPatch, Role, Thinking, ToolCall, View,
-    ViewId, ViewItem, ViewState,
+    PermissionMode, PermissionOutcome, PlanTask, Project, ProjectId, ProjectPatch, Role, Thinking,
+    ToolCall, View, ViewId, ViewItem, ViewState,
 };
 use rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 mod accounts;
@@ -22,6 +22,7 @@ mod backup;
 mod clear;
 mod collections;
 mod cost;
+mod shape;
 mod shells;
 pub use accounts::AccountRow;
 pub use clear::ReplacedSession;
@@ -88,6 +89,8 @@ pub struct Store {
     /// readers and `save_node`, so a read never sees a row older than a dropped entry.
     live_text: Mutex<HashMap<NodeId, LiveText>>,
     late: Mutex<Late>,
+    /// See [`Store::put_aside`].
+    put_aside: Mutex<Option<PathBuf>>,
 }
 
 /// Btws and agents whose last save failed, as they should have been: reads give these, and the next
@@ -113,6 +116,21 @@ struct Unsaved {
     why: String,
 }
 
+/// One message on the way to another ([`Store::path`]), without what it says: a long chat has
+/// thousands, and a turn asks of most of them only this.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Step {
+    pub id: NodeId,
+    /// The first attempt at the message; `id`, unless this is a retry or an edit.
+    pub first: NodeId,
+    pub role: Role,
+    pub status: NodeStatus,
+    pub account_id: AccountId,
+    pub session_epoch: u32,
+    /// The CLI's session of the turn is known.
+    pub has_session: bool,
+}
+
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -132,6 +150,18 @@ impl Store {
         refuse_foreign(&conn, path)?;
         let version = refuse_newer(&conn, path, migrations.len())?;
         conn.set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
+        if version > 0 && !shape::fits(&conn, &migrations[..version])? {
+            let kept = shape::put_aside(conn, path)?;
+            eprintln!(
+                "clerse-daemon: {} was made by a development version of Clerse 0.2.0, which this \
+                 one can't read: kept as {}, starting with an empty one",
+                path.display(),
+                kept.display()
+            );
+            let store = Self::open_with(path, migrations)?;
+            *store.put_aside.lock().unwrap_or_else(|e| e.into_inner()) = Some(kept);
+            return Ok(store);
+        }
         // WAL lets a second reader (sqlite3 CLI while debugging) look while the daemon writes.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?; // safe with WAL
@@ -147,7 +177,16 @@ impl Store {
             conn: Mutex::new(conn),
             live_text: Mutex::default(),
             late: Mutex::default(),
+            put_aside: Mutex::default(),
         })
+    }
+
+    /// Where the database went that a development build had made and [`Self::open`] found in its
+    /// place, for the user; said once.
+    pub fn put_aside(&self) -> Option<PathBuf> {
+        (self.put_aside.lock())
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
@@ -236,6 +275,22 @@ impl Store {
         let pages = if full { 1 } else { 1 << 30 };
         let set = format!("PRAGMA max_page_count = {pages}");
         self.db().query_row(&set, [], |_| Ok(())).unwrap();
+    }
+
+    /// No reply can be stored any more.
+    #[cfg(test)]
+    pub(crate) fn refuse_replies(&self) {
+        let trigger = "CREATE TRIGGER no_replies BEFORE INSERT ON nodes WHEN NEW.role = 'assistant'
+                       BEGIN SELECT RAISE(ABORT, 'no room'); END";
+        self.db().execute_batch(trigger).unwrap();
+    }
+
+    /// No branch can be cut loose any more.
+    #[cfg(test)]
+    pub(crate) fn refuse_detaching(&self) {
+        let trigger = "CREATE TRIGGER no_detaching BEFORE UPDATE OF parent_id ON nodes
+                       BEGIN SELECT RAISE(ABORT, 'no room'); END";
+        self.db().execute_batch(trigger).unwrap();
     }
 
     /// `n` with what is in memory of it, if newer than the row. Call with `conn` held.
@@ -360,6 +415,7 @@ impl Store {
     // ---------- nodes ----------
 
     /// A new node on its parent's account (a root: [`FIRST_ACCOUNT`]).
+    #[cfg(test)]
     pub fn insert_node(
         &self,
         project_id: ProjectId,
@@ -387,6 +443,27 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         let node = insert_node_on(&tx, account, project_id, parent_id, role, status, content)?;
+        tx.commit()?;
+        Ok(node)
+    }
+
+    /// A new draft, and with `starts` the mark that it is the head of a window of its own, in that
+    /// mode: both or none. Else as [`Self::insert_node_as`].
+    pub fn insert_draft(
+        &self,
+        account: Option<AccountId>,
+        project_id: ProjectId,
+        parent_id: Option<NodeId>,
+        content: NodeContent,
+        starts: Option<PermissionMode>,
+    ) -> DbResult<Node> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let (user, draft) = (Role::User, NodeStatus::Draft);
+        let node = insert_node_on(&tx, account, project_id, parent_id, user, draft, content)?;
+        if let Some(mode) = starts {
+            mark_head_on(&tx, node.id, mode)?;
+        }
         tx.commit()?;
         Ok(node)
     }
@@ -582,27 +659,66 @@ impl Store {
     }
 
     pub fn get_node(&self, id: NodeId) -> DbResult<Option<Node>> {
-        let db = self.db();
+        self.node_on(&self.db(), id).optional()
+    }
+
+    /// [`Self::get_node`] in the caller's transaction, of a node that is there.
+    fn node_on(&self, db: &Connection, id: NodeId) -> DbResult<Node> {
         let n = db
-            .query_row(&format!("{NODE_SELECT} WHERE id = ?1"), [id], node_from_row)
-            .optional()?;
-        Ok(n.map(|n| self.overlay(n)))
+            .prepare_cached(&format!("{NODE_SELECT} WHERE id = ?1"))?
+            .query_row([id], node_from_row)?;
+        Ok(self.overlay(n))
     }
 
     /// The project's nodes minus deleted branches (a stamped node and its whole subtree) and the
     /// chats of its agents.
-    /// Unordered; callers order with `clerse_protocol::preorder`.
+    /// Unordered.
     pub fn list_visible_nodes(&self, project_id: ProjectId) -> DbResult<Vec<Node>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
-            "WITH RECURSIVE gone(id) AS (
-                 SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
-                 UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)
-             {NODE_SELECT} WHERE project_id = ?1 AND agent_id IS NULL AND id NOT IN gone"
+            "{GONE} {NODE_SELECT} WHERE project_id = ?1 AND agent_id IS NULL AND id NOT IN gone"
         ))?;
         stmt.query_map([project_id], node_from_row)?
             .map(|n| n.map(|n| self.overlay(n)))
             .collect()
+    }
+
+    /// [`Self::list_visible_nodes`] one at a time, in tree order: only one is in memory.
+    pub fn each_visible_node(
+        &self,
+        project_id: ProjectId,
+        mut f: impl FnMut(Node),
+    ) -> DbResult<()> {
+        let db = self.db(); // all of it: nothing changes on the way
+        let ids: Vec<(NodeId, Option<NodeId>)> = db
+            .prepare(&format!(
+                "{GONE} SELECT id, parent_id FROM nodes
+                 WHERE project_id = ?1 AND agent_id IS NULL AND id NOT IN gone"
+            ))?
+            .query_map([project_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<DbResult<_>>()?;
+        let mut read = db.prepare_cached(&format!("{NODE_SELECT} WHERE id = ?1"))?;
+        for (i, _) in clerse_protocol::preorder_of(&ids) {
+            f(self.overlay(read.query_row([ids[i].0], node_from_row)?));
+        }
+        Ok(())
+    }
+
+    /// Lets SQLite forget the pages it read. It reads them again from the system's cache.
+    pub fn free_cache(&self) {
+        let _ = self.db().release_memory(); // an error only says there was nothing to free
+    }
+
+    /// What SQLite holds of pages it read.
+    #[cfg(test)]
+    pub(crate) fn cached_bytes(&self) -> usize {
+        let (mut now, mut most) = (0, 0);
+        let used = rusqlite::ffi::SQLITE_DBSTATUS_CACHE_USED;
+        // SAFETY: the handle is open for as long as the lock is held, and both numbers are ours.
+        unsafe {
+            rusqlite::ffi::sqlite3_db_status(self.db().handle(), used, &mut now, &mut most, 0)
+        };
+        now as usize
     }
 
     /// When the project's oldest `streaming` node outside deleted branches was made (what
@@ -646,9 +762,12 @@ impl Store {
         let Some(head) = self.window_head(id)? else {
             return Ok(None);
         };
-        let line = self.window_line(head)?;
-        let tip = line.iter().rev().find(|n| n.role == Role::Assistant);
-        Ok(tip.map(|n| n.id))
+        for id in self.window_line_ids(head)?.into_iter().rev() {
+            if (self.get_node(id)?).is_some_and(|n| n.role == Role::Assistant) {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
     }
 
     /// True when `id` or one of its ancestors is deleted.
@@ -714,6 +833,7 @@ impl Store {
              UPDATE asides SET branch_node_id = NULL WHERE branch_node_id IN purge;
              UPDATE views SET node_id = NULL WHERE node_id IN purge;
              UPDATE views SET linked_id = NULL WHERE linked_id IN purge;
+             UPDATE nodes SET made_from = NULL WHERE made_from IN purge;
              UPDATE nodes SET agent_id = NULL WHERE id IN purge;
              DELETE FROM agents WHERE parent_node_id IN purge OR chat_id IN purge;
              UPDATE agents SET child_node_id = NULL WHERE child_node_id IN purge;
@@ -729,17 +849,58 @@ impl Store {
         Ok(nodes + asides)
     }
 
-    /// Ancestors of `id`, root first, excluding `id` itself.
-    pub fn ancestors(&self, id: NodeId) -> DbResult<Vec<Node>> {
-        let mut chain = Vec::new();
-        let mut cur = self.get_node(id)?.and_then(|n| n.parent_id);
-        while let Some(pid) = cur {
-            let Some(n) = self.get_node(pid)? else { break };
-            cur = n.parent_id;
-            chain.push(n);
+    /// The head of the chat `id` is in ([`Node::toward_chat`]); `None` when there is no such node.
+    pub fn chat_head(&self, id: NodeId) -> DbResult<Option<NodeId>> {
+        Ok(chat_head(&self.db(), id).optional()?.map(|n| n.id))
+    }
+
+    /// The messages from the root of the tree down to `id`, itself included; none when there is no
+    /// such node. No message is read.
+    pub fn path(&self, id: NodeId) -> DbResult<Vec<Step>> {
+        self.path_on(&self.db(), id)
+    }
+
+    /// What was said before `id` and with it: [`Self::path`], and for a chat that `/clear` made of
+    /// a branch what that branch was made from. Only for what the CLI is told: the chat itself
+    /// begins at its root.
+    pub fn context(&self, id: NodeId) -> DbResult<Vec<Step>> {
+        let db = self.db();
+        let mut chain = self.path_on(&db, id)?;
+        while let Some(root) = chain.first() {
+            let above: Option<NodeId> = db
+                .prepare_cached("SELECT made_from FROM nodes WHERE id = ?1")?
+                .query_row([root.first], |r| r.get(0))?;
+            let Some(above) = above else {
+                break;
+            };
+            chain.splice(0..0, self.path_on(&db, above)?);
         }
-        chain.reverse();
         Ok(chain)
+    }
+
+    fn path_on(&self, db: &Connection, id: NodeId) -> DbResult<Vec<Step>> {
+        let mut stmt = db.prepare_cached(PATH_STEP)?;
+        let mut path = Vec::new();
+        let mut next = Some(id);
+        while let Some(at) = next {
+            let step = stmt
+                .query_row([at], |r| Ok((r.get(0)?, step_from_row(r)?)))
+                .optional()?;
+            let Some((parent, mut step)) = step else {
+                break; // only `id` can be missing: a parent is a foreign key
+            };
+            if let Some(Unsaved { node, .. }) =
+                (self.live().get(&at)).and_then(|l| l.unsaved.as_ref())
+            {
+                step.status = node.status;
+                step.account_id = node.account_id;
+                step.has_session = node.claude_session_id.is_some();
+            }
+            path.push(step);
+            next = parent;
+        }
+        path.reverse();
+        Ok(path)
     }
 
     /// Startup recovery: a node still `streaming` belongs to a turn whose process died with us.
@@ -835,8 +996,7 @@ impl Store {
         .collect()
     }
 
-    /// The first `chars` characters of the text attachments among `ids`, without those a linked
-    /// View added ([`Self::view_attachments`]) and without pictures.
+    /// The first `chars` characters of the text attachments among `ids`, without pictures.
     pub fn attachment_texts(
         &self,
         ids: &[AttachmentId],
@@ -848,7 +1008,7 @@ impl Store {
         let db = self.db();
         let mut stmt = db.prepare(
             "SELECT id, substr(data, 1, ?2) FROM attachments
-             WHERE view_id IS NULL AND kind != 'image'
+             WHERE kind != 'image'
                AND id IN (SELECT value FROM json_each(?1))",
         )?;
         stmt.query_map(params![to_json(&ids), chars as i64], |r| {
@@ -944,11 +1104,40 @@ impl Store {
     }
 
     pub fn set_aside_branch(&self, id: AsideId, node: NodeId) -> DbResult<()> {
-        self.db().execute(
-            "UPDATE asides SET branch_node_id = ?2 WHERE id = ?1",
-            params![id, node],
+        set_aside_branch_on(&self.db(), id, node)
+    }
+
+    /// The branch made of btw `a`, in `mode` under `parent`: its question as `message`, and as the
+    /// answer `reply` with the btw's `session`. All of it or nothing, the btw's link to it too. A
+    /// deny note that was already taken is owed again: the same transcript, denials included, is
+    /// resumed afresh.
+    pub fn insert_aside_branch(
+        &self,
+        a: &Aside,
+        parent: NodeId,
+        message: NodeContent,
+        reply: NodeContent,
+        session: String,
+        mode: PermissionMode,
+    ) -> DbResult<(Node, Node)> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let insert = |parent, role, content| {
+            let done = NodeStatus::Done;
+            insert_node_on(&tx, None, a.project_id, Some(parent), role, done, content)
+        };
+        let message = insert(parent, Role::User, message)?;
+        mark_head_on(&tx, message.id, mode)?;
+        let mut reply = insert(message.id, Role::Assistant, reply)?;
+        reply.claude_session_id = Some(session);
+        save_node_on(&tx, &reply)?;
+        tx.execute(
+            "UPDATE asides SET deny_note = 1 WHERE id = ?1 AND deny_note = 2",
+            [a.id],
         )?;
-        Ok(())
+        set_aside_branch_on(&tx, a.id, message.id)?;
+        tx.commit()?;
+        Ok((message, reply))
     }
 
     /// The btw's own session (from its init), for `aside.branch`.
@@ -966,16 +1155,6 @@ impl Store {
         self.db().execute(
             "UPDATE asides SET deny_note = ?2 WHERE id = ?1",
             params![id, i64::from(denied)],
-        )?;
-        Ok(())
-    }
-
-    /// A new branch resumed from a btw whose note was already taken owes it again: the same
-    /// transcript, denials included, is resumed afresh.
-    pub fn rearm_deny_note(&self, id: AsideId) -> DbResult<()> {
-        self.db().execute(
-            "UPDATE asides SET deny_note = 1 WHERE id = ?1 AND deny_note = 2",
-            [id],
         )?;
         Ok(())
     }
@@ -1249,22 +1428,37 @@ impl Store {
     pub fn get_setting(&self, scope: &str, key: &str) -> DbResult<Option<Value>> {
         let raw: Option<String> = self
             .db()
-            .query_row(
-                "SELECT value_json FROM settings WHERE scope = ?1 AND key = ?2",
-                [scope, key],
-                |r| r.get(0),
-            )
+            .prepare_cached("SELECT value_json FROM settings WHERE scope = ?1 AND key = ?2")?
+            .query_row([scope, key], |r| r.get(0))
             .optional()?;
         Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
     }
 
-    pub fn set_setting(&self, scope: &str, key: &str, value: &Value) -> DbResult<()> {
-        self.db().execute(
-            "INSERT INTO settings (scope, key, value_json) VALUES (?1, ?2, ?3)
-             ON CONFLICT (scope, key) DO UPDATE SET value_json = excluded.value_json",
-            params![scope, key, value.to_string()],
+    /// Puts what `scope` has as `key` out of the way, as `<key>_unread:<at>`: it does not read, and
+    /// the next one stored would be written over it. False: there is none.
+    pub fn set_setting_aside(&self, scope: &str, key: &str, at: i64) -> DbResult<bool> {
+        let moved = self.db().execute(
+            "UPDATE settings SET key = key || '_unread:' || ?3 WHERE scope = ?1 AND key = ?2",
+            params![scope, key, at],
         )?;
-        Ok(())
+        Ok(moved > 0)
+    }
+
+    /// `key` in every scope that has it: `(scope, value)`.
+    pub fn settings_named(&self, key: &str) -> DbResult<Vec<(String, Value)>> {
+        let db = self.db();
+        let mut q = db.prepare("SELECT scope, value_json FROM settings WHERE key = ?1")?;
+        let rows = q.query_map([key], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?;
+        let read = |(scope, raw): (String, String)| Some((scope, serde_json::from_str(&raw).ok()?));
+        Ok(rows
+            .collect::<DbResult<Vec<_>>>()?
+            .into_iter()
+            .filter_map(read)
+            .collect())
+    }
+
+    pub fn set_setting(&self, scope: &str, key: &str, value: &Value) -> DbResult<()> {
+        set_setting_on(&self.db(), scope, key, value)
     }
 }
 
@@ -1272,6 +1466,11 @@ const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, conte
     claude_session_id, x, y, created_at, session_epoch,
     (SELECT we.session_epoch FROM window_epochs we WHERE we.window_head = nodes.id), account_id,
     resend_of, replaced, agent_id FROM nodes";
+
+/// The deleted branches of project `?1`, with all under them.
+const GONE: &str = "WITH RECURSIVE gone(id) AS (
+    SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
+    UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)";
 
 const ASIDE_SELECT: &str = "SELECT id, project_id, node_id, status, question, content_json,
     created_at, branch_node_id, account_id FROM asides";
@@ -1382,19 +1581,37 @@ pub fn cancel_pending(c: &mut NodeContent) {
 /// The chat of the project `node` is in, by its head ([`Node::toward_chat`]). In an agent's own chat:
 /// the one that agent was started in, however many agents that goes through.
 fn chat_of(db: &Connection, node: NodeId) -> DbResult<NodeId> {
-    let mut stmt = db.prepare(&format!("{NODE_SELECT} WHERE id = ?1"))?;
     let mut at = node;
     loop {
-        let n = stmt.query_row([at], node_from_row)?;
-        at = match (n.toward_chat(), n.content.agent_id) {
-            (Some(up), _) => up,
-            (None, Some(agent)) => db.query_row(
+        let head = chat_head(db, at)?;
+        at = match head.content.agent_id {
+            Some(agent) => db.query_row(
                 "SELECT parent_node_id FROM agents WHERE id = ?1",
                 [agent],
                 |r| r.get(0),
             )?,
-            (None, None) => return Ok(at),
+            None => return Ok(head.id),
         };
+    }
+}
+
+/// The head of the chat `node` is in, by [`Node::toward_chat`]. Only a node with neither a parent
+/// nor a first attempt is read whole: just that one's content can say where to go on.
+fn chat_head(db: &Connection, node: NodeId) -> DbResult<Node> {
+    let mut up =
+        db.prepare_cached("SELECT COALESCE(parent_id, resend_of) FROM nodes WHERE id = ?1")?;
+    let mut whole = db.prepare_cached(&format!("{NODE_SELECT} WHERE id = ?1"))?;
+    let mut at = node;
+    loop {
+        if let Some(next) = up.query_row([at], |r| r.get(0))? {
+            at = next;
+            continue;
+        }
+        let n = whole.query_row([at], node_from_row)?;
+        match n.toward_chat() {
+            Some(next) => at = next,
+            None => return Ok(n),
+        }
     }
 }
 
@@ -1592,6 +1809,29 @@ fn why_unsaved(db: &Connection, e: &rusqlite::Error) -> String {
     )
 }
 
+fn set_setting_on(db: &Connection, scope: &str, key: &str, value: &Value) -> DbResult<()> {
+    db.execute(
+        "INSERT INTO settings (scope, key, value_json) VALUES (?1, ?2, ?3)
+         ON CONFLICT (scope, key) DO UPDATE SET value_json = excluded.value_json",
+        params![scope, key, value.to_string()],
+    )?;
+    Ok(())
+}
+
+/// Marks `head` as the head of its own window, in `mode` ([`Store::is_marked_window_head`]).
+fn mark_head_on(db: &Connection, head: NodeId, mode: PermissionMode) -> DbResult<()> {
+    let (scope, mode) = (format!("window:{head}"), serde_json::json!(mode));
+    set_setting_on(db, &scope, "permission_mode", &mode)
+}
+
+fn set_aside_branch_on(db: &Connection, id: AsideId, node: NodeId) -> DbResult<()> {
+    db.execute(
+        "UPDATE asides SET branch_node_id = ?2 WHERE id = ?1",
+        params![id, node],
+    )?;
+    Ok(())
+}
+
 fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
     db.execute(
         "UPDATE nodes SET status = ?2, content_json = ?3, claude_session_id = ?4, updated_at = ?5,
@@ -1646,14 +1886,37 @@ fn is_hidden_db(db: &Connection, id: NodeId) -> DbResult<bool> {
     )
 }
 
-fn node_from_row(r: &Row) -> DbResult<Node> {
-    let bad = |i: usize, e: serde_json::Error| {
+/// Column `i`, the wire name of a unit enum ([`enum_str`]).
+fn enum_from_row<T: serde::de::DeserializeOwned>(r: &Row, i: usize) -> DbResult<T> {
+    use serde::de::IntoDeserializer;
+    let name: serde::de::value::StrDeserializer<'_, serde::de::value::Error> =
+        r.get_ref(i)?.as_str()?.into_deserializer();
+    T::deserialize(name).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
-    };
-    let role: String = r.get(3)?;
-    let status: String = r.get(4)?;
-    let content_str: String = r.get(5)?;
-    let mut content: NodeContent = serde_json::from_str(&content_str).map_err(|e| bad(5, e))?;
+    })
+}
+
+/// [`Store::path`]'s query, run once per message.
+const PATH_STEP: &str = "SELECT parent_id, id, COALESCE(resend_of, id), role, status, account_id,
+    session_epoch, claude_session_id IS NOT NULL FROM nodes WHERE id = ?1";
+
+fn step_from_row(r: &Row) -> DbResult<Step> {
+    Ok(Step {
+        id: r.get(1)?,
+        first: r.get(2)?,
+        role: enum_from_row(r, 3)?,
+        status: enum_from_row(r, 4)?,
+        account_id: r.get(5)?,
+        session_epoch: r.get(6)?,
+        has_session: r.get(7)?,
+    })
+}
+
+fn node_from_row(r: &Row) -> DbResult<Node> {
+    // Parsed where SQLite has it: a copy of each message is what reading a chat would cost most.
+    let mut content: NodeContent = serde_json::from_str(r.get_ref(5)?.as_str()?).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
+    })?;
     content.session_epoch = r.get::<_, i64>(10)? as u32;
     content.window_session_epoch = r.get::<_, Option<i64>>(11)?.map(|v| v as u32);
     content.resend_of = r.get(13)?;
@@ -1663,8 +1926,8 @@ fn node_from_row(r: &Row) -> DbResult<Node> {
         id: r.get(0)?,
         project_id: r.get(1)?,
         parent_id: r.get(2)?,
-        role: serde_json::from_value(Value::String(role)).map_err(|e| bad(3, e))?,
-        status: serde_json::from_value(Value::String(status)).map_err(|e| bad(4, e))?,
+        role: enum_from_row(r, 3)?,
+        status: enum_from_row(r, 4)?,
         content,
         account_id: r.get(12)?,
         claude_session_id: r.get(6)?,
@@ -1789,6 +2052,7 @@ mod tests {
             effort: None,
             status: AgentStatus::Running,
             stuck: None,
+            asks_folder: false,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],
@@ -1898,6 +2162,66 @@ mod tests {
         assert!(s.get_view(old_view.id).unwrap().is_none());
     }
 
+    /// A turn asks these of its chat several times. They go by columns: reading every message whole
+    /// each time made each send slower than the one before.
+    #[test]
+    fn a_turns_walks_do_not_read_the_messages_on_the_way() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("t.db")).unwrap();
+        let p = s.add_project("/x", "x").unwrap();
+        let mut ids: Vec<NodeId> = vec![];
+        for role in [Role::User, Role::Assistant].repeat(3) {
+            let content = NodeContent::default();
+            let n = s.insert_node(p.id, ids.last().copied(), role, NodeStatus::Done, content);
+            ids.push(n.unwrap().id);
+        }
+        let (head, middle, tip) = (ids[0], ids[2], ids[5]);
+        (s.db())
+            .execute(
+                "UPDATE nodes SET content_json = '1' WHERE id = ?1",
+                [middle],
+            )
+            .unwrap();
+        assert!(s.get_node(middle).is_err(), "cannot be read");
+
+        assert_eq!(s.chat_head(tip).unwrap(), Some(head));
+        assert_eq!(s.agents_chat(tip).unwrap(), head);
+        assert_eq!(s.window_head(tip).unwrap(), Some(head));
+        assert!(s.window_path(tip).unwrap().unwrap().stands);
+        assert_eq!(s.window_line_ids(head).unwrap(), ids);
+        assert_eq!(s.window_epoch(head).unwrap(), 0);
+        assert_eq!(s.line_tip(head).unwrap(), Some(tip));
+        let path = s.path(tip).unwrap();
+        assert_eq!(path.iter().map(|s| s.id).collect::<Vec<_>>(), ids);
+        assert_eq!(s.chat_head(99).unwrap(), None);
+        assert_eq!(s.window_head(99).unwrap(), None);
+    }
+
+    #[test]
+    fn nodes_one_at_a_time_are_the_visible_ones_in_tree_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("t.db")).unwrap();
+        let p = s.add_project("/x", "x").unwrap().id;
+        let add = |parent, role| {
+            let content = NodeContent::default();
+            let n = s.insert_node(p, parent, role, NodeStatus::Streaming, content);
+            n.unwrap().id
+        };
+        let first = add(None, Role::User);
+        let other = add(None, Role::User);
+        let reply = add(Some(first), Role::Assistant);
+        let gone = add(Some(reply), Role::User);
+        add(Some(gone), Role::Assistant);
+        assert!(s.soft_delete_node(gone).unwrap());
+        s.append_live_text(reply, "so far", "so far");
+
+        let mut got = vec![];
+        s.each_visible_node(p, |n| got.push(n)).unwrap();
+        let ids: Vec<_> = got.iter().map(|n| n.id).collect();
+        assert_eq!(ids, [first, reply, other]);
+        assert_eq!(got[1].content.text, "so far", "what is not saved yet too");
+    }
+
     #[test]
     fn migrations_run_once_and_nodes_round_trip() {
         let dir = tempfile::tempdir().unwrap();
@@ -1932,7 +2256,13 @@ mod tests {
         let a2 = s.get_node(a.id).unwrap().unwrap();
         assert_eq!(a2.status, NodeStatus::Error);
         assert_eq!(a2.content.text, "hi");
-        assert_eq!(s.ancestors(a.id).unwrap(), vec![root]);
+        let path = s.path(a.id).unwrap();
+        assert_eq!(
+            path.iter().map(|s| s.id).collect::<Vec<_>>(),
+            [root.id, a.id]
+        );
+        assert_eq!(path[1].status, NodeStatus::Error);
+        assert!(s.path(99).unwrap().is_empty());
     }
 
     /// H8a fix: a restore (adding the folder again, a send) stamps `restored_at`; an active
@@ -2262,6 +2592,7 @@ mod tests {
             1,
             "/tmp/demo",
             &[(1, "11111111-1111-1111-1111-111111111111".into())],
+            &[],
             1_000,
         )
         .unwrap();
@@ -2351,7 +2682,8 @@ mod tests {
 
         // Soft-deleting branch B releases S1 from current_window_sessions; purging B cleans
         // window_epochs without violating foreign keys.
-        s.clear_window(b.id, 1, "/tmp/demo", &[], 2_000).unwrap();
+        s.clear_window(b.id, 1, "/tmp/demo", &[], &[], 2_000)
+            .unwrap();
         s.soft_delete_node(b.id).unwrap();
         assert!(
             !s.current_window_sessions()

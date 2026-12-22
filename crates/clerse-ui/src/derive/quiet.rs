@@ -1,0 +1,283 @@
+//! The quiet line of a running reply from which nothing has come for a while: a line that the CLI
+//! lost leaves it running for ever, and only the user can stop it.
+
+use super::*;
+
+/// So long nothing may come before the chat says so.
+const QUIET_MINUTES: i64 = 5;
+
+/// The most of a command the line says, in characters.
+const COMMAND_MAX: usize = 40;
+
+/// What stands under the running reply `n` at `now_ms`: "Nothing from Claude for 5 min", or what it
+/// waits for. None while it waits for the user.
+pub(super) fn line(model: &Model, n: &Node, now_ms: i64) -> Option<String> {
+    if n.status != NodeStatus::Streaming {
+        return None;
+    }
+    let minutes = (now_ms - model.heard_at(n.id)?) / 60_000;
+    if minutes < QUIET_MINUTES || (model.permissions.iter()).any(|r| model.stops(r, n)) {
+        return None;
+    }
+    let mut running: Vec<&ToolCall> = vec![];
+    for t in n.content.tools.iter().filter(|t| t.result.is_none()) {
+        let asked = t.permission.as_ref().map(|p| p.outcome);
+        if asked == Some(PermissionOutcome::Pending) {
+            return None;
+        }
+        running.push(t);
+    }
+    let (what, have) = match running[..] {
+        [] => {
+            let agent = model.agent_of(n.id);
+            return Some(format!("Nothing from {agent} for {minutes} min"));
+        }
+        [t] => (called(model, n, t), "has"),
+        _ => (format!("{} tools", running.len()), "have"),
+    };
+    Some(format!(
+        "{what} {have} run for {minutes} min without output"
+    ))
+}
+
+/// A running call in a few words: "npm test", "Read src/a.rs", "Agent Explore the store".
+fn called(model: &Model, n: &Node, t: &ToolCall) -> String {
+    if t.kind == ToolKind::Agent {
+        let known = model.agent_of_call(n.id, &t.id).map(|a| &a.description);
+        let task = known.filter(|d| !d.is_empty()).cloned();
+        let task = task.unwrap_or_else(|| str_of(&t.input, "description"));
+        return plain_line(format!("Agent {task}").trim_end());
+    }
+    let (verb, target) = tool_rows::said(t);
+    let words = match (verb.as_str(), target.trim()) {
+        ("$", "") => "A command".to_string(),
+        ("$", command) => command.to_string(),
+        (verb, target) => format!("{verb} {target}").trim_end().to_string(),
+    };
+    let words = plain_line(&words);
+    match words.char_indices().nth(COMMAND_MAX) {
+        Some((i, _)) => format!("{}\u{2026}", words[..i].trim_end()),
+        None => words,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::{node, project};
+    use clerse_protocol::{AgentStatus, Call, Event};
+    use serde_json::json;
+
+    const MIN: i64 = 60_000;
+
+    /// A chat whose reply 2 runs, connected at 0.
+    fn running() -> Model {
+        let mut m = Model::new("/w");
+        m.on_connected();
+        m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+        let mut reply = node(2, Some(1), Role::Assistant);
+        reply.status = NodeStatus::Streaming;
+        let nodes = json!([node(1, None, Role::User), reply]);
+        m.on_response(&Call::NodeList { project_id: 1 }, Ok(nodes));
+        m.hear_running(0);
+        m
+    }
+
+    fn at(m: &Model, now_ms: i64) -> Option<String> {
+        let n = m.nodes.iter().find(|n| n.id == 2).unwrap();
+        line(m, n, now_ms)
+    }
+
+    fn comes(m: &mut Model, now_ms: i64, ev: Event) {
+        m.hear(&ev, now_ms);
+        m.apply(ev);
+    }
+
+    fn tool(id: &str, name: &str, input: Value) -> Event {
+        Event::ToolUse {
+            node_id: 2,
+            id: id.into(),
+            name: name.into(),
+            kind: crate::fixtures::kind_of(name),
+            input,
+            started_at: None,
+            text_offset: None,
+        }
+    }
+
+    #[test]
+    fn a_silent_reply_says_so_after_five_minutes_until_the_next_event() {
+        let mut m = running();
+        assert_eq!(at(&m, 5 * MIN - 1), None);
+        let said = |n: i64| Some(format!("Nothing from Claude for {n} min"));
+        assert_eq!(at(&m, 5 * MIN), said(5));
+        assert_eq!(at(&m, 7 * MIN + 1), said(7));
+        let text = "a".to_string();
+        comes(
+            &mut m,
+            8 * MIN,
+            Event::AssistantDelta {
+                node_id: 2,
+                text,
+                offset: None,
+            },
+        );
+        assert_eq!(at(&m, 9 * MIN), None, "it goes with the next event");
+        assert_eq!(at(&m, 13 * MIN), said(5));
+        // Nothing is heard without a connection, so nothing is said.
+        m.on_disconnected("gone");
+        assert_eq!(at(&m, 60 * MIN), None);
+        m.on_connected();
+        m.hear_running(60 * MIN);
+        assert_eq!(at(&m, 64 * MIN), None);
+        let mut done = m.nodes[1].clone();
+        done.status = NodeStatus::Done;
+        comes(&mut m, 65 * MIN, Event::NodeUpdated { node: done });
+        assert_eq!(at(&m, 90 * MIN), None, "through");
+        assert_eq!(m.heard_at(2), None);
+    }
+
+    #[test]
+    fn a_running_tool_is_named_and_an_agents_work_is_heard() {
+        let mut m = running();
+        let long = "x".repeat(60);
+        for (name, input, said) in [
+            ("Bash", json!({"command": "npm test\nls"}), "npm test"),
+            (
+                "Bash",
+                json!({ "command": long }),
+                &*format!("{}\u{2026}", &long[..40]),
+            ),
+            ("Read", json!({"file_path": "a.rs"}), "Read a.rs"),
+            (
+                "Agent",
+                json!({"description": "Look around"}),
+                "Agent Look around",
+            ),
+        ] {
+            m.nodes[1].content.tools.clear();
+            comes(&mut m, 0, tool("t", name, input));
+            let text = format!("{said} has run for 6 min without output");
+            assert_eq!(at(&m, 6 * MIN), Some(text));
+        }
+        // The agent, still the last call, does something.
+        let agent = clerse_protocol::Agent {
+            chat_id: 1,
+            parent_node_id: 2,
+            tool_call_id: "t".into(),
+            ..crate::chat::agents::tests::agent("a", AgentStatus::Running, 0)
+        };
+        comes(&mut m, 6 * MIN, Event::AgentUpdated { agent });
+        assert_eq!(at(&m, 7 * MIN), None);
+        // So it does when it writes in its own chat, whose messages are not loaded.
+        let text = "a".to_string();
+        comes(
+            &mut m,
+            9 * MIN,
+            Event::AssistantDelta {
+                node_id: 90,
+                text,
+                offset: None,
+            },
+        );
+        assert_eq!(at(&m, 13 * MIN), None);
+        comes(
+            &mut m,
+            14 * MIN,
+            tool("u", "Read", json!({"file_path": "a.rs"})),
+        );
+        let two = "2 tools have run for 5 min without output";
+        assert_eq!(at(&m, 19 * MIN).as_deref(), Some(two));
+    }
+
+    /// An agent's own reply is timed on its own once its window is open: what the chat or another
+    /// agent does is not its doing, and only a card that stops it keeps it from being silent.
+    #[test]
+    fn an_agents_own_reply_is_silent_on_its_own() {
+        let mut m = running();
+        let agent = |id: &str, node, above: Option<i64>| clerse_protocol::Agent {
+            chat_id: 1,
+            parent_node_id: node,
+            parent_agent_id: above,
+            ..crate::chat::agents::tests::agent(id, AgentStatus::Running, 0)
+        };
+        let outer = agent("a", 2, None);
+        let (a, under) = (outer.id, agent("b", 51, Some(outer.id)));
+        let other = agent("c", 2, None);
+        for agent in [&outer, &under, &other] {
+            let agent = agent.clone();
+            comes(&mut m, 0, Event::AgentUpdated { agent });
+        }
+        let mut own = node(51, None, Role::Assistant);
+        own.content.agent_id = Some(a);
+        own.status = NodeStatus::Streaming;
+        let ask = m.agent_chat_open(a).unwrap();
+        m.on_response(&ask, Ok(json!([own])));
+        m.hear_running(0);
+        let at = |m: &Model, now_ms| line(m, &m.agent_chat(a)[0], now_ms);
+        let said = Some("Nothing from Claude for 5 min".to_string());
+        assert_eq!(at(&m, 5 * MIN), said);
+        // The chat and another of its agents go on: this one is silent all the same.
+        let text = "a".to_string();
+        comes(
+            &mut m,
+            4 * MIN,
+            Event::AssistantDelta {
+                node_id: 2,
+                text,
+                offset: None,
+            },
+        );
+        comes(&mut m, 4 * MIN, Event::AgentUpdated { agent: other });
+        assert_eq!(at(&m, 5 * MIN), said);
+        // It writes, it is reported on, or an agent of its own does something.
+        let text = "a".to_string();
+        comes(
+            &mut m,
+            5 * MIN,
+            Event::AssistantDelta {
+                node_id: 51,
+                text,
+                offset: None,
+            },
+        );
+        assert_eq!(at(&m, 9 * MIN), None);
+        for (from, agent) in [(9, outer), (14, under.clone())] {
+            comes(&mut m, from * MIN, Event::AgentUpdated { agent });
+            assert_eq!(at(&m, (from + 4) * MIN), None);
+            assert_eq!(at(&m, (from + 5) * MIN), said);
+        }
+        // The card of the agent under it stops it, and the chat.
+        let mut req = crate::state::tests::permission("r1", "Bash", json!({}));
+        req.agent_id = Some(under.id);
+        comes(&mut m, 19 * MIN, Event::ControlRequest(req));
+        assert_eq!(at(&m, 60 * MIN), None);
+        assert_eq!(line(&m, &m.nodes[1].clone(), 60 * MIN), None);
+        // A closed window keeps no time: opened again, it counts from then.
+        m.agent_chats_keep(&[]);
+        assert_eq!(m.heard_at(51), None);
+    }
+
+    #[test]
+    fn a_reply_that_waits_for_the_user_is_not_silent() {
+        let mut m = running();
+        comes(&mut m, 0, tool("t", "Bash", json!({"command": "ls"})));
+        let mut req = crate::state::tests::permission("r1", "Bash", json!({}));
+        req.node_id = 2;
+        comes(&mut m, 0, Event::ControlRequest(req));
+        assert_eq!(at(&m, 30 * MIN), None);
+        let answered = Event::PermissionResolved {
+            request_id: "r1".into(),
+            allowed: true,
+            reason: String::new(),
+            outcome: Some(PermissionOutcome::Allowed),
+            resolved_at: Some(30 * MIN),
+            message: None,
+            tool_use_id: Some("t".into()),
+        };
+        comes(&mut m, 30 * MIN, answered);
+        assert_eq!(at(&m, 34 * MIN), None, "it runs since the answer");
+        let said = "ls has run for 5 min without output";
+        assert_eq!(at(&m, 35 * MIN).as_deref(), Some(said));
+    }
+}

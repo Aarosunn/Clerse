@@ -4,7 +4,9 @@ use super::side::{open_answered, settle, tabs};
 use super::*;
 use crate::chat::shells::tests::shell;
 use crate::state::side_windows::{SideKey, SideKind};
-use clerse_protocol::{PermissionMode, Shell, ShellOutput, ShellStatus, ToolCall, ToolKind};
+use clerse_protocol::{
+    NodeStatus, PermissionMode, Shell, ShellOutput, ShellStatus, ToolCall, ToolKind,
+};
 
 const CHAT: SideKey = SideKey {
     kind: SideKind::Shells,
@@ -258,4 +260,51 @@ fn its_running_shells_are_stopped_when_the_user_says_so(cx: &mut TestAppContext)
         [stop, Call::NodeDelete { node_id: 3 }],
         "only the branch's"
     );
+}
+
+/// Claude went on by itself when an agent ended: no bubble, a quiet line, and a Stop there says which
+/// others it ends.
+#[gpui::test]
+fn a_turn_claude_started_has_a_quiet_line_and_its_stop_names_the_agents(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![], cx);
+    let agent = |id: i64, parent: i64, status: &str| {
+        serde_json::from_value(json!({"id": id, "project_id": 1, "chat_id": 1,
+            "parent_node_id": parent, "tool_call_id": format!("t{id}"), "description": "Count",
+            "status": status, "tool_call_count": 0, "started_at": 1}))
+        .unwrap()
+    };
+    let mut message = node(9, Some(2), Role::User);
+    message.content.text = "Agent \u{201c}Count\u{201d} finished".into();
+    message.content.woken = true;
+    let mut reply = node(10, Some(9), Role::Assistant);
+    reply.status = NodeStatus::Streaming;
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for agent in [
+            agent(1, 2, "done"),
+            agent(2, 2, "running"),
+            agent(3, 2, "running"),
+            agent(4, 99, "running"), // of another window
+        ] {
+            l.model.apply(Event::AgentUpdated { agent });
+        }
+        for node in [message, reply] {
+            l.model.apply(Event::NodeCreated { node });
+        }
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    wb.update(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        let Body::Thread { items, composer } = &w.body else {
+            panic!()
+        };
+        let line = Item::Woken("Agent \u{201c}Count\u{201d} finished".into());
+        assert!(items.contains(&line), "{items:?}");
+        assert!(matches!(composer, Composer::Full { agents: 2, .. }));
+        // Nobody can ask it again.
+        let l = t.live_mut().unwrap();
+        assert!(l.model.retry(9).is_empty());
+        assert!(l.model.status.contains("by itself"));
+    });
 }

@@ -1,4 +1,5 @@
 use super::*;
+use gpui::ScrollHandle;
 
 #[gpui::test]
 fn the_rail_logo_opens_the_menu_like_tab(cx: &mut TestAppContext) {
@@ -155,8 +156,9 @@ fn a_file_view_wider_than_its_card_scrolls_sideways(cx: &mut TestAppContext) {
         .unwrap();
     let id = file.id;
     if let Body::Code { lines, .. } = &mut file.body {
-        lines.push(format!("// {}", "a very long line of prose ".repeat(30)));
-        lines.extend((0..60).map(|i| format!("// filler {i}")));
+        let long = format!("// {}", "a very long line of prose ".repeat(30));
+        let more = (0..60).map(|i| format!("// filler {i}"));
+        *lines = (lines.iter().cloned().chain([long]).chain(more)).collect();
     }
     let (wb, cx) = open(scene, cx);
     let at = wb.read_with(cx, |t, cx| t.windows[&id].read(cx).scroll.bounds().center());
@@ -191,6 +193,23 @@ fn a_file_view_wider_than_its_card_scrolls_sideways(cx: &mut TestAppContext) {
         "a plain wheel leaves the sideways place"
     );
     assert!(offset(cx).y < px(0.), "it scrolls down");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(offset(cx).y, px(-30.), "and stays there in the next frame");
+}
+
+/// The head of a diff is as wide as its card, however long the change under it is.
+#[gpui::test]
+fn the_head_of_a_diff_is_as_wide_as_its_card(cx: &mut TestAppContext) {
+    let scene = fixtures::load("canvas-diff").unwrap();
+    let diff = |w: &&crate::canvas::scene::Win| matches!(w.body, Body::Unified { .. });
+    let id = scene.windows.iter().find(diff).unwrap().id;
+    let (wb, cx) = open(scene, cx);
+    let width = wb.read_with(cx, |t, cx| {
+        t.windows[&id].read(cx).scroll.bounds().size.width
+    });
+    let head = cx.debug_bounds("diff-head").expect("the head").size.width;
+    assert_eq!(head, width);
 }
 
 #[gpui::test]
@@ -607,6 +626,34 @@ fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
     );
 }
 
+/// Start-up: the splash covers all, and until it is on screen (the frame after a new window's first
+/// drawing) nothing else is built. Then the rest is, without being asked. Without a splash the first
+/// frame has everything.
+#[gpui::test]
+fn the_splashs_first_frame_is_it_alone(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    // Whether the chat was drawn, or shown again, since this was asked last.
+    let mut chats = 0;
+    let mut built = |cx: &mut VisualTestContext| {
+        let c = cx.update(|w, _| w.draw_counters());
+        c.views + c.reused_views > std::mem::replace(&mut chats, c.views + c.reused_views)
+    };
+    assert!(built(cx), "no splash: at once");
+    wb.update(cx, |t, cx| {
+        t.live_mut().unwrap().model.loaded = false;
+        t.show_splash(cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(wb.read_with(cx, |t, _| t.splash.is_some()));
+    assert!(!built(cx), "the splash alone");
+    cx.next_frame();
+    assert!(!built(cx), "still, in the frame that is shown first");
+    cx.next_frame();
+    assert!(built(cx), "then the rest");
+    assert!(wb.read_with(cx, |t, _| t.splash.is_some()), "under it");
+}
+
 /// The splash waits for the project list, but not once there is no daemon to send one: it would
 /// cover the reason.
 #[gpui::test]
@@ -671,7 +718,10 @@ fn shift_hjkl_pans_quarter_screen(cx: &mut TestAppContext) {
     if clerse_theme::motion::disabled() {
         return; // This is about motion; without it: `motion_off::a_key_pan_is_there_at_once`.
     }
-    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    // One window: the pan takes some thirty frames each way, and each is drawn.
+    let mut scene = fixtures::load("canvas-1").unwrap();
+    scene.windows.truncate(1);
+    let (wb, cx) = open(scene, cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.run_until_parked();
     let c = crate::app::chrome::canvas_rect(1600., 1000.);
@@ -1129,7 +1179,11 @@ fn glyphs(cx: &mut VisualTestContext) -> u64 {
 fn a_zoom_makes_glyph_pictures_once(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    wb.update(cx, |t, cx| t.set_zoom(1., point(800., 500.), cx));
+    wb.update(cx, |t, cx| {
+        t.set_zoom(1., point(800., 500.), cx);
+        // The section's title is in view all the way: coming into it would make its picture.
+        t.camera.pan.y = 0.;
+    });
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(500));
     cx.run_until_parked();
@@ -1234,11 +1288,14 @@ fn a_scope_inside_the_zoom_keeps_its_glyph_pictures(cx: &mut TestAppContext) {
     assert_eq!(glyphs(cx), first);
 }
 
-/// Heights taken at 20% are not a fifth of those at 100%: borders are 1 px at both. Once the zoom
-/// is back and rests, scrolling up to where a long reply was out of view moves what shows by the
-/// step and no more; and coming to rest does not lay the whole of it out.
-#[gpui::test]
-fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
+/// A chat with two long replies in a big window at 100%, the view in the middle of the second.
+fn in_a_long_reply(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Workbench>,
+    Entity<ThreadWindow>,
+    &mut VisualTestContext,
+) {
     let text: String = (0..60)
         .map(|i| match i % 6 {
             2 => "| a | b |\n|---|---|\n".to_string() + &"| 1 | 2 |\n".repeat(10) + "\n",
@@ -1246,7 +1303,25 @@ fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
             _ => format!("Paragraph {i} of a long reply.\n\n"),
         })
         .collect();
-    let (wb, cx) = open_live(cx);
+    let (wb, cx) = cx.add_window_view(|w, cx| {
+        let mut m = live_model();
+        // A tile, whose branch is closed: where the list stands sets how its blocks round.
+        let home = crate::canvas::section::Home::new((860., 900.), false);
+        let mut s = home.layout(1, (368., 112.));
+        s.away.push(clerse_protocol::AwayTile {
+            tile: clerse_protocol::SectionTile::Branch(9),
+            beside: vec![],
+            side: clerse_protocol::TileSide::Right,
+            share: 0.5,
+            section: None,
+        });
+        m.layout = Some(clerse_protocol::CanvasLayout {
+            sections: vec![s],
+            ..Default::default()
+        });
+        Workbench::with_model(m, w, cx)
+    });
+    cx.run_until_parked();
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
@@ -1259,28 +1334,55 @@ fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
         }
         l.dirty = true;
     });
-    let to = |cx: &mut VisualTestContext, zoom: f32| {
-        wb.update(cx, |t, cx| t.set_zoom(zoom, point(800., 500.), cx));
-        cx.run_until_parked();
-    };
-    let rest = |cx: &mut VisualTestContext| {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(500));
-        cx.run_until_parked();
-    };
-    to(cx, 1.);
-    rest(cx);
+    zoom_to(&wb, cx, 1.);
+    zoom_rests(cx);
     let win = wb.read_with(cx, |t, _| t.windows[&1].clone());
-    let scroll = win.read_with(cx, |w, _| w.scroll.clone());
-    let tall = scroll.max_offset().height;
-    assert!(tall > px(3000.), "{tall:?}");
-    // The view in the middle of the second reply.
     win.update(cx, |w, cx| {
+        let tall = w.scroll.max_offset().height;
+        assert!(tall > px(3000.), "{tall:?}");
         w.follow_tail = false;
-        scroll.set_offset(point(px(0.), tall * -0.8));
+        w.scroll.set_offset(point(px(0.), tall * -0.8));
         cx.notify();
     });
     cx.run_until_parked();
+    (wb, win, cx)
+}
+
+fn zoom_to(wb: &Entity<Workbench>, cx: &mut VisualTestContext, zoom: f32) {
+    wb.update(cx, |t, cx| t.set_zoom(zoom, point(800., 500.), cx));
+    cx.run_until_parked();
+}
+
+fn zoom_rests(cx: &mut VisualTestContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+}
+
+/// Where the boxes in the list begin (cells of its tables, rules), in device px (half a px);
+/// without the scrollbar at its right edge.
+fn boxes_in(scroll: &ScrollHandle, cx: &mut VisualTestContext) -> Vec<(f32, f32)> {
+    let b = scroll.bounds();
+    (cx.scene().iter())
+        .filter(|p| p.contains(" quad "))
+        .map(|p| {
+            let mut n = p.split(' ').map(|n| n.parse::<f32>().unwrap());
+            (n.next().unwrap(), n.next().unwrap())
+        })
+        .filter(|(x, y)| b.contains(&point(px(x / 2. + 40.), px(y / 2.))))
+        .collect()
+}
+
+/// Heights taken at 20% are not a fifth of those at 100%: borders are 1 px at both. Once the zoom
+/// is back and rests, scrolling up to where a long reply was out of view moves what shows by the
+/// step and no more; and coming to rest does not lay the whole of it out.
+#[gpui::test]
+fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
+    let (wb, win, cx) = in_a_long_reply(cx);
+    let to = |cx: &mut VisualTestContext, zoom: f32| zoom_to(&wb, cx, zoom);
+    let rest = zoom_rests;
+    let scroll = win.read_with(cx, |w, _| w.scroll.clone());
+    let tall = scroll.max_offset().height;
 
     // Few steps, as a glide on a slow machine: most of it is last laid out at 20%.
     for zoom in [0.6, 0.2, 0.6, 1.] {
@@ -1292,19 +1394,7 @@ fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
     let resting = layouts(cx) - moving;
     assert!(resting < 1800, "{resting} layouts to come to rest");
 
-    // Where the boxes in the list begin (cells of its tables, rules), in device px (half a px);
-    // without the scrollbar at its right edge.
-    let boxes = |cx: &mut VisualTestContext| -> Vec<(f32, f32)> {
-        let b = scroll.bounds();
-        (cx.scene().iter())
-            .filter(|p| p.contains(" quad "))
-            .map(|p| {
-                let mut n = p.split(' ').map(|n| n.parse::<f32>().unwrap());
-                (n.next().unwrap(), n.next().unwrap())
-            })
-            .filter(|(x, y)| b.contains(&point(px(x / 2. + 40.), px(y / 2.))))
-            .collect()
-    };
+    let boxes = |cx: &mut VisualTestContext| boxes_in(&scroll, cx);
     let mut before = boxes(cx);
     for step in 0..24 {
         let at = scroll.offset();
@@ -1341,4 +1431,41 @@ fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
     to(cx, 0.5);
     rest(cx);
     assert!(scroll.max_offset().height < tall);
+}
+
+/// After a zoom, the scrollbar's thumb dragged far up lands among blocks that were last laid out at
+/// 20%: they show at once, and stay where they are when the thumb is let go and all is at rest.
+#[gpui::test]
+fn after_a_zoom_the_scrollbar_jumps_far_up_and_stays(cx: &mut TestAppContext) {
+    let (wb, win, cx) = in_a_long_reply(cx);
+    let scroll = win.read_with(cx, |w, _| w.scroll.clone());
+    for zoom in [0.6, 0.2, 0.6, 1.] {
+        zoom_to(&wb, cx, zoom);
+    }
+    zoom_rests(cx);
+    let from = scroll.offset().y;
+
+    let none = Modifiers::default();
+    let thumb = cx.debug_bounds("cwsb-v-1-thumb").expect("thumb").center();
+    let up = thumb - point(px(0.), scroll.bounds().size.height * 0.5);
+    cx.simulate_mouse_move(thumb, None, none);
+    cx.simulate_mouse_down(thumb, MouseButton::Left, none);
+    cx.simulate_mouse_move(up, MouseButton::Left, none);
+    cx.run_until_parked();
+    let jumped = scroll.offset().y - from;
+    assert!(jumped > px(2000.), "{jumped:?}");
+    let landed = boxes_in(&scroll, cx);
+    assert!(landed.len() > 5, "something shows there: {landed:?}");
+
+    cx.simulate_mouse_up(up, MouseButton::Left, none);
+    zoom_rests(cx);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let rested = boxes_in(&scroll, cx);
+    for (x, y) in landed {
+        assert!(
+            (rested.iter()).any(|b| b.0 == x && (b.1 - y).abs() <= 2.),
+            "the box at {x} {y} moved: {rested:?}"
+        );
+    }
 }

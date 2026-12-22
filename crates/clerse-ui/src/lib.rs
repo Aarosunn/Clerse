@@ -6,6 +6,7 @@
 //! and `viewer`.
 
 pub mod app;
+pub mod args;
 pub mod btw;
 pub mod canvas;
 pub mod chat;
@@ -30,8 +31,9 @@ mod derive_scene_tests;
 #[path = "../tests/layers.rs"]
 mod layers_tests;
 #[cfg(test)]
-#[path = "../tests/no_colour_literals.rs"]
-mod no_colour_literals_tests;
+#[cfg(test)]
+#[path = "../tests/picture_formats.rs"]
+mod picture_formats_tests;
 #[cfg(test)]
 #[path = "../tests/route_props.rs"]
 mod route_props_tests;

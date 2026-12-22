@@ -112,6 +112,9 @@ pub struct AccountUsage {
     pub windows: Vec<UsageWindow>,
     /// When the newest report came in. Unix milliseconds, UTC.
     pub received_at: i64,
+    /// Its CLI was asked again since, and did not say: the windows are the last known ones.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refresh_failed: bool,
 }
 
 impl AccountUsage {
@@ -209,6 +212,20 @@ mod tests {
                 Call::UsageLimits {},
                 json!({"id": 1, "method": "usage.limits", "params": {}}),
             ),
+            (
+                Call::UsageRefresh { account_id: None },
+                json!({"id": 1, "method": "usage.refresh", "params": {}}),
+            ),
+            (
+                Call::UsageRefresh {
+                    account_id: Some(2),
+                },
+                json!({"id": 1, "method": "usage.refresh", "params": {"account_id": 2}}),
+            ),
+            (
+                Call::ContextRefresh { node_id: 5 },
+                json!({"id": 1, "method": "context.refresh", "params": {"node_id": 5}}),
+            ),
         ] {
             let req = Request { id: 1, call };
             assert_eq!(wire(&req), v);
@@ -243,6 +260,7 @@ mod tests {
                 },
             ],
             received_at: 1_764_000_000_000,
+            refresh_failed: false,
         };
         let ev = Event::UsageUpdated {
             usage: usage.clone(),
@@ -258,6 +276,11 @@ mod tests {
                 "received_at": 1_764_000_000_000_i64}})
         );
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+        let failed = AccountUsage {
+            refresh_failed: true,
+            ..usage.clone()
+        };
+        assert_eq!(wire(&failed)["refresh_failed"], true);
         assert_eq!(usage.window("five_hour").map(|w| w.used), Some(0.34));
         assert!(usage.window("nope").is_none());
     }

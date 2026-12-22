@@ -338,7 +338,7 @@ mod tests {
             let node = (app.store)
                 .insert_node_as(Some(account), p.id, None, role, status, content)
                 .unwrap();
-            let fork = btw::resolve_fork(&app, &[node]).unwrap();
+            let fork = btw::resolve_fork(&app, &app.store.path(node.id).unwrap()).unwrap();
             assert_eq!((fork.account, fork.model.as_deref()), (account, model));
         }
     }

@@ -127,6 +127,8 @@ pub struct FullComposer {
     pub effort: SharedString,
     /// A turn of this chat is running: the send button is a stop square.
     pub busy: bool,
+    /// How many agents of this chat work: a Stop ends them too, and the stop square says so.
+    pub agents: usize,
     /// The colour is at a Views window: the send button is grey (UX `data-sel="view"`).
     pub quiet: bool,
     /// Status line on the mode-tag row (live data: "streaming…", errors). `true` = error.
@@ -141,7 +143,7 @@ pub struct Composer {
     full: Option<FullComposer>,
     large: bool,
     on_hit: Option<HitHandler>,
-    menu: Option<(ComposerMenu, Vec<PopoverRow>, usize)>,
+    menu: Option<(ComposerMenu, Vec<PopoverRow>, Option<usize>)>,
     picker: Option<PickerView>,
     context: Option<ContextData>,
     queue: Vec<SharedString>,
@@ -225,7 +227,7 @@ impl Composer {
         self
     }
     /// An open popover under `at` (full only): its rows and cursor row.
-    pub fn menu(mut self, at: ComposerMenu, rows: Vec<PopoverRow>, cursor: usize) -> Self {
+    pub fn menu(mut self, at: ComposerMenu, rows: Vec<PopoverRow>, cursor: Option<usize>) -> Self {
         self.menu = Some((at, rows, cursor));
         self
     }
@@ -326,6 +328,12 @@ const SEND_PRESS_SCALE: f32 = 0.9;
 
 /// The full composer's send: brick, with a chunky cream arrow (owner's preview). The compact
 /// ones in unselected windows stay grey so only the window you are in has a coloured button.
+/// What a Stop ends beside the reply, if anything.
+fn stop_tip(agents: usize) -> Option<String> {
+    let s = if agents == 1 { "" } else { "s" };
+    (agents > 0).then(|| format!("Stop, also ends {agents} agent{s}"))
+}
+
 fn send_button_full(busy: bool, quiet: bool) -> Div {
     let (fill, ink) = if quiet {
         (SEND_QUIET, SEND_QUIET_INK)
@@ -587,13 +595,28 @@ fn mode_tag(mode: &str) -> Div {
 /// stands (design px; page `ctxPlace`: `right = meter - 40`, `bottom: 100% + 10px`).
 const CTX_FROM_METER: f32 = 40.;
 const CTX_ABOVE_BOX: f32 = 10.;
+/// The room between the box and the chat's foot, design px.
+pub const COMPOSER_BELOW: f32 = 16.;
 
 /// Where the composer's box and its context meter were when the view they are in was last
 /// rendered, shared with the probes.
 #[derive(Clone, Default)]
 struct Geo {
     boxed: Rc<Cell<Bounds<Pixels>>>,
-    meter: Rc<Cell<Bounds<Pixels>>>,
+    /// How far the meter's right edge is from that of the row of controls.
+    meter: Rc<Cell<Pixels>>,
+}
+
+/// Records how far its parent ends before `row` does.
+fn meter_probe(row: Rc<Cell<Bounds<Pixels>>>, cell: Rc<Cell<Pixels>>) -> impl IntoElement {
+    let at = move |b: Bounds<Pixels>, _: &mut Window, _: &mut App| {
+        cell.set(row.get().right() - b.right());
+    };
+    (gpui::canvas(at, |_, _, _, _| {})
+        .absolute()
+        .top_0()
+        .left_0())
+    .size_full()
 }
 
 /// An invisible element filling its parent that records the parent's bounds into `cell`.
@@ -603,6 +626,224 @@ fn probe(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
         .top_0()
         .left_0()
         .size_full()
+}
+
+/// All that the row over the box is drawn from: the branch tab and the status words.
+#[derive(PartialEq)]
+struct Head {
+    fill: u32,
+    branch: SharedString,
+    status: Option<(SharedString, bool)>,
+}
+
+fn head(shows: &Head, _: &mut Window, _: &mut App) -> AnyElement {
+    let tab = folder_tab(COMPOSER_TAB_H, false)
+        .plain()
+        .pad_left(10.)
+        .pad_right(28.)
+        .child(mono(TYPE_META, TEXT).child(shows.branch.clone()));
+    let status = shows.status.as_ref();
+    div()
+        .flex()
+        .items_center()
+        .when(status.is_some(), |d| d.bg(color(shows.fill)))
+        .child(tab)
+        // Right of the branch tab: the controls row has no room in a 510 px window.
+        .children(status.map(|(s, err)| composer_status(status_words(s, *err))))
+        .into_any_element()
+}
+
+/// All that the row of controls is drawn from. The handler and the cell are the same ones for as
+/// long as the box is there, so they are not compared.
+struct Controls {
+    mode: SharedString,
+    context_filled: usize,
+    context_label: SharedString,
+    model: SharedString,
+    effort: SharedString,
+    busy: bool,
+    agents: usize,
+    quiet: bool,
+    off: bool,
+    on: Option<HitHandler>,
+    meter: Rc<Cell<Pixels>>,
+}
+
+impl PartialEq for Controls {
+    fn eq(&self, other: &Self) -> bool {
+        let all = |c: &Self| {
+            let (busy, quiet, off) = (c.busy, c.quiet, c.off);
+            (c.context_filled, c.agents, busy, quiet, off, c.on.is_some())
+        };
+        all(self) == all(other)
+            && self.mode == other.mode
+            && self.context_label == other.context_label
+            && self.model == other.model
+            && self.effort == other.effort
+    }
+}
+
+/// The mode, `+`, the context meter, the model and send; with the list of `+` (`attach`) or of the
+/// models (`picker`) if one is open.
+fn controls(
+    st: &Controls,
+    attach: Option<(Vec<PopoverRow>, Option<usize>)>,
+    picker: Option<PickerView>,
+) -> Div {
+    // One flat row: the gaps are shrinkable spacers, so a narrow window (canvas-3) tightens
+    // them instead of pushing the send button out of the composer.
+    let gap = |w: f32| div().flex_basis(u(w)).flex_shrink().min_w_0();
+    let (off, on) = (st.off, st.on.clone());
+    // Hover fills sit in a padding that a negative margin cancels: the row's layout (and the
+    // resting pixels) stay as they were.
+    let plus = clickable(
+        div()
+            .group("composer-attach")
+            .flex_none()
+            .size(u(24.))
+            .m(u(-3.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(u(5.))
+            .child(
+                icon(Icon::Plus, u(14.), color(TEXT_SECONDARY))
+                    .group_hover("composer-attach", |s| s.text_color(color(TEXT))),
+            ),
+        "composer-attach",
+        ComposerHit::Attach,
+        &on,
+        |s| s.bg(color(hover_fill(PILL))),
+    );
+    let model = clickable(
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(u(6.))
+            .px(u(6.))
+            .mx(u(-6.))
+            .py(u(3.))
+            .my(u(-3.))
+            .rounded(u(6.))
+            .child(text(TYPE_LABEL, TEXT).flex().child(st.model.clone()).when(
+                !st.effort.is_empty(),
+                |d| {
+                    d.child(
+                        div()
+                            .debug_selector(|| "composer-effort".to_string())
+                            .ml(u(3.))
+                            .text_color(color(TEXT_PLACEHOLDER))
+                            .child(st.effort.clone()),
+                    )
+                },
+            ))
+            .child(icon(Icon::ChevronDown, u(12.), color(TEXT))),
+        "composer-model",
+        ComposerHit::Model,
+        &on,
+        |s| s.bg(color(hover_fill(PILL))),
+    );
+    let ctx_tip = if st.context_label.is_empty() {
+        "Context: how much of the model's window this chat has used".to_string()
+    } else {
+        format!(
+            "Context: how much of the model's window this chat has used ({} tokens)",
+            st.context_label
+        )
+    };
+    let meter = clickable(
+        div()
+            .flex_none()
+            .p(u(3.))
+            .m(u(-3.))
+            .rounded(u(5.))
+            .child(context_meter(st.context_filled, &st.context_label)),
+        "composer-context",
+        ComposerHit::Context,
+        &on,
+        |s| s.bg(color(hover_fill(PILL))),
+    );
+    let meter = div()
+        .id("composer-context-tip")
+        .tooltip(text_tip(ctx_tip))
+        .child(meter)
+        .into_any_element();
+    let send = pressable(
+        send_button_full(st.busy, st.quiet),
+        if st.busy {
+            "composer-stop"
+        } else {
+            "composer-send"
+        },
+        if st.busy {
+            ComposerHit::Stop
+        } else {
+            ComposerHit::Send
+        },
+        &on,
+        |s| s.bg(color(if st.quiet { SEND_QUIET } else { SEND_HOVER })),
+    );
+    let send = match stop_tip(st.agents).filter(|_| st.busy) {
+        Some(tip) => div()
+            .id("composer-stop-tip")
+            .flex_none()
+            .tooltip(text_tip(tip))
+            .child(send)
+            .into_any_element(),
+        None => send,
+    };
+    let model = model_picker(model, picker, on.clone());
+    let plus = match attach {
+        Some((rows, cursor)) => {
+            // The rows carry a hint on the right: a little wider.
+            let mut p = popover("composer-attach-menu", plus, rows, cursor)
+                .width(ATTACH_MENU_W)
+                .nudge(ATTACH_MENU_NUDGE.0, ATTACH_MENU_NUDGE.1);
+            if let Some(h) = &on {
+                let (a, b) = (h.clone(), h.clone());
+                p = p
+                    .on_pick(move |i, w, cx| a(ComposerHit::Pick(i), w, cx))
+                    .on_dismiss(move |w, cx| b(ComposerHit::Dismiss, w, cx));
+            }
+            p.into_any_element()
+        }
+        None => plus,
+    };
+    let mode = st.mode.clone();
+    let mode_tip = match mode.as_ref() {
+        "insert" | "add-project" => "insert",
+        "request" => "request",
+        _ => "normal",
+    };
+    let mode = div()
+        .id("composer-mode")
+        .tooltip(text_tip(mode_tip))
+        .child(mode_tag(&mode));
+    // `.play .crow { gap: 12px }`; the model label and the send button sit 4 and 6 px further.
+    let row = Rc::new(Cell::new(Bounds::default()));
+    div()
+        .relative()
+        .child(probe(row.clone()))
+        .flex()
+        .items_center()
+        .min_w_0()
+        .when(off, |d| d.opacity(COMPOSER_OFF_OPACITY))
+        .child(mode)
+        .child(gap(12.))
+        .child(plus)
+        .child(div().flex_1().min_w_0())
+        .child(
+            div()
+                .flex_none()
+                .relative()
+                .child(meter)
+                .child(meter_probe(row, st.meter.clone())),
+        )
+        .child(gap(16.))
+        .child(model)
+        .child(gap(18.))
+        .child(send)
 }
 
 impl RenderOnce for Composer {
@@ -631,106 +872,8 @@ impl RenderOnce for Composer {
                 .child(send_button(send.0, send.1, send.2))
                 .into_any_element();
         };
-        let tab = folder_tab(COMPOSER_TAB_H, false)
-            .plain()
-            .pad_left(10.)
-            .pad_right(28.)
-            .child(mono(TYPE_META, TEXT).child(st.branch));
-        // One flat row: the gaps are shrinkable spacers, so a narrow window (canvas-3) tightens
-        // them instead of pushing the send button out of the composer.
-        let gap = |w: f32| div().flex_basis(u(w)).flex_shrink().min_w_0();
         let off = self.off;
         let on = self.on_hit.filter(|_| !off);
-        // Hover fills sit in a padding that a negative margin cancels: the row's layout (and the
-        // resting pixels) stay as they were.
-        let plus = clickable(
-            div()
-                .group("composer-attach")
-                .flex_none()
-                .size(u(24.))
-                .m(u(-3.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(u(5.))
-                .child(
-                    icon(Icon::Plus, u(14.), color(TEXT_SECONDARY))
-                        .group_hover("composer-attach", |s| s.text_color(color(TEXT))),
-                ),
-            "composer-attach",
-            ComposerHit::Attach,
-            &on,
-            |s| s.bg(color(hover_fill(PILL))),
-        );
-        let model = clickable(
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(u(6.))
-                .px(u(6.))
-                .mx(u(-6.))
-                .py(u(3.))
-                .my(u(-3.))
-                .rounded(u(6.))
-                .child(text(TYPE_LABEL, TEXT).flex().child(st.model).when(
-                    !st.effort.is_empty(),
-                    |d| {
-                        d.child(
-                            div()
-                                .debug_selector(|| "composer-effort".to_string())
-                                .ml(u(3.))
-                                .text_color(color(TEXT_PLACEHOLDER))
-                                .child(st.effort.clone()),
-                        )
-                    },
-                ))
-                .child(icon(Icon::ChevronDown, u(12.), color(TEXT))),
-            "composer-model",
-            ComposerHit::Model,
-            &on,
-            |s| s.bg(color(hover_fill(PILL))),
-        );
-        let ctx_tip = if st.context_label.is_empty() {
-            "Context: how much of the model's window this chat has used".to_string()
-        } else {
-            format!(
-                "Context: how much of the model's window this chat has used ({} tokens)",
-                st.context_label
-            )
-        };
-        let meter = clickable(
-            div()
-                .flex_none()
-                .p(u(3.))
-                .m(u(-3.))
-                .rounded(u(5.))
-                .child(context_meter(st.context_filled, &st.context_label)),
-            "composer-context",
-            ComposerHit::Context,
-            &on,
-            |s| s.bg(color(hover_fill(PILL))),
-        );
-        let meter = div()
-            .id("composer-context-tip")
-            .tooltip(text_tip(ctx_tip))
-            .child(meter)
-            .into_any_element();
-        let send = pressable(
-            send_button_full(st.busy, st.quiet),
-            if st.busy {
-                "composer-stop"
-            } else {
-                "composer-send"
-            },
-            if st.busy {
-                ComposerHit::Stop
-            } else {
-                ComposerHit::Send
-            },
-            &on,
-            |s| s.bg(color(if st.quiet { SEND_QUIET } else { SEND_HOVER })),
-        );
         let typing = st.mode.as_ref() == "insert";
         let ctx_open = matches!(&self.menu, Some((ComposerMenu::Context, _, _)));
         // Where the box and the meter were last drawn: the context panel stands above the box,
@@ -740,87 +883,65 @@ impl RenderOnce for Composer {
             .read(cx)
             .clone();
         let moved = window.cached_view_offset(window.current_view());
-        let (box_at, meter_at) = (geo.boxed.get() + moved, geo.meter.get() + moved);
+        let box_at = geo.boxed.get() + moved;
         let rem = window.rem_size();
-        let ctx_at = gpui::point(
-            meter_at.right() + u(CTX_FROM_METER).to_pixels(rem),
-            box_at.top() - u(CTX_ABOVE_BOX).to_pixels(rem),
-        );
-        let model = model_picker(model, self.picker, on.clone());
-        let plus = match self.menu {
-            Some((ComposerMenu::Attach, rows, cursor)) => {
-                // The rows carry a hint on the right: a little wider.
-                let mut p = popover("composer-attach-menu", plus, rows, cursor)
-                    .width(ATTACH_MENU_W)
-                    .nudge(ATTACH_MENU_NUDGE.0, ATTACH_MENU_NUDGE.1);
-                if let Some(h) = &on {
-                    let (a, b) = (h.clone(), h.clone());
-                    p = p
-                        .on_pick(move |i, w, cx| a(ComposerHit::Pick(i), w, cx))
-                        .on_dismiss(move |w, cx| b(ComposerHit::Dismiss, w, cx));
-                }
-                p.into_any_element()
-            }
-            // The context panel is not a list: it is drawn after the box (below).
-            Some((ComposerMenu::Context, ..)) | None => plus,
-        };
-        let mode = st.mode.clone();
-        let mode_tip = match mode.as_ref() {
-            "insert" | "add-project" => "insert",
-            "request" => "request",
-            _ => "normal",
-        };
-        let mode = div()
-            .id("composer-mode")
-            .tooltip(text_tip(mode_tip))
-            .child(mode_tag(&mode));
-        // `.play .crow { gap: 12px }`; the model label and the send button sit 4 and 6 px further.
-        let controls = div()
-            .flex()
-            .items_center()
-            .min_w_0()
-            .when(off, |d| d.opacity(COMPOSER_OFF_OPACITY))
-            .child(mode)
-            .child(gap(12.))
-            .child(plus)
-            .child(div().flex_1().min_w_0())
-            .child(
-                div()
-                    .flex_none()
-                    .relative()
-                    .child(meter)
-                    .child(probe(geo.meter.clone())),
-            )
-            .child(gap(16.))
-            .child(model)
-            .child(gap(18.))
-            .child(send);
-        let empty = self.empty.is_some();
         let grown = self.empty.unwrap_or(0.);
         let way = |from: f32, to: f32| from + (to - from) * grown;
         let pad_x = way(COMPOSER_PAD_X, EMPTY_PAD_X);
+        // The row of controls ends where the box's padding starts.
+        let meter_right = box_at.right() - u(pad_x).to_pixels(rem).round() - geo.meter.get();
+        let ctx_at = gpui::point(
+            meter_right + u(CTX_FROM_METER).to_pixels(rem),
+            box_at.top() - u(CTX_ABOVE_BOX).to_pixels(rem),
+        );
+        // An empty chat's box stands in its middle: the panel may go down to the window's edge.
+        let ctx_foot = match self.empty {
+            Some(_) => window.viewport_size().height,
+            None => box_at.bottom() + u(COMPOSER_BELOW).to_pixels(rem),
+        };
+        let attach = match self.menu {
+            Some((ComposerMenu::Attach, rows, cursor)) => Some((rows, cursor)),
+            // The context panel is not a list: it is drawn after the box (below).
+            Some((ComposerMenu::Context, ..)) | None => None,
+        };
+        let shows = Controls {
+            mode: st.mode,
+            context_filled: st.context_filled,
+            context_label: st.context_label,
+            model: st.model,
+            effort: st.effort,
+            busy: st.busy,
+            agents: st.agents,
+            quiet: st.quiet,
+            off,
+            on: on.clone(),
+            meter: geo.meter.clone(),
+        };
+        // An open list hangs from its button and is drawn with it, from what it shows.
+        let opened = (attach.is_some() || self.picker.is_some())
+            .then(|| controls(&shows, attach, self.picker).into_any_element());
+        let mut controls = gpui::kept("composer-controls", gpui::px(0.), shows, |shows, _, _| {
+            controls(shows, None, None).into_any_element()
+        });
+        if let Some(opened) = opened {
+            controls = controls.instead(opened);
+        }
+        let empty = self.empty.is_some();
         let pad_top = way(COMPOSER_PAD_TOP, EMPTY_PAD_TOP);
         let pad_bottom = way(COMPOSER_PAD_BOTTOM, EMPTY_PAD_BOTTOM);
-        let status = st.status.filter(|_| !suggesting && !empty);
+        // The open suggestion list bulges over this edge: its status would poke out past the
+        // bulge's right join, so it hides until the list shuts.
+        let head_shows = Head {
+            fill: st.fill,
+            branch: st.branch,
+            status: st.status.filter(|_| !suggesting),
+        };
         div()
             .w_full()
             .flex()
             .flex_col()
             .when(!empty, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .when(status.is_some(), |d| d.bg(color(st.fill)))
-                        .child(tab)
-                        // The open suggestion list bulges over this edge: its status would poke
-                        // out past the bulge's right join, so it hides until the list shuts.
-                        .children(status.map(|(s, err)| {
-                            // Right of the branch tab: the controls row has no room in a 510 px
-                            // window.
-                            composer_status(status_words(&s, err))
-                        })),
-                )
+                d.child(gpui::kept("composer-head", gpui::px(0.), head_shows, head))
             })
             .child(
                 div()
@@ -877,12 +998,15 @@ impl RenderOnce for Composer {
                     .child(controls)
                     .children(self.context.filter(|_| ctx_open).map(|data| {
                         let mut popup =
-                            context_popup("composer-context-menu", data, ctx_open, ctx_at);
+                            context_popup("composer-context-menu", data, ctx_open, ctx_at)
+                                .foot(ctx_foot);
                         if let Some(h) = &on {
                             let h = h.clone();
                             popup = popup.on_close(move |w, cx| h(ComposerHit::Dismiss, w, cx));
                         }
-                        popup
+                        // Out of the column: as a part of it the panel, which stands elsewhere,
+                        // still took a gap, and the box grew by it.
+                        div().absolute().child(popup)
                     }))
                     // Last, so it draws over what is under the box's top edge.
                     .children(self.suggest.map(|(list, at)| {
@@ -896,5 +1020,17 @@ impl RenderOnce for Composer {
                     })),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_names_what_else_it_ends() {
+        assert_eq!(stop_tip(0), None);
+        assert_eq!(stop_tip(1).unwrap(), "Stop, also ends 1 agent");
+        assert_eq!(stop_tip(2).unwrap(), "Stop, also ends 2 agents");
     }
 }

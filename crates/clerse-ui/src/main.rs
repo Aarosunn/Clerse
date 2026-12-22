@@ -1,11 +1,12 @@
 //! Clerse GPUI client: argument parsing and app bootstrap. The window is a
-//! `clerse_ui::app::Workbench`: live against the daemon socket by default, or a fixture
-//! scene (`--fixture <name>`), or, in a build with `--features replay`, a recorded daemon
+//! `clerse_ui::app::Workbench`: live against the daemon socket by default, on the canvas of the
+//! folder it is started in (`clerse_ui::args`), or a fixture scene (`--fixture <name>`), or, in a build with `--features replay`, a recorded daemon
 //! session (`--replay <tape>`, served on a private socket). The default build does not
 //! contain the replay code: `--replay` there prints how to build it and exits. Everything
 //! else lives in the library: model (`state`), scene (`derive`, `canvas::layout`,
 //! `app::route`), views.
 
+use clerse_ui::args::{self, Asked};
 use gpui::{
     App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size,
 };
@@ -29,155 +30,108 @@ fn start_replay(tape: &str, speed: f32) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Say what is wrong with the command line, and end.
+fn wrong(why: &str) -> ! {
+    eprintln!("clerse: {why}");
+    std::process::exit(2);
+}
+
+/// Text asked for on the command line. Nobody reads it when the pipe is closed: no error.
+fn say(text: &str) {
+    use std::io::Write;
+    let _ = std::io::stdout().write_all(text.as_bytes());
+}
+
 fn main() {
     clerse_ui::app::stats::mark_process_start();
+    let args = match args::parse(std::env::args_os().skip(1)) {
+        Ok(Asked::Help) => return say(args::HELP),
+        Ok(Asked::Version) => return say(concat!("clerse ", env!("CARGO_PKG_VERSION"), "\n")),
+        Ok(Asked::Run(args)) => args,
+        Err(why) => wrong(&why),
+    };
+    let home = std::env::home_dir();
+    let start = match args.start(std::env::current_dir(), home.as_deref()) {
+        Ok(start) => start,
+        Err(why) => wrong(&why),
+    };
     clerse_ui::app::gpu::narrow_drivers();
     clerse_ui::app::ui_map::from_env();
-    let args: Vec<String> = std::env::args().collect();
     // Gallery fixtures show the theme components instead of a scene: page 0 canvas, page 1 menu.
     let mut gallery_page = None;
     // Menu and overlay fixtures open a `MenuView`.
     let mut menu = None;
-    // `--fixture splash`: the empty canvas with the launch splash over it.
-    let splash = args
-        .iter()
-        .position(|a| a == "--fixture")
-        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "splash"));
-    // `--fixture canvas-add-menu`: the canvas with the rail's Add menu open.
-    let add_menu = args
-        .iter()
-        .position(|a| a == "--fixture")
-        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-add-menu"));
-    // `--fixture canvas-keys`: the canvas with the `?` keys sheet open.
-    let keys_sheet = args
-        .iter()
-        .position(|a| a == "--fixture")
-        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-keys"));
-    // `--fixture canvas-views`: the canvas with its chat's Views list open.
-    let views_list = args
-        .iter()
-        .position(|a| a == "--fixture")
-        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-views"));
-    // `--fixture canvas-btw`: the canvas with its chat's btw history open.
-    let btw_history = args
-        .iter()
-        .position(|a| a == "--fixture")
-        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-btw"));
-    // `--fixture canvas-expanded`: the canvas with its chat in full screen.
-    let expanded = args.iter().position(|a| a == "--fixture").is_some_and(|i| {
-        args.get(i + 1)
-            .is_some_and(|n| n == "canvas-expanded" || n == "canvas-look-full")
-    });
-    // `--fixture canvas-look-full`: its finished turns' times and its edited reply.
-    let look = args
-        .iter()
-        .position(|a| a == "--fixture")
-        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-look-full"));
-    // `--fixture canvas-slash`: `/` typed in the composer, its list open.
-    let slash = args
-        .iter()
-        .position(|a| a == "--fixture")
-        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-slash"));
-    // `--fixture canvas-mention`: `@` typed in the composer, the daemon's files listed.
-    let mention = args
-        .iter()
-        .position(|a| a == "--fixture")
-        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-mention"));
-    // `--fixture canvas-draft`: a three-line draft in the composer.
-    let draft = args
-        .iter()
-        .position(|a| a == "--fixture")
-        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-draft"));
-    // `--fixture canvas-chips`: a file and pictures attached in the composer.
-    let chips = args
-        .iter()
-        .position(|a| a == "--fixture")
-        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-chips"));
-    // `--fixture picker-accounts`: the model picker open on the second account.
-    let picker = args
-        .iter()
-        .position(|a| a == "--fixture")
-        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "picker-accounts"));
-    // `--fixture sent-files`: the pictures of a sent message.
-    let sent_files = args
-        .iter()
-        .position(|a| a == "--fixture")
-        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "sent-files"));
-    // `--fixture canvas-plus`: the composer's `+` menu open.
-    let plus = args
-        .iter()
-        .position(|a| a == "--fixture")
-        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-plus"));
-    // `--fixture canvas-l3b`: hidden reply, edited reply, and permission card with reason box open.
-    let l3b = args
-        .iter()
-        .position(|a| a == "--fixture")
-        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-l3b"));
-    // `--fixture canvas-description`: the empty description row's field open.
-    let describing = args
-        .iter()
-        .position(|a| a == "--fixture")
-        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-description"));
-    // `--fixture canvas-note`: the caret in the note.
-    let note = args
-        .iter()
-        .position(|a| a == "--fixture")
-        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-note"));
-    // `--fixture canvas-agent-tabs`, `-full`, `canvas-agents-any-model`, `canvas-shell-tabs`,
-    // `-ask`: a live model without a daemon, its agents or shells open.
-    let sides = (args.iter().position(|a| a == "--fixture"))
-        .and_then(|i| args.get(i + 1))
-        .filter(|n| n.starts_with("canvas-agent") || n.starts_with("canvas-shell-"))
-        .cloned();
-    // `--fixture canvas-tiles-drag`, `canvas-tiles-views`: a tile in the hand.
-    let carried = (args.iter().position(|a| a == "--fixture"))
-        .and_then(|i| clerse_ui::fixtures::carried(args.get(i + 1)?));
-    let fixture = args.iter().position(|a| a == "--fixture").and_then(|i| {
-        let name = args.get(i + 1).cloned().unwrap_or_default();
-        if let Some(p) = clerse_ui::fixtures::gallery_page(&name) {
+    let shows = |name: &str| args.fixture.as_deref() == Some(name);
+    // The empty canvas with the launch splash over it.
+    let splash = shows("splash");
+    // The canvas with the rail's Add menu open.
+    let add_menu = shows("canvas-add-menu");
+    // The canvas with the `?` keys sheet open.
+    let keys_sheet = shows("canvas-keys");
+    // The canvas with its chat's Views list open.
+    let views_list = shows("canvas-views");
+    // The canvas with its chat's btw history open.
+    let btw_history = shows("canvas-btw");
+    // Its finished turns' times and its edited reply, in full screen.
+    let look = shows("canvas-look-full");
+    // The canvas with its chat in full screen.
+    let expanded = look || shows("canvas-expanded");
+    // `/` typed in the composer, its list open.
+    let slash = shows("canvas-slash");
+    // `@` typed in the composer, the daemon's files listed.
+    let mention = shows("canvas-mention");
+    // A three-line draft in the composer.
+    let draft = shows("canvas-draft");
+    // A file and pictures attached in the composer.
+    let chips = shows("canvas-chips");
+    // The model picker open on the second account.
+    let picker = shows("picker-accounts");
+    // The pictures of a sent message.
+    let sent_files = shows("sent-files");
+    // The composer's `+` menu open.
+    let plus = shows("canvas-plus");
+    // Hidden reply, edited reply, and permission card with reason box open.
+    let l3b = shows("canvas-l3b");
+    // The empty description row's field open.
+    let describing = shows("canvas-description");
+    // The caret in the note.
+    let note = shows("canvas-note");
+    // `canvas-agent-tabs`, `-full`, `canvas-agents-any-model`, `canvas-shell-tabs`, `-ask`: a live
+    // model without a daemon, its agents or shells open.
+    let sides = (args.fixture.clone())
+        .filter(|n| n.starts_with("canvas-agent") || n.starts_with("canvas-shell-"));
+    // `canvas-tiles-drag`, `canvas-tiles-views`: a tile in the hand.
+    let carried = (args.fixture.as_deref()).and_then(clerse_ui::fixtures::carried);
+    let fixture = args.fixture.as_deref().and_then(|name| {
+        if let Some(p) = clerse_ui::fixtures::gallery_page(name) {
             gallery_page = Some(p);
             return None;
         }
-        if let Some(s) = clerse_ui::fixtures::menu::load(&name) {
+        if let Some(s) = clerse_ui::fixtures::menu::load(name) {
             menu = Some(s);
             return None;
         }
-        Some(clerse_ui::fixtures::load(&name).unwrap_or_else(|| {
-            eprintln!(
-                "clerse: unknown fixture {name:?}; valid: {}",
-                clerse_ui::fixtures::all_names().join(", ")
-            );
-            std::process::exit(2);
+        Some(clerse_ui::fixtures::load(name).unwrap_or_else(|| {
+            let valid = clerse_ui::fixtures::all_names().join(", ");
+            wrong(&format!("unknown fixture {name:?}; valid: {valid}"))
         }))
     });
     #[cfg(not(feature = "replay"))]
-    if args.iter().any(|a| a == "--replay") {
-        eprintln!("clerse: --replay is not in this build; rebuild with `--features replay`");
-        std::process::exit(2);
+    if args.replay.is_some() {
+        wrong("--replay is not in this build; rebuild with `--features replay`");
     }
     #[cfg(feature = "replay")]
-    if let Some(i) = args.iter().position(|a| a == "--replay") {
-        let tape = args.get(i + 1).cloned().unwrap_or_default();
-        let speed = match args.iter().position(|a| a == "--speed") {
-            Some(j) => match args.get(j + 1).and_then(|s| s.parse::<f32>().ok()) {
-                Some(f) if f > 0.0 && f.is_finite() => f,
-                _ => {
-                    eprintln!("clerse: --speed needs a number > 0");
-                    std::process::exit(2);
-                }
-            },
-            None => 1.0,
-        };
-        if let Err(e) = start_replay(&tape, speed) {
-            eprintln!("clerse: can't replay {tape:?}: {e}");
-            std::process::exit(2);
-        }
+    if let Some(tape) = &args.replay
+        && let Err(e) = start_replay(tape, args.speed.unwrap_or(1.))
+    {
+        wrong(&format!("can't replay {tape:?}: {e}"));
     }
     clerse_ui::app::gpu::with_fallback(Application::new)
         .with_assets(clerse_theme::Assets)
         .run(move |cx: &mut App| {
             clerse_theme::init(cx);
             clerse_theme::motion::follow_desktop(cx);
+            clerse_ui::app::memory::give_back(cx);
             // Opens at the mockups' 1600 x 1000; every screen fits any size down to the minimum
             // (`canvas::fit::{MIN_W, MIN_H}`).
             let (w, h) = (
@@ -315,7 +269,7 @@ fn main() {
                     cx.open_window(options, |window, cx| {
                         // TitlebarOptions alone leaves the title empty on Wayland.
                         window.set_window_title("Clerse");
-                        cx.new(|cx| clerse_ui::app::Workbench::live(window, cx))
+                        cx.new(|cx| clerse_ui::app::Workbench::live(start, window, cx))
                     })
                     .map(|_| ())
                 }

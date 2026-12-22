@@ -103,21 +103,14 @@ impl ReplyAction {
     }
 }
 
+/// Hears a button click.
+type ActionHandler<A> = Rc<dyn Fn(A, &mut Window, &mut App)>;
+
 /// Hears a button click under a user message.
-pub type MsgActionHandler = Rc<dyn Fn(MsgAction, &mut Window, &mut App)>;
+pub type MsgActionHandler = ActionHandler<MsgAction>;
 
 /// Hears a button click under an assistant reply.
-pub type ReplyActionHandler = Rc<dyn Fn(ReplyAction, &mut Window, &mut App)>;
-
-/// The row's width: four buttons and three gaps (the artifact's `- 82` shifted `-28px` = `-110`).
-pub fn message_actions_w() -> f32 {
-    4. * MSG_ACTION + 3. * MSG_ACTION_GAP
-}
-
-/// The reply action row's width: three buttons and two gaps.
-pub fn reply_actions_w() -> f32 {
-    3. * MSG_ACTION + 2. * MSG_ACTION_GAP
-}
+pub type ReplyActionHandler = ActionHandler<ReplyAction>;
 
 /// Retry, edit, copy. `id` makes the buttons' ids and selectors unique (one row per message);
 /// `copied`: the copy button shows the tick (the artifact's 1.2 s `done`).
@@ -133,39 +126,12 @@ pub fn message_actions_of(
     actions: &[MsgAction],
     on: MsgActionHandler,
 ) -> Div {
-    let id: SharedString = id.into();
-    let button = |a: MsgAction| {
-        let on = on.clone();
-        let el = format!("{}-{id}", a.stem());
-        let sel = el.clone();
-        let group: SharedString = el.clone().into();
-        div()
-            .id(ElementId::Name(el.into()))
-            .debug_selector(move || sel.clone())
-            .group(group.clone())
-            .size(u(MSG_ACTION))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(u(6.))
-            .cursor_pointer()
-            .hover(|s| s.bg(color(MSG_ACTION_HOVER)))
-            .tooltip(text_tip(a.tip()))
-            .child(
-                icon(a.glyph(copied), u(MSG_ACTION_ICON), color(MSG_ACTION_TEXT))
-                    .group_hover(group, |s| s.text_color(color(TEXT))),
-            )
-            // Keeps its press: the message under it would move the cursor or select on it.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_: &ClickEvent, w, cx| {
-                cx.stop_propagation();
-                on(a, w, cx)
-            })
-    };
-    div()
-        .flex()
-        .gap(u(MSG_ACTION_GAP))
-        .children(actions.iter().map(|&a| button(a)))
+    action_row(
+        id.into(),
+        actions,
+        |a| (a.stem(), a.tip(), a.glyph(copied)),
+        on,
+    )
 }
 
 /// Copy, hide, edit under an assistant reply (no branch button).
@@ -175,10 +141,26 @@ pub fn reply_actions(
     actions: &[ReplyAction],
     on: ReplyActionHandler,
 ) -> Div {
-    let id: SharedString = id.into();
-    let button = |a: ReplyAction| {
+    action_row(
+        id.into(),
+        actions,
+        |a| (a.stem(), a.tip(), a.glyph(copied)),
+        on,
+    )
+}
+
+/// A row of small icon buttons under the message `id`, one per action. `of`: its selector's stem,
+/// its tooltip and its icon.
+fn action_row<A: Copy + 'static>(
+    id: SharedString,
+    actions: &[A],
+    of: impl Fn(A) -> (&'static str, &'static str, Icon),
+    on: ActionHandler<A>,
+) -> Div {
+    let button = |a: A| {
         let on = on.clone();
-        let el = format!("{}-{id}", a.stem());
+        let (stem, tip, glyph) = of(a);
+        let el = format!("{stem}-{id}");
         let sel = el.clone();
         let group: SharedString = el.clone().into();
         div()
@@ -192,11 +174,12 @@ pub fn reply_actions(
             .rounded(u(6.))
             .cursor_pointer()
             .hover(|s| s.bg(color(MSG_ACTION_HOVER)))
-            .tooltip(text_tip(a.tip()))
+            .tooltip(text_tip(tip))
             .child(
-                icon(a.glyph(copied), u(MSG_ACTION_ICON), color(MSG_ACTION_TEXT))
+                icon(glyph, u(MSG_ACTION_ICON), color(MSG_ACTION_TEXT))
                     .group_hover(group, |s| s.text_color(color(TEXT))),
             )
+            // Keeps its press: the message under it would move the cursor or select on it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_: &ClickEvent, w, cx| {
                 cx.stop_propagation();
@@ -236,11 +219,6 @@ pub const EDIT_NOTE_REPLY: &str = "Display only: Claude still has the original";
 
 /// The bubble while it is edited: `editor` (the caller's text field), then the note and Cancel /
 /// Save. As wide as `min(column, MSG_EDIT_MAX_W)`; the caller right-aligns it like the bubble.
-pub fn message_edit_form(editor: AnyElement, size: f32, on_end: EditEndHandler) -> Div {
-    message_edit_form_mode(editor, size, EditMode::Ask, on_end)
-}
-
-/// The bubble editor in an explicit [`EditMode`].
 pub fn message_edit_form_mode(
     editor: AnyElement,
     size: f32,
@@ -345,14 +323,14 @@ mod tests {
     fn the_row_is_retry_edit_copy_branch_110_px_wide() {
         let tips: Vec<_> = MsgAction::ALL.iter().map(|a| a.tip()).collect();
         assert_eq!(tips, ["Retry", "Edit", "Copy", "Branch from this message"]);
-        assert_eq!(message_actions_w(), 110.);
+        assert_eq!(4. * MSG_ACTION + 3. * MSG_ACTION_GAP, 110.);
     }
 
     #[test]
     fn the_reply_row_is_copy_hide_edit_with_no_branch_button() {
         let stems: Vec<_> = ReplyAction::ALL.iter().map(|a| a.stem()).collect();
         assert_eq!(stems, ["rcopy", "rhide", "redit"]);
-        assert_eq!(reply_actions_w(), 82.);
+        assert_eq!(3. * MSG_ACTION + 2. * MSG_ACTION_GAP, 82.);
         assert_eq!(ReplyAction::Copy.glyph(true), Icon::Check);
         assert_eq!(ReplyAction::Hide.glyph(false), Icon::EyeOff);
         assert_eq!(ReplyAction::Edit.glyph(false), Icon::MsgEdit);

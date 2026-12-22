@@ -232,7 +232,7 @@ impl ThreadWindow {
                 blocks,
                 attachments: a,
                 after,
-                ..
+                streaming,
             } => {
                 let meta = self.reply_meta.get(i).copied().unwrap_or_default();
                 if meta.hidden {
@@ -258,6 +258,7 @@ impl ThreadWindow {
                     // The newest words fade in as they land (no caret: the page has none).
                     let mut md_el = ui::markdown_arc(blocks.as_arc(), size)
                         .fade(self.fade_of(i))
+                        .kept(column.unwrap_or(self.body_width()), *streaming)
                         .id(("md", i));
                     if let Some(m) = md {
                         md_el = md_el.span(m.span).on_block_height(m.seen);
@@ -271,7 +272,9 @@ impl ThreadWindow {
             | Item::Plan(_)
             | Item::PlanNote { .. }
             | Item::Stopped(_)
+            | Item::Quiet(_)
             | Item::Failed(_)
+            | Item::Woken(_)
             | Item::ShellEnded { .. }
             | Item::ShellRights { .. } => {
                 let on = self.on_event.clone();
@@ -311,6 +314,25 @@ impl ThreadWindow {
                     })
                     .collect();
                 ui::question_card(question, "", false, rows).into_any_element()
+            }
+            Item::Folder(f, later) => {
+                use clerse_protocol::FolderChoice::{No, Yes};
+                let answers = [
+                    ("Yes, use them", "yes", Some(Yes)),
+                    ("No, leave them out", "no", Some(No)),
+                    ("Not now", "later", None),
+                ];
+                // An agent waits as long as its reply runs: nothing to take back.
+                let given = answers.into_iter().filter(|a| *later || a.2.is_some());
+                let buttons = given.map(|(label, name, choice)| {
+                    ui::perm_button(label, choice == Some(Yes))
+                        .id(("folder", name.len()))
+                        .debug_selector(move || format!("folder-{name}-{id}"))
+                        .on_click(self.emit_click(WinEvent::Folder(id, choice)))
+                        .into_any_element()
+                });
+                let parts = f.parts.iter().map(|p| (p.label.clone(), p.text.clone()));
+                ui::folder_card(parts, f.question.clone(), buttons).into_any_element()
             }
             Item::Permission(p) if p.is_question() => {
                 // Claude asks (UX page `.tq`): the answers stacked, a click is the answer's key.
@@ -485,7 +507,6 @@ impl ThreadWindow {
             .flex_none()
             .flex()
             .items_start()
-            // Padding, not margin: the list measures each row by its bounds.
             .when(
                 after_reply
                     && matches!(

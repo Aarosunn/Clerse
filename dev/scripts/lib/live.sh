@@ -140,7 +140,8 @@ live_frames() {
   while sleep "${LIVE_FRAME_GAP:-0.05}"; do WAYLAND_DISPLAY=$display grim -g '0,0 1x1' -t ppm - >/dev/null 2>&1 || true; done
 }
 
-# live_launch_ui: the app in the project folder; waits for its window and skips the splash.
+# live_launch_ui: the app, started in the project folder; waits for its window and skips the splash. It opens on the
+# menu's Home; with LIVE_ARGS (may be empty) the app gets these arguments instead of --home.
 live_launch_ui() {
   # Before the app: one started on a seat without a keyboard gets no keymap, on which gpui panics.
   pointer_start || return
@@ -156,7 +157,7 @@ export CLERSE_UI_MAP="$CLERSE_UI_MAP"
 ${LIVE_NO_MOTION:+export CLERSE_NO_MOTION=1}
 ${CLERSE_FRAME_STATS:+export CLERSE_FRAME_STATS="$CLERSE_FRAME_STATS"}
 ${LIVE_WAYLAND_DEBUG:+export WAYLAND_DEBUG=1}
-exec "$live_bin/clerse"
+exec "$live_bin/clerse" ${LIVE_ARGS---home}
 EOF
   swaymsg -q exec "bash $live_work/launch-ui.sh >>$live_work/ui.log 2>&1" || return
   local i
@@ -247,17 +248,6 @@ until_ok() {
   shift
   while [ "$SECONDS" -le "$end" ]; do "$@" 2>/dev/null && return 0; sleep 0.1; done
   "$@"
-}
-
-# live_wait_event <seconds> <jq filter on one event line>: subscribes to project 1 and returns 0 when an
-# event line matching the filter arrives within the time (stdout: that line), 1 otherwise.
-live_wait_event() {
-  local t=$1 filter=$2 line
-  line=$( { printf '{"id":1,"method":"events.subscribe","params":{"project_id":1}}\n'; sleep "$t"; } |
-    timeout "$t" socat -t"$t" - "UNIX-CONNECT:$CLERSE_SOCKET" 2>/dev/null |
-    jq -c --unbuffered "select($filter)" 2>/dev/null | head -1) || true
-  [ -n "$line" ] && { echo "$line"; return 0; }
-  return 1
 }
 
 # ---- window
@@ -357,15 +347,6 @@ live_park() { pointer_move 4 500; }
 
 # live_stuck <what>: record a turn that never ended (kept in <out>/stuck.log and soak.md).
 live_stuck() { echo "$(date +%H:%M:%S) $*" >>"$live_out/stuck.log"; }
-
-# live_turns_settled <seconds>: no assistant node is still `streaming` once the time is out; otherwise each
-# one is written to stuck.log and the call fails.
-live_turns_settled() {
-  until_ok "$1" streaming_is0 && return 0
-  q node.list '{"project_id":1}' | jq -r '.[] | select(.status == "streaming") | "node \(.id) still streaming"' |
-    while read -r l; do live_stuck "$l"; done
-  return 1
-}
 
 # ---- reports
 

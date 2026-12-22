@@ -4,8 +4,10 @@
 //! first attempt, standing or not, keeps what belongs to the place: the window's mark, mode,
 //! `/clear` epoch and title.
 
-use super::{DbResult, Store, now_ms};
-use clerse_protocol::{Node, NodeId};
+use super::{DbResult, Store, insert_node_on, mark_head_on, now_ms, save_node_on};
+use clerse_protocol::{
+    AccountId, Node, NodeContent, NodeId, NodeStatus, PermissionMode, ProjectId, Role,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// `?1`'s first attempt, itself for a message asked once (and for a reply).
@@ -36,6 +38,13 @@ pub(super) fn first_attempt(db: &Connection, id: NodeId) -> DbResult<NodeId> {
     Ok(first.unwrap_or(id))
 }
 
+/// The reply to `message`, whose turn starts.
+fn reply_on(db: &Connection, message: &Node, content: NodeContent) -> DbResult<Node> {
+    let (role, runs) = (Role::Assistant, NodeStatus::Streaming);
+    let (project, parent) = (message.project_id, Some(message.id));
+    insert_node_on(db, None, project, parent, role, runs, content)
+}
+
 impl Store {
     /// The first attempt at message `id`: `id` itself unless it is a retry or an edit.
     pub fn first_attempt(&self, id: NodeId) -> DbResult<NodeId> {
@@ -45,16 +54,69 @@ impl Store {
     /// Every attempt at message `id`, oldest first (`[id]` for one asked once).
     pub fn attempts(&self, id: NodeId) -> DbResult<Vec<NodeId>> {
         let db = self.db();
-        let mut stmt = db.prepare(ATTEMPTS)?;
+        let mut stmt = db.prepare_cached(ATTEMPTS)?;
         stmt.query_map([id], |r| r.get(0))?.collect()
     }
 
     /// The attempt that stands in message `id`'s place: `id` itself for one asked once.
     pub fn standing(&self, id: NodeId) -> DbResult<NodeId> {
         let standing = (self.db())
-            .query_row(STANDING, [id], |r| r.get(0))
+            .prepare_cached(STANDING)?
+            .query_row([id], |r| r.get(0))
             .optional()?;
         Ok(standing.unwrap_or(id))
+    }
+
+    /// A new message (with `resend_of` another attempt at that one, in whose place it stands) and
+    /// its reply, whose turn starts: both or none. `starts`: it starts a branch in that mode.
+    pub fn insert_turn(
+        &self,
+        account: AccountId,
+        project_id: ProjectId,
+        parent_id: Option<NodeId>,
+        message: NodeContent,
+        reply: NodeContent,
+        starts: Option<PermissionMode>,
+    ) -> DbResult<(Node, Node)> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let (user, done) = (Role::User, NodeStatus::Done);
+        let message = insert_node_on(
+            &tx,
+            Some(account),
+            project_id,
+            parent_id,
+            user,
+            done,
+            message,
+        )?;
+        if let Some(mode) = starts {
+            mark_head_on(&tx, message.id, mode)?;
+        }
+        let reply = reply_on(&tx, &message, reply)?;
+        tx.commit()?;
+        Ok((message, reply))
+    }
+
+    /// Draft `id` becomes the sent message that `f` makes of it, with its reply, whose turn starts:
+    /// both or none. `None`: there is no such node.
+    pub fn send_draft(
+        &self,
+        id: NodeId,
+        f: impl FnOnce(&mut Node),
+        reply: NodeContent,
+    ) -> DbResult<Option<(Node, Node)>> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let Some(mut message) = self.node_on(&tx, id).optional()? else {
+            return Ok(None);
+        };
+        f(&mut message);
+        save_node_on(&tx, &message)?;
+        let reply = reply_on(&tx, &message, reply)?;
+        tx.commit()?;
+        self.live().remove(&id);
+        Ok(Some((message, reply)))
     }
 
     /// Put attempt `id` in its message's place. The nodes that changed: the one it replaces, then
@@ -129,7 +191,7 @@ mod tests {
         assert_eq!(s.standing(u).unwrap(), e.id);
         assert_eq!(line(&s, r), [r, a, e.id]);
         assert_eq!(s.window_head(va).unwrap(), Some(r), "still in its window");
-        assert!(!s.window_path(va).unwrap().unwrap().stands());
+        assert!(!s.window_path(va).unwrap().unwrap().stands);
 
         // Undo twice, redo once; the nodes that changed come back, the one that left first.
         let ids = |ns: Vec<Node>| -> Vec<(NodeId, bool)> {

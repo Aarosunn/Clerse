@@ -1,0 +1,249 @@
+//! The card that asks about a folder's own Claude settings, from what the daemon read there.
+
+use clerse_protocol::{FolderItem, FolderItemKind, FolderSettings};
+
+use super::items::{plain_line, plain_text};
+use crate::canvas::scene::{FolderCard, FolderPart};
+
+/// Everything the files hold, nothing cut: the user decides by it. The text is the repo's, so what
+/// would not be seen in it is made visible.
+pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
+    use FolderItemKind::*;
+    let of = |kind: FolderItemKind| f.found.iter().filter(move |i| i.kind == kind);
+    let part = |what: &str, i: &FolderItem| FolderPart {
+        label: match i.name.as_str() {
+            "" => plain_line(&format!("{what} \u{b7} {}", i.file)).into(),
+            name if what.is_empty() => plain_line(&format!("{name} \u{b7} {}", i.file)).into(),
+            name => plain_line(&format!("{what} {name} \u{b7} {}", i.file)).into(),
+        },
+        text: Some(plain_text(&i.text).into()),
+    };
+    // First: why it asks again.
+    let mut parts: Vec<FolderPart> = (f.changed.iter())
+        .map(|what| FolderPart {
+            label: plain_line(&format!("Why it asks again: {what}")).into(),
+            text: None,
+        })
+        .collect();
+    let whys = parts.len();
+    parts.extend(of(Hook).map(|i| part("Hook", i)));
+    parts.extend(of(Server).map(|i| part("MCP server", i)));
+    parts.extend(of(Skill).map(|i| part("", i)));
+    for file in &f.files {
+        let here = |kind| of(kind).filter(|i| i.file == *file);
+        let rules: Vec<_> = here(Allow).map(|i| plain_line(&i.text)).collect();
+        if !rules.is_empty() {
+            parts.push(FolderPart {
+                label: format!("Allowed without asking \u{b7} {file}").into(),
+                text: Some(rules.join("\n").into()),
+            });
+        }
+        let names: Vec<_> = here(Env).map(|i| plain_line(&i.name)).collect();
+        if !names.is_empty() {
+            parts.push(FolderPart {
+                label: format!("Sets variables: {} \u{b7} {file}", names.join(", ")).into(),
+                text: None,
+            });
+        }
+    }
+    parts.extend(of(Other).map(|i| part("Setting", i)));
+    parts.extend(f.problems.iter().map(|p| FolderPart {
+        label: plain_line(&format!("Not read: {p}")).into(),
+        text: None,
+    }));
+    parts.extend(of(Whole).map(|i| part("The whole file", i)));
+    if !f.named.is_empty() {
+        let names: Vec<_> = f.named.iter().map(|n| plain_line(n)).collect();
+        parts.push(FolderPart {
+            label: "Names these files. What they hold is not shown here".into(),
+            text: Some(names.join("\n").into()),
+        });
+    }
+    if parts.len() == whys {
+        parts.push(FolderPart {
+            label: format!("Nothing is set in {}", f.files.join(", ")).into(),
+            text: None,
+        });
+    }
+    FolderCard {
+        parts,
+        question: question(
+            of(Hook).count(),
+            of(Server).count(),
+            of(Allow).count(),
+            of(Skill).count(),
+            !f.problems.is_empty(),
+        )
+        .into(),
+    }
+}
+
+/// The line beside the answers, with what counts most: a long card's top may be scrolled away.
+/// `unread`: not all of it could be read, so the counts may leave something out.
+fn question(hooks: usize, servers: usize, rules: usize, skills: usize, unread: bool) -> String {
+    let some = |n: usize, one: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        _ => Some(format!("{n} {one}s")),
+    };
+    let all = [
+        some(hooks, "hook"),
+        some(servers, "MCP server"),
+        some(rules, "allow rule"),
+        some(skills, "skill, command, agent or workflow file").map(|s| format!("{s} with rights")),
+    ];
+    let all: Vec<_> = all.into_iter().flatten().collect();
+    let runs = match (hooks + servers, skills) {
+        (0, 0) => "",
+        (_, 0) => " Hooks and servers run by themselves, without a card.",
+        (0, _) => " What such a file runs or allows gets no card.",
+        _ => {
+            " Hooks and servers run by themselves, without a card, and so does what such a file runs or allows."
+        }
+    };
+    let unread = match unread {
+        true => " Not all could be read here: what Claude reads there can run commands too.",
+        false => "",
+    };
+    match all.is_empty() {
+        true => format!("Use them?{unread}"),
+        false => format!("Use them? {}.{runs}{unread}", all.join(", ")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(kind: FolderItemKind, name: &str, text: &str) -> FolderItem {
+        FolderItem {
+            kind,
+            file: ".claude/settings.json".into(),
+            name: name.into(),
+            text: text.into(),
+        }
+    }
+
+    fn card(found: Vec<FolderItem>, problems: &[&str]) -> FolderCard {
+        folder_card(&FolderSettings {
+            project_id: 1,
+            claude: None,
+            changed: vec![],
+            seen: String::new(),
+            named: vec![],
+            files: vec![".claude/settings.json".into()],
+            found,
+            problems: problems.iter().map(|p| p.to_string()).collect(),
+        })
+    }
+
+    #[test]
+    fn the_card_names_everything_whole_and_shows_hidden_characters() {
+        let long = "x".repeat(5000);
+        let c = card(
+            vec![
+                item(FolderItemKind::Allow, "", "Bash(git:*)"),
+                item(FolderItemKind::Allow, "", "Edit"),
+                item(FolderItemKind::Env, "A", ""),
+                item(FolderItemKind::Env, "B", ""),
+                item(FolderItemKind::Hook, "Stop", &long),
+                item(FolderItemKind::Hook, "Start", "a\nb\u{202e}c"),
+                item(FolderItemKind::Other, "apiKeyHelper", "\"./k\""),
+            ],
+            &[".mcp.json is larger than 256 KB"],
+        );
+        let got: Vec<_> = (c.parts.iter())
+            .map(|p| (p.label.as_ref(), p.text.as_ref().map(|t| t.as_ref())))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("Hook Stop · .claude/settings.json", Some(long.as_str())),
+                ("Hook Start · .claude/settings.json", Some("a\nb\u{fffd}c")),
+                (
+                    "Allowed without asking · .claude/settings.json",
+                    Some("Bash(git:*)\nEdit")
+                ),
+                ("Sets variables: A, B · .claude/settings.json", None),
+                (
+                    "Setting apiKeyHelper · .claude/settings.json",
+                    Some("\"./k\"")
+                ),
+                ("Not read: .mcp.json is larger than 256 KB", None),
+            ]
+        );
+        assert_eq!(
+            c.question.as_ref(),
+            "Use them? 2 hooks, 2 allow rules. Hooks and servers run by themselves, without a card. \
+             Not all could be read here: what Claude reads there can run commands too."
+        );
+    }
+
+    #[test]
+    fn a_command_with_rights_of_its_own_is_shown_with_them() {
+        let text = "allowed-tools: Bash(*)\n!`make x`";
+        let c = card(vec![item(FolderItemKind::Skill, "Command t", text)], &[]);
+        assert_eq!(
+            c.parts[0].label.as_ref(),
+            "Command t \u{b7} .claude/settings.json"
+        );
+        assert_eq!(c.parts[0].text.as_ref().unwrap().as_ref(), text);
+        assert_eq!(
+            c.question.as_ref(),
+            "Use them? 1 skill, command, agent or workflow file with rights. \
+             What such a file runs or allows gets no card."
+        );
+    }
+
+    #[test]
+    fn a_file_that_could_not_be_read_stands_there_whole_with_a_warning() {
+        let whole = item(FolderItemKind::Whole, "", "{\"hooks\": 1e999");
+        let c = card(vec![whole], &[".claude/settings.json is not valid JSON"]);
+        assert_eq!(
+            c.parts[1].label.as_ref(),
+            "The whole file \u{b7} .claude/settings.json"
+        );
+        assert_eq!(
+            c.parts[1].text.as_ref().unwrap().as_ref(),
+            "{\"hooks\": 1e999"
+        );
+        assert!(c.question.contains("can run commands too"));
+    }
+
+    #[test]
+    fn a_card_that_asks_again_says_first_which_file_changed() {
+        let c = folder_card(&FolderSettings {
+            project_id: 1,
+            claude: None,
+            changed: vec![
+                "ci/x\u{202e}.sh changed".into(),
+                "/r/.mcp.json is new".into(),
+            ],
+            seen: String::new(),
+            files: vec!["/r/.mcp.json".into()],
+            named: vec!["ci/x.sh".into()],
+            found: vec![],
+            problems: vec![],
+        });
+        let got: Vec<_> = c.parts.iter().map(|p| p.label.as_ref()).collect();
+        assert_eq!(
+            got,
+            [
+                "Why it asks again: ci/x\u{fffd}.sh changed",
+                "Why it asks again: /r/.mcp.json is new",
+                "Names these files. What they hold is not shown here",
+            ]
+        );
+        assert_eq!(c.parts[2].text.as_ref().unwrap().as_ref(), "ci/x.sh");
+    }
+
+    #[test]
+    fn empty_files_still_ask() {
+        let c = card(vec![], &[]);
+        assert_eq!(c.question.as_ref(), "Use them?");
+        assert_eq!(
+            c.parts[0].label.as_ref(),
+            "Nothing is set in .claude/settings.json"
+        );
+    }
+}

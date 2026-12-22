@@ -444,9 +444,10 @@ impl Workbench {
         from: Rect,
         cx: &mut Context<Self>,
     ) {
-        let Some(win) = self.pulled_window(&pulled, size) else {
+        let Some(mut win) = self.pulled_window(&pulled, size) else {
             return;
         };
+        win.carried = true;
         let held = match &pulled.what {
             Pull::Undock { head: n } => Held::Tile(SectionTile::Branch(*n)),
             // Not made yet, or never asked for: no node is 0.
@@ -734,7 +735,7 @@ impl Workbench {
     }
 
     /// The drag is over: the box fades, the windows are drawn at their places again.
-    fn drop_carry(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn drop_carry(&mut self, cx: &mut Context<Self>) {
         self.dim_pulled(false, cx);
         self.tabs_back();
         let now = self.now_ms();

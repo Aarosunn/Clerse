@@ -27,6 +27,11 @@ pub(crate) fn ours(name: &str) -> Option<&str> {
         .strip_prefix("__")
 }
 
+/// [`ours`] the other way. A card names our tool so, whatever CLI asks.
+pub(crate) fn full_name(tool: &str) -> String {
+    format!("mcp__{SERVER}__{tool}")
+}
+
 /// A reply's call of our tool `tool` as its row has it, the same for every CLI: name, kind and input.
 /// [`SPAWN_ROW`] has beside its input what its kind promises. `None`: it is no tool of ours.
 pub(crate) fn row(tool: &str, input: &Value) -> Option<(&'static str, ToolKind, Value)> {
@@ -145,7 +150,7 @@ pub(crate) fn give(app: &App, setup: &Setup) -> Option<Given> {
             let calls = Arc::<Calls>::default();
             (Caller::Chat(calls.clone()), Some(calls))
         }
-        Purpose::Aside | Purpose::Describe => {
+        Purpose::Aside | Purpose::Describe | Purpose::Question => {
             (Caller::Refused("a side question cannot start agents"), None)
         }
     };

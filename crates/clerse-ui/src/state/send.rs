@@ -68,19 +68,20 @@ impl Model {
         self.send()
     }
 
-    /// Send `text` as a turn on `node`, not on the selection (a held message, once the reply
-    /// it waited for is done). Offline, the text comes back as the prompt.
-    pub fn submit_to(&mut self, node: NodeId, text: &str) -> Vec<Call> {
+    /// Send `message` as a turn on `node`, not on the selection (a held message, once the reply
+    /// it waited for is done). Offline, it goes back to the box of its window.
+    pub fn submit_to(&mut self, node: NodeId, message: impl Into<Message>) -> Vec<Call> {
+        let message = message.into();
         if !self.connected {
-            self.restore_prompt(text);
+            self.returned.push((node, message));
             return vec![];
         }
-        vec![Call::TurnSend {
+        self.turn(Call::TurnSend {
             node_id: node,
-            prompt: text.into(),
+            prompt: message.text,
             options: self.turn_options.clone(),
-            attachments: vec![],
-        }]
+            attachments: message.files,
+        })
     }
 
     pub(super) fn send(&mut self) -> Vec<Call> {
@@ -120,7 +121,7 @@ impl Model {
         if let Some(node_id) = self.resend.take() {
             let prompt = Some(self.prompt.take());
             self.enter_mode(Mode::Normal);
-            return vec![Call::TurnResend { node_id, prompt }];
+            return self.turn(Call::TurnResend { node_id, prompt });
         }
         let target = self.live_selected().map(|id| self.send_target(id));
         if let Some(None) = target {
@@ -131,12 +132,15 @@ impl Model {
         // The text box keeps the keys, as in the artifact: what is typed next is text. On the
         // canvas its letters would be keys, and `y` allows what a request card asks for.
         match target.flatten() {
-            Some(node_id) => vec![Call::TurnSend {
-                node_id,
-                prompt,
-                options: self.turn_options.clone(),
-                attachments: std::mem::take(&mut self.attachments),
-            }],
+            Some(node_id) => {
+                let call = Call::TurnSend {
+                    node_id,
+                    prompt,
+                    options: self.turn_options.clone(),
+                    attachments: std::mem::take(&mut self.attachments),
+                };
+                self.turn(call)
+            }
             None => {
                 // Empty project: make a root first, send when it exists.
                 let Some(project_id) = self.project else {
@@ -144,13 +148,23 @@ impl Model {
                     self.status = "add a project first: ctrl-n".into();
                     return vec![];
                 };
-                self.queued_prompt = Some(prompt);
-                self.queued_attachments = std::mem::take(&mut self.attachments);
+                if self.first_message.is_some() {
+                    self.prompt.set(&prompt);
+                    self.status = "the message before this one is still on its way".into();
+                    return vec![];
+                }
+                let options = self.turn_options.clone();
+                self.first_message = Some(picked_mode::FirstMessage {
+                    project: project_id,
+                    prompt,
+                    options: options.clone(),
+                    attachments: std::mem::take(&mut self.attachments),
+                });
                 vec![Call::BranchCreate {
                     project_id,
                     parent_id: None,
                     message_id: None,
-                    options: Default::default(),
+                    options, // the chat keeps them if the message has to come back
                 }]
             }
         }
@@ -215,11 +229,16 @@ impl Model {
             self.status = "not connected".into();
             return vec![];
         }
+        let asked = self.index_of(user_node).map(|i| &self.nodes[i]);
+        if asked.is_some_and(|n| n.content.woken) {
+            self.status = "Claude went on by itself there: write a message instead".into();
+            return vec![];
+        }
         self.status.clear();
-        vec![Call::TurnResend {
+        self.turn(Call::TurnResend {
             node_id: user_node,
             prompt: None,
-        }]
+        })
     }
 
     /// Edit-and-resend from the bubble's own editor (C18): `text` goes in the place of the
@@ -234,10 +253,10 @@ impl Model {
             return vec![];
         }
         self.status.clear();
-        vec![Call::TurnResend {
+        self.turn(Call::TurnResend {
             node_id: id,
             prompt: Some(text.into()),
-        }]
+        })
     }
 
     pub(crate) fn is_sent_message(&self, id: NodeId) -> bool {

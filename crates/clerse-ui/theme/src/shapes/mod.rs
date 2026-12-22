@@ -16,6 +16,8 @@
 //! - dots: 2.5 px circles on the 24 px grid.
 
 use gpui::{Hsla, Path, PathBuilder, Pixels, Point, Window, point, prelude::*, px};
+use kept::Kept;
+use std::cell::RefCell;
 
 type P = Point<f32>;
 
@@ -289,8 +291,71 @@ fn offset_right(pts: &[P], radii: &[f32], d: f32) -> (Vec<P>, Vec<f32>) {
     (out, rs)
 }
 
-fn paint_outline(window: &mut Window, o: Option<Outline>, stroke: Option<Pixels>, c: Hsla) {
-    if let Some(path) = o.and_then(|o| o.to_path(stroke)) {
+thread_local! {
+    static OUTLINES: RefCell<Kept<(Outline, Option<Pixels>)>> = const { RefCell::new(Kept::new()) };
+}
+
+/// How far apart two points of an outline may be and still be the same, px: it comes out a hair
+/// different at each place it is worked out at.
+const SAME: f32 = 0.002;
+
+impl Outline {
+    /// [`Self::to_path`], cut into triangles once for all places the same outline is painted at.
+    fn kept_path(&self, stroke: Option<Pixels>) -> Option<Path<Pixels>> {
+        let at = self.start;
+        let shape = self.seen_from_start();
+        OUTLINES.with_borrow_mut(|kept| {
+            let cut = || Some(((shape.clone(), stroke), shape.to_path(stroke)?));
+            let path = kept.path(|(o, s)| *s == stroke && o.is_like(&shape), cut);
+            path.map(|p| p.moved(point(px(at.x), px(at.y))))
+        })
+    }
+
+    /// The outline as seen from its start.
+    fn seen_from_start(&self) -> Outline {
+        let seg = |s: &Seg| match *s {
+            Seg::Line(to) => Seg::Line(sub(to, self.start)),
+            Seg::Arc { to, radius, sweep } => Seg::Arc {
+                to: sub(to, self.start),
+                radius,
+                sweep,
+            },
+        };
+        Outline {
+            start: point(0., 0.),
+            segs: self.segs.iter().map(seg).collect(),
+            closed: self.closed,
+        }
+    }
+
+    /// The same outline to within [`SAME`]; both seen from their start.
+    fn is_like(&self, o: &Outline) -> bool {
+        let near = |a: f32, b: f32| (a - b).abs() < SAME;
+        let turn = |s: &Seg| match *s {
+            Seg::Line(_) => None,
+            Seg::Arc { radius, sweep, .. } => Some((radius, sweep)),
+        };
+        let like = |(a, b): (&Seg, &Seg)| {
+            let turns = match (turn(a), turn(b)) {
+                (None, None) => true,
+                (Some((r, s)), Some((q, t))) => near(r, q) && s == t,
+                _ => false,
+            };
+            turns && near(a.to().x, b.to().x) && near(a.to().y, b.to().y)
+        };
+        self.closed == o.closed
+            && self.segs.len() == o.segs.len()
+            && self.segs.iter().zip(&o.segs).all(like)
+    }
+}
+
+fn paint_outline(
+    window: &mut Window,
+    o: Option<Outline>,
+    stroke: Option<Pixels>,
+    c: impl Into<gpui::Background>,
+) {
+    if let Some(path) = o.and_then(|o| o.kept_path(stroke)) {
         window.paint_path(path, c);
     }
 }
@@ -339,46 +404,27 @@ pub use section::*;
 pub use tab::*;
 
 #[cfg(test)]
-mod dash_tests {
-    use super::*;
-
-    #[test]
-    fn dashes_keep_their_rhythm_round_a_corner() {
-        let p = |x: f32, y: f32| point(px(x), px(y));
-        let d = dashes(&[p(0., 0.), p(7., 0.), p(7., 10.)], 5., 5.);
-        let flat: Vec<_> = d
-            .iter()
-            .map(|[a, b]| (f(a.x), f(a.y), f(b.x), f(b.y)))
-            .collect();
-        // 0-5 on the first leg; the gap runs 5-7 and 3 px down; the next dash at y 3..8.
-        assert_eq!(flat, [(0., 0., 5., 0.), (7., 3., 7., 8.)]);
-        assert!(dashes(&[p(0., 0.), p(10., 0.)], 0., 5.).is_empty());
-        // Far from the origin f32 steps get coarse: the loop must still end (it used to stall
-        // with zero-length dashes and grow without bound), a bounded number of pieces.
-        let far = dashes(&[p(90_000., 0.), p(90_000., 5_000.)], 1.37, 4.11);
-        assert!(far.len() < 2_000, "{}", far.len());
-    }
-
-    #[test]
-    fn a_segment_past_f32_step_precision_still_ends() {
-        // Review P3: past 2^18 px `t + 0.015 == t` in f32, so the 1e-2 px minimum step stalled
-        // (in a gap: a hang; in a dash: endless pieces, the run-7 OOM). Both cases from the
-        // review's simulation; they must end with a bounded number of pieces.
-        let p = |x: f32| point(px(x), px(0.));
-        for (pts, dash, gap) in [
-            (vec![p(0.), p(3.3), p(300_003.3)], 5., 5.),
-            (vec![p(0.), p(1.7), p(1_200_001.7)], 12.5, 12.5),
-        ] {
-            let d = dashes(&pts, dash, gap);
-            assert!(d.len() <= MAX_DASH_PIECES, "{}", d.len());
-        }
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use gpui::{Bounds, size};
+
+    #[test]
+    fn an_outline_is_cut_once_for_all_its_places() {
+        let g = TabGeom::for_height(px(31.));
+        let tab = |x: f32, y: f32, w: f32| {
+            let b = Bounds::new(point(px(x), px(y)), size(px(w), px(31.)));
+            tab_fill(b, &g).unwrap()
+        };
+        let cuts = || OUTLINES.with_borrow(Kept::len);
+        for (x, y) in [(0., 0.), (213.7, 90.1), (1033.4, -5.5)] {
+            assert!(tab(x, y, 180.3).kept_path(None).is_some());
+            assert_eq!(cuts(), 1, "at {x}, {y}");
+        }
+        tab(0., 0., 181.3).kept_path(None);
+        assert_eq!(cuts(), 2, "another width");
+        tab(0., 0., 180.3).kept_path(Some(px(1.)));
+        assert_eq!(cuts(), 3, "its line");
+    }
 
     #[test]
     fn the_bodys_shadow_darkens_a_tab_as_much_as_on_the_ux_page() {

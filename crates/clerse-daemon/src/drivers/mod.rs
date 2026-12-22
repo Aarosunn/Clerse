@@ -36,19 +36,25 @@
 use crate::App;
 use crate::control::permissions::Verdict;
 use crate::features::accounts::Cli;
-use crate::features::agent_tools;
 use crate::features::spawned::Calls;
-use clerse_protocol::{AttachmentInput, Capabilities, Driver, EndReason, Model, PermissionMode};
-use event::{AskId, DriverEvent};
+use crate::features::{agent_tools, folder};
+use clerse_protocol::{
+    AttachmentInput, Capabilities, Driver, EndReason, Model, PermissionMode, UsageWindow,
+};
+use event::{AskId, BackgroundLine, ContextNow, DriverEvent};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::oneshot;
 
 #[allow(dead_code)] // Row D3 connects it to the turns.
 mod acp;
 pub mod claude;
 pub mod codex;
 pub(crate) mod event;
+#[cfg(test)]
+mod harm;
+mod json;
 pub(crate) mod process;
 mod rpc;
 #[cfg(test)]
@@ -90,9 +96,25 @@ pub(crate) trait Session {
     fn refuse(&mut self, ask: AskId, why: &str);
     /// Asks the CLI to end the running turn and to keep the conversation.
     fn interrupt(&mut self) -> Stop;
+    /// Does an agent work in it that an interrupt would end, or may one, by what only the driver knows?
+    fn agents_open(&self) -> bool {
+        false
+    }
     /// Ends one task in the background, by the CLI's id for it; [`DriverEvent::Background`] says when.
     /// It may have ended already.
     fn stop_task(&mut self, task: &str);
+    /// Asks the CLI something about itself, at any time, before the first message too; read on
+    /// ([`Self::next`]) for the answer. A driver whose CLI has none drops the question.
+    fn ask(&mut self, _question: Question) {}
+    /// Ends all that its turns left running, for a session nobody goes on with, and says what became
+    /// of it. A process of its own takes all that with it: nothing to do, and nothing to say.
+    async fn end_left(&mut self) -> Vec<BackgroundLine> {
+        Vec::new()
+    }
+    /// Does something it left running go on, or may it, when the session is dropped?
+    fn leaves(&self) -> bool {
+        false
+    }
     /// Ends the conversation now, with everything it started. [`Self::next`] then says `Gone`.
     fn kill(&mut self);
     /// Ends the conversation when there is time: the CLI may end what it runs itself first.
@@ -111,6 +133,15 @@ pub(crate) trait Session {
     fn agent_calls(&self) -> Option<&Arc<Calls>> {
         None
     }
+}
+
+/// What a CLI can say without a turn, so that it costs nothing. The answer goes to whoever asked;
+/// dropped: there is none.
+pub(crate) enum Question {
+    /// The account's usage windows as they are now.
+    Usage(oneshot::Sender<Vec<UsageWindow>>),
+    /// What fills the context window now. Not about a turn that begins meanwhile.
+    Context(oneshot::Sender<ContextNow>),
 }
 
 /// What came of [`Session::interrupt`].
@@ -135,6 +166,9 @@ pub(crate) struct Setup {
     pub chat_key: String,
     /// Its CLI gets the agent tools, if its driver has a way to give them ([`agent_tools::give`]).
     pub agent_tools: bool,
+    /// The CLI uses the settings the folder brings along ([`folder`](crate::features::folder)). Only
+    /// Claude's driver can leave them out.
+    pub own_settings: bool,
 }
 
 /// What a session is for, which says who decides about its tools.
@@ -146,6 +180,8 @@ pub(crate) enum Purpose {
     Aside,
     /// A chat's description (ADR 0014): as [`Self::Aside`], without tools, and nothing is kept.
     Describe,
+    /// Only [`Question`]s (ADR 0033): it gets no message, so it runs nothing, and nothing is kept.
+    Question,
 }
 
 /// Where a session's conversation starts.
@@ -204,6 +240,27 @@ pub(crate) enum AnySession {
     Script(script::ScriptSession),
 }
 
+/// Asks a CLI started only for that, which is ended as soon as it has answered. The caller sets the
+/// time limit; dropping this ends the CLI too.
+pub(crate) async fn ask_once<T>(
+    app: &Arc<App>,
+    setup: &Setup,
+    origin: &Origin,
+    question: impl FnOnce(oneshot::Sender<T>) -> Question,
+) -> Option<T> {
+    let (tell, mut answer) = oneshot::channel();
+    let mut session = (AnySession::open(app, setup, origin).await)
+        .inspect_err(|gone| eprintln!("clerse-daemon: nobody to ask: {}", gone.message))
+        .ok()?;
+    session.ask(question(tell));
+    tokio::select! {
+        biased;
+        said = &mut answer => said.ok(),
+        // It may have answered and ended in one go.
+        _ = session.ended() => answer.try_recv().ok(),
+    }
+}
+
 /// The same call on whichever session it is.
 macro_rules! each {
     ($any:expr, $s:ident => $call:expr) => {
@@ -226,7 +283,25 @@ impl AnySession {
         match setup.cli.driver {
             Driver::Claude => {
                 let tools = agent_tools::give(app, setup);
-                claude::ClaudeSession::open(setup, origin, tools)
+                let mut now = setup.clone();
+                // Before the look at all that counts: a change after this one is seen by either.
+                let held = folder::settings_held(app, &now.cwd);
+                if now.own_settings && !folder::still_used(app, &now.cwd) {
+                    // The user said yes and is waiting for this reply: it does not go on without them.
+                    if matches!(now.purpose, Purpose::Chat { .. }) {
+                        return Err(Gone {
+                            reason: EndReason::CliError,
+                            message: claude::CHANGED_AT_START.into(),
+                        });
+                    }
+                    eprintln!(
+                        "clerse-daemon: warn: {}: its Claude settings changed before this start: left out",
+                        now.cwd.display()
+                    );
+                    now.own_settings = false;
+                }
+                let held = now.own_settings.then(|| Box::new(held) as claude::Held);
+                claude::ClaudeSession::open(&now, origin, tools, held)
                     .map(|s| AnySession::Claude(Box::new(s)))
             }
             Driver::Codex => (codex::CodexSession::open(app, setup, origin).await)
@@ -236,6 +311,16 @@ impl AnySession {
                 reason: EndReason::SpawnFailed,
                 message: "this account's CLI cannot run a turn yet".into(),
             }),
+        }
+    }
+
+    /// When it was started (unix ms). Of a Claude: it has the folder's files as they were then.
+    pub(crate) fn opened_at(&self) -> i64 {
+        match self {
+            AnySession::Claude(s) => s.opened_at(),
+            AnySession::Codex(_) => i64::MAX,
+            #[cfg(test)]
+            AnySession::Script(_) => 0,
         }
     }
 
@@ -259,8 +344,24 @@ impl AnySession {
         each!(self, s => s.interrupt())
     }
 
+    pub(crate) fn agents_open(&self) -> bool {
+        each!(self, s => s.agents_open())
+    }
+
     pub(crate) fn stop_task(&mut self, task: &str) {
         each!(self, s => s.stop_task(task));
+    }
+
+    pub(crate) fn ask(&mut self, question: Question) {
+        each!(self, s => s.ask(question));
+    }
+
+    pub(crate) async fn end_left(&mut self) -> Vec<BackgroundLine> {
+        each!(self, s => s.end_left().await)
+    }
+
+    pub(crate) fn leaves(&self) -> bool {
+        each!(self, s => s.leaves())
     }
 
     pub(crate) fn kill(&mut self) {

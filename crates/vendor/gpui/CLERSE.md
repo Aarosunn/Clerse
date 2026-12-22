@@ -26,26 +26,56 @@ Input and text:
   listener no name is made. A layer keeps its marks and
   passes them on from where it stands.
 
+Start (release, busy machine: 165 to 82 ms from process start to the first picture given to the screen):
+
+- `src/platform/linux/text_system.rs`: the system's fonts are read on a thread, and join the app's own
+  when a text needs a family or a character those lack (`take_system_fonts`). 0.2.2 reads them all first.
+- `src/platform/linux/wayland/client.rs`: the GPU is opened on a thread beside the rest of the set-up.
+- `src/platform/blade/{blade_context,blade_renderer}.rs`: the shaders are parsed on that thread, and compiled
+  side by side while the first frame is laid out (`Compiling`).
+- `src/platform/linux/wayland/window.rs`: a window begins opaque with server decorations, as `Window::new` asks
+  for right after. It began transparent, so the shaders were compiled twice.
+
 Drawing (why and how: the head of `src/layer.rs`; measured by `dev/scripts/tools/perf.sh`, guarded
 by `dev/scripts/tools/perf-gate.sh`):
 
 - `src/layer.rs` (new): `AnyView::cached` keeps what the view painted as a layer that later frames
   only place again, at another position too. In 0.2.2 a cached view was drawn anew whenever it
   moved. `Window::cached_view_offset` (new, public) says how far one has moved since.
+  A view notified while the frame is drawn, by a view around it, is drawn in that frame
+  (`WindowInvalidator::take_view`), not a frame later: the app's bars get what they show this way.
 - `src/scene.rs`, `src/scene/layers.rs` (new): a `Scene` holds the layers in it by reference;
   `finish` sorts the primitives of the frame itself and merges the layers' sorted ones into them
   run by run, moved, cut and faded. Renderers read `scene.drawn` where they read `scene` before
   (macOS and Windows adapted, not compiled here). `paint_operations` and `replay` are gone.
 - `src/elements/live.rs` (new): `live(paint)`, an element that paints in every frame, also in those
   that keep the layer it is in, at its place in the drawing order (`Scene::reserve`).
+  When only such elements ask for the next frame, that frame is the last one with only them painted
+  again (`Window::draw_live`; the frame keeps the rest of its scene apart, `Frame::still`). A chat
+  that works or waits has moving marks all the time, and each step of one rendered the root view.
+- `src/elements/kept.rs` (new): `kept(id, within, shows, draw)`, an element as large as its content
+  that is laid out once and then only placed again, in a cached view that is rendered again too
+  (`AnyView::cached` needs a size known beforehand). Its layer's key (`LayerKey`, `Fit`): what it
+  `shows`, text style, rem size, scale, glyph zoom, its exact width and height, and its place
+  between two device pixels, by which taffy rounds what is in it. For this, layers inside a layer
+  are taken over as well (they were rendered with it), `DispatchTree::nodes_in_view` finds their
+  nodes, and a kept part takes its lines of text along (`LineLayouts`, `TakenLines`).
+  A reply that grows laid out all of its paragraphs again for each word, a scroll all that show.
 - `src/bounds_tree.rs`: `insert_span` gives a layer as many draw orders as it has.
 - `src/window.rs`: element states live in the window, not in the frame, and go when a frame that
   could have used them did not; hit tests, mouse listeners and cursor styles go through
   the layers; `reuse_prepaint`, `reuse_paint` and their index types are gone. `src/element.rs`:
   `GlobalElementId` is a shared slice, cheap to clone.
 - `src/key_dispatch.rs`: `reuse_subtree` leaves out nodes that hold nothing.
+- `src/platform/blade/{blade_renderer.rs,shaders.wgsl}`, `src/scene.rs` (`Path::drawn_area`,
+  `copied_areas`): a path is drawn and copied within its bounds rounded out to whole pixels. At the
+  bounds themselves every soft pixel whose middle lies outside was lost: a line was soft on one side
+  and cut on the other. Areas that then share a pixel are copied as one. Not done for macOS and Windows.
 - `src/text_system.rs`, `src/text_system/line_layout.rs`: each layer keeps the line layouts of its
   last render (`LineLayouts`), so other frames need not carry them along.
+- `src/text_system/line_layout.rs` (`breaks_before`): a line breaks where a browser breaks it: after
+  its indent too, not before each ASCII sign (`Context<Self>` | `) {`), and one space hangs over.
+  Public: the theme's `long_rows` counts by it the lines a text wraps to, without laying it out.
 - `src/text_system/line_layout.rs`, `src/platform.rs` (`scales_with_font_size`): a line that is
   missing only at this font size is the last frame's line, scaled. A zoom changes the size of all
   text each frame, and shaping it again was most of such a frame.
@@ -68,6 +98,8 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/elements/{div,text}.rs`: a tooltip goes when its element moves or goes away, and a press or a
   scroll also cancels one that has not come yet. In 0.2.2 it was checked against the place its
   element had at the hover, so it could float over nothing until the pointer moved.
+- `src/window.rs`: files dragged over the window that leave it draw it again, so no view goes on showing where they
+  would drop. `src/interactive.rs`: `ExternalPaths` can be made by the app's tests.
 - `src/window.rs`: `use_asset` draws every view again that asked for the asset while it loaded, not
   only the first; the others were drawn by chance in 0.2.2, whenever they moved.
 - `src/platform/blade/blade_atlas.rs`: a removed texture takes its waiting uploads with it, and is destroyed
@@ -76,23 +108,47 @@ by `dev/scripts/tools/perf-gate.sh`):
   frame with it was on the GPU could hang the GPU, and with it the app. `Window::drop_image` (`src/window.rs`)
   also asks for a draw, because a window that is not dirty presents its last scene again after input, and
   that scene may name the texture. Cached views are kept: whoever drops an image a view shows notifies the view.
+  The place of an image dropped from a texture that others keep is used again; 0.2.2 never did, so one emoji could
+  hold 4 MB in which nothing else was left.
+- `src/platform.rs` (`Image::free`), `src/elements/img.rs`, `src/app.rs` (`take_asset`): lets go of an image given
+  as bytes. 0.2.2 keeps every one decoded, in memory and in the atlas, until the app ends; `remove_asset` forgets
+  the first and leaks the second.
 - `src/color.rs` and the three shader files: `pattern_dots`, a background of round dots, so that
   the canvas's grid is one quad (macOS and Windows not compiled here).
-- `src/scene.rs`, `Path::moved`: a path cut into triangles once is painted at another place without lyon
+- `src/scene.rs`, `Path::moved`, `Path::resized`: a path cut into triangles once is painted at another place or size without lyon
   (the theme's `shapes::kept`).
+- `src/taffy.rs`: `layout_bounds` rounds each edge by where it stands in the whole tree. taffy 0.9 rounds a size so,
+  but a place only within its parent; so two boxes that touch overlapped by a pixel, or left one between them, where
+  their parent stands between two pixels (seen as lines between the tinted rows of a diff). taffy 0.15 does the same as
+  we do: with it this can go. taffy's own rounding is off.
+- `src/elements/div.rs`: what scrolls is drawn scrolled by whole device pixels (the offset itself keeps its fraction).
+  Else text and kept layers, which snap to pixels, move against boxes, which do not.
+  `ScrollHandle::exact_height_of_item`: an item's height with its margins, not rounded, for a blank in its place.
+- `src/taffy.rs`, `src/window.rs`: `Window::layout_fraction`, how far an element stands between two device pixels.
+  `long_rows` lays out only the rows that show, in a tree of their own, and needs it to round them as the whole
+  column would be.
+- `Cargo.toml`: `image` is built with the six picture formats `ImageFormat` names, not with its default list (AVIF,
+  EXR and more; 35 crates fewer). `crates/clerse-ui/tests/picture_formats.rs` loads one of each.
 - `src/draw_counters.rs` (new), `Window::draw_counters`: how many views were rendered or reused,
   elements laid out, lines shaped and primitives painted since the window opened.
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text) and
-  `next_frame` (a sixtieth of a second passes) and `frame_now` (none does).
+  `next_frame` (a sixtieth of a second passes) and `frame_now` (none does), `simulate_scale` (the desktop's scale).
 - `src/motion_clock.rs` (new), `motion_now`: the time animations run on (`src/elements/animation.rs` and all of
   the app's own). `Instant::now()` in the app; in a `#[gpui::test]` the test dispatcher's time (`src/test.rs`
   sets it), so motion and timers move together, by `advance_clock` only.
 
+Memory (`dev/scripts/tools/perf.sh`, `ui_rss_kb`):
+
+- `src/quiet.rs` (new), `App::on_quiet`, `src/arena.rs` (`Arena::free`): a window that has stopped drawing (a tick a
+  second aside) frees the room its frames were made in (layout tree, the list of elements, the lists of the frame before), and tells the app.
+- `src/platform/linux/text_system.rs`: fonts that are part of the program are read where they are, not copied.
+  `forget_shaped` (also `src/platform.rs`, `src/text_system.rs`): cosmic-text's cache of shaped texts has no end; it is
+  emptied when the window has stopped drawing.
+
 These have no upstream counterpart to wait for (Zed's gpui, looked at 2026-12-21, still keys a
 cached view on its position). gpui is not a member of the workspace, so its own tests do not run
-with ours: copy this directory to `<somewhere>/vendor/gpui`, link `<somewhere>/clerse-ui` to
-`crates/clerse-ui` (a test reads a font there), add an empty `[workspace]` table to its
-`Cargo.toml` and run `cargo test --lib`. What the app relies on is tested in `crates/clerse-ui/tests/layers.rs`.
+with ours: `dev/scripts/test/gpui.sh` (part of `just check`) runs them in a copy inside the build
+folder, with an empty `[workspace]` table in its `Cargo.toml`. What the app relies on is tested in `crates/clerse-ui/tests/layers.rs`.
 
 Why (pinch): gpui 0.2.2 ignores Wayland pointer gestures, so a two-finger touchpad pinch reached the
 app as nothing (Hyprland does not turn pinches into ctrl + wheel). Drop the patch once a gpui

@@ -83,6 +83,82 @@ fn a_long_tool_target_keeps_its_end(cx: &mut gpui::TestAppContext) {
     );
 }
 
+/// UX page `.ta`: a command that does not fit is cut at its end (with an ellipsis), so it still
+/// says what it runs.
+#[gpui::test]
+fn a_long_command_keeps_its_start(cx: &mut gpui::TestAppContext) {
+    let mut bounds = |target: &'static str| {
+        let (_, cx) = cx.add_window_view(|_, _| Line(["$", target, "", "3.2s"], 460.));
+        cx.run_until_parked();
+        (
+            cx.debug_bounds("tool-target").unwrap(),
+            cx.debug_bounds("tool-target-box").unwrap(),
+        )
+    };
+    let long = "cd crates/clerse-ui && cargo nextest run -p clerse-ui --no-fail-fast composer";
+    let (text, room) = bounds(long);
+    // Its box is what the ellipsis is measured against: no wider than the room.
+    assert_eq!(text.origin.x, room.origin.x, "{text:?} {room:?}");
+    assert!(text.right() <= room.right(), "{text:?} {room:?}");
+    let (short, room) = bounds("ls");
+    assert_eq!(short.origin.x, room.origin.x);
+    assert!(short.size.width < px(30.), "{short:?}");
+}
+
+/// A line `.1` px wide with these four texts and, on it, an "also edited" of 150 px.
+struct Line([&'static str; 4], f32);
+
+impl gpui::Render for Line {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let warn = div().flex_none().w(px(150.)).h(px(10.));
+        div()
+            .w(px(self.1))
+            .flex()
+            .flex_col()
+            .child(ui::tool_row_warned(
+                13.,
+                None,
+                self.0,
+                None,
+                ui::ToolMark::Done,
+                Some(warn.into_any_element()),
+            ))
+    }
+}
+
+/// UX page `.tsum`: "Edited 2 files +24 \u{2212}8", and the time at the end of the line.
+#[gpui::test]
+fn a_summary_lines_counts_stand_after_its_words(cx: &mut gpui::TestAppContext) {
+    let texts = ["Edited 2 files", "", "+24 \u{2212}8", "3.1s"];
+    let (_, cx) = cx.add_window_view(|_, _| Line(texts, 520.));
+    cx.run_until_parked();
+    let counts = cx.debug_bounds("tool-counts").unwrap();
+    let time = cx.debug_bounds("tool-note").unwrap();
+    assert!(counts.right() < px(260.), "in the left half: {counts:?}");
+    assert!(time.left() > px(400.), "at the end: {time:?}");
+}
+
+/// UX page `.trow .tm`: a narrow line cuts the path, never the counts at its end.
+#[gpui::test]
+fn a_narrow_line_keeps_its_counts(cx: &mut gpui::TestAppContext) {
+    let path = "/tmp/some/deeper/folder/probe.txt";
+    let command = "cargo test -p clerse-daemon permissions";
+    for (lead, target, note, narrow) in [
+        ("Write", path, "+12 \u{2212}3", 300.),
+        // The line has 150 px of "also edited" as well.
+        ("$", command, "2 failed, 10 passed \u{b7}  12.3s", 460.),
+    ] {
+        let mut width = |w: f32| {
+            let (_, cx) = cx.add_window_view(|_, _| Line([lead, target, "", note], w));
+            cx.run_until_parked();
+            cx.debug_bounds("tool-note").unwrap().size.width
+        };
+        let whole = width(900.);
+        assert!(whole > px(40.));
+        assert_eq!(width(narrow), whole, "{note}");
+    }
+}
+
 /// W verify4 12: in a narrow window the long status text gives way first; the path keeps its
 /// room ("Write proj/note.txt", not "Write txt").
 #[gpui::test]
@@ -702,4 +778,147 @@ fn the_card_shows_every_line_of_a_change(cx: &mut gpui::TestAppContext) {
     assert!(!nine.1 && cut.1 && cut.2, "a click on the rest is told");
     let open = draw(cx, many(40), true);
     assert!(!open.1 && open.0 > nine.0 * 3., "{open:?} after {nine:?}");
+}
+
+/// Rows of every kind: short, wrapped, with tabs, with letters of other fonts, empty, a gap.
+fn rows_of_all_kinds() -> Vec<clerse_theme::components::DiffLine> {
+    use clerse_theme::components::{CodeRun, DiffKind as K, diff_line};
+    let texts = [
+        "let a = 1;".into(),
+        String::new(),
+        "a_long_name(with, arguments) + and::a(path) ".repeat(9),
+        "\tif tabs {".into(),
+        "\t\tand then(some(more, tabs)); ".repeat(5),
+        format!(
+            "// H\u{e4}user \u{2192} \u{6771}\u{4eac} {}",
+            "\u{6771}\u{4eac}\u{90fd} ".repeat(40)
+        ),
+        "x".repeat(400),
+        format!("{}y", " ".repeat(120)),
+    ];
+    let kinds = [K::Context, K::Removed, K::Added, K::Added];
+    let row = |i: usize| {
+        if i % 13 == 12 {
+            return diff_line(0, "\u{22ef} 12 unchanged lines", K::Gap);
+        }
+        let text = &texts[i % texts.len()];
+        let mut line = diff_line(i as u32 + 1, text.clone(), kinds[i % 5 % 4]);
+        line.runs = vec![CodeRun::new(text.clone(), 0xffffff)];
+        line
+    };
+    (0..80).map(row).collect()
+}
+
+/// Makes a column's rows: all of them (`true`), or an element that builds those that show.
+type Rows = Box<dyn Fn(bool) -> Vec<gpui::AnyElement>>;
+
+/// A column that is scrolled, begun between two pixels and with a banner of odd height.
+struct Column {
+    rows: Rows,
+    all: bool,
+    width: f32,
+    scroll: gpui::ScrollHandle,
+}
+
+impl gpui::Render for Column {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let banner = div().flex_none().h(px(21.3));
+        let content = div()
+            .id("column")
+            .w(px(self.width))
+            .h(px(300.))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .flex()
+            .flex_col()
+            .child(banner)
+            .child(div().flex().flex_col().children((self.rows)(self.all)));
+        div().pl(px(7.3)).pt(px(5.6)).child(content)
+    }
+}
+
+/// Where the tinted rows of `scene` start and end, from above.
+fn row_ends(scene: &[String]) -> Vec<(f32, f32)> {
+    let ends = |line: &String| {
+        let (place, look) = line.split_once(" seen ")?;
+        look.contains(" quad ").then_some(())?;
+        let mut numbers = place.split([' ', 'x']).map(|n| n.parse::<f32>().unwrap());
+        let (top, height) = (numbers.nth(1)?, numbers.nth(1)?);
+        Some((top, top + height))
+    };
+    let mut rows: Vec<_> = scene.iter().filter_map(ends).collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows
+}
+
+/// Rows that are not built take exactly the room they have when they are, and those that show are
+/// painted on the same pixels: in every kind of column, at widths that wrap them in different
+/// places, wherever it is scrolled.
+#[gpui::test]
+fn rows_out_of_view_take_their_own_room(cx: &mut gpui::TestAppContext) {
+    use clerse_theme::components as ui;
+    fn rows<S: ui::RowSource>(make: impl Fn() -> ui::LongRows<S> + 'static) -> Rows {
+        Box::new(move |all| match all {
+            true => make().into_rows(),
+            false => vec![make().into_any_element()],
+        })
+    }
+    let kinds: [fn() -> Rows; 5] = [
+        || rows(|| ui::diff_split("rows", rows_of_all_kinds())),
+        || rows(|| ui::diff_stacked("rows", rows_of_all_kinds())),
+        || rows(|| ui::preview_rows("rows", rows_of_all_kinds())),
+        || rows(|| ui::output_rows("rows", rows_of_all_kinds())),
+        || rows(|| ui::code_rows("rows", 1, rows_of_all_kinds())),
+    ];
+    let mut touching = 0;
+    for (kind, make) in kinds.iter().enumerate() {
+        for (width, rem) in [(233., 16.), (420., 11.52), (777.7, 17.3)] {
+            // The scroll range, and what is painted that far down.
+            let mut draw = |all: bool, down: &[f32]| {
+                let scroll = gpui::ScrollHandle::new();
+                let column = Column {
+                    rows: make(),
+                    all,
+                    width,
+                    scroll: scroll.clone(),
+                };
+                let (_, cx) = cx.add_window_view(|window, _| {
+                    window.set_rem_size(px(rem));
+                    column
+                });
+                let drawn = down.iter().map(|down| {
+                    scroll.set_offset(gpui::point(px(0.), px(-down)));
+                    cx.update(|window, _| window.refresh());
+                    cx.run_until_parked();
+                    cx.scene()
+                });
+                let drawn: Vec<_> = drawn.collect();
+                (f32::from(scroll.max_offset().height), drawn)
+            };
+            let end = draw(true, &[0.]).0 - 2.;
+            let down = [0., 333., 1000.5, end];
+            let ((all, whole), (shown, part)) = (draw(true, &down), draw(false, &down));
+            let of = format!("kind {kind}, {width} px, rem {rem}");
+            assert!((all - shown).abs() <= 1., "{of}: {all} {shown}");
+            assert_eq!(whole, part, "{of}");
+            // The preview's rows touch: no tint lies on the next, no card shows between two.
+            if kind == 2 {
+                for scene in &part {
+                    let ends = row_ends(scene);
+                    for row in ends.windows(2) {
+                        let apart = row[1].0 - row[0].1;
+                        assert!(apart == 0. || apart > 10., "{of}: {row:?}");
+                        touching += usize::from(apart == 0.);
+                    }
+                }
+            }
+            // The diffs tint rows and gaps, so there is something to compare.
+            assert!(kind > 2 || whole.iter().any(|s| !s.is_empty()), "{of}");
+        }
+    }
+    assert!(touching > 20, "{touching} rows that touch");
 }

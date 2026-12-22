@@ -10,8 +10,7 @@ use std::{cell::RefCell, collections::HashMap, collections::HashSet, rc::Rc};
 
 use clerse_protocol::NodeId;
 use clerse_theme::{
-    Icon,
-    components::{self as ui, BarAction},
+    Icon, components as ui,
     mark::{self, mark},
     motion,
     tokens::{CANVAS, KEYS_CANVAS_BOTTOM, TEXT_HINT, TYPE_LABEL, color, u},
@@ -26,6 +25,7 @@ use super::chrome;
 use super::rename::Rename;
 use super::ui_state::{Controls, Menu};
 use super::*;
+use crate::args::Start;
 use crate::canvas::camera::{Glide, Target};
 use crate::canvas::drag::HoldEnd;
 use crate::canvas::fit;
@@ -78,7 +78,7 @@ pub enum Source {
 
 /// The rail Add drawer's rows, as the UX page's `.pb-menu` (owner 2026-12-18): Chat and View;
 /// the View types (note, image, file) are on the Views window's +.
-const ADD_ROWS: [ui::DrawerRow; 2] = [
+pub(crate) const ADD_ROWS: [ui::DrawerRow; 2] = [
     ui::DrawerRow::new("Chat", Icon::MessageSquare, false),
     ui::DrawerRow::new("View", Icon::ViewWindow, false),
 ];
@@ -139,6 +139,7 @@ pub struct Workbench {
     pub(crate) menu_leaving: bool,
     menu_was_shown: bool,
     pub(crate) logo_turn: u64,
+    pub(crate) parts: parts::Parts,
     /// The rename field of a branch or Viewer tab, while one is open.
     pub(crate) renaming: Option<RenameField>,
     /// The description field of a chat's row, while one is open.
@@ -157,9 +158,10 @@ pub struct Workbench {
     /// Windows just cleared that had open branches, and until when those branches' lines take
     /// ([`Workbench::now_ms`]).
     pub(crate) cut_lines: HashMap<WinId, f64>,
-    /// Unsent composer text per window. The input follows the composer from window to window;
-    /// its text stays with the window it was typed in, whatever changed the scene.
-    pub(crate) drafts: HashMap<WinId, String>,
+    /// Unsent composer text and files per window. The input (and `Model::attachments`) follows the
+    /// composer from window to window; what is in it stays with the window it was put in, whatever
+    /// changed the scene.
+    pub(crate) drafts: HashMap<WinId, crate::chat::queue::Message>,
     /// The line whose draft is in the input now: a window's id, or that of the docked branch shown in
     /// place in it (`Live::line_in`).
     pub(crate) composer_win: Option<WinId>,
@@ -190,10 +192,14 @@ pub struct Workbench {
     /// head's click handlers (rename, Focus) do not also fire on that release. The first of
     /// them to see it takes it; else the release's bubbling mouse-up or the next press clears it.
     pub(crate) suppress_head_click: bool,
+    /// The Hub was up since the canvas was last pressed.
+    from_hub: bool,
     /// The camera waiting to be saved to the workspace's layout (`canvas::save`).
     pub(crate) cam_pending: Option<(f32, f32, f32)>,
     /// The crumb's chat switcher is open, its cursor on this row (`canvas::chats`).
     pub(crate) switcher: Option<usize>,
+    /// The keys moved in that list: only then is their row filled (page: `:focus-visible`).
+    pub(crate) switcher_keyed: bool,
     /// When it opened (`now_ms`): a dismiss right after is the second click of a double click.
     pub(crate) switcher_at: f64,
     /// What the pointer carries: a branch, a Views window, a card, a message (`canvas::carrying`).
@@ -256,6 +262,8 @@ pub struct Workbench {
     pub(crate) frozen_ms: Option<f64>,
     /// The launch splash over the canvas (live mode, once per launch; `--fixture splash`).
     pub(crate) splash: Option<Splash>,
+    /// The splash was not on screen yet: until then it is drawn alone.
+    splash_first: bool,
     /// While the splash shows, every key goes to it first (it skips the splash and goes no
     /// further: keystroke interceptors run before key bindings).
     splash_keys: Option<gpui::Subscription>,
@@ -301,6 +309,8 @@ pub struct Workbench {
     pub(crate) side_opened: Option<crate::state::side_windows::SideKey>,
     /// The slide that made room for the open left popup (`popups::slide`).
     pub(crate) left_slide: Option<crate::popups::Slide>,
+    /// The window has the keyboard: what is on screen is kept new ([`Live::look`]).
+    pub(crate) in_front: bool,
     /// `CLERSE_FRAME_STATS` recording in fixture mode (live mode owns its own on `Live`).
     fixture_stats: Option<super::stats::FrameStats>,
 }
@@ -346,14 +356,17 @@ impl Workbench {
         this
     }
 
-    /// Live mode against the daemon on `socket_path()` (spawned if nobody answers).
-    pub fn live(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// Live mode against the daemon on `socket_path()` (spawned if nobody answers). The splash
+    /// plays over what the app was started for.
+    pub fn live(start: Start, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let cwd = std::env::current_dir()
             .map(|p| p.display().to_string())
             .unwrap_or_default();
         let mut model = Model::new(&cwd);
-        // Launch → Home → a project: the splash plays over the menu's Home.
-        model.start_in_menu();
+        match start {
+            Start::Home => model.start_in_menu(),
+            Start::Folder(folder) => model.start_in_folder(folder),
+        }
         model.load_prefs(super::prefs::path());
         // The Hub's days and clock times are the user's own (fixtures and tests stay on UTC),
         // read again each time the Hub opens.
@@ -379,6 +392,7 @@ impl Workbench {
     /// Show the launch splash (live mode starts with it).
     pub fn show_splash(&mut self, cx: &mut Context<Self>) {
         self.splash = Some(Splash::new(cx.background_executor().now()));
+        self.splash_first = true;
         let wb = cx.entity().downgrade();
         self.splash_keys = Some(cx.intercept_keystrokes(move |_, _, cx| {
             wb.update(cx, |t, cx| {
@@ -495,7 +509,8 @@ impl Workbench {
         cx.observe_self(|t, cx| t.refresh(cx)).detach();
         // What is carried goes home when the window loses the focus: its release may never come.
         cx.observe_window_activation(window, |t, w, cx| {
-            if !w.is_window_active() {
+            t.in_front = w.is_window_active();
+            if !t.in_front {
                 t.carry_home(cx);
             }
         })
@@ -534,8 +549,10 @@ impl Workbench {
             win_drag: None,
             win_hold: None,
             suppress_head_click: false,
+            from_hub: false,
             cam_pending: None,
             switcher: None,
+            switcher_keyed: false,
             switcher_at: 0.,
             carrying: None,
             tab_places: Default::default(),
@@ -559,6 +576,7 @@ impl Workbench {
             menu_leaving: false,
             menu_was_shown: false,
             logo_turn: 0,
+            parts: Default::default(),
             refocus_input: false,
             slash: Default::default(),
             slash_rows_cache: None,
@@ -573,6 +591,7 @@ impl Workbench {
             #[cfg(test)]
             frozen_ms: None,
             splash: None,
+            splash_first: false,
             splash_keys: None,
             _tasks: vec![],
             note_saves: Default::default(),
@@ -595,6 +614,7 @@ impl Workbench {
             side_opened: None,
             expand_on_open: false,
             sides_on_open: false,
+            in_front: window.is_window_active(),
             fixture_stats: None,
         }
     }
@@ -651,6 +671,7 @@ mod held;
 mod jump;
 pub(crate) use jump::{FlashAt, PendingFlash};
 mod overlays;
+mod parts;
 mod release;
 mod rename;
 mod routing;
@@ -721,8 +742,28 @@ impl Render for Workbench {
             }
         }
         self.menu_was_shown = menu_shown;
-        let content = self.canvas_frame(window, cx);
-        let menu = if menu_shown {
+        let splash = self.splash_overlay(window, cx);
+        // Nothing shows through it: what is under it can wait until the window shows something.
+        // That is at the second next frame: a new window is drawn once before its first is asked
+        // for, and shown at that one.
+        let alone = self.splash_first && splash.is_some();
+        self.splash_first = alone;
+        if alone {
+            cx.on_next_frame(window, |_, window, cx| {
+                cx.on_next_frame(window, |t, _, cx| {
+                    t.splash_first = false;
+                    cx.notify();
+                });
+            });
+        }
+        let content = if alone {
+            div().into_any_element()
+        } else {
+            self.canvas_frame(window, cx)
+        };
+        let menu = if alone {
+            None
+        } else if menu_shown {
             Some(self.menu(window, cx))
         } else {
             if let Some(v) = &self.menu_view {
@@ -745,7 +786,6 @@ impl Render for Workbench {
             })
         };
         let win_h = size_f(window.viewport_size()).1;
-        let splash = self.splash_overlay(window, cx);
         // A held head or handle keeps its cursor wherever the pointer goes, on the canvas only.
         // A pan (Space or Shift drag, middle drag) grabs; Space held alone offers to.
         let pan = if self.mid_drag.is_some() || (self.drag.is_some() && self.grabbed) {
@@ -880,6 +920,11 @@ impl Render for Workbench {
             // A press outside the rename field's box saves it (the press itself goes on). First,
             // so a shift-press below cannot stop the event before it.
             .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {
+                // The first click of a double click was on a row of the Hub, which opened: the
+                // second is no double click on what came up under the pointer.
+                if std::mem::take(&mut t.from_hub) && e.click_count > 1 {
+                    cx.stop_propagation();
+                }
                 // A hold the canvas left (the Hub opened mid-drag) ends unsaved.
                 if !t.on_canvas() {
                     t.cancel_hold();
@@ -961,45 +1006,9 @@ impl Render for Workbench {
                 }),
             )
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, w, cx| {
-                t.stream_move(e.position, w, cx);
-                if t.may_carry() {
-                    if e.pressed_button == Some(MouseButton::Left) && t.on_canvas() {
-                        return t.carry_moved(e.position, cx);
-                    }
-                    // The release got lost.
-                    t.carry_home(cx);
-                }
-                t.radial_move(e.position, e.pressed_button.is_some(), cx);
-                if let Some(proj) = t.map_drag
-                    && e.dragging()
-                {
-                    return t.minimap_to(e.position, proj, w, cx);
-                }
-                if t.win_drag.is_some() && e.pressed_button == Some(MouseButton::Left) {
-                    return t.drag_window(e.position, cx);
-                }
-                if t.win_hold.is_some() {
-                    if !t.on_canvas() {
-                        t.cancel_hold();
-                        cx.notify();
-                    } else if e.pressed_button == Some(MouseButton::Left) {
-                        return t.hold_moved(e.position, w, cx);
-                    } else if t.end_hold() != HoldEnd::None {
-                        cx.notify();
-                    }
-                }
-                // Each drag follows its own button, so a release gpui never saw (outside the
-                // window) cannot turn a later drag with the other button into a pan.
-                let last = match e.pressed_button {
-                    Some(MouseButton::Left) => &mut t.drag,
-                    Some(MouseButton::Middle) => &mut t.mid_drag,
-                    _ => return,
-                };
-                if let Some(from) = *last {
-                    *last = Some(e.position);
-                    let d = e.position - from;
-                    t.grabbed = true;
-                    t.pan_by(d.x.into(), d.y.into(), cx);
+                // What is held moves wherever the pointer is: `release::anywhere`.
+                if !t.pointer_holds() {
+                    t.pointer_moved(e, w, cx);
                 }
             }))
             .child(content)
@@ -1010,7 +1019,7 @@ impl Render for Workbench {
             .children(splash)
             .children(fade)
             .children(hold_cursor)
-            .child(release::outside(cx));
+            .child(release::anywhere(cx));
         if let Some(t) = started {
             let counts = super::stats::Counts::read(window);
             if let Some(l) = self.live_mut() {

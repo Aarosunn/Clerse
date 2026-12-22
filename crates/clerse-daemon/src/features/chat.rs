@@ -5,12 +5,13 @@
 //! columns (its collection is a row of `collections`). Archive is
 //! soft: nothing here deletes a row.
 
+use crate::data::store::Step;
 use crate::drivers::{Origin, Purpose, Setup};
 use crate::errors::{bad_request, internal};
 use crate::execution::history::Replay;
 use crate::execution::start::check_options;
 use crate::features::agents::refuse_agents_chat;
-use crate::features::{accounts, btw, collections, mode, views};
+use crate::features::{accounts, btw, collections, folder, mode, views};
 use crate::{App, STOP_WAIT};
 use clerse_protocol::{
     Author, ChatDescribed, CollectionId, EndReason, ErrorCode, Event, ItemState, Node, NodeContent,
@@ -208,6 +209,7 @@ pub fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Result<Node
 /// `node.delete`: the branch that starts at message `node_id`, every attempt at it, once the turns
 /// that run in it are stopped.
 pub async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
+    let _in_turn = app.undo_order.lock().await;
     let first = app.store.first_attempt(node_id).map_err(internal)?;
     let node =
         (app.store.get_node(first).map_err(internal)?).ok_or_else(|| not_found("node", node_id))?;
@@ -238,7 +240,7 @@ pub async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
             if running.is_empty() {
                 app.store.soft_delete_node(node_id).map_err(internal)?;
                 // The cards get their content before the nodes that had it go.
-                views::announce_calls(app, node.project_id, &ids)?;
+                views::announce_calls(app, node.project_id, &ids);
                 for node_id in attempts {
                     app.emit(node.project_id, Event::NodeDeleted { node_id });
                 }
@@ -261,7 +263,8 @@ fn nodes_under(app: &App, attempts: &[NodeId]) -> Result<Vec<Node>, RpcError> {
 
 /// `node.restore`: undoes [`delete_branch`]. What came back, in preorder: a deeper branch deleted
 /// on its own stays deleted.
-pub fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Node>, RpcError> {
+pub async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Node>, RpcError> {
+    let _in_turn = app.undo_order.lock().await;
     let node = (app.store.get_node(node_id).map_err(internal)?)
         .ok_or_else(|| not_found("node", node_id))?;
     if !app.store.restore_node(node_id).map_err(internal)? {
@@ -279,7 +282,7 @@ pub fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Node>, RpcError>
     for n in &back {
         app.emit(node.project_id, Event::NodeCreated { node: n.clone() });
     }
-    views::announce_calls(app, node.project_id, &under)?;
+    views::announce_calls(app, node.project_id, &under);
     Ok(back)
 }
 
@@ -343,18 +346,14 @@ pub fn create_branch(
     let parent_id = parent.map(|p| p.id);
     let node = app
         .store
-        .insert_node_as(
+        .insert_draft(
             options.account_id.or(account),
             project_id,
             parent_id,
-            Role::User,
-            NodeStatus::Draft,
             content,
+            mode,
         )
         .map_err(internal)?;
-    if let Some(mode) = mode {
-        mode::mark_window_head(&app.store, node.id, mode)?;
-    }
     app.emit(project_id, Event::NodeCreated { node: node.clone() });
     mode::announce(app, &node, mode.unwrap_or_default());
     Ok(node)
@@ -580,9 +579,12 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
     }
     let _slot = DescribeSlot(app.clone(), chat_id);
 
-    let history = Replay::load(app, Path::new(&project.path), &chain, fork.account)?;
-    let (text, fallback) = btw::compose_prompt(&history, fork.fork_idx, DESCRIBE_PROMPT);
+    let (text, fallback) = {
+        let history = Replay::load(app, Path::new(&project.path), &chain, fork.account)?;
+        btw::compose_prompt(&history, fork.fork_idx, DESCRIBE_PROMPT)?
+    };
     let cli = accounts::cli(app, fork.account)?;
+    let own_settings = folder::for_side_run(app, &project, cli.driver)?;
     let setup = Setup {
         cli,
         cwd: project.path.into(),
@@ -591,10 +593,11 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
         purpose: Purpose::Describe,
         chat_key: String::new(),
         agent_tools: false,
+        own_settings,
     };
     let origin = Origin::from(fork.resume, fork.resume_at);
 
-    let out = btw::run_one_shot(app, &setup, origin, text, Some(fallback), fork.cost_base).await;
+    let out = btw::run_one_shot(app, &setup, origin, text, fallback, fork.cost_base).await;
 
     // Record spend like an aside's (even if the answer was empty or errored after billing),
     // invisible to btw history (`status = 'internal'`).
@@ -637,16 +640,13 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
 /// Find the chain of `chat_id` ending at a node that reaches a finished assistant session:
 /// prefers the chat's main line (`line_tip`), falling back to the newest live finished reply in
 /// its subtree (e.g. when the first branch errored and a retry branch succeeded).
-fn describe_chain(app: &Arc<App>, chat_id: NodeId) -> Result<Option<Vec<Node>>, RpcError> {
+fn describe_chain(app: &Arc<App>, chat_id: NodeId) -> Result<Option<Vec<Step>>, RpcError> {
     let epoch = app.store.window_epoch(chat_id).map_err(internal)?;
-    if let Some(tip_id) = app.store.line_tip(chat_id).map_err(internal)?
-        && let Some(tip) = app.store.get_node(tip_id).map_err(internal)?
-    {
-        let mut chain = app.store.ancestors(tip.id).map_err(internal)?;
-        chain.push(tip);
+    if let Some(tip) = app.store.line_tip(chat_id).map_err(internal)? {
+        let chain = app.store.context(tip).map_err(internal)?;
         let epoch_chain = crate::features::clear::epoch_suffix(&chain, epoch);
-        if btw::fork_point(&epoch_chain).is_some() {
-            return Ok(Some(epoch_chain));
+        if btw::fork_point(epoch_chain).is_some() {
+            return Ok(Some(epoch_chain.to_vec()));
         }
     }
     let mut sub = app.store.subtree(chat_id).map_err(internal)?;
@@ -658,9 +658,9 @@ fn describe_chain(app: &Arc<App>, chat_id: NodeId) -> Result<Option<Vec<Node>>, 
             && n.claude_session_id.is_some()
             && !app.store.is_hidden(n.id).map_err(internal)?
         {
-            let mut chain = app.store.ancestors(n.id).map_err(internal)?;
-            chain.push(n);
-            return Ok(Some(crate::features::clear::epoch_suffix(&chain, epoch)));
+            let chain = app.store.context(n.id).map_err(internal)?;
+            let chain = crate::features::clear::epoch_suffix(&chain, epoch);
+            return Ok(Some(chain.to_vec()));
         }
     }
     Ok(None)
@@ -855,10 +855,11 @@ pub(crate) fn on_turn_completed(app: &Arc<App>, window_head: NodeId) {
     let Ok(epoch) = app.store.window_epoch(window_head) else {
         return;
     };
-    let Ok(line) = app.store.window_line(window_head) else {
+    let Ok(line) = app.store.window_line_ids(window_head) else {
         return;
     };
-    let Some(first_user) = line.iter().find(|n| {
+    let mut nodes = (line.into_iter()).filter_map(|id| app.store.get_node(id).ok().flatten());
+    let Some(first_user) = nodes.find(|n| {
         n.role == Role::User && n.status != NodeStatus::Draft && n.content.session_epoch == epoch
     }) else {
         return;
@@ -888,7 +889,48 @@ pub(crate) fn on_turn_completed(app: &Arc<App>, window_head: NodeId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::execution::start::restore_attempt;
     use clerse_protocol::NodeContent;
+
+    /// Undo and then redo, pressed while the turn still runs: the undo has to stop it first.
+    #[tokio::test]
+    async fn the_later_of_two_undo_steps_holds_though_the_first_had_to_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let project = store.add_project("/tmp/undo", "demo").unwrap().id;
+        let app = App::for_test(store);
+        let node = |parent, role, content| {
+            let n = (app.store).insert_node(project, parent, role, NodeStatus::Done, content);
+            n.unwrap().id
+        };
+        let chat = node(None, Role::User, NodeContent::default());
+        let reply = node(Some(chat), Role::Assistant, NodeContent::default());
+
+        let message = node(Some(reply), Role::User, NodeContent::default());
+        let again = NodeContent {
+            resend_of: Some(message),
+            ..Default::default()
+        };
+        let retry = node(Some(reply), Role::User, again);
+        let runs = app.claim_turn(Some(chat), 1).unwrap();
+        let (undo, redo) = (restore_attempt(&app, message), restore_attempt(&app, retry));
+        let (undone, redone, ()) = tokio::join!(undo, redo, async { drop(runs) });
+        assert!(undone.is_ok() && redone.is_ok());
+        assert_eq!(app.store.standing(message).unwrap(), retry);
+
+        let head = NodeContent {
+            branch_head: true,
+            ..Default::default()
+        };
+        let branch = node(Some(reply), Role::User, head);
+        mode::mark_window_head(&app.store, branch, Default::default()).unwrap();
+        let runs = app.claim_turn(Some(branch), 1).unwrap();
+        let (undo, redo) = (delete_branch(&app, branch), restore_branch(&app, branch));
+        let (undone, redone, ()) = tokio::join!(undo, redo, async { drop(runs) });
+        assert!(undone.is_ok());
+        assert_eq!(redone.unwrap().len(), 1, "it came back");
+        assert!(!app.store.is_hidden(branch).unwrap());
+    }
 
     #[test]
     fn shorten_cuts_at_a_word() {

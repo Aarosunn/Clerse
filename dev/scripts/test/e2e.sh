@@ -15,6 +15,9 @@
 #   attempts  a chat's agents: chip, list, window -> retry replaces the turn, turn.restore brings it back -> a reply is hidden, u
 #   shells    commands in the background: the fan's count, list, a window that follows, Stop, "Tell Claude" -> a branch
 #             with a running one is deleted by u: the question, "leave", and Stop in Settings, Daemon
+#   folder    a repo's own Claude settings: the message waits for the card, Not now, Yes, no card after a restart
+#   start     the folder the app is started in is on the canvas without a click: new, known, named; --home; --help and
+#             mistakes open no window; without a daemon the canvas says why
 # Every part (e2e.d/<part>.sh, what they share: e2e.d/common.sh) is a session of its own (lib/live.sh): private sway,
 # daemon, socket and data folder, the user's daemon is never touched. It finds what it clicks by name in the map the app
 # writes (lib/names.sh), never by pixel. Each step is checked against the daemon (over the socket), the fake
@@ -30,7 +33,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-all=(tiles window push chat shells plan attempts views) # the longest first, so no part is left running alone at the end
+all=(tiles window push chat shells plan attempts views start folder) # the longest first, so no part is left running alone at the end
 
 out=$(realpath -m "${1:-$root/.target/e2e}")
 [ $# = 0 ] || shift

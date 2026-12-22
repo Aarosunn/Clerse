@@ -1,6 +1,7 @@
 //! The held queue: text sent while a turn runs waits here and goes out when it ends.
 
 use super::*;
+use crate::chat::queue::Message;
 
 impl Workbench {
     /// The streaming reply in window `win` (or the one that shows line `win`): its turn is running
@@ -15,30 +16,43 @@ impl Workbench {
             .max()
     }
 
+    /// The user stopped reply `node`: what was held for its end is back in the text box at once
+    /// (artifact `stopTurn`). A message sent from now on waits only for the stop ([`Queue::stop`]).
+    ///
+    /// [`Queue::stop`]: crate::chat::queue::Queue::stop
+    pub(crate) fn turn_stopped(&mut self, node: clerse_protocol::NodeId, cx: &mut Context<Self>) {
+        for (win, message) in self.queue.stop(node) {
+            self.return_to_box(win, message, cx);
+        }
+        self.redraw_queue(cx);
+    }
+
     /// Held messages whose turn ended: a normal finish sends them to that reply (the window's
-    /// tail) through the model; a stop or failure, or a chat closed meanwhile, puts them back in
-    /// the text box, never sent.
+    /// tail) through the model, and so does the stop they were sent after. A failure, a stop from
+    /// elsewhere or a chat closed meanwhile puts them back in the text box, never sent.
     pub(crate) fn pump_queue(&mut self, cx: &mut Context<Self>) {
         let Source::Live(l) = &mut self.source else {
             return;
         };
-        let nodes = &l.model.nodes;
-        let ended = self
-            .queue
-            .ended(|id| nodes.iter().find(|n| n.id == id).map(|n| n.status));
+        let m = &l.model;
+        let ended = self.queue.ended(
+            |id| m.index_of(id).map(|i| m.nodes[i].status),
+            |project| m.nodes_of == Some(project),
+        );
         let mut back = vec![];
         let mut sent_wins = vec![];
-        for (win, node, text, done) in ended {
+        for (win, node, message, send) in ended {
             // A chat closed meanwhile gets no turn nobody sees: the text waits in its box.
-            if done && !l.model.is_off_canvas(node) {
+            if send && !l.model.is_off_canvas(node) {
                 l.model.turn_options = self.controls.options(win);
-                let calls = l.model.submit_to(node, &text);
-                if !calls.is_empty() {
+                let text = message.text.clone();
+                let calls = l.model.submit_to(node, message);
+                if !calls.is_empty() || l.model.turn_waits(node) {
                     sent_wins.push((win, text));
                 }
                 l.send_all(calls);
             } else {
-                back.push((win, text));
+                back.push((win, message));
             }
         }
         for (win, text) in sent_wins {
@@ -49,17 +63,40 @@ impl Workbench {
                 .or_default()
                 .push(text);
         }
-        for (win, text) in back {
-            self.return_to_box(win, text, cx);
+        for (win, message) in back {
+            self.return_to_box(win, message, cx);
+        }
+        self.take_returned(cx);
+    }
+
+    /// Messages the model gives back, each to the box of its own line. One whose workspace is not
+    /// open (or whose chat is deleted: undo brings it back) waits until it is there.
+    pub(crate) fn take_returned(&mut self, cx: &mut Context<Self>) {
+        let Some(m) = self.live_mut().map(|l| &mut l.model) else {
+            return;
+        };
+        if m.returned.is_empty() {
+            return;
+        }
+        let all = std::mem::take(&mut m.returned);
+        let (here, away) = (all.into_iter()).partition(|(node, _)| m.index_of(*node).is_some());
+        m.returned = away;
+        let here: Vec<(NodeId, Message)> = here;
+        let of = |m: &crate::state::Model, node| m.own_line(node).map_or(node, |l| l.head) as WinId;
+        let here: Vec<_> = (here.into_iter())
+            .map(|(node, message)| (of(m, node), message))
+            .collect();
+        for (win, message) in here {
+            self.return_to_box(win, message, cx);
         }
     }
 
     /// The tray's edit (held text back into the box) or x (dropped).
     pub(crate) fn queue_back(&mut self, win: WinId, edit: bool, cx: &mut Context<Self>) {
-        if let Some(text) = self.queue.take(win)
+        if let Some(message) = self.queue.take(win)
             && edit
         {
-            self.return_to_box(win, text, cx);
+            self.return_to_box(win, message, cx);
         }
         self.redraw_queue(cx);
     }
@@ -72,23 +109,22 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Put `text` in front of whatever is typed for window `win`.
-    pub(crate) fn return_to_box(&mut self, win: WinId, text: String, cx: &mut Context<Self>) {
-        // Ahead of anything typed, as a paragraph of its own (artifact `queueBack`).
-        let join = |typed: &str| match typed.trim().is_empty() {
-            true => text.clone(),
-            false => format!("{text}\n\n{typed}"),
-        };
+    /// Put `message` in front of whatever is typed for window `win`, its files before the ones there.
+    pub(crate) fn return_to_box(&mut self, win: WinId, message: Message, cx: &mut Context<Self>) {
+        let Message { text, files } = message;
         if self.composer_win == Some(win) {
             let typed = self.input.read(cx).text().to_string();
-            let all = join(&typed);
             self.input.update(cx, |i, cx| {
-                i.fill(all);
+                i.fill(Message::in_front(&text, &typed));
                 cx.notify();
             });
+            if let Some(l) = self.live_mut() {
+                l.model.attachments.splice(0..0, files);
+            }
         } else {
-            let all = join(self.drafts.get(&win).map_or("", String::as_str));
-            self.drafts.insert(win, all);
+            let draft = self.drafts.entry(win).or_default();
+            draft.text = Message::in_front(&text, &draft.text);
+            draft.files.splice(0..0, files);
         }
     }
 
@@ -98,7 +134,7 @@ impl Workbench {
         // A turn is running in this window: hold the message instead of sending (an edit-and-resend
         // is not a continuation of the running turn: it goes to the daemon, which says `busy`).
         // A description (`E`) or a side question (`b`) is not a prompt at all: never held, never
-        // sent as a turn later (review-6 #3).
+        // sent as a turn later.
         let resending = self.live_ref().is_some_and(|l| {
             l.model.resend.is_some() || l.model.desc_armed.is_some() || l.model.btw_armed
         });
@@ -106,8 +142,13 @@ impl Workbench {
             && let Some(win) = self.composer_win
             && let Some(node) = self.running_reply(win)
         {
-            if !text.trim().is_empty() {
-                self.queue.hold(win, node, &text);
+            if !text.trim().is_empty()
+                && let Source::Live(l) = &mut self.source
+                && let Some(project) = l.model.project
+            {
+                let files = std::mem::take(&mut l.model.attachments);
+                let message = Message { text, files };
+                self.queue.hold(win, project, node, message);
             }
             if let Some(h) = self.history.get_mut(&self.history_key()) {
                 h.reset();
@@ -123,7 +164,8 @@ impl Workbench {
         self.with_live(window, cx, |l| {
             l.model.turn_options = options;
             let calls = l.model.submit(&text);
-            sent = !calls.is_empty();
+            // Refused, it stays there or goes back.
+            sent = l.model.prompt.text.is_empty() && l.model.returned.is_empty();
             l.send_all(calls);
         });
         let key = self.history_key();
@@ -176,9 +218,9 @@ impl Workbench {
             && current.is_empty()
             && !self.history.get(&key).is_some_and(|h| h.is_walking())
             && let Some(win) = self.composer_win
-            && let Some(text) = self.queue.pop_last(win)
+            && let Some(message) = self.queue.pop_last(win)
         {
-            self.return_to_box(win, text, cx);
+            self.return_to_box(win, message, cx);
             self.redraw_queue(cx);
             return;
         }

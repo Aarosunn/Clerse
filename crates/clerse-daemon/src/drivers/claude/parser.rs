@@ -4,17 +4,23 @@ use crate::drivers::event::{
     CommandMeta, Said, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
     TaskNotificationLine, TaskProgressLine, TaskStartedLine,
 };
+use crate::drivers::json;
+use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
+use crate::drivers::rpc::message::text_at;
 use crate::features::agent_tools;
 use clerse_protocol::{
-    EndReason, FileChange, FilePatch, PatchHunk, ShellStatus, ToolKind, UsageWindow,
+    CUT_MARK, EndReason, FileChange, FilePatch, PatchHunk, ShellStatus, ToolKind, ToolStop,
+    UsageWindow,
 };
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::path::PathBuf;
 
-const MAX_TOOL_RESULT_BYTES: usize = 4096;
 const MAX_PATCH_BYTES: usize = 64 * 1024;
+/// The error of a turn whose `result` line is damaged.
+const UNREADABLE_END: &str =
+    "Clerse could not read how Claude ended this reply, so its end may be missing";
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum CliEvent {
@@ -60,6 +66,7 @@ pub(crate) enum CliEvent {
         tool_use_id: String,
         content: String,
         is_error: bool,
+        stopped: Option<ToolStop>,
         /// The file an Edit or Write changed (the line's `tool_use_result`).
         files: Vec<FilePatch>,
     },
@@ -72,6 +79,15 @@ pub(crate) enum CliEvent {
     },
     /// Any other control request subtype; must still be answered or claude waits forever.
     OtherControl {
+        request_id: String,
+    },
+    /// A control request of which no more than this could be read.
+    UnreadControl {
+        request_id: String,
+    },
+    /// The CLI takes its own request back: an answer to it does nothing any more (recorded:
+    /// `interrupt_ask.ndjson`).
+    AskGone {
         request_id: String,
     },
     /// Plan rate-limit windows from a `rate_limit_event` line (`unifiedWindows`).
@@ -113,6 +129,8 @@ pub(crate) enum CliEvent {
         task: String,
         path: PathBuf,
     },
+    /// The agents that work in the background now, by their tasks' ids.
+    AgentsOpen(Vec<String>),
     /// The same line as [`Self::TaskNotification`], as the end of any task, in the foreground too.
     TaskEnded {
         task: String,
@@ -265,14 +283,69 @@ fn parse_block_delta(line: &str) -> Option<Vec<CliEvent>> {
 
 /// One stdout line → the events we care about. Unknown types/fields are ignored, never fatal.
 pub(crate) fn parse_line(line: &str) -> Vec<CliEvent> {
-    parse_block_delta(line).unwrap_or_else(|| parse_tree(line))
+    if let Some(events) = parse_block_delta(line) {
+        return events;
+    }
+    match serde_json::from_str(line) {
+        Ok(v) => parse_tree(v),
+        Err(_) if line.trim().is_empty() => vec![],
+        Err(_) => parse_broken(line),
+    }
+}
+
+/// [`parse_line`] for a line that is no JSON, or of which only the start was kept. An ask may be
+/// mended: a yes sends back the input that was shown, and Claude runs that.
+fn parse_broken(line: &str) -> Vec<CliEvent> {
+    let mended = json::mend(line.as_bytes());
+    let line = mended.as_deref().unwrap_or(line);
+    if mended.is_some()
+        && let Ok(v) = serde_json::from_str(line)
+    {
+        return parse_tree(v);
+    }
+    eprintln!("clerse-daemon: warn: claude: a line that cannot be read");
+    let Some(at) = json::second_message(line) else {
+        return parse_part(line);
+    };
+    let (part, whole) = line.split_at(at);
+    let mut out = parse_part(part);
+    out.extend(serde_json::from_str(whole).map_or_else(|_| vec![], parse_tree));
+    out
+}
+
+/// What must not get lost of a line whose end is missing: that the turn is over, and what the CLI
+/// waits for an answer to.
+fn parse_part(line: &str) -> Vec<CliEvent> {
+    let text = |path: &[&str]| text_at(line.as_bytes(), path);
+    // The CLI does not always say first what a `result` is; no other line has this field.
+    let is_result = || {
+        line.contains(r#""duration_api_ms":"#)
+            .then(|| "result".to_owned())
+    };
+    match text(&["type"]).or_else(is_result).as_deref() {
+        Some("result") => vec![CliEvent::Result {
+            text: UNREADABLE_END.into(),
+            is_error: true,
+            aborted: false,
+            session_id: text(&["session_id"]),
+            cost_usd: None,
+            usage: Value::Null,
+            api_status: None,
+            turn_cost_usd: None,
+            model: None,
+            denials: 0,
+            origin: None,
+        }],
+        Some("control_request") => match text(&["request_id"]) {
+            Some(request_id) => vec![CliEvent::UnreadControl { request_id }],
+            None => vec![],
+        },
+        _ => vec![],
+    }
 }
 
 /// [`parse_line`] for every other kind of line.
-fn parse_tree(line: &str) -> Vec<CliEvent> {
-    let Ok(v) = serde_json::from_str::<Value>(line) else {
-        return vec![];
-    };
+fn parse_tree(v: Value) -> Vec<CliEvent> {
     let s = |v: &Value| v.as_str().map(str::to_owned);
     let mut out = Vec::new();
     let ty = v["type"].as_str().unwrap_or("");
@@ -340,11 +413,13 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                     if block["type"] == "text" {
                         out.extend(said(s(&block["text"])).map(|t| say(Said::Prompt(t))));
                     } else if block["type"] == "tool_result" {
+                        let stopped = stopped(&v, &block["tool_use_id"]);
                         out.push(CliEvent::SubagentToolResult(SubagentToolResultLine {
                             parent_tool_use_id: parent.clone(),
                             tool_use_id: s(&block["tool_use_id"]).unwrap_or_default(),
-                            content: tool_result_text(&block["content"]),
+                            content: own_words(tool_result_text(&block["content"]), stopped),
                             is_error: block["is_error"].as_bool().unwrap_or(false),
+                            stopped,
                             files: file_patch(&v["tool_use_result"]).into_iter().collect(),
                         }));
                     }
@@ -425,6 +500,14 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                     last_tool_name: s(&v["last_tool_name"]),
                 }));
             }
+        }
+        "system" if v["subtype"] == "background_tasks_changed" => {
+            let tasks = v["tasks"].as_array().into_iter().flatten();
+            // A kind of task that is not known may be one that an interrupt ends too.
+            let agents = tasks.filter(|t| t["task_type"] != "local_bash");
+            out.push(CliEvent::AgentsOpen(
+                agents.filter_map(|t| s(&t["task_id"])).collect(),
+            ));
         }
         "system" if v["subtype"] == "task_updated" => {
             if let Some(task_id) = s(&v["task_id"]).filter(|x| !x.is_empty()) {
@@ -530,10 +613,12 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                     if first_tool_use_id.is_none() && !tool_use_id.is_empty() {
                         first_tool_use_id = Some(tool_use_id.clone());
                     }
+                    let stopped = stopped(&v, &block["tool_use_id"]);
                     out.push(CliEvent::ToolResult {
                         tool_use_id,
-                        content: tool_result_text(&block["content"]),
+                        content: own_words(result_text(&block["content"]), stopped),
                         is_error: block["is_error"].as_bool().unwrap_or(false),
+                        stopped,
                         files: file_patch(&v["tool_use_result"]).into_iter().collect(),
                     });
                 }
@@ -573,6 +658,9 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                 out.push(CliEvent::OtherControl { request_id });
             }
         }
+        "control_cancel_request" => out.push(CliEvent::AskGone {
+            request_id: s(&v["request_id"]).unwrap_or_default(),
+        }),
         "control_response" => {
             let r = &v["response"];
             out.push(CliEvent::ControlResponse {
@@ -597,7 +685,11 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                     .collect::<Vec<_>>()
                     .join("; ")
             }),
-            is_error: v["is_error"].as_bool().unwrap_or(false),
+            is_error: (v["is_error"].as_bool()).unwrap_or_else(|| {
+                v["subtype"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("error"))
+            }),
             aborted: (v["terminal_reason"].as_str()).is_some_and(|r| r.starts_with("aborted_")),
             session_id: s(&v["session_id"]),
             cost_usd: v["total_cost_usd"].as_f64(),
@@ -801,6 +893,31 @@ fn parse_rate_limit(info: &Value) -> Vec<UsageWindow> {
     out
 }
 
+/// The windows in an answer to `get_usage` (tried 2026-12-22, CLI 2.1.355; in no public document):
+/// under its name each has a `utilization` in percent and `resets_at` in ISO 8601 or null. What does
+/// not look like one is left out, never read as 0 %.
+pub(super) fn usage_answer(answer: &Value) -> Vec<UsageWindow> {
+    let windows = answer["rate_limits"].as_object();
+    let window = |(name, w): (&String, &Value)| {
+        let percent = w["utilization"].as_f64().filter(|p| *p >= 0.0)?;
+        let resets_at = match w.get("resets_at")? {
+            Value::Null => None,
+            at => {
+                let at: jiff::Timestamp = at.as_str()?.parse().ok()?;
+                Some(at.as_millisecond())
+            }
+        };
+        Some(UsageWindow {
+            id: name.clone(),
+            label: limit_label(name),
+            group: None,
+            used: percent / 100.0,
+            resets_at,
+        })
+    };
+    windows.into_iter().flatten().filter_map(window).collect()
+}
+
 /// What each of Claude's own tools does; a user's MCP tool is `Other`.
 pub(crate) fn tool_kind(name: &str) -> ToolKind {
     match name {
@@ -866,9 +983,14 @@ fn patch_hunks(patch: &[Value]) -> Vec<PatchHunk> {
         .unwrap_or_default()
 }
 
-/// `tool_result.content` is a string or an array of blocks; keep the text, note anything else.
+/// What is kept of an agent's tool result.
 fn tool_result_text(content: &Value) -> String {
-    let full = match content {
+    truncate(result_text(content), MAX_OUTPUT_BYTES)
+}
+
+/// `tool_result.content` is a string or an array of blocks; keep the text, note anything else.
+fn result_text(content: &Value) -> String {
+    match content {
         Value::String(s) => s.clone(),
         Value::Array(blocks) => blocks
             .iter()
@@ -880,29 +1002,120 @@ fn tool_result_text(content: &Value) -> String {
             .join("\n"),
         Value::Null => String::new(),
         other => other.to_string(),
-    };
-    truncate(full, MAX_TOOL_RESULT_BYTES)
+    }
 }
 
 /// `s` cut to at most `max` bytes, the marker included, so the result still passes a `max`
 /// limit check (review-p4: a linked View's item was cut to `max` and then grew past it).
 pub(crate) fn truncate(mut s: String, max: usize) -> String {
-    const MARK: &str = "\n[truncated by clerse]";
     if s.len() > max {
-        let mut cut = max.saturating_sub(MARK.len());
+        let mark = format!("\n{CUT_MARK}");
+        let mut cut = max.saturating_sub(mark.len());
         while !s.is_char_boundary(cut) {
             cut -= 1;
         }
         s.truncate(cut);
-        s.push_str(MARK);
+        s.push_str(&mark);
     }
     s
+}
+
+/// `s` in at most `max` bytes, with `mark` on a line of its own in place of its middle: the start
+/// and the end say the most.
+pub(crate) fn cut_middle(mut s: String, max: usize, mark: &str) -> String {
+    if s.len() > max {
+        let mark = format!("\n{mark}\n");
+        let half = max.saturating_sub(mark.len()) / 2;
+        let from = s.floor_char_boundary(half);
+        let to = s.ceil_char_boundary(s.len() - half);
+        s.replace_range(from..to, &mark);
+    }
+    s
+}
+
+/// What the `user` line `v` says beside the result of `call`: a Stop ended it (recorded:
+/// `interrupt_tool`, `interrupt_ask`; of an agent's call only `stop_kind`: `interrupt_agents`).
+fn stopped(v: &Value, call: &Value) -> Option<ToolStop> {
+    let meta = v["tool_result_meta"].as_array()?;
+    let meta = meta.iter().find(|m| m["id"] == *call)?;
+    match meta["call_ended"].as_str() {
+        Some("stopped_before_run") => Some(ToolStop::BeforeRun),
+        Some("stopped_during_run") => Some(ToolStop::DuringRun),
+        _ => meta["stop_kind"].is_string().then_some(ToolStop::DuringRun),
+    }
+}
+
+/// The result of a call without what the CLI tells the model in its place when a Stop ended it:
+/// that the user rejected the call.
+fn own_words(result: String, stopped: Option<ToolStop>) -> String {
+    match stopped {
+        Some(_) if result.starts_with("The user doesn't want to proceed") => String::new(),
+        _ => result,
+    }
+}
+
+/// What is kept of a finished call's output. A command says at its end how it went; the lines of a
+/// file have to stay together.
+pub(crate) fn kept_output(output: String, is_command: bool) -> String {
+    match is_command {
+        true => cut_middle(output, MAX_OUTPUT_BYTES, CUT_MARK),
+        false => truncate(output, MAX_OUTPUT_BYTES),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn tree(line: &str) -> Vec<CliEvent> {
+        parse_tree(serde_json::from_str(line).unwrap())
+    }
+
+    /// Without its `result` a turn never ends, and without an answer the CLI waits for ever.
+    #[test]
+    fn a_damaged_line_still_ends_the_turn_or_gets_its_answer() {
+        let failed = |events: &[CliEvent]| matches!(events, [CliEvent::Result { is_error: true, text, .. }] if text == UNREADABLE_END);
+        let result = r#"{"type":"result","subtype":"success","is_error":false,"result":"Hi","session_id":"s"}"#;
+        assert!(failed(&parse_line(&result[..60])));
+        let recorded =
+            r#"{"duration_api_ms":2762,"stop_reason":"end_turn","session_id":"s","total_"#;
+        assert!(failed(&parse_line(recorded)));
+        let ask = r#"{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","input":{"a":1}}}"#;
+        let unread = CliEvent::UnreadControl {
+            request_id: "r".into(),
+        };
+        assert_eq!(parse_line(&ask[..80]), [unread]);
+        // The first half of a line, and the next line behind it.
+        let glued = format!("{}{result}", &ask[..20]);
+        assert_eq!(parse_line(&glued), parse_line(result));
+        // JavaScript cut the text inside an emoji.
+        let half = result.replace("Hi", r"Hi\ud83d");
+        let [CliEvent::Result { text, .. }] = &parse_line(&half)[..] else {
+            panic!("no result");
+        };
+        assert_eq!(text, "Hi\u{fffd}");
+        for junk in [
+            "",
+            "  ",
+            "Warning: x",
+            "{",
+            r#"{"type":"assistant","message":{"#,
+        ] {
+            assert_eq!(parse_line(junk), [], "{junk}");
+        }
+    }
+
+    #[test]
+    fn a_result_that_does_not_say_whether_it_failed_is_read_by_its_kind() {
+        for (kind, fails) in [("success", false), ("error_max_turns", true)] {
+            let line = json!({ "type": "result", "subtype": kind, "is_error": "no" });
+            let [CliEvent::Result { is_error, .. }] = &parse_line(&line.to_string())[..] else {
+                panic!("no result");
+            };
+            assert_eq!(*is_error, fails, "{kind}");
+        }
+    }
 
     #[test]
     fn result_line_api_status_is_read_only_when_a_number() {
@@ -935,6 +1148,39 @@ mod tests {
             2
         );
         assert_eq!(denials(r#","permission_denials":"none""#), 0);
+    }
+
+    #[test]
+    fn a_usage_answer_gives_the_windows_that_read_and_never_a_guess() {
+        let answer = json!({"rate_limits_available": true, "subscription_type": "max",
+        "rate_limits": {
+            "five_hour": {"utilization": 34, "utilization_precise": 34.2,
+                "resets_at": "2026-12-22T15:20:00.5+00:00"},
+            "seven_day": {"utilization": 0, "resets_at": null},
+            "seven_day_opus": null,
+            "extra_usage": {"is_enabled": false, "utilization": 0},
+            "renamed": {"used": 12, "resets_at": null},
+            "other_time": {"utilization": 5, "resets_at": "tomorrow"},
+        }});
+        let read: Vec<_> = (usage_answer(&answer).into_iter())
+            .map(|w| (w.id, w.used, w.resets_at))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("five_hour".into(), 0.34, Some(1_797_952_800_500)),
+                ("seven_day".into(), 0.0, None),
+            ]
+        );
+        for other in [
+            json!(null),
+            json!({}),
+            json!({"rate_limits_available": false, "rate_limits": null}),
+            json!({"rate_limits": [1]}),
+            json!({"rate_limits": {"five_hour": 12}}),
+        ] {
+            assert_eq!(usage_answer(&other), [], "{other}");
+        }
     }
 
     #[test]
@@ -1028,9 +1274,9 @@ mod tests {
         let words = vec![CliEvent::ThinkingDelta("Let me".into())];
         let line = delta("Let me", Value::Null);
         assert_eq!(parse_line(&line), words);
-        assert_eq!(parse_tree(&line), words, "the slow path reads it the same");
+        assert_eq!(tree(&line), words, "the slow path reads it the same");
         assert_eq!(parse_line(&delta("", Value::Null)), vec![]);
-        assert_eq!(parse_tree(&delta("", Value::Null)), vec![]);
+        assert_eq!(tree(&delta("", Value::Null)), vec![]);
         assert_eq!(
             parse_line(&delta("hidden", json!("t1"))),
             vec![],
@@ -1060,7 +1306,7 @@ mod tests {
         let v = json!([{"type":"text","text":"a"},{"type":"image"}]);
         assert_eq!(tool_result_text(&v), "a\n[image]");
         let long = tool_result_text(&json!("é".repeat(5000)));
-        assert!(long.len() < MAX_TOOL_RESULT_BYTES + 40 && long.ends_with("[truncated by clerse]"));
+        assert!(long.len() <= MAX_OUTPUT_BYTES && long.ends_with("[truncated by clerse]"));
         // review-p4: the cut text, marker included, stays within the limit (a linked View item
         // over 256 KiB must not fail every send's attachment check).
         let max = crate::features::attachments::MAX_TEXT_BYTES as usize;
@@ -1068,6 +1314,21 @@ mod tests {
             let cut = truncate(s, max);
             assert!(cut.len() <= max && cut.ends_with("[truncated by clerse]"));
         }
+    }
+
+    #[test]
+    fn a_commands_output_keeps_its_start_and_its_end() {
+        for pad in 0..4 {
+            let text = format!("{}START {} END", "a".repeat(pad), "🦀".repeat(2000));
+            let kept = kept_output(text.clone(), true);
+            assert!(kept.len() <= MAX_OUTPUT_BYTES, "{}", kept.len());
+            assert!(kept.len() > MAX_OUTPUT_BYTES - 16, "{}", kept.len());
+            assert!(kept.contains("START") && kept.ends_with(" END"));
+            assert_eq!(kept.matches("🦀\n[truncated by clerse]\n🦀").count(), 1);
+            assert!(kept_output(text, false).ends_with("🦀\n[truncated by clerse]"));
+        }
+        let whole = "é".repeat(MAX_OUTPUT_BYTES / 2);
+        assert_eq!(kept_output(whole.clone(), true), whole);
     }
 
     #[test]
@@ -1116,6 +1377,7 @@ mod tests {
                 tool_use_id: "t".into(),
                 content: "x".into(),
                 is_error: false,
+                stopped: None,
                 files: vec![],
             })]
         );
@@ -1210,6 +1472,7 @@ mod tests {
                     tool_use_id: "toolu_1".into(),
                     content: "done".into(),
                     is_error: false,
+                    stopped: None,
                     files: vec![],
                 },
                 CliEvent::SubagentResult(SubagentResultLine {
@@ -1445,7 +1708,11 @@ mod delta_tests {
         let mut typed = 0;
         for line in &lines {
             if let Some(events) = parse_block_delta(line) {
-                assert_eq!(events, parse_tree(line), "{line}");
+                assert_eq!(
+                    events,
+                    parse_tree(serde_json::from_str(line).unwrap()),
+                    "{line}"
+                );
                 typed += 1;
             }
         }
