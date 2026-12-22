@@ -336,6 +336,9 @@ pub const SCRIM_ONLY_A: u32 = 0x0F0B_0AA3;
 pub const SWATCH_LABEL_A: u32 = 0xFFFFFFC0;
 /// Opacity of windows that recede in the focus stage: lands the mockup's titles on #8A8885.
 pub const DIM_OPACITY: f32 = 0.55;
+/// The composer's branch tab, which stands over the end of the messages (UX page `.cbranch`:
+/// `top: -24px`).
+pub const COMPOSER_TAB_H: f32 = 24.;
 /// The words and controls of a composer nobody can type in (UX page `.ccomposer.off`).
 pub const COMPOSER_OFF_OPACITY: f32 = 0.5;
 /// A window of a chat that is not the selected one is recoloured to clay (UX page `.dim`): its tab
@@ -529,6 +532,8 @@ pub const PERM_CODE_BG: u32 = 0x00000040;
 pub const PERM_MUTED: u32 = 0xB3ADA5;
 pub const PERM_HOVER: u32 = 0x00000040;
 pub const PERM_INDENT: f32 = 19.;
+/// From the box of that line to the card: 21 px from its text, as in the page.
+pub const PERM_UNDER_TOOL: f32 = 2.;
 /// The card's text (13.5 px), its command chip (12.5 px mono) and its key buttons (12.5 px).
 pub const TYPE_PERM: f32 = 13.5;
 /// A card's line height (UX page `.tperm { font: 13.5px/1.45 }`).

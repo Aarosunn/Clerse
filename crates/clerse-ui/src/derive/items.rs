@@ -327,12 +327,8 @@ pub(super) fn reply_items(
         }
     };
     let show_plan = |steps: &[PlanStep], items: &mut Vec<Item>| {
-        if plan_pinned || ui.plan_hidden.contains(&n.id) {
-            let done = steps.iter().filter(|s| s.state == PlanState::Done).count();
-            plan_note(items, (done, steps.len()));
-        } else {
-            items.push(Item::Plan(steps.to_vec()));
-        }
+        let hidden = plan_pinned || ui.plan_hidden.contains(&n.id);
+        plan_note(items, steps, (!hidden).then(|| steps.to_vec()));
     };
     let about_question = |i: usize, verb: &str, target: String| {
         Item::Tool(ToolRow {
@@ -418,14 +414,18 @@ pub(super) fn reply_items(
     if ui.tools_min { minimise(items) } else { items }
 }
 
-/// The quiet Progress note (`done`, `total`) at the end of `items`: after the sentence before it
-/// when there is one (UX page `planNote`: `.tplan-in`), else a line of its own.
-fn plan_note(items: &mut Vec<Item>, (done, total): (usize, usize)) {
-    match items.last_mut() {
-        Some(Item::Assistant { blocks, after, .. }) if !blocks.is_empty() => {
-            after.plan = Some((done, total))
+/// The quiet Progress note of `steps` at the end of `items`: after the sentence before it when
+/// there is one (UX page `planNote`: `.tplan-in`), else a line of its own. `card`: the steps, when
+/// their card floats over the chat.
+fn plan_note(items: &mut Vec<Item>, steps: &[PlanStep], card: Option<Vec<PlanStep>>) {
+    let done = steps.iter().filter(|s| s.state == PlanState::Done).count();
+    let total = steps.len();
+    match (items.last_mut(), card) {
+        (Some(Item::Assistant { blocks, after, .. }), card) if !blocks.is_empty() => {
+            (after.plan, after.card) = (Some((done, total)), card);
         }
-        _ => items.push(Item::PlanNote { done, total }),
+        (_, Some(steps)) => items.push(Item::Plan(steps)),
+        (_, None) => items.push(Item::PlanNote { done, total }),
     }
 }
 
@@ -644,7 +644,10 @@ mod tests {
                 blocks,
                 attachments: vec![],
                 streaming: false,
-                after: crate::canvas::scene::After { plan: None, tools },
+                after: crate::canvas::scene::After {
+                    tools,
+                    ..Default::default()
+                },
             }
         };
         // After a sentence: its wrench; a running line stays, and the next finished one after
@@ -669,11 +672,20 @@ mod tests {
             vec![silent(), Item::ToolsFolded(vec![done])]
         );
         // The Progress note follows the sentence the same way.
+        let steps = [PlanState::Done, PlanState::Doing, PlanState::Todo].map(|state| PlanStep {
+            text: "step".into(),
+            state,
+        });
         let mut items = vec![words()];
-        plan_note(&mut items, (1, 3));
+        plan_note(&mut items, &steps, None);
         assert_eq!(items[0].plan_note(), Some((1, 3)));
+        assert_eq!(items[0].plan_card(), None);
+        // While its card shows too.
+        plan_note(&mut items, &steps, Some(steps.to_vec()));
+        assert_eq!((items.len(), items[0].plan_note()), (1, Some((1, 3))));
+        assert_eq!(items[0].plan_card(), Some(&steps[..]));
         let mut items = vec![silent()];
-        plan_note(&mut items, (1, 3));
+        plan_note(&mut items, &steps, None);
         assert_eq!(items[1], Item::PlanNote { done: 1, total: 3 });
     }
 

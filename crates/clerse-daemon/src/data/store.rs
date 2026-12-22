@@ -799,6 +799,7 @@ impl Store {
             name: a.name.clone(),
             media_type: a.media_type.clone(),
             size,
+            view_id,
         })
     }
 
@@ -859,7 +860,7 @@ impl Store {
     pub fn get_attachment(&self, id: AttachmentId) -> DbResult<Option<Attachment>> {
         self.db()
             .query_row(
-                "SELECT id, kind, name, media_type, size, data FROM attachments WHERE id = ?1",
+                "SELECT id, kind, name, media_type, size, data, view_id FROM attachments WHERE id = ?1",
                 [id],
                 |r| {
                     let kind: String = r.get(1)?;
@@ -877,6 +878,7 @@ impl Store {
                             name: r.get(2)?,
                             media_type: r.get(3)?,
                             size: r.get::<_, i64>(4)? as u64,
+                            view_id: r.get(6)?,
                         },
                         data: r.get(5)?,
                     })

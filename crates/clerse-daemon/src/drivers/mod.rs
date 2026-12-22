@@ -127,7 +127,7 @@ pub(crate) struct Setup {
     pub purpose: Purpose,
     /// Names what a CLI keeps for a whole chat (Claude's task list).
     pub chat_key: String,
-    /// Its CLI gets the agent tools ([`agent_tools::give`]).
+    /// Its CLI gets the agent tools, if its driver has a way to give them ([`agent_tools::give`]).
     pub agent_tools: bool,
 }
 

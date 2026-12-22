@@ -163,6 +163,11 @@ fn closing_a_branch_cut_loose_and_undo_bring_its_tile_back(cx: &mut TestAppConte
     let (wb, cx) = open_family(cx);
     tell(&wb, cx, cut(3, false, 1));
     tell(&wb, cx, cleared(1));
+    // The only chat has no x: the branch is no second one.
+    let closes = |id: WinId, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| t.windows[&id].read(cx).can_close_chat)
+    };
+    assert!(!closes(1, cx) && closes(3, cx));
     let before = stand(&wb, cx).0;
     wb.update_in(cx, |t, w, cx| t.close_window(3, w, cx));
     let closed = |off_canvas| Call::ChatCanvas {

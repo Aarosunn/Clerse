@@ -607,4 +607,5 @@ fn a_new_branch_in_the_hand_looks_as_it_lands(cx: &mut TestAppContext) {
     let mini = wb.read_with(cx, |t, _| t.pulled_window(&what, (400., 300.)).unwrap());
     assert!(mini.tile && mini.selected && !mini.named);
     assert_eq!(mini.draft, Some("Try a table".into()));
+    assert!(mini.branch_from.is_some(), "the arrow of a branch");
 }

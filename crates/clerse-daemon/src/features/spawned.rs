@@ -48,6 +48,8 @@ struct Now {
     setup: Setup,
     /// Its calls of `spawn_agent` that have started nothing yet: id and input.
     made: VecDeque<(String, Value)>,
+    /// Calls the user has been asked about and has not answered: they start nothing yet.
+    asked: HashSet<String>,
     /// Its agents that ended and whose end it was told.
     told: HashSet<AgentId>,
 }
@@ -71,6 +73,7 @@ impl Calls {
             reply,
             setup: setup.clone(),
             made: VecDeque::new(),
+            asked: HashSet::new(),
             told: HashSet::new(),
         });
     }
@@ -83,18 +86,45 @@ impl Calls {
         self.changed.notify_waiters();
     }
 
+    /// The CLI asks whether the call `id` may run. Can come before the call itself.
+    pub(crate) fn asked(&self, id: &str) {
+        if let Some(now) = &mut *self.now() {
+            now.asked.insert(id.to_owned());
+        }
+    }
+
+    /// The answer to that.
+    pub(crate) fn answered(&self, id: &str, allowed: bool) {
+        if let Some(now) = &mut *self.now() {
+            now.asked.remove(id);
+        }
+        if !allowed {
+            self.ended(id);
+        }
+        self.changed.notify_waiters();
+    }
+
+    /// The call `id` is over, or was denied: whatever comes later is not that one. Else a later call
+    /// with the same task would start what this one named.
+    pub(crate) fn ended(&self, id: &str) {
+        if let Some(now) = &mut *self.now() {
+            now.made.retain(|(made, _)| made != id);
+        }
+    }
+
     /// No reply runs in the session any more.
     pub(crate) fn over(&self) {
         *self.now() = None;
     }
 
-    /// The oldest call with this task, once its line is there. `None`: the reply made none.
-    async fn take(&self, task: &str) -> Option<Made> {
+    /// The reply's call that `input` came from, once its line is there and nothing waits for the user:
+    /// one with the same task, and of several the one that is the same in all. `None`: it made none.
+    async fn take(&self, input: &Value) -> Option<Made> {
         let found = async {
             loop {
                 let mut changed = std::pin::pin!(self.changed.notified());
                 changed.as_mut().enable(); // before the look: a line in between is not missed
-                if let Some(made) = self.find(task) {
+                if let Some(made) = self.find(input) {
                     return made;
                 }
                 changed.await;
@@ -103,10 +133,19 @@ impl Calls {
         tokio::time::timeout(LINE_WAIT, found).await.ok()
     }
 
-    fn find(&self, task: &str) -> Option<Made> {
+    fn find(&self, input: &Value) -> Option<Made> {
         let mut now = self.now();
         let now = now.as_mut()?;
-        let at = (now.made.iter()).position(|(_, input)| input["task"].as_str() == Some(task))?;
+        let task = input["task"].as_str()?;
+        let free = |(id, made): &(String, Value)| {
+            made["task"].as_str() == Some(task) && !now.asked.contains(id)
+        };
+        // Its row has keys of ours beside those of the call.
+        let same = |made: &Value| {
+            (input.as_object()).is_some_and(|keys| keys.iter().all(|(k, v)| made.get(k) == Some(v)))
+        };
+        let at = (now.made.iter().position(|m| free(m) && same(&m.1)))
+            .or_else(|| now.made.iter().position(free))?;
         let (call, input) = now.made.remove(at)?;
         Some(Made {
             reply: now.reply,
@@ -153,8 +192,7 @@ fn number(input: &Value, key: &str) -> Result<Option<i64>, String> {
 
 /// `spawn_agent`. Err: one sentence for the model.
 pub(crate) async fn start(app: &Arc<App>, calls: &Calls, input: &Value) -> Result<Value, String> {
-    let task = input["task"].as_str().unwrap_or_default();
-    let made = (calls.take(task).await)
+    let made = (calls.take(input).await)
         .ok_or("no running reply of this chat made this call: nothing was started")?;
     let asked = asked(app, &made)?;
     let agent = start_agent_turn(app, asked).map_err(|e| e.message)?;
@@ -462,33 +500,61 @@ mod tests {
     async fn a_call_is_taken_once_and_only_from_the_running_reply() {
         let calls = Arc::new(Calls::default());
         let input = |name: &str| json!({"name": name, "task": "count"});
-        assert!(calls.take("count").await.is_none(), "no reply runs");
+        let count = json!({"task": "count"});
+        assert!(calls.take(&count).await.is_none(), "no reply runs");
         calls.made("early", &input("early"));
         calls.begin(7, &setup());
-        assert!(
-            calls.take("count").await.is_none(),
-            "it was none of its own"
-        );
+        assert!(calls.take(&count).await.is_none(), "it was none of its own");
 
         calls.made("a", &input("first"));
         calls.made("b", &input("second"));
-        assert!(calls.take("coun").await.is_none());
-        let made = calls.take("count").await.unwrap();
+        assert!(calls.take(&json!({"task": "coun"})).await.is_none());
+        assert!(calls.take(&json!({})).await.is_none());
+        let made = calls.take(&count).await.unwrap();
         assert_eq!((made.reply, &made.call[..]), (7, "a"));
         assert_eq!(made.input, input("first"));
-        assert_eq!(calls.take("count").await.unwrap().call, "b");
-        assert!(calls.take("count").await.is_none(), "each starts one agent");
+        assert_eq!(calls.take(&count).await.unwrap().call, "b");
+        assert!(calls.take(&count).await.is_none(), "each starts one agent");
 
         // The call comes before the CLI's line about it.
-        let waiting = calls.clone();
-        let taken = tokio::spawn(async move { waiting.take("count").await });
+        let (waiting, task) = (calls.clone(), count.clone());
+        let taken = tokio::spawn(async move { waiting.take(&task).await });
         tokio::task::yield_now().await;
         calls.made("c", &input("third"));
         assert_eq!(taken.await.unwrap().unwrap().call, "c");
 
         calls.made("d", &input("fourth"));
         calls.over();
-        assert!(calls.take("count").await.is_none(), "the reply is over");
+        assert!(calls.take(&count).await.is_none(), "the reply is over");
+    }
+
+    /// One task for two models: each starts as it was allowed, and one that was not starts nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_call_starts_only_what_the_user_said_yes_to() {
+        let calls = Calls::default();
+        let on = |account: i64| json!({"task": "count", "account": account});
+        let any = json!({"task": "count"});
+        calls.begin(7, &setup());
+        calls.asked("a"); // before the call itself
+        for (id, account) in [("a", 1), ("b", 2), ("c", 3), ("d", 4)] {
+            calls.made(id, &on(account));
+        }
+        calls.asked("b");
+        assert_eq!(
+            calls.take(&on(4)).await.unwrap().call,
+            "d",
+            "not the oldest"
+        );
+        assert_eq!(calls.take(&on(1)).await.unwrap().call, "c", "a waits");
+        assert!(calls.take(&any).await.is_none(), "both wait for the user");
+        calls.answered("a", false);
+        calls.answered("b", true);
+        assert_eq!(calls.take(&any).await.unwrap().call, "b");
+        assert!(calls.take(&any).await.is_none(), "a was denied");
+
+        calls.made("e", &on(1));
+        calls.ended("e"); // the CLI did not call us
+        assert!(calls.take(&any).await.is_none());
     }
 
     #[test]

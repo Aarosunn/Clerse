@@ -644,8 +644,10 @@ pub enum Item {
 /// time and mark sit at the text's right end (`.ptail`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct After {
-    /// The Progress note that stands for a dismissed plan card: done of total.
+    /// The Progress note: done of total.
     pub plan: Option<(usize, usize)>,
+    /// The plan whose card floats over the chat, unless it was dismissed or pinned to a View.
+    pub card: Option<Vec<PlanStep>>,
     /// Minimised finished tool lines, in order: each an `Item::Tool` or `Item::ToolGroup`.
     pub tools: Vec<Item>,
 }
@@ -666,7 +668,20 @@ impl Item {
     pub fn plan_note(&self) -> Option<(usize, usize)> {
         match self {
             Item::PlanNote { done, total } => Some((*done, *total)),
+            Item::Plan(steps) => {
+                let done = steps.iter().filter(|s| s.state == PlanState::Done);
+                Some((done.count(), steps.len()))
+            }
             Item::Assistant { after, .. } => after.plan,
+            _ => None,
+        }
+    }
+
+    /// The plan whose card floats over the chat, on the item that has its Progress note.
+    pub fn plan_card(&self) -> Option<&[PlanStep]> {
+        match self {
+            Item::Plan(steps) => Some(steps),
+            Item::Assistant { after, .. } => after.card.as_deref(),
             _ => None,
         }
     }

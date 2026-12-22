@@ -238,7 +238,10 @@ impl Workbench {
         mini.tile = mini.win.pane.is_some();
         mini.selected = mini.tile;
         match &p.what {
-            Pull::Branch { text, .. } => mini.draft = Some(text.trim().to_string().into()),
+            Pull::Branch { text, .. } => {
+                mini.draft = Some(text.trim().to_string().into());
+                mini.branch_from = Some(crate::derive::BRANCH_POINT_TIP.into());
+            }
             // Or the name the user gave it.
             Pull::Undock { head } => {
                 let nodes = self.live_ref().map_or(&[][..], |l| &l.model.nodes);
