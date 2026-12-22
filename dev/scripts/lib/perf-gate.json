@@ -42,8 +42,8 @@
     "layouts": 16487,
     "shapes": 576,
     "glyphs": 0,
-    "primitives": 7755,
-    "batches": 1080,
+    "primitives": 8355,
+    "batches": 1242,
     "path_batches": 360,
     "allocs": 252168
   },
@@ -69,7 +69,7 @@
     "primitives": 5727,
     "batches": 1290,
     "path_batches": 525,
-    "allocs": 162116
+    "allocs": 161836
   },
   "tiles-20": {
     "draws": 120,
@@ -79,9 +79,9 @@
     "shapes": 39,
     "glyphs": 0,
     "primitives": 15919,
-    "batches": 1560,
+    "batches": 1920,
     "path_batches": 600,
-    "allocs": 48424
+    "allocs": 48423
   },
   "waiting": {
     "draws": 120,

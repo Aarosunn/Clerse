@@ -14,7 +14,7 @@ use super::{
     DrawOrder, MonochromeSprite, PaintSurface, Path, PathVertex, PolychromeSprite, Primitives,
     Quad, Scene, Shadow, Underline,
 };
-use crate::{Bounds, ContentMask, Point, ScaledPixels};
+use crate::{Bounds, ContentMask, Point, ScaledPixels, point};
 use std::rc::Rc;
 
 /// A finished scene, and where it stands in the scene that holds it.
@@ -26,6 +26,8 @@ pub(crate) struct SceneLayer {
     opacity: f32,
     /// The draw order of the lowest primitive.
     order: DrawOrder,
+    /// Where its shadows are drawn with it, if not everywhere ([`Scene::drop_shadows`]).
+    shadows_in: Option<Bounds<ScaledPixels>>,
 }
 
 /// Neighbours in a sorted list that have one draw order and, for sprites, one texture.
@@ -131,15 +133,124 @@ impl Scene {
         let order = self
             .primitive_bounds
             .insert_span(visible, scene.primitive_bounds.max_order());
-        self.add_reach(visible, blurred.intersect(&clip));
-        self.layers.push(SceneLayer {
+        let drawn = blurred.intersect(&clip);
+        self.add_reach(visible, drawn);
+        let mut layer = SceneLayer {
             clip: (!blurred.is_contained_within(&clip)).then_some(clip),
             scene,
             offset,
             opacity,
             order,
-        });
+            shadows_in: None,
+        };
+        self.drop_shadows(&mut layer, visible, drawn);
+        self.layers.push(layer);
         Some(order - 1)
+    }
+
+    /// The blur of a shadow reaches further than the box a layer has its place in the order by
+    /// (`visible`; `drawn` with the blur). Beside the box the shadow has to be over what was drawn
+    /// before and under what comes later. Were the blur part of the box, no two windows near each
+    /// other could share a draw call; so where the shadow falls on something above it, that piece
+    /// alone is drawn later.
+    ///
+    /// In one order shadows are drawn first. So a shadow of order `n` has its place in the tree as
+    /// `n - 1`: what comes later can be of order `n`, as the layer's neighbour mostly is.
+    fn drop_shadows(
+        &mut self,
+        layer: &mut SceneLayer,
+        visible: Bounds<ScaledPixels>,
+        drawn: Bounds<ScaledPixels>,
+    ) {
+        let scene = layer.scene.clone();
+        let (cast, offset) = (&scene.drawn.shadows, layer.offset);
+        // A pixel more than the box: the outline of a path is drawn up to there, and is the layer's.
+        let around = visible.dilate(ScaledPixels(1.));
+        if drawn.is_contained_within(&around) {
+            return;
+        }
+        let (from, to) = (around.origin, around.bottom_right());
+        // What is left for the layer itself. It stays a box, as whole sides are cut off.
+        let mut rest = drawn;
+        for side in 0..4 {
+            let (start, end) = (rest.origin, rest.bottom_right());
+            let (strip, left) = match side {
+                0 => (
+                    Bounds::from_corners(start, point(from.x, end.y)),
+                    Bounds::from_corners(point(from.x, start.y), end),
+                ),
+                1 => (
+                    Bounds::from_corners(point(to.x, start.y), end),
+                    Bounds::from_corners(start, point(to.x, end.y)),
+                ),
+                2 => (
+                    Bounds::from_corners(start, point(end.x, from.y)),
+                    Bounds::from_corners(point(start.x, from.y), end),
+                ),
+                _ => (
+                    Bounds::from_corners(point(start.x, to.y), end),
+                    Bounds::from_corners(start, point(end.x, to.y)),
+                ),
+            };
+            let shadows = |piece: Bounds<ScaledPixels>| {
+                cast.iter().filter(move |s| {
+                    let area = s.drawn_area() + offset;
+                    !area.intersect(&piece).is_empty()
+                })
+            };
+            let own = |s: &Shadow| layer.order + s.order - 1;
+            let Some(top) = shadows(strip).map(own).max() else {
+                continue;
+            };
+            let low = shadows(strip).map(own).min().unwrap_or(top);
+            if self.primitive_bounds.max_order_in(&strip) < low {
+                self.primitive_bounds.insert_at(strip, top - 1);
+                continue;
+            }
+            // The corners apart if they lie on more than the middle does: they reach over the
+            // neighbours of neighbours, and what is drawn beside the layer next need not be above those.
+            let (a, b) = (strip.origin, strip.bottom_right());
+            let mut pieces = if side < 2 {
+                let (y0, y1) = (from.y.max(a.y), to.y.min(b.y));
+                [
+                    Bounds::from_corners(a, point(b.x, y0)),
+                    Bounds::from_corners(point(a.x, y0), point(b.x, y1)),
+                    Bounds::from_corners(point(a.x, y1), b),
+                ]
+            } else {
+                let (x0, x1) = (from.x.max(a.x), to.x.min(b.x));
+                [
+                    Bounds::from_corners(a, point(x0, b.y)),
+                    Bounds::from_corners(point(x0, a.y), point(x1, b.y)),
+                    Bounds::from_corners(point(x1, a.y), b),
+                ]
+            };
+            let tree = &self.primitive_bounds;
+            for corner in [0, 2] {
+                if tree.max_order_in(&pieces[corner]) <= tree.max_order_in(&pieces[1]) {
+                    pieces[1] = pieces[1].union(&pieces[corner]);
+                    pieces[corner] = Bounds::default();
+                }
+            }
+            for piece in pieces {
+                if shadows(piece).next().is_none() {
+                    continue;
+                }
+                let under = self.primitive_bounds.max_order_in(&piece);
+                self.primitive_bounds.insert_at(piece, under);
+                self.painted.shadows.extend(shadows(piece).map(|s| Shadow {
+                    order: under + 1,
+                    bounds: s.bounds + layer.offset,
+                    content_mask: ContentMask {
+                        bounds: (s.content_mask.bounds + layer.offset).intersect(&piece),
+                    },
+                    color: s.color.opacity(layer.opacity),
+                    ..s.clone()
+                }));
+            }
+            rest = left;
+        }
+        layer.shadows_in = (rest != drawn).then_some(rest);
     }
 
     /// Moves the painted primitives and those of the layers into `drawn`, in drawing order.
@@ -255,10 +366,14 @@ impl Placed for Shadow {
 
     fn placed(&self, layer: &SceneLayer, order: DrawOrder, _: &mut MergeBuffers) -> Option<Self> {
         let bounds = self.bounds + layer.offset;
+        let mut content_mask = layer.mask(&self.content_mask, &bounds)?;
+        if let Some(rest) = &layer.shadows_in {
+            content_mask.bounds = content_mask.bounds.intersect(rest);
+        }
         Some(Shadow {
             order,
             bounds,
-            content_mask: layer.mask(&self.content_mask, &bounds)?,
+            content_mask,
             color: self.color.opacity(layer.opacity),
             ..self.clone()
         })
@@ -485,6 +600,89 @@ mod tests {
             let mask = around.drawn.shadows[0].content_mask.bounds;
             assert_eq!(mask == ALL, cut, "{offset}: {mask:?}");
         }
+    }
+
+    /// A shadow is seen beyond the box that casts it: beside one, over the layer that was there
+    /// before. The layers themselves keep one place in the order, so they share their draw calls.
+    #[test]
+    fn the_shadow_of_a_layer_falls_on_the_layer_beside_it() {
+        let mask = ContentMask {
+            bounds: rect(-1000., -1000., 4000., 4000.),
+        };
+        let mut casts = Scene::default();
+        casts.insert_primitive(Shadow {
+            order: 0,
+            blur_radius: px(10.),
+            bounds: rect(0., 0., 10., 10.),
+            corner_radii: Default::default(),
+            content_mask: mask,
+            color: hsla(0., 0., 0., 1.),
+        });
+        casts.insert_primitive(quad(0., 0., 0.1));
+        casts.insert_primitive(quad(0., 0., 0.2));
+        casts.finish_layer();
+        let casts = Rc::new(casts);
+        // Beside each other, and too far apart for a shadow to reach.
+        for (gap, pieces) in [(5., 3), (200., 2)] {
+            let mut around = Scene::default();
+            for x in [50., 60. + gap] {
+                around.insert_layer(casts.clone(), point(px(x), px(50.)), ALL, 1.);
+            }
+            around.finish();
+            let orders: Vec<_> = around.drawn.quads.iter().map(|q| q.order).collect();
+            assert_eq!(orders, [2, 2, 3, 3], "{gap}: side by side");
+            let shadows = &around.drawn.shadows;
+            assert_eq!(shadows.len(), pieces, "{gap}");
+            // The piece of the right one's shadow over the left one is above that.
+            let over = |s: &&Shadow| s.order > 3;
+            let late: Vec<_> = shadows.iter().filter(over).collect();
+            assert_eq!(late.len(), pieces - 2, "{gap}");
+            for s in late {
+                let seen = s.drawn_area();
+                assert!(seen.intersects(&rect(50., 50., 10., 10.)));
+                assert_eq!(seen.right(), px(59. + gap), "up to a pixel before its box");
+                // Together with the piece drawn with its layer it is the whole shadow, once.
+                let rest = shadows
+                    .iter()
+                    .find(|r| r.bounds == s.bounds && r.order < s.order);
+                let rest = rest.unwrap().drawn_area();
+                assert_eq!((rest.left(), rest.right()), (seen.right(), px(100. + gap)));
+            }
+        }
+    }
+
+    /// What is painted later lies over the shadow of a layer beside it, also when that layer stands
+    /// on more than it does itself.
+    #[test]
+    fn what_comes_later_is_above_the_shadow_beside_it() {
+        let mask = ContentMask {
+            bounds: rect(-1000., -1000., 4000., 4000.),
+        };
+        let mut casts = Scene::default();
+        casts.insert_primitive(Shadow {
+            order: 0,
+            blur_radius: px(10.),
+            bounds: rect(0., 0., 10., 10.),
+            corner_radii: Default::default(),
+            content_mask: mask,
+            color: hsla(0., 0., 0., 1.),
+        });
+        casts.insert_primitive(quad(0., 0., 0.1));
+        casts.finish_layer();
+        let mut around = Scene::default();
+        for _ in 0..3 {
+            around.insert_primitive(quad(50., 50., 0.5));
+        }
+        around.insert_layer(Rc::new(casts), point(px(50.), px(50.)), ALL, 1.);
+        around.insert_primitive(quad(65., 50., 0.9));
+        around.finish();
+        let shadow = &around.drawn.shadows[0];
+        let beside = (around.drawn.quads.iter())
+            .find(|q| q.bounds.origin.x == px(65.))
+            .unwrap();
+        assert!(shadow.drawn_area().intersects(&beside.bounds));
+        // Shadows are the first in an order, so the same one is above it.
+        assert_eq!((shadow.order, beside.order), (4, 4));
     }
 
     fn at(q: &Quad) -> (f32, f32, u32) {
