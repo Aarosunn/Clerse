@@ -206,7 +206,7 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **Bring Plan back only when** the approval step works in `-p`, or the CLI can switch mode inside a running process. Neither is checked.
 
 
-## ADR 0024: A section is two split trees with own widths; many Views windows, stacks, no fold
+## ADR 0028: A section is two split trees with own widths; many Views windows, stacks, no fold
 
 2026-12-21, v0.2.0 run (row F3). Amends ADR 0018. Follows the owner's decisions of 2026-12-21 in the artifact (`docs/artifact/versions/ux/`).
 

@@ -53,7 +53,7 @@ C28	Section right, bottom and corner edges resize the section.
 C29	Double-click a gutter or edge restores the default layout; undo "default section layout".
 C30	Dragging the section title moves the whole section; undo "move section".
 C31	Sections push each other as whole boxes (gap 80).
-C32	A section has no fold (removed in v0.2.0, ADR 0024).
+C32	A section has no fold (removed in v0.2.0, ADR 0028).
 C33	Section size, main width, tree, folds, Views name and flip come back after restart.
 C34	Dragging a branch tile by its header (6 px, 2+ tiles) shows a see-through brick landing box on the nearest edge; onto the chat means first to its right; drop glides 0.26 s; undo "move a tile".
 C35	The main chat stays top left: dragging its tab moves the whole section.
