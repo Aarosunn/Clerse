@@ -1,5 +1,5 @@
 //! The pure layers on real recordings (`dev/fixtures/codex/`), on broken input, and against the
-//! pinned schema. The process side is in `tests/daemon/codex.rs`.
+//! pinned schema. The process side is in `process_tests.rs`.
 
 use super::connection::{AskNumber, Message, Routed};
 use super::translate::{

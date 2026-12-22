@@ -2,7 +2,7 @@
 
 Real `codex app-server` sessions (0.179.0-alpha.5.1, 2026-12-21, model gpt-6-luna), sanitized. Never
 hand-edited: re-record instead. `clerse-fake-codex` replays them; the driver's tests read them
-(`crates/clerse-daemon/src/drivers/codex/tests.rs`, `crates/clerse-daemon/tests/daemon/codex.rs`).
+(`crates/clerse-daemon/src/drivers/codex/tests.rs`, `process_tests.rs` beside it, `crates/clerse-daemon/tests/daemon/codex_chats.rs`).
 
 One JSON object per line: `dir` (`send` = the client's line, `recv` = Codex's) and `msg`, the message
 itself. Codex leaves out `"jsonrpc"`.
