@@ -531,6 +531,8 @@ impl Translator {
                     shell,
                     title: title.clone(),
                 };
+                // Else a line that says it was moved would start it once more.
+                self.foreground.remove(&task);
                 self.background.insert(task.clone(), was);
                 let shell = call.filter(|_| shell).map(|call| (call, title));
                 background(BackgroundLine::Started { task, shell }, out);

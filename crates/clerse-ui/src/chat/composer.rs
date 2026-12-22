@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use clerse_protocol::{AccountId, Call, Driver, FIRST_ACCOUNT, NodeId};
+use clerse_protocol::{AccountId, Call, Driver, FIRST_ACCOUNT, NodeId, PermissionMode};
 use clerse_theme::components::ComposerHit;
 use gpui::{Context, KeyDownEvent, Window};
 
@@ -16,9 +16,15 @@ use crate::state::{Mode, View};
 /// Shown in the composer after a model change until the next send (M63, artifact `#demo-cue`).
 pub const CACHE_RESET_CUE: &str = "Next message re-reads the chat (cache reset)";
 
+/// Shown in the composer from the pick of an account of another CLI until the next send, when the
+/// chat was in Bypass: that was picked for the CLI before (ADR 0023).
+pub const BYPASS_OFF_CUE: &str = "Bypass off here: pick it again if you want it";
+/// The same with an account that has no Bypass to pick.
+pub const NO_BYPASS_CUE: &str = "Bypass off: this account has none";
+
 /// The permission mode the pill of window `win` shows: its chat's, or in an empty project the one
 /// its first chat will get.
-fn mode_in(l: &crate::chat::live::Live, win: WinId) -> Option<clerse_protocol::PermissionMode> {
+fn mode_in(l: &crate::chat::live::Live, win: WinId) -> Option<PermissionMode> {
     match l.daemon_window.get(&win) {
         Some(dw) => Some(l.model.permission_mode(dw.head)),
         None => (win == crate::derive::EMPTY_WIN).then(|| l.model.first_mode()),
@@ -500,30 +506,43 @@ impl Workbench {
     /// mode is kept here for the first chat.
     pub(crate) fn step_mode(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
         let bypass = self.has_bypass(win);
+        let line = self.live_ref().map_or(win, |l| l.line_in(win));
+        let account = self.runs_on(line);
+        self.controls.set_bypass_off(line, false);
         self.with_live(window, cx, |l| {
             let Some(mode) = mode_in(l, win).and_then(|m| super::mode::next(m, bypass)) else {
                 return;
             };
+            // Bypass is for the CLI that is asked next.
+            let account = (mode == PermissionMode::Bypass).then_some(account);
             match l.daemon_window.get(&win) {
                 Some(dw) => {
-                    let set = l.model.pick_mode(dw.tip, mode);
+                    let set = l.model.pick_mode(dw.tip, mode, account);
                     l.send_all(set);
                 }
                 None => {
-                    l.model.set_first_mode(mode);
+                    l.model.set_first_mode(mode, account);
                     l.dirty = true;
                 }
             }
         });
     }
 
-    /// Line `line` moved to another account: if that has no Bypass and the chat is in it, the chat
-    /// goes to Auto now, before its next turn.
-    fn leave_bypass(&mut self, line: WinId, window: &mut Window, cx: &mut Context<Self>) {
-        let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
-        let mode = self.live_ref().and_then(|l| mode_in(l, win));
-        if mode == Some(clerse_protocol::PermissionMode::Bypass) && !self.has_bypass(win) {
+    /// Line `line` moved from account `before` to another. A chat in Bypass goes to Auto now, before
+    /// its next turn, unless that is the same CLI and has Bypass too: it was picked for that CLI.
+    fn leave_bypass(
+        &mut self,
+        line: WinId,
+        before: AccountId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(l) = self.live_ref() else { return };
+        let win = l.win_of_line(line);
+        let same_cli = self.next_cli(win) == Some(l.model.cli_of(before).0);
+        if mode_in(l, win) == Some(PermissionMode::Bypass) && !(same_cli && self.has_bypass(win)) {
             self.step_mode(win, window, cx);
+            self.controls.set_bypass_off(line, true);
         }
     }
 
@@ -603,7 +622,7 @@ impl Workbench {
                 self.controls.set_cache_reset(w, true);
             }
             if now.account != before.account {
-                self.leave_bypass(w, window, cx);
+                self.leave_bypass(w, before.account, window, cx);
             }
         }
         let open = self.controls.open.is_some();

@@ -70,13 +70,15 @@ pub use added::{
 use ctx::*;
 pub use home::agents_of;
 use home::*;
-pub use keys::key;
 use keys::*;
+pub use keys::{key, paste_text};
 use marks::*;
 pub use marks::{update_answered, update_refused};
 use parts::*;
 use settings::*;
-pub use settings::{SheetState, SheetZone, account_answered, open_settings};
+pub use settings::{
+    SheetState, SheetZone, account_answered, look_for_folder, open_settings, rename_refused,
+};
 use sidebar::*;
 pub use sidebar::{collection_deleted, collection_refused};
 pub use ui::*;
