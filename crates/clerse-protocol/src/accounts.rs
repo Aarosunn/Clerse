@@ -65,7 +65,7 @@ pub struct Capabilities {
     pub live_output: bool,
     /// Starts agents of its own (`agent_updated`).
     pub agents: bool,
-    /// Leaves commands running in the background (`shell_updated`).
+    /// Leaves commands running in the background, and we keep track of them (`shell_updated`).
     pub shells: bool,
 }
 

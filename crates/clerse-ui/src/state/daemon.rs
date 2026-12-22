@@ -1005,6 +1005,8 @@ impl Model {
                     self.agents.update(agent);
                 }
             }
+            // Nothing shows background shells yet.
+            Event::ShellUpdated { .. } => {}
             // Both name a window head, which is its own window's head.
             Event::ChatModeUpdated { node_id, mode } => {
                 self.remember_window(node_id, node_id);

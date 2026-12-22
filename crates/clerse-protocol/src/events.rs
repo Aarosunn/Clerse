@@ -3,7 +3,7 @@
 use crate::accounts::{Account, AccountUsage};
 use crate::records::{
     Agent, AllowRule, Aside, AsideId, Collection, EndReason, FilePatch, Node, NodeId,
-    PermissionMode, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId,
+    PermissionMode, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Shell,
     SlashCommand, ToolKind, View, ViewId,
 };
 use serde::{Deserialize, Serialize};
@@ -192,6 +192,10 @@ pub enum Event {
     /// An agent started, made progress or ended: the whole record.
     AgentUpdated {
         agent: Agent,
+    },
+    /// A background shell started, ended, was stopped or told: the whole record.
+    ShellUpdated {
+        shell: Shell,
     },
     Error {
         node_id: Option<NodeId>,

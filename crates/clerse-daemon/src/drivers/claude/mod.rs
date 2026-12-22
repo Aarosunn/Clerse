@@ -41,7 +41,7 @@ pub(crate) fn capabilities() -> Capabilities {
         context_categories: true,
         live_output: false, // a tool's output comes with its result
         agents: true,
-        shells: true,
+        shells: false,
     }
 }
 

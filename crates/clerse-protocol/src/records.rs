@@ -12,6 +12,7 @@ pub type AsideId = i64;
 pub type ViewId = i64;
 pub type AccountId = i64;
 pub type AgentId = i64;
+pub type ShellId = i64;
 
 /// Raised with every change of the protocol that a client or daemon of the other side of it would
 /// get wrong (a renamed field, a call that means something else); not for an addition.
@@ -214,6 +215,9 @@ pub struct NodeContent {
     /// a message is not replaced.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replaced: bool,
+    /// User node: nobody wrote this message, it tells the CLI how that background shell ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_id: Option<ShellId>,
     /// On every node of an agent's own chat: that agent. Such a chat is no chat of the project:
     /// `node.list` leaves it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1236,6 +1240,55 @@ pub struct Agent {
     /// `None` while it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<i64>,
+}
+
+/// How a background shell stands.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ShellStatus {
+    Running,
+    /// It ended by itself, exit 0.
+    Done,
+    /// It ended by itself with another exit code, or one nobody told us.
+    Failed,
+    /// Ended from outside: by the user, or with the process it ran in.
+    Stopped,
+    /// A value this build does not know (a newer daemon).
+    #[serde(other)]
+    Unknown,
+}
+
+/// A command a reply left running in the background (ADR 0026). It outlives its turn. Its output
+/// is not in the record.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Shell {
+    pub id: ShellId,
+    pub project_id: ProjectId,
+    /// First message of the chat it is in.
+    pub chat_id: NodeId,
+    /// The reply that started it, by its tool call `tool_call_id` (kind `command`): it belongs to
+    /// that reply's window.
+    pub parent_node_id: NodeId,
+    pub tool_call_id: String,
+    pub command: String,
+    /// The CLI's few words for it; may be empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    pub status: ShellStatus,
+    /// Absent while it runs, when it was stopped, and when the CLI did not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    pub started_at: i64,
+    /// `None` while it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
+    /// It ended while the turn that started it still ran: that reply was waiting for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waited: bool,
+    /// The CLI has its result, or gets it as soon as the running turn ends. A shell that ended by
+    /// itself and is not told waits for the user's word: no CLI reacts to one unasked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub told: bool,
 }
 
 /// Tree preorder of `nodes`: `(index into nodes, depth)`. Siblings and roots sort by id

@@ -186,7 +186,11 @@ mod tests {
             .collect();
         assert_eq!(listed, [chat, parent]);
         let report = s.cost_report(1, 0, crate::data::store::now_ms()).unwrap();
-        let by_chat: Vec<_> = report.by_chat.iter().map(|c| (c.root_node, c.usd)).collect();
+        let by_chat: Vec<_> = report
+            .by_chat
+            .iter()
+            .map(|c| (c.root_node, c.usd))
+            .collect();
         assert_eq!(by_chat, [(chat, 1.5)]);
         assert_eq!(report.turns_without_cost, 0);
 

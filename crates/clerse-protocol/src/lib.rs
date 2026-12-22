@@ -1446,6 +1446,53 @@ mod tests {
     }
 
     #[test]
+    fn shell_event_and_record_round_trip() {
+        let running = Shell {
+            id: 5,
+            project_id: 1,
+            chat_id: 10,
+            parent_node_id: 11,
+            tool_call_id: "toolu_1".into(),
+            command: "npm run dev".into(),
+            title: String::new(),
+            status: ShellStatus::Running,
+            exit_code: None,
+            started_at: 1000,
+            ended_at: None,
+            waited: false,
+            told: false,
+        };
+        let v = serde_json::to_value(&running).unwrap();
+        assert_eq!(
+            v,
+            json!({"id": 5, "project_id": 1, "chat_id": 10, "parent_node_id": 11,
+                   "tool_call_id": "toolu_1", "command": "npm run dev", "status": "running",
+                   "started_at": 1000})
+        );
+        assert_eq!(serde_json::from_value::<Shell>(v).unwrap(), running);
+        let ev = Event::ShellUpdated {
+            shell: Shell {
+                title: "Start the site".into(),
+                status: ShellStatus::Failed,
+                exit_code: Some(1),
+                ended_at: Some(9000),
+                waited: true,
+                told: true,
+                ..running
+            },
+        };
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(v["event"], "shell_updated");
+        assert_eq!(
+            (&v["shell"]["status"], &v["shell"]["told"]),
+            (&json!("failed"), &json!(true))
+        );
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+        let status: ShellStatus = serde_json::from_value(json!("paused")).unwrap();
+        assert_eq!(status, ShellStatus::Unknown);
+    }
+
+    #[test]
     fn daemon_version_and_stop_round_trip() {
         let req = parse(json!({"id": 1, "method": "daemon.version", "params": {}}));
         assert_eq!(req.call, Call::DaemonVersion {});
