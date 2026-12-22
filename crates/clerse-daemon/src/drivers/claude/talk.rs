@@ -4,6 +4,9 @@
 //! A turn the CLI starts by itself is interrupted at once and ends within 0.1 s (recorded 2026-12-22,
 //! CLI 2.1.355); all that runs in the background goes on. A message that comes while such a turn
 //! runs, or is due, waits for its end.
+//!
+//! While an agent works in the background such a turn is not interrupted but told
+//! ([`DriverEvent::Woken`]); a message waits for its end just the same, and a Stop then ends it.
 
 use super::lines::{self, Line};
 use super::parser::parse_line;
@@ -28,6 +31,10 @@ pub(super) struct Talk {
     pub lines: Vec<Line>,
     /// A message that waits for the end of a turn of the CLI's own.
     waiting: Option<Line>,
+    /// A message was given up while the CLI's own turn ran: its end is told after that one's.
+    given_up: bool,
+    /// A Stop was written in a turn; `true`: a turn of the CLI's own took it, so it is due again.
+    stopped: Option<bool>,
     /// When the CLI's own turn, interrupted, must have ended.
     own_ends_by: Option<Instant>,
     /// Something in the background, or a turn, last ended then.
@@ -42,6 +49,8 @@ impl Talk {
             events: VecDeque::new(),
             lines: vec![],
             waiting: None,
+            given_up: false,
+            stopped: None,
             own_ends_by: None,
             last_end: now,
             interrupts: 0,
@@ -63,6 +72,17 @@ impl Talk {
         if out.events.iter().any(ends) {
             self.last_end = now;
         }
+        for e in &out.events {
+            match e {
+                DriverEvent::OwnTurn { .. } => self.stopped = self.stopped.map(|_| true),
+                DriverEvent::TurnEnd(_) => self.stopped = None,
+                _ => {}
+            }
+        }
+        if self.stopped == Some(true) && self.translator.can_interrupt() {
+            self.interrupt_line();
+            self.stopped = Some(false);
+        }
         self.events.append(&mut out.events);
         self.lines.append(&mut out.lines);
         if out.interrupt {
@@ -71,15 +91,28 @@ impl Talk {
         } else if !self.translator.own_turn() {
             self.own_ends_by = None;
         }
+        if self.given_up && !self.translator.own_turn() {
+            self.given_up = false;
+            self.translator.hold(false);
+            self.events.push_back(unsent(End::Interrupted));
+        }
         self.send_waiting(now);
     }
 
     /// Starts a turn with `message`, now or as soon as the CLI is free for it.
     pub(super) fn send(&mut self, message: Line, now: Instant) {
-        // Not a late answer about the turn before. What is of the background still has to be said: a
-        // request nobody hears of is never answered.
+        // A turn of the CLI's own that nobody has read to its end is told as the start of this one.
+        let mut own = self.translator.told_own_turn();
+        for e in &mut self.events {
+            if let DriverEvent::TurnEnd(t) = e {
+                *e = DriverEvent::OwnTurn { cost: t.cost_turn };
+                own = true;
+            }
+        }
+        // Otherwise not a late answer about the turn before. What is of the background still has to be
+        // said: a request nobody hears of is never answered.
         self.events.retain(|e| {
-            matches!(
+            let of_none = matches!(
                 e,
                 DriverEvent::Limits(_)
                     | DriverEvent::Commands(_)
@@ -90,8 +123,10 @@ impl Talk {
                     | DriverEvent::AskGone(_)
                     | DriverEvent::Agent(_)
                     | DriverEvent::Warning(_)
-            )
+            );
+            of_none || own && !matches!(e, DriverEvent::Context(_))
         });
+        self.translator.hold(true);
         self.waiting = Some(message);
         self.send_waiting(now);
     }
@@ -104,13 +139,15 @@ impl Talk {
         if let Some(message) = self.waiting.take() {
             self.translator.forget_due();
             self.translator.begin();
+            self.stopped = None;
             self.lines.push(message);
         }
     }
 
     /// When [`Self::wake`] has something to do.
     pub(super) fn wake_at(&self) -> Option<Instant> {
-        (self.own_ends_by).or_else(|| self.waiting.is_some().then(|| self.last_end + DUE_LIMIT))
+        let waits = self.waiting.is_some() && !self.translator.own_turn();
+        (self.own_ends_by).or_else(|| waits.then(|| self.last_end + DUE_LIMIT))
     }
 
     /// It is [`Self::wake_at`]. False: the CLI does not end its own turn, and has to be killed; a
@@ -132,9 +169,16 @@ impl Talk {
     pub(super) fn interrupt(&mut self) -> Stop {
         if self.waiting.take().is_some() {
             // The CLI never heard of it.
-            self.events.push_back(unsent(End::Interrupted));
+            if self.translator.told_own_turn() {
+                self.interrupt_line();
+                self.given_up = true;
+            } else {
+                self.translator.hold(false);
+                self.events.push_back(unsent(End::Interrupted));
+            }
         } else if self.translator.can_interrupt() {
             self.interrupt_line();
+            self.stopped = Some(false);
         } else {
             return Stop::MustKill;
         }
@@ -169,7 +213,7 @@ fn unsent(end: End) -> DriverEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drivers::event::BackgroundLine;
+    use crate::drivers::event::{BackgroundLine, Woke};
     use crate::drivers::harm::{harmed, harms};
     use proptest::prelude::*;
     use serde_json::{Value, json};
@@ -611,6 +655,180 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn started(task: &str) -> Value {
+        json!({"type": "system", "subtype": "task_started", "task_id": task,
+            "tool_use_id": format!("toolu_{task}"), "is_backgrounded": true,
+            "task_type": "local_agent", "description": format!("Agent {task}")})
+    }
+
+    fn woken(events: &[DriverEvent]) -> Vec<&Woke> {
+        (events.iter())
+            .filter_map(|e| match e {
+                DriverEvent::Woken(by) => Some(by),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn ends_of_turns(events: &[DriverEvent]) -> Vec<&End> {
+        (events.iter())
+            .filter_map(|e| match e {
+                DriverEvent::TurnEnd(t) => Some(&t.end),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The recording had an interrupt there, which ended the two other agents.
+    #[test]
+    fn a_recorded_turn_of_the_clis_own_is_told_while_agents_work() {
+        let mut c = asked_once();
+        for line in recorded("interrupt_agents") {
+            let init = line["subtype"] == "init";
+            c.says(line);
+            assert!(c.wrote().is_empty(), "never an interrupt of ours");
+            let told = c.told();
+            if init && let [Woke::Task { shell, title, .. }] = woken(&told)[..] {
+                assert_eq!((*shell, title.as_str()), (false, "Sleep 15 seconds"));
+                return;
+            }
+        }
+        panic!("the CLI starts a turn");
+    }
+
+    #[test]
+    fn a_turn_of_the_clis_own_is_a_whole_turn_while_an_agent_works_and_ended_after_the_last() {
+        let mut c = Chat::new(&["shell"]);
+        c.says(started("a"));
+        c.ends("shell");
+        c.says(init());
+        assert!(c.wrote().is_empty());
+        c.says(says("mine"));
+        c.says(
+            json!({"type": "control_request", "request_id": "r", "request": {
+            "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}}),
+        );
+        c.says(own_result("shell"));
+        let told = c.told();
+        let title = "Wait".to_owned();
+        let by = Woke::Task {
+            shell: true,
+            title,
+            failed: false,
+        };
+        assert_eq!(woken(&told), [&by]);
+        assert_eq!(texts(&told), ["mine"]);
+        assert!(told.iter().any(|e| matches!(e, DriverEvent::Ask(_))));
+        assert_eq!(ends_of_turns(&told), [&End::Completed]);
+        assert_eq!(own_turns(&told), 0);
+        assert_eq!(c.talk.wake_at(), None);
+
+        c.ends("a");
+        c.says(init());
+        assert_eq!(c.wrote(), ["interrupt"], "no agent is left");
+        c.says(own_result("a"));
+        assert!(woken(&c.told()).is_empty());
+    }
+
+    /// Only the list says that there is one, and of a kind nobody knows.
+    #[test]
+    fn a_turn_is_not_interrupted_when_the_cli_only_lists_an_agent() {
+        let mut c = Chat::new(&["shell"]);
+        c.says(json!({"type": "system", "subtype": "background_tasks_changed", "tasks": [
+            {"task_id": "shell", "task_type": "local_bash"}, {"task_id": "x", "task_type": "new"}]}));
+        c.ends("shell");
+        c.says(init());
+        assert!(c.wrote().is_empty());
+    }
+
+    /// The CLI's turn is the start of the reply to a message that waits for its end.
+    #[test]
+    fn a_message_sent_in_a_told_turn_waits_for_its_end_and_has_all_of_it() {
+        for read_first in [false, true] {
+            let mut c = Chat::new(&["shell"]);
+            c.says(started("a"));
+            c.ends("shell");
+            c.says(init());
+            if read_first {
+                c.told();
+            }
+            c.send("two");
+            assert_eq!(c.talk.wake_at(), None, "only its end is waited for");
+            c.says(says("mine"));
+            assert!(c.wrote().is_empty());
+            c.says(own_result("shell"));
+            assert_eq!(c.wrote(), ["user"]);
+            c.says(init());
+            c.says(says("yours"));
+            c.says(result(None));
+            let told = c.told();
+            assert_eq!(texts(&told), ["mine", "yours"]);
+            assert_eq!(own_turns(&told), 1);
+            assert_eq!(ends_of_turns(&told), [&End::Completed]);
+        }
+    }
+
+    /// The whole turn came before anybody read it.
+    #[test]
+    fn a_told_turn_that_is_over_does_not_end_the_message_sent_after_it() {
+        let mut c = Chat::new(&["shell"]);
+        c.says(started("a"));
+        c.ends("shell");
+        c.says(init());
+        c.says(says("mine"));
+        c.says(own_result("shell"));
+        c.send("two");
+        assert_eq!(c.wrote(), ["user"]);
+        let told = c.told();
+        assert_eq!((texts(&told), own_turns(&told)), (vec!["mine"], 1));
+        assert!(ends_of_turns(&told).is_empty());
+    }
+
+    #[test]
+    fn a_stop_ends_a_told_turn_and_the_message_that_waits_for_it() {
+        for waits in [false, true] {
+            let mut c = Chat::new(&["shell"]);
+            c.says(started("a"));
+            c.ends("shell");
+            c.says(init());
+            if waits {
+                c.send("two");
+            }
+            assert!(matches!(c.talk.interrupt(), Stop::Asked(_)));
+            assert_eq!(c.wrote(), ["interrupt"]);
+            assert!(ends_of_turns(&c.told()).is_empty(), "the CLI still talks");
+            let mut end = own_result("shell");
+            end["is_error"] = true.into();
+            end["terminal_reason"] = "aborted_streaming".into();
+            c.says(end);
+            let told = c.told();
+            assert_eq!(ends_of_turns(&told), [&End::Interrupted]);
+            assert_eq!(own_turns(&told), usize::from(waits));
+            assert!(c.wrote().is_empty(), "the message is not sent");
+            c.send("three");
+            assert_eq!(c.wrote(), ["user"]);
+        }
+    }
+
+    /// The message was written as the turn began: the Stop hits that one, and then the message's.
+    #[test]
+    fn a_stop_that_a_turn_of_the_clis_own_took_is_written_again() {
+        let mut c = Chat::new(&["shell"]);
+        c.says(started("a"));
+        c.send("two");
+        c.ends("shell");
+        c.says(init());
+        assert_eq!(c.wrote(), ["user"]);
+        assert!(matches!(c.talk.interrupt(), Stop::Asked(_)));
+        assert_eq!(c.wrote(), ["interrupt"]);
+        c.says(own_result("shell"));
+        assert!(c.wrote().is_empty(), "ours has not begun");
+        c.says(init());
+        assert_eq!(c.wrote(), ["interrupt"]);
+        c.says(says("more"));
+        assert!(c.wrote().is_empty(), "once");
     }
 
     #[test]

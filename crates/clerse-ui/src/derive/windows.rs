@@ -232,7 +232,7 @@ pub(super) fn seen_of(model: &Model, index: &HashMap<NodeId, usize>, t: &Thread)
 
 /// A user node that is somebody's message.
 pub(crate) fn written(n: &Node) -> bool {
-    n.role == Role::User && n.content.shell_id.is_none()
+    n.role == Role::User && n.content.shell_id.is_none() && !n.content.woken
 }
 
 /// The first message among `visible`, cut to a title.
@@ -354,6 +354,9 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             items.push(it);
         };
         match n.role {
+            Role::User if n.content.woken => {
+                push(&mut items, Item::Woken(plain_line(&n.content.text)));
+            }
             // Nobody wrote it: a shell's end was told (its quiet line says so).
             Role::User if !written(n) => {}
             Role::User => {
@@ -671,7 +674,28 @@ fn composer(
             &label,
         )),
         model: label,
+        agents: agents_a_stop_ends(model, nodes),
     }
+}
+
+/// How many agents end when the turn that `nodes` end with is stopped: those that work in its process.
+/// One in an older process, by the reply that started it, goes on.
+fn agents_a_stop_ends(model: &Model, nodes: &[&Node]) -> usize {
+    let (Some(first), Some(last)) = (nodes.first(), nodes.last()) else {
+        return 0;
+    };
+    let Some(root) = model.root_of(first.id) else {
+        return 0;
+    };
+    let session = |n: &Node| n.claude_session_id.clone();
+    let now = session(last);
+    let ends = |id: NodeId| {
+        let from = nodes.iter().find(|n| n.id == id);
+        from.is_some_and(|n| now.is_none() || session(n).is_none() || session(n) == now)
+    };
+    let running =
+        |a: &&clerse_protocol::Agent| a.status == AgentStatus::Running && ends(a.parent_node_id);
+    model.agents_of(root).iter().filter(running).count()
 }
 
 /// The row above the messages: a chat's description, or what a branch works on.

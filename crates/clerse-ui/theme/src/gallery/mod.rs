@@ -230,6 +230,7 @@ fn selected_body() -> Div {
                 fill: WINDOW,
                 quiet: false,
                 busy: false,
+                agents: 0,
                 status: None,
                 branch: "main".into(),
                 mode: "normal".into(),
