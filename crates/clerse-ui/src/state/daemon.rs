@@ -643,11 +643,18 @@ impl Model {
                     return vec![]; // the workspace changed meanwhile
                 }
                 let id = node.id;
+                // Before the prompt: the daemon sets it before it starts the turn. Only for the
+                // project's first chat; one that appeared meanwhile leaves this one in Auto.
+                let mode = self.first_mode();
+                self.first_mode = None;
+                let first = self.nodes.iter().all(|n| n.id == id);
+                let mode = (first && mode != Default::default())
+                    .then_some(Call::ChatSetMode { node_id: id, mode });
                 let beside = message_id.and_then(|m| self.index_of(m));
                 let text = beside.map(|i| self.nodes[i].content.text.clone());
                 self.upsert(node);
                 self.select(Some(id));
-                let mut calls = vec![];
+                let mut calls = Vec::from_iter(mode);
                 if let Some(prompt) = self.queued_prompt.take() {
                     calls.push(Call::TurnSend {
                         node_id: id,
