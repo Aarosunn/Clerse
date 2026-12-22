@@ -2,18 +2,26 @@
 //! or the desktop's own setting. Everything in [`motion`](super) then gives its end state.
 
 use gpui::App;
+use std::cell::Cell;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-/// What the desktop last said. Only written on the UI thread, so it never changes inside a frame.
-static DESKTOP: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    /// What the desktop last said. The UI thread's own, so it never changes inside a frame.
+    static DESKTOP: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The desktop asks for less motion, or no longer does. It can say so at any moment, so what plays
+/// must also end when motion goes off halfway. ([`follow_desktop`] calls this, and tests do.)
+#[doc(hidden)]
+pub fn desktop_asks(less: bool) {
+    DESKTOP.set(less);
+}
 
 /// Nothing should move.
 pub fn disabled() -> bool {
     static ENV: OnceLock<bool> = OnceLock::new();
-    *ENV.get_or_init(|| std::env::var("CLERSE_NO_MOTION").is_ok_and(|v| v == "1"))
-        || DESKTOP.load(Ordering::Relaxed)
+    *ENV.get_or_init(|| std::env::var("CLERSE_NO_MOTION").is_ok_and(|v| v == "1")) || DESKTOP.get()
 }
 
 /// `ms` as a duration, or zero when motion is off.
@@ -41,7 +49,7 @@ pub fn follow_desktop(_: &mut App) {}
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod portal {
-    use super::{DESKTOP, Ordering};
+    use super::desktop_asks;
     use ashpd::desktop::settings::Settings;
     use ashpd::zvariant::Value;
     use futures::StreamExt;
@@ -75,12 +83,18 @@ mod portal {
         for (asked, (space, key)) in asked.iter_mut().zip(KEYS) {
             *asked = (now.get(space).and_then(|s| s.get(key))).is_some_and(|v| asks(v));
         }
-        DESKTOP.store(asked.contains(&true), Ordering::Relaxed);
+        if asked.contains(&true) {
+            // The first frames were drawn before the answer: what they started is to end.
+            desktop_asks(true);
+            if cx.refresh().is_err() {
+                return Ok(());
+            }
+        }
         while let Some(s) = changes.next().await {
             let hit = KEYS.iter().position(|k| *k == (s.namespace(), s.key()));
             if let Some(i) = hit {
                 asked[i] = asks(s.value());
-                DESKTOP.store(asked.contains(&true), Ordering::Relaxed);
+                desktop_asks(asked.contains(&true));
                 if cx.refresh().is_err() {
                     break;
                 }

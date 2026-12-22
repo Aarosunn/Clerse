@@ -251,7 +251,8 @@ impl Workbench {
     }
 
     /// A row of the list: that View opens (undoable when it was closed or hidden) and is the
-    /// selected View. The camera goes to one in another chat's section.
+    /// selected View, its Views window the selected one. The camera goes to one in another chat's
+    /// section, and the selection stays.
     pub(crate) fn open_view(&mut self, v: ViewId, cx: &mut Context<Self>) {
         let from = self.views.shown.map(|s| s.win).or(self.scene.selected);
         let Some(l) = self.live_mut() else {
@@ -261,8 +262,14 @@ impl Workbench {
         l.send_all(calls);
         crate::views::window::reveal(l, v);
         l.ui.view_sel = Some(v);
+        let tiled = (l.model.views.iter()).any(|x| x.id == v && x.place.is_none());
+        let tiled = crate::views::window::window_of(l, v).filter(|_| tiled);
         l.dirty = true;
         if from.is_none_or(|from| !self.show_abroad(v, from, cx)) {
+            // Not `pick_view`: that starts from the section as drawn, without what `reveal` changed.
+            if let Some(key) = tiled {
+                self.light_views(key);
+            }
             self.flash_window(FlashAt::Window(viewer::view_win(v)), FLASH_MS, cx);
         }
     }

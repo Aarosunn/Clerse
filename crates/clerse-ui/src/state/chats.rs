@@ -295,6 +295,9 @@ impl Model {
             at.and_then(|i| roots.get(if i == 0 { 1 } else { i - 1 }).copied())
         };
         if let Some(to) = to {
+            // The text box went with the chat: what is typed next is not for another one
+            // (`if (C.el.contains(document.activeElement)) document.activeElement.blur()`).
+            self.enter_mode(Mode::Normal);
             self.select_chat(to);
             self.left = Some(root);
         }

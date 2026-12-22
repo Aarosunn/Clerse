@@ -444,7 +444,7 @@ impl Turn {
                 None => plan::replace(&self.app, self.project_id, self.node.id, steps),
             },
             DriverEvent::Limits(windows) => {
-                usage::record(&self.app, self.setup.cli.account, windows);
+                usage::record(&self.app, &self.setup.cli, windows);
             }
             DriverEvent::Context(now) => {
                 if let Some(now) = now {

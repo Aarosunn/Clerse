@@ -57,6 +57,9 @@ fn a_viewers_minus_shrinks_it_to_its_tab_and_its_tab_or_plus_restores_it(cx: &mu
 /// from a list (`FLASH_MS`) lights it without the dip.
 #[gpui::test]
 fn a_lit_card_dips_its_content_and_comes_in_again(cx: &mut TestAppContext) {
+    if clerse_theme::motion::disabled() {
+        return; // This is about motion; without it: `motion_off::a_lit_card_shows_its_content_and_its_light_goes_out`.
+    }
     use clerse_theme::motion::{Entry, FLASH_MS, FLASH_TOOL_MS};
     let (wb, cx) = open_with_viewer(cx);
     let card = wb.read_with(cx, |t, _| t.windows[&crate::derive::pinned_win(0)].clone());
@@ -350,6 +353,9 @@ fn the_views_list_slides_a_cut_off_canvas_into_view(cx: &mut TestAppContext) {
 fn the_views_list_and_the_btw_history_take_turns_and_a_closed_list_fades_out(
     cx: &mut TestAppContext,
 ) {
+    if clerse_theme::motion::disabled() {
+        return; // This is about motion; without it: `motion_off::a_closed_list_is_gone_at_once`.
+    }
     let (wb, cx) = open_live(cx);
     let win = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
     wb.update_in(cx, |t, window, cx| t.toggle_btw_history(win, window, cx));
