@@ -133,11 +133,8 @@ impl Workbench {
         if !self.on_canvas() {
             return;
         }
-        if dir == 0. {
-            // Full screen ends where it is.
-            if self.end_expand().is_some() {
-                self.sync(cx);
-            }
+        // In full screen the zoom is the size of the text and nothing else.
+        if dir == 0. && self.expanded.is_none() {
             self.clear_positions();
         }
         let (w, h) = size_f(window.viewport_size());
@@ -184,9 +181,14 @@ impl Workbench {
         cx.notify();
     }
 
+    /// The user can move the canvas: it is shown, and no chat is pinned over it (full screen).
+    pub(crate) fn pans(&self) -> bool {
+        self.on_canvas() && self.expanded.is_none()
+    }
+
     /// Pan the canvas as drawn by (`dx`, `dy`) screen px, so it stays under a dragging pointer.
     pub(crate) fn pan_by(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
-        if !self.on_canvas() {
+        if !self.pans() {
             return;
         }
         self.camera_auto = false;
@@ -197,7 +199,7 @@ impl Workbench {
 
     /// A pan key: the canvas eases (`KeyPan`) toward `(dx, dy)` px further on.
     pub(crate) fn pan_key(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
-        if !self.on_canvas() {
+        if !self.pans() {
             return;
         }
         self.camera_auto = false;
@@ -266,6 +268,15 @@ impl Workbench {
         }
         let (pan, zoom) = match self.last_canvas {
             Some(old) if old == c => {
+                self.last_canvas = Some(c);
+                return;
+            }
+            // Full screen keeps its zoom and is pinned anew; the view to go back to is refitted.
+            Some(old) if self.expanded.is_some() => {
+                let section = self.selected_section();
+                if let Some(e) = &mut self.expanded {
+                    e.camera = camera::resized(e.camera, section, old, c);
+                }
                 self.last_canvas = Some(c);
                 return;
             }

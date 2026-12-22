@@ -38,6 +38,40 @@ impl Model {
         }
     }
 
+    /// Name chat `root` (the one name its section, the crumb and the chat list show) in one undo
+    /// step `label`, `tab` being what the Chat tab shows from then on. Returns the calls to send:
+    /// none offline, and then nothing changed.
+    pub fn name_chat(
+        &mut self,
+        label: &str,
+        root: NodeId,
+        name: String,
+        tab: crate::undo::Local,
+    ) -> Vec<Call> {
+        if !self.connected {
+            self.status = "not connected".into();
+            return vec![];
+        }
+        let title = |t: String| {
+            vec![Call::ChatUpdate {
+                node_id: root,
+                title: Some(t),
+                description: None,
+                by: clerse_protocol::Author::Owner,
+                collection: None,
+                state: None,
+            }]
+        };
+        // A chat never named goes back to that: an empty title clears it.
+        let old = (self.index_of(root)).and_then(|i| self.nodes[i].content.title.clone());
+        let redo = title(name);
+        if let Some(s) = self.surface() {
+            let entry = Entry::new(label, title(old.unwrap_or_default()), redo.clone());
+            self.undo.push(s, entry.and_local(tab));
+        }
+        redo
+    }
+
     /// `u`: take back the focused surface's newest action.
     pub fn undo(&mut self) -> Vec<Call> {
         self.undo_step(true)
@@ -54,7 +88,7 @@ impl Model {
         };
         if let Some(next) = self.undo.next(s, back) {
             // A step the UI alone does needs no daemon; anything else does.
-            let ui_only = next.local.is_some() && next.placements.is_none();
+            let ui_only = next.local.is_some() && next.placements.is_none() && next.undo.is_empty();
             if !self.connected && !ui_only {
                 self.status = "not connected".into();
                 return vec![];

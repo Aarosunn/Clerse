@@ -15,21 +15,33 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 |---|---|---|---|
 | F1 protocol and schema | build | L1, session xhigh | |
 | F2 driver trait | todo | needs F1 | |
-| F3 section layout, pure | merged, review runs | L3, claude2; review here | 630 of the page's layouts match rect for rect. ADR 0028. `e2e.sh` needs its pointer spots after the `view` shot measured again (**before phase 1 ends**) |
+| F3 section layout, pure | merged, reviewed | L3, claude2; review here | 11 findings (`.runs/briefs/RF3.findings.md`): 2, 4, 5, 8, 11 go into P1, the rest into P3a. 123,000 random layouts agree with the page but for finding 5. ADR 0028. `e2e.sh` needs its pointer spots after the `view` shot measured again (**before phase 1 ends**) |
 | P1 + P2 drags, box, stacking | build | L4, session | |
-| P3a Views windows, symbols, tabs, light | build | L7, session | no dragging |
-| E2E finds windows by name, not pixels | build | L3, claude2 | app writes `CLERSE_UI_MAP` for tests; replaces "measure the spots again" |
-| D3a ACP below the trait | build | L2, claude2 | shares `drivers/rpc` with Codex |
-| RD1a review of the Codex lower half | review | claude2, xhigh | read-only |
-| P7a picker, thumbnails, right radial | queued | L6, claude2 | starts when P8 ends |
+| P3a Views windows, symbols, tabs, light | merged | L7, session | no dragging |
+| E2E finds windows by name, not pixels | paused to 01:12 | L3, claude2 | app writes `CLERSE_UI_MAP` for tests; replaces "measure the spots again" |
+| D3a ACP below the trait | paused to 01:12 | L2, claude2 | shares `drivers/rpc` with Codex |
+| RD1a review of the Codex lower half | done | claude2, xhigh | 11 findings: `.runs/briefs/RD1a.findings.md` |
+| D1b fixes of those findings | merged | L8, session | all 11 were real. The "not proven" list in `drivers/codex/mod.rs` needs one real Codex run with D1/D2; the second security review (H) reads `connection.rs` `answer`, `deliver`, `end_commands` and `wire.rs` `can_allow` |
+| P7a picker, thumbnails, right radial | build | L7, session | started 00:05 instead of waiting for claude2 |
+| F1a F1's six finished commits, early | build | L6, session | merged up to fc4f5b84 so that P4 and P10 can start; F1 goes on in L1 and must not merge main before that |
+| Briefs P4, P5, P6, P7b, P10, P11b (done); design of F2 | build | session, no compiling | `.runs/briefs/V-<row>.md`, `F2.design.md` |
+| RD1b, RP3 reviews; CLEAN list for phase 5 | 01:11 | claude2, no compiling | started by `.runs/run3/at` |
+| P4a branches, daemon half (commits 1-3 of `V-P4.md`) | todo | L6 after F1a, claude2 if back, else session | **before F2 starts**: both change the turn code. Prompt ready |
+| P4b branches, UI half (4-9) | todo | needs P4a, P1 | one real run needed: can the CLI fork a chat while it runs |
+| P5a tab row, tab state (commits 1-2 of `V-P5.md`) | todo | L5 after F5 | prompt ready |
+| P5b agent windows (3-7) | todo | needs P1, P7a, F1 | the row stores Claude agents' conversations (`--forward-subagent-text`) |
+| P6 shells | todo | daemon half needs F1, F2; UI half needs P5 | one real Haiku run first: interrupt of a self-started turn, a failing shell, a shell ending inside a turn |
+| P10 usage per account, marks | todo | needs F1a; logo part needs F5 | prompt ready (set the lane). Cost page marks need three new protocol fields |
+| P7b accounts and efforts in the picker | todo | needs F1a, P7a | prompt ready; its commit 1 is shared with P10 |
+| P11b newer data, backup, old daemon | todo | needs F1a (version call: all of F1) | prompt ready; idle budget after F2, folder question after D1's shape is known |
 | P3b tab drag, card to another section | todo | needs P1, P3a | |
 | F4 one window engine | merged | L4, claude2 | 50 of 50 canvas fixtures pixel-identical. P5/P6: set `pane`, fill `Body::Thread`, one `ThreadWindow` per agent or shell; `reply_rows` builds an agent's answer |
-| P8 names, full screen, small things | build | L6, claude2 | started on F4's branch |
+| P8 names, full screen, small things | merged | L6, session (taken over 23:35) | all six parts done. Not checked: motion by eye, the waiting state against its recording, renaming a branch from its own tab in the live app |
 | F5 render base and counters | build | L5, session xhigh | |
 | F6 motion base | merged | L6, claude2 | not watched in motion yet: phase V. `app/` and `chat/window/` still use `motion/old.rs` |
 | CAP recordings for the drivers | done | session, Sonnet | `.runs/tmp/CAP/FINDINGS.md` + recordings; F2, D1, D2, P6 read it, it wins over DRIVERS.md |
 | RES speed research | done | session, Sonnet | `.runs/tmp/RES/speed.md`; input for F5 and phase 4. gpui 0.3.0 exists: backport pieces, no upgrade in this run |
-| P11a fixes without protocol | merged | L2, session | find `claude` and six bugs done. The gpui panic fix has no test and was never reproduced. **Logo not reproduced** in headless: P10 looks again; the owner may have to say which logo and where |
+| P11a fixes without protocol | merged | L2, session | find `claude` and six bugs done. The gpui panic fix has no test and was never reproduced. Logo not reproduced in headless; the owner checks it at the end |
 | D1a Codex below the trait | merged | L7, session | branch squashed (`v020-L7b`): an early commit held private bits of the recordings. Not reviewed yet: `Shared::route`, `forget_thread` (who owns an ask), `supervise`, with D2 |
 | REF artifact recordings | done | session, Sonnet | `.runs/tmp/REF/INDEX.md`; for P1-P9 and V |
 | P1-P11 | todo | | split below |
@@ -90,6 +102,14 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   themselves. Only rows that others wait for are taken over here. Side jobs run with `CAP_LOW=1` (never the last compile slot).
   **01:10: fill the new window at once.** F5's and F1's reviews also go to claude2.
 
+- 2026-12-22 00:20, owner: release F1 in pieces; much more work that needs no compiler (briefs, designs, reviews, cleanup lists); write a
+  whole part before compiling, clippy and full tests only in the gate (V-COMMON's last section). **claude2 first whenever it has quota**:
+  at 01:11 E2E, D3a, RD1b, RP3, CLEAN; then P4, P10, reviews of F1a and F5. Its week renews 03:00.
+
+- Logo (owner, 2026-12-22): leave it, the owner checks it again at the end. **For the owner's report**: name the places to look at (Hub top bar, rail,
+  empty chat, taskbar).
+- **For the owner's report**: a v0.1.0 daemon has no stop call, so before the first v0.2.0 start: `pkill -x clerse-daemon`.
+
 ## Facts that later rows need
 - "Edited 3 files" opens the left read panel in the artifact, it does not unfold inline (REF): check P8's part d against it.
 - Claude CLI: when a background shell ends, the CLI starts a paid turn by itself. The artifact waits for "Tell Claude" (P6, F2 must hold it).
@@ -97,6 +117,17 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - Codex: interrupt leaves the running command alive as a background terminal; D1a ends what the stopped turn started.
 - S: a pending approval wakes the daemon once a second (wall clock, so that sleep counts); one timer that counts sleep would do.
 - P4: when only the UI loses a fork mark, a draft sent there can take the chat's main place while the daemon keeps it a branch (`derive/`).
+- P4: "this chat was named in its tab" is lost on a restart (the Chat tab says "Chat" again); it needs a protocol field.
+- P4 or V: a file edited twice shows its total counts, but its row opens only the first diff (the artifact opens one combined diff). The
+  tool line's +/- counts stand at the right; the artifact has them after the title and the time at the right. Opening a diff can push the
+  open file panel partly under the rail.
+- V: gpui draws nothing for a shadow with zero blur, so `focus_ring()` and the flash ring in `window.rs` are probably invisible.
+- P3b: tab dragging starts at the free end of a stack's row today; tab hits are in `ViewsWinHit`. In very narrow sections symbols can cover the title.
+- P4: the branch window's delete button goes (owner, 2026-12-21; hidden in the artifact).
+- P4: a deleted branch's card stays but its diff or output is gone; the artifact keeps the content.
+- D1: keep the `Connection` alive (dropping it ends the process); `answer(thread, ask_number, answer)`, never save ask numbers; offer Allow only if
+  `Ask::can_allow` (for edits without a diff the connection does not enforce it: the driver must); `ChildStart` can repeat; `Opened::access == None`
+  must not be shown as Auto.
 - D1: ask about the folder before `thread/start` (it marks it trusted), together with P11's repo settings question. An async question is
   answered by the next user message. After `TooSlow` interrupt the turn; after a timed-out interrupt decide on `kill()` (ends every
   chat of the process). Make `codex` private in `lib.rs`. Add the folder, bin and fixtures to CLAUDE.md's layout.

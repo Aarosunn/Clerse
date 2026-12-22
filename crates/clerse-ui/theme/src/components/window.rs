@@ -1,5 +1,6 @@
 //! Windows: the folder-tab window frame, its controls and scrollbar.
 
+use super::name_field::NAME_FIELD_PAD;
 use super::*;
 use crate::icons::{Icon, icon};
 use crate::shapes::{self, FadeEdge};
@@ -281,7 +282,7 @@ pub struct WindowFrame {
     on_title_dbl: Option<ClickHandler>,
     /// A branch's chip in its tab: the message it forks (tooltip text, click).
     on_from: Option<(SharedString, ClickHandler)>,
-    title_field: Option<AnyElement>,
+    title_field: Option<NameField>,
     scroll: Option<(f32, f32)>,
     floating_scroll_v: Option<FloatingScrollbar>,
     floating_scroll_h: Option<FloatingScrollbar>,
@@ -497,28 +498,10 @@ impl WindowFrame {
         self.on_from = Some((tip.into(), Rc::new(f)));
         self
     }
-    /// Draw `field` (an inline text field) in place of the title text, `width` design px wide.
-    /// Pointer presses in it stop here, so they never start a window drag.
-    pub fn title_field(mut self, field: impl IntoElement, width: f32) -> Self {
-        let big = self.selected && !self.tile;
-        let tsize = if big { TYPE_WINDOW_TITLE } else { TYPE_LABEL };
-        self.title_field = Some(
-            text_w(tsize, TEXT, WEIGHT_SEMIBOLD)
-                .w(u(width))
-                .flex_none()
-                .h(u(if big { 28. } else { 22. }))
-                .px(u(6.))
-                .mx(u(-6.))
-                .flex()
-                .items_center()
-                .rounded(u(6.))
-                .bg(color_a(TITLE_FIELD_FILL_A))
-                .id("win-title-field")
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(|_, _, cx| cx.stop_propagation())
-                .child(field)
-                .into_any_element(),
-        );
+    /// Edit the name in the tab: `field` in place of all the tab shows, its text where the name
+    /// starts. It ends before the tab's slope (the tab's own right padding).
+    pub fn title_field(mut self, field: NameField) -> Self {
+        self.title_field = Some(field);
         self
     }
     /// A left press on the head (a window drag starts here): the row along the window's top,
@@ -712,8 +695,13 @@ impl RenderOnce for WindowFrame {
             // Cream on the brick tab and on the grey one (UX page `.ctab { color: var(--cream) }`).
             label = label.text_color(color(CREAM));
         }
+        let editing = self.title_field.is_some();
         let title = match (self.title_field, self.id.is_some(), &self.on_title_dbl) {
-            (Some(f), _, _) => f,
+            (Some(f), _, _) => div()
+                .ml(u(-NAME_FIELD_PAD))
+                .min_w_0()
+                .child(f)
+                .into_any_element(),
             (None, true, Some(h)) => {
                 let h = h.clone();
                 label
@@ -767,6 +755,8 @@ impl RenderOnce for WindowFrame {
                     let tip = format!("Opened from {m}");
                     owner.id("card-owner").tooltip(text_tip(tip))
                 }))
+        } else if editing {
+            tab.child(title)
         } else {
             tab.children(tab_label_with(
                 big,

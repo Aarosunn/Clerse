@@ -42,11 +42,6 @@ pub fn can_rename(w: &Win) -> bool {
     !w.folded && w.stack.is_none()
 }
 
-/// Design-px width of the field: the title's width, at least 90 (the preview's `.tt-in`).
-pub fn field_width(title: &str) -> f32 {
-    (title.chars().count() as f32 * 8. + 14.).clamp(90., 320.)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,11 +107,5 @@ mod tests {
         assert_eq!(r().finish(None), None);
         assert_eq!(r().finish(Some("  \t")), None);
         assert_eq!(r().finish(Some("Old name")), None);
-    }
-
-    #[test]
-    fn the_field_is_never_narrower_than_90() {
-        assert_eq!(field_width("a"), 90.);
-        assert_eq!(field_width(&"x".repeat(100)), 320.);
     }
 }

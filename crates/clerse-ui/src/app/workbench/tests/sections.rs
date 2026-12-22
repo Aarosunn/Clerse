@@ -312,6 +312,34 @@ fn the_section_tab_renames_the_chat(cx: &mut TestAppContext) {
     );
 }
 
+/// `5654f539`: the field starts where the name did and grows with what is typed, up to the width
+/// the section leaves it; the dot and the text stay where they were.
+#[gpui::test]
+fn a_section_name_is_edited_inside_its_tab(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    let title = bounds(cx, "section-title");
+    double_click(cx, title.center());
+    let field = |cx: &mut VisualTestContext| {
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("section-rename").expect("the field")
+    };
+    let (z, w) = wb.read_with(cx, |t, _| (t.camera.zoom, t.scene.sections[0].rect.w));
+    let short = field(cx);
+    // The dot is 8 px, 7 px before the text.
+    let text = title.left() + px(15. * z);
+    assert!((short.left() - text).abs() < px(1.), "{short:?} {text:?}");
+    cx.simulate_input("A name with quite a few more letters");
+    let long = field(cx);
+    assert_eq!(bounds(cx, "section-title").left(), title.left(), "the dot");
+    assert_eq!(long.left(), short.left(), "and the text stay");
+    assert!(long.size.width > short.size.width, "it grew");
+    cx.simulate_input(&" and more".repeat(20));
+    // Drawn on whole screen px, so it may be one of them wider.
+    let most = f32::from(field(cx).size.width) + 12. * z;
+    assert!(most <= (w - 160.).min(320.) * z + 1., "{most} in {w}");
+}
+
 /// `open_small` with branches `ids` (each a second answer to the chat's first message), and the
 /// camera back at 40% after they refit it, the heads clear of the crumb above them.
 fn with_branches(

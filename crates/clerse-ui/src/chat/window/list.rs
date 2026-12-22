@@ -238,7 +238,7 @@ impl ThreadWindow {
                 mark,
             };
         }
-        let c = self.reading(self.expanded.map(|r| r.w));
+        let c = self.reading();
         // UX page `.cwin-msgs`: 14 px under the 14 px band at the body's top (46 px while the
         // floating plan card shows, so it never covers the first message), 30 px at the end.
         let plan = matches!(&self.win.body, Body::Thread { items, .. }
@@ -257,14 +257,14 @@ impl ThreadWindow {
         self.look().is_some_and(|l| l.rows == r)
     }
 
-    /// The selected window's reading column: its body's inner width (the window's, or full
-    /// screen's `expanded` one), at most 680 px (1000 in full screen).
-    pub(super) fn reading(&self, expanded: Option<f32>) -> ReadingColumn {
-        let (w, max) = match expanded {
-            Some(w) => (w, EXPANDED_TEXT_MAX),
-            None => (self.rect().w, READ_MAX),
-        };
-        reading_column(w / self.win.scale - 2. * WINDOW_BORDER, max)
+    /// The width inside its border of the window as it is drawn (its own, or full screen's).
+    pub(super) fn body_width(&self) -> f32 {
+        self.rect().w / self.win.scale - 2. * WINDOW_BORDER
+    }
+
+    /// The selected window's reading column: at most 680 px, or 80% of a full screen.
+    pub(super) fn reading(&self) -> ReadingColumn {
+        reading_column(self.body_width(), self.expanded.is_some())
     }
 
     /// The scroll container holding `children`, with the Body clamp probe outside it.
