@@ -151,6 +151,10 @@ impl Workbench {
             self.fetch_context(win);
         }
         self.ui_action(a, window, cx);
+        if self.controls.open == Some((Menu::Attach, win)) {
+            // The keys opened it: they start on its first row.
+            self.ui_action(UiAction::Move(1), window, cx);
+        }
     }
 
     /// `/clear` on the empty project's "New chat": there is no window to clear until its first

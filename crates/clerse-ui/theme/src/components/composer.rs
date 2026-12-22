@@ -141,7 +141,7 @@ pub struct Composer {
     full: Option<FullComposer>,
     large: bool,
     on_hit: Option<HitHandler>,
-    menu: Option<(ComposerMenu, Vec<PopoverRow>, usize)>,
+    menu: Option<(ComposerMenu, Vec<PopoverRow>, Option<usize>)>,
     picker: Option<PickerView>,
     context: Option<ContextData>,
     queue: Vec<SharedString>,
@@ -225,7 +225,7 @@ impl Composer {
         self
     }
     /// An open popover under `at` (full only): its rows and cursor row.
-    pub fn menu(mut self, at: ComposerMenu, rows: Vec<PopoverRow>, cursor: usize) -> Self {
+    pub fn menu(mut self, at: ComposerMenu, rows: Vec<PopoverRow>, cursor: Option<usize>) -> Self {
         self.menu = Some((at, rows, cursor));
         self
     }

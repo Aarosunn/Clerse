@@ -89,11 +89,19 @@ fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppCon
         wb.read_with(cx, |t, _| t.controls.open),
         Some((Menu::Attach, 1))
     );
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.controls.cursor),
+        None,
+        "no row lit"
+    );
     click(cx, point(px(355.), px(700.)));
     assert_eq!(
         wb.read_with(cx, |t, _| (t.controls.open, t.camera)),
         (None, before.1)
     );
+    // By key it opens on its first row.
+    cx.simulate_keystrokes("ctrl-u");
+    assert_eq!(wb.read_with(cx, |t, _| t.controls.cursor), Some(0));
 }
 
 /// `5fc18a02`: a branch's model picker hangs over the Views window beside it, whole and on top: the
