@@ -270,11 +270,9 @@ fn a_press_knows_where_a_pan_left_the_message(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
     land_rows(&wb, cx);
     let ask = item_of(&wb, cx, 3);
-    let rect = |cx: &mut VisualTestContext| {
-        wb.update(cx, |t, cx| t.message_rect(1, ask, cx))
-            .expect("the message is drawn")
-    };
-    let before = rect(cx);
+    let before = wb
+        .update(cx, |t, cx| t.message_rect(1, ask, cx))
+        .expect("the message is drawn");
     let views = cx.update(|w, _| w.draw_counters().views);
     wb.update(cx, |t, cx| {
         t.camera.pan.x += 40.;
@@ -287,11 +285,14 @@ fn a_press_knows_where_a_pan_left_the_message(cx: &mut TestAppContext) {
     let on_it = point(row.right() - px(20.), row.center().y);
     cx.simulate_mouse_move(on_it, None, Modifiers::control());
     cx.simulate_mouse_down(on_it, MouseButton::Left, Modifiers::control());
-    let after = rect(cx);
+    // What the press wrote down: after it the camera goes to the chat it selected.
+    let from = wb
+        .read_with(cx, |t, _| t.pulled_from())
+        .expect("it is held");
     let off = |a: f32, b: f32| (a - b).abs() < 0.01;
     assert!(
-        off(after.x, before.x) && off(after.y, before.y),
-        "{before:?} {after:?}"
+        off(from.x, before.x) && off(from.y, before.y),
+        "{before:?} {from:?}"
     );
     cx.simulate_mouse_up(on_it, MouseButton::Left, Modifiers::control());
 }

@@ -406,6 +406,12 @@ impl Workbench {
         on.expect("something is held").play();
     }
 
+    /// Where what was pulled out, or a tab, grows out of (canvas px).
+    #[cfg(test)]
+    pub(crate) fn pulled_from(&self) -> Option<Rect> {
+        self.carrying.as_ref()?.small.as_ref().map(|s| s.from)
+    }
+
     /// The held pointer moved to `to`.
     pub(crate) fn carry_moved(&mut self, to: Point<Pixels>, cx: &mut Context<Self>) {
         let now = self.now_ms();
