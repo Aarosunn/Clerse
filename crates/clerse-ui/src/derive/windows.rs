@@ -425,8 +425,13 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             unsent: true,
         });
     }
-    // Pending requests for this thread's visible nodes (current project only).
     let mut waiting = false;
+    if let Some((from, card)) = model.folder_card(|n| visible_nodes.iter().any(|v| v.id == n)) {
+        waiting = true;
+        d.node_of_item.insert((id, items.len()), from);
+        items.push(Item::Folder(card.clone()));
+    }
+    // Pending requests for this thread's visible nodes (current project only).
     for req in &model.permissions {
         if Some(req.project_id) != model.project
             || !visible_nodes.iter().any(|n| n.id == req.node_id)

@@ -13,7 +13,7 @@ use crate::features::attachments::{base64_len, check_attachments};
 use crate::features::plan::PlanNote;
 use crate::features::shells::Running;
 use crate::features::spawned::{self, Spawned};
-use crate::features::{accounts, agent_tools, clear, mode};
+use crate::features::{accounts, agent_tools, clear, folder, mode};
 use crate::{App, STOP_WAIT, TurnSlot};
 use clerse_protocol::{
     AccountId, Agent, AgentStatus, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef,
@@ -515,6 +515,8 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
     let account = options.account_id.unwrap_or(target.account_id);
     let cli = accounts::cli(app, account)?;
     check_mode(cli.driver, mode)?;
+    // Nothing is stored yet: a turn that must wait for the answer leaves no trace.
+    let own_settings = folder::for_turn(app, project, cli.driver)?;
     // Precedence: this turn's choice, then the account's default (for Claude the `global/model`
     // setting), then the CLI's own.
     // The setting is checked here too: it was stored before `settings.set` validated it.
@@ -604,6 +606,7 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         purpose: Purpose::Chat { mode },
         chat_key: task_list,
         agent_tools: agent_tools::offered(app),
+        own_settings,
     };
     Ok(Plan {
         epoch,
@@ -1013,6 +1016,10 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
     let parent = (app.store.get_node(asked.reply).map_err(internal)?)
         .ok_or_else(|| not_found("the reply that asked for it is gone"))?;
     agents::refuse_agents_chat(&parent)?; // an agent starts none
+    let project = (app.store.get_project(parent.project_id).map_err(internal)?)
+        .ok_or_else(|| not_found("the workspace is gone"))?;
+    // No window of its own could show the question.
+    let own_settings = folder::for_side_run(app, &project, cli.driver)?;
     let slot = app.claim_agent(parent.id, max_agents(app))?; // any early return frees it
 
     let agent = Agent {
@@ -1066,6 +1073,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
         purpose: Purpose::Chat { mode: AGENT_MODE },
         chat_key: task_list_of(task.id, task.created_at, 0),
         agent_tools: false,
+        own_settings,
     };
     let turn = Turn {
         spawned: Some(Spawned::new(agent.clone(), other_cli)),

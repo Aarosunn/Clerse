@@ -239,6 +239,71 @@ fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
                 .line_height(relative(1.5))
                 .child("Covers the whole tool in that canvas."),
         )
+        .children((!p.folders.is_empty()).then(|| folders(&p.folders, tx)))
+}
+
+/// The folders' own Claude settings, in the look of the rows above: used or left out, a click on
+/// the answer turns it round.
+fn folders(rows: &[FolderRow], tx: &Tx) -> Div {
+    let row = |(i, r): (usize, &FolderRow)| {
+        let (tx, id) = (tx.clone(), r.project_id);
+        let answer = div()
+            .id(("settings-folder-answer", id as usize))
+            .debug_selector(move || format!("settings-folder-answer-{id}"))
+            .px(u(10.))
+            .py(u(4.))
+            .rounded(u(6.))
+            .cursor_pointer()
+            .hover(|s| s.bg(color_a(CHOICE_HOVER_A)))
+            .on_click(move |_, w, cx| tx.send(Click::Folder(id), w, cx))
+            .child(text(TYPE_MONO_CODE, TEXT).child(if r.used { "used" } else { "left out" }));
+        let el = div()
+            .w_full()
+            .h(u(RULE_ROW_H))
+            .flex_none()
+            .pl(u(18.))
+            .pr(u(8.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .debug_selector(move || format!("settings-folder-{id}"))
+            .child(
+                mono(TYPE_RULE_TOOL, TEXT)
+                    .font_weight(WEIGHT_MEDIUM)
+                    .child(sh(&r.project)),
+            )
+            .child(answer);
+        page_row(el, false, i + 1 == rows.len())
+    };
+    div()
+        .flex()
+        .flex_col()
+        .debug_selector(|| "settings-folders".into())
+        .child(
+            div()
+                .mt(u(20.))
+                .mb(u(10.))
+                .flex()
+                .items_baseline()
+                .gap(u(8.))
+                .child(text(TYPE_LABEL, TEXT_SECONDARY).child("Folders' own Claude settings"))
+                .child(mono(TYPE_META, TEXT_FAINT).child(sh(&rows.len().to_string()))),
+        )
+        .child(
+            settings_card()
+                .border_color(color(SHEET_CARD_BORDER))
+                .children(rows.iter().enumerate().map(row)),
+        )
+        .child(
+            text(TYPE_META, TEXT_FAINT)
+                .mt(u(12.))
+                .line_height(relative(1.5))
+                .whitespace_normal()
+                .child(
+                    "Hooks, MCP servers and allow rules a folder brings along. Counts from the \
+                     next message on.",
+                ),
+        )
 }
 
 /// "When the timeout passes": the choice's button and, open, its menu. A click on the button

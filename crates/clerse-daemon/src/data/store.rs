@@ -1264,6 +1264,19 @@ impl Store {
         Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
     }
 
+    /// `key` in every scope that has it: `(scope, value)`.
+    pub fn settings_named(&self, key: &str) -> DbResult<Vec<(String, Value)>> {
+        let db = self.db();
+        let mut q = db.prepare("SELECT scope, value_json FROM settings WHERE key = ?1")?;
+        let rows = q.query_map([key], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?;
+        let read = |(scope, raw): (String, String)| Some((scope, serde_json::from_str(&raw).ok()?));
+        Ok(rows
+            .collect::<DbResult<Vec<_>>>()?
+            .into_iter()
+            .filter_map(read)
+            .collect())
+    }
+
     pub fn set_setting(&self, scope: &str, key: &str, value: &Value) -> DbResult<()> {
         self.db().execute(
             "INSERT INTO settings (scope, key, value_json) VALUES (?1, ?2, ?3)

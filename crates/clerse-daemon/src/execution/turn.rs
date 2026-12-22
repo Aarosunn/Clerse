@@ -901,6 +901,7 @@ mod tests {
                 },
                 chat_key: String::new(),
                 agent_tools: false,
+                own_settings: true,
             },
             mode: Default::default(),
             reuse: None,

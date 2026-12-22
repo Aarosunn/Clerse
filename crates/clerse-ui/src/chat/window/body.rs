@@ -101,7 +101,7 @@ impl ThreadWindow {
         };
         let state = FullComposer {
             fill: self.look().map_or(WINDOW, |l| l.fill),
-            busy: typable && (self.win.status.live() || self.win.status == TabStatus::Waiting),
+            busy: typable && turn_runs(&self.win),
             branch: branch.clone().into(),
             mode: mode.clone().into(),
             context_filled: (context_fill.clamp(0., 1.) * 10.).round() as usize,

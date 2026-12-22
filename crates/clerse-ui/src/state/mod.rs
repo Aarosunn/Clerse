@@ -11,10 +11,10 @@
 
 use clerse_protocol::{
     Account, AccountUsage, AllowRule, Aside, AsideId, AttachmentId, AttachmentInput, Call,
-    CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event, Inbox,
-    Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId,
-    Role, RpcError, Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted, ViewId,
-    preorder,
+    CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event,
+    FolderAnswered, Inbox, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
+    PlanTask, Project, ProjectId, Role, RpcError, Thinking, ToolCall, ToolKind, ToolPermission,
+    TurnOptions, TurnStarted, ViewId, preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -466,6 +466,13 @@ pub struct Model {
     /// The always-allowed tools (`allow_rule.list` when the Hub opens, then
     /// `allow_rules_updated`), newest first. Empty until the Hub first shows.
     pub allow_rules: Vec<AllowRule>,
+    /// Whether Claude uses each folder's own settings, by workspace: `folder.list` when the Hub
+    /// opens, then `folder_answered`.
+    pub folders: Vec<FolderAnswered>,
+    /// The folders whose question waits for the user, with the sends it holds back.
+    folder_asks: HashMap<ProjectId, folder::FolderAsk>,
+    /// Texts that go back to the box of the window that shows the node: the workbench takes them.
+    pub returned: Vec<(NodeId, String)>,
     /// `global/permission_on_timeout`, read when the Hub opens; None = the daemon default.
     pub on_timeout: Option<String>,
     /// Every account, by id: `account.list`, asked on every connect, then `accounts_updated`.
@@ -578,6 +585,9 @@ impl Model {
             system_tz: false,
             activity: HashMap::new(),
             allow_rules: vec![],
+            folders: vec![],
+            folder_asks: HashMap::new(),
+            returned: vec![],
             on_timeout: None,
             accounts: vec![],
             usage: vec![],
@@ -898,6 +908,7 @@ pub use about::{DESCRIPTION_MAX, edited};
 mod chats;
 pub(crate) use chats::{ADD_VIEWS_WINDOW, chat_root};
 mod daemon;
+mod folder;
 mod keys;
 mod nav;
 pub mod no_daemon;

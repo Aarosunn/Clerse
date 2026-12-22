@@ -299,6 +299,13 @@ impl Workbench {
         if self.note_focused(window, cx) {
             return window.focus(&self.focus);
         }
+        // Esc in a window whose message waits for the folder's question: not now.
+        if self.on_canvas()
+            && let Some(win) = self.scene.selected
+            && self.folder_not_now(win, window, cx)
+        {
+            return;
+        }
         // A dropped Esc (the request card's grace period) leaves the focus in the composer too.
         if self.model_key("escape", false, window, cx) {
             window.focus(&self.focus);
