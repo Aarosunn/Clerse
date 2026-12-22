@@ -113,7 +113,7 @@ impl Model {
             }
             // A canvas move is applied onto the layout as it is now: none has loaded yet (the
             // workspace just opened), so it stays where it is until one has.
-            if next.placements.is_some() && self.layout.is_none() {
+            if next.placements.is_some() && self.saved_layout().is_none() {
                 self.status = "the canvas is still loading".into();
                 return vec![];
             }
@@ -442,6 +442,27 @@ impl Model {
         }]
     }
 
+    /// The layout to save a change onto: `None` until `canvas.get` has answered since the
+    /// workspace was opened or the connection made. A `canvas.set` before that would put an older
+    /// layout over the stored one.
+    pub fn saved_layout(&self) -> Option<&CanvasLayout> {
+        self.layout.as_ref().filter(|_| !self.layout_old)
+    }
+
+    /// `canvas.get`'s answer. One that does not read is no empty canvas: nothing is saved over it.
+    pub(super) fn layout_answered(&mut self, value: Value) {
+        let layout = match value.is_null() {
+            true => Some(CanvasLayout::default()),
+            false => parse(value),
+        };
+        if layout.is_none() {
+            self.notice("the saved canvas could not be read: changes to it are not saved".into());
+        }
+        self.layout_came |= layout != self.layout;
+        self.layout_old = false;
+        self.layout = layout;
+    }
+
     /// Save the canvas layout (the caller debounces: after a move, not per frame). It shows at
     /// once. With `label` it is undoable: `u` puts back the placements and sections it changed,
     /// and only those ([`Placements`]). Nothing before the saved layout has loaded: a save then
@@ -454,10 +475,10 @@ impl Model {
         if label.is_some() && self.offline() {
             return vec![];
         }
-        let Some(before) = self.layout.replace(layout.clone()) else {
-            self.layout = None;
+        let Some(before) = self.saved_layout().cloned() else {
             return vec![];
         };
+        self.layout = Some(layout.clone());
         let placements = Placements::between(project_id, &before, &layout);
         let set = vec![Call::CanvasSet { project_id, layout }];
         match label {
@@ -527,7 +548,7 @@ impl Model {
         drawn: &[SectionLayout],
         new: &[SectionLayout],
     ) -> Option<(CanvasLayout, CanvasLayout)> {
-        let saved = self.layout.as_ref()?;
+        let saved = self.saved_layout()?;
         let unsaved: Vec<SectionLayout> = (drawn.iter())
             .filter(|d| new.iter().any(|n| n.root == d.root))
             .filter(|d| saved.sections.iter().all(|s| s.root != d.root))
@@ -697,7 +718,7 @@ impl Model {
     /// The `canvas.set` that takes canvas move `p` back (`back`) or does it again, onto the layout
     /// as it is now. None before the layout has loaded, or for another workspace's canvas.
     fn placements_step(&self, p: &Placements, back: bool) -> Vec<Call> {
-        match &self.layout {
+        match self.saved_layout() {
             Some(now) if self.project == Some(p.project_id) => vec![Call::CanvasSet {
                 project_id: p.project_id,
                 layout: p.applied(now, back),

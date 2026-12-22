@@ -46,7 +46,7 @@ impl Live {
     /// The first chat of a workspace whose "New chat" the user had arranged takes its box over,
     /// as on the page where both are one window. A chat with a stored place keeps it.
     fn hand_over_new_chat_box(&mut self) {
-        let (Some(project), Some(saved)) = (self.model.project, self.model.layout.as_ref()) else {
+        let (Some(project), Some(saved)) = (self.model.project, self.model.saved_layout()) else {
             return;
         };
         if !self.ui.new_chat_boxes.contains_key(&project) {
@@ -107,6 +107,12 @@ impl Workbench {
         for s in steps {
             self.apply_local(s, cx);
         }
+        // What is held was taken from another canvas than the stored one that is here now: let
+        // go of it there, it would go over the stored one.
+        if (self.live_mut()).is_some_and(|l| std::mem::take(&mut l.model.layout_came)) {
+            self.cancel_hold();
+            self.drop_carry(cx);
+        }
         self.place_new_view();
         self.place_arrived();
         self.return_refused_ask(cx);
@@ -126,6 +132,7 @@ impl Workbench {
             return;
         }
         l.look(self.in_front);
+        self.from_hub |= l.model.view == View::Menu;
         l.dirty = false;
         l.unfold_asked();
         l.hand_over_new_chat_box();

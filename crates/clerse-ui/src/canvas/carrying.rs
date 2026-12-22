@@ -735,7 +735,7 @@ impl Workbench {
     }
 
     /// The drag is over: the box fades, the windows are drawn at their places again.
-    fn drop_carry(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn drop_carry(&mut self, cx: &mut Context<Self>) {
         self.dim_pulled(false, cx);
         self.tabs_back();
         let now = self.now_ms();
