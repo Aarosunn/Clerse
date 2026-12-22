@@ -149,7 +149,7 @@ impl Workbench {
             .size_0()
         };
         let pop = fit::popouts(c, self.scene.map_ask());
-        let offline = self.live_ref().is_some_and(|l| !l.model.connected);
+        let offline = self.live_ref().is_some_and(|l| l.model.is_away());
         let frame = ui::frame((c.x, c.y, c.w, c.h), chrome::notches(c, pop))
             .frame_grid(
                 (
