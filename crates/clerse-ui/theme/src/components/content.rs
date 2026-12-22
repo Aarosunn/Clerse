@@ -254,77 +254,83 @@ impl RenderOnce for Prose {
     }
 }
 
+/// The most words, or groups of words that landed together, that fade at a time in one [`Fade`]:
+/// enough that it reads smooth, few enough that a paragraph stays a handful of runs.
+pub const FADE_PIECES: usize = 13;
+
 /// The newest text of a reply being revealed, fading in (ux.html `.cwin .prose .w`: each word
-/// fades in over 0.34 s as it lands): its last `len` bytes ramp from full opacity down to
-/// `newest` (0..1) at the very last one.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// fades in over 0.34 s as it lands): its last bytes in pieces of one opacity each.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Fade {
-    pub len: usize,
-    pub newest: f32,
+    /// (bytes, opacity), the newest last; the ones not used come first and are empty.
+    pieces: [(usize, f32); FADE_PIECES],
 }
 
-/// Steps of the fade ramp: enough that it reads smooth, few enough that a paragraph stays a
-/// handful of runs.
-const FADE_STEPS: usize = 12;
+impl Fade {
+    /// `pieces`: (bytes, opacity) up to the end of the text, the newest last. Of more than
+    /// [`FADE_PIECES`] the oldest show in full.
+    pub fn new(pieces: impl Iterator<Item = (usize, f32)>) -> Self {
+        let mut f = Fade::default();
+        for p in pieces {
+            f.pieces.rotate_left(1);
+            f.pieces[FADE_PIECES - 1] = p;
+        }
+        f
+    }
 
-/// `runs` over `whole` with the last `f.len` bytes split into up to [`FADE_STEPS`] pieces, each
-/// drawn at the ramp's opacity at its middle (text and its chip background alike).
+    /// What fades of a text that ends `bytes` before the one this is for; `None`: nothing.
+    pub fn before(mut self, bytes: usize) -> Option<Self> {
+        let mut after = bytes;
+        for p in self.pieces.iter_mut().rev() {
+            let cut = after.min(p.0);
+            p.0 -= cut;
+            after -= cut;
+        }
+        self.pieces().next().is_some().then_some(self)
+    }
+
+    /// (bytes, opacity) of what fades, the newest last.
+    pub fn pieces(&self) -> impl Iterator<Item = (usize, f32)> {
+        self.pieces.into_iter().filter(|p| p.0 > 0)
+    }
+}
+
+/// `runs` over `whole` with its end split into the pieces of `f`, each drawn at its opacity (text
+/// and its chip background alike).
 pub fn fade_runs(whole: &str, runs: Vec<TextRun>, f: Fade) -> Vec<TextRun> {
-    let end = whole.len();
-    let len = f.len.min(end);
-    if len == 0 || f.newest >= 1. {
-        return runs;
-    }
-    let mut start = end - len;
-    while !whole.is_char_boundary(start) {
-        start += 1;
-    }
-    // Cut points of the ramp's pieces, on char boundaries; piece k runs cuts[k]..cuts[k + 1].
-    let mut cuts: Vec<usize> = (0..=FADE_STEPS)
-        .map(|k| {
-            let mut c = start + (end - start) * k / FADE_STEPS;
-            while !whole.is_char_boundary(c) {
-                c += 1;
-            }
-            c
-        })
-        .collect();
-    cuts.dedup();
-    let pieces = cuts.len().saturating_sub(1);
-    // Opacity at distance d from the end: newest at the end, full at `len` back.
-    let alpha_at = |mid: f32| f.newest + (1. - f.newest) * ((end as f32 - mid) / len as f32);
-    let mut out = Vec::with_capacity(runs.len() + pieces);
+    let boundary = |mut c: usize| {
+        while !whole.is_char_boundary(c) {
+            c += 1;
+        }
+        c
+    };
+    // Where each piece ends, and its opacity. The oldest may have begun before this text.
+    let mut to_come: usize = f.pieces().map(|p| p.0).sum();
+    let start = boundary(whole.len().saturating_sub(to_come));
+    let mut ends = f.pieces().map(|(bytes, alpha)| {
+        to_come -= bytes;
+        (boundary(whole.len().saturating_sub(to_come)), alpha)
+    });
+    let mut piece = (start, 1.);
+    let mut out = Vec::with_capacity(runs.len() + FADE_PIECES);
     let mut pos = 0;
     for run in runs {
-        let (lo, hi) = (pos, pos + run.len);
-        pos = hi;
-        if hi <= start {
-            out.push(run);
-            continue;
-        }
-        let mut at = lo;
-        if at < start {
-            out.push(TextRun {
-                len: start - at,
-                ..run.clone()
-            });
-            at = start;
-        }
-        for k in 0..pieces {
-            let (a, b) = (cuts[k].max(at), cuts[k + 1].min(hi));
-            if a >= b {
-                continue;
+        let end = pos + run.len;
+        while pos < end {
+            while piece.0 <= pos {
+                piece = ends.next().unwrap_or((usize::MAX, 1.));
             }
-            let alpha = alpha_at((cuts[k] + cuts[k + 1]) as f32 / 2.).clamp(0., 1.);
-            let mut piece = TextRun {
-                len: b - a,
+            let to = piece.0.min(end);
+            let mut part = TextRun {
+                len: to - pos,
                 ..run.clone()
             };
-            piece.color.a *= alpha;
-            if let Some(bg) = piece.background_color.as_mut() {
-                bg.a *= alpha;
+            part.color.a *= piece.1;
+            if let Some(bg) = part.background_color.as_mut() {
+                bg.a *= piece.1;
             }
-            out.push(piece);
+            out.push(part);
+            pos = to;
         }
     }
     out
@@ -882,7 +888,7 @@ pub fn failed_retry(size: f32) -> Div {
 }
 
 /// The line above the first message that another account answers ("now on Codex"): thin and quiet,
-/// nothing to click.
+/// nothing to click. Words too long for the window go on below: how much was left out stands last.
 pub fn account_line(k: f32, words: impl Into<SharedString>) -> Div {
     let rule = || {
         div()
@@ -901,7 +907,9 @@ pub fn account_line(k: f32, words: impl Into<SharedString>) -> Div {
         .child(
             text(TYPE_LABEL * k, TEXT_HINT)
                 .min_w_0()
-                .truncate()
+                .whitespace_normal()
+                .text_center()
+                .debug_selector(|| "account-line-words".into())
                 .child(words.into()),
         )
         .child(rule())
@@ -1001,54 +1009,40 @@ mod tests {
         }
     }
 
-    /// The newest text fades: its runs keep their lengths in sum, the text before the ramp is
-    /// untouched, and opacity falls towards the end down to about `newest`.
+    /// The newest words fade, each as one: the runs keep their lengths in sum, and the text before
+    /// them is untouched.
     #[test]
-    fn the_fade_ramps_the_last_bytes_down_to_the_newest_opacity() {
-        let whole = "Done. I made a text file and opened it.";
-        let runs = vec![run(6), run(whole.len() - 6)];
-        let f = Fade {
-            len: 24,
-            newest: 0.,
-        };
-        let out = fade_runs(whole, runs, f);
-        assert_eq!(out.iter().map(|r| r.len).sum::<usize>(), whole.len());
-        assert_eq!(out[0].len, 6);
-        assert_eq!(out[0].color.a, 1., "before the ramp: full");
-        let alphas: Vec<f32> = out.iter().map(|r| r.color.a).collect();
-        for w in alphas.windows(2) {
-            assert!(w[1] <= w[0] + 1e-6, "falls towards the end: {alphas:?}");
-        }
-        let last = *alphas.last().unwrap();
-        assert!(
-            last < 0.1,
-            "the newest bytes are nearly transparent: {last}"
-        );
-        // Settled (newest at 1) or nothing to fade: the runs come back as they were.
-        let same = fade_runs(
-            whole,
-            vec![run(whole.len())],
-            Fade {
-                len: 24,
-                newest: 1.,
-            },
-        );
-        assert_eq!(same.len(), 1);
-        let same = fade_runs(whole, vec![run(whole.len())], Fade { len: 0, newest: 0. });
-        assert_eq!(same.len(), 1);
+    fn each_piece_of_the_fade_has_one_opacity() {
+        let whole = "Done. I made a text file.";
+        let runs = || vec![run(17), run(whole.len() - 17)];
+        let f = Fade::new([(5, 0.8), (5, 0.25)].into_iter());
+        // "text " goes on over the end of a run.
+        let out: Vec<_> = fade_runs(whole, runs(), f)
+            .iter()
+            .map(|r| (r.len, r.color.a))
+            .collect();
+        assert_eq!(out, [(15, 1.), (2, 0.8), (3, 0.8), (5, 0.25)]);
+        // Older words than this text has are in the block before it.
+        let f = Fade::new([(100, 0.8), (5, 0.25)].into_iter());
+        let out: Vec<_> = fade_runs(whole, vec![run(whole.len())], f)
+            .iter()
+            .map(|r| (r.len, r.color.a))
+            .collect();
+        assert_eq!(out, [(20, 0.8), (5, 0.25)]);
+        // The text before one of 7 bytes.
+        let before = Fade::new([(5, 0.8), (5, 0.25)].into_iter()).before(7);
+        let left: Vec<_> = before.unwrap().pieces().collect();
+        assert_eq!(left, [(3, 0.8)]);
+        assert_eq!(before.unwrap().before(3), None);
+        let none = fade_runs(whole, runs(), Fade::default());
+        assert_eq!(none.len(), 2, "nothing fades: the runs as they were");
     }
 
     #[test]
     fn the_fade_cuts_only_on_char_boundaries() {
-        let whole = "ééééééééééé";
-        let out = fade_runs(
-            whole,
-            vec![run(whole.len())],
-            Fade {
-                len: 7,
-                newest: 0.5,
-            },
-        );
+        let whole = "\u{e9}".repeat(11);
+        let f = Fade::new([(4, 0.7), (3, 0.5)].into_iter());
+        let out = fade_runs(&whole, vec![run(whole.len())], f);
         let mut at = 0;
         for r in &out {
             at += r.len;

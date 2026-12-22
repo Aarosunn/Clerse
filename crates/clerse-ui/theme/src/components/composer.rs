@@ -151,6 +151,15 @@ pub struct Composer {
     off: bool,
 }
 
+/// What the box says about the next message, above its text (page `.ccue`: 12 px, 1.4, wraps).
+pub fn composer_cue(words: impl Into<SharedString>) -> Div {
+    text(TYPE_META, TEXT_SECONDARY)
+        .line_height(gpui::relative(1.4))
+        .whitespace_normal()
+        .debug_selector(|| "composer-cache-cue".into())
+        .child(words.into())
+}
+
 impl Composer {
     /// Branch tab, text area, then mode tag, `+`, context meter, model picker, send.
     pub fn full(text_area: impl IntoElement, state: FullComposer) -> Self {
@@ -974,12 +983,7 @@ impl RenderOnce for Composer {
                     .child(probe(geo.boxed.clone()))
                     .children((!self.queue.is_empty()).then(|| queue_tray(self.queue, &on)))
                     .children((!self.chips.is_empty()).then(|| chip_row(self.chips, &on)))
-                    .children(self.cue.map(|cue| {
-                        text(TYPE_META, TEXT_SECONDARY)
-                            .line_height(gpui::relative(1.4))
-                            .debug_selector(|| "composer-cache-cue".into())
-                            .child(cue)
-                    }))
+                    .children(self.cue.map(composer_cue))
                     .child(
                         div()
                             // Not shrinkable: where the layout sums this box from estimates (a
