@@ -26,7 +26,11 @@ impl Render for ThreadWindow {
             1.
         };
         let staged = self.staged || self.stage.target() == STAGE_OPACITY;
-        let fade = motion::dur(if staged { motion::STAGE_FADE_MS } else { 0 });
+        let fade = if staged {
+            motion::STAGE_FADE.dur()
+        } else {
+            std::time::Duration::ZERO
+        };
         let rest = self.rest_opacity();
         self.stage.head_for(rest, now, fade, motion::ease_css);
         // A card's flash runs for as long as its class would; a branch's until it has faded.

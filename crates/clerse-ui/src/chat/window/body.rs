@@ -127,31 +127,28 @@ impl ThreadWindow {
     /// The composer moving: after `/clear`, after a chat's first send, after any send.
     fn glide(&self, el: gpui::Div, new_chat: bool) -> AnyElement {
         if self.clear_glide > 0 && new_chat {
-            clerse_theme::motion::animate_eased(
+            clerse_theme::motion::play(
                 el.relative(),
                 gpui::ElementId::Name(
                     format!("clear-glide-{}-{}", self.win.id, self.clear_glide).into(),
                 ),
-                clerse_theme::motion::dur(clerse_theme::motion::CLEAR_COMPOSER_MS),
-                clerse_theme::motion::ease_in_out,
+                clerse_theme::motion::CLEAR_COMPOSER,
                 |d, e| d.top(u(60. * (1. - e))).opacity(0.6 + 0.4 * e),
             )
         } else if self.first_send_glide > 0 {
-            clerse_theme::motion::animate_eased(
+            clerse_theme::motion::play(
                 el.relative(),
                 gpui::ElementId::Name(
                     format!("cglide-{}-{}", self.win.id, self.first_send_glide).into(),
                 ),
-                clerse_theme::motion::dur(clerse_theme::motion::COMPOSER_GLIDE_MS),
-                clerse_theme::motion::ease_lift,
+                clerse_theme::motion::COMPOSER_GLIDE,
                 |d, e| d.top(u(-120. * (1. - e))),
             )
         } else if self.send_recoil > 0 {
-            clerse_theme::motion::animate_eased(
+            clerse_theme::motion::play(
                 el.relative(),
                 gpui::ElementId::Name(format!("csent-{}-{}", self.win.id, self.send_recoil).into()),
-                clerse_theme::motion::dur(clerse_theme::motion::SEND_RECOIL_MS),
-                clerse_theme::motion::ease_lift,
+                clerse_theme::motion::SEND_RECOIL,
                 |d, t| d.top(u(clerse_theme::motion::SEND_RECOIL_DROP * (1. - t))),
             )
         } else {

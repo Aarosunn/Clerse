@@ -61,7 +61,7 @@ impl Workbench {
                 1.
             },
         );
-        let fade = motion::dur(motion::STAGE_FADE_MS);
+        let fade = motion::STAGE_FADE.dur();
         self.stage_fade.head_for(stage, now, fade, motion::ease_css);
         if self.stage_fade.running(now) {
             window.request_animation_frame();
