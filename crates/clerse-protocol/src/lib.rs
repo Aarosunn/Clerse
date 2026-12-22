@@ -609,10 +609,13 @@ mod tests {
         assert!(
             !empty.contains("effort")
                 && !empty.contains("resume_fallback")
+                && !empty.contains("replayed")
                 && !empty.contains("permission_mode")
         );
         let c: NodeContent = serde_json::from_str(r#"{"resume_fallback":true}"#).unwrap();
         assert!(c.resume_fallback);
+        let c: NodeContent = serde_json::from_str(r#"{"replayed":{"left_out":3}}"#).unwrap();
+        assert_eq!(c.replayed, Some(Replayed { left_out: 3 }));
     }
 
     #[test]
