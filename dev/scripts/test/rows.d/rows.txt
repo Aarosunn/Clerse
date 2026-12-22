@@ -102,8 +102,8 @@ M39	Failed turn row "Failed · API overloaded (529) · Retry".
 M40	Stop marks unfinished tools with a square "not run".
 M41	Progress card: ring, n/m, current step, "All done" or "Paused · picks up next turn", expands.
 M42	Pin to View hides the card while pinned (tab "progress n/m"); Dismiss leaves a "Progress · ..." line that brings it back.
-M43	Subagent strip on the top edge: "N agents · M running", eyes, step segments.
-M44	Strip opens a panel (280 px max, upward; downward when expanded) with tabs, model and effort, last 3 tool calls, "clear finished", Esc; camera pans and returns; read only.
+M43	Chip in the head of a chat or branch counts its own agents ("3 agents", "1 stuck", "2 done"); none without agents.
+M44	The chip opens the list of agents; a row opens the agent as a tab of a window beside the chat, with its facts and conversation, read only; Esc closes the list, x the window; the camera makes room and returns.
 M45	Left edge radial: Views (top) and btw history with count badges; 28 px zone, opens after 90 ms, closes 200 ms after leaving; hidden when folded, expanded or panel open; branches too.
 M46	No right radial and no branch handle.
 M47	btw panel: from + > btw, 300 px left of the chat (inside when expanded), up to 80% height, box 3 lines to 180 px; Enter asks, Esc closes; streamed answer; not added to chat.

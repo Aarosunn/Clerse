@@ -122,7 +122,7 @@ pub const DEV: &[&str] = &[
     // V12: its Views window held by the tab over the chat, the landing box first beside the chat.
     "canvas-tiles-views",
     // P5: a chat with agents, their list and window open (main.rs opens them on a live model);
-    // the same in full screen, its list inside the chat.
+    // the chat in full screen, where a click on its chip opens the list inside it.
     "canvas-agent-tabs",
     "canvas-agent-tabs-full",
     // C19u: canvas-1 whose chats show the description row: the main chat's empty and being
