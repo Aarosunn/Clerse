@@ -394,11 +394,23 @@ fn clear_schedule_staggers_messages_and_reduced_motion_drops_it_all() {
     assert_eq!((s.fade_ms, s.lines_ms, s.composer_ms), (260, 700, 600));
     assert_eq!(s.item_delays_ms[..2], [0, 18]);
     assert_eq!(s.item_delays_ms[8..], [144, 144], "stagger caps at 8 items");
-    assert_eq!(s.out_total_ms(), 700);
+    assert_eq!((s.out_total_ms(true), s.out_total_ms(false)), (700, 404));
 
     let r = ClearSchedule::new(5, true);
     assert_eq!((r.fade_ms, r.lines_ms, r.composer_ms), (0, 0, 0));
     assert!(r.item_delays_ms.iter().all(|&d| d == 0));
+    assert_eq!(r.out_total_ms(true), 0);
+}
+
+/// REF `P9-clear`: the label holds for 480 ms, is gone at 700, and the new one is in at 960.
+#[test]
+fn a_cut_branchs_label_goes_out_with_the_line_and_the_new_one_comes_in() {
+    assert_eq!(clear_label(0.), (false, 1.));
+    assert_eq!(clear_label(480.), (false, 1.));
+    let (new, o) = clear_label(590.);
+    assert!(!new && o > 0. && o < 1., "{o}");
+    assert_eq!(clear_label(700.), (true, 0.));
+    assert_eq!(clear_label(960.), (true, 1.));
 }
 
 #[test]
