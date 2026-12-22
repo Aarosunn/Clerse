@@ -82,7 +82,7 @@ fn a_new_branch_joins_the_section_and_the_camera_fits_it(cx: &mut TestAppContext
             options: Default::default(),
         };
         l.model
-            .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
+            .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));
         l.dirty = true;
     });
     cx.update(|w, _| w.refresh());

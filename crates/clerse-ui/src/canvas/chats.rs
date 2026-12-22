@@ -18,17 +18,7 @@ impl Workbench {
         let Some(l) = self.live_ref() else {
             return win;
         };
-        let mut n = win as NodeId;
-        while let Some(p) = l
-            .model
-            .nodes
-            .iter()
-            .find(|x| x.id == n)
-            .and_then(|x| x.parent_id)
-        {
-            n = p;
-        }
-        n as WinId
+        crate::btw::root_of(&l.model.nodes, win as NodeId) as WinId
     }
 
     /// The x / bin of thread window `id` (its head node).
@@ -36,10 +26,7 @@ impl Workbench {
         self.with_live(window, cx, |l| {
             let m = &mut l.model;
             let node = id as NodeId;
-            let is_chat = m
-                .nodes
-                .iter()
-                .any(|n| n.id == node && n.parent_id.is_none());
+            let is_chat = m.nodes.iter().any(|n| n.id == node && n.is_chat());
             let calls = if is_chat {
                 // The selection moves to the chat before it, so something stays selected.
                 if m.selected.map(|n| crate::btw::root_of(&m.nodes, n)) == Some(node)
@@ -109,7 +96,7 @@ impl Workbench {
         // A folded section hides its windows.
         let root = tiled.or_else(|| {
             let l = self.live_ref()?;
-            Some(crate::viewer::root(&l.model, l.model.selected?))
+            Some(crate::btw::root_of(&l.model.nodes, l.model.selected?))
         });
         if let Some(root) = root {
             self.start_chat_rename(root, FieldAt::Crumb, window, cx);

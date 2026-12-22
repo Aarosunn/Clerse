@@ -173,6 +173,7 @@ fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) 
     assert_eq!(sent(&wb, cx), vec![made.clone()]);
     let mut head = node(5, None, Role::User);
     head.status = clerse_protocol::NodeStatus::Draft;
+    head.content.branch_head = true;
     head.content.branch_of = Some(1);
     let calls = wb.update(cx, |t, _| {
         let m = &mut t.live_mut().unwrap().model;
@@ -512,7 +513,7 @@ fn an_edited_first_message_keeps_the_chats_title_in_the_switcher_and_crumb(
                 options: Default::default(),
             };
             l.model
-                .on_response(&made, Ok(json!(node(5, Some(4), Role::User))));
+                .on_response(&made, Ok(json!(heads_branch(node(5, Some(4), Role::User)))));
             l.model.select(Some(5));
             l.dirty = true;
         })

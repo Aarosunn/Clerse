@@ -1326,7 +1326,7 @@ fn canvas_branches() -> Scene {
         y: 0.,
         created_at: NOW - 4 * 60_000,
     };
-    let nodes = vec![
+    let mut nodes = vec![
         node(
             1,
             None,
@@ -1373,6 +1373,9 @@ fn canvas_branches() -> Scene {
         node(9, Some(6), Role::User, "And WebFetch?"),
         node(10, Some(9), Role::Assistant, "45 s, like a slow page."),
     ];
+    for n in nodes.iter_mut().filter(|n| [5, 7, 9].contains(&n.id)) {
+        n.content.branch_head = true;
+    }
     let mut m = crate::state::Model::new("/w");
     m.on_connected();
     let project = Project {
@@ -1390,8 +1393,6 @@ fn canvas_branches() -> Scene {
     let ui = crate::derive::UiState {
         new_chat_size: Some((400., 260.)),
         zoom_percent: 100,
-        // 7 and 9 continue their parent's thread unless they are fork heads (`b`).
-        fork_heads: [7, 9].into(),
         ..Default::default()
     };
     crate::derive::derive(&m, &ui, NOW).scene

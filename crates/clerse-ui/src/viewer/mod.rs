@@ -15,6 +15,7 @@ pub use note::{
     NOTE_NAME_MAX, NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_text_call,
 };
 
+use crate::btw::root_of;
 use crate::canvas::scene::{Body, CodeLang, Rect, Want, WinId, WinKind};
 use crate::canvas::section::Drawn;
 use crate::canvas::views_window;
@@ -431,14 +432,6 @@ fn cut(s: &str, max: usize) -> String {
     s.chars().filter(|c| !c.is_control()).take(max).collect()
 }
 
-/// The chat (root node) of node `id`.
-pub fn root(model: &Model, mut id: NodeId) -> NodeId {
-    while let Some(p) = model.index_of(id).and_then(|i| model.nodes[i].parent_id) {
-        id = p;
-    }
-    id
-}
-
 /// The View showing tool `t` of node `node`, if one does: made from it, or from another edit of
 /// the same diff.
 pub fn find_tool(model: &Model, node: NodeId, t: usize) -> Option<ViewId> {
@@ -677,7 +670,7 @@ pub fn progress_body(model: &Model, v: &View) -> Body {
     let tip = v
         .node_id
         .filter(|_| v.item.kind == ViewKind::Progress)
-        .and_then(|n| model.chat_newest(root(model, n)));
+        .and_then(|n| model.chat_newest(root_of(&model.nodes, n)));
     Body::Progress {
         plan: tip
             .and_then(|t| model.plan_at(t))
@@ -708,20 +701,21 @@ pub fn progress_title(model: &Model, v: &View) -> String {
 /// Whether an open or minimised progress card belongs to `node`'s chat: while one does, the
 /// chat's plan card steps aside (artifact `planPinned`).
 pub fn plan_pinned(model: &Model, node: NodeId) -> bool {
-    let chat = root(model, node);
+    let chat = root_of(&model.nodes, node);
     model.views.iter().any(|v| {
         matches!(v.state, ViewState::Open | ViewState::Minimised)
             && v.item.kind == ViewKind::Progress
-            && v.node_id.is_some_and(|n| root(model, n) == chat)
+            && v.node_id.is_some_and(|n| root_of(&model.nodes, n) == chat)
     })
 }
 
 /// The chat's ONE progress card: shown again when a View holds it, else a new View made at
 /// `node`. The View is known at once only when it exists.
 pub fn open_progress(model: &Model, node: NodeId) -> (Vec<Call>, Option<ViewId>) {
-    let chat = root(model, node);
+    let chat = root_of(&model.nodes, node);
     let has = model.views.iter().find(|v| {
-        v.item.kind == ViewKind::Progress && v.node_id.is_some_and(|n| root(model, n) == chat)
+        v.item.kind == ViewKind::Progress
+            && v.node_id.is_some_and(|n| root_of(&model.nodes, n) == chat)
     });
     if let Some(v) = has {
         let calls = match v.state {

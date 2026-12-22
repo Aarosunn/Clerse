@@ -154,7 +154,7 @@ impl Workbench {
                 let branch = l
                     .model
                     .index_of(win as i64)
-                    .is_some_and(|i| l.model.nodes[i].parent_id.is_some());
+                    .is_some_and(|i| !l.model.nodes[i].is_chat());
                 (
                     viewer::collection(&l.model, &l.win_of_node, &l.sections, win),
                     branch,

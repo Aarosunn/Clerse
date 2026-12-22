@@ -243,7 +243,6 @@ fn a_branch_with_a_running_turn_under_any_attempt_is_not_closed() {
         deep,
     ]);
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
-    m.fork_heads.insert(3);
     assert!(m.delete_branch(3).is_empty());
     assert_eq!(m.status, BRANCH_STILL_RUNNING);
     assert!(m.undo().is_empty(), "nothing to undo");
@@ -428,33 +427,72 @@ fn the_hub_loads_the_inbox_and_a_resolved_request_leaves_it() {
     assert_eq!(m.mode, Mode::Normal);
 }
 
-/// review-p4: btw -> branch at the chat's newest reply makes the reply's only child; it must
-/// still draw as a branch window (a fork head), and the chat's next turn as the main line.
+/// A branch made at the chat's newest reply is that reply's only child: it is a window of its own
+/// all the same, and the chat's next turn is the main line.
 #[test]
-fn a_btw_branch_is_a_window_head_even_as_an_only_child() {
+fn a_branch_is_a_window_even_as_an_only_child() {
     let mut m = model();
     m.upsert(node(5, Some(4), Role::Assistant));
-    m.upsert(node(6, Some(5), Role::User)); // the btw's branch: 5's only child
+    m.upsert(heads_branch(node(6, Some(5), Role::User)));
     m.upsert(node(7, Some(6), Role::Assistant));
-    let mut a = aside(9, Some(5), NodeStatus::Done);
-    a.branch_node_id = Some(6);
-    m.asides = vec![a];
-    assert!(m.window_heads().contains(&6));
-    let heads: Vec<_> = crate::derive::threads(&m.nodes, &m.window_heads())
+    let heads: Vec<_> = crate::derive::threads(&m.nodes)
         .iter()
         .map(|t| t.head)
         .collect();
     assert!(heads.contains(&6), "{heads:?}");
     // The next prompt from reply 5 is the main line, not a branch.
     m.upsert(node(8, Some(5), Role::User));
-    let threads = crate::derive::threads(&m.nodes, &m.window_heads());
+    let threads = crate::derive::threads(&m.nodes);
     let has = |t: &crate::derive::Thread, id| t.nodes.iter().any(|&i| m.nodes[i].id == id);
     let main = threads.iter().find(|t| has(t, 5)).unwrap();
     assert!(has(main, 8) && !has(main, 6));
 }
 
-/// Probe 2026-12-11 (b): an unsent draft child (an old `branch.create` whose fork-head mark was
-/// lost) must not be the chat's next message. A message sent after it continues the main chat,
+/// A branch made at a chat's first message has no parent, like the chat: it is a branch of it in
+/// everything that asks, and so is a retry of its first message. `/clear` makes it a chat.
+#[test]
+fn a_branch_at_the_first_message_is_no_second_chat() {
+    let mut m = model();
+    let mut head = heads_branch(node(5, None, Role::User));
+    head.content.branch_of = Some(1);
+    head.content.replaced = true;
+    let mut retry = node(7, None, Role::User);
+    retry.content.resend_of = Some(5);
+    for n in [
+        head.clone(),
+        node(6, Some(5), Role::Assistant),
+        retry,
+        node(8, Some(7), Role::Assistant),
+    ] {
+        m.upsert(n);
+    }
+    let roots = |m: &Model| m.chat_roots().iter().map(|n| n.id).collect::<Vec<_>>();
+    assert_eq!((roots(&m), m.open_root_chat_count()), (vec![1], 1));
+    assert_eq!([6, 7, 8].map(|n| m.root_of(n)), [Some(1); 3]);
+    assert_eq!(m.chat_newest(1), Some(8));
+    let threads = crate::derive::threads(&m.nodes);
+    let of: Vec<_> = threads.iter().map(|t| (t.head, t.from)).collect();
+    assert!(
+        of.contains(&(1, None)) && of.contains(&(5, Some(1))),
+        "{of:?}"
+    );
+
+    let mut detached = head.clone();
+    detached.content.detached_from_clear = true;
+    m.upsert(detached);
+    assert_eq!(roots(&m), [1, 5]);
+    assert_eq!(m.root_of(8), Some(5));
+    m.upsert(head);
+
+    // Deleted (each attempt is named), it leaves the selection on the message it stood beside.
+    m.select(Some(8));
+    m.apply(Event::NodeDeleted { node_id: 5 });
+    m.apply(Event::NodeDeleted { node_id: 7 });
+    assert_eq!(m.selected, Some(1));
+    assert!(m.nodes.iter().all(|n| n.id < 5));
+}
+
+/// Probe 2026-12-11 (b): an unsent draft child that is no branch must not be the chat's next message. A message sent after it continues the main chat,
 /// and the draft still draws, as a window of its own.
 #[test]
 fn an_unsent_draft_does_not_take_the_main_chats_next_slot() {
@@ -468,7 +506,7 @@ fn an_unsent_draft_does_not_take_the_main_chats_next_slot() {
         draft(3, 2),
     ];
     let chain = |nodes: &[Node], head: NodeId| -> Vec<NodeId> {
-        let threads = crate::derive::threads(nodes, &BTreeSet::new());
+        let threads = crate::derive::threads(nodes);
         let t = threads.iter().find(|t| t.head == head).expect("thread");
         t.nodes.iter().map(|&i| nodes[i].id).collect()
     };

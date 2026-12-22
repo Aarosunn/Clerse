@@ -30,7 +30,7 @@ impl Live {
             return;
         }
         let Some(root) = (self.model.nodes.iter())
-            .find(|n| n.parent_id.is_none() && !n.content.off_canvas)
+            .find(|n| n.is_chat() && !n.content.off_canvas)
             .map(|n| n.id)
         else {
             return;
@@ -99,8 +99,6 @@ impl Workbench {
         l.dirty = false;
         l.hand_over_new_chat_box();
         let t = std::time::Instant::now();
-        // Fork heads live in the Model (persisted per project); UiState gets a copy per derive.
-        l.ui.fork_heads = l.model.window_heads();
         l.ui.reply_editing = (self.msg_edit.as_ref())
             .filter(|e| e.mode() == clerse_theme::components::EditMode::ReplyEdit)
             .map(|e| e.node());

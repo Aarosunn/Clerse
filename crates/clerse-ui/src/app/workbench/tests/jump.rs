@@ -46,11 +46,10 @@ fn open_branch(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCo
         r2,
         said(3, Some(2), Role::User, "Deny when the timer fires"),
         r4,
-        said(5, Some(2), Role::User, "Try a table keyed by tool"),
+        heads_branch(said(5, Some(2), Role::User, "Try a table keyed by tool")),
         r6,
     ];
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
-    m.fork_heads.insert(5);
     m.on_response(
         &Call::CanvasGet { project_id: 1 },
         Ok(json!(CanvasLayout::default())),
