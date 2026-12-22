@@ -18,6 +18,7 @@ mod accounts;
 mod agents;
 mod allow_rules;
 mod attempts;
+mod backup;
 mod clear;
 mod collections;
 mod cost;
@@ -110,12 +111,15 @@ impl Store {
         // A refused file keeps its bytes: closing it must not write a leftover `-wal` into it.
         conn.set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
         refuse_foreign(&conn, path)?;
-        refuse_newer(&conn, migrations.len())?;
+        let version = refuse_newer(&conn, migrations.len())?;
         conn.set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         // WAL lets a second reader (sqlite3 CLI while debugging) look while the daemon writes.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?; // safe with WAL
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        if (1..migrations.len()).contains(&version) {
+            backup::before_migration(&conn, path, version)?;
+        }
         migrate(&conn, migrations)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         Ok(Store {
@@ -1342,11 +1346,13 @@ fn schema_version(conn: &Connection) -> DbResult<i64> {
 }
 
 /// Refuse, untouched, a database that has run migrations this build does not have: its queries
-/// could fail on the newer schema or write rows the newer version misreads.
-fn refuse_newer(conn: &Connection, known: usize) -> DbResult<()> {
+/// could fail on the newer schema or write rows the newer version misreads. Else its version.
+fn refuse_newer(conn: &Connection, known: usize) -> DbResult<usize> {
     let version = schema_version(conn)?;
-    if usize::try_from(version).is_ok_and(|v| v <= known) {
-        return Ok(());
+    if let Ok(v) = usize::try_from(version)
+        && v <= known
+    {
+        return Ok(v);
     }
     Err(rusqlite::Error::SqliteFailure(
         rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA),

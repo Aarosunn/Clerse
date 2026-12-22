@@ -264,6 +264,7 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - The database is `canvas.db` in the data dir, with one migration (`migrations/0001_v0.2.0.sql`) instead of the 28 of v0.1.0. v0.1.0's `clerse.db` is neither opened nor deleted: a v0.1.0 daemon still finds its data.
 - The file is marked (`application_id` = "Clrs"). A database that has tables but not the mark (someone pointed the daemon at a v0.1.0 file, or at another program's) is refused with a message and left as it is.
 - **Newer data is refused.** A `user_version` above the migrations this build has (or a negative one) stops the daemon before anything is written, also not the leftover `-wal` (`refuse_newer`, `data/store.rs`). The daemon listens only once its data is open, so the app never connects to one about to refuse; it reads the reason from the last line of `<data dir>/daemon.log` and shows it.
+- **A migration copies the database first** (`data/store/backup.rs`): SQLite's online backup to `canvas.db.v<n>.bak` beside it, `n` the schema it holds. No copy, no migration. A copy is never replaced (the next is `.v<n>.2.bak`), and one equal to the last is not kept, so retrying a migration that fails does not fill the disk. Clerse never deletes a copy.
 
 ## ADR 0028: A section is two split trees with own widths; many Views windows, stacks, no fold
 
