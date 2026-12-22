@@ -696,7 +696,7 @@ pub(super) fn parts_page() -> impl IntoElement {
                 current,
             })
             .to_vec(),
-            1,
+            Some(1),
         )))
         .child(at((40., 1000., 480., 16.)).child(caption("composer of a window nobody types in")))
         .child(at((40., 1026., 480., 130.)).child(

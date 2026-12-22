@@ -394,6 +394,50 @@ fn a_double_click_on_a_hub_row_does_nothing_to_the_canvas_it_opens(cx: &mut Test
     assert_ne!(laid(&wb, cx, 0), arranged);
 }
 
+/// The section's title, edges and gutters are the chat's: a press on one selects it, and leaves
+/// a selected branch of the same chat alone. The camera stays.
+#[gpui::test]
+fn a_press_on_a_section_selects_its_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    for n in [node(3, Some(1), Role::User), node(4, None, Role::User)] {
+        incoming(
+            &wb,
+            cx,
+            Incoming::msg(ServerMsg::event(Event::NodeCreated { node: n })),
+        );
+    }
+    let select = |cx: &mut VisualTestContext, n| {
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.select(Some(n));
+            l.dirty = true;
+        });
+        draw(cx);
+        wb.update(cx, |t, _| {
+            t.glide = None;
+            t.section_fit = None;
+            t.camera.zoom = 0.4;
+            t.camera.pan = point(0., 0.);
+        });
+        draw(cx);
+    };
+    let selected = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.scene.selected);
+    // Chat 1's own gutter: chat 4 has none. The title of a section is by its chat's id.
+    select(cx, 4);
+    assert_eq!(selected(cx), Some(4));
+    let at = bounds(cx, "gutter-0").center();
+    click(cx, at);
+    draw(cx);
+    assert_eq!(selected(cx), Some(1), "the gutter's chat");
+    let pan = wb.read_with(cx, |t, _| t.target_camera().pan);
+    assert_eq!(pan, point(0., 0.), "the camera stays");
+    select(cx, 3);
+    let at = bounds(cx, "gutter-0").center();
+    click(cx, at);
+    draw(cx);
+    assert_eq!(selected(cx), Some(3), "its branch keeps the selection");
+}
+
 /// A section held while the stored canvas comes in is let go: what was held stood on another one.
 #[gpui::test]
 fn a_drag_begun_before_the_stored_canvas_came_is_not_saved_over_it(cx: &mut TestAppContext) {

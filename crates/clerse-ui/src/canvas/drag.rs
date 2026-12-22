@@ -301,6 +301,7 @@ impl Workbench {
             return;
         };
         self.motion.finish();
+        self.select_pressed(s.layout.root, cx);
         let double = e.click_count == 2;
         let grip = match hit {
             SectionHit::Title if double => {
@@ -320,6 +321,23 @@ impl Workbench {
         self.hold_section(s, grip, e.position);
         self.held();
         cx.notify();
+    }
+
+    /// A press on anything of chat `root`'s section selects the chat, unless it or one of its
+    /// branches is selected (page: `select`, on `[data-ch]`).
+    fn select_pressed(&mut self, root: NodeId, cx: &mut Context<Self>) {
+        let now = self.live_ref().and_then(|l| l.selected_section());
+        if root == crate::derive::NO_CHAT || now == Some(root) {
+            return;
+        }
+        self.click_window(root as WinId, None, cx);
+        // A chat without a message has none for the click to go to.
+        if let Some(l) = self.live_mut()
+            && l.selected_section() != Some(root)
+        {
+            l.model.select(Some(root));
+            l.dirty = true;
+        }
     }
 
     /// Section `s` back at its first layout where it stands, in one undo step.

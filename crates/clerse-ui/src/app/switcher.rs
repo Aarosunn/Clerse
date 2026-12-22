@@ -96,10 +96,10 @@ fn state_word(state: ui::SectionState) -> &'static str {
 }
 
 /// The open list: a clay panel hanging at `y` from the canvas's top edge, centred on the
-/// canvas (`x`, `w`: its left edge and width).
+/// canvas (`x`, `w`: its left edge and width). `cursor`: the row the keys are on, once they moved.
 pub fn list(
     rows: &[Row],
-    cursor: usize,
+    cursor: Option<usize>,
     (x, y, w): (f32, f32, f32),
     on_pick: OnPick,
     on_dismiss: OnDismiss,
