@@ -67,10 +67,12 @@ fn edits() -> Vec<(&'static str, serde_json::Value)> {
 
 /// The tool uses the sent calls open as Views.
 fn opened(calls: &[Call]) -> Vec<Option<&str>> {
-    let tool = |c| match c {
-        Call::ViewCreate { item, .. } => item.tool_use_id.as_deref(),
-        _ => None,
-    };
+    fn tool(c: &Call) -> Option<&str> {
+        match c {
+            Call::ViewCreate { item, .. } => item.tool_use_id.as_deref(),
+            _ => None,
+        }
+    }
     calls.iter().map(tool).collect()
 }
 
