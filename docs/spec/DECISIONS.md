@@ -28,7 +28,7 @@ Findings: cost grows with element count (gpui rebuilds the tree each frame). Hea
 The socket is the whole API, `permission.respond` included. Any process of the same user, the agent's own Bash tool too, can connect, answer its own prompts, cancel turns, spend quota or set `global/claude_bin` (open in `docs/status/UNSETTLED.md`). Accepted for v0 (single user, local machine). Mitigations: socket 0600 in a 0700 directory, DB files 0600, data dir 0700; the child `claude` env drops every `CLERSE_*` variable and the provider credentials; "allow always" is never remembered for AskUserQuestion or other user-interaction requests. Obscurity-grade against a hostile agent: it can still find the socket by path. Not built: check `SO_PEERCRED` and refuse peers that descend from the running `claude` pid (walk `/proc/<pid>/stat`; each turn has its own process group).
 
 ## ADR 0004: UI rebuild from the design handoff
-2026-11-27 · accepted (B1 pending owner review)
+2026-11-27 · accepted. B1's mode `manual` is replaced by ADR 0023.
 
 The handoff (`design/HANDOFF.md`, removed 2026-12-08; its rules are in the `clerse-theme` crate doc) replaced the old SPEC visuals; behaviour comes from SPEC and the daemon.
 - D1 (headless screenshots: sway + grim), D2 (`PROGRESS.md` location) and D4 (replay is a fake daemon on a socket, `dev/clerse-tape`, so the UI still reaches data only through the protocol) are settled tooling.
@@ -37,7 +37,7 @@ The handoff (`design/HANDOFF.md`, removed 2026-12-08; its rules are in the `cler
 - D6 Other UI-only state stays in memory. (Until 2026-12-22 the UI also kept a list of the nodes that head a branch, `ui.fork_heads`; the node says it now: ADR 0024.)
 - D7 Open keys: replaced by SPEC §7 "Keys". D8 "Deny and tell Claude why" is `deny` + `message`, not `defer` (`N` in the Waiting list). D9 Model picker edited `global/model`: replaced by ADR 0006 section 1.
 
-**B1 (2026-11-27, safety; owner review pending).** The daemon always passes an explicit `--permission-mode` (`manual` for Ask; ADR 0013 adds the rest). Why: the real-claude smoke run wrote a file with no permission card. The owner's `~/.claude/settings.json` has `permissions.defaultMode: "auto"`, the spawned `claude` inherited it, and the request never reached the bridge (fake-claude tests cannot see this). Not covered: tools matched by the user's own `permissions.allow` rules are still allowed without asking (approvals the user gave). A two-line change in a hands-on area (driver, safety), so it still needs the owner's review (`UNSETTLED.md`).
+**B1 (2026-11-27, safety; settled by ADR 0023: the mode is still always passed, now `auto` or `bypassPermissions`).** The daemon always passes an explicit `--permission-mode` (`manual` for Ask; ADR 0013 adds the rest). Why: the real-claude smoke run wrote a file with no permission card. The owner's `~/.claude/settings.json` has `permissions.defaultMode: "auto"`, the spawned `claude` inherited it, and the request never reached the bridge (fake-claude tests cannot see this). Not covered: tools matched by the user's own `permissions.allow` rules are still allowed without asking (approvals the user gave).
 
 **UI layers** in `clerse-ui`, dependencies running views -> scene -> model: (1) **model** (`state/`): pure, no gpui; `Model::key` and `on_response` return `Vec<Call>`; owns keymap, permission queue, reconnect. (2) **scene** (`canvas/scene.rs`, `derive/`, `canvas/layout.rs`, `app/route.rs`): pure; what one screen shows. (3) **views** (`app/`, `chat/`, `canvas/paint.rs`, `hub/`): gpui; draw a scene, turn input into `Model::key` / `Call`s, no protocol knowledge.
 
@@ -55,13 +55,13 @@ Addendum 2026-11-29: the "waiting" highlight is a solid `tokens::WAITING` frame 
 `turn.resend {node_id, prompt?}` always makes a new sibling turn: a new user node under the same parent (a new root for a root) with `content.resend_of = node_id`, then its reply. A sent node, its reply and tool calls are never changed or deleted (a failed turn may have run tools; branches share the directory). It always forks (ADR 0009): it resumes the parent assistant's session with `--fork-session`, never the failed attempt's; a parent in `error` falls back to replaying the chain as text; a root starts fresh. A `--resume` turn that fails with "No conversation found" before any output reruns once without `--resume`, history as text (`content.resume_fallback`). Rejected: rewriting the old turn in place.
 
 ## ADR 0006: Per-turn model and effort, context usage, per-turn permission mode
-2026-11-30 · accepted. Amended ADR 0004 D9 and B1.
+2026-11-30 · accepted. Amended ADR 0004 D9 and B1. The closed list of efforts is replaced by ADR 0025 (any one safe word: each CLI has its own levels).
 
 **Section 1: model and effort.** `turn.send` takes optional `model` and `effort`. Model: the turn's, else `global/model`, else the CLI default; effort: the turn's, else no `--effort`. `effort` is a closed enum (`low medium high xhigh max`); `model` goes through `check_model` (1-100 characters, no whitespace or control characters, not starting with `-`), also on `settings.set global/model` and the stored setting at turn start. The choice is stored on the sent user node (`content.model`, `content.effort`); clients read it from the nearest ancestor user node and resend it, so forks inherit; `turn.resend` reuses the original's. Unverified: `--model` switching the model on `--resume --fork-session`; `--effort` on resume.
 
 **Section 2: context usage.** After a successful `result` the daemon sends `get_context_usage` with `detail: "summary"` (the default `full` makes token-count API calls every turn end) to the turn's own process and keeps it open up to 3 s. The answer is stored per assistant node (`settings` scope `node:<id>`, key `context_usage`) and never goes stale, since a finished node's context never changes. No answer: `context.usage` is `null`. Amended by ADR 0033: also after a Stop or an error, and asked again when a client looks. Recorded: `-p` answers after `result` (`context_usage.json`; not settled: that it used `summary`).
 
-**Section 3: per-turn permission mode.** Replaced by ADR 0013. Findings that still matter (`plan.ndjson`): in plan mode the CLI wrote `~/.claude/plans/plan-<name>.md` with no `can_use_tool`, so that write skips the bridge (open in `UNSETTLED.md`; SPEC §11); `ToolSearch select:ExitPlanMode` found nothing, so an `ExitPlanMode` card never arrives in `-p` (Plan is gone since: ADR 0023). The daemon never sends `updatedPermissions` or `set_permission_mode`.
+**Section 3: per-turn permission mode.** Replaced by ADR 0013. Findings that still matter (`plan.ndjson`): in plan mode the CLI wrote `~/.claude/plans/plan-<name>.md` with no `can_use_tool`, so that write skips the bridge; `ToolSearch select:ExitPlanMode` found nothing, so an `ExitPlanMode` card never arrives in `-p` (Plan is gone since: ADR 0023). The daemon never sends `updatedPermissions` or `set_permission_mode`.
 
 ## ADR 0007: Side questions (btw) run without the permission bridge
 2026-11-30 · proposed, needs owner sign-off (relaxes SPEC §4.4 and ADR 0001 #5)
@@ -102,7 +102,7 @@ A turn continuing from the node a live process just produced writes the next use
 - Risks: a live process holds memory and tool subprocesses until evicted; a model or effort change costs a spawn and a cache miss.
 
 ## ADR 0010: The driver passes an explicit `--tools` allowlist
-2026-11-30 · accepted. Spec: SPEC §7 (Plan and subagents).
+2026-11-30 · accepted. Spec: SPEC §7 (Plan, agents, background commands).
 
 `claude -p` has no plan tool by default; `--tools ...,TaskCreate,TaskUpdate,TaskList` adds them (verified 2.1.332; `CLAUDE_CODE_ENABLE_TASKS` does nothing, `TodoWrite` is gone). `--tools` is an allowlist (unnamed built-ins do not exist). It never approves anything: every approval still goes through the bridge, and the user's own deny rules still win.
 - **The list** is the `TOOLS` constant in `drivers/claude/command.rs`: `Task, Bash, Read, Edit, Write, Glob, Grep, NotebookEdit, WebSearch, WebFetch, Skill, ToolSearch, Monitor, TaskStop, TaskCreate, TaskUpdate, TaskList, AskUserQuestion`. `ToolSearch` must stay (the Task tools load through it). `WebFetch` is kept though 2.1.333 did not expose it. `AskUserQuestion` is asked every time, never "allow always"; a btw refuses it. Task tools never ask.
@@ -113,12 +113,12 @@ A turn continuing from the node a live process just produced writes the next use
 - **Plans are per branch**, built from `TaskCreate`/`TaskUpdate` tool uses (subagent events skipped) once the result says it worked (table `plans`; a node's plan is its nearest ancestor-or-self row). A btw's `TaskUpdate` applies only its status, at the plan at the chat's tip, and the next turn gets a one-time `note`; creates, deletes and renames are logged, not mirrored (open in `UNSETTLED.md`).
 
 ## ADR 0011: Views are stored in the daemon's database
-2026-11-30 · accepted. Storage shape replaced by ADR 0017.
+2026-11-30 · accepted. Storage shape replaced by ADR 0017. Which chat a View is linked to: ADR 0030.
 
 Views live in SQLite beside the DAG, not in a UI file: the UI can restart or be absent, and a UI file would split the source of truth. Delete is soft. A diff or output points at its tool call; notes and images are stored as data (images inline, so many large ones make `view.list` big). Window geometry is canvas layout (ADR 0018). Clients create every View (`view.create`); the daemon does not create Views from a turn. Linked View -> context: attachments the daemon adds carry `view_id`; a View's current rendering is compared with the newest tagged attachments on the new message's ancestor chain, so a fork from before a send gets it again. The logged `view_updated` event omits image `data`. Extends SPEC §4.2.
 
 ## ADR 0012: Always-allowed tools persist; a timeout can deny and stop
-2026-12-08 · accepted (coordinator decision H7b). Replaced ADR 0001 #8.
+2026-12-08 · accepted (coordinator decision H7b). Replaced ADR 0001 #8. A rule now also names its CLI (ADR 0025), and what one covers on Codex is in ADR 0029.
 
 - `permission.respond` with `allow_always` writes an `AllowRule {id, project_id, tool, created_at}`; the bridge reads the table per request, so rules survive restarts. **Skips:** never for a question, never for a request the CLI flags as needing the user.
 - `allow_rule.list`, `.delete` (soft), `.restore` (by id, so Hub undo/redo stay valid).
@@ -131,7 +131,7 @@ Views live in SQLite beside the DAG, not in a UI file: the UI can restart or be 
 **1. Four closed modes** (`PermissionMode`; any other string, e.g. `bypassPermissions`, `acceptEdits`, `dontAsk`, `manual`, fails to parse; no client string reaches `--permission-mode`):
 - `ask` (default) -> `manual`: every tool the user's own allow rules do not cover goes through the bridge.
 - `auto` -> `auto`: the CLI's classifier approves safe actions; unsafe ones still ask through the bridge (`mode_auto.ndjson`).
-- `plan` -> `plan`: read-only planning; recorded, the CLI still writes its plan file under `~/.claude/plans/` unasked (SPEC §11). "Allow always" rules do not apply in a plan turn.
+- `plan` -> `plan`: read-only planning; recorded, the CLI still writes its plan file under `~/.claude/plans/` unasked. "Allow always" rules do not apply in a plan turn.
 - `bypass` -> `bypassPermissions`: the CLI skips prompts.
 
 **2. Window ownership.** The chat or branch window owns its mode, default `ask` (not the HTML artifact's `auto`), stored in `settings` scope `window:<head>` key `permission_mode` (head = the window's head node; no migration). `chat.set_mode {node_id, mode}` (emits `chat_mode_updated`) and `chat.get_mode` (`ask` if never set). `settings.set` refuses any `window:*` scope and the `permission_mode` key; no global setting or env var is ever read for the mode. A mode change evicts the window's idle process (the ADR 0009 pool key includes the mode). `TurnOptions.permission_mode` on `turn.send` is legacy: `ask` and `plan` only, `auto`/`bypass` are `bad_request`; the app sends none. The pill in the window head (click cycles ask, auto, plan, bypass; `ctrl-l` toggles Plan) is built, with an approvals-off look for Bypass.
@@ -152,7 +152,7 @@ Views live in SQLite beside the DAG, not in a UI file: the UI can restart or be 
 2026-12-08 · accepted (owner ruling, C19d). The 2026-12-07 tour decision: only the user writes a chat's description unless they ask Claude.
 
 - **Today:** finishing a turn writes no description. `apply_initial_auto_meta` gives a window an auto title at its first message, and a new branch also a description from it; `on_turn_completed` (`features/chat.rs`) refines a root chat's auto title after a successful turn. Neither overwrites an owner-written title or description. A root's description is the user's, or on request.
-- **`chat.describe {chat_id}`** runs a one-shot `claude -p` on the btw command path (`describe_command`): `--permission-mode manual --permission-prompts none` (no bridge; any `control_request` denied), `--tools ""`, `--no-session-persistence`, the chat's model, `--fork-session` over the latest finished session of the current `/clear` epoch (one text-replay retry if gone). A fixed prompt asks for one sentence of at most 200 characters; the daemon trims, cuts at a word boundary, stores it on the root with `described_by = agent` (replacing any prior one, since the user asked), unless the user edited it meanwhile (`busy`, nothing overwritten). No finished session: `bad_request`; same chat twice or over 2 at once: `busy`.
+- **`chat.describe {node_id}`** (written `chat_id` here until 2026-12-22) runs a one-shot `claude -p` on the btw command path (`describe_command`): `--permission-mode manual --permission-prompts none` (no bridge; any `control_request` denied), `--tools ""`, `--no-session-persistence`, the chat's model, `--fork-session` over the latest finished session of the current `/clear` epoch (one text-replay retry if gone). A fixed prompt asks for one sentence of at most 200 characters; the daemon trims, cuts at a word boundary, stores it on the root with `described_by = agent` (replacing any prior one, since the user asked), unless the user edited it meanwhile (`busy`, nothing overwritten). No finished session: `bad_request`; same chat twice or over 2 at once: `busy`.
 - It is hidden from btw history; its cost goes into `asides` with `status = 'internal'`. Main-turn `--tools` is unchanged (ADR 0010). `--tools ""` misses the chat's cached prefix: accepted, it runs only on request and can never act on the workspace or prompt. Rejected: a describe tool in the main turn (changes the prefix every turn).
 
 ## ADR 0015: `/clear` (fresh session, epoch boundary, 7-day retention sweep)
@@ -207,7 +207,7 @@ Handled rows (deleted or already gone) are removed; a missing key directory (a n
 ## ADR 0021: Text deltas are not written to the event log
 2026-12-19 · accepted. Deviates from the old SPEC §5.2 ("persists events rows for replay").
 
-`assistant_delta`, `thinking_delta`, `tool_output` and `aside_delta` reach subscribers but get no `events` row (a row per token: 809 rows and a 4 MB WAL for one 4000-token turn; nothing reads them). Nothing durable is lost: the full text is in the node row, written at each text block's end, on tool calls, at turn end and on a clean shutdown. A crash mid-block loses that block. A running aside has no in-memory overlay: `aside.get`/`aside.list` show its text as of the last save.
+`assistant_delta`, `thinking_delta`, `tool_output` and `aside_delta` reach subscribers but get no `events` row (a row per token: 809 rows and a 4 MB WAL for one 4000-token turn; nothing reads them). Nothing durable is lost: the full text is in the node row, written at each text block's end, on tool calls, at turn end and on a clean shutdown. A crash mid-block loses that block. A running aside has no in-memory overlay: `aside.list` shows its text as of the last save.
 
 2026-12-22: what has a row of its own is left out of the other events too (a node's and an aside's `content`, a View's `item`, the text of `result`, input and result of a tool call): each change of a reply logged the whole reply again, two thirds of the database after 800 short turns. `control_request` is logged in full; the inbox reads it back.
 
