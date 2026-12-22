@@ -27,10 +27,12 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | Briefs P4, P5, P6, P7b, P10, P11b; design of F2 (read and approved) | done | session, no compiling | `.runs/briefs/V-<row>.md`, `F2.design.md` |
 | RD1b, RP3 reviews; CLEAN list for phase 5 | 01:11 | claude2, no compiling | started by `.runs/run3/at` |
 | PROBE five real Haiku questions (P4, P6, P11b) | running | session | `.runs/tmp/PROBE/FINDINGS.md`; at most $2 |
+| D1 Codex above the trait (parts A-G of `V-D1.md`) | todo | A, B, C, D before F2, once F1a is on main; E-G after F2 | B not beside D3a's move to `drivers/rpc`. Folder question (D) is built here for P11c too |
+| D2 Codex permissions, questions, limits (A-F of `V-D2.md`) | todo | B, F before F2; A after D1-C; rest after F2 | about 13 short real Codex turns for D1 + D2, a cap wrapper first |
 | P3b tab order, symbols, other section (5 commits of `V-P3b.md`) | todo | needs P1 merged, P5a | a View keeps its owner and is sent with the chat it stands in |
 | P9 /clear keeps places (4 commits of `V-P9.md`) | todo | needs P1, P4 part 5 | |
 | P11c idle budget, folder question (4 commits of `V-P11c.md`) | todo | needs F2, P11b | one real Haiku check |
-| Briefs D1+D2, D4-D6 | running | session, no compiling | `.runs/briefs/V-<row>.md` |
+| Briefs D4-D6 | running | session, no compiling | `.runs/briefs/V-<row>.md` |
 | BENCH scripts for 23 Dec 02:00 | running | session, L8 for a dry run | `.runs/tmp/BENCH/`: one command, no improvising |
 | FEEL tools and checklist for phase 4 | running | session, no compiling | `.runs/tmp/FEEL/`: compare.py, 5 packages |
 | P4a branches, daemon half (commits 1-3 of `V-P4.md`) | todo | L6 after F1a, claude2 if back, else session | **before F2 starts**: both change the turn code. Prompt ready |
@@ -121,6 +123,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   `gate` (rechecks only what both sides affect, `gate-hold`, says whether a failed test is flaky), V-COMMON's last section. F5's timings wait for
   23 Dec 02:00. Rows are merged part by part.
 
+- D2: "Always allow" for a Codex command means any command outside the sandbox; the button says so. **Owner confirms in the report.**
 - P11c: the owner decides where a folder answer can be changed later; until then only over the socket. P9: a branch detached by /clear has an x and no
   dash, unlike the artifact. **Both for the owner's report.**
 
