@@ -208,6 +208,31 @@ case "$scenario" in
     sleep 1.2
     ;;
 
+  zoom)
+    python3 "$perf_py" gen-stream "$work/stream.ndjson"
+    export FAKE_CLAUDE_FIXTURE="$work/stream.ndjson"
+    export FAKE_CLAUDE_DELAY_MS=0
+    start_daemon
+    q project.add "{\"path\":\"$work/project\"}" >/dev/null
+    node=$(q branch.create '{"project_id":1}' | jq .id)
+    for i in 1 2; do
+      node=$(q turn.send "{\"node_id\":$node,\"prompt\":\"Reply $i of the zoom benchmark\"}" | jq .assistant_node.id)
+      for _ in $(seq 60); do
+        [ "$(q node.list '{"project_id":1}' | jq '[.[] | select(.status == "streaming")] | length')" = 0 ] && break
+        sleep 0.2
+      done
+    done
+    launch_ui ""
+    sleep 0.5
+    keys -k space
+    sleep 0.8
+    keys -k Return
+    sleep 2
+    # A step every 150 ms, less than a glide takes: the camera moves all the time.
+    keys -d 150 "=============" -s 400 0 -s 600 "=============" -s 400 0
+    sleep 1.2
+    ;;
+
   *)
     echo "perf-run: unknown scenario: $scenario" >&2
     exit 2

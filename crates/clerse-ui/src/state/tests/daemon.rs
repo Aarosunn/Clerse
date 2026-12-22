@@ -154,19 +154,39 @@ fn why_the_daemon_did_not_start_shows_until_one_answers() {
 #[test]
 fn restart_now_is_taken_by_the_next_try() {
     let old = NoDaemon::Old {
-        turns: 1,
+        work: clerse_protocol::Work {
+            turns: 1,
+            ..Default::default()
+        },
         restarting: false,
     };
     let mut m = Model::new("/w");
     m.on_unreachable(old.clone());
-    let offered = |m: &Model| m.menu_live(0).unreachable.unwrap().can_restart();
-    assert!(offered(&m));
+    let offered = |m: &Model| m.menu_live(0).unreachable.unwrap().button();
+    assert_eq!(offered(&m), Some("Restart now"));
     assert_eq!(m.perform(Action::RestartDaemon), vec![]);
-    assert!(m.restart_daemon && !offered(&m));
+    assert!(m.restart_daemon);
+    assert_eq!(offered(&m), None);
     m.on_unreachable(old);
-    assert!(!offered(&m));
+    assert_eq!(offered(&m), None);
     m.on_connected();
     assert!(!m.restart_daemon);
+}
+
+/// "Try again": the reason gives way to the start it asks for, then to the next reason.
+#[test]
+fn try_again_shows_the_start_it_asks_for() {
+    let mut m = Model::new("/w");
+    m.on_unreachable(NoDaemon::Down("no room".into()));
+    let shown = |m: &Model| m.menu_live(0).unreachable.unwrap();
+    assert_eq!(shown(&m).button(), Some("Try again"));
+    m.perform(Action::RestartDaemon);
+    assert!(m.restart_daemon);
+    assert_eq!(shown(&m), NoDaemon::Starting(None));
+    assert_eq!(shown(&m).button(), None);
+    m.restart_daemon = false; // the loop took it
+    m.on_unreachable(NoDaemon::Down("still no room".into()));
+    assert_eq!(shown(&m), NoDaemon::Down("still no room".into()));
 }
 
 #[test]

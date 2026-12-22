@@ -286,7 +286,10 @@ fn agent_entry(ctx: &Ctx, a: &Agent, look: AgentLook, depth: usize) -> Entry {
         true => format!("{} \u{b7} {mins}m", tools(a.tool_call_count)),
         false => format!("{mins}m"),
     };
-    let whose = a.model.as_deref().map(model_display);
+    let whose = a
+        .model
+        .as_deref()
+        .map(|m| model_display(&model.accounts, m));
     Entry {
         id: a.id,
         depth,
@@ -379,9 +382,18 @@ fn agent_body(
     for r in agent_requests(model, a) {
         (d.request_of_item).insert((id, items.len()), r.request_id.clone());
         let front = model.front_request() == Some(r.request_id.as_str());
-        items.push(Item::Permission(card(model, r, front, ctx.now_ms)));
+        items.push(Item::Permission(card(
+            model,
+            r,
+            front,
+            ctx.ui.asks_open.contains(&r.request_id),
+            ctx.now_ms,
+        )));
     }
-    let label = a.model.as_deref().map(model_display);
+    let label = a
+        .model
+        .as_deref()
+        .map(|m| model_display(&model.accounts, m));
     let mut nums = format!("{} \u{b7} {}m", tools(a.tool_call_count), e.mins);
     if let Some(m) = &label {
         nums = format!("{nums} \u{b7} {m}");

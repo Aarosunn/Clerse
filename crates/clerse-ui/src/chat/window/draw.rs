@@ -112,6 +112,8 @@ impl ThreadWindow {
         // Rendered inside the canvas zoom scope; the window's own scale applies below.
         self.ensure_note(window, cx);
         self.ensure_about(cx);
+        // First the clock: all below is drawn for this moment.
+        self.step_mark();
         self.sync_new_chat_box(cx);
         self.composer_drawn = self.composer_view_drawn(cx);
         if self.me.is_none() {
@@ -134,7 +136,6 @@ impl ThreadWindow {
         }
         // A change played out before it shows (`hold`): draw every frame. Its end is timed from
         // when it started (`arm_hold`, called by the workbench), not from here.
-        self.step_mark();
         if self.holding() {
             window.request_animation_frame();
         }
@@ -191,6 +192,7 @@ impl ThreadWindow {
             } else {
                 ZoomScope {
                     scale: win_scale,
+                    glyphs: None,
                     child: Some(e),
                 }
                 .into_any_element()
@@ -365,7 +367,7 @@ impl ThreadWindow {
         }
         if let Some(mode) = w.mode.filter(|_| look.is_some_and(|l| l.mode_pill)) {
             frame = frame.mode_pill(
-                crate::chat::mode::pill(mode),
+                crate::chat::mode::pill(mode, self.has_bypass),
                 self.emit_ring(WinEvent::Mode(id)),
             );
         }

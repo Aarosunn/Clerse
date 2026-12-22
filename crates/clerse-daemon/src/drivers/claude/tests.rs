@@ -731,10 +731,13 @@ fn in_short(evs: &[DriverEvent]) -> String {
                     End::Failed { .. } => "error",
                     End::SessionGone => "gone",
                 },
-                DriverEvent::SelfTurn => "self-turn",
+                DriverEvent::OwnTurn { .. } => "own turn",
+                DriverEvent::Background(_) => "background",
                 // Claude has none of these.
+                DriverEvent::SelfTurn => "self-turn",
                 DriverEvent::ToolOutput { .. } => "output",
                 DriverEvent::AskGone(_) => "ask gone",
+                DriverEvent::YesNotSaid { .. } => "yes not said",
                 DriverEvent::Warning(_) => "warning",
                 DriverEvent::Plan(_) => "plan",
                 DriverEvent::Commands(_) | DriverEvent::Limits(_) | DriverEvent::ResumeAt(_) => {
@@ -752,7 +755,8 @@ fn in_short(evs: &[DriverEvent]) -> String {
 const TOLD: [(&str, &str); 35] = [
     (
         "agent_background",
-        "opened model thinking end Agent agent done agent start text end completed agent self-turn",
+        "opened model thinking end Agent agent background done agent start text end completed agent \
+         background own turn",
     ),
     (
         "agent_nested",
@@ -770,7 +774,7 @@ const TOLD: [(&str, &str); 35] = [
         "opened model AskUserQuestion ask done start text end completed",
     ),
     ("attach", "opened model Read done start text end completed"),
-    ("bg_idle", "self-turn"),
+    ("bg_idle", "agent own turn"),
     (
         "btw_fork_notasks",
         "opened model TaskUpdate done TaskList done start text end completed",
@@ -1050,6 +1054,7 @@ fn an_ask_says_what_may_be_answered() {
             decision_reason: None,
             requires_user_interaction,
             agent_id: Some("a9c".into()),
+            unknown: vec![("later".into(), "x".into())],
         });
         match told(&mut t, vec![ask]).events.pop_front() {
             Some(DriverEvent::Ask(a)) => {
@@ -1057,6 +1062,7 @@ fn an_ask_says_what_may_be_answered() {
                     (a.tool_id.as_deref(), a.agent.as_deref()),
                     (Some("t"), Some("a9c"))
                 );
+                assert_eq!(a.details, ["Clerse does not know this part: later = \"x\""]);
                 a.allow
             }
             other => panic!("{other:?}"),
@@ -1128,9 +1134,10 @@ fn what_only_a_turn_prints_is_a_turn_of_its_own_once_ours_is_over() {
     let mut t = chat();
     t.begin();
     told(&mut t, fixture("resume"));
-    let evs = Vec::from(told(&mut t, fixture("bg_idle")).events);
-    assert!(evs.len() > 1);
-    assert!(evs.iter().all(|e| *e == DriverEvent::SelfTurn), "{evs:?}");
+    let out = told(&mut t, fixture("bg_idle"));
+    assert!(out.interrupt, "it is ended as soon as it begins");
+    // The end of the task comes first, and is none of it.
+    assert_eq!(in_short(&Vec::from(out.events)), "agent own turn", "once");
 
     // An ask nobody waits for gets no card and no answer; the CLI must not be told anything.
     for name in ["deny", "ask"] {
@@ -1139,7 +1146,8 @@ fn what_only_a_turn_prints_is_a_turn_of_its_own_once_ours_is_over() {
             .filter(|e| matches!(e, CliEvent::CanUseTool(_)))
             .collect();
         let out = told(&mut t, ask);
-        assert_eq!(out.events, [DriverEvent::SelfTurn], "{name}");
+        assert_eq!(out.events, [], "{name}");
+        assert!(t.own_turn());
         assert!(out.lines.is_empty());
     }
 

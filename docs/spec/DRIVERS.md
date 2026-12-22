@@ -182,7 +182,7 @@ Details that matter:
 
 ### 4.4 During a turn: stop, queue, steer
 
-**Stop.** *Today:* the CLI's own interrupt, and after 3 s the process group is killed (`Session::interrupt`, ADR 0009); the session is not kept yet. *Codex:* `turn/interrupt`; the thread stays usable. *agy:* `session/cancel`, which also stops its subagents and background tasks. *Change:* use the native stop. Kill the process only if it does not answer in a few seconds, and then mark every other chat in that process as interrupted.
+**Stop.** *Today:* the CLI's own interrupt, and after 3 s the process group is killed (`Session::interrupt`, ADR 0009); a stopped session is kept. *Codex:* `turn/interrupt`; the thread stays usable. *agy:* `session/cancel`, which also stops its subagents and background tasks. *Change:* use the native stop. Kill the process only if it does not answer in a few seconds, and then mark every other chat in that process as interrupted.
 
 **Queue.** *Today:* ours. Enter while busy adds to the tray, and it is sent when the turn ends. *Change:* nothing. Codex has its own experimental queue; do not use it, or there would be two sources of truth.
 
@@ -236,7 +236,7 @@ Use the **MCP server for all three**: one piece of code, and no experimental fea
 - **Prior decision.** SPEC §4.7 says "no agent bus", so this needs an ADR.
 - The artifact disables "message a running agent". With daemon-owned children it becomes a normal queued message.
 
-**Background shells.** *Today:* they die with the process, and a parked Claude process that starts a turn by itself is killed (`starts_a_turn`, `execution/pool.rs:175`). *Codex:* `thread/backgroundTerminals/list` and `terminate`, experimental. *agy:* the turn stays open until ordinary background tasks finish, and later output can arrive after the turn. *Change:* the driver must say what output outside a turn means. The mock-up is not approved, so build no UI yet.
+**Background shells.** *Today:* the driver tells them (`DriverEvent::Background`), a process with one is not idle, and the Claude driver interrupts a turn the CLI starts by itself (ADR 0009). *Codex:* `thread/backgroundTerminals/list` and `terminate`, experimental. *agy:* the turn stays open until ordinary background tasks finish, and later output can arrive after the turn.
 
 ### 4.8 Model, usage, cost, titles, resume, pool
 

@@ -2,7 +2,7 @@
 
 use super::{DbResult, NODE_SELECT, Store, chat_of, enum_str, node_from_row, to_json};
 use clerse_protocol::{Agent, AgentId, AgentStatus, Node, NodeId, PlanTask};
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -50,6 +50,45 @@ fn from_row(r: &Row) -> DbResult<Agent> {
     })
 }
 
+fn info(a: &Agent) -> String {
+    to_json(&Info {
+        description: a.description.clone(),
+        agent_type: a.agent_type.clone(),
+        model: a.model.clone(),
+        stuck: a.stuck.clone(),
+        tool_call_count: a.tool_call_count,
+        recent_tools: a.recent_tools.clone(),
+        steps: a.steps.clone(),
+        answer: a.answer.clone(),
+    })
+}
+
+/// `now`, a change that could not be written, filed where the stored `row` of the same agent is.
+fn filed(now: &Agent, row: &Agent) -> Agent {
+    Agent {
+        chat_id: row.chat_id,
+        parent_node_id: row.parent_node_id,
+        parent_agent_id: row.parent_agent_id,
+        ..now.clone()
+    }
+}
+
+/// Writes what changes of the stored agent `a`.
+pub(super) fn write_late(db: &Connection, a: &Agent) -> DbResult<()> {
+    db.execute(
+        "UPDATE agents SET child_node_id = ?2, status = ?3, info_json = ?4, ended_at = ?5
+         WHERE id = ?1",
+        params![
+            a.id,
+            a.child_node_id,
+            enum_str(&a.status),
+            info(a),
+            a.ended_at
+        ],
+    )?;
+    Ok(())
+}
+
 impl Store {
     /// The reply that started agent `id`.
     pub fn agent_parent(&self, id: AgentId) -> DbResult<Option<NodeId>> {
@@ -63,20 +102,12 @@ impl Store {
     }
 
     /// Stores `a` as it is now, by the tool call that started it, and returns the record. The store
-    /// gives `id`, `chat_id` and `parent_agent_id`, the caller's are ignored: a new one is filed under the chat its
-    /// reply is in now (`/clear` can make a branch a chat of its own while its turn runs), and
-    /// [`Store::detach_branch_to_root`] moves it. `native_id`: what its CLI calls it.
+    /// gives `id`, `chat_id` and `parent_agent_id`, the caller's are ignored: a new one is filed
+    /// under the chat its reply is in now (`/clear` can make a branch a chat of its own while its
+    /// turn runs), and [`Store::detach_branch_to_root`] moves it. `native_id`: what its CLI calls
+    /// it. A change that cannot be written is kept in memory for the next save that works, like a
+    /// node's.
     pub fn save_agent(&self, a: &Agent, native_id: Option<&str>) -> DbResult<Agent> {
-        let info = to_json(&Info {
-            description: a.description.clone(),
-            agent_type: a.agent_type.clone(),
-            model: a.model.clone(),
-            stuck: a.stuck.clone(),
-            tool_call_count: a.tool_call_count,
-            recent_tools: a.recent_tools.clone(),
-            steps: a.steps.clone(),
-            answer: a.answer.clone(),
-        });
         let db = self.db();
         let sql = format!(
             "INSERT INTO agents (project_id, chat_id, parent_node_id, tool_call_id, child_node_id,
@@ -93,7 +124,7 @@ impl Store {
             0 => chat_of(&db, a.parent_node_id)?,
             _ => a.chat_id,
         };
-        db.query_row(
+        let saved = db.query_row(
             &sql,
             params![
                 a.project_id,
@@ -103,12 +134,26 @@ impl Store {
                 a.child_node_id,
                 native_id,
                 enum_str(&a.status),
-                info,
+                info(a),
                 a.started_at,
                 a.ended_at
             ],
             from_row,
-        )
+        );
+        match saved {
+            Ok(saved) => {
+                self.late().agents.remove(&saved.id);
+                self.save_late(&db);
+                Ok(saved)
+            }
+            Err(e) if a.id != 0 => {
+                eprintln!("clerse-daemon: could not save agent {}: {e}", a.id);
+                self.late().agents.insert(a.id, a.clone());
+                let row = format!("SELECT {COLUMNS} FROM agents WHERE id = ?1");
+                Ok(filed(a, &db.query_row(&row, [a.id], from_row)?))
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Files agent `id` under another reply: the one that turned out to have started it.
@@ -146,7 +191,15 @@ impl Store {
         let mut stmt = db.prepare(&format!(
             "SELECT {COLUMNS} FROM agents WHERE chat_id = ?1 ORDER BY id"
         ))?;
-        stmt.query_map([chat_id], from_row)?.collect()
+        let late = self.late();
+        stmt.query_map([chat_id], from_row)?
+            .map(|a| {
+                a.map(|a| match late.agents.get(&a.id) {
+                    Some(now) => filed(now, &a),
+                    None => a,
+                })
+            })
+            .collect()
     }
 
     /// Ends the agents that still run, of the reply `node` (and those they started) or, at start-up

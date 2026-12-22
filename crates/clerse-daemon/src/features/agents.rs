@@ -23,6 +23,8 @@ use clerse_protocol::{
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 const MAX_RECENT_TOOLS: usize = 3;
 const MAX_LINE_CHARS: usize = 120;
@@ -39,6 +41,35 @@ pub(crate) struct TurnAgents {
     by_native: HashMap<String, String>,
     /// The calls whose agents are over with their turn: later lines about them change nothing.
     over: HashSet<String>,
+    counted: Counted,
+}
+
+/// How many of a process's agents run, as counted in [`App::agents_running`]. Taken out of it when
+/// dropped: nobody waits for what no process runs.
+#[derive(Default)]
+struct Counted {
+    all: Arc<AtomicU32>,
+    mine: u32,
+}
+
+impl Counted {
+    fn set(&mut self, all: &Arc<AtomicU32>, n: u32) {
+        all.fetch_add(n, Ordering::SeqCst); // first, so that nobody sees too few
+        let was = std::mem::replace(
+            self,
+            Self {
+                all: all.clone(),
+                mine: n,
+            },
+        );
+        drop(was);
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.all.fetch_sub(self.mine, Ordering::SeqCst);
+    }
 }
 
 struct Entry {
@@ -341,6 +372,7 @@ impl TurnAgents {
             by_call: HashMap::new(),
             by_native: HashMap::new(),
             over: HashSet::new(),
+            counted: Counted::default(),
         }
     }
 
@@ -846,11 +878,11 @@ impl TurnAgents {
         &self,
         tool_use_id: Option<&str>,
         native_id: Option<&str>,
-    ) -> Option<AgentId> {
+    ) -> Option<(AgentId, bool)> {
         let by_tool =
             tool_use_id.and_then(|t| (self.by_call.values()).find(|e| e.seen_tools.contains(t)));
         let e = by_tool.or_else(|| self.by_call.get(self.by_native.get(native_id?)?))?;
-        (e.agent.id != 0).then_some(e.agent.id)
+        (e.agent.id != 0).then(|| (e.agent.id, self.works_on(e)))
     }
 
     /// `true`: the tool call `tool_use_id` is an agent's, not the reply's own.
@@ -881,6 +913,10 @@ impl TurnAgents {
         let Some(agent) = changed else {
             return;
         };
+        let running = (self.by_call.values())
+            .filter(|e| e.agent.status == AgentStatus::Running)
+            .count();
+        self.counted.set(&app.agents_running, running as u32);
         let Some(e) = self.by_call.get_mut(&agent.tool_call_id) else {
             return;
         };
@@ -898,14 +934,14 @@ impl TurnAgents {
         self.node_id = node_id;
     }
 
-    /// The turn ended well: an agent it left running is over with it, but for those in the
-    /// background and what they started.
-    pub(crate) fn turn_done(&mut self, app: &App) {
+    /// The turn ended, and its session goes on: an agent it left running is over with it, but for
+    /// those in the background and what they started.
+    pub(crate) fn turn_over(&mut self, app: &App, status: AgentStatus) {
         let stay = (self.by_call.iter())
             .filter(|(_, e)| self.works_on(e))
             .map(|(call, _)| call.clone())
             .collect();
-        self.end(app, AgentStatus::Done, &stay);
+        self.end(app, status, &stay);
     }
 
     /// The session is over, and with it every agent.
@@ -1148,8 +1184,8 @@ mod tests {
         // An ask names its agent by the tool call or by the CLI's id, once it is stored.
         assert_eq!(c.asking(Some("t2"), None), None, "not stored yet");
         c.by_call.get_mut("toolu_1").unwrap().agent.id = 7;
-        assert_eq!(c.asking(Some("t2"), None), Some(7));
-        assert_eq!(c.asking(Some("new"), Some("a9c")), Some(7));
+        assert_eq!(c.asking(Some("t2"), None), Some((7, false)));
+        assert_eq!(c.asking(Some("new"), Some("a9c")), Some((7, false)));
         assert_eq!(c.asking(Some("toolu_1"), None), None, "the reply's own");
         assert!(c.made("t2") && !c.made("toolu_1"));
     }
@@ -1363,12 +1399,12 @@ mod tests {
         start(&mut c, "back", true);
         start(&mut c, "front", false);
         c.on_result(&app, "back", None); // it was launched
-        c.turn_done(&app);
+        c.turn_over(&app, AgentStatus::Done);
         c.on_event(&app, says("front", "too late"), root, None);
         c.go_on(two);
         start(&mut c, "next", false);
         c.on_event(&app, says("back", "still here"), root, None);
-        c.turn_done(&app);
+        c.turn_over(&app, AgentStatus::Done);
 
         let got = |reply| -> Vec<_> {
             let agents = list(&app, reply).unwrap().into_iter();

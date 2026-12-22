@@ -4,33 +4,28 @@ use crate::control::permissions;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start;
 use crate::execution::start::MAX_TURNS;
-use crate::features::{accounts, agents, chat, clear, collections, commands, context, files, mode};
-use crate::{App, NO_PROJECT, execution};
+use crate::features::{
+    accounts, agents, chat, clear, collections, commands, context, files, mode, shells,
+};
+use crate::{App, NO_PROJECT, execution, lock};
 use clerse_protocol::{
-    AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Outcome, PROTOCOL, ProjectId,
-    Request, Response, RpcError, SectionLayout, SectionTile, SplitDir, TileTree, encode, preorder,
+    AwayTile, Call, CanvasLayout, DaemonVersion, Event, Outcome, PROTOCOL, ProjectId, Request,
+    Response, RpcError, SectionLayout, SectionTile, SplitDir, TileTree, encode, preorder,
 };
 use serde_json::{Value, json};
-use std::fs::{File, TryLockError};
+use std::fs::File;
 use std::io;
-use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::broadcast;
 
-/// How long a daemon that holds the lock without listening may take to come up or to end.
-const HOLDER_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
-
 /// Claim the socket's path, refusing to steal it from a live daemon. Returns the lock file, which
 /// the caller must keep for the daemon's lifetime: the exclusive lock on `<socket>.lock` is what
 /// makes two daemons racing here resolve to exactly one winner. Nothing answers on the path until
 /// [`listen`].
-///
-/// A daemon that is stopping removes its socket a moment before it lets go of the lock (it closes
-/// its database in between), and one that is starting takes the lock before it listens: while the
-/// lock is held and nobody answers, wait for which of the two it is.
 pub async fn claim(path: &Path) -> io::Result<File> {
     if let Some(dir) = path.parent() {
         // The socket is the whole API; only this user may reach it (the socket itself is 0600).
@@ -45,33 +40,16 @@ pub async fn claim(path: &Path) -> io::Result<File> {
             ),
         )
     };
-    let mut lock_path = path.as_os_str().to_owned();
-    lock_path.push(".lock");
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(&lock_path)?;
-    // Never removed: unlinking a lock file lets two daemons lock different inodes.
-    let until = tokio::time::Instant::now() + HOLDER_WAIT;
-    loop {
-        match lock.try_lock() {
-            Ok(()) => break,
-            Err(TryLockError::WouldBlock) => {}
-            Err(TryLockError::Error(e)) => return Err(e),
-        }
-        if UnixStream::connect(path).await.is_ok() || tokio::time::Instant::now() > until {
-            return Err(in_use());
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    let Some(lock) = lock::take(path, || Some(path.to_owned())).await? else {
+        return Err(in_use());
+    };
     // We are the only daemon starting now. Anything at `path` is stale or someone else's.
     if let Ok(meta) = std::fs::symlink_metadata(path) {
         if !meta.file_type().is_socket() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 format!(
-                    "{} exists and is not a socket; not removing it",
+                    "{} is in the way (it is not a socket): move it away, then try again.",
                     path.display()
                 ),
             ));
@@ -80,25 +58,37 @@ pub async fn claim(path: &Path) -> io::Result<File> {
             return Err(in_use());
         }
         // Nobody answers: a stale file from a daemon that crashed.
-        std::fs::remove_file(path)?;
+        std::fs::remove_file(path).map_err(|e| lock::named(path, e))?;
     }
     Ok(lock)
 }
 
 /// Bind the claimed path: from here on clients connect.
 pub fn listen(path: &Path) -> io::Result<UnixListener> {
-    let listener = UnixListener::bind(path)
-        .map_err(|e| io::Error::new(e.kind(), format!("cannot bind {}: {e}", path.display())))?;
+    let listener = UnixListener::bind(path).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!("Clerse can't listen on {}: {e}", path.display()),
+        )
+    })?;
     crate::private(path, 0o600)?;
     Ok(listener)
 }
 
 pub async fn accept_loop(app: Arc<App>, listener: UnixListener) {
+    let mut said = None;
     loop {
         match listener.accept().await {
-            Ok((stream, _)) => app.spawn(serve(app.clone(), stream)),
+            Ok((stream, _)) => {
+                said = None;
+                app.spawn(serve(app.clone(), stream));
+            }
             Err(e) => {
-                eprintln!("clerse-daemon: accept failed: {e}");
+                // Once, not ten times a second for as long as it lasts (too many open files, say).
+                if said != Some(e.kind()) {
+                    eprintln!("clerse-daemon: accept failed, trying on: {e}");
+                    said = Some(e.kind());
+                }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
         }
@@ -928,20 +918,19 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::DaemonVersion {} => to_value(DaemonVersion {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol: PROTOCOL,
-            turns: app.running_turns(),
+            work: app.work(),
         }),
         Call::DaemonStop { force } => {
-            if !force && app.is_busy() {
-                return Err(RpcError::new(
-                    ErrorCode::Busy,
-                    "a reply is still being written",
-                ));
-            }
+            app.accept_stop(force)?;
             sub.stop = true;
             Ok(Value::Null)
         }
         Call::AgentList { node_id } => to_value(agents::list(app, node_id)?),
         Call::AgentNodes { agent_id } => to_value(agents::nodes(app, agent_id)?),
+        Call::ShellList { node_id } => to_value(shells::list(app, node_id)?),
+        Call::ShellOutput { shell_id, from } => to_value(shells::output(app, shell_id, from)?),
+        Call::ShellStop { shell_id } => to_value(shells::stop(app, shell_id)?),
+        Call::ShellTell { shell_id } => to_value(shells::tell(app, shell_id)?),
         Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
         | Call::NodeDelete { .. }

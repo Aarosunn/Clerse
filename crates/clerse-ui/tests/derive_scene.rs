@@ -980,7 +980,20 @@ fn the_model_button_names_the_model_in_use() {
     assert_eq!(label(&m), "Opus 4.1");
     // What the next turn is sent with beats any reply.
     m.model_name = Some("haiku".into());
+    m.accounts = clerse_ui::fixtures::accounts();
     assert_eq!(label(&m), "Haiku 5.5");
+    // The setting is Claude's: on the second Claude account it counts too, and the account is named.
+    let on = |m: &mut Model, account| {
+        let of_thread = m.nodes.iter_mut().filter(|n| n.id >= 5);
+        of_thread.for_each(|n| n.account_id = account);
+    };
+    on(&mut m, 2);
+    assert_eq!(label(&m), "Haiku 5.5 \u{b7} Claude 2");
+    // A Codex chat takes neither it nor another account's replies.
+    on(&mut m, 4);
+    assert_eq!(label(&m), "Codex");
+    m.nodes.last_mut().unwrap().content.model = Some("gpt-5.6-sol".into());
+    assert_eq!(label(&m), "GPT-5.6 Sol");
 }
 
 #[test]
@@ -1439,10 +1452,10 @@ fn an_edit_request_card_previews_the_change_and_a_denied_edit_reads_rejected() {
         panic!()
     };
     assert_eq!(card.command, "a.rs");
-    assert_eq!(card.preview.len(), 9, "cut to 9 rows (M35)");
-    assert_eq!(card.preview_more, 4);
-    assert_eq!(card.preview[0].kind, DiffKind::Removed);
-    assert_eq!(card.preview[1].kind, DiffKind::Added);
+    let rows = &card.files[0].rows;
+    assert_eq!(rows.len(), 13, "all of the change");
+    assert_eq!(rows[0].kind, DiffKind::Removed);
+    assert_eq!(rows[1].kind, DiffKind::Added);
 
     let mut nodes = chain();
     nodes[3].content.tools = vec![tool(
@@ -1618,7 +1631,7 @@ fn the_daemon_plan_is_a_card_where_the_thread_last_used_a_task_tool() {
 }
 
 #[test]
-fn a_user_bubble_lists_what_was_attached() {
+fn a_message_carries_what_was_attached_apart_from_its_text() {
     let mut nodes = chain();
     nodes[0].content.attachments = vec![clerse_protocol::AttachmentRef {
         id: 1,
@@ -1627,14 +1640,16 @@ fn a_user_bubble_lists_what_was_attached() {
         media_type: Some("image/png".into()),
         size: 8,
     }];
-    let d = run(&model(nodes), &UiState::default());
-    let Item::User { blocks: u, .. } = &items(&d, 1)[0] else {
+    let sent = nodes[0].content.attachments.clone();
+    let bare = run(&model(chain()), &UiState::default());
+    let Item::User { blocks: text, .. } = &items(&bare, 1)[0] else {
         panic!()
     };
-    assert_eq!(
-        u.first(),
-        Some(&Block::Paragraph(vec![Span::plain("Attached: shot.png")]))
-    );
+    let d = run(&model(nodes), &UiState::default());
+    let Item::User { blocks, files, .. } = &items(&d, 1)[0] else {
+        panic!()
+    };
+    assert_eq!((files, blocks), (&sent, text));
 }
 
 #[test]
@@ -2622,8 +2637,7 @@ fn ask_card(req: PermissionRequest) -> clerse_ui::canvas::scene::PermissionCard 
     card.clone()
 }
 
-/// What the user is shown is what is approved: a file past the preview's room is still named, with
-/// how much of it is not shown.
+/// What the user is shown is what is approved: every file is named, with all of its change.
 #[test]
 fn every_file_of_an_edit_ask_is_named() {
     use clerse_protocol::FileChange::{Added, Deleted, Edited};
@@ -2642,34 +2656,47 @@ fn every_file_of_an_edit_ask_is_named() {
         ("Codex wants to edit", "4 files")
     );
     let files: Vec<_> = (card.files.iter())
-        .map(|f| (f.path.as_str(), f.change, f.added, f.rows.len(), f.more))
+        .map(|f| (f.path.as_str(), f.change, f.added, f.rows.len()))
         .collect();
     assert_eq!(
         files,
         [
-            ("a.rs", None, 7, 7, 0),
-            ("/x/b.rs", Some("new"), 5, 2, 3),
-            ("c.rs", Some("deleted"), 0, 0, 0),
-            ("d\u{fffd}sr.rs\u{fffd}", None, 3, 0, 3),
+            ("a.rs", None, 7, 7),
+            ("/x/b.rs", Some("new"), 5, 5),
+            ("c.rs", Some("deleted"), 0, 0),
+            ("d\u{fffd}sr.rs\u{fffd}", None, 3, 3),
         ]
     );
-    assert!(card.preview.is_empty());
     // The rule is named by what it covers, never "edits".
     let always = card.options.iter().find(|o| o.key == "a").unwrap();
     assert_eq!(always.label, "always allow edits outside this folder");
 }
 
-/// Claude's input says what its card shows: same words, nothing added.
+/// Claude's input says what its card shows, and what it says beside the change is a line of its own.
 #[test]
-fn a_claude_card_is_unchanged() {
+fn a_claude_card_says_what_its_edit_does() {
     let input = json!({"file_path": "a.rs", "old_string": "x", "new_string": "y"});
     let card = ask_card(request("r1", 1, 4, "Edit", input));
     assert_eq!(
         (card.title.as_str(), card.command.as_str()),
         ("Claude wants to edit", "a.rs")
     );
-    assert_eq!((card.preview.len(), card.preview_more), (2, 0));
-    assert!(card.files.is_empty() && card.details.is_empty());
+    let [file] = &card.files[..] else {
+        panic!("{:?}", card.files)
+    };
+    assert_eq!((file.path.as_str(), file.rows.len()), ("a.rs", 2));
+    assert!(card.details.is_empty());
+    let input =
+        json!({"file_path": "a.rs", "old_string": "x", "new_string": "y", "replace_all": true});
+    let all = ask_card(request("r1", 1, 4, "Edit", input));
+    assert_eq!(
+        all.details,
+        ["in every place of the file that has this text"]
+    );
+    let input = json!({"notebook_path": "a.ipynb", "cell_id": "c1", "edit_mode": "delete"});
+    let cell = ask_card(request("r1", 1, 4, "NotebookEdit", input));
+    assert_eq!(cell.command, "a.ipynb");
+    assert_eq!(cell.details, ["delete: cell c1"]);
     let labels: Vec<_> = card.options.iter().map(|o| o.label.as_str()).collect();
     assert_eq!(
         labels,

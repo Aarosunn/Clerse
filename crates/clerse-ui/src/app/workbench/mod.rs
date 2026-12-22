@@ -234,6 +234,9 @@ pub struct Workbench {
     pub(crate) map_drag: Option<chrome::MapProjection>,
     /// The camera move the app is making by itself (`camera::Glide`), if any.
     pub(crate) glide: Option<Glide>,
+    /// Set while the wheel or a pinch zooms, and a moment after: its end draws the text again
+    /// at its exact size (`paint::picture_zoom`).
+    pub(crate) zooming: Option<gpui::Task<()>>,
     /// The selected chat's section whose tiles came or went: the camera fits it on the next
     /// frame (UX page `camFit` after a refit), when the canvas size is known.
     pub(crate) section_fit: Option<(Rect, bool)>,
@@ -258,6 +261,8 @@ pub struct Workbench {
     pub(crate) note_timer: Option<Task<()>>,
     /// The thumbnails of the composer's picture chips (`chat::thumbs`).
     pub(crate) thumbs: Vec<crate::chat::thumbs::Thumb>,
+    /// The pictures of the messages on screen (`chat::pictures`).
+    pub(crate) pictures: Entity<crate::chat::pictures::SentPictures>,
     /// The pending `@word` files ask (`ask_files_soon`): one at a time, replaced per change.
     pub(crate) files_timer: Option<Task<()>>,
     /// The window of a new empty note: its editor takes the keyboard when it appears.
@@ -314,6 +319,7 @@ impl Workbench {
             cx,
         );
         this.cursor = cursor;
+        this.controls.set_accounts(&crate::fixtures::accounts());
         this.fixture_stats = super::stats::FrameStats::from_env();
         if this.fixture_stats.is_some() {
             this._tasks.push(cx.spawn_in(window, async move |wb, cx| {
@@ -473,6 +479,11 @@ impl Workbench {
             t.model_key("enter", false, w, cx);
         })
         .detach();
+        let pictures = cx.new(|_| crate::chat::pictures::SentPictures::default());
+        cx.subscribe(&pictures, |t, _, _: &crate::chat::pictures::Wanted, cx| {
+            t.sync_pictures(cx)
+        })
+        .detach();
         // Derive on notify, before the frame: a derive inside `render` notifies the cached
         // window views mid-draw, which gpui marks but schedules no frame for, so a turn's end
         // stayed unpainted until the next input. Notifies made during a draw do not reach
@@ -548,6 +559,7 @@ impl Workbench {
             slash_rows_cache: None,
             map_drag: None,
             glide: None,
+            zooming: None,
             section_fit: None,
             keep_camera: false,
             motion: Default::default(),
@@ -561,6 +573,7 @@ impl Workbench {
             note_saves: Default::default(),
             note_timer: None,
             thumbs: vec![],
+            pictures,
             files_timer: None,
             focus_note: None,
             btw: Default::default(),

@@ -1490,7 +1490,36 @@ mod tests {
     }
 
     #[test]
-    fn shell_event_and_record_round_trip() {
+    fn shell_calls_event_and_record_round_trip() {
+        for (method, params, call) in [
+            (
+                "shell.list",
+                json!({"node_id": 10}),
+                Call::ShellList { node_id: 10 },
+            ),
+            (
+                "shell.output",
+                json!({"shell_id": 3, "from": 7}),
+                Call::ShellOutput {
+                    shell_id: 3,
+                    from: 7,
+                },
+            ),
+            (
+                "shell.stop",
+                json!({"shell_id": 3}),
+                Call::ShellStop { shell_id: 3 },
+            ),
+            (
+                "shell.tell",
+                json!({"shell_id": 3}),
+                Call::ShellTell { shell_id: 3 },
+            ),
+        ] {
+            let req = parse(json!({"id": 1, "method": method, "params": params}));
+            assert_eq!(req.call, call);
+            assert_eq!(serde_json::to_value(&req).unwrap()["params"], params);
+        }
         let running = Shell {
             id: 5,
             project_id: 1,
@@ -1584,7 +1613,15 @@ mod tests {
         // A newer daemon may say more.
         let v = json!({"version": "0.3.0", "protocol": 3, "since": "later"});
         let v: DaemonVersion = serde_json::from_value(v).unwrap();
-        assert_eq!((v.version.as_str(), v.protocol, v.turns), ("0.3.0", 3, 0));
+        assert_eq!((v.version.as_str(), v.protocol), ("0.3.0", 3));
+        assert!(!v.work.any());
+        // What runs stands beside the version.
+        let v = json!({"version": "0.2.0", "protocol": 2,
+            "turns": 1, "asides": 0, "descriptions": 0, "shells": 0, "agents": 2});
+        let read: DaemonVersion = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!((read.work.turns, read.work.agents), (1, 2));
+        assert!(read.work.any());
+        assert_eq!(serde_json::to_value(read).unwrap(), v);
     }
 
     #[test]

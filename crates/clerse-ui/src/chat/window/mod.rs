@@ -150,6 +150,8 @@ pub enum WinEvent {
     Composer(ComposerHit),
     /// An option of the request card at message `item`: its decision key (y / a / n / d).
     Decide(WinId, usize, &'static str),
+    /// Show all of the change on the request card at (window, item).
+    AskMore(WinId, usize),
     /// Answer `k` of the question message `item` shows: the chat's next message.
     Answer(WinId, usize, usize),
     /// The copy button under the user's message `item`.
@@ -395,6 +397,10 @@ pub struct ThreadWindow {
     pub reply_meta: Vec<ReplyMeta>,
     /// Whether this root chat can show its close button (M7: only when 2+ root chats are open).
     pub can_close_chat: bool,
+    /// Where the pictures of its sent messages are made and kept.
+    pub(crate) pictures: Option<Entity<crate::chat::pictures::SentPictures>>,
+    /// The account it runs on has a Bypass mode for its pill to go to.
+    pub has_bypass: bool,
     /// A branch's chip tooltip ("Show the message this branch forks"): the chip shows when it is set (M51).
     pub branch_from: Option<String>,
     /// The message being pulled out of the window: drawn faint meanwhile.
@@ -598,6 +604,7 @@ impl ThreadWindow {
             anchored: vec![],
             stack_back: vec![],
             closed: vec![],
+            pictures: None,
             expanded: None,
             tile: false,
             staged: false,
@@ -639,6 +646,7 @@ impl ThreadWindow {
             perm_reply: None,
             reply_meta: vec![],
             can_close_chat: false,
+            has_bypass: true,
             branch_from: None,
             pulled: None,
             drawn_at: Default::default(),
@@ -767,7 +775,8 @@ impl ThreadWindow {
             &self.win.body,
             Body::Thread { items, composer: Composer::Full { .. } } if items.is_empty()
         );
-        input.update(cx, |e, cx| e.set_roomy(new_chat, cx));
+        let roomy = new_chat.then(|| self.box_glide());
+        input.update(cx, |e, cx| e.set_roomy(roomy, cx));
     }
 
     /// Keep the `/` list drawn for its closing fold: remember it while open, start the close
@@ -957,9 +966,10 @@ fn diff_lines(v: &[crate::canvas::scene::DiffLine]) -> Vec<ui::DiffLine> {
 /// Rough text lines of an item: the height guess of a message not laid out yet.
 fn text_rows(it: &Item, chars_per_line: usize) -> usize {
     match it {
-        Item::User { blocks, .. } | Item::Assistant { blocks, .. } => {
-            text_len(blocks) / chars_per_line + 1
+        Item::User { blocks, files, .. } => {
+            text_len(blocks) / chars_per_line + 1 + usize::from(!files.is_empty())
         }
+        Item::Assistant { blocks, .. } => text_len(blocks) / chars_per_line + 1,
         Item::Tool(_)
         | Item::ToolGroup(_)
         | Item::ToolsFolded(_)

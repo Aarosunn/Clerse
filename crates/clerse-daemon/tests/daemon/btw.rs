@@ -11,6 +11,32 @@ use serde_json::json;
 const TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,\
 ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion";
 
+/// The same rule as for a reply: it ends with the reason, also for a client that reads it later.
+#[tokio::test]
+async fn an_aside_that_cannot_be_saved_ends_with_the_reason() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "hello").await;
+    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER no_room BEFORE UPDATE OF status ON asides
+         BEGIN SELECT RAISE(ABORT, 'no room'); END",
+    )
+    .unwrap();
+    let ask = json!({"node_id": reply, "prompt": "what is 2+2?"});
+    let a = c.call("aside.ask", ask).await;
+    let done = c.aside_done(a["id"].as_i64().unwrap()).await;
+    assert_eq!(
+        (&done["status"], &done["content"]["end"]),
+        (&json!("error"), &json!("not_saved"))
+    );
+    let why = done["content"]["error"].as_str().unwrap();
+    assert!(why.contains("could not be saved in"), "{why}");
+    let list = c.call("aside.list", json!({"project_id": pid})).await;
+    assert_eq!(list, json!([done]));
+}
+
 #[tokio::test]
 async fn an_aside_answers_while_a_turn_waits_on_a_permission() {
     // The main turn parks on a permission (recorded `deny`); the btw replays the recorded `aside_A`.

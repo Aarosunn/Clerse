@@ -326,7 +326,7 @@ fn new_is_ignored_while_a_sheet_or_a_field_is_open() {
     };
     assert!(!can_add(&st));
     assert_eq!(click(&mut st, &l, Click::New), None);
-    for e in [Editing::Why, Editing::Model, Editing::Collection] {
+    for e in [Editing::Why, Editing::Collection] {
         let mut st = MenuState {
             editing: e,
             ..MenuState::default()

@@ -26,9 +26,30 @@ pub struct DaemonVersion {
     pub version: String,
     /// Its [`PROTOCOL`]: another number than the client's own = do not go on with this daemon.
     pub protocol: u32,
-    /// How many turns run now, in every workspace: what a stop would cut off.
-    #[serde(default)]
+    #[serde(flatten)]
+    pub work: Work,
+}
+
+/// What a daemon works on now, in every workspace: what a stop would cut off. While there is any,
+/// `daemon.stop` is `busy`.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct Work {
     pub turns: u32,
+    /// Side questions (btw).
+    pub asides: u32,
+    /// Chats Claude writes a description of.
+    pub descriptions: u32,
+    /// Commands in the background.
+    pub shells: u32,
+    /// Agents: of a turn, and those that work on in the background after theirs.
+    pub agents: u32,
+}
+
+impl Work {
+    pub fn any(&self) -> bool {
+        *self != Self::default()
+    }
 }
 
 /// Who wrote a title or description. The owner's text is never replaced by the agent's.
@@ -850,6 +871,8 @@ pub enum EndReason {
     DaemonRestarted,
     /// The turn task panicked.
     Internal,
+    /// The reply could not be written to the database (the disk is full, say): `error` says why.
+    NotSaved,
     /// Never written. What a client reads for a value added after it was built; without this,
     /// a new reason would make an older client fail to parse the whole Node.
     #[serde(other)]
@@ -1477,13 +1500,24 @@ pub struct Shell {
     /// `None` while it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<i64>,
-    /// It ended while the turn that started it still ran: that reply was waiting for it.
+    /// It ended while the turn that started it still ran.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waited: bool,
     /// The CLI has its result, or gets it as soon as the running turn ends. A shell that ended by
     /// itself and is not told waits for the user's word: no CLI reacts to one unasked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub told: bool,
+}
+
+/// Answer to `shell.output`: a piece of what a [`Shell`] wrote, whole characters only.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ShellOutput {
+    /// Where `text` starts, in bytes. Later than asked: what is between was left out. Earlier: there
+    /// is less output now than before, begin again with this.
+    pub from: u64,
+    /// Ask from here the next time.
+    pub end: u64,
+    pub text: String,
 }
 
 /// Tree preorder of `nodes`: `(index into nodes, depth)`. Siblings and roots sort by id

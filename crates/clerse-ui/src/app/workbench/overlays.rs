@@ -102,6 +102,7 @@ impl Workbench {
                 hand,
                 mark,
                 renamed_in: self.renamed_in(),
+                glyphs: self.picture_zoom(),
                 held_titles: self.held_titles(cx),
             },
             cam,

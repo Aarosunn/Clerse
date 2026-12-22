@@ -867,6 +867,8 @@ pub const WAIT_W: f32 = 800.;
 pub const WAIT_TOP: f32 = 72.;
 pub const WAIT_ROW_H: f32 = 48.;
 pub const WAIT_CODE_LINE: f32 = 20.;
+/// Why it asks, above the code box (`.wr-q`).
+pub const TYPE_WAIT_REASON: f32 = 13.5;
 
 // C0: shared canvas pieces (docs/artifact/index.html)
 /// Left popups (`.vlib`, `.cside`, `.tpanel`): fill (`#221E1D`), the dark their joins fade into
@@ -913,6 +915,13 @@ pub const FAN_HIT_R: f32 = 108.;
 /// A picture's thumbnail in an attachment chip (`.cchip img`), design px: its side, its corners.
 pub const CHIP_THUMB: f32 = 18.;
 pub const CHIP_THUMB_RADIUS: f32 = 4.;
+/// A file of a message already sent (`.bfile`: `#353331`), and its picture (`.bfile.img img`),
+/// design px: the most it is wide and high, its corners.
+pub const SENT_FILE_FILL: u32 = 0x373230;
+pub const SENT_PICTURE: (f32, f32) = (220., 160.);
+pub const SENT_PICTURE_RADIUS: f32 = 6.;
+/// The name under a sent picture.
+pub const TYPE_SENT_PICTURE: f32 = 11.;
 /// Suggestion list bulging out of the composer (`.cpop.csug`): fill (the box's, which is focused
 /// while the list is open, so no seam shows), a row under
 /// the pointer or the cursor (`#3A3836`), a row's text (`#C9C7C2`; the typed match is
@@ -1014,14 +1023,10 @@ pub const MSG_EDIT_SAVE_HOVER: u32 = 0xFFF3DC;
 pub const MSG_EDIT_SAVE_TEXT: u32 = 0x201C1B;
 
 /// Permission mode pill (`.cwin-ctl button.pmode`): the quiet look (`#262524` / `#A9A7A2`,
-/// hover `#302E2D` / [`TEXT`]), plan (`#1F3036` / `#9CCBD8`, hover `#263B42`), and approvals
-/// off (Bypass: [`BRICK`] / [`CREAM`], hover `#C6523F`).
+/// hover `#302E2D` / [`TEXT`]), and approvals off (Bypass: [`BRICK`] / [`CREAM`], hover `#C6523F`).
 pub const MODE_PILL_BG: u32 = 0x292423;
 pub const MODE_PILL_TEXT: u32 = 0xACA69F;
 pub const MODE_PILL_HOVER: u32 = 0x322D2B;
-pub const MODE_PILL_PLAN_BG: u32 = 0x1F3036;
-pub const MODE_PILL_PLAN_TEXT: u32 = 0x9CCBD8;
-pub const MODE_PILL_PLAN_HOVER: u32 = 0x263B42;
 pub const MODE_PILL_OFF_HOVER: u32 = 0xC6523F;
 /// Geometry (design px): height, side padding, the mode dot.
 pub const MODE_PILL_H: f32 = 22.;
@@ -1482,9 +1487,6 @@ mod tests {
             ("MODE_PILL_BG", MODE_PILL_BG, 0x292423),
             ("MODE_PILL_TEXT", MODE_PILL_TEXT, 0xACA69F),
             ("MODE_PILL_HOVER", MODE_PILL_HOVER, 0x322D2B),
-            ("MODE_PILL_PLAN_BG", MODE_PILL_PLAN_BG, 0x1F3036),
-            ("MODE_PILL_PLAN_TEXT", MODE_PILL_PLAN_TEXT, 0x9CCBD8),
-            ("MODE_PILL_PLAN_HOVER", MODE_PILL_PLAN_HOVER, 0x263B42),
             ("BRICK", BRICK, 0xB4473A),
             ("CREAM", CREAM, 0xF1E3C8),
             ("MODE_PILL_OFF_HOVER", MODE_PILL_OFF_HOVER, 0xC6523F),

@@ -1,7 +1,10 @@
 //! Diff parts: lines, columns, split and stacked views, previews.
 
 use super::*;
-use gpui::{IntoElement, ParentElement, SharedString, Styled, div};
+use gpui::{
+    AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
+};
 
 /// How a diff line changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,11 +95,11 @@ pub fn diff_block(before: Vec<DiffLine>, after: Vec<DiffLine>) -> Div {
         .child(diff_column("after", after))
 }
 
-/// A few diff lines inside a permission card (UX page `.tperm-diff`): a dark well, no outline,
-/// each line a 22 px sign column (`+` green, `−` red, tinted rows) and its text in 12 px mono,
-/// syntax-coloured when the line has `runs` (`pre-wrap`: a long line wraps at its spaces);
-/// `more` lines were left out ("… N more lines").
-pub fn diff_preview(rows: Vec<DiffLine>, more: usize) -> Div {
+/// The diff lines inside a permission card (UX page `.tperm-diff`): a dark well, no outline, each
+/// line a 22 px sign column (`+` green, `−` red, tinted rows) and its text in 12 px mono,
+/// syntax-coloured when the line has `runs`. The user decides by them, so a long line wraps
+/// (`pre-wrap`); `more`: the [`diff_more`] line, if some were left out.
+pub fn diff_preview(rows: Vec<DiffLine>, more: Option<AnyElement>) -> Div {
     let row = |l: DiffLine| {
         let text = if l.runs.is_empty() {
             SharedString::from(l.text.replace(' ', "\u{a0}")).into_any_element()
@@ -127,6 +130,8 @@ pub fn diff_preview(rows: Vec<DiffLine>, more: usize) -> Div {
                     .line_height(gpui::relative(1.55))
                     .flex_1()
                     .min_w_0()
+                    .pr(u(8.))
+                    .whitespace_normal()
                     .child(text),
             );
         match bg {
@@ -145,12 +150,24 @@ pub fn diff_preview(rows: Vec<DiffLine>, more: usize) -> Div {
         .bg(color(PERM_DIFF_BG))
         .overflow_hidden()
         .children(rows.into_iter().map(row))
-        .children((more > 0).then(|| {
-            mono(TYPE_PERM_MORE, PERM_DIFF_MORE)
-                .pt(u(3.))
-                .px(u(22.))
-                .child(SharedString::from(format!("\u{2026} {more} more lines")))
-        }))
+        .children(more)
+}
+
+/// "… N more lines" under a card's diff: a click shows them in place.
+pub fn diff_more(
+    id: impl Into<ElementId>,
+    n: usize,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let s = if n == 1 { "" } else { "s" };
+    mono(TYPE_PERM_MORE, PERM_DIFF_MORE)
+        .id(id)
+        .pt(u(3.))
+        .px(u(22.))
+        .cursor_pointer()
+        .hover(|d| d.text_color(color(PERM_CARD_TEXT)))
+        .on_click(on_click)
+        .child(SharedString::from(format!("\u{2026} {n} more line{s}")))
 }
 
 /// `path` cut from its start to at most `max` characters (the page truncates a path from the

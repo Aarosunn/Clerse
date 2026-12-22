@@ -19,6 +19,7 @@
 //! was named so far and has not ended; and `thread/settings/update`, which gives a thread started
 //! here the sandbox that is asked for and reports all of its rights, in the real one's words.
 
+use clerse_daemon::eprintln;
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};

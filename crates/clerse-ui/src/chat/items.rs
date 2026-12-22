@@ -13,6 +13,7 @@ use super::live::TurnTime;
 use super::slash::{SuggestBody, SuggestView};
 use crate::app::ui_state::{ComposerView, Hit, Menu, Row};
 use crate::canvas::scene::{Dot, Item, WinId};
+use crate::derive::rows_shown;
 
 /// What a click on a tool line means.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -406,20 +407,35 @@ pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<
 }
 
 /// What a request card shows under its head: what else an allow covers, then every file of an
-/// edit over its change. Claude's edit is one file, named in the head: its change alone.
-pub fn perm_preview(p: &crate::canvas::scene::PermissionCard) -> Option<AnyElement> {
-    let change = perm_diff(&p.command, &p.preview, p.preview_more);
+/// edit over its change; a file the head names stands without its path. Until the card is open it
+/// shows the first few rows of the change, and a click on the line that counts the rest is `on_more`.
+pub fn perm_preview(
+    p: &crate::canvas::scene::PermissionCard,
+    key: &str,
+    on_more: Rc<impl Fn(&mut Window, &mut App) + 'static>,
+) -> Option<AnyElement> {
     if p.files.is_empty() && p.details.is_empty() && !p.whole {
-        return change.map(IntoElement::into_any_element);
+        return None;
     }
     let details = p.details.iter().map(|d| d.clone().into()).collect();
-    let files = p.files.iter().map(|f| {
+    let shown = rows_shown(&p.files, p.open).enumerate();
+    let files = p.files.iter().zip(shown).map(|(f, (i, shown))| {
+        let more = (f.rows.len() > shown).then(|| {
+            let (sel, on_more) = (format!("ask-more-{key}-{i}"), on_more.clone());
+            let id = SharedString::from(sel.clone());
+            ui::diff_more(id, f.rows.len() - shown, move |_, w, cx| on_more(w, cx))
+                .debug_selector(move || sel.clone())
+                .into_any_element()
+        });
+        let diff = perm_diff(&f.path, &f.rows[..shown], more);
+        if p.files.len() == 1 && f.path == p.command {
+            return diff.unwrap_or_else(gpui::div);
+        }
         let counts = (f.added + f.removed > 0).then_some((f.added, f.removed));
-        let diff = perm_diff(&f.path, &f.rows, f.more);
         ui::perm_file(f.path.clone(), f.change, counts, diff)
     });
     let whole = p.whole.then(|| p.command.clone().into());
-    Some(ui::perm_facts(whole, details, files.chain(change).collect()).into_any_element())
+    Some(ui::perm_facts(whole, details, files.collect()).into_any_element())
 }
 
 /// The rows of a change in the colours of the file's language (UX page `askEdit`:
@@ -427,11 +443,11 @@ pub fn perm_preview(p: &crate::canvas::scene::PermissionCard) -> Option<AnyEleme
 fn perm_diff(
     path: &str,
     rows: &[crate::canvas::scene::DiffLine],
-    more: usize,
+    more: Option<AnyElement>,
 ) -> Option<gpui::Div> {
     use crate::canvas::scene::{CodeLang, DiffKind as K};
     let lang = CodeLang::of_path(path);
-    (!rows.is_empty() || more > 0).then(|| {
+    (!rows.is_empty() || more.is_some()).then(|| {
         let rows = rows.iter().map(|l| {
             let kind = match l.kind {
                 K::Added => ui::DiffKind::Added,
@@ -479,6 +495,8 @@ pub fn hit(h: ComposerHit) -> Option<Hit> {
         ComposerHit::Model => Hit::Model,
         ComposerHit::Context => Hit::Context,
         ComposerHit::Pick(i) => Hit::Pick(i),
+        ComposerHit::Picker(at) => Hit::PickRow(at),
+        ComposerHit::PickerHover(at) => Hit::Point(at),
         ComposerHit::Dismiss => Hit::Dismiss,
     })
 }
@@ -503,6 +521,7 @@ pub fn full_composer(
     let mut c = ui::Composer::full(slot, state)
         .chips(v.chips.clone())
         .cue(v.cue.as_ref().map(|s| SharedString::from(s.clone())))
+        .picker(v.picker.clone())
         .on_hit(move |h, w, cx| hit(h, w, cx));
     if let Some(s) = &v.suggest {
         let (list, at) = suggest_list(s, v.suggest_closing, composer_w, on_hit);
@@ -513,22 +532,14 @@ pub fn full_composer(
     context.model = v.model.clone();
     c = c.context(context);
     match &v.menu {
-        Some((m, rows, cursor)) => {
-            c.menu(
-                match m {
-                    Menu::Model => ui::ComposerMenu::Model,
-                    Menu::Attach => ui::ComposerMenu::Attach,
-                    Menu::Context => ui::ComposerMenu::Context,
-                },
-                match m {
-                    // The panel draws itself from the scene's numbers.
-                    Menu::Context => vec![],
-                    _ => rows.iter().map(popover_row).collect(),
-                },
-                *cursor,
-            )
-        }
-        None => c,
+        Some((Menu::Attach, rows, cursor)) => c.menu(
+            ui::ComposerMenu::Attach,
+            rows.iter().map(popover_row).collect(),
+            *cursor,
+        ),
+        // The panel draws itself from the scene's numbers.
+        Some((Menu::Context, ..)) => c.menu(ui::ComposerMenu::Context, vec![], 0),
+        Some((Menu::Model, ..)) | None => c,
     }
 }
 

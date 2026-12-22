@@ -18,9 +18,6 @@ pub(crate) fn plan_steps(tasks: &[PlanTask]) -> Vec<PlanStep> {
         .collect()
 }
 
-/// Rows of an edit's diff a permission card shows (M35: first 9 lines, then "... N more lines").
-pub(super) const PREVIEW_ROWS: usize = 9;
-
 /// `turn.cancel` ends the turn as an error whose typed end reason is `cancelled`.
 pub(crate) fn was_cancelled(n: &Node) -> bool {
     n.status == NodeStatus::Error && n.content.end == Some(EndReason::Cancelled)
@@ -90,37 +87,12 @@ pub(crate) fn other_ask(req: &PermissionRequest) -> String {
     plain_text(&format!("{}\n{input}", req.tool_name))
 }
 
-/// The files of an edit request: every one, and [`PREVIEW_ROWS`] rows of their changes in all.
-pub(crate) fn ask_files(files: &[FilePatch]) -> Vec<AskFile> {
-    let mut room = PREVIEW_ROWS;
-    files
-        .iter()
-        .map(|f| {
-            let count = |sign: char| {
-                let lines = f.hunks.iter().flat_map(|h| &h.lines);
-                lines.filter(|l| l.starts_with(sign)).count()
-            };
-            let mut rows = patch_rows(&f.hunks, &mut Some(1));
-            let more = rows.len().saturating_sub(room);
-            rows.truncate(room);
-            room -= rows.len();
-            for row in &mut rows {
-                row.text = plain_text(&row.text);
-            }
-            AskFile {
-                path: plain_line(&f.path),
-                change: match f.change {
-                    FileChange::Added => Some("new"),
-                    FileChange::Deleted => Some("deleted"),
-                    FileChange::Edited | FileChange::Unknown => None,
-                },
-                added: count('+'),
-                removed: count('-'),
-                rows,
-                more,
-            }
-        })
-        .collect()
+/// An option of a question with what picking it means, if that is said.
+pub(crate) fn option_text((label, means): &(String, String)) -> String {
+    match means.trim() {
+        "" => plain_line(label),
+        means => plain_line(&format!("{label}: {means}")),
+    }
 }
 
 /// "1 file", "3 files".
@@ -128,10 +100,12 @@ pub(crate) fn file_count(n: usize) -> String {
     format!("{n} {}", if n == 1 { "file" } else { "files" })
 }
 
+/// The card of request `req`. `front`: the keys answer this one; `open`: it shows all of its change.
 pub(super) fn card(
     model: &Model,
     req: &PermissionRequest,
     front: bool,
+    open: bool,
     now_ms: i64,
 ) -> PermissionCard {
     let opt = |key: &str, label: &str, primary| PermOption {
@@ -144,7 +118,11 @@ pub(super) fn card(
         Driver::Unknown => model.agent_of(req.node_id),
         known => agent_name(known),
     };
-    let details: Vec<_> = req.details.iter().map(|d| plain_line(d)).collect();
+    let mut details = ask_details(req);
+    if (req.driver, req.kind) == (Driver::Claude, ToolKind::Command) {
+        let words = str_of(&req.input, "description");
+        details.extend((!words.is_empty()).then(|| plain_line(&format!("{who} says: {words}"))));
+    }
     if is_question(req) {
         // The model answers one question at a time; only the front request has a cursor.
         let qs = questions(req);
@@ -159,9 +137,8 @@ pub(super) fn card(
                 whole: true,
                 seconds_left,
                 options: vec![decline],
-                preview: vec![],
-                preview_more: 0,
-                files: vec![],
+                files: Default::default(),
+                open,
                 details,
             };
         }
@@ -169,10 +146,10 @@ pub(super) fn card(
             .options
             .iter()
             .enumerate()
-            .map(|(i, (label, _))| {
+            .map(|(i, option)| {
                 opt(
                     &(i + 1).to_string(),
-                    &plain_line(label),
+                    &option_text(option),
                     front && i == model.option_cursor,
                 )
             })
@@ -184,25 +161,22 @@ pub(super) fn card(
             whole: false,
             seconds_left,
             options,
-            preview: vec![],
-            preview_more: 0,
-            files: vec![],
+            files: Default::default(),
+            open,
             details,
         };
     }
-    let files = ask_files(&req.files);
-    // What Claude asks is its input, one line beside the title. Another CLI's sandbox is what the
-    // answer opens, so all of that request is shown, on rows of its own.
-    let whole = req.driver != Driver::Claude && files.is_empty();
+    let named = !req.files.is_empty();
+    // What Claude asks is its input, beside the title. Another CLI's sandbox is what the answer
+    // opens, so that request has rows of its own.
+    let whole = req.driver != Driver::Claude && !named;
     let (title, command) = match req.kind {
         ToolKind::Command => (format!("{who} wants to run"), str_of(&req.input, "command")),
         ToolKind::Edit if whole => (format!("{who} wants to edit"), target(&req.input)),
         ToolKind::Web if whole => (format!("{who} wants to reach"), target(&req.input)),
         _ if whole => (format!("{who} wants to use"), other_ask(req)),
         // The files are named one by one below.
-        ToolKind::Edit if !files.is_empty() => {
-            (format!("{who} wants to edit"), file_count(files.len()))
-        }
+        ToolKind::Edit if named => (format!("{who} wants to edit"), file_count(req.files.len())),
         ToolKind::Edit => (format!("{who} wants to edit"), target(&req.input)),
         _ => (
             format!("{who} wants to use {}", req.tool_name),
@@ -216,16 +190,7 @@ pub(super) fn card(
     } else {
         command
     };
-    let command = if whole { plain_text(&command) } else { command };
-    // An edit shows what it would change.
-    let mut preview = if req.kind == ToolKind::Edit && files.is_empty() {
-        let (old, new) = edit_pair(&req.input);
-        unified(&old, &new)
-    } else {
-        vec![]
-    };
-    let preview_more = preview.len().saturating_sub(PREVIEW_ROWS);
-    preview.truncate(PREVIEW_ROWS);
+    let command = plain_text(&command);
     // The page's lower-case wording (UX page `.tperm-keys`): an edit is "always allow edits"
     // and "reject", a command "always allow Bash", "deny" and "deny and tell Claude why".
     // Another CLI's rule is named by what it covers, edits too.
@@ -265,9 +230,8 @@ pub(super) fn card(
         command,
         whole,
         seconds_left,
-        preview,
-        preview_more,
-        files,
+        files: ask_files(req),
+        open,
         details,
         options,
     }
@@ -715,7 +679,7 @@ mod tests {
             mode: Default::default(),
         };
         let shown = |driver, kind, input| {
-            let card = card(&Model::new("/p"), &ask(driver, kind, input), true, 0);
+            let card = card(&Model::new("/p"), &ask(driver, kind, input), true, false, 0);
             (card.title, card.command, card.whole)
         };
         let hides = "ls\n\trm \u{202e}fr-\u{061c}\u{3164}";
@@ -730,8 +694,26 @@ mod tests {
         );
         assert_eq!(
             shown(Driver::Claude, ToolKind::Command, command),
-            ("Claude wants to run".into(), hides.into(), false)
+            (
+                "Claude wants to run".into(),
+                "ls\n    rm \u{fffd}fr-\u{fffd}\u{fffd}".into(),
+                false
+            )
         );
+        let said = serde_json::json!({ "command": "ls", "description": "List \u{202e}all" });
+        let request = ask(Driver::Claude, ToolKind::Command, said);
+        assert_eq!(
+            card(&Model::new("/p"), &request, true, false, 0).details,
+            ["a\u{fffd}b", "Claude says: List \u{fffd}all"]
+        );
+        let options = serde_json::json!([
+            { "label": "A", "description": "keeps\u{202e} it" }, { "label": "B" }]);
+        let question = serde_json::json!({ "questions": [
+            { "question": "Which?", "header": "H", "options": options }] });
+        let request = ask(Driver::Claude, ToolKind::Question, question);
+        let options = card(&Model::new("/p"), &request, true, false, 0).options;
+        let labels: Vec<_> = options.iter().map(|o| o.label.as_str()).collect();
+        assert_eq!(labels, ["A: keeps\u{fffd} it", "B", "decline"]);
         let host = serde_json::json!({ "url": "https://a.example" });
         assert_eq!(
             shown(Driver::Codex, ToolKind::Web, host),
@@ -762,12 +744,11 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert_eq!(ask_files(&[patch])[0].rows[0].text, "    x \u{fffd}y");
-    }
-
-    #[test]
-    fn preview_is_capped_at_nine_lines() {
-        assert_eq!(PREVIEW_ROWS, 9);
+        let edit = PermissionRequest {
+            files: vec![patch],
+            ..ask(Driver::Codex, ToolKind::Edit, Value::Null)
+        };
+        assert_eq!(ask_files(&edit)[0].rows[0].text, "    x \u{fffd}y");
     }
 
     fn bare_thread(id: WinId, title: &str, items: Vec<Item>) -> Win {
@@ -807,6 +788,7 @@ mod tests {
     fn a_branch_points_at_the_message_it_forks_and_says_which_turn() {
         let user = || Item::User {
             blocks: Blocks::default(),
+            files: vec![],
             attempts: vec![],
             unsent: false,
         };

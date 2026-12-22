@@ -362,6 +362,8 @@ fn plays_out(cx: &mut TestAppContext, [first, second]: [Event; 2]) {
     };
     assert_eq!(shown(cx), [true, false]);
     let foot = box_top(cx);
+    let height =
+        |cx: &mut VisualTestContext| f32::from(cx.debug_bounds("note-field").unwrap().size.height);
     hold_time(&wb, cx);
     tell(&wb, cx, first);
     tell(&wb, cx, second);
@@ -385,9 +387,29 @@ fn plays_out(cx: &mut TestAppContext, [first, second]: [Event; 2]) {
     assert!(held(cx).is_empty(), "the empty chat is there");
     assert_eq!(title(cx), Some((None, 0.)));
     assert_eq!(shown(cx), [false, true]);
-    later(&wb, cx, 600);
+    // It starts as the thread's box did, but for its larger type: 15.5 px, not 14, a line 1.5
+    // times that. The boxes' feet are in one place, so its text starts that much higher.
+    let k = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).drawn_scale());
+    let low = 15.5 * 1.5 * k;
+    let foot = foot - (15.5 - 14.) * 1.5 * k;
+    let near = |a: f32, b: f32| (a - b).abs() < 1.;
+    assert!(near(box_top(cx), foot), "{} at {foot}", box_top(cx));
+    assert!(near(height(cx), low), "{} is {low}", height(cx));
+    // On its way its place and its height go by one curve.
+    let e = clerse_theme::motion::CLEAR_COMPOSER.at(300.);
+    let way = |from: f32, to: f32| from + (to - from) * e;
+    later(&wb, cx, 300);
+    let half = (box_top(cx), height(cx));
+    later(&wb, cx, 300);
     assert_eq!(title(cx), None);
     let middle = box_top(cx);
+    let high = height(cx);
+    assert!(high > 3. * low, "from {low} to {high}");
+    assert!(
+        near(half.0, way(foot, middle)),
+        "{half:?}, {foot} to {middle}"
+    );
+    assert!(near(half.1, way(low, high)), "{half:?}, {low} to {high}");
     assert!(middle < foot - 100., "from {foot} to {middle}");
 }
 
@@ -409,4 +431,44 @@ fn a_clear_without_an_open_branch_is_as_long_as_its_messages(cx: &mut TestAppCon
     assert!(holds(cx));
     later(&wb, cx, 1);
     assert!(!holds(cx));
+}
+
+/// The daemon stores a branch's first message as its description; the page's line does not change
+/// when `/clear` cuts the branch loose. What Claude or the owner wrote shows as it is.
+#[gpui::test]
+fn a_branch_cut_loose_keeps_its_line(cx: &mut TestAppContext) {
+    let (wb, cx) = open_family(cx);
+    let line = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let w = t.scene.windows.iter().find(|w| w.id == 3).unwrap();
+            w.about.clone().unwrap().text
+        })
+    };
+    let before = line(cx);
+    assert!(before.starts_with("Working on: "), "{before}");
+    let stored = |text: &str, by: clerse_protocol::Author| {
+        let Event::NodeUpdated { mut node } = cut(3, false, 1) else {
+            unreachable!()
+        };
+        node.content.description = Some(text.into());
+        node.content.described_by = Some(by);
+        Event::NodeUpdated { node }
+    };
+    let first = branch(3, false).content.text;
+    tell(&wb, cx, stored(&first, clerse_protocol::Author::Agent));
+    assert_eq!(line(cx), before);
+    // Its field opens with that line; closed as it was, it saves nothing.
+    sent(&wb, cx);
+    wb.update_in(cx, |t, w, cx| {
+        t.start_about_edit(3, w, cx);
+        t.finish_about_edit(crate::app::workbench::about::AboutEnd::Save, w, cx);
+    });
+    assert_eq!(sent(&wb, cx), vec![]);
+    for by in [
+        clerse_protocol::Author::Agent,
+        clerse_protocol::Author::Owner,
+    ] {
+        tell(&wb, cx, stored("Timeouts by tool", by));
+        assert_eq!(line(cx), "Timeouts by tool");
+    }
 }

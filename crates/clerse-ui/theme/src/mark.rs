@@ -7,15 +7,17 @@
 //! the splash and in the chat (ux.html `dBox`).
 
 use gpui::{
-    App, Bounds, Hsla, IntoElement, Live, PathBuilder, Pixels, Rems, RenderOnce, Styled, Window,
-    canvas, live, point, px,
+    App, Bounds, Hsla, IntoElement, Live, Path, PathBuilder, Pixels, Point, Rems, RenderOnce,
+    Styled, Window, canvas, live, point, px,
 };
 
+use std::cell::RefCell;
 use std::f32::consts::PI;
 use std::sync::OnceLock;
 use std::time::Instant;
 
 use crate::mark_data::{BODY, PANE, RING};
+use crate::shapes::kept::Kept;
 use crate::tokens::{BRICK, CREAM, color};
 
 pub type Pt = [f32; 2];
@@ -747,6 +749,25 @@ impl RenderOnce for Mark {
     }
 }
 
+thread_local! {
+    /// The resting mark's outlines about (0, 0), `true`: the body, and half its size. The mark
+    /// stands in several places on every screen.
+    static RESTING: RefCell<Kept<(bool, f32)>> = const { RefCell::new(Kept::new()) };
+}
+
+/// `outline` as a filled path, `k` px per unit about `c`.
+fn filled(outline: &[Pt], k: f32, c: Point<Pixels>) -> Option<Path<Pixels>> {
+    let at = |p: &Pt| c + point(px(p[0] * k), px(p[1] * k));
+    let (first, rest) = outline.split_first()?;
+    let mut b = PathBuilder::fill();
+    b.move_to(at(first));
+    for p in rest {
+        b.line_to(at(p));
+    }
+    b.close();
+    b.build().ok()
+}
+
 impl Mark {
     /// The mark moving by itself: `pose` gives its outlines `t` seconds from now, and whether it
     /// moves on after that. The view it is in is not rendered for its frames.
@@ -769,16 +790,7 @@ impl Mark {
         let c = bounds.center();
         let at = |p: &Pt| point(c.x + px(p[0] * k), c.y + px(p[1] * k));
         let fill = |outline: &[Pt], col: Hsla, window: &mut Window| {
-            let Some((first, rest)) = outline.split_first() else {
-                return;
-            };
-            let mut b = PathBuilder::fill();
-            b.move_to(at(first));
-            for p in rest {
-                b.line_to(at(p));
-            }
-            b.close();
-            if let Ok(path) = b.build() {
+            if let Some(path) = filled(outline, k, c) {
                 window.paint_path(path, col);
             }
         };
@@ -817,8 +829,16 @@ impl Mark {
                 }
             }
             None => {
-                fill(&BODY, self.body, window);
-                fill(&PANE, self.pane, window);
+                for (body, col) in [(true, self.body), (false, self.pane)] {
+                    let path = RESTING.with_borrow_mut(|kept| {
+                        let outline: &[Pt] = if body { &BODY } else { &PANE };
+                        let cut = || Some(((body, k), filled(outline, k, Point::default())?));
+                        kept.path(|key| *key == (body, k), cut).map(|p| p.moved(c))
+                    });
+                    if let Some(path) = path {
+                        window.paint_path(path, col);
+                    }
+                }
             }
         }
     }

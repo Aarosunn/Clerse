@@ -183,8 +183,8 @@ fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
                             .rounded(u(4.))
                             .bg(color_a(PERM_CODE_BG))
                             .min_w_0()
-                            .overflow_hidden()
-                            .text_ellipsis()
+                            .line_height(relative(PERM_LINE))
+                            .whitespace_normal()
                             .child(SharedString::from(command.to_string())),
                     )
                 }),
