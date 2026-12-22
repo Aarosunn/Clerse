@@ -91,10 +91,8 @@ pub enum Error {
     /// This ask cannot take that answer; it is still open.
     WrongAnswer,
     /// No chat has this conversation open.
-    #[allow(dead_code)] // The ACP driver uses it.
     NotOpen,
     /// The agent runs in a mode that allows more than was asked for.
-    #[allow(dead_code)] // The ACP driver uses it.
     WrongMode(String),
     /// The conversation has other rights than were asked for, in words. It was given up again.
     OtherRights(Vec<String>),
