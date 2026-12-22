@@ -1020,6 +1020,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol: PROTOCOL,
             work: app.work(),
+            put_aside: (app.store.put_aside()).map(|p| p.display().to_string()),
         }),
         Call::DaemonStop { force } => {
             app.accept_stop(force)?;

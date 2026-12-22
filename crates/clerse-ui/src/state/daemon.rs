@@ -289,6 +289,7 @@ impl Model {
             self.layout = None;
             self.layout_stored = None;
             self.layout_refused = false;
+            self.layout_derived.clear();
             self.left_popup = None;
             self.depth.clear();
             self.selected = None;
@@ -828,6 +829,7 @@ impl Model {
             }
             Call::CanvasSet { project_id, layout } if Some(*project_id) == self.project => {
                 self.layout_stored = Some(layout.clone());
+                (self.layout_derived).retain(|_, s| !layout.sections.contains(s));
                 vec![]
             }
             Call::InboxList { .. } => {

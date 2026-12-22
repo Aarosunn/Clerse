@@ -392,6 +392,62 @@ fn a_change_refused_after_another_windows_goes_on_top_of_it() {
     assert_eq!(m.layout, Some(theirs));
 }
 
+/// What a window stores by itself (a tile opened) comes from its copy of the layout: when that is
+/// old, the other window's arrangement stands. What its user did goes on top as before.
+#[test]
+fn a_window_nobody_touched_takes_nothing_back() {
+    let section = |w: f64, chat_w: f64| {
+        let home = crate::canvas::section::Home::new((860., 900.), false);
+        clerse_protocol::SectionLayout {
+            w,
+            chat_w,
+            ..home.layout(1, (0., 0.))
+        }
+    };
+    let canvas = |s: &clerse_protocol::SectionLayout, x| CanvasLayout {
+        camera: Some(clerse_protocol::Camera { x, y: 0., zoom: 1. }),
+        sections: vec![s.clone()],
+        ..Default::default()
+    };
+    let get = Call::CanvasGet { project_id: 1 };
+    let conflict = || Err(RpcError::new(ErrorCode::Conflict, ""));
+    let (stored, opened) = (section(800., 400.), section(900., 400.));
+    let theirs = canvas(&section(900., 300.), 5.);
+
+    let mut m = model();
+    m.on_response(&get, Ok(json!(canvas(&stored, 0.))));
+    let own = m.restore_sections(vec![opened.clone()]);
+    assert_eq!(own.len(), 1);
+    assert_eq!(m.on_response(&own[0], conflict()), vec![get.clone()]);
+    assert_eq!(m.on_response(&get, Ok(json!(theirs))), vec![]);
+    assert_eq!(m.layout, Some(theirs.clone()));
+
+    // The user resized it as well, before or after.
+    let resized = section(900., 500.);
+    for user_first in [true, false] {
+        let mut m = model();
+        m.on_response(&get, Ok(json!(canvas(&stored, 0.))));
+        let step = |m: &mut Model| m.arrange(&[], std::slice::from_ref(&resized), Some("resize"));
+        let sent = if user_first {
+            let sent = step(&mut m);
+            m.restore_sections(vec![section(950., 500.)]);
+            sent
+        } else {
+            let sent = m.restore_sections(vec![opened.clone()]);
+            step(&mut m);
+            sent
+        };
+        let own = m.layout.clone().unwrap().sections;
+        m.on_response(&sent[0], conflict());
+        let again = m.on_response(&get, Ok(json!(theirs)));
+        let [Call::CanvasSet { layout, .. }] = &again[..] else {
+            panic!("{again:?}")
+        };
+        assert_eq!(layout.sections, own);
+        assert_eq!(layout.camera, theirs.camera, "nobody moved it here");
+    }
+}
+
 #[test]
 fn a_labelled_layout_save_offline_changes_nothing() {
     let mut m = model();
