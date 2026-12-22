@@ -291,7 +291,13 @@ mod tests {
         (dir, app)
     }
 
-    const PONG: &str = "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{}}\n";
+    /// Built, not written: the order of the fields depends on what else is built with this crate.
+    fn pong() -> String {
+        format!(
+            "{}\n",
+            serde_json::json!({"jsonrpc": "2.0", "id": 1, "result": {}})
+        )
+    }
     const PING_AFTER: &str = "\n{\"id\": 1, \"method\": \"ping\"}\n";
 
     #[tokio::test]
@@ -302,10 +308,10 @@ mod tests {
         assert_eq!(line.len(), 65);
 
         let mut first = connect(&app, &line).await;
-        assert_eq!(ping(&mut first).await, PONG);
+        assert_eq!(ping(&mut first).await, pong());
         let second = connect(&app, &format!("{}{PING_AFTER}", key.secret())).await;
         assert_eq!(rest(second).await, "", "somebody is connected with it");
-        assert_eq!(ping(&mut first).await, PONG, "and goes on");
+        assert_eq!(ping(&mut first).await, pong(), "and goes on");
 
         // The CLI starts its server again.
         drop(first);
