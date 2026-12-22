@@ -968,7 +968,7 @@ impl RenderOnce for WindowFrame {
                     .children(std::mem::take(&mut self.children)),
             );
         let body = if waiting {
-            waiting_frame(body, "wait-body")
+            waiting_frame(body)
         } else {
             body.into_any_element()
         };
