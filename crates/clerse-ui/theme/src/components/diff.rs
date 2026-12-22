@@ -151,34 +151,33 @@ fn preview_row(l: DiffLine) -> Div {
     } else {
         code_text(&l.runs, 0.).into_any_element()
     };
-    let (sign, ink, bg) = match l.kind {
-        DiffKind::Added => ("+", PERM_DIFF_ADD, Some(color_a(PERM_DIFF_ADD_BG))),
-        DiffKind::Removed => ("\u{2212}", PERM_DIFF_DEL, Some(color_a(PERM_DIFF_DEL_BG))),
-        DiffKind::Context => ("", TEXT_FAINT, None),
-        DiffKind::Gap => ("", DIFF_GAP_INK, Some(color(DIFF_GAP_BG))),
+    let (sign, bg) = match l.kind {
+        DiffKind::Added => (Some(("+", PERM_DIFF_ADD)), Some(color_a(PERM_DIFF_ADD_BG))),
+        DiffKind::Removed => (
+            Some(("\u{2212}", PERM_DIFF_DEL)),
+            Some(color_a(PERM_DIFF_DEL_BG)),
+        ),
+        DiffKind::Context => (None, None),
+        DiffKind::Gap => (None, Some(color(DIFF_GAP_BG))),
     };
-    // The line height on each cell, as `mono` sets its own.
-    let r = div()
+    // The text is the row's own, beside the sign's column: a cell of its own would be one more
+    // element in each of the rows that are laid out as the chat scrolls.
+    let r = mono(TYPE_PERM_DIFF, PERM_CARD_TEXT)
+        .relative()
         .w_full()
-        .flex()
-        .child(
-            mono(TYPE_PERM_DIFF, ink)
-                .line_height(gpui::relative(PREVIEW_LINE))
-                .flex_none()
+        .pl(u(PREVIEW_SIGN_W))
+        .pr(u(PREVIEW_PAD_R))
+        .line_height(gpui::relative(PREVIEW_LINE))
+        .whitespace_normal()
+        .children(sign.map(|(sign, ink)| {
+            (div().absolute().top_0().left_0())
                 .w(u(PREVIEW_SIGN_W))
                 .flex()
                 .justify_center()
-                .child(sign),
-        )
-        .child(
-            mono(TYPE_PERM_DIFF, PERM_CARD_TEXT)
-                .line_height(gpui::relative(PREVIEW_LINE))
-                .flex_1()
-                .min_w_0()
-                .pr(u(PREVIEW_PAD_R))
-                .whitespace_normal()
-                .child(text),
-        );
+                .text_color(color(ink))
+                .child(sign)
+        }))
+        .child(text);
     match bg {
         Some(b) => r.bg(b),
         None => r,

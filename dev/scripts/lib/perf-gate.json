@@ -3,7 +3,7 @@
     "draws": 120,
     "views": 1,
     "reused_views": 839,
-    "layouts": 6558,
+    "layouts": 6556,
     "shapes": 0,
     "glyphs": 0,
     "primitives": 13153,
@@ -23,11 +23,11 @@
     "draws": 120,
     "views": 120,
     "reused_views": 600,
-    "layouts": 38520,
+    "layouts": 28876,
     "shapes": 356,
     "glyphs": 0,
     "primitives": 6071,
-    "allocs": 664573
+    "allocs": 514541
   },
   "large-views": {
     "draws": 120,
@@ -43,21 +43,21 @@
     "draws": 120,
     "views": 120,
     "reused_views": 600,
-    "layouts": 31779,
+    "layouts": 30579,
     "shapes": 125,
     "glyphs": 0,
     "primitives": 5522,
-    "allocs": 579769
+    "allocs": 572927
   },
   "stream": {
     "draws": 120,
     "views": 120,
     "reused_views": 480,
-    "layouts": 27494,
+    "layouts": 26693,
     "shapes": 29,
     "glyphs": 11,
     "primitives": 5847,
-    "allocs": 417172
+    "allocs": 415560
   },
   "tiles-20": {
     "draws": 120,
@@ -89,10 +89,10 @@
     "draws": 120,
     "views": 120,
     "reused_views": 480,
-    "layouts": 23284,
+    "layouts": 22484,
     "shapes": 120,
     "glyphs": 55,
     "primitives": 4342,
-    "allocs": 383028
+    "allocs": 380635
   }
 }
