@@ -42,6 +42,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[allow(dead_code)] // Row D3 connects it to the turns.
+mod acp;
 pub mod claude;
 pub mod codex;
 pub(crate) mod event;

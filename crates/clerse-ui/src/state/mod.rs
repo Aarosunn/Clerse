@@ -755,6 +755,16 @@ impl Model {
 
     // ---------- reading ----------
 
+    /// Every message that is known: of the chats, and of the agents whose windows are open.
+    pub fn messages(&self) -> impl Iterator<Item = &Node> {
+        self.nodes.iter().chain(self.agent_chats.nodes())
+    }
+
+    /// Message `id`, of a chat or of an agent's own.
+    pub fn message(&self, id: NodeId) -> Option<&Node> {
+        self.messages().find(|n| n.id == id)
+    }
+
     pub fn index_of(&self, id: NodeId) -> Option<usize> {
         self.nodes.iter().position(|n| n.id == id)
     }

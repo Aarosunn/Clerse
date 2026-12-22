@@ -9,7 +9,7 @@ the item there; "Copy my answers" gives the same ids back. An answered item: act
 - (deferred 2026-12-21: depends on a later architecture change) Side question (btw): read-only tools and the user's own allow rules run unseen; only the CLI's deny stops writes. Sign off? `docs/spec/DECISIONS.md` (ADR 0007) (tour: btw-tools)
 
 ## To test by hand
-- Subagent strip with several real agents running; one finished agent passes on fake Claude. `crates/clerse-ui/src/chat/agents.rs` (tour: agents-live)
+- The agents list and window with several real agents running; one finished agent passes on fake Claude. `crates/clerse-ui/src/derive/sides.rs` (tour: agents-live)
 - A btw branch's next message on the real CLI (`--resume` of the btw transcript with `--fork-session`); `dev/scripts/real/checks.py` scenario 14 stops before it. ADR 0007 (tour: btw-branch)
 - Touchpad pinch and two-finger scroll. (tour: pinch)
 - Integrated GPU is the default (`CLERSE_GPU=any` undoes it): keep, after a look on the real display? `crates/clerse-ui/src/app/gpu.rs` (tour: gpu-look)

@@ -220,12 +220,6 @@ pub struct Follow {
 }
 
 impl Follow {
-    /// The rect it follows now (tests).
-    #[cfg(test)]
-    pub(crate) fn followed(&self) -> Option<Rect> {
-        self.rect
-    }
-
     /// The camera (pan, zoom) for this frame, or None to leave it alone.
     /// - A project just opened: its selected chat's section fitted to the canvas as the page
     ///   opens a workspace (`camFit` of the section), else the composition (`fit::initial_camera`).

@@ -129,7 +129,7 @@ impl SectionHold {
     /// The section's layout when the pointer moved `d` canvas px from the press. `view`: the
     /// canvas rect on screen (canvas px), where a moved section's title stays reachable.
     pub fn at(&self, d: (f32, f32), view: Rect) -> SectionLayout {
-        let (s, open) = (&self.pressed.layout, &self.pressed.open);
+        let s = &self.pressed.layout;
         let by = (f64::from(d.0), f64::from(d.1));
         match self.grip {
             Grip::Move => {
@@ -142,10 +142,10 @@ impl SectionHold {
                     ..s.clone()
                 }
             }
-            Grip::Edge(HitZone::Right) => section::drag_edges(s, open, (by.0, 0.)),
-            Grip::Edge(HitZone::Bottom) => section::drag_edges(s, open, (0., by.1)),
-            Grip::Edge(_) => section::drag_edges(s, open, by),
-            Grip::Gutter(g, _) => section::drag_gutter(s, open, g, by),
+            Grip::Edge(HitZone::Right) => section::drag_edges(s, (by.0, 0.)),
+            Grip::Edge(HitZone::Bottom) => section::drag_edges(s, (0., by.1)),
+            Grip::Edge(_) => section::drag_edges(s, by),
+            Grip::Gutter(g, _) => section::drag_gutter(s, g, by),
         }
     }
 }
@@ -317,7 +317,7 @@ impl Workbench {
             SectionHit::Title => Grip::Move,
             SectionHit::Edge(z) => Grip::Edge(z),
             SectionHit::Gutter(i) => {
-                let Some(g) = section::solve(&s.layout, &s.open).gutters.get(i).copied() else {
+                let Some(g) = section::solve(&s.layout).gutters.get(i).copied() else {
                     return;
                 };
                 Grip::Gutter(g.which, g.dir)
@@ -527,9 +527,9 @@ mod tests {
     #[test]
     fn a_title_drag_moves_every_tile_by_the_same_delta() {
         let s = drawn(0, 1, &[2, 3], 100., 200.);
-        let was = section::solve(&s.layout, &s.open);
+        let was = section::solve(&s.layout);
         let to = hold(Grip::Move, s.clone()).at((40., -30.), VIEW);
-        let now = section::solve(&to, &s.open);
+        let now = section::solve(&to);
         let by = |a: Rect, b: Rect| (b.x - a.x, b.y - a.y, b.w - a.w, b.h - a.h);
         assert_eq!(by(was.frame, now.frame), (40., -30., 0., 0.));
         assert_eq!(by(was.chat, now.chat), (40., -30., 0., 0.));
@@ -561,7 +561,7 @@ mod tests {
         let a = drawn(0, 1, &[], 0., 0.);
         let b = drawn(1, 20, &[], a.layout.w + 80., 0.);
         let far = drawn(2, 30, &[], 0., 5000.);
-        let grown = section::drag_edges(&a.layout, &a.open, (100., 0.));
+        let grown = section::drag_edges(&a.layout, (100., 0.));
         let mover = Mover {
             section: a.id,
             dir: None,

@@ -719,7 +719,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 .collect(),
             views: ids,
             resting: resting.remove(root).unwrap_or_default(),
-            strip_h: f64::from(main.strip_h()),
         };
         let home = (ui.homes.get(root).copied())
             .unwrap_or_else(|| Home::new(ui.new_chat_size(), !open.views.is_empty()));
@@ -747,7 +746,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 .map(|&i| viewer::view_win(views[i].0.id))
                 .collect(),
         };
-        let solved = section::solve(&drawn.layout, &drawn.open);
+        let solved = section::solve(&drawn.layout);
         let mut views_wins = views_window::drawn(&drawn.layout, &drawn.open, &solved);
         // The window with the colour; in a stack the tab that shows has it.
         let sel = (ui.views_sel)
@@ -966,7 +965,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             picked: false,
             linked: false,
             about: None,
-            agents: None,
             side: Default::default(),
             scale: 1.0,
             branch: None,

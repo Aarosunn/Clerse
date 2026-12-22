@@ -504,7 +504,7 @@ pub(super) fn canvas_tiles(variant: Tiles) -> (Scene, Option<Posed>) {
     // Held mid-drag: the pointer, and the box where the release would land it.
     let d = crate::derive::derive(&m, &ui, NOW);
     let s = &d.sections[0];
-    let solved = crate::canvas::section::solve(&s.layout, &s.open);
+    let solved = crate::canvas::section::solve(&s.layout);
     use crate::canvas::landing::{self, Target};
     use clerse_protocol::{SectionTile, TileSide};
     let at = (solved.chat.x + 60., solved.chat.y + solved.chat.h / 2.);
