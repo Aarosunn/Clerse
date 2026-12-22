@@ -82,7 +82,7 @@
 //! - `hub-settings-usage-empty`: Usage before any `rate_limit_event` arrived.
 //! - `hub-settings-usage-accounts`: Usage with three accounts (P10): two of Claude's, the second
 //!   focused, and one of a CLI this app does not know, without a report.
-//! - `hub-settings-add-account`: the same with "Add a Claude account" open and refused (D4).
+//! - `hub-settings-add-account`: the same with "Add a Claude account" open and refused, its folder not there (D4).
 //! - `hub-settings-rename-account`: the second account's name being edited.
 //! - `hub-settings-cost`: Settings > Cost with 30 days of Claude fixture data (H7d).
 //! - `hub-settings-cost-empty`: Cost before any turn has recorded cost.
@@ -200,6 +200,7 @@ pub fn load(name: &str) -> Option<MenuScene> {
                 config_dir: Some("/home/me/.claude-2".into()),
             };
             live::account_answered(&mut st, &sent, Some(why.into()));
+            live::look_for_folder(&mut st, |_| false);
         }
         "hub-settings-rename-account" => {
             live::open_settings(&mut st, Some(crate::hub::model::Section::Usage));

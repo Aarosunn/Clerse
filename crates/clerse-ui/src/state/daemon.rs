@@ -247,6 +247,11 @@ impl Model {
                 let why = "No answer from the daemon. Try again.".to_string();
                 menu_live::account_answered(&mut self.menu, call, Some(why));
             }
+            Call::AccountUpdate {
+                account_id,
+                name: Some(name),
+                ..
+            } => menu_live::rename_refused(&mut self.menu, &self.accounts, *account_id, name),
             _ => {}
         }
     }

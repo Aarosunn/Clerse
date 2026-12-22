@@ -732,6 +732,33 @@ fn an_accounts_calls_go_out_and_a_refusal_goes_to_its_form() {
     assert_eq!(m.menu.toast_text(), Some("account.add: taken"));
 }
 
+/// The daemon refused an account's new name, or never got it: its field opens again with what was
+/// typed, unless the keys are in another field by then.
+#[test]
+fn a_refused_name_of_an_account_stays_in_its_field() {
+    use crate::hub::live::{Click, Editing};
+    let mut m = Model::new("/");
+    m.connected = true;
+    m.view = View::Menu;
+    m.accounts = vec![crate::fixtures::account(1, "Claude Code")];
+    crate::hub::live::open_settings(&mut m.menu, Some(crate::hub::model::Section::Usage));
+    m.menu_click(Click::AccountName(1));
+    let sent = press(&mut m, &["!", "enter"]);
+    let no = || Err(RpcError::new(ErrorCode::BadRequest, "too long"));
+    m.on_response(&sent[0], no());
+    assert_eq!(m.menu.toast_text(), Some("account.update: too long"));
+    assert_eq!(m.menu.editing, Editing::Account(1));
+    assert_eq!(m.menu.text, "Claude Code!");
+    assert_eq!(press(&mut m, &["enter"]), sent);
+    m.on_send_failed(&sent[0]);
+    assert_eq!(m.menu.text, "Claude Code!");
+
+    press(&mut m, &["escape"]);
+    m.menu_click(Click::AddAccount);
+    m.on_response(&sent[0], no());
+    assert!(matches!(m.menu.editing, Editing::NewAccount(_)));
+}
+
 /// H7d: Settings > Cost requests `usage.cost` with the model's local UTC offset when the Hub
 /// opens (or connects on it) and exposes the returned `CostReport` to `hub::live`.
 #[test]

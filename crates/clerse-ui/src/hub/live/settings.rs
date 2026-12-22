@@ -6,6 +6,7 @@ use std::ops::RangeInclusive;
 use super::*;
 use crate::derive::{is_old, relative_time};
 use clerse_protocol::{FolderChoice, UsageWindow};
+use std::path::Path;
 
 /// The timeout as the daemon applies it (it takes 1 s to 24 h).
 pub(super) fn timeout_of(live: &Live) -> u64 {
@@ -186,6 +187,9 @@ pub struct NewAccount {
     sent: Option<Call>,
     /// Why the daemon did not add it, until the next change.
     refused: Option<String>,
+    /// The folder that was last looked for, and that it was not there.
+    looked_for: String,
+    is_new: bool,
 }
 
 impl NewAccount {
@@ -196,6 +200,18 @@ impl NewAccount {
             AccountField::Name => &mut self.name,
             AccountField::Folder => &mut self.folder,
         }
+    }
+}
+
+/// The folder in the form may have changed: `is_there` looks for it, once per change. One that is not
+/// there is said in the form, not refused: the CLI makes it at the sign-in.
+pub fn look_for_folder(st: &mut MenuState, is_there: impl Fn(&Path) -> bool) {
+    if let Some(new) = &mut st.sheet.adding
+        && new.folder.trim() != new.looked_for
+    {
+        new.looked_for = new.folder.trim().to_owned();
+        let folder = Path::new(&new.looked_for);
+        new.is_new = folder.is_absolute() && !is_there(folder);
     }
 }
 
@@ -255,6 +271,7 @@ pub(super) fn settings(cx: &Ctx) -> Settings {
                             _ => None,
                         },
                         refused: n.refused.clone(),
+                        is_new: n.is_new,
                     }),
                 },
             }),
@@ -454,6 +471,21 @@ pub(super) fn open_account_name(st: &mut MenuState, live: &Live, id: AccountId) 
         st.sheet.zone = SheetZone::Page;
         st.row = row;
         st.text = live.accounts[row].name.clone();
+        st.editing = Editing::Account(id);
+    }
+}
+
+/// The daemon did not take `name` for account `id` (the toast says why): it is edited again, unless
+/// something else has the keys by now.
+pub fn rename_refused(st: &mut MenuState, accounts: &[Account], id: AccountId, name: &str) {
+    let shows = st.layer == Layer::Settings && st.sheet.section == Section::Usage;
+    if let Some(row) = accounts.iter().position(|a| a.id == id)
+        && shows
+        && st.editing == Editing::None
+    {
+        st.sheet.zone = SheetZone::Page;
+        st.row = row;
+        st.text = name.to_owned();
         st.editing = Editing::Account(id);
     }
 }

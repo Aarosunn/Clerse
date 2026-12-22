@@ -1,6 +1,7 @@
 //! Keys: dispatch, view switches, the menu, prefs, and the modal / question / add-project keys.
 
 use super::*;
+use std::path::Path;
 
 impl Model {
     /// Handle one key press; returns the calls to send to the daemon.
@@ -182,9 +183,17 @@ impl Model {
             Some(a) => self.perform(a),
             None => vec![],
         };
+        menu_live::look_for_folder(&mut self.menu, Path::is_dir);
         self.save_prefs();
         self.close_alone_sheet();
         calls
+    }
+
+    /// ctrl-v on the Hub. False: no field has the keys.
+    pub fn menu_paste(&mut self, text: &str) -> bool {
+        let taken = menu_live::paste_text(&mut self.menu, text);
+        menu_live::look_for_folder(&mut self.menu, Path::is_dir);
+        taken
     }
 
     /// A sheet that was opened alone over the canvas ([`menu_live::MenuState::alone`]) took its

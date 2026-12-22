@@ -1,5 +1,6 @@
 use super::*;
 use clerse_protocol::AllowRule;
+use std::path::Path;
 
 // ---- settings -------------------------------------------------------------------------------
 
@@ -1055,6 +1056,7 @@ fn an_account_is_added_with_a_name_and_a_folder_and_a_refusal_keeps_the_text() {
         folder: "/home/me/.claude-3".into(),
         on: Some(AccountField::Folder),
         refused: Some("already used".into()),
+        is_new: false,
     };
     assert_eq!(form, shown);
     // The next change takes the reason away; it can be sent again.
@@ -1345,4 +1347,30 @@ fn the_answer_to_a_closed_form_does_not_count_for_the_next_one() {
     type_in(&mut st, &l, "x");
     assert!(account_answered(&mut st, &second, None));
     assert_eq!(add_account_row(&l, &st).form, None);
+}
+
+/// A folder that is not there is said, not refused. It is looked for once per change.
+#[test]
+fn the_form_says_when_its_folder_is_not_there() {
+    let l = two_accounts();
+    let mut st = opened(Section::Usage);
+    click(&mut st, &l, Click::AccountField(AccountField::Folder));
+    let looks = std::cell::Cell::new(0);
+    let is_new = |st: &mut MenuState| {
+        look_for_folder(st, |f| {
+            looks.set(looks.get() + 1);
+            f == Path::new("/home/me/a")
+        });
+        add_account_row(&l, st).form.expect("open").is_new
+    };
+    assert!(!is_new(&mut st), "nothing is typed");
+    assert!(paste_text(&mut st, " /home/me/\n"));
+    assert!(is_new(&mut st));
+    type_in(&mut st, &l, "a");
+    assert!(!is_new(&mut st));
+    assert!(!is_new(&mut st));
+    assert_eq!(looks.get(), 2);
+    type_in(&mut st, &l, "b");
+    assert!(is_new(&mut st));
+    assert!(key(&mut st, &l, "enter").is_some(), "sent all the same");
 }
