@@ -455,6 +455,32 @@ mod tests {
         assert_eq!((rows.len(), *new_file), (4, false));
     }
 
+    /// As the daemon stores the write of the real agy (`dev/fixtures/agy/turn.jsonl`), whose title for
+    /// it is a path from a folder of its own.
+    #[test]
+    fn an_edit_is_named_by_its_file_not_by_the_title_of_the_cli() {
+        let path = "/tmp/clerse-fixture/proj/fruit.txt";
+        let t = ToolCall {
+            name: "File ../proj/fruit.txt".into(),
+            kind: ToolKind::Edit,
+            input: serde_json::json!({ "file_path": path, "Content": "PINEAPPLE" }),
+            result: Some(String::new()),
+            files: vec![clerse_protocol::FilePatch {
+                path: path.into(),
+                change: FileChange::Added,
+                hunks: vec![clerse_protocol::PatchHunk {
+                    old_start: 0,
+                    new_start: 1,
+                    lines: vec!["+PINEAPPLE".into()],
+                }],
+            }],
+            ..Default::default()
+        };
+        let n = reply(NodeStatus::Done, EndReason::Completed);
+        let row = tool_row(&n, 0, &t, &[], 0);
+        assert_eq!((&row.verb[..], &row.target[..]), ("Write", path));
+    }
+
     #[test]
     fn rejection_stat_distinguishes_denied_deferred_timed_out_and_replied() {
         let mk = |outcome, message: Option<&str>| ToolCall {

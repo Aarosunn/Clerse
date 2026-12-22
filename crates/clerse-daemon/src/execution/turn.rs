@@ -840,6 +840,11 @@ impl Turn {
         c.cost_usd = cost_usd;
         c.usage = TurnUsage::from_cli_usage(&turn.usage);
         if is_error {
+            // A CLI can say the error in a message first. It is no answer, and stands once.
+            let said = |e: &String| c.tools.is_empty() && e.trim() == c.text.trim();
+            if error.as_ref().is_some_and(said) {
+                c.text.clear();
+            }
             c.error = error;
         }
         if turn.session_id.is_some() {

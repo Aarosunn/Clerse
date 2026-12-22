@@ -4,7 +4,7 @@
 
 use crate::App;
 use crate::data::store::now_ms;
-use crate::drivers::{self, Origin, Purpose, Question, Setup, codex};
+use crate::drivers::{self, Origin, Purpose, Question, Setup, acp, codex};
 use crate::errors::{internal, not_found};
 use crate::features::accounts::{self, Cli};
 use crate::features::models;
@@ -149,12 +149,11 @@ pub(crate) fn refresh(
         return Err(not_found(format!("no account {id}")));
     }
     let wanted = (accounts.iter()).filter(|a| account.is_none_or(|id| id == a.id));
-    // Antigravity has no word for its limits: they stay "not known".
-    let wanted = wanted.filter(|a| a.driver != Driver::Antigravity);
     for a in wanted {
         // Err: this build cannot start its CLI.
         if app.not_stopping().is_ok()
             && let Ok(cli) = accounts::cli(app, a.id)
+            && (a.driver != Driver::Antigravity || acp::has_opened(app, &cli))
             && app.limits_asked.begin(&cli, Instant::now())
         {
             app.spawn(ask(Asking(app.clone(), cli)));
@@ -176,6 +175,7 @@ async fn ask(asking: Asking) {
     let mut since = Instant::now();
     let answer = match cli.driver {
         Driver::Codex => timeout(START_LIMIT, codex::usage(app, cli)).await,
+        Driver::Antigravity => timeout(START_LIMIT, acp::usage(app, cli)).await,
         _ => match ask_idle(app, cli).await {
             Some(windows) => Ok(Some(windows)),
             None => {
