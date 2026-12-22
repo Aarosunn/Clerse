@@ -162,6 +162,7 @@ impl Turn {
     /// nothing else does. False: it is over instead.
     async fn folder_answered(&mut self) -> bool {
         let (app, cancel) = (self.app.clone(), self.cancel.clone());
+        let mut had_answer = false;
         loop {
             let mut answered = std::pin::pin!(app.folder_answered.notified());
             answered.as_mut().enable(); // before the look: an answer in between is not missed
@@ -174,6 +175,12 @@ impl Turn {
                         agent.folder_answered(&app);
                     }
                     return true;
+                }
+                // Not for the files as they are by now: a client took the question away.
+                Some(Ok(None)) if had_answer => {
+                    if let Some(agent) = &self.spawned {
+                        agent.asks_folder_again(&app);
+                    }
                 }
                 Some(Ok(None)) => {}
                 Some(Err(e)) => {
@@ -191,7 +198,7 @@ impl Turn {
                     self.fail(EndReason::Cancelled, "cancelled".into());
                     return false;
                 }
-                _ = answered => {}
+                _ = answered => had_answer = true,
             }
         }
     }
