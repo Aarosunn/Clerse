@@ -9,7 +9,7 @@
 
 use super::inbox::Patience;
 use super::message::{Line, NOT_SERVED, REFUSED, RequestId, RpcError, unread};
-use crate::drivers::process::{KillGroup, STDERR_TAIL_BYTES};
+use crate::drivers::process::{KillTree, STDERR_TAIL_BYTES};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fmt;
@@ -475,7 +475,7 @@ pub fn start<P: Peer>(
         Error::Spawn(format!("{bin}: {e}"))
     })?;
     let pid = child.id();
-    let group = KillGroup(pid);
+    let tree = KillTree::new(&child);
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     let (Some(stdin), Some(stdout), Some(stderr)) = (stdin, stdout, stderr) else {
         return Err(Error::Spawn("no pipes".into()));
@@ -485,8 +485,8 @@ pub fn start<P: Peer>(
     let (stop, stopped) = oneshot::channel();
     let supervisor = tokio::spawn(supervise(
         Process {
+            tree,
             child,
-            group,
             writer: tokio::spawn(write_lines(stdin, written)),
             reader: tokio::spawn(read_lines(stdout, MAX_LINE_BYTES, peer.clone())),
             stderr: tokio::spawn(read_tail(stderr)),
@@ -503,8 +503,8 @@ pub fn start<P: Peer>(
 }
 
 struct Process {
+    tree: KillTree, // before the child, see there
     child: Child,
-    group: KillGroup,
     writer: JoinHandle<()>,
     reader: JoinHandle<()>,
     stderr: JoinHandle<String>,
@@ -514,7 +514,7 @@ struct Process {
 async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::Receiver<()>) {
     let Process {
         mut child,
-        mut group,
+        mut tree,
         writer,
         mut reader,
         stderr,
@@ -529,10 +529,12 @@ async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::R
         _ = &mut reader => read_all = true,
         _ = link.kill.notified() => {
             asked = true;
-            group.kill();
+            tree.kill();
         }
         _ = &mut stop => asked = true,
     }
+    // It may end before what it started does.
+    tree.note();
     // Closes its stdin, which is how it is asked to end.
     writer.abort();
     tokio::select! {
@@ -540,8 +542,8 @@ async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::R
         _ = link.kill.notified() => {}
     }
     // Its helpers too, and itself if it is still there. After this the id may be reused.
-    group.kill();
-    group.0 = None;
+    tree.kill();
+    tree.forget();
     let status = match child.wait().await {
         Ok(status) => status.to_string(),
         Err(e) => e.to_string(),

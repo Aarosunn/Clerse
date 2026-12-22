@@ -15,7 +15,7 @@ ignore = "0.4"
 # An image goes to Codex as a file.
 base64 = "0.22"
 
-# One unsafe call (kill a process group); `nix` would pull a much bigger API for it.
+# Signals to a process group and to single processes; `nix` would pull a much bigger API for it.
 libc = "0.2"
 
 [dev-dependencies]

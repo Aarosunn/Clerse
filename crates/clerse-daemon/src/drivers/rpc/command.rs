@@ -40,7 +40,7 @@ pub fn agent(bin: &OsStr, rules: &EnvRules) -> Command {
 /// Makes `cmd` one for `link::start`.
 pub fn serve(cmd: &mut Command) {
     cmd.stdin(Stdio::piped());
-    // Own process group, so its helpers can be killed with it (`KillGroup`).
+    // Own process group, so its helpers can be killed with it (`KillTree`).
     #[cfg(unix)]
     cmd.process_group(0);
 }

@@ -438,6 +438,8 @@ async fn stop_ends_the_children() {
     let env = chat(&lines, HOLD).await;
     let mut c = env.client().await;
     second_account(&env, &mut c, &[init_line(), bash_line()], HOLD).await;
+    let second = env.dir.path().join("second.sh");
+    give_command(&second);
     let (_, root) = c.setup(&env.proj()).await;
     let reply = calls(&mut c, root, "go", 2).await;
     let mut mcp = Mcp::start(&env.argv(0)).await;
@@ -455,6 +457,7 @@ async fn stop_ends_the_children() {
     let [_, run] = chat_of(&mut c, id).await;
     assert_eq!(run.content.end, Some(EndReason::Cancelled));
     all_gone(&env).await;
+    command_gone(&second, "stopped").await;
     assert_eq!(agents(&mut c, root).await, [agent], "and stays as it is");
 }
 

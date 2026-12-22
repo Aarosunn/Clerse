@@ -95,6 +95,12 @@ pub(crate) trait Session {
     fn stop_task(&mut self, task: &str);
     /// Ends the conversation now, with everything it started. [`Self::next`] then says `Gone`.
     fn kill(&mut self);
+    /// Ends the conversation when there is time: the CLI may end what it runs itself first.
+    async fn close(self)
+    where
+        Self: Sized,
+    {
+    }
     /// May an idle session whose last turn ran as `was` run one as `wanted`? Each driver knows what
     /// its CLI fixes when it starts.
     fn fits(was: &Setup, wanted: &Setup) -> bool;
@@ -259,6 +265,16 @@ impl AnySession {
 
     pub(crate) fn kill(&mut self) {
         each!(self, s => s.kill());
+    }
+
+    /// See [`Session::close`].
+    pub(crate) async fn close(self) {
+        match self {
+            AnySession::Claude(s) => s.close().await,
+            AnySession::Codex(s) => s.close().await,
+            #[cfg(test)]
+            AnySession::Script(s) => s.close().await,
+        }
     }
 
     /// Reads until there is no session any more.

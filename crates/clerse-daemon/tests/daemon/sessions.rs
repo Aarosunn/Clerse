@@ -1,7 +1,9 @@
 //! Persistent sessions (ADR 0009): live `claude` processes, reuse, idle limits; and the slash
 //! commands a process reports.
 
-use crate::harness::{Client, Env, last_stdin, setting, sid_of, spawns, wire_code};
+use crate::harness::{
+    Client, Env, command_gone, give_command, last_stdin, setting, sid_of, spawns, wire_code,
+};
 use clerse_protocol::{EndReason, ErrorCode, Event, Node, NodeStatus, PermissionOutcome};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -376,6 +378,40 @@ async fn a_stop_with_an_open_request_writes_nothing_to_the_cli() {
     stopped(&mut c, pid, id).await;
     assert!(is_dead(fake_pids(&env)[0]));
     assert_eq!(env.log().matches("stdin ").count(), 1, "only the message");
+}
+
+/// `claude` runs its commands in sessions of their own: no signal to its group reaches them.
+#[tokio::test]
+async fn a_process_that_is_killed_takes_its_commands_along() {
+    for when in ["no reaction to Stop", "evicted", "idle", "shutdown"] {
+        let deaf = when == "no reaction to Stop";
+        let extra = match deaf {
+            true => "FAKE_CLAUDE_DEAF=1 FAKE_CLAUDE_DELAY_MS=400",
+            false => "",
+        };
+        let mut env = Env::with_aside("allow", "aside_A", extra).await;
+        let cli = env.dir.path().join("claude.sh");
+        give_command(&cli);
+        let mut c = env.client().await;
+        let (_, root) = c.setup(&env.proj()).await;
+        if deaf {
+            let started = c.start(root, "one").await.unwrap();
+            c.wait_event(|e| matches!(e, Event::ToolUse { .. })).await;
+            let id = &started["assistant_node"]["id"];
+            c.call("turn.cancel", json!({"node_id": id})).await;
+        } else {
+            if when == "idle" {
+                setting(&mut c, "live_idle_secs", json!(1)).await;
+            }
+            c.turn(root, "one").await;
+        }
+        match when {
+            "evicted" => setting(&mut c, "max_live_processes", json!(0)).await,
+            "shutdown" => env.daemon.take().unwrap().shutdown().await,
+            _ => {}
+        }
+        command_gone(&cli, when).await;
+    }
 }
 
 #[tokio::test]
