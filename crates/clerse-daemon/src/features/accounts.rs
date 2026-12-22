@@ -343,8 +343,8 @@ mod tests {
         }
     }
 
-    /// REV4: fails until only messages of the same account are asked. The first message ran on
-    /// Claude with a model and failed; the next one runs on Codex, which has no reply yet.
+    /// The first message ran on Claude with a model and failed; the next one runs on Codex, which has
+    /// no reply yet.
     #[tokio::test]
     async fn a_side_question_does_not_take_the_model_of_another_account() {
         let dir = tempfile::tempdir().unwrap();
