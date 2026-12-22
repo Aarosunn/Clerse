@@ -315,6 +315,7 @@ fn an_edit_ask_carries_the_diff_of_every_file() {
     assert_eq!(lines(0).unwrap(), ["-a", "+b"]);
     assert_eq!(lines(1).unwrap(), ["+x", "+y"]);
     assert_eq!(lines(2), None);
+    assert!(!ask.can_allow, "one file's change cannot be shown");
     assert!(events.contains(&Event::AskGone(AskId::Request(RequestId::Number(7)))));
 }
 
@@ -425,7 +426,8 @@ fn request(method: &str, params: Value) -> ServerRequest {
 #[test]
 fn answers_hold_for_one_request_only() {
     let ids = |more: Value| {
-        let mut ids = json!({ "threadId": "t", "itemId": "i", "serverName": "s" });
+        let mut ids = json!({ "threadId": "t", "itemId": "i", "serverName": "s",
+            "command": "ls", "message": "m" });
         (ids.as_object_mut().unwrap()).extend(more.as_object().unwrap().clone());
         ids
     };
@@ -481,6 +483,142 @@ fn answers_hold_for_one_request_only() {
         assert!(matches!(request, ServerRequest::Unsupported { .. }));
         assert_eq!(request.result(&Answer::Allow), None);
     }
+}
+
+/// What the user cannot be shown is not offered for "Allow", and `result` refuses it too.
+#[test]
+fn an_ask_that_hides_something_can_only_be_denied() {
+    let command = "item/commandExecution/requestApproval";
+    let file = "item/fileChange/requestApproval";
+    let rights = "item/permissions/requestApproval";
+    let server = "mcpServer/elicitation/request";
+    let host = json!({ "host": "h", "protocol": "https" });
+    let net = json!({ "network": { "enabled": true } });
+    for (method, allow, fields) in [
+        (command, true, json!({ "command": "ls" })),
+        (command, true, json!({ "command": "ls", "kind": "command" })),
+        (
+            command,
+            true,
+            json!({ "command": "y", "kind": "writeStdin" }),
+        ),
+        (command, true, json!({ "networkApprovalContext": host })),
+        (command, false, json!({})),
+        (command, false, json!({ "command": " " })),
+        (command, false, json!({ "command": ["ls"] })),
+        (
+            command,
+            false,
+            json!({ "command": "ls", "kind": "humanCommand" }),
+        ),
+        (command, false, json!({ "command": "ls", "kind": 1 })),
+        (command, false, json!({ "command": "ls", "cwd": {} })),
+        (
+            command,
+            false,
+            json!({ "command": "ls", "networkApprovalContext": "h" }),
+        ),
+        (
+            command,
+            false,
+            json!({ "command": ["ls"], "networkApprovalContext": host }),
+        ),
+        (file, true, json!({ "grantRoot": null })),
+        (file, false, json!({ "grantRoot": ["/"] })),
+        (rights, true, json!({ "permissions": net })),
+        (rights, false, json!({ "permissions": "all" })),
+        (rights, false, json!({ "permissions": net, "cwd": 1 })),
+        (server, true, json!({ "mode": "form", "message": "m" })),
+        (
+            server,
+            true,
+            json!({ "mode": "url", "message": "m", "url": "u" }),
+        ),
+        (
+            server,
+            false,
+            json!({ "mode": "url", "message": "m", "url": 1 }),
+        ),
+        (server, false, json!({ "mode": "form" })),
+        (
+            server,
+            false,
+            json!({ "mode": "form", "message": "m",
+            "requestedSchema": { "properties": ["name"] } }),
+        ),
+        (
+            server,
+            false,
+            json!({ "mode": "openai/form", "message": "m",
+            "requestedSchema": { "fields": ["name"] } }),
+        ),
+        (
+            server,
+            false,
+            json!({ "mode": "openai/userVerification", "title": "t" }),
+        ),
+    ] {
+        let mut params = fields.clone();
+        for (key, id) in [("threadId", "t"), ("itemId", "i"), ("serverName", "s")] {
+            params[key] = json!(id);
+        }
+        let request = request(method, params);
+        assert_eq!(request.can_allow(), allow, "{method} {fields}");
+        assert_eq!(request.result(&Answer::Allow).is_some(), allow, "{fields}");
+        assert!(request.result(&Answer::Deny).is_some(), "{fields}");
+    }
+}
+
+#[test]
+fn an_ask_shows_what_it_is_about() {
+    let what = |method: &str, params: Value| {
+        let events = feed(&mut Translator::new("t"), &[(method, params)]);
+        let ask = asks(&events)[0].clone();
+        (ask.can_allow, ask.what)
+    };
+    let command = "item/commandExecution/requestApproval";
+    let input = json!({ "itemId": "i", "kind": "writeStdin", "command": "y" });
+    let (_, AskKind::Command { input, .. }) = what(command, input) else {
+        panic!("not a command");
+    };
+    assert!(input);
+
+    let server = "mcpServer/elicitation/request";
+    let meta = json!({ "tool": "drop_table", "arguments": { "name": "users" } });
+    let tool = json!({ "serverName": "db", "mode": "form", "message": "Run?", "_meta": meta });
+    let (true, AskKind::Server { meta: shown, .. }) = what(server, tool) else {
+        panic!("not a server's ask");
+    };
+    assert_eq!(shown, meta);
+    let verify = json!({ "serverName": "s", "mode": "openai/userVerification",
+        "title": "Pay", "description": "5 euro" });
+    let (false, AskKind::Server { message, .. }) = what(server, verify) else {
+        panic!("not a server's ask");
+    };
+    assert_eq!(message, "Pay\n5 euro");
+
+    // An edit whose files Codex never told us about.
+    let edit = what("item/fileChange/requestApproval", json!({ "itemId": "e" }));
+    assert!(!edit.0, "{edit:?}");
+}
+
+#[test]
+fn a_large_edit_is_shown_whole_when_it_is_asked_about() {
+    let item = json!({ "type": "fileChange", "id": "e", "changes": [
+        { "path": "/new", "kind": { "type": "add" }, "diff": "x\n".repeat(100_000) } ] });
+    let events = feed(
+        &mut Translator::new("t"),
+        &[
+            ("item/started", json!({ "item": item })),
+            ("item/fileChange/requestApproval", json!({ "itemId": "e" })),
+        ],
+    );
+    let ask = asks(&events)[0];
+    let AskKind::Edit { files, .. } = &ask.what else {
+        panic!("{ask:?}");
+    };
+    assert!(ask.can_allow);
+    assert_eq!(files[0].hunks.as_ref().unwrap()[0].lines.len(), 100_000);
 }
 
 /// Every message of every recording, damaged in many ways: nothing may panic, and a message whose

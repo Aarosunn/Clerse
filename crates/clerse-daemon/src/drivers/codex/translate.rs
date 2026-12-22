@@ -5,13 +5,15 @@
 //! - every [`Event::ToolStart`] gets exactly one [`Event::ToolEnd`], before the turn's
 //!   [`Event::TurnEnd`];
 //! - an ask is only ever an event; nothing here answers one;
+//! - an ask that does not show all it would allow says so ([`Ask::can_allow`]);
 //! - a subagent is a thread of its own: its events come wrapped in [`Event::Child`].
 
 use super::connection::{Message, Routed};
-use super::diff::{FilePatch, file_patches};
+use super::diff::{FilePatch, asked_patches, file_patches};
 use super::wire::{
-    AgentActivity, CommandAction, FileChange, InputOption, InputQuestion, Item, PlanStep,
-    RateLimits, RequestId, ServerRequest, Status, ThreadEvent, TokenUsage, Tokens, Turn, TurnError,
+    AgentActivity, CommandAction, CommandAskKind, FileChange, InputOption, InputQuestion, Item,
+    PlanStep, RateLimits, RequestId, ServerRequest, Shown, Status, ThreadEvent, TokenUsage, Tokens,
+    Turn, TurnError,
 };
 use crate::drivers::claude::truncate;
 use serde_json::{Value, json};
@@ -130,7 +132,8 @@ pub struct Ask {
     pub id: AskId,
     /// The tool call it is about, if any. One call can ask more than once.
     pub tool_id: Option<String>,
-    /// `false`: only "deny" can be sent (or, for a question, its answers).
+    /// `false`: only "deny" may be offered (or, for a question, its answers). Also when we cannot
+    /// show all that would be allowed.
     pub can_allow: bool,
     pub what: AskKind,
 }
@@ -139,6 +142,8 @@ pub struct Ask {
 pub enum AskKind {
     /// Run a command, mostly outside the sandbox.
     Command {
+        /// Not a new command: input for one that is running.
+        input: bool,
         command: Option<String>,
         cwd: Option<String>,
         reason: Option<String>,
@@ -165,6 +170,8 @@ pub enum AskKind {
         server: String,
         message: String,
         url: Option<String>,
+        /// Details as the server or Codex wrote them, e.g. a tool's arguments (`null`: none).
+        meta: Value,
     },
     Question(Vec<InputQuestion>),
 }
@@ -543,15 +550,16 @@ impl Thread {
     }
 
     fn ask(&mut self, id: RequestId, request: ServerRequest, out: &mut VecDeque<Event>) {
-        let can_allow = request.can_allow();
+        let mut can_allow = request.can_allow();
         let (tool_id, what) = match request {
             ServerRequest::Command(a) => (
                 Some(a.item_id),
                 AskKind::Command {
-                    command: a.command,
-                    cwd: a.cwd,
-                    reason: a.reason,
-                    network: (a.network_approval_context)
+                    input: a.kind == Shown::Is(CommandAskKind::WriteStdin),
+                    command: a.command.get(),
+                    cwd: a.cwd.get(),
+                    reason: a.reason.get(),
+                    network: (a.network_approval_context.get())
                         .map(|n| format!("{}://{}", n.protocol, n.host)),
                     permissions: a.additional_permissions,
                 },
@@ -560,13 +568,17 @@ impl Thread {
                 let changes = (self.open.iter())
                     .find(|t| t.id == a.item_id)
                     .map_or(&[][..], |t| &t.changes);
-                let files = file_patches(changes);
+                let files = asked_patches(changes);
+                can_allow &= !files.is_empty()
+                    && files
+                        .iter()
+                        .all(|f| f.hunks.is_some() && !f.path.is_empty());
                 (
                     Some(a.item_id),
                     AskKind::Edit {
                         files,
-                        reason: a.reason,
-                        grant_root: a.grant_root,
+                        reason: a.reason.get(),
+                        grant_root: a.grant_root.get(),
                     },
                 )
             }
@@ -574,17 +586,18 @@ impl Thread {
                 Some(a.item_id),
                 AskKind::Permissions {
                     permissions: Value::Object(a.permissions),
-                    cwd: a.cwd,
-                    reason: a.reason,
+                    cwd: a.cwd.get(),
+                    reason: a.reason.get(),
                 },
             ),
             ServerRequest::UserInput(a) => (Some(a.item_id), AskKind::Question(a.questions)),
             ServerRequest::Elicitation(a) => (
                 None,
                 AskKind::Server {
+                    message: a.text(),
                     server: a.server_name,
-                    message: a.message,
-                    url: a.url,
+                    url: a.url.get(),
+                    meta: a.meta,
                 },
             ),
             // Has no thread, so the connection has already refused it.

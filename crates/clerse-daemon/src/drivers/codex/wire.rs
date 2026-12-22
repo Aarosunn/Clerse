@@ -3,6 +3,9 @@
 //! Defensive by design: a method, item type or field we do not know is ignored, and a field with
 //! an unexpected shape becomes its default, so that a new Codex can never make us lose the end of
 //! a turn. Only the ids that say where a message belongs are required.
+//!
+//! Asks are the exception: what the user must see before allowing is [`Shown`], which remembers
+//! that it could not be read, and then the ask can only be denied.
 
 use super::command::path_text;
 use serde::de::DeserializeOwned;
@@ -14,6 +17,38 @@ use std::path::PathBuf;
 /// Reads any JSON value; one that does not fit `T` becomes `T::default()`.
 fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(d: D) -> Result<T, D::Error> {
     Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
+}
+
+/// A field of an ask that the user must see before they allow it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Shown<T> {
+    #[default]
+    Absent,
+    Is(T),
+    /// It is there, in a shape we do not know.
+    Unreadable,
+}
+
+impl<T> Shown<T> {
+    fn readable(&self) -> bool {
+        !matches!(self, Self::Unreadable)
+    }
+
+    pub fn get(self) -> Option<T> {
+        match self {
+            Self::Is(value) => Some(value),
+            Self::Absent | Self::Unreadable => None,
+        }
+    }
+}
+
+impl<'de, T: DeserializeOwned> Deserialize<'de> for Shown<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match Value::deserialize(d)? {
+            Value::Null => Self::Absent,
+            value => serde_json::from_value(value).map_or(Self::Unreadable, Self::Is),
+        })
+    }
 }
 
 /// Codex's requests and ours count separately; the two kinds of id are never mixed.
@@ -550,23 +585,34 @@ pub enum ServerRequest {
 pub struct CommandAsk {
     pub thread_id: String,
     pub item_id: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub reason: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub command: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub cwd: Option<String>,
+    /// Absent in older versions: a command.
+    #[serde(default)]
+    pub kind: Shown<CommandAskKind>,
+    #[serde(default)]
+    pub reason: Shown<String>,
+    #[serde(default)]
+    pub command: Shown<String>,
+    #[serde(default)]
+    pub cwd: Shown<String>,
     /// Set when the ask is about reaching a host.
-    #[serde(default, deserialize_with = "lenient")]
-    pub network_approval_context: Option<NetworkContext>,
+    #[serde(default)]
+    pub network_approval_context: Shown<NetworkContext>,
     #[serde(default)]
     pub additional_permissions: Value,
+}
+
+/// Another kind (`humanCommand`, which we never ask for, or a new one) is unreadable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CommandAskKind {
+    Command,
+    /// Input for a command that is already running.
+    WriteStdin,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct NetworkContext {
     pub host: String,
-    #[serde(default, deserialize_with = "lenient")]
     pub protocol: String,
 }
 
@@ -575,11 +621,11 @@ pub struct NetworkContext {
 pub struct FileAsk {
     pub thread_id: String,
     pub item_id: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub reason: Option<String>,
+    #[serde(default)]
+    pub reason: Shown<String>,
     /// Allowing also opens this folder for writing until the session ends.
-    #[serde(default, deserialize_with = "lenient")]
-    pub grant_root: Option<String>,
+    #[serde(default)]
+    pub grant_root: Shown<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -587,10 +633,10 @@ pub struct FileAsk {
 pub struct PermissionsAsk {
     pub thread_id: String,
     pub item_id: String,
-    #[serde(default, deserialize_with = "lenient")]
-    pub reason: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub cwd: Option<String>,
+    #[serde(default)]
+    pub reason: Shown<String>,
+    #[serde(default)]
+    pub cwd: Shown<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub permissions: Map<String, Value>,
 }
@@ -639,10 +685,45 @@ pub struct ElicitationAsk {
     pub mode: String,
     #[serde(default, deserialize_with = "lenient")]
     pub message: String,
+    /// `openai/userVerification` has these two instead of a message.
     #[serde(default, deserialize_with = "lenient")]
-    pub url: Option<String>,
+    pub title: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub description: String,
+    #[serde(default)]
+    pub url: Shown<String>,
     #[serde(default)]
     pub requested_schema: Value,
+    /// Free-form details, e.g. the tool call it is about.
+    #[serde(default, rename = "_meta")]
+    pub meta: Value,
+}
+
+impl ElicitationAsk {
+    pub fn text(&self) -> String {
+        let parts = match self.message.is_empty() {
+            false => vec![&self.message],
+            true => vec![&self.title, &self.description],
+        };
+        let parts: Vec<_> = (parts.into_iter())
+            .filter(|p| !p.is_empty())
+            .map(String::as_str)
+            .collect();
+        parts.join("\n")
+    }
+
+    /// Does its form ask for nothing but a yes?
+    fn no_fields(&self) -> bool {
+        match &self.requested_schema {
+            Value::Null => true,
+            Value::Object(schema) => match schema.get("properties") {
+                Some(Value::Object(fields)) => fields.is_empty(),
+                None | Some(Value::Null) => schema.keys().all(|k| k == "type" || k == "$schema"),
+                Some(_) => false,
+            },
+            _ => false,
+        }
+    }
 }
 
 /// What the user decided. Always for this one request: "always allow" is our own memory
@@ -685,17 +766,34 @@ impl ServerRequest {
         }
     }
 
-    /// Can [`Answer::Allow`] be sent? An MCP form with fields needs values we have no UI for.
+    /// Can [`Answer::Allow`] be sent? Only if we can show what it allows. An MCP form with fields
+    /// needs values we have no UI for.
     pub fn can_allow(&self) -> bool {
         match self {
-            Self::Command(_) | Self::FileChange(_) | Self::Permissions(_) => true,
-            Self::Elicitation(a) => match a.mode.as_str() {
-                "url" => true,
-                "form" | "openai/form" | "openaiForm" => (a.requested_schema.get("properties"))
-                    .and_then(Value::as_object)
-                    .is_none_or(Map::is_empty),
-                _ => false,
-            },
+            Self::Command(a) => {
+                let named = matches!(&a.command, Shown::Is(c) if !c.trim().is_empty())
+                    || matches!(a.network_approval_context, Shown::Is(_));
+                named
+                    && a.kind.readable()
+                    && a.command.readable()
+                    && a.network_approval_context.readable()
+                    && a.cwd.readable()
+                    && a.reason.readable()
+            }
+            Self::FileChange(a) => a.grant_root.readable() && a.reason.readable(),
+            Self::Permissions(a) => {
+                a.permissions.values().any(|v| !v.is_null())
+                    && a.cwd.readable()
+                    && a.reason.readable()
+            }
+            Self::Elicitation(a) => {
+                let whole = match a.mode.as_str() {
+                    "url" => matches!(a.url, Shown::Is(_)),
+                    "form" | "openai/form" | "openaiForm" => a.no_fields(),
+                    _ => false,
+                };
+                whole && !a.server_name.is_empty() && !a.text().is_empty()
+            }
             Self::UserInput(_) | Self::Unsupported { .. } => false,
         }
     }
