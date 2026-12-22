@@ -127,6 +127,8 @@ pub struct FullComposer {
     pub effort: SharedString,
     /// A turn of this chat is running: the send button is a stop square.
     pub busy: bool,
+    /// How many agents of this chat work: a Stop ends them too, and the stop square says so.
+    pub agents: usize,
     /// The colour is at a Views window: the send button is grey (UX `data-sel="view"`).
     pub quiet: bool,
     /// Status line on the mode-tag row (live data: "streaming…", errors). `true` = error.
@@ -326,6 +328,12 @@ const SEND_PRESS_SCALE: f32 = 0.9;
 
 /// The full composer's send: brick, with a chunky cream arrow (owner's preview). The compact
 /// ones in unselected windows stay grey so only the window you are in has a coloured button.
+/// What a Stop ends beside the reply, if anything.
+fn stop_tip(agents: usize) -> Option<String> {
+    let s = if agents == 1 { "" } else { "s" };
+    (agents > 0).then(|| format!("Stop, also ends {agents} agent{s}"))
+}
+
 fn send_button_full(busy: bool, quiet: bool) -> Div {
     let (fill, ink) = if quiet {
         (SEND_QUIET, SEND_QUIET_INK)
@@ -731,6 +739,15 @@ impl RenderOnce for Composer {
             &on,
             |s| s.bg(color(if st.quiet { SEND_QUIET } else { SEND_HOVER })),
         );
+        let send = match stop_tip(st.agents).filter(|_| st.busy) {
+            Some(tip) => div()
+                .id("composer-stop-tip")
+                .flex_none()
+                .tooltip(text_tip(tip))
+                .child(send)
+                .into_any_element(),
+            None => send,
+        };
         let typing = st.mode.as_ref() == "insert";
         let ctx_open = matches!(&self.menu, Some((ComposerMenu::Context, _, _)));
         // Where the box and the meter were last drawn: the context panel stands above the box,
@@ -896,5 +913,17 @@ impl RenderOnce for Composer {
                     })),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_names_what_else_it_ends() {
+        assert_eq!(stop_tip(0), None);
+        assert_eq!(stop_tip(1).unwrap(), "Stop, also ends 1 agent");
+        assert_eq!(stop_tip(2).unwrap(), "Stop, also ends 2 agents");
     }
 }

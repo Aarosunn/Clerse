@@ -77,6 +77,7 @@ impl ThreadWindow {
             placeholder,
             mode,
             context_tokens,
+            agents,
             context_fill,
             context,
             model,
@@ -104,6 +105,7 @@ impl ThreadWindow {
         let state = FullComposer {
             fill: self.look().map_or(WINDOW, |l| l.fill),
             busy: typable && (self.win.status.live() || self.win.status == TabStatus::Waiting),
+            agents: *agents,
             branch: branch.clone().into(),
             mode: mode.clone().into(),
             context_filled: (context_fill.clamp(0., 1.) * 10.).round() as usize,

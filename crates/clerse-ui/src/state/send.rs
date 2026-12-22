@@ -215,6 +215,11 @@ impl Model {
             self.status = "not connected".into();
             return vec![];
         }
+        let asked = self.index_of(user_node).map(|i| &self.nodes[i]);
+        if asked.is_some_and(|n| n.content.woken) {
+            self.status = "Claude went on by itself there: write a message instead".into();
+            return vec![];
+        }
         self.status.clear();
         vec![Call::TurnResend {
             node_id: user_node,
