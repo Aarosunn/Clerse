@@ -59,11 +59,7 @@ pub(super) fn unfolds(old: &Body, new: &Body) -> bool {
 /// How long `change` takes to play, for a thread of `n` items.
 pub(super) fn length(change: Change, n: usize) -> Duration {
     match change {
-        Change::Clear => {
-            let s = ClearSchedule::new(n, false);
-            let last = s.item_delays_ms.last().copied().unwrap_or(0);
-            motion::dur(last + s.fade_ms)
-        }
+        Change::Clear => motion::dur(ClearSchedule::new(n, false).out_total_ms(false)),
         Change::Fold => motion::dur(motion::FOLD_MS),
     }
 }
@@ -91,6 +87,9 @@ pub(super) struct Hold {
     pub serial: u64,
     /// The height (screen px) each finished tool line had when the fold began.
     pub heights: HashMap<RowId, f32>,
+    /// When it began (the window's clock), and how long it plays.
+    pub since: f64,
+    pub wait: Duration,
     /// The timer that ends it was started.
     pub armed: bool,
 }
@@ -99,7 +98,17 @@ impl ThreadWindow {
     /// Take the thread `new` in place of the current one, or hold the current one while the
     /// change plays. True when what shows changed.
     pub(super) fn show_win(&mut self, new: &Win) -> bool {
+        let lines = self.lines_left;
+        let now = self.clock();
+        self.note_cut(new);
         if let Some(h) = &mut self.hold {
+            // The branches may be cut just after the thread emptied: the answer to `chat.clear`
+            // comes before the daemon's events.
+            if h.change == Change::Clear && !lines.is_zero() {
+                h.wait = h
+                    .wait
+                    .max(Duration::from_secs_f64((now - h.since).max(0.)) + lines);
+            }
             if h.pending != *new {
                 h.pending = new.clone();
             }
@@ -131,9 +140,16 @@ impl ThreadWindow {
                 nodes: self.nodes.clone(),
                 serial: self.hold_serial,
                 heights,
+                since: self.clock(),
+                wait: self.hold_length(c),
                 armed: false,
             });
             self.held.set(true);
+            // Every row is in its place: wrapped to leave, one that arrived here would play its
+            // arrival again.
+            if let Some(settled) = &mut self.settled {
+                settled.extend(self.rows.ids().iter().copied());
+            }
             return true;
         }
         if !motion::disabled() && unfolds(&self.win.body, &new.body) {
@@ -161,9 +177,69 @@ impl ThreadWindow {
         if is_empty_thread(&self.win.body) && !is_empty_thread(&new.body) {
             self.first_send_glide += 1;
         } else if !is_empty_thread(&self.win.body) && is_empty_thread(&new.body) {
-            self.clear_glide += 1;
+            self.cleared = Some(self.clock());
         }
         self.win = Rc::new(new.clone());
+    }
+
+    /// How long `c` plays here: a clear also waits for the lines of the branches it cut loose.
+    fn hold_length(&self, c: Change) -> Duration {
+        let own = length(c, self.win_items().len());
+        match c {
+            Change::Clear => own.max(self.lines_left),
+            Change::Fold => own,
+        }
+    }
+
+    /// A branch that is cut loose from its message in `new` gives up its label in steps.
+    fn note_cut(&mut self, new: &Win) {
+        let was = self.win.pane == Some(WindowKind::Branch);
+        if was && new.pane == Some(WindowKind::Detached) && !motion::disabled() {
+            self.cut = Some(self.clock());
+        }
+    }
+
+    /// The label of a branch just cut loose, while the old one goes and the new one comes:
+    /// (it is the new one, opacity).
+    pub(super) fn cut_label(&self) -> Option<(bool, f32)> {
+        let ms = ((self.now - self.cut?) * 1e3) as f32;
+        if ms >= (motion::CLEAR_LINE.ms + motion::CLEAR_LABEL_IN.ms) as f32 {
+            return None;
+        }
+        Some(motion::clear_label(ms))
+    }
+
+    /// Ms since the empty chat took the cleared thread's place, while something of it moves.
+    pub(super) fn since_clear(&self, now: f64) -> Option<f32> {
+        let ms = ((now - self.cleared?) * 1e3) as f32;
+        (!motion::disabled() && ms < motion::CLEAR_COMPOSER.total_ms() as f32).then_some(ms)
+    }
+
+    /// The chat's title outside the window while `/clear` plays: the old one for as long as the old
+    /// thread shows (`None`: the scene's), and how strongly the crumb shows it.
+    pub fn clear_title(&self) -> Option<(Option<gpui::SharedString>, f32)> {
+        let now = self.clock();
+        if let Some(h) = self.hold.as_ref().filter(|h| h.change == Change::Clear) {
+            let ms = ((now - h.since) * 1e3) as f32;
+            let old = self.win.title.clone().into();
+            return Some((Some(old), 1. - motion::CLEAR_OUT.at(ms)));
+        }
+        let ms = self.since_clear(now)?;
+        Some((None, motion::CLEAR_HEAD_IN.at(ms)))
+    }
+
+    /// The description row, fading with the messages.
+    pub(super) fn held_about(&self) -> Option<AnyElement> {
+        let row = self.about()?;
+        let Some(h) = self.hold.as_ref().filter(|h| h.change == Change::Clear) else {
+            return Some(row);
+        };
+        Some(motion::play(
+            div().child(row),
+            gpui::ElementId::Name(format!("clear-about-{}-{}", self.win.id, h.serial).into()),
+            motion::CLEAR_OUT,
+            |d, e| d.opacity(1. - e),
+        ))
     }
 
     fn win_items(&self) -> &[Item] {
@@ -191,9 +267,15 @@ impl ThreadWindow {
             return;
         }
         h.armed = true;
-        let wait = length(h.change, self.win_items().len());
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
+            // It may have become longer meanwhile (`show_win`).
+            let mut waited = Duration::ZERO;
+            while let Ok(Some(wait)) = this.read_with(cx, |t, _| t.hold.as_ref().map(|h| h.wait))
+                && wait > waited
+            {
+                cx.background_executor().timer(wait - waited).await;
+                waited = wait;
+            }
             this.update(cx, |t, cx| {
                 t.end_hold();
                 cx.notify();
@@ -284,6 +366,8 @@ impl ThreadWindow {
             || self
                 .unfolded
                 .is_some_and(|(_, at)| at.elapsed() < Duration::from_millis(motion::UNFOLD_MS + 80))
+            || self.cut_label().is_some()
+            || self.since_clear(self.now).is_some()
     }
 }
 
@@ -363,9 +447,11 @@ mod tests {
 
     #[test]
     fn a_clear_lasts_to_the_last_messages_fade_and_a_fold_220_ms() {
+        // With motion off nothing plays, so nothing is waited for.
+        let ms = |ms| Duration::from_millis(if motion::disabled() { 0 } else { ms });
         // Ten messages: the stagger stops at the eighth, 144 ms in, then its 260 ms fade.
-        assert_eq!(length(Change::Clear, 10), Duration::from_millis(144 + 260));
-        assert_eq!(length(Change::Clear, 1), Duration::from_millis(260));
-        assert_eq!(length(Change::Fold, 3), Duration::from_millis(220));
+        assert_eq!(length(Change::Clear, 10), ms(144 + 260));
+        assert_eq!(length(Change::Clear, 1), ms(260));
+        assert_eq!(length(Change::Fold, 3), ms(220));
     }
 }
