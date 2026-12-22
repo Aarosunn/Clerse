@@ -5,7 +5,7 @@
 use crate::App;
 use crate::control::permissions::Verdict;
 use crate::features::accounts::Cli;
-use clerse_protocol::{AttachmentInput, Driver, EndReason, PermissionMode};
+use clerse_protocol::{AttachmentInput, Capabilities, Driver, EndReason, Model, PermissionMode};
 use event::{AskId, DriverEvent};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,6 +17,23 @@ pub(crate) mod process;
 mod rpc;
 #[cfg(test)]
 pub(crate) mod script;
+
+/// What Clerse gets out of a CLI (`account.list`). Nothing from one this build does not know.
+pub(crate) fn capabilities(driver: Driver) -> Capabilities {
+    match driver {
+        Driver::Claude => claude::capabilities(),
+        Driver::Codex => codex::capabilities(),
+        Driver::Unknown => Capabilities::default(),
+    }
+}
+
+/// The models a picker offers for it; empty: we know none by name.
+pub(crate) fn models(driver: Driver) -> Vec<Model> {
+    match driver {
+        Driver::Claude => claude::models(),
+        Driver::Codex | Driver::Unknown => vec![],
+    }
+}
 
 /// One conversation with a CLI, in a process of its own or in one it shares. It has exactly one
 /// owner: the turn that runs in it, else the pool.

@@ -4,7 +4,7 @@
 use crate::App;
 use crate::data::store::AccountRow;
 use crate::drivers::claude::{self, bad_request, internal, not_found};
-use crate::drivers::codex;
+use crate::drivers::{self, codex};
 use clerse_protocol::{Account, AccountId, Driver, ErrorCode, Event, RpcError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -67,11 +67,6 @@ fn full(app: &App, a: AccountRow) -> Account {
         Driver::Codex => app.codex.version(&codex_bin(&a)).map(|v| v.shown()),
         Driver::Claude | Driver::Unknown => None,
     };
-    let (capabilities, models) = match a.driver {
-        Driver::Claude => (claude::capabilities(), claude::models()),
-        Driver::Codex => (codex::capabilities(), vec![]),
-        Driver::Unknown => Default::default(),
-    };
     Account {
         id: a.id,
         driver: a.driver,
@@ -79,8 +74,8 @@ fn full(app: &App, a: AccountRow) -> Account {
         bin: a.bin,
         config_dir: a.config_dir,
         cli_version,
-        capabilities,
-        models,
+        capabilities: drivers::capabilities(a.driver),
+        models: drivers::models(a.driver),
     }
 }
 

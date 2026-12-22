@@ -4,7 +4,7 @@
 use crate::control::permissions;
 use crate::data::store::{cancel_pending, end_thinking, now_ms};
 use crate::drivers::process::AbortOnDrop;
-use crate::drivers::{Origin, Prompt, Purpose, Setup};
+use crate::drivers::{self, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::history::Replay;
 use crate::execution::turn::Turn;
@@ -14,7 +14,7 @@ use crate::features::plan::PlanNote;
 use crate::features::{accounts, clear, mode};
 use crate::{App, STOP_WAIT, TurnSlot};
 use clerse_protocol::{
-    AccountId, AgentStatus, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef,
+    AccountId, AgentStatus, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Driver,
     EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionMode, Project,
     ProjectId, Role, RpcError, TurnOptions, TurnStarted, ViewId,
 };
@@ -165,6 +165,16 @@ fn check_effort(effort: &str) -> Result<(), RpcError> {
         return Err(bad_request(format!("not an effort level: {effort:?}")));
     }
     Ok(())
+}
+
+/// A CLI is never started in a mode it does not have: what it would do instead is not known.
+fn check_mode(driver: Driver, mode: PermissionMode) -> Result<(), RpcError> {
+    if drivers::capabilities(driver).modes.contains(&mode) {
+        return Ok(());
+    }
+    Err(bad_request(format!(
+        "this account's CLI has no {mode:?} mode: pick another mode for the chat"
+    )))
 }
 
 /// Options a client gives ahead of a turn: what `turn.send` would refuse is refused here.
@@ -455,6 +465,7 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
     }
     let account = options.account_id.unwrap_or(target.account_id);
     let cli = accounts::cli(app, account)?;
+    check_mode(cli.driver, mode)?;
     // Precedence: this turn's choice, then the account's default (for Claude the `global/model`
     // setting), then the CLI's own.
     // The setting is checked here too: it was stored before `settings.set` validated it.
@@ -993,6 +1004,16 @@ mod tests {
                 ErrorCode::BadRequest,
                 "{bad:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_cli_is_only_started_in_a_mode_it_has() {
+        for mode in [PermissionMode::Auto, PermissionMode::Bypass] {
+            check_mode(Driver::Claude, mode).unwrap();
+            check_mode(Driver::Codex, mode).unwrap();
+            let refused = check_mode(Driver::Unknown, mode).unwrap_err();
+            assert_eq!(refused.code, ErrorCode::BadRequest);
         }
     }
 }
