@@ -507,6 +507,7 @@ fn broken_messages_are_never_fatal() {
         "models-limits",
     ] {
         for message in received(name) {
+            let message = sorted(message);
             let line = message.to_string();
             for _ in 0..20 {
                 let mut bytes = line.clone().into_bytes();
@@ -549,6 +550,20 @@ fn broken_messages_are_never_fatal() {
     }
     let deep = "[".repeat(100_000);
     assert_eq!(parse_line(deep.as_bytes()), Incoming::Ignored);
+}
+
+/// The same message with its keys in alphabetical order. Built with the UI, `serde_json` keeps the
+/// recording's order; without this the same seed would damage other bytes than in a daemon-only build.
+fn sorted(value: Value) -> Value {
+    match value {
+        Value::Object(fields) => {
+            let mut fields: Vec<_> = fields.into_iter().collect();
+            fields.sort_by(|a, b| a.0.cmp(&b.0));
+            Value::Object(fields.into_iter().map(|(k, v)| (k, sorted(v))).collect())
+        }
+        Value::Array(entries) => Value::Array(entries.into_iter().map(sorted).collect()),
+        other => other,
+    }
 }
 
 /// Replaces one value somewhere in `value` with one of another type.
