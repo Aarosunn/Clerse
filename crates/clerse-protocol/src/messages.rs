@@ -425,6 +425,10 @@ pub enum Call {
     /// chat, oldest first, ended ones too. `not_found` for an unknown node.
     #[serde(rename = "shell.list")]
     ShellList { node_id: NodeId },
+    /// → [`Shell`](crate::Shell)`[]`: every one that runs, in any project, oldest first; also
+    /// those whose chat or branch was deleted, which no other list has.
+    #[serde(rename = "shell.running")]
+    ShellRunning {},
     /// → [`ShellOutput`](crate::ShellOutput): what it wrote after byte `from` (0, or the `end` of the
     /// last answer). No event tells of output: ask while somebody looks. `not_found`.
     #[serde(rename = "shell.output")]

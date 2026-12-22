@@ -1497,6 +1497,7 @@ mod tests {
                 json!({"node_id": 10}),
                 Call::ShellList { node_id: 10 },
             ),
+            ("shell.running", json!({}), Call::ShellRunning {}),
             (
                 "shell.output",
                 json!({"shell_id": 3, "from": 7}),
