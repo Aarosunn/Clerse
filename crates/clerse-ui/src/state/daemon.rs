@@ -82,6 +82,7 @@ impl Model {
         // no connection drained (`on_lost` gives up the drained ones first).
         self.menu.adding.clear();
         self.undo.drop_in_flight();
+        self.listed.clear();
         self.turns_out.clear();
         self.drop_folder_asks();
         // A prompt waiting for its root node, or for its chat's mode, must not auto-send after
@@ -127,7 +128,7 @@ impl Model {
 
     /// Request `req` (`call`) got no answer and never will: the socket closed with it in flight.
     /// An undo or redo step it was may or may not have happened, so its entry leaves the stack
-    /// ([`Undo::lost`]); then it is a failed send. (`on_answer`'s refusals settle before calling
+    /// until the daemon's lists tell ([`Undo::lost`]); then it is a failed send. (`on_answer`'s refusals settle before calling
     /// [`Model::on_send_failed`] themselves: never this, so nothing settles twice.)
     ///
     /// [`Undo::lost`]: crate::undo::Undo::lost
@@ -301,7 +302,71 @@ impl Model {
         result: Result<Value, RpcError>,
     ) -> Vec<Call> {
         let carried = self.undo.answered(req, result.is_err());
-        self.respond(call, result, carried)
+        let ok = result.is_ok();
+        let next = self.respond(call, result, carried);
+        if ok {
+            self.settle_lost_steps(call);
+        }
+        next
+    }
+
+    /// `call` was answered. If it was a list, undo and redo steps whose answer died with a
+    /// connection may be settled by it ([`Undo::settle_lost`]).
+    ///
+    /// [`Undo::settle_lost`]: crate::undo::Undo::settle_lost
+    fn settle_lost_steps(&mut self, call: &Call) {
+        if !matches!(
+            call,
+            Call::NodeList { .. }
+                | Call::ViewList { .. }
+                | Call::AsideList { .. }
+                | Call::CollectionList {}
+        ) {
+            return;
+        }
+        if !self.listed.contains(call) {
+            self.listed.push(call.clone());
+        }
+        let listed = |c: Call| self.listed.contains(&c);
+        let node_there = |s: Surface, id: NodeId| {
+            let here = (self.project.into_iter()).map(|p| (p, &self.nodes));
+            let mut lists = here.chain(self.menu_nodes.iter().map(|(p, nodes)| (*p, nodes)));
+            let nodes = |p| listed(Call::NodeList { project_id: p });
+            if lists.any(|(p, list)| nodes(p) && list.iter().any(|n| n.id == id)) {
+                return Some(true);
+            }
+            let all = match s {
+                Surface::Canvas(p) => nodes(p),
+                Surface::Hub => self.projects.iter().all(|p| nodes(p.id)),
+            };
+            all.then_some(false)
+        };
+        // Views and side questions are only held for the open workspace.
+        let open = |s: Surface| (self.project).filter(|&p| s == Surface::Canvas(p));
+        let view_there = |s, id| {
+            let project_id = open(s)?;
+            listed(Call::ViewList { project_id }).then(|| self.views.iter().any(|v| v.id == id))
+        };
+        let aside_there = |s, id| {
+            let project_id = open(s)?;
+            listed(Call::AsideList { project_id }).then(|| self.asides.iter().any(|a| a.id == id))
+        };
+        let collection_there = |id| {
+            listed(Call::CollectionList {}).then(|| self.collections.iter().any(|c| c.id == id))
+        };
+        self.undo.settle_lost(|s, c| match c {
+            Call::NodeRestore { node_id } => node_there(s, *node_id),
+            Call::NodeDelete { node_id } => node_there(s, *node_id).map(|there| !there),
+            Call::ViewRestore { view_id } => view_there(s, *view_id),
+            Call::ViewDelete { view_id } => view_there(s, *view_id).map(|there| !there),
+            Call::AsideRestore { aside_id } => aside_there(s, *aside_id),
+            Call::AsideDelete { aside_id } => aside_there(s, *aside_id).map(|there| !there),
+            Call::CollectionRestore { collection_id, .. } => collection_there(*collection_id),
+            Call::CollectionDelete { collection_id } => {
+                collection_there(*collection_id).map(|there| !there)
+            }
+            _ => None,
+        });
     }
 
     /// The daemon's answer to a `call` no connection wrote (fixtures and tests drive the model
@@ -309,7 +374,12 @@ impl Model {
     /// call. Returns follow-up calls.
     pub fn on_response(&mut self, call: &Call, result: Result<Value, RpcError>) -> Vec<Call> {
         let carried = self.undo.answered_unsent(call, result.is_err());
-        self.respond(call, result, carried)
+        let ok = result.is_ok();
+        let next = self.respond(call, result, carried);
+        if ok {
+            self.settle_lost_steps(call);
+        }
+        next
     }
 
     /// `call`'s answer, with the undo entry it carried, already settled ([`Undo::answered`]).

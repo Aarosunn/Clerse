@@ -956,3 +956,35 @@ fn switching_projects_clears_per_project_node_maps() {
         clerse_protocol::PermissionMode::default()
     );
 }
+
+/// The daemon goes between an undo and its answer. What it lists once it is back says whether the
+/// branch or View came back: then it is `u` or `ctrl-r` that takes the step, and neither is lost.
+#[test]
+fn an_undo_without_an_answer_is_settled_by_the_lists_after_the_reconnect() {
+    let node_list = Call::NodeList { project_id: 1 };
+    let view_list = Call::ViewList { project_id: 1 };
+    for came_back in [true, false] {
+        let mut m = model();
+        let nodes = m.nodes.clone();
+        let mut left = nodes.clone();
+        left.retain(|n| n.id != 2);
+        let delete = Call::NodeDelete { node_id: 2 };
+        let restore = Call::NodeRestore { node_id: 2 };
+        m.act("delete branch", vec![restore.clone()], vec![delete.clone()]);
+        m.on_response(&delete, Ok(Value::Null));
+        assert_eq!(m.undo(), std::slice::from_ref(&restore));
+        m.on_disconnected("gone");
+
+        m.on_connected();
+        let s = Surface::Canvas(1);
+        m.on_response(&view_list, Ok(json!([])));
+        assert!(m.undo.next(s, true).is_none() && m.undo.next(s, false).is_none());
+        let listed = if came_back { &nodes } else { &left };
+        m.on_response(&node_list, Ok(json!(listed)));
+        if came_back {
+            assert_eq!(m.redo(), [delete]);
+        } else {
+            assert_eq!(m.undo(), [restore]);
+        }
+    }
+}

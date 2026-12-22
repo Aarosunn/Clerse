@@ -555,9 +555,6 @@ to_branch() { branch_text=$1; select_window "$new_branch" && send_msg "$1" || { 
 # goes_with_branch: the branch is about to be deleted; its message is there, and is no loss afterwards.
 goes_with_branch() {
   has_text "$branch_text" || { fail "the branch's message was not stored"; return 1; }
-  no_loss
-}
-no_loss() {
   grep -vxF -- "$branch_text" "$live_work/sent.txt" >"$live_work/sent.keep"
   mv "$live_work/sent.keep" "$live_work/sent.txt"
 }
@@ -723,14 +720,14 @@ c_undo_redo_burst() { # [kill]
   if ! has_text "$branch_text"; then # the burst was cut short with the branch undone
     [ "${1:-}" = kill ] || { fail "the burst ended without the branch"; return 1; }
     leave_composer; keys -M ctrl r -m ctrl
-    # A step whose answer the daemon took with it leaves the stack (undo.rs, give_up): then nothing brings it back.
-    until_ok 5 has_text "$branch_text" && back=", ctrl+r brought the branch back" || { back=", the branch stays undone, with nothing to redo"; no_loss; }
-    until_ok 10 agree || { fail "after ctrl+r the app draws the branches $(drawn_branches), the daemon has $(branch_heads)"; return 1; }
+    until_ok 10 has_text "$branch_text" || { fail "ctrl+r does not bring back the branch that was undone when the daemon died"; return 1; }
+    until_ok 10 agree || { fail "the branch that came back is not drawn"; return 1; }
+    back=", ctrl+r brought the branch back"
   fi
   profile text
   goes_on || return 1
   detail="u and ctrl+r five times each while the branch streamed${1:+, the daemon killed}: app and daemon agree on $(branch_heads)$back"
-  [[ $back == *stays* ]] || drop_branch
+  drop_branch
 }
 for c in clear_midstream two_branches fold_asking branch_gone_busy undo_redo_burst; do
   eval "c_${c}_kill() { c_$c kill; }"

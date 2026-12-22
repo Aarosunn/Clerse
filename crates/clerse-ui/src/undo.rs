@@ -371,8 +371,26 @@ pub struct Undo {
     /// part of them reached the daemon, so a later call that fails to be written does not undo
     /// the whole ([`Undo::unwritten`]).
     partly_written: HashSet<Carried>,
+    /// Entries of undo and redo steps no answer came for, off their stack until what the daemon
+    /// lists next tells on which side they belong ([`Undo::settle_lost`]).
+    lost: Vec<(Surface, Entry)>,
     /// The canvas step the daemon just refused, for the status line ([`Undo::take_refused`]).
     refused: Option<String>,
+}
+
+/// A list of the daemon tells whether `c` happened: it leaves out what is deleted.
+fn is_listed(c: &Call) -> bool {
+    matches!(
+        c,
+        Call::NodeDelete { .. }
+            | Call::NodeRestore { .. }
+            | Call::ViewDelete { .. }
+            | Call::ViewRestore { .. }
+            | Call::AsideDelete { .. }
+            | Call::AsideRestore { .. }
+            | Call::CollectionDelete { .. }
+            | Call::CollectionRestore { .. }
+    )
 }
 
 impl Undo {
@@ -547,9 +565,9 @@ impl Undo {
     }
 
     /// Writing the call of `token` failed: it never reached the daemon, so whatever it did for
-    /// its entry did not happen. An action that did not happen must not be taken back, and an
-    /// undo or redo that did not happen leaves the entry on the wrong side: either way the entry
-    /// leaves the stack. But when another call of the same action or step was written, part of
+    /// its entry did not happen. An action that did not happen must not be taken back: its entry
+    /// is dropped. An undo or redo that did not happen leaves the entry on the wrong side: it is
+    /// given up ([`Undo::lost`]). But when another call of the same action or step was written, part of
     /// it did happen: it is given up instead ([`Undo::lost`]), so an action keeps its entry.
     pub fn unwritten(&mut self, token: Token) {
         if let Some((k, partly)) = self.take_unsent(token) {
@@ -558,7 +576,7 @@ impl Undo {
     }
 
     fn not_written(&mut self, k: Carried, partly: bool) {
-        if partly {
+        if partly || k.kind == Kind::Step {
             self.give_up(k);
         } else {
             self.drop_entry(k.entry);
@@ -574,10 +592,42 @@ impl Undo {
     }
 
     /// No answer will come for `k`. An undo or redo step may or may not have happened, so its
-    /// entry leaves the stack; an action keeps its entry (the failed send is said elsewhere).
+    /// entry leaves the stack, and waits for the daemon's lists if they can tell; an action keeps
+    /// its entry (the failed send is said elsewhere).
     fn give_up(&mut self, k: Carried) {
-        if k.kind == Kind::Step {
-            self.drop_entry(k.entry);
+        if k.kind != Kind::Step {
+            return;
+        }
+        let mut stacks = self.stacks.iter();
+        let entry = stacks.find_map(|(s, st)| {
+            let mut all = st.done.iter().chain(&st.undone);
+            all.find(|e| e.id == k.entry).map(|e| (*s, e.clone()))
+        });
+        self.drop_entry(k.entry);
+        self.lost
+            .extend(entry.filter(|(_, e)| e.redo.iter().any(is_listed)));
+    }
+
+    /// The daemon listed what there is: entries of steps no answer came for go back to the side
+    /// they belong to. `happened`: whether such a call is done as far as the lists tell (`None`:
+    /// not listed yet). One that is done in part counts as done, so `u` brings back all of it.
+    pub fn settle_lost(&mut self, happened: impl Fn(Surface, &Call) -> Option<bool>) {
+        for (s, e) in std::mem::take(&mut self.lost) {
+            let told: Option<Vec<bool>> = (e.redo.iter().filter(|c| is_listed(c)))
+                .map(|c| happened(s, c))
+                .collect();
+            let Some(told) = told else {
+                self.lost.push((s, e));
+                continue;
+            };
+            let st = self.stacks.entry(s).or_default();
+            if told.contains(&true) {
+                let at = st.done.partition_point(|d| d.id < e.id);
+                st.done.insert(at, e);
+            } else if st.done.last().is_none_or(|d| d.id < e.id) {
+                let at = st.undone.partition_point(|u| u.id > e.id);
+                st.undone.insert(at, e);
+            } // else: a newer action has voided the redo of it
         }
     }
 
@@ -693,6 +743,87 @@ mod tests {
         assert!(u.redo(c).is_none());
         // Undo after redo sends the restore again: the ids are the same (soft delete).
         assert_eq!(u.undo(c).unwrap().undo, [Call::NodeRestore { node_id: 2 }]);
+    }
+
+    /// The connection went before the answer to a step (found by killing the daemon between two
+    /// keys): what the daemon lists after it is back decides, so a deleted branch stays reachable.
+    #[test]
+    fn a_step_without_an_answer_goes_where_the_daemon_says() {
+        let c = Surface::Canvas(1);
+        let deleted = |gone: bool| {
+            move |_, call: &Call| {
+                Some(match call {
+                    Call::NodeDelete { .. } => gone,
+                    _ => !gone,
+                })
+            }
+        };
+        for written in [true, false] {
+            for gone in [true, false] {
+                let mut u = Undo::default();
+                u.push(c, del(1));
+                u.push(c, del(2));
+                for id in [1, 2] {
+                    write(&mut u, id, &Call::NodeDelete { node_id: id as i64 });
+                    u.answered(id, false);
+                }
+                let e = u.undo(c).unwrap().clone();
+                u.sent(e.id(), None, &e.undo);
+                if written {
+                    write(&mut u, 3, &e.undo[0]);
+                }
+                u.drop_in_flight();
+                assert_eq!(u.next(c, true).unwrap().redo, del(1).redo);
+                assert!(
+                    u.next(c, false).is_none(),
+                    "off the stack until it is known"
+                );
+                u.settle_lost(|_, _| None);
+                assert!(u.next(c, false).is_none(), "nothing listed yet");
+                u.settle_lost(deleted(gone));
+                let (undo, redo) = if gone { (2, None) } else { (1, Some(2)) };
+                assert_eq!(u.next(c, true).unwrap().redo, del(undo).redo);
+                assert_eq!(
+                    u.next(c, false).map(|e| &e.redo),
+                    redo.map(|i| del(i).redo).as_ref()
+                );
+            }
+        }
+    }
+
+    /// Several steps without an answer keep the order of their actions, and a new action voids
+    /// the redo of an older one.
+    #[test]
+    fn steps_without_an_answer_keep_their_order() {
+        let c = Surface::Canvas(1);
+        let mut u = Undo::default();
+        for id in 1..=3 {
+            u.push(c, del(id));
+            write(&mut u, id as u64, &Call::NodeDelete { node_id: id });
+            u.answered(id as u64, false);
+        }
+        for _ in 0..2 {
+            let e = u.undo(c).unwrap().clone();
+            u.sent(e.id(), None, &e.undo);
+        }
+        u.drop_in_flight();
+        // 3 came back, 2 did not.
+        let happened = |_, call: &Call| Some(*call != Call::NodeDelete { node_id: 3 });
+        let mut newer = Undo {
+            lost: u.lost.clone(),
+            ..Undo::default()
+        };
+        u.settle_lost(happened);
+        assert_eq!(u.next(c, false).unwrap().redo, del(3).redo);
+        assert_eq!(u.undo(c).unwrap().redo, del(2).redo);
+        assert_eq!(u.undo(c).unwrap().redo, del(1).redo);
+
+        newer.ids = 3;
+        newer.push(c, del(4));
+        newer.settle_lost(happened);
+        assert!(newer.next(c, false).is_none());
+        assert_eq!(newer.undo(c).unwrap().redo, del(4).redo);
+        assert_eq!(newer.undo(c).unwrap().redo, del(2).redo);
     }
 
     #[test]
