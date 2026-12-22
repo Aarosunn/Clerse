@@ -103,6 +103,8 @@ pub(crate) struct AcpSession {
     default: (Option<String>, Option<String>),
     effort_named: bool,
     phase: Phase,
+    /// Nothing was sent since it was opened, or resumed (true).
+    fresh: Option<bool>,
     /// The user stopped a message that is still on its way: it is stopped once it is there.
     stop_wanted: bool,
     /// The user stopped the turn: no answer goes out before its end, and nobody is asked any more.
@@ -161,6 +163,7 @@ impl AcpSession {
             default: (None, None),
             effort_named: false,
             phase: Phase::Idle,
+            fresh: Some(matches!(origin, Origin::Fork { .. })),
             stop_wanted: false,
             stopping: false,
             deaf: false,
@@ -392,6 +395,8 @@ impl AcpSession {
     fn tell(&mut self, event: Event) {
         let event = match event {
             Event::TurnStart { .. } => return self.started(),
+            // A late word of the turn before: the next one is on its way, and nothing else runs.
+            Event::SelfTurn if self.phase == Phase::Starting => return,
             Event::SelfTurn => DriverEvent::SelfTurn,
             Event::TextStart => {
                 self.said.clear();
@@ -530,10 +535,11 @@ impl AcpSession {
     ///
     /// `words` go first, as a message into the turn that waits: after the no it could be over.
     fn reply(&mut self, ask: AskId, answer: Answer, words: Option<String>) {
-        let (Some(asked), Some(conversation)) = (self.asks.remove(&ask), &self.conversation) else {
+        let (Some(asked), Some(conversation)) = (self.asks.remove(&ask), &mut self.conversation)
+        else {
             return;
         };
-        let say = |answer| conversation.answer(&self.connection, asked.number, answer);
+        let mut say = |answer| conversation.answer(&self.connection, asked.number, answer);
         let (is_no, no) = (answer == Answer::Deny, say(Answer::Deny));
         let said = say(answer);
         let (connection, session) = (self.connection.clone(), self.session_id.clone());
@@ -593,8 +599,22 @@ impl Session for AcpSession {
 
     fn send(&mut self, prompt: &Prompt, setup: &Setup) -> Result<(), NotSent> {
         if !self.free() {
-            return Err(NotSent);
+            // It said something before it was asked anything. A new session has nothing that could still
+            // run; in one that was resumed something may, so the history goes to a new one, once.
+            if self.gone.is_some() || self.connection.ended().is_some() {
+                return Err(NotSent);
+            }
+            match self.fresh {
+                Some(false) => {}
+                Some(true) => {
+                    self.ready.clear();
+                    self.lost("something still runs in this conversation".into());
+                    return Err(NotSent);
+                }
+                None => return Err(NotSent),
+            }
         }
+        self.fresh = None;
         // About the turn before. But what became of a yes still has to be said.
         (self.ready).retain(|e| matches!(e, DriverEvent::YesNotSaid { .. }));
         self.said.clear();

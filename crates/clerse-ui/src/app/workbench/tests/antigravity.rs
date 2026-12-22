@@ -134,7 +134,7 @@ fn the_folder_card_offers_to_start_anyway_or_not_now(cx: &mut TestAppContext) {
     let record = json!({"project_id": 1, "driver": "antigravity", "seen": "ab",
         "files": ["AGENTS.md"], "problems": [],
         "found": [{"kind": "whole", "file": "AGENTS.md", "name": "", "text": "be kind"}]});
-    let mut asked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+    let asked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.update_in(cx, |t, w, cx| {
             t.with_live(w, cx, |l| {
                 let why = clerse_protocol::ErrorCode::FolderQuestion;

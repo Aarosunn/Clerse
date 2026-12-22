@@ -1012,7 +1012,9 @@ impl Shared {
 
     async fn take_in(self: &Arc<Self>, incoming: Incoming) {
         match incoming {
-            Incoming::Reply { id, result } => self.link.replied(&id, result),
+            Incoming::Reply { id, result } => {
+                self.link.replied(&id, result);
+            }
             Incoming::Request { id, request } => match (request.thread_id(), &request) {
                 (Some(thread_id), _) => self.asked(id, thread_id.to_owned(), request).await,
                 (None, ServerRequest::Unsupported { method }) => {

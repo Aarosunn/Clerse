@@ -109,6 +109,8 @@ struct Shared {
     state: Mutex<State>,
     /// A prompt got its reply, or the process ended.
     prompt_ended: Notify,
+    /// It did not answer a request in time.
+    hangs: AtomicBool,
     /// The agent serves `session/close`.
     closes: AtomicBool,
     /// A chat can be dropped where there is none.
@@ -153,6 +155,11 @@ impl Connection {
     /// How the process ended; `None`: it runs.
     pub fn ended(&self) -> Option<Exit> {
         self.shared.link.exit()
+    }
+
+    /// It runs, and has let no request of a chat wait for too long.
+    pub fn answers(&self) -> bool {
+        !self.shared.hangs.load(Ordering::Relaxed) && self.ended().is_none()
     }
 
     /// Does a chat have this session?
@@ -213,7 +220,8 @@ impl Connection {
         };
         let reply = (self.shared.link)
             .call(method, params, Some(Box::new(opens)), limits.open)
-            .await?;
+            .await;
+        let reply = self.shared.heed(reply)?;
         let session_id = open.opened(&reply).ok_or(Error::BadReply { method })?;
         events.session_id = session_id.clone();
         // An error drops `events`, which gives the session up.
@@ -277,7 +285,8 @@ impl Connection {
     ) -> Result<Settings, Error> {
         let params = json!({ "sessionId": session, "configId": setting.name(), "value": value });
         let link = &self.shared.link;
-        let reply = link.request("session/set_config_option", params).await?;
+        let reply = link.request("session/set_config_option", params).await;
+        let reply = self.shared.heed(reply)?;
         // Only the reply that opened the session tells the efforts of every model.
         Ok(Settings {
             models: before.models,
@@ -299,7 +308,7 @@ impl Connection {
     async fn say(&self, session: &str, input: &[Input], steers: bool) -> Result<(), Error> {
         let link = &self.shared.link;
         let message = prompt(session, input);
-        let place = link.place(link.limits.request).await?;
+        let place = self.shared.heed(link.place(link.limits.request).await)?;
         {
             let mut state = self.shared.state();
             let runs = state.prompts_of(session).any(|p| !p.stopped);
@@ -439,9 +448,18 @@ impl Shared {
             link,
             state: Mutex::default(),
             prompt_ended: Notify::new(),
+            hangs: AtomicBool::new(false),
             closes: AtomicBool::new(false),
             runtime: Handle::current(),
         }
+    }
+
+    /// Notes a request that got no answer in time: new chats then get a process of their own.
+    fn heed<T>(&self, said: Result<T, Error>) -> Result<T, Error> {
+        if matches!(said, Err(Error::TimedOut { .. })) {
+            self.hangs.store(true, Ordering::Relaxed);
+        }
+        said
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -549,7 +567,15 @@ impl Shared {
             })
         };
         let Some((session, slot, stopped, last, asks)) = ended else {
-            return self.link.replied(&id, result);
+            // Only the reply to `session/new` names one: whoever opened that has given up.
+            let opened = result.as_ref().ok().and_then(|r| r["sessionId"].as_str());
+            let opened = opened.map(str::to_owned);
+            if !self.link.replied(&id, result)
+                && let Some(session) = opened
+            {
+                self.leave(session);
+            }
+            return;
         };
         self.prompt_ended.notify_waiters();
         self.refuse_all(asks, "the turn is over");
