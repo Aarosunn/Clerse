@@ -38,6 +38,11 @@ impl Model {
         calls
     }
 
+    /// Why there is no daemon to work with; None before the first try has ended.
+    pub fn unreachable(&self) -> Option<&NoDaemon> {
+        self.unreachable.as_ref()
+    }
+
     /// There is no daemon to work with, told again at each try.
     pub fn on_unreachable(&mut self, mut no: NoDaemon) {
         if let NoDaemon::Old { restarting, .. } = &mut no {

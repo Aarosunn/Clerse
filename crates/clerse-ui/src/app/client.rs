@@ -136,6 +136,8 @@ impl Finder {
                             .into(),
                     ));
                 }
+                // The daemon says whether it is idle. It does not count background shells: one with
+                // nothing else running is stopped, and they end with it (row P6 adds the count).
                 Age::Older { turns } => {
                     self.may_start = true;
                     if !link.stop(restart).map_err(Down)? {
