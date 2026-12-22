@@ -3,7 +3,7 @@
 <p align="center"><img src="docs/media/app-canvas.png" width="900" alt="Clerse on 2026-12-04: a chat, branches, a diff and a permission card on one canvas"></p>
 <p align="center"><sub>The Clerse app (Rust + GPUI) on its built-in sample workspace, on 2026-12-04; the windows and buttons look different now.</sub></p>
 
-Clerse is a local desktop app for coding agents: Claude Code and Codex. It replaces the single long terminal scroll with a canvas: chats, branches, side questions, plans and diffs sit next to each other as windows. Underneath, a small Rust daemon keeps every conversation in a branchable graph and drives the **official, unmodified `claude` and `codex` CLIs** under your own login.
+Clerse is a local desktop app for coding agents: Claude Code, Codex and, basics only, Antigravity (Gemini). It replaces the single long terminal scroll with a canvas: chats, branches, side questions, plans and diffs sit next to each other as windows. Underneath, a small Rust daemon keeps every conversation in a branchable graph and drives the **official, unmodified `claude`, `codex` and `agy` CLIs** under your own login.
 
 *Aaron Sun · EECS 498/598 Open Source Innovation and Impact · v0.1.0*
 
@@ -27,15 +27,15 @@ The clips below come from an early design preview (2026-12-04), so details diffe
 
 <p align="center"><img src="docs/media/branches.gif" width="800" alt="Design preview: three branches of one chat run side by side and one is kept"></p>
 
-**Claude and Codex, several accounts.** Every message can go to another model, effort or account: pick it under the text box. When the account changes, the chat so far goes along as text, shortened if it is long. The app does not draw pictures as this clip does.
+**Claude and Codex, several accounts.** Every message can go to another model, effort or account: pick it under the text box. The models are the ones each CLI names itself. When the account changes, the chat so far goes along as text, shortened if it is long; the chat then says how many older messages were left out. The app does not draw pictures as this clip does.
 
 <p align="center"><img src="docs/media/codex.gif" width="800" alt="Design preview: a chat with a Codex branch beside it"></p>
 
-**Agents and background commands.** Chips in a chat's head list the agents it started and the commands it left running. Click one to read along. With our `spawn_agent` tool a chat can also start agents on any of your accounts, at most 3 at once in all.
+**Agents and background commands.** A chip in a chat's head lists the agents it started; a round button at its left lists the commands it left running. Click one to read along. With our `spawn_agent` tool a Claude or Codex chat can also start agents on any of your Claude and Codex accounts, at most 3 at once in all.
 
-**Two modes per chat.** *Auto* is the default: the CLI itself approves what it finds safe (Codex: what stays inside its sandbox), and you get a card for the rest. *Bypass* asks nothing and has no sandbox; only you can switch a chat to it.
+**Two modes per chat.** *Auto* is the default: the CLI itself approves what it finds safe (Codex: what stays inside its sandbox), and you get a card for the rest. *Bypass* asks nothing and has no sandbox; only you can switch a chat to it. It holds for the CLI you picked it for: when the chat goes on with another one, it is in Auto again. Antigravity has no Bypass.
 
-**A question before a folder's own settings are used.** A project can bring its own Claude settings: hooks, MCP servers, allow rules. Clerse shows them and asks before the first message, and again when one of those files changes. If you say no, the chat runs without them.
+**A question before a folder's own settings are used.** A project can bring its own Claude settings: hooks, MCP servers, allow rules, variables. Clerse shows them whole and asks before the first message, and again when one of those files changes. If you say no, the chat runs without them. For Antigravity it asks about the files that CLI reads (`AGENTS.md`, `GEMINI.md`, `.agents/` and more). Those cannot be left out, so the choice there is to start or not.
 
 ## How it works
 
@@ -45,21 +45,23 @@ flowchart LR
   D --> DB[("SQLite<br/>conversation graph")]
   D -- "spawns, stream-json" --> C["claude CLI<br/>(official, unmodified)"]
   D -- "spawns, app-server" --> X["codex CLI<br/>(official, unmodified)"]
+  D -- "spawns, acp" --> A["agy CLI<br/>(official, unmodified)"]
   X -- "approval requests" --> P
+  A -- "approval requests" --> P
   C -- "tool approval requests" --> P["permission bridge"]
   P -- "card in the UI" --> UI
 ```
 
 - **The daemon owns the data.** Every message is a node in a graph (DAG) stored in SQLite. A branch is just another child of a message. Claude Code's own transcript files are a disposable resume cache.
 - **The UI is replaceable.** It talks to the daemon only through the socket protocol in [`docs/spec/PROTOCOL.md`](docs/spec/PROTOCOL.md).
-- **It drives the real CLI.** Clerse runs `claude -p` with stream-json input and output and forks sessions with `--resume … --fork-session`. Codex chats run on `codex app-server`. It is not a new agent or a model wrapper.
+- **It drives the real CLI.** Clerse runs `claude -p` with stream-json input and output and forks sessions with `--resume … --fork-session`. Codex chats run on `codex app-server`, Antigravity chats on `agy acp`. It is not a new agent or a model wrapper.
 
 Safety rules:
 
-- Your own `claude` and `codex` logins are used. Clerse never reads, copies or logs auth tokens or credential files, and it strips API-key variables from the child process environment.
+- Your own `claude`, `codex` and `agy` logins are used. Clerse never reads, copies or logs auth tokens or credential files. It removes the variables that carry or pick another login from the child process environment (API keys, `ANTHROPIC_CUSTOM_HEADERS` and the like). If a login is missing, the reply says which command signs in; you run it yourself.
 - Each `claude` process is labelled `CLAUDE_CODE_ENTRYPOINT=clerse` (override: `CLERSE_CLAUDE_ENTRYPOINT`), never `cli`. Plain `claude -p` reports `sdk-cli`, which in our measurement used the 5-hour limit about 2.5x faster than the interactive CLI for the same work. Anthropic has published nothing on this, and it may change.
 - What the CLI asks approval for goes through the permission bridge to you. In Auto the CLI decides what it has to ask; in Bypass, which only you can pick, it asks nothing. Clerse never passes `--dangerously-skip-permissions`.
-- Tests run against `clerse-fake-claude` and `clerse-fake-codex`, which replay recorded CLI output, so the normal test suite spends no quota.
+- Tests run against `clerse-fake-claude`, `clerse-fake-codex` and `clerse-fake-acp`, which replay recorded or scripted CLI output, so the normal test suite spends no quota.
 
 ## Speed and memory
 
@@ -76,23 +78,23 @@ A CLI process stays open after its reply, so that the next message starts sooner
 
 ## Status
 
-v0.2.0. New since v0.1.0: Codex, more than one Claude account, agents and background commands you can follow, several Views windows per chat, the folder question, usage per account, and only two modes (Auto and Bypass).
+v0.2.0. New since v0.1.0: Codex, the basics of Antigravity, more than one Claude account, agents and background commands you can follow, several Views windows per chat, the folder question, usage per account, and only two modes (Auto and Bypass).
 
 Known limits:
 - All chats and branches of a workspace edit the same folder (no git worktrees), so two that edit the same file can collide. The edit row warns "also edited in …".
 - Linux and macOS only, x86_64 Linux for the package.
-- A project with only a `CLAUDE.md` gives Codex no instructions: Codex reads `AGENTS.md`, unless your own Codex settings name other files.
-- Codex reports tokens, not dollars, so the Cost page covers Claude only.
+- A project with only a `CLAUDE.md` gives Codex and Antigravity no instructions: both read `AGENTS.md` (Antigravity `GEMINI.md` too), unless your own Codex settings name other files.
+- Codex and Antigravity report no dollars, so the Cost page covers Claude only.
 - You can read along with an agent, not write to it; the Stop of its chat ends it.
 - Background commands end when the daemon stops.
 - Not everything works from the keyboard yet.
-- Antigravity (Gemini) runs chats, basics only: no agents, side questions, images, `/compact` or limits. No real turn has been checked yet.
+- Antigravity (Gemini) runs chats, basics only: no agents, side questions, images, `/compact` or limits. With the real `agy` only one whole turn has been checked.
 
 Ideas for later (quota scheduling, multiplayer, a recursive harness) are in [`docs/plans/ideas.md`](docs/plans/ideas.md). Nothing there is decided. The benchmarks behind the design (kept processes, forks and trimming against the prompt cache) are in the presentation deck in [`docs/artifact/`](docs/artifact/).
 
 ## Build and run
 
-Prerequisites: Rust stable, and the `claude` CLI installed and logged in. Codex is optional. Linux needs Wayland or X11, Vulkan, and the xkbcommon and fontconfig development libraries (for GPUI). macOS needs the Xcode command line tools.
+Prerequisites: Rust stable, and the `claude` CLI installed and logged in. Codex and Antigravity are optional. Linux needs Wayland or X11, Vulkan, and the xkbcommon and fontconfig development libraries (for GPUI). macOS needs the Xcode command line tools.
 
 ```sh
 cargo build && .target/debug/clerse
@@ -104,6 +106,8 @@ cargo build && .target/debug/clerse
 
 **Codex:** if the daemon finds a `codex` when it starts, Codex appears in the model picker. Log in with `codex` itself. `CLERSE_CODEX_BIN=<path>` names another one.
 
+**Antigravity:** the same with `agy` and `CLERSE_AGY_BIN=<path>`. For both, `none` as the path means: do not use it.
+
 **A second Claude account:** log in once in a terminal, with a settings folder of its own: `CLAUDE_CONFIG_DIR=<folder> claude auth login`. Then add that folder in Settings > Usage > "Add a Claude account".
 
 With [`just`](https://github.com/casey/just) installed, the root `justfile` has short names for all of this: `just run`, `just check`, `just e2e`; `just` alone lists them.
@@ -112,7 +116,7 @@ Without spending any quota, using the replay CLI:
 
 ```sh
 cargo build
-CLERSE_CODEX_BIN=none CLERSE_CLAUDE_BIN=$PWD/.target/debug/clerse-fake-claude FAKE_CLAUDE_DELAY_MS=20 .target/debug/clerse
+CLERSE_CODEX_BIN=none CLERSE_AGY_BIN=none CLERSE_CLAUDE_BIN=$PWD/.target/debug/clerse-fake-claude FAKE_CLAUDE_DELAY_MS=20 .target/debug/clerse
 ```
 
 These variables only reach a daemon that the UI starts. If a daemon is already running, stop it (`pkill -x clerse-daemon`) before switching between fake and real.
@@ -121,7 +125,7 @@ Checks: `just check` (tests with [`cargo nextest`](https://nexte.st), doc tests,
 
 ## Install on Arch
 
-`dev/packaging/PKGBUILD` builds a pacman package from this checkout (no download). It installs `clerse` and `clerse-daemon` to `/usr/bin`, a menu entry and an icon. You still need your own `claude` CLI, installed and logged in; `codex` is optional.
+`dev/packaging/PKGBUILD` builds a pacman package from this checkout (no download). It installs `clerse` and `clerse-daemon` to `/usr/bin`, a menu entry and an icon. You still need your own `claude` CLI, installed and logged in; `codex` and `agy` are optional.
 
 ```sh
 (cd dev/packaging && makepkg -f)                           # about 15 minutes; git ignores the package file
@@ -138,7 +142,7 @@ paru -U dev/packaging/clerse-0.2.0-1-x86_64.pkg.tar.zst    # install or update
 | Path | What it is |
 |---|---|
 | `crates/clerse-protocol` | Every IPC message, record and event (serde types), socket and data paths. No I/O. |
-| `crates/clerse-daemon` | SQLite store, permission bridge, session pool, socket server, the drivers for `claude` and `codex`, features (btw, chat, plan, context, views, …). Also the stand-in CLIs `clerse-fake-claude`, `clerse-fake-codex` and `clerse-fake-acp`. |
+| `crates/clerse-daemon` | SQLite store, permission bridge, session pool, socket server, the drivers for `claude`, `codex` and `agy`, features (btw, chat, plan, context, views, …). Also the stand-in CLIs `clerse-fake-claude`, `clerse-fake-codex` and `clerse-fake-acp`. |
 | `crates/clerse-ui` | GPUI client (binary `clerse`), one folder per feature (canvas, chat, btw, views, hub, …). Pure state logic is kept apart from rendering so it can be unit tested. |
 | `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. |
 | `dev/clerse-tape` | Record and replay of the daemon socket, for development. The app links it only with `--features replay` (`just replay <tape>`). |

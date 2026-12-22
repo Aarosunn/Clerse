@@ -20,6 +20,6 @@
 - `media/` -> images and gifs used by the root `README.md`
 
 Outside `docs/`: `crates/` (the code), `crates/vendor/gpui` (patched gpui), `dev/packaging/` (Arch package), `dev/scripts/`
-(test and measuring scripts) and `dev/fixtures/` (recorded `claude` and `codex` output and socket tapes; the tests replay them), and
+(test and measuring scripts) and `dev/fixtures/` (recorded `claude` and `codex` output, the start of an `agy` session, and socket tapes; the tests replay them), and
 the root `justfile` (short names for the usual commands). The early mockups (`design/`) were removed on 2026-12-20;
 they are in git history at tag `pre-restructure-2026-12-20`.
