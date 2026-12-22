@@ -1,3 +1,4 @@
+use super::text::selection_rows;
 use super::*;
 use gpui::TestAppContext;
 
