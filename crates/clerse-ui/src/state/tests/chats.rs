@@ -1258,6 +1258,33 @@ fn a_chat_is_named_and_unnamed_only_with_the_daemon() {
     );
 }
 
+/// The undo of a rename gives an automatic title back as one, so that the daemon may still better it.
+#[test]
+fn an_automatic_title_is_automatic_again_after_an_undo() {
+    use clerse_protocol::Author::{Agent, Owner};
+    let mut m = model();
+    let name = |t: &str, tab_named, by| Call::ChatUpdate {
+        node_id: 1,
+        title: Some(t.into()),
+        tab_named,
+        description: None,
+        by,
+        collection: None,
+        state: None,
+    };
+    let i = m.index_of(1).unwrap();
+    m.nodes[i].content.title = Some("Auto".into());
+    m.nodes[i].content.title_by = Some(Agent);
+    m.name_thread("rename", 1, "A".into(), Some(true));
+    // An agent may not write over the owner's title, nor say what the tab shows.
+    let back = [name("", Some(false), Owner), name("Auto", None, Agent)];
+    assert_eq!(m.undo(), back);
+    for c in &back {
+        m.on_response(c, Ok(json!(null)));
+    }
+    assert_eq!(m.redo(), [name("A", Some(true), Owner)]);
+}
+
 /// R-A9: `u` on a canvas move before the reopened workspace's layout has loaded changes
 /// nothing (nothing could be sent); once it loads, the move is undone.
 #[test]

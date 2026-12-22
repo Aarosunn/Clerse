@@ -87,7 +87,7 @@ CLERSE_CLAUDE_BIN=$PWD/.target/debug/clerse-fake-claude FAKE_CLAUDE_DELAY_MS=20 
 
 The environment variable only reaches a daemon that the UI starts. If a daemon is already running, stop it (`pkill -x clerse-daemon`) before switching between fake and real.
 
-Checks: `just check` (tests with [`cargo nextest`](https://nexte.st), doc tests, clippy with and without the `replay` feature, `cargo fmt --check`) · `dev/scripts/test/e2e.sh`
+Checks: `just check` (tests with [`cargo nextest`](https://nexte.st), doc tests, clippy with and without the `replay` feature, `cargo fmt --check`, gpui's own tests by `dev/scripts/test/gpui.sh`) · `dev/scripts/test/e2e.sh`
 
 ## Install on Arch
 

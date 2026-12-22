@@ -866,6 +866,50 @@ async fn a_branch_cut_loose_by_clear_keeps_its_process_and_task_list() {
     assert!(own != list && own != cleared, "{own}");
 }
 
+/// The same for a branch that had a `/clear` of its own before, while it was a branch still.
+#[tokio::test]
+async fn a_cleared_branch_cut_loose_by_clear_keeps_its_process_and_task_list() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "first").await;
+    let at_a1 = json!({"project_id": pid, "parent_id": a1});
+    let branch = c.call("branch.create", at_a1).await["id"].as_i64().unwrap();
+    let reply = c.turn(branch, "aside").await;
+    c.call("chat.clear", json!({"node_id": branch})).await;
+    let reply = c.turn(reply, "afresh").await;
+    let before = spawns(&env);
+    let list = env.task_list(before - 1);
+    c.call("chat.clear", json!({"node_id": root})).await;
+
+    c.turn(reply, "go on").await;
+    assert_eq!(spawns(&env), before, "the same process");
+    // The chat's own new list is another one.
+    c.turn(a1, "afresh too").await;
+    assert_eq!(spawns(&env), before + 1);
+    assert_ne!(env.task_list(before), list);
+}
+
+/// The same for one made at the chat's first message, with nothing above it.
+#[tokio::test]
+async fn a_branch_at_the_first_message_cut_loose_by_clear_keeps_its_process() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.turn(root, "first").await;
+    let beside = json!({"project_id": pid, "message_id": root});
+    let branch = c.call("branch.create", beside).await["id"]
+        .as_i64()
+        .unwrap();
+    let reply = c.turn(branch, "another way").await;
+    let before = spawns(&env);
+    c.call("chat.clear", json!({"node_id": root})).await;
+    let nodes = c.nodes(pid).await;
+    assert!(nodes.iter().any(|n| n.id == branch && n.is_chat()));
+    c.turn(reply, "go on").await;
+    assert_eq!(spawns(&env), before, "the same process");
+}
+
 fn last_argv(env: &Env) -> String {
     let log = env.log();
     let argv = log.lines().rfind(|l| l.starts_with("argv "));

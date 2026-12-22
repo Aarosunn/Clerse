@@ -4,7 +4,7 @@ use crate::{
     AnyElement, App, AppContext as _, AvailableSpace, Bounds, Display, Element, ElementId, Entity,
     FlexDirection, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Point,
     Style, Window,
-    layer::{Fit, Laid},
+    layer::{Fit, Laid, Used},
     point, px, relative, size,
 };
 
@@ -17,6 +17,9 @@ use crate::{
 /// scroll), and when the text style, the rem size, the scale, its width or its place between two
 /// device pixels does. `within` is a width its own follows from: when that changes, the content is
 /// laid out along with what is around it. While glyphs are zoomed nothing is kept.
+///
+/// It cannot hold a text field, which takes its keys only in frames that paint it: show that with
+/// [`Kept::instead`].
 ///
 /// `id` has to differ from that of its neighbours.
 pub fn kept<S: PartialEq + 'static>(
@@ -74,8 +77,8 @@ struct KeptState<S> {
 /// A [`Kept`] in the frame being drawn.
 pub struct KeptLayout<S> {
     id: LayoutId,
-    /// The content, if it is laid out in this frame.
-    element: Option<AnyElement>,
+    /// The content, if it is laid out in this frame, and what that used.
+    element: Option<(AnyElement, Used)>,
     /// What its layer goes by; `None`: it is drawn as a part of what is around it.
     keep: Option<(Entity<()>, Rc<S>)>,
 }
@@ -113,7 +116,7 @@ impl<S: PartialEq + 'static> Element for Kept<S> {
                 let id = element.request_layout(window, cx);
                 let layout = KeptLayout {
                     id,
-                    element: Some(element),
+                    element: Some((element, Used::default())),
                     keep: None,
                 };
                 return (id, layout);
@@ -157,8 +160,11 @@ impl<S: PartialEq + 'static> Element for Kept<S> {
                 (window.request_layout(style, None, cx), None)
             }
             None => window.with_rendered_view(view.entity_id(), |window| {
-                let mut element = (self.draw)(&shows, window, cx);
-                (element.request_layout(window, cx), Some(element))
+                let ((id, element), used) = window.noting_use(cx, |window, cx| {
+                    let mut element = (self.draw)(&shows, window, cx);
+                    (element.request_layout(window, cx), element)
+                });
+                (id, Some((element, used)))
             }),
         };
         let layout = KeptLayout {
@@ -183,7 +189,7 @@ impl<S: PartialEq + 'static> Element for Kept<S> {
         }
         let fresh = layout.element.take();
         let Some((view, shows)) = &layout.keep else {
-            let mut element = fresh?;
+            let (mut element, _) = fresh?;
             element.prepaint(window, cx);
             return Some(element);
         };
@@ -196,9 +202,9 @@ impl<S: PartialEq + 'static> Element for Kept<S> {
                 size: window.exact_layout_size(layout.id),
                 within: self.within,
             };
-            let changed = fresh.is_some();
+            let (fresh, used) = fresh.unzip();
             let mut fits = true;
-            let element = window.prepaint_fitting(id, view, bounds, fit, changed, cx, |at, window, cx| {
+            let element = window.prepaint_fitting(id, view, bounds, fit, used, cx, |at, window, cx| {
                 match fresh {
                     Some(mut element) => {
                         window.with_element_offset(at - bounds.origin, |window| {
