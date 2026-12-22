@@ -111,7 +111,7 @@ pub enum ThreadEvent {
     ModelRerouted {
         to: String,
     },
-    /// The thread's settings from now on, as Codex wrote them.
+    /// The thread's settings from now on, as Codex wrote them. `null`: it did not say which.
     Settings(Value),
 }
 
@@ -191,7 +191,8 @@ fn notification(method: &str, mut params: Value) -> Option<Incoming> {
     }
     if method == "thread/settings/updated" {
         let thread_id = params.get("threadId")?.as_str()?.to_owned();
-        let event = ThreadEvent::Settings(params.get_mut("threadSettings")?.take());
+        let settings = params.get_mut("threadSettings").map(Value::take);
+        let event = ThreadEvent::Settings(settings.unwrap_or_default());
         return Some(Incoming::Event { thread_id, event });
     }
     // Named before the params are read, so that messages we skip cost nothing more.
@@ -712,6 +713,10 @@ impl ServerRequest {
         };
         Some(match self {
             Self::Command(_) | Self::FileChange(_) => {
+                // A command's ask lists `accept`, `cancel` and an `accept` with a rule of Codex's
+                // own (`availableDecisions`), not `decline`. Codex takes `decline` all the same and
+                // the turn goes on without the command (recorded: `approvals-edit.jsonl`); `cancel`
+                // would end the turn, which only a Stop may do.
                 json!({ "decision": if allow { "accept" } else { "decline" } })
             }
             Self::Permissions(ask) => {
@@ -819,13 +824,37 @@ impl Access {
     }
 }
 
+/// What a chat's thread may do, to hold what Codex says of it later against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Granted {
+    pub access: Access,
+    /// Where it works, in Codex's words: its sandbox is this folder.
+    pub cwd: Value,
+}
+
+impl Granted {
+    /// What is something else in these `settings`, in words. Empty: nothing. What we cannot read is
+    /// something else. `by_agent`: they are a subagent's, which may also have less.
+    pub(super) fn differs(&self, settings: &Value, by_agent: bool) -> Vec<String> {
+        let now = Rights::settings(settings);
+        if by_agent && Access::Aside.differs(&now).is_empty() {
+            return Vec::new();
+        }
+        let mut differs = self.access.differs(&now);
+        if *now.cwd != self.cwd {
+            differs.push(format!("it works in {}", now.cwd));
+        }
+        differs
+    }
+}
+
 /// What a thread says about its rights.
 pub(super) struct Rights<'a> {
     sandbox: &'a Value,
     approval: &'a Value,
     reviewer: &'a Value,
     profile: &'a Value,
-    cwd: &'a Value,
+    pub(super) cwd: &'a Value,
     /// Besides the sandbox's own `writableRoots`. `None`: in a shape we do not know.
     folders: Option<Vec<&'a Value>>,
 }
@@ -989,6 +1018,8 @@ pub struct Opened {
     pub effort: Option<String>,
     /// `None`: a mix we did not ask for.
     pub access: Option<Access>,
+    /// The folder it works in, as Codex wrote it.
+    pub cwd: Value,
 }
 
 impl Opened {
@@ -999,6 +1030,7 @@ impl Opened {
             model: text(&result["model"]),
             effort: text(&result["reasoningEffort"]),
             access: Access::of(&Rights::opened(result)),
+            cwd: result["cwd"].clone(),
         })
     }
 }

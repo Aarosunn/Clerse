@@ -367,6 +367,58 @@ async fn an_allowed_command_runs_and_a_denied_one_does_not() {
     );
     assert_eq!(refused.result.as_deref(), Some("declined"));
     assert_eq!(chat.decisions(), ["accept", "decline"]);
+    assert_eq!(chat.sent("turn/steer"), [] as [Value; 0]);
+}
+
+/// Codex gives the thread more than Auto in the middle of a turn. The next message forks, and gets
+/// Auto again.
+#[tokio::test]
+async fn changed_rights_end_the_turn_with_the_reason() {
+    let mut turns = script(&[START, SAYS_PINEAPPLE]);
+    let started = |e: &Value| e["msg"]["method"] == "turn/started";
+    let at = turns.iter().position(started).unwrap() + 1;
+    let thread = &turns[at - 1]["msg"]["params"]["threadId"];
+    let settings = json!({
+        "cwd": "/tmp/clerse-fixture/repo", "environments": [],
+        "approvalPolicy": "never", "approvalsReviewer": "user",
+        "sandboxPolicy": { "type": "dangerFullAccess" }, "activePermissionProfile": null,
+    });
+    let params = json!({ "threadId": thread, "threadSettings": settings });
+    let changed = json!({ "method": "thread/settings/updated", "params": params });
+    turns.insert(at, json!({ "dir": "recv", "msg": changed }));
+    let mut chat = chat(&turns).await;
+    let node = chat.start().await;
+    chat.c.finished(node).await;
+    let node = chat.node(node).await;
+    assert_eq!(node.status, NodeStatus::Error);
+    let error = node.content.error.unwrap_or_default();
+    let why = "Codex changed this chat's rights: its sandbox is \"dangerFullAccess\"; \
+               it asks by the rule \"never\"";
+    assert!(error.starts_with(why), "{error}");
+}
+
+/// What the user writes with a no reaches Codex as a message in the same turn. The recording has
+/// none, so its stand-in refuses it: the reply does not suffer from that.
+#[tokio::test]
+async fn the_words_of_a_no_follow_it() {
+    let mut chat = chat(&script(&[START, ASKS_AND_IS_DENIED])).await;
+    let node = chat.start().await;
+    let asked = chat.c.control_request().await;
+    let no =
+        json!({ "request_id": asked.request_id, "decision": "deny", "message": " not there " });
+    chat.c.call("permission.respond", no).await;
+    chat.c.finished(node).await;
+    assert_eq!(chat.decisions(), ["decline"]);
+    let [steer] = &chat.sent("turn/steer")[..] else {
+        panic!("{}", chat.log());
+    };
+    let says = "The user said no to that: not there";
+    assert_eq!(steer["input"], json!([{ "type": "text", "text": says }]));
+    let log = chat.log();
+    assert!(log.find("\"decline\"") < log.find("turn/steer"), "{log}");
+    let tool = &chat.node(node).await.content.tools[0];
+    let kept = tool.permission.as_ref().unwrap().message.as_deref();
+    assert_eq!(kept, Some("not there"));
 }
 
 /// Codex has an "always" of its own, which we could neither show nor take back: it hears of each

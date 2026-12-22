@@ -25,9 +25,9 @@
 use super::command::{Launch, path_text};
 use super::translate::{DEFAULT_LIMIT, LimitWindow, limit_windows};
 use super::wire::{
-    Access, Answer, Incoming, Input, Item, Model, Open, Opened, RateLimits, RequestId, Rights,
-    ServerRequest, Status, ThreadEvent, ThreadOptions, Turn, TurnStart, parse_line, parse_unread,
-    same_turn,
+    Access, Answer, FileChange, Incoming, Input, Item, Model, Open, Opened, RateLimits, RequestId,
+    Rights, ServerRequest, Status, ThreadEvent, ThreadOptions, Turn, TurnStart, parse_line,
+    parse_unread, same_turn,
 };
 use crate::drivers::rpc::inbox::{Inbox, Slot, inbox};
 use crate::drivers::rpc::link::{Link, Peer, Running, start};
@@ -75,15 +75,46 @@ struct OpenAsk {
     /// The opened thread it went to.
     root: String,
     request: ServerRequest,
+    /// What the edit it is about would change, when it came: what its card shows.
+    edit: Option<Vec<FileChange>>,
     /// Kept until Codex confirms, to tell the chat which ask that was.
     answered: bool,
 }
 
+impl OpenAsk {
+    /// Would an allow be for what the card shows? An edit's change is not in its ask, and Codex can
+    /// send another one while the user decides, or while the answer waits to be sent.
+    fn still_as_shown(&self, turns: &HashMap<String, RunningTurn>) -> bool {
+        match &self.request {
+            ServerRequest::FileChange(ask) => {
+                self.edit.is_some() && self.edit.as_ref() == edit(turns, &self.from, &ask.item_id)
+            }
+            // The card is made from the request alone.
+            ServerRequest::Command(_)
+            | ServerRequest::Permissions(_)
+            | ServerRequest::UserInput(_)
+            | ServerRequest::Elicitation(_)
+            | ServerRequest::Unsupported { .. } => true,
+        }
+    }
+}
+
+/// What the running edit `item` of `thread` would change, as Codex said it last.
+fn edit<'a>(
+    turns: &'a HashMap<String, RunningTurn>,
+    thread: &str,
+    item: &str,
+) -> Option<&'a Vec<FileChange>> {
+    turns.get(thread)?.edits.get(item)
+}
+
 #[derive(Default)]
 struct RunningTurn {
-    /// Empty: a command came before the turn's start.
+    /// Empty: a command or an edit came before the turn's start.
     id: String,
     commands: Vec<RunningCommand>,
+    /// By item.
+    edits: HashMap<String, Vec<FileChange>>,
     /// We asked Codex to stop it.
     stopped: bool,
 }
@@ -112,6 +143,9 @@ struct State {
     left: HashSet<String>,
     /// Who waits for the new settings of a thread.
     settings: HashMap<String, oneshot::Sender<Value>>,
+    /// New threads that do not have their access yet ([`Open::widen`]): what they say of it is of no
+    /// use to a chat.
+    narrow: HashSet<String>,
     limits: BTreeMap<String, RateLimits>,
 }
 
@@ -149,7 +183,7 @@ impl State {
         }
     }
 
-    /// Keeps the turns and their commands. Returns the asks that a new turn leaves without an
+    /// Keeps the turns, their commands and their edits. Returns the asks that a new turn leaves without an
     /// answer. The translator goes by the same rules (`turn_start`).
     fn note(&mut self, thread_id: &str, event: &ThreadEvent) -> Vec<RequestId> {
         match event {
@@ -174,6 +208,21 @@ impl State {
                     item_id: id.clone(),
                     terminal: process_id.clone(),
                 });
+            }
+            ThreadEvent::ItemStarted(Item::FileChange { id, changes, .. }) => {
+                let turn = self.turns.entry(thread_id.to_owned()).or_default();
+                turn.edits.insert(id.clone(), changes.clone());
+            }
+            ThreadEvent::PatchUpdated { item_id, changes } => {
+                let turn = self.turns.get_mut(thread_id);
+                if let Some(edit) = turn.and_then(|t| t.edits.get_mut(item_id)) {
+                    edit.clone_from(changes);
+                }
+            }
+            ThreadEvent::ItemCompleted(Item::FileChange { id, .. }) => {
+                if let Some(turn) = self.turns.get_mut(thread_id) {
+                    turn.edits.remove(id);
+                }
             }
             ThreadEvent::ItemCompleted(Item::CommandExecution { id, .. }) => {
                 self.stopping.remove(&(thread_id.to_owned(), id.clone()));
@@ -325,8 +374,12 @@ impl Connection {
         };
         // Its messages follow the reply at once, so the reader itself must put it in place.
         let shared = self.shared.clone();
+        let narrow = open.widen(options.access, "").is_some();
         let opens = move |result: &Value| {
             if let Some(thread_id) = result["thread"]["id"].as_str() {
+                if narrow {
+                    shared.state().narrow.insert(thread_id.to_owned());
+                }
                 shared.give_thread(thread_id, slot);
             }
         };
@@ -345,6 +398,7 @@ impl Connection {
             None => Rights::opened(&reply),
         };
         let mut differs = options.access.differs(&rights);
+        opened.cwd = rights.cwd.clone();
         if let Some(before) = trusted {
             let now = self.trusted_folders(options).await?.unwrap_or_default();
             let marked = now.difference(&before);
@@ -450,7 +504,6 @@ impl Connection {
     }
 
     /// Adds a message to the running turn. Refused if `turn_id` is not running any more.
-    #[allow(dead_code)] // Until a deny can say why.
     pub async fn steer(&self, thread: &str, turn_id: &str, input: &[Input]) -> Result<(), Error> {
         let params = json!({ "threadId": thread, "expectedTurnId": turn_id, "input": input });
         self.request("turn/steer", params).await.map(drop)
@@ -466,7 +519,6 @@ impl Connection {
     }
 
     /// Compacts the conversation, as a turn of its own.
-    #[allow(dead_code)] // Until `/compact` works with Codex.
     pub async fn compact(&self, thread: &str) -> Result<(), Error> {
         let params = json!({ "threadId": thread });
         let method = "thread/compact/start";
@@ -476,7 +528,8 @@ impl Connection {
     /// Answers an ask that came to the opened thread `thread`. After an error other than
     /// [`Error::AskGone`] and [`Error::Closed`] the ask is still open. Cancel safe.
     ///
-    /// It cannot tell whether the user saw what an edit changes: call `Session::answer`.
+    /// It cannot tell whether a card could show all that `Allow` allows: call `Session::answer`.
+    /// Here is only looked whether that is still the same, with nothing between this and sending.
     pub(super) async fn answer(
         &self,
         thread: &str,
@@ -489,8 +542,12 @@ impl Connection {
         let place = link.place(link.limits.request).await?;
         {
             let mut state = self.shared.state();
-            let open = (state.asks.get_mut(&ask)).filter(|o| o.root == thread && !o.answered);
+            let State { asks, turns, .. } = &mut *state;
+            let open = (asks.get_mut(&ask)).filter(|o| o.root == thread && !o.answered);
             if let Some(open) = open {
+                if *answer == Answer::Allow && !open.still_as_shown(turns) {
+                    return Err(Error::WrongAnswer);
+                }
                 let result = open.request.result(answer).ok_or(Error::WrongAnswer)?;
                 open.answered = true;
                 place.send(json!({ "id": open.id, "result": result }));
@@ -798,7 +855,12 @@ impl Shared {
             let root = state.root(&from);
             let slot = state.threads.get(&root).cloned();
             if slot.is_some() {
+                let edit = match &request {
+                    ServerRequest::FileChange(ask) => edit(&state.turns, &from, &ask.item_id),
+                    _ => None,
+                };
                 let open = OpenAsk {
+                    edit: edit.cloned(),
                     id: id.clone(),
                     from: from.clone(),
                     root,
@@ -816,11 +878,17 @@ impl Shared {
     }
 
     async fn happened(self: &Arc<Self>, thread_id: String, mut event: ThreadEvent) {
-        if let ThreadEvent::Settings(settings) = event {
-            if let Some(tell) = self.state().settings.remove(&thread_id) {
-                let _ = tell.send(settings);
+        if let ThreadEvent::Settings(settings) = &event {
+            let mut state = self.state();
+            if let Some(tell) = state.settings.remove(&thread_id) {
+                // From here on every change is for the chat.
+                state.narrow.remove(&thread_id);
+                let _ = tell.send(settings.clone());
+                return;
             }
-            return;
+            if state.narrow.contains(&thread_id) {
+                return;
+            }
         }
         let turn_over = matches!(event, ThreadEvent::TurnCompleted(_));
         let mut asks;
@@ -909,6 +977,7 @@ impl Shared {
         state.threads.remove(&thread_id);
         state.left.insert(thread_id.clone());
         state.settings.remove(&thread_id);
+        state.narrow.remove(&thread_id);
         let gone = state.take_asks(|ask| ask.root == thread_id);
         let turns = state.stop_all(&thread_id);
         drop(state);
@@ -957,6 +1026,7 @@ fn warn(what: &str, error: &Error) {
 pub(super) mod tests {
     use super::super::session::Session;
     use super::super::translate::Event;
+    use super::super::wire::Granted;
     use super::*;
     use crate::drivers::rpc::inbox::Patience;
     use crate::drivers::rpc::link;
@@ -1100,6 +1170,13 @@ pub(super) mod tests {
                     let method = "thread/settings/updated";
                     lines.push(json!({ "method": method, "params": params }));
                 }
+                if sent["method"] == "thread/start" && access != Access::Aside {
+                    // What it may do before it gets its access must not reach the chat.
+                    let settings = settings_of(Access::Aside);
+                    let params = json!({ "threadId": thread, "threadSettings": settings });
+                    let method = "thread/settings/updated";
+                    lines.push(json!({ "method": method, "params": params }));
+                }
                 for line in lines {
                     shared.receive(line.to_string().as_bytes()).await;
                 }
@@ -1128,6 +1205,18 @@ pub(super) mod tests {
 
     pub(in super::super) fn done() -> Value {
         json!({ "result": {} })
+    }
+
+    /// The settings of a thread in "/p" with these rights.
+    pub(in super::super) fn settings_of(access: Access) -> Value {
+        let (sandbox, approval) = match access {
+            Access::Auto => ("workspaceWrite", "on-request"),
+            Access::Bypass => ("dangerFullAccess", "never"),
+            Access::Aside => ("readOnly", "never"),
+        };
+        let mut settings = settings(json!({ "type": sandbox }));
+        settings["approvalPolicy"] = json!(approval);
+        settings
     }
 
     /// A thread's settings with the rights of `Access::Auto` and this sandbox.
@@ -1378,7 +1467,11 @@ pub(super) mod tests {
             (Some(good), Some(updated), false),
         ] {
             let mut codex = play(Limits::default(), 8);
-            let mut chat = Session::new(codex.opens("t").await);
+            let granted = Granted {
+                access: Access::Auto,
+                cwd: json!("/p"),
+            };
+            let mut chat = Session::new(codex.opens("t").await, granted);
             if let Some(diff) = &diff {
                 codex.tells("item/started", "t", edit(diff.clone())).await;
             }
