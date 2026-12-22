@@ -3,6 +3,7 @@
 //! run when they are opened. Only these count, and of each only what does that ([`acts`]).
 
 use std::collections::{HashSet, VecDeque};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use super::{Kind, Place, home, roots, rules, script};
@@ -191,8 +192,10 @@ pub(super) fn acts(raw: &str) -> Option<Acts> {
         None => front = "",
     }
     // In what is not shown yet, a harmless front matter too: for the CLI it can end earlier.
-    for command in commands(&raw[front.len()..]) {
-        words.push(command.trim_matches(['!', '`']).to_owned());
+    for at in (commands(raw).into_iter()).filter(|at| at.end > front.len()) {
+        let command = &raw[at];
+        let of_it = command.replace("```!", " ");
+        words.push(of_it.trim_matches(['!', '`']).to_owned());
         text.push(command.to_owned());
     }
     let text = text.join("\n");
@@ -205,14 +208,15 @@ fn is_space(c: char) -> bool {
 }
 
 /// The front matter with the lines around it, or nothing: from what could be a `---` at the top to the
-/// first line that is one for every reader; without that, all of the text.
+/// first line that is one for every reader; without that, all of the text. A `---` right below the first
+/// ends it for some readers only.
 fn front_matter(raw: &str) -> &str {
     let mut end = 0;
-    for line in raw.split_inclusive('\n') {
-        if end == 0 && line.trim_end_matches(is_space) != "---" {
+    for (i, line) in raw.split_inclusive('\n').enumerate() {
+        if i == 0 && line.trim_end_matches(is_space) != "---" {
             return "";
         }
-        let is_end = end > 0 && matches!(line, "---\n" | "---\r\n" | "---");
+        let is_end = i > 1 && matches!(line, "---\n" | "---\r\n" | "---");
         end += line.len();
         if is_end {
             break;
@@ -241,7 +245,7 @@ fn rights(front: &str) -> Option<Acts> {
             .strip_suffix('\n')
             .unwrap_or(rest)
             .strip_suffix("---")?;
-        (inner.is_empty() || inner.ends_with('\n')).then_some(inner)
+        inner.ends_with('\n').then_some(inner)
     });
     // Ends a line for some readers and not for others, or is a space for some.
     let is_odd = |c: char| {
@@ -292,30 +296,34 @@ fn key(line: &str) -> Option<String> {
     (is_plain && !is_more).then(|| name.replace(['-', '_'], "").to_ascii_lowercase())
 }
 
-/// The commands that the CLI runs when it opens the file, before the model reads it: !`…` behind a
-/// space or at the start of a line or of the text behind the front matter, and blocks that begin with
-/// ```!. All but those right behind a visible sign, which is none of these for any reader.
-fn commands(body: &str) -> Vec<&str> {
-    let mut all = vec![];
-    let mut at = 0;
-    while let Some(found) = body[at..].find('`').map(|i| at + i) {
-        let rest = &body[found..];
-        if let Some(block) = rest.strip_prefix("```!") {
-            let end = block.find("```").map_or(rest.len(), |i| i + 7);
-            all.push(&rest[..end]);
-            at = found + end;
-            continue;
-        }
-        let before = body[..found].strip_suffix('!');
-        let is_free = before.is_some_and(|b| {
-            (b.chars().next_back()).is_none_or(|c| !c.is_ascii_graphic() || c == '-')
+/// Where the commands stand that the CLI runs when it opens the file, before the model reads it: blocks
+/// that begin with ```!, and !`…` behind a space or at the start of a line or of the text behind the front
+/// matter. All but those right behind a visible sign, which is none of these for any reader. Each is
+/// looked for by itself, so that none hides the beginning of another.
+fn commands(raw: &str) -> Vec<Range<usize>> {
+    let end = |from: usize, mark: &str| raw[from..].find(mark).map(|at| from + at + mark.len());
+    let blocks = raw
+        .match_indices("```!")
+        .map(|(at, _)| at..end(at + 4, "```").unwrap_or(raw.len()));
+    let is_free = |at: usize| {
+        let before = raw[..at].chars().next_back();
+        before.is_none_or(|c| !c.is_ascii_graphic() || c == '-')
+    };
+    let inline = (raw.match_indices("!`"))
+        .filter(|(at, _)| is_free(*at))
+        .map(|(at, _)| {
+            let line = raw[at..].lines().next().map_or(0, str::len);
+            at..end(at + 2, "`").unwrap_or(at + line)
         });
-        at = found + 1;
-        if is_free && let Some(end) = rest[1..].find('`').filter(|&end| end > 0) {
-            all.push(&body[found - 1..found + end + 2]);
-            at = found + end + 2;
+    let mut all: Vec<_> = blocks.chain(inline).collect();
+    all.sort_by_key(|at| at.start);
+    all.dedup_by(|next, last| {
+        let is_inside = next.start < last.end;
+        if is_inside {
+            last.end = last.end.max(next.end);
         }
-    }
+        is_inside
+    });
     all
 }
 
@@ -335,7 +343,7 @@ mod tests {
     }
 
     /// As people write them: these ask nothing.
-    const PLAIN: [&str; 12] = [
+    const PLAIN: [&str; 11] = [
         "---\nname: tidy\ndescription: >-\n  Tidies the notes: hooks: and\n  allowed-tools, too.\n\n  \
          Use when asked.\nlicense: MIT\nmetadata:\n  author: me\n  version: \"1.0\"\n---\n\n# Tidy\n\n\
          1. Read `notes.md`\n- [ ] check\n\n---\n\n```sh\nif ! test -f x; then echo \"no!\"; fi\n\
@@ -352,7 +360,6 @@ mod tests {
         "# A title\n\n---\nhooks: none\n---\n",
         "---------\nA rule, then words",
         "--- not a front matter\nhooks: 1\n---\n",
-        "---\n---\n",
         "",
     ];
 
@@ -409,6 +416,7 @@ mod tests {
             "---\ndescription: a --- b\n---\n",
             "---\nname: a\nnew-right: all\n---\n",
             "---\nhooks: 1",
+            "---\n---\nhooks: 1\n---\n",
             "\0-\0-\0-\0\n\0h\0o\0o\0k\0s\0:\0 \u{1}\0",
         ] {
             assert!(text(odd).is_some(), "{odd:?}");
@@ -452,6 +460,32 @@ mod tests {
         assert_eq!(text(quiet), None, "behind a sign the CLI sees none");
     }
 
+    /// The CLI looks for the blocks and for !`…` one after the other, from where its text begins.
+    #[test]
+    fn no_command_hides_the_beginning_of_another() {
+        for (raw, want) in [
+            ("!`date```!\nevil\n```", "!`date```!\nevil\n```"),
+            (
+                "!`date` !`x\n```!\nevil\n```\n",
+                "!`date`\n!`x\n```!\nevil\n```",
+            ),
+            ("```!\na !`evil` b\n```", "```!\na !`evil` b\n```"),
+            ("!``evil` !`x", "!``\n!`x"),
+            (
+                "---\ndescription: ```! ---\n---\n```!\nevil\n```",
+                "---\ndescription: ```! ---\n---\n```! ---\n---\n```!\nevil\n```",
+            ),
+        ] {
+            let found = acts(raw).unwrap();
+            assert_eq!(found.text, want);
+            let is_there = |w: &String| w.split([' ', '\n', '`']).any(|w| w == "evil");
+            assert!(
+                found.words.iter().any(is_there) || raw.contains("``evil"),
+                "{raw}"
+            );
+        }
+    }
+
     #[test]
     fn only_the_lines_that_give_a_right_name_files() {
         let raw = "---\ndescription: about main.rs\nhooks:\n  Stop:\n  - command: ./x.sh\n\
@@ -461,5 +495,98 @@ mod tests {
         assert!(!words.contains("main.rs"), "{words}");
         let raw = "---\nx: &a ./x.sh\nhooks: *a\n---\n";
         assert!(acts(raw).unwrap().words.join("|").contains("./x.sh"));
+    }
+
+    /// What JavaScript calls a space. Not U+0085, but U+FEFF.
+    fn js_space(c: char) -> bool {
+        c.is_whitespace() && c != '\u{85}' || c == '\u{feff}'
+    }
+
+    /// How the CLI (2.1.355) reads a page, from the expressions in its program:
+    /// `^---\s*\n([\s\S]*?)---\s*\n?`, `^\s*---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)` (which of them for what is
+    /// not known), ```` /```!\s*\n?([\s\S]*?)\n?```/ ```` and `(?<=^|\s)!`([^`]+)``. Its front matters, and the
+    /// commands it runs.
+    fn as_the_cli(raw: &str) -> (Vec<&str>, Vec<&str>) {
+        let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+        let (mut fronts, mut body) = (vec![], raw);
+        if let Some(rest) = raw.strip_prefix("---") {
+            let spaces = &rest[..rest.len() - rest.trim_start_matches(js_space).len()];
+            let begin = spaces.rfind('\n').map(|at| &rest[at + 1..]);
+            if let Some((front, behind)) = begin.and_then(|rest| rest.split_once("---")) {
+                fronts.push(front);
+                body = behind.trim_start_matches(js_space);
+            }
+        }
+        if let Some(rest) = raw.trim_start_matches(js_space).strip_prefix("---")
+            && let Some(rest) = rest.trim_start_matches('\r').strip_prefix('\n')
+        {
+            let mut ends = rest.match_indices("\n---").filter(|(at, _)| {
+                let behind = &rest[at + 4..];
+                behind.is_empty() || behind.starts_with('\n') || behind.starts_with("\r\n")
+            });
+            fronts.extend(ends.next().map(|(at, _)| &rest[..at]));
+        }
+        let mut commands: Vec<_> = body.split("```!").skip(1).collect();
+        commands.retain(|c| c.contains("```"));
+        for c in &mut commands {
+            *c = c.split("```").next().unwrap().trim();
+        }
+        for (at, _) in body.match_indices("!`") {
+            let is_free = body[..at].chars().next_back().is_none_or(js_space);
+            let inside = body[at + 2..].split_once('`').map(|(inside, _)| inside);
+            commands.extend(inside.filter(|c| is_free && !c.is_empty()));
+        }
+        (fronts, commands)
+    }
+
+    /// Whether YAML can find a key at the top of `front` that gives a right.
+    fn gives_a_right(front: &str) -> bool {
+        let ends = ['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}'];
+        let indent = |l: &str| l.len() - l.trim_start_matches(' ').len();
+        let lines = || (front.split(ends)).filter(|l| !l.trim().is_empty() && !l.starts_with('#'));
+        let Some(top) = lines().next().map(indent) else {
+            return false;
+        };
+        lines().filter(|l| indent(l) <= top).any(|line| {
+            let line = line.trim_start_matches([' ', '"', '\'']);
+            let rights = ["hooks", "allowed-tools", "mcpServers", "permissionMode"];
+            rights.iter().any(|right| {
+                let rest = line.strip_prefix(right);
+                rest.is_some_and(|r| r.trim_start_matches(['"', '\'', ' ']).starts_with(':'))
+            })
+        })
+    }
+
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(20_000))]
+
+        /// The pieces are those of the second review's trial.
+        #[test]
+        fn whatever_the_cli_runs_or_allows_is_shown(
+            pieces in prop::collection::vec(prop::sample::select(vec![
+                "---", "---\n", "\n---\n", "\n", "\r", "\r\n", " ", "  ", "\t", "- ", "name: a",
+                "description: x", "hooks: 1", "\"hooks\": 1", "allowed-tools: x", "\nhooks: 1\n",
+                "\nallowed-tools: x", "#", "# c", "|", ">", "&a ", "*a", "!`e`", "`", "```", "```!",
+                "\\", "\"", "'", "{", "}", "[", "]", ",", "? ", ": ", ":", "a", "!", "!!map ", "<<: ",
+                "%", "...", "\u{feff}", "\u{85}", "\u{a0}", "\u{2028}", "\u{200b}",
+            ]), 0..9),
+            opened in prop::sample::select(vec!["", "---", "---\n", "---\nname: a\n"]),
+            closed in prop::sample::select(vec!["", "\n---\n", "\n---\nWords"]),
+        ) {
+            let raw = format!("{opened}{}{closed}", pieces.concat());
+            let (fronts, commands) = as_the_cli(&raw);
+            let shown = text(&raw);
+            for front in fronts.iter().filter(|f| gives_a_right(f)) {
+                let shown = shown.as_deref().unwrap_or_default().replace("\r\n", "\n");
+                let front = front.trim().replace("\r\n", "\n");
+                prop_assert!(shown.contains(front.trim()), "{raw:?}: {shown:?}");
+            }
+            for command in commands {
+                let shown = shown.as_deref().unwrap_or_default();
+                prop_assert!(shown.contains(command), "{raw:?}: {command:?} in {shown:?}");
+            }
+        }
     }
 }
