@@ -38,7 +38,8 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 
 ## Failure modes (and where to look)
 - **`claude` won't start** (bad path, `global/claude_bin` setting): node `error`, `error` event with
-  "failed to start ..." — `Turn::run`.
+  "failed to start ..." — `Turn::run`. Not on `PATH` nor in the usual folders: the message says how to
+  install it — `claude_bin`, `spawn_error` in `drivers/claude/command.rs`.
 - **Second daemon**: binds the socket (flock on `<socket>.lock`) before touching the DB, so it
   exits without "recovering" a running daemon's `streaming` nodes.
 - **`claude` exits without `result`**: node `error` with exit status + last 2 KB of stderr.

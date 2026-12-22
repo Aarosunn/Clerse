@@ -2,7 +2,7 @@
 //!
 //! Wire format verified against claude 2.1.332; see `dev/fixtures/claude/` and ADR 0001.
 
-use super::command::{command, warn_unlisted};
+use super::command::{claude_bin, command, spawn_error, warn_unlisted};
 use super::parser::{CliEvent, is_resume_miss, parse_line};
 use crate::App;
 use crate::control::permissions::{self, Ask, PermUpdate};
@@ -739,9 +739,7 @@ fn begin_turn(
         },
     );
 
-    let bin = setting_str(app, "claude_bin")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| app.claude_bin.clone());
+    let bin = claude_bin(app);
     let mode = effective_mode;
     let key = Key {
         bin: bin.clone(),
@@ -1022,10 +1020,7 @@ impl Turn {
             None => match Live::spawn(&mut cmd) {
                 Ok(l) => l,
                 Err(e) => {
-                    return self.fail(
-                        EndReason::SpawnFailed,
-                        format!("failed to start {}: {e}", bin.display()),
-                    );
+                    return self.fail(EndReason::SpawnFailed, spawn_error(bin, &e));
                 }
             },
         };

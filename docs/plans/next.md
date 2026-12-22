@@ -16,11 +16,6 @@ C7 (a btw's tick on the chat's task list) stays too, owner 2026-12-05; what the 
 changes is open in `docs/status/UNSETTLED.md`. A cut goes out of code, protocol and
 `PROTOCOL.md` together with one ADR, after a tag.
 
-Decided, not built (owner, 2026-12-21): when `claude` is not on `PATH` (app-menu launch), the daemon checks a few fixed
-folders (`~/.local/bin` first) for a `claude` file and spawns that path; if none, the chat says how to install Claude. A
-file-exists check only; `crates/clerse-daemon/src/main.rs:15`, `CLERSE_CLAUDE_BIN` and `global/claude_bin` still win.
-Test: with `PATH` lacking `claude`, a fake `claude` in the folder is found; none found gives the install message.
-
 Decided, not built (owner, 2026-12-21; ADR 0023): two permission modes, Auto (default) and Bypass. Ask and Plan (and `/plan`, `ctrl-l`) are removed; the artifact's pill already has no Ask and still shows Plan and `/plan`. The ADR lists what to remove. Not checked: that Auto works on every account and model.
 
 Owner, 2026-12-21: the next port batch includes the new subagents design (`docs/artifact/preview/previews.html:890`), as drawn: a chip in the chat's header (red when an agent is stuck or needs you), a list on the left, and a clicked agent opens as its own read-only window beside the chat. Artifact first, then the app. The message box to an agent needs its own research first (how a message reaches a running agent is open).

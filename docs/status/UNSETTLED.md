@@ -4,7 +4,6 @@ The owner answers these in the Tour (Clerse Artifact > Workhub > Tour, data in `
 the item there; "Copy my answers" gives the same ids back. An answered item: act on it, then remove it here and there.
 
 ## Before v0.1.0
-- (decided 2026-12-21: look in the usual folders, then explain; in `docs/plans/next.md`, not built) From the app menu the daemon may not find `claude`. (tour: menu-launch)
 - (decided 2026-12-21: all of it before the tag, not now; in `docs/plans/next.md`) README and `docs/media/` redo, and the desktop entry's "Keyboard-driven". (tour: readme)
 - (deferred 2026-12-21: owner wants architectural changes first, then testing) One real task by the owner on a real display. (tour: real-task)
 - (deferred 2026-12-21: depends on a later architecture change) Side question (btw): read-only tools and the user's own allow rules run unseen; only the CLI's deny stops writes. Sign off? `docs/spec/DECISIONS.md` (ADR 0007) (tour: btw-tools)
