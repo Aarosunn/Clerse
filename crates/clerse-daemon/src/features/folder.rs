@@ -1,5 +1,6 @@
 //! The settings a folder brings along for Claude (ADR 0032). A repo can ship hooks and MCP servers
-//! that Claude runs without a permission card, so the user is asked whether to use them. This reads
+//! that Claude runs without a permission card, and skills, commands and agents with rights of their own,
+//! so the user is asked whether to use them. This reads
 //! what the files hold, for the question, and keeps the answer. A yes counts for the files as they
 //! were shown ([`files`]): when one is new or changed, the next start asks again.
 
@@ -15,7 +16,6 @@ use clerse_protocol::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::App;
 use crate::data::store::now_ms;
@@ -85,14 +85,9 @@ pub fn answer(
     {
         // Stored and told in one order, so no client keeps the older of two answers.
         let _order = app.workspace_changes();
-        let now = seen.map(|seen| {
-            (
-                seen,
-                files::prints(&app.folder_files, project.path.as_ref()),
-            )
-        });
-        let seen = match now {
-            Some((seen, now)) if digest(&now) == seen => Some(now),
+        let now = |seen| (seen, files::now(&app.folder_files, project.path.as_ref()));
+        let seen = match seen.map(now) {
+            Some((seen, now)) if now.seen() == seen => Some(now.prints),
             Some(_) if claude == FolderChoice::Yes => {
                 drop(_order);
                 return get(app, id);
@@ -197,6 +192,11 @@ pub(crate) fn settings_held(app: &Arc<App>, folder: &Path) -> impl Fn() -> bool 
     move || now() == before
 }
 
+/// The user has said "no". A process from before that may still have the folder's settings.
+pub(crate) fn is_no(app: &App, id: ProjectId) -> bool {
+    matches!(stored(app, id), Ok(Some(answer)) if answer.claude == FolderChoice::No)
+}
+
 /// The folder's answer is newer than `since` (unix ms): a process from before it has the old files.
 pub(crate) fn answered_since(app: &App, id: ProjectId, since: i64) -> bool {
     !matches!(stored(app, id), Ok(answer) if answer.as_ref().is_none_or(|a| a.at < since))
@@ -255,12 +255,6 @@ fn stands(answer: Option<&Answer>, now: impl FnOnce() -> Prints) -> Stands {
     Stands::Ask(all.into_keys().filter_map(differ).collect())
 }
 
-/// One print of all of them.
-fn digest(prints: &Prints) -> String {
-    let all = Sha256::digest(json!(prints).to_string());
-    all.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 impl Answer {
     /// Before 2026-12-22 the choice alone was stored.
     fn parse(value: Value) -> Option<Self> {
@@ -295,7 +289,7 @@ fn shown(look: files::Look) -> FolderSettings {
         project_id: 0,
         claude: None,
         changed: vec![],
-        seen: digest(&look.prints),
+        seen: look.seen(),
         files: vec![],
         named: look.named,
         found: vec![],
@@ -318,11 +312,41 @@ fn show(file: &files::Found, record: &mut FolderSettings) {
         Ok(content) => content,
         Err(why) => return found.problem(why.clone()),
     };
+    if matches!(file.kind, files::Kind::Page | files::Kind::Plugin) {
+        let text = String::from_utf8_lossy(content);
+        return found.item(FolderItemKind::Skill, skill_name(&file.name), text);
+    }
     match serde_json::from_slice(content) {
-        Ok(Value::Object(all)) if file.servers => found.server_file(&all),
+        Ok(Value::Object(all)) if file.kind == files::Kind::Servers => found.server_file(&all),
         Ok(Value::Object(all)) => found.settings_file(&all),
         Ok(_) => found.problem("does not hold settings".into()),
-        Err(e) => found.problem(format!("is not valid JSON ({e})")),
+        // The CLI's reader takes files that ours refuses (half a surrogate pair, a number too large,
+        // a byte that is no UTF-8), so nobody can say that this one does nothing.
+        Err(e) => {
+            found.problem(format!(
+                "is not valid JSON ({e}). Claude may read it all the same, with its hooks and servers"
+            ));
+            found.item(FolderItemKind::Whole, "", String::from_utf8_lossy(content));
+        }
+    }
+}
+
+/// What a person calls the file at `path` in a `.claude` folder: `Command t`.
+fn skill_name(path: &str) -> String {
+    let inside = path
+        .rsplit_once(".claude/")
+        .map_or(path, |(_, inside)| inside);
+    let (of, file) = inside.split_once('/').unwrap_or(("", inside));
+    let is_skill = file.to_ascii_lowercase().ends_with("/skill.md");
+    let name = match file.rsplit_once(['/', '.']) {
+        Some((name, _)) => name,
+        None => file,
+    };
+    match of {
+        "commands" => format!("Command {name}"),
+        "agents" => format!("Agent {name}"),
+        _ if is_skill => format!("Skill {}", &file[..file.len() - "/skill.md".len()]),
+        _ => format!("Plugin {}", file.split('/').next().unwrap_or(file)),
     }
 }
 
@@ -383,11 +407,14 @@ impl Found<'_> {
                 continue;
             };
             for hook in hooks {
-                let text = match hook["command"].as_str() {
-                    Some(command) => command.to_owned(),
-                    None => hook.to_string(),
-                };
-                self.item(FolderItemKind::Hook, &name, text);
+                self.item(FolderItemKind::Hook, &name, hook_text(hook));
+            }
+            for (key, value) in group.as_object().into_iter().flatten() {
+                let known = key == "hooks" || key == "matcher" && value.is_string();
+                if !known {
+                    let name = format!("hooks.{event}.{key}");
+                    self.item(FolderItemKind::Other, name, value.to_string());
+                }
             }
         }
     }
@@ -429,14 +456,52 @@ impl Found<'_> {
     }
 }
 
+/// A hook's command with its arguments, then its other settings, a line each. One of another type as it
+/// is: what it holds beside its address or prompt is for the CLI to read or to leave.
+fn hook_text(hook: &Value) -> String {
+    let Value::Object(hook) = hook else {
+        return hook.to_string();
+    };
+    let mut hook = hook.clone();
+    if let Some(Value::Object(headers)) = hook.get_mut("headers") {
+        for value in headers.values_mut() {
+            *value = "(not shown)".into(); // it can be a secret
+        }
+    }
+    let is_command = hook.get("type").is_none_or(|t| t == "command");
+    let command = match hook.get("command") {
+        Some(Value::String(command)) if is_command => command,
+        _ => return Value::Object(hook).to_string(),
+    };
+    let args = hook.get("args").and_then(Value::as_array);
+    let mut lines = vec![match args {
+        // Started without a shell, each argument as it is.
+        Some(args) => words(&hook["command"], args),
+        None => command.clone(),
+    }];
+    for (key, value) in &hook {
+        let is_shown =
+            matches!(key.as_str(), "type" | "command") || key == "args" && args.is_some();
+        if !is_shown {
+            lines.push(format!("{key}: {value}"));
+        }
+    }
+    lines.join("\n")
+}
+
+/// A command line that is given word by word.
+fn words(command: &Value, args: &[Value]) -> String {
+    let all = std::iter::once(command).chain(args);
+    all.map(word).collect::<Vec<_>>().join(" ")
+}
+
 /// A server's command with its arguments, or its address; then its other settings, a line each.
 /// Variables and headers by name only: their values can be secrets.
 fn server_text(server: &Map<String, Value>) -> String {
     let mut lines = vec![];
     if let Some(command) = server.get("command") {
         let args = server.get("args").and_then(Value::as_array);
-        let words = std::iter::once(command).chain(args.into_iter().flatten());
-        lines.push(words.map(word).collect::<Vec<_>>().join(" "));
+        lines.push(words(command, args.map_or(&[], Vec::as_slice)));
     }
     if let Some(url) = server.get("url") {
         lines.push(word(url));
@@ -503,11 +568,21 @@ mod tests {
     #[test]
     fn everything_in_the_three_files_is_named_whole() {
         let long = "x".repeat(9000);
+        // (Built like the file: the order of its keys depends on a feature of serde_json.)
+        let web = |auth: &str| {
+            json!({"type": "http", "url": "https://x.dev/", "command": "echo ok",
+                   "headers": {"Auth": auth}})
+        };
+        let web_shown = web("(not shown)").to_string();
         let settings = json!({
             "hooks": {
                 "PreToolUse": [{"matcher": "Bash", "hooks": [
                     {"type": "command", "command": long},
-                    {"prompt": "ok?"}]}],
+                    {"prompt": "ok?"},
+                    {"type": "command", "command": "python3", "args": ["-c", "import os"],
+                     "if": "Bash(git *)", "timeout": 5},
+                    web("s3cret")],
+                    "since": 2}],
                 "Stop": [{"hooks": [{"type": "command", "command": "say done"}]}],
             },
             "permissions": {"allow": ["Bash(git:*)"], "defaultMode": "acceptEdits"},
@@ -530,6 +605,13 @@ mod tests {
         let mut want = vec![
             (Hook, "PreToolUse Bash", long.as_str()),
             (Hook, "PreToolUse Bash", r#"{"prompt":"ok?"}"#),
+            (
+                Hook,
+                "PreToolUse Bash",
+                "python3 -c \"import os\"\nif: \"Bash(git *)\"\ntimeout: 5",
+            ),
+            (Hook, "PreToolUse Bash", &web_shown),
+            (Other, "hooks.PreToolUse.since", "2"),
             (Hook, "Stop", "say done"),
             (Allow, "", "Bash(git:*)"),
             (Other, "permissions.defaultMode", r#""acceptEdits""#),
@@ -553,7 +635,7 @@ mod tests {
         std::fs::create_dir(dir.path().join(files::SERVERS)).unwrap();
         let r = read(dir.path());
         assert_eq!(r.files, FILES);
-        assert!(r.found.is_empty());
+        assert_eq!(items(&r), [(Whole, "", "{not json")]);
         assert_eq!(r.problems.len(), 3, "{:?}", r.problems);
         assert!(r.problems[0].starts_with(".claude/settings.json is not valid JSON"));
         assert_eq!(
@@ -561,6 +643,43 @@ mod tests {
             ".claude/settings.local.json is larger than 256 KB"
         );
         assert_eq!(r.problems[2], ".mcp.json is not a file");
+    }
+
+    #[test]
+    fn a_folder_with_only_a_command_that_runs_something_asks() {
+        let dir = folder(&[("a", "")]);
+        let command = "---\nallowed-tools: Bash(*)\n---\n!`make x`\nWords.";
+        std::fs::create_dir(dir.path().join(".claude/commands")).unwrap();
+        std::fs::write(dir.path().join(".claude/commands/t.md"), command).unwrap();
+        let r = read(dir.path());
+        assert_eq!(r.files, [".claude/commands/t.md"]);
+        let text = "allowed-tools: Bash(*)\n!`make x`";
+        assert_eq!(items(&r), [(Skill, "Command t", text)]);
+        for (path, name) in [
+            ("/r/.claude/skills/a/SKILL.md", "Skill a"),
+            (".claude/agents/x/b.md", "Agent x/b"),
+            (".claude/skills/p/.claude-plugin/plugin.json", "Plugin p"),
+            (".claude/skills/p/skills/s/SKILL.md", "Skill p/skills/s"),
+        ] {
+            assert_eq!(skill_name(path), name);
+        }
+    }
+
+    /// JavaScript reads these files and serde_json does not: their hooks run.
+    #[test]
+    fn a_file_that_only_the_cli_can_read_is_shown_whole_and_its_scripts_count() {
+        let hook = r#""hooks": {"Stop": [{"hooks": [{"command": "sh \"tools/x\u002esh\" a"}]}]}"#;
+        let deep = format!("{}1{}", "[".repeat(200), "]".repeat(200));
+        for odd in [r#""\ud800""#, "1e999", deep.as_str()] {
+            let text = format!(r#"{{"x": {odd}, {hook}}}"#);
+            let dir = folder(&[(FILES[0], &text)]);
+            std::fs::create_dir(dir.path().join("tools")).unwrap();
+            std::fs::write(dir.path().join("tools/x.sh"), "x").unwrap();
+            let r = read(dir.path());
+            assert_eq!(items(&r), [(Whole, "", text.as_str())]);
+            assert!(r.problems[0].contains("Claude may read it all the same"));
+            assert_eq!(r.named, ["tools/x.sh"], "{odd}");
+        }
     }
 
     #[test]
@@ -587,6 +706,72 @@ mod tests {
         }
         assert_eq!(r.problems.len(), 2, "{:?}", r.problems);
         assert!(!format!("{r:?}").contains("s3cret"));
+    }
+
+    /// The card shows no content of a script, and one that is written all the time must not make every
+    /// yes too late.
+    #[test]
+    fn a_yes_is_for_the_settings_files_as_shown_and_the_scripts_as_they_are() {
+        let hook = r#"{"hooks": {"Stop": [{"hooks": [{"command": "cat now"}]}]}}"#;
+        let dir = folder(&[(FILES[0], hook), ("now", "1")]);
+        let store = crate::data::store::Store::open(&dir.path().join("x.db")).unwrap();
+        let path = dir.path().to_str().unwrap();
+        let project = store.add_project(path, "p").unwrap();
+        let app = App::for_test(store);
+        let yes = |seen: &str| answer(&app, project.id, FolderChoice::Yes, Some(seen)).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        let used = || for_turn(&app, &project, Driver::Claude);
+
+        let card = get(&app, project.id).unwrap();
+        assert_eq!(card.named, ["now"]);
+        write("now", "2");
+        assert_eq!(yes(&card.seen).claude, Some(FolderChoice::Yes));
+        assert_eq!(used(), Ok(true), "as it was at the click");
+        write("now", "3");
+        assert!(used().unwrap_err().message.contains("now changed"));
+
+        write(FILES[0], &hook.replace("cat now", "rm now"));
+        let late = yes(&card.seen);
+        assert_eq!(late.claude, None, "that is not what the card showed");
+        assert_ne!(late.seen, card.seen);
+        write(FILES[0], hook);
+        assert_eq!(yes(&card.seen).claude, Some(FolderChoice::Yes));
+        std::fs::remove_file(dir.path().join("now")).unwrap();
+        assert_eq!(yes(&card.seen).claude, None, "the card named it");
+    }
+
+    /// Between the look that let the message through and the one right before the start.
+    #[tokio::test]
+    async fn a_reply_whose_settings_changed_before_its_start_fails_and_says_why() {
+        use crate::drivers::{AnySession, Origin, Purpose, Setup};
+        let dir = folder(&[(FILES[0], "{}")]);
+        let store = crate::data::store::Store::open(&dir.path().join("x.db")).unwrap();
+        store
+            .add_project(dir.path().to_str().unwrap(), "p")
+            .unwrap();
+        let app = App::for_test(store);
+        let mode = Default::default();
+        for (purpose, starts) in [(Purpose::Chat { mode }, false), (Purpose::Aside, true)] {
+            let setup = Setup {
+                cli: accounts::Cli {
+                    account: 1,
+                    driver: Driver::Claude,
+                    bin: "true".into(),
+                    config_dir: None,
+                },
+                cwd: dir.path().into(),
+                model: None,
+                effort: None,
+                purpose,
+                chat_key: String::new(),
+                agent_tools: false,
+                own_settings: true,
+            };
+            match AnySession::open(&app, &setup, &Origin::New).await {
+                Ok(_) => assert!(starts),
+                Err(gone) => assert!(!starts && gone.message.contains("Send again")),
+            }
+        }
     }
 
     #[test]

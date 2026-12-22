@@ -811,6 +811,7 @@ fn streaming_marks_the_last_reply_and_writes_writing() {
     m.apply(Event::AssistantDelta {
         node_id: 4,
         text: " more".into(),
+        offset: None,
     });
     let d = run(&m, &UiState::default());
     assert!(matches!(
@@ -2619,6 +2620,7 @@ fn live_events_place_a_tool_call_among_the_words() {
     let delta = |text: &str| Event::AssistantDelta {
         node_id: 4,
         text: text.into(),
+        offset: None,
     };
     m.apply(delta("First."));
     m.apply(Event::ToolUse {

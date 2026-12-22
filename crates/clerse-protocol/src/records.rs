@@ -1233,7 +1233,8 @@ pub struct FolderSettings {
     /// Stands for all of this as it is now. `folder.answer` gives it back: a yes counts for no other.
     #[serde(default)]
     pub seen: String,
-    /// Those of the settings files that exist, relative to the folder; whole paths of those elsewhere.
+    /// Those of the settings files that exist, and the skills, commands and agents with rights of their
+    /// own; relative to the folder, whole paths of those elsewhere.
     /// Empty: nothing to ask.
     pub files: Vec<String>,
     /// The files that those name, in the same way: a change of one asks again too. What they hold is
@@ -1252,11 +1253,12 @@ pub struct FolderItem {
     pub kind: FolderItemKind,
     /// The file it is in, as in [`FolderSettings::files`].
     pub file: String,
-    /// Hook: its event and matcher. Server, variable, other setting: its name. Allow rule: empty.
+    /// Hook: its event and matcher. Server, variable, other setting: its name. Allow rule, whole
+    /// file: empty.
     pub name: String,
-    /// Hook: its command. Server: its command or address, then its other settings, a line each.
-    /// Allow rule: the rule. Other setting: its value as JSON. Variable: empty, a value is never
-    /// sent.
+    /// Hook: its command with its arguments, then its other settings, a line each (one that is no
+    /// command: as JSON). Server: its command or address, then its other settings. Allow rule: the
+    /// rule. Other setting: its value as JSON. Variable: empty, a value is not sent.
     pub text: String,
 }
 
@@ -1267,6 +1269,12 @@ pub enum FolderItemKind {
     Server,
     Allow,
     Env,
+    /// A skill, command or agent file that runs or allows something by itself, or a file of a plugin
+    /// that lies among the skills. Name: which (`Command t`). Text: the front matter if it gives a
+    /// right, then the commands that run when the file is opened, as they stand; a plugin's file whole.
+    Skill,
+    /// A file that the daemon cannot read as JSON, as it stands: the CLI may read it all the same.
+    Whole,
     /// Any other setting, also one this build does not know.
     #[serde(other)]
     Other,

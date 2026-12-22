@@ -510,7 +510,10 @@ fn a_waiting_entry_stays_selected_when_you_were_typing_in_another_chat(cx: &mut 
             assert!(t.on_canvas());
             assert_eq!(t.scene.selected, Some(1), "by key: {by_key}");
             assert_eq!(t.input.read(cx).text(), "", "the draft is chat 3's");
-            assert_eq!(t.drafts.get(&3).map(String::as_str), Some("half a thought"));
+            assert_eq!(
+                t.drafts.get(&3).map(|d| d.text.as_str()),
+                Some("half a thought")
+            );
         });
     }
 }

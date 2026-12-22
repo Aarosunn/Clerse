@@ -350,6 +350,7 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
         b.event(Event::AssistantDelta {
             node_id: asst_id,
             text: text.clone(),
+            offset: None,
         });
     }
 

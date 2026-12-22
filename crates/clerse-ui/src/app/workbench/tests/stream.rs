@@ -38,6 +38,7 @@ fn stream_lines(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     let delta = Event::AssistantDelta {
         node_id: 4,
         text: "a line\n\n".repeat(80),
+        offset: None,
     };
     incoming(wb, cx, Incoming::msg(ServerMsg::event(delta)));
     cx.update(|w, _| w.refresh());
@@ -209,6 +210,7 @@ fn fifty_deltas_between_frames_cost_one_derive(cx: &mut TestAppContext) {
             let msg = Incoming::msg(ServerMsg::event(Event::AssistantDelta {
                 node_id: 2,
                 text: format!("w{i} "),
+                offset: None,
             }));
             t.with_live(w, cx, |l| l.on_incoming(msg));
         }

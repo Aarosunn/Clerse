@@ -23,9 +23,14 @@ pub enum Event {
     NodeDeleted {
         node_id: NodeId,
     },
+    /// A piece of the reply's text: append to `content.text`.
     AssistantDelta {
         node_id: NodeId,
         text: String,
+        /// Length of `content.text` before this piece, in bytes. A node read while the reply runs may
+        /// have the piece already, whole or in part: the client leaves out what it has.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<u32>,
     },
     /// A piece of what the model thinks (append to `content.thinking[index].text`; an `index` one
     /// past the end starts a new stretch, after the text and tool calls the reply has so far).
@@ -34,6 +39,9 @@ pub enum Event {
         node_id: NodeId,
         index: u32,
         text: String,
+        /// As in [`Event::AssistantDelta`], of the stretch's text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<u32>,
         /// The stretch's `started_at`, with its first piece.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         started_at: Option<i64>,

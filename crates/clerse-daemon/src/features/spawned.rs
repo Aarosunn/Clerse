@@ -457,6 +457,11 @@ impl Spawned {
         tell(app, &self.agent);
     }
 
+    /// The user has answered, and it was not about the files as they are.
+    pub(crate) fn asks_folder_again(&self, app: &App) {
+        tell(app, &self.agent);
+    }
+
     /// The reply that started it.
     pub(crate) fn started_by(&self) -> NodeId {
         self.agent.parent_node_id

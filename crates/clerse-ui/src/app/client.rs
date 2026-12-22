@@ -868,6 +868,7 @@ mod tests {
             let ev = Event::AssistantDelta {
                 node_id: 1,
                 text: "hi".into(),
+                offset: None,
             };
             s.write_all(encode(&ev).as_bytes()).unwrap();
         });

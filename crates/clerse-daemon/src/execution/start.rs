@@ -346,7 +346,7 @@ struct Place {
     project: Project,
     /// Root of its chat.
     root: NodeId,
-    /// The messages before the new one, from the root.
+    /// The messages before the new one ([`crate::data::store::Store::context`]).
     chain: Vec<Step>,
     /// The window it goes on in, by its head; `None`: it starts one.
     head: Option<NodeId>,
@@ -390,7 +390,7 @@ fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), Rp
         crate::features::chat::restore_on_send(app, &project)?;
     }
     let is_draft = !resend && target.role == Role::User && target.status == NodeStatus::Draft;
-    let mut chain = app.store.path(target.id).map_err(internal)?;
+    let mut chain = app.store.context(target.id).map_err(internal)?;
     if resend || is_draft {
         chain.pop();
     }
@@ -594,16 +594,18 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
     };
 
     // Linked Views missing from this epoch's context or changed since it last got them: with the
-    // client's own attachments they must fit one message's limits. `windows` keeps the full chain so
-    // a View linked to the chat root stays linked after `/clear`, while `epoch_chain` makes the
+    // client's own attachments they must fit one message's limits. `windows` goes up to the chat's
+    // root so a View linked to that stays linked after `/clear`, while `epoch_chain` makes the
     // fresh session receive it.
     let linked = if place.resend {
         vec![]
     } else {
         // By first attempts: what is linked to a message stays linked to its retry.
-        let mut windows: Vec<NodeId> = place.chain.iter().map(|s| s.first).collect();
-        windows.push(target.content.resend_of.unwrap_or(target.id));
-        crate::features::views::linked_context(app, project.id, &windows, epoch_chain)?
+        let path = app.store.path(target.id).map_err(internal)?;
+        let windows: Vec<NodeId> = path.iter().map(|s| s.first).collect();
+        // A session that is not resumed has none of them: the history as text only names them.
+        let known = if resume.is_some() { epoch_chain } else { &[] };
+        crate::features::views::linked_context(app, project.id, &windows, known)?
     };
     if !linked.is_empty() {
         let own = asked.attachments.iter().map(|(a, _)| a);
@@ -706,26 +708,22 @@ fn store(
         session_epoch: plan.epoch,
         ..Default::default()
     };
-    let (user, assistant) = if place.is_draft {
-        (send_draft(app, place, plan, with.refs)?, None)
+    let stored = if place.is_draft {
+        send_draft(app, place, plan, with.refs, reply)
     } else {
-        store_message(app, place, plan, with.refs, &reply, slot)?
+        store_message(app, place, plan, with.refs, reply, slot)
     };
-    if let Some(reply) = deny_from {
-        app.store.take_deny_note(reply, user.id).map_err(internal)?;
+    let (user, assistant) = stored.inspect_err(|_| {
+        if let Some((_, n)) = &plan_note {
+            crate::features::plan::return_note(app, n);
+        }
+    })?;
+    // The reply is there from here on, and needs its turn: nothing may fail any more.
+    if let Some(reply) = deny_from
+        && let Err(e) = app.store.take_deny_note(reply, user.id)
+    {
+        eprintln!("clerse-daemon: the denials of node {reply} will be told once more: {e}");
     }
-    let assistant = match assistant {
-        Some(n) => n,
-        None => (app.store)
-            .insert_node(
-                project,
-                Some(user.id),
-                Role::Assistant,
-                NodeStatus::Streaming,
-                reply,
-            )
-            .map_err(internal)?,
-    };
     app.emit(
         project,
         Event::NodeCreated {
@@ -801,13 +799,14 @@ impl Attached {
     }
 }
 
-/// The draft becomes the sent message.
+/// The draft becomes the sent message, with its reply or not at all.
 fn send_draft(
     app: &App,
     place: &Place,
     plan: &Plan,
     attachments: Vec<AttachmentRef>,
-) -> Result<Node, RpcError> {
+    reply: NodeContent,
+) -> Result<(Node, Node), RpcError> {
     let target = &place.target;
     // Sent, it would rank by its id: an unmarked draft that is not its parent's continuation
     // stays a window of its own.
@@ -816,35 +815,33 @@ fn send_draft(
     }
     // Under the store lock, on the row as it is now: a `chat.update` that landed since
     // `target` was read keeps its fields.
-    let n = app
-        .store
-        .patch_node(target.id, |n| {
-            n.content.text = plan.prompt.clone();
-            n.content.attachments = attachments;
-            n.content.model = plan.options.model.clone();
-            n.content.effort = plan.options.effort.clone();
-            n.account_id = plan.account;
-            n.content.permission_mode = Some(plan.mode);
-            n.status = NodeStatus::Done;
-            crate::features::chat::apply_initial_auto_meta(n, &plan.prompt);
-            Ok::<(), RpcError>(())
-        })
+    let sent = |n: &mut Node| {
+        n.content.text = plan.prompt.clone();
+        n.content.attachments = attachments;
+        n.content.model = plan.options.model.clone();
+        n.content.effort = plan.options.effort.clone();
+        n.account_id = plan.account;
+        n.content.permission_mode = Some(plan.mode);
+        n.status = NodeStatus::Done;
+        crate::features::chat::apply_initial_auto_meta(n, &plan.prompt);
+    };
+    let (n, reply) = (app.store.send_draft(target.id, sent, reply))
         .map_err(internal)?
-        .ok_or_else(|| internal("draft node vanished"))??;
+        .ok_or_else(|| internal("draft node vanished"))?;
     app.emit(place.project.id, Event::NodeUpdated { node: n.clone() });
-    Ok(n)
+    Ok((n, reply))
 }
 
-/// A new user node, after its parent or in the place of the message it asks again. Then `reply` is
-/// stored with it: what stood there leaves only for a message that has one.
+/// A new user node, after its parent or in the place of the message it asks again, with its reply
+/// or not at all.
 fn store_message(
     app: &App,
     place: &Place,
     plan: &Plan,
     attachments: Vec<AttachmentRef>,
-    reply: &NodeContent,
+    reply: NodeContent,
     slot: &TurnSlot,
-) -> Result<(Node, Option<Node>), RpcError> {
+) -> Result<(Node, Node), RpcError> {
     let project = place.project.id;
     let (parent, starts_window) = (place.after(), place.head.is_none());
     let mut content = NodeContent {
@@ -879,20 +876,11 @@ fn store_message(
     } else {
         None
     };
-    let (n, reply) = if place.resend {
-        let (n, reply) = (app.store)
-            .insert_attempt(plan.account, project, parent, content, reply.clone())
-            .map_err(internal)?;
-        (n, Some(reply))
-    } else {
-        let (account, done) = (Some(plan.account), NodeStatus::Done);
-        let n = (app.store).insert_node_as(account, project, parent, Role::User, done, content);
-        (n.map_err(internal)?, None)
-    };
+    let starts = (starts_window && parent.is_some()).then_some(plan.mode);
+    let (n, reply) = (app.store)
+        .insert_turn(plan.account, project, parent, content, reply, starts)
+        .map_err(internal)?;
     if starts_window {
-        if n.parent_id.is_some() {
-            mode::mark_window_head(&app.store, n.id, plan.mode)?;
-        }
         slot.in_window(n.id);
     } else if !place.resend
         && let Some(head) = place.head
@@ -902,18 +890,16 @@ fn store_message(
         // First message after `/clear`: set initial auto-title (and branch description) on the
         // cleared window head unless the owner already wrote one.
         let mut meta_changed = false;
-        if let Some(Ok(updated_head)) = app
-            .store
-            .patch_visible_node(head, |h| {
-                let before = (h.content.title.clone(), h.content.description.clone());
-                crate::features::chat::apply_initial_auto_meta(h, &plan.prompt);
-                meta_changed = (h.content.title.clone(), h.content.description.clone()) != before;
-                Ok::<(), RpcError>(())
-            })
-            .map_err(internal)?
-            && meta_changed
-        {
-            app.emit(project, Event::NodeUpdated { node: updated_head });
+        let titled = app.store.patch_visible_node(head, |h| {
+            let before = (h.content.title.clone(), h.content.description.clone());
+            crate::features::chat::apply_initial_auto_meta(h, &plan.prompt);
+            meta_changed = (h.content.title.clone(), h.content.description.clone()) != before;
+            Ok::<(), RpcError>(())
+        });
+        match titled {
+            Ok(Some(Ok(node))) if meta_changed => app.emit(project, Event::NodeUpdated { node }),
+            Ok(_) => {}
+            Err(e) => eprintln!("clerse-daemon: could not name chat {head}: {e}"),
         }
     }
     // The attempt that left first, so a client never sees two in one place.
@@ -1035,8 +1021,8 @@ pub(super) struct OwnPlace {
 pub(super) enum NoPlace {
     /// Its window runs a turn, which may be about to take this very session.
     Busy,
-    /// It may not go on: its chat was deleted, or is no longer in Bypass while the process is. Or the
-    /// daemon stops.
+    /// It may not go on: its chat was deleted, or is no longer in Bypass while the process is, or the user
+    /// has said "no" to the folder's settings, which the process has. Or the daemon stops.
     Never,
 }
 
@@ -1057,6 +1043,13 @@ pub(super) fn own_place(app: &Arc<App>, whose: &Parked, apart: bool) -> Result<O
     let window = window.map_err(never)?.ok_or(NoPlace::Never)?;
     let now = mode::get_for_head(store, window.head).map_err(never)?;
     if whose.mode() == PermissionMode::Bypass && now != PermissionMode::Bypass {
+        return Err(NoPlace::Never);
+    }
+    let setup = &whose.setup;
+    if setup.cli.driver == Driver::Claude
+        && setup.own_settings
+        && folder::is_no(app, whose.project_id)
+    {
         return Err(NoPlace::Never);
     }
     let tip = store.get_node(whose.tip).map_err(internal).map_err(never)?;
@@ -1118,25 +1111,20 @@ fn own_turn(app: &Arc<App>, whose: Parked, place: OwnPlace, woke: &Woke) -> Resu
         Some(sid) => app.store.session_cost_base(&sid).map_err(internal)?,
         None => None,
     };
-    let account = Some(whose.setup.cli.account);
-    let insert = |parent, role, status, content| {
-        (app.store
-            .insert_node_as(account, project, Some(parent), role, status, content))
-        .map_err(internal)
-    };
     // As in `store`: `node.delete` does not find a turn that starts a window before its first message.
     let _clear_order = app.clear_changes();
     not_hidden(app, whose.tip)?;
-    let message = insert(whose.tip, Role::User, NodeStatus::Done, content)?;
-    if head.is_none() {
-        mode::mark_window_head(&app.store, message.id, mode)?;
-        slot.in_window(message.id);
-    }
     let reply = NodeContent {
         session_epoch: epoch,
         ..Default::default()
     };
-    let reply = insert(message.id, Role::Assistant, NodeStatus::Streaming, reply)?;
+    let (account, starts) = (whose.setup.cli.account, head.is_none().then_some(mode));
+    let (message, reply) = (app.store)
+        .insert_turn(account, project, Some(whose.tip), content, reply, starts)
+        .map_err(internal)?;
+    if head.is_none() {
+        slot.in_window(message.id);
+    }
     for node in [&message, &reply] {
         app.emit(project, Event::NodeCreated { node: node.clone() });
     }
@@ -1441,6 +1429,39 @@ mod tests {
             3,
             "and no attempt without a reply"
         );
+        assert!(events.try_recv().is_err(), "nothing has happened");
+    }
+
+    /// Else the message is in the chat without a reply, and again in the text box it came from.
+    #[tokio::test]
+    async fn a_message_that_gets_no_reply_is_not_stored() {
+        let (_dir, app, [_, reply, message, answer]) = chat();
+        let project = app.store.get_node(reply).unwrap().unwrap().project_id;
+        let (user, draft) = (Role::User, NodeStatus::Draft);
+        let draft = (app.store).insert_node(project, Some(reply), user, draft, Default::default());
+        let draft = draft.unwrap();
+        app.store.refuse_replies();
+        let before = app.store.list_visible_nodes(project).unwrap();
+        let mut events = app.events.subscribe();
+        // On in the chat, a new branch, and a branch that was made before.
+        for (node_id, new_window) in [
+            (answer, None),
+            (answer, Some(PermissionMode::Bypass)),
+            (draft.id, None),
+        ] {
+            let asked = Request {
+                node_id,
+                prompt: Some("go on".into()),
+                resend: false,
+                new_window,
+                shell: None,
+                options: TurnOptions::default(),
+                attachments: vec![],
+            };
+            assert!(begin_turn(&app, asked).is_err());
+        }
+        assert_eq!(app.store.list_visible_nodes(project).unwrap(), before);
+        assert_eq!(count(&app, message), 2);
         assert!(events.try_recv().is_err(), "nothing has happened");
     }
 

@@ -21,6 +21,8 @@ pub struct FolderAsk {
     reading: bool,
     /// What the folder holds, as the card shows it. None until the daemon has read it.
     card: Option<Arc<FolderCard>>,
+    /// Since when the window shows it (ms). `None`: not drawn yet.
+    shown_ms: Option<u64>,
     /// [`FolderSettings::seen`] of that.
     seen: Option<String>,
     /// The answer is on its way.
@@ -51,8 +53,13 @@ impl Model {
     }
 
     /// The read of the folder that agents of the open workspace wait for. To be called whenever the
-    /// windows are drawn from the model.
-    pub fn folder_request(&mut self) -> Option<Call> {
+    /// windows are drawn from the model: from then on the card can be read.
+    pub fn folder_request(&mut self, now_ms: u64) -> Option<Call> {
+        if let Some(ask) = self.project.and_then(|id| self.folder_asks.get_mut(&id))
+            && ask.card.is_some()
+        {
+            ask.shown_ms.get_or_insert(now_ms);
+        }
         let project_id = self.project.filter(|_| self.connected)?;
         let waits = self.agents.ask_folder(project_id).next().is_some();
         if waits {
@@ -105,17 +112,23 @@ impl Model {
         if let Some(ask) = self.folder_asks.get_mut(&record.project_id) {
             ask.card = Some(Arc::new(crate::derive::folder_card(record)));
             ask.seen = Some(record.seen.clone());
+            ask.shown_ms = None;
             (ask.reading, ask.answering) = (false, false);
         }
         vec![]
     }
 
-    /// A click on the card's Yes or No.
-    pub fn answer_folder(&mut self, claude: FolderChoice) -> Vec<Call> {
+    /// A click on the card's Yes or No. None counts before the card could be read.
+    pub fn answer_folder(&mut self, claude: FolderChoice, now_ms: u64) -> Vec<Call> {
         let Some(project_id) = self.project else {
             return vec![];
         };
-        let Some(ask) = (self.folder_asks.get_mut(&project_id)).filter(|ask| !ask.answering) else {
+        // The second click of a double click must not answer a card that has just replaced the first.
+        let is_read = |ask: &&mut FolderAsk| {
+            let since = ask.shown_ms.map(|at| now_ms.saturating_sub(at));
+            !ask.answering && since.is_some_and(|ms| ms >= MODAL_GRACE_MS)
+        };
+        let Some(ask) = self.folder_asks.get_mut(&project_id).filter(is_read) else {
             return vec![];
         };
         ask.answering = true;
@@ -194,30 +207,10 @@ impl Model {
         }
     }
 
-    /// Each text goes to the box of its own window ([`Self::returned`]); an edit is an armed edit
-    /// again, as after any refusal, while the box has room for one.
+    /// None of these was sent.
     pub(super) fn give_back(&mut self, calls: Vec<Call>) {
         for call in calls {
-            match call {
-                Call::TurnSend {
-                    node_id,
-                    prompt,
-                    attachments,
-                    ..
-                } => {
-                    if !self.unanswer(node_id, &prompt) {
-                        self.returned.push((node_id, prompt));
-                    }
-                    self.attachments.extend(attachments);
-                }
-                Call::TurnResend {
-                    node_id,
-                    prompt: Some(prompt),
-                } if self.resend.is_some() || !self.prompt.text.is_empty() => {
-                    self.returned.push((node_id, prompt));
-                }
-                other => self.on_send_failed(&other),
-            }
+            self.on_send_failed(&call);
         }
     }
 }

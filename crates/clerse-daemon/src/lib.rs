@@ -99,6 +99,9 @@ pub(crate) struct App {
     mode_changes: Mutex<()>,
     /// See [`App::clear_changes`].
     clear_changes: Mutex<()>,
+    /// How often each workspace's canvas was stored since the start: what a connection has seen of it
+    /// says whether another one stored it since. Held while a canvas is read or stored.
+    pub(crate) canvases_stored: Mutex<std::collections::HashMap<ProjectId, u64>>,
     /// Held by `turn.restore`, `node.delete` and `node.restore`, which undo each other, also while
     /// one waits for a turn to stop: they are done in the order they were asked for, so the last one
     /// holds. Taken before `clear_changes`.
@@ -315,6 +318,13 @@ impl App {
     /// go out in store order. Taken before the store lock, never inside it.
     pub(crate) fn mode_changes(&self) -> std::sync::MutexGuard<'_, ()> {
         self.mode_changes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// See the field.
+    pub(crate) fn canvases_stored(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<ProjectId, u64>> {
+        (self.canvases_stored.lock()).unwrap_or_else(|e| e.into_inner())
     }
 
     /// Hold while claiming a turn, ending one, or changing what a window holds while none runs in
@@ -544,6 +554,7 @@ impl App {
             commands_changes: Mutex::new(()),
             mode_changes: Mutex::new(()),
             clear_changes: Mutex::new(()),
+            canvases_stored: Default::default(),
             undo_order: Default::default(),
             activity: Mutex::new(Default::default()),
             turns: Mutex::new(Default::default()),
@@ -642,6 +653,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         commands_changes: Mutex::new(()),
         mode_changes: Mutex::new(()),
         clear_changes: Mutex::new(()),
+        canvases_stored: Default::default(),
         undo_order: Default::default(),
         activity: Mutex::new(Default::default()),
         turns: Mutex::new(Default::default()),
@@ -809,6 +821,7 @@ mod tests {
             Event::AssistantDelta {
                 node_id: 7,
                 text: "a".into(),
+                offset: None,
             },
         );
         app.emit(
