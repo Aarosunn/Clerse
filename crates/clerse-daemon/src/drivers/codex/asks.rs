@@ -251,7 +251,7 @@ pub(super) fn words(no: No, by_agent: bool) -> Option<String> {
         No::Because(words) => Some(format!("The user said no to {that}: {words}")),
         No::PutOff => Some(format!("The user put off {that}: go on without it for now")),
         // Of a deadline Codex would hear that the user said something.
-        No::Plain | No::Unanswered | No::TimedOut => None,
+        No::Plain | No::Unanswered | No::TimedOut | No::TooMany => None,
     }
 }
 
@@ -553,6 +553,7 @@ mod tests {
             (No::Plain, false, None),
             (No::Unanswered, false, None),
             (No::TimedOut, true, None),
+            (No::TooMany, false, None),
         ] {
             assert_eq!(words(no, by_agent).as_deref(), says);
         }

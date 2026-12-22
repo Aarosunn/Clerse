@@ -28,6 +28,10 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 /// How often a pending request's timer reads the wall clock.
 const CLOCK_CHECK: Duration = Duration::from_secs(1);
 
+/// Requests of one session that may wait for the user at once: each is a card and a timer. More than
+/// a user can read, and more than many agents at work have together.
+const MAX_OPEN: usize = 100;
+
 /// What the bridge tells the turn that owns the node, so the turn writes it onto the `ToolCall`
 /// itself (the turn rewrites all of `content_json` on every save; the bridge must not write it).
 #[derive(Debug, PartialEq)]
@@ -68,6 +72,8 @@ pub(crate) enum No {
     PutOff,
     /// Nobody answered before the deadline.
     TimedOut,
+    /// Not asked: [`MAX_OPEN`] others wait.
+    TooMany,
 }
 
 impl Verdict {
@@ -442,6 +448,11 @@ pub(crate) fn on_request(
         return;
     }
 
+    let of_this = |p: &&Pending| p.turn.same_channel(&turn);
+    if app.perms.lock().pending.values().filter(of_this).count() >= MAX_OPEN {
+        return refuse(app, project_id, public_id, &turn, ask);
+    }
+
     let secs = timeout_secs(
         app.store
             .get_setting("global", "permission_timeout_secs")
@@ -486,6 +497,45 @@ pub(crate) fn on_request(
         if wait_for_deadline(deadline_ms, now_ms, open).await {
             on_timeout_expired(&timer_app, node_id, &public_id);
         }
+    });
+}
+
+/// No to a request that gets no card: too many of its session wait.
+fn refuse(
+    app: &App,
+    project_id: ProjectId,
+    request_id: String,
+    turn: &UnboundedSender<Decided>,
+    ask: Ask,
+) {
+    let now = now_ms();
+    let outcome = PermissionOutcome::Denied;
+    let update = (ask.tool_use_id.clone()).map(|tool_use_id| PermUpdate {
+        tool_use_id,
+        outcome,
+        resolved_at: now,
+        message: None,
+    });
+    app.emit(
+        project_id,
+        Event::PermissionResolved {
+            request_id,
+            allowed: false,
+            reason: format!("{MAX_OPEN} requests of this chat already wait"),
+            tool_use_id: ask.tool_use_id,
+            outcome: Some(outcome),
+            resolved_at: Some(now),
+            message: None,
+        },
+    );
+    let verdict = Verdict {
+        ask: ask.id,
+        say: Say::Deny(No::TooMany),
+    };
+    let _ = turn.send(Decided {
+        update,
+        verdict: Some(verdict),
+        outlives: ask.outlives,
     });
 }
 
@@ -991,6 +1041,34 @@ mod tests {
             line.contains("Timed out waiting for approval in Clerse"),
             "{line}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_flood_of_requests_is_refused_past_a_limit() {
+        let (_dir, app, pid, _root, asst) = test_app();
+        let (tx, mut turn) = unbounded_channel();
+        let ask = |n: usize| bash_ask(&n.to_string(), PermissionMode::Auto);
+        for n in 0..10_000 {
+            on_request(&app, pid, asst, tx.clone(), ask(n));
+        }
+        assert_eq!(app.perms.pending().len(), MAX_OPEN);
+        let mut refused = 0;
+        while let Ok(decided) = turn.try_recv() {
+            assert_eq!(decided.update.unwrap().outcome, PermissionOutcome::Denied);
+            let say = decided.verdict.unwrap().into_say();
+            assert_eq!(say, Say::Deny(No::TooMany));
+            refused += 1;
+        }
+        assert_eq!(refused, 10_000 - MAX_OPEN);
+
+        // Another chat is not held up, and a place that is free again is used.
+        let first = app.perms.pending()[0].request_id.clone();
+        let (other, _turn) = unbounded_channel();
+        on_request(&app, pid, asst, other, ask(10_000));
+        assert_eq!(app.perms.pending().len(), MAX_OPEN + 1);
+        respond(&app, &first, Decision::Deny, None, None).unwrap();
+        on_request(&app, pid, asst, tx, ask(10_001));
+        assert_eq!(app.perms.pending().len(), MAX_OPEN + 1);
     }
 
     /// In either mode a `control_request` the CLI sends goes through the permission bridge, never

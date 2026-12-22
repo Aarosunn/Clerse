@@ -381,7 +381,7 @@ impl Connection {
         }
         let (method, params) = open.request(&asked);
         let limits = &self.shared.link.limits;
-        let (slot, messages) = inbox(limits.queue);
+        let (slot, messages) = inbox(limits);
         let mut events = ThreadEvents {
             thread_id: String::new(),
             messages,
@@ -653,6 +653,7 @@ impl Peer for Shared {
     }
 
     async fn receive(self: &Arc<Self>, line: &[u8]) {
+        self.link.reads(line.len());
         self.take_in(parse_line(line)).await;
     }
 
@@ -1764,6 +1765,30 @@ pub(super) mod tests {
         codex.tells("warning", "t", text).await;
         let stopped = codex.serves("turn/interrupt", done()).await;
         assert_eq!(stopped["turnId"], "x");
+    }
+
+    #[tokio::test]
+    async fn what_a_chat_leaves_unread_is_limited_in_bytes() {
+        let limits = Limits {
+            stall: Duration::from_millis(20),
+            queue_bytes: 1000,
+            ..Limits::default()
+        };
+        let codex = play(limits.clone(), 8);
+        let (slot, mut inbox) = inbox(&limits);
+        let link = &codex.connection.shared.link;
+        // One longer than all of the room gets in alone.
+        for bytes in [400, 600, 5000] {
+            link.reads(bytes);
+            assert!(slot.deliver(bytes, link).await);
+            if bytes != 400 {
+                link.reads(1);
+                assert!(!slot.deliver(0, link).await, "{bytes} and one more");
+                while timeout(Duration::ZERO, inbox.next()).await.is_ok() {}
+            }
+        }
+        drop(inbox);
+        assert!(!slot.deliver(0, link).await);
     }
 
     #[tokio::test]
