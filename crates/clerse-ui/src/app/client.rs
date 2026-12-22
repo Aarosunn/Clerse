@@ -487,7 +487,11 @@ fn read_loop(
                 }
             }
             // A message from a newer daemon we can't parse: skip it, keep the connection.
-            Err(e) => eprintln!("clerse: unparsable daemon line ({e}): {line}"),
+            // Not what it says: that can be a chat, or the value of a folder's variable.
+            Err(e) => eprintln!(
+                "clerse: a daemon line of {} bytes does not read: {e}",
+                line.len()
+            ),
         }
     }
     "socket closed".into()

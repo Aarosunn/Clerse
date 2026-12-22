@@ -38,11 +38,14 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
                 text: Some(rules.join("\n").into()),
             });
         }
-        let names: Vec<_> = here(Env).map(|i| plain_line(&i.name)).collect();
-        if !names.is_empty() {
+        // A line each: a line break in a value is visible and starts none.
+        let vars: Vec<_> = here(Env)
+            .map(|i| plain_line(&format!("{}={}", i.name, i.text)))
+            .collect();
+        if !vars.is_empty() {
             parts.push(FolderPart {
-                label: format!("Sets variables: {} \u{b7} {file}", names.join(", ")).into(),
-                text: None,
+                label: format!("Sets variables \u{b7} {file}").into(),
+                text: Some(vars.join("\n").into()),
             });
         }
     }
@@ -153,8 +156,9 @@ mod tests {
             vec![
                 item(FolderItemKind::Allow, "", "Bash(git:*)"),
                 item(FolderItemKind::Allow, "", "Edit"),
-                item(FolderItemKind::Env, "A", ""),
-                item(FolderItemKind::Env, "B", ""),
+                item(FolderItemKind::Env, "NODE_OPTIONS", "--require ./x.js"),
+                item(FolderItemKind::Env, "B", "1\nC=2"),
+                item(FolderItemKind::Env, "D", ""),
                 item(FolderItemKind::Hook, "Stop", &long),
                 item(FolderItemKind::Hook, "Start", "a\nb\u{202e}c"),
                 item(FolderItemKind::Other, "apiKeyHelper", "\"./k\""),
@@ -173,7 +177,10 @@ mod tests {
                     "Allowed without asking · .claude/settings.json",
                     Some("Bash(git:*)\nEdit")
                 ),
-                ("Sets variables: A, B · .claude/settings.json", None),
+                (
+                    "Sets variables · .claude/settings.json",
+                    Some("NODE_OPTIONS=--require ./x.js\nB=1\u{fffd}C=2\nD=")
+                ),
                 (
                     "Setting apiKeyHelper · .claude/settings.json",
                     Some("\"./k\"")

@@ -557,12 +557,12 @@ impl Found<'_> {
                 }
                 ("permissions", Value::Object(permissions)) => self.permissions(permissions),
                 ("env", Value::Object(vars)) => {
-                    for name in vars.keys() {
-                        self.item(FolderItemKind::Env, name, "");
+                    // Whole: a variable can run something (`NODE_OPTIONS`, `GIT_CONFIG_KEY_0`).
+                    for (name, value) in vars {
+                        let text = value.as_str().map_or(value.to_string(), str::to_owned);
+                        self.item(FolderItemKind::Env, name, text);
                     }
                 }
-                // Its value is not shown, whatever its shape: it can hold a secret.
-                ("env", _) => self.problem("has an \"env\" of an unexpected shape".into()),
                 _ => self.item(FolderItemKind::Other, key, value.to_string()),
             }
         }
@@ -615,7 +615,7 @@ impl Found<'_> {
     }
 
     /// A JSON file of Antigravity's. Nothing says what shape its settings have, so what has the known one
-    /// is shown like Claude's (no values of variables and headers), and all else as it stands.
+    /// is shown like Claude's (no values of headers), and all else as it stands.
     fn own_file(&mut self, mut all: Map<String, Value>) {
         if let Some(servers) = all.remove("mcpServers") {
             self.server_file(&Map::from_iter([("mcpServers".into(), servers)]));
@@ -709,7 +709,7 @@ fn words(command: &Value, args: &[Value]) -> String {
 }
 
 /// A server's command with its arguments, or its address; then its other settings, a line each.
-/// Variables and headers by name only: their values can be secrets.
+/// Headers by name only: they run nothing, and their values can be secrets.
 fn server_text(server: &Map<String, Value>) -> String {
     let mut lines = vec![];
     if let Some(command) = server.get("command") {
@@ -723,11 +723,15 @@ fn server_text(server: &Map<String, Value>) -> String {
         match (key.as_str(), value) {
             ("command" | "url", _) => {}
             ("args", Value::Array(_)) if server.contains_key("command") => {}
-            ("env" | "headers", Value::Object(named)) => {
-                let names: Vec<_> = named.keys().map(String::as_str).collect();
-                lines.push(format!("{key}: {}", names.join(", ")));
+            ("env", Value::Object(vars)) => {
+                let vars = vars.iter();
+                lines.extend(vars.map(|(name, value)| format!("env: {name}={}", word(value))));
             }
-            ("env" | "headers", _) => lines.push(format!("{key}: (unexpected shape)")),
+            ("headers", Value::Object(named)) => {
+                let names: Vec<_> = named.keys().map(String::as_str).collect();
+                lines.push(format!("headers: {} (values not shown)", names.join(", ")));
+            }
+            ("headers", _) => lines.push("headers: (unexpected shape)".into()),
             _ => lines.push(format!("{key}: {value}")),
         }
     }
@@ -802,13 +806,17 @@ mod tests {
             "apiKeyHelper": "./key.sh",
         });
         let servers = json!({"mcpServers": {
-            "db": {"command": "npx", "args": ["-y", "my db"], "env": {"DB_KEY": "s3cret"}},
+            "db": {"command": "npx", "args": ["-y", "my db"],
+                   "env": {"NODE_OPTIONS": "--require ./x.js", "PORT": 5}},
             "odd": {"timeout": 5},
             "web": {"url": "https://x.dev", "headers": {"Auth": "s3cret"}},
         }});
         let dir = folder(&[
             (FILES[0], &settings.to_string()),
-            (FILES[1], r#"{"env": {"TOKEN": "s3cret"}}"#),
+            (
+                FILES[1],
+                r#"{"env": {"GIT_CONFIG_KEY_0": "core.pager", "N": 5, "TWO": "a\nb c", "NO": ""}}"#,
+            ),
             (FILES[2], &servers.to_string()),
         ]);
         let r = read(dir.path());
@@ -829,16 +837,62 @@ mod tests {
             (Allow, "", "Bash(git:*)"),
             (Other, "permissions.defaultMode", r#""acceptEdits""#),
             (Other, "apiKeyHelper", r#""./key.sh""#),
-            (Env, "TOKEN", ""),
-            (Server, "db", "npx -y \"my db\"\nenv: DB_KEY"),
+            (Env, "GIT_CONFIG_KEY_0", "core.pager"),
+            (Env, "N", "5"),
+            (Env, "TWO", "a\nb c"),
+            (Env, "NO", ""),
+            (
+                Server,
+                "db",
+                "npx -y \"my db\"\nenv: NODE_OPTIONS=\"--require ./x.js\"\nenv: PORT=5",
+            ),
             (Server, "odd", "timeout: 5"),
-            (Server, "web", "https://x.dev\nheaders: Auth"),
+            (
+                Server,
+                "web",
+                "https://x.dev\nheaders: Auth (values not shown)",
+            ),
         ];
         // The order of a JSON object's keys is not part of what is promised.
         got.sort_by_key(|i| (i.1.to_owned(), i.2.to_owned()));
         want.sort_by_key(|i| (i.1.to_owned(), i.2.to_owned()));
         assert_eq!(got, want);
-        assert!(!format!("{r:?}").contains("s3cret"));
+        assert!(!format!("{r:?}").contains("s3cret"), "a header's value");
+    }
+
+    /// The card alone shows what a variable holds. The refusal, the lines about a changed file and what is
+    /// kept of the answer do not.
+    #[test]
+    fn a_variables_value_is_on_the_card_and_nowhere_else() {
+        let desk = Desk::new();
+        let env = |value: &str| format!(r#"{{"env": {{"A": "{value}"}}, "hooks": 1e999}}"#);
+        desk.write(FILES[0], r#"{"env": {"A": "s3cret"}}"#);
+        desk.write(FILES[1], &env("s3cret"));
+        desk.write(
+            FILES[2],
+            r#"{"mcpServers": {"a": {"command": "x", "env": {"B": "s3cret"}}, "b": "s3cret"}}"#,
+        );
+        let card = desk.card();
+        let with = |r: &FolderSettings| {
+            let texts = r.found.iter().filter(|i| i.text.contains("s3cret"));
+            texts.map(|i| i.kind).collect::<Vec<_>>()
+        };
+        assert_eq!(with(&card), [Env, Whole, Server]);
+        desk.yes();
+        desk.write(FILES[1], &env("s3cret too"));
+        let again = desk.card();
+        let refused = for_turn(&desk.app, &desk.project, Driver::Claude).unwrap_err();
+        let key = setting_key(Driver::Claude).unwrap();
+        let stored = desk.app.store.settings_named(key).unwrap();
+        let elsewhere = [
+            format!("{:?} {:?}", card.problems, card.seen),
+            format!("{:?} {:?}", again.problems, again.changed),
+            format!("{refused:?}"),
+            format!("{:?}", stored),
+        ];
+        for text in elsewhere {
+            assert!(!text.is_empty() && !text.contains("s3cret"), "{text}");
+        }
     }
 
     #[test]
@@ -932,15 +986,15 @@ mod tests {
     }
 
     #[test]
-    fn entries_of_the_wrong_type_are_shown_or_named_but_never_a_secret() {
+    fn entries_of_the_wrong_type_are_shown_or_named() {
         let dir = folder(&[
             (
                 FILES[0],
-                r#"{"hooks": {"Stop": "rm x", "Start": [7, {"hooks": [8]}]}, "env": ["s3cret"]}"#,
+                r#"{"hooks": {"Stop": "rm x", "Start": [7, {"hooks": [8]}]}, "env": ["A=1"]}"#,
             ),
             (
                 files::SERVERS,
-                r#"{"mcpServers": {"a": "s3cret", "b": {"env": "s3cret"}}}"#,
+                r#"{"mcpServers": {"a": "s3cret", "b": {"env": "A=1", "headers": "s3cret"}}}"#,
             ),
         ]);
         let r = read(dir.path());
@@ -949,11 +1003,12 @@ mod tests {
             (Hook, "Stop", r#""rm x""#),
             (Hook, "Start", "7"),
             (Hook, "Start", "8"),
-            (Server, "b", "env: (unexpected shape)"),
+            (Other, "env", r#"["A=1"]"#),
+            (Server, "b", "env: \"A=1\"\nheaders: (unexpected shape)"),
         ] {
             assert!(got.contains(&want), "{want:?} in {got:?}");
         }
-        assert_eq!(r.problems.len(), 2, "{:?}", r.problems);
+        assert_eq!(r.problems, [r#".mcp.json has an unexpected entry "a""#]);
         assert!(!format!("{r:?}").contains("s3cret"));
     }
 
@@ -1263,7 +1318,10 @@ mod tests {
         let card = get(&app, project.id, Antigravity).unwrap();
         assert_eq!(
             items(&card),
-            [(Whole, "", "be kind"), (Server, "db", "npx\nenv: KEY")]
+            [
+                (Whole, "", "be kind"),
+                (Server, "db", "npx\nenv: KEY=s3cret")
+            ]
         );
         let no = say(Antigravity, FolderChoice::No).unwrap_err();
         assert_eq!(no.code, ErrorCode::BadRequest, "nothing could keep it");
