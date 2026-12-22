@@ -809,6 +809,30 @@ async fn a_branch_cut_loose_by_clear_goes_on_with_what_it_was_made_from() {
     assert!(!last_argv(&env).contains("--resume"), "{}", last_argv(&env));
 }
 
+/// What was linked to the chat it was made from is not linked to it any more, but was said.
+#[tokio::test]
+async fn a_branch_cut_loose_by_clear_is_told_the_views_it_knew() {
+    let mut env = Env::with_resumed("allow", "gone").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let note = json!({"kind": "note", "title": "idea", "text": "try x"});
+    let note = json!({"project_id": pid, "linked_id": root, "item": note});
+    c.call("view.create", note).await;
+    let a1 = c.turn(root, "first").await;
+    let at_a1 = json!({"project_id": pid, "parent_id": a1});
+    let branch = c.call("branch.create", at_a1).await["id"].as_i64().unwrap();
+    let reply = c.turn(branch, "aside").await;
+    c.call("chat.clear", json!({"node_id": root})).await;
+    drop(c);
+    env.restart().await; // no process that still knows it
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    c.turn(reply, "go on").await;
+    let line = last_stdin(&env);
+    assert!(line.contains("Earlier conversation"), "{line}");
+    assert_eq!(line.matches("try x").count(), 1, "{line}");
+}
+
 /// Nobody did anything to the branch: its process, with all that runs in it, and its task list stay.
 #[tokio::test]
 async fn a_branch_cut_loose_by_clear_keeps_its_process_and_task_list() {

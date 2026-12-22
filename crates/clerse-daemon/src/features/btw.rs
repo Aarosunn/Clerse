@@ -420,7 +420,7 @@ pub(crate) async fn run_one_shot(
     };
     let mut outcome = first.run(&mut sink).await;
     if matches!(outcome, AttemptOutcome::ResumeMiss)
-        && let Some(text) = retry.and_then(|r| r.text(app))
+        && let Some(text) = retry.and_then(|r| r.text(app, vec![]))
     {
         sink = OneShotSink::default();
         let again = Attempt {
@@ -792,7 +792,7 @@ impl Run {
         if self.attempt(origin, text).await
             && let Some(retry) = self.retry.take()
         {
-            let Some(text) = retry.text(&self.app) else {
+            let Some(text) = retry.text(&self.app, vec![]) else {
                 let why =
                     "the CLI no longer has this chat's session, and the chat could not be read";
                 self.finish(EndReason::CliError, Some(why.into()));

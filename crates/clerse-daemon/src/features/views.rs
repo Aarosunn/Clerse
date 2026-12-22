@@ -246,6 +246,9 @@ pub(crate) fn announce_calls(app: &App, project_id: ProjectId, nodes: &HashSet<N
     }
 }
 
+/// Views, and what each adds to a message.
+pub type Linked = Vec<(ViewId, AttachmentInput)>;
+
 /// What linked Views add to a message: every View linked to one of
 /// `windows` (the chat/branch nodes on the new message's path) whose rendering differs from what
 /// `chain` last sent for it, read back from the chain's own attachments. So a fork from before a
@@ -255,7 +258,7 @@ pub fn linked_context(
     project_id: ProjectId,
     windows: &[NodeId],
     chain: &[Step],
-) -> Result<Vec<(ViewId, AttachmentInput)>, RpcError> {
+) -> Result<Linked, RpcError> {
     let views: Vec<View> = app
         .store
         .list_views(project_id)
@@ -311,20 +314,20 @@ pub fn linked_context(
     Ok(out)
 }
 
-/// The linked Views that message `id` does not bring itself, for a session that turned out not to
-/// have what came before it (the history as text only names them).
-pub(crate) fn linked_again(app: &App, id: NodeId) -> Result<Vec<AttachmentInput>, RpcError> {
+/// For a session that turned out not to have what came before message `id`: the Views the message
+/// brings itself, and the other linked ones.
+pub(crate) fn linked_again(app: &App, id: NodeId) -> Result<(Vec<ViewId>, Linked), RpcError> {
     let Some(n) = app.store.get_node(id).map_err(internal)? else {
-        return Ok(vec![]);
+        return Ok((vec![], vec![]));
     };
     let path = app.store.path(id).map_err(internal)?;
     let windows: Vec<NodeId> = path.iter().map(|s| s.first).collect();
-    let brought = |v: ViewId| n.content.attachments.iter().any(|a| a.view_id == Some(v));
-    let linked = linked_context(app, n.project_id, &windows, &[])?;
-    Ok((linked.into_iter())
-        .filter(|(v, _)| !brought(*v))
-        .map(|(_, a)| a)
-        .collect())
+    let brought: Vec<ViewId> = (n.content.attachments.iter())
+        .filter_map(|a| a.view_id)
+        .collect();
+    let mut linked = linked_context(app, n.project_id, &windows, &[])?;
+    linked.retain(|(v, _)| !brought.contains(v));
+    Ok((brought, linked))
 }
 
 /// A View as an attachment. One made by a reply already in `chain` is skipped because this

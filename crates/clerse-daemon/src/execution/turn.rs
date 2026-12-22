@@ -20,7 +20,7 @@ use crate::features::{agent_tools, commands, context, folder, usage, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, Driver, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
-    PermissionOutcome, ProjectId, RpcError, ToolKind, ToolPermission, TurnUsage,
+    PermissionOutcome, ProjectId, RpcError, ToolKind, ToolPermission, TurnUsage, ViewId,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -245,7 +245,11 @@ impl Turn {
                 self.fail(EndReason::Cancelled, "cancelled".into());
                 return;
             }
-            let Some(text) = retry.text(&self.app) else {
+            let along = match retry {
+                Retry::Text(_) => vec![],
+                Retry::History { .. } => self.link_again(&mut prompt),
+            };
+            let Some(text) = retry.text(&self.app, along) else {
                 self.fail(
                     EndReason::CliError,
                     "the CLI no longer has this chat's session, and the chat could not be read"
@@ -260,28 +264,39 @@ impl Turn {
                 node: self.node.clone(),
             });
             prompt.text = text;
-            self.link_again(&mut prompt);
             self.run_once(None, &Origin::New, &prompt).await;
         }
     }
 
     /// The linked Views go with `prompt` again: the session that had them is gone. Without them
-    /// rather than no answer when they cannot be read or are too much for one message.
-    fn link_again(&self, prompt: &mut Prompt) {
+    /// rather than no answer when they cannot be read or are too much for one message. All the
+    /// Views that `prompt` has then.
+    fn link_again(&self, prompt: &mut Prompt) -> Vec<ViewId> {
         let Some(message) = self.node.parent_id else {
-            return;
+            return vec![];
         };
-        let linked = views::linked_again(&self.app, message).and_then(|linked| {
-            check_attachments(prompt.attachments.iter().chain(&linked))?;
-            Ok(linked)
-        });
-        match linked {
-            Ok(linked) => prompt.attachments.extend(linked),
+        let (mut along, linked) = match views::linked_again(&self.app, message) {
+            Ok(found) => found,
+            Err(e) => {
+                let e = e.message;
+                eprintln!("clerse-daemon: node {message}: linked Views left out: {e}");
+                return vec![];
+            }
+        };
+        let all = prompt.attachments.iter().chain(linked.iter().map(|(_, a)| a));
+        match check_attachments(all) {
+            Ok(_) => {
+                for (view, a) in linked {
+                    along.push(view);
+                    prompt.attachments.push(a);
+                }
+            }
             Err(e) => eprintln!(
                 "clerse-daemon: node {message}: linked Views left out: {}",
                 e.message
             ),
         }
+        along
     }
 
     /// Writes the turn that the CLI of `live` has started by itself.
