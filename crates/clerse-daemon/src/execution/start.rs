@@ -38,8 +38,13 @@ const DENY_NOTE: &str =
 /// ponytail: per chat, not per branch: a fork then still finds the tasks it was created with;
 /// each branch's plan is our own (built from its stream). Ceiling: `TaskList` in one branch
 /// also shows tasks a sibling branch created or changed.
+///
+/// The chat is that of the first message `node`'s context has in `epoch`: a branch that `/clear`
+/// cut loose keeps its list, and with it the process that was started with it.
 pub(crate) fn task_list_id(app: &App, node: NodeId, epoch: u32) -> Result<String, RpcError> {
-    let root = root_of(app, node)?;
+    let context = app.store.context(node).map_err(internal)?;
+    let first = clear::epoch_suffix(&context, epoch).first();
+    let root = root_of(app, first.map_or(node, |s| s.id))?;
     let created = app
         .store
         .get_node(root)
@@ -497,7 +502,7 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
     let Place {
         target, project, ..
     } = place;
-    let task_list = task_list_id(app, place.root, epoch)?;
+    let task_list = task_list_id(app, target.id, epoch)?;
 
     let (prompt, options) = if place.resend {
         let prompt = (asked.prompt.clone()).unwrap_or_else(|| target.content.text.clone());
@@ -558,7 +563,7 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
     let tip = (last.map(|id| app.store.get_node(id)).transpose())
         .map_err(internal)?
         .flatten();
-    let (resume, text) = history.plan_resume(tip.as_ref(), &prompt)?;
+    let resume = history.session(tip.as_ref());
     let retry = resume.is_some().then(|| history.again(&prompt)).flatten();
     // Where in that session the parent's turn ended (None for rows from before ADR 0009).
     let resume_at = match (&resume, last) {
@@ -603,7 +608,7 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         // By first attempts: what is linked to a message stays linked to its retry.
         let path = app.store.path(target.id).map_err(internal)?;
         let windows: Vec<NodeId> = path.iter().map(|s| s.first).collect();
-        // A session that is not resumed has none of them: the history as text only names them.
+        // A session that is not resumed has none of them.
         let known = if resume.is_some() { epoch_chain } else { &[] };
         crate::features::views::linked_context(app, project.id, &windows, known)?
     };
@@ -616,6 +621,16 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
             ))
         })?;
     }
+
+    let text = if resume.is_some() {
+        prompt.clone()
+    } else {
+        // A message asked again brings what it brought.
+        let own = target.content.attachments.iter().filter(|_| place.resend);
+        let own = own.filter_map(|a| a.view_id);
+        let along = linked.iter().map(|(v, _)| *v).chain(own).collect();
+        history.along(along).afresh(&prompt)?
+    };
 
     let setup = Setup {
         cli,
@@ -1405,7 +1420,7 @@ mod tests {
             });
             assert!(matches!(plan.origin, Origin::Fork { .. }));
             // The history is there when that session is gone.
-            let again = plan.retry.unwrap().text(&app).unwrap();
+            let again = plan.retry.unwrap().text(&app, vec![]).unwrap();
             assert_eq!(again.matches("Assistant: a word").count(), replies);
             peak
         };

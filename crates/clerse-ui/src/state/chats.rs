@@ -442,7 +442,8 @@ impl Model {
 
     /// `canvas.get`'s answer. One that does not read is no empty canvas: nothing is saved over it.
     /// A change that was refused because another window's came first goes on top of it, whole
-    /// sections and places apart ([`Placements`]), and is saved again.
+    /// sections and places apart ([`Placements`]), and is saved again. Not what this window changed
+    /// by itself: a tile the other layout lacks is drawn all the same, and stored with the next change.
     pub(super) fn layout_answered(&mut self, value: Value) -> Vec<Call> {
         let layout = match value.is_null() {
             true => Some(CanvasLayout::default()),
@@ -452,14 +453,25 @@ impl Model {
             self.notice("the saved canvas could not be read: changes to it are not saved".into());
         }
         let mut next = layout.clone();
+        let derived = std::mem::take(&mut self.layout_derived);
         if std::mem::take(&mut self.layout_refused)
             && let Some(project) = self.project
             && let (Some(theirs), Some(before), Some(own)) =
                 (&layout, &self.layout_stored, &self.layout)
         {
-            let own_change = Placements::between(project, before, own);
+            let mut steps = own.clone();
+            steps.sections.retain_mut(|s| {
+                if derived.get(&s.root) != Some(s) {
+                    return true;
+                }
+                let was = before.sections.iter().find(|b| b.root == s.root);
+                was.map(|b| *s = b.clone()).is_some()
+            });
+            let own_change = Placements::between(project, before, &steps);
             let mut on_top = own_change.applied(theirs, false);
-            on_top.camera = own.camera.or(on_top.camera);
+            if own.camera != before.camera {
+                on_top.camera = own.camera;
+            }
             next = Some(on_top);
         }
         self.layout_came |= next != self.layout;
@@ -707,7 +719,30 @@ impl Model {
                 (self.layout.as_ref()).is_some_and(|l| l.sections.iter().any(|s| s.root == n.root))
             })
             .collect();
-        self.arrange(&[], &stored, None)
+        self.arrange_itself(&stored)
+    }
+
+    /// [`Model::arrange`] for what no step of the user changed. A section that has one on its way
+    /// counts as the user's still.
+    fn arrange_itself(&mut self, new: &[SectionLayout]) -> Vec<Call> {
+        let of = |l: &Option<CanvasLayout>, root| {
+            let sections = l.iter().flat_map(|l| &l.sections);
+            sections.into_iter().find(|s| s.root == root).cloned()
+        };
+        let own: Vec<SectionLayout> = (new.iter())
+            .filter(|n| {
+                let now = of(&self.layout, n.root);
+                now == of(&self.layout_stored, n.root)
+                    || now.as_ref() == self.layout_derived.get(&n.root)
+            })
+            .cloned()
+            .collect();
+        let calls = self.arrange(&[], new, None);
+        if !calls.is_empty() {
+            self.layout_derived
+                .extend(own.into_iter().map(|s| (s.root, s)));
+        }
+        calls
     }
 
     /// A View whose message was deleted belongs to a chat only by the stored section that has its
@@ -738,7 +773,7 @@ impl Model {
             .filter(|s| saved.sections.iter().all(|o| o.root != s.root))
             .cloned()
             .collect();
-        self.arrange(&[], &new, None)
+        self.arrange_itself(&new)
     }
 
     /// [`Model::act`] for a canvas move: `p` is what it changed, `set` its `canvas.set`.

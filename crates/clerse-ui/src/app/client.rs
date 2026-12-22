@@ -8,7 +8,9 @@
 //! stalled daemon ever freezes the window.
 
 use crate::state::no_daemon::{Age, NoDaemon, age_of};
-use clerse_protocol::{Call, ErrorCode, Node, Outcome, Request, RpcError, ServerMsg, encode};
+use clerse_protocol::{
+    Call, DaemonVersion, ErrorCode, Node, Outcome, Request, RpcError, ServerMsg, encode,
+};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use std::collections::{HashMap, HashSet};
 use std::fs::{DirBuilder, File, OpenOptions};
@@ -108,6 +110,9 @@ pub struct Finder {
     started: Option<Started>,
     /// Why ours did not start: it says more than that none runs, which is all a later try finds.
     failure: Option<String>,
+    /// What a daemon said it put aside ([`NoDaemon::PutAside`]): it says so once, so it is kept
+    /// until the user goes on.
+    put_aside: Option<String>,
     start_wait: Duration,
 }
 
@@ -120,6 +125,7 @@ impl Default for Finder {
             connected: false,
             started: None,
             failure: None,
+            put_aside: None,
             start_wait: START_WAIT,
         }
     }
@@ -146,6 +152,7 @@ impl Finder {
             self.may_start = true;
             self.replaced = false;
             self.failure = None;
+            self.put_aside = None;
         }
         let found = self.look(socket, end_work, start);
         self.may_end_work = matches!(found, Err(NoDaemon::Old { .. }));
@@ -164,8 +171,13 @@ impl Finder {
                 Some(link) => link,
                 None => continue,
             };
-            match link.age().map_err(Down)? {
+            let age = link.age().map_err(Down)?;
+            self.put_aside = link.put_aside.take().or(self.put_aside.take());
+            match age {
                 Age::Same => {
+                    if let Some(kept) = &self.put_aside {
+                        return Err(NoDaemon::PutAside(kept.clone()));
+                    }
                     self.may_start = false;
                     self.connected = true;
                     self.failure = None;
@@ -350,6 +362,8 @@ struct Link {
     reader: BufReader<UnixStream>,
     writer: UnixStream,
     next_id: u64,
+    /// [`DaemonVersion::put_aside`] of its answer.
+    put_aside: Option<String>,
 }
 
 impl Link {
@@ -360,6 +374,7 @@ impl Link {
             reader: BufReader::new(writer.try_clone()?),
             writer,
             next_id: 0,
+            put_aside: None,
         })
     }
 
@@ -389,8 +404,12 @@ impl Link {
 
     fn age(&mut self) -> Result<Age, String> {
         let answer = match self.ask(Call::DaemonVersion {})? {
-            Ok(v) => Ok(serde_json::from_value(v)
-                .map_err(|e| format!("clerse-daemon gives no readable version: {e}"))?),
+            Ok(v) => {
+                let mut version: DaemonVersion = serde_json::from_value(v)
+                    .map_err(|e| format!("clerse-daemon gives no readable version: {e}"))?;
+                self.put_aside = version.put_aside.take();
+                Ok(version)
+            }
             Err(e) => Err(e),
         };
         age_of(answer)
@@ -553,7 +572,7 @@ fn spawn_daemon(log: &Path, note: &Path) -> Result<Child, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clerse_protocol::{DaemonVersion, Event, PROTOCOL, Response, Work};
+    use clerse_protocol::{Event, PROTOCOL, Response, Work};
     use std::io::{BufRead, Write};
     use std::os::unix::net::UnixListener;
     use std::sync::mpsc;
@@ -616,6 +635,18 @@ mod tests {
         calls: mpsc::Sender<Call>,
         then: impl FnOnce() + Send + 'static,
     ) {
+        fake_daemon_with(socket, protocol, turns, calls, then, None);
+    }
+
+    /// `aside`: what it put aside, for its first answer.
+    fn fake_daemon_with(
+        socket: &Path,
+        protocol: Option<u32>,
+        turns: u32,
+        calls: mpsc::Sender<Call>,
+        then: impl FnOnce() + Send + 'static,
+        mut aside: Option<String>,
+    ) {
         let listener = UnixListener::bind(socket).unwrap();
         let path = socket.to_owned();
         let mut then = Some(then);
@@ -636,6 +667,7 @@ mod tests {
                                 version: env!("CARGO_PKG_VERSION").into(),
                                 protocol,
                                 work: work(turns),
+                                put_aside: aside.take(),
                             };
                             Outcome::Result(serde_json::to_value(v).unwrap())
                         }
@@ -713,6 +745,22 @@ mod tests {
                 (Ok(()), vec![VERSION, stop(restart), VERSION])
             );
         }
+    }
+
+    /// The daemon says it once; the app until the user goes on.
+    #[test]
+    fn data_that_was_put_aside_is_told_until_the_user_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("s.sock");
+        let (calls, _got) = mpsc::channel();
+        let kept = "/data/canvas.db.old".to_owned();
+        fake_daemon_with(&socket, Some(PROTOCOL), 0, calls, || {}, Some(kept.clone()));
+        let mut finder = Finder::default();
+        let mut find =
+            |pressed| (finder.find_with(&socket, pressed, |_| panic!("one runs"))).map(|_| ());
+        let told = Err(NoDaemon::PutAside(kept));
+        assert_eq!((find(false), find(false)), (told.clone(), told));
+        assert_eq!(find(true), Ok(()));
     }
 
     /// An installation whose daemon is older than its app: said, not restarted forever.
