@@ -2,7 +2,8 @@
 # Free. See replies form without a screen: dev/genui/look.sh <out-dir> <times> <sample.json>...
 # <times>: "end", or moments as fractions of the time from the first word to the last ("0.2,0.5,end").
 # One private headless sway per sample, up to 3 at once; frames are exact moments (genui --at), so
-# they repeat. Env: LOOK_SIZE (900x1000), LOOK_BIN (.target/release/genui, else debug).
+# they repeat. Env: LOOK_SIZE (900x1000), LOOK_BIN (.target/release/genui, else debug),
+# LOOK_ARGS (more player arguments, such as --old).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 if [ "${1:-}" = --one ]; then
@@ -18,7 +19,7 @@ if [ "${1:-}" = --one ]; then
   for t in ${times//,/ }; do
     ms=$(jq -r --arg t "$t" '(.deltas[0][0]) as $a | (.deltas[-1][0]) as $b
       | if $t == "end" then $b + 2500 else $a + ($b - $a) * ($t | tonumber) end | floor' "$f")
-    swaymsg -q exec "exec timeout 40 $LOOK_BIN --at $ms $f >$work/ui.log 2>&1"
+    swaymsg -q exec "exec timeout 40 $LOOK_BIN --at $ms ${LOOK_ARGS:-} $f >$work/ui.log 2>&1"
     up=
     for _ in $(seq 300); do
       swaymsg -t get_tree | grep -q '"app_id": "clerse-genui"' && { up=1; break; }
