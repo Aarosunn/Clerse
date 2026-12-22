@@ -37,7 +37,8 @@ pub struct Entry {
     /// What the step does in the UI alone (no daemon call): the redo direction.
     pub local: Option<Local>,
     /// A canvas move: the placements it changed. Its `canvas.set` is made when the step is taken
-    /// ([`Placements::applied`] onto the layout of that moment), not stored in `undo` / `redo`.
+    /// ([`Placements::applied`] onto the layout of that moment), not stored in `undo` / `redo`;
+    /// those are what the step did besides (a Views window closed with its cards).
     pub placements: Option<Placements>,
     /// Given by [`Undo::push`]: which entry a call in flight belongs to.
     id: u64,

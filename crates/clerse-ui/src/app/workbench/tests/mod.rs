@@ -33,6 +33,7 @@ mod stream;
 mod tips;
 mod versions;
 mod views;
+mod views_windows;
 mod windows;
 
 fn open(scene: Scene, cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {

@@ -187,6 +187,8 @@ pub fn views_rows() -> Vec<crate::viewer::CollectionRow> {
         view,
         name: name.into(),
         state,
+        window: None,
+        asleep: false,
     })
     .collect()
 }
@@ -277,6 +279,7 @@ pub fn load(name: &str) -> Option<Scene> {
         // (100% base), so it reads 80% there.
         "canvas-expanded" => {
             let mut s = Scene {
+                views_lit: false,
                 zoom_percent: 100,
                 ..canvas_1()
             };
@@ -310,6 +313,8 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-branches" => canvas_branches(),
         "canvas-views-window" => views::views_window(views::Look::Three),
         "canvas-views-two" => views::views_window(views::Look::Two),
+        "canvas-views-stack" => views::views_window(views::Look::Stack),
+        "canvas-views-lit" => views::views_window(views::Look::Lit),
         "canvas-views-loose" => views::views_window(views::Look::Loose),
         "canvas-tiles" => canvas_tiles(Tiles::Plain),
         "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting),
@@ -441,6 +446,7 @@ fn splash() -> Scene {
         windows: vec![],
         links: vec![],
         selected: None,
+        views_lit: false,
         zoom_percent: 100,
         inbox: 0,
         minimap: true,
@@ -561,6 +567,7 @@ fn canvas_cleared() -> Scene {
         stack: None,
         dimmed: false,
         clay: false,
+        own: false,
         scroll_end: true,
         picked: false,
         linked: false,
@@ -902,6 +909,7 @@ fn canvas_look_full() -> Scene {
     };
     let say = |t: &str| asst(vec![s(t)], vec![]);
     let mut scene = Scene {
+        views_lit: false,
         zoom_percent: 100,
         ..canvas_1()
     };

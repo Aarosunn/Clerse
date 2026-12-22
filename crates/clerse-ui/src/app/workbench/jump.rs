@@ -83,6 +83,7 @@ impl Workbench {
 
     /// "also edited in X": select window `win` (its first message) so the camera shows it (M55).
     pub(crate) fn go_to_window(&mut self, win: WinId, cx: &mut Context<Self>) {
+        self.unselect_views(cx);
         if let Some(l) = self.live_mut() {
             l.model.select(Some(win as clerse_protocol::NodeId));
             l.dirty = true;

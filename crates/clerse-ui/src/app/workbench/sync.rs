@@ -105,6 +105,9 @@ impl Workbench {
             .map(|e| e.node());
         let d = derive(&l.model, &l.ui, unix_ms());
         l.ui.keep_homes(&d);
+        // (An owner whose message went is kept: the View may still stand.)
+        l.ui.view_owners
+            .extend(d.view_owners.iter().map(|(v, o)| (*v, o.clone())));
         if l.model.layout.is_some() || !l.model.nodes.is_empty() {
             l.ui.retain_nodes(&l.model.nodes);
         }
@@ -308,7 +311,7 @@ impl Workbench {
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
         self.settle_expanded(cx);
         self.settle_agents(cx);
-        // A window folding away with its section is drawn until its glide ends.
+        // A card flying into its window's symbol is drawn until it is there.
         let ids: HashSet<WinId> = (self.windows.keys().copied())
             .filter(|id| self.motion.keeps(*id))
             .chain(self.scene.windows.iter().map(|w| w.id))
@@ -524,6 +527,11 @@ impl Workbench {
                     .map(|b| b.2);
             entity.update(cx, |t, cx| {
                 let mut changed = t.apply(v, selected, cursor);
+                let muted = selected && self.scene.views_lit;
+                if t.muted != muted {
+                    t.muted = muted;
+                    changed = true;
+                }
                 // A /clear or a fold starts a hold: time its end now, from the state change.
                 t.arm_hold(cx);
                 if t.nodes != nodes {
