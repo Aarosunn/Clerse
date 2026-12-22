@@ -81,13 +81,44 @@ fn size(a: &AttachmentInput) -> usize {
     }
 }
 
-/// Add `a` to `list`: `Ok(false)` when it is a copy (artifact `addFiles`: same name and size),
+/// What tells one attachment of a message from another: its name and size (artifact `addFiles`).
+pub fn key(a: &AttachmentInput) -> (&str, usize) {
+    (&a.name, size(a))
+}
+
+/// Side of a chip's thumbnail in pixels: its 18 design px on a 2x screen.
+const THUMB_PX: u32 = 2 * clerse_theme::tokens::CHIP_THUMB as u32;
+
+/// The picture in `data` (an image attachment's base64) as a square thumbnail, its middle filling
+/// the square (CSS `object-fit: cover`) and turned as its camera says; `None` when it cannot be
+/// read. Slow for a big photo: call it off the UI thread.
+pub fn thumbnail(data: &str) -> Option<gpui::RenderImage> {
+    use image::ImageDecoder;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .ok()?;
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_decoder()
+        .ok()?;
+    let turn = decoder.orientation();
+    let mut small = image::DynamicImage::from_decoder(decoder)
+        .ok()?
+        .resize_to_fill(THUMB_PX, THUMB_PX, image::imageops::FilterType::Triangle);
+    if let Ok(turn) = turn {
+        small.apply_orientation(turn);
+    }
+    let mut pixels = small.into_rgba8();
+    // gpui takes blue first.
+    pixels.pixels_mut().for_each(|p| p.0.swap(0, 2));
+    Some(gpui::RenderImage::new(vec![image::Frame::new(pixels)]))
+}
+
+/// Add `a` to `list`: `Ok(false)` when it is a copy (same [`key`]),
 /// an error (for the status line) when the list is full.
 pub fn push(list: &mut Vec<AttachmentInput>, a: AttachmentInput) -> Result<bool, String> {
-    if list
-        .iter()
-        .any(|b| (&b.name, size(b)) == (&a.name, size(&a)))
-    {
+    if list.iter().any(|b| key(b) == key(&a)) {
         return Ok(false);
     }
     if list.len() >= MAX_ATTACHMENTS {
@@ -155,6 +186,42 @@ mod tests {
         assert_eq!(push(&mut l, png(100)), Ok(true));
         assert_eq!(push(&mut l, png(101)), Ok(true), "another image");
         assert_eq!(push(&mut l, png(101)), Ok(false), "a copy");
+    }
+
+    /// A `w` x `h` PNG, red on its left quarter and blue elsewhere, as an attachment's base64.
+    fn picture(w: u32, h: u32) -> String {
+        let px = |x, _| {
+            image::Rgb(if x < w / 4 {
+                [255u8, 0, 0]
+            } else {
+                [0, 0, 255]
+            })
+        };
+        let mut png = std::io::Cursor::new(vec![]);
+        image::RgbImage::from_fn(w, h, px)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        image_input("p.png", "image/png", png.get_ref())
+            .unwrap()
+            .data
+    }
+
+    #[test]
+    fn a_thumbnail_is_the_middle_of_the_picture_at_chip_size() {
+        for (w, h) in [(300, 100), (12, 4)] {
+            let t = thumbnail(&picture(w, h)).unwrap();
+            let side = gpui::DevicePixels(THUMB_PX as i32);
+            assert_eq!(t.size(0), gpui::size(side, side), "{w} x {h}");
+            // Blue comes first; the red quarter is cut off.
+            let first = &t.as_bytes(0).unwrap()[..4];
+            assert_eq!(first, [255, 0, 0, 255], "{w} x {h}");
+        }
+    }
+
+    #[test]
+    fn a_broken_picture_has_no_thumbnail() {
+        assert!(thumbnail("iVBORw==").is_none(), "a header only");
+        assert!(thumbnail("not base64").is_none());
     }
 
     #[test]

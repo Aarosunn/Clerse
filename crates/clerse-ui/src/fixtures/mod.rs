@@ -19,7 +19,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 42] = [
+pub const DEV: [&str; 43] = [
     "canvas-md",
     // The look of a chat beside the UX page: your bubble, a reply, tool lines running / done /
     // failed, stopped and failed turns, a question card.
@@ -98,6 +98,8 @@ pub const DEV: [&str; 42] = [
     "canvas-agents-full",
     // M67: canvas-1 with a three-line draft in the composer (main.rs types it): the box grows.
     "canvas-draft",
+    // P7a: canvas-1 with a file and pictures attached (main.rs attaches them).
+    "canvas-chips",
     // The window engine's other two kinds (`chat::pane`): a subagent's and a shell's window.
     "canvas-panes",
 ];
@@ -298,6 +300,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-plus" => canvas_1(),
         // main.rs puts a three-line draft in the composer; the scene is the plain canvas.
         "canvas-draft" => canvas_1(),
+        "canvas-chips" => canvas_1(),
         "canvas-description" => canvas_description(),
         "canvas-agents" | "canvas-agents-full" => canvas_agents(),
         "canvas-attempts" => canvas_attempts(false),

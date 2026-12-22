@@ -402,9 +402,7 @@ impl Workbench {
             Source::Fixture { .. } => (None, None),
         };
         let shown = self.cursor_shown;
-        if let Source::Live(l) = &self.source {
-            self.controls.chips = l.model.attachments.iter().map(|a| a.name.clone()).collect();
-        }
+        self.sync_chips(cx);
         let this = cx.entity().downgrade();
         let on_event: EventHandler = Rc::new(move |ev, w, cx| {
             this.update(cx, |t, cx| t.win_event(ev, w, cx)).ok();
