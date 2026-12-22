@@ -517,6 +517,7 @@ mod tests {
                 tool_use_id: "bad".into(),
                 content: "Exit code 1".into(),
                 is_error: true,
+                stopped: None,
                 finished_at: None,
                 files: vec![],
             },

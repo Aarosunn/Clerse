@@ -551,6 +551,7 @@ fn tool_events_attach_to_the_node() {
         tool_use_id: "t1".into(),
         content: "ok".into(),
         is_error: false,
+        stopped: None,
         finished_at: None,
     });
     assert_eq!(m.nodes[1].content.tools[0].result.as_deref(), Some("ok"));

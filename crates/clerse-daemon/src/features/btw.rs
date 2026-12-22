@@ -798,6 +798,7 @@ impl AsideSink for BtwSink<'_> {
         {
             t.result = Some(tool.output);
             t.is_error = tool.is_error;
+            t.stopped = tool.stopped;
             t.finished_at = Some(now_ms());
             if let Some(node) = self.aside.node_id {
                 crate::features::plan::on_btw_result(self.app, self.aside.project_id, node, t);

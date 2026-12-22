@@ -9,7 +9,7 @@ use crate::errors::internal;
 use crate::features::clear::epoch_suffix;
 use clerse_protocol::{
     AccountId, AttachmentId, AttachmentKind, AttachmentRef, FileChange, FilePatch, Node, NodeId,
-    NodeStatus, PermissionOutcome, Role, RpcError, ToolCall, ToolKind,
+    NodeStatus, PermissionOutcome, Role, RpcError, ToolCall, ToolKind, ToolStop,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -345,6 +345,7 @@ say what was done there. Do not write such lines yourself.]\n\n{said}{prompt}"
 /// How a call ended, when it did not just work.
 fn ending(t: &ToolCall, reply: NodeStatus) -> String {
     let asked = t.permission.as_ref();
+    let over = reply != NodeStatus::Streaming;
     match asked.map(|p| p.outcome) {
         Some(PermissionOutcome::Denied) => match asked.and_then(|p| p.message.as_deref()) {
             Some(m) => format!(" (the user said no: {})", cut(&one_line(m), MAX_LINE / 2)),
@@ -352,13 +353,16 @@ fn ending(t: &ToolCall, reply: NodeStatus) -> String {
         },
         Some(PermissionOutcome::Deferred) => " (the user put it off)".into(),
         Some(PermissionOutcome::TimedOut) => " (the user did not answer)".into(),
-        _ if t.is_error => " (failed)".into(),
-        _ if t.result.is_some() || t.finished_at.is_some() => String::new(),
-        // A side question can be asked while the reply is still being written.
-        _ if reply == NodeStatus::Streaming => " (still running)".into(),
         // Asked at the end of a turn: the next message is the answer.
-        None if t.kind == ToolKind::Question => String::new(),
-        _ => " (stopped)".into(),
+        None if t.kind == ToolKind::Question && t.result.is_none() && over => String::new(),
+        _ => match t.stop(over) {
+            Some(ToolStop::BeforeRun) => " (stopped before it ran)".into(),
+            Some(ToolStop::DuringRun) => " (stopped while it ran)".into(),
+            None if t.is_error => " (failed)".into(),
+            None if t.result.is_some() => String::new(),
+            // A side question can be asked while the reply is still being written.
+            None => " (still running)".into(),
+        },
     }
 }
 
@@ -647,7 +651,7 @@ mod tests {
         );
         let mut t = ran("x");
         t.result = None;
-        assert_eq!(line(&t), "[tool] ran: x (stopped)");
+        assert_eq!(line(&t), "[tool] ran: x (stopped while it ran)");
         assert_eq!(
             replay(&[]).tool_line(&t, NodeStatus::Streaming),
             "[tool] ran: x (still running)"

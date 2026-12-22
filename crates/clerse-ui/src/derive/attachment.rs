@@ -137,7 +137,12 @@ pub(crate) fn attachment_window(id: WinId, uses: &[&ToolCall], rect: Rect) -> Wi
             let footer = t
                 .result
                 .as_ref()
-                .map(|_| if t.is_error { "failed" } else { "ok" }.to_string());
+                .map(|_| match t.stop(false) {
+                    Some(stop) => stop_word(stop),
+                    None if t.is_error => "failed",
+                    None => "ok",
+                })
+                .map(str::to_string);
             (
                 cmd,
                 Body::Terminal {

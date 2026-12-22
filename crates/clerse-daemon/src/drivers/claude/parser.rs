@@ -9,7 +9,8 @@ use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
 use crate::drivers::rpc::message::text_at;
 use crate::features::agent_tools;
 use clerse_protocol::{
-    CUT_MARK, EndReason, FileChange, FilePatch, PatchHunk, ShellStatus, ToolKind, UsageWindow,
+    CUT_MARK, EndReason, FileChange, FilePatch, PatchHunk, ShellStatus, ToolKind, ToolStop,
+    UsageWindow,
 };
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
@@ -65,6 +66,7 @@ pub(crate) enum CliEvent {
         tool_use_id: String,
         content: String,
         is_error: bool,
+        stopped: Option<ToolStop>,
         /// The file an Edit or Write changed (the line's `tool_use_result`).
         files: Vec<FilePatch>,
     },
@@ -406,11 +408,13 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                     if block["type"] == "text" {
                         out.extend(said(s(&block["text"])).map(|t| say(Said::Prompt(t))));
                     } else if block["type"] == "tool_result" {
+                        let stopped = stopped(&v, &block["tool_use_id"]);
                         out.push(CliEvent::SubagentToolResult(SubagentToolResultLine {
                             parent_tool_use_id: parent.clone(),
                             tool_use_id: s(&block["tool_use_id"]).unwrap_or_default(),
-                            content: tool_result_text(&block["content"]),
+                            content: own_words(tool_result_text(&block["content"]), stopped),
                             is_error: block["is_error"].as_bool().unwrap_or(false),
+                            stopped,
                             files: file_patch(&v["tool_use_result"]).into_iter().collect(),
                         }));
                     }
@@ -604,10 +608,12 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                     if first_tool_use_id.is_none() && !tool_use_id.is_empty() {
                         first_tool_use_id = Some(tool_use_id.clone());
                     }
+                    let stopped = stopped(&v, &block["tool_use_id"]);
                     out.push(CliEvent::ToolResult {
                         tool_use_id,
-                        content: result_text(&block["content"]),
+                        content: own_words(result_text(&block["content"]), stopped),
                         is_error: block["is_error"].as_bool().unwrap_or(false),
+                        stopped,
                         files: file_patch(&v["tool_use_result"]).into_iter().collect(),
                     });
                 }
@@ -1022,6 +1028,27 @@ pub(crate) fn cut_middle(mut s: String, max: usize, mark: &str) -> String {
     s
 }
 
+/// What the `user` line `v` says beside the result of `call`: a Stop ended it (recorded:
+/// `interrupt_tool`, `interrupt_ask`; of an agent's call only `stop_kind`: `interrupt_agents`).
+fn stopped(v: &Value, call: &Value) -> Option<ToolStop> {
+    let meta = v["tool_result_meta"].as_array()?;
+    let meta = meta.iter().find(|m| m["id"] == *call)?;
+    match meta["call_ended"].as_str() {
+        Some("stopped_before_run") => Some(ToolStop::BeforeRun),
+        Some("stopped_during_run") => Some(ToolStop::DuringRun),
+        _ => meta["stop_kind"].is_string().then_some(ToolStop::DuringRun),
+    }
+}
+
+/// The result of a call without what the CLI tells the model in its place when a Stop ended it:
+/// that the user rejected the call.
+fn own_words(result: String, stopped: Option<ToolStop>) -> String {
+    match stopped {
+        Some(_) if result.starts_with("The user doesn't want to proceed") => String::new(),
+        _ => result,
+    }
+}
+
 /// What is kept of a finished call's output. A command says at its end how it went; the lines of a
 /// file have to stay together.
 pub(crate) fn kept_output(output: String, is_command: bool) -> String {
@@ -1345,6 +1372,7 @@ mod tests {
                 tool_use_id: "t".into(),
                 content: "x".into(),
                 is_error: false,
+                stopped: None,
                 files: vec![],
             })]
         );
@@ -1439,6 +1467,7 @@ mod tests {
                     tool_use_id: "toolu_1".into(),
                     content: "done".into(),
                     is_error: false,
+                    stopped: None,
                     files: vec![],
                 },
                 CliEvent::SubagentResult(SubagentResultLine {

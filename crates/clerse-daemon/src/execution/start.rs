@@ -332,8 +332,8 @@ struct Request {
 /// Every turn starts here. No node exists before all that can be refused has been: an error after
 /// that would leave one `streaming`.
 fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
-    let (place, wrong) = find(app, &asked)?;
-    let (slot, epoch) = claim(app, &place, wrong)?; // any early return frees it
+    let (mut place, wrong) = find(app, &asked)?;
+    let (slot, epoch) = claim(app, &mut place, wrong)?; // any early return frees it
     let mut plan = plan(app, &place, epoch, &asked)?;
     let stored = store(app, &place, &mut plan, asked.attachments, &slot)?;
     Ok(launch(app, place, plan, stored, slot))
@@ -421,16 +421,21 @@ fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), Rp
 /// only be refused once nothing else can change the window.
 fn claim(
     app: &Arc<App>,
-    place: &Place,
+    place: &mut Place,
     wrong: Option<RpcError>,
 ) -> Result<(TurnSlot, u32), RpcError> {
-    let target = &place.target;
     let (slot, epoch) = {
         // With `chat.clear`: a clear either finishes before the epoch is read, or finds this window
         // busy and refuses.
         let _clear_order = app.clear_changes();
         let slot = app.claim_turn(place.head, max_turns(app))?;
-        not_hidden(app, target.id)?; // `node.delete` finds the slot, or was first
+        not_hidden(app, place.target.id)?; // `node.delete` finds the slot, or was first
+        if place.target.status == NodeStatus::Streaming {
+            // Its turn may have ended since `find` read it, and will not say so again.
+            let now = app.store.get_node(place.target.id).map_err(internal)?;
+            place.target = now.ok_or_else(|| not_found("that reply is gone"))?;
+        }
+        let target = &place.target;
         let epoch = match place.head {
             Some(head) => app.store.window_epoch(head).map_err(internal)?,
             None => target.content.session_epoch,
@@ -440,6 +445,7 @@ fn claim(
     if let Some(e) = wrong {
         return Err(e);
     }
+    let target = &place.target;
     if place.head.is_some() {
         // The turn goes on its window's line. (Read after the claim: `turn.restore` cannot move
         // the line now.) A replaced attempt itself can be asked again.
@@ -1063,14 +1069,25 @@ pub(super) fn own_place(app: &Arc<App>, whose: &Parked, apart: bool) -> Result<O
 }
 
 /// The turn that the CLI of `live` has started by itself gets its reply: a message nobody wrote says
-/// what `woke` it.
+/// what `woke` it. An error gives `live` back: nothing goes on in it.
 pub(super) fn start_own_turn(
     app: &Arc<App>,
     whose: Parked,
     place: OwnPlace,
     woke: &Woke,
     live: Live,
-) -> Result<(), RpcError> {
+) -> Result<(), (RpcError, Box<Live>)> {
+    let turn = match own_turn(app, whose, place, woke) {
+        Ok(turn) => turn,
+        Err(e) => return Err((e, Box::new(live))),
+    };
+    in_task(app, turn.project_id, turn.node.id, turn.go_on(live));
+    Ok(())
+}
+
+/// Stores that turn's message and its reply, which nothing may follow that can fail: it would stay
+/// `streaming`.
+fn own_turn(app: &Arc<App>, whose: Parked, place: OwnPlace, woke: &Woke) -> Result<Turn, RpcError> {
     let OwnPlace { slot, head, epoch } = place;
     let (project, mode) = (whose.project_id, whose.mode());
     let text = woke_words(woke);
@@ -1089,6 +1106,11 @@ pub(super) fn start_own_turn(
         content.title = crate::features::chat::auto_branch_title(&text);
         content.title_by = Some(clerse_protocol::Author::Agent);
     }
+    let tip = app.store.get_node(whose.tip).map_err(internal)?;
+    let cost_base = match tip.and_then(|n| n.claude_session_id) {
+        Some(sid) => app.store.session_cost_base(&sid).map_err(internal)?,
+        None => None,
+    };
     // As in `store`: `node.delete` does not find a turn that starts a window before its first message.
     let _clear_order = app.clear_changes();
     not_hidden(app, whose.tip)?;
@@ -1112,18 +1134,11 @@ pub(super) fn start_own_turn(
     if whose.setup.agent_tools {
         slot.starts_agents(reply.id);
     }
-    let tip = app.store.get_node(whose.tip).map_err(internal)?;
-    let cost_base = match tip.and_then(|n| n.claude_session_id) {
-        Some(sid) => app.store.session_cost_base(&sid).map_err(internal)?,
-        None => None,
-    };
-    let (id, head) = (reply.id, head.unwrap_or(message.id));
-    let turn = Turn {
+    let head = head.unwrap_or(message.id);
+    Ok(Turn {
         cost_base,
         ..new_turn(app, slot, reply, whose.chat_root, head, whose.setup, mode)
-    };
-    in_task(app, project, id, turn.go_on(live));
-    Ok(())
+    })
 }
 
 fn woke_words(woke: &Woke) -> String {
@@ -1324,6 +1339,35 @@ mod tests {
         (dir, App::for_test(store), nodes)
     }
 
+    /// The reply ends, and says so, between the look at it and the claim of its window.
+    #[tokio::test]
+    async fn a_reply_that_ended_just_before_the_claim_is_not_being_written() {
+        let (_dir, app, nodes) = chat();
+        let mut reply = app.store.get_node(nodes[3]).unwrap().unwrap();
+        reply.status = NodeStatus::Streaming;
+        app.store.save_node(&reply).unwrap();
+        let asked = Request {
+            node_id: reply.id,
+            prompt: Some("go on".into()),
+            resend: false,
+            new_window: None,
+            shell: None,
+            options: TurnOptions::default(),
+            attachments: vec![],
+        };
+        let send = |ends: Option<&Node>| {
+            let (mut place, wrong) = find(&app, &asked).unwrap();
+            if let Some(reply) = ends {
+                app.store.save_node(reply).unwrap();
+            }
+            let (_slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+            plan(&app, &place, epoch, &asked).map(|_| ())
+        };
+        assert_eq!(send(None).unwrap_err().code, ErrorCode::Busy);
+        reply.status = NodeStatus::Done;
+        send(Some(&reply)).unwrap();
+    }
+
     /// A turn that goes on in a session needs the last reply, not the chat: v0.1.0 read all of it
     /// twice for each turn, and the process stayed as large as that.
     #[tokio::test]
@@ -1355,8 +1399,8 @@ mod tests {
                 attachments: vec![],
             };
             let (plan, peak) = crate::memory::counted::peak(|| {
-                let (place, wrong) = find(&app, &asked).unwrap();
-                let (_slot, epoch) = claim(&app, &place, wrong).unwrap();
+                let (mut place, wrong) = find(&app, &asked).unwrap();
+                let (_slot, epoch) = claim(&app, &mut place, wrong).unwrap();
                 plan(&app, &place, epoch, &asked).unwrap()
             });
             assert!(matches!(plan.origin, Origin::Fork { .. }));
@@ -1440,9 +1484,9 @@ mod tests {
             options: TurnOptions::default(),
             attachments: vec![],
         };
-        let (place, wrong) = find(&app, &asked).unwrap();
+        let (mut place, wrong) = find(&app, &asked).unwrap();
         assert!(place.head.is_none());
-        let (slot, epoch) = claim(&app, &place, wrong).unwrap();
+        let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
         let mut plan = plan(&app, &place, epoch, &asked).unwrap();
         (crate::features::chat::delete_branch(&app, message).await).expect("it sees no turn there");
         let Err(e) = store(&app, &place, &mut plan, asked.attachments, &slot) else {
