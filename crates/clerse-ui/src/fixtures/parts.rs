@@ -145,7 +145,6 @@ pub(crate) fn folded(
     let (meta, status) = tab(kind, Some(meta), dot);
     Win {
         about: None,
-        agents: None,
         side: Default::default(),
         id,
         section: Some(section),
@@ -348,7 +347,6 @@ pub(crate) fn win(
     let (meta, status) = tab(kind, meta, dot);
     Win {
         about: None,
-        agents: None,
         side: Default::default(),
         id,
         section: Some(section),

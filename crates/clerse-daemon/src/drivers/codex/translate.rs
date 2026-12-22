@@ -542,7 +542,10 @@ impl Thread {
             tool_id,
             can_allow,
             what,
-            unknown,
+            details: match unknown.is_empty() {
+                true => Value::Null,
+                false => Value::Object(unknown),
+            },
         }));
     }
 }

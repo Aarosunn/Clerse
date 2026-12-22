@@ -204,7 +204,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - 06:06: P9 parts 2 and 3 on main; P5b's engine in the gate (L6); P5c (an agent's whole conversation: daemon, Claude, Codex) started in L4, prompt `V-P5c.l4`; P5b goes on with camera, removal of the old strip, fixtures.
 
 - 06:12: P9 part 4 (motion of `/clear`) in the gate (L1), D2 part D (questions, no with words, plan, `/compact`) in L9, P5b's engine in L6. D2 goes on with part E. Real Codex turns 7 to 10 of `.runs/tmp/D2/REAL.md` wait for the daemon of part D.
-- P9 leaves for row V, all differences from the page: the empty chat's box has its full height from the start of its glide (the page lets it grow); the section's tab jumps to the width of "New chat" (the page animates it); a cut-loose branch's head line turns into its stored description (the page keeps "Working on: ..."). Test `a_clear_lasts_to_the_last_messages_fade...` fails under `CLERSE_NO_MOTION=1` (older than P9).
+- P9 leaves for row V, all differences from the page: the empty chat's box has its full height from the start of its glide (the page lets it grow); a cut-loose branch's head line turns into its stored description (the page keeps "Working on: ..."). Test `a_clear_lasts_to_the_last_messages_fade...` fails under `CLERSE_NO_MOTION=1` (older than P9).
 - Codex questions that approve an MCP tool (`mcp_tool_call_approval`, read in its binary, not seen live) can only be declined: they do not show the tool's input.
 
 - 06:24: D2 part D on main and right against the real Codex: a no with words and "put off" reach the running turn (`turn/steer` after `decline`), `/compact` ends by itself in 3 s and the chat still remembers, also after a restart of the daemon. Codex offers no plan tool on gpt-6-luna nor gpt-6.1-terra, so its plan is only tested with hand-written data. 7 more real turns used: 35 of 40, keep the last 5 for the security review and D6.
@@ -213,6 +213,18 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - 06:33: row D2 complete, part E in the gate (L7). E2E complete, in the gate (L3): e2e 7 of 7 twice in 1:01, rows 163 of 164 (the one fixed), break 16 of 18. Its agent goes on with **S1**: zoom hangs with two long replies on screen, CPU at rest, a held chat stops over the crumb bar, `long_thread` (daemon gives no answer in 5 s at turn 191 and more).
 - `e7e7e537` does not build: skip it in a bisect. Not run yet with the new scripts: `--real`, `shot.sh` and `perf-run.sh` with `virtual-input.py`.
 - P11b has L12's build folder (now `target-L14`) and compiles on claude2.
+
+- 06:41: on main: P5b's engine, D2 part E (daemon tested again on a clean build folder: 695 pass). In the gate: P5c (L4), E2E (L3). P9's motion waits for its test without real time (L1).
+- **RSEC1** (security of Codex, `.runs/reviews/RSEC1.md`, 17 findings): being fixed on claude2 in L7 (prompt `V-RSEC1-2`; first report after F1, F5, F7). F2 is disproved: in Codex's real sandbox no command can connect to a unix socket (`.runs/tmp/SEC/sandbox_socket.py`, no turn used). F3 (hooks, saved rules, tools that need no ask) waits for a check script. Rule given: show everything, never take the button away because something is long.
+- One real Codex turn with a subagent (`asks.py <daemon> s`, counts 2 turns) runs on the first daemon that has P5c. Two Claude recordings for P5c wait too: a background agent, and an agent that starts an agent (prompts in its report, both Haiku).
+- P7b has the folder `target-L15` and compiles on claude2. `.runs/run3/clean-caches` now also deletes old units of our own crates (8 GB per lane and day).
+
+- 07:10: on main: P5c (agents' conversations), P9 part 4 (`/clear` plays its motion). In one joint check from L6: P3b parts 3 to 5 (row complete), P11b (row complete), D3a (ACP driver, not connected). P5b parts 5 and 6 (`dcb2b23e`) go in after it: its builder merges them onto L6 first.
+- Real Codex: the ask of a subagent carries `agent_id`, no false alarm of the rights check. 37 of 40 turns, 28 of 60 processes. Real Claude: two recordings with agents, $0.0147 ($0.856 of $50 used).
+- Started 07:01: P6 daemon half (L11, session), P11c (L14, claude2; the idle budget only after P6), D4 (L2, claude2). P5c's builder follows up the recordings (L4).
+- Real runs waiting for me: D4 (its brief's list, `not_logged_in` recording), P11c (one Haiku run with "no").
+- From P3b, for V: dropped on another chat a card opens a Views window there, on the page it lands loose; motion was compared by stills only. For the owner: undo of a deleted chat does not bring back a card that stood in it.
+- From P11b, for H: `eprintln!` can panic on a full disk (the daemon logs to a file now).
 
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear

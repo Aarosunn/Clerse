@@ -41,7 +41,8 @@ impl ThreadWindow {
         let on = self.on_event.clone();
         let row = ui::tab_row(w.tab, tone, tabs, "Close this tab", move |hit, w, cx| {
             on(WinEvent::Side(id, SideHit::Tab(hit)), w, cx)
-        });
+        })
+        .place(self.tab_row.clone());
         let hit = |h| self.emit_click(WinEvent::Side(id, h));
         frame
             .tab_row(row)

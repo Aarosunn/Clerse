@@ -8,8 +8,8 @@
 # <out>/claude/claude-*.ndjson) replaces a provisional row in docs/status/cost-ledger.csv at exit. The daemon's
 # claude is the guard's wrapper: $0.50 per process, at most LIVE_REAL_MAX processes (default 60). The flow, its
 # private sway / socket / data dir and its checks are those of test/e2e.sh; what rests on the fake's fixed reply
-# text is adapted there (see its header) and the skipped stages are listed in <out>/skipped.txt. Screenshots:
-# <out>/e2e-*.png. A global/claude_bin setting would bypass the cap: test/e2e.sh refuses it.
+# text is adapted there (see its header) and the skipped stages are listed in <out>/skipped.txt. The parts run one after
+# another, so one session at a time spends. Screenshots: <out>/<part>/NN-*.png. A global/claude_bin setting would bypass the cap: test/e2e.sh refuses it.
 # Exit status: that of test/e2e.sh (1 on the first failed check, which it names on stderr), or 1 when refused.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)

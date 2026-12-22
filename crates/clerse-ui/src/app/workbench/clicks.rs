@@ -487,7 +487,6 @@ impl Workbench {
                 }
             }
             WinEvent::Expand(id) => self.toggle_expand(id, window, cx),
-            WinEvent::Agents(id, hit) => self.agents_hit(id, hit, window, cx),
             WinEvent::Attachment(id, i, k) => self.toggle_attachment_at(id, i, Some(k), cx),
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
             WinEvent::Mode(id) => self.step_mode(id, window, cx),
@@ -606,6 +605,9 @@ impl Workbench {
                 crate::views::window::reveal(l, v);
             }
             l.dirty = true;
+            if let Some(v) = view {
+                self.show_abroad(v, win, cx);
+            }
             return cx.notify();
         }
         if c == ToolClick::Plan {
@@ -617,6 +619,9 @@ impl Workbench {
                     crate::views::window::reveal(l, v);
                 }
                 l.dirty = true;
+                if let Some(v) = view {
+                    self.show_abroad(v, win, cx);
+                }
                 return cx.notify();
             }
             let restored = l.ui.plan_hidden.remove(&node);
@@ -674,9 +679,11 @@ impl Workbench {
         };
         let head = (self.scene.windows.iter()).find(|w| w.id == win);
         let text = match head.and_then(|w| w.side.head.as_ref()) {
-            Some(h) => crate::derive::agent_text(&l.model, h.shown, item),
-            None => (l.node_of_item.get(&(win, item)))
-                .and_then(|id| l.model.nodes.iter().find(|n| n.id == *id))
+            Some(h) if !l.node_of_item.contains_key(&(win, item)) => {
+                crate::derive::agent_text(&l.model, h.shown, item)
+            }
+            _ => (l.node_of_item.get(&(win, item)))
+                .and_then(|id| l.model.message(*id))
                 .map(|n| n.content.text.clone()),
         };
         let Some(text) = text else {
@@ -721,7 +728,7 @@ impl Workbench {
             return;
         }
         if key == "r" {
-            self.start_perm_reply(window, cx);
+            self.start_perm_reply(Some(win), window, cx);
             return;
         }
         self.model_key(key, false, window, cx);
@@ -772,14 +779,28 @@ impl Workbench {
         });
     }
 
-    /// Open the inline deny-reason box inside the front Bash permission card (M36).
-    pub(crate) fn start_perm_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Open the inline deny-reason box inside the front Bash permission card (M36): the one in
+    /// window `on`, which was clicked. By key: in the agents window with the colour when it has
+    /// the card, else in the chat's or branch's.
+    pub(crate) fn start_perm_reply(
+        &mut self,
+        on: Option<WinId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let lit = (self.scene.windows.iter())
+            .find(|w| w.side.head.as_ref().is_some_and(|h| h.lit))
+            .map(|w| w.id);
         let Some((win, request_id, who)) = self.live_ref().and_then(|l| {
             let req = l.model.front()?;
             if req.kind != clerse_protocol::ToolKind::Command {
                 return None;
             }
-            let win = l.win_of_node.get(&req.node_id).copied()?;
+            let has = |win: &WinId| {
+                (l.request_of_item.iter()).any(|(at, r)| at.0 == *win && *r == req.request_id)
+            };
+            let win =
+                (on.or(lit.filter(has))).or_else(|| l.win_of_node.get(&req.node_id).copied())?;
             Some((
                 win,
                 req.request_id.clone(),

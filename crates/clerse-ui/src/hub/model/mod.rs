@@ -305,12 +305,14 @@ pub struct Home {
 }
 
 /// An empty list's message (menu.js `empty`): "No canvases yet", its line, and the button that
-/// starts a new canvas ("New canvas", like the sidebar's New) when there is none at all.
+/// starts a new canvas ("New canvas", like the sidebar's New) when there is none at all. Without a
+/// daemon: why, and the button that ends an old one ("Restart now").
 #[derive(Debug, Clone, PartialEq)]
 pub struct Empty {
     pub message: String,
     pub sub: Option<String>,
     pub new_canvas: Option<String>,
+    pub restart: Option<String>,
 }
 
 // ---- Waiting (docs/artifact/menu.js `makeWaiting`) -------------------------------------------------

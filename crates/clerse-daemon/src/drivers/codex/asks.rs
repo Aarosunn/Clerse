@@ -156,7 +156,7 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
         Some(None) => details.push("Codex did not say in which folder".into()),
         Some(Some(_)) | None => {}
     }
-    for (name, value) in &ask.unknown {
+    for (name, value) in ask.details.as_object().into_iter().flatten() {
         details.push(match name.as_str() {
             "environmentId" => format!("not on this computer, but in the environment {value}"),
             _ => format!("Clerse does not know this part: {name} = {value}"),
@@ -166,7 +166,7 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
     let question = kind == ToolKind::Question;
     let allow = match offer {
         // A rule would allow the next one with such a part unseen.
-        Allow::Always if ask.can_allow && !ask.unknown.is_empty() => Allow::Once,
+        Allow::Always if ask.can_allow && !ask.details.is_null() => Allow::Once,
         offer if ask.can_allow || question => offer,
         _ => Allow::No,
     };
@@ -270,7 +270,6 @@ mod tests {
     use super::super::connection::AskNumber;
     use super::*;
     use crate::drivers::rpc::event::AskedPatch;
-    use serde_json::Map;
 
     fn shown(what: AskKind, can_allow: bool) -> event::Ask {
         let ask = Ask {
@@ -278,7 +277,7 @@ mod tests {
             tool_id: Some("i".into()),
             can_allow,
             what,
-            unknown: Map::new(),
+            details: Value::Null,
         };
         present(AskId::next(), ask, None, "/p")
     }

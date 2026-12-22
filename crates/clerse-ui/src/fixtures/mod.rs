@@ -84,6 +84,9 @@ pub const DEV: &[&str] = &[
     // C10: two derived chats, before and after dropping the top chat onto the bottom one.
     "canvas-push",
     "canvas-push-after",
+    // P3b: two chats; the Views window of the second holds a card of a branch of the first and one
+    // of a closed chat.
+    "canvas-card-abroad",
     // C16: canvas-1 with its chat's btw history open, one row expanded.
     "canvas-btw",
     // C23u: canvas-1 with a chat per permission mode (the head pills).
@@ -131,8 +134,6 @@ pub const DEV: &[&str] = &[
     // C19u: canvas-1 whose chats show the description row: the main chat's empty and being
     // written (main.rs opens its field), one chat has the owner's text, one Claude's.
     "canvas-description",
-    // C24b: canvas-1's chat with three subagents (running, done, failed), the running one's tab open.
-    "canvas-agents",
     // M20: canvas-1's chat with a branch shown in place that has no message yet.
     "canvas-attempts",
     // M20: the same branch with a message, and a branch of its own there: two counters.
@@ -140,8 +141,6 @@ pub const DEV: &[&str] = &[
     // L3b: hidden reply (M25), edited reply (M26), denied-with-reply + question answer (M37/M38),
     // and permission card with the inline reason box open (M36).
     "canvas-l3b",
-    // C24c: the same, with the chat in full screen: the panel drops over it, nothing moves.
-    "canvas-agents-full",
     // M67: canvas-1 with a three-line draft in the composer (main.rs types it): the box grows.
     "canvas-draft",
     // P7a: canvas-1 with a file and pictures attached (main.rs attaches them).
@@ -151,7 +150,7 @@ pub const DEV: &[&str] = &[
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 44] = [
+pub const MENU: [&str; 46] = [
     "menu-1",
     "misc-7",
     // The live Hub's sidebar (H2b): `menu::hub`.
@@ -166,6 +165,8 @@ pub const MENU: [&str; 44] = [
     "hub-list-collection",
     "hub-list-archive",
     "hub-list-empty",
+    "hub-list-no-daemon",
+    "hub-list-old-daemon",
     "hub-list-filter",
     "hub-list-filter-open",
     "hub-list-narrow",
@@ -240,7 +241,7 @@ pub fn views_rows() -> Vec<crate::viewer::CollectionRow> {
         view,
         name: name.into(),
         state,
-        window: None,
+        place: None,
         asleep: false,
     })
     .collect()
@@ -362,7 +363,6 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-draft" => canvas_1(),
         "canvas-chips" => canvas_1(),
         "canvas-description" => canvas_description(),
-        "canvas-agents" | "canvas-agents-full" => canvas_agents(),
         "canvas-attempts" => canvas_attempts(false),
         "canvas-docked" => canvas_attempts(true),
         "canvas-l3b" => canvas_l3b(),
@@ -376,6 +376,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-branches" => canvas_branches(),
         "canvas-views-window" => views::views_window(views::Look::Three),
         "canvas-views-two" => views::views_window(views::Look::Two),
+        "canvas-card-abroad" => canvas_card_abroad(),
         "canvas-views-stack" => views::views_window(views::Look::Stack),
         "canvas-views-lit" => views::views_window(views::Look::Lit),
         "canvas-views-loose" => views::views_window(views::Look::Loose),
@@ -397,81 +398,6 @@ pub fn load(name: &str) -> Option<Scene> {
     };
     name_branches(&mut scene.windows);
     Some(scene)
-}
-
-/// `canvas-1` with three subagents on its selected chat, made the way the live app makes them
-/// (`chat::agents::Book`): a done, a failed and a running one (oldest first), the running one's tab open.
-fn canvas_agents() -> Scene {
-    use crate::chat::agents::{AgentHit, Book};
-    use clerse_protocol::{Agent, AgentStatus, PlanTask, TaskStatus};
-    let now = 1_000_000;
-    let task = |subject: &str, status| PlanTask {
-        id: subject.into(),
-        subject: subject.into(),
-        description: String::new(),
-        active_form: None,
-        status,
-    };
-    let agent = |id: &str, label: &str, status, calls, started_ago: i64| Agent {
-        id: id.as_bytes()[0].into(),
-        project_id: 1,
-        chat_id: 1,
-        parent_node_id: 2,
-        tool_call_id: id.into(),
-        child_node_id: None,
-        description: label.into(),
-        agent_type: None,
-        model: Some("claude-sonnet-5-5".into()),
-        status,
-        stuck: None,
-        tool_call_count: calls,
-        recent_tools: vec![],
-        steps: vec![],
-        started_at: now - started_ago,
-        ended_at: (status != AgentStatus::Running).then_some(now - started_ago + 40_000),
-    };
-    let mut done = agent(
-        "a",
-        "Survey permission call sites",
-        AgentStatus::Done,
-        11,
-        90_000,
-    );
-    done.steps = ["List call sites", "Group by tool", "Write summary"]
-        .map(|t| task(t, TaskStatus::Completed))
-        .to_vec();
-    let mut running = agent("b", "Draft timeout tests", AgentStatus::Running, 4, 12_000);
-    running.recent_tools = vec![
-        "Edit crates/clerse-daemon/src/permissions.rs".into(),
-        "Grep \"timeout\" in crates/clerse-daemon".into(),
-        "Read docs/spec/PROTOCOL.md".into(),
-    ];
-    running.steps = vec![
-        task("Read existing tests", TaskStatus::Completed),
-        task("Add a fake clock", TaskStatus::InProgress),
-        task("Write the timeout case", TaskStatus::Pending),
-        task("Run the suite", TaskStatus::Pending),
-    ];
-    let failed = agent(
-        "c",
-        "Trace the restart path",
-        AgentStatus::Failed,
-        2,
-        60_000,
-    );
-    let mut book = Book::default();
-    book.replace(1, vec![done, running, failed]);
-    book.hit(1, AgentHit::Bar);
-    book.hit(1, AgentHit::Tab(2));
-    let mut scene = canvas_1();
-    if let Some(w) = scene
-        .windows
-        .iter_mut()
-        .find(|w| Some(w.id) == scene.selected)
-    {
-        w.agents = book.strip(1, now);
-    }
-    scene
 }
 
 /// `canvas-1` with the description row on its three chats.
@@ -629,7 +555,7 @@ fn canvas_cleared() -> Scene {
     }
     m.select(Some(1));
     let ui = crate::derive::UiState {
-        new_chat_size: Some((777., 874.)),
+        new_chat_size: Some((460., 640.)),
         zoom_percent: 76,
         ..Default::default()
     };

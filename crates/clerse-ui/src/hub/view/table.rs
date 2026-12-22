@@ -122,21 +122,25 @@ pub fn ws_table(t: &WsTable, empty: Option<&Empty>, w: f32, tx: Option<&Tx>) -> 
         .flex_col()
         .child(ui::hub_head(&cols).debug_selector(|| "ws-head".into()));
     if let Some(e) = empty {
-        let button = e.new_canvas.as_ref().map(|label| {
+        let button = |label: &String, icon, id: &'static str, click| {
             let b = ui::button(label.clone(), ButtonKind::Primary)
-                .icon(Icon::Plus)
+                .icon(icon)
                 .icon_size(14.);
             let b = match tx {
-                Some(tx) => b.on_click("hub-new-canvas", tx.on(Click::New)),
+                Some(tx) => b.on_click(id, tx.on(click)),
                 None => b,
             };
             div()
-                .debug_selector(|| "hub-new-canvas".into())
+                .debug_selector(move || id.into())
                 .child(b)
                 .into_any_element()
-        });
+        };
+        let new = (e.new_canvas.as_ref())
+            .map(|label| button(label, Icon::Plus, "hub-new-canvas", Click::New));
+        let restart = (e.restart.as_ref())
+            .map(|label| button(label, Icon::RotateCw, "hub-restart", Click::RestartDaemon));
         out = out.child(
-            ui::hub_empty(&e.message, e.sub.as_deref(), button)
+            ui::hub_empty(&e.message, e.sub.as_deref(), new.or(restart))
                 .debug_selector(|| "ws-empty".into()),
         );
     }

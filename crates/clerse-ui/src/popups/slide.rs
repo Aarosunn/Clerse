@@ -9,7 +9,7 @@ use clerse_theme::tokens::{LEFT_POPUP_OVERLAP, LEFT_POPUP_W};
 use crate::app::workbench::Workbench;
 use crate::canvas::camera::Ease;
 use crate::canvas::paint::Camera;
-use crate::canvas::scene::WinId;
+use crate::canvas::scene::{Rect, WinId};
 
 /// Canvas px the canvas's left edge keeps clear of a left popup it slides into view
 /// (`panSide`: `view.x + 24`).
@@ -52,6 +52,49 @@ fn room(chat: f32, zoom: f32, canvas: f32) -> f32 {
     canvas - chat + (PAN_SLACK + LEFT_POPUP_W - LEFT_POPUP_OVERLAP) * zoom
 }
 
+/// What the camera shows of section `s` when an agents window came into it, or while a side list is
+/// open (`camSoon`), in a canvas `canvas_w` wide: the section with the list beside it. When the
+/// whole would be drawn too small to read, the window that just opened (`opened`: it and its
+/// owner), its owner and the list, as far as they stay readable; the rest is a pan away.
+fn fit_box(s: Rect, opened: Option<(Rect, Rect)>, list: Option<Rect>, canvas_w: f32) -> Rect {
+    const WHOLE_MIN: f32 = 0.5;
+    const PART_MIN: f32 = 0.4;
+    let zoom = |r: Rect| (canvas_w - 64.) / (r.w + 32.);
+    let with = |a: Rect, b: Rect| {
+        let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+        Rect {
+            x,
+            y,
+            w: (a.x + a.w).max(b.x + b.w) - x,
+            h: (a.y + a.h).max(b.y + b.h) - y,
+        }
+    };
+    match opened {
+        Some((window, owner)) if zoom(s) < WHOLE_MIN => ([Some(owner), list].into_iter().flatten())
+            .fold(window, |seen, r| {
+                Some(with(seen, r))
+                    .filter(|b| zoom(*b) >= PART_MIN)
+                    .unwrap_or(seen)
+            }),
+        _ => list.map_or(s, |l| {
+            let x = s.x.min(l.x);
+            Rect {
+                x,
+                w: s.x + s.w - x,
+                ..s
+            }
+        }),
+    }
+}
+
+/// View `cam` still shows section `s`: half of it, or of the canvas `c` when that is less. One set
+/// beside windows that are gone now would be mostly empty.
+fn still_shows(cam: Cam, s: Rect, c: Rect) -> bool {
+    let ((x, _), z) = cam;
+    let (left, w) = ((c.x - x) / z, c.w / z);
+    (s.x + s.w).min(left + w) - s.x.max(left) >= s.w.min(w) / 2.
+}
+
 pub(crate) fn cam_of(c: Camera) -> Cam {
     ((c.pan.x, c.pan.y), c.zoom)
 }
@@ -77,8 +120,100 @@ impl Workbench {
         }
         let mut to = from;
         to.pan_drawn(under, 0.);
-        self.left_slide = Some(Slide::made(self.left_slide, cam_of(from), cam_of(to)));
         self.glide_eased((to.pan.x, to.pan.y), to.zoom, CAM_ROOM.ms, Ease::Cubic);
+        if self.side_list.stands() {
+            self.hold_side_view(cam_of(from));
+        } else {
+            self.left_slide = Some(Slide::made(self.left_slide, cam_of(from), cam_of(to)));
+        }
+    }
+
+    /// Before an agents (or shells) list or window opens or goes: the view as it is now is the one
+    /// to go back to once all of them are gone, unless an earlier one is still in force
+    /// (`agKeep`).
+    pub(crate) fn keep_side_view(&mut self) {
+        if self.expanded.is_some() {
+            return;
+        }
+        let now = cam_of(self.target_camera());
+        let last = self.side_view.or(self.left_slide.take());
+        self.side_view = Some(Slide::made(last, now, now));
+    }
+
+    /// The camera made a move of its own that started at `from`: the view kept before it stays in
+    /// force (`agHold`).
+    pub(crate) fn hold_side_view(&mut self, from: Cam) {
+        let to = cam_of(self.target_camera());
+        if let Some(v) = &mut self.side_view
+            && v.back(from).is_some()
+        {
+            v.to = to;
+        }
+    }
+
+    /// An agents or shells window is open in some section.
+    fn side_window_stands(&self) -> bool {
+        self.scene.windows.iter().any(|w| w.side.head.is_some())
+    }
+
+    /// Every frame, after the popups: the last list and window of agents are gone, so the view goes
+    /// back to the one before them, if nobody moved it since and it is not beside the section
+    /// (`agBack`); else the camera fits the section as after any tile.
+    pub(crate) fn sync_side_view(&mut self) {
+        if self.side_view.is_none() || self.side_list.stands() || self.side_window_stands() {
+            return;
+        }
+        let Some(v) = self.side_view.take() else {
+            return;
+        };
+        // Another left popup took the list's place: the way back is its own now.
+        if self.left_popup_stands() {
+            self.left_slide = self.left_slide.or(Some(v));
+            return;
+        }
+        let back = v.back(cam_of(self.target_camera()));
+        let (Some(to), Some(c)) = (back, self.last_canvas) else {
+            return;
+        };
+        let shows = (self.selected_section()).is_none_or(|s| still_shows(to, s, c));
+        if shows && !self.scene.is_expanded() {
+            self.section_fit = None;
+            self.glide_eased(to.0, to.1, CAM_GO.ms, Ease::Cubic);
+        }
+    }
+
+    /// Full screen starts: with the list gone and no window of agents open, from the view before
+    /// them (`agQuiet`). Where the camera would come back to.
+    pub(crate) fn view_before_sides(&mut self) -> Cam {
+        let now = cam_of(self.target_camera());
+        if self.side_window_stands() {
+            return now;
+        }
+        let kept = self.side_view.take().and_then(|v| v.back(now));
+        kept.unwrap_or(now)
+    }
+
+    /// The box to fit for section `s` ([`fit_box`]): what stands beside and in it now.
+    pub(crate) fn box_with_sides(&mut self, s: Rect) -> Rect {
+        let opened = self.side_opened.take();
+        let rect = |id: WinId| (self.scene.windows.iter().find(|w| w.id == id)).map(|w| w.rect);
+        let opened = opened.and_then(|k| {
+            let w = (self.scene.windows.iter()).find(|w| w.side.key() == Some(k))?;
+            Some((w.rect, rect(k.owner as WinId)?))
+        });
+        let list = self.side_list_owner().and_then(|k| {
+            let r = rect(k.owner as WinId)?;
+            let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
+            let (top, h) = clerse_theme::components::left_popup_place(chat);
+            Some(Rect {
+                x: r.x + LEFT_POPUP_OVERLAP - LEFT_POPUP_W,
+                y: top,
+                w: LEFT_POPUP_W,
+                h,
+            })
+        });
+        let width = self.last_canvas.map_or(f32::INFINITY, |c| c.w);
+        fit_box(s, opened, list, width)
     }
 
     /// Every frame, after the popups: the last left popup shut, so the view goes back. Full
@@ -125,6 +260,44 @@ mod tests {
         assert_eq!(s.back(((111., 20.), 0.8)), Some(HOME), "a rounding step");
         assert_eq!(s.back(((140., 20.), 0.8)), None, "panned");
         assert_eq!(s.back(((110., 20.), 0.9)), None, "zoomed");
+    }
+
+    fn wide(x: f32, w: f32) -> Rect {
+        Rect {
+            x,
+            y: 0.,
+            w,
+            h: 900.,
+        }
+    }
+
+    #[test]
+    fn a_section_too_wide_to_read_shows_the_window_that_opened() {
+        let (chat, agents, list) = (wide(0., 860.), wide(870., 860.), wide(-296., 300.));
+        let small = wide(0., 1730.);
+        // Fits at 50 % or more: the whole section, with the list beside it.
+        let whole = fit_box(small, Some((agents, chat)), Some(list), 1600.);
+        assert_eq!((whole.x, whole.w), (-296., 2026.));
+        assert_eq!(fit_box(small, Some((agents, chat)), None, 1600.), small);
+        // Too wide: the window, its owner and the list, each while they fit at 40 %.
+        let long = wide(0., 6000.);
+        let part = fit_box(long, Some((agents, chat)), Some(list), 1600.);
+        assert_eq!((part.x, part.w), (-296., 2026.));
+        let part = fit_box(long, Some((agents, chat)), Some(list), 800.);
+        assert_eq!((part.x, part.w), (0., 1730.));
+        let part = fit_box(long, Some((agents, chat)), Some(list), 700.);
+        assert_eq!((part.x, part.w), (870., 860.));
+        // Nothing opened: a tile came or went as before.
+        assert_eq!(fit_box(long, None, None, 1600.), long);
+    }
+
+    #[test]
+    fn a_view_beside_the_section_is_not_gone_back_to() {
+        let c = wide(64., 1000.);
+        let s = wide(0., 800.);
+        assert!(still_shows(((64., 0.), 1.), s, c));
+        assert!(still_shows(((-300., 0.), 1.), s, c), "436 of 800 px");
+        assert!(!still_shows(((-400., 0.), 1.), s, c), "336 of 800 px");
     }
 
     #[test]

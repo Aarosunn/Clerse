@@ -224,7 +224,6 @@ mod tests {
             picked: false,
             linked: false,
             about: None,
-            agents: None,
             side: Default::default(),
             scale: 1.,
             branch: None,

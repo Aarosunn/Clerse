@@ -783,7 +783,10 @@ async fn an_agents_updates_and_record_leave_the_replys_tools_and_plan_alone() {
                 assert_eq!((agent.chat_id, agent.parent_node_id), (root, asst_id));
                 agent_events.push(agent);
             }
-            Event::ToolUse { name, .. } => top_tool_events.push(name),
+            Event::ToolUse { name, node_id, .. } if node_id == asst_id => {
+                top_tool_events.push(name);
+            }
+            Event::ToolUse { .. } => {} // in the agent's own chat
             Event::Result { .. } => break,
             _ => unreachable!(),
         }
@@ -821,7 +824,7 @@ async fn an_agents_updates_and_record_leave_the_replys_tools_and_plan_alone() {
     let ag = &listed[0];
     assert_eq!(ag.id, agent_events[0].id, "one record through all updates");
     assert_eq!(ag.tool_call_id, "toolu_01NrppcXuouNDqJL7sAVrEyr");
-    assert_eq!((ag.parent_node_id, ag.child_node_id), (asst_id, None));
+    assert_eq!(ag.parent_node_id, asst_id);
     assert_eq!(ag.description, "Read files and report first lines");
     assert_eq!(ag.agent_type.as_deref(), Some("general-purpose"));
     assert_eq!(ag.model.as_deref(), Some("claude-haiku-5-5"));

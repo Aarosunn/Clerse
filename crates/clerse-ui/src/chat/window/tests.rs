@@ -301,17 +301,27 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
         };
         t.apply(v, false, None)
     };
+    // It opened empty, so both messages arrived while it was open.
+    t.refresh_rows();
+    assert!(!t.rows.ids().is_empty());
+    t.settled = Some(Default::default());
     assert!(apply(&mut t, vec![]), "the change is drawn");
     let shown = |t: &ThreadWindow| match &t.win.body {
         Body::Thread { items, .. } => items.len(),
         _ => 0,
     };
     if clerse_theme::motion::disabled() {
-        assert_eq!((shown(&t), t.clear_glide), (0, 1));
+        assert_eq!((shown(&t), t.cleared.is_some()), (0, true));
         return;
     }
     assert_eq!(shown(&t), 2, "the messages stay while they fade");
-    assert_eq!(t.clear_glide, 0, "the composer waits for them");
+    let arrived = |t: &ThreadWindow| {
+        let ids = t.rows.ids().iter();
+        ids.filter(|k| !t.settled.as_ref().unwrap().contains(k))
+            .count()
+    };
+    assert_eq!(arrived(&t), 0, "no message plays its arrival again");
+    assert!(t.cleared.is_none(), "the composer waits for them");
     // A newer thread arriving meanwhile is what shows after.
     apply(&mut t, vec![Item::user(vec![])]);
     assert_eq!(shown(&t), 2);

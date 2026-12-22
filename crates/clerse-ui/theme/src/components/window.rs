@@ -289,6 +289,7 @@ pub struct WindowFrame {
     on_from: Option<(SharedString, ClickHandler)>,
     /// What stands there once that message is gone (label, tooltip text).
     cut_from: Option<(SharedString, SharedString)>,
+    label_opacity: f32,
     title_field: Option<NameField>,
     /// A row of tabs in place of the folder tab.
     tab_row: Option<TabRow>,
@@ -343,6 +344,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         on_title_dbl: None,
         on_from: None,
         cut_from: None,
+        label_opacity: 1.,
         title_field: None,
         tab_row: None,
         scroll: None,
@@ -540,6 +542,12 @@ impl WindowFrame {
         tip: impl Into<SharedString>,
     ) -> Self {
         self.cut_from = Some((label.into(), tip.into()));
+        self
+    }
+    /// How strongly [`WindowFrame::branch_point`] or [`WindowFrame::cut_from`] shows, while one
+    /// takes the other's place.
+    pub fn label_opacity(mut self, o: f32) -> Self {
+        self.label_opacity = o;
         self
     }
     /// Edit the name in the tab: `field` in place of all the tab shows, its text where the name
@@ -845,6 +853,7 @@ impl WindowFrame {
                         let sel = format!("win-from-{}", self.id.clone().unwrap_or("frame".into()));
                         div()
                             .id("win-from")
+                            .opacity(self.label_opacity)
                             .debug_selector(move || sel.clone())
                             .flex_none()
                             .h(u(18.))
@@ -871,6 +880,7 @@ impl WindowFrame {
                         mono(TYPE_TAB_META, CREAM)
                             .font_weight(WEIGHT_SEMIBOLD)
                             .id("win-cut")
+                            .opacity(self.label_opacity)
                             .debug_selector(move || sel.clone())
                             .min_w_0()
                             .h(u(18.))
@@ -1078,7 +1088,12 @@ impl RenderOnce for WindowFrame {
             let shown = [fold, arrows, close.is_some(), has_link, has_owner];
             let n = shown.iter().filter(|&&b| b && self.show_controls).count() as f32;
             let keep = look.right + n * (look.glyph + 2. * look.btn_pad + look.gap) - look.gap;
-            tab_slot(row.into_any_element(), keep.max(0.) + pill_w, true).into_any_element()
+            tab_slot(
+                row.into_any_element(),
+                keep.max(0.) + pill_w + super::tab_row::ROW_CLEAR,
+                true,
+            )
+            .into_any_element()
         } else {
             let drags = self.id.is_some() && self.on_head_down.is_some();
             // A press on the tab itself, when it has its own handler, does not reach the head.

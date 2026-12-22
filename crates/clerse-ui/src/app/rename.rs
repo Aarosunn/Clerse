@@ -66,7 +66,6 @@ mod tests {
             picked: false,
             linked: false,
             about: None,
-            agents: None,
             side: Default::default(),
             scale: 1.0,
             branch: branch.map(str::to_string),

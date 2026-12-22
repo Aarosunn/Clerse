@@ -16,6 +16,8 @@ pub struct Mark {
     pub bounds: Bounds<Pixels>,
     /// The part of `bounds` its parents' clips let show (empty: none of it).
     pub visible: Bounds<Pixels>,
+    /// How opaque it was painted, its parents' opacity included (above 0, at most 1).
+    pub opacity: f32,
 }
 
 type Listener = Box<dyn Fn(&[Mark], Size<Pixels>) + Send + Sync>;

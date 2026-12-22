@@ -3,7 +3,7 @@
 use crate::accounts::Driver;
 use crate::events::Event;
 use crate::records::{
-    AccountId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout,
+    AccountId, AgentId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout,
     CollectionId, Decision, ItemState, Node, NodeId, PermissionMode, ProjectId, TurnOptions,
     ViewId, ViewItem, ViewPlace, ViewState,
 };
@@ -415,6 +415,11 @@ pub enum Call {
     /// unknown node.
     #[serde(rename = "agent.list")]
     AgentList { node_id: NodeId },
+    /// → `Node[]`: the agent's own chat in tree preorder, deleted branches left out. Mid-turn it
+    /// has what the agent wrote so far; the node events carry the rest. `not_found` for an unknown
+    /// agent.
+    #[serde(rename = "agent.nodes")]
+    AgentNodes { agent_id: AgentId },
     /// → [`ChatDescribed`]. Runs a one-shot no-tools aside turn over `node_id`'s chat session to
     /// write a one-sentence description (at most 200 characters), stores it on the chat's root
     /// node with `described_by = agent` and emits `node_updated` when changed (ADR 0014).
