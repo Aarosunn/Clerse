@@ -77,6 +77,7 @@ impl ThreadWindow {
             context_tokens,
             agents,
             context_fill,
+            context_base,
             context,
             model,
         } = composer
@@ -106,8 +107,12 @@ impl ThreadWindow {
             agents: *agents,
             branch: branch.clone().into(),
             mode: mode.clone().into(),
-            context_filled: (context_fill.clamp(0., 1.) * 10.).round() as usize,
-            context_label: context_tokens.clone().into(),
+            context: ui::ContextMeter {
+                share: (!context_tokens.is_empty()).then_some(*context_fill),
+                inherited: *context_base,
+                warn: context.warn,
+                label: context_tokens.clone().into(),
+            },
             model: model.clone().into(),
             effort: "".into(),
             // One window has the colour.

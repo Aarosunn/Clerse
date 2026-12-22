@@ -495,6 +495,9 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         &visible_nodes,
         &branch,
         items.is_empty() && kind.look().asks_first,
+        is_branch
+            .then(|| own.first().and_then(|n| n.parent_id))
+            .flatten(),
     );
     Win {
         section: Some(layout::MAIN),
@@ -614,11 +617,17 @@ fn composer(
     nodes: &[&Node],
     branch: &str,
     asks_first: bool,
+    forked_from: Option<NodeId>,
 ) -> Composer {
     let model = ctx.model;
+    // What a branch began with: it goes on from the session as it was there.
+    let base = std::iter::successors(forked_from, |&id| {
+        model.nodes[*ctx.index.get(&id)?].parent_id
+    })
+    .find_map(|id| model.context.get(&id));
     // The daemon's snapshot at the end of the thread's last finished turn (exact total and
     // window); without one, the header-only meter from the last `result` event.
-    let snapshot = nodes.iter().rev().find_map(|n| model.context.get(&n.id));
+    let snapshot = (nodes.iter().rev().find_map(|n| model.context.get(&n.id))).or(base);
     let tokens = snapshot.map(|u| u.total_tokens).or_else(|| {
         (!nodes.is_empty())
             .then(|| ctx.ui.context_tokens.get(&(line as NodeId)).copied())
@@ -657,6 +666,7 @@ fn composer(
         .into(),
         context_tokens: tokens.map(format_tokens).unwrap_or_default(),
         context_fill: tokens.map_or(0., |t| (t as f64 / window).min(1.) as f32),
+        context_base: base.map(|u| (u.total_tokens as f64 / window).min(1.) as f32),
         context: Box::new(context),
         model: label,
         agents: agents_a_stop_ends(model, nodes),

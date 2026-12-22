@@ -212,7 +212,17 @@ pub const KEYCAP_BORDER: u32 = 0x3B3634;
 pub const SEGMENT_TRACK: u32 = 0x24201F;
 /// Segmented toggle selected segment, send button. Sampled from the canvas-1-workbench mockup at (1020,1725); not in the handoff table.
 pub const SEGMENT_SELECTED: u32 = 0x393532;
-/// Mode tag "normal" and context meter empty bars. Sampled from the canvas-1-workbench mockup at (826,1700); not in the handoff table.
+/// The context meter (`.play .crow .cctx .cmeter`): its width, height, a bar and the step from one
+/// to the next, what is always lit of what is known, the bars' colour, and the grey of what a
+/// branch began with (at least so wide).
+pub const METER_W: f32 = 46.;
+pub const METER_H: f32 = 11.;
+pub const METER_BAR: f32 = 3.;
+pub const METER_STEP: f32 = 5.2;
+pub const METER_TRACK: u32 = 0x45403D;
+pub const METER_BASE: u32 = 0x8D8A85;
+pub const METER_BASE_MIN: f32 = 2.;
+/// Mode tag "normal". Sampled from the canvas-1-workbench mockup at (826,1700); not in the handoff table.
 pub const TAG_FILL: u32 = 0x3B3634;
 /// Mode tag "I" letter on ACCENT (owner's preview `.cmode[data-mode="insert"]`).
 pub const MODE_INSERT_TEXT: u32 = 0xF7EEEA;

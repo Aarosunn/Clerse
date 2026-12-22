@@ -35,6 +35,15 @@ fn at(r: R) -> Div {
         .h(u(r.3))
 }
 
+fn meter(share: f32, inherited: Option<f32>, label: &str) -> ContextMeter {
+    ContextMeter {
+        share: Some(share),
+        inherited,
+        warn: share > 0.75,
+        label: s(label),
+    }
+}
+
 fn s(x: &str) -> SharedString {
     SharedString::from(x.to_string())
 }
@@ -217,8 +226,7 @@ fn selected_body() -> Div {
                 status: None,
                 branch: "main".into(),
                 mode: "normal".into(),
-                context_filled: 1,
-                context_label: "11.8k".into(),
+                context: meter(0.06, None, "11.8k"),
                 model: "Opus 5.5".into(),
                 effort: "High".into(),
             },

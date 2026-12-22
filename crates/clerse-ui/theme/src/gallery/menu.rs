@@ -178,9 +178,9 @@ pub(super) fn menu_page() -> impl IntoElement {
             .child(mono(TYPE_LABEL, TEXT).child("60 s")),
     )
     .child(row().child(chip("Deny and keep going").dropdown()))
-    .child(context_meter(1, "11.8k"))
-    .child(context_meter(5, "58.0k"))
-    .child(context_meter(10, "200k"))
+    .child(meter(0.06, None, "11.8k"))
+    .child(meter(0.5, Some(0.2), "100k"))
+    .child(meter(0.8, None, "160k"))
     .child(
         row()
             .gap(u(14.))

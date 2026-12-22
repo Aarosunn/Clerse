@@ -254,30 +254,59 @@ pub fn slider(fraction: f32, width: f32) -> Div {
         )
 }
 
-/// Context meter: ten 3 x 11 bars, the first `filled` bright, then the "11.8k" label in mono.
-pub fn context_meter(filled: usize, label: &str) -> Div {
-    let (w, h, gap) = (3., 11., 2.);
-    // One element, not ten: it is laid out in every frame of the chat it is in.
-    let bars = canvas(
-        |_, _, _| {},
-        move |b, _, window, _| {
-            let k = b.size.height / h;
-            for i in 0..10 {
-                let at = b.origin + point(k * (i as f32 * (w + gap)), px(0.));
-                let c = color(if i < filled { TEXT_SECONDARY } else { TAG_FILL });
-                window.paint_quad(fill(Bounds::new(at, size(k * w, k * h)), c).corner_radii(k));
-            }
-        },
-    )
-    .flex_none()
-    .w(u(10. * (w + gap) - gap))
-    .h(u(h));
-    div()
-        .flex()
-        .items_center()
-        .gap(u(8.))
-        .child(bars)
-        .child(mono(TYPE_KEYCAP, TEXT_HINT).child(SharedString::from(label.to_string())))
+/// The context meter in the text box (index.html `.cmeter`, `.cnum`): how much of the model's
+/// window the chat fills, and the number beside it.
+#[derive(IntoElement, Clone, Debug, Default)]
+pub struct ContextMeter {
+    /// The filled share, 0 to 1. `None`: not known, nothing is filled.
+    pub share: Option<f32>,
+    /// A branch: the share that was there before its first message, drawn grey.
+    pub inherited: Option<f32>,
+    /// The CLI is about to compact: amber.
+    pub warn: bool,
+    /// "11.8k"; empty while not known.
+    pub label: SharedString,
+}
+
+impl RenderOnce for ContextMeter {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let share = self.share.map(|s| s.clamp(0., 1.));
+        let to = share.unwrap_or(0.);
+        let now = motion::glide("context-meter", to, motion::CONTEXT_METER, window, cx);
+        let base = self.inherited.map(|s| s.clamp(0., 1.));
+        let ink = |plain| if self.warn { WARN_AMBER } else { plain };
+        let lit = ink(TEXT);
+        // One element, not a box per bar: it is laid out in every frame of the chat it is in.
+        let bars = canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                let k = b.size.height / METER_H;
+                let mut bar = |x: f32, w: f32, c: u32| {
+                    let at = b.origin + point(k * x, px(0.));
+                    window.paint_quad(fill(Bounds::new(at, size(k * w, b.size.height)), color(c)));
+                };
+                for i in 0..(METER_W / METER_STEP).ceil() as usize {
+                    let x = i as f32 * METER_STEP;
+                    bar(x, METER_BAR.min(METER_W - x), METER_TRACK);
+                }
+                if share.is_some() {
+                    bar(0., (now * METER_W).max(METER_BAR), lit);
+                }
+                if let Some(base) = base {
+                    bar(0., (base * METER_W).max(METER_BASE_MIN), METER_BASE);
+                }
+            },
+        )
+        .flex_none()
+        .w(u(METER_W))
+        .h(u(METER_H));
+        div()
+            .flex()
+            .items_center()
+            .gap(u(9.))
+            .child(bars)
+            .child(mono(TYPE_KEYCAP, ink(TEXT_HINT)).child(self.label))
+    }
 }
 
 /// Overlay shown over a chat window while dragging files onto it (M60, artifact `.play .cdrop`).

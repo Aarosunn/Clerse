@@ -1661,3 +1661,99 @@ fn the_context_after_a_failed_reply_falls_back_to_the_last_whole_one(cx: &mut Te
     let own = Call::ContextRefresh { node_id: failed };
     assert_eq!(calls, [own, Call::ContextUsage { node_id: whole }]);
 }
+
+/// index.html `.cmeter`, `ctxMeter`: the meter fills to the very share, glides there, and a branch
+/// shows what it began with, in grey, before its first message has an answer.
+#[gpui::test]
+fn the_context_meter_shows_the_share_and_what_a_branch_began_with(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(2300.), px(1000.)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let mut head = node(3, Some(2), Role::User);
+        head.content.branch_head = true;
+        l.model.nodes.push(head);
+        l.dirty = true;
+    });
+    let meters = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let meter = |w: &Win| match &w.body {
+                Body::Thread {
+                    composer:
+                        Composer::Full {
+                            context_tokens,
+                            context_fill,
+                            context_base,
+                            ..
+                        },
+                    ..
+                } => Some((context_tokens.clone(), *context_fill, *context_base)),
+                _ => None,
+            };
+            (t.scene.windows.iter())
+                .filter_map(meter)
+                .collect::<Vec<_>>()
+        })
+    };
+    draw(cx);
+    // The windows have come in.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    draw(cx);
+    let unknown = (String::new(), 0., None);
+    assert_eq!(meters(cx), [unknown.clone(), unknown]);
+    // The lit part, in device pixels.
+    let lit = |cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds("composer-context").unwrap();
+        let ink = gpui::Hsla::from(clerse_theme::tokens::color(clerse_theme::tokens::TEXT));
+        let of_meter = |l: &&String| l.contains(&format!("{ink:?}")) && l.contains("quad");
+        let scale = cx.update(|w, _| w.scale_factor());
+        (cx.scene().iter().filter(of_meter))
+            .filter_map(|l| {
+                let mut words = l.split([' ', 'x']).map(|v| v.parse::<f32>().ok());
+                let [x, y, w, _] = std::array::from_fn(|_| words.next().flatten());
+                let p = gpui::point(px(x? / scale + 0.1), px(y? / scale + 0.1));
+                at.contains(&p).then_some(w?)
+            })
+            .next()
+    };
+    assert_eq!(lit(cx), None, "nothing is known");
+    let usage = |total_tokens| clerse_protocol::ContextUsage {
+        node_id: 2,
+        captured_at: 0,
+        model: "m".into(),
+        total_tokens,
+        max_tokens: 1_000_000,
+        auto_compact_threshold: None,
+        categories: None,
+    };
+    let told = |cx: &mut VisualTestContext, total: u64| {
+        wb.update(cx, |t, cx| {
+            let l = t.live_mut().unwrap();
+            l.model.context.insert(2, usage(total));
+            l.dirty = true;
+            cx.notify();
+        });
+        draw(cx);
+    };
+    told(cx, 500_000);
+    let half = |base| ("500k".to_string(), 0.5, base);
+    assert_eq!(meters(cx), [half(None), half(Some(0.5))]);
+    if !clerse_theme::motion::disabled() {
+        let start = lit(cx).unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        draw(cx);
+        assert!(start < lit(cx).unwrap(), "it glides");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        draw(cx);
+    }
+    let full = lit(cx).unwrap();
+    told(cx, 250_000);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    draw(cx);
+    let quarter = lit(cx).unwrap();
+    assert!((full - 2. * quarter).abs() < 0.1, "{full} {quarter}");
+}

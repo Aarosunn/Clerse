@@ -117,10 +117,7 @@ pub struct FullComposer {
     /// Input mode ("normal", "insert", "request", "add-project"): drawn as one letter, see
     /// [`mode_tag`].
     pub mode: SharedString,
-    /// Context meter: filled bars (of 10).
-    pub context_filled: usize,
-    /// Context meter text ("11.8k").
-    pub context_label: SharedString,
+    pub context: ContextMeter,
     /// Model picker label.
     pub model: SharedString,
     /// The effort level shown dim beside the model name ("High", UX `.ceff`); empty: none.
@@ -701,12 +698,12 @@ impl RenderOnce for Composer {
             &on,
             |s| s.bg(color(hover_fill(PILL))),
         );
-        let ctx_tip = if st.context_label.is_empty() {
+        let ctx_tip = if st.context.label.is_empty() {
             "Context: how much of the model's window this chat has used".to_string()
         } else {
             format!(
                 "Context: how much of the model's window this chat has used ({} tokens)",
-                st.context_label
+                st.context.label
             )
         };
         let meter = clickable(
@@ -715,7 +712,7 @@ impl RenderOnce for Composer {
                 .p(u(3.))
                 .m(u(-3.))
                 .rounded(u(5.))
-                .child(context_meter(st.context_filled, &st.context_label)),
+                .child(st.context),
             "composer-context",
             ComposerHit::Context,
             &on,
