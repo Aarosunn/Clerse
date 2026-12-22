@@ -76,6 +76,7 @@ pub fn element(v: &ViewsWin, section: Rect, accent: bool, parts: &mut Parts) -> 
         .top(u(tab.y - section.y))
         .w(u(w))
         .h(u(h))
+        .debug_selector(|| format!("views-win-{}-{}", key.0, key.1))
         .child(div().size_full().opacity(opacity).child(el))
         .into_any_element()
 }

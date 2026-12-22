@@ -10,6 +10,7 @@ pub mod rename;
 pub mod route;
 pub mod stats;
 pub mod switcher;
+pub mod ui_map;
 pub mod ui_state;
 pub mod workbench;
 

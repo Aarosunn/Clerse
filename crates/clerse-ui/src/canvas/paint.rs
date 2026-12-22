@@ -544,7 +544,9 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                     .windows
                     .iter()
                     .any(|w| w.section == Some(s.id) && !w.clay);
+                let chat = t.chat;
                 at(rect)
+                    .debug_selector(move || crate::app::ui_map::section_mark(chat))
                     .opacity(stage)
                     .child(
                         ui::section_frame(s.label.clone(), t.state, (rect.w, rect.h))
