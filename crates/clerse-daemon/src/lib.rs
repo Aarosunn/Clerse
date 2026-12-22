@@ -58,6 +58,11 @@ pub use communication::agent_socket::{RELAY_ARG, relay as relay_agent_tools};
 pub fn find_codex() -> Option<PathBuf> {
     drivers::codex::command::found()
 }
+
+/// The `agy` on this computer, for [`Config::agy_bin`]. Only looked for, never started.
+pub fn find_agy() -> Option<PathBuf> {
+    drivers::acp::command::found()
+}
 pub use features::clear::{TRANSCRIPTS_DIR_ENV, transcripts_dir};
 
 pub struct Config {
@@ -68,6 +73,9 @@ pub struct Config {
     /// The `codex` of accounts that name none. If there is one and no account is Codex's, one is
     /// added. `None`: none was found; it is looked for again when an account needs it.
     pub codex_bin: Option<PathBuf>,
+    /// The `agy` (Antigravity) of accounts that name none. If there is one and no account is
+    /// Antigravity's, one is added. `None`: there is none, and it is not looked for again.
+    pub agy_bin: Option<PathBuf>,
     /// Root directory of Claude Code CLI session transcripts (`$CLERSE_TRANSCRIPTS_DIR`, else
     /// `<home>/.claude/projects`). Used by the 7-day `/clear` retention sweep (ADR 0015).
     pub transcripts_dir: PathBuf,
@@ -144,6 +152,8 @@ pub(crate) struct App {
     pub(crate) folder_answered: Notify,
     /// Who was asked for its limits, and when.
     pub(crate) limits_asked: features::usage::Asked,
+    /// The logins that are being asked for their models.
+    pub(crate) models_asked: features::models::Asked,
     /// The replies whose context is being asked for again.
     pub(crate) contexts_asked: Mutex<std::collections::HashSet<NodeId>>,
     /// How a CLI reaches the agent tools; `None`: no chat has them.
@@ -153,8 +163,12 @@ pub(crate) struct App {
     pub claude_bin: PathBuf,
     /// See [`Config::codex_bin`].
     pub codex_bin: Option<PathBuf>,
+    /// See [`Config::agy_bin`].
+    pub agy_bin: Option<PathBuf>,
     /// The running Codex processes, one per login.
     pub(crate) codex: drivers::codex::shared::Connections,
+    /// The running Antigravity processes, one per login.
+    pub(crate) agy: drivers::acp::shared::Connections,
     /// Root directory for the `/clear` replaced-transcript retention sweep (ADR 0015).
     pub transcripts_dir: PathBuf,
     /// The daemon's own folder: the database's.
@@ -588,12 +602,15 @@ impl App {
             folder_files: Default::default(),
             folder_answered: Notify::new(),
             limits_asked: Default::default(),
+            models_asked: Default::default(),
             contexts_asked: Default::default(),
             agent_server: None,
             agent_keys: Default::default(),
             claude_bin: PathBuf::new(),
             codex_bin: None,
+            agy_bin: None,
             codex: Default::default(),
+            agy: Default::default(),
             transcripts_dir: PathBuf::new(),
             data_dir: std::env::temp_dir(),
             tasks: Mutex::new(JoinSet::new()),
@@ -691,12 +708,15 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         folder_files: Default::default(),
         folder_answered: Notify::new(),
         limits_asked: Default::default(),
+        models_asked: Default::default(),
         contexts_asked: Default::default(),
         agent_server,
         agent_keys: Default::default(),
         claude_bin: config.claude_bin,
         codex_bin: config.codex_bin,
+        agy_bin: config.agy_bin,
         codex: Default::default(),
+        agy: Default::default(),
         transcripts_dir: config.transcripts_dir,
         data_dir,
         tasks: Mutex::new(JoinSet::new()),
@@ -706,8 +726,8 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     app.spawn(memory::give_back(app.clone()));
     app.worked.notify_one(); // what the start needed
     drivers::codex::remove_old_files(&app);
-    features::accounts::add_found_codex(&app);
-    features::accounts::tell_codex(&app);
+    features::accounts::add_found(&app);
+    features::accounts::tell_news(&app);
     use communication::{agent_socket, socket};
     let mut sockets = vec![config.socket];
     let mut accept = vec![tokio::spawn(socket::accept_loop(

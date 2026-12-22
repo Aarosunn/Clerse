@@ -35,20 +35,21 @@
 
 use crate::App;
 use crate::control::permissions::Verdict;
+use crate::data::store::ModelList;
 use crate::features::accounts::Cli;
 use crate::features::spawned::Calls;
 use crate::features::{agent_tools, folder};
 use clerse_protocol::{
-    AttachmentInput, Capabilities, Driver, EndReason, Model, PermissionMode, UsageWindow,
+    AttachmentInput, Capabilities, Driver, EndReason, PermissionMode, UsageWindow,
 };
 use event::{AskId, BackgroundLine, ContextNow, DriverEvent};
+use std::convert::Infallible;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::oneshot;
 
-#[allow(dead_code)] // Row D3 connects it to the turns.
-mod acp;
+pub(crate) mod acp;
 pub mod claude;
 pub mod codex;
 pub(crate) mod event;
@@ -65,17 +66,15 @@ pub(crate) fn capabilities(driver: Driver) -> Capabilities {
     match driver {
         Driver::Claude => claude::capabilities(),
         Driver::Codex => codex::capabilities(),
+        Driver::Antigravity => acp::capabilities(),
         Driver::Unknown => Capabilities::default(),
     }
 }
 
-/// The models a picker offers for it; empty: we know none by name (Codex says which ones each
-/// account has, `codex::shared`).
-pub(crate) fn models(driver: Driver) -> Vec<Model> {
-    match driver {
-        Driver::Claude => claude::models(),
-        Driver::Codex | Driver::Unknown => vec![],
-    }
+/// Does [`Origin::Fork`] open a copy? If not, it is the session itself that goes on, so only a turn
+/// that follows its last one may name it.
+pub(crate) fn copies_sessions(driver: Driver) -> bool {
+    driver != Driver::Antigravity
 }
 
 /// One conversation with a CLI, in a process of its own or in one it shares. It has exactly one
@@ -157,6 +156,8 @@ pub(crate) enum Question {
     Usage(oneshot::Sender<Vec<UsageWindow>>),
     /// What fills the context window now. Not about a turn that begins meanwhile.
     Context(oneshot::Sender<ContextNow>),
+    /// The account's models. Only for a session opened to be asked, as its first question.
+    Models(oneshot::Sender<ModelList>),
 }
 
 /// What came of [`Session::interrupt`].
@@ -204,7 +205,7 @@ pub(crate) enum Purpose {
 pub(crate) enum Origin {
     New,
     /// A copy of a session, up to `at` if that is known. Never the session itself: two branches
-    /// would write into one transcript (ADR 0001 #2).
+    /// would write into one transcript (ADR 0001 #2). Except where [`copies_sessions`] says no.
     Fork {
         session_id: String,
         at: Option<String>,
@@ -239,6 +240,7 @@ pub(crate) fn fits(was: &Setup, wanted: &Setup) -> bool {
     match was.cli.driver {
         Driver::Claude => claude::ClaudeSession::fits(was, wanted),
         Driver::Codex => codex::CodexSession::fits(was, wanted),
+        Driver::Antigravity => acp::AcpSession::fits(was, wanted),
         Driver::Unknown => false,
     }
 }
@@ -251,28 +253,49 @@ pub(crate) struct NotSent;
 pub(crate) enum AnySession {
     Claude(Box<claude::ClaudeSession>),
     Codex(Box<codex::CodexSession>),
+    Acp(Box<acp::AcpSession>),
     #[cfg(test)]
     Script(script::ScriptSession),
 }
 
-/// Asks a CLI started only for that, which is ended as soon as it has answered. The caller sets the
-/// time limit; dropping this ends the CLI too.
+/// Asks a CLI started only for that: [`ask_all`] with one question.
 pub(crate) async fn ask_once<T>(
     app: &Arc<App>,
     setup: &Setup,
     origin: &Origin,
     question: impl FnOnce(oneshot::Sender<T>) -> Question,
 ) -> Option<T> {
-    let (tell, mut answer) = oneshot::channel();
+    let (tell, answer) = oneshot::channel();
+    let answer = async { answer.await.ok() };
+    ask_all(app, setup, origin, [question(tell)], answer).await?
+}
+
+/// Asks a CLI started only for that `questions`, in this order. It is ended as soon as `answers`, which
+/// waits for them, is through; `None`: it did not start. The caller sets the time limit; dropping this
+/// ends the CLI too.
+pub(crate) async fn ask_all<T>(
+    app: &Arc<App>,
+    setup: &Setup,
+    origin: &Origin,
+    questions: impl IntoIterator<Item = Question>,
+    answers: impl Future<Output = T>,
+) -> Option<T> {
     let mut session = (AnySession::open(app, setup, origin).await)
         .inspect_err(|gone| eprintln!("clerse-daemon: nobody to ask: {}", gone.message))
         .ok()?;
-    session.ask(question(tell));
+    for question in questions {
+        session.ask(question);
+    }
+    // With the session go the questions it did not answer, so `answers` waits for none of them.
+    let read = async move {
+        session.ended().await;
+        drop(session);
+        std::future::pending::<Infallible>().await
+    };
     tokio::select! {
         biased;
-        said = &mut answer => said.ok(),
-        // It may have answered and ended in one go.
-        _ = session.ended() => answer.try_recv().ok(),
+        said = answers => Some(said),
+        never = read => match never {},
     }
 }
 
@@ -282,6 +305,7 @@ macro_rules! each {
         match $any {
             AnySession::Claude($s) => $call,
             AnySession::Codex($s) => $call,
+            AnySession::Acp($s) => $call,
             #[cfg(test)]
             AnySession::Script($s) => $call,
         }
@@ -301,7 +325,7 @@ impl AnySession {
                 let mut now = setup.clone();
                 // Before the look at all that counts: a change after this one is seen by either.
                 let held = folder::settings_held(app, &now.cwd);
-                if now.own_settings && !folder::still_used(app, &now.cwd) {
+                if now.own_settings && !folder::still_used(app, &now.cwd, Driver::Claude) {
                     // The user said yes and is waiting for this reply: it does not go on without them.
                     if matches!(now.purpose, Purpose::Chat { .. }) {
                         return Err(Gone {
@@ -321,6 +345,18 @@ impl AnySession {
             }
             Driver::Codex => (codex::CodexSession::open(app, setup, origin).await)
                 .map(|s| AnySession::Codex(Box::new(s))),
+            // A chat of its own may have written there since the message was let through.
+            Driver::Antigravity if !folder::still_used(app, &setup.cwd, Driver::Antigravity) => {
+                Err(Gone {
+                    reason: EndReason::CliError,
+                    message:
+                        "What Antigravity reads from this folder changed while it was starting, so \
+                              nothing was sent. Send again: you are asked about it first."
+                            .into(),
+                })
+            }
+            Driver::Antigravity => (acp::AcpSession::open(app, setup, origin).await)
+                .map(|s| AnySession::Acp(Box::new(s))),
             // `accounts::cli` gives no `Cli` for it.
             Driver::Unknown => Err(Gone {
                 reason: EndReason::SpawnFailed,
@@ -333,7 +369,7 @@ impl AnySession {
     pub(crate) fn opened_at(&self) -> i64 {
         match self {
             AnySession::Claude(s) => s.opened_at(),
-            AnySession::Codex(_) => i64::MAX,
+            AnySession::Codex(_) | AnySession::Acp(_) => i64::MAX,
             #[cfg(test)]
             AnySession::Script(_) => 0,
         }
@@ -388,6 +424,7 @@ impl AnySession {
         match self {
             AnySession::Claude(s) => s.close().await,
             AnySession::Codex(s) => s.close().await,
+            AnySession::Acp(s) => s.close().await,
             #[cfg(test)]
             AnySession::Script(s) => s.close().await,
         }

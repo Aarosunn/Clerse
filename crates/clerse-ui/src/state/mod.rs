@@ -21,6 +21,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::chat::queue::Message;
+use crate::derive::{Lack, lacks};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Placements, Surface, Token, Undo};
 
@@ -164,7 +165,11 @@ pub struct Question {
     pub header: String,
     /// `(label, description)`
     pub options: Vec<(String, String)>,
+    /// It needs no answer: the last of `options` is [`LEAVE_EMPTY`], which gives none.
+    pub optional: bool,
 }
+
+const LEAVE_EMPTY: &str = "leave it empty";
 
 pub fn questions(req: &PermissionRequest) -> Vec<Question> {
     questions_in(&req.input)
@@ -177,18 +182,19 @@ fn questions_in(input: &Value) -> Vec<Question> {
     };
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     list.iter()
-        .map(|q| Question {
-            question: text(q, "question"),
-            header: text(q, "header"),
-            options: q
-                .get("options")
-                .and_then(Value::as_array)
-                .map(|opts| {
-                    opts.iter()
-                        .map(|o| (text(o, "label"), text(o, "description")))
-                        .collect()
-                })
-                .unwrap_or_default(),
+        .map(|q| {
+            let options = q.get("options").and_then(Value::as_array);
+            let mut options: Vec<_> = (options.into_iter().flatten())
+                .map(|o| (text(o, "label"), text(o, "description")))
+                .collect();
+            let optional = q.get("optional").and_then(Value::as_bool) == Some(true);
+            options.extend(optional.then(|| (LEAVE_EMPTY.into(), String::new())));
+            Question {
+                question: text(q, "question"),
+                header: text(q, "header"),
+                options,
+                optional,
+            }
         })
         .collect()
 }
@@ -514,11 +520,11 @@ pub struct Model {
     /// The always-allowed tools (`allow_rule.list` when the Hub opens, then
     /// `allow_rules_updated`), newest first. Empty until the Hub first shows.
     pub allow_rules: Vec<AllowRule>,
-    /// Whether Claude uses each folder's own settings, by workspace: `folder.list` when the Hub
+    /// The answers about what each folder brings along for a CLI, by workspace: `folder.list` when the Hub
     /// opens, then `folder_answered`.
     pub folders: Vec<FolderAnswered>,
-    /// The folders whose question waits for the user, with the sends it holds back.
-    folder_asks: HashMap<ProjectId, folder::FolderAsk>,
+    /// The folders, each with the CLI, whose question waits for the user, with the sends it holds back.
+    folder_asks: HashMap<(ProjectId, Driver), folder::FolderAsk>,
     /// Messages that were not sent, each for the text box of the line its node is on, whichever chat
     /// is selected by now: the workbench takes them.
     pub returned: Vec<(NodeId, Message)>,
@@ -837,6 +843,32 @@ impl Model {
         let n = self.index_of(node).map(|i| &self.nodes[i]).or_else(own);
         let id = n?.account_id;
         self.accounts.iter().find(|a| a.id == id)
+    }
+
+    /// Why the chat of `node` has no `what`; `None`: it has.
+    pub fn lacks(&self, node: NodeId, what: Lack) -> Option<String> {
+        lacks(&self.accounts, self.account_of(node)?.id, what)
+    }
+
+    /// The CLI of `node`'s chat starts agents. True until the accounts are known.
+    pub fn has_agents(&self, node: NodeId) -> bool {
+        self.account_of(node).is_none_or(|a| a.capabilities.agents)
+    }
+
+    /// The model picker opened: the accounts whose CLI says its models only when asked. Antigravity's
+    /// once; Claude's change with its version, and the daemon knows whether it has to ask.
+    /// `accounts_updated` brings them.
+    pub fn ask_models(&self) -> Vec<Call> {
+        let asked = |a: &&Account| match a.driver {
+            Driver::Antigravity => a.models.is_empty(),
+            Driver::Claude => true,
+            Driver::Codex | Driver::Unknown => false,
+        };
+        let ask = |a: &Account| Call::AccountModels { account_id: a.id };
+        match self.connected {
+            true => self.accounts.iter().filter(asked).map(ask).collect(),
+            false => vec![],
+        }
     }
 
     /// Revision of `commands`: unchanged while no chat's command list changed.

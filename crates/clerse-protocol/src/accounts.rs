@@ -19,8 +19,17 @@ pub enum Driver {
     #[default]
     Claude,
     Codex,
+    /// `agy`, over the Agent Client Protocol.
+    Antigravity,
     #[serde(other)]
     Unknown,
+}
+
+impl Driver {
+    /// For fields that are left out when it is Claude, as before there were others.
+    pub(crate) fn is_claude(&self) -> bool {
+        *self == Driver::Claude
+    }
 }
 
 /// One login of one CLI. Holds no secret: the CLI signs itself in, `config_dir` is only handed to
@@ -36,14 +45,29 @@ pub struct Account {
     /// The CLI's own settings folder for this login; absent = the CLI's default folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_dir: Option<String>,
-    /// What the CLI calls its version, when it matters: for Codex, once it has been started, with
+    /// What the CLI calls its version, when it matters: not for Claude, once it has been started, with
     /// ", not tested with this Clerse" behind it if so. Only for showing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli_version: Option<String>,
     pub capabilities: Capabilities,
+    /// With this login the CLI has no Auto of its own: told to work in it, it stayed in the mode that
+    /// asks before each edit and command. False until it was asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_asks: bool,
     /// In the order a picker shows them. Empty = not known: the CLI picks its default.
     #[serde(default)]
     pub models: Vec<Model>,
+    /// Those the CLI still takes but does not offer any more: a picker leaves them out, a chat that
+    /// runs on one shows its name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub older_models: Vec<Model>,
+}
+
+impl Account {
+    /// The offered ones, then the older ones.
+    pub fn every_model(&self) -> impl Iterator<Item = &Model> {
+        self.models.iter().chain(&self.older_models)
+    }
 }
 
 /// What a CLI can do, so a client hides what it cannot. A field a side does not know reads as
@@ -72,6 +96,8 @@ pub struct Capabilities {
     pub agents: bool,
     /// Leaves commands running in the background, and we keep track of them (`shell_updated`).
     pub shells: bool,
+    /// Answers side questions (`aside.ask`) and describes chats (`chat.describe`).
+    pub asides: bool,
 }
 
 /// One model of an account.
@@ -148,16 +174,21 @@ mod tests {
                 thinking: true,
                 ..Default::default()
             },
+            auto_asks: false,
             models: vec![Model {
                 id: "opus".into(),
                 name: "Opus 5.5".into(),
                 efforts: vec!["low".into(), "max".into()],
             }],
+            older_models: vec![],
         };
         let v = wire(&account);
         assert_eq!(v["driver"], "claude");
         assert!(v.get("bin").is_none(), "{v}");
         assert!(v.get("cli_version").is_none(), "{v}");
+        assert!(v.get("auto_asks").is_none(), "{v}");
+        assert!(v.get("older_models").is_none(), "{v}");
+        assert_eq!(wire(&Driver::Antigravity), "antigravity");
         assert_eq!(serde_json::from_value::<Account>(v).unwrap(), account);
 
         let codex: Account = serde_json::from_value(json!({
@@ -168,6 +199,14 @@ mod tests {
         assert_eq!(codex.driver, Driver::Codex);
         assert_eq!(wire(&codex)["driver"], "codex");
         assert_eq!(wire(&codex)["cli_version"], "0.179.0");
+
+        let older = json!({"id": 1, "driver": "claude", "name": "Claude", "capabilities": {},
+            "models": [{"id": "haiku", "name": "Haiku 5.5"}],
+            "older_models": [{"id": "claude-haiku-4-5", "name": "Haiku 4.5"}]});
+        let older: Account = serde_json::from_value(older).unwrap();
+        let names: Vec<_> = older.every_model().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["Haiku 5.5", "Haiku 4.5"]);
+        assert_eq!(wire(&older)["older_models"][0]["id"], "claude-haiku-4-5");
 
         // A driver, a mode and a capability this build does not know.
         let newer: Account = serde_json::from_value(json!({
@@ -207,6 +246,10 @@ mod tests {
                 },
                 json!({"id": 1, "method": "account.update",
                        "params": {"account_id": 2, "name": "Work"}}),
+            ),
+            (
+                Call::AccountModels { account_id: 2 },
+                json!({"id": 1, "method": "account.models", "params": {"account_id": 2}}),
             ),
             (
                 Call::UsageLimits {},

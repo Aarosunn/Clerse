@@ -252,6 +252,9 @@ impl Workbench {
     }
 
     pub(crate) fn open_btw_on(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuses_btw(win, cx) {
+            return;
+        }
         self.open_panel(win, BtwMode::Ask, window, cx);
         if self.btw.panel.is_none() {
             return;
@@ -259,6 +262,21 @@ impl Workbench {
         if let Some(l) = self.live_mut() {
             l.model.status = "btw: answered now, not added to the chat".into();
         }
+    }
+
+    /// Whether the CLI of window `win`'s chat answers no side questions; then the status line says so.
+    fn refuses_btw(&mut self, win: WinId, cx: &mut Context<Self>) -> bool {
+        let Some(l) = self.live_mut() else {
+            return false;
+        };
+        let node = pick_node(&l.model.nodes, &l.win_of_node, l.model.selected, win);
+        let why = node.and_then(|n| l.model.lacks(n, crate::derive::Lack::Asides));
+        let refuses = why.is_some();
+        if let Some(why) = why {
+            l.model.notice(why);
+            cx.notify();
+        }
+        refuses
     }
 
     /// `C.openBtwHistory`, the one entry point (the left radial's clock, `ctrl-b`): the panel
@@ -331,6 +349,13 @@ impl Workbench {
 
     /// The clock in the panel's head: the box and the history list take turns.
     pub(crate) fn toggle_btw_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let to_box = matches!(self.btw_mode(), Some(BtwMode::History { .. }));
+        if to_box
+            && let Some(win) = self.btw.panel.as_ref().map(|p| p.win)
+            && self.refuses_btw(win, cx)
+        {
+            return;
+        }
         let Some(l) = self.live_mut() else {
             return;
         };

@@ -747,9 +747,18 @@ mod tests {
         assert_eq!(says().len(), 1, "no such file");
         std::fs::write(path.join(".mcp.json"), "{}").unwrap();
         assert!(says()[1].contains("you are asked about them before"));
-        let seen = folder::get(&app, project).unwrap().seen;
+        let seen = folder::get(&app, project, clerse_protocol::Driver::Claude)
+            .unwrap()
+            .seen;
         let yes = clerse_protocol::FolderChoice::Yes;
-        folder::answer(&app, project, yes, Some(&seen)).unwrap();
+        folder::answer(
+            &app,
+            project,
+            clerse_protocol::Driver::Claude,
+            yes,
+            Some(&seen),
+        )
+        .unwrap();
         assert_eq!(says().len(), 1);
         std::fs::write(path.join(".mcp.json"), r#"{"mcpServers": {}}"#).unwrap();
         let now = says();

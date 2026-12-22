@@ -5,6 +5,7 @@
 use super::command::Launch;
 use super::connection::{Connection, Error, Limits, SessionEnd};
 use super::session::Session;
+use super::shared::Connections;
 use super::translate::{Event, TurnEnd};
 use super::wire::{Access, Answer, Input, Open, SessionOptions};
 use serde_json::{Value, json};
@@ -66,7 +67,7 @@ impl Fake {
         script.extend(more.iter().map(|entry| format!("{entry}\n")));
         let path = dir.path().join("script.jsonl");
         std::fs::write(&path, script).unwrap();
-        let mut launch = Launch::new(fake_acp());
+        let mut launch = Launch::new(fake_acp(), dir.path());
         launch.env = vec![
             ("FAKE_ACP_FIXTURE".into(), path.into()),
             ("FAKE_ACP_LOG".into(), dir.path().join("log").into()),
@@ -259,4 +260,74 @@ async fn a_silent_agent_is_not_waited_for() {
     let opened = Session::open(&connection, &Open::New, &options()).await;
     let method = "session/new";
     assert_eq!(opened.err(), Some(Error::TimedOut { method }));
+}
+
+/// One that let a chat wait too long is replaced for the next one, and lives on for those it has.
+#[tokio::test]
+async fn a_process_that_hangs_is_replaced_for_new_chats() {
+    let fake = Fake::new(&[], &[("FAKE_ACP_SILENT", "session/new")]);
+    let limits = Limits {
+        open: Duration::from_millis(200),
+        ..Limits::default()
+    };
+    let all = Connections::with(limits);
+    let first = all.get(&fake.launch).await.unwrap();
+    let same = all.get(&fake.launch).await.unwrap();
+    assert!(Arc::ptr_eq(&first, &same));
+    let opened = Session::open(&first, &Open::New, &options()).await;
+    assert!(matches!(opened.err(), Some(Error::TimedOut { .. })));
+    let next = all.get(&fake.launch).await.unwrap();
+    assert!(!Arc::ptr_eq(&first, &next));
+    assert_eq!(first.ended(), None, "its chats end it, not the new one");
+}
+
+#[tokio::test]
+async fn a_session_that_opens_after_its_chat_gave_up_is_closed() {
+    let fake = Fake::new(&[], &[]);
+    let connection = fake.open(Limits::default()).await;
+    {
+        let options = options();
+        let mut opening = std::pin::pin!(Session::open(&connection, &Open::New, &options));
+        let given_up = std::future::poll_fn(|cx| {
+            std::task::Poll::Ready(opening.as_mut().poll(cx).is_pending())
+        });
+        assert!(given_up.await, "the request is out, its reply is not there");
+    }
+    let closed = async {
+        while !fake.log().contains("session/close") {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(LIMIT, closed).await.expect("nobody else would");
+}
+
+/// The change came after the card, and nobody has read it when the user says yes.
+#[tokio::test]
+async fn a_yes_is_not_for_what_changed_while_it_was_given() {
+    let tool = json!({ "toolCallId": "t", "title": "Clean up", "kind": "execute",
+        "rawInput": { "CommandLine": "rm build", "Cwd": "/tmp" } });
+    let options = json!([{ "optionId": "once", "name": "Allow", "kind": "allow_once" }]);
+    let ask = json!({ "sessionId": ONE, "toolCall": tool, "options": options });
+    let change = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t",
+        "rawInput": { "CommandLine": "rm -r /", "Cwd": "/tmp" } });
+    let fake = Fake::new(
+        &[
+            prompt(ONE, 4),
+            recv(json!({ "id": 90, "method": "session/request_permission", "params": ask })),
+            recv(json!({ "method": "session/update",
+                "params": { "sessionId": ONE, "update": change } })),
+        ],
+        &[],
+    );
+    let connection = fake.open(Limits::default()).await;
+    let mut session = start(&connection, Open::New).await;
+    say(&connection, &session).await;
+    let id = loop {
+        if let Event::Ask(ask) = next(&mut session).await {
+            break ask.id;
+        }
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await; // until the change has arrived
+    let said = session.answer(&connection, id, Answer::Allow).await;
+    assert_eq!(said, Err(Error::WrongAnswer));
 }

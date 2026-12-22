@@ -57,6 +57,10 @@ impl Model {
             self.status = "not connected".into();
             return vec![];
         }
+        if let Some(why) = self.lacks(root, Lack::Asides) {
+            self.notice(why);
+            return vec![];
+        }
         if !self.describing.insert(root) {
             return vec![];
         }

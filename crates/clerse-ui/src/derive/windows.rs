@@ -205,7 +205,7 @@ fn thread_model_label(ctx: &Ctx, visible: &[&Node]) -> String {
         .or_else(|| visible.iter().rev().find_map(|n| said(n)))
         .or_else(|| ctx.said_model(account));
     let name = match (raw, own) {
-        (Some(raw), _) => model_display(&model.accounts, &raw),
+        (Some(raw), _) => model_display(&model.accounts, account, &raw),
         (None, Some(a)) if !claude => return a.name.clone(),
         (None, _) => "Model".into(),
     };
@@ -801,6 +801,9 @@ fn about(
         Some(About {
             text: (unwritten.then(|| working_on(&said)).flatten()).unwrap_or(stored),
             agent: model.agent_of(writer.unwrap_or(root).id).into(),
+            describes: model
+                .lacks(writer.unwrap_or(root).id, Lack::Asides)
+                .is_none(),
             by_agent,
             rewriting: model.rewriting(root.id),
         })
@@ -808,6 +811,7 @@ fn about(
         working_on(&said).map(|text| About {
             text,
             agent: nodes.first().map_or("", |n| model.agent_of(n.id)).into(),
+            describes: true,
             by_agent: false,
             rewriting: false,
         })

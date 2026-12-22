@@ -7,10 +7,13 @@ use std::ffi::OsString;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use super::{Kind, Place, home, roots, rules, script};
+use super::{Kind, Place, SERVERS, home, roots, rules, script};
 
 /// Entries looked at for one folder. More is said on the card, so that nothing hides behind a crowd.
 const MAX_LOOKED_AT: usize = 5000;
+/// The same for Antigravity's, which are all shown.
+const MAX_SHOWN_FILES: usize = 500;
+const TOO_MANY: &str = "holds more files than are looked at: some can run commands too";
 /// What a front matter can set that runs and allows nothing, by its letters, small. Any other key counts:
 /// the four known ones that give a right (`hooks`, `allowed-tools`, `mcpServers`, `permissionMode`), and
 /// what a later CLI adds.
@@ -57,8 +60,8 @@ pub(super) struct Shelf {
     pub places: Vec<Place>,
     /// Programs and scripts of plugins.
     pub brought: Vec<PathBuf>,
-    /// Folders that hold more than is looked at.
-    pub cut: Vec<PathBuf>,
+    /// What is there and not looked into, with why.
+    pub unseen: Vec<(PathBuf, String)>,
 }
 
 pub(super) fn shelf(folder: &Path) -> Shelf {
@@ -67,6 +70,28 @@ pub(super) fn shelf(folder: &Path) -> Shelf {
         for of in ["skills", "commands", "agents", WORKFLOWS] {
             shelf.fill(folder, &up, &up.join(".claude").join(of), of);
         }
+    }
+    shelf
+}
+
+/// What Antigravity reads for `folder`. `AGENTS.md`, `GEMINI.md`, `.agents/rules/` and `.agents/skills/` are
+/// documented; which file holds its hooks, plugins and servers is not known to us, so all of `.agents/`
+/// counts, and `.gemini/settings.json` and `.mcp.json` as a guess (ADR 0035). Nothing of the home folder:
+/// that is the user's own, and `.gemini` there holds the login.
+pub(super) fn own_shelf(folder: &Path) -> Shelf {
+    let mut shelf = Shelf::default();
+    let root = roots(folder).into_iter().next();
+    let root = root.filter(|root| home().as_ref() != Some(root));
+    for up in claude_folders(folder) {
+        // Links inside one repository are the repo's own.
+        let within = root.as_ref().filter(|root| up.starts_with(root));
+        let within = within.unwrap_or(&up);
+        let words = ["AGENTS.md", "GEMINI.md"].map(|name| (name, Kind::Words));
+        let settings = [(".gemini/settings.json", Kind::Own), (SERVERS, Kind::Own)];
+        for (name, kind) in words.into_iter().chain(settings) {
+            shelf.own(folder, within, up.join(name), kind);
+        }
+        shelf.fill_own(folder, &up, within);
     }
     shelf
 }
@@ -89,6 +114,58 @@ fn claude_folders(folder: &Path) -> Vec<PathBuf> {
 }
 
 impl Shelf {
+    /// One file of Antigravity's. A link out of the folder is named and not followed: it can lead to
+    /// anything of the user's.
+    fn own(&mut self, folder: &Path, within: &Path, path: PathBuf, kind: Kind) {
+        match path.canonicalize() {
+            Ok(real) if !real.starts_with(within) => {
+                let why = format!("is a link to {}, outside this folder", real.display());
+                self.unseen.push((path, why));
+            }
+            _ => {
+                let mut from = vec![folder.to_owned()];
+                from.extend(path.parent().map(Path::to_owned));
+                self.places.push(Place { path, kind, from });
+            }
+        }
+    }
+
+    /// All that lies in `.agents` of `up`, level by level.
+    fn fill_own(&mut self, folder: &Path, up: &Path, within: &Path) {
+        let top = up.join(".agents");
+        let mut left = MAX_SHOWN_FILES;
+        let mut seen = HashSet::new(); // a link can lead back
+        let mut next = VecDeque::from([top.clone()]);
+        while let Some(dir) = next.pop_front() {
+            let Ok(real) = dir.canonicalize() else {
+                continue;
+            };
+            if !real.starts_with(within) {
+                self.own(folder, within, dir, Kind::Own);
+                continue;
+            }
+            if !seen.insert(real) {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+            entries.sort();
+            for path in entries {
+                if left == 0 {
+                    self.unseen.push((top, TOO_MANY.into()));
+                    return;
+                }
+                left -= 1;
+                match path.is_dir() {
+                    true => next.push_back(path),
+                    false => self.own(folder, within, path, Kind::Own),
+                }
+            }
+        }
+    }
+
     /// Level by level, so that what lies deep never keeps out what lies in front.
     fn fill(&mut self, folder: &Path, up: &Path, top: &Path, of: &str) {
         let skills = of == "skills";
@@ -108,7 +185,7 @@ impl Shelf {
             entries.sort_by_key(std::fs::DirEntry::file_name);
             for entry in entries {
                 if left == 0 {
-                    self.cut.push(top.to_owned());
+                    self.unseen.push((top.to_owned(), TOO_MANY.into()));
                     return;
                 }
                 left -= 1;

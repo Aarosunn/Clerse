@@ -1142,6 +1142,7 @@ mod docked;
 mod folder;
 mod format;
 mod items;
+mod lacks;
 #[cfg(test)]
 mod moved_tests;
 mod parse_cache;
@@ -1163,6 +1164,7 @@ pub(crate) use folder::folder_card;
 pub use format::*;
 pub(crate) use items::*;
 pub use items::{CUT_TIP, branch_point};
+pub use lacks::{Lack, lacks, not_with};
 use parse_cache::{parsed, sweep_parsed};
 pub use shells::command_line;
 pub(crate) use shells::{run_time, shell_ran, shell_word};

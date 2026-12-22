@@ -13,7 +13,7 @@ use super::wire::{Answer, ChangeKind};
 use crate::control::permissions::No;
 use crate::drivers::event::{self, ALWAYS_COVERS, AskId};
 use crate::features::agent_tools;
-use clerse_protocol::{Allow, ToolKind};
+use clerse_protocol::{Allow, Driver, ToolKind};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -27,10 +27,40 @@ const EDITS: &str = "any edit outside the sandbox";
 const HIDDEN: &str =
     "Codex sent something with this that Clerse cannot show, so it can only be denied";
 
-const SECRET: &str = "asks for a secret: Clerse would store the answer; use Codex in a terminal";
 const UNCLEAR: &str = "Clerse cannot show all of this question, so it can only be declined";
-const APPROVES: &str = "a yes here runs a tool of an MCP server, and Codex does not say with what \
-input, so it can only be declined";
+
+/// Why a question can only be declined.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum NoAnswer {
+    Secret,
+    Unclear,
+    Approves,
+}
+
+impl NoAnswer {
+    /// `cli`: who asks.
+    fn says(self, cli: Driver) -> String {
+        let name = match cli {
+            Driver::Antigravity => "Antigravity",
+            _ => "Codex",
+        };
+        match self {
+            Self::Secret => format!(
+                "asks for a secret: Clerse would store the answer; use {name} in a terminal"
+            ),
+            Self::Unclear => UNCLEAR.into(),
+            Self::Approves if cli == Driver::Codex => {
+                "a yes here runs a tool of an MCP server, and Codex does not say with what input, so it \
+                 can only be declined"
+                    .into()
+            }
+            Self::Approves => format!(
+                "a yes here can count for more than this once, and {name} does not say for what, so it \
+                 can only be declined"
+            ),
+        }
+    }
+}
 
 const WHICH: &str = "Codex does not say which call of the agent tools this is about, so it can only \
 be denied";
@@ -232,17 +262,8 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
         // Codex has no such ask.
         AskKind::Tool { kind, name, input } => (Allow::No, kind, name, input, None, None),
         AskKind::Question(questions) => {
-            let why = no_answer(&questions);
-            details.extend(why.map(str::to_owned));
-            let shown: Vec<_> = (questions.iter().zip(titles(&questions)))
-                .map(|(q, title)| question(q, title))
-                .collect();
-            let shown = json!({ "questions": shown });
-            let offer = if why.is_none() {
-                Allow::Once
-            } else {
-                Allow::No
-            };
+            let (offer, shown, why) = questions_shown(&questions, Driver::Codex);
+            details.extend(why);
             let kind = ToolKind::Question;
             (offer, kind, "question".to_owned(), shown, None, None)
         }
@@ -288,21 +309,40 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
     }
 }
 
+/// The offer and the input of a card with these questions; with it, why they can only be declined, if
+/// so.
+pub(in crate::drivers) fn questions_shown(
+    questions: &[InputQuestion],
+    cli: Driver,
+) -> (Allow, Value, Option<String>) {
+    let why = no_answer(questions).map(|why| why.says(cli));
+    let shown: Vec<_> = (questions.iter().zip(titles(questions)))
+        .map(|(q, title)| question(q, title))
+        .collect();
+    let offer = match why {
+        None => Allow::Once,
+        Some(_) => Allow::No,
+    };
+    (offer, json!({ "questions": shown }), why)
+}
+
 /// Why these questions can only be declined, if so.
-fn no_answer(questions: &[InputQuestion]) -> Option<&'static str> {
+fn no_answer(questions: &[InputQuestion]) -> Option<NoAnswer> {
     let any = |f: fn(&InputQuestion) -> bool| questions.iter().any(f);
     let lasting =
         |q: &InputQuestion| (q.options.iter()).any(|o| LASTING_YES.contains(&o.label.as_str()));
     let ids: HashSet<_> = questions.iter().map(|q| &q.id).collect();
     if any(|q| q.is_secret) {
-        Some(SECRET)
+        Some(NoAnswer::Secret)
     } else if any(|q| q.id.starts_with(APPROVAL_ID)) || questions.iter().any(lasting) {
-        Some(APPROVES)
+        Some(NoAnswer::Approves)
     } else if ids.len() != questions.len()
         || questions.is_empty()
-        || any(|q| q.question.trim().is_empty() || (q.options.is_empty() && !q.is_other))
+        || any(|q| {
+            q.question.trim().is_empty() || (q.options.is_empty() && !q.is_other && !q.optional)
+        })
     {
-        Some(UNCLEAR)
+        Some(NoAnswer::Unclear)
     } else {
         None
     }
@@ -320,24 +360,37 @@ fn titles(questions: &[InputQuestion]) -> Vec<String> {
     titles
 }
 
-/// What the user picked, for Codex. `input` is the ask's input with their `answers` by question
-/// text. `None` if one has no answer, or one that was not to be chosen.
-pub(super) fn choices(questions: &[InputQuestion], input: &Value) -> Option<Answer> {
+/// What the user picked, for the CLI. `input` is the ask's input with their `answers` by question
+/// text: an option's label, or a list of labels where several can be picked. An optional one without an
+/// answer is left out. `None` if another has none, or one has an answer that was not to be chosen.
+pub(in crate::drivers) fn choices(questions: &[InputQuestion], input: &Value) -> Option<Answer> {
     if no_answer(questions).is_some() {
         return None;
     }
     let picked = questions.iter().zip(titles(questions)).map(|(q, title)| {
-        let said = input["answers"][title].as_str()?;
-        let offered = q.options.iter().any(|o| o.label == said);
-        let typed = q.is_other && !said.trim().is_empty();
-        (offered || typed).then(|| (q.id.clone(), vec![said.to_owned()]))
+        let is_option = |said: &str| q.options.iter().any(|o| o.label == said);
+        let said = match &input["answers"][title] {
+            Value::Null => vec![],
+            Value::String(said) => {
+                let typed = q.is_other && !said.trim().is_empty();
+                (typed || is_option(said)).then(|| vec![said.clone()])?
+            }
+            Value::Array(several) if q.multiple => {
+                let label = |v: &Value| v.as_str().filter(|s| is_option(s)).map(str::to_owned);
+                several.iter().map(label).collect::<Option<_>>()?
+            }
+            _ => return None,
+        };
+        (q.optional || !said.is_empty()).then(|| (q.id.clone(), said))
     });
-    picked.collect::<Option<_>>().map(Answer::Choices)
+    let mut picked = picked.collect::<Option<Vec<_>>>()?;
+    picked.retain(|(_, said)| !said.is_empty());
+    Some(Answer::Choices(picked.into_iter().collect()))
 }
 
-/// What Codex reads after a no: its answer to an ask has no place for words. `None`: the no alone
+/// What the CLI reads after a no: its answer to an ask has no place for words. `None`: the no alone
 /// says it. `by_agent`: a subagent asked, and the one that started it reads this.
-pub(super) fn words(no: No, by_agent: bool) -> Option<String> {
+pub(in crate::drivers) fn words(no: No, by_agent: bool) -> Option<String> {
     let that = match by_agent {
         true => "what one of your agents asked for",
         false => "that",
@@ -355,12 +408,16 @@ fn question(q: &InputQuestion, title: String) -> Value {
     let options: Vec<_> = options
         .map(|o| json!({ "label": o.label, "description": o.description }))
         .collect();
-    json!({
+    let mut shown = json!({
         "question": title,
         "header": q.header,
         "options": options,
         "multiSelect": q.multiple,
-    })
+    });
+    if q.optional {
+        shown["optional"] = json!(true);
+    }
+    shown
 }
 
 #[cfg(test)]
@@ -648,22 +705,37 @@ mod tests {
                 json!([q("a", json!({ "options": null, "isOther": true }))]),
                 None,
             ),
-            (json!([q("a", json!({ "isSecret": true }))]), Some(SECRET)),
+            (
+                json!([q("a", json!({ "isSecret": true }))]),
+                Some(NoAnswer::Secret),
+            ),
             // We cannot read whether it is one.
-            (json!([q("a", json!({ "isSecret": "no" }))]), Some(SECRET)),
+            (
+                json!([q("a", json!({ "isSecret": "no" }))]),
+                Some(NoAnswer::Secret),
+            ),
             (
                 json!([q("a", json!({})), q("b", json!({ "isSecret": true }))]),
-                Some(SECRET),
+                Some(NoAnswer::Secret),
             ),
-            (json!([q(approval, json!({}))]), Some(APPROVES)),
+            (json!([q(approval, json!({}))]), Some(NoAnswer::Approves)),
             (
                 json!([q("a", json!({ "options": lasting }))]),
-                Some(APPROVES),
+                Some(NoAnswer::Approves),
             ),
-            (json!([]), Some(UNCLEAR)),
-            (json!([q("a", json!({ "options": null }))]), Some(UNCLEAR)),
-            (json!([q("a", json!({ "question": " " }))]), Some(UNCLEAR)),
-            (json!([q("a", json!({})), q("a", json!({}))]), Some(UNCLEAR)),
+            (json!([]), Some(NoAnswer::Unclear)),
+            (
+                json!([q("a", json!({ "options": null }))]),
+                Some(NoAnswer::Unclear),
+            ),
+            (
+                json!([q("a", json!({ "question": " " }))]),
+                Some(NoAnswer::Unclear),
+            ),
+            (
+                json!([q("a", json!({})), q("a", json!({}))]),
+                Some(NoAnswer::Unclear),
+            ),
         ] {
             let list = asked(questions.clone());
             let ask = shown(AskKind::Question(list.clone()), false);
@@ -673,7 +745,8 @@ mod tests {
                 Allow::No
             };
             assert_eq!(ask.allow, offer, "{questions}");
-            assert_eq!(ask.details, Vec::from_iter(why), "{questions}");
+            let says = why.map(|why: NoAnswer| why.says(Driver::Codex));
+            assert_eq!(ask.details, Vec::from_iter(says), "{questions}");
             // The bridge refuses it first; this is the driver's own look.
             let input = json!({ "answers": { "Which?": "A", "Which? (2)": "B" } });
             assert_eq!(
@@ -717,6 +790,41 @@ mod tests {
             assert_eq!(say(wrong.clone()), None, "{wrong}");
         }
         assert_eq!(choices(&questions, &Value::Null), None);
+    }
+
+    /// Antigravity's forms. A label can hold the comma that would part two of them in a text.
+    #[test]
+    fn several_answers_are_a_list_and_an_optional_question_can_be_left_out() {
+        let options = json!([{ "label": "A" }, { "label": "B" }, { "label": "A, B" }]);
+        let mut questions = asked(json!([
+            { "id": "q", "question": "Which?", "multiple": true, "options": options },
+            { "id": "o", "question": "Why?", "options": options },
+        ]));
+        questions[1].optional = true;
+        let say = |answers: Value| choices(&questions, &json!({ "answers": answers }));
+        let q = |said: &[&str]| {
+            let said = said.iter().map(|s| s.to_string()).collect();
+            Some(Answer::Choices([("q".to_owned(), said)].into()))
+        };
+        assert_eq!(say(json!({ "Which?": "A, B" })), q(&["A, B"]));
+        assert_eq!(say(json!({ "Which?": ["A", "B"] })), q(&["A", "B"]));
+        let left = say(json!({ "Which?": ["A, B"], "Why?": null }));
+        assert_eq!(left, q(&["A, B"]));
+        for wrong in [
+            json!({ "Which?": "A,B" }),
+            json!({ "Which?": ["A", "C"] }),
+            json!({ "Which?": ["A", 1] }),
+            json!({ "Which?": [] }),
+            json!({ "Why?": "A" }),
+            json!({ "Which?": "A", "Why?": "C" }),
+            // It takes only one.
+            json!({ "Which?": "A", "Why?": ["A"] }),
+        ] {
+            assert_eq!(say(wrong.clone()), None, "{wrong}");
+        }
+        let shown = questions_shown(&questions, Driver::Antigravity).1;
+        assert_eq!(shown["questions"][0].get("optional"), None);
+        assert_eq!(shown["questions"][1]["optional"], true);
     }
 
     #[test]

@@ -4,7 +4,9 @@ use super::connection::{AskNumber, Connection, Error, SessionEnd, SessionEvents}
 use super::translate::{Event, Translator};
 use super::wire::{Answer, Open, Opened, SessionOptions};
 use std::collections::VecDeque;
+use std::pin::pin;
 use std::sync::Arc;
+use std::task::{Context, Poll, Waker};
 
 pub struct Session {
     messages: SessionEvents,
@@ -34,13 +36,14 @@ impl Session {
     /// Answers an ask of this chat, as [`Connection::answer`] does; `connection` is the one the
     /// chat was opened on. The only caller of that, because only the translator knows whether the
     /// user could see all that `Allow` allows: a tool call can say more, or change, after its ask.
-    /// It looks now, and the returned future sends.
+    /// It takes in all that has arrived, looks now, and the returned future sends.
     pub fn answer(
-        &self,
+        &mut self,
         connection: &Arc<Connection>,
         ask: AskNumber,
         answer: Answer,
     ) -> impl Future<Output = Result<(), Error>> + Send + use<> {
+        self.take_what_is_there();
         let may = match (&answer, self.translator.can_allow(ask)) {
             (Answer::Allow, Some(false)) => Err(Error::WrongAnswer),
             (Answer::Allow, None) => Err(Error::AskGone),
@@ -50,6 +53,14 @@ impl Session {
         async move {
             may?;
             connection.answer(&session, ask, &answer).await
+        }
+    }
+
+    /// A change of what is asked about may still wait to be read.
+    fn take_what_is_there(&mut self) {
+        let mut now = Context::from_waker(Waker::noop());
+        while let Poll::Ready(Ok(said)) = pin!(self.messages.next()).poll(&mut now) {
+            self.translator.push(said, &mut self.ready);
         }
     }
 

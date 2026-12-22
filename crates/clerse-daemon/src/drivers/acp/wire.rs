@@ -756,6 +756,7 @@ pub enum Open {
     Resume {
         session_id: String,
     },
+    #[allow(dead_code)] // Not used until a real run has shown that agy cuts where we say.
     /// A copy that ends after the turn with `message_id` (`None`: the whole session).
     Fork {
         session_id: String,
@@ -856,11 +857,13 @@ impl Agent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
     Text(String),
+    #[allow(dead_code)] // Pictures are not offered yet (ADR 0035).
     /// Base64.
     Image {
         mime: String,
         data: String,
     },
+    #[allow(dead_code)] // As the pictures.
     /// A file with its content in base64, e.g. a PDF.
     File {
         uri: String,
