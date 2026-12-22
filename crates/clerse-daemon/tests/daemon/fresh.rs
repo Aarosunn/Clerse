@@ -4,7 +4,7 @@ use crate::codex_chats::codex_bin;
 use crate::harness::{Client, Env, assistant_text_line, init_line, result_line, setting, spawns};
 use clerse_protocol::{AccountUsage, Event};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const CONTEXT_SAMPLE: &str = concat!(
@@ -222,27 +222,66 @@ async fn an_idle_chat_says_its_context_now() {
     assert_eq!(spawns(&env), 1);
 }
 
-/// Its session is resumed only for the question, if the setting allows it.
-#[tokio::test]
-async fn a_chat_without_a_process_is_asked_by_resuming_it_only_if_that_is_on() {
-    let mut env = env().await;
+/// A chat with one reply whose process is gone, the reply, and what is known of its context: a number
+/// from long ago.
+async fn left_chat(env: &mut Env) -> (Client, i64, Value) {
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
     let id = c.turn(root, "one").await;
     drop(c);
     env.restart().await;
-    says_context(&env);
     let mut c = env.client().await;
     c.call("events.subscribe", json!({"project_id": 1})).await;
+    let raw = json!({"totalTokens": 7, "maxTokens": 9, "categories": []});
+    let value = json!({"captured_at": 5, "raw": raw});
+    let old = json!({"scope": format!("node:{id}"), "key": "context_usage", "value": value});
+    c.call("settings.set", old).await;
+    let old = c.call("context.usage", json!({"node_id": id})).await;
+    assert_eq!(
+        (&old["captured_at"], &old["total_tokens"]),
+        (&json!(5), &json!(7))
+    );
+    (c, id, old)
+}
+
+/// Asks for the context of `id` until the CLI was started `n` times. Each look says `old` meanwhile.
+async fn look_until(env: &Env, c: &mut Client, id: i64, old: &Value, n: usize) {
+    let since = Instant::now();
+    while spawns(env) < n {
+        assert_eq!(
+            &c.call("context.refresh", json!({"node_id": id})).await,
+            old
+        );
+        pause(env, since, "process for the question").await;
+    }
+}
+
+/// The process that the CLI's log names as number `n`.
+fn process(env: &Env, n: usize) -> PathBuf {
+    let log = env.log();
+    let pid = log.lines().filter_map(|l| l.strip_prefix("pid ")).nth(n);
+    Path::new("/proc").join(pid.unwrap())
+}
+
+/// Its session is resumed only for the question, unless the setting says no.
+#[tokio::test]
+async fn a_chat_without_a_process_is_asked_by_resuming_it_unless_that_is_off() {
+    let mut env = env().await;
+    let (mut c, id, old) = left_chat(&mut env).await;
+    says_context(&env);
     let node = json!({"node_id": id});
-    c.call("context.refresh", node.clone()).await;
+    setting(&mut c, "context_by_resume", json!(false)).await;
+    assert_eq!(c.call("context.refresh", node.clone()).await, old);
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(spawns(&env), 1);
 
-    setting(&mut c, "context_by_resume", json!(true)).await;
-    c.call("context.refresh", node).await;
+    setting(&mut c, "context_by_resume", Value::Null).await;
+    c.call("context.refresh", node.clone()).await;
     c.wait_event(|e| matches!(e, Event::ContextUsage { node_id, .. } if *node_id == id))
         .await;
+    let now = c.call("context.refresh", node).await;
+    assert_eq!(now["total_tokens"], 19_538);
+    assert_eq!(spawns(&env), 2, "the number is new: not asked for again");
     let argv = env.argv(1);
     for flag in [
         "--resume ",
@@ -257,4 +296,57 @@ async fn a_chat_without_a_process_is_asked_by_resuming_it_only_if_that_is_on() {
         1,
         "no message"
     );
+    let since = Instant::now();
+    while process(&env, 1).exists() {
+        pause(&env, since, "end of the process").await;
+    }
+}
+
+/// Nobody has ever set it.
+#[tokio::test]
+async fn a_chat_without_a_process_is_asked_by_default() {
+    let mut env = env().await;
+    let (mut c, id, old) = left_chat(&mut env).await;
+    says_context(&env);
+    look_until(&env, &mut c, id, &old, 2).await;
+    c.wait_event(|e| matches!(e, Event::ContextUsage { node_id, .. } if *node_id == id))
+        .await;
+}
+
+#[tokio::test]
+async fn a_failed_resume_leaves_the_old_number_with_its_age() {
+    let mut env = env().await;
+    let (mut c, id, old) = left_chat(&mut env).await;
+    // The CLI answers with an error, then dies of the question. A third start: the second is over.
+    look_until(&env, &mut c, id, &old, 2).await;
+    says(&env, "context.json", "{");
+    look_until(&env, &mut c, id, &old, 4).await;
+    let now = c.call("context.usage", json!({"node_id": id})).await;
+    assert_eq!(now, old);
+}
+
+/// While the CLI thinks about the question, the chat goes on beside it, and so does what idles.
+#[tokio::test]
+async fn a_slow_resume_holds_no_message_and_takes_no_place() {
+    let mut env = env().await;
+    let (mut c, id, old) = left_chat(&mut env).await;
+    setting(&mut c, "max_concurrent_turns", json!(1)).await;
+    setting(&mut c, "max_live_processes", json!(1)).await;
+    let other = c.new_chat(1).await;
+    let other = c.turn(other, "beside it").await;
+    // Whoever reads this waits for somebody to write it.
+    let pipe = env.dir.path().join("context.json");
+    let pipe = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+    // SAFETY: a C string that lives through the call.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    look_until(&env, &mut c, id, &old, 3).await;
+    let question = process(&env, 2);
+
+    c.turn(other, "goes on").await;
+    assert_eq!(spawns(&env), 3, "the idle process was not sent away for it");
+    c.turn(id, "goes on too").await;
+    assert_eq!(spawns(&env), 4);
+    assert!(question.exists(), "nobody waited for it");
+    let now = c.call("context.usage", json!({"node_id": id})).await;
+    assert_eq!(now, old);
 }

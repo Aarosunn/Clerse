@@ -165,6 +165,46 @@ async fn a_side_question_never_asks_and_runs_as_no() {
     }
 }
 
+/// Somebody looks at the context of a chat without a process: its session is resumed for that
+/// (ADR 0033), which is a start in the folder like any other.
+#[tokio::test]
+async fn a_look_at_the_context_uses_the_folders_settings_only_after_a_yes() {
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "go").await;
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    add_hook(&env.proj());
+    let changed = r#"{"hooks": {}, "model": "x"}"#;
+    for (claude, left_out) in [
+        ("", true),
+        ("yes", false),
+        ("changed since", true),
+        ("no", true),
+    ] {
+        match claude {
+            "" => {}
+            "changed since" => {
+                std::fs::write(env.proj().join(".claude/settings.json"), changed).unwrap()
+            }
+            claude => drop(say(&mut c, pid, claude).await),
+        }
+        // A question from before the answer may still run: the second one from now is after it.
+        let before = processes(&env).len();
+        let since = std::time::Instant::now();
+        while processes(&env).len() < before + 2 {
+            c.call("context.refresh", json!({"node_id": reply})).await;
+            assert!(since.elapsed().as_secs() < 8, "{}", env.log());
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let argv = &processes(&env)[before + 1];
+        assert!(argv.contains("--resume ") && argv.contains("--no-session-persistence"));
+        assert_eq!(argv.contains(NO_FLAGS), left_out, "{claude:?}: {argv}");
+    }
+}
+
 /// A yes is for the content that was shown: of the settings, and of the script they name.
 #[tokio::test]
 async fn a_change_after_the_yes_is_asked_about_and_the_file_is_named() {

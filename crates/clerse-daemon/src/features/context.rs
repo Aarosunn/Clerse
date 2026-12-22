@@ -28,9 +28,9 @@ use tokio::time::timeout;
 
 /// A snapshot younger than this is not asked for again.
 const FRESH_MS: i64 = 30_000;
-/// `global/context_by_resume` (true or absent): ask about a chat without a process in a new one that
-/// resumes its session. Off until it is known that this costs nothing and leaves the session as it
-/// is (ADR 0033).
+/// `global/context_by_resume` (false or absent): `false` asks nothing about a chat without a process.
+/// Else a new one resumes its session only for the question. Seen with the real CLI (2.1.355): no
+/// cost, the transcript as it was, no new file, an answer after 0.4 s (ADR 0033).
 const BY_RESUME: &str = "context_by_resume";
 /// Largest raw answer stored per node; above it only the totals and category rows are kept.
 const MAX_STORED_BYTES: usize = 256 * 1024;
@@ -208,7 +208,7 @@ async fn ask(app: &Arc<App>, node: &Node) -> Option<ContextNow> {
         return timeout(IDLE_LIMIT, answer).await.ok()?.ok();
     }
     let by_resume = app.store.get_setting("global", BY_RESUME).ok().flatten();
-    if by_resume != Some(Value::Bool(true)) {
+    if by_resume == Some(Value::Bool(false)) {
         return None;
     }
     let (setup, origin) = resumed(app, node)
