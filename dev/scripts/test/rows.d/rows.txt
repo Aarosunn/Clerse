@@ -7,7 +7,7 @@ P6	An image or file View can be created empty and filled later (`view.update` se
 P7	A reply carries a `hidden` flag, set and cleared by a new call; history sent to Claude is unchanged.
 P8	A reply carries an owner display edit (text); the original stays and is what Claude has.
 P9	A branch can be stored as docked (shown only on its message's version switcher) or as its own tile; the flag persists and undoes.
-P10	A retried or edited attempt can be promoted to its own branch without copying its turns.
+P10	A retry replaces the turn and what follows; a restore brings the old turn back, and then the new one.
 P11	Editing your message as "new version" with empty text keeps the current one and adds an attempt at the same parent.
 P12	A branch is auto-named from its first message (32 chars or fewer); a chat title is its first message (80 or fewer), later a short auto title (46 or fewer); a user rename always wins.
 P13	Chat description (200 chars or fewer) is written only by the owner unless asked; a branch takes one from its first message.

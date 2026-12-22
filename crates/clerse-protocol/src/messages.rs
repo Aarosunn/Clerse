@@ -546,7 +546,7 @@ pub enum ErrorCode {
     Internal,
     /// The Inbox stays first: it cannot be deleted or moved, and nothing moves before it.
     InboxLocked,
-    /// Another collection already has exactly that name.
+    /// Another collection already has that name, or another account that folder.
     AlreadyExists,
     /// A code this build does not know (a newer daemon): a failure; show `message`.
     #[serde(other)]
