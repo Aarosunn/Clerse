@@ -195,8 +195,9 @@ impl Thread {
                     out.push_back(Event::Retrying(failure(error)));
                 }
             }
-            // The connection knows which ask it was, and sends `Message::AskGone`.
-            ThreadEvent::RequestResolved(_) => {}
+            // The connection knows which ask it was, and sends `Message::AskGone`; it also reads the
+            // settings.
+            ThreadEvent::RequestResolved(_) | ThreadEvent::Settings(_) => {}
             ThreadEvent::Warning(message) => out.push_back(Event::Warning(message)),
             ThreadEvent::ModelRerouted { to } => out.push_back(Event::Model(to)),
         }

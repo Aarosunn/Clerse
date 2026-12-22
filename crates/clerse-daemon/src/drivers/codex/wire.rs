@@ -113,6 +113,8 @@ pub enum ThreadEvent {
     ModelRerouted {
         to: String,
     },
+    /// The thread's settings from now on, as Codex wrote them.
+    Settings(Value),
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -170,7 +172,7 @@ struct DeltaParams {
     delta: Delta,
 }
 
-fn notification(method: &str, params: Value) -> Option<Incoming> {
+fn notification(method: &str, mut params: Value) -> Option<Incoming> {
     let delta: Option<fn(Delta) -> ThreadEvent> = match method {
         "item/agentMessage/delta" => Some(ThreadEvent::TextDelta),
         "item/reasoning/summaryTextDelta" => Some(ThreadEvent::ThinkingSummary),
@@ -188,6 +190,11 @@ fn notification(method: &str, params: Value) -> Option<Incoming> {
     if method == "account/rateLimits/updated" {
         let limits = params.get("rateLimits")?;
         return Some(Incoming::RateLimits(RateLimits::deserialize(limits).ok()?));
+    }
+    if method == "thread/settings/updated" {
+        let thread_id = params.get("threadId")?.as_str()?.to_owned();
+        let event = ThreadEvent::Settings(params.get_mut("threadSettings")?.take());
+        return Some(Incoming::Event { thread_id, event });
     }
     // Named before the params are read, so that messages we skip cost nothing more.
     let event: fn(Params) -> Option<ThreadEvent> = match method {
@@ -743,12 +750,18 @@ impl Access {
         }
     }
 
-    /// The name of the same sandbox in a `SandboxPolicy` object.
-    fn policy(self) -> &'static str {
+    /// The same sandbox as a `SandboxPolicy` object, with all that could make it wider.
+    fn policy(self) -> Value {
         match self {
-            Self::Auto => "workspaceWrite",
-            Self::Bypass => "dangerFullAccess",
-            Self::Aside => "readOnly",
+            Self::Auto => json!({
+                "type": "workspaceWrite",
+                "writableRoots": [],
+                "networkAccess": false,
+                "excludeTmpdirEnvVar": false,
+                "excludeSlashTmp": false,
+            }),
+            Self::Bypass => json!({ "type": "dangerFullAccess" }),
+            Self::Aside => json!({ "type": "readOnly", "networkAccess": false }),
         }
     }
 
@@ -761,27 +774,106 @@ impl Access {
 
     /// The access a thread reports, so that a chat shows the real one. The user's Codex config
     /// can make a sandbox of the same type wider; that is not the access we name.
-    fn of(opened: &Value) -> Option<Self> {
-        (Self::ALL.into_iter()).find(|a| {
-            opened["sandbox"]["type"] == a.policy()
-                && (*a == Self::Bypass || !Self::widened(opened))
-                && opened["approvalPolicy"] == a.approval()
-                && opened["approvalsReviewer"] == REVIEWER
-        })
+    fn of(now: &Rights) -> Option<Self> {
+        (Self::ALL.into_iter()).find(|a| a.differs(now).is_empty())
     }
 
-    /// Does the sandbox reach the network, or write outside the thread's folder?
-    fn widened(opened: &Value) -> bool {
-        let only_cwd = |roots: &Value| match roots {
-            Value::Null => true,
-            Value::Array(roots) => roots.iter().all(|r| *r == opened["cwd"]),
-            _ => false,
-        };
-        let sandbox = &opened["sandbox"];
-        let offline = matches!(sandbox["networkAccess"], Value::Null | Value::Bool(false));
-        !(offline
-            && only_cwd(&sandbox["writableRoots"])
-            && only_cwd(&opened["runtimeWorkspaceRoots"]))
+    /// What a thread may do more, or else, than this access, in words. Empty: nothing.
+    pub(super) fn differs(self, now: &Rights) -> Vec<String> {
+        let mut differs = Vec::new();
+        let sandbox = &now.sandbox["type"];
+        if *sandbox != self.policy()["type"] {
+            differs.push(format!("its sandbox is {sandbox}"));
+        }
+        if self != Self::Bypass {
+            let network = &now.sandbox["networkAccess"];
+            if !matches!(network, Value::Null | Value::Bool(false)) {
+                differs.push("the network is open".into());
+            }
+            match now.other_folders() {
+                Some(folders) => {
+                    differs.extend(folders.iter().map(|f| format!("it also works in {f}")));
+                }
+                None => differs.push("it does not say which folders it works in".into()),
+            }
+        }
+        if *now.approval != self.approval() {
+            differs.push(format!("it asks by the rule {}", now.approval));
+        }
+        if *now.reviewer != REVIEWER {
+            differs.push("the user does not decide its asks".into());
+        }
+        // Codex's own profiles (":workspace") are the sandbox above; one of the user's can hold
+        // rules that it does not show.
+        let own = |id: &str| id.starts_with(':') && now.profile["extends"].is_null();
+        if !now.profile.is_null() && !now.profile["id"].as_str().is_some_and(own) {
+            let id = &now.profile["id"];
+            differs.push(format!("the permission profile {id} applies"));
+        }
+        differs
+    }
+}
+
+/// What a thread says about its rights.
+pub(super) struct Rights<'a> {
+    sandbox: &'a Value,
+    approval: &'a Value,
+    reviewer: &'a Value,
+    profile: &'a Value,
+    cwd: &'a Value,
+    /// Besides the sandbox's own `writableRoots`. `None`: in a shape we do not know.
+    folders: Option<Vec<&'a Value>>,
+}
+
+impl<'a> Rights<'a> {
+    /// In the reply that opened the thread.
+    pub(super) fn opened(reply: &'a Value) -> Self {
+        Self {
+            sandbox: &reply["sandbox"],
+            approval: &reply["approvalPolicy"],
+            reviewer: &reply["approvalsReviewer"],
+            profile: &reply["activePermissionProfile"],
+            cwd: &reply["cwd"],
+            folders: list(&reply["runtimeWorkspaceRoots"]),
+        }
+    }
+
+    /// In `thread/settings/updated`.
+    pub(super) fn settings(settings: &'a Value) -> Self {
+        let environments = settings["environments"].as_array();
+        let folders = environments.and_then(|all| {
+            let mut folders = Vec::new();
+            for environment in all {
+                folders.push(&environment["cwd"]);
+                folders.extend(list(&environment["runtimeWorkspaceRoots"])?);
+            }
+            Some(folders)
+        });
+        Self {
+            sandbox: &settings["sandboxPolicy"],
+            approval: &settings["approvalPolicy"],
+            reviewer: &settings["approvalsReviewer"],
+            profile: &settings["activePermissionProfile"],
+            cwd: &settings["cwd"],
+            folders,
+        }
+    }
+
+    /// The folders beside the thread's own. `None`: we cannot tell.
+    fn other_folders(&self) -> Option<Vec<&'a Value>> {
+        let mut folders = list(&self.sandbox["writableRoots"])?;
+        folders.extend(self.folders.iter().flatten());
+        folders.retain(|folder| *folder != self.cwd);
+        self.folders.is_some().then_some(folders)
+    }
+}
+
+/// `null` is an empty list; anything else that is no list is `None`.
+fn list(value: &Value) -> Option<Vec<&Value>> {
+    match value {
+        Value::Null => Some(Vec::new()),
+        Value::Array(entries) => Some(entries.iter().collect()),
+        _ => None,
     }
 }
 
@@ -803,7 +895,10 @@ pub struct ThreadOptions {
 /// Which conversation to open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Open {
-    New,
+    New {
+        /// Not saved by Codex.
+        ephemeral: bool,
+    },
     Resume {
         thread_id: String,
     },
@@ -817,14 +912,26 @@ pub enum Open {
 }
 
 impl Open {
+    /// The request that opens the thread. A new one is always opened read-only: with more,
+    /// `thread/start` marks the folder as trusted in the user's own Codex config, and the folder's
+    /// Codex settings (network, folders, tool servers) apply at once. [`Self::widen`] comes next.
     pub(super) fn request(&self, options: &ThreadOptions) -> (&'static str, Value) {
         let mut config = options.config.clone();
+        // Else the user's config, or a trusted folder's, can make any sandbox wider, also one that
+        // a later request names in full (recorded).
+        config.insert(
+            "sandbox_workspace_write".into(),
+            json!({ "network_access": false, "writable_roots": [] }),
+        );
         if let Some(effort) = &options.effort {
             config.insert("model_reasoning_effort".into(), json!(effort));
         }
         let mut params = json!({
             "cwd": path_text(&options.cwd),
-            "sandbox": options.access.sandbox(),
+            "sandbox": match self {
+                Self::New { .. } => Access::Aside.sandbox(),
+                Self::Resume { .. } | Self::Fork { .. } => options.access.sandbox(),
+            },
             "approvalPolicy": options.access.approval(),
             "approvalsReviewer": REVIEWER,
             "config": config,
@@ -833,7 +940,10 @@ impl Open {
             params["model"] = json!(model);
         }
         let method = match self {
-            Self::New => "thread/start",
+            Self::New { ephemeral } => {
+                params["ephemeral"] = json!(ephemeral);
+                "thread/start"
+            }
             Self::Resume { thread_id } => {
                 params["threadId"] = json!(thread_id);
                 "thread/resume"
@@ -851,11 +961,19 @@ impl Open {
                 "thread/fork"
             }
         };
-        if *self != Self::New {
+        if !matches!(self, Self::New { .. }) {
             // Our database has the history; an ephemeral fork even refuses to send it.
             params["excludeTurns"] = json!(true);
         }
         (method, params)
+    }
+}
+
+impl Open {
+    /// The request that gives a new thread the access it is for, once it is open. `None`: it has it.
+    pub(super) fn widen(&self, access: Access, thread_id: &str) -> Option<Value> {
+        let needed = matches!(self, Self::New { .. }) && access != Access::Aside;
+        needed.then(|| json!({ "threadId": thread_id, "sandboxPolicy": access.policy() }))
     }
 }
 
@@ -876,7 +994,7 @@ impl Opened {
             thread_id: text(&result["thread"]["id"])?,
             model: text(&result["model"]),
             effort: text(&result["reasoningEffort"]),
-            access: Access::of(result),
+            access: Access::of(&Rights::opened(result)),
         })
     }
 }
@@ -918,7 +1036,7 @@ impl TurnStart {
             params["effort"] = json!(effort);
         }
         if let Some(access) = self.access {
-            params["sandboxPolicy"] = json!({ "type": access.policy() });
+            params["sandboxPolicy"] = access.policy();
             params["approvalPolicy"] = json!(access.approval());
             params["approvalsReviewer"] = json!(REVIEWER);
         }

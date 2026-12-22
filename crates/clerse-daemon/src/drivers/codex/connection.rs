@@ -9,6 +9,10 @@
 //! the thread, the turn is over, we cannot read it or do not serve the method) is answered with an
 //! error, which we expect Codex to take as a refusal.
 //!
+//! A turn that nobody follows is stopped here: its chat closed, or the turn of its parent is over.
+//! Then Codex may unload the thread. A thread that opens with other rights than asked for is given
+//! up before anything is sent to it.
+//!
 //! Codex stops a turn, not its commands. The reader keeps the commands of each running turn, and
 //! ends them when it sees that the turn was interrupted: nobody has to read events for that. The
 //! chat is told which ones may run on ([`Message::StillRunning`]).
@@ -16,8 +20,9 @@
 use super::command::Launch;
 use super::translate::{DEFAULT_LIMIT, LimitWindow, limit_windows};
 use super::wire::{
-    Answer, Incoming, Input, Item, Model, Open, Opened, RateLimits, RequestId, ServerRequest,
-    Status, ThreadEvent, ThreadOptions, Turn, TurnStart, parse_line, parse_unread, same_turn,
+    Answer, Incoming, Input, Item, Model, Open, Opened, RateLimits, RequestId, Rights,
+    ServerRequest, Status, ThreadEvent, ThreadOptions, Turn, TurnStart, parse_line, parse_unread,
+    same_turn,
 };
 use crate::drivers::rpc::inbox::{Inbox, Slot, inbox};
 use crate::drivers::rpc::link::{Link, Peer, Running, start};
@@ -26,7 +31,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tokio::sync::watch;
+use tokio::runtime::Handle;
+use tokio::sync::{oneshot, watch};
+use tokio::time::timeout;
 
 pub use crate::drivers::rpc::AskNumber;
 pub use crate::drivers::rpc::inbox::End as ThreadEnd;
@@ -94,6 +101,12 @@ struct State {
     turns: HashMap<String, RunningTurn>,
     /// Commands (thread, item) of stopped turns that did not report their end yet.
     stopping: HashSet<(String, String)>,
+    /// Threads whose turn we asked for and that did not start yet.
+    starting: HashSet<String>,
+    /// Threads whose chat gave them up. What still starts in them is stopped.
+    left: HashSet<String>,
+    /// Who waits for the new settings of a thread.
+    settings: HashMap<String, oneshot::Sender<Value>>,
     limits: BTreeMap<String, RateLimits>,
 }
 
@@ -168,6 +181,43 @@ impl State {
         Vec::new()
     }
 
+    /// The turns (thread, turn) that run in an opened thread and its subagents, to be stopped.
+    fn stop_all(&mut self, root: &str) -> Vec<(String, String)> {
+        let threads: Vec<_> = (self.turns.keys())
+            .filter(|thread| self.root(thread) == root)
+            .cloned()
+            .collect();
+        (threads.iter())
+            .filter_map(|thread| self.stop(thread))
+            .collect()
+    }
+
+    /// The turn that runs in `thread`, to be stopped. `None`: there is none, or it was stopped
+    /// before, or its start is still to come.
+    fn stop(&mut self, thread: &str) -> Option<(String, String)> {
+        let turn = self.turns.get_mut(thread)?;
+        if turn.stopped || turn.id.is_empty() {
+            return None;
+        }
+        turn.stopped = true;
+        Some((thread.to_owned(), turn.id.clone()))
+    }
+
+    /// Does nobody follow a turn that starts now in `thread`? Its chat gave it up, or it is a
+    /// subagent whose parent has no turn any more.
+    fn unfollowed(&self, thread: &str, root: &str) -> bool {
+        self.left.contains(root) || (thread != root && !self.turns.contains_key(root))
+    }
+
+    /// May Codex unload this thread? While something of it runs we still need its messages: they
+    /// end its commands.
+    fn done_with(&self, root: &str) -> bool {
+        self.left.contains(root)
+            && !self.starting.contains(root)
+            && !self.turns.keys().any(|thread| self.root(thread) == root)
+            && !(self.stopping.iter()).any(|(thread, _)| self.root(thread) == root)
+    }
+
     /// Is `end` the end of the running turn, unreadable, after we asked for a stop?
     fn was_stopped(&self, thread_id: &str, end: &Turn) -> bool {
         let running = self.turns.get(thread_id);
@@ -194,6 +244,8 @@ struct Shared {
     link: Link,
     state: Mutex<State>,
     windows: watch::Sender<Vec<LimitWindow>>,
+    /// A chat can be dropped where there is none.
+    runtime: Handle,
 }
 
 pub struct Connection {
@@ -227,8 +279,20 @@ impl Connection {
         self.shared.link.kill();
     }
 
+    /// The id of the process, for a look at what it uses.
+    pub fn pid(&self) -> Option<u32> {
+        self.process.pid()
+    }
+
+    /// How the process ended; `None`: it runs.
+    pub fn ended(&self) -> Option<Exit> {
+        self.shared.link.exit()
+    }
+
     /// Opens a thread. Its messages, and those of its subagents, go to the returned
     /// [`ThreadEvents`] from the first one on.
+    ///
+    /// [`Error::OtherRights`] if Codex does not give exactly the access asked for.
     pub async fn open_thread(
         &self,
         open: &Open,
@@ -252,23 +316,47 @@ impl Connection {
         let reply = (self.shared.link)
             .call(method, params, Some(Box::new(opens)), limits.open)
             .await?;
-        let opened = Opened::parse(&reply).ok_or(Error::BadReply { method })?;
+        let mut opened = Opened::parse(&reply).ok_or(Error::BadReply { method })?;
         events.thread_id = opened.thread_id.clone();
+        // From here on an error drops `events`, which gives the thread up.
+        let settings;
+        let rights = match open.widen(options.access, &opened.thread_id) {
+            Some(params) => {
+                settings = self.shared.change(&opened.thread_id, params).await?;
+                Rights::settings(&settings)
+            }
+            None => Rights::opened(&reply),
+        };
+        let differs = options.access.differs(&rights);
+        if !differs.is_empty() {
+            return Err(Error::OtherRights(differs));
+        }
+        opened.access = Some(options.access);
         Ok((opened, events))
-    }
-
-    /// Lets Codex unload a thread nobody uses; it stays saved.
-    pub async fn unload_thread(&self, thread_id: &str) -> Result<(), Error> {
-        let params = json!({ "threadId": thread_id });
-        self.request("thread/unsubscribe", params).await.map(drop)
     }
 
     /// Sends a user message; returns the turn's id.
     pub async fn start_turn(&self, turn: &TurnStart) -> Result<String, Error> {
         let method = "turn/start";
-        let reply = self.request(method, turn.params()).await?;
+        let reply = self.begin(method, &turn.thread_id, turn.params()).await?;
         let id = reply["turn"]["id"].as_str();
         id.map(str::to_owned).ok_or(Error::BadReply { method })
+    }
+
+    /// Sends a request that starts a turn. Without a clear no, the turn can still start later.
+    async fn begin(
+        &self,
+        method: &'static str,
+        thread: &str,
+        params: Value,
+    ) -> Result<Value, Error> {
+        self.shared.state().starting.insert(thread.to_owned());
+        let reply = self.request(method, params).await;
+        if matches!(reply, Err(Error::Refused { .. })) {
+            self.shared.state().starting.remove(thread);
+            self.shared.leave(thread);
+        }
+        reply
     }
 
     /// Adds a message to the running turn. Refused if `turn_id` is not running any more.
@@ -283,17 +371,14 @@ impl Connection {
         if let Some(turn) = self.shared.state().turns.get_mut(thread) {
             turn.stopped |= same_turn(&turn.id, turn_id);
         }
-        let params = json!({ "threadId": thread, "turnId": turn_id });
-        let link = &self.shared.link;
-        (link.call("turn/interrupt", params, None, link.limits.stop))
-            .await
-            .map(drop)
+        self.shared.interrupt(thread, turn_id).await
     }
 
     /// Compacts the conversation, as a turn of its own.
     pub async fn compact(&self, thread: &str) -> Result<(), Error> {
         let params = json!({ "threadId": thread });
-        self.request("thread/compact/start", params).await.map(drop)
+        let method = "thread/compact/start";
+        self.begin(method, thread, params).await.map(drop)
     }
 
     /// Answers an ask that came to the opened thread `thread`. After an error other than
@@ -358,7 +443,7 @@ impl Connection {
 }
 
 /// The messages of one opened thread. Dropping it gives the thread up: asks still open are
-/// refused, and later messages are thrown away.
+/// refused, its turn and those of its subagents are stopped, and later messages are thrown away.
 pub struct ThreadEvents {
     thread_id: String,
     messages: Inbox<Routed>,
@@ -419,6 +504,7 @@ impl Shared {
             link,
             state: Mutex::default(),
             windows: watch::Sender::new(Vec::new()),
+            runtime: Handle::current(),
         }
     }
 
@@ -440,6 +526,61 @@ impl Shared {
             }
         }
         Ok(all)
+    }
+
+    /// Changes the settings of a thread; returns all of them as Codex then reports them.
+    async fn change(&self, thread: &str, params: Value) -> Result<Value, Error> {
+        let method = "thread/settings/update";
+        let (tell, told) = oneshot::channel();
+        self.state().settings.insert(thread.to_owned(), tell);
+        self.link.request(method, params).await?;
+        // The reply is empty; the settings come as a notification.
+        match timeout(self.link.limits.request, told).await {
+            Ok(Ok(settings)) => Ok(settings),
+            Ok(Err(_)) => Err(self.link.closed()),
+            Err(_) => Err(Error::TimedOut { method }),
+        }
+    }
+
+    async fn interrupt(&self, thread: &str, turn_id: &str) -> Result<(), Error> {
+        let params = json!({ "threadId": thread, "turnId": turn_id });
+        let limit = self.link.limits.stop;
+        (self.link.call("turn/interrupt", params, None, limit))
+            .await
+            .map(drop)
+    }
+
+    /// Stops turns that nobody follows. Never waits. Their ends come as always, and end their
+    /// commands.
+    fn stop_turns(self: &Arc<Self>, turns: Vec<(String, String)>) {
+        for (thread, turn) in turns {
+            let shared = self.clone();
+            self.runtime.spawn(async move {
+                match shared.interrupt(&thread, &turn).await {
+                    Ok(()) | Err(Error::Closed(_)) => {}
+                    Err(e) => warn("a turn that nobody follows may go on", &e),
+                }
+            });
+        }
+    }
+
+    /// Lets Codex unload a thread that its chat gave up, if nothing of it runs; it stays saved.
+    fn leave(self: &Arc<Self>, root: &str) {
+        if !self.state().done_with(root) {
+            return;
+        }
+        let (shared, root) = (self.clone(), root.to_owned());
+        self.runtime.spawn(async move {
+            // It may have been opened again meanwhile.
+            if !shared.state().done_with(&root) {
+                return;
+            }
+            let params = json!({ "threadId": root });
+            match shared.link.request("thread/unsubscribe", params).await {
+                Ok(_) | Err(Error::Closed(_)) => {}
+                Err(e) => warn("unloading a thread", &e),
+            }
+        });
     }
 
     /// Ends what an interrupted turn left running, and nothing else. Tells the chat what may run
@@ -546,6 +687,7 @@ impl Shared {
     fn give_thread(&self, thread_id: &str, slot: Slot<Routed>) {
         let mut gone = Vec::new();
         let mut state = self.state();
+        state.left.remove(thread_id);
         if let Some(old) = state.threads.insert(thread_id.to_owned(), slot) {
             old.end(ThreadEnd::Replaced);
             gone = state.take_asks(|ask| ask.root == thread_id);
@@ -554,7 +696,7 @@ impl Shared {
         self.refuse_unowned(gone);
     }
 
-    async fn asked(&self, id: RequestId, from: String, request: ServerRequest) {
+    async fn asked(self: &Arc<Self>, id: RequestId, from: String, request: ServerRequest) {
         let ask = AskNumber::next();
         let slot = {
             let mut state = self.state();
@@ -579,12 +721,27 @@ impl Shared {
     }
 
     async fn happened(self: &Arc<Self>, thread_id: String, mut event: ThreadEvent) {
+        if let ThreadEvent::Settings(settings) = event {
+            if let Some(tell) = self.state().settings.remove(&thread_id) {
+                let _ = tell.send(settings);
+            }
+            return;
+        }
+        let turn_over = matches!(event, ThreadEvent::TurnCompleted(_));
         let mut asks;
-        let (slot, message) = {
+        let mut stop = Vec::new();
+        let (root, slot, message) = {
             let mut state = self.state();
             let root = state.root(&thread_id);
             state.note_child(&root, &event);
             asks = state.note(&thread_id, &event);
+            if matches!(event, ThreadEvent::TurnStarted { .. }) {
+                state.starting.remove(&thread_id);
+                if state.unfollowed(&thread_id, &root) {
+                    // A subagent may start its turn just when its parent's ends.
+                    stop.extend(state.stop(&thread_id));
+                }
+            }
             if let ThreadEvent::TurnCompleted(turn) = &mut event {
                 if turn.id.is_empty() {
                     eprintln!("clerse-daemon: warn: codex: the end of a turn cannot be read");
@@ -597,12 +754,19 @@ impl Shared {
                 && let Some((commands, unanswered)) = state.end_turn(&thread_id, turn)
             {
                 asks = unanswered;
+                if thread_id == root {
+                    // For the chat its subagents are over with this turn.
+                    stop = state.stop_all(&root);
+                }
                 if turn.status == Status::Interrupted && !commands.is_empty() {
                     let items = commands.iter().map(|c| c.item_id.clone());
                     (state.stopping).extend(items.map(|item| (thread_id.clone(), item)));
-                    let (shared, thread_id) = (self.clone(), thread_id.clone());
+                    let (shared, thread_id, root) = (self.clone(), thread_id.clone(), root.clone());
                     // Beside the reader, which must bring the replies.
-                    tokio::spawn(async move { shared.end_commands(thread_id, commands).await });
+                    tokio::spawn(async move {
+                        shared.end_commands(thread_id, commands).await;
+                        shared.leave(&root);
+                    });
                 }
             }
             let message = match event {
@@ -612,10 +776,15 @@ impl Shared {
                     .next(),
                 event => Some(Message::Event(event)),
             };
-            (state.threads.get(&root).cloned(), message)
+            let slot = state.threads.get(&root).cloned();
+            (root, slot, message)
         };
         for id in asks {
             self.link.refuse(id, REFUSED, "the turn is over");
+        }
+        self.stop_turns(stop);
+        if turn_over {
+            self.leave(&root);
         }
         if let (Some(slot), Some(message)) = (slot, message) {
             self.deliver(slot, thread_id, message).await;
@@ -623,7 +792,7 @@ impl Shared {
     }
 
     /// Puts a message in the queue of its thread's owner.
-    async fn deliver(&self, slot: Slot<Routed>, thread_id: String, message: Message) {
+    async fn deliver(self: &Arc<Self>, slot: Slot<Routed>, thread_id: String, message: Message) {
         let routed = Routed { thread_id, message };
         if !slot.deliver(routed, &self.link).await {
             // An owner that is gone gave the thread up (`ThreadEvents::drop`), asks included;
@@ -632,8 +801,9 @@ impl Shared {
         }
     }
 
-    /// Takes a thread from its owner and refuses what still waits for them.
-    fn forget_thread(&self, owned: impl Fn(&Slot<Routed>) -> bool) {
+    /// Takes a thread from its owner: refuses what still waits for them, stops what still works for
+    /// them, and lets Codex unload the thread after that.
+    fn forget_thread(self: &Arc<Self>, owned: impl Fn(&Slot<Routed>) -> bool) {
         let mut state = self.state();
         let Some(thread_id) = (state.threads.iter())
             .find(|(_, slot)| owned(slot))
@@ -642,9 +812,14 @@ impl Shared {
             return;
         };
         state.threads.remove(&thread_id);
+        state.left.insert(thread_id.clone());
+        state.settings.remove(&thread_id);
         let gone = state.take_asks(|ask| ask.root == thread_id);
+        let turns = state.stop_all(&thread_id);
         drop(state);
         self.refuse_unowned(gone);
+        self.stop_turns(turns);
+        self.leave(&thread_id);
     }
 
     fn refuse_unowned(&self, asks: Vec<RequestId>) {
@@ -687,6 +862,7 @@ fn warn(what: &str, error: &Error) {
 mod tests {
     use super::super::session::Session;
     use super::super::translate::Event;
+    use super::super::wire::Access;
     use super::*;
     use crate::drivers::rpc::inbox::Patience;
     use crate::drivers::rpc::link;
@@ -786,27 +962,61 @@ mod tests {
         }
 
         async fn opens(&mut self, thread: &str) -> ThreadEvents {
+            let settings = settings(json!({ "type": "workspaceWrite" }));
+            self.opens_as(thread, Access::Auto, settings)
+                .await
+                .0
+                .unwrap()
+        }
+
+        /// Opens a new thread, and returns what was sent for it. `settings`: what Codex reports
+        /// after a change (`null`: nothing).
+        async fn opens_as(
+            &mut self,
+            thread: &str,
+            access: Access,
+            settings: Value,
+        ) -> (Result<ThreadEvents, Error>, Vec<Value>) {
             let options = ThreadOptions {
                 cwd: "/p".into(),
                 model: None,
                 effort: None,
-                access: super::super::wire::Access::Auto,
+                access,
                 config: Default::default(),
             };
-            let reply = json!({ "id": 1, "result": { "thread": { "id": thread } } });
-            // The first request of the connection, or a later one.
-            let shared = self.connection.shared.clone();
-            let lines = &mut self.lines;
-            let (opened, ()) = tokio::join!(
-                self.connection.open_thread(&Open::New, &options),
-                async move {
-                    let sent: Value = serde_json::from_str(&lines.recv().await.unwrap()).unwrap();
-                    let mut reply = reply;
-                    reply["id"] = sent["id"].clone();
-                    shared.receive(reply.to_string().as_bytes()).await;
+            let shared = &self.connection.shared;
+            let new = Open::New { ephemeral: false };
+            let open = self.connection.open_thread(&new, &options);
+            tokio::pin!(open);
+            let mut all = Vec::new();
+            loop {
+                let line = tokio::select! {
+                    biased;
+                    opened = &mut open => return (opened.map(|(_, events)| events), all),
+                    line = self.lines.recv() => line.unwrap(),
+                };
+                let sent: Value = serde_json::from_str(&line).unwrap();
+                let result = match sent["method"].as_str() {
+                    Some("thread/start") => json!({ "thread": { "id": thread } }),
+                    _ => json!({}),
+                };
+                let mut lines = vec![json!({ "id": sent["id"], "result": result })];
+                if sent["method"] == "thread/settings/update" && !settings.is_null() {
+                    let params = json!({ "threadId": thread, "threadSettings": settings });
+                    let method = "thread/settings/updated";
+                    lines.push(json!({ "method": method, "params": params }));
                 }
-            );
-            opened.unwrap().1
+                for line in lines {
+                    shared.receive(line.to_string().as_bytes()).await;
+                }
+                all.push(sent);
+            }
+        }
+
+        /// Nothing is sent for a while.
+        async fn is_quiet(&mut self) {
+            let line = timeout(Duration::from_millis(50), self.lines.recv()).await;
+            assert!(line.is_err(), "{line:?}");
         }
 
         /// The ids refused so far.
@@ -817,6 +1027,25 @@ mod tests {
                 .map(|mut m| m["id"].take())
                 .collect()
         }
+    }
+
+    fn done() -> Value {
+        json!({ "result": {} })
+    }
+
+    /// A thread's settings with the rights of `Access::Auto` and this sandbox.
+    fn settings(sandbox: Value) -> Value {
+        json!({
+            "cwd": "/p",
+            "environments": [{ "cwd": "/p", "runtimeWorkspaceRoots": ["/p"] }],
+            "approvalPolicy": "on-request",
+            "approvalsReviewer": "user",
+            "sandboxPolicy": sandbox,
+        })
+    }
+
+    fn activity(child: &str, kind: &str) -> Value {
+        json!({ "item": { "type": "subAgentActivity", "agentThreadId": child, "kind": kind } })
     }
 
     async fn ask_of(events: &mut ThreadEvents) -> AskNumber {
@@ -859,6 +1088,8 @@ mod tests {
             .await;
         codex.tells("turn/started", "t", turn("y", "")).await;
         drop(events);
+        let stopped = codex.serves("turn/interrupt", done()).await;
+        assert_eq!(stopped, json!({ "threadId": "t", "turnId": "y" }));
         for (id, terminal) in [
             ("approved", None),
             ("named", Some("2")),
@@ -891,11 +1122,13 @@ mod tests {
         // The first is refused, which says nothing about the other.
         let refusal = json!({ "error": { "code": -32600, "message": "no such terminal" } });
         let first = codex.serves(terminate, refusal).await;
-        let done = json!({ "result": { "terminated": true } });
-        let second = codex.serves(terminate, done).await;
+        let ended_one = json!({ "result": { "terminated": true } });
+        let second = codex.serves(terminate, ended_one).await;
         let mut ended = [first, second].map(|p| p["processId"].as_str().unwrap().to_owned());
         ended.sort();
         assert_eq!(ended, ["2", "9"]);
+        // Now Codex may unload it.
+        codex.serves("thread/unsubscribe", done()).await;
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(codex.lines.try_recv().is_err(), "nothing else is ended");
     }
@@ -1193,7 +1426,6 @@ mod tests {
     #[tokio::test]
     async fn a_reopened_chat_gets_the_asks_of_its_old_subagents() {
         let mut codex = play(Limits::default(), 8);
-        let activity = |child: &str, kind: &str| json!({ "item": { "type": "subAgentActivity", "agentThreadId": child, "kind": kind } });
         let events = codex.opens("t").await;
         let started = activity("c1", "started");
         codex.tells("item/started", "t", started).await;
@@ -1210,6 +1442,170 @@ mod tests {
         codex.asks(3, "c2").await;
         ask_of(&mut events).await;
         assert!(codex.refusals().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_closed_chats_turn_is_interrupted() {
+        let mut codex = play(Limits::default(), 8);
+        let events = codex.opens("t").await;
+        codex.tells("turn/started", "t", turn("x", "")).await;
+        let started = activity("c", "started");
+        codex.tells("item/started", "t", started).await;
+        codex.tells("turn/started", "c", turn("y", "")).await;
+        codex.is_quiet().await;
+        drop(events);
+        let mut stopped = Vec::new();
+        for _ in 0..2 {
+            let sent = codex.serves("turn/interrupt", done()).await;
+            stopped.push((sent["threadId"].clone(), sent["turnId"].clone()));
+        }
+        stopped.sort_by_key(|(thread, _)| thread.to_string());
+        let expected = [("c", "y"), ("t", "x")].map(|(t, u)| (json!(t), json!(u)));
+        assert_eq!(stopped, expected);
+        // Its messages must still come until all of it is over: they end its commands.
+        let run = command("i", Some("1"));
+        codex.tells("item/started", "c", run).await;
+        let end = turn("x", "interrupted");
+        codex.tells("turn/completed", "t", end).await;
+        codex.is_quiet().await;
+        let end = turn("y", "interrupted");
+        codex.tells("turn/completed", "c", end).await;
+        let terminate = "thread/backgroundTerminals/terminate";
+        let ended = json!({ "result": { "terminated": true } });
+        codex.serves(terminate, ended).await;
+        let left = codex.serves("thread/unsubscribe", done()).await;
+        assert_eq!(left["threadId"], "t");
+        codex.is_quiet().await;
+    }
+
+    #[tokio::test]
+    async fn a_chat_that_reads_too_slowly_leaves_no_turn_behind() {
+        let limits = Limits {
+            stall: Duration::from_millis(20),
+            queue: 1,
+            ..Limits::default()
+        };
+        let mut codex = play(limits, 8);
+        let _events = codex.opens("t").await;
+        codex.tells("turn/started", "t", turn("x", "")).await;
+        let text = json!({ "message": "m" });
+        codex.tells("warning", "t", text).await;
+        let stopped = codex.serves("turn/interrupt", done()).await;
+        assert_eq!(stopped["turnId"], "x");
+    }
+
+    #[tokio::test]
+    async fn a_turn_that_starts_after_its_chat_closed_is_interrupted() {
+        let limits = Limits {
+            request: Duration::from_millis(50),
+            ..Limits::default()
+        };
+        let mut codex = play(limits, 8);
+        let events = codex.opens("t").await;
+        let message = TurnStart {
+            thread_id: "t".into(),
+            input: Vec::new(),
+            model: None,
+            effort: None,
+            access: None,
+        };
+        // Codex does not answer in time, but it can still do it.
+        let started = codex.connection.start_turn(&message).await;
+        assert!(
+            matches!(started, Err(Error::TimedOut { .. })),
+            "{started:?}"
+        );
+        assert_eq!(codex.sent().await["method"], "turn/start");
+        drop(events);
+        codex.is_quiet().await;
+        codex.tells("turn/started", "t", turn("x", "")).await;
+        let stopped = codex.serves("turn/interrupt", done()).await;
+        assert_eq!(stopped, json!({ "threadId": "t", "turnId": "x" }));
+        let end = turn("x", "interrupted");
+        codex.tells("turn/completed", "t", end).await;
+        codex.serves("thread/unsubscribe", done()).await;
+    }
+
+    #[tokio::test]
+    async fn children_stop_with_their_parent() {
+        for end in ["completed", "interrupted", "failed"] {
+            let mut codex = play(Limits::default(), 8);
+            let _events = codex.opens("t").await;
+            let _other = codex.opens("o").await;
+            for thread in ["t", "o"] {
+                codex.tells("turn/started", thread, turn("x", "")).await;
+            }
+            for child in ["over", "works", "late"] {
+                let started = activity(child, "started");
+                codex.tells("item/started", "t", started).await;
+            }
+            for child in ["over", "works"] {
+                codex.tells("turn/started", child, turn("y", "")).await;
+            }
+            let over = turn("y", "completed");
+            codex.tells("turn/completed", "over", over).await;
+            codex.is_quiet().await;
+            codex.tells("turn/completed", "t", turn("x", end)).await;
+            let stopped = codex.serves("turn/interrupt", done()).await;
+            assert_eq!(stopped, json!({ "threadId": "works", "turnId": "y" }));
+            // Asked for before the parent's end, and started after it.
+            codex.tells("turn/started", "late", turn("z", "")).await;
+            let stopped = codex.serves("turn/interrupt", done()).await;
+            assert_eq!(stopped, json!({ "threadId": "late", "turnId": "z" }));
+            // Nothing else is stopped, and the thread stays loaded for the next message.
+            codex.is_quiet().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_thread_gets_its_access_after_it_is_open() {
+        let write = json!({ "type": "workspaceWrite", "networkAccess": false });
+        for (access, sandbox) in [
+            (Access::Auto, write.clone()),
+            (Access::Bypass, json!({ "type": "dangerFullAccess" })),
+        ] {
+            let mut codex = play(Limits::default(), 8);
+            let mut settings = settings(sandbox.clone());
+            if access == Access::Bypass {
+                settings["approvalPolicy"] = json!("never");
+            }
+            let (opened, sent) = codex.opens_as("t", access, settings).await;
+            assert!(opened.is_ok());
+            let methods = [&sent[0]["method"], &sent[1]["method"]];
+            assert_eq!(methods, ["thread/start", "thread/settings/update"]);
+            assert_eq!(sent.len(), 2);
+            assert_eq!(sent[0]["params"]["sandbox"], "read-only");
+            assert_eq!(sent[1]["params"]["threadId"], "t");
+            let asked = &sent[1]["params"]["sandboxPolicy"];
+            assert_eq!(asked["type"], sandbox["type"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_thread_with_other_rights_is_given_up_before_anything_is_sent() {
+        let limits = Limits {
+            request: Duration::from_millis(100),
+            ..Limits::default()
+        };
+        let still_closed = settings(json!({ "type": "readOnly" }));
+        let open = settings(json!({ "type": "workspaceWrite", "networkAccess": true }));
+        for (settings, says) in [
+            (still_closed, "sandbox"),
+            (open, "network"),
+            (json!({}), "sandbox"),
+            // Codex says yes, and never which rights the thread has.
+            (Value::Null, "in time"),
+        ] {
+            let mut codex = play(limits.clone(), 8);
+            let (opened, sent) = codex.opens_as("t", Access::Auto, settings).await;
+            let error = opened.err().expect("it is given up").to_string();
+            assert!(error.contains(says), "{error}");
+            assert_eq!(sent.len(), 2);
+            codex.serves("thread/unsubscribe", done()).await;
+            codex.is_quiet().await;
+            let state = codex.connection.shared.state();
+            assert!(state.threads.is_empty() && state.settings.is_empty());
+        }
     }
 
     #[tokio::test]

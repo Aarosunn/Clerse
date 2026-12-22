@@ -1213,6 +1213,7 @@ fn requests_match_the_pinned_schema() {
         config: Map::new(),
     };
     let thread_id = || "t".to_owned();
+    let new = Open::New { ephemeral: false };
     let resume = Open::Resume {
         thread_id: thread_id(),
     };
@@ -1232,7 +1233,11 @@ fn requests_match_the_pinned_schema() {
         access: Some(Access::Bypass),
     };
     for (schema, params) in [
-        ("ThreadStartParams", Open::New.request(&options).1),
+        ("ThreadStartParams", new.request(&options).1),
+        (
+            "ThreadSettingsUpdateParams",
+            new.widen(Access::Auto, "t").unwrap(),
+        ),
         ("ThreadResumeParams", resume.request(&options).1),
         ("ThreadForkParams", fork.request(&options).1),
         ("TurnStartParams", turn.params()),
@@ -1252,8 +1257,10 @@ fn requests_match_the_pinned_schema() {
         }
     }
     // The values themselves, as recorded.
-    let start = Open::New.request(&options).1;
-    assert_eq!(start["sandbox"], "workspace-write");
+    let start = new.request(&options).1;
+    assert_eq!(start["sandbox"], "read-only");
+    let forked = fork.request(&options).1;
+    assert_eq!(forked["sandbox"], "workspace-write");
     assert_eq!(start["approvalPolicy"], "on-request");
     assert_eq!(start["approvalsReviewer"], "user");
     assert_eq!(
@@ -1262,6 +1269,186 @@ fn requests_match_the_pinned_schema() {
     );
     assert_eq!(turn.params()["input"][1]["type"], "localImage");
     assert_eq!(turn.params()["sandboxPolicy"]["type"], "dangerFullAccess");
+}
+
+/// With a writable sandbox `thread/start` marks the folder as trusted; without the two settings the
+/// user's config can open the network or more folders.
+#[test]
+fn every_open_pins_network_and_roots() {
+    let thread_id = || "t".to_owned();
+    let opens = [
+        Open::New { ephemeral: false },
+        Open::New { ephemeral: true },
+        Open::Resume {
+            thread_id: thread_id(),
+        },
+        Open::Fork {
+            thread_id: thread_id(),
+            last_turn_id: None,
+            ephemeral: false,
+        },
+    ];
+    let pins = json!({ "network_access": false, "writable_roots": [] });
+    for open in &opens {
+        for (access, sandbox) in [
+            (Access::Auto, "workspace-write"),
+            (Access::Bypass, "danger-full-access"),
+            (Access::Aside, "read-only"),
+        ] {
+            // Not even our own caller can leave them out.
+            let wider = json!({ "network_access": true });
+            let config = Map::from_iter([("sandbox_workspace_write".to_owned(), wider)]);
+            let options = ThreadOptions {
+                cwd: "/p".into(),
+                model: None,
+                effort: None,
+                access,
+                config,
+            };
+            let (method, params) = open.request(&options);
+            assert_eq!(params["config"]["sandbox_workspace_write"], pins);
+            assert_eq!(params["approvalsReviewer"], "user");
+            let widen = open.widen(access, "t");
+            if method != "thread/start" {
+                assert_eq!(params["sandbox"], sandbox);
+                assert_eq!(widen, None);
+                continue;
+            }
+            assert_eq!(params["sandbox"], "read-only");
+            assert_eq!(widen.is_none(), access == Access::Aside);
+            if access == Access::Auto {
+                let policy = &widen.unwrap()["sandboxPolicy"];
+                assert_eq!(policy["networkAccess"], false);
+                assert_eq!(policy["writableRoots"], json!([]));
+            }
+        }
+    }
+}
+
+#[test]
+fn other_rights_are_named() {
+    // As 0.179.0-alpha.5.1 reports them after a change (seen on 2026-12-22), without what we do not
+    // read.
+    let good = json!({
+        "cwd": "/p",
+        "environments": [
+            { "environmentId": "local", "cwd": "/p", "runtimeWorkspaceRoots": ["/p"] }
+        ],
+        "approvalPolicy": "on-request",
+        "approvalsReviewer": "user",
+        "sandboxPolicy": { "type": "workspaceWrite", "writableRoots": [], "networkAccess": false },
+        "activePermissionProfile": null,
+    });
+    let differs = |access: Access, path: &str, value: Value| {
+        let mut changed = good.clone();
+        *changed.pointer_mut(path).expect(path) = value;
+        access.differs(&Rights::settings(&changed)).join("; ")
+    };
+    let profile = |id: &str, extends: Value| json!({ "id": id, "extends": extends });
+    for (path, value, says) in [
+        ("/cwd", json!("/p"), ""),
+        ("/sandboxPolicy/networkAccess", json!(true), "network"),
+        ("/sandboxPolicy/writableRoots", json!(["/x"]), r#"in "/x""#),
+        ("/sandboxPolicy/writableRoots", json!("/x"), "does not say"),
+        ("/sandboxPolicy/type", json!("dangerFullAccess"), "danger"),
+        ("/sandboxPolicy", Value::Null, "sandbox"),
+        (
+            "/environments/0/runtimeWorkspaceRoots",
+            json!(["/p", "/tmp/repo-root"]),
+            "/tmp/repo-root",
+        ),
+        ("/environments/0/cwd", json!("/other"), "/other"),
+        ("/environments", Value::Null, "does not say"),
+        ("/approvalPolicy", json!("never"), "never"),
+        ("/approvalPolicy", json!({ "granular": {} }), "granular"),
+        ("/approvalsReviewer", json!("auto_review"), "user does not"),
+        (
+            "/activePermissionProfile",
+            profile(":workspace", Value::Null),
+            "",
+        ),
+        (
+            "/activePermissionProfile",
+            profile(":workspace", json!("mine")),
+            "profile",
+        ),
+        (
+            "/activePermissionProfile",
+            profile("mine", Value::Null),
+            "mine",
+        ),
+        ("/activePermissionProfile", json!("mine"), "profile"),
+    ] {
+        let said = differs(Access::Auto, path, value.clone());
+        assert_eq!(said.is_empty(), says.is_empty(), "{path} {value}: {said}");
+        assert!(said.contains(says), "{path} {value}: {said}");
+    }
+    // Bypass has no sandbox to be wider than.
+    let all = differs(
+        Access::Bypass,
+        "/sandboxPolicy",
+        json!({ "type": "dangerFullAccess" }),
+    );
+    assert!(all.contains("on-request") && !all.contains(';'), "{all}");
+}
+
+/// The names we read in replies and notifications, where a missing one would only look like an
+/// empty value.
+#[test]
+fn what_we_read_is_in_the_pinned_schema() {
+    let rights = [
+        "approvalPolicy",
+        "approvalsReviewer",
+        "activePermissionProfile",
+        "cwd",
+    ];
+    let opened = [&rights[..], &["sandbox", "runtimeWorkspaceRoots", "thread"]].concat();
+    let settings = [&rights[..], &["sandboxPolicy", "environments"]].concat();
+    let environment = ["cwd", "runtimeWorkspaceRoots"];
+    for (schema, definition, fields) in [
+        ("ThreadStartResponse", "", &opened[..]),
+        ("ThreadForkResponse", "", &opened),
+        (
+            "ThreadSettingsUpdatedNotification",
+            "",
+            &["threadId", "threadSettings"],
+        ),
+        (
+            "ThreadSettingsUpdatedNotification",
+            "ThreadSettings",
+            &settings,
+        ),
+        (
+            "ThreadSettingsUpdatedNotification",
+            "ThreadEnvironment",
+            &environment,
+        ),
+        ("TurnStartResponse", "", &["turn"]),
+        ("TurnStartResponse", "Turn", &["id"]),
+        ("TurnStartedNotification", "", &["threadId", "turn"]),
+        ("ItemStartedNotification", "", &["threadId", "item"]),
+        (
+            "ThreadBackgroundTerminalsListParams",
+            "",
+            &["threadId", "cursor"],
+        ),
+        (
+            "ThreadBackgroundTerminalsListResponse",
+            "",
+            &["data", "nextCursor"],
+        ),
+    ] {
+        let path = fixtures().join(format!("schema/{schema}.json"));
+        let root: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let object = match definition {
+            "" => &root,
+            name => &root["definitions"][name],
+        };
+        for field in fields {
+            let known = !object["properties"][field].is_null();
+            assert!(known, "{schema} {definition}: no {field}");
+        }
+    }
 }
 
 #[test]

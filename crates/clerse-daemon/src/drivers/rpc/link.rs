@@ -94,6 +94,8 @@ pub enum Error {
     NotOpen,
     /// The agent runs in a mode that allows more than was asked for.
     WrongMode(String),
+    /// The conversation has other rights than were asked for, in words. It was given up again.
+    OtherRights(Vec<String>),
 }
 
 impl Error {
@@ -133,6 +135,10 @@ impl Error {
             Self::WrongAnswer => "this request cannot take that answer".into(),
             Self::NotOpen => "no chat has this conversation open".into(),
             Self::WrongMode(mode) => format!("{agent} runs in the mode {mode:?}, not as asked"),
+            Self::OtherRights(differs) => format!(
+                "{agent} opened this chat with other rights than asked for ({}); nothing was sent",
+                differs.join(", ")
+            ),
         }
     }
 }
@@ -276,7 +282,7 @@ impl Link {
         self.calls().exit.clone()
     }
 
-    fn closed(&self) -> Error {
+    pub fn closed(&self) -> Error {
         Error::Closed(self.exit().unwrap_or_else(|| Exit {
             status: "its input closed".into(),
             stderr_tail: String::new(),
@@ -415,9 +421,15 @@ pub struct Running {
     /// Dropped: the supervisor ends the process.
     stop: oneshot::Sender<()>,
     supervisor: JoinHandle<()>,
+    pid: Option<u32>,
 }
 
 impl Running {
+    /// The process's id when it was started. It may have ended since: see [`Link::exit`].
+    pub fn pid(&self) -> Option<u32> {
+        self.pid
+    }
+
     /// Closes its stdin, then kills what is left after [`Limits::stop`].
     pub async fn close(self) {
         drop(self.stop);
@@ -430,6 +442,7 @@ impl Running {
         Self {
             stop: oneshot::channel().0,
             supervisor: tokio::spawn(async {}),
+            pid: None,
         }
     }
 }
@@ -446,7 +459,8 @@ pub fn start<P: Peer>(
         let bin = command.as_std().get_program().to_string_lossy();
         Error::Spawn(format!("{bin}: {e}"))
     })?;
-    let group = KillGroup(child.id());
+    let pid = child.id();
+    let group = KillGroup(pid);
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     let (Some(stdin), Some(stdout), Some(stderr)) = (stdin, stdout, stderr) else {
         return Err(Error::Spawn("no pipes".into()));
@@ -465,7 +479,12 @@ pub fn start<P: Peer>(
         peer.clone(),
         stopped,
     ));
-    Ok((peer, Running { stop, supervisor }))
+    let running = Running {
+        stop,
+        supervisor,
+        pid,
+    };
+    Ok((peer, running))
 }
 
 struct Process {

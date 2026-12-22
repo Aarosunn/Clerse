@@ -25,15 +25,20 @@ pub struct Launch {
     /// The account's config folder (`CODEX_HOME`); `None`: the CLI's default. We only pass the
     /// path on and never open the folder.
     pub home: Option<PathBuf>,
+    /// Where the process starts. Never a project: Codex reads the settings of this folder, and one
+    /// process serves the chats of many.
+    folder: PathBuf,
     /// Set after the scrub (the fake CLI's settings, in tests and dev).
     pub env: Vec<(OsString, OsString)>,
 }
 
 impl Launch {
-    pub fn new(bin: impl Into<PathBuf>) -> Self {
+    /// `folder`: a neutral one, e.g. our data folder.
+    pub fn new(bin: impl Into<PathBuf>, folder: impl Into<PathBuf>) -> Self {
         Self {
             bin: bin.into(),
             home: None,
+            folder: folder.into(),
             env: Vec::new(),
         }
     }
@@ -47,6 +52,7 @@ impl Launch {
 
     fn command(&self) -> Command {
         let mut cmd = agent(self.bin.as_os_str(), &ENV);
+        cmd.current_dir(&self.folder);
         if let Some(home) = &self.home {
             cmd.env(HOME_ENV, home);
         }
@@ -128,12 +134,14 @@ mod tests {
 
     #[test]
     fn the_accounts_folder_is_passed_on() {
-        let mut launch = Launch::new("codex");
+        let mut launch = Launch::new("codex", "/neutral");
         launch.home = Some("/tmp/second-account".into());
         let cmd = launch.app_server();
         let home = (cmd.as_std().get_envs()).find(|(k, _)| *k == HOME_ENV);
         assert_eq!(home.unwrap().1.unwrap(), "/tmp/second-account");
         assert_eq!(cmd.as_std().get_args().collect::<Vec<_>>(), ["app-server"]);
+        let folder = cmd.as_std().get_current_dir();
+        assert_eq!(folder, Some(Path::new("/neutral")));
     }
 
     #[test]
