@@ -1,6 +1,11 @@
 //! A database that a development build of v0.2.0 made. Its one migration was still changed then, so
 //! the file has the mark and the version of a good one and another schema: some query would fail on
 //! it. It is told apart by its tables and put aside ([`put_aside`]).
+//!
+//! **Never edit a migration that was released, `0001_v0.2.0.sql` included: add another one.** Every
+//! database out there would no longer fit and be put aside, and its owner would start empty. The
+//! test `a_released_migration_never_changes` holds a checksum of each, set at its release
+//! (`docs/plans/next.md`, "Before the v0.2.0 tag").
 
 use super::{DbResult, migrate};
 use rusqlite::Connection;
@@ -97,6 +102,30 @@ mod tests {
 
     /// The schema as it was first committed for v0.2.0 (1b42910b).
     const FIRST: &str = include_str!("old/v0.2.0-dev.sql");
+
+    /// The checksum of each released migration, in their order. `None`: not released yet. To set
+    /// one, write `Some(0)`: the test names the right number. Never change one that is set.
+    const RELEASED: [Option<u64>; MIGRATIONS.len()] = [None];
+
+    /// FNV-1a: the same with every compiler, which std's hasher does not promise.
+    fn checksum(text: &str) -> u64 {
+        text.bytes().fold(0xcbf2_9ce4_8422_2325, |sum, b| {
+            (sum ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        })
+    }
+
+    #[test]
+    fn a_released_migration_never_changes() {
+        assert_eq!(checksum("a"), 0xaf63_dc4c_8601_ec8c, "FNV-1a itself");
+        for (i, (text, released)) in MIGRATIONS.iter().zip(RELEASED).enumerate() {
+            let (n, now) = (i + 1, checksum(text));
+            assert!(
+                released.is_none_or(|sum| sum == now),
+                "migration {n} was released and has changed (it is {now:#x} now): put it back and \
+                 add another migration"
+            );
+        }
+    }
 
     /// The files beside `path`, itself included.
     fn files(path: &Path) -> Vec<String> {
