@@ -1,5 +1,6 @@
 //! The reply composer: full (selected window) and compact (every other window).
 
+use super::model_picker::LONG_NAME;
 use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion;
@@ -280,7 +281,7 @@ fn clickable_tip(
     hit: ComposerHit,
     on: &Option<HitHandler>,
     hover: impl FnOnce(gpui::StyleRefinement) -> gpui::StyleRefinement,
-    tip: Option<&'static str>,
+    tip: Option<SharedString>,
 ) -> AnyElement {
     match on {
         Some(h) => {
@@ -491,7 +492,7 @@ fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> AnyElement {
         ComposerHit::QueueEdit,
         on,
         |s| s.bg(color(RAISED_BUTTON_FILL)).text_color(color(TEXT)),
-        Some(QUEUE_EDIT_TIP),
+        Some(QUEUE_EDIT_TIP.into()),
     );
     let clear = clickable_tip(
         div()
@@ -510,7 +511,7 @@ fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> AnyElement {
         ComposerHit::QueueClear,
         on,
         |s| s.bg(color(RAISED_BUTTON_FILL)),
-        Some(QUEUE_REMOVE_TIP),
+        Some(QUEUE_REMOVE_TIP.into()),
     );
     // Cancels the box's padding: the tray spans the top edge, a hairline under it
     // (`.cqueued { margin: -17px -18px -3px }`).
@@ -720,9 +721,28 @@ fn controls(
         &on,
         |s| s.bg(color(hover_fill(PILL))),
     );
-    let model = clickable(
+    // The name gives way where the row is too short, never the send button after it.
+    let name = text(TYPE_LABEL, TEXT)
+        .min_w_0()
+        .debug_selector(|| "composer-model-name".into());
+    let name = match st.effort.is_empty() {
+        true => name.truncate().child(st.model.clone()),
+        false => name
+            .flex()
+            .child(div().min_w_0().truncate().child(st.model.clone()))
+            .child(
+                div()
+                    .debug_selector(|| "composer-effort".to_string())
+                    .flex_none()
+                    .ml(u(3.))
+                    .text_color(color(TEXT_PLACEHOLDER))
+                    .child(st.effort.clone()),
+            ),
+    };
+    let whole = (st.model.chars().count() > LONG_NAME).then(|| st.model.clone());
+    let model = clickable_tip(
         div()
-            .flex_none()
+            .min_w_0()
             .flex()
             .items_center()
             .gap(u(6.))
@@ -731,23 +751,13 @@ fn controls(
             .py(u(3.))
             .my(u(-3.))
             .rounded(u(6.))
-            .child(text(TYPE_LABEL, TEXT).flex().child(st.model.clone()).when(
-                !st.effort.is_empty(),
-                |d| {
-                    d.child(
-                        div()
-                            .debug_selector(|| "composer-effort".to_string())
-                            .ml(u(3.))
-                            .text_color(color(TEXT_PLACEHOLDER))
-                            .child(st.effort.clone()),
-                    )
-                },
-            ))
-            .child(icon(Icon::ChevronDown, u(12.), color(TEXT))),
+            .child(name)
+            .child(icon(Icon::ChevronDown, u(12.), color(TEXT)).flex_none()),
         "composer-model",
         ComposerHit::Model,
         &on,
         |s| s.bg(color(hover_fill(PILL))),
+        whole,
     );
     let ctx_tip = if st.context.label.is_empty() {
         "Context: how much of the model's window this chat has used".to_string()
@@ -837,7 +847,7 @@ fn controls(
         .child(mode)
         .child(gap(12.))
         .child(plus)
-        .child(div().flex_1().min_w_0())
+        .child(div().flex_1().min_w(u(8.)))
         .child(
             div()
                 .flex_none()
