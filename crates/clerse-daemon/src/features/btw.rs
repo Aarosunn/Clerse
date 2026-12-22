@@ -765,14 +765,19 @@ impl AsideSink for BtwSink<'_> {
     }
 
     /// The text so far goes into the aside (saved at block end, on tool calls and on a clean
-    /// shutdown, ADR 0021); the CLI's final answer replaces it when the run ends.
+    /// shutdown, ADR 0021; reads have it at once); the CLI's final answer replaces it when the run
+    /// ends.
     fn on_text(&mut self, text: String) {
-        self.aside.content.text.push_str(&text);
+        let whole = &mut self.aside.content.text;
+        let offset = u32::try_from(whole.len()).ok();
+        whole.push_str(&text);
+        (self.app.store).append_live_aside(self.aside.id, &text, whole);
         self.app.emit(
             self.aside.project_id,
             Event::AsideDelta {
                 aside_id: self.aside.id,
                 text,
+                offset,
             },
         );
     }
