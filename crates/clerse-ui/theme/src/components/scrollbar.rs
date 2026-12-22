@@ -14,12 +14,6 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// Fade-out duration once the 1.1 s hold expires (`.cwsb i { transition: opacity .35s }`).
-pub const SCROLL_FADE_OUT_MS: f64 = 350.;
-
-/// A window pill widening under the pointer or while dragged.
-const PILL_WIDEN_MS: u64 = 150;
-
 /// Axis of a floating scrollbar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollAxis {
@@ -121,12 +115,7 @@ impl ScrollbarState {
         let Some(t) = self.shown_at_ms else {
             return 0.;
         };
-        let past = (now_ms - t) - SCROLL_FADE_MS as f64;
-        if past >= SCROLL_FADE_OUT_MS {
-            0.
-        } else {
-            (1. - (past / SCROLL_FADE_OUT_MS) as f32).clamp(0., 1.)
-        }
+        1. - motion::SCROLLBAR_OUT.at((now_ms - t) as f32 - SCROLL_FADE_MS as f32)
     }
 
     pub fn set_hovered(&mut self, hovered: bool, now_ms: f64) {
@@ -424,12 +413,10 @@ impl FloatingScrollbar {
 
 impl RenderOnce for FloatingScrollbar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // `.cwsb i` `transition: background .15s, left .15s, width .15s`.
-        let lit = motion::transition(
+        let lit = motion::glide(
             (self.id.clone(), "lit"),
             if self.active { 1. } else { 0. },
-            motion::dur(PILL_WIDEN_MS),
-            motion::ease_css,
+            motion::SCROLLBAR_WIDEN,
             window,
             cx,
         );

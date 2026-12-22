@@ -428,10 +428,7 @@ impl RenderOnce for CostPlot {
                 .enumerate()
                 .map(|(i, t)| {
                     let to = column_dim(hovered, i);
-                    if motion::disabled() {
-                        return to;
-                    }
-                    t.head_for(to, now, motion::dur(motion::COST_TIP_MS), motion::ease_css);
+                    t.go(to, now, motion::COST_DIM);
                     t.value(now)
                 })
                 .collect();
@@ -512,15 +509,14 @@ impl RenderOnce for CostPlot {
                 COST_TIP_W,
                 tip_h.get(),
             );
-            let mut glide = |id: &'static str, to: f32, ease: fn(f32) -> f32| {
-                motion::tween(id, to, motion::COST_TIP_MS, ease, window, cx)
-            };
-            let left = glide("settings-cost-tip-x", tx_pos, motion::ease_hub_in);
-            let top = glide("settings-cost-tip-y", ty_pos, motion::ease_hub_in);
+            let mut glide =
+                |id: &'static str, to: f32, m: motion::Motion| motion::glide(id, to, m, window, cx);
+            let left = glide("settings-cost-tip-x", tx_pos, motion::COST_TIP);
+            let top = glide("settings-cost-tip-y", ty_pos, motion::COST_TIP);
             let opacity = glide(
                 "settings-cost-tip-fade",
                 if hovered.is_some() { 1. } else { 0. },
-                motion::ease_css,
+                motion::COST_DIM,
             );
             let tip_h = tip_h.clone();
             let measure = canvas(

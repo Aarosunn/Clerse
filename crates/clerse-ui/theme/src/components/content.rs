@@ -554,7 +554,7 @@ fn tool_spinner(k: f32, key: usize) -> AnyElement {
         .child(div().absolute().size_full().child(crate::motion::pulse(
             icon(Icon::SpinArc, u(d), color(ACCENT_TEXT)),
             ("tool-spin", key),
-            750,
+            crate::motion::SPINNER,
             |i, t| i.with_transformation(gpui::Transformation::rotate(gpui::percentage(t))),
         )))
         .into_any_element()

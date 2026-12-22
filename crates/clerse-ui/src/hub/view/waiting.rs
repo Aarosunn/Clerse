@@ -550,11 +550,10 @@ fn row(i: usize, r: &WaitRow, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> AnyElement
         let body_h = (open_h(o, sheet_w, i == 0) - divider - WAIT_ROW_H).max(0.);
         let req_id = o.bar.as_ref().map(|c| c.request.as_str());
         let child = match (&ui_.opening, req_id) {
-            (Some((id, serial)), Some(cur)) if id == cur => motion::animate_eased(
+            (Some((id, serial)), Some(cur)) if id == cur => motion::play(
                 div().overflow_hidden().child(body),
                 ("wait-open-body", *serial as usize),
-                motion::wait_open(),
-                motion::ease_slide,
+                motion::WAIT_OPEN,
                 move |d, k| {
                     if k >= 1. {
                         d.opacity(1.)
@@ -629,16 +628,15 @@ fn leaving_row(l: &WaitLeaving, sheet_w: f32) -> AnyElement {
     if open {
         inner = inner.bg(color(WAIT_ROW_OPEN));
     }
-    motion::animate_eased(
+    motion::timeline(
         div()
             .debug_selector(|| "wait-row-leaving".into())
             .overflow_hidden()
             .child(inner),
         ("wait-row-leaving", l.serial as usize),
-        motion::wait_leave_dur(),
-        |t| t,
-        move |d, t| {
-            let (o, h) = motion::wait_leave(t);
+        motion::WAIT_LEAVE_FOLD.total_ms(),
+        move |d, ms| {
+            let (o, h) = motion::wait_leave(ms);
             d.max_h(u(full_h * h)).opacity(o)
         },
     )
@@ -739,20 +737,14 @@ pub fn sheet(s: &Waiting, (w, h): (f32, f32), tx: &Tx, ui_: &WaitUi) -> AnyEleme
         ))
         .children(say);
     // `wtPop`: it rises and grows to its place while it fades in.
-    let card = motion::animate_eased(
-        card,
-        "wait-sheet",
-        motion::dur(motion::WAIT_POP_MS),
-        motion::ease_slide,
-        move |c, t| {
-            let k = motion::WAIT_POP_SCALE + (1. - motion::WAIT_POP_SCALE) * t;
-            c.relative()
-                .top(u((1. - t) * motion::WAIT_POP_RISE))
-                .left(u(sheet_w * (1. - k) / 2.))
-                .w(u(sheet_w * k))
-                .opacity(t)
-        },
-    );
+    let card = motion::play(card, "wait-sheet", motion::WAIT_IN, move |c, t| {
+        let k = motion::WAIT_POP_SCALE + (1. - motion::WAIT_POP_SCALE) * t;
+        c.relative()
+            .top(u((1. - t) * motion::WAIT_POP_RISE))
+            .left(u(sheet_w * (1. - k) / 2.))
+            .w(u(sheet_w * k))
+            .opacity(t)
+    });
     let placed = div()
         .absolute()
         .top(u(WAIT_TOP))

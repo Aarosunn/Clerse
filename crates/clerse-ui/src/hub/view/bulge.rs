@@ -60,14 +60,6 @@ impl Default for BulgeMotion {
 }
 
 impl BulgeMotion {
-    fn reveal_curve(&self) -> (u64, fn(f32) -> f32) {
-        if self.open {
-            (motion::BULGE_OPEN_MS, motion::ease_drawer_in)
-        } else {
-            (motion::BULGE_CLOSE_MS, motion::ease_drawer_out)
-        }
-    }
-
     /// The row that should be open now (None: none). `natural` is the open bulge's own width.
     pub fn aim(&mut self, target: Option<BulgeRow>, natural: f32, now: f64) {
         let out = self.reveal.value(now);
@@ -77,18 +69,11 @@ impl BulgeMotion {
                 match showing {
                     // Out already: it glides over.
                     Some(old) if old.item != row.item => {
-                        let (ms, ease) =
-                            (motion::dur(motion::BULGE_GLIDE_MS), motion::ease_drawer_in);
                         let width = self.width(natural, now).unwrap_or(natural);
                         self.glide = Some((width, now));
-                        self.top.head_for(row.top, now, ms, ease);
+                        self.top.go(row.top, now, motion::BULGE_GLIDE);
                         self.label = Tween::at_rest(0.);
-                        self.label.head_for(
-                            1.,
-                            now,
-                            motion::dur(motion::BULGE_LABEL_MS),
-                            motion::ease_hub_out,
-                        );
+                        self.label.go(1., now, motion::BULGE_LABEL);
                     }
                     // The same row, moved by a scroll or a layout: it stays on it.
                     Some(_) => {
@@ -104,14 +89,11 @@ impl BulgeMotion {
                 }
                 self.row = Some(row);
                 self.open = true;
-                let (ms, ease) = self.reveal_curve();
-                self.reveal.head_for(1., now, motion::dur(ms), ease);
+                self.reveal.go(1., now, motion::BULGE_OUT);
             }
             None if self.open => {
-                self.reveal = Tween::at_rest(out);
                 self.open = false;
-                let (ms, ease) = self.reveal_curve();
-                self.reveal.head_for(0., now, motion::dur(ms), ease);
+                self.reveal.go(0., now, motion::BULGE_BACK);
             }
             None => {}
         }
@@ -119,8 +101,8 @@ impl BulgeMotion {
 
     fn width(&self, natural: f32, now: f64) -> Option<f32> {
         let (from, at) = self.glide?;
-        let t = ((now - at) / motion::BULGE_GLIDE_MS as f64) as f32;
-        (t < 1.).then(|| from + (natural - from) * motion::ease_drawer_in(t))
+        let e = motion::BULGE_GLIDE.at((now - at) as f32);
+        (e < 1.).then_some(from + (natural - from) * e)
     }
 
     /// What to draw at `now`; None once it has gone back in.

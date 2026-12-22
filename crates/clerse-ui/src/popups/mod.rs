@@ -8,7 +8,6 @@ mod views_list;
 pub(crate) use tools_panel::ToolsPopup;
 pub(crate) use views_list::ViewsPopup;
 
-use clerse_theme::tokens::LEFT_POPUP_CLOSE_MS;
 use gpui::Context;
 
 use crate::app::workbench::Workbench;
@@ -18,7 +17,7 @@ pub(crate) fn after_close(
     cx: &mut Context<Workbench>,
     done: impl FnOnce(&mut Workbench) + 'static,
 ) {
-    let wait = clerse_theme::motion::dur(LEFT_POPUP_CLOSE_MS);
+    let wait = clerse_theme::motion::LEFT_POPUP_OUT.dur();
     cx.spawn(async move |this, cx| {
         cx.background_executor().timer(wait).await;
         this.update(cx, |t, cx| {

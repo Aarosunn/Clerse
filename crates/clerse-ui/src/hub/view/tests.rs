@@ -787,7 +787,7 @@ fn settle(cx: &mut gpui::VisualTestContext, ms: u64) {
 
 /// Let the bulge finish sliding out.
 fn bulge_out(cx: &mut gpui::VisualTestContext) {
-    settle(cx, clerse_theme::motion::BULGE_OPEN_MS);
+    settle(cx, clerse_theme::motion::BULGE_OUT.ms);
 }
 
 /// `names` as the daemon's collection list (the Inbox first).
@@ -1282,7 +1282,7 @@ fn open_row(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> (WaitOp
 fn the_bar_is_drawn_its_share_of_the_sheet_wide(cx: &mut TestAppContext) {
     let (_, cx) = open_waiting(cx);
     // The sheet grows to its width as it pops in.
-    settle(cx, clerse_theme::motion::WAIT_POP_MS);
+    settle(cx, clerse_theme::motion::WAIT_IN.ms);
     let sheet = cx.debug_bounds("wait-sheet").expect("sheet drawn");
     let win = cx.update(|w, _| w.viewport_size());
     assert_eq!(sheet.size.width, px(waiting::width(f32::from(win.width))));
@@ -1335,7 +1335,7 @@ fn the_open_row_is_as_tall_as_its_parts_capped_until_e(cx: &mut TestAppContext) 
     // Wait out the 380 ms open-in-place animation before checking the settled height.
     cx.simulate_keystrokes("j");
     std::thread::sleep(std::time::Duration::from_millis(
-        clerse_theme::motion::WAIT_OPEN_MS + 60,
+        clerse_theme::motion::WAIT_OPEN.ms + 60,
     ));
     cx.update(|w, _| w.refresh());
     let (o, w) = open_row(&wb, cx);
@@ -1363,7 +1363,7 @@ fn the_capped_codes_fade_ends_where_show_all_begins(cx: &mut TestAppContext) {
     let (_, cx) = open_waiting(cx);
     cx.simulate_keystrokes("j");
     std::thread::sleep(std::time::Duration::from_millis(
-        clerse_theme::motion::WAIT_OPEN_MS + 60,
+        clerse_theme::motion::WAIT_OPEN.ms + 60,
     ));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();

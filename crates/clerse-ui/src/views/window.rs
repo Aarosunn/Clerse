@@ -42,7 +42,7 @@ pub const MENU: [(&str, &str); 3] = [
 ];
 
 /// How long the window stays lit when Add > View finds it there (`flashEl(vpanel, 900)`).
-pub const FLASH_MS: i64 = 900;
+pub const FLASH_MS: i64 = clerse_theme::motion::FLASH_TOOL_MS as i64;
 
 /// Views window `v` of a section whose box is `section`, positioned in that box.
 /// `accent`: true when this section is the selected chat's section (UX `.psection.csel`).
