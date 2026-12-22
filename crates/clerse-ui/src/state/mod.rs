@@ -747,7 +747,9 @@ impl Model {
     }
 
     fn account_of(&self, node: NodeId) -> Option<&Account> {
-        let id = self.nodes.get(self.index_of(node)?)?.account_id;
+        let own = || self.agent_chats.nodes().find(|n| n.id == node);
+        let n = self.index_of(node).map(|i| &self.nodes[i]).or_else(own);
+        let id = n?.account_id;
         self.accounts.iter().find(|a| a.id == id)
     }
 

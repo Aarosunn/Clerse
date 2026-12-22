@@ -853,3 +853,27 @@ fn the_crumb_names_the_selected_agent(cx: &mut TestAppContext) {
     settle(&wb, cx);
     assert_eq!(last(cx), "main");
 }
+
+/// The quiet line stands in the agent's own window: its reply is the silent one, not the chat's.
+#[gpui::test]
+fn a_silent_agent_says_so_in_its_own_window(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
+    wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+    settle(&wb, cx);
+    let mut run = node(51, None, Role::Assistant);
+    run.content.agent_id = Some(10);
+    run.status = clerse_protocol::NodeStatus::Streaming;
+    for (minutes, says) in [(4, false), (6, true)] {
+        let at = crate::chat::live::unix_ms() - minutes * 60_000;
+        let ev = Event::NodeUpdated { node: run.clone() };
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.hear(&ev, at);
+            l.model.apply(ev);
+            l.dirty = true;
+        });
+        settle(&wb, cx);
+        let line = cx.debug_bounds("reply-quiet");
+        assert_eq!(line.is_some(), says, "{minutes} min");
+    }
+}

@@ -16,7 +16,7 @@ pub(super) fn line(model: &Model, n: &Node, now_ms: i64) -> Option<String> {
         return None;
     }
     let minutes = (now_ms - model.heard_at(n.id)?) / 60_000;
-    if minutes < QUIET_MINUTES || (model.permissions.iter()).any(|r| model.asked_in(r) == n.id) {
+    if minutes < QUIET_MINUTES || (model.permissions.iter()).any(|r| model.stops(r, n)) {
         return None;
     }
     let mut running: Vec<&ToolCall> = vec![];
@@ -172,6 +172,58 @@ mod tests {
         );
         let two = "2 tools have run for 5 min without output";
         assert_eq!(at(&m, 19 * MIN).as_deref(), Some(two));
+    }
+
+    /// An agent's own reply is timed on its own once its window is open: what the chat or another
+    /// agent does is not its doing, and only a card that stops it keeps it from being silent.
+    #[test]
+    fn an_agents_own_reply_is_silent_on_its_own() {
+        let mut m = running();
+        let agent = |id: &str, node, above: Option<i64>| clerse_protocol::Agent {
+            chat_id: 1,
+            parent_node_id: node,
+            parent_agent_id: above,
+            ..crate::chat::agents::tests::agent(id, AgentStatus::Running, 0)
+        };
+        let outer = agent("a", 2, None);
+        let (a, under) = (outer.id, agent("b", 51, Some(outer.id)));
+        let other = agent("c", 2, None);
+        for agent in [&outer, &under, &other] {
+            let agent = agent.clone();
+            comes(&mut m, 0, Event::AgentUpdated { agent });
+        }
+        let mut own = node(51, None, Role::Assistant);
+        own.content.agent_id = Some(a);
+        own.status = NodeStatus::Streaming;
+        let ask = m.agent_chat_open(a).unwrap();
+        m.on_response(&ask, Ok(json!([own])));
+        m.hear_running(0);
+        let at = |m: &Model, now_ms| line(m, &m.agent_chat(a)[0], now_ms);
+        let said = Some("Nothing from Claude for 5 min".to_string());
+        assert_eq!(at(&m, 5 * MIN), said);
+        // The chat and another of its agents go on: this one is silent all the same.
+        let text = "a".to_string();
+        comes(&mut m, 4 * MIN, Event::AssistantDelta { node_id: 2, text });
+        comes(&mut m, 4 * MIN, Event::AgentUpdated { agent: other });
+        assert_eq!(at(&m, 5 * MIN), said);
+        // It writes, it is reported on, or an agent of its own does something.
+        let text = "a".to_string();
+        comes(&mut m, 5 * MIN, Event::AssistantDelta { node_id: 51, text });
+        assert_eq!(at(&m, 9 * MIN), None);
+        for (from, agent) in [(9, outer), (14, under.clone())] {
+            comes(&mut m, from * MIN, Event::AgentUpdated { agent });
+            assert_eq!(at(&m, (from + 4) * MIN), None);
+            assert_eq!(at(&m, (from + 5) * MIN), said);
+        }
+        // The card of the agent under it stops it, and the chat.
+        let mut req = crate::state::tests::permission("r1", "Bash", json!({}));
+        req.agent_id = Some(under.id);
+        comes(&mut m, 19 * MIN, Event::ControlRequest(req));
+        assert_eq!(at(&m, 60 * MIN), None);
+        assert_eq!(line(&m, &m.nodes[1].clone(), 60 * MIN), None);
+        // A closed window keeps no time: opened again, it counts from then.
+        m.agent_chats_keep(&[]);
+        assert_eq!(m.heard_at(51), None);
     }
 
     #[test]
