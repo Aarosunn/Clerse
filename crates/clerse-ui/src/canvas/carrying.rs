@@ -331,7 +331,10 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let chat = (self.live_ref()).and_then(|l| {
-            let own = l.sections.iter().find(|d| d.open.views.contains(&view));
+            // Tiled or loose: its section knows it, even when its message is gone.
+            let win = viewer::view_win(view);
+            let own = (l.sections.iter())
+                .find(|d| d.open.views.contains(&view) || d.views.contains(&win));
             let v = l.model.views.iter().find(|v| v.id == view)?;
             let root = || v.node_id.and_then(|n| l.model.root_of(n));
             own.map(|d| d.layout.root).or_else(root).or(Some(0))

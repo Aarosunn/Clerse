@@ -139,7 +139,7 @@ impl Model {
             } else if !back {
                 views.extend(self.closed_with.remove(&e.id()).unwrap_or_default());
             }
-            self.show_view_states(&views);
+            self.show_views(&views);
             calls.extend(views);
             (word, calls)
         } else if back {
@@ -439,7 +439,7 @@ impl Model {
     }
 
     /// [`Model::arrange`] in one undo step with calls `redo`, which `undo` takes back. What they make
-    /// of the Views' states shows at once, not as the daemon answers each: the section would be
+    /// of the Views shows at once, not as the daemon answers each: the section would be
     /// laid out anew for every card on its way.
     pub fn arrange_with(
         &mut self,
@@ -459,7 +459,7 @@ impl Model {
         }
         let moved = Placements::between(project_id, &before, &after);
         let entry = Entry::new(label, undo, redo.clone()).moving(moved);
-        self.show_view_states(&redo);
+        self.show_views(&redo);
         self.layout = Some(after.clone());
         let mut calls = vec![Call::CanvasSet {
             project_id,
@@ -508,12 +508,13 @@ impl Model {
             .unzip()
     }
 
-    /// What `calls` (`view.update`s) make of the Views' states and links, before the answers.
-    fn show_view_states(&mut self, calls: &[Call]) {
+    /// What `calls` (`view.update`s) make of the Views' states, places and links, before the
+    /// answers.
+    fn show_views(&mut self, calls: &[Call]) {
         for c in calls {
             let Call::ViewUpdate {
                 view_id,
-                state: Some(state),
+                state,
                 linked_id,
                 unlink,
                 ..
@@ -522,7 +523,11 @@ impl Model {
                 continue;
             };
             if let Some(v) = self.views.iter_mut().find(|v| v.id == *view_id) {
-                v.state = *state;
+                v.state = state.unwrap_or(v.state);
+                v.place = match tile {
+                    true => None,
+                    false => place.or(v.place),
+                };
                 v.linked_id = match unlink {
                     true => None,
                     false => linked_id.or(v.linked_id),
@@ -530,6 +535,8 @@ impl Model {
                 self.views_rev += 1;
             }
         }
+                place,
+                tile,
     }
 
     /// Those of sections `new` that are stored already are stored as they are now, with no undo
