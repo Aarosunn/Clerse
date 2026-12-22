@@ -755,6 +755,7 @@ mod tests {
         Win {
             about: None,
             agents: None,
+            side: Default::default(),
             id,
             section: None,
             kind: WinKind::Thread,

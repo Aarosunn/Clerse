@@ -258,6 +258,7 @@ impl ThreadWindow {
         let row = reply_actions(
             format!("{id}-{i}"),
             self.copied == Some(i),
+            self.look().map_or(&[][..], |l| l.reply_actions),
             Rc::new(move |a: ReplyAction, w, cx| {
                 let ev = match a {
                     ReplyAction::Copy => WinEvent::ReplyCopy(id, i),
