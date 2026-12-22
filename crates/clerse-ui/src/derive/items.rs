@@ -57,15 +57,15 @@ pub(crate) fn agent_name(driver: Driver) -> &'static str {
 }
 
 /// Text of a request that a model or a server wrote, for a line the user decides by: characters
-/// that draw nothing or turn the line around (control, bidi, zero-width and tag ones, fillers) are
-/// made visible.
+/// that draw nothing, turn the line around or look like a plain space and are none (control, bidi,
+/// zero-width and tag ones, fillers, variation selectors, the other spaces) are made visible.
 pub(crate) fn plain_line(s: &str) -> String {
     let hidden = |c: char| {
         c.is_control()
-            || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}'
-                | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
-                | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+            || matches!(c, '\u{a0}' | '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}'
+                | '\u{1680}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}'
+                | '\u{2000}'..='\u{200f}' | '\u{2028}'..='\u{202f}' | '\u{205f}'..='\u{206f}'
+                | '\u{2800}' | '\u{3000}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
     };
     s.chars()
         .map(|c| if hidden(c) { '\u{fffd}' } else { c })
@@ -694,6 +694,21 @@ mod tests {
             let card = card(&Model::new("/p"), &ask(driver, kind, input), true, false, 0);
             (card.title, card.command, card.whole)
         };
+        for hides in [
+            '\u{a0}',
+            '\u{1680}',
+            '\u{2000}',
+            '\u{200a}',
+            '\u{202f}',
+            '\u{205f}',
+            '\u{3000}',
+            '\u{fe00}',
+            '\u{fe0f}',
+            '\u{e0100}',
+        ] {
+            let line = plain_line(&format!("rm{hides}x"));
+            assert_eq!(line, "rm\u{fffd}x", "{hides:?}");
+        }
         let hides = "ls\n\trm \u{202e}fr-\u{061c}\u{3164}";
         let command = serde_json::json!({ "command": hides, "cwd": "/p" });
         assert_eq!(
