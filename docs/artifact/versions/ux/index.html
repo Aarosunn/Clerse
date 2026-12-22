@@ -1007,6 +1007,8 @@
   .cwin.busy button.csend { opacity: .45; }
   .cpop { position: absolute; bottom: 48px; z-index: 5; min-width: 190px; background: var(--raised); border: 1px solid #3A3836; border-radius: 10px; padding: 5px; box-shadow: 0 12px 26px rgba(0, 0, 0, .55); display: flex; flex-direction: column; }
   .cpop[hidden] { display: none; }
+  .play :is(.cwin, .bwin):has(.cpop:not([hidden]), .ctxpop:not([hidden])) { z-index: 5; }   /* its open list hangs over the window beside it: a branch is a layer of its own (its opening animation), so Views cards (3) covered the list */
+  .play .bwin .bw-body:has(.cpop:not([hidden]), .ctxpop:not([hidden])) { overflow: visible; }   /* and its body cuts at the window's edge, except while such a list is open */
   .play .cpop:not([hidden]) { animation: dropIn .3s cubic-bezier(.16, 1, .3, 1) backwards; }
   .play .cpop.tv-menu { transform-origin: 50% 0; }
   .play .cpop.out, .play .ctxpop.out { animation: dropOut .16s ease-in both; pointer-events: none; }
