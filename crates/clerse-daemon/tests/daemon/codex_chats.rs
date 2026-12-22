@@ -859,7 +859,8 @@ async fn a_side_question_never_runs_beside_an_mcp_server() {
     // Read before and after the chat's own thread was opened, then for the side question.
     let mail = json!({ "command": "mail", "env": { "KEY": "secret" } });
     let config = json!({ "config": { "mcp_servers": { "mail": mail } } });
-    let on = json!([{ "name": "mail", "tools": { "send": {} } }, { "name": "off", "tools": {} }]);
+    let on = json!([{ "name": "mail", "tools": { "send": {} } },
+        { "name": "off", "tools": {}, "runtimeStatus": "disabled" }]);
     let on = json!({ "data": on, "nextCursor": null });
     for (id, method, result) in [
         (90, "config/read", &config),
@@ -880,9 +881,12 @@ async fn a_side_question_never_runs_beside_an_mcp_server() {
     assert!(why.contains("the MCP server \"mail\" is on"), "{why}");
     assert!(!why.contains("off") && !why.contains("secret"), "{why}");
     assert_eq!(chat.sent("turn/start").len(), 1, "nothing was asked");
-    // It had been told to turn it off, and nothing else of the user's config went back.
+    // It had been told to turn it off, and ours, which no config names and Codex takes only with a
+    // command. Nothing else of the user's config went back.
     let servers = &chat.sent("thread/fork")[0]["config"]["mcp_servers"];
-    assert_eq!(*servers, json!({ "mail": { "enabled": false } }));
+    let ours = json!({ "command": "true", "enabled": false });
+    let off = json!({ "mail": { "enabled": false }, "clerse": ours });
+    assert_eq!(*servers, off);
     // The user's own chat keeps its tools: it was told of our server (ADR 0031), and of none of theirs.
     let own = &chat.sent("thread/start")[0]["config"]["mcp_servers"];
     let named: Vec<_> = own.as_object().unwrap().keys().collect();

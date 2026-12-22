@@ -35,6 +35,7 @@ use super::wire::{
 use crate::drivers::rpc::inbox::{Inbox, Slot, inbox};
 use crate::drivers::rpc::link::{Link, Peer, Running, start};
 use crate::drivers::rpc::message::REFUSED;
+use crate::features::agent_tools::SERVER;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -487,8 +488,8 @@ impl Connection {
     }
 
     /// Asks for a thread without the tools that the sandbox does not hold: those of MCP servers (the
-    /// user's own and those of apps and plugins), the web search and the making of images. Whether
-    /// that worked, [`Self::servers_on`] says for the servers; for the other two nothing does.
+    /// user's own, those of apps and plugins, and ours), the web search and the making of images.
+    /// Whether that worked, [`Self::servers_on`] says for the servers; for the other two nothing does.
     async fn turn_tools_off(&self, options: &mut ThreadOptions) -> Result<(), Error> {
         let config = match self.config(options).await {
             Ok(config) => config,
@@ -496,9 +497,13 @@ impl Connection {
             Err(e) => return Err(e),
         };
         let servers = config["mcp_servers"].as_object().into_iter().flatten();
-        let off: Map<_, _> = servers
+        let mut off: Map<_, _> = servers
             .map(|(name, _)| (name.clone(), json!({ "enabled": false })))
             .collect();
+        // No config names ours, and Codex takes no server without a command. This one does nothing,
+        // should it be started all the same.
+        off.entry(SERVER)
+            .or_insert_with(|| json!({ "command": "true", "enabled": false }));
         let features = json!({
             "apps": false,
             "plugins": false,
@@ -523,17 +528,20 @@ impl Connection {
             }
             Err(e) => return Err(e),
         };
-        // Without tools it may be starting: with an error instead of them, or by its status. A Codex
-        // that does not know the status leaves it out.
+        // Without tools it may be starting: with an error instead of them, or by its status. One
+        // without a status is not said to be off.
+        let no_tools = |s: &Value| s["tools"].as_object().is_some_and(Map::is_empty);
         let off = |s: &Value| {
-            s["tools"].as_object().is_some_and(Map::is_empty)
+            no_tools(s)
                 && s["toolsError"].is_null()
-                && (s["runtimeStatus"].is_null()
-                    || (s["runtimeStatus"].as_str()).is_some_and(|now| STOPPED.contains(&now)))
+                && (s["runtimeStatus"].as_str()).is_some_and(|now| STOPPED.contains(&now))
         };
         let on = servers.iter().filter(|s| !off(s));
         Ok(on
             .map(|s| match &s["runtimeStatus"] {
+                Value::Null if no_tools(s) => {
+                    format!("the MCP server {} may be on: Codex does not say", s["name"])
+                }
                 Value::Null => format!("the MCP server {} is on", s["name"]),
                 now => format!("the MCP server {} is not off but {now}", s["name"]),
             })
@@ -2264,7 +2272,7 @@ pub(super) mod tests {
     async fn a_server_that_may_still_start_is_not_off() {
         let mut codex = play(Limits::default(), 8);
         for (server, off) in [
-            (json!({ "tools": {} }), true),
+            (json!({ "tools": {} }), false),
             (json!({ "tools": {}, "runtimeStatus": "disabled" }), true),
             (json!({ "tools": {}, "runtimeStatus": "starting" }), false),
             (json!({ "tools": {}, "runtimeStatus": "notStarted" }), false),

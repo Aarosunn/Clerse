@@ -66,7 +66,8 @@
 //!   in it without an ask (nothing was sent when that was tried);
 //! - that `enabled: false` for a server, and `apps` and `plugins` off, leave a side question's thread
 //!   without MCP tools (`Connection::servers_on` looks, and refuses the thread if not), and what
-//!   `mcpServerStatus/list` says of a server that is off;
+//!   `mcpServerStatus/list` says of a server that is off. The schema has the word `disabled`, and
+//!   also null; that counts as on, so with it every side question would be refused;
 //! - how Codex refuses a fork of a thread it does not have (we take any refusal);
 //! - that a question by request (`requestUserInput`) comes outside plan mode at all, other than to
 //!   approve an MCP tool, and that its id then starts with `asks::APPROVAL_ID` (read in the binary);
