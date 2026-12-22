@@ -116,6 +116,9 @@ impl ScrollbarState {
         let Some(t) = self.shown_at_ms else {
             return 0.;
         };
+        if motion::disabled() {
+            return 0.;
+        }
         1. - motion::SCROLLBAR_OUT.at((now_ms - t) as f32 - SCROLL_FADE_MS as f32)
     }
 
@@ -534,6 +537,9 @@ mod tests {
 
     #[test]
     fn a_pill_asks_for_frames_only_while_it_fades() {
+        if motion::disabled() {
+            return; // This is about motion; without it: `motion_off::a_pill_shows_for_its_hold_and_goes`.
+        }
         let ms = |d: Option<Duration>| d.map(|d| d.as_millis());
         let mut s = ScrollbarState::default();
         assert_eq!(s.next_draw(0.), None, "never lit");
@@ -601,6 +607,9 @@ mod tests {
 
     #[test]
     fn scrollbar_state_shows_on_scroll_and_fades_after_1_1_seconds() {
+        if motion::disabled() {
+            return; // This is about motion; without it: `motion_off::a_pill_shows_for_its_hold_and_goes`.
+        }
         let mut s = ScrollbarState::default();
         assert!(!s.visible(0.));
         assert_eq!(s.opacity(0.), 0.);

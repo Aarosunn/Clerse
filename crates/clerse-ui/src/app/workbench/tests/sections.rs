@@ -939,6 +939,65 @@ fn the_camera_goes_to_the_chat_a_close_or_its_undo_selects(cx: &mut TestAppConte
     assert_eq!(zoom, 0.5, "chat 3 was not the selected one");
 }
 
+/// UX page `CHS.select(C); fitCur()`: a chat picked in the crumb's list is shown whole; a zoom of
+/// 70 % and more stays.
+#[gpui::test]
+fn a_chat_picked_in_the_list_is_shown_whole(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for n in [node(3, None, Role::User), node(4, Some(3), Role::Assistant)] {
+            l.model.apply(Event::NodeCreated { node: n });
+        }
+        l.model.select(Some(2));
+        l.dirty = true;
+    });
+    draw(cx);
+    let mut pick = |zoom: f32, key: &str| {
+        wb.update(cx, |t, _| {
+            t.glide = None;
+            t.camera.zoom = zoom;
+            t.camera.pan = point(0., 0.);
+        });
+        click_on(cx, "crumb-thread");
+        cx.simulate_keystrokes(key);
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        wb.read_with(cx, |t, _| (t.scene.selected, t.target_camera().zoom))
+    };
+    let (selected, zoom) = pick(0.9, "down");
+    assert_eq!((selected, zoom), (Some(3), 0.9));
+    assert_eq!(pick(0.26, "up").0, Some(1));
+    fits_section(&wb, cx, 1);
+}
+
+/// UX page `closeChat`: the text box of the closed chat had the keyboard; the chat that is
+/// selected then does not get it. Closing another chat leaves the box alone.
+#[gpui::test]
+fn typing_ends_with_the_chat_it_was_in(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for n in [node(3, None, Role::User), node(5, None, Role::User)] {
+            l.model.apply(Event::NodeCreated { node: n });
+        }
+        l.model.select(Some(3));
+        l.dirty = true;
+    });
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    let types = |cx: &mut VisualTestContext| {
+        cx.update(|w, cx| wb.read(cx).input.read(cx).focus.is_focused(w))
+    };
+    assert!(types(cx));
+    wb.update_in(cx, |t, w, cx| t.close_window(5, w, cx));
+    draw(cx);
+    assert!(types(cx), "it types in chat 3");
+    wb.update_in(cx, |t, w, cx| t.close_window(3, w, cx));
+    draw(cx);
+    assert!(!types(cx));
+}
+
 /// A live, empty workspace with its saved canvas loaded: only the "New chat" window.
 fn open_new_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_small(cx);
