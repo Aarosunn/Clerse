@@ -15,6 +15,7 @@ mod harness;
 mod permissions;
 mod plan;
 mod resend;
+mod rough;
 mod sessions;
 mod shells;
 mod spawned;
