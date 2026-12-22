@@ -28,3 +28,4 @@ Checked at 05:50: the rows started one to two minutes after 05:21; gates repeate
 Checked at 06:50: 5 merges in the hour, not 8; disk 40 GB. No gate failed over files of another row since `cap-build` follows the code (06:20), but one more was lost to crates already mixed in `target-L6` (cleaned 06:25).
 
 To check at the next review: gates at once (aim 1, with several parts each); no wait over 2 minutes for a build under 10 s; waiting under 40 minutes; 8 parts merged.
+Mistake at 06:50: the new `cap-build` was put in place without its executable flag, so every build failed (exit 126) for two minutes and a gate was lost. A script that others use is replaced with `install -m 755`, and tried once right after.
