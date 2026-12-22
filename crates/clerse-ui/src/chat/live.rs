@@ -226,6 +226,7 @@ impl Live {
                         Event::ContextUsage { node_id, .. } => Some(*node_id),
                         _ => None,
                     };
+                    self.model.hear(&ev, unix_ms());
                     if let Event::FolderAnswered(a) = ev {
                         let waited = self.model.folder_answered(a);
                         self.send_all(waited);
@@ -245,6 +246,7 @@ impl Live {
                         Outcome::Error(e) => Err(e),
                     };
                     let next = self.model.on_answer(r.id, &call, result);
+                    self.model.hear_running(unix_ms());
                     self.send_all(next);
                 }
             },

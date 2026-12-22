@@ -85,6 +85,12 @@ impl Book {
         }
     }
 
+    /// An agent that the reply `node` started runs.
+    pub fn any_running_of(&self, node: NodeId) -> bool {
+        (self.chats.values().flatten())
+            .any(|a| a.parent_node_id == node && a.status == AgentStatus::Running)
+    }
+
     /// Some agent runs: its clock counts.
     pub fn any_running(&self) -> bool {
         (self.chats.values())
@@ -94,10 +100,10 @@ impl Book {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn agent(id: &str, status: AgentStatus, started_at: i64) -> Agent {
+    pub(crate) fn agent(id: &str, status: AgentStatus, started_at: i64) -> Agent {
         Agent {
             id: id.as_bytes()[0].into(),
             project_id: 1,

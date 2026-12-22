@@ -631,6 +631,8 @@ pub enum Item {
     PlanNote { done: usize, total: usize },
     /// A turn the user stopped: the reply above stays; the tag says how long it ran, if known.
     Stopped(Option<String>),
+    /// Nothing has come of the running reply above for some minutes: a quiet line that says so.
+    Quiet(String),
     /// A turn that ended in an error: a quiet line with the reason.
     Failed(String),
     /// An inline approval card.
