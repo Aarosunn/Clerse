@@ -16,7 +16,7 @@ use crate::features::attachments::check_attachments;
 use crate::features::plan::{self, PlanNote};
 use crate::features::shells::Running;
 use crate::features::spawned::{self, Calls, Spawned};
-use crate::features::{agent_tools, commands, context, folder, usage, views};
+use crate::features::{accounts, agent_tools, commands, context, folder, usage, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, Driver, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
@@ -615,7 +615,11 @@ impl Turn {
             // Nobody types a command in an agent's chat.
             DriverEvent::Commands(_) if self.spawned.is_some() => {}
             DriverEvent::Commands(line) => {
-                commands::record(&self.app, self.project_id, self.chat_root, &line);
+                let whose = commands::Whose {
+                    chat_root: self.chat_root,
+                    account: self.setup.cli.account,
+                };
+                commands::record(&self.app, self.project_id, whose, &line);
             }
             DriverEvent::Plan(steps) => match &mut self.spawned {
                 Some(agent) => {
@@ -796,6 +800,14 @@ impl Turn {
                 return Then::Leave;
             }
             End::SessionGone => (EndReason::CliError, None, Some(turn.text.clone())),
+            End::Failed {
+                reason: EndReason::Auth,
+                api_status,
+                message,
+            } => {
+                let message = accounts::not_signed_in(&self.app, &self.setup.cli, message);
+                (EndReason::Auth, api_status, Some(message))
+            }
             End::Failed {
                 reason,
                 api_status,

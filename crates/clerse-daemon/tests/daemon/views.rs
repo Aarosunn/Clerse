@@ -251,7 +251,7 @@ async fn linked_views_go_again_when_the_session_is_gone() {
     let env = Env::with_resumed("allow", "gone").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
-    setting(&mut c, "max_live_processes", json!(0)).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
     for text in ["try x", "try y"] {
         c.call(
             "view.create",

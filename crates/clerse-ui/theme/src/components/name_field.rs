@@ -3,8 +3,8 @@
 
 use super::*;
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, MouseButton, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
 /// Its height, side padding (the text starts this far in) and corner radius.
@@ -53,7 +53,32 @@ pub fn name_field(text: impl Into<SharedString>, input: impl IntoElement) -> Nam
         size: TYPE_NAME_FIELD,
         weight: WEIGHT_MEDIUM,
         room: MAX_W,
+        idle: false,
     }
+}
+
+/// The text of a field the app holds itself (the Hub's): what was typed or the placeholder, with
+/// the caret at its end while the field has the keys.
+pub(super) fn typed_line(size: f32, typed: &str, placeholder: &str, caret: bool) -> Div {
+    let sh = |s: &str| SharedString::from(s.to_string());
+    div()
+        .flex()
+        .items_center()
+        .children((!typed.is_empty()).then(|| text(size, TEXT).child(sh(typed))))
+        .children(caret.then(|| div().w(u(1.5)).h(u(17.)).flex_none().bg(color(ACCENT_TEXT))))
+        .children((typed.is_empty()).then(|| text(size, TEXT_HINT).child(sh(placeholder))))
+}
+
+/// A name's field without a text input: the app holds what was typed. A text longer than the
+/// field shows its end, where the caret is. Not `on`: it waits for a click, its outline faint.
+pub fn typed_name_field(typed: &str, placeholder: &str, on: bool) -> NameField {
+    let shown = if typed.is_empty() { placeholder } else { typed };
+    let line = typed_line(TYPE_NAME_FIELD, typed, placeholder, on)
+        .font_weight(WEIGHT_MEDIUM)
+        .min_w_full()
+        .flex_none();
+    let field = name_field(shown.to_string(), div().flex().justify_end().child(line));
+    NameField { idle: !on, ..field }
 }
 
 #[derive(IntoElement)]
@@ -63,6 +88,7 @@ pub struct NameField {
     size: f32,
     weight: gpui::FontWeight,
     room: f32,
+    idle: bool,
 }
 
 impl NameField {
@@ -88,7 +114,12 @@ impl NameField {
 
 impl RenderOnce for NameField {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        let ring = ring(0., RING, RADIUS).border_color(color(NAME_FIELD_RING));
+        let line = if self.idle {
+            KEYCAP_BORDER
+        } else {
+            NAME_FIELD_RING
+        };
+        let ring = ring(0., RING, RADIUS).border_color(color(line));
         text_w(self.size, TEXT, self.weight)
             .id("name-field")
             .w(u(self.width(window)))
@@ -104,9 +135,12 @@ impl RenderOnce for NameField {
             .relative()
             .child(ring)
             .cursor_text()
-            // A press in it places the caret: it never holds the header or clicks it.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(|_, _, cx| cx.stop_propagation())
+            // A press in it places the caret: it never holds the header or clicks it. An idle
+            // one leaves the click to its row, which gives it the keys.
+            .when(!self.idle, |d| {
+                d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(|_, _, cx| cx.stop_propagation())
+            })
             .child(div().w_full().min_w_0().overflow_hidden().child(self.input))
     }
 }

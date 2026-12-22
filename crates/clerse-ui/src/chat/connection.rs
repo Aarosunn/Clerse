@@ -51,17 +51,6 @@ pub(crate) async fn pump(
                 Some(m) => waiting.push_back(m),
                 None => return true,
             }
-        } else {
-            // Frames and input have their turn, however much still waits.
-            let mut asked = false;
-            std::future::poll_fn(|cx| {
-                if std::mem::replace(&mut asked, true) {
-                    return Poll::Ready(());
-                }
-                cx.waker().wake_by_ref();
-                Poll::Pending
-            })
-            .await;
         }
         while waiting.len() < MAX_BATCH
             && let Ok(m) = rx.try_recv()
@@ -83,6 +72,17 @@ pub(crate) async fn pump(
         if ok.is_err() {
             return false;
         }
+        // Frames and input have their turn after each step, whatever waits: when a step takes longer
+        // than the next message needs to come, there is always one.
+        let mut asked = false;
+        std::future::poll_fn(|cx| {
+            if std::mem::replace(&mut asked, true) {
+                return Poll::Ready(());
+            }
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        })
+        .await;
     }
 }
 

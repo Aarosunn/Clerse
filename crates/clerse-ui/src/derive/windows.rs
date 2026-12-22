@@ -1,7 +1,9 @@
 //! Window builders: View windows, threads and their windows, tab status.
 
 use super::*;
+use clerse_protocol::{AccountId, Shell};
 use clerse_theme::components::Attempts;
+use std::cell::OnceCell;
 
 /// View `v` as a card: its name on the tab, its item as the body.
 pub(super) fn view_window(
@@ -47,6 +49,22 @@ pub(super) struct Ctx<'a> {
     pub(super) ui: &'a UiState,
     pub(super) now_ms: i64,
     pub(super) selected_win: Option<WinId>,
+    /// The background shells each reply started, and the calls that started an agent.
+    pub(super) shells: HashMap<NodeId, Vec<&'a Shell>>,
+    pub(super) agent_calls: HashSet<(NodeId, &'a str)>,
+    /// The model of each account's newest reply, once a thread without a reply asks.
+    pub(super) said_model: OnceCell<HashMap<AccountId, &'a str>>,
+}
+
+impl Ctx<'_> {
+    fn said_model(&self, account: AccountId) -> Option<String> {
+        let read = || {
+            (self.model.nodes.iter())
+                .filter_map(|n| Some((n.account_id, n.content.model.as_deref()?)))
+                .collect()
+        };
+        (self.said_model.get_or_init(read).get(&account)).map(|m| m.to_string())
+    }
 }
 
 pub(super) const ZERO: Rect = Rect {
@@ -173,7 +191,8 @@ pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
 /// setting (it is Claude's), else the model of the account's newest reply on this thread, else of
 /// its newest reply anywhere. With none of them the model is not known yet: "Model", or the name of
 /// a CLI that is not Claude. A later account of the same CLI is named too.
-fn thread_model_label(model: &Model, visible: &[&Node]) -> String {
+fn thread_model_label(ctx: &Ctx, visible: &[&Node]) -> String {
+    let model = ctx.model;
     let account = visible.last().map_or(FIRST_ACCOUNT, |n| n.account_id);
     let own = model.accounts.iter().find(|a| a.id == account);
     let claude = own.is_none_or(|a| a.driver == Driver::Claude);
@@ -184,7 +203,7 @@ fn thread_model_label(model: &Model, visible: &[&Node]) -> String {
     };
     let raw = (model.model_name.clone().filter(|_| claude))
         .or_else(|| visible.iter().rev().find_map(|n| said(n)))
-        .or_else(|| model.nodes.iter().rev().find_map(said));
+        .or_else(|| ctx.said_model(account));
     let name = match (raw, own) {
         (Some(raw), _) => model_display(&model.accounts, &raw),
         (None, Some(a)) if !claude => return a.name.clone(),
@@ -566,7 +585,7 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         .iter()
         .filter(|r| Some(r.project_id) == model.project && r.node_id == n.id)
         .collect();
-    let shells = model.shells_of_reply(n.id);
+    let shells = ctx.shells.get(&n.id).map_or(&[][..], Vec::as_slice);
     let pinned = plan.is_some() && viewer::plan_pinned(model, n.id);
     reply_items(
         n,
@@ -576,9 +595,9 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         pinned,
         &mine,
         &model.question_answers,
-        |t| t.kind == ToolKind::Agent && model.agent_of_call(n.id, &t.id).is_some(),
+        |t| t.kind == ToolKind::Agent && ctx.agent_calls.contains(&(n.id, t.id.as_str())),
         left,
-        &shells,
+        shells,
         ctx.now_ms,
     )
 }
@@ -631,7 +650,7 @@ fn composer(
             .sum()
     });
     let selected = ctx.selected_win == Some(id);
-    let label = thread_model_label(model, nodes);
+    let label = thread_model_label(ctx, nodes);
     let mut context = context_data(snapshot, tokens, linked, window as u64, &label);
     // Only what came after it makes a snapshot old, not the time.
     let passed =

@@ -973,10 +973,10 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                     "{key} must be \"continue\", \"stop\" or null"
                 )));
             }
-            // Persistent processes (ADR 0009): idle ones kept and how long (seconds). Agents that
+            // Persistent processes (ADR 0009): the memory of idle ones and how long they stay (seconds). Agents that
             // chats start, at once (ADR 0031).
             let range = match (scope.as_str(), key.as_str()) {
-                ("global", "max_live_processes") => Some(0..=8),
+                ("global", "live_memory_mb") => Some(0..=execution::pool::MAX_MEMORY_MB),
                 ("global", "live_idle_secs") => Some(1..=86_400),
                 ("global", "max_agents") => Some(0..=MAX_AGENTS),
                 _ => None,
@@ -992,8 +992,8 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 )));
             }
             store.set_setting(&scope, &key, &value).map_err(internal)?;
-            if key == "max_live_processes" {
-                app.live.trim(execution::pool::max_live(app));
+            if key == "live_memory_mb" {
+                app.live.trim(app);
             }
             Ok(Value::Null)
         }
@@ -1012,7 +1012,10 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 .map_err(internal)?;
             to_value(report)
         }
-        Call::ChatCommands { node_id } => to_value(commands::list(app, node_id)?),
+        Call::ChatCommands {
+            node_id,
+            account_id,
+        } => to_value(commands::list(app, node_id, account_id)?),
         Call::ChatSetMode { node_id, mode } => to_value(mode::set_mode(app, node_id, mode)?),
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
         Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),

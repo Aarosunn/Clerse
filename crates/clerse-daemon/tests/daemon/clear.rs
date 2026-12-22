@@ -12,7 +12,7 @@ async fn chat_clear_evicts_live_process_starts_fresh_session_without_resume_and_
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
 
-    // Turn 1 in epoch 0; live process stays parked in pool (`max_live_processes` defaults to 3).
+    // Turn 1 in epoch 0; live process stays parked in pool (within `live_memory_mb`).
     let a1 = c.turn(root, "remember PINEAPPLE").await;
     let nodes_before = c.nodes(pid).await;
     let n1 = nodes_before.iter().find(|n| n.id == a1).unwrap();
@@ -169,7 +169,7 @@ async fn chat_clear_clears_the_replaced_attempts_too() {
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     // Every turn spawns, so each one's argv is in the log.
-    setting(&mut c, "max_live_processes", json!(0)).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
     /// Answer the running turn's request and wait for its reply `aid` to end.
     async fn finish(c: &mut Client, aid: i64) {
         let req = c.control_request().await;
@@ -270,7 +270,7 @@ async fn chat_clear_btw_branch_and_resend_follow_epoch_boundary() {
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     // Force each turn to spawn so every `--resume` flag is visible in argv.
-    setting(&mut c, "max_live_processes", json!(0)).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
 
     // Epoch 0 turn -> S1.
     let a1 = c.turn(root, "secret PINEAPPLE").await;
@@ -392,7 +392,7 @@ async fn chat_clear_fork_from_pre_clear_node_after_deletion_uses_resume_miss_fal
         let env = Env::with_resumed("allow", miss_fixture).await;
         let mut c = env.client().await;
         let (pid, root) = c.setup(&env.proj()).await;
-        setting(&mut c, "max_live_processes", json!(0)).await;
+        setting(&mut c, "live_memory_mb", json!(0)).await;
 
         // Pre-clear turn -> S1, clear -> epoch 1, post-clear turn -> S2.
         let a1 = c.turn(root, "remember PINEAPPLE").await;

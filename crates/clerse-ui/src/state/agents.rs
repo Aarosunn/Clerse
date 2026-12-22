@@ -3,6 +3,7 @@
 
 use super::*;
 use clerse_protocol::{Agent, AgentId};
+use std::collections::HashSet;
 
 /// The own chats of the agents whose windows are open: nothing is kept of any other agent.
 #[derive(Default)]
@@ -84,6 +85,13 @@ impl Model {
 
     pub fn agent(&self, id: AgentId) -> Option<&Agent> {
         self.agents.find(id)
+    }
+
+    /// The calls that started an agent, each with its reply (a chat's, or an agent's).
+    pub fn agent_calls(&self) -> HashSet<(NodeId, &str)> {
+        (self.agents.all())
+            .map(|a| (a.parent_node_id, a.tool_call_id.as_str()))
+            .collect()
     }
 
     /// The agent that the call `call` of the reply `node` (a chat's, or an agent's) started.
