@@ -502,11 +502,11 @@ pub(crate) fn canvas_keys() -> crate::hub::model::KeysSheet {
         title: "Keys: canvas".to_string(),
         groups: vec![
             group(
-                "Claude asks",
+                "An agent asks",
                 &[
                     ("y a n d", "Answer a permission card"),
                     ("r", "Reply to a permission card"),
-                    ("1-9", "Answer Claude's question"),
+                    ("1-9", "Answer its question"),
                     ("ctrl c", "Stop the running turn"),
                     ("ctrl m", "Model and effort"),
                 ],

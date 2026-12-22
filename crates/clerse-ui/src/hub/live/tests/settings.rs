@@ -84,7 +84,7 @@ fn the_permissions_page_is_the_timeout_its_choice_the_model_and_the_rules() {
     let s = sheet(&l, &st);
     assert_eq!(
         s.subtitle,
-        "How long Claude waits, and what it can do without asking."
+        "How long an agent waits, and what it can do without asking."
     );
     let p = perms(&l, &st);
     let t = &p.timeout;
@@ -103,7 +103,7 @@ fn the_permissions_page_is_the_timeout_its_choice_the_model_and_the_rules() {
         [
             (
                 "Deny and keep going".into(),
-                "Claude carries on without it.".into()
+                "The agent carries on without it.".into()
             ),
             (
                 "Deny and stop".into(),
