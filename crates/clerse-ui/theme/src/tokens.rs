@@ -618,6 +618,8 @@ pub const CRUMB_TITLE_HOVER: u32 = 0xFFFFFF;
 /// The crumb's chat switcher (`.chsw`): narrowest it goes, a row's dot, the room its state word
 /// keeps at the right, its resting and cursor-row ink and fill, and the shadow under it.
 pub const SWITCHER_MIN_W: f32 = 300.;
+/// A row's line (`font: 14px` with the face's own line height).
+pub const SWITCHER_LINE: f32 = 18.;
 pub const SWITCHER_DOT: f32 = 8.;
 pub const SWITCHER_STATUS_W: f32 = 74.;
 pub const SWITCHER_INK: u32 = 0xBBB4AD;
