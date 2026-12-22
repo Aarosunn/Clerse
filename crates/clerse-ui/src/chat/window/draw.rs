@@ -50,7 +50,7 @@ impl Render for ThreadWindow {
 
 impl ThreadWindow {
     /// Bring the rows up to the window and what the workbench said of them.
-    fn refresh_rows(&mut self) {
+    pub(super) fn refresh_rows(&mut self) {
         let mut rows = std::mem::take(&mut self.rows);
         let changed = rows.update(
             &self.win,
@@ -134,10 +134,10 @@ impl ThreadWindow {
         }
         // A change played out before it shows (`hold`): draw every frame. Its end is timed from
         // when it started (`arm_hold`, called by the workbench), not from here.
+        self.step_mark();
         if self.holding() {
             window.request_animation_frame();
         }
-        self.step_mark();
 
         // Follow the tail: applied during this frame's layout, so no frame lags behind.
         if self.follow_tail {
@@ -382,8 +382,18 @@ impl ThreadWindow {
         if let Some(m) = tab_meta(w).filter(|_| tile.is_none()) {
             frame = frame.meta(m);
         }
-        if let Some(m) = w.meta.clone().filter(|_| tile.is_some()) {
-            frame = frame.cut_from(m, crate::derive::CUT_TIP);
+        let cut = self.cut_label().filter(|_| tile.is_some());
+        if let Some((false, o)) = cut {
+            frame = frame
+                .branch_point(
+                    crate::derive::BRANCH_POINT_TIP,
+                    self.emit_click(WinEvent::BranchPoint(id)),
+                )
+                .label_opacity(o);
+        } else if let Some(m) = w.meta.clone().filter(|_| tile.is_some()) {
+            frame = frame
+                .cut_from(m, crate::derive::CUT_TIP)
+                .label_opacity(cut.map_or(1., |c| c.1));
         }
         match pill(&w.status) {
             Some(Pill::Waiting) if tile.is_some() => frame = frame.waiting(true),

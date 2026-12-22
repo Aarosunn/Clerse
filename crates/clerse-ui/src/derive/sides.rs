@@ -261,7 +261,12 @@ fn agent_entry(ctx: &Ctx, a: &Agent) -> Entry {
 /// none is known. Each row is noted as its message's, so copy, hide and edit work on it.
 fn conversation(ctx: &Ctx, d: &mut Derived, id: WinId, a: &Agent) -> Vec<Item> {
     let mut items = vec![];
-    for n in ctx.model.conversation(a) {
+    for n in ctx
+        .model
+        .agent_chat(a.id)
+        .iter()
+        .filter(|n| !n.content.replaced)
+    {
         let rows = match n.role {
             Role::User => vec![Item::user(parsed(n.id, 0, &n.content.text, false))],
             Role::Assistant => reply_rows(ctx, n, None, &Left::Words),

@@ -54,6 +54,7 @@ impl Model {
         self.commands_asked.clear();
         // And their agents.
         self.agents.forget_asked();
+        self.agent_chats.forget_asked();
         // The Hub's adds in flight died with the socket too, and so did any undo or redo step
         // no connection drained (`on_lost` gives up the drained ones first).
         self.menu.adding.clear();
@@ -210,6 +211,7 @@ impl Model {
             self.followed = None;
             // Its chats' subagents are read again on return (events stopped meanwhile).
             self.agents.clear();
+            self.agent_chats = Default::default();
             // So are their modes: `chat_mode_updated` only comes for the subscribed project.
             self.modes_asked.clear();
         }
@@ -459,7 +461,6 @@ impl Model {
             }
             Call::NodeList { project_id } if Some(*project_id) == self.project => {
                 self.nodes = parse(value).unwrap_or_default();
-                self.agent_nodes.clear();
                 self.reorder();
                 self.read_agents(*project_id);
                 let mut calls = vec![];
@@ -703,6 +704,12 @@ impl Model {
                 }
                 vec![]
             }
+            Call::AgentNodes { agent_id } => {
+                if let Some(nodes) = parse(value) {
+                    self.agent_chats.read(*agent_id, nodes);
+                }
+                vec![]
+            }
             Call::ContextUsage { .. } => {
                 if let Some(u) = parse::<clerse_protocol::ContextUsage>(value) {
                     self.context.insert(u.node_id, u);
@@ -775,11 +782,14 @@ impl Model {
 
     pub fn apply(&mut self, event: Event) {
         match event {
+            // An agent's own chat is no chat of the canvas.
+            Event::NodeCreated { node } | Event::NodeUpdated { node }
+                if node.content.agent_id.is_some() =>
+            {
+                self.agent_chats.upsert(node);
+            }
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {
-                if Some(node.project_id) == self.project && node.content.agent_id.is_some() {
-                    // No chat of the project: nothing follows or selects it.
-                    self.upsert(node);
-                } else if Some(node.project_id) == self.project {
+                if Some(node.project_id) == self.project {
                     let id = node.id;
                     // A turn starting (its streaming reply appears): follow it, but only in
                     // Normal mode: not under the user's cursor while typing, nor away from a
@@ -894,6 +904,7 @@ impl Model {
                     && let Some(t) = self
                         .nodes
                         .iter_mut()
+                        .chain(self.agent_chats.nodes_mut())
                         .flat_map(|n| n.content.tools.iter_mut())
                         .find(|t| &t.id == tid)
                 {

@@ -471,21 +471,32 @@ fn a_clear_closes_the_agents_window(cx: &mut TestAppContext) {
     });
 }
 
-/// With the daemon's nodes for it, an agent's window is its conversation: each message is a stored
-/// one, so a reply there can be hidden. No chat of the project has them.
+/// An agent's own chat is read when its window shows. Then the window is that conversation: each
+/// message is a stored one, so a reply there can be hidden. No chat of the project has them.
 #[gpui::test]
 fn an_agents_window_shows_its_own_messages(cx: &mut TestAppContext) {
-    let mut a = agent(10, 2, "Reader");
-    a.child_node_id = Some(50);
-    let (wb, cx) = open_with(vec![a], cx);
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
+    let ask = Call::AgentNodes { agent_id: 10 };
+    assert!(!sent_all(&wb, cx).contains(&ask), "nobody looks");
     wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
-    for (id, parent, role) in [(51, Some(50), Role::Assistant), (50, None, Role::User)] {
+    settle(&wb, cx);
+    let asked = sent_all(&wb, cx);
+    assert_eq!(asked.iter().filter(|c| **c == ask).count(), 1, "once");
+    let said = |id, parent, role| {
         let mut n = node(id, parent, role);
         n.content.text = format!("message {id}");
         n.content.agent_id = Some(10);
-        let new = Event::NodeCreated { node: n };
-        incoming(&wb, cx, Incoming::msg(ServerMsg::event(new)));
-    }
+        n
+    };
+    let nodes = [
+        said(50, None, Role::User),
+        said(51, Some(50), Role::Assistant),
+    ];
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.on_response(&ask, Ok(json!(nodes)));
+        l.dirty = true;
+    });
     settle(&wb, cx);
     let win = side_win(SideKind::Agents, 10);
     wb.read_with(cx, |t, _| {
@@ -507,6 +518,12 @@ fn an_agents_window_shows_its_own_messages(cx: &mut TestAppContext) {
         )
     };
     assert!(sent(&wb, cx).iter().any(hides));
+    cx.update(|w, cx| {
+        wb.update(cx, |t, cx| {
+            t.edit_reply(win, 1, w, cx);
+            assert_eq!(t.msg_edit.as_ref().map(|e| e.node()), Some(51));
+        })
+    });
 }
 
 /// Esc shuts the list and the view goes back; one pressed in the text box only leaves that.

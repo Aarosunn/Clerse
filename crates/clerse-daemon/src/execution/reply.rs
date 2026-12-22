@@ -1,0 +1,164 @@
+//! Writing a reply into its node as the CLI tells it: a turn's own (`turn.rs`), and those of the
+//! agents it started (`features/agents.rs`).
+//!
+//! Each function changes the node in memory, keeps the store up to date and tells the clients.
+
+use crate::App;
+use crate::control::permissions::PermUpdate;
+use crate::data::store::{end_thinking, now_ms};
+use crate::drivers::event::{ToolEnd, ToolStart};
+use clerse_protocol::{Event, Node, PermissionOutcome, Thinking, ToolCall, ToolPermission};
+
+pub(crate) fn save(app: &App, node: &Node) {
+    if let Err(e) = app.store.save_node(node) {
+        eprintln!("clerse-daemon: could not save node {}: {e}", node.id);
+    }
+}
+
+/// The reply went on, or ended: the open stretch of thinking is over.
+pub(crate) fn thought_over(node: &mut Node) {
+    end_thinking(&mut node.content, now_ms());
+}
+
+/// A new block of text: separate from the one before (e.g. around a tool call), in the stream too.
+pub(crate) fn start_text(app: &App, node: &mut Node) {
+    thought_over(node);
+    if !node.content.text.is_empty() {
+        push_text(app, node, "\n\n".into());
+    }
+}
+
+pub(crate) fn push_text(app: &App, node: &mut Node, t: String) {
+    node.content.text.push_str(&t);
+    // Not saved per delta (backend item 11): the store keeps the text in memory for reads and
+    // the row is written at block end, on tools and when the reply ends.
+    app.store.append_live_text(node.id, &t, &node.content.text);
+    app.emit(
+        node.project_id,
+        Event::AssistantDelta {
+            node_id: node.id,
+            text: t,
+        },
+    );
+}
+
+/// More thinking: onto the open stretch, else a new one where the reply stands now.
+pub(crate) fn push_thinking(app: &App, node: &mut Node, t: String) {
+    let c = &mut node.content;
+    let new = c.thinking.last().is_none_or(|s| s.finished_at.is_some());
+    if new {
+        c.thinking.push(Thinking {
+            text_offset: u32::try_from(c.text.len()).unwrap_or(u32::MAX),
+            tools_before: u32::try_from(c.tools.len()).unwrap_or(u32::MAX),
+            started_at: now_ms(),
+            ..Default::default()
+        });
+    }
+    let index = c.thinking.len() - 1;
+    let open = &mut c.thinking[index];
+    open.text.push_str(&t);
+    let started_at = new.then_some(open.started_at);
+    app.store.append_live_thinking(node.id, index, &t, open);
+    app.emit(
+        node.project_id,
+        Event::ThinkingDelta {
+            node_id: node.id,
+            index: u32::try_from(index).unwrap_or(u32::MAX),
+            text: t,
+            started_at,
+        },
+    );
+}
+
+pub(crate) fn end_block(app: &App, node: &mut Node) {
+    thought_over(node);
+    save(app, node);
+}
+
+/// `permission`: of a request that came before the call.
+pub(crate) fn start_tool(
+    app: &App,
+    node: &mut Node,
+    tool: ToolStart,
+    permission: Option<ToolPermission>,
+) {
+    thought_over(node);
+    let started_at = Some(now_ms());
+    let text_offset = u32::try_from(node.content.text.len()).ok();
+    node.content.tools.push(ToolCall {
+        id: tool.id.clone(),
+        name: tool.name.clone(),
+        kind: tool.kind,
+        input: tool.input.clone(),
+        started_at,
+        permission,
+        text_offset,
+        ..Default::default()
+    });
+    save(app, node);
+    app.emit(
+        node.project_id,
+        Event::ToolUse {
+            node_id: node.id,
+            id: tool.id,
+            name: tool.name,
+            kind: tool.kind,
+            input: tool.input,
+            started_at,
+            text_offset,
+        },
+    );
+}
+
+pub(crate) fn end_tool(app: &App, node: &mut Node, tool: ToolEnd) {
+    let now = now_ms();
+    let mut finished_at = Some(now);
+    if let Some(t) = (node.content.tools.iter_mut()).find(|t| t.id == tool.id) {
+        // now_ms is wall-clock and can step back; never show a negative duration.
+        finished_at = Some(now.max(t.started_at.unwrap_or(now)));
+        t.result = Some(tool.output.clone());
+        t.is_error = tool.is_error;
+        t.files = tool.files.clone();
+        t.finished_at = finished_at;
+    }
+    save(app, node);
+    app.emit(
+        node.project_id,
+        Event::ToolResult {
+            node_id: node.id,
+            tool_use_id: tool.id,
+            content: tool.output,
+            is_error: tool.is_error,
+            finished_at,
+            files: tool.files,
+        },
+    );
+}
+
+/// The user is asked about the call `tool_id`. False: the reply has no such call.
+pub(crate) fn ask_tool(app: &App, node: &mut Node, tool_id: &str) -> bool {
+    let Some(t) = (node.content.tools.iter_mut()).find(|t| t.id == tool_id) else {
+        return false;
+    };
+    t.permission = Some(ToolPermission {
+        outcome: PermissionOutcome::Pending,
+        requested_at: now_ms(),
+        resolved_at: None,
+        message: None,
+    });
+    save(app, node);
+    true
+}
+
+/// The bridge answered the request for one of the reply's calls. False: it is for none of them.
+pub(crate) fn answer_tool(app: &App, node: &mut Node, u: &PermUpdate) -> bool {
+    let tool = (node.content.tools.iter_mut()).find(|t| t.id == u.tool_use_id);
+    let Some(p) = tool.and_then(|t| t.permission.as_mut()) else {
+        return false;
+    };
+    p.outcome = u.outcome;
+    p.resolved_at = Some(u.resolved_at.max(p.requested_at));
+    p.message.clone_from(&u.message);
+    save(app, node);
+    true
+}

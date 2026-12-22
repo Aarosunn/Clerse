@@ -123,7 +123,6 @@ live_start() {
   [ $# = 0 ] || "$@" || { echo "live: the seed failed: $*" >&2; return 1; }
   live_launch_ui || return
   live_started_at=$(date +%s)
-  pointer_start || return
   live_frames & live_frames_pid=$!
   python3 "$live_root/dev/scripts/lib/live-sampler.py" run "$live_out" "$live_work" "$CLERSE_SOCKET" 10 \
     >"$live_work/sampler.log" 2>&1 &
@@ -133,26 +132,20 @@ live_start() {
 # live_frames: a display that is looked at. A headless output with nothing new to show may keep the app's next frame
 # waiting until some input comes, so what the app does by itself (a glide, the answer to an event) is drawn late or not at
 # all. Reading one pixel of the screen makes sway finish a frame: twenty times a second, 7 ms of CPU each.
+# With the motion on the app draws an animation frame for each, which keeps a debug build busy: a script that waits for a
+# quiet app sets LIVE_FRAME_GAP (seconds between two).
 live_frames() {
   local display
   display=$(<"$live_work/wayland-display") || return
-  while sleep 0.05; do WAYLAND_DISPLAY=$display grim -g '0,0 1x1' -t ppm - >/dev/null 2>&1 || true; done
-}
-
-# live_resident_keyboard: a keyboard that stays, to run before every launch of the app: a bare Shift makes it the
-# seat's current one, then it rests (wtype sleeps at most ~71 min at once). Without it each `keys` run adds the
-# seat's only keyboard and takes it away again: an app busy drawing binds it too late and loses the keys, the
-# change gives gpui a fresh pointer that has forgotten a held button, and an app started after the last one left
-# gets no keymap, on which gpui panics.
-live_resident_keyboard() {
-  swaymsg -q exec "wtype -k Shift_L -s 4000000 -s 4000000 -s 4000000 -s 4000000" || return
-  sleep 0.3
+  while sleep "${LIVE_FRAME_GAP:-0.05}"; do WAYLAND_DISPLAY=$display grim -g '0,0 1x1' -t ppm - >/dev/null 2>&1 || true; done
 }
 
 # live_launch_ui: the app in the project folder; waits for its window and skips the splash.
 live_launch_ui() {
-  live_resident_keyboard || return
+  # Before the app: one started on a seat without a keyboard gets no keymap, on which gpui panics.
+  pointer_start || return
   : >"$live_work/ui.pid"
+  rm -f "$CLERSE_UI_MAP" # what an app before this one drew
   cat >"$live_work/launch-ui.sh" <<EOF
 #!/usr/bin/env bash
 cd "$live_work/project"
@@ -173,10 +166,12 @@ EOF
   done
   swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "live: no clerse window" >&2; cat "$live_work/ui.log" >&2; return 1; }
   live_ui_pid=$(<"$live_work/ui.pid")
-  # The splash plays ~6.5 s; a key while it shows only skips it (see test/e2e.sh).
-  sleep 0.5
-  keys -k space
-  sleep 1
+  # The splash plays ~6.5 s and takes every key and press while it shows. Once its first moment is over a key skips it;
+  # with motion off it is gone by itself.
+  local splash='any(.marks[]; .name == "splash")' gone='(.marks | length > 0) and all(.marks[]; .name | startswith("splash") | not)'
+  wait_ui "$splash or ($gone)" 15 || return
+  ! ui_is "$splash" || keys -k space
+  wait_ui "$gone" || return
 }
 
 # live_stop_ui: SIGTERM by pid (the session's own app), pid file cleared first (not a crash).
@@ -216,9 +211,13 @@ live_stop() {
 # ---- socket
 
 # q <method> <params-json>: one request on a fresh connection; prints its result (null / empty on error).
+# No answer at all prints nothing, which a check easily reads as "there is none": <out>/unanswered.log says when that was.
 q() {
-  printf '{"id":1,"method":"%s","params":%s}\n' "$1" "$2" |
-    socat -t2 - "UNIX-CONNECT:$CLERSE_SOCKET" 2>/dev/null | jq -c 'select(.id == 1) | .result' 2>/dev/null | head -1
+  local t0=${EPOCHREALTIME/./} ans
+  ans=$(printf '{"id":1,"method":"%s","params":%s}\n' "$1" "$2" |
+    socat -t2 - "UNIX-CONNECT:$CLERSE_SOCKET" 2>/dev/null | jq -c 'select(.id == 1) | .result' 2>/dev/null | head -1)
+  if [ -n "$ans" ]; then printf '%s\n' "$ans"; return; fi
+  echo "$(date +%H:%M:%S) $1 ${2:0:80}: no answer after $(((${EPOCHREALTIME/./} - t0) / 1000)) ms, load $(cut -d' ' -f1 /proc/loadavg)" >>"$live_out/unanswered.log"
 }
 # q_err <method> <params-json>: the error object of the answer (empty when it succeeded).
 q_err() {
@@ -277,19 +276,27 @@ live_shot() {
 }
 
 # ui_responsive [seconds]: the app draws a frame in answer to input within the time (default 10). The pointer
-# leaves a dot stream on bare canvas (C7, left of the chat window); a wiggle changes the screen if a frame is drawn. Compares a shot
+# leaves a dot stream on bare canvas (C7); a wiggle there changes the screen if a frame is drawn. Compares a shot
 # at rest with shots after a wiggle until they differ; on the canvas only (Hub/Settings may not react).
 ui_responsive() {
-  local t=${1:-10} end a=$live_work/resp-a.png b=$live_work/resp-b.png x
+  local t=${1:-10} end a=$live_work/resp-a.png b=$live_work/resp-b.png x x0 y
+  read -r x0 y < <(live_bare_canvas) || { x0=150 y=500; }
   end=$(($(date +%s) + t))
   pointer_start >/dev/null 2>&1 || true
   capture "$a" || return 1
   while [ "$(date +%s)" -lt "$end" ]; do
-    for x in 150 190 230 270; do pointer_move "$x" 500 || true; done
+    for x in 0 40 80 120; do pointer_move $((x0 + x)) "$y" || true; done
     capture "$b" || return 1
     [ "$(sha256sum <"$a")" != "$(sha256sum <"$b")" ] && return 0
   done
   return 1
+}
+
+# live_bare_canvas: X Y of a strip of 120 px to the right that nothing named covers (what spans the window aside).
+live_bare_canvas() {
+  ui_jq -r '.size as [$w, $h] | [.marks[] | select(.w > 0 and .h > 0 and .w < $w * 0.9)] as $m
+    | first((150, range(90; $w - 140; 40)) as $x | (500, range(100; $h - 80; 100)) as $y
+      | select(all($m[]; .x > $x + 130 or .x + .w < $x - 10 or .y > $y + 10 or .y + .h < $y - 10)) | "\($x) \($y)")' | grep .
 }
 
 # live_still [seconds]: waits (default 8) until the window stands still: two shots in a row are equal. Screens
@@ -308,11 +315,9 @@ live_still() {
   return 1
 }
 
-# live_canvas_ready: a chat window's head is under 800,133 (a head is brick red, or amber while it waits;
-# the bare canvas is near black there), for a chat at its default place on a 1600x1000 output.
+# live_canvas_ready: the canvas is open and a chat's window stands on it.
 live_canvas_ready() {
-  capture "$live_work/ready.png" &&
-    [ "$(magick "$live_work/ready.png" -format '%[fx:p{800,133}.r > 0.25 ? 1 : 0]' info:)" = 1 ]
+  ui_is '.view == "Canvas" and ([.windows[]? | select(.kind == "Chat" or .kind == "Branch") | .mark] as $w | any(.marks[]; .w > 0 and (.name | IN($w[]))))'
 }
 
 # live_add_project: ctrl+n adds the project in the app's cwd (the field is prefilled); waits for the daemon
@@ -320,14 +325,31 @@ live_canvas_ready() {
 live_add_project() {
   keys -M ctrl n -m ctrl -s 600 -k Return
   until_ok 8 projects_are 1 || { echo "live: project was not added" >&2; return 1; }
-  # The head probe can miss on a slow frame; the project exists, so go on (a step that needs the window fails on its own).
-  until_ok 12 live_canvas_ready || echo "live: the New chat window was not seen at 800,133 (continuing)" >&2
-  return 0
+  until_ok 12 live_canvas_ready || { echo "live: the New chat window did not show" >&2; return 1; }
 }
 
 # live_send <text>: focuses the composer (Enter), types the text (single quotes keep its spaces: `keys` hands
 # its words to a shell) and sends it with Enter. The text must hold no single quote.
-live_send() { keys -k Return -s 300 "'$1'" -k Return; }
+live_send() { live_focus_composer && keys "'$1'" -k Return; }
+# live_send_leave <text>: the same, then Escape at once: the composer keeps the keyboard after a send, and what follows
+# here are keys for the canvas or a card. At once, because an Escape after the card came would be dropped for a while.
+live_send_leave() { live_focus_composer && keys "'$1'" -k Return -k Escape; }
+# live_focus_composer: the selected chat's composer has the keys: Enter gives them to it, unless it has them already.
+live_focus_composer() {
+  wait_ui 'any(.windows[]; .selected)' || return
+  ui_is "$live_typing" || { keys -k Return && wait_ui "$live_typing"; }
+}
+live_typing='.typing != null and .typing == ([.windows[] | select(.selected) | .id][0])'
+
+
+# live_answer_card <key> [window]: answer the permission card that waits, by its key. For 0.6 s after a request appears
+# the app drops keys on purpose (state::MODAL_GRACE_MS: nobody answers a card they have not seen).
+live_answer_card() { live_card_takes_keys "${2:-}" && keys "$1"; }
+# A dropped key starts the 0.6 s again. A composer that has the keyboard is left first: there the key would be text.
+live_card_takes_keys() {
+  wait_for "${1:+$1/}perm-card" && sleep 0.7 || return
+  ui_is '.typing == null' || { keys -k Escape && wait_ui '.typing == null'; }
+}
 
 # live_park: the pointer to the page margin where nothing hovers.
 live_park() { pointer_move 4 500; }

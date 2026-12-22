@@ -420,7 +420,7 @@ row_C23() { # Split-tree tiling: main chat left, branches in order, Views last
   c_sec_reset || return 1
   local leaves
   leaves=$(c_sec_leaves "$C_CHAT")
-  b_eq "4-tile section leaf order" "$leaves" "[{\"branch\":$C_BR1},{\"branch\":$C_BR2},\"views\"]" || return 1
+  b_eq "4-tile section leaf order" "$leaves" "[{\"branch\":$C_BR1},{\"branch\":$C_BR2},{\"views\":1}]" || return 1 # {"views": <window id>}: PROTOCOL SectionLayout
   # Verify chat_w >= 390 and total width covers chat + branches + views
   local cw
   cw=$(c_sec_now "$C_CHAT" | jq '.chat_w')
@@ -564,24 +564,41 @@ row_C25() { # A tile that leaves (docked) and returns (u) gets its old place and
   row_msg="branch 1 docked and returned: section tree and shares as before"
 }
 
-row_C24() { # Adding or removing a tile grows/shrinks section and refits camera
+row_C24() { # the first tile beside a chat widens its section and the camera fits it; a further one takes room in the same width
   c_world_sec || return 1
-  # Use a fresh single-chat + 1-branch world or dock br2 + close Views to see zoom change when adding a tile
-  q branch.dock "{\"node_id\":$C_BR2,\"docked\":true}" >/dev/null
+  # The chat alone, at 100 %: both branches docked, the View closed.
+  local id
+  for id in "$C_BR1" "$C_BR2"; do q branch.dock "{\"node_id\":$id,\"docked\":true}" >/dev/null; done
+  q view.update "{\"view_id\":$C_VIEW,\"state\":\"closed\"}" >/dev/null
   sleep 1.2; c_settle
-  # Reset camera below 0.65 so refit acts
-  q canvas.set '{"project_id":1,"layout":{"camera":{"x":-100,"y":-100,"zoom":0.55},"windows":[],"sections":[]}}' >/dev/null
+  q canvas.set '{"project_id":1,"layout":{"camera":{"x":100,"y":0,"zoom":1.0},"windows":[],"sections":[]}}' >/dev/null
   live_stop_ui; live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
-  sleep 1.5; c_settle
-  local z0 z1
-  z0=$(cvs | jq '.camera.zoom')
-  # Undock branch 2 -> section grows by a branch tile, camera refits (zoom decreases to fit wider section)
+  c24_check; local rc=$?
+  q view.update "{\"view_id\":$C_VIEW,\"state\":\"open\"}" >/dev/null # as the next rows expect it
+  return $rc
+}
+c24_look() { # WIDTH ZOOM CAMERA of the section as drawn (world px)
+  wait_still
+  ui_jq -r --arg s "chat-section-$C_CHAT" '.zoom as $z | "\([.marks[] | select(.name == $s)][0].bounds[2] / $z | round) \($z) \(.cam | join(","))"'
+}
+c24_check() {
+  local w0 z0 c0 w1 z1 c1 w2 z2 c2 tile
+  read -r w0 z0 c0 < <(c24_look)
+  q branch.dock "{\"node_id\":$C_BR1,\"docked\":false}" >/dev/null
+  wait_for "win-$C_BR1" || { fail "the first branch is not drawn"; return 1; }
+  read -r w1 z1 c1 < <(c24_look)
+  tile=$(ui_jq --arg s "win-$C_BR1" '.zoom as $z | [.marks[] | select(.name == $s)][0].bounds[2] / $z | round')
+  # wider by the tile and the gap beside it (14 px), to 4 px of rounding
+  [ $((w1 - w0 - tile - 14)) -ge -4 ] && [ $((w1 - w0 - tile - 14)) -le 4 ] || { fail "the first tile ($tile wide) took the section from $w0 to $w1 world px"; return 1; }
+  # the camera moved and the whole section is on the page (at the old zoom and place its right end would be outside)
+  [ "$z1 $c1" != "$z0 $c0" ] && ui_is "[.marks[] | select(.name == \"chat-section-$C_CHAT\")][0] | .x == .bounds[0] and .w == .bounds[2] and .y == .bounds[1] and .h == .bounds[3]" ||
+    { fail "the camera did not fit the wider section ($w0 -> $w1 world px, zoom $z0 -> $z1, camera $c0 -> $c1): $(ui_jq -c --arg s "chat-section-$C_CHAT" '[.marks[] | select(.name == $s)][0]')"; return 1; }
   q branch.dock "{\"node_id\":$C_BR2,\"docked\":false}" >/dev/null
-  sleep 2; c_settle
-  z1=$(cvs | jq '.camera.zoom')
-  awk -v a="$z0" -v b="$z1" 'BEGIN { exit !(b < a - 0.02) }' || { fail "adding branch tile did not shrink camera zoom to fit wider section ($z0 -> $z1)"; return 1; }
-  row_msg="adding branch tile grew section and refitted camera zoom $z0 -> $z1"
+  wait_for "win-$C_BR2" || { fail "the second branch is not drawn"; return 1; }
+  read -r w2 z2 c2 < <(c24_look)
+  [ "$w2 $z2 $c2" = "$w1 $z1 $c1" ] || { fail "a second tile changed the width or the camera: $w1 $z1 $c1 -> $w2 $z2 $c2"; return 1; }
+  row_msg="the first branch ($tile wide) widened the section $w0 -> $w1 and the camera went $z0 -> $z1; the second took room in the same width, the camera stayed"
 }
 
 row_C8() { # Camera fit: zoom clamped 0.4-1.0, keeps zoom if >= 0.7
@@ -891,6 +908,9 @@ c_views_clear() {
   done
 }
 
+# c_card <view id>: the number in the names of that View's card (win-<n>, win-head-frame-<n>, img-replace-<n> ...).
+c_card() { echo $(((1 << 60) + $1)); }
+
 # c_views_reset [views_tree_json]: put cviews into a crisp 0.85 zoom section with Views window open
 # (section x=80..1580, y=100..860, chat_w=760, Views col x=868..1566, bare canvas right of 1580).
 c_views_reset() {
@@ -992,12 +1012,8 @@ row_V5() { # Minimise the Views window (undoable, persisted)
   local v1
   v1=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"FoldMe\",\"text\":\"body\"}}" | jq .id)
   c_views_reset "{\"leaf\":$v1}" || return 1
-  # Views window `-` button: rightmost of Views tab (world x ~ 1552, y = 125)
-  local fx fy
-  read -r fx fy < <(c_w2s 1552 125)
-  v5_click() { pc "$fx" "$fy" 0.9; c_settle; }
   v5_minimised() { [ "$(c_sec_now "$CV_CHAT" | jq '.windows[0].minimised')" = true ]; }
-  gesture_until v5_minimised -- v5_click || { fail "Views '-' at ($fx,$fy) did not store it minimised"; return 1; }
+  click_on views-win-min && until_ok 5 v5_minimised || { fail "the Views window's - did not store it minimised"; return 1; }
   v5_open() { [ "$(c_sec_now "$CV_CHAT" | jq '.windows[0].minimised')" != true ]; }
   c_undo_until v5_open || { fail "u did not bring the Views window back"; return 1; }
   row_msg="Views window minimised (saved) and u brought it back"
@@ -1210,10 +1226,14 @@ row_V18() { # Image card: checker backdrop, caption w x h, Replace
   local v1
   v1=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"image\",\"title\":\"dot.png\",\"media_type\":\"image/png\",\"data\":\"$png\"}}" | jq .id)
   c_views_reset "{\"leaf\":$v1}" || return 1
-  local txt
-  txt=$(screen_text "$V_CROP")
-  grep -qiE "Replace|1.*1|dot\.png" <<<"$txt" || { fail "Image card missing caption/Replace: $txt"; return 1; }
-  row_msg="Image card rendered dot.png with caption/Replace (OCR)"
+  # The bar under the picture: its name and size left of the Replace button.
+  local x y w h bx txt
+  wait_rest "img-replace-$(c_card "$v1")" || { fail "the image card has no Replace button"; return 1; }
+  read -r x y w h < <(ui_box "img-replace-$(c_card "$v1")"); read -r bx _ < <(ui_box "win-$(c_card "$v1")")
+  reads "img-replace-$(c_card "$v1")" Replace 2>/dev/null || { fail "the button reads: $ui_read"; return 1; }
+  txt=$(screen_text "$(printf '%.0fx%.0f+%.0f+%.0f' $((${x%.*} - ${bx%.*} - 10)) "$h" "$bx" "$y")")
+  grep -qE "dot\.png.*1.1" <<<"$txt" || { fail "the image's caption reads: $txt"; return 1; }
+  row_msg="Image card shows its caption ($txt) and Replace (OCR)"
 }
 
 row_V19() { # Empty image card shows "Drop an image" + Choose
@@ -1222,9 +1242,8 @@ row_V19() { # Empty image card shows "Drop an image" + Choose
   local v1
   v1=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"image\",\"title\":\"empty.png\"}}" | jq .id)
   c_views_reset "{\"leaf\":$v1}" || return 1
-  local txt
-  txt=$(screen_text "$V_CROP")
-  grep -qi "Drop" <<<"$txt" && grep -qi "Choose" <<<"$txt" || { fail "Empty image card missing Drop/Choose: $txt"; return 1; }
+  wait_rest "blank-choose-$(c_card "$v1")" && reads "blank-choose-$(c_card "$v1")" Choose || { fail "the empty image card has no Choose button: ${ui_read:-}"; return 1; }
+  reads "win-$(c_card "$v1")" "Drop an image" || { fail "the empty image card reads: $ui_read"; return 1; }
   row_msg="Empty image card shows 'Drop an image' + 'Choose' (OCR)"
 }
 
@@ -1262,9 +1281,9 @@ row_V24() { # Note card: editable, name = first line, saved
   until_ok 8 views_n_gt 0 || { fail "ctrl+u New note did not create a note View"; return 1; }
   sleep 0.6
   # Type into the focused note editor and wait for debounced save
-  keys "First line title" -k Return "second body line"
-  sleep 2.2
-  q view.list '{"project_id":1}' | jq -e 'any(.[]; .item.kind == "note" and (.item.text | contains("First line title")) and (.item.title | contains("First line title")))' >/dev/null || {
+  keys "'First line title'" -k Return "'second body line'"
+  v24_saved() { q view.list '{"project_id":1}' | jq -e 'any(.[]; .item.kind == "note" and (.item.text | contains("First line title")) and (.item.title | contains("First line title")))' >/dev/null; }
+  until_ok 5 v24_saved || {
     fail "note edit was not saved with first-line title: $(q view.list '{"project_id":1}' | jq -c '[.[] | {kind:.item.kind, title:.item.title, text:.item.text}]')"
     return 1
   }
@@ -1304,20 +1323,18 @@ row_V27() { # Double-click header of a tiled card maximises it inside Views wind
   v1=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"MaxOne\",\"text\":\"top card\"}}" | jq .id)
   v2=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"MaxTwo\",\"text\":\"bottom card\"}}" | jq .id)
   c_views_reset "{\"split\":{\"dir\":\"column\",\"share\":0.5,\"a\":{\"leaf\":$v1},\"b\":{\"leaf\":$v2}}}" || return 1
-  local a b c hx hy
-  read -r hx hy < <(c_w2s 1250 159)
-  a=$(snap v27-before)
-  pointer_dblclick "$hx" "$hy"; sleep 0.8; c_settle
-  b=$(snap v27-max)
-  local d1
-  d1=$(ae "$a" "$b")
-  [ "$d1" -gt 600 ] || { fail "double-clicking tiled card header ($hx,$hy) did not maximise ($d1 px)"; return 1; }
-  pointer_dblclick "$hx" "$hy"; sleep 0.8; c_settle
-  c=$(snap v27-back)
-  local d2
-  d2=$(ae "$a" "$c")
-  [ "$d2" -lt 600 ] || { fail "second double-click did not restore tiled layout ($d2 px differ)"; return 1; }
-  row_msg="double-click on tiled card header maximised ($d1 px) and restored ($d2 px from start)"
+  # Where the two cards stand, by their heads (the selection's colour and the status line change too).
+  local h1 h2 a b c
+  h1=win-head-frame-$(c_card "$v1") h2=win-head-frame-$(c_card "$v2")
+  v27_boxes() { ui_box "$h1"; ui_box "$h2" || echo gone; }
+  wait_rest "$h1" && wait_rest "$h2" || { fail "the two cards are not both drawn"; return 1; }
+  a=$(v27_boxes)
+  dblclick_on "$h1" && wait_gone "$h2" || { fail "a double click on the first card's head did not maximise it: the second one still shows"; return 1; }
+  wait_still; b=$(v27_boxes)
+  dblclick_on "$h1" && wait_rest "$h2" || { fail "a second double click did not bring the second card back"; return 1; }
+  wait_still; c=$(v27_boxes)
+  [ "$a" = "$c" ] || { fail "the cards are not back in their places: $a -> $c"; return 1; }
+  row_msg="double-click on a tiled card's head maximised it ($b), another put both cards back exactly"
 }
 
 row_V28() { # The chain button is shown but inert (linking off)
@@ -1361,13 +1378,13 @@ row_V31() { # Views list (a): left of chat, lists open/closed Views, Esc closes
   q view.update "{\"view_id\":$v2,\"state\":\"closed\"}" >/dev/null
   c_views_reset "{\"leaf\":$v1}" || return 1
   keys -k Escape -s 200 a; sleep 0.8; c_settle
-  local txt
-  txt=$(screen_text "450x500+65+80")
-  grep -qiE "[O0]pen[Il1]?te" <<<"$txt" && grep -qi "ClosedItem" <<<"$txt" || { keys -k Escape -s 200; fail "Views list missing OpenItem/ClosedItem: $txt"; return 1; }
-  keys -k Escape -s 300; sleep 0.6; c_settle
-  local after_txt
-  after_txt=$(screen_text "450x500+65+80")
-  grep -qi "ClosedItem" <<<"$after_txt" && { fail "Esc did not close Views list (ClosedItem still visible: $after_txt)"; return 1; }
+  wait_rest views-panel || { fail "a opened no Views list"; return 1; }
+  local px w
+  read -r px _ w _ < <(ui_box views-panel)
+  awk -v r="$(at "win-$CV_CHAT" 0 0.5 | cut -d' ' -f1)" -v x="$px" 'BEGIN { exit !(x < r) }' || { keys -k Escape -s 200; fail "the list is not left of the chat"; return 1; }
+  reads views-panel "Open[Il1]tem.*open" && reads views-panel "Closed[Il1]tem.*closed" || { keys -k Escape -s 200; fail "Views list missing OpenItem/ClosedItem: $ui_read"; return 1; }
+  keys -k Escape
+  wait_gone views-panel || { fail "Esc did not close the Views list"; return 1; }
   row_msg="Views list (a) showed OpenItem & ClosedItem left of chat; Esc closed it"
 }
 
@@ -1376,16 +1393,15 @@ row_V32() { # Empty Views list shows "No Views yet in this chat."
   c_views_clear
   c_views_reset null || return 1
   keys -k Escape -s 200 a; sleep 0.8; c_settle
-  local txt
-  txt=$(screen_text "450x400+65+80")
+  wait_rest views-panel || { fail "a opened no Views list"; return 1; }
+  reads views-panel "No Views yet in this chat" || { fail "empty Views list did not say 'No Views yet in this chat.': $ui_read"; return 1; }
   keys -k Escape -s 200
-  grep -qi "No Views yet" <<<"$txt" || { fail "empty Views list did not say 'No Views yet in this chat.': $txt"; return 1; }
   row_msg="empty Views list says 'No Views yet in this chat.' (OCR)"
 }
 
 rowgate_C() {
   case $1 in
-    C38) echo "virtual-pointer.py wheel axis events do not scroll gpui chat bodies in headless sway" ;;
+    C38) echo "virtual-input.py wheel axis events do not scroll gpui chat bodies in headless sway" ;;
     V4) echo "Views + menu opens with Note/Image/File, but clicking its Note row did not register reliably in headless sway" ;;
     V30) echo "context popup /context did not render a View (linked) row against fake-claude in headless sway" ;;
     *) return 1 ;;

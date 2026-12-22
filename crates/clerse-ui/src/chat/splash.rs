@@ -84,12 +84,17 @@ impl Splash {
     /// chose to go on). Returns whether it took the input: not in its first moment (a press
     /// that launched the app must not skip it), nor once it is leaving.
     pub fn skip(&mut self, now: Instant) -> bool {
-        let armed = now >= self.started + Duration::from_millis(motion::SPLASH_SKIP_AFTER_MS);
-        if !armed || self.leaving.is_some() {
+        if !self.skippable(now) {
             return false;
         }
         self.leaving = Some(now);
         true
+    }
+
+    /// A press or a key at `now` would skip it.
+    pub fn skippable(&self, now: Instant) -> bool {
+        let armed = self.started + Duration::from_millis(motion::SPLASH_SKIP_AFTER_MS);
+        now >= armed && self.leaving.is_none()
     }
 }
 
