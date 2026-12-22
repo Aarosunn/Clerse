@@ -93,7 +93,7 @@ fn the_held_text_is_sent_to_the_tail_when_the_turn_is_done(cx: &mut TestAppConte
     assert!(held(&wb, cx).is_empty());
 }
 
-/// review-p4: a held message of a chat closed meanwhile is never sent into it (a paid turn
+/// A held message of a chat closed meanwhile is never sent into it (a paid turn
 /// nobody sees); it goes back to that chat's text box.
 /// Both windows fully in view at the camera's target (where a glide ends).
 fn both_in_view(wb: &Entity<Workbench>, cx: &mut VisualTestContext, a: WinId, b: WinId) {
@@ -126,7 +126,7 @@ fn pan_away(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     });
 }
 
-/// review-p4 rec. 3: `b` shows the new branch with the window it forks from when both fit.
+/// `b` shows the new branch with the window it forks from when both fit.
 #[gpui::test]
 fn a_new_branch_is_shown_with_the_window_it_forks_from(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -144,7 +144,7 @@ fn a_new_branch_is_shown_with_the_window_it_forks_from(cx: &mut TestAppContext) 
     both_in_view(&wb, cx, 1, branch);
 }
 
-/// review-p4 rec. 2, C25: a View the user asked for tiles in its chat's section and the camera
+/// C25: a View the user asked for tiles in its chat's section and the camera
 /// fits the section (UX page `refit`), so it shows with the chat.
 #[gpui::test]
 fn a_new_view_is_shown_with_its_chats_section(cx: &mut TestAppContext) {

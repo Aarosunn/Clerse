@@ -530,7 +530,7 @@ mod tests {
         view: 400.,
     };
 
-    /// Review 3: a chat of one long reply has no blank message, but its blocks out of view are
+    /// A chat of one long reply has no blank message, but its blocks out of view are
     /// blanks; a jump that lands far from the plan must still draw again, or the view stays on
     /// a block blank.
     #[test]

@@ -1036,7 +1036,7 @@ fn result_text(content: &Value) -> String {
 }
 
 /// `s` cut to at most `max` bytes, the marker included, so the result still passes a `max`
-/// limit check (review-p4: a linked View's item was cut to `max` and then grew past it).
+/// limit check (a linked View's item was cut to `max` and then grew past it).
 pub(crate) fn truncate(mut s: String, max: usize) -> String {
     if s.len() > max {
         let mark = format!("\n{CUT_MARK}");

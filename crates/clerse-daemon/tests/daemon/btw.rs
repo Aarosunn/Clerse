@@ -372,7 +372,7 @@ async fn aside_cancel_restart_and_the_running_limit() {
         (done["status"].as_str(), done["content"]["end"].as_str()),
         (Some("error"), Some("cancelled"))
     );
-    // Turning a running one into a branch is refused (review-p4 low: it re-asked the question
+    // Turning a running one into a branch is refused (it re-asked the question
     // as a turn, and the btw's own end event then cleared the branch link in clients).
     let early = c
         .try_call("aside.branch", json!({"aside_id": b["id"]}))
@@ -596,7 +596,7 @@ async fn a_new_branch_from_the_btw_after_the_first_was_deleted_owes_the_deny_not
 
 #[tokio::test]
 async fn a_btw_asked_mid_turn_branches_under_the_reply_its_session_forked() {
-    // review-p2: the btw forks reply 1's session while turn 2 runs; after turn 2 finishes, its
+    // The btw forks reply 1's session while turn 2 runs; after turn 2 finishes, its
     // branch must still hang under reply 1 (what the resumed session has seen), not reply 2.
     let env = Env::with_aside("deny", "aside_A", "").await;
     let mut c = env.client().await;
@@ -809,7 +809,7 @@ async fn a_deleted_btw_hides_until_restored_and_a_deleted_branch_lets_it_branch_
 
 #[tokio::test]
 async fn a_deleted_btw_or_one_in_a_deleted_branch_does_not_branch() {
-    // review-p2 low: neither a soft-deleted btw nor one asked in a deleted branch may make
+    // Neither a soft-deleted btw nor one asked in a deleted branch may make
     // (hidden) nodes or re-announce itself.
     let env = Env::with_aside("allow", "aside_A", "").await;
     let mut c = env.client().await;

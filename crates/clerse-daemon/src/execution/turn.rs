@@ -214,7 +214,7 @@ impl Turn {
         let reuse = self.reuse.take();
         let idle = match reuse.as_ref().map(|r| r.tip) {
             // A Stop during the wait (up to 3 s for the previous turn's context answer) ends the
-            // turn at once, without touching the process (review-7 #3).
+            // turn at once, without touching the process.
             Some(tip) => {
                 let cancel = self.cancel.clone();
                 tokio::select! {

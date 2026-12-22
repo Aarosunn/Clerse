@@ -277,7 +277,7 @@ fn tool_result_blocks_are_flattened_and_truncated() {
     assert_eq!(tool_result_text(&v), "a\n[image]");
     let long = tool_result_text(&json!("é".repeat(5000)));
     assert!(long.len() <= MAX_OUTPUT_BYTES && long.ends_with("[truncated by clerse]"));
-    // review-p4: the cut text, marker included, stays within the limit (a linked View item
+    // The cut text, marker included, stays within the limit (a linked View item
     // over 256 KiB must not fail every send's attachment check).
     let max = crate::features::attachments::MAX_TEXT_BYTES as usize;
     for s in ["a".repeat(max + 1), "é".repeat(max)] {

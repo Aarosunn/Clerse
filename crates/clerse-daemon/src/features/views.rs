@@ -274,7 +274,7 @@ pub fn linked_context(
     // (view_id, node) if it ever shows.
     let mut sent: HashMap<ViewId, AttachmentInput> = HashMap::new();
     // A message whose reply failed or was stopped never reached Claude's session (its rows are
-    // written before the process starts): its attachments do not count as sent (review-p4).
+    // written before the process starts): its attachments do not count as sent.
     let answered = |i: usize| {
         chain
             .get(i + 1)

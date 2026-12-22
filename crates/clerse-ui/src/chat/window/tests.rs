@@ -274,7 +274,7 @@ fn a_new_permission_card_refollows() {
     assert_eq!(t.first_card(), None, "the user scrolls it");
 }
 
-/// Review 5: a reply that runs a tool between two pieces of text is one turn streaming
+/// A reply that runs a tool between two pieces of text is one turn streaming
 /// throughout; the text after the tool does not re-follow a user who scrolled up.
 #[test]
 fn text_after_a_tool_does_not_refollow() {
@@ -454,9 +454,7 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
 fn input_during_a_clear_hold_is_dropped_and_the_hold_ends_without_a_draw(
     cx: &mut gpui::TestAppContext,
 ) {
-    if clerse_theme::motion::disabled() {
-        return; // CLERSE_NO_MOTION=1: nothing is held.
-    }
+    clerse_theme::motion::force_on(); // without motion nothing is held
     let thread = |items| Body::Thread {
         items,
         composer: Composer::Compact {

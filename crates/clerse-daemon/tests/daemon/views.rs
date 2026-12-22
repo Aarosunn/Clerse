@@ -98,7 +98,7 @@ async fn views_are_stored_updated_and_soft_deleted_across_restarts() {
 
 #[tokio::test]
 async fn view_events_are_logged_without_their_image_bytes() {
-    // review-p2: every `view.update` (a minimise, a link click) emits the whole View; the event
+    // Every `view.update` (a minimise, a link click) emits the whole View; the event
     // log must not get a copy of each image tab every time. Subscribers still get the bytes.
     let env = Env::new("allow").await;
     let mut c = env.client().await;
@@ -131,7 +131,7 @@ async fn view_events_are_logged_without_their_image_bytes() {
         )
         .unwrap();
     assert_eq!((rows, with_bytes), (4, 0));
-    // review-p4 low: events without a View are logged as sent (no stray `"view":{"item":null}`).
+    // Events without a View are logged as sent (no stray `"view":{"item":null}`).
     let stray: i64 = db
         .query_row(
             "SELECT COUNT(*) FROM events WHERE instr(payload_json, '\"item\":null') > 0",
@@ -144,7 +144,7 @@ async fn view_events_are_logged_without_their_image_bytes() {
 
 #[tokio::test]
 async fn a_linked_view_sent_with_a_stopped_turn_is_sent_again_from_its_reply() {
-    // review-p4: the attachment rows are written before the process starts; a turn stopped (or
+    // The attachment rows are written before the process starts; a turn stopped (or
     // failed) before its answer never gave Claude the View, so the next send must carry it.
     let env = Env::new("deny").await;
     let mut c = env.client().await;
@@ -431,7 +431,7 @@ async fn a_linked_note_with_no_text_is_not_sent_until_it_has_some() {
 
 #[tokio::test]
 async fn a_linked_view_sends_only_the_changed_views_and_keeps_the_message_limits() {
-    // review-p2: editing a note must not re-send a linked image; linked Views count
+    // Editing a note must not re-send a linked image; linked Views count
     // toward the message limits (refused up front, like a client's own attachments).
     let env = Env::new("allow").await;
     let mut c = env.client().await;
