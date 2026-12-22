@@ -161,7 +161,12 @@ pub(super) fn settings() -> Settings {
                 label: s("When the timeout passes"),
                 options: vec![
                     (s("Deny and keep going"), s("Claude carries on without it.")),
-                    (s("Deny and stop"), s("The turn stops until you're back.")),
+                    (
+                        s("Deny and stop"),
+                        s(
+                            "The turn stops until you're back; if agents work, only the request is denied.",
+                        ),
+                    ),
                 ],
                 selected: 0,
                 focused: false,

@@ -25,7 +25,7 @@ use crate::execution::start::{NoPlace, own_place, start_own_turn};
 use crate::execution::turn::add_own_turn;
 use crate::features::agents::TurnAgents;
 use crate::features::shells::{Busy, Running};
-use crate::features::{commands, usage};
+use crate::features::{commands, mode, usage};
 use clerse_protocol::{AgentStatus, NodeId, PermissionMode, ProjectId};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -105,9 +105,17 @@ impl Pool {
         self.idle.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// [`Self::take`], first waiting for a turn that is just finishing with that session.
-    pub(crate) async fn take_wait(app: &App, tip: NodeId, wanted: &Setup) -> Option<Live> {
+    /// [`Self::take`] for a turn in `window`, first waiting for one that is just finishing with that
+    /// session. Another window than `tip`'s gets no process in which something runs: a Stop or a
+    /// failure there could end it, and it belongs to the window that started it.
+    pub(crate) async fn take_wait(
+        app: &App,
+        tip: NodeId,
+        window: NodeId,
+        wanted: &Setup,
+    ) -> Option<Live> {
         let pool = &app.live;
+        let own = mode::window_head(&app.store, tip).is_ok_and(|head| head == window);
         loop {
             let changed = pool.changed.notified();
             tokio::pin!(changed);
@@ -118,6 +126,9 @@ impl Pool {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .contains(&tip);
+            if !own && pool.is_busy(tip) {
+                return None;
+            }
             if let Some(w) = Self::take(app, tip, wanted).await {
                 return Some(w);
             }
@@ -196,6 +207,11 @@ impl Pool {
 
     fn is_retired(&self, id: u64) -> bool {
         self.idle().iter().any(|p| p.id == id && p.retired)
+    }
+
+    /// Something runs in the idle session that last produced `tip`.
+    fn is_busy(&self, tip: NodeId) -> bool {
+        self.idle().iter().any(|p| p.tip == tip && p.busy.is())
     }
 
     /// Something runs in the background of a process without a turn.
@@ -445,10 +461,12 @@ pub(crate) fn self_turn(session: &mut AnySession) {
 mod tests {
     use super::*;
     use crate::data::store::Store;
-    use crate::drivers::event::BackgroundLine;
+    use crate::drivers::event::{Ask, AskId, BackgroundLine};
     use crate::drivers::script::{self, Script};
     use crate::features::accounts::Cli;
-    use clerse_protocol::{PermissionMode, ShellStatus, UsageWindow};
+    use clerse_protocol::{
+        Allow, NodeStatus, PermissionMode, Role, ShellStatus, ToolKind, UsageWindow,
+    };
 
     fn setup(mode: PermissionMode) -> Setup {
         Setup {
@@ -498,6 +516,18 @@ mod tests {
         };
         park(app, whose, live(app, session));
         script
+    }
+
+    /// A stored chat: its message and the reply.
+    fn chat(app: &App) -> (NodeId, NodeId) {
+        let project = app.store.add_project("/p", "p").unwrap().id;
+        let node = |parent, role| {
+            let done = NodeStatus::Done;
+            let node = (app.store).insert_node(project, parent, role, done, Default::default());
+            node.unwrap().id
+        };
+        let message = node(None, Role::User);
+        (message, node(Some(message), Role::Assistant))
     }
 
     fn tips(app: &App) -> Vec<NodeId> {
@@ -660,7 +690,7 @@ mod tests {
         let settling = Pool::settling(&app, 5);
         let waits = {
             let (app, auto) = (app.clone(), auto.clone());
-            tokio::spawn(async move { Pool::take_wait(&app, 5, &auto).await.is_some() })
+            tokio::spawn(async move { Pool::take_wait(&app, 5, 1, &auto).await.is_some() })
         };
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert!(!waits.is_finished());
@@ -672,10 +702,62 @@ mod tests {
         let settling = Pool::settling(&app, 6);
         let waits = {
             let app = app.clone();
-            tokio::spawn(async move { Pool::take_wait(&app, 6, &auto).await.is_none() })
+            tokio::spawn(async move { Pool::take_wait(&app, 6, 1, &auto).await.is_none() })
         };
         drop(settling);
         assert!(waits.await.unwrap());
+    }
+
+    /// The user changed the model meanwhile, so the window's turn runs in another process.
+    #[tokio::test]
+    async fn deny_and_stop_tells_an_idle_session_no_and_stops_no_turn_of_another() {
+        let (_dir, app) = app(&[]);
+        let stop = serde_json::json!("stop");
+        (app.store)
+            .set_setting("global", permissions::ON_TIMEOUT_KEY, &stop)
+            .unwrap();
+        let (chat, tip) = chat(&app);
+        let mut script = parked(&app, tip, 1);
+        script.says.send(started("a")).unwrap();
+        let ask = Ask {
+            id: AskId::next(),
+            tool_id: None,
+            agent: Some("a".into()),
+            tool: "Bash".into(),
+            kind: ToolKind::Command,
+            input: serde_json::json!({"command": "ls"}),
+            files: vec![],
+            moves_to: vec![],
+            details: vec![],
+            description: None,
+            reason: None,
+            allow: Allow::Always,
+        };
+        script.says.send(DriverEvent::Ask(ask)).unwrap();
+        until(|| !app.perms.pending().is_empty()).await;
+        let slot = app.claim_turn(Some(chat), 1).unwrap();
+        permissions::on_timeout_expired(&app, &app.perms.pending()[0].request_id);
+        until(|| !script.stdin.is_empty()).await;
+        assert_eq!(script.stdin.try_recv().unwrap(), "Deny(TimedOut)");
+        let stopped = tokio::time::timeout(Duration::from_millis(20), slot.cancel.notified()).await;
+        assert!(stopped.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_process_that_runs_something_is_given_to_its_own_window_only() {
+        let (_dir, app) = app(&[]);
+        let (chat, tip) = chat(&app);
+        let branch = chat + 100;
+        let auto = setup(PermissionMode::Auto);
+        let script = parked(&app, tip, 1);
+        script.says.send(started("a")).unwrap();
+        until(|| app.live.any_busy()).await;
+        assert!((Pool::take_wait(&app, tip, branch, &auto).await).is_none());
+        assert!(script.open() && tips(&app) == [tip]);
+        assert!((Pool::take_wait(&app, tip, chat, &auto).await).is_some());
+
+        let _idle = parked(&app, tip, 1);
+        assert!((Pool::take_wait(&app, tip, branch, &auto).await).is_some());
     }
 
     fn started(task: &str) -> DriverEvent {

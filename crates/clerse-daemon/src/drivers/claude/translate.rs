@@ -156,7 +156,7 @@ impl Translator {
     }
 
     /// An agent works in the background, or may: either of what the CLI said of it is enough.
-    fn agents_open(&self) -> bool {
+    pub(crate) fn agents_open(&self) -> bool {
         !self.agents.is_empty()
             || self.background.values().any(|t| !t.shell)
             || self.asks.values().any(|a| a.agent.is_some())
@@ -540,10 +540,9 @@ impl Translator {
                 origin: _,
             } => {
                 (self.in_turn, self.woken) = (false, false);
-                let works_on = |o: &OpenAsk| {
-                    (o.agent.as_ref()).is_some_and(|a| self.background.contains_key(a))
-                };
-                self.asks.retain(|_, o| works_on(o));
+                // Which agents work on, and so may still get an answer, only the bridge says
+                // (`TurnAgents::asking`): the turn refuses what that drops.
+                self.asks.retain(|_, o| o.agent.is_some());
                 let end = if aborted {
                     End::Interrupted
                 } else if !is_error {
