@@ -861,6 +861,9 @@ impl TurnAgents {
         now_ms: i64,
     ) -> Option<Agent> {
         let e = self.by_call.get_mut(tool_use_id)?;
+        // Not known: an agent that is moved to the background later. Should the result of its call come
+        // before the line that says so, it is `Done` here too early and stays so. No recording has a
+        // moved agent; make one before changing this.
         let next = match over {
             CallOver::Failed(_) => AgentStatus::Failed,
             CallOver::Stopped => AgentStatus::Stopped,

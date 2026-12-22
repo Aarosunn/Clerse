@@ -618,6 +618,58 @@ pub(super) fn settle(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     }
 }
 
+/// What is painted of a section is only placed again while it moves: wherever that is, and whatever
+/// changes in it, it looks like one drawn anew.
+#[gpui::test]
+fn a_kept_section_looks_like_one_drawn_anew(cx: &mut TestAppContext) {
+    clerse_theme::motion::desktop_asks(true);
+    let (wb, cx) = open_small(cx);
+    with_branches(&wb, cx, &[3, 5]);
+    settle(&wb, cx);
+    type Step = fn(&mut Workbench, &mut gpui::Context<Workbench>);
+    let steps: [(&str, Step); 9] = [
+        ("moved", |t, cx| t.pan_by(31., -12., cx)),
+        ("moved by parts of a pixel", |t, cx| t.pan_by(7.3, 4.6, cx)),
+        ("zoomed", |t, cx| t.set_zoom(0.53, point(300., 200.), cx)),
+        ("its title half out of view", |t, cx| {
+            t.pan_by(0., -t.camera.pan.y - 6., cx)
+        }),
+        ("back", |t, cx| t.pan_by(0., 90., cx)),
+        ("renamed", |t, _| {
+            let nodes = &mut t.live_mut().unwrap().model.nodes;
+            nodes.iter_mut().find(|n| n.id == 1).unwrap().content.title = Some("Other".into());
+        }),
+        ("working", |t, _| {
+            let nodes = &mut t.live_mut().unwrap().model.nodes;
+            nodes.iter_mut().find(|n| n.id == 2).unwrap().status =
+                clerse_protocol::NodeStatus::Streaming;
+        }),
+        ("smaller", |t, _| {
+            t.live_mut().unwrap().ui.new_chat_size = Some((380., 260.))
+        }),
+        ("moved again", |t, cx| t.pan_by(-20., 11., cx)),
+    ];
+    let mut looks = vec![];
+    for (step, change) in steps {
+        wb.update(cx, |t, cx| {
+            change(t, cx);
+            t.live_mut().unwrap().dirty = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        advance_chats(cx, 0.5);
+        wb.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let kept = cx.scene();
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        assert_eq!(kept, cx.scene(), "{step}");
+        looks.push(kept);
+    }
+    looks.dedup();
+    assert!(looks.len() >= 8, "{} looks of 9 steps", looks.len());
+}
+
 /// The section itself has no fold and no minimise (v0.2.0): its tab row is its title only.
 #[gpui::test]
 fn the_section_has_no_fold_button(cx: &mut TestAppContext) {

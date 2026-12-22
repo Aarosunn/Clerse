@@ -11,6 +11,7 @@ mod daemon;
 mod folder;
 mod keys;
 mod menu;
+mod moved_shell;
 mod picked_mode;
 mod start;
 
