@@ -701,6 +701,17 @@ fn a_moved_layer_tells_where_its_named_elements_are(cx: &mut TestAppContext) {
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     assert_eq!(kept, told());
+    // Its parent fades: the view is not drawn anew, its names tell the fade all the same.
+    assert_eq!(after.opacity, 1.);
+    let rendered = tile.read_with(cx, |t, _| t.renders);
+    board.update(cx, |b, cx| {
+        b.opacity = 0.5;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(tile.read_with(cx, |t, _| t.renders), rendered);
+    let faded = button(&told());
+    assert_eq!((faded.opacity, faded.bounds), (0.5, after.bounds));
     // A view nobody can see has nothing to click.
     board.update(cx, |b, cx| {
         b.opacity = 0.;

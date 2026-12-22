@@ -49,7 +49,7 @@ b_click_hub_row() {
   local i
   for i in $(seq 20); do
     b_wiggle; sleep 0.2
-    if hub_up; then pointer_click 340 262; sleep 1.2; return 0; fi
+    if hub_up; then click_on ws-row-0; sleep 1.2; return 0; fi
     if c_canvas_up; then return 0; fi
     sleep 0.3
   done
@@ -260,6 +260,7 @@ row_P11() { # editing as a new version with empty text keeps the current one and
   after=$(nj '[.[] | select(.role == "user")] | length')
   [ "$after" -gt "$before" ] || { fail "no attempt was added ($before -> $after)"; return 1; }
   b_eq "the attempt has the original text" "$(nj ".[] | select(.id == $new) | .content.text")" "$(nj ".[] | select(.id == $B_USER) | .content.text")" || return 1
+  q turn.restore "{\"node_id\":$B_USER}" >/dev/null # the next rows send under the first attempt's reply; a replaced one refuses that
   row_msg="an empty prompt is refused ($r); a resend without prompt adds an attempt $new with the same text; socket contract"
 }
 row_P12() { # titles: a chat takes its first message, a user rename always wins
@@ -493,7 +494,7 @@ row_S19() { # the four empty states
 # b_launch_splash: the app started WITHOUT the key that skips the splash (live_launch_ui sends it).
 b_launch_splash() {
   live_stop_ui
-  live_resident_keyboard || return 1
+  pointer_start || return 1
   : >"$live_work/ui.pid"
   cat >"$live_work/launch-splash.sh" <<EOS
 #!/usr/bin/env bash
@@ -562,12 +563,14 @@ row_S12() { # ctrl h / ctrl l: the sidebar and the list take the keys
 row_S17() { # click selects, click again opens the canvas
   b_hw || return 1
   local a b
+  wait_rest ws-row-1 || { fail "the Hub lists no second canvas"; return 1; }
+  keys -k k -k k -k k -k k; sleep 0.5 # the first row is lit: a click on a lit row opens it
   a=$(snap s17-a)
-  pc 340 $H_FIRST_ROW_Y 1
+  click_on ws-row-1; sleep 1
   b=$(snap s17-b)
   [ "$(ae "$a" "$b")" -gt 200 ] || { fail "the first click changed nothing ($(ae "$a" "$b") px)"; return 1; }
   hub_up || { fail "the first click already left the Hub"; return 1; }
-  pc 340 $H_FIRST_ROW_Y 1.5
+  click_on ws-row-1; sleep 1.5
   live_still
   hub_up && { fail "the second click left the Hub up"; return 1; }
   screen_has "canvas-" "500x50+573+12" || { fail "no canvas crumb after the second click: $(screen_text 500x50+573+12)"; return 1; }
@@ -856,11 +859,14 @@ row_C19() { # the corner handle resizes the chat
 }
 row_C20() { # expand fills the screen; the same button restores
   b_sw || return 1
-  local a b c i
+  local a b c
+  local arrows=win-$B_ROOT/win-max-frame-$B_ROOT
   a=$(snap c20-a)
-  for i in 1 2 3; do pc 1168 140 1.5; live_still; b=$(snap c20-b); [ "$(ae "$a" "$b")" -gt 3000 ] && break; done
-  [ "$(ae "$a" "$b")" -gt 3000 ] || { fail "three presses on the expand arrows changed $(ae "$a" "$b") px"; return 1; }
-  for i in 1 2 3; do pc 1558 69 1.5; live_still; c=$(snap c20-c); [ "$(ae "$a" "$c")" -lt 3000 ] && break; done
+  click_on "$arrows" && wait_ui "any(.windows[]; .id == $B_ROOT and .expanded)" || { fail "the expand arrows did not expand the chat"; return 1; }
+  live_still; b=$(snap c20-b)
+  [ "$(ae "$a" "$b")" -gt 3000 ] || { fail "expanding changed $(ae "$a" "$b") px"; return 1; }
+  click_on "$arrows" && wait_ui 'all(.windows[]; .expanded | not)' || { fail "the arrows did not put the chat back"; return 1; }
+  live_still; c=$(snap c20-c)
   [ "$(ae "$a" "$c")" -lt 3000 ] || { fail "the arrows did not restore the canvas ($(ae "$a" "$c") px differ)"; return 1; }
   row_msg="expand changed $(ae "$a" "$b" || true) px, the same button put it back ($(ae "$a" "$c" || true) px apart)"
 }
@@ -893,17 +899,18 @@ b_close_sheet() { keys -k Escape -s 300; keys -k Escape -s 300; }
 row_S2() { # the Waiting badge shows with a pending request and is gone at 0
   b_hw || return 1
   keys -k Escape -s 300
-  local a b c
+  local a b c box # the Waiting button alone: the list's "32 min ago" goes on by itself
+  wait_rest menu-waiting || { fail "the sidebar has no Waiting button"; return 1; }
+  box=$(ui_box menu-waiting | awk '{ printf "%dx%d+%d+%d", $3, $4, $1, $2 }')
   a=$(snap s2-a)
   b_card || { fail "no pending card"; return 1; }
-  sleep 1.5; b_wiggle; sleep 0.5
-  b=$(snap s2-b)
-  [ "$(ae "$a" "$b")" -gt 100 ] || { fail "the sidebar did not change with a request waiting ($(ae "$a" "$b") px)"; return 1; }
+  s2_badge() { b_wiggle; b=$(snap s2-b); [ "$(crop_ae "$a" "$b" "$box")" -gt 40 ]; } # a whole badge measures 71
+  until_ok 5 s2_badge || { fail "the Waiting button did not change with a request waiting ($(crop_ae "$a" "$b" "$box") px)"; return 1; }
   q permission.respond "{\"request_id\":\"$B_RID\",\"decision\":\"allow\"}" >/dev/null
   b_settle_turns >/dev/null; sleep 1.5; b_wiggle; sleep 0.5
   c=$(snap s2-c)
-  [ "$(ae "$a" "$c")" -lt 100 ] || { fail "the badge stayed after the request was answered ($(ae "$a" "$c") px from the start)"; return 1; }
-  row_msg="with one request waiting the sidebar changed $(ae "$a" "$b" || true) px (badge), after the answer it matched the start again"
+  [ "$(crop_ae "$a" "$c" "$box")" -lt 10 ] || { fail "the badge stayed after the request was answered ($(crop_ae "$a" "$c" "$box") px from the start)"; return 1; }
+  row_msg="with one request waiting the Waiting button changed $(crop_ae "$a" "$b" "$box" || true) px (badge), after the answer it was as at the start"
 }
 row_S27() { # Waiting lists the request with its tool and canvas
   b_hw || return 1
@@ -1009,8 +1016,8 @@ row_S36() { # Cost page: 30-day total
   settings_to 3
   local from t
   from=$(date -d '29 days ago' '+%b %-d') # 30 days with today
-  t=$(screen_text 500x80+500+110)
-  grep -qi "cost" <<<"$t" && grep -qF "$from" <<<"$t" || { fail "Cost page: no Cost title with a range from $from: $t"; return 1; }
+  s36_page() { t=$(screen_text 500x80+500+110); grep -qi "cost" <<<"$t" && grep -qF "$from" <<<"$t"; }
+  until_ok 5 s36_page || { fail "Cost page: no Cost title with a range from $from: $t"; return 1; }
   row_msg="Cost page open with its 30 day range from $from (OCR: $t)"
 }
 row_S37() { # c cycles Where it went: Canvas, Section, Model
