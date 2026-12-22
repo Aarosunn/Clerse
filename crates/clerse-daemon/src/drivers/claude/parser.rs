@@ -4,6 +4,8 @@ use crate::drivers::event::{
     CommandMeta, Said, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
     TaskNotificationLine, TaskProgressLine, TaskStartedLine,
 };
+use crate::drivers::json;
+use crate::drivers::rpc::message::text_at;
 use crate::features::agent_tools;
 use clerse_protocol::{
     EndReason, FileChange, FilePatch, PatchHunk, ShellStatus, ToolKind, UsageWindow,
@@ -15,6 +17,9 @@ use std::path::PathBuf;
 
 const MAX_TOOL_RESULT_BYTES: usize = 4096;
 const MAX_PATCH_BYTES: usize = 64 * 1024;
+/// The error of a turn whose `result` line is damaged.
+const UNREADABLE_END: &str =
+    "Clerse could not read how Claude ended this reply, so its end may be missing";
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum CliEvent {
@@ -72,6 +77,10 @@ pub(crate) enum CliEvent {
     },
     /// Any other control request subtype; must still be answered or claude waits forever.
     OtherControl {
+        request_id: String,
+    },
+    /// A control request of which no more than this could be read.
+    UnreadControl {
         request_id: String,
     },
     /// Plan rate-limit windows from a `rate_limit_event` line (`unifiedWindows`).
@@ -260,14 +269,68 @@ fn parse_block_delta(line: &str) -> Option<Vec<CliEvent>> {
 
 /// One stdout line → the events we care about. Unknown types/fields are ignored, never fatal.
 pub(crate) fn parse_line(line: &str) -> Vec<CliEvent> {
-    parse_block_delta(line).unwrap_or_else(|| parse_tree(line))
+    if let Some(events) = parse_block_delta(line) {
+        return events;
+    }
+    match serde_json::from_str(line) {
+        Ok(v) => parse_tree(v),
+        Err(_) if line.trim().is_empty() => vec![],
+        Err(_) => parse_broken(line),
+    }
+}
+
+/// [`parse_line`] for a line that is no JSON, or of which only the start was kept.
+fn parse_broken(line: &str) -> Vec<CliEvent> {
+    let mended = json::mend(line.as_bytes());
+    let line = mended.as_deref().unwrap_or(line);
+    if mended.is_some()
+        && let Ok(v) = serde_json::from_str(line)
+    {
+        return parse_tree(v);
+    }
+    eprintln!("clerse-daemon: warn: claude: a line that cannot be read");
+    let Some(at) = json::second_message(line) else {
+        return parse_part(line);
+    };
+    let (part, whole) = line.split_at(at);
+    let mut out = parse_part(part);
+    out.extend(serde_json::from_str(whole).map_or_else(|_| vec![], parse_tree));
+    out
+}
+
+/// What must not get lost of a line whose end is missing: that the turn is over, and what the CLI
+/// waits for an answer to.
+fn parse_part(line: &str) -> Vec<CliEvent> {
+    let text = |path: &[&str]| text_at(line.as_bytes(), path);
+    // The CLI does not always say first what a `result` is; no other line has this field.
+    let is_result = || {
+        line.contains(r#""duration_api_ms":"#)
+            .then(|| "result".to_owned())
+    };
+    match text(&["type"]).or_else(is_result).as_deref() {
+        Some("result") => vec![CliEvent::Result {
+            text: UNREADABLE_END.into(),
+            is_error: true,
+            aborted: false,
+            session_id: text(&["session_id"]),
+            cost_usd: None,
+            usage: Value::Null,
+            api_status: None,
+            turn_cost_usd: None,
+            model: None,
+            denials: 0,
+            origin: None,
+        }],
+        Some("control_request") => match text(&["request_id"]) {
+            Some(request_id) => vec![CliEvent::UnreadControl { request_id }],
+            None => vec![],
+        },
+        _ => vec![],
+    }
 }
 
 /// [`parse_line`] for every other kind of line.
-fn parse_tree(line: &str) -> Vec<CliEvent> {
-    let Ok(v) = serde_json::from_str::<Value>(line) else {
-        return vec![];
-    };
+fn parse_tree(v: Value) -> Vec<CliEvent> {
     let s = |v: &Value| v.as_str().map(str::to_owned);
     let mut out = Vec::new();
     let ty = v["type"].as_str().unwrap_or("");
@@ -592,7 +655,11 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                     .collect::<Vec<_>>()
                     .join("; ")
             }),
-            is_error: v["is_error"].as_bool().unwrap_or(false),
+            is_error: (v["is_error"].as_bool()).unwrap_or_else(|| {
+                v["subtype"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("error"))
+            }),
             aborted: (v["terminal_reason"].as_str()).is_some_and(|r| r.starts_with("aborted_")),
             session_id: s(&v["session_id"]),
             cost_usd: v["total_cost_usd"].as_f64(),
@@ -899,6 +966,55 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn tree(line: &str) -> Vec<CliEvent> {
+        parse_tree(serde_json::from_str(line).unwrap())
+    }
+
+    /// Without its `result` a turn never ends, and without an answer the CLI waits for ever.
+    #[test]
+    fn a_damaged_line_still_ends_the_turn_or_gets_its_answer() {
+        let failed = |events: &[CliEvent]| matches!(events, [CliEvent::Result { is_error: true, text, .. }] if text == UNREADABLE_END);
+        let result = r#"{"type":"result","subtype":"success","is_error":false,"result":"Hi","session_id":"s"}"#;
+        assert!(failed(&parse_line(&result[..60])));
+        let recorded =
+            r#"{"duration_api_ms":2762,"stop_reason":"end_turn","session_id":"s","total_"#;
+        assert!(failed(&parse_line(recorded)));
+        let ask = r#"{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","input":{"a":1}}}"#;
+        let unread = CliEvent::UnreadControl {
+            request_id: "r".into(),
+        };
+        assert_eq!(parse_line(&ask[..80]), [unread]);
+        // The first half of a line, and the next line behind it.
+        let glued = format!("{}{result}", &ask[..20]);
+        assert_eq!(parse_line(&glued), parse_line(result));
+        // JavaScript cut the text inside an emoji.
+        let half = result.replace("Hi", r"Hi\ud83d");
+        let [CliEvent::Result { text, .. }] = &parse_line(&half)[..] else {
+            panic!("no result");
+        };
+        assert_eq!(text, "Hi\u{fffd}");
+        for junk in [
+            "",
+            "  ",
+            "Warning: x",
+            "{",
+            r#"{"type":"assistant","message":{"#,
+        ] {
+            assert_eq!(parse_line(junk), [], "{junk}");
+        }
+    }
+
+    #[test]
+    fn a_result_that_does_not_say_whether_it_failed_is_read_by_its_kind() {
+        for (kind, fails) in [("success", false), ("error_max_turns", true)] {
+            let line = json!({ "type": "result", "subtype": kind, "is_error": "no" });
+            let [CliEvent::Result { is_error, .. }] = &parse_line(&line.to_string())[..] else {
+                panic!("no result");
+            };
+            assert_eq!(*is_error, fails, "{kind}");
+        }
+    }
+
     #[test]
     fn result_line_api_status_is_read_only_when_a_number() {
         let status = |extra: &str| {
@@ -1023,9 +1139,9 @@ mod tests {
         let words = vec![CliEvent::ThinkingDelta("Let me".into())];
         let line = delta("Let me", Value::Null);
         assert_eq!(parse_line(&line), words);
-        assert_eq!(parse_tree(&line), words, "the slow path reads it the same");
+        assert_eq!(tree(&line), words, "the slow path reads it the same");
         assert_eq!(parse_line(&delta("", Value::Null)), vec![]);
-        assert_eq!(parse_tree(&delta("", Value::Null)), vec![]);
+        assert_eq!(tree(&delta("", Value::Null)), vec![]);
         assert_eq!(
             parse_line(&delta("hidden", json!("t1"))),
             vec![],
@@ -1440,7 +1556,11 @@ mod delta_tests {
         let mut typed = 0;
         for line in &lines {
             if let Some(events) = parse_block_delta(line) {
-                assert_eq!(events, parse_tree(line), "{line}");
+                assert_eq!(
+                    events,
+                    parse_tree(serde_json::from_str(line).unwrap()),
+                    "{line}"
+                );
                 typed += 1;
             }
         }

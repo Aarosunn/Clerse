@@ -4,7 +4,7 @@ use super::command::{
     TASK_LIST_ENV, aside_command, command, describe_command, give_agent_tools, spawn_error,
 };
 use super::lines;
-use super::process::Live;
+use super::process::{Live, Printed};
 use super::talk::Talk;
 use crate::control::permissions::Verdict;
 use crate::drivers::event::{AskId, DriverEvent};
@@ -21,10 +21,19 @@ use tokio::time::Instant;
 
 /// How long an answer on its way may still take once the process is over.
 const LAST_WRITE: Duration = Duration::from_secs(1);
+/// How long what a process said may still take to get here once it has exited. Its stdout ends with it,
+/// unless something it started holds that open.
+const LAST_WORDS: Duration = Duration::from_secs(1);
+/// A longer line is not remembered ([`ClaudeSession::hear`]).
+const LINE_KEPT: usize = 64 * 1024;
 
 pub(crate) struct ClaudeSession {
     live: Live,
     talk: Talk,
+    /// The last line, if it has an id of its own.
+    last_line: String,
+    /// It has exited: until when its last words are waited for.
+    ends_by: Option<Instant>,
     /// It has had a message.
     used: bool,
     killed: bool,
@@ -70,6 +79,8 @@ impl ClaudeSession {
                 matches!(setup.purpose, Purpose::Chat { .. }),
                 Instant::now(),
             ),
+            last_line: String::new(),
+            ends_by: None,
             used: false,
             killed: false,
             yeses: VecDeque::new(),
@@ -78,12 +89,26 @@ impl ClaudeSession {
         })
     }
 
+    /// Reads a line. Each has an id of its own, so one that comes twice in a row is one.
+    fn hear(&mut self, Printed(line, _room): Printed) {
+        if line == self.last_line {
+            return;
+        }
+        self.talk.read(&line, Instant::now());
+        let has_id = line.contains(r#""uuid":"#) || line.contains(r#""request_id":"#);
+        self.last_line = if has_id && line.len() <= LINE_KEPT {
+            line
+        } else {
+            String::new()
+        };
+    }
+
     /// Reads what is there already: lines printed since anybody last looked. False: the process has
     /// ended.
     fn catch_up(&mut self) -> bool {
         loop {
             match self.live.lines.try_recv() {
-                Ok(line) => self.talk.read(&line, Instant::now()),
+                Ok(line) => self.hear(line),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return false,
             }
@@ -134,9 +159,14 @@ impl Session for ClaudeSession {
             tokio::select! {
                 biased;
                 line = self.live.lines.recv() => match line {
-                    Some(line) => self.talk.read(&line, Instant::now()),
+                    Some(line) => self.hear(line),
                     None => break,
                 },
+                _ = self.live.child.wait(), if self.ends_by.is_none() => {
+                    self.ends_by = Some(Instant::now() + LAST_WORDS);
+                }
+                _ = tokio::time::sleep_until(self.ends_by.unwrap_or_else(Instant::now)),
+                    if self.ends_by.is_some() => break,
                 Some(ask) = not_taken(&mut self.yeses, &mut self.live.taken) => {
                     return Ok(yes_not_said(ask, "the process takes no more answers"));
                 }
@@ -170,8 +200,11 @@ impl Session for ClaudeSession {
         let message = if self.killed {
             format!("claude was stopped ({status})")
         } else {
-            let tail = self.live.stderr_tail().await;
-            format!("claude exited without a result ({status}). stderr: {tail}")
+            let end = format!("claude exited without a result ({status})");
+            match self.live.stderr_tail().await.as_str() {
+                "" => end,
+                tail => format!("{end}. stderr: {tail}"),
+            }
         };
         let gone = Gone {
             reason: EndReason::Crashed,
@@ -250,13 +283,11 @@ mod tests {
     use crate::features::accounts::Cli;
     use std::os::unix::fs::PermissionsExt;
 
-    /// The process asks and is gone before the user's yes: nothing says "allowed" for it.
-    #[tokio::test]
-    async fn a_yes_to_a_process_that_has_ended_is_told_before_its_end() {
+    /// A session whose `claude` reads the message and then does what `script` says.
+    fn said_hi_to(script: &str) -> (tempfile::TempDir, ClaudeSession) {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("claude.sh");
-        let ask = r#"{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}"#;
-        std::fs::write(&bin, format!("#!/bin/sh\nread -r prompt\necho '{ask}'\n")).unwrap();
+        std::fs::write(&bin, format!("#!/bin/sh\nread -r prompt\n{script}\n")).unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let setup = Setup {
             cli: Cli {
@@ -278,6 +309,37 @@ mod tests {
             attachments: vec![],
         };
         session.send(&prompt, &setup).unwrap();
+        (dir, session)
+    }
+
+    /// Its child has the same stdout, and lives on: nobody says that stdout has ended.
+    #[tokio::test]
+    async fn the_end_of_the_process_is_the_end_though_a_child_holds_its_stdout() {
+        let hi = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Hi"}]}}"#;
+        let (_dir, mut session) = said_hi_to(&format!("sleep 60 &\necho '{hi}'\nexit 3"));
+        let mut said = vec![];
+        let ended = async {
+            loop {
+                match session.next().await {
+                    Ok(event) => said.push(event),
+                    Err(gone) => return gone,
+                }
+            }
+        };
+        let gone = tokio::time::timeout(Duration::from_secs(8), ended).await;
+        let gone = gone.expect("it does not wait for the child");
+        assert_eq!(
+            gone.message,
+            "claude exited without a result (exit status: 3)"
+        );
+        assert!(said.contains(&DriverEvent::Text("Hi".into())), "{said:?}");
+    }
+
+    /// The process asks and is gone before the user's yes: nothing says "allowed" for it.
+    #[tokio::test]
+    async fn a_yes_to_a_process_that_has_ended_is_told_before_its_end() {
+        let ask = r#"{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}"#;
+        let (_dir, mut session) = said_hi_to(&format!("echo '{ask}'"));
         let DriverEvent::Ask(ask) = session.next().await.unwrap() else {
             panic!("an ask");
         };

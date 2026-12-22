@@ -9,7 +9,8 @@
 
 use super::inbox::Patience;
 use super::message::{Line, NOT_SERVED, REFUSED, RequestId, RpcError, unread};
-use crate::drivers::process::{KillGroup, STDERR_TAIL_BYTES};
+use crate::drivers::json::is_whole;
+use crate::drivers::process::{KillGroup, MAX_LINE_BYTES, Read, STDERR_TAIL_BYTES, read_line};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fmt;
@@ -17,16 +18,12 @@ use std::future::Future;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-/// A longer line is skipped, not kept in memory. Command output comes whole at a command's end.
-const MAX_LINE_BYTES: usize = 32 * 1024 * 1024;
-/// What is kept of a skipped line's end, where its id can be.
-const LINE_END_BYTES: usize = 256;
 /// Lines waiting for the agent to read them.
 const OUTGOING_QUEUE: usize = 256;
 
@@ -178,7 +175,8 @@ pub trait Peer: Send + Sync + 'static {
 type OnReply = Box<dyn FnOnce(&Value) + Send>;
 
 struct Pending {
-    reply: oneshot::Sender<Result<Value, RpcError>>,
+    /// `None`: there is an answer, but it cannot be read.
+    reply: oneshot::Sender<Option<Result<Value, RpcError>>>,
     on_reply: Option<OnReply>,
 }
 
@@ -368,8 +366,9 @@ impl Link {
             replied.await
         };
         match timeout(limit, answered).await {
-            Ok(Ok(Ok(result))) => Ok(result),
-            Ok(Ok(Err(error))) => Err(Error::Refused { method, error }),
+            Ok(Ok(Some(Ok(result)))) => Ok(result),
+            Ok(Ok(Some(Err(error)))) => Err(Error::Refused { method, error }),
+            Ok(Ok(None)) => Err(Error::BadReply { method }),
             Ok(Err(_)) => Err(self.closed()),
             Err(_) => Err(Error::TimedOut { method }),
         }
@@ -377,13 +376,22 @@ impl Link {
 
     /// Hands a reply to whoever waits for it.
     pub fn replied(&self, id: &RequestId, result: Result<Value, RpcError>) {
+        self.answered(id, Some(result));
+    }
+
+    /// The reply to this request cannot be read: its caller hears so now, not after its time limit.
+    pub fn replied_unread(&self, id: &RequestId) {
+        self.answered(id, None);
+    }
+
+    fn answered(&self, id: &RequestId, result: Option<Result<Value, RpcError>>) {
         let RequestId::Number(id) = id else { return };
         let mut calls = self.calls();
         // Unknown: its caller gave up.
         let Some(pending) = calls.pending.remove(id) else {
             return;
         };
-        if let (Some(on_reply), Ok(result)) = (pending.on_reply, &result) {
+        if let (Some(on_reply), Some(Ok(result))) = (pending.on_reply, &result) {
             on_reply(result);
         }
         drop(calls);
@@ -591,56 +599,15 @@ pub(in crate::drivers) async fn read_lines<P: Peer>(
     loop {
         match read_line(&mut stdout, &mut line, max).await {
             Ok(Read::Whole) => peer.receive(&line).await,
+            // How the process ended says more than half a line does.
+            Ok(Read::Last) if !is_whole(&line) => return,
+            Ok(Read::Last) => peer.receive(&line).await,
             Ok(Read::TooLong { end }) => peer.receive_cut(&line, &end).await,
             Ok(Read::End) | Err(_) => return,
         }
         // One long line must not keep its memory for good.
         if line.capacity() > 1024 * 1024 {
             line = Vec::new();
-        }
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Read {
-    Whole,
-    /// With its last [`LINE_END_BYTES`].
-    TooLong {
-        end: Vec<u8>,
-    },
-    End,
-}
-
-/// Reads one line into `line`, without its end. Of a line over `max` bytes only the start is kept.
-async fn read_line(
-    from: &mut (impl AsyncBufRead + Unpin),
-    line: &mut Vec<u8>,
-    max: usize,
-) -> std::io::Result<Read> {
-    line.clear();
-    let mut tail: Option<Vec<u8>> = None;
-    loop {
-        let bytes = from.fill_buf().await?;
-        let end = bytes.iter().position(|b| *b == b'\n');
-        let part = &bytes[..end.unwrap_or(bytes.len())];
-        let (used, last) = (part.len() + usize::from(end.is_some()), bytes.is_empty());
-        if tail.is_none() && line.len() + part.len() > max {
-            tail = Some(line[line.len().saturating_sub(LINE_END_BYTES)..].to_vec());
-        }
-        match &mut tail {
-            None => line.extend_from_slice(part),
-            Some(tail) => {
-                tail.extend_from_slice(part);
-                let excess = tail.len().saturating_sub(LINE_END_BYTES);
-                tail.drain(..excess);
-            }
-        }
-        from.consume(used);
-        if last && line.is_empty() && tail.is_none() {
-            return Ok(Read::End);
-        }
-        if last || end.is_some() {
-            return Ok(tail.map_or(Read::Whole, |end| Read::TooLong { end }));
         }
     }
 }
@@ -659,23 +626,7 @@ async fn read_tail(mut stderr: ChildStderr) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn lines_are_split_and_a_huge_one_is_skipped() {
-        let mut from = BufReader::with_capacity(3, &b"abcd\n\n0123456789\nef"[..]);
-        let mut line = Vec::new();
-        let mut seen = Vec::new();
-        loop {
-            let read = read_line(&mut from, &mut line, 5).await.unwrap();
-            let text = String::from_utf8(line.clone()).unwrap();
-            match read {
-                Read::Whole => seen.push(text),
-                Read::TooLong { .. } => seen.push("skipped".into()),
-                Read::End => break,
-            }
-        }
-        assert_eq!(seen, ["abcd", "", "skipped", "ef"]);
-    }
+    use crate::drivers::process::LINE_END_BYTES;
 
     #[tokio::test]
     async fn the_ends_of_a_huge_line_are_kept_to_find_its_id() {

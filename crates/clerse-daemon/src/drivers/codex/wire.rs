@@ -9,6 +9,7 @@
 //! know is kept in its `rest`, and the user is shown it ([`ServerRequest::unknown`]).
 
 use super::command::path_text;
+use crate::drivers::json::second_message;
 use crate::drivers::rpc::message::{self, Line, lenient, text_at};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -39,6 +40,8 @@ pub enum Incoming {
     RateLimits(RateLimits),
     /// Codex waits for an answer to something we could not read.
     Unreadable(RequestId),
+    /// Codex answered this request of ours with something we could not read.
+    UnreadReply(RequestId),
     /// Known not to matter, unknown, or broken.
     Ignored,
 }
@@ -54,7 +57,14 @@ pub fn parse_line(line: &[u8]) -> Incoming {
             notification(&method, params).unwrap_or(Incoming::Ignored)
         }
         Line::UnreadRequest(id) => Incoming::Unreadable(id),
-        Line::UnreadReply(_) | Line::Broken => unread_end(line),
+        Line::UnreadReply(id) => Incoming::UnreadReply(id),
+        Line::Broken => match unread_end(line) {
+            // Half a line without its end stands before a whole one.
+            Incoming::Ignored => (std::str::from_utf8(line).ok())
+                .and_then(|line| Some(&line[second_message(line)?..]))
+                .map_or(Incoming::Ignored, |whole| parse_line(whole.as_bytes())),
+            end => end,
+        },
     }
 }
 
@@ -62,6 +72,7 @@ pub fn parse_line(line: &[u8]) -> Incoming {
 pub(super) fn parse_unread(start: &[u8], end: &[u8]) -> Incoming {
     match message::unread(start, end) {
         Line::UnreadRequest(id) => Incoming::Unreadable(id),
+        Line::UnreadReply(id) => Incoming::UnreadReply(id),
         _ => unread_end(start),
     }
 }
