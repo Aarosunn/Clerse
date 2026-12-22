@@ -11,9 +11,9 @@
 
 use clerse_protocol::{
     Account, AccountUsage, AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout,
-    Collection, CostReport, Decision, EndReason, ErrorCode, Event, FIRST_ACCOUNT, Inbox, Node,
-    NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role,
-    RpcError, Thinking, ToolCall, ToolKind, ToolPermission, TurnStarted, ViewId, preorder,
+    Collection, CostReport, Decision, EndReason, ErrorCode, Event, Inbox, Node, NodeId, NodeStatus,
+    PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError, Thinking,
+    ToolCall, ToolKind, ToolPermission, TurnStarted, ViewId, preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -413,9 +413,9 @@ pub struct Model {
     /// Every account, by id: `account.list`, asked on every connect, then `accounts_updated`.
     /// Empty until the daemon first answers; kept while disconnected.
     pub accounts: Vec<Account>,
-    /// The first account's limits: `usage.limits`, read when the Hub opens and updated live by
-    /// `usage_updated`.
-    pub claude_usage: Option<AccountUsage>,
+    /// The limits of each account that has reported any: `usage.limits`, read when the Hub opens,
+    /// each account's updated live by `usage_updated`.
+    pub usage: Vec<AccountUsage>,
     /// `usage.cost`, read when the Hub opens.
     pub cost_report: Option<CostReport>,
 }
@@ -509,7 +509,7 @@ impl Model {
             allow_rules: vec![],
             on_timeout: None,
             accounts: vec![],
-            claude_usage: None,
+            usage: vec![],
             cost_report: None,
         }
     }

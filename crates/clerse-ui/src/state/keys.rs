@@ -115,7 +115,8 @@ impl Model {
             data_dir: self.daemon_paths.1.clone(),
             allow_rules: self.allow_rules.clone(),
             on_timeout: self.on_timeout.clone(),
-            claude_usage: self.claude_usage.clone(),
+            accounts: self.accounts.clone(),
+            usage: self.usage.clone(),
             cost_report: self.cost_report.clone(),
         }
     }

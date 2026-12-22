@@ -181,10 +181,11 @@ pub const MENU: [&str; 40] = [
     // Permissions (H7b): its choice open, and no always-allowed tool.
     "hub-settings-dropdown",
     "hub-settings-norules",
-    // Usage (H7c): both bars, folded header, and empty state.
+    // Usage (H7c): both bars, folded header, and empty state; several accounts (P10).
     "hub-settings-usage",
     "hub-settings-usage-folded",
     "hub-settings-usage-empty",
+    "hub-settings-usage-accounts",
     // Cost (H7d): 30-day Claude spend and empty state.
     "hub-settings-cost",
     "hub-settings-cost-empty",

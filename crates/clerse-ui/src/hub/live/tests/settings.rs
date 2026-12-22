@@ -623,265 +623,270 @@ fn fixture_scenes_are_untouched() {
     assert!(p.model.is_none());
 }
 
-fn usage_page(l: &Live, st: &MenuState) -> Usage {
+fn usage_page(l: &Live, st: &MenuState) -> Vec<Usage> {
     match sheet(l, st).page {
         Page::Usage(u) => u,
         p => panic!("{p:?}"),
     }
 }
 
-/// H7c (menu.js 739-746): Usage shows only Claude Code's reported windows (`five_hour` and
-/// `seven_day`), ignoring other windows, with formatted reset times, `updated {ago}`, and empty
-/// state when no report has arrived.
+/// A limit of an account: used `used`, resetting `min` minutes from [`NOW`].
+fn window(id: &str, label: &str, used: f64, min: i64) -> clerse_protocol::UsageWindow {
+    clerse_protocol::UsageWindow {
+        id: id.into(),
+        label: label.into(),
+        group: None,
+        used,
+        resets_at: Some(NOW + min * MIN),
+    }
+}
+
+/// `account`'s report, `ago` minutes old.
+fn report(
+    account: AccountId,
+    ago: i64,
+    windows: Vec<clerse_protocol::UsageWindow>,
+) -> AccountUsage {
+    AccountUsage {
+        account_id: account,
+        windows,
+        received_at: NOW - ago * MIN,
+    }
+}
+
+fn row(label: &str, resets: &str, percent: u8) -> UsageRow {
+    UsageRow {
+        label: label.into(),
+        resets: resets.into(),
+        percent,
+    }
+}
+
+/// H7c, P10 (menu.js 739-746): every window the CLI reported is a row, in its order and words,
+/// with the models it counts before its label, `updated {ago}`, and the empty state while no
+/// report has arrived (one without a window is none).
 #[test]
-fn the_usage_page_shows_reported_windows_or_the_empty_state() {
-    use clerse_protocol::{AccountUsage, UsageWindow};
+fn the_usage_page_shows_every_reported_window_or_the_empty_state() {
     let mut l = live(vec![]);
     let st = opened(Section::Usage);
-    let s = sheet(&l, &st);
     assert_eq!(
-        s.subtitle,
+        sheet(&l, &st).subtitle,
         "Your plan limits, as each provider's CLI reports them."
     );
-    let empty = usage_page(&l, &st);
-    assert_eq!(empty.provider, "Claude Code");
-    assert_eq!((empty.updated.as_str(), empty.summary.as_str()), ("", ""));
-    assert!(empty.rows.is_empty());
-    assert!(!empty.shut && !empty.focused);
+    for usage in [vec![], vec![report(1, 0, vec![])]] {
+        l.usage = usage;
+        let page = usage_page(&l, &st);
+        let [empty] = &page[..] else {
+            panic!("{page:?}")
+        };
+        assert_eq!((empty.account, empty.name.as_str()), (1, "Claude Code"));
+        assert_eq!((empty.updated.as_str(), empty.summary.as_str()), ("", ""));
+        assert!(empty.rows.is_empty() && !empty.shut && !empty.focused);
+    }
 
-    let windows = vec![
-        // NOW in live tests is 2025-11-24 16:00:00 UTC (Monday).
-        UsageWindow {
-            id: "five_hour".into(),
-            label: "Current session".into(),
-            group: None,
-            used: 0.344,
-            resets_at: Some(NOW + 3 * 60 * MIN + 12 * MIN),
-        },
-        UsageWindow {
-            id: "seven_day".into(),
-            label: "This week".into(),
-            group: None,
-            used: 0.206,
-            resets_at: Some(NOW + 7 * 24 * 60 * MIN - 7 * 60 * MIN), // Mon 9:00 UTC
-        },
-        // Extra windows the CLI sends (e.g. seven_day_overage_included) are not shown as rows.
-        UsageWindow {
-            id: "seven_day_overage_included".into(),
-            label: "This week, extra usage included".into(),
-            group: None,
-            used: 0.5,
-            resets_at: Some(NOW + 60 * MIN),
-        },
+    // NOW in live tests is 2025-11-24 16:00:00 UTC (Monday).
+    let mut windows = vec![
+        window("five_hour", "Current session", 0.344, 3 * 60 + 12),
+        window("seven_day", "This week", 0.206, 7 * 24 * 60 - 7 * 60),
+        window(
+            "seven_day_overage_included",
+            "This week, extra usage included",
+            0.5,
+            60,
+        ),
+        window("weekly", "Weekly limit", 0.12, 90),
     ];
-    l.claude_usage = Some(AccountUsage {
-        account_id: 1,
-        windows,
-        received_at: NOW - 2 * MIN,
-    });
-    let u = usage_page(&l, &st);
-    assert_eq!(u.updated, "updated 2 min ago");
-    assert_eq!(u.summary, "");
+    windows[3].group = Some("Gemini Models".into());
+    l.usage = vec![report(1, 2, windows)];
+    let page = usage_page(&l, &st);
     assert_eq!(
-        u.rows,
-        vec![
-            UsageRow {
-                label: "Current session".into(),
-                resets: "Resets in 3 h 12 min".into(),
-                percent: 34,
-            },
-            UsageRow {
-                label: "This week".into(),
-                resets: "Resets Mon 9:00".into(),
-                percent: 21,
-            },
+        (page[0].updated.as_str(), page[0].summary.as_str()),
+        ("updated 2 min ago", "")
+    );
+    assert_eq!(
+        page[0].rows,
+        [
+            row("Current session", "Resets in 3 h 12 min", 34),
+            row("This week", "Resets Mon 9:00", 21),
+            row("This week, extra usage included", "Resets in 1 h", 50),
+            row(
+                "Gemini Models \u{00b7} Weekly limit",
+                "Resets in 1 h 30 min",
+                12
+            ),
         ]
     );
+}
 
-    // Edge cases: under an hour, exact hours, past reset, and out-of-range utilization.
-    let w = &mut l.claude_usage.as_mut().unwrap().windows[0];
-    w.resets_at = Some(NOW + 45 * MIN);
-    w.used = 1.4;
-    assert_eq!(
-        (
-            usage_page(&l, &st).rows[0].resets.as_str(),
-            usage_page(&l, &st).rows[0].percent
-        ),
-        ("Resets in 45 min", 100)
-    );
-    let w = &mut l.claude_usage.as_mut().unwrap().windows[0];
-    w.resets_at = Some(NOW + 2 * 60 * MIN);
-    w.used = -0.2;
-    assert_eq!(
-        (
-            usage_page(&l, &st).rows[0].resets.as_str(),
-            usage_page(&l, &st).rows[0].percent
-        ),
-        ("Resets in 2 h", 0)
-    );
-    let w = &mut l.claude_usage.as_mut().unwrap().windows[0];
-    w.resets_at = Some(NOW - 10_000);
-    w.used = 0.95;
-    let u = usage_page(&l, &st);
-    assert_eq!(
-        (u.rows[0].resets.as_str(), u.rows[0].percent),
-        ("Reset, no report since", 0)
-    );
+/// The reset line goes by the time left, whatever the window: under a day how long, else the day
+/// and time. A share outside 0 to 1 stays on the bar.
+#[test]
+fn a_usage_rows_reset_line_goes_by_the_time_left() {
+    let mut l = live(vec![]);
+    let st = opened(Section::Usage);
+    for (id, used, min, resets, percent) in [
+        ("seven_day", 0.5, 5 * 60, "Resets in 5 h", 50),
+        ("five_hour", 1.4, 45, "Resets in 45 min", 100),
+        ("five_hour", -0.2, 2 * 60, "Resets in 2 h", 0),
+        ("seven_day", 0.5, 24 * 60 - 1, "Resets in 23 h 59 min", 50),
+        ("five_hour", 0.5, 24 * 60, "Resets Tue 16:00", 50),
+        ("five_hour", 0.95, -1, "Reset, no report since", 0),
+    ] {
+        l.usage = vec![report(1, 0, vec![window(id, "Limit", used, min)])];
+        assert_eq!(
+            usage_page(&l, &st)[0].rows,
+            [row("Limit", resets, percent)],
+            "{id} {min}"
+        );
+    }
+    // Its CLI does not say when.
+    l.usage[0].windows[0].resets_at = None;
+    assert_eq!(usage_page(&l, &st)[0].rows, [row("Limit", "", 95)]);
 }
 
 /// H7fix #3: advancing the fake clock past a Usage window's `resets_at` replaces its stale
-/// percentage and old weekday with `0%` and `Reset, no report since` (including in the folded
-/// summary).
+/// percentage and old reset time with `0%` and `Reset, no report since` (including in the folded
+/// summary), each window on its own.
 #[test]
 fn expired_usage_windows_show_zero_percent_and_stale_reset_line() {
-    use clerse_protocol::{AccountUsage, UsageWindow};
     let mut l = live(vec![]);
-    let five_end = NOW + 10 * MIN;
-    let seven_end = NOW + 2 * 60 * MIN;
-    let windows = vec![
-        UsageWindow {
-            id: "five_hour".into(),
-            label: "Current session".into(),
-            group: None,
-            used: 0.95,
-            resets_at: Some(five_end),
-        },
-        UsageWindow {
-            id: "seven_day".into(),
-            label: "This week".into(),
-            group: None,
-            used: 0.62,
-            resets_at: Some(seven_end),
-        },
-    ];
-    l.claude_usage = Some(AccountUsage {
-        account_id: 1,
-        windows,
-        received_at: NOW - 5 * MIN,
-    });
+    l.usage = vec![report(
+        1,
+        5,
+        vec![
+            window("five_hour", "Current session", 0.95, 10),
+            window("seven_day", "This week", 0.62, 2 * 60),
+        ],
+    )];
     let mut st = opened(Section::Usage);
-
-    // Before either window expires: live values show.
-    l.now_ms = NOW;
-    let before = usage_page(&l, &st);
-    assert_eq!(
-        before.rows,
-        vec![
-            UsageRow {
-                label: "Current session".into(),
-                resets: "Resets in 10 min".into(),
-                percent: 95,
-            },
-            UsageRow {
-                label: "This week".into(),
-                resets: "Resets Mon 18:00".into(),
-                percent: 62,
-            },
-        ]
-    );
-
-    // At the exact five_hour reset boundary: five_hour resets to 0% / stale line; seven_day stays.
-    l.now_ms = five_end;
-    st.sheet.usage_shut = true;
-    let mid = usage_page(&l, &st);
-    assert_eq!(mid.rows[0].percent, 0);
-    assert_eq!(mid.rows[0].resets, "Reset, no report since");
-    assert_eq!(mid.rows[1].percent, 62);
-    assert_eq!(mid.rows[1].resets, "Resets Mon 18:00");
-    assert_eq!(mid.summary, "0% \u{00b7} 62%");
-
-    // Past seven_day reset too: no stale percent or old weekday remains.
-    l.now_ms = seven_end + 60 * MIN;
-    let after = usage_page(&l, &st);
-    assert_eq!(
-        after.rows,
-        vec![
-            UsageRow {
-                label: "Current session".into(),
-                resets: "Reset, no report since".into(),
-                percent: 0,
-            },
-            UsageRow {
-                label: "This week".into(),
-                resets: "Reset, no report since".into(),
-                percent: 0,
-            },
-        ]
-    );
-    assert_eq!(after.summary, "0% \u{00b7} 0%");
+    st.sheet.usage_shut.insert(1);
+    const GONE: &str = "Reset, no report since";
+    for (min, session, week, summary) in [
+        (
+            0,
+            ("Resets in 10 min", 95),
+            ("Resets in 2 h", 62),
+            "95% \u{00b7} 62%",
+        ),
+        // At the exact boundary the session has reset; the week goes on.
+        (
+            10,
+            (GONE, 0),
+            ("Resets in 1 h 50 min", 62),
+            "0% \u{00b7} 62%",
+        ),
+        (3 * 60, (GONE, 0), (GONE, 0), "0% \u{00b7} 0%"),
+    ] {
+        l.now_ms = NOW + min * MIN;
+        let page = usage_page(&l, &st);
+        assert_eq!(
+            page[0].rows,
+            [
+                row("Current session", session.0, session.1),
+                row("This week", week.0, week.1),
+            ]
+        );
+        assert_eq!(page[0].summary, summary);
+    }
 }
 
-/// H7c (menu.js `setKey` 1136-1144, `ufold` 984): entering Usage puts focus on the provider
-/// header; j/k are no-ops; Enter/Space toggle fold, h folds, l opens, click folds and focuses;
-/// folded shows percentages joined by ` · ` only when a report exists.
-#[test]
-fn the_usage_header_folds_by_keys_and_click_and_summarises_when_shut() {
-    use clerse_protocol::{AccountUsage, UsageWindow};
+/// Two accounts, both with a report.
+fn two_accounts() -> Live {
     let mut l = live(vec![]);
-    let windows = vec![
-        UsageWindow {
-            id: "five_hour".into(),
-            label: "Current session".into(),
-            group: None,
-            used: 0.34,
-            resets_at: Some(NOW + 3 * 60 * MIN),
-        },
-        UsageWindow {
-            id: "seven_day".into(),
-            label: "This week".into(),
-            group: None,
-            used: 0.21,
-            resets_at: Some(NOW + 24 * 60 * MIN),
-        },
+    l.accounts.push(crate::fixtures::account(2, "Work"));
+    // The daemon's order is not the page's: that is the account list's.
+    l.usage = vec![
+        report(
+            2,
+            6,
+            vec![window("five_hour", "Current session", 0.72, 140)],
+        ),
+        report(
+            1,
+            0,
+            vec![
+                window("five_hour", "Current session", 0.34, 180),
+                window("seven_day", "This week", 0.21, 24 * 60),
+            ],
+        ),
     ];
-    l.claude_usage = Some(AccountUsage {
-        account_id: 1,
-        windows,
-        received_at: NOW,
-    });
+    l
+}
 
+/// P10: a block per account in the account list's order, each with its own report, age and fold;
+/// an account without a report has its header and the empty card.
+#[test]
+fn each_account_has_its_own_usage_block_and_fold() {
+    let mut l = two_accounts();
+    l.accounts.push(crate::fixtures::account(3, "Spare"));
+    let mut st = opened(Section::Usage);
+    click(&mut st, &l, Click::UsageFold(2));
+    let page = usage_page(&l, &st);
+    let of = |u: &Usage| (u.account, u.name.clone(), u.updated.clone(), u.shut);
+    assert_eq!(
+        page.iter().map(of).collect::<Vec<_>>(),
+        [
+            (1, "Claude Code".into(), "updated just now".into(), false),
+            (2, "Work".into(), "updated 6 min ago".into(), true),
+            (3, "Spare".into(), String::new(), false),
+        ]
+    );
+    let summaries: Vec<&str> = page.iter().map(|u| u.summary.as_str()).collect();
+    assert_eq!(summaries, ["", "72%", ""]);
+    assert!(page[2].rows.is_empty());
+    // A fold is the account's, not its row's.
+    l.accounts.remove(0);
+    let shut: Vec<bool> = usage_page(&l, &st).iter().map(|u| u.shut).collect();
+    assert_eq!(shut, [true, false]);
+}
+
+/// H7c, P10 (menu.js `setKey` 1136-1144, `ufold` 984): entering Usage puts the focus on the first
+/// account; j / k move and stop at the ends; Enter / Space toggle its fold, h folds, l opens; a
+/// click folds the account it is on and puts the focus there.
+#[test]
+fn the_usage_headers_fold_by_keys_and_click() {
+    let l = two_accounts();
     let mut st = opened(Section::Usage);
     assert_eq!(scene(&l, &st).cursors(), ["Usage"]);
     key(&mut st, &l, "l");
     assert_eq!(st.sheet.zone, SheetZone::Page);
-    assert_eq!(scene(&l, &st).cursors(), ["Claude Code"]);
-    // j / k do nothing with one provider.
-    keys(&mut st, &l, &["j", "down", "k", "up"]);
-    assert_eq!(
-        (st.sheet.zone, st.row, st.sheet.usage_shut),
-        (SheetZone::Page, 0, false)
-    );
-    // Enter / space toggle; h folds; l opens.
-    key(&mut st, &l, "enter");
-    assert!(st.sheet.usage_shut);
-    assert_eq!(usage_page(&l, &st).summary, "34% \u{00b7} 21%");
-    key(&mut st, &l, " ");
-    assert!(!st.sheet.usage_shut);
-    assert_eq!(usage_page(&l, &st).summary, "");
-    key(&mut st, &l, "space");
-    assert!(st.sheet.usage_shut);
-    key(&mut st, &l, "space");
-    assert!(!st.sheet.usage_shut);
-    key(&mut st, &l, "h");
-    assert!(st.sheet.usage_shut);
-    key(&mut st, &l, "h");
-    assert!(st.sheet.usage_shut);
-    key(&mut st, &l, "right");
-    assert!(!st.sheet.usage_shut);
+    for (k, at) in [
+        ("k", "Claude Code"),
+        ("j", "Work"),
+        ("down", "Work"),
+        ("up", "Claude Code"),
+        ("j", "Work"),
+    ] {
+        key(&mut st, &l, k);
+        assert_eq!(scene(&l, &st).cursors(), [at], "{k}");
+    }
+    for (k, shut) in [
+        ("enter", true),
+        (" ", false),
+        ("space", true),
+        ("space", false),
+        ("h", true),
+        ("h", true),
+        ("right", false),
+        ("l", false),
+    ] {
+        key(&mut st, &l, k);
+        let shuts: Vec<bool> = usage_page(&l, &st).iter().map(|u| u.shut).collect();
+        assert_eq!(shuts, [false, shut], "{k}");
+    }
     // Esc and ctrl-h leave the page.
     key(&mut st, &l, "escape");
     assert_eq!(st.sheet.zone, SheetZone::Nav);
     assert_eq!(scene(&l, &st).cursors(), ["Usage"]);
-    // Click on header focuses page and toggles fold.
-    click(&mut st, &l, Click::UsageFold);
-    assert_eq!(
-        (st.sheet.zone, st.sheet.usage_shut),
-        (SheetZone::Page, true)
-    );
-    // Empty report folded has no summary.
-    l.claude_usage = None;
-    assert_eq!(usage_page(&l, &st).summary, "");
+    click(&mut st, &l, Click::UsageFold(1));
+    assert_eq!(scene(&l, &st).cursors(), ["Claude Code"]);
+    let page = usage_page(&l, &st);
+    assert_eq!((page[0].shut, page[1].shut), (true, false));
+    assert_eq!(page[0].summary, "34% \u{00b7} 21%");
     key(&mut st, &l, "ctrl-h");
+    assert_eq!(st.sheet.zone, SheetZone::Nav);
+    // An account this app does not have: nothing.
+    click(&mut st, &l, Click::UsageFold(9));
     assert_eq!(st.sheet.zone, SheetZone::Nav);
 }
 

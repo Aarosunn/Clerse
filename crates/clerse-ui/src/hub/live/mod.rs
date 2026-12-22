@@ -16,8 +16,8 @@
 //! agent → "Claude Code" for every row; "N live" chip → hidden (0); settings sheet → Daemon
 //! (status, counts, the real paths), Permissions (H7b: the timeout, what a timeout does, the
 //! model, and the always-allowed tools the daemon stores, removable with `d d` / `x` and `u`;
-//! misc-7's toggles and per-tool timeouts have no backend and are gone), Usage (H7c: Claude
-//! plan limits) and Cost (H7d: 30-day Claude spend);
+//! misc-7's toggles and per-tool timeouts have no backend and are gone), Usage (H7c: each
+//! account's plan limits) and Cost (H7d: 30-day Claude spend);
 //! `global/claude_bin` is never shown. Gone with the H1 port batch (menu.js has none of them):
 //! the command palette, Starred, Trash, the Suggested cards, the filter chips, the details card
 //! and its chat list, and the `m` collection field. Gone with H3: sorting by a column (menu.js
@@ -33,11 +33,12 @@
 //! for its undo window ([`Held`]) and said on the sheet's own line. Gone with it: misc-6's
 //! inbox screen and request pane, its kind chips and "Decided today".
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use clerse_protocol::{
-    AccountUsage, AllowRule, Call, Collection, CollectionId, CostReport, Decision, INBOX,
-    ItemState, Node, NodeId, NodeStatus, PermissionRequest, Project, ProjectId, Role, ToolKind,
+    Account, AccountId, AccountUsage, AllowRule, Call, Collection, CollectionId, CostReport,
+    Decision, INBOX, ItemState, Node, NodeId, NodeStatus, PermissionRequest, Project, ProjectId,
+    Role, ToolKind,
 };
 use serde_json::{Value, json};
 
@@ -77,7 +78,7 @@ pub use ui::*;
 use waiting::*;
 pub use waiting::{open_waiting, timed_out};
 
-/// Agent column and tag: the daemon has no provider field.
+/// The Cost page's agent tag: a `CostReport` does not say which account a cost is of.
 pub const AGENT: &str = "Claude Code";
 /// The daemon's default and clamp for `global/permission_timeout_secs` (`control/permissions.rs`).
 pub const TIMEOUT_DEFAULT: u64 = 60;
@@ -125,8 +126,10 @@ pub struct Live {
     pub allow_rules: Vec<AllowRule>,
     /// `global/permission_on_timeout` ("continue" or "stop"); None = the daemon default.
     pub on_timeout: Option<String>,
-    /// The first account's limits, as its CLI last reported them.
-    pub claude_usage: Option<AccountUsage>,
+    /// Every account, by id (`account.list`, kept current by `accounts_updated`).
+    pub accounts: Vec<Account>,
+    /// The limits of each account that has reported any, as its CLI last did.
+    pub usage: Vec<AccountUsage>,
     /// `usage.cost`: aggregated 30-day per-turn spend and recorded token counts.
     pub cost_report: Option<CostReport>,
 }

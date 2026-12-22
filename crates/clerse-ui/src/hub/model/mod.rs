@@ -14,6 +14,7 @@
 //! screen's one; Waiting's is its selected row (the one open).
 
 use crate::canvas::scene::Dot;
+use clerse_protocol::{AccountId, Driver};
 
 /// Icon kinds the menu screens use. 1:1 with `clerse_theme::Icon` except where noted on the
 /// variant (no theme icon yet).
@@ -554,10 +555,14 @@ pub struct UsageRow {
     pub percent: u8,
 }
 
-/// The Usage page of the settings sheet (menu.js 739-746, Claude only).
+/// One account's block on the Usage page of the settings sheet (menu.js 739-746): its header and
+/// its card of limits.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Usage {
-    pub provider: String,
+    pub account: AccountId,
+    pub driver: Driver,
+    /// The account's name.
+    pub name: String,
     /// `"updated {ago}"`, or empty when no report has arrived yet.
     pub updated: String,
     /// Folded summary (`"34% · 21%"`), or empty when open or no report has arrived.
@@ -660,7 +665,8 @@ pub enum Page {
     /// `(label, mono value)` rows of the one card.
     Daemon(Vec<(String, String)>),
     Permissions(Box<Permissions>),
-    Usage(Usage),
+    /// A block per account.
+    Usage(Vec<Usage>),
     Cost(Box<Cost>),
 }
 

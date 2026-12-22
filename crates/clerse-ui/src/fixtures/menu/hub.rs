@@ -67,15 +67,17 @@
 //! - `hub-settings-usage`: Settings > Usage with both bars (H7c).
 //! - `hub-settings-usage-folded`: Usage with the Claude Code header folded and focused.
 //! - `hub-settings-usage-empty`: Usage before any `rate_limit_event` arrived.
+//! - `hub-settings-usage-accounts`: Usage with three accounts (P10): two of Claude's, the second
+//!   focused, and one of a CLI this app does not know, without a report.
 //! - `hub-settings-cost`: Settings > Cost with 30 days of Claude fixture data (H7d).
 //! - `hub-settings-cost-empty`: Cost before any turn has recorded cost.
 
 use crate::hub::live::{self, Action, Click, Live, MenuState};
 use crate::hub::model::MenuScene;
 use clerse_protocol::{
-    AccountUsage, AllowRule, Call, Collection, CollectionId, CostCanvas, CostChat, CostDay,
-    CostModel, CostReport, CostTokens, INBOX, ItemState, Node, NodeContent, NodeStatus,
-    PermissionRequest, Project, Role, UsageWindow,
+    Account, AccountUsage, AllowRule, Call, Collection, CollectionId, CostCanvas, CostChat,
+    CostDay, CostModel, CostReport, CostTokens, Driver, INBOX, ItemState, Node, NodeContent,
+    NodeStatus, PermissionRequest, Project, Role, UsageWindow,
 };
 use serde_json::{Value, json};
 
@@ -91,7 +93,23 @@ pub fn load(name: &str) -> Option<MenuScene> {
         l.allow_rules.clear();
     }
     if name == "hub-settings-usage-empty" {
-        l.claude_usage = None;
+        l.usage.clear();
+    }
+    if name == "hub-settings-usage-accounts" {
+        l.accounts.push(crate::fixtures::account(2, "Claude 2"));
+        l.accounts.push(Account {
+            driver: Driver::Unknown,
+            ..crate::fixtures::account(3, "Another CLI")
+        });
+        // menu.js `USAGE`'s second row.
+        l.usage.push(AccountUsage {
+            account_id: 2,
+            windows: vec![
+                usage_window("five_hour", "Current session", 0.72, 2 * HOUR + 20 * MIN),
+                usage_window("seven_day", "This week, all models", 0.38, 24 * HOUR),
+            ],
+            received_at: NOW - 6 * MIN,
+        });
     }
     if name == "hub-settings-cost-empty" {
         l.cost_report = None;
@@ -138,6 +156,10 @@ pub fn load(name: &str) -> Option<MenuScene> {
         "hub-settings-usage-folded" => {
             live::click(&mut st, &l, Click::Settings);
             keys(&mut st, &["j", "j", "l", "enter"]);
+        }
+        "hub-settings-usage-accounts" => {
+            live::click(&mut st, &l, Click::Settings);
+            keys(&mut st, &["j", "j", "l", "j"]);
         }
         "hub-settings-cost" | "hub-settings-cost-empty" => {
             live::click(&mut st, &l, Click::Settings);
@@ -561,30 +583,29 @@ fn data() -> Live {
         rule(1, "dotfiles", "WebFetch", 48 * HOUR),
     ];
     // Claude Code plan usage (menu.js USAGE[0], two CLI windows: five_hour 34%, seven_day 21%).
-    let windows = vec![
-        UsageWindow {
-            id: "five_hour".into(),
-            label: "Current session".into(),
-            group: None,
-            used: 0.34,
-            resets_at: Some(NOW + 3 * HOUR + 12 * MIN),
-        },
-        UsageWindow {
-            id: "seven_day".into(),
-            label: "This week".into(),
-            group: None,
-            used: 0.21,
-            // 2025-12-08 09:00:00 UTC (Mon 9:00).
-            resets_at: Some(1_765_184_400_000),
-        },
-    ];
-    l.claude_usage = Some(AccountUsage {
+    l.accounts = vec![crate::fixtures::account(1, "Claude Code")];
+    l.usage = vec![AccountUsage {
         account_id: 1,
-        windows,
+        windows: vec![
+            usage_window("five_hour", "Current session", 0.34, 3 * HOUR + 12 * MIN),
+            // 2025-12-08 09:00:00 UTC (Mon 9:00).
+            usage_window("seven_day", "This week", 0.21, 1_765_184_400_000 - NOW),
+        ],
         received_at: NOW - 2 * MIN,
-    });
+    }];
     l.cost_report = Some(cost_fixture(&l));
     l
+}
+
+/// A plan limit used to `used`, resetting `left` ms after [`NOW`].
+fn usage_window(id: &str, label: &str, used: f64, left: i64) -> UsageWindow {
+    UsageWindow {
+        id: id.into(),
+        label: label.into(),
+        group: None,
+        used,
+        resets_at: Some(NOW + left),
+    }
 }
 
 /// 30 days of seeded Claude-only cost data matching `docs/artifact/menu.js` 566-583's Claude series

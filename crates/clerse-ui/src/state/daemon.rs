@@ -746,8 +746,7 @@ impl Model {
                 vec![]
             }
             Call::UsageLimits {} => {
-                let all: Vec<AccountUsage> = parse(value).unwrap_or_default();
-                self.claude_usage = all.into_iter().find(|u| u.account_id == FIRST_ACCOUNT);
+                self.usage = parse(value).unwrap_or_default();
                 vec![]
             }
             // The daemon stored a menu setting: show it.
@@ -989,10 +988,12 @@ impl Model {
             }
             Event::CollectionsUpdated { collections } => self.collections = collections,
             Event::AllowRulesUpdated { rules } => self.allow_rules = rules,
-            Event::UsageUpdated { usage } if usage.account_id == FIRST_ACCOUNT => {
-                self.claude_usage = Some(usage)
+            Event::UsageUpdated { usage } => {
+                match (self.usage.iter_mut()).find(|u| u.account_id == usage.account_id) {
+                    Some(u) => *u = usage,
+                    None => self.usage.push(usage),
+                }
             }
-            Event::UsageUpdated { .. } => {}
             Event::AccountsUpdated { accounts } => self.accounts = accounts,
             Event::ProjectActivity {
                 project_id,
