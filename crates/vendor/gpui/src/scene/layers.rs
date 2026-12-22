@@ -166,6 +166,9 @@ impl Scene {
         let (cast, offset) = (&scene.drawn.shadows, layer.offset);
         // A pixel more than the box: the outline of a path is drawn up to there, and is the layer's.
         let around = visible.dilate(ScaledPixels(1.));
+        if drawn.is_contained_within(&around) {
+            return;
+        }
         let (from, to) = (around.origin, around.bottom_right());
         // What is left for the layer itself. It stays a box, as whole sides are cut off.
         let mut rest = drawn;
