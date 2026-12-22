@@ -16,7 +16,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | F1 protocol and schema | review fixes, then merge main and gate | L1, session xhigh | all parts; the four `shell.*` calls are P6's (shapes in ADR 0026). Then: merge main, gate, xhigh review on claude2. Review hotspots: `insert_node_as`, `purge_deleted` (`data/store.rs`), `detach_branch_to_root` (`data/store/clear.rs`), `get_for_head` (`features/mode.rs`), `respond` (`control/permissions.rs`) RF1: 8 findings, 1 medium, in work. |
 | F2 driver trait | todo | needs F1 (all) and P4a | `F2.design.md`, prompt ready; xhigh; review on the other account |
 | F3 section layout, pure | merged, reviewed | L3, claude2; review here | 11 findings (`.runs/briefs/RF3.findings.md`): 2, 4, 5, 8, 11 go into P1, the rest into P3a. 123,000 random layouts agree with the page but for finding 5. ADR 0028. `e2e.sh` needs its pointer spots after the `view` shot measured again (**before phase 1 ends**) |
-| P1 + P2 drags, box, stacking | one test, then gate with L7 | L4, session | `canvas.set` refuses more (contract). Not seen live, for V: dragging a tab, zoom while dragging, lost pointer and focus, loose card back in, cards' row gutter, Views back by its chip RP1: 6 findings, after the merge. |
+| P1 + P2 drags, box, stacking; P5a tab row | merge with F1a, then one gate | L7 (contains L4), P1's builder | `branch.promote` is gone from main, the drag must follow. Then RP1's 6 findings. For V: dragging a tab, zoom while dragging, lost pointer and focus, loose card back in |
 | P3a Views windows, symbols, tabs, light | merged | L7, session | no dragging |
 | E2E finds windows by name, not pixels | build | L3, session (taken over 00:53) | app writes `CLERSE_UI_MAP` for tests; part 1 (map, helpers) merges alone |
 | D3a ACP below the trait | paused to 01:12 | L2, claude2 | shares `drivers/rpc` with Codex |
@@ -28,17 +28,17 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | RD1b, RP3, RP78 reviews | done | claude2 | `.runs/briefs/<name>.findings.md`. RD1b (9, none lets anything approve itself) goes into DA |
 | RF1 (xhigh), RF5 (xhigh), RP1 reviews; CLEAN list | done | claude2 | started 01:22 CLEAN list: `.runs/briefs/CLEAN.findings.md`, for phase C. |
 | PROBE five real Haiku questions | done | session, $0.07 | `.runs/tmp/PROBE/FINDINGS.md`; added to the briefs of P4, P6, P11c. Fork during a turn works; the self-started turn can be stopped for almost nothing |
-| FX fixes from the reviews RP3 and RP78 | writing | L13, session | 17 findings, 2 medium; two tests that depend on the machine's load. Prompt ready |
+| FX fixes from the reviews RP3 and RP78 | testing | L13, session | 15 findings; RP78-4 needs a protocol field, RP78-5 is P4b's |
 | D1 Codex above the trait (parts A-G of `V-D1.md`) | A-C writing (row DA) | L10, session | B not beside D3a's move to `drivers/rpc`. Part D dropped: a read-only start, then widening, never marks the folder as trusted (`.runs/tmp/CDX/FINDINGS.md`, no turn spent). P11c builds the folder question for Claude only |
 | D2 Codex permissions, questions, limits (A-F of `V-D2.md`) | todo | B, F before F2; A after D1-C; rest after F2 | about 13 short real Codex turns for D1 + D2, through `.runs/bin/real-codex` (40 turns at most) |
 | P3b tab order, symbols, other section (5 commits of `V-P3b.md`) | todo | needs P1 merged, P5a | a View keeps its owner and is sent with the chat it stands in |
 | P9 /clear keeps places (4 commits of `V-P9.md`) | todo | needs P1, P4 part 5 | |
 | P11c idle budget, folder question (4 commits of `V-P11c.md`) | todo | needs F2, P11b | one real Haiku check |
 | DA = D1 parts A, B, C; DB = D4-1, D5-1, D2-B, D2-F | todo | right after F1a, before F2; prompts ready (set the lane) | |
-| D4 second Claude account (5 parts), D5 move a chat (3), D6 agents on any model (7) | D4-1, D5-1 building (row DB) | L11, session | `V-D4.md`, `V-D5.md`, `V-D6.md`. ADR 0029 = D6. Tell F2 that `execution/history.rs` exists |
+| D4 second Claude account (5 parts), D5 move a chat (3), D6 agents on any model (7) | D4-1, D5-1 in the gate with DA's review fixes | L11, session | `V-D4.md`, `V-D5.md`, `V-D6.md`. ADR 0029 = D6. Tell F2 that `execution/history.rs` exists |
 | BENCH scripts for 23 Dec 02:00 | running | session, L8 for a dry run | `.runs/tmp/BENCH/`: one command, no improvising |
 | FEEL tools and checklist for phase 4 | running | session, no compiling | `.runs/tmp/FEEL/`: compare.py, 5 packages |
-| P4a branches, daemon half (commits 1-3 of `V-P4.md`) | building | L9, folder target-L6, session | **before F2 starts**: both change the turn code. Prompt ready |
+| P4a branches, daemon half | gate | L9, folder target-L6 (link target-L9) | xhigh review on claude2 after 06:12; hotspots `end_with`, `begin_turn`, `restore_attempt` (turn.rs), `delete_branch`, `stop_turns`, `answer_or_spawn`. For P4b: the UI must use `Node::is_branch`, `is_chat`, `toward_chat`, else archiving a first-message branch answers `bad_request`. For F2: `claim_turn` gives a `TurnSlot` guard, end turns through `end_with`. Known: the cost report counts a first-message branch as its own chat |
 | P4b branches, UI half (4-9) | todo | needs P4a, P1 | one real run needed: can the CLI fork a chat while it runs |
 | P5a tab row, tab state (commits 1-2 of `V-P5.md`) | build | L7, session | prompt ready |
 | P5b agent windows (3-7) | todo | needs P1, P7a, F1 | the row stores Claude agents' conversations (`--forward-subagent-text`) |
