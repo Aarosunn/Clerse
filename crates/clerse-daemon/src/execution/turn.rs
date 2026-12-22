@@ -1,27 +1,29 @@
 //! One running turn: reads what the CLI says, keeps the assistant node and the clients up to date,
 //! and parks or ends the process.
 
-use crate::control::permissions::{self, Ask, PermUpdate};
+use crate::control::permissions::{self, PermUpdate};
 use crate::data::store::{cancel_pending, end_thinking, now_ms};
-use crate::drivers::claude::{
-    self, CliEvent, Live, classify, is_resume_miss, parse_line, spawn_error, warn_unlisted,
+use crate::drivers::claude::{Live, spawn_error};
+use crate::drivers::event::{
+    AgentLine, Ask, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd,
 };
 use crate::execution::pool::{self, Key};
 use crate::features::agents::TurnAgents;
-use crate::features::context;
 use crate::features::plan::PlanNote;
+use crate::features::{commands, context, usage};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
-    AgentStatus, Allow, AttachmentId, Driver, EndReason, Event, Node, NodeId, NodeStatus,
-    PermissionOutcome, ProjectId, RpcError, Thinking, ToolCall, ToolKind, ToolPermission,
+    AgentStatus, AttachmentId, EndReason, Event, Node, NodeId, NodeStatus, PermissionOutcome,
+    ProjectId, RpcError, Thinking, ToolCall, ToolKind, ToolPermission, TurnUsage,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::process::Command;
 use tokio::sync::{Notify, mpsc};
+use tokio::time::Instant;
 
 /// What this turn cost. `reported` is the CLI's own figure for it (`turn_cost_usd`). A `result`
 /// without one only has `total_cost_usd`, which is cumulative for the session: the turn then cost
@@ -63,8 +65,8 @@ pub(super) struct Turn {
     pub(super) reuse_tip: Option<NodeId>,
     /// Held from the `result` until the process is parked or killed (see `pool::Pool::take_wait`).
     pub(super) settling: Option<pool::Settling>,
-    /// Uuid of the last top-level assistant line seen: the node's resume point.
-    pub(super) last_uuid: Option<String>,
+    /// Where the conversation can be forked: the node's resume point, once its turn is completed.
+    pub(super) resume_at: Option<String>,
     pub(super) app: Arc<App>,
     pub(super) project_id: ProjectId,
     /// Root node of the chat this turn belongs to (for per-chat slash commands).
@@ -74,8 +76,6 @@ pub(super) struct Turn {
     pub(super) window_head: NodeId,
     /// The assistant node being filled.
     pub(super) node: Node,
-    /// Text received as deltas and not yet matched by a full `assistant` text block.
-    pub(super) streamed: String,
     /// Dropped at `result` (not process exit) so a client reacting to `Result` isn't told `busy`.
     pub(super) slot: Option<TurnSlot>,
     /// Notified by `turn.cancel`.
@@ -84,26 +84,31 @@ pub(super) struct Turn {
     /// cloned into each request; the turn keeps one so the channel never closes under `select!`.
     pub(super) perm_tx: mpsc::UnboundedSender<PermUpdate>,
     pub(super) perm_rx: mpsc::UnboundedReceiver<PermUpdate>,
-    /// After a successful `result`: the id of the `get_context_usage` request we sent and are
-    /// waiting on, and when to give up. The process is kept open until it is answered or the
-    /// deadline passes (`context::ANSWER_WAIT_SECS`).
-    pub(super) ctx_req: Option<String>,
-    pub(super) ctx_deadline: Option<tokio::time::Instant>,
+    /// Set while the turn is over and its process is kept open for the context answer: when to
+    /// give up on it (`context::ANSWER_WAIT_SECS`).
+    pub(super) ctx_deadline: Option<Instant>,
     /// Set when the turn resumed a session: the same turn without `--resume` (history replayed as
     /// text), run once if the CLI says that session is gone.
     pub(super) retry: Option<(Command, Value)>,
     pub(super) resume_miss: bool,
-    /// True once a top-level `message_start` or `assistant` line reported the model that actually
-    /// answered (ADR 0013: preferred over `Init.model` and `Result.modelUsage`).
-    pub(super) reply_model_seen: bool,
-    /// The init's tool list was checked against [`TOOLS`] (once per process: set for a reused one).
-    pub(super) tools_checked: bool,
     /// Requests whose `tool_use` has not arrived yet, by `tool_use_id`: (requested_at, answer).
     /// Attached to the tool when it does (the CLI may ask first; parallel calls are unrecorded).
     pub(super) early: HashMap<String, (i64, Option<PermUpdate>)>,
     /// The agents this turn started. A `can_use_tool` for one of their tools never attaches to a
     /// tool of `self.node`, so it must not stay parked in `early`.
     pub(super) agents: TurnAgents,
+}
+
+/// What the turn does after an event.
+enum Then {
+    /// Reads on.
+    Read,
+    /// Is over; the process is still going to say something about it.
+    Settle,
+    /// Is over, and nothing more is expected.
+    Leave,
+    /// Ends the process: it works on something nobody sent for.
+    Kill,
 }
 
 impl Turn {
@@ -132,7 +137,6 @@ impl Turn {
             && let Some((cmd, content)) = self.retry.take()
         {
             self.resume_miss = false;
-            self.reply_model_seen = false;
             // A stop asked while the first try was ending ("Deny and stop" at a timeout, the
             // user's Stop) was meant for this turn: end it, and start no new process.
             if stop_pending(&self.cancel) {
@@ -151,10 +155,9 @@ impl Turn {
 
     async fn run_once(&mut self, live: Option<Live>, mut cmd: Command, bin: &Path, content: Value) {
         let reused = live.is_some();
-        self.tools_checked = reused;
         let mut live = match live {
             Some(l) => l,
-            None => match Live::spawn(&mut cmd) {
+            None => match Live::spawn(&mut cmd, true) {
                 Ok(l) => l,
                 Err(e) => {
                     return self.fail(EndReason::SpawnFailed, spawn_error(bin, &e));
@@ -171,8 +174,7 @@ impl Turn {
             },
             live.pid()
         );
-        let first = json!({"type": "user", "message": {"role": "user", "content": content}});
-        let _ = live.tx.send(format!("{first}\n"));
+        live.send(&content);
 
         let cancel = self.cancel.clone();
         let (mut finished, mut cancelled, mut killed, mut eof) = (false, false, false, false);
@@ -185,21 +187,30 @@ impl Turn {
                     live.kill();
                     break;
                 }
-                // Before stdout, so a user's answer is on the node before the tool_result.
+                // Before the CLI, so a user's answer is on the node before the tool's result.
                 Some(u) = self.perm_rx.recv() => self.apply_permission(u),
-                // The CLI did not answer the context request in time: the turn is saved already.
-                _ = tokio::time::sleep_until(
-                    self.ctx_deadline.unwrap_or_else(tokio::time::Instant::now)
-                ), if self.ctx_req.is_some() => break,
-                line = live.lines.recv() => {
-                    let Some(line) = line else { eof = true; break };
-                    for ev in parse_line(&line) {
-                        finished |= self.handle(ev, &live.tx);
-                    }
-                    // Don't wait for stdout EOF (the process now stays alive), but keep reading
-                    // until the context answer arrives (or its deadline, above).
-                    if finished && self.ctx_req.is_none() {
-                        break;
+                // The CLI did not say in time what fills its window: the turn is saved already.
+                _ = tokio::time::sleep_until(self.ctx_deadline.unwrap_or_else(Instant::now)),
+                    if self.ctx_deadline.is_some() => break,
+                said = live.next() => {
+                    let Some(ev) = said else { eof = true; break };
+                    match self.handle(ev, &live.tx) {
+                        Then::Read => {}
+                        Then::Settle => finished = true,
+                        Then::Leave => {
+                            finished = true;
+                            break;
+                        }
+                        Then::Kill => {
+                            // Now, so it cannot go on; the next message forks.
+                            eprintln!(
+                                "clerse-daemon: process {:?} started a turn on its own; killed",
+                                live.pid()
+                            );
+                            killed = true;
+                            live.kill();
+                            break;
+                        }
                     }
                 }
             }
@@ -239,376 +250,250 @@ impl Turn {
         // Anything else (an error result, a resume miss, a kill) drops `live`: SIGKILL of its group.
     }
 
-    /// Returns true when the turn's `result` arrived.
-    fn handle(&mut self, ev: CliEvent, stdin: &mpsc::UnboundedSender<String>) -> bool {
-        let id = self.node.id;
+    fn handle(&mut self, ev: DriverEvent, stdin: &mpsc::UnboundedSender<String>) -> Then {
         match ev {
-            CliEvent::Init {
-                session_id,
-                model,
-                tools,
-                slash_commands,
-                skills,
-                terminal_slash_commands,
-            } => {
-                if !self.tools_checked {
-                    self.tools_checked = true;
-                    warn_unlisted(&tools, &format!("turn for node {id}"));
-                }
-                self.node.claude_session_id = Some(session_id);
-                if !self.reply_model_seen {
-                    self.node.content.model = model;
-                }
-                crate::features::commands::record_init(
-                    &self.app,
-                    self.project_id,
-                    self.chat_root,
-                    &slash_commands,
-                    &skills,
-                    &terminal_slash_commands,
-                );
-            }
-            CliEvent::CommandsChanged(meta) => {
-                crate::features::commands::record_changed(
-                    &self.app,
-                    self.project_id,
-                    self.chat_root,
-                    &meta,
-                );
-            }
-            CliEvent::MessageUuid(u) => self.last_uuid = Some(u),
-            CliEvent::AssistantModel(m) => {
-                self.reply_model_seen = true;
-                self.node.content.model = Some(m);
-            }
-            CliEvent::ThinkingStart => {
-                self.end_thinking();
-            }
-            CliEvent::ThinkingDelta(t) => self.push_thinking(t),
-            CliEvent::AssistantThinking(t) => {
-                let last = self.node.content.thinking.last();
-                if last.is_none_or(|s| s.text != t) {
-                    self.push_thinking(t); // it did not come as deltas
-                }
-                self.end_thinking();
-                // Block end: save the block's text.
-                self.save();
-            }
-            CliEvent::TextStart => {
+            DriverEvent::Opened { session_id } => self.node.claude_session_id = Some(session_id),
+            DriverEvent::Model(m) => self.node.content.model = Some(m),
+            DriverEvent::TextStart => {
                 self.end_thinking();
                 // Separate text blocks (e.g. before and after a tool call), in the stream too.
                 if !self.node.content.text.is_empty() {
                     self.push_text("\n\n".into());
                 }
             }
-            CliEvent::TextDelta(t) => {
-                self.streamed.push_str(&t);
-                self.push_text(t);
-            }
-            CliEvent::AssistantText(t) => {
-                match self.streamed.find(&t) {
-                    // Already streamed as deltas: consume it from the buffer.
-                    Some(pos) => drop(self.streamed.drain(..pos + t.len())),
-                    None => {
-                        if !self.node.content.text.is_empty() {
-                            self.push_text("\n\n".into());
-                        }
-                        self.push_text(t);
-                    }
-                }
-                // Block end: save the block's text.
-                self.save();
-            }
-            CliEvent::ToolUse {
-                id: tid,
-                name,
-                kind,
-                input,
-            } => {
+            DriverEvent::Text(t) => self.push_text(t),
+            DriverEvent::Thinking(t) => self.push_thinking(t),
+            DriverEvent::BlockEnd => {
                 self.end_thinking();
-                let started_at = Some(now_ms());
-                // A request that came before this tool_use: record it (and its answer) now.
-                let permission =
-                    self.early
-                        .remove(&tid)
-                        .map(|(requested_at, answer)| ToolPermission {
-                            outcome: answer
-                                .as_ref()
-                                .map_or(PermissionOutcome::Pending, |u| u.outcome),
-                            requested_at,
-                            resolved_at: answer.as_ref().map(|u| u.resolved_at.max(requested_at)),
-                            message: answer.and_then(|u| u.message),
-                        });
-                let text_offset = u32::try_from(self.node.content.text.len()).ok();
-                self.node.content.tools.push(ToolCall {
-                    id: tid.clone(),
-                    name: name.clone(),
-                    kind,
-                    input: input.clone(),
-                    started_at,
-                    permission,
-                    text_offset,
-                    ..Default::default()
-                });
                 self.save();
-                self.emit(Event::ToolUse {
-                    node_id: id,
-                    id: tid.clone(),
-                    name,
-                    kind,
-                    input: input.clone(),
-                    started_at,
-                    text_offset,
-                });
-                if kind == ToolKind::Agent {
-                    let agent = self.agents.on_spawn(&tid, &input, now_ms());
-                    self.agents.publish(&self.app, agent);
+            }
+            DriverEvent::ToolStart(tool) => self.tool_start(tool),
+            DriverEvent::ToolEnd(tool) => self.tool_end(tool),
+            DriverEvent::Ask(ask) => self.ask(ask, stdin),
+            DriverEvent::Agent(line) => {
+                if let AgentLine::ToolUse(l) = &line {
+                    self.early.remove(&l.tool_use_id);
+                }
+                let changed = self.agents.on_line(&line, &self.key.cwd, now_ms());
+                self.agents.publish(&self.app, changed);
+            }
+            DriverEvent::Commands(line) => {
+                commands::record(&self.app, self.project_id, self.chat_root, &line);
+            }
+            DriverEvent::Limits(windows) => {
+                usage::record(&self.app, self.key.cli.account, windows);
+            }
+            DriverEvent::Context(now) => {
+                if let Some(now) = now {
+                    self.store_context(now);
+                }
+                if self.ctx_deadline.take().is_some() {
+                    return Then::Leave;
                 }
             }
-            CliEvent::ToolResult {
-                tool_use_id,
-                content,
-                is_error,
-                files,
-            } => {
-                let files = if is_error { vec![] } else { files };
-                let now = now_ms();
-                let mut finished_at = Some(now);
-                let mut task_tool = None;
-                if let Some(t) = self
-                    .node
-                    .content
-                    .tools
-                    .iter_mut()
-                    .find(|t| t.id == tool_use_id)
-                {
-                    // now_ms is wall-clock and can step back; never show a negative duration.
-                    let done = now.max(t.started_at.unwrap_or(now));
-                    finished_at = Some(done);
-                    t.result = Some(content.clone());
-                    t.is_error = is_error;
-                    t.files = files.clone();
-                    t.finished_at = finished_at;
-                    task_tool = t.name.starts_with("Task").then(|| t.clone());
-                }
-                self.save();
-                self.emit(Event::ToolResult {
-                    node_id: id,
-                    tool_use_id: tool_use_id.clone(),
-                    content,
-                    is_error,
-                    finished_at,
-                    files,
-                });
-                let agent = (self.agents).on_spawn_tool_result(&tool_use_id, is_error, now_ms());
-                self.agents.publish(&self.app, agent);
-                if let Some(t) = task_tool {
-                    crate::features::plan::on_result(&self.app, self.project_id, id, &t);
-                }
-            }
-            CliEvent::CanUseTool(a) => {
-                let ask = Ask {
-                    driver: Driver::Claude,
-                    agent_id: (self.agents).asking(a.tool_use_id.as_deref(), a.agent_id.as_deref()),
-                    request_id: a.request_id,
-                    tool_use_id: a.tool_use_id.clone(),
-                    tool_name: a.tool_name,
-                    kind: a.kind,
-                    input: a.input,
-                    description: a.description,
-                    decision_reason: a.decision_reason,
-                    allow: if a.requires_user_interaction || a.kind == ToolKind::Question {
-                        Allow::Once
-                    } else {
-                        Allow::Always
-                    },
-                    mode: self.key.mode,
-                };
-                // Mark the tool pending before the bridge can answer, so updates arrive in order.
-                if let Some(t) = a
-                    .tool_use_id
-                    .as_deref()
-                    .and_then(|tid| self.node.content.tools.iter_mut().find(|t| t.id == tid))
-                {
-                    t.permission = Some(ToolPermission {
-                        outcome: PermissionOutcome::Pending,
-                        requested_at: now_ms(),
-                        resolved_at: None,
-                        message: None,
-                    });
-                    self.save();
-                } else if let Some(tid) = a.tool_use_id.clone()
-                    && !self.agents.made(&tid)
-                {
-                    self.early.insert(tid, (now_ms(), None));
-                }
-                let perm_tx = self.perm_tx.clone();
-                permissions::on_request(
-                    &self.app,
-                    self.project_id,
-                    id,
-                    stdin.clone(),
-                    perm_tx,
-                    ask,
-                );
-            }
-            CliEvent::ControlResponse {
-                request_id,
-                response,
-            } => {
-                if self.ctx_req.as_deref() == Some(request_id.as_str()) {
-                    self.ctx_req = None;
-                    if let Some(raw) = response {
-                        self.store_context(raw);
-                    }
-                }
-            }
-            CliEvent::OtherControl { request_id } => {
-                let _ = stdin.send(claude::unsupported_line(&request_id));
-            }
-            CliEvent::RateLimit(windows) => {
-                crate::features::usage::record(&self.app, self.key.cli.account, windows);
-            }
-            CliEvent::SubagentToolUse(line) => {
-                self.early.remove(&line.tool_use_id);
-                let root = Some(self.key.cwd.as_path());
-                let agent = self.agents.on_subagent_tool_use(&line, root, now_ms());
-                self.agents.publish(&self.app, agent);
-            }
-            CliEvent::SubagentToolResult(line) => {
-                let agent = self.agents.on_subagent_tool_result(&line);
-                self.agents.publish(&self.app, agent);
-            }
-            CliEvent::TaskStarted(line) => {
-                let agent = self.agents.on_task_started(&line, now_ms());
-                self.agents.publish(&self.app, agent);
-            }
-            CliEvent::TaskProgress(line) => {
-                let agent = self.agents.on_task_progress(&line);
-                self.agents.publish(&self.app, agent);
-            }
-            CliEvent::TaskUpdated {
-                task_id, status, ..
-            } => {
-                let agent = (self.agents).on_task_updated(&task_id, status.as_deref(), now_ms());
-                self.agents.publish(&self.app, agent);
-            }
-            CliEvent::TaskNotification(line) => {
-                let agent = self.agents.on_task_notification(&line, now_ms());
-                self.agents.publish(&self.app, agent);
-            }
-            CliEvent::SubagentResult(line) => {
-                let agent = self.agents.on_subagent_result(&line, now_ms());
-                self.agents.publish(&self.app, agent);
-            }
-            CliEvent::Result {
-                text,
-                is_error,
-                session_id,
-                cost_usd,
-                turn_cost_usd,
-                usage,
-                api_status,
-                model,
-                // A turn's denials are the bridge's own, already on its tool rows.
-                denials: _,
-            } => {
-                // `--resume` of a session the CLI no longer has fails before any output: not the
-                // turn's end. `run` runs it again once without `--resume`.
-                if is_error
-                    && self.retry.is_some()
-                    && self.node.content.text.is_empty()
-                    && self.node.content.tools.is_empty()
-                    && is_resume_miss(&text)
-                {
-                    self.resume_miss = true;
-                    return true;
-                }
-                let reason = classify(is_error, api_status);
-                let c = &mut self.node.content;
-                if !self.reply_model_seen
-                    && let Some(m) = model
-                {
-                    c.model = Some(m);
-                }
-                c.end = Some(reason);
-                c.api_status = api_status.filter(|_| is_error);
-                if c.text.is_empty() && !is_error {
-                    c.text = text.clone();
-                }
-                c.session_cost_usd = cost_usd;
-                let cost_usd = per_turn_cost(turn_cost_usd, cost_usd, self.cost_base);
-                let c = &mut self.node.content;
-                c.cost_usd = cost_usd;
-                c.usage = clerse_protocol::TurnUsage::from_cli_usage(&usage);
-                if is_error {
-                    c.error = Some(if text.is_empty() {
-                        "claude reported an error".into()
-                    } else {
-                        text.clone()
-                    });
-                }
-                if session_id.is_some() {
-                    self.node.claude_session_id = session_id.clone();
-                }
-                self.node.status = if is_error {
-                    NodeStatus::Error
-                } else {
-                    NodeStatus::Done
-                };
-                self.stamp_finished();
-                self.save();
-                let agents = if is_error {
-                    AgentStatus::Failed
-                } else {
-                    AgentStatus::Done
-                };
-                self.agents.settle(&self.app, agents);
-                // Before the slot is free: the next turn from this node reads it.
-                if !is_error
-                    && let Some(u) = &self.last_uuid
-                    && let Err(e) = self.app.store.set_resume_point(id, u)
-                {
-                    eprintln!("clerse-daemon: could not save resume point for node {id}: {e}");
-                }
-                if !is_error {
-                    crate::features::chat::on_turn_completed(&self.app, self.window_head);
-                }
-                self.end_with(Event::Result {
-                    node_id: id,
-                    text,
-                    cost_usd,
-                    session_id,
-                    usage,
-                    is_error,
-                    reason: Some(reason),
-                });
-                // Ask the same process what fills its window; the turn is already saved, so a
-                // missing answer costs only the snapshot. The CLI is still open for input here.
-                if !is_error {
-                    self.settling = Some(pool::Pool::settling(&self.app, id));
-                    let _ = stdin.send(claude::context_request_line(id));
-                    self.ctx_req = Some(claude::context_request_id(id));
-                    self.ctx_deadline = Some(
-                        tokio::time::Instant::now()
-                            + Duration::from_secs(context::ANSWER_WAIT_SECS),
-                    );
-                }
-                return true;
-            }
+            DriverEvent::ResumeAt(at) => self.resume_at = Some(at),
+            DriverEvent::TurnEnd(end) => return self.turn_end(end),
+            DriverEvent::SelfTurn => return Then::Kill,
         }
-        false
+        Then::Read
     }
 
-    /// Keep the CLI's `get_context_usage` answer for this node and tell clients.
-    fn store_context(&self, raw: Value) {
+    fn tool_start(&mut self, tool: ToolStart) {
+        self.end_thinking();
+        let started_at = Some(now_ms());
+        // A request that came before this call: record it (and its answer) now.
+        let permission = self
+            .early
+            .remove(&tool.id)
+            .map(|(requested_at, answer)| ToolPermission {
+                outcome: answer
+                    .as_ref()
+                    .map_or(PermissionOutcome::Pending, |u| u.outcome),
+                requested_at,
+                resolved_at: answer.as_ref().map(|u| u.resolved_at.max(requested_at)),
+                message: answer.and_then(|u| u.message),
+            });
+        let text_offset = u32::try_from(self.node.content.text.len()).ok();
+        self.node.content.tools.push(ToolCall {
+            id: tool.id.clone(),
+            name: tool.name.clone(),
+            kind: tool.kind,
+            input: tool.input.clone(),
+            started_at,
+            permission,
+            text_offset,
+            ..Default::default()
+        });
+        self.save();
+        self.emit(Event::ToolUse {
+            node_id: self.node.id,
+            id: tool.id.clone(),
+            name: tool.name,
+            kind: tool.kind,
+            input: tool.input.clone(),
+            started_at,
+            text_offset,
+        });
+        if tool.kind == ToolKind::Agent {
+            let agent = self.agents.on_spawn(&tool.id, &tool.input, now_ms());
+            self.agents.publish(&self.app, agent);
+        }
+    }
+
+    fn tool_end(&mut self, tool: ToolEnd) {
         let id = self.node.id;
-        let stored = context::raw_to_store(raw, now_ms());
-        // Only keep what a client can use; anything else is dropped (shape drift).
-        let Some(u) = context::normalise(&stored, id) else {
-            eprintln!("clerse-daemon: context answer for node {id} had no usable totals");
-            return;
+        let now = now_ms();
+        let mut finished_at = Some(now);
+        let mut task_tool = None;
+        if let Some(t) = (self.node.content.tools.iter_mut()).find(|t| t.id == tool.id) {
+            // now_ms is wall-clock and can step back; never show a negative duration.
+            let done = now.max(t.started_at.unwrap_or(now));
+            finished_at = Some(done);
+            t.result = Some(tool.output.clone());
+            t.is_error = tool.is_error;
+            t.files = tool.files.clone();
+            t.finished_at = finished_at;
+            task_tool = t.name.starts_with("Task").then(|| t.clone());
+        }
+        self.save();
+        self.emit(Event::ToolResult {
+            node_id: id,
+            tool_use_id: tool.id.clone(),
+            content: tool.output,
+            is_error: tool.is_error,
+            finished_at,
+            files: tool.files,
+        });
+        let agent = (self.agents).on_spawn_tool_result(&tool.id, tool.is_error, now_ms());
+        self.agents.publish(&self.app, agent);
+        if let Some(t) = task_tool {
+            crate::features::plan::on_result(&self.app, self.project_id, id, &t);
+        }
+    }
+
+    fn ask(&mut self, a: Ask, stdin: &mpsc::UnboundedSender<String>) {
+        // Mark the tool pending before the bridge can answer, so updates arrive in order.
+        if let Some(t) = a
+            .tool_id
+            .as_deref()
+            .and_then(|tid| self.node.content.tools.iter_mut().find(|t| t.id == tid))
+        {
+            t.permission = Some(ToolPermission {
+                outcome: PermissionOutcome::Pending,
+                requested_at: now_ms(),
+                resolved_at: None,
+                message: None,
+            });
+            self.save();
+        } else if let Some(tid) = a.tool_id.clone()
+            && !self.agents.made(&tid)
+        {
+            self.early.insert(tid, (now_ms(), None));
+        }
+        let ask = permissions::Ask {
+            driver: self.key.cli.driver,
+            agent_id: (self.agents).asking(a.tool_id.as_deref(), a.agent.as_deref()),
+            request_id: a.request_id,
+            tool_use_id: a.tool_id,
+            tool_name: a.tool,
+            kind: a.kind,
+            input: a.input,
+            description: a.description,
+            decision_reason: a.reason,
+            allow: a.allow,
+            mode: self.key.mode,
         };
+        permissions::on_request(
+            &self.app,
+            self.project_id,
+            self.node.id,
+            stdin.clone(),
+            self.perm_tx.clone(),
+            ask,
+        );
+    }
+
+    fn turn_end(&mut self, turn: TurnEnd) -> Then {
+        let id = self.node.id;
+        let (reason, api_status, error) = match turn.end {
+            // Not this turn's end: `run` asks once more, in a new session.
+            End::SessionGone if self.retry.is_some() => {
+                self.resume_miss = true;
+                return Then::Leave;
+            }
+            End::SessionGone => (EndReason::CliError, None, Some(turn.text.clone())),
+            End::Failed {
+                reason,
+                api_status,
+                message,
+            } => (reason, api_status, Some(message)),
+            End::Completed => (EndReason::Completed, None, None),
+        };
+        let is_error = error.is_some();
+        let cost_usd = per_turn_cost(turn.cost_turn, turn.cost_session, self.cost_base);
+        let c = &mut self.node.content;
+        c.end = Some(reason);
+        c.api_status = api_status;
+        if c.text.is_empty() && !is_error {
+            c.text = turn.text.clone();
+        }
+        c.session_cost_usd = turn.cost_session;
+        c.cost_usd = cost_usd;
+        c.usage = TurnUsage::from_cli_usage(&turn.usage);
+        if is_error {
+            c.error = error;
+        }
+        if turn.session_id.is_some() {
+            self.node.claude_session_id = turn.session_id.clone();
+        }
+        self.node.status = if is_error {
+            NodeStatus::Error
+        } else {
+            NodeStatus::Done
+        };
+        self.stamp_finished();
+        self.save();
+        let agents = if is_error {
+            AgentStatus::Failed
+        } else {
+            AgentStatus::Done
+        };
+        self.agents.settle(&self.app, agents);
+        if !is_error {
+            // Before the slot is free: the next turn from this node reads it.
+            if let Some(at) = &self.resume_at
+                && let Err(e) = self.app.store.set_resume_point(id, at)
+            {
+                eprintln!("clerse-daemon: could not save resume point for node {id}: {e}");
+            }
+            crate::features::chat::on_turn_completed(&self.app, self.window_head);
+        }
+        if turn.context_follows {
+            // Also before the slot is free: the next turn from this node waits for this process.
+            self.settling = Some(pool::Pool::settling(&self.app, id));
+            self.ctx_deadline =
+                Some(Instant::now() + Duration::from_secs(context::ANSWER_WAIT_SECS));
+        }
+        self.end_with(Event::Result {
+            node_id: id,
+            text: turn.text,
+            cost_usd,
+            session_id: turn.session_id,
+            usage: turn.usage,
+            is_error,
+            reason: Some(reason),
+        });
+        if turn.context_follows {
+            Then::Settle // The turn is saved: a missing answer costs only the snapshot.
+        } else {
+            Then::Leave
+        }
+    }
+
+    /// Keep what the CLI said about this node's context window and tell clients.
+    fn store_context(&self, now: ContextNow) {
+        let id = self.node.id;
+        let stored = context::raw_to_store(now.raw, now_ms());
         if let Err(e) =
             self.app
                 .store
@@ -619,15 +504,15 @@ impl Turn {
         }
         self.emit(Event::ContextUsage {
             node_id: id,
-            total_tokens: u.total_tokens,
-            max_tokens: u.max_tokens,
+            total_tokens: now.used,
+            max_tokens: now.max,
         });
     }
 
     fn push_text(&mut self, t: String) {
         self.node.content.text.push_str(&t);
         // Not saved per delta (backend item 11): the store keeps the text in memory for reads and
-        // the row is written at block end (`AssistantText`), on tools and when the turn ends.
+        // the row is written at block end, on tools and when the turn ends.
         self.app
             .store
             .append_live_text(self.node.id, &t, &self.node.content.text);
@@ -779,8 +664,9 @@ impl Turn {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::drivers::event::SubagentToolUseLine;
     use crate::features::accounts::Cli;
-    use clerse_protocol::{NodeContent, Role};
+    use clerse_protocol::{Allow, NodeContent, Role};
 
     #[test]
     fn a_stop_that_lands_after_the_result_does_not_turn_a_done_turn_into_cancelled() {
@@ -852,15 +738,12 @@ mod tests {
             },
             reuse_tip: None,
             settling: None,
-            last_uuid: None,
+            resume_at: None,
             perm_tx,
             perm_rx,
-            ctx_req: None,
             ctx_deadline: None,
             retry: None,
             resume_miss: false,
-            reply_model_seen: false,
-            tools_checked: false,
             early: HashMap::new(),
             agents: TurnAgents::new(proj.id, asst.id),
             app: app.clone(),
@@ -868,7 +751,6 @@ mod tests {
             chat_root: root.id,
             window_head: root.id,
             node: asst,
-            streamed: String::new(),
             slot: None,
             cancel: Arc::new(Notify::new()),
         };
@@ -876,7 +758,7 @@ mod tests {
         // Case 1: SubagentToolUse arrives before CanUseTool -> must not park in `early`, while
         // the permission bridge still receives the request normally.
         turn.handle(
-            CliEvent::SubagentToolUse(Box::new(claude::SubagentToolUseLine {
+            DriverEvent::Agent(AgentLine::ToolUse(Box::new(SubagentToolUseLine {
                 parent_tool_use_id: "toolu_agent_1".into(),
                 tool_use_id: "toolu_sub_1".into(),
                 name: "Bash".into(),
@@ -885,20 +767,20 @@ mod tests {
                 agent_id: None,
                 subagent_type: None,
                 task_description: None,
-            })),
+            }))),
             &stdin_tx,
         );
         turn.handle(
-            CliEvent::CanUseTool(claude::AskLine {
+            DriverEvent::Ask(Ask {
                 request_id: "req_sub_1".into(),
-                tool_use_id: Some("toolu_sub_1".into()),
-                tool_name: "Bash".into(),
+                tool_id: Some("toolu_sub_1".into()),
+                agent: None,
+                tool: "Bash".into(),
                 kind: ToolKind::Command,
                 input: serde_json::json!({"command": "ls"}),
                 description: None,
-                decision_reason: None,
-                requires_user_interaction: false,
-                agent_id: None,
+                reason: None,
+                allow: Allow::Always,
             }),
             &stdin_tx,
         );
@@ -916,21 +798,21 @@ mod tests {
 
         // Case 2: CanUseTool arrives before SubagentToolUse -> SubagentToolUse evicts it.
         turn.handle(
-            CliEvent::CanUseTool(claude::AskLine {
+            DriverEvent::Ask(Ask {
                 request_id: "req_sub_2".into(),
-                tool_use_id: Some("toolu_sub_2".into()),
-                tool_name: "Bash".into(),
+                tool_id: Some("toolu_sub_2".into()),
+                agent: None,
+                tool: "Bash".into(),
                 kind: ToolKind::Command,
                 input: serde_json::json!({"command": "pwd"}),
                 description: None,
-                decision_reason: None,
-                requires_user_interaction: false,
-                agent_id: None,
+                reason: None,
+                allow: Allow::Always,
             }),
             &stdin_tx,
         );
         turn.handle(
-            CliEvent::SubagentToolUse(Box::new(claude::SubagentToolUseLine {
+            DriverEvent::Agent(AgentLine::ToolUse(Box::new(SubagentToolUseLine {
                 parent_tool_use_id: "toolu_agent_1".into(),
                 tool_use_id: "toolu_sub_2".into(),
                 name: "Bash".into(),
@@ -939,7 +821,7 @@ mod tests {
                 agent_id: None,
                 subagent_type: None,
                 task_description: None,
-            })),
+            }))),
             &stdin_tx,
         );
         assert!(

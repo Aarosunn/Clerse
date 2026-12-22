@@ -7,9 +7,10 @@
 
 use crate::App;
 use crate::data::store::now_ms;
-use crate::drivers::claude::{
-    SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine, TaskNotificationLine,
-    TaskProgressLine, TaskStartedLine, internal, root_of,
+use crate::drivers::claude::{internal, root_of};
+use crate::drivers::event::{
+    AgentLine, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
+    TaskNotificationLine, TaskProgressLine, TaskStartedLine,
 };
 use clerse_protocol::{Agent, AgentId, AgentStatus, Event, NodeId, ProjectId, RpcError, ToolCall};
 use serde_json::Value;
@@ -261,7 +262,27 @@ impl TurnAgents {
         changed.then(|| e.agent.clone())
     }
 
-    pub(crate) fn on_task_started(&mut self, line: &TaskStartedLine, now_ms: i64) -> Option<Agent> {
+    /// What `line` says, applied. `Some`: the agent it changed, for [`Self::publish`].
+    pub(crate) fn on_line(
+        &mut self,
+        line: &AgentLine,
+        project_root: &Path,
+        now_ms: i64,
+    ) -> Option<Agent> {
+        match line {
+            AgentLine::Started(l) => self.on_task_started(l, now_ms),
+            AgentLine::Progress(l) => self.on_task_progress(l),
+            AgentLine::Updated { task_id, status } => {
+                self.on_task_updated(task_id, status.as_deref(), now_ms)
+            }
+            AgentLine::Notification(l) => self.on_task_notification(l, now_ms),
+            AgentLine::ToolUse(l) => self.on_subagent_tool_use(l, Some(project_root), now_ms),
+            AgentLine::ToolResult(l) => self.on_subagent_tool_result(l),
+            AgentLine::Result(l) => self.on_subagent_result(l, now_ms),
+        }
+    }
+
+    fn on_task_started(&mut self, line: &TaskStartedLine, now_ms: i64) -> Option<Agent> {
         let key = line
             .tool_use_id
             .as_deref()
@@ -291,7 +312,7 @@ impl TurnAgents {
         changed.then(|| e.agent.clone())
     }
 
-    pub(crate) fn on_task_progress(&mut self, line: &TaskProgressLine) -> Option<Agent> {
+    fn on_task_progress(&mut self, line: &TaskProgressLine) -> Option<Agent> {
         // Never create a subagent from task_progress alone (guards against non-agent tasks).
         let key = self.resolve_key(line.tool_use_id.as_deref(), line.task_id.as_deref())?;
         let mut changed = self.link_native(&key, line.task_id.as_deref());
@@ -322,7 +343,7 @@ impl TurnAgents {
         changed.then(|| e.agent.clone())
     }
 
-    pub(crate) fn on_subagent_tool_use(
+    fn on_subagent_tool_use(
         &mut self,
         line: &SubagentToolUseLine,
         project_root: Option<&Path>,
@@ -397,10 +418,7 @@ impl TurnAgents {
         changed.then(|| e.agent.clone())
     }
 
-    pub(crate) fn on_subagent_tool_result(
-        &mut self,
-        line: &SubagentToolResultLine,
-    ) -> Option<Agent> {
+    fn on_subagent_tool_result(&mut self, line: &SubagentToolResultLine) -> Option<Agent> {
         let e = self.by_call.get_mut(&line.parent_tool_use_id)?;
         let mut tc = e.pending_task_tools.remove(&line.tool_use_id)?;
         tc.result = Some(line.content.clone());
@@ -412,7 +430,7 @@ impl TurnAgents {
         }
     }
 
-    pub(crate) fn on_task_updated(
+    fn on_task_updated(
         &mut self,
         task_id: &str,
         status: Option<&str>,
@@ -424,11 +442,7 @@ impl TurnAgents {
         finish_entry(e, status, now_ms).then(|| e.agent.clone())
     }
 
-    pub(crate) fn on_task_notification(
-        &mut self,
-        line: &TaskNotificationLine,
-        now_ms: i64,
-    ) -> Option<Agent> {
+    fn on_task_notification(&mut self, line: &TaskNotificationLine, now_ms: i64) -> Option<Agent> {
         // Only updates tracked subagents (ignores background shell notifications like bg_idle).
         let key = self.resolve_key(line.tool_use_id.as_deref(), line.task_id.as_deref())?;
         let mut changed = self.link_native(&key, line.task_id.as_deref());
@@ -462,11 +476,7 @@ impl TurnAgents {
         finish_entry(e, next, now_ms).then(|| e.agent.clone())
     }
 
-    pub(crate) fn on_subagent_result(
-        &mut self,
-        line: &SubagentResultLine,
-        now_ms: i64,
-    ) -> Option<Agent> {
+    fn on_subagent_result(&mut self, line: &SubagentResultLine, now_ms: i64) -> Option<Agent> {
         let key = self.resolve_key(Some(&line.tool_use_id), line.agent_id.as_deref())?;
         let mut changed = self.link_native(&key, line.agent_id.as_deref());
         let e = self.by_call.get_mut(&key)?;

@@ -1,5 +1,6 @@
 //! Driving `claude -p`: building the command (`command`), its process (`process`), parsing its
-//! stream-json stdout (`parser`), writing its stdin (`lines`). What a turn does with it: `execution/turn.rs`.
+//! stream-json stdout (`parser`) and telling it as neutral events (`translate`), writing its stdin
+//! (`lines`). What a turn does with it: `execution/turn.rs`.
 //!
 //! Wire format verified against claude 2.1.332, and re-checked on 2.1.339 by the captures listed
 //! in `dev/fixtures/claude/README.md` (replayed in `tests.rs`); see ADR 0001.
@@ -12,21 +13,14 @@ mod parser;
 mod process;
 #[cfg(test)]
 mod tests;
+mod translate;
 
 pub(crate) use command::{
     CONFIG_DIR_ENV, TASK_LIST_ENV, aside_command, claude_bin, command, describe_command, installed,
     spawn_error, warn_unlisted,
 };
-pub(crate) use lines::{
-    allow_line, context_request_id, context_request_line, deny_line, unsupported_line, user_content,
-};
-#[cfg(test)]
-pub(crate) use parser::AskLine;
-pub(crate) use parser::{
-    CliEvent, CommandMeta, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
-    TaskNotificationLine, TaskProgressLine, TaskStartedLine, classify, is_resume_miss, parse_line,
-    truncate,
-};
+pub(crate) use lines::{allow_line, deny_line, unsupported_line, user_content};
+pub(crate) use parser::{CliEvent, classify, is_resume_miss, parse_line, truncate};
 pub(crate) use process::Live;
 
 // Not the driver's: here only until their callers name the new places.

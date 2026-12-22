@@ -1,5 +1,9 @@
 //! Parsing `claude`'s stream-json stdout into `CliEvent`s. Defensive: unknown types are ignored.
 
+use crate::drivers::event::{
+    CommandMeta, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
+    TaskNotificationLine, TaskProgressLine, TaskStartedLine,
+};
 use clerse_protocol::{EndReason, FileChange, FilePatch, PatchHunk, ToolKind, UsageWindow};
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
@@ -9,7 +13,7 @@ const MAX_TOOL_RESULT_BYTES: usize = 4096;
 const MAX_PATCH_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, PartialEq)]
-pub enum CliEvent {
+pub(crate) enum CliEvent {
     Init {
         session_id: String,
         model: Option<String>,
@@ -108,72 +112,8 @@ pub enum CliEvent {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommandMeta {
-    pub name: String,
-    pub description: Option<String>,
-    pub argument_hint: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct SubagentToolUseLine {
-    pub parent_tool_use_id: String,
-    pub tool_use_id: String,
-    pub name: String,
-    pub input: Value,
-    pub model: Option<String>,
-    pub agent_id: Option<String>,
-    pub subagent_type: Option<String>,
-    pub task_description: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubagentToolResultLine {
-    pub parent_tool_use_id: String,
-    pub tool_use_id: String,
-    pub content: String,
-    pub is_error: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskStartedLine {
-    pub task_id: Option<String>,
-    pub tool_use_id: Option<String>,
-    pub description: Option<String>,
-    pub subagent_type: Option<String>,
-    pub task_type: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskProgressLine {
-    pub task_id: Option<String>,
-    pub tool_use_id: Option<String>,
-    pub description: Option<String>,
-    pub subagent_type: Option<String>,
-    pub tool_uses: Option<u32>,
-    pub last_tool_name: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskNotificationLine {
-    pub task_id: Option<String>,
-    pub tool_use_id: Option<String>,
-    pub status: Option<String>,
-    pub tool_uses: Option<u32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubagentResultLine {
-    pub tool_use_id: String,
-    pub agent_id: Option<String>,
-    pub agent_type: Option<String>,
-    pub status: Option<String>,
-    pub resolved_model: Option<String>,
-    pub total_tool_use_count: Option<u32>,
-}
-
 #[derive(Debug, PartialEq)]
-pub struct AskLine {
+pub(crate) struct AskLine {
     pub request_id: String,
     pub tool_use_id: Option<String>,
     pub tool_name: String,
@@ -187,7 +127,7 @@ pub struct AskLine {
 }
 
 /// The CLI's texts for a `--resume` / `--resume-session-at` it cannot satisfy: the session is gone,
-/// or the uuid is not in it (the second is from the 2.1.332 binary's strings, not recorded).
+/// or the uuid is not in it (recorded: `gone.ndjson`, `gone_uuid.ndjson`).
 pub(crate) fn is_resume_miss(text: &str) -> bool {
     text.contains("No conversation found") || text.contains("No message found with message.uuid")
 }
@@ -250,7 +190,7 @@ fn parse_block_delta(line: &str) -> Option<Vec<CliEvent>> {
 }
 
 /// One stdout line → the events we care about. Unknown types/fields are ignored, never fatal.
-pub fn parse_line(line: &str) -> Vec<CliEvent> {
+pub(crate) fn parse_line(line: &str) -> Vec<CliEvent> {
     parse_block_delta(line).unwrap_or_else(|| parse_tree(line))
 }
 
