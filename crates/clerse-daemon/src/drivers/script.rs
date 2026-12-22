@@ -3,6 +3,7 @@
 use super::event::{AskId, BackgroundLine};
 use super::{DriverEvent, Gone, NotSent, Prompt, Question, Session, Setup, Stop};
 use crate::control::permissions::Verdict;
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -14,6 +15,12 @@ pub(crate) struct ScriptSession {
     questions: UnboundedSender<Question>,
     /// Asks that wait for an answer.
     asks: usize,
+    /// A Stop while it asks has to kill it.
+    pub deaf_while_it_asks: bool,
+    /// Only the driver knows of an agent in it.
+    pub agents_open: bool,
+    /// What it still says once it is killed.
+    last: VecDeque<DriverEvent>,
     /// What became of what it left running, and whether that is over ([`ScriptSession::leaving`]).
     left: (Vec<BackgroundLine>, bool),
     /// Alive as long as the session: see [`Script::open`].
@@ -45,6 +52,9 @@ pub(crate) fn session(pid: u32) -> (ScriptSession, Script) {
         stdin: tx,
         questions: ask,
         asks: 0,
+        deaf_while_it_asks: true,
+        agents_open: false,
+        last: VecDeque::new(),
         left: (Vec::new(), true),
         _alive: alive,
     };
@@ -68,6 +78,9 @@ impl Script {
 
 impl Session for ScriptSession {
     async fn next(&mut self) -> Result<DriverEvent, Gone> {
+        if let Some(said) = self.last.pop_front() {
+            return Ok(said);
+        }
         let said = self.says.recv().await.ok_or_else(|| Gone {
             reason: clerse_protocol::EndReason::Crashed,
             message: "the script is over".into(),
@@ -91,11 +104,15 @@ impl Session for ScriptSession {
     }
 
     fn interrupt(&mut self) -> Stop {
-        if self.asks > 0 {
+        if self.asks > 0 && self.deaf_while_it_asks {
             return Stop::MustKill;
         }
         let _ = self.stdin.send("interrupt".into());
         Stop::Asked(Duration::from_millis(50))
+    }
+
+    fn agents_open(&self) -> bool {
+        self.agents_open
     }
 
     fn stop_task(&mut self, task: &str) {
@@ -116,7 +133,11 @@ impl Session for ScriptSession {
 
     fn kill(&mut self) {
         self.says.close();
-        while self.says.try_recv().is_ok() {}
+        while let Ok(said) = self.says.try_recv() {
+            if matches!(said, DriverEvent::YesNotSaid { .. }) {
+                self.last.push_back(said);
+            }
+        }
     }
 
     fn fits(was: &Setup, wanted: &Setup) -> bool {

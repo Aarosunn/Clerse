@@ -444,9 +444,10 @@ impl Workbench {
         from: Rect,
         cx: &mut Context<Self>,
     ) {
-        let Some(win) = self.pulled_window(&pulled, size) else {
+        let Some(mut win) = self.pulled_window(&pulled, size) else {
             return;
         };
+        win.carried = true;
         let held = match &pulled.what {
             Pull::Undock { head: n } => Held::Tile(SectionTile::Branch(*n)),
             // Not made yet, or never asked for: no node is 0.

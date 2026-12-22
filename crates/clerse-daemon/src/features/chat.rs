@@ -208,6 +208,7 @@ pub fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Result<Node
 /// `node.delete`: the branch that starts at message `node_id`, every attempt at it, once the turns
 /// that run in it are stopped.
 pub async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
+    let _in_turn = app.undo_order.lock().await;
     let first = app.store.first_attempt(node_id).map_err(internal)?;
     let node =
         (app.store.get_node(first).map_err(internal)?).ok_or_else(|| not_found("node", node_id))?;
@@ -261,7 +262,8 @@ fn nodes_under(app: &App, attempts: &[NodeId]) -> Result<Vec<Node>, RpcError> {
 
 /// `node.restore`: undoes [`delete_branch`]. What came back, in preorder: a deeper branch deleted
 /// on its own stays deleted.
-pub fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Node>, RpcError> {
+pub async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Node>, RpcError> {
+    let _in_turn = app.undo_order.lock().await;
     let node = (app.store.get_node(node_id).map_err(internal)?)
         .ok_or_else(|| not_found("node", node_id))?;
     if !app.store.restore_node(node_id).map_err(internal)? {
@@ -891,7 +893,48 @@ pub(crate) fn on_turn_completed(app: &Arc<App>, window_head: NodeId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::execution::start::restore_attempt;
     use clerse_protocol::NodeContent;
+
+    /// Undo and then redo, pressed while the turn still runs: the undo has to stop it first.
+    #[tokio::test]
+    async fn the_later_of_two_undo_steps_holds_though_the_first_had_to_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let project = store.add_project("/tmp/undo", "demo").unwrap().id;
+        let app = App::for_test(store);
+        let node = |parent, role, content| {
+            let n = (app.store).insert_node(project, parent, role, NodeStatus::Done, content);
+            n.unwrap().id
+        };
+        let chat = node(None, Role::User, NodeContent::default());
+        let reply = node(Some(chat), Role::Assistant, NodeContent::default());
+
+        let message = node(Some(reply), Role::User, NodeContent::default());
+        let again = NodeContent {
+            resend_of: Some(message),
+            ..Default::default()
+        };
+        let retry = node(Some(reply), Role::User, again);
+        let runs = app.claim_turn(Some(chat), 1).unwrap();
+        let (undo, redo) = (restore_attempt(&app, message), restore_attempt(&app, retry));
+        let (undone, redone, ()) = tokio::join!(undo, redo, async { drop(runs) });
+        assert!(undone.is_ok() && redone.is_ok());
+        assert_eq!(app.store.standing(message).unwrap(), retry);
+
+        let head = NodeContent {
+            branch_head: true,
+            ..Default::default()
+        };
+        let branch = node(Some(reply), Role::User, head);
+        mode::mark_window_head(&app.store, branch, Default::default()).unwrap();
+        let runs = app.claim_turn(Some(branch), 1).unwrap();
+        let (undo, redo) = (delete_branch(&app, branch), restore_branch(&app, branch));
+        let (undone, redone, ()) = tokio::join!(undo, redo, async { drop(runs) });
+        assert!(undone.is_ok());
+        assert_eq!(redone.unwrap().len(), 1, "it came back");
+        assert!(!app.store.is_hidden(branch).unwrap());
+    }
 
     #[test]
     fn shorten_cuts_at_a_word() {

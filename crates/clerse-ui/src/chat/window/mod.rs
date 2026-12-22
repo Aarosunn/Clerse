@@ -312,10 +312,10 @@ pub struct ThreadWindow {
     pub closed: Vec<WinId>,
     /// In full screen (C12): the rect it is drawn at instead of its own (`Win::rect`).
     pub expanded: Option<crate::canvas::scene::Rect>,
+    /// The miniature of what is pulled out of a chat, in the hand: the wheel is not its own.
+    pub carried: bool,
     /// Tiled in its chat's section (`WinView::tile`).
     pub tile: bool,
-    /// See `WinView::quiet`.
-    pub quiet: bool,
     /// The canvas is in the focus stage (`WinView::staged`).
     pub staged: bool,
     /// Its opacity on the way into or out of the focus stage (`draw`).
@@ -520,8 +520,8 @@ impl ThreadWindow {
             self.staged = v.staged;
             changed = true;
         }
-        if (self.tile, self.quiet) != (v.tile, v.quiet) {
-            (self.tile, self.quiet) = (v.tile, v.quiet);
+        if self.tile != v.tile {
+            self.tile = v.tile;
             changed = true;
         }
         if (self.selected, self.cursor) != (selected, cursor) {
@@ -640,8 +640,8 @@ impl ThreadWindow {
             closed: vec![],
             pictures: None,
             expanded: None,
+            carried: false,
             tile: false,
-            quiet: false,
             staged: false,
             stage: clerse_theme::motion::Tween::at_rest(1.),
             entered: None,
@@ -1005,17 +1005,9 @@ fn prose(size: f32, spans: &[Span], streaming: bool) -> ui::Prose {
 
 fn diff_lines(v: &[crate::canvas::scene::DiffLine]) -> Vec<ui::DiffLine> {
     v.iter()
-        .map(|l| {
-            let k = match l.kind {
-                DiffKind::Added => ui::DiffKind::Added,
-                DiffKind::Removed => ui::DiffKind::Removed,
-                DiffKind::Context => ui::DiffKind::Context,
-                DiffKind::Gap => ui::DiffKind::Gap,
-            };
-            ui::DiffLine {
-                new_n: l.new_number,
-                ..ui::diff_line(l.number, l.text.clone(), k)
-            }
+        .map(|l| ui::DiffLine {
+            new_n: l.new_number,
+            ..ui::diff_line(l.number, l.text.clone(), l.kind.into())
         })
         .collect()
 }
@@ -1033,7 +1025,9 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::Plan(_)
         | Item::PlanNote { .. }
         | Item::Stopped(_)
+        | Item::Quiet(_)
         | Item::Failed(_)
+        | Item::Woken(_)
         | Item::ShellEnded { .. }
         | Item::ShellRights { .. } => 1,
         Item::Permission(_) => 4,

@@ -199,6 +199,9 @@ impl Session for ClaudeSession {
         if let Some(gone) = &self.gone {
             return Err(gone.clone());
         }
+        if let Some(event) = self.talk.events.pop_front() {
+            return Ok(event); // see `kill`
+        }
         // Something it started may still hold its stdin, full: then no more is taken either.
         let last =
             tokio::time::timeout(LAST_WRITE, not_taken(&mut self.yeses, &mut self.live.taken));
@@ -265,6 +268,10 @@ impl Session for ClaudeSession {
         stop
     }
 
+    fn agents_open(&self) -> bool {
+        self.talk.agents_open()
+    }
+
     fn stop_task(&mut self, task: &str) {
         self.live.write(lines::stop_task_line(task));
     }
@@ -276,6 +283,8 @@ impl Session for ClaudeSession {
 
     fn kill(&mut self) {
         self.killed = true;
+        // Only this still has to be said.
+        (self.talk.events).retain(|e| matches!(e, DriverEvent::YesNotSaid { .. }));
         self.live.kill();
     }
 

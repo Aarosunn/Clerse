@@ -26,6 +26,16 @@ Input and text:
   listener no name is made. A layer keeps its marks and
   passes them on from where it stands.
 
+Start (release, busy machine: 165 to 82 ms from process start to the first picture given to the screen):
+
+- `src/platform/linux/text_system.rs`: the system's fonts are read on a thread, and join the app's own
+  when a text needs a family or a character those lack (`take_system_fonts`). 0.2.2 reads them all first.
+- `src/platform/linux/wayland/client.rs`: the GPU is opened on a thread beside the rest of the set-up.
+- `src/platform/blade/{blade_context,blade_renderer}.rs`: the shaders are parsed on that thread, and compiled
+  side by side while the first frame is laid out (`Compiling`).
+- `src/platform/linux/wayland/window.rs`: a window begins opaque with server decorations, as `Window::new` asks
+  for right after. It began transparent, so the shaders were compiled twice.
+
 Drawing (why and how: the head of `src/layer.rs`; measured by `dev/scripts/tools/perf.sh`, guarded
 by `dev/scripts/tools/perf-gate.sh`):
 
@@ -48,6 +58,7 @@ by `dev/scripts/tools/perf-gate.sh`):
   last render (`LineLayouts`), so other frames need not carry them along.
 - `src/text_system/line_layout.rs` (`breaks_before`): a line breaks where a browser breaks it: after
   its indent too, not before each ASCII sign (`Context<Self>` | `) {`), and one space hangs over.
+  Public: the theme's `long_rows` counts by it the lines a text wraps to, without laying it out.
 - `src/text_system/line_layout.rs`, `src/platform.rs` (`scales_with_font_size`): a line that is
   missing only at this font size is the last frame's line, scaled. A zoom changes the size of all
   text each frame, and shaping it again was most of such a frame.
@@ -82,6 +93,9 @@ by `dev/scripts/tools/perf-gate.sh`):
   the canvas's grid is one quad (macOS and Windows not compiled here).
 - `src/scene.rs`, `Path::moved`: a path cut into triangles once is painted at another place without lyon
   (the theme's `shapes::kept`).
+- `src/taffy.rs`, `src/window.rs`: `Window::layout_fraction`, how far an element stands between two device pixels.
+  `long_rows` lays out only the rows that show, in a tree of their own, and needs it to round them as the whole
+  column would be.
 - `src/draw_counters.rs` (new), `Window::draw_counters`: how many views were rendered or reused,
   elements laid out, lines shaped and primitives painted since the window opened.
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text) and

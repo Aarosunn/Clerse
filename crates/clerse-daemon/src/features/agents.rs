@@ -963,6 +963,16 @@ impl TurnAgents {
         self.end(app, status, &HashSet::new());
     }
 
+    /// An agent works, in the background or not.
+    pub(crate) fn any_runs(&self) -> bool {
+        (self.by_call.values()).any(|e| e.agent.status == AgentStatus::Running)
+    }
+
+    /// An agent works on after the turn's end.
+    pub(crate) fn any_works(&self) -> bool {
+        self.by_call.values().any(|e| self.works_on(e))
+    }
+
     fn works_on(&self, e: &Entry) -> bool {
         let started_it = |o: &&Entry| {
             (o.chat.as_ref()).is_some_and(|chat| chat.reply.id == e.agent.parent_node_id)

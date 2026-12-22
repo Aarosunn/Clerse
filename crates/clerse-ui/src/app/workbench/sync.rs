@@ -80,7 +80,7 @@ impl Live {
             .chain(all.iter().map(|s| s.layout.clone()))
             .collect();
         let at = section::below(&new.layout, &others)?;
-        let frame = section::fitted(&at);
+        let frame = section::footprint(&at);
         // Nothing was there before it: no undo step, and no earlier place to keep.
         let calls = self.model.arrange(&[], &[at], None);
         self.send_all(calls);

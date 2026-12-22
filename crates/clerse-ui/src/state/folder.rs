@@ -95,7 +95,9 @@ impl Model {
         }
         self.folders.sort_by_key(|f| f.project_id);
         let ask = self.folder_asks.remove(&a.project_id);
-        ask.map_or(vec![], |ask| ask.kept)
+        // A mode picked while they waited comes first (`Model::turn`).
+        let kept = ask.map_or(vec![], |ask| ask.kept);
+        kept.into_iter().flat_map(|c| self.turn(c)).collect()
     }
 
     /// The answer did not reach the daemon: the card can be clicked again.
@@ -144,7 +146,7 @@ impl Model {
 
     /// Each text goes to the box of its own window ([`Self::returned`]); an edit is an armed edit
     /// again, as after any refusal, while the box has room for one.
-    fn give_back(&mut self, calls: Vec<Call>) {
+    pub(super) fn give_back(&mut self, calls: Vec<Call>) {
         for call in calls {
             match call {
                 Call::TurnSend {

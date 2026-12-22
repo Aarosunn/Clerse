@@ -7,7 +7,7 @@
 //! "Allow always" answers are rules in the store (`allow_rules`, ADR 0012), kept across restarts
 //! until removed (`allow_rule.delete`); a request a rule covers is allowed here without asking.
 //! When the deadline passes the request is denied; with `global/permission_on_timeout = stop`
-//! the turn is also stopped, through the same path as `turn.cancel`.
+//! the turn that asked also stops, through the same path as `turn.cancel`.
 
 use crate::App;
 use crate::data::store::now_ms;
@@ -101,8 +101,12 @@ impl Verdict {
 pub(crate) struct Decided {
     /// `None`: the ask was about no tool call, or its outcome was told before.
     pub update: Option<PermUpdate>,
-    /// `None`: the turn is about to be stopped, and the CLI must not go on until then.
+    /// `None`: the CLI has taken the ask back.
     pub verdict: Option<Verdict>,
+    /// "Deny and stop": a turn that has the session now stops instead of saying this no, unless that
+    /// ends an agent. Decided by who has the session: another turn of the window may run by then, in
+    /// another process.
+    pub stop: bool,
     /// See [`Ask::outlives`].
     pub outlives: bool,
 }
@@ -115,6 +119,8 @@ pub(crate) struct Asks {
     rx: UnboundedReceiver<Decided>,
     /// All of them, answered or not: a yes can turn out later not to have been said.
     asked: HashMap<AskId, Asked>,
+    /// See [`Asks::dropped`].
+    dropped: Vec<AskId>,
 }
 
 /// What a request was about.
@@ -137,6 +143,7 @@ impl Asks {
             tx,
             rx,
             asked: HashMap::new(),
+            dropped: vec![],
         }
     }
 
@@ -159,7 +166,8 @@ impl Asks {
     /// to say a yes in. Its open requests are dropped, `why` says it to the clients. Those of agents
     /// that work on stay, decided or not.
     pub(crate) fn turn_over(&mut self, why: &str) -> Vec<PermUpdate> {
-        self.drop_open(why, |p| !p.outlives);
+        let dropped = self.drop_open(why, |p| !p.outlives);
+        self.dropped.extend(dropped);
         let decided: Vec<_> = std::iter::from_fn(|| self.rx.try_recv().ok()).collect();
         let (stay, over): (Vec<_>, _) = decided.into_iter().partition(|d| d.outlives);
         for d in stay {
@@ -201,13 +209,21 @@ impl Asks {
         (!again).then_some((asked.node_id, update))
     }
 
-    fn drop_open(&self, why: &str, which: impl Fn(&Pending) -> bool) {
+    /// The requests that went with their turn, once: no client can answer them any more, and a session
+    /// that goes on has to be told no.
+    pub(crate) fn dropped(&mut self) -> Vec<AskId> {
+        std::mem::take(&mut self.dropped)
+    }
+
+    fn drop_open(&self, why: &str, which: impl Fn(&Pending) -> bool) -> Vec<AskId> {
         let dropped: Vec<_> = (self.app.perms.lock().pending)
             .extract_if(|_, p| p.turn.same_channel(&self.tx) && which(p))
             .collect();
+        let ids = dropped.iter().map(|(_, p)| p.ask).collect();
         for (_, p) in dropped {
             tell_cancelled(&self.app, p.req, why);
         }
+        ids
     }
 }
 
@@ -383,7 +399,7 @@ fn timeout_secs(setting: Option<Value>) -> f64 {
 enum OnTimeout {
     /// "Deny and keep going": Claude is told no and carries on (the default).
     Continue,
-    /// "Deny and stop": the turn stops too, until the user is back.
+    /// "Deny and stop": the turn stops too, until the user is back, unless an agent works.
     Stop,
 }
 
@@ -449,6 +465,7 @@ pub(crate) fn on_request(
         let _ = turn.send(Decided {
             update,
             verdict: Some(verdict),
+            stop: false,
             outlives: ask.outlives,
         });
         return;
@@ -502,7 +519,7 @@ pub(crate) fn on_request(
     app.spawn(async move {
         let open = || timer_app.perms.lock().pending.contains_key(&public_id);
         if wait_for_deadline(deadline_ms, now_ms, open).await {
-            on_timeout_expired(&timer_app, node_id, &public_id);
+            on_timeout_expired(&timer_app, &public_id);
         }
     });
 }
@@ -542,6 +559,7 @@ fn refuse(
     let _ = turn.send(Decided {
         update,
         verdict: Some(verdict),
+        stop: false,
         outlives: ask.outlives,
     });
 }
@@ -564,49 +582,12 @@ async fn wait_for_deadline(
     false
 }
 
-fn on_timeout_expired(app: &Arc<App>, node_id: NodeId, public_id: &str) {
+/// Denies the request `public_id`; a no-op if a client has answered it.
+pub(crate) fn on_timeout_expired(app: &Arc<App>, public_id: &str) {
     let setting = app.store.get_setting("global", ON_TIMEOUT_KEY);
-    let stop = match on_timeout(setting.ok().flatten()) {
-        OnTimeout::Stop => window_of(app, node_id),
-        OnTimeout::Continue => None,
-    };
-    // Keep going: the CLI is told no and carries on. Stop: it is told nothing yet, so it is still
-    // waiting (it cannot act, or finish the turn) when its turn is stopped below; if the window
-    // cannot be found or no turn slot is notified, we fall back to telling it no, so the CLI is
-    // never left waiting. A no-op if a client already answered: then the turn is left alone.
-    let res = resolve(
-        app,
-        public_id,
-        Decision::Deny,
-        None,
-        None,
-        PermissionOutcome::TimedOut,
-        stop.is_none(),
-    );
-    // "Deny and stop": stop the turn the way `turn.cancel` does (the process is killed, the
-    // reply ends `cancelled`, its tool row says `timed_out`). If no slot was notified, pass on the
-    // withheld no, so the CLI is never left waiting on its request.
-    if let (Some(head), Resolved::Withheld { turn, verdict }) = (stop, res)
-        && !app.cancel_turns(Some(head))
-    {
-        let _ = turn.send(Decided {
-            update: None,
-            verdict: Some(verdict),
-            outlives: true, // no turn runs: whoever has the session says it
-        });
-    }
-}
-
-/// The window (head node) a request's turn runs in, for "Deny and stop".
-fn window_of(app: &App, node_id: NodeId) -> Option<NodeId> {
-    crate::features::mode::window_head(&app.store, node_id)
-        .map_err(|e| {
-            eprintln!(
-                "clerse-daemon: a timed-out request cannot stop its turn ({node_id}): {}",
-                e.message
-            )
-        })
-        .ok()
+    let stop = on_timeout(setting.ok().flatten()) == OnTimeout::Stop;
+    let timed_out = PermissionOutcome::TimedOut;
+    resolve(app, public_id, Decision::Deny, None, None, timed_out, stop);
 }
 
 /// A client's `permission.respond`.
@@ -631,41 +612,26 @@ pub fn respond(
             ));
         }
     }
-    match resolve(
+    let was_open = resolve(
         app,
         request_id,
         decision,
         updated_input,
         message,
         outcome,
-        true,
-    ) {
-        Resolved::NotPending => Err(RpcError::new(
+        false,
+    );
+    if !was_open {
+        return Err(RpcError::new(
             ErrorCode::NotFound,
             format!("no pending permission request {request_id}"),
-        )),
-        Resolved::Sent | Resolved::Withheld { .. } => Ok(()),
+        ));
     }
+    Ok(())
 }
 
-/// Outcome of [`resolve`].
-enum Resolved {
-    /// Request was not pending (already answered or expired).
-    NotPending,
-    /// Answered, and the turn has it.
-    Sent,
-    /// Answered, but the CLI is not told yet (`tell_cli = false`); the caller cancels the turn, or
-    /// sends `verdict` to `turn` if no turn slot was notified.
-    Withheld {
-        turn: UnboundedSender<Decided>,
-        verdict: Verdict,
-    },
-}
-
-/// Answer one pending request.
-/// `tell_cli`: the asking process gets the answer; false only when its turn is about to be
-/// stopped, so the process never gets an answer to act on (the caller receives [`Resolved::Withheld`]
-/// to send as a fallback if stopping finds no turn slot).
+/// Answers one pending request. False: it was not pending (already answered or expired). `stop`: see
+/// [`Decided::stop`].
 fn resolve(
     app: &Arc<App>,
     request_id: &str,
@@ -673,10 +639,10 @@ fn resolve(
     updated_input: Option<Value>,
     message: Option<String>,
     outcome: PermissionOutcome,
-    tell_cli: bool,
-) -> Resolved {
+    stop: bool,
+) -> bool {
     let Some(p) = app.perms.lock().pending.remove(request_id) else {
-        return Resolved::NotPending;
+        return false;
     };
     let allowed = matches!(decision, Decision::Allow | Decision::AllowAlways);
     let custom_deny = (decision == Decision::Deny)
@@ -723,11 +689,6 @@ fn resolve(
         resolved_at: now,
         message: message.clone(),
     });
-    let (verdict, withheld) = if tell_cli {
-        (Some(verdict), None)
-    } else {
-        (None, Some(verdict))
-    };
     // Before the session hears it: if the CLI cannot be told, that is said after this
     // ([`Asks::yes_not_said`]), and the last one holds.
     app.emit(
@@ -744,7 +705,8 @@ fn resolve(
     );
     let decided = Decided {
         update,
-        verdict,
+        verdict: Some(verdict),
+        stop,
         outlives: p.outlives,
     };
     if let Err(SendError(lost)) = p.turn.send(decided)
@@ -758,13 +720,7 @@ fn resolve(
         };
         let _ = not_said(app, p.ask, &asked, PermissionOutcome::Cancelled, ENDED);
     }
-    match withheld {
-        None => Resolved::Sent,
-        Some(verdict) => Resolved::Withheld {
-            turn: p.turn,
-            verdict,
-        },
-    }
+    true
 }
 
 /// Store "allow always" for what `req` asked and tell every client, unless a rule already
@@ -849,6 +805,7 @@ pub(crate) fn withdraw(app: &App, ask: AskId) {
     let _ = p.turn.send(Decided {
         update,
         verdict: None,
+        stop: false,
         outlives: p.outlives,
     });
     tell_cancelled(app, p.req, "no longer asked");
@@ -993,62 +950,43 @@ mod tests {
         }
     }
 
+    /// Who has the session stops its turn, or says the no (`execution::turn`, `execution::pool`). Not
+    /// the bridge: the turn that runs in the window can be one of another process.
     #[tokio::test]
-    async fn deny_and_stop_sends_deny_line_when_no_turn_slot_is_notified() {
+    async fn deny_and_stop_goes_to_who_has_the_session_with_the_no_to_say() {
         let (_dir, app, pid, root, asst) = test_app();
-        app.store
-            .set_setting("global", ON_TIMEOUT_KEY, &json!("stop"))
-            .unwrap();
-        app.store
-            .set_setting("global", "permission_timeout_secs", &json!(60))
-            .unwrap();
-
-        // With an active turn slot for `root`, "Deny and stop" wakes the slot and sends nothing
-        // to the CLI stdin (the turn task cancels and kills the CLI).
-        let slot = app.claim_turn(Some(root), 2).unwrap();
-        let (turn_tx, mut turn_rx) = unbounded_channel();
-        on_request(
-            &app,
-            pid,
-            asst,
-            turn_tx,
-            bash_ask("r1", PermissionMode::Auto),
-        );
-        let pub1 = app.perms.pending()[0].request_id.clone();
-        on_timeout_expired(&app, asst, &pub1);
-        tokio::time::timeout(Duration::from_millis(100), slot.cancel.notified())
-            .await
-            .expect("turn slot must be notified");
-        let (update, line) = next(&mut turn_rx);
-        assert!(
-            line.is_none() && turn_rx.try_recv().is_err(),
-            "CLI must not get an answer when its turn slot was notified"
-        );
-        assert_eq!(update.unwrap().outcome, PermissionOutcome::TimedOut);
-        drop(slot);
-
-        // Without a matching turn slot (e.g. slot already released or key mismatch), "Deny and
-        // stop" must fall back to sending the deny line so the CLI is never left waiting.
-        let (turn_tx, mut turn_rx) = unbounded_channel();
-        on_request(
-            &app,
-            pid,
-            asst,
-            turn_tx,
-            bash_ask("r2", PermissionMode::Auto),
-        );
-        let pub2 = app.perms.pending()[0].request_id.clone();
-        on_timeout_expired(&app, asst, &pub2);
-        let (update, line) = next(&mut turn_rx);
-        assert!(line.is_none(), "the outcome comes first");
-        assert_eq!(update.unwrap().outcome, PermissionOutcome::TimedOut);
-        let (_, line) = next(&mut turn_rx);
-        let line = line.expect("CLI must receive the fallback deny when no slot was notified");
-        assert!(line.contains("\"behavior\":\"deny\""), "{line}");
-        assert!(
-            line.contains("Timed out waiting for approval in Clerse"),
-            "{line}"
-        );
+        for (setting, stops) in [("continue", false), ("stop", true)] {
+            app.store
+                .set_setting("global", ON_TIMEOUT_KEY, &json!(setting))
+                .unwrap();
+            let slot = app.claim_turn(Some(root), 2).unwrap();
+            let (turn_tx, mut turn_rx) = unbounded_channel();
+            on_request(
+                &app,
+                pid,
+                asst,
+                turn_tx,
+                bash_ask("r1", PermissionMode::Auto),
+            );
+            let id = app.perms.pending()[0].request_id.clone();
+            on_timeout_expired(&app, &id);
+            on_timeout_expired(&app, &id); // answered by now
+            let decided = turn_rx.try_recv().expect("the turn is told");
+            assert!(turn_rx.try_recv().is_err(), "once");
+            assert_eq!(decided.stop, stops);
+            assert_eq!(decided.update.unwrap().outcome, PermissionOutcome::TimedOut);
+            let line =
+                crate::drivers::claude::answer_line("r", json!({}), decided.verdict.unwrap());
+            let line = line.as_str();
+            assert!(line.contains("\"behavior\":\"deny\""), "{line}");
+            assert!(
+                line.contains("Timed out waiting for approval in Clerse"),
+                "{line}"
+            );
+            let stopped = slot.cancel.notified();
+            let stopped = tokio::time::timeout(Duration::from_millis(20), stopped).await;
+            assert!(stopped.is_err(), "not by the bridge");
+        }
     }
 
     #[tokio::test]

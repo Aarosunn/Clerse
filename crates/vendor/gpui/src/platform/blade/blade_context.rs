@@ -6,6 +6,7 @@ use util::ResultExt;
 #[cfg_attr(target_os = "macos", derive(Clone))]
 pub struct BladeContext {
     pub(super) gpu: Arc<gpu::Context>,
+    pub(super) shader: Arc<gpu::Shader>,
 }
 
 impl BladeContext {
@@ -32,7 +33,10 @@ impl BladeContext {
             }
             .map_err(|e| anyhow::anyhow!("{e:?}"))?,
         );
-        Ok(Self { gpu })
+        let shader = Arc::new(gpu.create_shader(gpu::ShaderDesc {
+            source: include_str!("shaders.wgsl"),
+        }));
+        Ok(Self { gpu, shader })
     }
 }
 

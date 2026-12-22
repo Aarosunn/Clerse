@@ -712,7 +712,7 @@ fn told_all(name: &str) -> Vec<DriverEvent> {
         // The line after a result starts the next turn, unless it answers our own question.
         sent = !over
             || match name {
-                "tasks_chat" | "agent_background" => true,
+                "tasks_chat" | "agent_background" | "interrupt_agents" => true,
                 "own_turn_interrupted" => !own,
                 "own_turn_first" => own, // the message was sent before it
                 _ => false,
@@ -746,6 +746,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
                     End::SessionGone => "gone",
                 },
                 DriverEvent::OwnTurn { .. } => "own turn",
+                DriverEvent::Woken(_) => "woken",
                 DriverEvent::Background(_) => "background",
                 // Claude has none of these.
                 DriverEvent::SelfTurn => "self-turn",
@@ -766,7 +767,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
 
 /// Every recording, with what it has to say. The right side was read off the recordings, not
 /// printed by the code under test.
-const TOLD: [(&str, &str); 39] = [
+const TOLD: [(&str, &str); 40] = [
     (
         "agent_background",
         "opened model thinking end Agent agent background done agent start text end completed agent \
@@ -808,6 +809,12 @@ const TOLD: [(&str, &str); 39] = [
         "interrupt_agent_ask",
         "opened model Agent agent background done agent start text end completed agent ask \
          opened model ask gone agent background agent stopped",
+    ),
+    (
+        "interrupt_agents",
+        "opened model Agent agent background done agent Agent agent background done agent Agent \
+         agent background done agent ask agent start text end agent completed agent background \
+         woken background opened model ask gone agent background agent background agent stopped",
     ),
     (
         "interrupt_ask",

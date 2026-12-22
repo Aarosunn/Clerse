@@ -31,7 +31,11 @@ pub const WHEN: [(&str, &str, &str); 2] = [
         "Claude carries on without it.",
         "continue",
     ),
-    ("Deny and stop", "The turn stops until you're back.", "stop"),
+    (
+        "Deny and stop",
+        "The turn stops until you're back; if agents work, only the request is denied.",
+        "stop",
+    ),
 ];
 const ON_TIMEOUT: &str = "permission_on_timeout";
 

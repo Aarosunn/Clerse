@@ -172,16 +172,33 @@ fn set_answer(node: &mut Node, u: &PermUpdate) -> bool {
     true
 }
 
-/// The same for the reply `node_id`, whose turn is over: nobody holds it any more.
+/// The same for the reply `node_id`, whose turn is over.
 pub(crate) fn answer_late(app: &App, node_id: NodeId, u: &PermUpdate) {
-    let mut found = false;
+    change_late(app, node_id, |node| set_answer(node, u));
+}
+
+/// Changes the reply `node_id`, whose turn is over: nobody holds it any more. `change` says whether it
+/// did.
+pub(crate) fn change_late(app: &App, node_id: NodeId, change: impl FnOnce(&mut Node) -> bool) {
+    let mut changed = false;
     let patched = app.store.patch_node(node_id, |node| {
-        found = set_answer(node, u);
+        changed = change(node);
         Ok::<(), RpcError>(())
     });
     match patched {
-        Ok(Some(Ok(node))) if found => app.emit(node.project_id, Event::NodeUpdated { node }),
+        Ok(Some(Ok(node))) if changed => tell_late(app, node),
         Ok(_) => {}
         Err(e) => eprintln!("clerse-daemon: could not save node {node_id}: {e}"),
+    }
+}
+
+/// Tells the clients of `node`, which no turn holds any more: `node.delete` did not wait for this. Not
+/// if it is in a deleted branch: an update would bring it back in the clients.
+pub(crate) fn tell_late(app: &App, node: Node) {
+    let _order = app.clear_changes(); // a delete is before this, or after it
+    match app.store.is_hidden(node.id) {
+        Ok(false) => app.emit(node.project_id, Event::NodeUpdated { node }),
+        Ok(true) => {}
+        Err(e) => eprintln!("clerse-daemon: could not read node {}: {e}", node.id),
     }
 }

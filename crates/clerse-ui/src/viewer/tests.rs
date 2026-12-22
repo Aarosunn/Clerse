@@ -323,7 +323,7 @@ fn a_file_card_is_numbered_code_in_its_languages_colours() {
     assert_eq!(
         body,
         Body::Code {
-            lines: vec!["fn a() {}".into(), String::new(), "let b = 1;".into()],
+            lines: ["fn a() {}", "", "let b = 1;"].map(String::from).into(),
             lang: CodeLang::Rust,
             first: 1,
             footer: None

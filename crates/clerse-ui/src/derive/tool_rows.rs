@@ -17,22 +17,7 @@ pub(super) fn tool_row(
             .as_ref()
             .is_some_and(|p| p.outcome == PermissionOutcome::Pending);
     let running = t.result.is_none() && n.status == NodeStatus::Streaming && !waits;
-    let (verb, target) = match t.kind {
-        // One line only: a heredoc would make the row several lines tall.
-        ToolKind::Command => (
-            "$".to_string(),
-            str_of(&t.input, "command")
-                .lines()
-                .next()
-                .unwrap_or("")
-                .to_string(),
-        ),
-        ToolKind::Edit if writes_whole_file(t) => ("Write".to_string(), edit_target(t)),
-        ToolKind::Edit => ("Edit".to_string(), edit_target(t)),
-        ToolKind::Read => ("Read".to_string(), target(&t.input)),
-        ToolKind::Search => ("Search".to_string(), str_of(&t.input, "pattern")),
-        _ => (t.name.clone(), target(&t.input)),
-    };
+    let (verb, target) = said(t);
     ToolRow {
         verb,
         target,
@@ -67,6 +52,26 @@ pub(super) fn tool_row(
         opens: attach_kind(t.kind).is_some(),
         also: None,
         shell: None,
+    }
+}
+
+/// What a call's row says it does: its verb and what it does it to.
+pub(super) fn said(t: &ToolCall) -> (String, String) {
+    match t.kind {
+        // One line only: a heredoc would make the row several lines tall.
+        ToolKind::Command => (
+            "$".to_string(),
+            str_of(&t.input, "command")
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_string(),
+        ),
+        ToolKind::Edit if writes_whole_file(t) => ("Write".to_string(), edit_target(t)),
+        ToolKind::Edit => ("Edit".to_string(), edit_target(t)),
+        ToolKind::Read => ("Read".to_string(), target(&t.input)),
+        ToolKind::Search => ("Search".to_string(), str_of(&t.input, "pattern")),
+        _ => (t.name.clone(), target(&t.input)),
     }
 }
 

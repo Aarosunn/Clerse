@@ -12,9 +12,9 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use clerse_protocol::{
-    Author, Driver, EndReason, FIRST_ACCOUNT, FileChange, FilePatch, Node, NodeId, NodeStatus,
-    PermissionOutcome, PermissionRequest, PlanTask, ProjectId, Role, SectionLayout, SectionTile,
-    TaskStatus, ToolCall, ToolKind, WindowKind,
+    AgentStatus, Author, Driver, EndReason, FIRST_ACCOUNT, FileChange, FilePatch, Node, NodeId,
+    NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, ProjectId, Role, SectionLayout,
+    SectionTile, TaskStatus, ToolCall, ToolKind, WindowKind,
 };
 use serde_json::Value;
 
@@ -907,7 +907,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             pane: None,
             rect: *rect,
             body: Body::Terminal {
-                lines: f.lines.clone(),
+                lines: f.lines.clone().into(),
                 footer: Some(f.path.clone()),
             },
         });
@@ -1150,6 +1150,7 @@ mod folder;
 mod format;
 mod items;
 mod parse_cache;
+mod quiet;
 mod shells;
 mod sides;
 mod tool_rows;

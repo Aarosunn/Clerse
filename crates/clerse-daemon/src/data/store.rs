@@ -238,6 +238,14 @@ impl Store {
         self.db().query_row(&set, [], |_| Ok(())).unwrap();
     }
 
+    /// No reply can be stored any more.
+    #[cfg(test)]
+    pub(crate) fn refuse_replies(&self) {
+        let trigger = "CREATE TRIGGER no_replies BEFORE INSERT ON nodes WHEN NEW.role = 'assistant'
+                       BEGIN SELECT RAISE(ABORT, 'no room'); END";
+        self.db().execute_batch(trigger).unwrap();
+    }
+
     /// `n` with what is in memory of it, if newer than the row. Call with `conn` held.
     fn overlay(&self, mut n: Node) -> Node {
         if let Some(live) = self.live().get(&n.id) {

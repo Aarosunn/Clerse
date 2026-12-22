@@ -256,6 +256,8 @@ pub struct Workbench {
     pub(crate) frozen_ms: Option<f64>,
     /// The launch splash over the canvas (live mode, once per launch; `--fixture splash`).
     pub(crate) splash: Option<Splash>,
+    /// The splash was not on screen yet: until then it is drawn alone.
+    splash_first: bool,
     /// While the splash shows, every key goes to it first (it skips the splash and goes no
     /// further: keystroke interceptors run before key bindings).
     splash_keys: Option<gpui::Subscription>,
@@ -381,6 +383,7 @@ impl Workbench {
     /// Show the launch splash (live mode starts with it).
     pub fn show_splash(&mut self, cx: &mut Context<Self>) {
         self.splash = Some(Splash::new(cx.background_executor().now()));
+        self.splash_first = true;
         let wb = cx.entity().downgrade();
         self.splash_keys = Some(cx.intercept_keystrokes(move |_, _, cx| {
             wb.update(cx, |t, cx| {
@@ -576,6 +579,7 @@ impl Workbench {
             #[cfg(test)]
             frozen_ms: None,
             splash: None,
+            splash_first: false,
             splash_keys: None,
             _tasks: vec![],
             note_saves: Default::default(),
@@ -725,8 +729,28 @@ impl Render for Workbench {
             }
         }
         self.menu_was_shown = menu_shown;
-        let content = self.canvas_frame(window, cx);
-        let menu = if menu_shown {
+        let splash = self.splash_overlay(window, cx);
+        // Nothing shows through it: what is under it can wait until the window shows something.
+        // That is at the second next frame: a new window is drawn once before its first is asked
+        // for, and shown at that one.
+        let alone = self.splash_first && splash.is_some();
+        self.splash_first = alone;
+        if alone {
+            cx.on_next_frame(window, |_, window, cx| {
+                cx.on_next_frame(window, |t, _, cx| {
+                    t.splash_first = false;
+                    cx.notify();
+                });
+            });
+        }
+        let content = if alone {
+            div().into_any_element()
+        } else {
+            self.canvas_frame(window, cx)
+        };
+        let menu = if alone {
+            None
+        } else if menu_shown {
             Some(self.menu(window, cx))
         } else {
             if let Some(v) = &self.menu_view {
@@ -749,7 +773,6 @@ impl Render for Workbench {
             })
         };
         let win_h = size_f(window.viewport_size()).1;
-        let splash = self.splash_overlay(window, cx);
         // A held head or handle keeps its cursor wherever the pointer goes, on the canvas only.
         // A pan (Space or Shift drag, middle drag) grabs; Space held alone offers to.
         let pan = if self.mid_drag.is_some() || (self.drag.is_some() && self.grabbed) {

@@ -3,10 +3,13 @@
 
 use crate::control::permissions::Asks;
 use crate::data::store::{cancel_pending, end_thinking, now_ms};
+use crate::drivers::event::Woke;
 use crate::drivers::process::AbortOnDrop;
 use crate::drivers::{self, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::history::Replay;
+use crate::execution::pool::{Live, Parked};
+use crate::execution::reply;
 use crate::execution::turn::{Reuse, Turn, has_begun};
 use crate::features::agents::{self, TurnAgents};
 use crate::features::attachments::{base64_len, check_attachments};
@@ -259,6 +262,7 @@ pub fn resend_turn(
 /// `turn.restore`: put attempt `node_id` back in its message's place (ADR 0024), once the turn
 /// that runs in its window is stopped. Nothing runs after it.
 pub async fn restore_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, RpcError> {
+    let _in_turn = app.undo_order.lock().await;
     let node = (app.store.get_node(node_id).map_err(internal)?)
         .ok_or_else(|| not_found(format!("no node {node_id}")))?;
     agents::refuse_agents_chat(&node)?;
@@ -296,6 +300,11 @@ const BEFORE_CLEAR: &str = "that message is from before /clear: make a branch fr
 
 /// Why `target` is not a node to send (or, `resend`, re-send) from; None when it is.
 fn wrong_target(target: &Node, resend: bool) -> Option<RpcError> {
+    if resend && target.content.woken {
+        return Some(bad_request(
+            "nobody sent that message: the CLI started the turn by itself",
+        ));
+    }
     let sent_user = target.role == Role::User && target.status != NodeStatus::Draft;
     match (resend, sent_user) {
         (true, false) => Some(bad_request("resend a sent user message")),
@@ -646,6 +655,9 @@ fn store(
     new: Vec<(AttachmentInput, u64)>,
     slot: &TurnSlot,
 ) -> Result<Stored, RpcError> {
+    // A turn that starts a window is not found by `node.delete` until that has its first message.
+    let _clear_order = app.clear_changes();
+    not_hidden(app, place.target.id)?;
     let project = place.project.id;
     let mut with = Attached::default();
     if place.resend {
@@ -682,27 +694,30 @@ fn store(
         with.add(app, project, a, size, Some(view_id))?;
     }
 
-    let user = if place.is_draft {
-        send_draft(app, place, plan, with.refs)?
+    let reply = NodeContent {
+        session_epoch: plan.epoch,
+        ..Default::default()
+    };
+    let (user, assistant) = if place.is_draft {
+        (send_draft(app, place, plan, with.refs)?, None)
     } else {
-        store_message(app, place, plan, with.refs, slot)?
+        store_message(app, place, plan, with.refs, &reply, slot)?
     };
     if let Some(reply) = deny_from {
         app.store.take_deny_note(reply, user.id).map_err(internal)?;
     }
-    let assistant = app
-        .store
-        .insert_node(
-            project,
-            Some(user.id),
-            Role::Assistant,
-            NodeStatus::Streaming,
-            NodeContent {
-                session_epoch: plan.epoch,
-                ..Default::default()
-            },
-        )
-        .map_err(internal)?;
+    let assistant = match assistant {
+        Some(n) => n,
+        None => (app.store)
+            .insert_node(
+                project,
+                Some(user.id),
+                Role::Assistant,
+                NodeStatus::Streaming,
+                reply,
+            )
+            .map_err(internal)?,
+    };
     app.emit(
         project,
         Event::NodeCreated {
@@ -812,14 +827,16 @@ fn send_draft(
     Ok(n)
 }
 
-/// A new user node, after its parent or in the place of the message it asks again.
+/// A new user node, after its parent or in the place of the message it asks again. Then `reply` is
+/// stored with it: what stood there leaves only for a message that has one.
 fn store_message(
     app: &App,
     place: &Place,
     plan: &Plan,
     attachments: Vec<AttachmentRef>,
+    reply: &NodeContent,
     slot: &TurnSlot,
-) -> Result<Node, RpcError> {
+) -> Result<(Node, Option<Node>), RpcError> {
     let project = place.project.id;
     let (parent, starts_window) = (place.after(), place.head.is_none());
     let mut content = NodeContent {
@@ -854,17 +871,16 @@ fn store_message(
     } else {
         None
     };
-    let n = app
-        .store
-        .insert_node_as(
-            Some(plan.account),
-            project,
-            parent,
-            Role::User,
-            NodeStatus::Done,
-            content,
-        )
-        .map_err(internal)?;
+    let (n, reply) = if place.resend {
+        let (n, reply) = (app.store)
+            .insert_attempt(plan.account, project, parent, content, reply.clone())
+            .map_err(internal)?;
+        (n, Some(reply))
+    } else {
+        let (account, done) = (Some(plan.account), NodeStatus::Done);
+        let n = (app.store).insert_node_as(account, project, parent, Role::User, done, content);
+        (n.map_err(internal)?, None)
+    };
     if starts_window {
         if n.parent_id.is_some() {
             mode::mark_window_head(&app.store, n.id, plan.mode)?;
@@ -893,16 +909,19 @@ fn store_message(
         }
     }
     // The attempt that left first, so a client never sees two in one place.
-    if let Some(id) = replaced
-        && let Some(old) = app.store.get_node(id).map_err(internal)?
-    {
-        app.emit(project, Event::NodeUpdated { node: old });
+    if let Some(id) = replaced {
+        match app.store.get_node(id) {
+            Ok(Some(node)) => app.emit(project, Event::NodeUpdated { node }),
+            Ok(None) => {}
+            // The reply is there, and needs its turn.
+            Err(e) => eprintln!("clerse-daemon: could not read node {id}: {e}"),
+        }
     }
     app.emit(project, Event::NodeCreated { node: n.clone() });
     if starts_window {
         mode::announce(app, &n, plan.mode);
     }
-    Ok(n)
+    Ok((n, reply))
 }
 
 /// Starts the turn's task, which has the slot from here on.
@@ -982,8 +1001,154 @@ fn new_turn(
 /// Runs `turn` in a task of its own.
 fn run(app: &Arc<App>, turn: Turn, origin: Origin, prompt: Prompt) {
     let (project, reply) = (turn.project_id, turn.node.id);
-    let run = AbortOnDrop(tokio::spawn(turn.run(origin, prompt)));
+    in_task(app, project, reply, turn.run(origin, prompt));
+}
+
+/// `turn`: a turn that writes `reply`.
+fn in_task(
+    app: &Arc<App>,
+    project: ProjectId,
+    reply: NodeId,
+    turn: impl Future<Output = ()> + Send + 'static,
+) {
+    let run = AbortOnDrop(tokio::spawn(turn));
     app.spawn(supervise(app.clone(), project, reply, run));
+}
+
+/// Where the reply goes that a CLI writes in a turn it started by itself.
+pub(super) struct OwnPlace {
+    slot: TurnSlot,
+    /// The window it goes on in; `None`: it starts a branch.
+    head: Option<NodeId>,
+    epoch: u32,
+}
+
+/// Why it has no place.
+pub(super) enum NoPlace {
+    /// Its window runs a turn, which may be about to take this very session.
+    Busy,
+    /// It may not go on: its chat was deleted, or is no longer in Bypass while the process is. Or the
+    /// daemon stops.
+    Never,
+}
+
+/// The place after the last reply of the session `whose`. The turn runs already, so no limit holds it
+/// back; it counts for those that start later. `apart`: not in the window, whatever goes on there.
+pub(super) fn own_place(app: &Arc<App>, whose: &Parked, apart: bool) -> Result<OwnPlace, NoPlace> {
+    let never = |e: RpcError| {
+        eprintln!(
+            "clerse-daemon: a turn of the CLI's own has no place: {}",
+            e.message
+        );
+        NoPlace::Never
+    };
+    let store = &app.store;
+    let _clear_order = app.clear_changes();
+    not_hidden(app, whose.tip).map_err(never)?;
+    let window = store.window_path(whose.tip).map_err(internal);
+    let window = window.map_err(never)?.ok_or(NoPlace::Never)?;
+    let now = mode::get_for_head(store, window.head).map_err(never)?;
+    if whose.mode() == PermissionMode::Bypass && now != PermissionMode::Bypass {
+        return Err(NoPlace::Never);
+    }
+    let tip = store.get_node(whose.tip).map_err(internal).map_err(never)?;
+    let epoch = tip.ok_or(NoPlace::Never)?.content.session_epoch;
+    let window_epoch = store.window_epoch(window.head).map_err(internal);
+    let goes_on = !apart
+        && window.stands
+        && window_epoch.map_err(never)? == epoch
+        && !mode::has_continuation(store, whose.tip).map_err(never)?;
+    let head = goes_on.then_some(window.head);
+    let slot = app.claim_turn(head, usize::MAX);
+    let slot = slot.map_err(|_| match head.is_some_and(|h| app.is_window_busy(h)) {
+        true => NoPlace::Busy,
+        false => NoPlace::Never,
+    })?;
+    Ok(OwnPlace { slot, head, epoch })
+}
+
+/// The turn that the CLI of `live` has started by itself gets its reply: a message nobody wrote says
+/// what `woke` it.
+pub(super) fn start_own_turn(
+    app: &Arc<App>,
+    whose: Parked,
+    place: OwnPlace,
+    woke: &Woke,
+    live: Live,
+) -> Result<(), RpcError> {
+    let OwnPlace { slot, head, epoch } = place;
+    let (project, mode) = (whose.project_id, whose.mode());
+    let text = woke_words(woke);
+    let mut content = NodeContent {
+        text: text.clone(),
+        woken: true,
+        model: whose.setup.model.clone(),
+        effort: whose.setup.effort.clone(),
+        permission_mode: Some(mode),
+        session_epoch: epoch,
+        ..Default::default()
+    };
+    if head.is_none() {
+        content.branch_head = true;
+        content.branch_of = crate::features::chat::next_message(app, whose.tip)?;
+        content.title = crate::features::chat::auto_branch_title(&text);
+        content.title_by = Some(clerse_protocol::Author::Agent);
+    }
+    let account = Some(whose.setup.cli.account);
+    let insert = |parent, role, status, content| {
+        (app.store
+            .insert_node_as(account, project, Some(parent), role, status, content))
+        .map_err(internal)
+    };
+    // As in `store`: `node.delete` does not find a turn that starts a window before its first message.
+    let _clear_order = app.clear_changes();
+    not_hidden(app, whose.tip)?;
+    let message = insert(whose.tip, Role::User, NodeStatus::Done, content)?;
+    if head.is_none() {
+        mode::mark_window_head(&app.store, message.id, mode)?;
+        slot.in_window(message.id);
+    }
+    let reply = NodeContent {
+        session_epoch: epoch,
+        ..Default::default()
+    };
+    let reply = insert(message.id, Role::Assistant, NodeStatus::Streaming, reply)?;
+    for node in [&message, &reply] {
+        app.emit(project, Event::NodeCreated { node: node.clone() });
+    }
+    if head.is_none() {
+        mode::announce(app, &message, mode);
+    }
+    if whose.setup.agent_tools {
+        slot.starts_agents(reply.id);
+    }
+    let tip = app.store.get_node(whose.tip).map_err(internal)?;
+    let cost_base = match tip.and_then(|n| n.claude_session_id) {
+        Some(sid) => app.store.session_cost_base(&sid).map_err(internal)?,
+        None => None,
+    };
+    let (id, head) = (reply.id, head.unwrap_or(message.id));
+    let turn = Turn {
+        cost_base,
+        ..new_turn(app, slot, reply, whose.chat_root, head, whose.setup, mode)
+    };
+    in_task(app, project, id, turn.go_on(live));
+    Ok(())
+}
+
+fn woke_words(woke: &Woke) -> String {
+    match woke {
+        Woke::Task {
+            shell,
+            title,
+            failed,
+        } => {
+            let what = if *shell { "Command" } else { "Agent" };
+            let end = if *failed { "failed" } else { "finished" };
+            format!("{what} \u{201c}{title}\u{201d} {end}")
+        }
+        Woke::Unknown => "Claude went on by itself".into(),
+    }
 }
 
 /// What a reply asks an agent to do.
@@ -1120,7 +1285,7 @@ async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut ru
             reason: Some(EndReason::Internal),
         },
     );
-    app.emit(project_id, Event::NodeUpdated { node: n });
+    reply::tell_late(&app, n);
 }
 
 pub(crate) fn setting_str(app: &App, key: &str) -> Option<String> {
@@ -1149,6 +1314,74 @@ fn one_time_notes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A chat of two messages with their replies: the app, and the four nodes.
+    fn chat() -> (tempfile::TempDir, Arc<App>, [NodeId; 4]) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let project = store.add_project("/tmp/turns", "demo").unwrap().id;
+        let mut parent = None;
+        let nodes = [Role::User, Role::Assistant, Role::User, Role::Assistant].map(|role| {
+            let content = NodeContent {
+                text: "hi".into(),
+                ..Default::default()
+            };
+            let n = store.insert_node(project, parent, role, NodeStatus::Done, content);
+            parent = Some(n.unwrap().id);
+            parent.unwrap()
+        });
+        (dir, App::for_test(store), nodes)
+    }
+
+    fn count(app: &App, node: NodeId) -> usize {
+        app.store.subtree(node).unwrap().len()
+    }
+
+    #[tokio::test]
+    async fn a_retry_that_gets_no_reply_leaves_the_old_attempt_in_its_place() {
+        let (_dir, app, [_, first_reply, message, _]) = chat();
+        app.store.refuse_replies();
+        let mut events = app.events.subscribe();
+        assert!(resend_turn(&app, message, Some("again".into())).is_err());
+        assert_eq!(app.store.standing(message).unwrap(), message);
+        assert_eq!(
+            count(&app, first_reply),
+            3,
+            "and no attempt without a reply"
+        );
+        assert!(events.try_recv().is_err(), "nothing has happened");
+    }
+
+    /// Another client deletes the branch while a send from the middle of it makes a new window.
+    #[tokio::test]
+    async fn a_turn_is_not_stored_in_a_branch_that_was_deleted_meanwhile() {
+        let (_dir, app, [_, reply, message, answer]) = chat();
+        let next = {
+            let n = app.store.get_node(answer).unwrap().unwrap();
+            let done = NodeStatus::Done;
+            (app.store).insert_node(n.project_id, Some(answer), Role::User, done, n.content)
+        };
+        next.unwrap(); // so that a send from `answer` starts a window
+        let asked = Request {
+            node_id: answer,
+            prompt: Some("a branch".into()),
+            resend: false,
+            new_window: None,
+            shell: None,
+            options: TurnOptions::default(),
+            attachments: vec![],
+        };
+        let (place, wrong) = find(&app, &asked).unwrap();
+        assert!(place.head.is_none());
+        let (slot, epoch) = claim(&app, &place, wrong).unwrap();
+        let mut plan = plan(&app, &place, epoch, &asked).unwrap();
+        (crate::features::chat::delete_branch(&app, message).await).expect("it sees no turn there");
+        let Err(e) = store(&app, &place, &mut plan, asked.attachments, &slot) else {
+            panic!("a turn in a deleted branch");
+        };
+        assert_eq!(e.code, ErrorCode::NotFound);
+        assert_eq!(count(&app, reply), 4);
+    }
 
     #[test]
     fn a_btw_branch_turn_carries_both_one_time_notes_once_and_only_its_own_window_takes_the_deny_note()

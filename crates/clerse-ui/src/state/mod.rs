@@ -319,6 +319,7 @@ pub struct Model {
     /// Bumped whenever `commands` changes (answer, event, or project switch), so the composer's
     /// `/` list only rebuilds and re-filters when the commands actually changed.
     commands_rev: u64,
+    heard: heard::Heard,
     /// Each chat's subagents (`agent.list`, then `agent_updated`) and its strip's state.
     agents: crate::chat::agents::Book,
     /// Each chat's background shells, and the output of those whose tab is open.
@@ -377,7 +378,6 @@ pub struct Model {
     pub(crate) describing: BTreeSet<NodeId>,
     /// Chips above the text box: what the next turn carries (`attach`).
     pub attachments: Vec<AttachmentInput>,
-    queued_attachments: Vec<AttachmentInput>,
     /// What came of each `attachment.get`, until the workbench takes it (`chat::pictures`).
     pub(crate) fetched: Vec<(AttachmentId, Fetched)>,
     pub help: bool,
@@ -386,11 +386,8 @@ pub struct Model {
     pub loaded: bool,
     /// First `g` of `g g` seen.
     pending_g: bool,
-    /// Prompt typed in an empty project: sent once `branch.create` answers.
-    queued_prompt: Option<String>,
-    /// The mode picked in an empty project's window: its first chat gets it (`branch.create` has no
-    /// field for one).
-    first_mode: Option<(ProjectId, clerse_protocol::PermissionMode)>,
+    first_message: Option<picked_mode::FirstMessage>,
+    picked_mode: picked_mode::Picked,
     /// Editing a sent user message: the next send is `turn.resend` of it, not a continuation.
     /// Dropped when the editor closes (back to Normal).
     pub resend: Option<NodeId>,
@@ -520,6 +517,7 @@ impl Model {
             context: Default::default(),
             modes: HashMap::new(),
             modes_asked: BTreeSet::new(),
+            heard: Default::default(),
             daemon_windows: HashMap::new(),
             commands: HashMap::new(),
             commands_asked: BTreeSet::new(),
@@ -548,15 +546,14 @@ impl Model {
             desc_armed: None,
             describing: BTreeSet::new(),
             attachments: vec![],
-            queued_attachments: vec![],
             fetched: vec![],
             turn_options: Default::default(),
             help: false,
             connected: false,
             loaded: false,
             pending_g: false,
-            queued_prompt: None,
-            first_mode: None,
+            first_message: None,
+            picked_mode: Default::default(),
             resend: None,
             cwd: cwd.to_string(),
             home,
@@ -639,22 +636,7 @@ impl Model {
         self.error_status.as_deref() == Some(self.status.as_str())
     }
 
-    /// Window `head`'s stored permission mode (`auto` until the daemon says otherwise).
-    pub fn permission_mode(&self, head: NodeId) -> clerse_protocol::PermissionMode {
-        self.known_mode(head).unwrap_or_default()
-    }
-
-    /// The mode the first chat of this (empty) project will get.
-    pub fn first_mode(&self) -> clerse_protocol::PermissionMode {
-        let of = self.first_mode.filter(|(p, _)| Some(*p) == self.project);
-        of.map(|(_, mode)| mode).unwrap_or_default()
-    }
-
-    pub fn set_first_mode(&mut self, mode: clerse_protocol::PermissionMode) {
-        self.first_mode = self.project.map(|p| (p, mode));
-    }
-
-    /// That mode, once the daemon has said it.
+    /// Window `head`'s stored permission mode, once the daemon has said it.
     pub fn known_mode(&self, head: NodeId) -> Option<clerse_protocol::PermissionMode> {
         self.modes.get(&head).copied()
     }
@@ -775,7 +757,9 @@ impl Model {
     }
 
     fn account_of(&self, node: NodeId) -> Option<&Account> {
-        let id = self.nodes.get(self.index_of(node)?)?.account_id;
+        let own = || self.agent_chats.nodes().find(|n| n.id == node);
+        let n = self.index_of(node).map(|i| &self.nodes[i]).or_else(own);
+        let id = n?.account_id;
         self.accounts.iter().find(|a| a.id == id)
     }
 
@@ -909,10 +893,12 @@ mod chats;
 pub(crate) use chats::{ADD_VIEWS_WINDOW, chat_root};
 mod daemon;
 mod folder;
+mod heard;
 mod keys;
 pub mod looks;
 mod nav;
 pub mod no_daemon;
+mod picked_mode;
 mod send;
 pub mod shells;
 pub mod side_windows;
