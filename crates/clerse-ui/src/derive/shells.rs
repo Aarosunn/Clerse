@@ -1,8 +1,8 @@
 //! What a background shell says of itself, the same wherever it shows: on the line of the command
 //! that started it, in the list and window of its chat (`derive::sides`), in the Hub, and on the
-//! quiet line its chat gets when it ended by itself.
+//! quiet line its chat gets when it ended by itself, or runs with rights that the chat gave up.
 
-use clerse_protocol::{Shell, ShellStatus};
+use clerse_protocol::{PermissionMode, Shell, ShellStatus};
 use clerse_theme::components::SideMark;
 
 use super::*;
@@ -119,9 +119,42 @@ pub(super) fn news(model: &Model, nodes: &[&Node]) -> Vec<(usize, Item)> {
                     shell: s.id,
                     text: format!("{} {}", command_line(s), shell_word(s)),
                     told,
+                    agent: model.agent_of(s.parent_node_id).to_owned(),
                 };
                 (at, it)
             })
+        })
+        .collect()
+}
+
+/// The quiet lines of the commands of Codex that a turn in Bypass left running in a chat that is in
+/// Bypass no more: each keeps the rights it was started with (ADR 0029). `chain`: all nodes of the
+/// chat, those before a `/clear` too; `shown`: what is on screen. They stand under the newest reply
+/// that is written, all at its index. Claude's need no line: they end or stay with its own process.
+pub(super) fn old_rights(
+    model: &Model,
+    head: NodeId,
+    chain: &[&Node],
+    shown: &[&Node],
+) -> Vec<(usize, Item)> {
+    let given_up = (model.known_mode(head)).is_some_and(|m| m != PermissionMode::Bypass);
+    let root = model.root_of(head).filter(|_| given_up);
+    let written = |n: &&Node| n.role == Role::Assistant && n.status != NodeStatus::Streaming;
+    let Some((root, at)) = root.zip(shown.iter().rposition(written)) else {
+        return vec![];
+    };
+    let find = |id: NodeId| chain.iter().find(|n| n.id == id);
+    let bypassed = |s: &&Shell| {
+        let asked = find(s.parent_node_id).and_then(|reply| find(reply.parent_id?));
+        asked.is_some_and(|n| n.content.permission_mode == Some(PermissionMode::Bypass))
+            && model.driver_of(s.parent_node_id) == Driver::Codex
+    };
+    (model.shells_of(root).iter())
+        .filter(|s| s.status == ShellStatus::Running)
+        .filter(bypassed)
+        .map(|s| {
+            let text = format!("{} still runs with the rights of Bypass", command_line(s));
+            (at, Item::ShellRights { shell: s.id, text })
         })
         .collect()
 }
@@ -130,6 +163,8 @@ pub(super) fn news(model: &Model, nodes: &[&Node]) -> Vec<(usize, Item)> {
 mod tests {
     use super::*;
     use crate::chat::shells::tests::shell;
+    use clerse_protocol::Call;
+    use serde_json::json;
 
     #[test]
     fn words_and_times() {
@@ -178,6 +213,45 @@ mod tests {
                 other => panic!("{other:?}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn what_bypass_left_running_is_named_once_the_chat_is_in_auto() {
+        let mut m = chat(vec![
+            shell(5, ShellStatus::Running),
+            shell(6, ShellStatus::Stopped),
+        ]);
+        let accounts = json!(crate::fixtures::accounts());
+        m.on_response(&Call::AccountList {}, Ok(accounts));
+        for n in &mut m.nodes {
+            n.account_id = 4;
+        }
+        m.nodes[0].content.permission_mode = Some(PermissionMode::Bypass);
+        let lines = |m: &Model, cleared: usize| {
+            let nodes: Vec<&Node> = m.nodes.iter().collect();
+            old_rights(m, 1, &nodes, &nodes[cleared..])
+        };
+        let set = |m: &mut Model, mode| {
+            m.apply(clerse_protocol::Event::ChatModeUpdated { node_id: 1, mode })
+        };
+        assert_eq!(lines(&m, 0), [], "nobody knows the mode yet");
+        set(&mut m, PermissionMode::Bypass);
+        assert_eq!(lines(&m, 0), []);
+        set(&mut m, PermissionMode::Auto);
+        let line = |at: usize| {
+            let text = "npm run s5 still runs with the rights of Bypass".to_owned();
+            (at, Item::ShellRights { shell: 5, text })
+        };
+        assert_eq!(lines(&m, 0), [line(3)]);
+        assert_eq!(lines(&m, 2), [line(1)], "started before a /clear");
+        m.nodes[3].status = NodeStatus::Streaming;
+        assert_eq!(lines(&m, 0), [line(1)]);
+        // One that a turn in Auto started, and one of Claude's.
+        m.nodes[0].content.permission_mode = Some(PermissionMode::Auto);
+        assert_eq!(lines(&m, 0), []);
+        m.nodes[0].content.permission_mode = Some(PermissionMode::Bypass);
+        m.nodes[1].account_id = 1;
+        assert_eq!(lines(&m, 0), []);
     }
 
     #[test]

@@ -4,7 +4,7 @@ use super::side::{open_answered, settle, tabs};
 use super::*;
 use crate::chat::shells::tests::shell;
 use crate::state::side_windows::{SideKey, SideKind};
-use clerse_protocol::{Shell, ShellOutput, ShellStatus, ToolCall, ToolKind};
+use clerse_protocol::{PermissionMode, Shell, ShellOutput, ShellStatus, ToolCall, ToolKind};
 
 const CHAT: SideKey = SideKey {
     kind: SideKind::Shells,
@@ -163,6 +163,44 @@ fn tell_claude_is_said_once_and_its_message_is_not_drawn(cx: &mut TestAppContext
         t.model_key("k", false, w, cx);
         assert_ne!(t.live_ref().unwrap().model.selected, Some(9));
     });
+}
+
+/// A Codex chat that goes from Bypass to Auto while a command runs says so, with a Stop.
+#[gpui::test]
+fn a_command_with_the_old_rights_can_be_stopped_in_the_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![shell(3, ShellStatus::Running)], cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let accounts = json!(crate::fixtures::accounts());
+        l.model.on_response(&Call::AccountList {}, Ok(accounts));
+        l.model.nodes[0].content.permission_mode = Some(PermissionMode::Bypass);
+        for n in &mut l.model.nodes {
+            n.account_id = 4;
+        }
+        let mode = PermissionMode::Bypass;
+        l.model.apply(Event::ChatModeUpdated { node_id: 1, mode });
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    assert!(cx.debug_bounds("rights-stop-3").is_none());
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let mode = PermissionMode::Auto;
+        l.model.apply(Event::ChatModeUpdated { node_id: 1, mode });
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    sent(&wb, cx);
+    click_on(cx, "rights-stop-3");
+    assert_eq!(sent(&wb, cx), [Call::ShellStop { shell_id: 3 }]);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let shell = shell(3, ShellStatus::Stopped);
+        l.model.apply(Event::ShellUpdated { shell });
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    assert!(cx.debug_bounds("rights-stop-3").is_none(), "it is over");
 }
 
 fn asks(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {

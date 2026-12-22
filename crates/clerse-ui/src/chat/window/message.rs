@@ -272,7 +272,8 @@ impl ThreadWindow {
             | Item::PlanNote { .. }
             | Item::Stopped(_)
             | Item::Failed(_)
-            | Item::ShellEnded { .. } => {
+            | Item::ShellEnded { .. }
+            | Item::ShellRights { .. } => {
                 let on = self.on_event.clone();
                 let handler: ToolHandler =
                     Rc::new(move |c, w, cx| on(WinEvent::Tool(id, i, c), w, cx));

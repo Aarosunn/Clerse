@@ -49,6 +49,10 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/text_system/line_layout.rs`, `src/platform.rs` (`scales_with_font_size`): a line that is
   missing only at this font size is the last frame's line, scaled. A zoom changes the size of all
   text each frame, and shaping it again was most of such a frame.
+- `Cargo.toml`, `src/platform/linux/text_system.rs`: cosmic-text's `shape-run-cache` is on, and
+  trimmed by the amount of text shaped (`TRIM_WORDS_AFTER`). Without it every word and space of a
+  line made its own shaping plan each time the line changed: a paragraph being written cost more
+  with each word it had.
 - `src/window.rs` (`with_glyph_zoom`), `src/layer.rs`: while a zoom moves, glyphs are drawn from
   pictures of one size, scaled, instead of new ones for every frame.
   `src/platform/blade/shaders.wgsl` (`tile_sample_range`): a scaled sprite samples only its own
