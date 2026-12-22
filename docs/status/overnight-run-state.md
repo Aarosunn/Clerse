@@ -23,6 +23,9 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | RD1a review of the Codex lower half | done | claude2, xhigh | 11 findings: `.runs/briefs/RD1a.findings.md` |
 | D1b fixes of those findings | merged | L8, session | all 11 were real. The "not proven" list in `drivers/codex/mod.rs` needs one real Codex run with D1/D2; the second security review (H) reads `connection.rs` `answer`, `deliver`, `end_commands` and `wire.rs` `can_allow` |
 | P7a picker, thumbnails, right radial | build | L7, session | started 00:05 instead of waiting for claude2 |
+| F1a F1's six finished commits, early | build | L6, session | merged up to fc4f5b84 so that P4 and P10 can start; F1 goes on in L1 and must not merge main before that |
+| Briefs P4, P5, P6, P7b, P10, P11b; design of F2 | build | session, no compiling | `.runs/briefs/V-<row>.md`, `F2.design.md` |
+| RD1b, RP3 reviews; CLEAN list for phase 5 | 01:11 | claude2, no compiling | started by `.runs/run3/at` |
 | P3b tab drag, card to another section | todo | needs P1, P3a | |
 | F4 one window engine | merged | L4, claude2 | 50 of 50 canvas fixtures pixel-identical. P5/P6: set `pane`, fill `Body::Thread`, one `ThreadWindow` per agent or shell; `reply_rows` builds an agent's answer |
 | P8 names, full screen, small things | merged | L6, session (taken over 23:35) | all six parts done. Not checked: motion by eye, the waiting state against its recording, renaming a branch from its own tab in the live app |
@@ -90,6 +93,10 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   the window is the limit, not the week. Four side jobs queued; when the window is out they wait for 01:10 (`run-retry`) and go on by
   themselves. Only rows that others wait for are taken over here. Side jobs run with `CAP_LOW=1` (never the last compile slot).
   **01:10: fill the new window at once.** F5's and F1's reviews also go to claude2.
+
+- 2026-12-22 00:20, owner: release F1 in pieces; much more work that needs no compiler (briefs, designs, reviews, cleanup lists); write a
+  whole part before compiling, clippy and full tests only in the gate (V-COMMON's last section). **claude2 first whenever it has quota**:
+  at 01:11 E2E, D3a, RD1b, RP3, CLEAN; then P4, P10, reviews of F1a and F5. Its week renews 03:00.
 
 ## Facts that later rows need
 - "Edited 3 files" opens the left read panel in the artifact, it does not unfold inline (REF): check P8's part d against it.
