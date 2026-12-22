@@ -11,7 +11,7 @@ default:
 
 # ---- Checks ----
 
-# the checks: fmt, clippy (-D warnings, also with the replay feature), all tests, doc tests, gpui's own tests
+# the five checks: fmt, clippy (-D warnings, also with the replay feature), all tests, doc tests, gpui's own tests
 check:
     cargo fmt --check
     cargo clippy --workspace --all-targets -- -D warnings
@@ -24,6 +24,10 @@ check:
 test *args:
     cargo nextest run --workspace "$@"
     cargo test --workspace --doc
+
+# fails when drawing costs more work than the baseline (counts, not times): `just gate [--update]`
+gate *args:
+    dev/scripts/tools/perf-gate.sh "$@"
 
 # ---- Build and run ----
 
@@ -79,6 +83,12 @@ observe *args:
 rows *args:
     @case " $* " in *" --real "*) echo "just rows: fake only; --real spends real Claude quota (run dev/scripts/test/rows.sh yourself)" >&2; exit 1 ;; esac
     dev/scripts/test/rows.sh "$@"
+
+# the longer runs of the real window, fake Claude only: `just long break|crowd|cut|full|soak|two|update <out-dir> [...]`
+long name *args:
+    @case " $* " in *" --real "*) echo "just long: fake only; --real spends real Claude quota (run dev/scripts/test/$1.sh yourself)" >&2; exit 1 ;; esac
+    @case "$1" in break|crowd|cut|full|soak|two|update) ;; *) echo "just long: break, crowd, cut, full, soak, two or update, not $1" >&2; exit 1 ;; esac
+    name=$1; shift; dev/scripts/test/"$name".sh "$@"
 
 # ---- REAL CLAUDE QUOTA ----
 # The recipes below run the real `claude` and spend real quota (ledger: docs/status/cost-ledger.csv,
