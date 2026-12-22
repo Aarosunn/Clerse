@@ -1314,3 +1314,24 @@ fn a_folders_answer_is_a_row_and_a_click_turns_it_round() {
     assert_eq!(click(&mut st, &l, Click::Folder(2)), Some(turned));
     assert_eq!(click(&mut st, &l, Click::Folder(1)), None);
 }
+
+/// REV4: fails until the answer is matched with what the form sent. The first form is closed before
+/// its answer; the second one was sent and waits for its own.
+#[test]
+fn the_answer_to_a_closed_form_does_not_count_for_the_next_one() {
+    let l = two_accounts();
+    let mut st = opened(Section::Usage);
+    let send = |st: &mut MenuState, name: &str| {
+        click(st, &l, Click::AddAccount);
+        type_in(st, &l, name);
+        key(st, &l, "enter");
+        type_in(st, &l, &format!("/home/me/{name}"));
+        assert!(key(st, &l, "enter").is_some());
+    };
+    send(&mut st, "First");
+    key(&mut st, &l, "escape");
+    send(&mut st, "Second");
+    account_answered(&mut st, None); // the first was added
+    let form = add_account_row(&l, &st).form.expect("still waits");
+    assert_eq!(form.name, "Second");
+}

@@ -12,6 +12,7 @@ mod folder;
 mod keys;
 mod menu;
 mod picked_mode;
+mod rev4;
 mod start;
 
 /// A done node of project 1 (shared by the state, workbench, btw and radial tests).

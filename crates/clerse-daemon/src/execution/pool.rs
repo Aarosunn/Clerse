@@ -981,6 +981,21 @@ mod tests {
         until(|| tips(&app).is_empty()).await;
     }
 
+    /// REV4: fails while the time is read only when a session is parked.
+    #[tokio::test(start_paused = true)]
+    async fn a_shorter_idle_time_counts_for_a_session_that_is_parked_already() {
+        let (_dir, app) = app(&[]);
+        let script = parked(&app, 1, 1);
+        a_look_later().await;
+        let secs = 60u64.into();
+        app.store
+            .set_setting("global", "live_idle_secs", &secs)
+            .unwrap();
+        app.live.trim(&app);
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert!(!script.open(), "unused for ten minutes, one is allowed");
+    }
+
     #[tokio::test]
     async fn a_turn_waits_for_the_session_of_one_that_settles() {
         let (_dir, app) = app(&[]);

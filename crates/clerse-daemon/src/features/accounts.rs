@@ -343,6 +343,41 @@ mod tests {
         }
     }
 
+    /// REV4: fails until only messages of the same account are asked. The first message ran on
+    /// Claude with a model and failed; the next one runs on Codex, which has no reply yet.
+    #[tokio::test]
+    async fn a_side_question_does_not_take_the_model_of_another_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(dir.path());
+        let codex = codex(&app, None).id;
+        let p = app.store.add_project("/tmp/notes", "demo").unwrap();
+        let node = |account, parent, role, status, content| {
+            (app.store)
+                .insert_node_as(Some(account), p.id, parent, role, status, content)
+                .unwrap()
+                .id
+        };
+        let picked = NodeContent {
+            model: Some("opus".into()),
+            effort: Some("max".into()),
+            ..Default::default()
+        };
+        let none = NodeContent::default;
+        let u1 = node(1, None, Role::User, NodeStatus::Done, picked);
+        let a1 = node(1, Some(u1), Role::Assistant, NodeStatus::Error, none());
+        let u2 = node(codex, Some(a1), Role::User, NodeStatus::Done, none());
+        let a2 = node(
+            codex,
+            Some(u2),
+            Role::Assistant,
+            NodeStatus::Streaming,
+            none(),
+        );
+        let fork = btw::resolve_fork(&app, &app.store.path(a2).unwrap()).unwrap();
+        assert_eq!(fork.account, codex);
+        assert_eq!((fork.model, fork.effort), (None, None));
+    }
+
     #[tokio::test]
     async fn clients_hear_the_version_of_a_codex_that_was_started() {
         let dir = tempfile::tempdir().unwrap();
