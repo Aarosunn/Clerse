@@ -187,7 +187,7 @@ fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) 
         message_id: Some(1),
         options,
     };
-    assert_eq!(sent(&wb, cx), [made.clone()]);
+    assert_eq!(sent(&wb, cx), std::slice::from_ref(&made));
     let mut head = heads_branch(node(5, None, Role::User));
     head.status = clerse_protocol::NodeStatus::Draft;
     head.content.branch_of = Some(1);
@@ -232,7 +232,7 @@ fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) 
     assert_eq!(boxed(cx).1, "half a thought");
     // Redo: back, with what was typed.
     let back = Call::NodeRestore { node_id: 5 };
-    assert_eq!(step(cx, false), [back.clone()]);
+    assert_eq!(step(cx, false), std::slice::from_ref(&back));
     answer(cx, &back, json!([head]));
     wb.update(cx, |t, cx| {
         let l = t.live_mut().unwrap();
