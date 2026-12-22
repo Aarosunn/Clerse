@@ -2,6 +2,7 @@
 //! So there are three answers, not two: what cannot be told for sure is never "nothing there", it is on
 //! the card as such (ADR 0032).
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs::Metadata;
@@ -9,13 +10,54 @@ use std::io::{Error, ErrorKind};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use sha2::{Digest, Sha256};
 
+/// Calls to the file system in one look, about: half a second. One path through 40 links can cost 30,000,
+/// and a repository can name as many as it likes.
+const MAX_STEPS: u32 = 500_000;
 /// As many as the kernel follows.
 const MAX_LINKS: usize = 40;
 /// Bytes in one name; no file system here has longer ones.
 const MAX_NAME: usize = 255;
+
+/// What one look may still do. When it is over, all that is asked for is "nothing": whoever looks has to
+/// see to it ([`Steps::are_over`]) and say so.
+pub(super) struct Steps {
+    left: Cell<u32>,
+    /// Nobody waits for this look any more.
+    stop: Arc<AtomicBool>,
+}
+
+impl Steps {
+    pub fn new(stop: Arc<AtomicBool>) -> Self {
+        let left = Cell::new(MAX_STEPS);
+        Self { left, stop }
+    }
+
+    /// False: there is no such step left.
+    pub fn take(&self) -> bool {
+        let is_left = !self.are_over();
+        self.left.set(self.left.get().saturating_sub(1));
+        is_left
+    }
+
+    pub fn are_over(&self) -> bool {
+        self.left.get() == 0 || self.is_stopped()
+    }
+
+    /// Whatever is found now, nobody sees it.
+    pub fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub fn taken(&self) -> u32 {
+        MAX_STEPS - self.left.get()
+    }
+}
 
 #[derive(Debug)]
 pub(super) enum Way {
@@ -27,7 +69,7 @@ pub(super) enum Way {
 }
 
 /// Something is there, but not what: another process may find a file where this one finds none.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Unsure {
     /// The link, or the folder that cannot be looked into.
     pub at: PathBuf,
@@ -101,8 +143,8 @@ struct Step {
 }
 
 /// Follows `path` from `base`, a real path. Opens nothing.
-pub(super) fn way(base: &Path, path: &Path) -> Way {
-    let steps = |path: &Path, of_link| -> Vec<Step> {
+pub(super) fn way(steps: &Steps, base: &Path, path: &Path) -> Way {
+    let names = |path: &Path, of_link| -> Vec<Step> {
         let names = path.components().rev().filter_map(|c| match c {
             Component::Normal(_) | Component::ParentDir => Some(Step {
                 name: c.as_os_str().to_owned(),
@@ -120,10 +162,13 @@ pub(super) fn way(base: &Path, path: &Path) -> Way {
     };
     // The same as somebody in the folder would write it.
     let mut asked = here.clone();
-    let mut left = steps(path, false);
+    let mut left = names(path, false);
     let (mut chain, mut links) = (Chain::default(), 0);
     let mut last = None;
     while let Some(Step { name, of_link }) = left.pop() {
+        if !steps.take() {
+            return Way::Nothing;
+        }
         if !of_link {
             chain = Chain::default();
         }
@@ -180,7 +225,7 @@ pub(super) fn way(base: &Path, path: &Path) -> Way {
             if to.is_absolute() {
                 here = root();
             }
-            left.extend(steps(&to, true));
+            left.extend(names(&to, true));
             chain.links.push((at, to));
             links += 1;
             if links > MAX_LINKS {

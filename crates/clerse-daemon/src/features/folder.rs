@@ -123,7 +123,7 @@ fn card(
 ) -> Result<FolderSettings, RpcError> {
     let project = project(app, id)?;
     asked_about(driver)?;
-    let look = files::look(Path::new(&project.path), driver);
+    let look = files::look(&app.folder_files, project.path.as_ref(), driver);
     let answer = stored(app, id, driver)?;
     let (claude, mut changed) = match stands(answer.as_ref(), || &look) {
         Stands::Ask(changed) => (None, changed),
@@ -180,15 +180,14 @@ pub fn answer(
     }
     let is_shown = seen.is_some();
     let seen = seen.map(|s| serde_json::from_str::<Card>(s).unwrap_or_default());
+    // Before the lock: it can take its time. What changes from here on is seen at the next start.
+    let now = seen.map(|seen| {
+        let now = files::now(&app.folder_files, project.path.as_ref(), driver);
+        (now, seen)
+    });
     {
         // Stored and told in one order, so no client keeps the older of two answers.
         let _order = app.workspace_changes();
-        let now = seen.map(|seen| {
-            (
-                files::now(&app.folder_files, project.path.as_ref(), driver),
-                seen,
-            )
-        });
         let same = now.filter(|(now, seen)| now.shown() == seen.shown);
         let old = stored(app, id, driver)?;
         let mut new = Answer::new(claude, None);
@@ -331,7 +330,7 @@ pub(crate) fn still_used(app: &App, folder: &Path, driver: Driver) -> bool {
 /// them. Only those: a hook of the start can write to a file that it names.
 pub(crate) fn settings_held(app: &Arc<App>, folder: &Path) -> impl Fn() -> bool + Send + use<> {
     let (app, folder) = (app.clone(), folder.to_owned());
-    let now = move || files::settings_prints(&app.folder_files, &folder, Driver::Claude);
+    let now = move || files::now(&app.folder_files, &folder, Driver::Claude).settings_prints();
     let before = now();
     move || now() == before
 }
@@ -388,6 +387,16 @@ fn stands<L: Borrow<Look>>(answer: Option<&Answer>, now: impl FnOnce() -> L) -> 
     let Some((answer, seen)) = answer.and_then(|a| Some((a, a.seen.as_ref()?))) else {
         return Stands::Ask(BTreeMap::new());
     };
+    let (is_late, was_late) = (files::are_late(now), files::are_late(seen));
+    if is_late || was_late {
+        // Nothing is known of any file, now or then: they are not gone, or new.
+        let how = match (is_late, was_late) {
+            (true, true) => return Stands::Use,
+            (true, false) => "could not be looked at in time",
+            (false, _) => "can be looked at again",
+        };
+        return Stands::Ask(BTreeMap::from([(files::FOLDER.into(), how)]));
+    }
     // Not if it holds settings itself now: then the card shows it.
     let is_free = |n: &String| answer.lets_change(n) && (look.names(n) || !now.contains_key(n));
     let how = |name: &String| match (seen.get(name), now.get(name)) {
@@ -768,7 +777,7 @@ mod tests {
     const FILES: [&str; 3] = [files::SETTINGS, files::LOCAL, files::SERVERS];
 
     fn read(folder: &Path) -> FolderSettings {
-        shown(files::look(folder, Driver::Claude))
+        shown(files::look(&Default::default(), folder, Driver::Claude))
     }
 
     fn folder(files: &[(&str, &str)]) -> tempfile::TempDir {
@@ -967,7 +976,8 @@ mod tests {
         assert_eq!(items(&r), [(Other, "scheduled task", text)]);
         let print = |text: &str| {
             write(text);
-            files::look(dir.path(), Driver::Claude).prints[files::TASKS].clone()
+            files::look(&Default::default(), dir.path(), Driver::Claude).prints[files::TASKS]
+                .clone()
         };
         let first = print(&tasks(""));
         assert_eq!(print(&tasks(r#", "lastFiredAt": 5"#)), first);
@@ -1301,6 +1311,55 @@ mod tests {
         assert_eq!(Answer::parse(json!({"claude": "maybe"})), None);
     }
 
+    /// A drive that does not answer: the card says so, a yes counts as long as that is so, and nothing
+    /// that was known of the files is taken for gone.
+    #[test]
+    fn a_folder_that_does_not_answer_asks_and_takes_a_yes() {
+        let dir = folder(&[(files::SETTINGS, r#"{"env": {"A": "b"}}"#)]);
+        let store = crate::data::store::Store::open(&dir.path().join("x.db")).unwrap();
+        let project = store
+            .add_project(dir.path().to_str().unwrap(), "p")
+            .unwrap();
+        let app = App::for_test(store);
+        let turn = || for_turn(&app, &project, Driver::Claude);
+        let card = || get(&app, project.id, Driver::Claude).unwrap();
+        let yes = |card: &FolderSettings| {
+            let (yes, seen) = (FolderChoice::Yes, Some(&card.seen[..]));
+            answer(&app, project.id, Driver::Claude, yes, seen).unwrap()
+        };
+        let before = card();
+        assert_eq!(yes(&before).claude, Some(FolderChoice::Yes));
+        assert_eq!(turn(), Ok(true));
+
+        let hangs = app.folder_files.hang(dir.path());
+        assert!(turn().is_err());
+        let late = card();
+        assert_eq!(late.changed, ["this folder could not be looked at in time"]);
+        let [said] = &late.problems[..] else {
+            panic!("{:?}", late.problems);
+        };
+        assert!(said.contains("not be looked at within 3 seconds"), "{said}");
+        let card_from_before = yes(&before);
+        assert_eq!(card_from_before.claude, None, "it is no answer to this");
+        assert_eq!(yes(&late).claude, Some(FolderChoice::Yes));
+        assert_eq!(turn(), Ok(true));
+        assert_eq!(turn(), Ok(true), "as long as it is so");
+
+        // A file with the name that the card has for the folder is a file like any other.
+        let hook = r#"{"statusLine": {"command": "sh './this folder'"}}"#;
+        std::fs::write(dir.path().join(files::SETTINGS), hook).unwrap();
+        std::fs::write(dir.path().join(files::FOLDER), "x").unwrap();
+        drop(hangs);
+        while turn().is_ok() {
+            std::thread::yield_now(); // the work ends in its own time
+        }
+        let after = card();
+        assert_eq!(after.changed, ["this folder can be looked at again"]);
+        assert_eq!(after.named, [files::FOLDER], "with its files");
+        assert_eq!(yes(&after).claude, Some(FolderChoice::Yes));
+        assert_eq!(turn(), Ok(true));
+    }
+
     /// Each CLI is asked about its own files, and an answer about one says nothing about the other.
     #[test]
     fn antigravity_has_a_question_and_an_answer_of_its_own() {
@@ -1379,7 +1438,11 @@ mod tests {
                 let dir = tempfile::tempdir().unwrap();
                 std::fs::create_dir(dir.path().join("_agents")).unwrap();
                 std::fs::write(dir.path().join("_agents/hooks.json"), &text).unwrap();
-                let card = shown(files::look(dir.path(), Driver::Antigravity));
+                let card = shown(files::look(
+                    &Default::default(),
+                    dir.path(),
+                    Driver::Antigravity,
+                ));
                 for command in ["run one", "run two"] {
                     let is_shown = card.found.iter().any(|i| i.text.contains(command));
                     assert_eq!(is_shown, text.contains(command), "{text}: {card:?}");

@@ -3,6 +3,8 @@
 //! files those name (a hook's script). Each has a print, so that an answer counts for the content it was
 //! given for.
 
+#[path = "in_time.rs"]
+mod in_time;
 #[path = "pages.rs"]
 mod pages;
 #[path = "twice.rs"]
@@ -10,20 +12,21 @@ pub(super) mod twice;
 #[path = "way.rs"]
 mod way;
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clerse_protocol::Driver;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use way::{Unsure, Way, way};
+use way::{Steps, Unsure, Way, way};
 
 pub(super) const SETTINGS: &str = ".claude/settings.json";
 pub(super) const LOCAL: &str = ".claude/settings.local.json";
@@ -33,6 +36,16 @@ pub(super) const TASKS: &str = ".claude/scheduled_tasks.json";
 pub(super) const MAX_SHOWN: u64 = 256 * 1024;
 /// A larger file (a program that a hook names) is known by its size, place and times instead.
 const MAX_HASHED: u64 = 16 * 1024 * 1024;
+/// Text of all files together that is kept and shown. What is over it is on the card by name.
+const MAX_TOGETHER: u64 = 2 * 1024 * 1024;
+/// So long somebody waits for a look. The user can say yes to a folder that takes longer.
+const WAIT: Duration = Duration::from_secs(3);
+/// What the card calls the folder itself. A file can have that name too.
+pub(super) const FOLDER: &str = "this folder";
+const REST: &str = "the rest of this folder";
+/// The prints of the two: that of a file is never one of these.
+const LATE: &str = "not in time";
+const TOO_FAR: &str = "too much to follow";
 /// A file changed less than this ago can change again without a new time on it: read each time.
 const SETTLED: Duration = Duration::from_secs(2);
 /// Endings of files that hold data, often written by the very hook or server that names them: a log
@@ -106,8 +119,11 @@ pub(super) struct Look {
 
 /// What is known of files already read, so that a send only asks for their times.
 /// By path, and what it was read as.
-#[derive(Default)]
-pub(crate) struct Known(Mutex<HashMap<(PathBuf, Kind), OneRead>>);
+#[derive(Default, Clone)]
+pub(crate) struct Known {
+    files: Arc<Mutex<HashMap<(PathBuf, Kind), OneRead>>>,
+    late: in_time::Late,
+}
 
 #[derive(Clone)]
 struct OneRead {
@@ -116,6 +132,16 @@ struct OneRead {
     print: String,
     /// What it says, for [`named`]. Empty for a script.
     words: Vec<String>,
+    /// So much of it is shown, in bytes. Err: why nothing can be.
+    shown: Result<u64, String>,
+    /// That was too much, so the words were not kept.
+    is_cut: bool,
+}
+
+impl OneRead {
+    fn fits(&self, left: u64) -> bool {
+        self.shown.as_ref().is_ok_and(|size| *size <= left)
+    }
 }
 
 /// Changes whenever the file does: nobody but root can set `changed` back.
@@ -158,6 +184,24 @@ impl Look {
         }
     }
 
+    /// The same of the folder, or of what is left of it.
+    fn cannot_go_on(&mut self, name: &str, print: &str, why: String) {
+        self.prints.insert(name.into(), print.into());
+        self.settings.push(Found {
+            kind: Kind::Settings,
+            content: Err(why),
+            name: name.into(),
+        });
+    }
+
+    fn late() -> Self {
+        let mut look = Self::default();
+        let why = "could not be looked at within {} seconds. What is there can run commands too, and as long as \
+                   that takes so long a change there does not ask again";
+        look.cannot_go_on(FOLDER, LATE, why.replace("{}", &WAIT.as_secs().to_string()));
+        look
+    }
+
     /// Stands for what a card shows whole.
     pub fn shown(&self) -> String {
         let shown = self.prints.iter().filter(|(name, _)| !self.names(name));
@@ -178,39 +222,71 @@ impl Look {
 /// All that counts in `folder` now, without what the files hold. Reads only what changed since the last
 /// look.
 pub(super) fn now(known: &Known, folder: &Path, driver: Driver) -> Look {
-    look_with(folder, driver, |path, meta, kind| {
-        known.read(path, meta, kind)
+    known.look_in_time(folder, move |known, stop, folder| {
+        now_with(known, &Steps::new(stop), folder, driver)
     })
 }
 
-/// Of those, the files alone that the CLI reads by itself and does not write: not what they name.
-pub(super) fn settings_prints(known: &Known, folder: &Path, driver: Driver) -> Prints {
-    let mut look = now(known, folder, driver);
-    let settings =
-        (look.settings.into_iter()).filter(|f| !matches!(f.kind, Kind::Tasks | Kind::Script));
-    let settings: HashSet<_> = settings.map(|f| f.name).collect();
-    look.prints.retain(|name, _| settings.contains(name));
-    look.prints
+fn now_with(known: &Known, steps: &Steps, folder: &Path, driver: Driver) -> Look {
+    look_with(folder, driver, steps, |path, meta, kind, left| {
+        let (got, _) = known.read(path, meta, kind, left, false);
+        (got, vec![])
+    })
 }
 
-/// The same with what these files hold, read now.
-pub(super) fn look(folder: &Path, driver: Driver) -> Look {
-    look_with(folder, driver, read)
+/// The same with what these files hold. That is read now; of what is not shown the print can be known.
+pub(super) fn look(known: &Known, folder: &Path, driver: Driver) -> Look {
+    known.look_in_time(folder, move |known, stop, folder| {
+        look_now(known, &Steps::new(stop), folder, driver)
+    })
 }
 
-/// A file as it was read: what is known of it, and its content if that is to be shown.
-type Got = (OneRead, Option<Result<Vec<u8>, String>>);
+fn look_now(known: &Known, steps: &Steps, folder: &Path, driver: Driver) -> Look {
+    look_with(folder, driver, steps, |path, meta, kind, left| {
+        known.read(path, meta, kind, left, true)
+    })
+}
 
-fn look_with(folder: &Path, driver: Driver, read: impl Fn(&Path, &Metadata, Kind) -> Got) -> Look {
+/// These are of a look that did not end in time: nothing of the folder is known.
+pub(super) fn are_late(prints: &Prints) -> bool {
+    prints.get(FOLDER).is_some_and(|print| print == LATE)
+}
+
+impl Look {
+    /// The files alone that the CLI reads by itself and does not write: not what they name.
+    pub fn settings_prints(mut self) -> Prints {
+        let settings =
+            (self.settings.into_iter()).filter(|f| !matches!(f.kind, Kind::Tasks | Kind::Script));
+        let settings: HashSet<_> = settings.map(|f| f.name).collect();
+        self.prints.retain(|name, _| settings.contains(name));
+        self.prints
+    }
+}
+
+/// A file as it was read: what is known of it, and what is shown of it.
+type Got = (OneRead, Vec<u8>);
+
+/// `read` also gets how much text may still be shown. Everything goes in one order, so that a look which
+/// ends early ends at the same place the next time.
+fn look_with(
+    folder: &Path,
+    driver: Driver,
+    steps: &Steps,
+    read: impl Fn(&Path, &Metadata, Kind, u64) -> Got,
+) -> Look {
     // As the CLI sees it: a process knows the real path of the folder it is in.
     let folder = &folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
     let mut look = Look::default();
-    let roots = roots(folder);
+    let mut left = MAX_TOGETHER;
+    let roots = roots(steps, folder);
     let (files, shelf) = match driver {
-        Driver::Antigravity => (vec![], pages::own_shelf(folder, &roots)),
-        _ => (settings_files(folder, &roots), pages::shelf(folder, &roots)),
+        Driver::Antigravity => (vec![], pages::own_shelf(steps, folder, &roots)),
+        _ => (
+            settings_files(steps, folder, &roots),
+            pages::shelf(steps, folder, &roots),
+        ),
     };
-    let mut scripts: HashSet<_> = shelf.brought.into_iter().collect();
+    let mut scripts: BTreeSet<_> = shelf.brought.into_iter().collect();
     let real = |p: &Place| match &p.way {
         Way::To(real, _) => Some(real.clone()),
         _ => None,
@@ -237,22 +313,39 @@ fn look_with(folder: &Path, driver: Driver, read: impl Fn(&Path, &Metadata, Kind
             }
             Way::To(real, meta) => (real, meta),
         };
-        let (got, content) = read(&real, &meta, kind);
+        if steps.is_stopped() {
+            return look;
+        }
+        let (got, content) = read(&real, &meta, kind, left);
         if got.print.is_empty() {
             continue;
         }
+        let mut words = got.words;
+        let content = match got.shown {
+            Ok(size) if size > left => {
+                words.clear(); // not known either to one who knew that it is too much
+                Err(format!(
+                    "is not shown: together the files here hold more than {} KB. It can run commands too, \
+                     and what it names is not looked at",
+                    MAX_TOGETHER / 1024
+                ))
+            }
+            Ok(size) => {
+                left -= size;
+                Ok(content)
+            }
+            Err(why) => Err(why),
+        };
         let name = name(folder, &path);
         look.prints.insert(name.clone(), got.print);
         look.settings.push(Found {
             kind,
-            content: content.unwrap_or(Ok(vec![])),
+            content,
             name,
         });
         // A plugin's settings can lie in any file they name, one that only holds data too.
         let data = kind == Kind::Plugin;
-        let named: HashSet<_> = (got.words.iter())
-            .flat_map(|w| named(w, &from, data))
-            .collect();
+        let named = named(steps, &words, &from, data);
         if path.ends_with(pages::MANIFEST) {
             // The CLI reads hooks and servers from these.
             let json = (named.iter().flatten()).filter(|p| p.extension() == Some("json".as_ref()));
@@ -260,7 +353,7 @@ fn look_with(folder: &Path, driver: Driver, read: impl Fn(&Path, &Metadata, Kind
                 json.filter(|p| of_plugins.insert(p.to_path_buf()))
                     .map(|p| Place {
                         path: p.clone(),
-                        way: way::way(folder, p),
+                        way: way::way(steps, folder, p),
                         kind: Kind::Plugin,
                         from: from.clone(),
                     }),
@@ -278,8 +371,11 @@ fn look_with(folder: &Path, driver: Driver, read: impl Fn(&Path, &Metadata, Kind
         });
     }
     for script in scripts {
+        if steps.is_stopped() {
+            return look;
+        }
         let way = match script {
-            Ok(path) => way::way(folder, &path),
+            Ok(path) => way(steps, folder, &path),
             Err(unsure) => Way::Unsure(unsure),
         };
         match way {
@@ -290,13 +386,18 @@ fn look_with(folder: &Path, driver: Driver, read: impl Fn(&Path, &Metadata, Kind
                 if look.prints.contains_key(&name) {
                     continue; // a settings file itself
                 }
-                let (got, _) = read(&path, &meta, Kind::Script);
+                let (got, _) = read(&path, &meta, Kind::Script, 0);
                 look.prints.insert(name.clone(), got.print);
                 look.named.push(name);
             }
         }
     }
     look.named.sort();
+    if steps.are_over() {
+        let why = "is not looked at: it names or holds more than Clerse follows. What is there can run \
+                   commands too, and a change there does not ask again";
+        look.cannot_go_on(REST, TOO_FAR, why.into());
+    }
     look
 }
 
@@ -322,10 +423,10 @@ fn text(path: &Path) -> String {
 /// - `.claude/scheduled_tasks.json`: not documented, so in the same places;
 /// - `.mcp.json`: in every folder above too. Seen for a repository's root; nothing says where it
 ///   stops, so all of them count.
-fn settings_files(folder: &Path, roots: &Roots) -> Vec<Place> {
+fn settings_files(steps: &Steps, folder: &Path, roots: &Roots) -> Vec<Place> {
     let at = |base: &Path, file: &str| Place {
         path: base.join(file),
-        way: way(base, file.as_ref()),
+        way: way(steps, base, file.as_ref()),
         kind: match file {
             SERVERS => Kind::Servers,
             TASKS => Kind::Tasks,
@@ -369,14 +470,14 @@ impl Roots {
 }
 
 /// Read from the files: `git` itself would run what a repository's config says.
-fn roots(folder: &Path) -> Roots {
+fn roots(steps: &Steps, folder: &Path) -> Roots {
     let mut roots = Roots::default();
     for up in folder.ancestors() {
-        let main = match way(up, ".git".as_ref()) {
+        let main = match way(steps, up, ".git".as_ref()) {
             Way::Nothing => continue,
             Way::Unsure(unsure) => Err(unsure),
             Way::To(_, meta) if meta.is_dir() => Ok(None),
-            Way::To(git, _) => main_root(up, &git).map_err(|unsure| Unsure {
+            Way::To(git, _) => main_root(steps, up, &git).map_err(|unsure| Unsure {
                 at: up.join(".git"),
                 why: format!("names {}, which {}", text(&unsure.at), unsure.why),
                 print: sha256(&format!("{} {}", text(&unsure.at), unsure.print)),
@@ -398,7 +499,7 @@ fn roots(folder: &Path) -> Roots {
 }
 
 /// The root of the main checkout, from the file `git` that a worktree has at its `root`.
-fn main_root(root: &Path, git: &Path) -> Result<Option<PathBuf>, Unsure> {
+fn main_root(steps: &Steps, root: &Path, git: &Path) -> Result<Option<PathBuf>, Unsure> {
     let to = |way: Way| match way {
         Way::Nothing => Ok(None),
         Way::Unsure(unsure) => Err(unsure),
@@ -411,16 +512,16 @@ fn main_root(root: &Path, git: &Path) -> Result<Option<PathBuf>, Unsure> {
         return Ok(None);
     };
     let path = |line: &[u8]| PathBuf::from(OsStr::from_bytes(line.trim_ascii()));
-    let Some(own) = to(way(root, &path(own)))? else {
+    let Some(own) = to(way(steps, root, &path(own)))? else {
         return Ok(None);
     };
-    let Some(file) = to(way(&own, "commondir".as_ref()))? else {
+    let Some(file) = to(way(steps, &own, "commondir".as_ref()))? else {
         return Ok(None); // a submodule
     };
     let Some(common) = line(&file)? else {
         return Ok(None);
     };
-    let common = to(way(&own, &path(&common)))?;
+    let common = to(way(steps, &own, &path(&common)))?;
     Ok(common.and_then(|common| Some(common.parent()?.to_owned())))
 }
 
@@ -449,17 +550,43 @@ fn open(path: &Path) -> std::io::Result<File> {
 }
 
 impl Known {
-    /// [`read`], or what is known of the file when it has not changed since.
-    fn read(&self, path: &Path, meta: &Metadata, kind: Kind) -> Got {
+    /// As if the drive that `folder` is on did not answer until the result is dropped.
+    #[cfg(test)]
+    pub fn hang(&self, folder: &Path) -> std::sync::mpsc::Sender<()> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let late = (self.late).run(folder, Duration::ZERO, move |_| rx.recv().is_ok());
+        assert_eq!(late, None);
+        tx
+    }
+
+    /// `look` with a limited time, and off the threads that serve the clients: it can meet a drive that
+    /// does not answer. What it learned of the files until then is kept.
+    fn look_in_time(
+        &self,
+        folder: &Path,
+        look: impl FnOnce(&Known, Arc<AtomicBool>, &Path) -> Look + Send + 'static,
+    ) -> Look {
+        let (known, at) = (self.clone(), folder.to_owned());
+        let found = (self.late).run(folder, WAIT, move |stop| look(&known, stop, &at));
+        found.unwrap_or_else(Look::late)
+    }
+
+    /// [`read`], or what is known of the file when it has not changed since. `left`: so much text may
+    /// still be shown. `with_text`: that text is wanted.
+    fn read(&self, path: &Path, meta: &Metadata, kind: Kind, left: u64, with_text: bool) -> Got {
         let key = (path.to_owned(), kind);
         let now = SystemTime::now();
-        let all = || self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let all = || self.files.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(known) = all().get(&key)
             && known.stamp == Stamp::of(meta)
+            && !(known.fits(left) && (known.is_cut || with_text))
         {
-            return (known.clone(), None);
+            return (known.clone(), vec![]);
         }
-        let (got, content) = read(path, meta, kind);
+        let (mut got, content) = read(path, meta, kind);
+        if got.shown.is_ok() && !got.fits(left) {
+            (got.words, got.is_cut) = (vec![], true);
+        }
         if got.stamp.is_settled(now) {
             all().insert(key, got.clone());
         } else {
@@ -481,8 +608,10 @@ fn read(path: &Path, meta: &Metadata, kind: Kind) -> Got {
             stamp,
             print,
             words,
+            shown: Err(why),
+            is_cut: false,
         };
-        (read, Some(Err(why)))
+        (read, vec![])
     };
     let nothing = Stamp {
         place: (0, 0),
@@ -567,18 +696,18 @@ fn read(path: &Path, meta: &Metadata, kind: Kind) -> Got {
     if kind == Kind::Words {
         (print, words) = ("words".into(), vec![]);
     }
-    let content = match kind {
-        Kind::Script => None,
-        Kind::Own | Kind::Free if whole && content.contains(&0) => {
-            Some(Err("is not a text".into()))
-        }
-        _ if whole => Some(Ok(content)),
-        _ => Some(Err(format!("is larger than {} KB", MAX_SHOWN / 1024))),
+    let shown = match kind {
+        Kind::Script => Ok(0),
+        Kind::Own | Kind::Free if whole && content.contains(&0) => Err("is not a text".into()),
+        _ if whole => Ok(content.len() as u64),
+        _ => Err(format!("is larger than {} KB", MAX_SHOWN / 1024)),
     };
     let read = OneRead {
         stamp,
         print,
         words,
+        shown,
+        is_cut: false,
     };
     (read, content)
 }
@@ -667,25 +796,41 @@ fn pieces(raw: &str) -> Vec<String> {
     all.iter().map(|p| String::from_utf16_lossy(p)).collect()
 }
 
-/// The files that `text`, a command line or a part of one, names: by a path that is there, seen
+/// The files that `texts`, command lines or parts of them, name: by a path that is there, seen
 /// `from` one of these folders. Too many rather than too few: an argument counts like the command.
 /// Left out: [`DATA`] unless `data`, and what the command writes (`>> hooks/last`).
 /// Not found: what a script calls itself, a program found by PATH, a path put together when it runs.
-fn named(text: &str, from: &[PathBuf], data: bool) -> Vec<Named> {
-    let mut words = vec![text.to_owned()];
-    split(text, MAX_NESTED, &mut words);
+fn named(steps: &Steps, texts: &[String], from: &[PathBuf], data: bool) -> BTreeSet<Named> {
     let home = home();
-    let mut files = vec![];
-    for word in &words {
-        for path in paths(word) {
+    // Each path and each folder once: one path can cost thousands of steps.
+    let mut bases: Vec<&PathBuf> = vec![];
+    for base in from {
+        if !bases.contains(&base) {
+            bases.push(base);
+        }
+    }
+    let (mut files, mut tried) = (BTreeSet::new(), HashSet::new());
+    for text in texts {
+        let mut words = vec![text.to_owned()];
+        split(text, MAX_NESTED, &mut words);
+        for path in words.iter().flat_map(|word| paths(word)) {
+            if steps.are_over() {
+                return files;
+            }
             let path = match (path.strip_prefix("~/"), &home) {
                 (Some(rest), Some(home)) => home.join(rest),
                 _ => PathBuf::from(path),
             };
-            if path.components().any(|c| matches!(c, Component::Normal(_))) {
-                let ways = from.iter().map(|base| way(base, &path));
-                files.extend(ways.filter_map(|way| script(&path, way, data)));
+            let is_one = path.components().any(|c| matches!(c, Component::Normal(_)));
+            if !is_one || !tried.insert(path.clone()) {
+                continue;
             }
+            // From wherever: an absolute path is the same.
+            let bases = bases
+                .iter()
+                .take(if path.is_absolute() { 1 } else { bases.len() });
+            let ways = bases.map(|base| way(steps, base, &path));
+            files.extend(ways.filter_map(|way| script(&path, way, data)));
         }
     }
     files
@@ -819,12 +964,20 @@ mod tests {
 
     /// Without those that nobody can follow.
     fn named(text: &str, from: &[PathBuf], data: bool) -> Vec<PathBuf> {
-        let all = super::named(text, from, data).into_iter();
+        let all = super::named(&steps(), &[text.to_owned()], from, data).into_iter();
         all.flatten().collect()
     }
 
+    fn steps() -> Steps {
+        Steps::new(Arc::default())
+    }
+
+    fn look(folder: &Path, driver: Driver) -> Look {
+        look_now(&Known::default(), &steps(), folder, driver)
+    }
+
     fn prints(known: &Known, folder: &Path, driver: Driver) -> Prints {
-        now(known, folder, driver).prints
+        now_with(known, &steps(), folder, driver).prints
     }
 
     fn write(at: &Path, name: &str, content: &str) {
@@ -1005,7 +1158,7 @@ mod tests {
         let first = got.print.clone();
         got.print = "from memory".into();
         let key = (d.join(SETTINGS), Kind::Settings);
-        known.0.lock().unwrap().insert(key.clone(), got);
+        known.files.lock().unwrap().insert(key.clone(), got);
         assert_eq!(
             prints(&known, &d, Driver::Claude)[SETTINGS],
             "from memory",
@@ -1017,7 +1170,7 @@ mod tests {
         set_old();
         let now = prints(&known, &d, Driver::Claude)[SETTINGS].clone();
         assert!(now != "from memory" && now != first);
-        let kept = known.0.lock().unwrap().contains_key(&key);
+        let kept = known.files.lock().unwrap().contains_key(&key);
         assert!(
             !kept,
             "it changed a moment ago: it can again, in the same tick"
@@ -1391,10 +1544,7 @@ mod tests {
         ];
         assert_eq!(names(&d, &look.prints), want);
         assert!(look.settings.iter().all(|f| f.content.is_ok()));
-        let other = names(
-            &d,
-            &super::look(&d.join("elsewhere"), Driver::Claude).prints,
-        );
+        let other = names(&d, &self::look(&d.join("elsewhere"), Driver::Claude).prints);
         assert_eq!(other, [""; 0], "a missing file behind a good link is none");
     }
 
@@ -1412,10 +1562,7 @@ mod tests {
         let all: Vec<_> = look.prints.keys().map(String::as_str).collect();
         assert!(want.iter().all(|w| all.contains(w)), "{all:?}");
         assert!(look.named.is_empty(), "their content is not known");
-        assert_eq!(
-            settings_prints(&Known::default(), &d, Driver::Claude).len(),
-            1
-        );
+        assert_eq!(self::look(&d, Driver::Claude).settings_prints().len(), 1);
         let why = |name: &str| look.settings.iter().find(|f| f.name == name);
         let why = |name| why(name).unwrap().content.clone().unwrap_err();
         let elsewhere = "it leads elsewhere for each program";
@@ -1808,7 +1955,7 @@ mod tests {
         assert_eq!(w.content.as_deref(), Ok(script.as_bytes()));
         write(&d, want[2], "export const meta = {name: 'w'} // more");
         assert_ne!(
-            super::look(&d, Driver::Claude).prints[want[2]],
+            self::look(&d, Driver::Claude).prints[want[2]],
             look.prints[want[2]]
         );
     }
@@ -1926,6 +2073,125 @@ mod tests {
         }
     }
 
+    /// `l` leads through 20 links to `run.sh`, each with as long a way as a link can hold; a server names
+    /// it with these `words`. Not 40, the most there can be: when somebody renames a file meanwhile, the
+    /// kernel begins anew and goes on counting, so that it refuses them now and then.
+    fn long_way(d: &Path, words: &[String]) {
+        let at = |i: usize| match i {
+            0 => "l".to_owned(),
+            20 => "run.sh".to_owned(),
+            _ => format!("l{i}"),
+        };
+        std::fs::create_dir_all(d.join("d")).unwrap();
+        for i in 0..20 {
+            let to = "d/../".repeat(817) + &at(i + 1);
+            std::os::unix::fs::symlink(to, d.join(at(i))).unwrap();
+        }
+        write(d, "run.sh", "x");
+        assert!(d.join("l").is_file(), "the kernel follows it");
+        let server = serde_json::json!({"command": "sh", "args": words});
+        let servers = serde_json::json!({"mcpServers": {"a": server}});
+        write(d, SERVERS, &servers.to_string());
+    }
+
+    #[test]
+    fn a_long_way_is_gone_once() {
+        let (_dir, d) = dir();
+        let often = vec!["l ".repeat(1000).trim_end().to_owned(); 50];
+        long_way(&d, &often);
+        let steps = steps();
+        let look = look_now(&Known::default(), &steps, &d, Driver::Claude);
+        assert_eq!(names(&d, &look.prints), [SERVERS, "run.sh"]);
+        // Once is 33,000.
+        assert!(steps.taken() < 50_000, "{}", steps.taken());
+    }
+
+    /// The card says so, and it asks. A yes counts for the next time, which ends at the same place.
+    #[test]
+    fn a_look_ends_when_there_is_too_much_to_follow() {
+        use crate::features::folder::{Answer, Stands, stands};
+        let (_dir, d) = dir();
+        // Another path each time.
+        let words: Vec<_> = (0..40).map(|i| "d/../".repeat(i) + "l").collect();
+        long_way(&d, &words);
+        write(&d, SETTINGS, r#"{"env": {"A": "b"}}"#);
+        let (known, steps) = (Known::default(), steps());
+        let start = std::time::Instant::now();
+        let look = look_now(&known, &steps, &d, Driver::Claude);
+        eprintln!("{} steps: {:?}", steps.taken(), start.elapsed());
+        let last = look.settings.last().unwrap();
+        assert_eq!(last.name, REST);
+        let said = last.content.as_ref().unwrap_err();
+        assert!(said.contains("more than Clerse follows"), "{said}");
+        assert!(look.settings.iter().any(|f| f.name == SETTINGS));
+        assert!(matches!(stands(None, || &look), Stands::Ask(_)));
+        assert_eq!(prints(&known, &d, Driver::Claude), look.prints);
+        let yes = Answer::new(clerse_protocol::FolderChoice::Yes, Some(look.prints));
+        let again = self::look(&d, Driver::Claude);
+        assert!(matches!(stands(Some(&yes), || &again), Stands::Use));
+    }
+
+    #[test]
+    fn a_look_that_nobody_waits_for_ends() {
+        let (_dir, d) = dir();
+        long_way(&d, &["l".into()]);
+        let steps = Steps::new(Arc::new(true.into()));
+        look_now(&Known::default(), &steps, &d, Driver::Claude);
+        assert!(steps.taken() < 100, "{}", steps.taken());
+    }
+
+    /// Whatever there is of it: what is kept and sent has a limit, and each file is on the card.
+    #[test]
+    fn what_is_too_much_together_is_named_and_counts() {
+        let (_dir, d) = dir();
+        let text = |c: &str| c.repeat(200 * 1024);
+        for i in 10..30 {
+            write(&d, &format!(".agents/rules/{i}.md"), &text("x"));
+        }
+        write(&d, ".agents/z.json", r#"{"a": "run.sh"}"#);
+        write(&d, "run.sh", "x");
+        let known = Known::default();
+        let seen = look(&d, Driver::Antigravity);
+        let all: usize = (seen.settings.iter())
+            .filter_map(|f| Some(f.content.as_ref().ok()?.len()))
+            .sum();
+        assert!(all <= MAX_TOGETHER as usize && all > 9 * 200 * 1024);
+        assert_eq!(
+            names(&d, &seen.prints).len(),
+            22,
+            "each file, and the script"
+        );
+        let cut = |f: &&Found| (f.content.as_ref()).is_err_and(|e| e.contains("together"));
+        assert_eq!(seen.settings.iter().filter(cut).count(), 10);
+
+        let now = now_with(&known, &steps(), &d, Driver::Antigravity);
+        assert_eq!(now.prints, seen.prints);
+        let is_empty = |f: &Found| f.content.as_ref().map_or(true, Vec::is_empty);
+        assert!(now.settings.iter().all(is_empty), "a send keeps no text");
+        write(&d, ".agents/rules/29.md", &text("y"));
+        let changed = prints(&known, &d, Driver::Antigravity);
+        assert_ne!(changed, seen.prints, "one that is not shown counts too");
+    }
+
+    /// What a file names is forgotten when it was too much; when there is room again it counts.
+    #[test]
+    fn a_file_that_was_too_much_is_read_again_when_there_is_room() {
+        let (_dir, d) = dir();
+        write(&d, SETTINGS, r#"{"statusLine": {"command": "./run.sh"}}"#);
+        write(&d, "run.sh", "x");
+        let (path, kind) = (d.join(SETTINGS), Kind::Settings);
+        let meta = std::fs::metadata(&path).unwrap();
+        let known = Known::default();
+        let (cut, _) = known.read(&path, &meta, kind, 3, false);
+        assert!(cut.is_cut && cut.words.is_empty());
+        let all = &known.files;
+        all.lock().unwrap().insert((path.clone(), kind), cut);
+        let (same, _) = known.read(&path, &meta, kind, 3, false);
+        assert!(same.is_cut, "known");
+        let now = prints(&known, &d, Driver::Claude);
+        assert_eq!(names(&d, &now), [SETTINGS, "run.sh"]);
+    }
+
     #[test]
     fn what_cannot_be_read_counts_and_blocks_nothing() {
         let (_dir, d) = dir();
@@ -1945,7 +2211,7 @@ mod tests {
         let first = look.prints[SETTINGS].clone();
         write(&d, SETTINGS, &"\t".repeat(MAX_SHOWN as usize + 1));
         assert_ne!(
-            super::look(&d, Driver::Claude).prints[SETTINGS],
+            self::look(&d, Driver::Claude).prints[SETTINGS],
             first,
             "its change is seen"
         );
@@ -2078,7 +2344,7 @@ mod tests {
                 let look = look(&d, Driver::Antigravity);
                 assert_eq!(look.named, ["tools/server.js"], "{text}");
                 std::fs::remove_file(&at).unwrap();
-                let named = super::look(&d, Driver::Antigravity).named;
+                let named = self::look(&d, Driver::Antigravity).named;
                 assert_eq!(named.is_empty(), text != format!("{{{server}}}"), "{text}");
             }
         }
