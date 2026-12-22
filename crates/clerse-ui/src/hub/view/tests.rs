@@ -673,6 +673,34 @@ fn hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it(cx: &mut TestA
     assert_eq!(hot(&wb, cx), None);
 }
 
+/// Waiting opened from its row's label, the pointer then moved onto the sheet: closed, no label
+/// is left out.
+#[gpui::test]
+fn the_label_that_opened_waiting_is_gone_when_it_closes(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    cx.simulate_keystrokes("[");
+    settle(cx, 450);
+    let row = cx.debug_bounds("menu-icon-waiting").expect("row").center();
+    cx.simulate_mouse_move(row, None, Modifiers::default());
+    bulge_out(cx);
+    let label = gpui::point(px(fit::SIDEBAR_ICONS_W + 20.), row.y);
+    cx.simulate_mouse_move(label, None, Modifiers::default());
+    cx.run_until_parked();
+    let view = wb.read_with(cx, |t, _| t.menu_view.clone().unwrap());
+    assert_eq!(
+        view.read_with(cx, |v, _| v.side_hot()),
+        Some(SideItem::Waiting)
+    );
+    cx.simulate_click(label, Modifiers::default());
+    cx.run_until_parked();
+    assert!(menu_scene(&wb, cx).overlay.is_some(), "Waiting is open");
+    cx.simulate_mouse_move(gpui::point(px(800.), px(500.)), None, Modifiers::default());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(menu_scene(&wb, cx).overlay.is_none(), "closed");
+    assert_eq!(view.read_with(cx, |v, _| v.side_hot()), None);
+}
+
 /// Hfix (menu.css 369: an open sheet covers the icon sidebar): the hover label is deferred, so
 /// it would paint and take clicks above the `?` sheet's dim. With the sheet up it is not drawn,
 /// though the keyboard's focus keeps a row open.
@@ -787,7 +815,7 @@ fn settle(cx: &mut gpui::VisualTestContext, ms: u64) {
 
 /// Let the bulge finish sliding out.
 fn bulge_out(cx: &mut gpui::VisualTestContext) {
-    settle(cx, clerse_theme::motion::BULGE_OPEN_MS);
+    settle(cx, clerse_theme::motion::BULGE_OUT.ms);
 }
 
 /// `names` as the daemon's collection list (the Inbox first).
@@ -1282,7 +1310,7 @@ fn open_row(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> (WaitOp
 fn the_bar_is_drawn_its_share_of_the_sheet_wide(cx: &mut TestAppContext) {
     let (_, cx) = open_waiting(cx);
     // The sheet grows to its width as it pops in.
-    settle(cx, clerse_theme::motion::WAIT_POP_MS);
+    settle(cx, clerse_theme::motion::WAIT_IN.ms);
     let sheet = cx.debug_bounds("wait-sheet").expect("sheet drawn");
     let win = cx.update(|w, _| w.viewport_size());
     assert_eq!(sheet.size.width, px(waiting::width(f32::from(win.width))));
@@ -1335,7 +1363,7 @@ fn the_open_row_is_as_tall_as_its_parts_capped_until_e(cx: &mut TestAppContext) 
     // Wait out the 380 ms open-in-place animation before checking the settled height.
     cx.simulate_keystrokes("j");
     std::thread::sleep(std::time::Duration::from_millis(
-        clerse_theme::motion::WAIT_OPEN_MS + 60,
+        clerse_theme::motion::WAIT_OPEN.ms + 60,
     ));
     cx.update(|w, _| w.refresh());
     let (o, w) = open_row(&wb, cx);
@@ -1363,7 +1391,7 @@ fn the_capped_codes_fade_ends_where_show_all_begins(cx: &mut TestAppContext) {
     let (_, cx) = open_waiting(cx);
     cx.simulate_keystrokes("j");
     std::thread::sleep(std::time::Duration::from_millis(
-        clerse_theme::motion::WAIT_OPEN_MS + 60,
+        clerse_theme::motion::WAIT_OPEN.ms + 60,
     ));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();

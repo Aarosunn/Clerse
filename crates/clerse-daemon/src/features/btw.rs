@@ -7,8 +7,8 @@ use crate::control::permissions;
 use crate::data::store::now_ms;
 use crate::drivers::claude::{
     AbortOnDrop, CliEvent, KillGroup, STDERR_TAIL_BYTES, TASK_LIST_ENV, aside_command, bad_request,
-    check_model, check_prompt, classify, internal, not_found, parse_line, per_turn_cost,
-    replay_text, setting_str, task_list_id,
+    check_model, check_prompt, classify, claude_bin, internal, not_found, parse_line,
+    per_turn_cost, replay_text, setting_str, spawn_error, task_list_id,
 };
 use clerse_protocol::{
     Aside, AsideId, Effort, EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus,
@@ -88,9 +88,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         },
     );
 
-    let bin = setting_str(app, "claude_bin")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| app.claude_bin.clone());
+    let bin = claude_bin(app);
     let cmd_for = |resume: Option<&str>, at: Option<&str>| {
         let mut cmd = aside_command(
             &bin,
@@ -596,7 +594,7 @@ async fn run_aside_attempt(
                 usage: None,
                 api_status: None,
                 end: EndReason::SpawnFailed,
-                error: Some(format!("failed to start {}: {e}", bin.display())),
+                error: Some(spawn_error(bin, &e)),
             });
         }
     };

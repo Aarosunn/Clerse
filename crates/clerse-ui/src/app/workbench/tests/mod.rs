@@ -33,6 +33,7 @@ mod stream;
 mod tips;
 mod versions;
 mod views;
+mod views_windows;
 mod windows;
 mod work;
 
@@ -96,8 +97,8 @@ fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
     // A menu unrolls and the drawer slides out on the wall clock, and their rows take no press
     // until they are open.
     let opening = match sel {
-        _ if sel.starts_with("popover-row") => Some(motion::base()),
-        _ if sel.starts_with("add-row") => Some(motion::dur(motion::DRAWER_IN_MS)),
+        _ if sel.starts_with("popover-row") => Some(motion::MENU_IN.dur()),
+        _ if sel.starts_with("add-row") => Some(motion::DRAWER_IN.dur()),
         _ => None,
     };
     if let Some(opening) = opening {

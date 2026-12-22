@@ -1,8 +1,9 @@
 //! The tool panel (M32; artifact `.tpanel`, `togglePanel`, `posPanel`): a click on the line of a
 //! finished group of reads or searches opens its uses as a list in the left popup, on the chat's
 //! left edge (inside the chat in full screen). A row opens that tool's output as a View, as a
-//! click on a single tool line does. A group of edits has no panel: each of its files opens as
-//! a diff View instead. Esc, the x or a second click on the same line closes the panel.
+//! click on a single tool line does. A group of edits lists its files, each with its +/- counts,
+//! and a row opens that file's diff; edits of one file alone open it at once. Esc, the x or a
+//! second click on the same line closes the panel.
 //!
 //! The model says it is the open left popup (`Model::tools_open`, one popup at a time); `ToolsPanel`
 //! keeps what the model cannot: which window and reply it lists and the row opened last. A child
@@ -22,13 +23,17 @@ use crate::app::workbench::{FlashAt, Workbench};
 use crate::canvas::scene::{Body, Item, Rect, ToolGroup, WinId};
 use crate::popups::after_close;
 
-/// A group's rows are tool uses of one reply: `index` names each in its `NodeContent::tools`.
+/// One line of the panel: a read or search, or a file with every edit the group made to it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PanelRow {
-    pub index: usize,
+    /// The tool uses it stands for, each its place in the reply's `NodeContent::tools`. A click
+    /// opens the first.
+    pub uses: Vec<usize>,
     pub kind: String,
     pub target: String,
     pub time: Option<String>,
+    /// Lines the edits added and removed in all.
+    pub counts: Option<(usize, usize)>,
     pub opens: bool,
 }
 
@@ -57,40 +62,47 @@ pub(crate) struct ToolsPopup {
 /// What a click on a finished group's line does.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum GroupOpen {
-    /// A group of edits: each file opens as a diff View, `(tool index)` of its first use.
-    Diffs(Vec<usize>),
-    /// A group of reads or searches: the panel lists these.
+    /// Edits of one file: its diff opens at once (the tool use of the first).
+    Diff(usize),
+    /// The panel lists these.
     Panel(Vec<PanelRow>),
 }
 
-/// Decide what a click on group `g` opens (M32). `None` for a group that still runs (its rows
-/// show in place) and for one use alone (it has no group).
-pub(crate) fn group_open(g: &ToolGroup) -> Option<GroupOpen> {
+/// Decide what a click on group `g` opens (M32). `counts`: the lines tool use `i` added and
+/// removed. `None` for a group that still runs (its rows show in place) and for one use alone
+/// (it has no group).
+pub(crate) fn group_open(
+    g: &ToolGroup,
+    counts: impl Fn(usize) -> (usize, usize),
+) -> Option<GroupOpen> {
     if g.state.busy() || g.rows.len() < 2 {
         return None;
     }
-    if g.rows[0].verb != "Read" && g.rows[0].verb != "Search" {
-        let mut seen = std::collections::BTreeSet::new();
-        let diffs = g
-            .rows
-            .iter()
-            .filter(|r| r.opens && seen.insert(r.target.clone()))
-            .map(|r| r.index)
-            .collect();
-        return Some(GroupOpen::Diffs(diffs));
-    }
-    Some(GroupOpen::Panel(
-        g.rows
-            .iter()
-            .map(|r| PanelRow {
-                index: r.index,
+    let edits = g.rows[0].verb != "Read" && g.rows[0].verb != "Search";
+    let mut rows: Vec<PanelRow> = vec![];
+    for r in &g.rows {
+        let lines = edits.then(|| counts(r.index));
+        let same = rows.iter_mut().find(|p| edits && p.target == r.target);
+        match (same, lines) {
+            (Some(p), Some((add, del))) => {
+                p.uses.push(r.index);
+                let (a, d) = p.counts.unwrap_or_default();
+                p.counts = Some((a + add, d + del));
+            }
+            _ => rows.push(PanelRow {
+                uses: vec![r.index],
                 kind: r.verb.clone(),
                 target: r.target.clone(),
-                time: r.time.clone(),
+                time: r.time.clone().filter(|_| !edits),
+                counts: lines,
                 opens: r.opens,
-            })
-            .collect(),
-    ))
+            }),
+        }
+    }
+    Some(match &rows[..] {
+        [one] => GroupOpen::Diff(one.uses[0]),
+        _ => GroupOpen::Panel(rows),
+    })
 }
 
 impl Workbench {
@@ -123,21 +135,19 @@ impl Workbench {
         node: NodeId,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(open) = self
-            .group_at(win, item, first)
-            .as_ref()
-            .and_then(group_open)
+        let tools = (self.live_ref())
+            .and_then(|l| Some(&l.model.nodes[l.model.index_of(node)?].content.tools));
+        let counts =
+            |i: usize| (tools.and_then(|t| t.get(i))).map_or((0, 0), crate::derive::line_counts);
+        let Some(open) =
+            (self.group_at(win, item, first).as_ref()).and_then(|g| group_open(g, counts))
         else {
             return false;
         };
         match open {
-            GroupOpen::Diffs(tools) => {
-                for t in tools {
-                    self.open_tool(node, t, cx);
-                }
-            }
+            GroupOpen::Diff(t) => self.open_tool(node, t, cx),
             GroupOpen::Panel(rows) => {
-                let first = rows[0].index;
+                let first = rows[0].uses[0];
                 let same = self
                     .tools
                     .panel
@@ -160,7 +170,7 @@ impl Workbench {
         rows: Vec<PanelRow>,
         cx: &mut Context<Self>,
     ) {
-        let first = rows[0].index;
+        let first = rows[0].uses[0];
         self.tools.serial += 1;
         self.tools.leaving = None;
         self.tools.panel = Some(ToolsPanel {
@@ -209,7 +219,7 @@ impl Workbench {
         let Some(row) = p.rows.get(i) else {
             return;
         };
-        let (node, index, opens) = (p.node, row.index, row.opens);
+        let (node, index, opens) = (p.node, row.uses[0], row.opens);
         p.sel = Some(i);
         if opens {
             self.open_tool(node, index, cx);
@@ -262,10 +272,11 @@ impl Workbench {
         };
         let rows = (p.rows.iter())
             .map(|r| ui::ToolsRow {
-                open: open(r.index),
+                open: r.uses.iter().any(|&t| open(t)),
                 kind: r.kind.clone().into(),
                 target: r.target.clone().into(),
                 time: r.time.clone().map(Into::into),
+                counts: r.counts,
             })
             .collect();
         let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());

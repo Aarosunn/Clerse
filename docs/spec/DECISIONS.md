@@ -205,3 +205,13 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **To build:** `PermissionMode` loses `ask` and `plan`; `chat/mode.rs`, the pill, `/plan` (`chat/slash.rs`), `ctrl-l`, the daemon's mode handling, the artifact's `/plan` command and its Plan wording, then PROTOCOL.md and the tests. Old stored `ask` or `plan` values read as Auto.
 - **Bring Plan back only when** the approval step works in `-p`, or the CLI can switch mode inside a running process. Neither is checked.
 
+
+## ADR 0028: A section is two split trees with own widths; many Views windows, stacks, no fold
+
+2026-12-21, v0.2.0 run (row F3). Amends ADR 0018. Follows the owner's decisions of 2026-12-21 in the artifact (`docs/artifact/versions/ux/`).
+
+- **Two trees.** `col` is the left column, with the chat always its top tile and other tiles only below it; `tree` holds everything right of it. Nothing goes above or left of the chat, so `flipped` is gone.
+- **Own widths.** Each tile's own width is stored in `widths`, apart from the trees. What is drawn is computed from those and the section's width by one rule (`canvas::section::fit`): opening something never widens a section that has room, tiles right of the chat give before the chat does, and the section grows only by what the minimums lack. A tile that leaves and returns finds every width as it was. The artifact keeps the width on the tile itself; a table keeps it while the tile is away too.
+- **Views windows** are a list (`windows`), each with its cards, name and minimised flag; `stacks` groups several in one place, and only the shown one is a tile.
+- **No fold.** A section does not fold, and a Views window minimises instead. `folded`, `views_folded` and the other `views_*` fields are gone; data from v0.1.0 is not migrated.
+- **The client settles.** The daemon checks only that a layout is well formed (the chat on top of `col`, no tile twice, limits); ids it does not know are accepted, and the client drops what is not open. A change of what is open is stored without an undo step.

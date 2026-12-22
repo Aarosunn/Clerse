@@ -1,0 +1,169 @@
+//! The workbench's two loops: the daemon connection (connect, pump messages into the model,
+//! reconnect) and the once-a-second ticker.
+
+use std::time::Duration;
+
+use clerse_protocol::{Event, ServerMsg, socket_path};
+use futures::StreamExt;
+use gpui::{Context, Task, Window};
+
+use super::live::unix_ms;
+use crate::app::client::{self, Incoming};
+use crate::app::workbench::Workbench;
+
+/// Deltas applied in one go at most (a long backlog still lets frames through).
+const MAX_BATCH: usize = 256;
+
+/// A streamed piece of text: many arrive per frame, and nothing reads the scene between two.
+fn is_delta(m: &Incoming) -> bool {
+    matches!(m, Incoming::Msg(m) if matches!(&**m, ServerMsg::Event(ev)
+        if matches!(**ev, Event::AssistantDelta { .. } | Event::AsideDelta { .. })))
+}
+
+/// Connects (spawning the daemon on first try), pumps messages into the model, and reconnects
+/// every second after the daemon goes away. On reconnect the model reloads the tree.
+pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
+    cx.spawn_in(window, async move |this, cx| {
+        let socket = socket_path();
+        let mut first = true;
+        loop {
+            let path = socket.clone();
+            let spawn_ok = first;
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    if spawn_ok {
+                        client::connect_or_spawn(&path)
+                    } else {
+                        client::connect(&path).map_err(|e| {
+                            format!("can't reach clerse-daemon at {}: {e}", path.display())
+                        })
+                    }
+                })
+                .await;
+            first = false;
+            match result {
+                Ok((conn, mut rx)) => {
+                    let ok = this.update_in(cx, |v, window, cx| {
+                        v.with_live(window, cx, |l| {
+                            l.conn = Some(conn);
+                            let calls = l.model.on_connected();
+                            l.send_all(calls);
+                        });
+                    });
+                    if ok.is_err() {
+                        return; // window closed
+                    }
+                    // A message taken while gathering deltas, applied on its own next.
+                    let mut held: Option<Incoming> = None;
+                    loop {
+                        let msg = match held.take() {
+                            Some(m) => m,
+                            None => match rx.next().await {
+                                Some(m) => m,
+                                None => break,
+                            },
+                        };
+                        // Deltas that have already arrived are applied at once: one derive and
+                        // one notify for a burst, not one per delta. Any other message is applied
+                        // alone, after a derive of everything before it (as it always was).
+                        let mut batch = vec![msg];
+                        while is_delta(&batch[0]) && batch.len() < MAX_BATCH {
+                            match rx.try_recv() {
+                                Ok(m) if is_delta(&m) => batch.push(m),
+                                Ok(m) => {
+                                    held = Some(m);
+                                    break;
+                                }
+                                _ => break,
+                            }
+                        }
+                        let ok = this.update_in(cx, |v, window, cx| {
+                            let t = std::time::Instant::now();
+                            v.with_live(window, cx, |l| {
+                                for msg in batch {
+                                    l.on_incoming(msg);
+                                }
+                            });
+                            if let Some(s) = v.live_mut().and_then(|l| l.stats.as_mut()) {
+                                s.handled(t);
+                            }
+                        });
+                        if ok.is_err() {
+                            return;
+                        }
+                    }
+                }
+                Err(e) => {
+                    let ok = this.update_in(cx, |v, window, cx| {
+                        v.with_live(window, cx, |l| {
+                            if l.model.status != e {
+                                l.model.set_error(e.clone());
+                            }
+                        });
+                    });
+                    if ok.is_err() {
+                        return;
+                    }
+                }
+            }
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+        }
+    })
+}
+
+/// Marks the scene dirty once a second while a request is pending (its countdown ticks) or a
+/// turn is running (its seconds tick on the tab); also flushes the frame stats once the turn
+/// has gone quiet.
+pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
+    cx.spawn_in(window, async move |this, cx| {
+        // When this tick last asked for a redraw (`Model::ticks`: the Hub's minute texts).
+        let mut drawn = unix_ms();
+        loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let ok = this.update(cx, |v, cx| {
+                if let Some(l) = v.live_mut() {
+                    if let Some(s) = &mut l.stats {
+                        s.maybe_write();
+                    }
+                    // Hub inbox answers whose undo window ended (hub::live::Held).
+                    let due =
+                        crate::hub::live::due(&mut l.model.menu, &l.model.permissions, unix_ms());
+                    if !due.is_empty() {
+                        l.send_all(due);
+                    }
+                    let now = unix_ms();
+                    if l.model.ticks(now, drawn) {
+                        drawn = now;
+                        l.dirty = true;
+                        cx.notify();
+                    }
+                }
+            });
+            if ok.is_err() {
+                return;
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_streamed_text_is_gathered_into_one_batch() {
+        let ev = |e: Event| Incoming::Msg(Box::new(ServerMsg::Event(Box::new(e))));
+        let delta = ev(Event::AssistantDelta {
+            node_id: 2,
+            text: "a".into(),
+        });
+        let aside = ev(Event::AsideDelta {
+            aside_id: 1,
+            text: "b".into(),
+        });
+        assert!(is_delta(&delta) && is_delta(&aside));
+        assert!(!is_delta(&ev(Event::NodeDeleted { node_id: 2 })));
+        assert!(!is_delta(&Incoming::Closed("gone".into())));
+    }
+}

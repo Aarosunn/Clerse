@@ -1,4 +1,5 @@
-//! The tool panel and the diffs a group of edits opens (M32), and where the panel stands.
+//! The left popups: the tool panel and what its rows open (M32), where it stands, and the view
+//! that makes room for a popup and goes back.
 use super::*;
 
 /// Reply 2 ran `tools` (name, input), all finished.
@@ -64,31 +65,55 @@ fn edits() -> Vec<(&'static str, serde_json::Value)> {
     ]
 }
 
-/// A group of edits has no panel: each of its files opens as its own diff View.
+/// The tool uses the sent calls open as Views.
+fn opened(calls: &[Call]) -> Vec<Option<&str>> {
+    fn tool(c: &Call) -> Option<&str> {
+        match c {
+            Call::ViewCreate { item, .. } => item.tool_use_id.as_deref(),
+            _ => None,
+        }
+    }
+    calls.iter().map(tool).collect()
+}
+
+/// `f823207d`: "Edited 2 files" lists its files, each with the counts of all its edits, and a row
+/// opens that file's diff.
 #[gpui::test]
-fn a_group_of_edits_opens_one_diff_per_file(cx: &mut TestAppContext) {
+fn a_group_of_edits_lists_its_files_and_a_row_opens_its_diff(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     ran(&wb, cx, &edits());
     sent(&wb, cx);
     let line = group_line(&wb, cx);
     click_on(cx, line);
-    let calls = sent(&wb, cx);
-    let opened: Vec<Option<&str>> = calls
-        .iter()
-        .map(|c| match c {
-            Call::ViewCreate { item, .. } => item.tool_use_id.as_deref(),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        opened,
-        [Some("t0"), Some("t1")],
-        "a.rs once, b.rs once: {calls:?}"
-    );
-    assert!(
-        wb.read_with(cx, |t, _| t.tools.panel.is_none()),
-        "no panel for edits"
-    );
+    assert_eq!(sent(&wb, cx), vec![], "nothing opens by itself");
+    let rows = wb.read_with(cx, |t, _| {
+        let rows = &t.tools.panel.as_ref().expect("the panel").rows;
+        let row = |r: &crate::popups::PanelRow| (r.target.clone(), r.counts);
+        rows.iter().map(row).collect::<Vec<_>>()
+    });
+    let both = [("a.rs".into(), Some((2, 2))), ("b.rs".into(), Some((1, 1)))];
+    assert_eq!(rows, both, "one row per file, its two edits added up");
+    click_on(cx, "tools-row-1");
+    assert_eq!(opened(&sent(&wb, cx)), [Some("t1")], "b.rs alone");
+    // The x takes a press on its lower half too, where it hangs over the list.
+    let x = cx.debug_bounds("tools-close").expect("the x");
+    click(cx, point(x.center().x, x.bottom() - px(1.)));
+    assert!(wb.read_with(cx, |t, _| t.tools.panel.is_none()), "closed");
+}
+
+/// Edits of one file have nothing to choose from: the line opens the diff at once.
+#[gpui::test]
+fn edits_of_one_file_open_its_diff_at_once(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let [a, _, again] = &edits()[..] else {
+        unreachable!()
+    };
+    ran(&wb, cx, &[a.clone(), again.clone()]);
+    sent(&wb, cx);
+    let line = group_line(&wb, cx);
+    click_on(cx, line);
+    assert_eq!(opened(&sent(&wb, cx)), [Some("t0")]);
+    assert!(wb.read_with(cx, |t, _| t.tools.panel.is_none()));
 }
 
 /// M32: the panel stands on the chat's left edge, and inside the chat while it is in full screen.
@@ -123,4 +148,48 @@ fn the_tool_panel_stands_beside_the_chat_and_inside_it_in_full_screen(cx: &mut T
             && panel.origin.x + panel.size.width <= chat.origin.x + chat.size.width,
         "inside: {panel:?} in {chat:?}"
     );
+}
+
+/// Chat 1 stands so far left that a left popup slides the view: the camera before it.
+fn cut_off(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Camera {
+    let r = rect_of(wb, cx, 1);
+    let rail = chrome::canvas_rect(0., 0.).x;
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.pan.x = rail + 10. - r.x * t.camera.zoom;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| t.camera)
+}
+
+/// `631eef7a`: the slide was only for the popup, so shutting it takes the view back.
+#[gpui::test]
+fn the_view_glides_back_when_the_last_left_popup_shuts(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    ran(&wb, cx, &reads());
+    let before = cut_off(&wb, cx);
+    let camera = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.camera);
+    cx.simulate_keystrokes("a");
+    let slid = camera(cx);
+    assert!(slid.pan.x > before.pan.x, "the view made room");
+    // The btw panel takes the list's place: the view stays for it.
+    wb.update_in(cx, |t, w, cx| t.toggle_btw_history(1, w, cx));
+    cx.run_until_parked();
+    assert_eq!(camera(cx), slid);
+    wb.update_in(cx, |t, w, cx| t.close_btw(w, cx));
+    cx.run_until_parked();
+    assert_eq!(camera(cx), before, "and goes back with the last one");
+}
+
+#[gpui::test]
+fn a_view_the_user_moved_meanwhile_stays(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cut_off(&wb, cx);
+    cx.simulate_keystrokes("a");
+    wb.update(cx, |t, cx| t.pan_by(0., 40., cx));
+    let moved = wb.read_with(cx, |t, _| t.camera);
+    cx.simulate_keystrokes("a");
+    assert!(!wb.read_with(cx, |t, _| t.live_ref().unwrap().model.views_open()));
+    assert_eq!(wb.read_with(cx, |t, _| t.camera), moved);
 }

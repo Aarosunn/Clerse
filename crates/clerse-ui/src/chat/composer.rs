@@ -482,7 +482,7 @@ impl Workbench {
         };
         match composer {
             Composer::Full { model, .. } => Some((win, model)),
-            Composer::Compact { .. } => None,
+            Composer::Compact { .. } | Composer::Absent => None,
         }
     }
 

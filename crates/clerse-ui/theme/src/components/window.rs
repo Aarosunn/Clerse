@@ -1,5 +1,6 @@
 //! Windows: the folder-tab window frame, its controls and scrollbar.
 
+use super::name_field::NAME_FIELD_PAD;
 use super::*;
 use crate::icons::{Icon, icon};
 use crate::shapes::{self, FadeEdge};
@@ -281,7 +282,7 @@ pub struct WindowFrame {
     on_title_dbl: Option<ClickHandler>,
     /// A branch's chip in its tab: the message it forks (tooltip text, click).
     on_from: Option<(SharedString, ClickHandler)>,
-    title_field: Option<AnyElement>,
+    title_field: Option<NameField>,
     scroll: Option<(f32, f32)>,
     floating_scroll_v: Option<FloatingScrollbar>,
     floating_scroll_h: Option<FloatingScrollbar>,
@@ -292,6 +293,10 @@ pub struct WindowFrame {
     fill: Option<u32>,
     /// In full screen: no fold control, the canvas colour behind the head row, a deep shadow.
     expanded: bool,
+    /// A View card opened from the window that is selected: a quiet brick head.
+    own: bool,
+    /// Nothing to minimise it to: no `-`.
+    fixed: bool,
     /// A loose View card: its chain and x only.
     loose: bool,
     /// A View card tiled inside a Views window: its chain and minimise (`-`) only.
@@ -334,6 +339,8 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         tile: false,
         fill: None,
         expanded: false,
+        fixed: false,
+        own: false,
         loose: false,
         tiled_view: false,
         clay: false,
@@ -392,6 +399,16 @@ impl WindowFrame {
     /// beside the tab, and it casts a deep shadow over what it covers.
     pub fn expanded(mut self, on: bool) -> Self {
         self.expanded = on;
+        self
+    }
+    /// A View card opened from the window that is selected now (UX `.tview.own`).
+    pub fn own(mut self, on: bool) -> Self {
+        self.own = on;
+        self
+    }
+    /// It cannot be minimised (the empty project's "New chat"): no `-`.
+    pub fn fixed(mut self, on: bool) -> Self {
+        self.fixed = on;
         self
     }
     /// A View's chain before the close x, lit while `linked`. It lights under the pointer and
@@ -481,28 +498,10 @@ impl WindowFrame {
         self.on_from = Some((tip.into(), Rc::new(f)));
         self
     }
-    /// Draw `field` (an inline text field) in place of the title text, `width` design px wide.
-    /// Pointer presses in it stop here, so they never start a window drag.
-    pub fn title_field(mut self, field: impl IntoElement, width: f32) -> Self {
-        let big = self.selected && !self.tile;
-        let tsize = if big { TYPE_WINDOW_TITLE } else { TYPE_LABEL };
-        self.title_field = Some(
-            text_w(tsize, TEXT, WEIGHT_SEMIBOLD)
-                .w(u(width))
-                .flex_none()
-                .h(u(if big { 28. } else { 22. }))
-                .px(u(6.))
-                .mx(u(-6.))
-                .flex()
-                .items_center()
-                .rounded(u(6.))
-                .bg(color_a(TITLE_FIELD_FILL_A))
-                .id("win-title-field")
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(|_, _, cx| cx.stop_propagation())
-                .child(field)
-                .into_any_element(),
-        );
+    /// Edit the name in the tab: `field` in place of all the tab shows, its text where the name
+    /// starts. It ends before the tab's slope (the tab's own right padding).
+    pub fn title_field(mut self, field: NameField) -> Self {
+        self.title_field = Some(field);
         self
     }
     /// A left press on the head (a window drag starts here): the row along the window's top,
@@ -662,6 +661,7 @@ impl RenderOnce for WindowFrame {
             .tile(full_tab)
             .clay(self.clay)
             .card(card)
+            .own(self.own)
             .pad_left(look.pad_left)
             .gap(match (self.viewer, big) {
                 (false, true) => 11.,
@@ -671,7 +671,12 @@ impl RenderOnce for WindowFrame {
         let tsize = if big { TYPE_WINDOW_TITLE } else { TYPE_LABEL };
         let mut label = if card {
             // A card's head is its file name alone, quiet mono.
-            mono(TYPE_MONO_SMALL, VIEW_CARD_TAB_TEXT)
+            let ink = if self.own {
+                VIEW_CARD_OWN_TEXT
+            } else {
+                VIEW_CARD_TAB_TEXT
+            };
+            mono(TYPE_MONO_SMALL, ink)
                 .font_weight(WEIGHT_MEDIUM)
                 .min_w_0()
                 .overflow_hidden()
@@ -690,8 +695,13 @@ impl RenderOnce for WindowFrame {
             // Cream on the brick tab and on the grey one (UX page `.ctab { color: var(--cream) }`).
             label = label.text_color(color(CREAM));
         }
+        let editing = self.title_field.is_some();
         let title = match (self.title_field, self.id.is_some(), &self.on_title_dbl) {
-            (Some(f), _, _) => f,
+            (Some(f), _, _) => div()
+                .ml(u(-NAME_FIELD_PAD))
+                .min_w_0()
+                .child(f)
+                .into_any_element(),
             (None, true, Some(h)) => {
                 let h = h.clone();
                 label
@@ -721,7 +731,32 @@ impl RenderOnce for WindowFrame {
         };
         let tab = if card {
             // The curve takes the right end of the tab: the name stops before it.
-            tab.pad_right(30.).child(title)
+            // Whose card it is gives way first.
+            tab.pad_right(30.)
+                .gap(5.)
+                .child(title)
+                .children(self.meta.as_ref().map(|m| {
+                    let ink = if self.own {
+                        VIEW_CARD_OWN_OWNER
+                    } else {
+                        VIEW_CARD_OWNER
+                    };
+                    let owner = text_w(TYPE_VIEW_CARD_OWNER, ink, gpui::FontWeight::NORMAL)
+                        .debug_selector(|| "card-owner".to_string())
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .map(|mut d| {
+                            d.style().flex_shrink = Some(META_SHRINK);
+                            d
+                        })
+                        .child(m.clone());
+                    let tip = format!("Opened from {m}");
+                    owner.id("card-owner").tooltip(text_tip(tip))
+                }))
+        } else if editing {
+            tab.child(title)
         } else {
             tab.children(tab_label_with(
                 big,
@@ -858,7 +893,7 @@ impl RenderOnce for WindowFrame {
                 &self.on_min,
                 &self.on_max,
                 HeadButtons {
-                    fold: !self.expanded && !self.loose,
+                    fold: !self.expanded && !self.fixed && !self.loose,
                     arrows: !self.loose && !self.tiled_view,
                     tips: fold_expand_tips(self.loose || self.tiled_view),
                 },

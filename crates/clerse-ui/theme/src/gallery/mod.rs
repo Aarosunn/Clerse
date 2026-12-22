@@ -1,7 +1,7 @@
 //! Component gallery: every component in every state, on the real frame (page 0, "canvas family")
 //! and on the menu surfaces (page 1, "menu family"). 1600 x 1000 design px, like the mockups.
 //! Sample words are the mockups' own. Open with `clerse --fixture gallery` / `gallery-menu` /
-//! `gallery-md` / `gallery-parts`.
+//! `gallery-md` / `gallery-parts` / `gallery-motion`.
 //! The gallery only arranges components; nothing here is a component of its own.
 
 use crate::Icon;
@@ -12,7 +12,7 @@ use gpui::{
 };
 
 /// The gallery view: `page` 0 is the canvas family, 1 the menu family, 2 the markdown samples,
-/// 3 the shared canvas pieces (C0).
+/// 3 the shared canvas pieces (C0), 4 every motion.
 pub struct Gallery {
     pub page: usize,
 }
@@ -164,6 +164,7 @@ fn selected_body() -> Div {
         .child(div().mx(u(-5.)).child(Composer::full(
             text(TYPE_BODY, TEXT_PLACEHOLDER).child("Reply, or press / for commands"),
             FullComposer {
+                quiet: false,
                 busy: false,
                 status: None,
                 branch: "main".into(),
@@ -520,6 +521,7 @@ fn canvas_page() -> impl IntoElement {
 }
 
 mod menu;
+mod motion;
 mod parts;
 use menu::menu_page;
 use parts::parts_page;
@@ -534,6 +536,7 @@ impl Render for Gallery {
                 0 => canvas_page().into_any_element(),
                 1 => menu_page().into_any_element(),
                 3 => parts_page().into_any_element(),
+                4 => motion::motion_page().into_any_element(),
                 _ => markdown_page().into_any_element(),
             })
     }

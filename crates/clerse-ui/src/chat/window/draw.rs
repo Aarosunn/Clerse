@@ -10,11 +10,7 @@ impl Render for ThreadWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = clerse_theme::components::now_ms();
         let folded = self.win.folded;
-        let entry = match (self.win.kind, self.win.chat) {
-            (WinKind::Thread, true) => Entry::Fade,
-            (WinKind::Thread, false) => Entry::Branch,
-            _ => Entry::Card,
-        };
+        let entry = self.look().map_or(Entry::Card, |l| l.entry);
         match self.entered {
             None => self.entered = Some((folded, entry, now)),
             Some((was, ..)) if was != folded => {
@@ -30,7 +26,11 @@ impl Render for ThreadWindow {
             1.
         };
         let staged = self.staged || self.stage.target() == STAGE_OPACITY;
-        let fade = motion::dur(if staged { motion::STAGE_FADE_MS } else { 0 });
+        let fade = if staged {
+            motion::STAGE_FADE.dur()
+        } else {
+            std::time::Duration::ZERO
+        };
         let rest = self.rest_opacity();
         self.stage.head_for(rest, now, fade, motion::ease_css);
         // A card's flash runs for as long as its class would; a branch's until it has faded.
@@ -49,20 +49,25 @@ impl Render for ThreadWindow {
 }
 
 impl ThreadWindow {
-    /// Bring `keys` up to the window and node ids now shown.
-    fn refresh_keys(&mut self) {
-        let same = (self.keys_of.as_ref())
-            .is_some_and(|(w, nodes)| Rc::ptr_eq(w, &self.win) && *nodes == self.key_nodes());
-        if same {
+    /// Bring the rows up to the window and what the workbench said of them.
+    fn refresh_rows(&mut self) {
+        let mut rows = std::mem::take(&mut self.rows);
+        let changed = rows.update(
+            &self.win,
+            rows::Beside {
+                nodes: self.key_nodes(),
+                metas: &self.reply_meta,
+                times: &self.turn_times,
+                anchored: &self.anchored,
+                closed: &self.closed,
+            },
+        );
+        self.rows = rows;
+        if !changed {
             return;
         }
-        self.keys = match &self.win.body {
-            Body::Thread { items, .. } => item_keys(items, self.key_nodes()),
-            _ => vec![],
-        };
-        self.keys_of = Some((self.win.clone(), self.key_nodes().to_vec()));
-        self.hover.retain(&self.keys);
-        if self.keys.is_empty()
+        self.hover.retain(self.rows.ids());
+        if self.rows.ids().is_empty()
             && let Some(s) = &mut self.settled
         {
             s.clear();
@@ -88,7 +93,7 @@ impl ThreadWindow {
     pub(crate) fn lit_strength(&self, now: f64) -> f32 {
         match self.lit {
             None => 0.,
-            Some((since, hold)) if self.win.kind == WinKind::Thread => {
+            Some((since, hold)) if self.win.pane.is_some() => {
                 if now - since < hold as f64 {
                     motion::branch_flash(now - since)
                 } else {
@@ -118,9 +123,9 @@ impl ThreadWindow {
         let k = zoom * self.win.scale;
         self.laid_out_zoom = k;
         self.window_h = window.viewport_size().height.into();
-        self.refresh_keys();
+        self.refresh_rows();
         if self.settled.is_none() {
-            self.settled = Some(self.keys.iter().copied().collect());
+            self.settled = Some(self.rows.ids().iter().copied().collect());
         }
         // A streamed reply shows at a steady pace, so the window draws every frame until it has
         // caught up and faded in (the deltas themselves come in lumps).
@@ -141,14 +146,15 @@ impl ThreadWindow {
         if !cx.has_active_drag() && self.dropping {
             self.dropping = false;
         }
-        let is_thread = self.win.kind == WinKind::Thread && !self.win.folded;
+        let look = self.look();
+        let takes_files = look.is_some_and(Look::typable) && !self.win.folded;
         let outer = div()
             .id(("win", id as usize))
             .debug_selector(move || format!("win-{id}"))
             .size_full()
             .relative()
             .opacity(self.rest_opacity())
-            .when(is_thread, |d| {
+            .when(takes_files, |d| {
                 d.on_drag_move::<gpui::ExternalPaths>(cx.listener(
                     |t, e: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
                         let over = e.bounds.contains(&e.event.position);
@@ -191,7 +197,7 @@ impl ThreadWindow {
             }
         };
         let w = &self.win;
-        if w.folded && w.kind != WinKind::Thread {
+        if w.folded && look.is_none() {
             // A minimised pinned file: its tab and restore; the tab restores too.
             let word = tab_meta(w).unwrap_or_default();
             let row = ui::minimised_view(
@@ -216,7 +222,7 @@ impl ThreadWindow {
             .on_click(self.emit_click(WinEvent::Park(id)));
             return outer.child(scaled(tab.into_any_element()));
         }
-        let body = if self.dropping && w.kind == WinKind::Thread {
+        let body = if self.dropping && takes_files {
             div()
                 .size_full()
                 .relative()
@@ -259,65 +265,67 @@ impl ThreadWindow {
             return outer.child(scaled(stack.into_any_element()));
         }
 
-        // A chat's arrows put it in full screen and back (C12); a branch has no such control in
-        // the artifact, so its glyph keeps the focus stage.
-        let arrows = if w.chat {
-            WinEvent::Expand(id)
-        } else {
-            WinEvent::Focus(id)
+        let arrows = match look.map(|l| l.arrows) {
+            Some(Arrows::FullScreen) => WinEvent::Expand(id),
+            _ => WinEvent::Focus(id),
         };
-        // A chat or branch tiled in its section shows a fixed word on its low tab, and no age,
-        // status or time: the section's tab names the chat (UX page `#win.insec .ctab::after`,
-        // `.bwin.insec .ctab::after`).
-        let tile_thread = self.tile && w.kind == WinKind::Thread;
-        let title: SharedString = match (tile_thread, w.chat) {
-            (true, true) => "Chat".into(),
-            (true, false) => "Branch".into(),
-            _ => w.title.clone().into(),
+        // A window tiled in its section shows its kind's word on its low tab until it is named
+        // there, and no age, status or time: the section's tab names the chat (UX page
+        // `:is(.bwin, #win).insec .ctab[data-name]::after`).
+        let tile = look.filter(|_| self.tile);
+        let title: SharedString = match tile.filter(|_| !self.named) {
+            Some(l) => l.tile_name.into(),
+            None => w.title.clone().into(),
         };
-        let mut frame = ui::window_frame(self.selected, title)
+        let mut frame = ui::window_frame(self.selected && !self.muted, title)
             .lit(self.lit_strength(clerse_theme::components::now_ms()))
             .id(("frame", id as usize))
             .expanded(self.expanded.is_some())
             .tile(self.tile)
             .clay(w.clay)
+            .fixed(id == crate::derive::EMPTY_WIN)
             .on_minimize(self.emit_click(WinEvent::Park(id)))
             .on_maximize(self.emit_click(arrows))
-            // A double click on the tab = z (the first click already selected the window).
+            // A double click on the tab = z (the first click already selected the window); a
+            // tile is renamed by its whole tab, the word on it being short.
             .on_tab_click({
                 let on = self.on_event.clone();
+                let renames = tile.is_some_and(|l| l.renames);
                 move |e: &ClickEvent, w, cx| {
                     if e.click_count() == 2 {
-                        on(WinEvent::Focus(id), w, cx);
+                        let what = if renames {
+                            WinEvent::Rename(id)
+                        } else {
+                            WinEvent::Focus(id)
+                        };
+                        on(what, w, cx);
                     }
                 }
             });
-        // A real chat or branch (not the empty project's "New chat") can go: x closes a chat
-        // only when 2+ chats are open (M7); the bin deletes a branch.
-        if w.kind == WinKind::Thread
+        // Any but the empty project's "New chat" can go; a chat only when 2+ are open (M7).
+        if let Some(l) = look
             && id != crate::derive::EMPTY_WIN
-            && (!w.chat || self.can_close_chat)
+            && (!l.close_needs_another || self.can_close_chat)
         {
-            let glyph = if w.chat { Icon::X } else { Icon::Trash2 };
-            frame = frame.on_close(glyph, self.emit_click(WinEvent::Close(id)));
+            frame = frame.on_close(l.close, self.emit_click(WinEvent::Close(id)));
         }
-        if crate::app::rename::can_rename(w) {
+        if crate::app::rename::can_rename(w) && look.is_none_or(|l| l.renames) {
             let on = self.on_event.clone();
             frame = frame.on_title_double_click(move |_, w, cx| on(WinEvent::Rename(id), w, cx));
         }
         if let Some(input) = &self.rename {
             let field = div()
-                .w_full()
                 .debug_selector(move || format!("rename-{id}"))
                 .child(input.clone());
-            frame = frame.title_field(field, crate::app::rename::field_width(&w.title));
+            frame = frame.title_field(ui::name_field(input.read(cx).content.clone(), field));
         }
-        if w.kind != WinKind::Thread {
+        if look.is_none() {
             let on = self.on_event.clone();
             let tiled = w.section.is_some();
             frame = frame
                 .viewer()
                 .picked(w.picked)
+                .own(w.own)
                 .chain(w.linked)
                 .loose(!tiled)
                 .tiled_view(tiled)
@@ -343,7 +351,7 @@ impl ThreadWindow {
                     cx,
                 )
             });
-            if w.chat {
+            if look.is_some_and(|l| l.tab_moves) {
                 let on = self.on_event.clone();
                 frame = frame.on_tab_down(move |e, w, cx| {
                     cx.stop_propagation();
@@ -352,7 +360,7 @@ impl ThreadWindow {
                 });
             }
         }
-        if let Some(mode) = w.mode.filter(|_| w.kind == WinKind::Thread) {
+        if let Some(mode) = w.mode.filter(|_| look.is_some_and(|l| l.mode_pill)) {
             frame = frame.mode_pill(
                 crate::chat::mode::pill(mode),
                 self.emit_ring(WinEvent::Mode(id)),
@@ -361,22 +369,21 @@ impl ThreadWindow {
         if let Some(tip) = &self.branch_from {
             frame = frame.branch_point(tip.clone(), self.emit_click(WinEvent::BranchPoint(id)));
         }
-        if let Some(m) = tab_meta(w).filter(|_| !tile_thread) {
+        if let Some(m) = tab_meta(w).filter(|_| tile.is_none()) {
             frame = frame.meta(m);
         }
         match pill(&w.status) {
-            Some(Pill::Waiting) if tile_thread => frame = frame.waiting(true),
-            Some(p) if !tile_thread => frame = frame.pill(p),
+            Some(Pill::Waiting) if tile.is_some() => frame = frame.waiting(true),
+            Some(p) if tile.is_none() => frame = frame.pill(p),
             _ => {}
         }
-        if let Some(t) = w.turn_time.as_ref().filter(|_| !tile_thread) {
+        if let Some(t) = w.turn_time.as_ref().filter(|_| tile.is_none()) {
             frame = frame.time(t.clone());
         }
-        // A branch's body is a touch browner than its chat's (UX page: inline `#221D1C`).
-        if w.kind == WinKind::Thread {
-            frame = frame.fill(self.fill());
+        if let Some(l) = look {
+            frame = frame.fill(l.fill);
         }
-        let body = if w.kind == WinKind::Thread {
+        let body = if look.is_some() {
             body
         } else {
             // An image or empty card takes a dropped file in place of what it shows (V20).

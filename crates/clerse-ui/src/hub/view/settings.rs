@@ -443,13 +443,12 @@ fn rule_row(r: AllowedRow, row: usize, last: bool, tx: &Tx) -> AnyElement {
         return el.into_any_element();
     }
     // Removed: it fades, then folds shut (with motion off it is drawn shut at once).
-    clerse_theme::motion::animate_eased(
+    clerse_theme::motion::timeline(
         el.overflow_hidden(),
         ("settings-rule-out", r.id as usize),
-        clerse_theme::motion::dur(clerse_theme::motion::RULE_OUT_MS),
-        |t| t,
-        |d, t| {
-            let (opacity, height) = clerse_theme::motion::rule_out(t);
+        clerse_theme::motion::RULE_FOLD.total_ms(),
+        |d, ms| {
+            let (opacity, height) = clerse_theme::motion::rule_out(ms);
             d.opacity(opacity).h(u(RULE_ROW_H * height))
         },
     )
@@ -537,8 +536,7 @@ fn usage(page: &Usage, tx: &Tx) -> Div {
         } else {
             0.
         },
-        motion::CHEVRON_MS,
-        motion::ease_hub_in,
+        motion::USAGE_CHEVRON,
     );
     let header = div()
         .id("settings-usage-header")
@@ -603,22 +601,8 @@ struct UsageFold {
 impl RenderOnce for UsageFold {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
         let open = if self.shut { 0. } else { 1. };
-        let height = motion::tween(
-            "settings-usage-fold",
-            open,
-            motion::USAGE_FOLD_MS,
-            motion::ease_slide,
-            window,
-            cx,
-        );
-        let fade = motion::tween(
-            "settings-usage-fade",
-            open,
-            motion::FOLD_FADE_MS,
-            motion::ease_css,
-            window,
-            cx,
-        );
+        let height = motion::glide("settings-usage-fold", open, motion::USAGE_FOLD, window, cx);
+        let fade = motion::glide("settings-usage-fade", open, motion::USAGE_FADE, window, cx);
         if height == 0. && fade == 0. {
             return div().into_any_element();
         }

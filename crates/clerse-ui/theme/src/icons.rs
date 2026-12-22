@@ -112,11 +112,9 @@ icons! {
     // Chat row icon: squarish bubble with a curled tail (the preview's own drawing).
     ChatBubble => "chat-bubble",
     // The hover radials (the preview's drawings on Lucide paths): btw history, the
-    // Views (collection) panel, New branch, hide / show all children.
+    // Views (collection) panel; hide a reply.
     History => "history",
     ViewsPanel => "views-panel",
-    Split => "split",
-    Eye => "eye",
     EyeOff => "eye-off",
 
     // A View's link control (Lucide link, ISC).
@@ -153,6 +151,8 @@ icons! {
 
     // Add > View on the rail (UX page `data-k="view"`: a window with a header and a split).
     ViewWindow => "view-window",
+    // A minimised Views window's symbol (UX page `.vsym`: a filled window with its folder tab).
+    ViewsWindow => "views-window",
 }
 
 impl Icon {

@@ -6,7 +6,8 @@ use crate::features::{chat, clear, collections, commands, context, files, mode, 
 use crate::{App, NO_PROJECT, execution};
 use clerse_protocol::{
     AwayTile, Call, CanvasLayout, Event, Node, NodeContent, NodeStatus, Outcome, ProjectId,
-    Request, Response, Role, RpcError, SectionLayout, TileTree, encode, preorder,
+    Request, Response, Role, RpcError, SectionLayout, SectionTile, SplitDir, TileTree, encode,
+    preorder,
 };
 use serde_json::{Value, json};
 use std::fs::{File, TryLockError};
@@ -360,23 +361,77 @@ fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// Tiles one section tree or its memory of left tiles may hold.
+/// Tiles one section tree or its memory of left tiles may hold; as many windows, own widths and
+/// tabs.
 const MAX_TILES: usize = 256;
+/// Views one Views window may own.
+const MAX_CARDS: usize = 4096;
 /// Longest name of a Views window (the rename field's limit).
 const MAX_VIEWS_NAME: usize = 80;
 
-/// One section of a `canvas.set`: a finite box with a size, shares inside their split, every tile
-/// at most once per tree.
+/// One section of a `canvas.set`: a finite box with a size, the chat on top of the left column and
+/// nowhere else, shares inside their split, every tile, window and tab at most once. Ids of
+/// branches, Views and windows that do not exist are fine: the client drops them.
 fn check_section(s: &SectionLayout) -> Result<(), &'static str> {
-    let sized = [s.w, s.h, s.chat_w].iter().all(|&n| n > 0.0);
-    if !sized || ![s.x, s.y, s.w, s.h, s.chat_w].iter().all(|n| n.is_finite()) {
+    let width = |n: f64| n.is_finite() && n > 0.0;
+    if ![s.x, s.y].iter().all(|n| n.is_finite()) || ![s.w, s.h, s.chat_w].into_iter().all(width) {
         return Err("section needs finite x, y and a size > 0");
     }
-    if s.views_name.chars().count() > MAX_VIEWS_NAME || s.views_name.chars().any(char::is_control) {
-        return Err("views_name: at most 80 characters, no control characters");
+    if !chat_on_top(&s.col) {
+        return Err("the chat must be the top tile of col");
     }
+    let tiles: Vec<&SectionTile> = (s.col.leaves().into_iter())
+        .chain(s.tree.iter().flat_map(|t| t.leaves()))
+        .collect();
+    if !distinct(&tiles) {
+        return Err("a tile may be in a section once");
+    }
+    let many = [s.widths.len(), s.windows.len(), s.stacks.len()];
+    if many.into_iter().any(|n| n > MAX_TILES) {
+        return Err("at most 256 widths, windows and stacks in a section");
+    }
+    if !s.widths.iter().all(|t| width(t.w)) {
+        return Err("a tile's own width must be > 0");
+    }
+    let was = |a: &AwayTile<SectionTile>| {
+        (a.section.as_ref()).is_none_or(|w| width(w.w) && width(w.chat_w))
+    };
+    if !s.away.iter().all(was) {
+        return Err("a left tile's section needs widths > 0");
+    }
+    check_tiles(Some(&s.col), &[])?;
     check_tiles(s.tree.as_ref(), &s.away)?;
-    check_tiles(s.views_tree.as_ref(), &s.views_away)
+    let ids: Vec<_> = s.windows.iter().map(|w| w.id).collect();
+    let cards: Vec<_> = s.windows.iter().flat_map(|w| &w.cards).collect();
+    let tabs: Vec<_> = s.stacks.iter().flat_map(|k| &k.tabs).collect();
+    if !distinct(&ids) || !distinct(&cards) || !distinct(&tabs) {
+        return Err("a Views window, a View and a tab may be in a section once");
+    }
+    if tabs.len() > MAX_TILES || !s.stacks.iter().all(|k| k.tabs.contains(&k.shown)) {
+        return Err("a stack shows one of its at most 256 tabs");
+    }
+    for w in &s.windows {
+        if w.name.chars().count() > MAX_VIEWS_NAME || w.name.chars().any(char::is_control) {
+            return Err("a window's name: at most 80 characters, no control characters");
+        }
+        if w.cards.len() > MAX_CARDS {
+            return Err("at most 4096 Views in a window");
+        }
+        check_tiles(w.tree.as_ref(), &w.away)?;
+    }
+    Ok(())
+}
+
+/// The chat is the top tile of column `n`, full width.
+fn chat_on_top(n: &TileTree<SectionTile>) -> bool {
+    match n {
+        TileTree::Leaf(t) => *t == SectionTile::Chat,
+        TileTree::Split(s) => s.dir == SplitDir::Column && chat_on_top(&s.a),
+    }
+}
+
+fn distinct<T: Eq + std::hash::Hash>(all: &[T]) -> bool {
+    all.iter().collect::<std::collections::HashSet<_>>().len() == all.len()
 }
 
 fn check_tiles<T: Eq + std::hash::Hash>(
@@ -389,8 +444,7 @@ fn check_tiles<T: Eq + std::hash::Hash>(
         if leaves.len() > MAX_TILES {
             return Err("at most 256 tiles in a section");
         }
-        let distinct: std::collections::HashSet<&T> = leaves.iter().copied().collect();
-        if distinct.len() != leaves.len() {
+        if !distinct(&leaves) {
             return Err("a tile may be in a section once");
         }
         if !t.shares().into_iter().all(inside) {
@@ -400,11 +454,8 @@ fn check_tiles<T: Eq + std::hash::Hash>(
     if away.len() > MAX_TILES || away.iter().any(|a| a.beside.len() > MAX_TILES) {
         return Err("at most 256 tiles in a section");
     }
-    if !away
-        .iter()
-        .all(|a| inside(a.share) && a.w.is_finite() && a.w >= 0.0)
-    {
-        return Err("a left tile needs a share between 0 and 1 and a width >= 0");
+    if !away.iter().all(|a| inside(a.share)) {
+        return Err("a left tile needs a share between 0 and 1");
     }
     Ok(())
 }

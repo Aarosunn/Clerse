@@ -30,8 +30,7 @@ pub fn choice_button(label: impl Into<SharedString>, open: bool) -> Div {
         12.,
         TEXT_HINT,
         if open { std::f32::consts::PI } else { 0. },
-        crate::motion::CHEVRON_MS,
-        crate::motion::ease_css,
+        crate::motion::CHOICE_CHEVRON,
     );
     div()
         .h(u(34.))
@@ -161,13 +160,9 @@ impl RenderOnce for Choice {
             .shadow(choice_shadow())
             .children(options);
         // menu.css `pmPop`: it drops in from 4 px above while it fades in.
-        let menu = crate::motion::animate_eased(
-            menu,
-            "choice-in",
-            crate::motion::dur(crate::motion::CHOICE_MS),
-            crate::motion::ease_hub_in,
-            |d, t| d.opacity(t).mt(u(-crate::motion::RISE * (1. - t))),
-        );
+        let menu = crate::motion::play(menu, "choice-in", crate::motion::CHOICE_IN, |d, t| {
+            d.opacity(t).mt(u(-crate::motion::RISE * (1. - t)))
+        });
         // A press outside lands on a transparent backdrop under the menu: it closes the menu and
         // goes no further (a press on the button closes it too, instead of reopening it).
         let vp = window.viewport_size();

@@ -519,13 +519,11 @@ s_C27() { # u takes the gutter drag back
   row_msg="chat_w $w0 -> $w1"
   keys -M ctrl r -m ctrl; sleep 1
 }
-s_C32() { # the section's `-` folds it to a bar (persisted); again opens
-  local a
+s_C32() { # a section has no fold: a press where its `-` was changes nothing
+  local before
+  before=$(cvs | jq -c '.sections')
   pcw 1198 97 1.2
-  [ "$(cvs | jq '[.sections[]?][0].folded')" = true ] || { fail "section not stored folded"; return 1; }
-  pcw 1198 97 1.2
-  a=$(cvs | jq '[.sections[]?][0].folded')
-  [ "$a" != true ] || { fail "section stayed folded"; return 1; }
+  [ "$(cvs | jq -c '.sections')" = "$before" ] || { fail "a press right of the section's tab changed it"; return 1; }
 }
 
 # ---- Views

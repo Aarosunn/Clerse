@@ -87,7 +87,6 @@ const MIN_H: f32 = 120.;
 
 /// What Enter does in a [`Field`].
 /// Text brought back from history rising in (UX page `recall .22s ease-out`).
-const RECALL_MS: u64 = 220;
 const RECALL_RISE: f32 = 4.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -949,13 +948,9 @@ impl Render for NoteEditor {
             .child(NoteText(cx.entity()));
         let editor = match self.recalls {
             0 => editor.into_any_element(),
-            n => motion::animate_eased(
-                editor.relative(),
-                ("recall", n),
-                motion::dur(RECALL_MS),
-                motion::ease_hub_out,
-                |d, t| d.top(u(RECALL_RISE * (1. - t))).opacity(0.3 + 0.7 * t),
-            ),
+            n => motion::play(editor.relative(), ("recall", n), motion::RECALL, |d, t| {
+                d.top(u(RECALL_RISE * (1. - t))).opacity(0.3 + 0.7 * t)
+            }),
         };
         // A field with a most height scrolls itself; a page scrolls in its window's body.
         match (self.field.and_then(|f| f.max_h), &self.scroll) {

@@ -90,7 +90,7 @@ pub(super) struct Hold {
     /// Counts the holds, so each plays from its start.
     pub serial: u64,
     /// The height (screen px) each finished tool line had when the fold began.
-    pub heights: HashMap<ItemKey, f32>,
+    pub heights: HashMap<RowId, f32>,
     /// The timer that ends it was started.
     pub armed: bool,
 }
@@ -120,7 +120,7 @@ impl ThreadWindow {
         {
             self.hold_serial += 1;
             let list = self.list.borrow();
-            let heights = (self.win_items().iter().zip(&self.keys))
+            let heights = (self.win_items().iter().zip(self.rows.ids()))
                 .filter(|(it, _)| finished_tool(it))
                 .filter_map(|(_, k)| Some((*k, list.heights.px_of(*k)?)))
                 .collect();
@@ -226,7 +226,12 @@ impl ThreadWindow {
                     |d, e| d.top(u(-CLEAR_LIFT * e)).opacity(1. - e),
                 ),
                 Change::Fold if finished_tool(it) => {
-                    let was = self.keys.get(i).and_then(|k| h.heights.get(k)).copied();
+                    let was = self
+                        .rows
+                        .ids()
+                        .get(i)
+                        .and_then(|k| h.heights.get(k))
+                        .copied();
                     motion::animate_eased(
                         div().overflow_hidden().child(el),
                         id("fold"),

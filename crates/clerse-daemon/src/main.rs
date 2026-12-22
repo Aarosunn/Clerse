@@ -12,7 +12,7 @@ async fn main() {
     let config = Config {
         socket: clerse_protocol::socket_path(),
         db_path: clerse_protocol::data_dir().join("clerse.db"),
-        // A bare name is looked up on PATH when spawned.
+        // The bare name is looked up on PATH, then in the usual folders, for each spawn.
         claude_bin: std::env::var_os("CLERSE_CLAUDE_BIN")
             .map(PathBuf::from)
             .unwrap_or_else(|| "claude".into()),
