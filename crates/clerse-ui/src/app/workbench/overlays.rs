@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The widest the lines of [`Workbench::no_daemon_notice`] get.
+const NOTICE_W: f32 = 620.;
+
 impl Workbench {
     /// The canvas inside the clay frame, with its chrome.
     pub(crate) fn canvas_frame(
@@ -253,7 +256,35 @@ impl Workbench {
         if self.scene.sample_data {
             frame = frame.overlay(chrome::sample_tag());
         }
+        if let Some(notice) = self.no_daemon_notice(cx) {
+            frame = frame.overlay(notice);
+        }
         frame.into_any_element()
+    }
+
+    /// Why nothing opens on the canvas the app was started for: the Hub's words and button
+    /// (`hub::live::home`), in the middle. With a workspace open its text box says it.
+    pub(crate) fn no_daemon_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let model = &self.live_ref()?.model;
+        let no = model.unreachable().filter(|_| model.project.is_none())?;
+        let button = no.button().map(|label| {
+            let press = cx.listener(|t, _: &gpui::ClickEvent, w, cx| {
+                t.with_live(w, cx, |l| {
+                    l.model.perform(crate::hub::live::Action::RestartDaemon);
+                });
+            });
+            let button = ui::button(label, ui::ButtonKind::Primary)
+                .icon(Icon::RotateCw)
+                .icon_size(14.)
+                .on_click("canvas-restart", press);
+            let named = div().debug_selector(|| "canvas-restart".into());
+            named.child(button).into_any_element()
+        });
+        let words = ui::hub_empty(no.title(), Some(&no.why()), button).max_w(u(NOTICE_W));
+        let named = words.debug_selector(|| "canvas-no-daemon".into());
+        let middle = div().absolute().top_0().left_0().size_full().flex();
+        let middle = middle.items_center().justify_center().child(named);
+        Some(middle.into_any_element())
     }
 
     /// The menu (`tab`), drawn over the canvas, which stays as it was. The scene is
@@ -386,16 +417,17 @@ impl Workbench {
 
     /// The launch screen: the brick mark centred on the canvas colour over the whole window,
     /// "Connecting to the daemon" under it for as long as it shows (the page's `.splash` text is
-    /// static). It leaves, onto Home, once the launch has played and the first project list is in, or
-    /// there is no daemon to send one: Home says why.
+    /// static). It leaves once the launch has played and what is under it is there to show
+    /// ([`Model::ready`]): Home, or the canvas of the folder the app was started in.
+    ///
+    /// [`Model::ready`]: crate::state::Model::ready
     /// While it shows, clicks stop on it; a press (or a key) skips it.
     pub(crate) fn splash_overlay(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let loaded =
-            (self.live_ref()).is_some_and(|l| l.model.loaded || l.model.unreachable().is_some());
+        let loaded = self.live_ref().is_some_and(|l| l.model.ready());
         let now = cx.background_executor().now();
         let splash = self.splash.as_mut()?;
         if motion::disabled() {

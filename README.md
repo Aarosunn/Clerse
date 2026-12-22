@@ -72,7 +72,7 @@ Prerequisites: Rust stable. Linux needs Wayland or X11, Vulkan, and the xkbcommo
 cargo build && .target/debug/clerse
 ```
 
-The UI starts `clerse-daemon` beside itself if none is running. With `claude` installed and logged in, that is all.
+`clerse` opens the folder it is started in, `clerse <folder>` that one; from your home folder or the app menu it opens the list of your canvases (`clerse --help`). The UI starts `clerse-daemon` beside itself if none is running. With `claude` installed and logged in, that is all.
 
 With [`just`](https://github.com/casey/just) installed, the root `justfile` has short names for all of this: `just run`, `just check`, `just e2e`; `just` alone lists them.
 
