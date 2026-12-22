@@ -4,8 +4,8 @@
 use crate::harness::*;
 use crate::spawned::{self, HOLD, Mcp, spawn_line};
 use clerse_protocol::{
-    Account, Allow, AllowRule, Driver, EndReason, Event, Node, NodeStatus, PermissionOutcome,
-    ToolCall, ToolKind,
+    Account, Allow, AllowRule, Driver, EndReason, Event, Node, NodeStatus, PermissionMode,
+    PermissionOutcome, Shell, ShellStatus, ToolCall, ToolKind,
 };
 use serde_json::{Value, json};
 use std::ops::RangeInclusive;
@@ -1118,4 +1118,143 @@ async fn a_subagents_run_is_a_chat_of_its_own() {
     let nodes = chat.c.nodes(chat.project).await;
     let reply = nodes.iter().find(|n| n.id == id).unwrap();
     assert_eq!(reply.content.tools.len(), 1, "only the agent's call");
+}
+
+/// The first turn of `background-terminals` with one of its three commands, `stop`: it goes on after the
+/// turn until `terminate` ends it. The recording begins with the turn, so the start of the process and
+/// of the thread is that of `interrupt-steer`.
+fn leaves_one_running() -> Vec<Value> {
+    let turn = recorded("background-terminals", 0..=89);
+    let start = recorded("interrupt-steer", 0..=5);
+    let of = |e: &Value| e["msg"]["params"]["threadId"].as_str().map(str::to_owned);
+    let thread = of(&turn[0]).unwrap();
+    let mut all = Vec::new();
+    for entry in start {
+        if entry["msg"]["method"] == "turn/start" {
+            break;
+        }
+        let text = entry.to_string();
+        let there = text.replace("00000000-0000-0000-0000-000000000051", &thread);
+        all.push(serde_json::from_str(&there).unwrap());
+    }
+    let others: Vec<_> = (turn.iter())
+        .filter(|e| e["msg"]["method"] == "item/started")
+        .map(|e| &e["msg"]["params"]["item"])
+        .filter(|i| i["type"] == "commandExecution")
+        .filter(|i| !i["command"].as_str().unwrap().contains(": stop;"))
+        .map(|i| i["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(others.len(), 2);
+    let terminate = (turn.iter())
+        .position(|e| e["msg"]["method"] == "thread/backgroundTerminals/terminate")
+        .unwrap();
+    let end = (turn.iter())
+        .position(|e| e["msg"]["method"] == "turn/completed")
+        .unwrap();
+    // The lists between them name the others too: the fake makes its own.
+    let kept = turn[..=end].iter().chain(&turn[terminate..=terminate + 2]);
+    let of_another = |e: &&Value| {
+        let text = e["msg"]["params"].to_string();
+        others.iter().any(|id| text.contains(id))
+    };
+    all.extend(kept.filter(|e| !of_another(e)).cloned());
+    all
+}
+
+const LEFT: &str = ": stop; for i in $(seq 100); do echo stop $i; sleep 2; done; exit 0";
+
+impl Chat {
+    async fn shells(&mut self) -> Vec<Shell> {
+        let list = json!({ "node_id": self.root });
+        serde_json::from_value(self.c.call("shell.list", list).await).unwrap()
+    }
+
+    /// Waits until Codex got a request with this method.
+    async fn got(&self, method: &str) {
+        for _ in 0..500 {
+            if !self.sent(method).is_empty() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("no {method} in {}", self.log());
+    }
+}
+
+#[tokio::test]
+async fn a_command_of_bypass_runs_on_in_auto_as_a_shell_and_can_be_stopped() {
+    let mut all = leaves_one_running();
+    all.extend(fork("workspaceWrite", "on-request"));
+    let mut chat = chat(&all).await;
+    let mode = |mode: &str| json!({ "node_id": chat.root, "mode": mode });
+    let (bypass, auto) = (mode("bypass"), mode("auto"));
+    chat.c.call("chat.set_mode", bypass).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    let reply = chat.node(first).await;
+    let shells = chat.shells().await;
+    assert_eq!(shells.len(), 1);
+    let shell = &shells[0];
+    assert_eq!(
+        (shell.command.as_str(), shell.title.as_str(), shell.status),
+        (LEFT, "", ShellStatus::Running)
+    );
+    assert_eq!(shell.parent_node_id, first);
+    assert_eq!(shell.tool_call_id, reply.content.tools[0].id);
+    // A client tells by this which rights it has.
+    let asked = chat.node(reply.parent_id.unwrap()).await;
+    assert_eq!(asked.content.permission_mode, Some(PermissionMode::Bypass));
+
+    chat.c.call("chat.set_mode", auto).await;
+    let second = chat.goes_on(first).await;
+    chat.c.finished(second).await;
+    assert_eq!(chat.sent("thread/fork")[0]["sandbox"], "workspace-write");
+    assert_ne!(
+        chat.node(second).await.claude_session_id,
+        reply.claude_session_id
+    );
+    assert_eq!(chat.shells().await[0].status, ShellStatus::Running);
+    let terminate = "thread/backgroundTerminals/terminate";
+    assert!(chat.sent(terminate).is_empty());
+    assert!(chat.sent("thread/unsubscribe").is_empty());
+
+    let stop = json!({ "shell_id": shell.id });
+    chat.c.call("shell.stop", stop).await;
+    let ended = &chat.shells().await[0];
+    assert_eq!(
+        (ended.status, ended.exit_code),
+        (ShellStatus::Stopped, None)
+    );
+    let asked = chat.sent(terminate);
+    let named = json!({ "threadId": reply.claude_session_id, "processId": "80239" });
+    assert_eq!(asked, [named]);
+    let output = json!({ "shell_id": shell.id });
+    let wrote: String = (1..=22).map(|i| format!("stop {i}\n")).collect();
+    assert_eq!(chat.c.call("shell.output", output).await["text"], wrote);
+    // Its thread was open only for it.
+    chat.got("thread/unsubscribe").await;
+    let left = &chat.sent("thread/unsubscribe")[0];
+    assert_eq!(left["threadId"], json!(reply.claude_session_id));
+}
+
+#[tokio::test]
+async fn a_codex_shell_ends_with_its_process_and_with_the_daemon() {
+    let exits = "FAKE_CODEX_EXIT_ON=thread/backgroundTerminals/terminate";
+    for daemon in [false, true] {
+        let mut chat = chat_with(&leaves_one_running(), exits).await;
+        let first = chat.start().await;
+        chat.c.finished(first).await;
+        let shell = chat.shells().await.remove(0);
+        assert_eq!(shell.status, ShellStatus::Running);
+        match daemon {
+            true => chat.restart().await,
+            false => {
+                let stop = json!({ "shell_id": shell.id });
+                chat.c.call("shell.stop", stop).await;
+            }
+        }
+        assert_eq!(chat.shells().await[0].status, ShellStatus::Stopped);
+        let output = json!({ "shell_id": shell.id });
+        assert_eq!(chat.c.call("shell.output", output).await["text"], "");
+    }
 }

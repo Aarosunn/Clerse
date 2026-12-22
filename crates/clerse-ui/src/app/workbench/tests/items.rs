@@ -42,7 +42,7 @@ fn a_failed_reply_has_a_retry_button_that_resends_its_prompt(cx: &mut TestAppCon
             reason: Some(clerse_protocol::EndReason::Overloaded),
         },
     );
-    sent(&wb, cx);
+    camera_saved(&wb, cx);
     // The error's row still rises, and a tip goes when its element moves.
     land_rows(&wb, cx);
     assert!(super::tips::hover_shows(
@@ -285,6 +285,7 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
         assert!(t.tools.panel.is_none());
         assert!(!t.live_ref().unwrap().model.tools_open());
     });
+    camera_saved(&wb, cx);
     click_on(cx, edit);
     let calls = sent(&wb, cx);
     assert!(

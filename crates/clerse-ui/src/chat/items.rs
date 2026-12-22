@@ -38,6 +38,8 @@ pub enum ToolClick {
     Retry,
     /// "Tell Claude" on the line of a shell that ended.
     TellShell(clerse_protocol::ShellId),
+    /// Ends the background command.
+    StopShell(clerse_protocol::ShellId),
 }
 
 /// The tooltips the UX page puts on a tool line's dash (`.tfold`), the `+` beside minimised
@@ -216,15 +218,32 @@ pub fn tool_view(
             });
             ui::failed_row(size, why).children(retry).into_any_element()
         }
-        Item::ShellEnded { shell, text, told } => {
+        Item::ShellRights { shell, text } => {
+            let shell = *shell;
+            let stop = on.map(|on| {
+                ui::quiet_button(format!("rights-stop-{shell}"), "Stop", SHELL_TELL)
+                    .mr(u(-8.))
+                    .on_click(move |_, w, cx| on(ToolClick::StopShell(shell), w, cx))
+            });
+            let k = size / TOOL_ROW_TYPE;
+            ui::shell_news(k, text.clone(), div().children(stop)).into_any_element()
+        }
+        Item::ShellEnded {
+            shell,
+            text,
+            told,
+            agent,
+        } => {
             let k = size / TOOL_ROW_TYPE;
             let shell = *shell;
             let end = match on.filter(|_| !told) {
-                Some(on) => ui::quiet_button(format!("tell-{shell}"), "Tell Claude", SHELL_TELL)
-                    .mr(u(-8.))
-                    .on_click(move |_, w, cx| on(ToolClick::TellShell(shell), w, cx))
-                    .into_any_element(),
-                None if *told => ui::shell_told(k, "told Claude").into_any_element(),
+                Some(on) => {
+                    ui::quiet_button(format!("tell-{shell}"), format!("Tell {agent}"), SHELL_TELL)
+                        .mr(u(-8.))
+                        .on_click(move |_, w, cx| on(ToolClick::TellShell(shell), w, cx))
+                        .into_any_element()
+                }
+                None if *told => ui::shell_told(k, format!("told {agent}")).into_any_element(),
                 None => div().into_any_element(),
             };
             ui::shell_news(k, text.clone(), end).into_any_element()

@@ -565,7 +565,112 @@ fn a_command_belongs_to_the_turn_that_a_stop_would_end_it_with() {
     let messages = [start(json!("w")), run(), start(json!("x")), stop()];
     let shown = show(&feed(&mut Translator::new("t"), &messages));
     let background = "end Background \"\"";
-    assert_eq!(shown, ["turn", row, background, "turn", "Interrupted"]);
+    let left = r#"LeftRunning { id: "c", command: "make", output: "" }"#;
+    assert_eq!(
+        shown,
+        ["turn", row, background, left, "turn", "Interrupted"]
+    );
+}
+
+/// The end comes later, under the turn that started it. What came before the turn's end is told with
+/// the start.
+#[test]
+fn a_command_left_running_is_told_until_it_ends() {
+    let events = translate("background-terminals", "073", "073");
+    let left = events.iter().filter_map(|e| match e {
+        Event::LeftRunning {
+            id,
+            command,
+            output,
+        } => Some((&command[2..6], id.as_str(), output.as_str())),
+        _ => None,
+    });
+    let left: Vec<_> = left.collect();
+    assert_eq!(left.len(), 3);
+    assert!(left.iter().all(|(_, _, output)| output.is_empty()));
+    let ends = |name: &str| {
+        let id = left.iter().find(|l| l.0 == name).unwrap().1;
+        let mut pieces = 0;
+        let end = events.iter().find_map(|e| match e {
+            Event::LeftOutput { id: of, .. } if of == id => {
+                pieces += 1;
+                None
+            }
+            Event::LeftEnded {
+                id: of,
+                outcome,
+                exit_code,
+                output,
+            } if of == id => Some((*outcome, *exit_code, output.lines().count())),
+            _ => None,
+        });
+        (pieces, end)
+    };
+    assert_eq!(ends("ends"), (19, Some((ToolOutcome::Failed, Some(3), 20))));
+    assert_eq!(
+        ends("stop"),
+        (21, Some((ToolOutcome::Failed, Some(-1), 22)))
+    );
+    assert_eq!(ends("left").1, None);
+
+    let item = |more: Value| {
+        let mut item = json!({ "type": "commandExecution", "id": "c", "command": "make" });
+        item.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        json!({ "turnId": "x", "item": item })
+    };
+    let wrote = |text: &str| {
+        let delta = json!({ "itemId": "c", "turnId": "x", "delta": text });
+        ("item/commandExecution/outputDelta", delta)
+    };
+    let end = |status: &str| {
+        let turn = json!({ "turn": { "id": "x", "status": status } });
+        ("turn/completed", turn)
+    };
+    let mut translator = Translator::new("t");
+    let messages = [
+        ("item/started", item(json!({}))),
+        wrote("a\n"),
+        end("completed"),
+    ];
+    let left = |output: &str| Event::LeftRunning {
+        id: "c".into(),
+        command: "make".into(),
+        output: output.into(),
+    };
+    let events = feed(&mut translator, &messages);
+    assert!(events.contains(&left("a\n")), "{events:?}");
+    let more = Event::LeftOutput {
+        id: "c".into(),
+        text: "b\n".into(),
+    };
+    assert_eq!(feed(&mut translator, &[wrote("b\n")]), [more]);
+    let over = json!({ "status": "failed", "exitCode": 143, "aggregatedOutput": "a\nb\n" });
+    let over = [("item/completed", item(over))];
+    let ended = Event::LeftEnded {
+        id: "c".into(),
+        outcome: ToolOutcome::Failed,
+        exit_code: Some(143),
+        output: "a\nb\n".into(),
+    };
+    assert_eq!(feed(&mut translator, &over), [ended]);
+    assert_eq!(feed(&mut translator, &[wrote("c")]), []);
+
+    // One that a Stop could not end.
+    let mut translator = Translator::new("t");
+    feed(
+        &mut translator,
+        &[("item/started", item(json!({}))), end("interrupted")],
+    );
+    let mut out = VecDeque::new();
+    let ids = vec!["c".to_owned()];
+    let told = Routed {
+        thread_id: "t".into(),
+        message: Message::StillRunning(ids.clone()),
+    };
+    translator.push(told, &mut out);
+    assert_eq!(out, [Event::StillRunning { ids }, left("")]);
 }
 
 /// PROTOCOL.md, "ToolKind": a client draws a call by its kind, from these fields.
@@ -1294,6 +1399,7 @@ fn broken_messages_are_never_fatal() {
         "resume-badmodel",
         "fork",
         "models-limits",
+        "background-terminals",
     ] {
         for message in received(name) {
             let message = sorted(message);
@@ -1656,6 +1762,21 @@ fn what_we_read_is_in_the_pinned_schema() {
             "ThreadBackgroundTerminalsListResponse",
             "",
             &["data", "nextCursor"],
+        ),
+        (
+            "ThreadBackgroundTerminalsListResponse",
+            "ThreadBackgroundTerminal",
+            &["itemId", "processId"],
+        ),
+        (
+            "ThreadBackgroundTerminalsTerminateParams",
+            "",
+            &["threadId", "processId"],
+        ),
+        (
+            "ThreadBackgroundTerminalsTerminateResponse",
+            "",
+            &["terminated"],
         ),
     ] {
         let path = fixtures().join(format!("schema/{schema}.json"));

@@ -365,6 +365,17 @@ fn handle_line(
             });
             None
         }
+        // It waits until the shell is over.
+        Ok(Request {
+            id,
+            call: Call::ShellStop { shell_id },
+        }) => {
+            let app_c = app.clone();
+            spawn_async_response(app, id, resp_tx, async move {
+                shells::stop(&app_c, shell_id).await.and_then(to_value)
+            });
+            None
+        }
         Ok(Request {
             id,
             call: Call::TurnRestore { node_id },
@@ -941,10 +952,10 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::ShellList { node_id } => to_value(shells::list(app, node_id)?),
         Call::ShellRunning {} => to_value(app.store.running_shells().map_err(internal)?),
         Call::ShellOutput { shell_id, from } => to_value(shells::output(app, shell_id, from)?),
-        Call::ShellStop { shell_id } => to_value(shells::stop(app, shell_id)?),
         Call::ShellTell { shell_id } => to_value(shells::tell(app, shell_id)?),
         Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
+        | Call::ShellStop { .. }
         | Call::NodeDelete { .. }
         | Call::TurnRestore { .. } => {
             unreachable!("handled asynchronously in handle_line")

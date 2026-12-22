@@ -634,6 +634,14 @@ pub enum Item {
         shell: clerse_protocol::ShellId,
         text: String,
         told: bool,
+        /// Who is told: "Claude", "Codex".
+        agent: String,
+    },
+    /// A background command still runs with rights that its chat no longer has: a quiet line, with a
+    /// Stop.
+    ShellRights {
+        shell: clerse_protocol::ShellId,
+        text: String,
     },
     /// Line `n` of a background command's output, counted from its start.
     Output { n: u64, line: std::sync::Arc<str> },

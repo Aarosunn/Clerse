@@ -91,7 +91,7 @@ impl Model {
         }
         let known = (self.shell(id)).or(self.running_shells.iter().find(|s| s.id == id));
         if let Some(s) = known {
-            self.status = format!("{} stopped", crate::derive::command_line(s));
+            self.status = format!("stopping {}", crate::derive::command_line(s));
         }
         vec![Call::ShellStop { shell_id: id }]
     }

@@ -23,6 +23,7 @@ pub(super) fn hover_shows(
     sel: &'static str,
     tip: &'static str,
 ) -> bool {
+    opened(cx);
     let b = cx
         .debug_bounds(sel)
         .unwrap_or_else(|| panic!("{sel} is drawn"));

@@ -185,6 +185,8 @@ pub const DEV: &[&str] = &[
     "canvas-shell-tabs",
     // The question before a branch where commands still run is deleted.
     "canvas-shell-ask",
+    // F9: that chat as one of Codex's, from Bypass to Auto while two of them run.
+    "canvas-shell-rights",
     // C19u: canvas-1 whose chats show the description row: the main chat's empty and being
     // written (main.rs opens its field), one chat has the owner's text, one Claude's.
     "canvas-description",
@@ -450,6 +452,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-agent-tabs" | "canvas-agent-tabs-full" => sides::scene(&sides::model()),
         "canvas-agents-any-model" => sides::scene(&sides::any_model()),
         "canvas-shell-tabs" | "canvas-shell-ask" => sides::scene(&shells::model()),
+        "canvas-shell-rights" => sides::scene(&shells::old_rights()),
         "canvas-tiles" => canvas_tiles(Tiles::Plain).0,
         "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting).0,
         "canvas-codex-ask" => canvas_tiles(Tiles::Ask).0,

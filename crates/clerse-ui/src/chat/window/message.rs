@@ -62,7 +62,7 @@ impl ThreadWindow {
     }
 
     /// Every row is in its place from the next draw on, as in a window just opened: a row that
-    /// arrives plays on the wall clock, so a test that presses one lands it first.
+    /// arrives rises first, so a test that presses one lands it first.
     #[cfg(test)]
     pub(crate) fn land_rows(&mut self) {
         self.settled = None;
@@ -272,7 +272,8 @@ impl ThreadWindow {
             | Item::PlanNote { .. }
             | Item::Stopped(_)
             | Item::Failed(_)
-            | Item::ShellEnded { .. } => {
+            | Item::ShellEnded { .. }
+            | Item::ShellRights { .. } => {
                 let on = self.on_event.clone();
                 let handler: ToolHandler =
                     Rc::new(move |c, w, cx| on(WinEvent::Tool(id, i, c), w, cx));
