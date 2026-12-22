@@ -237,7 +237,7 @@ fn each_location_heads_its_list_and_a_collection_drops_its_column() {
 #[test]
 fn an_empty_list_without_a_daemon_gives_the_reason() {
     let mut l = live(vec![]);
-    l.unreachable = Some(NoDaemon::Down("clerse-daemon: newer data".into()));
+    l.unreachable = Some(NoDaemon::Down("newer data".into()));
     for home_view in HomeView::NAV {
         let st = MenuState {
             home_view,
@@ -245,8 +245,11 @@ fn an_empty_list_without_a_daemon_gives_the_reason() {
         };
         let e = home_of(&l, &st).empty.unwrap();
         assert_eq!(e.message, "Your canvases can't be opened");
-        assert_eq!(e.sub.as_deref(), Some("clerse-daemon: newer data"));
-        assert_eq!((e.new_canvas, e.restart), (None, None));
+        assert_eq!(e.sub.as_deref(), Some("newer data"));
+        assert_eq!(
+            (e.new_canvas, e.restart.as_deref()),
+            (None, Some("Try again"))
+        );
     }
     // An old daemon that still works can be ended.
     l.unreachable = Some(NoDaemon::Old {
@@ -262,6 +265,20 @@ fn an_empty_list_without_a_daemon_gives_the_reason() {
         click(&mut MenuState::default(), &l, Click::RestartDaemon),
         Some(Action::RestartDaemon)
     );
+}
+
+/// The rows stay, and why nothing in them works stands above them.
+#[test]
+fn a_list_with_rows_gives_the_reason_above_them() {
+    let mut l = live(vec![(project(1, "a", NOW), vec![])]);
+    assert_eq!(home_of(&l, &MenuState::default()).notice, None);
+    l.unreachable = Some(NoDaemon::Newer { replaced: true });
+    let h = home_of(&l, &MenuState::default());
+    assert_eq!((h.empty, h.table.rows().count()), (None, 1));
+    let notice = h.notice.unwrap();
+    assert_eq!(notice.restart, None);
+    let why = NoDaemon::Newer { replaced: true }.why();
+    assert_eq!(notice.sub, Some(why));
 }
 
 /// An empty list (menu.js `homeScreen`) says why, the first that applies: a

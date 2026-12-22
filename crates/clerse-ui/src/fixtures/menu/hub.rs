@@ -15,9 +15,15 @@
 //! - `hub-list-collection`: the Clerse collection (folder title, no Collection column).
 //! - `hub-list-archive`: Archive.
 //! - `hub-list-empty`: no canvas at all ("No canvases yet" and its New canvas button).
-//! - `hub-list-no-daemon`: no daemon answers, with the longest reason one gives (data of a newer
-//!   Clerse).
+//! - `hub-list-no-daemon`: ours did not start, with the longest reason it gives (data of a newer
+//!   Clerse); "Try again". `hub-list-no-daemon-file`: a file it may not write.
+//!   `hub-list-no-daemon-copy`: no room for the copy before an upgrade.
+//!   `hub-list-no-daemon-rows`: it went away while the list was shown.
+//! - `hub-list-starting`: ours copies the data before an upgrade.
 //! - `hub-list-old-daemon`: the daemon of the version before an update still works; "Restart now".
+//!   `hub-list-old-daemon-rows`: the same, above a list.
+//! - `hub-list-newer-daemon`: an older version was installed while a newer daemon runs.
+//!   `hub-list-old-window`: this window was left open during an update.
 //! - `hub-list-filter`: `/ee` typed, the field still has the keys.
 //! - `hub-list-filter-open`: `/` alone: the "Filter" placeholder, the list without its groups.
 //! - `hub-list-narrow`: the sidebar opened in a narrow window: shoot at 760 wide, where Chats
@@ -179,27 +185,23 @@ pub fn load(name: &str) -> Option<MenuScene> {
 fn list(name: &str) -> Option<MenuScene> {
     let mut l = match name {
         "hub-list-empty" => empty(),
-        "hub-list-no-daemon" => without_daemon(NoDaemon::Down(
-            "clerse-daemon: this data was upgraded by a newer Clerse (schema 2, this version \
-             knows 1); install that version or restore your copy"
-                .into(),
-        )),
-        "hub-list-old-daemon" => without_daemon(NoDaemon::Old {
-            work: clerse_protocol::Work {
-                turns: 1,
-                agents: 2,
-                ..Default::default()
+        n => match no_daemon(n) {
+            Some(no) if n.ends_with("-rows") => Live {
+                connected: false,
+                unreachable: Some(no),
+                ..list_data()
             },
-            restarting: false,
-        }),
-        _ => list_data(),
+            Some(no) => without_daemon(no),
+            None => list_data(),
+        },
     };
     let mut st = MenuState::default();
     let keys = |st: &mut MenuState, l: &Live, ks: &[&str]| -> Vec<Action> {
         ks.iter().filter_map(|k| live::key(st, l, k)).collect()
     };
     match name {
-        "hub-list" | "hub-list-empty" | "hub-list-no-daemon" | "hub-list-old-daemon" => {}
+        "hub-list" | "hub-list-empty" => {}
+        n if no_daemon(n).is_some() => {}
         // P10: the cursor row's workspace and the next one used a second agent; the third's main
         // agent is not Claude.
         "hub-list-agents" => {
@@ -517,6 +519,47 @@ const ARCHIVED: [(&str, u32); 4] = [
 ];
 
 /// No daemon to work with: nothing was ever listed.
+/// The texts are the daemon's own (`refuse_newer`, `lock::named`, `backup::before_migration`).
+fn no_daemon(name: &str) -> Option<NoDaemon> {
+    Some(match name {
+        "hub-list-no-daemon" => NoDaemon::Down(
+            "/home/me/.local/share/clerse/canvas.db was upgraded by a newer Clerse (schema 2, this \
+             version knows 1). Install that version again. Or go back to the copy made before the \
+             upgrade: move canvas.db, canvas.db-wal and canvas.db-shm out of \
+             /home/me/.local/share/clerse, then copy canvas.db.v1.2.bak to canvas.db."
+                .into(),
+        ),
+        "hub-list-no-daemon-file" => NoDaemon::Down(
+            "Clerse can't use /home/me/.local/share/clerse/canvas.db: Permission denied (os error \
+             13). Give your account the right to read and write it, then try again."
+                .into(),
+        ),
+        "hub-list-no-daemon-rows" => NoDaemon::Down(
+            "The part of Clerse that runs in the background (clerse-daemon) has stopped.".into(),
+        ),
+        "hub-list-no-daemon-copy" => NoDaemon::Down(
+            "Clerse could not copy /home/me/.local/share/clerse/canvas.db before upgrading it, so \
+             it was not upgraded: No space left on device (os error 28). If the disk is full, make \
+             room, then try again."
+                .into(),
+        ),
+        "hub-list-starting" => {
+            NoDaemon::Starting(Some("Copying your canvases before an upgrade".into()))
+        }
+        "hub-list-old-daemon" | "hub-list-old-daemon-rows" => NoDaemon::Old {
+            work: clerse_protocol::Work {
+                turns: 1,
+                agents: 2,
+                ..Default::default()
+            },
+            restarting: false,
+        },
+        "hub-list-newer-daemon" => NoDaemon::Newer { replaced: false },
+        "hub-list-old-window" => NoDaemon::Newer { replaced: true },
+        _ => return None,
+    })
+}
+
 fn without_daemon(no: NoDaemon) -> Live {
     Live {
         now_ms: LIST_NOW,
@@ -1151,7 +1194,14 @@ mod tests {
             "hub-list-archive",
             "hub-list-empty",
             "hub-list-no-daemon",
+            "hub-list-no-daemon-file",
+            "hub-list-no-daemon-copy",
+            "hub-list-no-daemon-rows",
+            "hub-list-starting",
             "hub-list-old-daemon",
+            "hub-list-old-daemon-rows",
+            "hub-list-newer-daemon",
+            "hub-list-old-window",
             "hub-list-filter",
             "hub-list-narrow",
             "hub-list-marks",

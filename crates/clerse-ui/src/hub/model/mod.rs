@@ -302,11 +302,13 @@ pub struct Home {
     pub table: WsTable,
     /// What shows under the column names when there is no row.
     pub empty: Option<Empty>,
+    /// Why there is no daemon, above the rows of a list that has some.
+    pub notice: Option<Empty>,
 }
 
 /// An empty list's message (menu.js `empty`): "No canvases yet", its line, and the button that
 /// starts a new canvas ("New canvas", like the sidebar's New) when there is none at all. Without a
-/// daemon: why, and the button that ends an old one ("Restart now").
+/// daemon: why, and the button that does something about it ("Restart now", "Try again").
 #[derive(Debug, Clone, PartialEq)]
 pub struct Empty {
     pub message: String,

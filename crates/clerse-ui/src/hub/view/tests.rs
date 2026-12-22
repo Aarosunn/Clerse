@@ -26,6 +26,32 @@ fn the_sidebar_gives_way_as_the_window_narrows(cx: &mut TestAppContext) {
     }
 }
 
+/// A reason longer than a line wraps, in the empty list and above a full one, and its button is
+/// in the window; one line would be cut off at both ends.
+#[gpui::test]
+fn a_long_reason_wraps(cx: &mut TestAppContext) {
+    let height = |cx: &mut TestAppContext, fixture, sel, why: &str| {
+        let mut scene = menu_fixtures::load(fixture).unwrap();
+        let h = &mut scene.screen.as_mut().unwrap().main;
+        h.empty.as_mut().or(h.notice.as_mut()).unwrap().sub = Some(why.into());
+        let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+        cx.simulate_resize(size(px(1000.), px(640.)));
+        cx.run_until_parked();
+        let card = cx.debug_bounds("menu-main-card").unwrap();
+        let button = cx.debug_bounds("hub-restart").unwrap();
+        assert!(card.contains(&button.origin) && card.contains(&button.bottom_right()));
+        cx.debug_bounds(sel).unwrap().size.height
+    };
+    for (fixture, sel) in [
+        ("hub-list-no-daemon", "ws-empty"),
+        ("hub-list-no-daemon-rows", "hub-notice"),
+    ] {
+        let short = height(cx, fixture, sel, "short");
+        let long = height(cx, fixture, sel, &"a long reason ".repeat(25));
+        assert!(long > short + px(20.), "{fixture}: {short:?} {long:?}");
+    }
+}
+
 /// The keyboard's focus on New: its ring ends 4 px outside the button (`.cm-new.kfoc`).
 #[gpui::test]
 fn new_has_a_ring_while_the_keyboard_is_on_it(cx: &mut TestAppContext) {
