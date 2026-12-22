@@ -121,6 +121,7 @@ fn hovered_reply(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (u64, us
         ev(Event::AssistantDelta {
             node_id: 2,
             text: "Checking.".into(),
+            offset: None,
         }),
     );
     incoming(

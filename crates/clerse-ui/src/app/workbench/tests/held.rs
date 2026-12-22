@@ -11,6 +11,7 @@ fn busy_live(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCont
         Incoming::msg(ServerMsg::event(Event::AssistantDelta {
             node_id: 2,
             text: "wor".into(),
+            offset: None,
         })),
     );
     cx.update(|w, _| w.refresh());
@@ -442,6 +443,7 @@ fn a_click_keeps_the_keys_where_it_put_them_when_an_event_arrives(cx: &mut TestA
         Incoming::msg(ServerMsg::event(Event::AssistantDelta {
             node_id: 2,
             text: "more".into(),
+            offset: None,
         }))
     };
     cx.update(|w, _| w.refresh());

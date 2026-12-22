@@ -1087,9 +1087,13 @@ impl Model {
                     }
                 }
             }
-            Event::AssistantDelta { node_id, text } => {
+            Event::AssistantDelta {
+                node_id,
+                text,
+                offset,
+            } => {
                 if let Some(n) = self.node_mut(node_id) {
-                    n.content.text.push_str(&text);
+                    push_new(&mut n.content.text, &text, offset);
                     n.status = NodeStatus::Streaming;
                 }
             }
@@ -1097,6 +1101,7 @@ impl Model {
                 node_id,
                 index,
                 text,
+                offset,
                 started_at,
             } => {
                 if let Some(n) = self.node_mut(node_id) {
@@ -1112,7 +1117,7 @@ impl Model {
                         });
                     }
                     if let Some(t) = c.thinking.get_mut(index) {
-                        t.text.push_str(&text);
+                        push_new(&mut t.text, &text, offset);
                     }
                 }
             }
@@ -1125,7 +1130,10 @@ impl Model {
                 started_at,
                 text_offset,
             } => {
-                if let Some(n) = self.node_mut(node_id) {
+                // A node read while the reply runs may have the call already.
+                if let Some(n) = self.node_mut(node_id)
+                    && n.content.tools.iter().all(|t| t.id != id)
+                {
                     n.content.tools.push(ToolCall {
                         id,
                         name,
@@ -1352,6 +1360,13 @@ impl Model {
             }
         }
     }
+}
+
+/// Appends a streamed `piece` that starts at byte `offset` of the whole text, without what `have`
+/// has of it already (`node.list` was read after the daemon wrote it). No offset: all of it is new.
+fn push_new(have: &mut String, piece: &str, offset: Option<u32>) {
+    let had = offset.map_or(0, |o| have.len().saturating_sub(o as usize));
+    have.push_str(piece.get(had..).unwrap_or_default());
 }
 
 /// The node a turn call goes from (`turn.send` continues it, `turn.resend` asks it again).

@@ -809,6 +809,7 @@ mod tests {
             Event::AssistantDelta {
                 node_id: 7,
                 text: "a".into(),
+                offset: None,
             },
         );
         app.emit(
