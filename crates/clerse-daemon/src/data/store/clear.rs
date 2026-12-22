@@ -1503,4 +1503,38 @@ mod tests {
         assert_eq!(ids(store.context(branch).unwrap()), [branch]);
         assert_eq!(sessions(&store), set(&[]));
     }
+
+    /// Its plan is that of the task list it still has: at each attempt at its first message, until a
+    /// `/clear` of its own.
+    #[test]
+    fn a_branch_cut_loose_keeps_the_plan_it_was_made_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("cut.db")).unwrap();
+        let proj = store.add_project("/tmp/cut", "cut").unwrap().id;
+        let (user, done) = (Role::User, NodeStatus::Done);
+        let root = at_status(&store, proj, None, user, done, 0, None);
+        let reply = at_status(&store, proj, Some(root), Role::Assistant, done, 0, None);
+        let branch = at_status(&store, proj, Some(reply), user, done, 0, None);
+        let task = json!({"id": "1", "subject": "a", "status": "pending"});
+        let tasks: Vec<clerse_protocol::PlanTask> = vec![serde_json::from_value(task).unwrap()];
+        (store.update_plan(reply, |plan, _| {
+            plan.clone_from(&tasks);
+            true
+        }))
+        .unwrap();
+        (store.clear_window(root, 1, "/tmp/cut", &[], &[branch], 1_000)).unwrap();
+
+        let attempt = NodeContent {
+            resend_of: Some(branch),
+            ..Default::default()
+        };
+        let retry = store.insert_node(proj, None, user, done, attempt).unwrap();
+        let plan = |node| store.own_plan_at(node, 1).unwrap().map(|(tasks, _)| tasks);
+        assert_eq!(
+            [branch, retry.id].map(plan),
+            [Some(tasks.clone()), Some(tasks)]
+        );
+        let afresh = at_status(&store, proj, Some(retry.id), user, done, 1, None);
+        assert_eq!(plan(afresh), None);
+    }
 }
