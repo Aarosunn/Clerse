@@ -28,6 +28,12 @@ pub(crate) fn node(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {
     }
 }
 
+/// `n` made as the head of a branch.
+pub(crate) fn heads_branch(mut n: Node) -> Node {
+    n.content.branch_head = true;
+    n
+}
+
 fn project(id: ProjectId, name: &str) -> Project {
     Project {
         id,
@@ -50,10 +56,6 @@ fn model() -> Model {
             Call::EventsSubscribe { project_id: 1 },
             Call::NodeList { project_id: 1 },
             Call::AsideList { project_id: 1 },
-            Call::SettingsGet {
-                scope: "project:1".into(),
-                key: FORK_HEADS_KEY.into()
-            },
             Call::ViewList { project_id: 1 },
             Call::CanvasGet { project_id: 1 },
         ]

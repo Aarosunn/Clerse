@@ -578,7 +578,7 @@ mod tests {
     // ---------------------------------------------------------------- through gpui
 
     use crate::state::Model;
-    use crate::state::tests::node;
+    use crate::state::tests::{heads_branch, node};
     use clerse_protocol::{Aside, Call, NodeContent, NodeStatus, Project, Role};
     use clerse_theme::motion::{FAN_LINGER_MS, FAN_OPEN_DELAY_MS, FAN_REMOVE_MS};
     use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
@@ -1406,7 +1406,7 @@ mod tests {
                 options: Default::default(),
             };
             l.model
-                .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
+                .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));
             // Back on the chat (a new branch's keys go to its composer).
             l.model.select(Some(2));
             l.dirty = true;

@@ -38,6 +38,13 @@ fn u(id: NodeId, parent: Option<NodeId>) -> Node {
     node(id, parent, Role::User, &format!("prompt {id}"))
 }
 
+/// Message `id` made as the head of a branch.
+fn b(id: NodeId, parent: Option<NodeId>) -> Node {
+    let mut n = u(id, parent);
+    n.content.branch_head = true;
+    n
+}
+
 fn a(id: NodeId, parent: NodeId) -> Node {
     node(id, Some(parent), Role::Assistant, &format!("reply {id}"))
 }
@@ -250,16 +257,14 @@ fn a_branch_window_has_a_chats_size_and_a_long_slug_is_capped() {
 
 #[test]
 fn fork_at_a_leaf_then_continue_on_the_parent() {
-    // `f` on leaf 4 made draft 5; then Continue on 4 added user 6.
+    // `b` on leaf 4 made draft 5; then Continue on 4 added user 6.
     let mut nodes = chain();
     let mut draft = node(5, Some(4), Role::User, "");
     draft.status = NodeStatus::Draft;
+    draft.content.branch_head = true;
     nodes.push(draft);
     let mut m = model(nodes);
-    let ui = UiState {
-        fork_heads: [5].into(),
-        ..Default::default()
-    };
+    let ui = UiState::default();
     let d = run(&m, &ui);
     assert_eq!(threads(&d), [1, 5]);
     assert!(items(&d, 5).is_empty());
@@ -335,17 +340,14 @@ fn every_branch_of_a_chat_tiles_in_its_section_and_a_stored_section_moves_them_a
     // 5 forks reply 2, 7 forks reply 6 (a branch of 5), 8 forks reply 4 (5's sibling).
     let mut nodes = chain();
     nodes.extend([
-        u(5, Some(2)),
+        b(5, Some(2)),
         a(6, 5),
-        u(7, Some(6)),
+        b(7, Some(6)),
         a(9, 7),
-        u(8, Some(4)),
+        b(8, Some(4)),
     ]);
     let mut m = model(nodes);
-    let ui = UiState {
-        fork_heads: [7, 8].into(),
-        ..Default::default()
-    };
+    let ui = UiState::default();
     let before = run(&m, &ui);
     assert_eq!(threads(&before), [1, 5, 7, 8]);
     let r = |d: &Derived, id| win(d, id).rect;
@@ -1900,11 +1902,8 @@ fn a_retried_message_shows_the_attempt_that_stands_and_counts_no_versions() {
 fn deliberate_forks_stay_windows_and_one_in_a_hidden_attempt_leaves_from_the_message() {
     // Branch 9 was made from reply 4 (attempt 3, hidden now); branch 11 from reply 8 (shown).
     let mut nodes = retried();
-    nodes.extend([u(9, Some(4)), a(10, 9), u(11, Some(8)), a(12, 11)]);
-    let ui = UiState {
-        fork_heads: [9, 11].into(),
-        ..Default::default()
-    };
+    nodes.extend([b(9, Some(4)), a(10, 9), b(11, Some(8)), a(12, 11)]);
+    let ui = UiState::default();
     let d = run(&model(nodes), &ui);
     assert_eq!(threads(&d), [1, 9, 11]);
     assert_eq!(drawn(&d, 9), [9, 10]);
@@ -1925,12 +1924,9 @@ fn a_retried_branch_inside_a_hidden_attempt_stays_its_own_window() {
     // retried as 11. Branch 9's older attempt and its reply belong to branch 9, not the chat.
     let mut nodes = retried();
     let retry = attempt(11, Some(4), 9);
-    nodes.extend([u(9, Some(4)), a(10, 9), retry, a(12, 11)]);
+    nodes.extend([b(9, Some(4)), a(10, 9), retry, a(12, 11)]);
     stand(&mut nodes, 11);
-    let ui = UiState {
-        fork_heads: [9].into(),
-        ..Default::default()
-    };
+    let ui = UiState::default();
     let d = run(&model(nodes), &ui);
     assert_eq!(threads(&d), [1, 9]);
     assert_eq!(drawn(&d, 9), [11, 12]);
@@ -1990,13 +1986,10 @@ fn views_made_inside_a_hidden_attempt_leave_from_the_message_it_shares() {
 fn retrying_a_branchs_first_message_stays_in_that_branch() {
     // Branch 5 (from reply 2) and a retry of its first message, 7.
     let mut nodes = chain();
-    nodes.extend([u(5, Some(2)), a(6, 5)]);
+    nodes.extend([b(5, Some(2)), a(6, 5)]);
     nodes.extend([attempt(7, Some(2), 5), a(8, 7)]);
     stand(&mut nodes, 7);
-    let ui = UiState {
-        fork_heads: [5].into(),
-        ..Default::default()
-    };
+    let ui = UiState::default();
     let d = run(&model(nodes), &ui);
     assert_eq!(threads(&d), [1, 5]);
     assert_eq!(drawn(&d, 1), [1, 2, 3, 4]);

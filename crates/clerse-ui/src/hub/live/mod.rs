@@ -101,8 +101,6 @@ pub struct Live {
     /// The last `node.list` of each project (ADR 0004 "Known limits": other projects are a snapshot refreshed
     /// when the menu opens). A missing entry reads as a project with no nodes.
     pub nodes: HashMap<ProjectId, Vec<Node>>,
-    /// `settings.get project:<id> ui.fork_heads` per project (ADR 0004 D6).
-    pub fork_heads: HashMap<ProjectId, BTreeSet<NodeId>>,
     /// Pending requests across all projects.
     pub pending: Vec<PermissionRequest>,
     /// `global/permission_timeout_secs`; None = the daemon default.

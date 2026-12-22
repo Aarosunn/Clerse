@@ -159,7 +159,7 @@ fn a_turn_status_shows_only_in_its_own_window(cx: &mut TestAppContext) {
             options: Default::default(),
         };
         l.model
-            .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
+            .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));
         l.dirty = true;
     });
     assert_eq!(
@@ -248,13 +248,12 @@ fn closing_a_branch_deletes_every_attempt_of_its_first_message(cx: &mut TestAppC
     let nodes = vec![
         node(1, None, Role::User),
         node(2, Some(1), Role::Assistant),
-        node(3, Some(2), Role::User),
+        heads_branch(node(3, Some(2), Role::User)),
         node(4, Some(3), Role::Assistant),
         retry,
         node(6, Some(5), Role::Assistant),
     ];
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
-    m.fork_heads.insert(3);
     let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
     cx.run_until_parked();
     assert!(
@@ -292,13 +291,12 @@ fn closing_a_branch_with_a_running_attempt_sends_nothing(cx: &mut TestAppContext
     let nodes = vec![
         node(1, None, Role::User),
         node(2, Some(1), Role::Assistant),
-        node(3, Some(2), Role::User),
+        heads_branch(node(3, Some(2), Role::User)),
         node(4, Some(3), Role::Assistant),
         retry,
         running,
     ];
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
-    m.fork_heads.insert(3);
     let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
     cx.run_until_parked();
     sent(&wb, cx);

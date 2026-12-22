@@ -35,8 +35,6 @@ type ChatRow = (NodeId, Option<usize>, Vec<(usize, Option<usize>)>);
 /// UI-only state that shapes the scene but is not in the daemon.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UiState {
-    /// Nodes that start a new thread window (made with `f`).
-    pub fork_heads: BTreeSet<NodeId>,
     /// Thread heads folded to their tab.
     pub parked: BTreeSet<NodeId>,
     /// Local files pinned as read-only viewer windows (`shift-p`): path and its lines as read.
@@ -320,7 +318,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     };
     d.scene.crumb = vec![crumb(&project.name, false, false)];
 
-    let map = thread_map(&model.nodes, &ui.fork_heads);
+    let map = thread_map(&model.nodes);
     d.hidden = map.stand_in.keys().copied().collect();
     let mut threads = map.list;
     let shown_as = |id: NodeId| map.stand_in.get(&id).copied().unwrap_or(id);
@@ -330,14 +328,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         .enumerate()
         .map(|(i, n)| (n.id, i))
         .collect();
-    // The chat (root node) of every node. Tree order: a head's parent is in an earlier thread.
+    // The chat (root node) of every node. Tree order: what a head hangs off is in an earlier thread.
     let mut chat_of: HashMap<NodeId, NodeId> = HashMap::new();
     for t in &threads {
-        let head = &model.nodes[t.nodes[0]];
-        let chat = head
-            .parent_id
-            .and_then(|p| chat_of.get(&shown_as(p)).copied())
-            .unwrap_or(t.head);
+        let chat = (t.from.and_then(|p| chat_of.get(&p).copied())).unwrap_or(t.head);
         for &i in &t.nodes {
             chat_of.insert(model.nodes[i].id, chat);
         }
@@ -407,9 +401,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             continue;
         }
         // The parent window: a branch of this chat already placed, else the chat window.
-        let parent_win = model.nodes[t.nodes[0]]
-            .parent_id
-            .and_then(|p| d.win_of_node.get(&shown_as(p)).copied());
+        let parent_win = t.from.and_then(|p| d.win_of_node.get(&p).copied());
         let parent =
             c.2.iter()
                 .position(|&(bt, _)| Some(threads[bt].head as WinId) == parent_win);
@@ -861,11 +853,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
 
     items::mark_shared_edits(&mut d.scene.windows);
 
-    // Branch lines: from the item showing a thread's parent to the thread's window.
+    // Branch lines: from the item showing what a thread hangs off to the thread's window.
     for t in threads.iter().filter(|t| !docked_heads.contains(&t.head)) {
-        let parent = model.nodes[t.nodes[0]].parent_id;
-        // A fork inside a hidden attempt leaves from the attempt shown in its place.
-        let Some(parent) = parent.filter(|p| index.contains_key(p)).map(shown_as) else {
+        let Some(parent) = t.from else {
             continue;
         };
         // A thread in a folded section has no window to leave from.
@@ -929,9 +919,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     }
     if let Some(w) = d.scene.windows.iter().find(|w| Some(w.id) == selected_win) {
         // workspace / chat / branch: a branch's middle segment is its chat's (root window's)
-        // title, not its own. A thread's WinId is its head node: a root reached through a newer
-        // attempt of the chat's first message goes by that message's first attempt.
-        let root = map.groups.origin(viewer::root(model, w.id as NodeId)) as WinId;
+        // title, not its own.
+        let root = crate::btw::root_of(&model.nodes, w.id as NodeId) as WinId;
         let chat = (d.scene.windows.iter())
             .find(|c| w.kind == WinKind::Thread && c.kind == WinKind::Thread && c.id == root)
             .unwrap_or(w);
@@ -942,7 +931,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     } else if let Some(s) = model.selected {
         // Folded sections hide their windows, but the selected chat's breadcrumb stays visible
         // (UX `canvas-tiles-folded`: `clerse / <chat title> / main`).
-        let root = map.groups.origin(viewer::root(model, s));
+        let root = crate::btw::root_of(&model.nodes, s);
         if let Some(sec) = d
             .scene
             .sections

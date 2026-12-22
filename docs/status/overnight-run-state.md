@@ -18,7 +18,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | F3 section layout, pure | merged, reviewed | L3, claude2; review here | 11 findings (`.runs/briefs/RF3.findings.md`): 2, 4, 5, 8, 11 go into P1, the rest into P3a. 123,000 random layouts agree with the page but for finding 5. ADR 0028. `e2e.sh` needs its pointer spots after the `view` shot measured again (**before phase 1 ends**) |
 | P1 + P2 drags, box, stacking; P5a tab row | merged 02:32 | L7 (contained L4) | RP1's 6 findings in work in L4. For V: dragging a tab, zoom while dragging, lost pointer and focus, loose card back in. P3b (tab ordering) and P5b are free to start: `on_hold_tab` gives the tab's box; the row does not report all boxes yet |
 | P3a Views windows, symbols, tabs, light | merged | L7, session | no dragging |
-| E2E finds windows by name, not pixels | build | L3, session (taken over 00:53) | app writes `CLERSE_UI_MAP` for tests; part 1 (map, helpers) merges alone |
+| E2E finds windows by name, not pixels | build | L3, session (taken over 00:53) | app writes `CLERSE_UI_MAP` for tests; part 1 (map, helpers) merges alone. 03:40: complete e2e on `9c5680b3` 6 of 7 parts green in 1:03; `attempts` red for a real bug (hidden reply's line 0 px wide in full screen), fix in gate L5; rows and break passes running |
 | D3a ACP below the trait | paused to 01:12 | L2, claude2 | shares `drivers/rpc` with Codex |
 | RD1a review of the Codex lower half | done | claude2, xhigh | 11 findings: `.runs/briefs/RD1a.findings.md` |
 | D1b fixes of those findings | merged | L8, session | all 11 were real. The "not proven" list in `drivers/codex/mod.rs` needs one real Codex run with D1/D2; the second security review (H) reads `connection.rs` `answer`, `deliver`, `end_commands` and `wire.rs` `can_allow` |
@@ -39,7 +39,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | BENCH scripts for the first benchmark | written, dry runs only | L8, `.runs/tmp/BENCH/README.md` | no real frame time yet. **22 Dec about 21:00: trial build, then `prepare.sh <main>`** (two full release builds, up to 90 min each; must end before 01:50). Night command in the README (sets the performance profile and puts the old one back). Two patches to look at: `tools-120hz.patch`, `wheel.patch` |
 | FEEL tools and checklist for phase V | ready | `.runs/tmp/FEEL/` | `compare.py` (names a late, slow, linear or wrong move), `record-app.sh <action>` (81 of 160 actions have a line, 71 to write), `CHECKLIST.md` (156 behaviours in 5 packages split by file). Seen: the chat's tab is 28 px too wide. Needs from the UI map: `opacity`, unclipped `bounds`, `cam`. Timings only with a release build in the quiet window |
 | P4a branches, daemon half | merged 02:18 | L9, folder target-L6 (link target-L9) | xhigh review on claude2 after 06:12; hotspots `end_with`, `begin_turn`, `restore_attempt` (turn.rs), `delete_branch`, `stop_turns`, `answer_or_spawn`. For P4b: the UI must use `Node::is_branch`, `is_chat`, `toward_chat`, else archiving a first-message branch answers `bad_request`. For F2: `claim_turn` gives a `TurnSlot` guard, end turns through `end_with`. Known: the cost report counts a first-message branch as its own chat |
-| P4b branches, UI half (4-9) | build since 03:36, L1, session | needs P4a, P1 | one real run needed: can the CLI fork a chat while it runs; from P1: dragging the counter on the chat's own line opens the first folded branch, ctrl-dragging your message makes a new branch (artifact; main does neither) |
+| P4b branches, UI half (4-9) | commit 4 (`758e84c4`, one branch rule; P9 may start) on main 04:01; 5 and 6 (`ae526ddc`) in the gate as L6; 7-9 in work, L1, session | needs P4a, P1 | one real run needed: can the CLI fork a chat while it runs; from P1: dragging the counter on the chat's own line opens the first folded branch, ctrl-dragging your message makes a new branch (artifact; main does neither) |
 | P5a tab row, tab state (commits 1-2 of `V-P5.md`) | build | L7, session | prompt ready |
 | P5b agent windows (3-7) | todo | needs P1, P7a, F1 | the row stores Claude agents' conversations (`--forward-subagent-text`) |
 | P6 shells | todo | daemon half needs F1, F2; UI half needs P5 | one real Haiku run first: interrupt of a self-started turn, a failing shell, a shell ending inside a turn |
@@ -175,6 +175,12 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - `perf-gate.sh --update` rewrites every scenario. Keep only the numbers the change explains and put the others back, else the 2% slack adds up.
   Not explained yet, for S: long-chat layouts are 41,602 against 40,876 (since P1's probe per message), "working" draws 50 more primitives.
+
+- `dev/fixtures/tapes/fork.ndjson` is older than `branch_head`: its branch replays as part of the chat. Re-record it with the other tapes.
+- 03:46: this account is at 91% of its 5-hour window (renews 05:20). Nothing new starts before that; D1 (L7) and P4b (L1) go on and commit what is green.
+
+- 04:01: hidden reply's line in full screen fixed and on main; E2E reruns `attempts`. D1 part E (`ddc2c08c`) in the gate as L9; when it is on main the orchestrator runs turns 1 and 2 of `.runs/tmp/D1/REAL.md` through `real-codex`; part F in work on L7.
+- Codex security review (claude2, xhigh) must cover D1 part E too: hotspots `access()`, `send`, `open_thread`, `trusted_folders`, `withdraw`.
 
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear

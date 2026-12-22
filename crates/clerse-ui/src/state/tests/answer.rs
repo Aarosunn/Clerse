@@ -120,7 +120,8 @@ fn only_a_finished_reply_nobody_waits_for_and_nothing_follows_leaves_a_question(
     }));
     // A branch from the reply does not answer it.
     assert!(open(&|m| {
-        m.fork_heads.insert(3);
-        follow(m);
+        m.apply(Event::NodeCreated {
+            node: heads_branch(node(3, Some(2), Role::User)),
+        });
     }));
 }

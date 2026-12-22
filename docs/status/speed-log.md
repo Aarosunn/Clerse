@@ -6,8 +6,14 @@ Written by the hourly review (`.runs/run3/speed`). Goal of the owner: 3x. Slot m
 |---|---|---|---|---|---|
 | 01:31 | 1 (P7a) | 1 / 3 | not logged yet | 35 min of gates failed, only by two tests that depend on the machine's load; 2 builds outside the queue; a benchmark trial in a slot; disk pause at 01:10 | the 50 ms test runs alone, its limit unchanged; P1's test is being fixed at its cause; trial stopped; caches cleared; every slot use is logged (`.runs/run3/slots.log`); P1+P2 and P5a go through one gate, not two |
 | 02:50 (78 min) | 5 merges, 12 parts (F1a at 01:32 not counted): DB 1, 2, the Codex review fixes; Codex A, B; P4a and Codex C; P1, P2, P5a; P10 and E2E 1 | 5 / 2 | 280 / 128 of 312 | about 7 full gate rounds repeated because another lane reached main first (test builds are 173 of the 280 min); the processor is capped at 15 W (0.9 of 5.4 GHz), only the owner can lift it | gates form a train: one that starts later takes in the lane ahead and merges without a second round (tried on a stand-in); two more tests no longer measure the machine; tested work is split into commits without a build each |
+| 03:49 (59 min) | 8 merges: F1 rest, F2 in three parts, DB B and F, F5 with FX and the review fixes, the permission card fix | 8 / 1 (a real rise in drawn shapes) | 2 / 110 of 236 | nobody waits for a slot any more: slots stand half empty because both accounts are near their 5-hour limit (claude2 back 06:12, this one at 91%, back 05:20); 14 of 32 wake-ups of the orchestrator only said "still waiting"; the gate builds the UI twice in a row (tests, then the app: 1.5 to 2 min) | builders wait inside one call and end a turn only with a result; trial of building tests and app in one go, on a free lane, kept only if faster; until 05:20 the free slots do work that costs no quota |
 
-Checked from the hour before: the counter test did not fail again; the 50 ms test failed twice more although it ran alone (it now takes the fastest of five);
-nothing built outside the queue since 01:29. Per hour: about 4 merges against 1 (much of it was written before the hour began).
+Checked from the hour before (03:49): the train works. Repeated gate rounds went from about 7 to 2, one of them begun before the train
+existed; no lane stood behind a failed one yet, so that cost is unknown. Merges per hour: 8 against about 4.
 
-To check at the next review: how many gate rounds were repeats; whether a lane behind a failed one cost more than it saved.
+Trial of 04:01: tests and app in one go took 54 and 45 s, one after the other 35 and 57 s, each under another load: no clear gain, so the
+gate stays as it is. A lane behind a failed one has now happened once (L5 behind L9, 03:52): 6 minutes of gate repeated for a test that failed
+under load; that test is fixed at its cause.
+
+To check at the next review: "still waiting" wake-ups (14 of 32); how fast the
+rows start at 05:20 and 06:12.
