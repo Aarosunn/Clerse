@@ -336,9 +336,18 @@ fn come_back(s: &mut SectionLayout, t: SectionTile, had: &mut bool) -> bool {
         s.w = was.w;
         *had = true;
     }
+    if s.tree.is_none() && m.beside.is_empty() {
+        // It stood alone beside the chat's column.
+        s.tree = Some(TileTree::Leaf(t));
+        return true;
+    }
     let in_col = (m.beside.first()).is_some_and(|k| s.col.leaves().contains(&k));
-    // A Views window that stood there may be away.
-    let here = leaves(s);
+    // A Views window that stood there may be away, or on the other side.
+    let here: Vec<SectionTile> = if in_col {
+        s.col.leaves().into_iter().copied().collect()
+    } else {
+        (s.tree.iter()).flat_map(|n| n.leaves()).copied().collect()
+    };
     m.beside.retain(|k| !is_views(k) || here.contains(k));
     if in_col {
         recall(&mut s.col, &m)
@@ -385,6 +394,9 @@ fn sound(s: &mut SectionLayout) {
         s.col = TileTree::Leaf(SectionTile::Chat);
         s.tree = None;
     }
+    // What shows has no place to come back to.
+    let here = leaves(s);
+    s.away.retain(|a| !here.contains(&a.tile));
 }
 
 /// Fit layout `s` to what is open now.

@@ -89,10 +89,13 @@ pub fn preview(d: &Drawn, held: Held, target: Target) -> Option<(SectionLayout, 
         }
         (Held::Tab(w), Target::Beside(k, side)) => {
             let t = SectionTile::Views(w);
-            let next = windows::next_tab(&s, &open, w)?;
+            let next = windows::next_tab(&s, &open, w);
             leave_stack(&mut s, &open, w);
             // Beside its own stack: beside the tab that shows there without it.
-            let k = if k == t { SectionTile::Views(next) } else { k };
+            let k = match next {
+                Some(next) if k == t => SectionTile::Views(next),
+                _ => k,
+            };
             // It has a new window's width.
             section::set_own(&mut s, t, d.home.views_w);
             place(&mut s, t, k, side)?;
@@ -278,12 +281,14 @@ fn place(s: &mut SectionLayout, t: SectionTile, on: SectionTile, side: TileSide)
     Some(())
 }
 
-/// Window `w` leaves its stack; the stack's tile shows the next tab.
+/// Window `w` leaves its stack; the stack's tile shows the next tab, or goes when there is none.
 fn leave_stack(s: &mut SectionLayout, open: &Open, w: ViewsWindowId) {
-    if section::has(s, SectionTile::Views(w))
-        && let Some(next) = windows::next_tab(s, open, w)
-    {
-        windows::hand_over(s, w, next);
+    let t = SectionTile::Views(w);
+    if section::has(s, t) {
+        match windows::next_tab(s, open, w) {
+            Some(next) => windows::hand_over(s, w, next),
+            None => take_tile(s, t),
+        }
     }
     windows::unstack(s, open, w);
 }

@@ -17,7 +17,7 @@
 //! token, so it can never take an entry's place.
 
 use clerse_protocol::{
-    Call, CanvasLayout, NodeId, ProjectId, SectionLayout, WindowKind, WindowPlacement,
+    Call, CanvasLayout, NodeId, ProjectId, SectionLayout, ViewId, WindowKind, WindowPlacement,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -194,7 +194,7 @@ fn merge_window(n: &WindowPlacement, f: &WindowPlacement, t: &WindowPlacement) -
 }
 
 /// A section's place, and its sizes with all its trees and windows: those only make sense
-/// together, so they go as one. A name given meanwhile stays, and so does a window made meanwhile.
+/// together, so they go as one. What came meanwhile stays: a name, a window, a View in its window.
 fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> SectionLayout {
     let name = |s: &SectionLayout, id| {
         (s.windows.iter().find(|w| w.id == id)).map_or(String::new(), |w| w.name.clone())
@@ -214,9 +214,17 @@ fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> Sec
         let known = |id| [f, t].iter().any(|s| s.windows.iter().any(|w| w.id == id));
         out.windows
             .extend(n.windows.iter().filter(|w| !known(w.id)).cloned());
+        let cards = |s: &SectionLayout| -> Vec<ViewId> {
+            s.windows.iter().flat_map(|w| w.cards.clone()).collect()
+        };
+        let (placed, had) = (cards(t), cards(f));
         for w in &mut out.windows {
-            if n.windows.iter().any(|o| o.id == w.id) {
+            if !known(w.id) {
+                w.cards.retain(|c| !placed.contains(c));
+            } else if let Some(o) = n.windows.iter().find(|o| o.id == w.id) {
                 w.name = name(n, w.id);
+                let new = |c: &&ViewId| !placed.contains(c) && !had.contains(c);
+                w.cards.extend(o.cards.iter().filter(new));
             }
         }
     }
@@ -952,5 +960,52 @@ mod tests {
         // 2's refused action left; 1's unsent action keeps its entry (`give_up`).
         assert_eq!(u.undo(c).unwrap().redo, [Call::NodeDelete { node_id: 1 }]);
         assert!(u.undo(c).is_none());
+    }
+
+    /// Undoing an older change of a section leaves a View opened since in the window it is in, and
+    /// never puts one in two windows.
+    #[test]
+    fn a_card_opened_since_stays_in_its_window() {
+        use clerse_protocol::{SectionLayout, TileTree, ViewsWindow};
+        let window = |id, cards: &[i64]| ViewsWindow {
+            id,
+            cards: cards.to_vec(),
+            tree: cards.first().map(|c| TileTree::Leaf(*c)),
+            ..Default::default()
+        };
+        let section = |chat_w: f64, windows: Vec<ViewsWindow>| {
+            let home = crate::canvas::section::Home::new((860., 900.), false);
+            SectionLayout {
+                chat_w,
+                windows,
+                ..home.layout(1, (0., 0.))
+            }
+        };
+        let canvas = |s: SectionLayout| CanvasLayout {
+            sections: vec![s],
+            ..Default::default()
+        };
+        let cards = |l: &CanvasLayout| -> Vec<(i64, Vec<i64>)> {
+            (l.sections[0].windows.iter())
+                .map(|w| (w.id, w.cards.clone()))
+                .collect()
+        };
+        let before = canvas(section(400., vec![window(1, &[1]), window(2, &[2])]));
+        let after = canvas(section(500., vec![window(1, &[1]), window(2, &[2])]));
+        let p = Placements::between(1, &before, &after);
+        let now = canvas(section(500., vec![window(1, &[1]), window(2, &[2, 3])]));
+        assert_eq!(
+            cards(&p.applied(&now, true)),
+            [(1, vec![1]), (2, vec![2, 3])]
+        );
+        // Card 2 moved to a window made since: undo puts it back, once.
+        let now = canvas(section(
+            500.,
+            vec![window(1, &[1]), window(2, &[]), window(3, &[2, 4])],
+        ));
+        assert_eq!(
+            cards(&p.applied(&now, true)),
+            [(1, vec![1]), (2, vec![2]), (3, vec![4])]
+        );
     }
 }
