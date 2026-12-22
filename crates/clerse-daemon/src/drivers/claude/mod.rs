@@ -13,8 +13,8 @@ mod tests;
 mod turn;
 
 pub(crate) use command::{
-    CONFIG_DIR_ENV, KillGroup, aside_command, claude_bin, describe_command, scrub_inherited_env,
-    spawn_error, warn_unlisted,
+    CONFIG_DIR_ENV, KillGroup, aside_command, claude_bin, describe_command, installed,
+    scrub_inherited_env, spawn_error, warn_unlisted,
 };
 pub(crate) use parser::{
     CliEvent, CommandMeta, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,

@@ -26,7 +26,7 @@ use crate::data::store::{ReplacedSession, Store, now_ms};
 use crate::drivers::claude::{internal, not_found, not_hidden};
 use crate::features::mode;
 use clerse_protocol::{
-    AccountId, ChatCleared, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError,
+    AccountId, ChatCleared, Driver, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError,
 };
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
@@ -317,7 +317,8 @@ pub(crate) struct SweepReport {
 
 /// Run one retention sweep over `replaced_sessions` at `now` (unix ms UTC). `root` is the
 /// transcripts root of the CLI's default folder; an account with its own folder has its transcripts
-/// in that folder's `projects`. Removes rows whose transcript was deleted or was
+/// in that folder's `projects`. Sessions of other CLIs than Claude are left alone: their files are
+/// theirs, and elsewhere. Removes rows whose transcript was deleted or was
 /// already gone; keeps everything else.
 pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> SweepReport {
     let mut report = SweepReport::default();
@@ -331,9 +332,13 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
     if rows.is_empty() {
         return report;
     }
-    let folders: HashMap<AccountId, PathBuf> = match store.accounts() {
+    let claude: HashMap<AccountId, PathBuf> = match store.accounts() {
         Ok(all) => (all.into_iter())
-            .filter_map(|a| Some((a.id, Path::new(&a.config_dir?).join("projects"))))
+            .filter(|a| a.driver == Driver::Claude)
+            .map(|a| {
+                let own = a.config_dir.map(|dir| Path::new(&dir).join("projects"));
+                (a.id, own.unwrap_or_else(|| root.to_owned()))
+            })
             .collect(),
         Err(e) => {
             eprintln!("clerse-daemon: transcript sweep could not read the accounts: {e}");
@@ -348,6 +353,9 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
         }
     };
     for row in rows {
+        let Some(root) = claude.get(&row.account_id) else {
+            continue;
+        };
         if row.replaced_at.saturating_add(RETENTION_MS) > now {
             report.skipped_retention += 1;
             continue;
@@ -361,7 +369,6 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
             continue;
         }
         let key = cwd_key(&row.cwd);
-        let root = folders.get(&row.account_id).map_or(root, PathBuf::as_path);
         match delete_transcript_in(root, &key, &row.session_id) {
             DeleteOutcome::Deleted => {
                 if let Err(e) = store.remove_replaced_session(row.id) {
@@ -985,6 +992,37 @@ mod tests {
         assert_eq!(report.deleted, 1);
         assert!(!second_file.exists(), "the second account's transcript");
         assert!(first_file.exists(), "not the first account's");
+    }
+
+    #[test]
+    fn the_sweep_ignores_codex_sessions() {
+        let guard = TranscriptsEnvGuard::new();
+        let store = test_store(guard.temp_path());
+        let own = guard.temp_path().join("codex");
+        let add = |config_dir| {
+            let row = crate::data::store::AccountRow {
+                id: 0,
+                driver: Driver::Codex,
+                name: "Codex".into(),
+                bin: None,
+                config_dir,
+            };
+            store.add_account(&row).unwrap()
+        };
+        let cwd = "/tmp/proj";
+        // The same ids as files where a Claude session would be.
+        let files = [
+            write_transcript(&guard.root(), cwd, UUID_A),
+            write_transcript(&own.join("projects"), cwd, UUID_B),
+        ];
+        let with_folder = Some(own.to_string_lossy().into_owned());
+        for (account, id) in [(add(None), UUID_A), (add(with_folder), UUID_B)] {
+            (store.record_replaced_session(account, id, cwd, 1_000)).unwrap();
+        }
+        let report = sweep_replaced_sessions(&store, &guard.root(), 1_000 + RETENTION_MS);
+        assert_eq!((report.deleted, report.already_gone), (0, 0));
+        assert!(files.iter().all(|f| f.exists()));
+        assert_eq!(store.list_replaced_sessions().unwrap().len(), 2);
     }
 
     #[test]
