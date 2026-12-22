@@ -18,6 +18,10 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | F3 section layout, pure | merged, review runs | L3, claude2; review here | 630 of the page's layouts match rect for rect. ADR 0028. `e2e.sh` needs its pointer spots after the `view` shot measured again (**before phase 1 ends**) |
 | P1 + P2 drags, box, stacking | build | L4, session | |
 | P3a Views windows, symbols, tabs, light | build | L7, session | no dragging |
+| E2E finds windows by name, not pixels | build | L3, claude2 | app writes `CLERSE_UI_MAP` for tests; replaces "measure the spots again" |
+| D3a ACP below the trait | build | L2, claude2 | shares `drivers/rpc` with Codex |
+| RD1a review of the Codex lower half | review | claude2, xhigh | read-only |
+| P7a picker, thumbnails, right radial | queued | L6, claude2 | starts when P8 ends |
 | P3b tab drag, card to another section | todo | needs P1, P3a | |
 | F4 one window engine | merged | L4, claude2 | 50 of 50 canvas fixtures pixel-identical. P5/P6: set `pane`, fill `Body::Thread`, one `ThreadWindow` per agent or shell; `reply_rows` builds an agent's answer |
 | P8 names, full screen, small things | build | L6, claude2 | started on F4's branch |
@@ -27,7 +31,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | RES speed research | done | session, Sonnet | `.runs/tmp/RES/speed.md`; input for F5 and phase 4. gpui 0.3.0 exists: backport pieces, no upgrade in this run |
 | P11a fixes without protocol | merged | L2, session | find `claude` and six bugs done. The gpui panic fix has no test and was never reproduced. **Logo not reproduced** in headless: P10 looks again; the owner may have to say which logo and where |
 | D1a Codex below the trait | merged | L7, session | branch squashed (`v020-L7b`): an early commit held private bits of the recordings. Not reviewed yet: `Shared::route`, `forget_thread` (who owns an ask), `supervise`, with D2 |
-| REF artifact recordings | build | session, Sonnet | `.runs/tmp/REF/INDEX.md`; for P1-P9 and V |
+| REF artifact recordings | done | session, Sonnet | `.runs/tmp/REF/INDEX.md`; for P1-P9 and V |
 | P1-P11 | todo | | split below |
 | D1-D6 | todo | | split below |
 | S, V, H, C, E | todo | | phases 3-6 |
@@ -81,7 +85,13 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - 2026-12-21: headless shots were torn because sway ran on the NVIDIA GPU and the app on Intel. `dev/scripts/lib/sway.sh` now takes the app's
   GPU. Perf numbers from before this are not comparable: phase 3 measures v0.1.0 again with the new script.
 
+- 2026-12-21 23:25, owner: as much helpful work as possible on claude2, its week renews 03:00. A full 5-hour window is about 8% of its week, so
+  the window is the limit, not the week. Four side jobs queued; when the window is out they wait for 01:10 (`run-retry`) and go on by
+  themselves. Only rows that others wait for are taken over here. Side jobs run with `CAP_LOW=1` (never the last compile slot).
+  **01:10: fill the new window at once.** F5's and F1's reviews also go to claude2.
+
 ## Facts that later rows need
+- "Edited 3 files" opens the left read panel in the artifact, it does not unfold inline (REF): check P8's part d against it.
 - Claude CLI: when a background shell ends, the CLI starts a paid turn by itself. The artifact waits for "Tell Claude" (P6, F2 must hold it).
 - Claude CLI: interrupt, mode and model work in a live process. Thinking text needs `--thinking-display summarized`.
 - Codex: interrupt leaves the running command alive as a background terminal; D1a ends what the stopped turn started.

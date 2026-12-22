@@ -133,6 +133,11 @@ Proposed in discussion, not decided or built:
 - References, both MIT: `github.com/lucasmarkes/hairline` (closest look, small spring engine) and
   `github.com/wheresryan22/anatomy` (numbers and motion from one model; no general physics engine; too slow for live chat).
 
+## After v0.2.0: try gpui 0.3.0 (owner, 2026-12-21)
+We stay on our patched 0.2.2 for v0.2.0 and copy only small upstream improvements. After the release, one trial branch: port our changes
+(`crates/vendor/gpui/CLERSE.md`) to 0.3.0 (2026-12-09; wgpu instead of blade, layout and measured text kept between frames), then compare
+frame time, memory and start-up with `perf.sh`. Move only if it is at least as fast and as light as ours.
+
 ## Keyboard (deferred)
 Owner, 2026-12-20: full keyboard control is planned but deferred; features only need to work with the mouse, and a key
 gap is not a bug. When it starts:
