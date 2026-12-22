@@ -11,7 +11,8 @@ pub(super) fn view_window(
     rect: Rect,
 ) -> Win {
     use clerse_protocol::ViewKind;
-    let (kind, _, mut body) = viewer::view_window(model, v, &ui.image_cache);
+    let make = || viewer::view_window(model, v, &ui.image_cache);
+    let (kind, _, mut body) = ui.card_bodies.of(model, v, make);
     let checklist = matches!(v.item.kind, ViewKind::Progress | ViewKind::List);
     if checklist {
         body = viewer::progress_body(model, v);
