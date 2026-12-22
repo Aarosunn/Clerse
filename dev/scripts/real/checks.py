@@ -92,13 +92,22 @@ def make_tiny_png() -> bytes:
 
 
 class ChecksHarness(DaemonHarness):
+    def add_project(self, path: Path) -> dict[str, Any]:
+        """The test folders are inside this repo, so its own `.claude` settings count for them and the daemon asks
+        first (ADR 0032). The answer is no: a check must not depend on what the owner has set there."""
+        proj = self.client.call("project.add", {"path": str(path)})
+        folder = self.client.call("folder.get", {"project_id": proj["id"]})
+        if folder.get("files"):
+            self.client.call("folder.answer", {"project_id": proj["id"], "claude": "no", "seen": folder.get("seen")})
+        return proj
+
     def ensure_proj1(self) -> tuple[int, Path]:
         if "proj1_id" in self.shared:
             pid = self.shared["proj1_id"]
             self.client.call("events.subscribe", {"project_id": pid})
             return pid, self.shared["proj1_path"]
         p = self.make_project("proj-1", {"hello.txt": "Hello from proj-1\n", "readme.md": "# Proj 1\n"})
-        proj = self.client.call("project.add", {"path": str(p)})
+        proj = self.add_project(p)
         pid = proj["id"]
         self.client.call("events.subscribe", {"project_id": pid})
         self.shared["proj1_id"] = pid
@@ -111,7 +120,7 @@ class ChecksHarness(DaemonHarness):
             self.client.call("events.subscribe", {"project_id": pid})
             return pid, self.shared["proj2_path"]
         p = self.make_project("proj-2", {"hello.txt": "Hello from proj-2\n", "info.txt": "Sample text\n"})
-        proj = self.client.call("project.add", {"path": str(p)})
+        proj = self.add_project(p)
         pid = proj["id"]
         self.client.call("events.subscribe", {"project_id": pid})
         self.shared["proj2_id"] = pid
@@ -365,7 +374,7 @@ def scenario_09_bypass_mode(h: DaemonHarness) -> str:
     ok_file = proj / "ok.txt"
     if ok_file.exists():
         ok_file.unlink()
-    pid = c.call("project.add", {"path": str(proj)})["id"]
+    pid = h.add_project(proj)["id"]
     c.call("events.subscribe", {"project_id": pid})
     root = c.call("branch.create", {"project_id": pid})["id"]
     mode_res = c.call("chat.set_mode", {"node_id": root, "mode": "bypass"})
@@ -762,7 +771,7 @@ def scenario_20_errors(h: DaemonHarness) -> str:
     # Part B: project folder moved away
     gone = h.make_project("proj-gone", {"a.txt": "hi\n"})
     moved = h.base_dir / f"proj-gone-moved-{int(time.time())}"
-    pid_gone = c.call("project.add", {"path": str(gone)})["id"]
+    pid_gone = h.add_project(gone)["id"]
     c.call("events.subscribe", {"project_id": pid_gone})
     root_b = c.call("branch.create", {"project_id": pid_gone})["id"]
     os.rename(gone, moved)
