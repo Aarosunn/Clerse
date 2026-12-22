@@ -240,7 +240,7 @@ pub async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
             if running.is_empty() {
                 app.store.soft_delete_node(node_id).map_err(internal)?;
                 // The cards get their content before the nodes that had it go.
-                views::announce_calls(app, node.project_id, &ids)?;
+                views::announce_calls(app, node.project_id, &ids);
                 for node_id in attempts {
                     app.emit(node.project_id, Event::NodeDeleted { node_id });
                 }
@@ -282,7 +282,7 @@ pub async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Node>, Rpc
     for n in &back {
         app.emit(node.project_id, Event::NodeCreated { node: n.clone() });
     }
-    views::announce_calls(app, node.project_id, &under)?;
+    views::announce_calls(app, node.project_id, &under);
     Ok(back)
 }
 
@@ -346,18 +346,14 @@ pub fn create_branch(
     let parent_id = parent.map(|p| p.id);
     let node = app
         .store
-        .insert_node_as(
+        .insert_draft(
             options.account_id.or(account),
             project_id,
             parent_id,
-            Role::User,
-            NodeStatus::Draft,
             content,
+            mode,
         )
         .map_err(internal)?;
-    if let Some(mode) = mode {
-        mode::mark_window_head(&app.store, node.id, mode)?;
-    }
     app.emit(project_id, Event::NodeCreated { node: node.clone() });
     mode::announce(app, &node, mode.unwrap_or_default());
     Ok(node)

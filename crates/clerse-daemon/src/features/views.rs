@@ -231,19 +231,19 @@ pub fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
 }
 
 /// The replies `nodes` were just hidden or brought back (`node.delete`, `node.restore`): tell
-/// clients what the cards made from their tool calls hold now ([`View::call`]).
-pub(crate) fn announce_calls(
-    app: &App,
-    project_id: ProjectId,
-    nodes: &HashSet<NodeId>,
-) -> Result<(), RpcError> {
-    for view in app.store.list_views(project_id).map_err(internal)? {
+/// clients what the cards made from their tool calls hold now ([`View::call`]). What was asked is
+/// done by then, so Views that cannot be read are no reason to refuse it.
+pub(crate) fn announce_calls(app: &App, project_id: ProjectId, nodes: &HashSet<NodeId>) {
+    let views = app.store.list_views(project_id).unwrap_or_else(|e| {
+        eprintln!("clerse-daemon: could not read the Views of workspace {project_id}: {e}");
+        vec![]
+    });
+    for view in views {
         let made_there = view.item.node_id.is_some_and(|n| nodes.contains(&n));
         if made_there && view.item.tool_use_id.is_some() {
             app.emit(project_id, Event::ViewUpdated { view });
         }
     }
-    Ok(())
 }
 
 /// What linked Views add to a message: every View linked to one of

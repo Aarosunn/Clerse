@@ -422,6 +422,27 @@ impl Store {
         Ok(node)
     }
 
+    /// A new draft, and with `starts` the mark that it is the head of a window of its own, in that
+    /// mode: both or none. Else as [`Self::insert_node_as`].
+    pub fn insert_draft(
+        &self,
+        account: Option<AccountId>,
+        project_id: ProjectId,
+        parent_id: Option<NodeId>,
+        content: NodeContent,
+        starts: Option<PermissionMode>,
+    ) -> DbResult<Node> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let (user, draft) = (Role::User, NodeStatus::Draft);
+        let node = insert_node_on(&tx, account, project_id, parent_id, user, draft, content)?;
+        if let Some(mode) = starts {
+            mark_head_on(&tx, node.id, mode)?;
+        }
+        tx.commit()?;
+        Ok(node)
+    }
+
     /// Writes the mutable fields (status, content, account, session id) of `node`. If that fails it
     /// is kept in memory ([`Self::unsaved`]) and written with the next save that works.
     pub fn save_node(&self, node: &Node) -> DbResult<()> {

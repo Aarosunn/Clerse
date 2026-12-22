@@ -1716,3 +1716,33 @@ async fn a_branch_keeps_the_given_model_effort_and_account() {
     assert_eq!(picks(&given), json!([second, "opus", "high"]));
     assert_eq!(picks(&bare), json!([1, null, null]));
 }
+
+/// The branch is gone by then: a client that hears of an error instead keeps it on the screen and
+/// cannot bring it back.
+#[tokio::test]
+async fn a_delete_is_told_even_when_a_view_cannot_be_read() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "hi").await;
+    let branch = c
+        .call(
+            "branch.create",
+            json!({"project_id": pid, "parent_id": reply}),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    c.call(
+        "view.create",
+        json!({"project_id": pid, "item": {"kind": "note", "title": "n", "text": "x"}}),
+    )
+    .await;
+    rusqlite::Connection::open(env.dir.path().join("data/clerse.db"))
+        .unwrap()
+        .execute("UPDATE views SET item_json = '{'", [])
+        .unwrap();
+    c.call("node.delete", json!({"node_id": branch})).await;
+    c.wait_event(|e| matches!(e, Event::NodeDeleted { node_id } if *node_id == branch))
+        .await;
+}
