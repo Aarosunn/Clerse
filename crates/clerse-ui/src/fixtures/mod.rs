@@ -657,6 +657,7 @@ fn sent_files() -> Scene {
         name: name.into(),
         media_type: None,
         size: 0,
+        view_id: None,
     };
     let mut s = canvas_1();
     let main = s.selected;

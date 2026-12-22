@@ -358,7 +358,11 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
                         true => (unsent_text(ctx, n), vec![]),
                         false => (
                             parsed(n.id, 0, &n.content.text, false),
-                            n.content.attachments.clone(),
+                            // Not the cards linked to the chat: each shows its link itself.
+                            (n.content.attachments.iter())
+                                .filter(|a| a.view_id.is_none())
+                                .cloned()
+                                .collect(),
                         ),
                     };
                     instead.push(ctx.groups.origin(n.id));

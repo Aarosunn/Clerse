@@ -1639,8 +1639,21 @@ fn a_message_carries_what_was_attached_apart_from_its_text() {
         name: "shot.png".into(),
         media_type: Some("image/png".into()),
         size: 8,
+        view_id: None,
     }];
     let sent = nodes[0].content.attachments.clone();
+    // A card linked to the chat went along too: the card shows that, not the message.
+    nodes[0]
+        .content
+        .attachments
+        .push(clerse_protocol::AttachmentRef {
+            id: 2,
+            kind: clerse_protocol::AttachmentKind::Note,
+            name: "idea".into(),
+            media_type: None,
+            size: 5,
+            view_id: Some(9),
+        });
     let bare = run(&model(chain()), &UiState::default());
     let Item::User { blocks: text, .. } = &items(&bare, 1)[0] else {
         panic!()
