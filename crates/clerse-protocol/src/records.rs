@@ -28,6 +28,10 @@ pub struct DaemonVersion {
     pub protocol: u32,
     #[serde(flatten)]
     pub work: Work,
+    /// The daemon found a database it can't use (of a development build) and began an empty one:
+    /// the path it keeps the old one at. Only in the first answer after that start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub put_aside: Option<String>,
 }
 
 /// What a daemon works on now, in every workspace: what a stop would cut off. While there is any,

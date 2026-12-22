@@ -11,7 +11,7 @@ use rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 mod accounts;
@@ -22,6 +22,7 @@ mod backup;
 mod clear;
 mod collections;
 mod cost;
+mod shape;
 mod shells;
 pub use accounts::AccountRow;
 pub use clear::ReplacedSession;
@@ -88,6 +89,8 @@ pub struct Store {
     /// readers and `save_node`, so a read never sees a row older than a dropped entry.
     live_text: Mutex<HashMap<NodeId, LiveText>>,
     late: Mutex<Late>,
+    /// See [`Store::put_aside`].
+    put_aside: Mutex<Option<PathBuf>>,
 }
 
 /// Btws and agents whose last save failed, as they should have been: reads give these, and the next
@@ -147,6 +150,18 @@ impl Store {
         refuse_foreign(&conn, path)?;
         let version = refuse_newer(&conn, path, migrations.len())?;
         conn.set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
+        if version > 0 && !shape::fits(&conn, &migrations[..version])? {
+            let kept = shape::put_aside(conn, path)?;
+            eprintln!(
+                "clerse-daemon: {} was made by a development version of Clerse 0.2.0, which this \
+                 one can't read: kept as {}, starting with an empty one",
+                path.display(),
+                kept.display()
+            );
+            let store = Self::open_with(path, migrations)?;
+            *store.put_aside.lock().unwrap_or_else(|e| e.into_inner()) = Some(kept);
+            return Ok(store);
+        }
         // WAL lets a second reader (sqlite3 CLI while debugging) look while the daemon writes.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?; // safe with WAL
@@ -162,7 +177,16 @@ impl Store {
             conn: Mutex::new(conn),
             live_text: Mutex::default(),
             late: Mutex::default(),
+            put_aside: Mutex::default(),
         })
+    }
+
+    /// Where the database went that a development build had made and [`Self::open`] found in its
+    /// place, for the user; said once.
+    pub fn put_aside(&self) -> Option<PathBuf> {
+        (self.put_aside.lock())
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
