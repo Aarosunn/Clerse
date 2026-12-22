@@ -163,6 +163,7 @@ impl Turn {
     /// nothing else does. False: it is over instead.
     async fn folder_answered(&mut self) -> bool {
         let (app, cancel) = (self.app.clone(), self.cancel.clone());
+        let mut had_answer = false;
         loop {
             let mut answered = std::pin::pin!(app.folder_answered.notified());
             answered.as_mut().enable(); // before the look: an answer in between is not missed
@@ -175,6 +176,12 @@ impl Turn {
                         agent.folder_answered(&app);
                     }
                     return true;
+                }
+                // Not for the files as they are by now: a client took the question away.
+                Some(Ok(None)) if had_answer => {
+                    if let Some(agent) = &self.spawned {
+                        agent.asks_folder_again(&app);
+                    }
                 }
                 Some(Ok(None)) => {}
                 Some(Err(e)) => {
@@ -192,7 +199,7 @@ impl Turn {
                     self.fail(EndReason::Cancelled, "cancelled".into());
                     return false;
                 }
-                _ = answered => {}
+                _ = answered => had_answer = true,
             }
         }
     }
@@ -469,9 +476,10 @@ impl Turn {
             // It stays up for the next message from this node (idle timer, LRU cap), and for what it
             // runs in the background; after an error only for that: nobody stopped its agents.
             let failed = self.node.status == NodeStatus::Error && !stopped;
-            // It started with the folder's files as they were before an answer about them.
+            // It started with the folder's files as they were before an answer about them. The process,
+            // not this reply: that can be a turn of the CLI's own, long after the answer.
             let old_files = self.setup.cli.driver == Driver::Claude
-                && folder::answered_since(&self.app, self.project_id, self.node.created_at);
+                && folder::answered_since(&self.app, self.project_id, session.opened_at());
             let id = self.park(session, woken);
             if !still_current_epoch || failed || old_files {
                 self.app.live.expire(id);
@@ -1462,6 +1470,26 @@ mod tests {
         }
     }
 
+    /// The process has the folder's files from before the answer, though the reply began after it (a turn
+    /// that the CLI started by itself).
+    #[tokio::test]
+    async fn a_process_from_before_an_answer_about_the_folder_takes_no_next_turn() {
+        for answered in [false, true] {
+            let (_dir, app, mut turn) = new_turn();
+            if answered {
+                let yes = clerse_protocol::FolderChoice::Yes;
+                folder::answer(&app, turn.project_id, yes, None).unwrap();
+                turn.node.created_at = crate::data::store::now_ms() + 1000;
+            }
+            let (session, script) = script::session(1);
+            script.says.send(completed(false)).unwrap();
+            let idle = Some(parked(&turn, session));
+            turn.run_once(idle, &Origin::New, &prompt()).await;
+            assert_eq!(turn.node.status, NodeStatus::Done);
+            assert_eq!(app.live.list().is_empty(), answered);
+        }
+    }
+
     /// The user deletes the branch between the look for a place and the storing.
     #[tokio::test]
     async fn a_turn_of_the_clis_own_is_not_stored_in_a_branch_that_was_deleted_meanwhile() {
@@ -1569,6 +1597,9 @@ mod tests {
         std::fs::write(&bin, cli).unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         (turn.setup.cli.bin, turn.setup.cwd) = (bin, dir.path().into());
+        // Of a folder that is no workspace nobody could have said yes to its settings.
+        let folder = dir.path().to_str().unwrap();
+        app.store.add_project(folder, "of this test").unwrap();
 
         let (session, script) = script::session(1);
         drop(script.stdin); // it takes no message any more

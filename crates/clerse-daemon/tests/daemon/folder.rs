@@ -309,6 +309,27 @@ async fn agents_wait_for_one_answer_and_nothing_else_does() {
     }
 }
 
+/// A client takes the card away with the answer. Here the answer is for no files; it is the same when
+/// one changes between the answer and the agent's own look.
+#[tokio::test]
+async fn an_agent_asks_again_when_the_answer_was_not_for_the_files_as_they_are() {
+    let task = json!({"name": "n", "task": "t"});
+    let env = chat(&[init_line(), spawn_line("c", task.clone())], HOLD).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    calls(&mut c, root, "go", 1).await;
+    add_hook(&env.proj());
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let id = mcp.spawn(&task).await.unwrap();
+    c.wait_event(waits(id)).await;
+    let unseen = json!({"project_id": pid, "claude": "yes"});
+    c.call("folder.answer", unseen).await;
+    c.wait_event(waits(id)).await;
+    assert_eq!(processes(&env).len(), 1);
+    say(&mut c, pid, "no").await;
+    crate::spawned::until("it runs", || processes(&env).len() == 2).await;
+}
+
 #[tokio::test]
 async fn an_agent_that_waits_for_the_answer_ends_with_its_reply() {
     let task = json!({"name": "n", "task": "t"});

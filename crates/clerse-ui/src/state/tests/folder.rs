@@ -22,6 +22,13 @@ fn record() -> Value {
     json!({"project_id": 1, "seen": "ab", "files": [".mcp.json"], "found": [], "problems": []})
 }
 
+/// A click on the card once it has been there long enough to be read.
+fn click(m: &mut Model, claude: FolderChoice) -> Vec<Call> {
+    let shown = 50;
+    m.folder_request(shown);
+    m.answer_folder(claude, shown + MODAL_GRACE_MS)
+}
+
 /// The daemon's answer to `folder.answer` once it is taken.
 fn taken(claude: &str) -> Value {
     let mut record = record();
@@ -44,14 +51,14 @@ fn a_refused_send_waits_and_goes_out_with_the_answer() {
     assert!(m.prompt.text.is_empty() && m.returned.is_empty());
     assert_eq!(m.folder_card(|n| n == 2).unwrap().0, 2);
     assert!(m.folder_card(|n| n == 3).is_none(), "only in its window");
-    let calls = m.answer_folder(FolderChoice::No);
+    let calls = click(&mut m, FolderChoice::No);
     let answer = Call::FolderAnswer {
         project_id: 1,
         claude: FolderChoice::No,
         seen: Some("ab".into()),
     };
     assert_eq!(calls, std::slice::from_ref(&answer));
-    assert_eq!(m.answer_folder(FolderChoice::Yes), [], "one click counts");
+    assert_eq!(click(&mut m, FolderChoice::Yes), [], "one click counts");
     assert_eq!(m.on_response(&answer, Ok(taken("no"))), [send(2, "go")]);
     assert!(m.folder_card(|_| true).is_none());
     assert_eq!(m.folders.len(), 1);
@@ -105,7 +112,7 @@ fn not_now_gives_back_what_waits_in_that_window_only() {
 #[test]
 fn a_lost_connection_or_a_failed_read_gives_everything_back() {
     let mut m = asked();
-    m.answer_folder(FolderChoice::Yes);
+    click(&mut m, FolderChoice::Yes);
     m.on_disconnected("gone");
     assert_eq!(m.returned, [(2, "go".into())]);
     assert!(m.folder_card(|_| true).is_none());
@@ -119,16 +126,16 @@ fn a_lost_connection_or_a_failed_read_gives_everything_back() {
 #[test]
 fn a_failed_answer_can_be_given_again() {
     let mut m = asked();
-    let call = m.answer_folder(FolderChoice::Yes).remove(0);
+    let call = click(&mut m, FolderChoice::Yes).remove(0);
     assert!(!m.folder_not_now(|_| true), "it is on its way");
     m.on_response(&call, Err(RpcError::new(ErrorCode::Internal, "disk")));
-    assert_eq!(m.answer_folder(FolderChoice::Yes), [call]);
+    assert_eq!(click(&mut m, FolderChoice::Yes), [call]);
 }
 
 #[test]
 fn a_yes_that_came_too_late_shows_what_the_files_hold_now() {
     let mut m = asked();
-    let call = m.answer_folder(FolderChoice::Yes).remove(0);
+    let call = click(&mut m, FolderChoice::Yes).remove(0);
     let mut now = record();
     now["seen"] = json!("cd");
     now["changed"] = json!([".mcp.json changed"]);
@@ -138,7 +145,11 @@ fn a_yes_that_came_too_late_shows_what_the_files_hold_now() {
         card.parts[0].label.as_ref(),
         "Since your yes: .mcp.json changed"
     );
-    let again = m.answer_folder(FolderChoice::Yes);
+    // The second click of a double click: before the new card is drawn, and just after.
+    assert_eq!(m.answer_folder(FolderChoice::Yes, 1000), []);
+    m.folder_request(1000);
+    assert_eq!(m.answer_folder(FolderChoice::Yes, 1200), []);
+    let again = m.answer_folder(FolderChoice::Yes, 1000 + MODAL_GRACE_MS);
     let [Call::FolderAnswer { seen, .. }] = &again[..] else {
         panic!("{again:?}");
     };
@@ -188,11 +199,11 @@ fn agents_that_wait_for_the_folder_ask_once() {
             "status": "running", "asks_folder": asks, "started_at": 1}))
         .unwrap(),
     };
-    assert_eq!(m.folder_request(), None);
+    assert_eq!(m.folder_request(0), None);
     m.apply(agent(1, true));
     m.apply(agent(2, true));
-    assert_eq!(m.folder_request(), Some(GET));
-    assert_eq!(m.folder_request(), None, "once");
+    assert_eq!(m.folder_request(0), Some(GET));
+    assert_eq!(m.folder_request(0), None, "once");
     m.on_response(&GET, Ok(record()));
     let (from, _, later) = m.folder_card(|n| n == 2).unwrap();
     assert_eq!((from, later), (2, false), "nothing to take back");
@@ -201,23 +212,23 @@ fn agents_that_wait_for_the_folder_ask_once() {
     assert!(m.folder_card(|n| n == 2).is_some());
     // A message sent there meanwhile waits for the same answer.
     assert_eq!(refuse(&mut m, &send(2, "go")), []);
-    let answer = m.answer_folder(FolderChoice::No).remove(0);
+    let answer = click(&mut m, FolderChoice::No).remove(0);
     assert_eq!(m.on_response(&answer, Ok(taken("no"))), [send(2, "go")]);
-    assert_eq!(m.folder_request(), None, "before the agents' own word");
+    assert_eq!(m.folder_request(0), None, "before the agents' own word");
     m.apply(agent(1, false));
 
     // One that ends before the answer takes its question with it.
     m.apply(agent(3, true));
-    assert_eq!(m.folder_request(), Some(GET));
+    assert_eq!(m.folder_request(0), Some(GET));
     m.on_response(&GET, Ok(record()));
     m.apply(agent(3, false));
-    assert_eq!(m.folder_request(), None);
+    assert_eq!(m.folder_request(0), None);
     assert!(m.folder_card(|_| true).is_none());
 
     // A read that failed is not tried again by itself, but by the next send.
     m.apply(agent(4, true));
-    assert_eq!(m.folder_request(), Some(GET));
+    assert_eq!(m.folder_request(0), Some(GET));
     m.on_response(&GET, Err(RpcError::new(ErrorCode::Internal, "disk")));
-    assert_eq!(m.folder_request(), None);
+    assert_eq!(m.folder_request(0), None);
     assert_eq!(refuse(&mut m, &send(2, "go")), [GET]);
 }

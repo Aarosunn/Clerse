@@ -294,7 +294,7 @@ impl Workbench {
             asks.extend(l.model.agents_request(win));
             asks.extend(l.model.shells_request(win));
         }
-        asks.extend(l.model.folder_request());
+        asks.extend(l.model.folder_request(l.now_ms()));
         // An agent whose tab shows has its own chat read; one with an open tab keeps it.
         let tabs: Vec<_> = (l.ui.sides.iter())
             .filter(|(k, _)| k.kind == SideKind::Agents)
