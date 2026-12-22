@@ -14,7 +14,7 @@ use clerse_protocol::{
     CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event,
     FolderAnswered, Inbox, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
     PlanTask, Project, ProjectId, Role, RpcError, Thinking, ToolCall, ToolKind, ToolPermission,
-    TurnOptions, TurnStarted, preorder,
+    SectionLayout, TurnOptions, TurnStarted, preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -363,6 +363,9 @@ pub struct Model {
     /// Another window had stored the canvas when this one's change came: the change goes on top of
     /// what the next `canvas.get` brings.
     pub(super) layout_refused: bool,
+    /// Sections this window changed by itself (a tile opened), as it did, until the daemon has them.
+    /// Made from its copy of the layout: they never go on top of another window's.
+    pub(super) layout_derived: HashMap<NodeId, SectionLayout>,
     /// `canvas.get` brought another layout than the one shown: a drag that began on that one
     /// ends unsaved (taken by the workbench's refresh).
     pub layout_came: bool,
@@ -559,6 +562,7 @@ impl Model {
             layout_old: false,
             layout_stored: None,
             layout_refused: false,
+            layout_derived: HashMap::new(),
             layout_came: false,
             answered: vec![],
             left_popup: None,
