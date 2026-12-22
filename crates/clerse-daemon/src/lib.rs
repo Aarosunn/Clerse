@@ -28,7 +28,8 @@ pub fn scrub_claude_env(cmd: &mut tokio::process::Command) {
     drivers::claude::scrub_inherited_env(cmd);
 }
 
-/// Public for its end-to-end tests (`tests/daemon/codex.rs`): no part of the daemon uses it yet.
+/// Public for its end-to-end tests (`tests/daemon/codex.rs`): the daemon has the accounts,
+/// but no chat runs on it yet.
 pub use drivers::codex;
 pub use features::clear::{TRANSCRIPTS_DIR_ENV, transcripts_dir};
 
@@ -81,6 +82,8 @@ pub(crate) struct App {
     /// Per-chat subagents tracked during this daemon's lifetime (`subagent.list`, `subagent_updated`).
     pub(crate) subagents: features::subagents::Subagents,
     pub claude_bin: PathBuf,
+    /// The running Codex processes, one per login.
+    pub(crate) codex: drivers::codex::shared::Connections,
     /// Root directory for the `/clear` replaced-transcript retention sweep (ADR 0015).
     pub transcripts_dir: PathBuf,
     /// Connections, turns and timers, so shutdown can stop them all (and kill `claude`).
@@ -365,6 +368,7 @@ impl App {
             live: Default::default(),
             subagents: Default::default(),
             claude_bin: PathBuf::new(),
+            codex: Default::default(),
             transcripts_dir: PathBuf::new(),
             tasks: Mutex::new(JoinSet::new()),
         })
@@ -428,11 +432,13 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 live: Default::default(),
                 subagents: Default::default(),
                 claude_bin: config.claude_bin,
+                codex: Default::default(),
                 transcripts_dir: config.transcripts_dir,
                 tasks: Mutex::new(JoinSet::new()),
             });
             features::clear::sweep_now(&app);
             features::clear::spawn_hourly_sweep(&app);
+            features::accounts::tell_versions(&app);
             let accept = tokio::spawn(communication::socket::accept_loop(app.clone(), listener));
             Ok(Handle {
                 app,

@@ -553,9 +553,13 @@ fn begin_turn(
     if !resend && !is_draft {
         chain.push(target.clone());
     }
-    // Precedence: this turn's choice, then the `global/model` setting, then the CLI's own default.
+    // Precedence: this turn's choice, then the account's default (for Claude the `global/model`
+    // setting), then the CLI's own.
     // The setting is checked here too (before any node exists): it was stored before `settings.set` validated it.
-    let model = options.model.clone().or_else(|| setting_str(app, "model"));
+    let model = match &options.model {
+        Some(m) => Some(m.clone()),
+        None => accounts::default_model(app, account)?,
+    };
     if let Some(m) = &model {
         // Name the setting when that is where it came from (an old row can hold a bad value).
         let from = if options.model.is_some() {
@@ -1869,6 +1873,7 @@ mod tests {
                 cwd: PathBuf::from(&proj.path),
                 cli: accounts::Cli {
                     account: 1,
+                    driver: Default::default(),
                     bin: PathBuf::from("claude"),
                     config_dir: None,
                 },
