@@ -191,6 +191,7 @@ impl Workbench {
             picked: false,
             about: None,
             agents: None,
+            side: Default::default(),
             ..own.clone()
         };
         let branch = |title, items, composer| Win {

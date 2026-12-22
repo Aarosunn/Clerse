@@ -31,34 +31,7 @@ pub fn views_list(
     on_row: RowHandler,
     on_close: PanelHandler,
 ) -> Div {
-    let head = div()
-        .flex()
-        .items_center()
-        .gap(u(10.))
-        .child(
-            text_w(TYPE_LEFT_POPUP_TAG, TEXT, WEIGHT_BOLD)
-                .flex_1()
-                .child("Views"),
-        )
-        .child(
-            div()
-                .id("views-close")
-                .debug_selector(|| "views-close".to_string())
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(u(22.))
-                .rounded(u(5.))
-                .cursor_pointer()
-                .group("views-close")
-                .hover(|s| s.bg(color(LEFT_POPUP_X_HOVER)))
-                .child(
-                    icon(Icon::X, u(14.), color(TEXT_PLACEHOLDER))
-                        .group_hover("views-close", |s| s.text_color(color(TEXT))),
-                )
-                .tooltip(text_tip("Close the Views list"))
-                .on_click(move |_, w, cx| on_close(w, cx)),
-        );
+    let head = list_head("Views", "views-close", "Close the Views list", on_close);
     let none = rows.is_empty();
     let list = rows.into_iter().enumerate().map(|(i, r)| {
         let on = on_row.clone();
@@ -126,4 +99,41 @@ pub fn views_list(
                     )
                 }),
         ))
+}
+
+/// The head of a list in the left popup: its tag and a close x, `id` for tests.
+pub(super) fn list_head(
+    tag: &'static str,
+    id: &'static str,
+    tip: &'static str,
+    on_close: PanelHandler,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(u(10.))
+        .child(
+            text_w(TYPE_LEFT_POPUP_TAG, TEXT, WEIGHT_BOLD)
+                .flex_1()
+                .child(tag),
+        )
+        .child(
+            div()
+                .id(id)
+                .debug_selector(move || id.to_string())
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(u(22.))
+                .rounded(u(5.))
+                .cursor_pointer()
+                .group(id)
+                .hover(|s| s.bg(color(LEFT_POPUP_X_HOVER)))
+                .child(
+                    icon(Icon::X, u(14.), color(TEXT_PLACEHOLDER))
+                        .group_hover(id, |s| s.text_color(color(TEXT))),
+                )
+                .tooltip(text_tip(tip))
+                .on_click(move |_, w, cx| on_close(w, cx)),
+        )
 }

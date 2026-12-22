@@ -13,13 +13,19 @@
 //! - An ask is answered once or refused, never lost: also when its chat closes, its turn ends, the
 //!   queue to Codex is full, or it cannot be read.
 //! - What the user is shown is what is approved. Where we cannot show it, "Allow" is not offered
-//!   (`Ask::can_allow`, `asks::present`) and not sent (`Session::answer`), whoever asks for it.
+//!   (`Ask::can_allow`, `asks::present`) and not sent (`Session::answer`), whoever asks for it. If
+//!   it is no longer the same when the answer is written, the answer is no (`Connection::answer`).
 //! - Codex hears `accept` for one ask at a time, never an "always" or an answer for the session:
 //!   the user's rules are kept, and can be taken back, on our side (ADR 0029).
+//! - A question gets the option the user picked. One that would approve something, or asks for a
+//!   secret, can only be declined (`asks::no_answer`). The words of a no follow it as a message.
 //! - A yes is said once. If Codex cannot take it, it is told no. After a Stop it is told nothing.
 //! - The access of a chat is what we asked for, checked in Codex's own words before anything is
 //!   sent, or there is no chat (`Error::OtherRights`). A new thread is opened read-only and gets its
 //!   access after that (`Open::request` says why). Which access that is, only `chat::access` says.
+//! - It stays that access: Codex names a thread's rights again when its settings change, and if they
+//!   are others, or cannot be read, the turn is stopped and the thread given up
+//!   (`session::Session::next`, `CodexSession::other_rights`). A subagent may also have less.
 //! - A turn that nobody follows is stopped: its chat closed, or it is a subagent's and its parent's
 //!   turn is over.
 //! - Stop ends every command the turn started, approved ones too, and nothing else (older commands
@@ -48,12 +54,17 @@
 //!   without MCP tools (`Connection::servers_on` looks, and refuses the thread if not), and what
 //!   `mcpServerStatus/list` says of a server that is off;
 //! - how Codex refuses a fork of a thread it does not have (we take any refusal);
+//! - that a question by request (`requestUserInput`) comes outside plan mode at all, other than to
+//!   approve an MCP tool, and that its id then starts with `asks::APPROVAL_ID` (read in the binary);
+//! - that every change of a thread's rights is told (`thread/settings/updated`), and a subagent's too;
 //! - that a `turn/start` without a reply in time does not run later: do not blindly send it again.
 //!
 //! Wire format checked against 0.179.0-alpha.5.1: recordings and pinned schema in
 //! `dev/fixtures/codex/` (its README says what each shows). Not in a recording, only in the
 //! schema: file, permission, MCP and `requestUserInput` asks, thinking, live command output,
-//! the plan list, `terminate`, and the diff text of an added or deleted file.
+//! the plan list, `terminate`, and the diff text of an added or deleted file. Seen from the real one
+//! on 2026-12-22 but not kept as a recording: file asks, a message after a `decline`, and a
+//! compaction, which is a turn with an id of its own and no items, and can be forked after.
 
 use clerse_protocol::{Capabilities, PermissionMode};
 
@@ -80,7 +91,7 @@ pub(crate) fn capabilities() -> Capabilities {
     Capabilities {
         modes: vec![PermissionMode::Auto, PermissionMode::Bypass],
         thinking: true,
-        plan: true,
+        plan: true, // if the model has a plan tool; the two that were tried have none
         questions: true,
         images: true,
         cost: false,               // tokens only

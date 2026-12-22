@@ -126,6 +126,24 @@ pub fn btw_loader() -> Div {
 // The arc fan (artifact `.radial`, index.html 163-185, `mkRing` 3199-3240).
 // ---------------------------------------------------------------------------------------------
 
+/// The small count on a round button.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Badge {
+    pub text: SharedString,
+    /// One of what it counts wants to be looked at: brick.
+    pub hot: bool,
+}
+
+impl Badge {
+    /// A quiet count; none for zero.
+    pub fn count(n: usize) -> Option<Badge> {
+        (n > 0).then(|| Badge {
+            text: n.to_string().into(),
+            hot: false,
+        })
+    }
+}
+
 /// One round button on a fan (`.rbtn`): no label (its title is the hover tooltip), a lit state
 /// while what it toggles is open, an optional count badge.
 #[derive(Clone)]
@@ -136,18 +154,20 @@ pub struct RoundButton {
     pub tip: SharedString,
     pub icon: Icon,
     pub lit: bool,
-    pub badge: Option<usize>,
+    pub badge: Option<Badge>,
     pub on_click: RingHandler,
 }
 
 /// Angle of item `i` of `n` on the fan, degrees from the horizontal, y down: spread evenly over
-/// +-`FAN_ANGLE_DEG` (the artifact's two items: -42 above, +42 below); one item sits level.
+/// the arc, which is longer the more there are (the artifact's `fan`); one item sits level.
 fn fan_angle(i: usize, n: usize) -> f32 {
-    if n < 2 {
-        0.
-    } else {
-        -FAN_ANGLE_DEG + 2. * FAN_ANGLE_DEG * i as f32 / (n - 1) as f32
-    }
+    let spread = match n {
+        0 | 1 => return 0.,
+        2 => FAN_ANGLE_DEG,
+        3 => FAN_ANGLE_3_DEG,
+        _ => FAN_ANGLE_4_DEG,
+    };
+    -spread + 2. * spread * i as f32 / (n - 1) as f32
 }
 
 /// Centres of `n` fan buttons around `anchor` (the middle of the window's left
@@ -221,8 +241,12 @@ pub fn fan_button_live(p: f32, closing: bool) -> Option<bool> {
 /// its full size. `live`: it takes clicks (a closing fan's buttons don't).
 pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Stateful<Div> {
     let s = FAN_BUTTON * scale;
-    let badge = b.badge.map(|count| {
-        mono(9.5, RADIAL_BADGE_TEXT)
+    let badge = b.badge.map(|b| {
+        let (fill, ink) = match b.hot {
+            true => (BRICK, CREAM),
+            false => (RADIAL_BADGE, RADIAL_BADGE_TEXT),
+        };
+        mono(9.5, ink)
             .font_weight(gpui::FontWeight::BOLD)
             .absolute()
             .top(u(-4.))
@@ -233,11 +257,11 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
             .rounded(u(8.))
             .border(u(2.))
             .border_color(color(FAN_BADGE_LINE))
-            .bg(color(RADIAL_BADGE))
+            .bg(color(fill))
             .flex()
             .items_center()
             .justify_center()
-            .child(count.to_string())
+            .child(b.text)
     });
     let (fill, line) = if b.lit {
         (FAN_BUTTON_ON, FAN_BUTTON_ON_LINE)
@@ -390,6 +414,15 @@ mod tests {
         assert!(near(c[1], 45.0, 249.5), "{:?}", c[1]);
         let one = fan_item_centres(point(0., 0.), 1);
         assert!(near(one[0], -74., 0.), "one button sits level");
+    }
+
+    #[test]
+    fn fan_spread_by_count() {
+        let ends = |n| (fan_angle(0, n), fan_angle(n - 1, n));
+        assert_eq!(ends(2), (-42., 42.));
+        assert_eq!(ends(3), (-50., 50.));
+        assert_eq!(ends(4), (-66., 66.));
+        assert_eq!(fan_angle(1, 3), 0.);
     }
 
     #[test]
