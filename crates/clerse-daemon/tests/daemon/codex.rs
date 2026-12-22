@@ -99,9 +99,8 @@ async fn turn(connection: &Connection, session: &mut Session, answers: &[Answer]
             && let AskId::Request(id) = &ask.id
         {
             let answer = answers.next().expect("an answer for each ask");
-            let thread = session.thread_id();
-            connection.answer(thread, *id, answer).await.unwrap();
-            let again = connection.answer(thread, *id, answer).await;
+            session.answer(connection, *id, answer).await.unwrap();
+            let again = session.answer(connection, *id, answer).await;
             assert_eq!(again, Err(Error::AskGone));
         }
         let ended = matches!(event, Event::TurnEnd { .. });
@@ -325,8 +324,8 @@ async fn a_stop_ends_an_approved_command_even_if_the_chat_closes() {
     let AskId::Request(ask) = ask.id else {
         panic!("{ask:?}");
     };
-    connection
-        .answer(thread, ask, &Answer::Allow)
+    session
+        .answer(&connection, ask, &Answer::Allow)
         .await
         .unwrap();
     while !matches!(next(&mut session).await, Event::AskGone(_)) {}
