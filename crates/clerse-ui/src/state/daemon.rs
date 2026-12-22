@@ -534,7 +534,7 @@ impl Model {
             Call::AsideAsk { .. } => {
                 if let Some(a) = parse::<Aside>(value) {
                     self.upsert_aside(a);
-                    self.status = "side question asked".into();
+                    self.status.clear();
                 }
                 vec![]
             }
@@ -557,7 +557,7 @@ impl Model {
                 {
                     if let Some(id) = a.branch_node_id {
                         self.select(Some(id));
-                        self.status = "btw turned into a branch".into();
+                        self.status.clear();
                     }
                     self.upsert_aside(a);
                 }
@@ -643,7 +643,6 @@ impl Model {
                     return vec![]; // the workspace changed meanwhile
                 }
                 let id = node.id;
-                let is_branch = node.is_branch();
                 let beside = message_id.and_then(|m| self.index_of(m));
                 let text = beside.map(|i| self.nodes[i].content.text.clone());
                 self.upsert(node);
@@ -663,9 +662,7 @@ impl Model {
                     self.scope_status(id);
                 } else {
                     self.focus_composer_over_card();
-                    let what = if is_branch { "branch" } else { "chat" };
-                    self.status = format!("new {what} #{id} — type a prompt, Enter sends");
-                    self.scope_status(id);
+                    self.status.clear();
                 }
                 calls
             }
@@ -989,11 +986,11 @@ impl Model {
                 if outcome == Some(PermissionOutcome::TimedOut) {
                     crate::hub::live::timed_out(&mut self.menu, &req, self.home.as_deref());
                 }
+                // The tool's line shows the answer; only a reason has nowhere else to stand.
                 let verdict = if allowed { "allowed" } else { "denied" };
-                self.status = if reason.is_empty() {
-                    format!("{} {verdict}", req.tool_name)
-                } else {
-                    format!("{} {verdict}: {reason}", req.tool_name)
+                self.status = match reason.is_empty() {
+                    true => String::new(),
+                    false => format!("{} {verdict}: {reason}", req.tool_name),
                 };
             }
             Event::Result {
@@ -1024,13 +1021,10 @@ impl Model {
                     } else {
                         format!("turn failed: {why}")
                     });
+                    self.scope_status(node_id);
                 } else {
-                    self.status = match cost_usd {
-                        Some(c) => format!("turn done · ${c:.4}"),
-                        None => "turn done".into(),
-                    };
+                    self.status.clear();
                 }
-                self.scope_status(node_id);
             }
             // The breakdown is fetched by the view layer (`chat/live.rs`) with `context.usage`.
             Event::ContextUsage { .. } => {}
@@ -1125,7 +1119,7 @@ impl Model {
                     n.content.end = reason.or(n.content.end);
                 }
                 if reason == Some(EndReason::Cancelled) {
-                    self.status = "turn cancelled".into();
+                    self.status.clear(); // the reply says "stopped"
                 } else {
                     self.set_error(message);
                 }

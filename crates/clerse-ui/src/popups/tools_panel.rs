@@ -186,8 +186,7 @@ impl Workbench {
         });
         if let Some(l) = self.live_mut() {
             l.model.open_tools();
-            l.model.status =
-                "tool panel: click a file to open it; Esc or the same line closes".into();
+            l.model.status.clear();
             l.dirty = true;
         }
         self.pan_for_left_popup(win);

@@ -36,7 +36,7 @@ impl Model {
     pub fn attach(&mut self, a: AttachmentInput) {
         let name = a.name.clone();
         match crate::chat::attach::push(&mut self.attachments, a) {
-            Ok(true) => self.status = format!("attached {name}"),
+            Ok(true) => self.status.clear(),
             Ok(false) => self.status = format!("{name} is already attached"),
             Err(e) => self.set_error(e),
         }
@@ -215,7 +215,7 @@ impl Model {
             self.status = "not connected".into();
             return vec![];
         }
-        self.status = "retrying…".into();
+        self.status.clear();
         vec![Call::TurnResend {
             node_id: user_node,
             prompt: None,
@@ -233,7 +233,7 @@ impl Model {
         if !self.is_sent_message(id) {
             return vec![];
         }
-        self.status = "sending the edit in place of the message…".into();
+        self.status.clear();
         vec![Call::TurnResend {
             node_id: id,
             prompt: Some(text.into()),
@@ -256,7 +256,7 @@ impl Model {
         let Some(project_id) = self.project.filter(|_| self.is_sent_message(id)) else {
             return vec![];
         };
-        self.status = "opening a branch…".into();
+        self.status.clear();
         vec![Call::BranchCreate {
             project_id,
             parent_id: None,
