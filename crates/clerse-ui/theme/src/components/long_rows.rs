@@ -10,11 +10,11 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, LineLayout, Pixels, Style, TextRun, Window, black,
+    InspectorElementId, IntoElement, LayoutId, LineLayout, Pixels, Style, TextRun, Window,
     breaks_before, font, px, size,
 };
 
-use crate::tokens::mono_font;
+use crate::tokens::{TEXT, color, mono_font};
 
 /// The rows of a [`LongRows`]. Lengths are in window px.
 pub trait RowSource: 'static {
@@ -113,7 +113,7 @@ fn shape(text: &str, window: &Window) -> std::sync::Arc<LineLayout> {
     let run = TextRun {
         len: text.len(),
         font: font(mono_font()),
-        color: black(),
+        color: color(TEXT),
         background_color: None,
         underline: None,
         strikethrough: None,
