@@ -132,9 +132,8 @@ Memory (`dev/scripts/tools/perf.sh`, `ui_rss_kb`):
 
 These have no upstream counterpart to wait for (Zed's gpui, looked at 2026-12-21, still keys a
 cached view on its position). gpui is not a member of the workspace, so its own tests do not run
-with ours: copy this directory to `<somewhere>/vendor/gpui`, link `<somewhere>/clerse-ui` to
-`crates/clerse-ui` (a test reads a font there), add an empty `[workspace]` table to its
-`Cargo.toml` and run `cargo test --lib`. What the app relies on is tested in `crates/clerse-ui/tests/layers.rs`.
+with ours: `dev/scripts/test/gpui.sh` (part of `just check`) runs them in a copy inside the build
+folder, with an empty `[workspace]` table in its `Cargo.toml`. What the app relies on is tested in `crates/clerse-ui/tests/layers.rs`.
 
 Why (pinch): gpui 0.2.2 ignores Wayland pointer gestures, so a two-finger touchpad pinch reached the
 app as nothing (Hyprland does not turn pinches into ctrl + wheel). Drop the patch once a gpui
