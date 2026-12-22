@@ -104,7 +104,8 @@ def seed(work, chats):
     Path(work, "play.sh").write_text(f"export FAKE_CLAUDE_FIXTURE='{work}/text.ndjson'\n")
     first = Client(f"{work}/clerse.sock")
     first.call("project.add", path=f"{work}/project")
-    for key, most in (("max_live_processes", 8), ("max_concurrent_turns", 12)):
+    # 64 MB: a few idle processes, not one per chat.
+    for key, most in (("live_memory_mb", 64), ("max_concurrent_turns", 12)):
         first.call("settings.set", scope="global", key=key, value=most)
     left = iter(range(chats))  # shared: each chat goes to one of them
     failed = []

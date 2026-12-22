@@ -178,7 +178,8 @@ async fn an_account_without_a_login_says_how_to_sign_in() {
     let reply = nodes.iter().find(|n| n.id == id).unwrap();
     assert_eq!(reply.content.end, Some(EndReason::Auth));
     let hint = format!(
-        "Second is not signed in. In a terminal: CLAUDE_CONFIG_DIR='{folder}' claude auth login"
+        "Second is not signed in. In a terminal: CLAUDE_CONFIG_DIR='{folder}' '{}' auth login",
+        env.dir.path().join("second.sh").display()
     );
     let want = format!("{hint}\n{said}");
     assert_eq!(reply.content.error.as_deref(), Some(want.as_str()));
@@ -267,6 +268,59 @@ async fn a_turn_on_another_account_uses_its_cli_and_never_its_neighbours_session
         c.call("node.list", json!({"project_id": pid})).await,
         Value::Null
     );
+}
+
+/// A chat that went to another account asks there, also before that one has a finished reply: the old
+/// one may be at its limit. Its branch and a description stay on the account whose session it is.
+#[tokio::test]
+async fn a_side_question_after_a_switch_runs_on_the_new_account() {
+    let env = Env::with_aside("deny", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (second, _) = second_account(&env, &mut c).await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let deny = |id: String| json!({"request_id": id, "decision": "deny"});
+    let first = json!({"node_id": root, "prompt": "the first", "model": "opus", "effort": "max"});
+    let a1 = c.call("turn.send", first).await["assistant_node"]["id"]
+        .as_i64()
+        .unwrap();
+    let ask = c.control_request().await;
+    c.call("permission.respond", deny(ask.request_id)).await;
+    c.finished(a1).await;
+    let next = json!({"node_id": a1, "prompt": "the next", "model": "haiku", "account_id": second});
+    let a2 = c.call("turn.send", next).await["assistant_node"]["id"]
+        .as_i64()
+        .unwrap();
+    let ask = c.control_request().await;
+
+    let aside = json!({"node_id": a2, "prompt": "and now?"});
+    let aside = c.call("aside.ask", aside).await;
+    assert_eq!(aside["account_id"], second);
+    let id = aside["id"].as_i64().unwrap();
+    assert_eq!(c.aside_done(id).await["status"], "done");
+    let argv = env.argv(2);
+    assert!(!argv.contains("--resume"), "not its session: {argv}");
+    assert!(argv.contains("--model haiku"), "{argv}");
+    assert!(!argv.contains("--effort"), "{argv}");
+    let told = last_stdin(&env);
+    assert!(told.contains("Earlier conversation") && told.contains("the first"));
+    let runs = || {
+        let log = std::fs::read_to_string(env.dir.path().join("second.log")).unwrap();
+        log.lines().count()
+    };
+    assert_eq!(runs(), 2, "the turn and the side question");
+
+    c.call("chat.describe", json!({"node_id": a2})).await;
+    assert_eq!(runs(), 3);
+
+    c.call("permission.respond", deny(ask.request_id)).await;
+    c.finished(a2).await;
+    let branch = c.call("aside.branch", json!({"aside_id": id})).await["branch_node_id"].clone();
+    let nodes = c.nodes(pid).await;
+    let question = nodes.iter().find(|n| branch == json!(n.id)).unwrap();
+    assert_eq!(question.parent_id, Some(a1), "where it was asked");
+    assert_eq!(question.content.model.as_deref(), Some("haiku"));
+    let answer = (nodes.iter().find(|n| n.parent_id == Some(question.id))).unwrap();
+    assert_eq!((question.account_id, answer.account_id), (second, second));
 }
 
 /// The new agent hears what was done, not only what was said; the chat keeps its mode, and neither

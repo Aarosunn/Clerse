@@ -467,6 +467,15 @@ impl Workbench {
             self.start_rename(win, window, cx);
             return self.after_model(window, cx);
         }
+        // The Hub's fields are the model's text: no text box is there to paste into.
+        if key == "ctrl-v"
+            && self.view() == View::Menu
+            && let Some(text) = cx.read_from_clipboard().and_then(|c| c.text())
+            && self.live_mut().is_some_and(|l| l.model.menu_paste(&text))
+        {
+            cx.stop_propagation();
+            return cx.notify();
+        }
         // ctrl-o: add a project by picking its folder. ctrl-n still types a path.
         if key == "ctrl-o" && self.live_ref().is_some_and(|l| l.model.can_pick_folder()) {
             return self.pick_project(window, cx);

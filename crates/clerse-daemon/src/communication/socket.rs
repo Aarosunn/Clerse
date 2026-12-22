@@ -1035,7 +1035,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 )));
             }
             store.set_setting(&scope, &key, &value).map_err(internal)?;
-            if key == "live_memory_mb" {
+            if matches!(key.as_str(), "live_memory_mb" | "live_idle_secs") {
                 app.live.trim(app);
             }
             Ok(Value::Null)

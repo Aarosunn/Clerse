@@ -555,9 +555,6 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
     let chain =
         describe_chain(app, chat_id)?.ok_or_else(|| bad_request("nothing to describe yet"))?;
     let fork = btw::resolve_fork(app, &chain)?;
-    if fork.resume.is_none() {
-        return Err(bad_request("nothing to describe yet"));
-    }
 
     // One describe per chat at a time, capped across chats so repeated clicks cannot flood CLI spawns.
     {
@@ -605,6 +602,7 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
         && let Err(e) = app.store.record_internal_aside_cost(
             project.id,
             chat_id,
+            fork.account,
             fork.resume_node,
             &out.content,
         )

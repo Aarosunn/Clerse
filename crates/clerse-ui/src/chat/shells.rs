@@ -64,18 +64,33 @@ impl Book {
     }
 
     /// `root`'s whole list, as the daemon answered it. One that an event already ended stays ended.
+    /// A shell is in one list: a `/clear` moves those of a branch it cuts loose to that one's chat.
     pub fn replace(&mut self, root: NodeId, list: Vec<Shell>) {
-        let was = self.chats.remove(&root).unwrap_or_default();
+        let mut was = self.chats.remove(&root).unwrap_or_default();
+        for other in self.chats.values_mut() {
+            was.extend(other.extract_if(.., |s| list.iter().any(|n| n.id == s.id)));
+        }
         let over = |s: &Shell| s.status != ShellStatus::Running;
         let newer = |s: Shell| {
             let known = was.iter().find(|k| k.id == s.id);
-            known.filter(|k| over(k) && !over(&s)).cloned().unwrap_or(s)
+            match known.filter(|k| over(k) && !over(&s)) {
+                Some(k) => Shell {
+                    chat_id: s.chat_id,
+                    ..k.clone()
+                },
+                None => s,
+            }
         };
         self.chats
             .insert(root, list.into_iter().map(newer).collect());
     }
 
     pub fn update(&mut self, shell: Shell) {
+        for (&root, list) in &mut self.chats {
+            if root != shell.chat_id {
+                list.retain(|s| s.id != shell.id);
+            }
+        }
         let chat = self.chats.entry(shell.chat_id).or_default();
         match chat.iter_mut().find(|s| s.id == shell.id) {
             Some(s) => *s = shell,
