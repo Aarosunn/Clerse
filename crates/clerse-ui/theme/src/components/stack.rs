@@ -261,32 +261,44 @@ pub fn section_fill() -> Div {
 
 // Section with a secondary label part (canvas-4 lanes: "Main thread  from turn 2").
 
-/// Like [`section`], plus `detail` drawn after the label and count in hint grey. Fill the parent;
-/// its last child should be [`section_fill`].
-/// `dot_state` goes before the label (board columns); `inset` moves the head right (lanes leave
-/// room for gutter lines).
-pub fn section_with_detail(
-    label: &str,
-    count: Option<u32>,
-    detail: Option<&str>,
-    dot_state: DotState,
-    inset: f32,
-) -> Div {
-    let mut head = div()
-        .flex()
-        .items_center()
-        .gap(u(8.))
-        .h(u(17.))
-        .mb(u(9.))
-        .pl(u(6. + inset))
-        .pr(u(6.))
-        .children((dot_state != DotState::None).then(|| dot(dot_state)))
-        .child(text(TYPE_LABEL + 0.5, TEXT_SECONDARY).child(SharedString::from(label.to_string())));
-    if let Some(n) = count {
-        head = head.child(mono(TYPE_META, TEXT_FAINT).child(SharedString::from(n.to_string())));
-    }
-    if let Some(d) = detail {
-        head = head.child(text(TYPE_META, TEXT_FAINT).child(SharedString::from(d.to_string())));
-    }
-    div().flex().flex_col().child(head)
+/// A plain section (a lane, a column of the board): its head, 17 px and 9 px above the fill.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lane {
+    pub label: SharedString,
+    pub count: Option<u32>,
+    /// Drawn after the label and count in hint grey.
+    pub detail: Option<SharedString>,
+    /// Before the label (board columns).
+    pub dot: DotState,
+    /// Moves the head right (lanes leave room for gutter lines).
+    pub inset: f32,
+    /// With its head, in design px.
+    pub size: (f32, f32),
+}
+
+/// `lane`, laid out once and then only placed again; `id` tells it from its neighbours.
+pub fn lane(id: impl Into<ElementId>, lane: Lane) -> gpui::Kept<Lane> {
+    gpui::kept(id, px(lane.size.0), lane, |lane, _, _| {
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(u(8.))
+            .h(u(17.))
+            .mb(u(9.))
+            .pl(u(6. + lane.inset))
+            .pr(u(6.))
+            .children((lane.dot != DotState::None).then(|| dot(lane.dot)))
+            .child(text(TYPE_LABEL + 0.5, TEXT_SECONDARY).child(lane.label.clone()))
+            .children(
+                (lane.count)
+                    .map(|n| mono(TYPE_META, TEXT_FAINT).child(SharedString::from(n.to_string()))),
+            )
+            .children((lane.detail.clone()).map(|d| text(TYPE_META, TEXT_FAINT).child(d)));
+        (div().w(u(lane.size.0)).h(u(lane.size.1)))
+            .flex()
+            .flex_col()
+            .child(head)
+            .child(section_fill())
+            .into_any_element()
+    })
 }

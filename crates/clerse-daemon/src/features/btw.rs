@@ -59,7 +59,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     let own_settings = folder::for_side_run(app, &project, cli.driver)?;
     let mut ask_prompt = format!("{FRAMING}\n\n{prompt}");
     // The hint names Claude's tool for it.
-    if cli.driver == Driver::Claude && crate::features::plan::has_plan(app, node_id) {
+    if cli.driver == Driver::Claude && crate::features::plan::has_plan(app, node_id, fork.account) {
         ask_prompt.push_str(crate::features::plan::BTW_HINT);
     }
     let (text, fallback) = {
@@ -69,7 +69,9 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
 
     // The parent chat's task list: a btw's TaskUpdate changes the real plan (ADR 0010). Before
     // the row and the slot: an error here must not leave a `streaming` btw holding a slot.
-    let task_list = task_list_id(app, node_id, epoch)?;
+    // That of the forked session: another agent may have gone on since.
+    let forked = fork.resume_node.unwrap_or(node_id);
+    let task_list = task_list_id(app, forked, epoch, fork.account)?;
 
     // Take a slot (a mutex, not `busy`: a btw never waits for a turn).
     let cancel = Arc::new(Notify::new());
@@ -81,9 +83,16 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
             format!("{MAX_RUNNING} side questions are already running"),
         ));
     }
-    let aside = app
-        .store
-        .insert_aside(project.id, Some(node.id), fork.resume_node, &prompt)
+    // Its branch hangs under the last finished reply, also when that is another account's.
+    let under = fork_point(epoch_chain).map(|i| epoch_chain[i].id);
+    let aside = (app.store)
+        .insert_aside_as(
+            Some(fork.account),
+            project.id,
+            Some(node.id),
+            under,
+            &prompt,
+        )
         .map_err(internal)?;
     running.insert(aside.id, cancel.clone());
     drop(running);
@@ -110,6 +119,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         aside: aside.clone(),
         setup,
         cost_base: fork.cost_base,
+        forked: fork.resume_node,
         cancel,
         // A forked session the CLI no longer has: run once more without it, history as text.
         retry: fallback,
@@ -208,24 +218,29 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     })?;
     crate::execution::start::not_hidden(app, chain[fork].id)?; // nodes under a deleted branch stay hidden
     let fork_epoch = chain[fork].session_epoch;
-    let forked = (fork.checked_sub(1).map(|i| app.store.get_node(chain[i].id)))
-        .transpose()
-        .map_err(internal)?
-        .flatten();
-    let options = forked
-        .map(|u| TurnOptions {
-            account_id: None, // the reply's
-            model: u.content.model,
-            effort: u.content.effort,
-        })
-        .unwrap_or_default();
+    let (model, effort) = if a.account_id == chain[fork].account_id {
+        picked(app, &chain[fork.saturating_sub(1)..fork], a.account_id)?
+    } else {
+        // The chat had gone to another account, which had no finished reply yet.
+        let asked = (a.node_id.map(|n| app.store.context(n))).transpose();
+        picked(
+            app,
+            &asked.map_err(internal)?.unwrap_or_default(),
+            a.account_id,
+        )?
+    };
+    let options = TurnOptions {
+        account_id: Some(a.account_id),
+        model,
+        effort,
+    };
     // The mode of the window it was asked in: a branch without a reply of its own yet forks one of
     // the chat it left. That window is gone for good: the default.
     let asked_in = (a.node_id.map(|n| app.store.get_node(n)).transpose())
         .map_err(internal)?
         .flatten();
     let kept = match asked_in {
-        Some(n) => mode::of_window(&app.store, n.id)?,
+        Some(n) => mode::for_account(&app.store, n.id, chain[fork].account_id)?,
         None => Default::default(),
     };
     let session = match a.status {
@@ -293,18 +308,42 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     Ok(a)
 }
 
-/// The last finished assistant turn with a session in `chain`: what an aside forks.
+/// The last finished assistant turn with a session in `chain`.
 pub(crate) fn fork_point(chain: &[Step]) -> Option<usize> {
-    chain
-        .iter()
-        .rposition(|n| n.role == Role::Assistant && n.status == NodeStatus::Done && n.has_session)
+    chain.iter().rposition(can_be_forked)
+}
+
+fn can_be_forked(n: &Step) -> bool {
+    n.role == Role::Assistant && n.status == NodeStatus::Done && n.has_session
+}
+
+/// The model and effort that the newest messages of `chain` to `account` name. Another account's
+/// say nothing: its CLI has other ones.
+fn picked(
+    app: &App,
+    chain: &[Step],
+    account: AccountId,
+) -> Result<(Option<String>, Option<String>), RpcError> {
+    let (mut model, mut effort) = (None, None);
+    let asked = |s: &&Step| s.role == Role::User && s.account_id == account;
+    for s in chain.iter().rev().filter(asked) {
+        if let Some(n) = app.store.get_node(s.id).map_err(internal)? {
+            model = model.or(n.content.model);
+            effort = effort.or(n.content.effort);
+        }
+        if model.is_some() && effort.is_some() {
+            break;
+        }
+    }
+    Ok((model, effort))
 }
 
 /// Session, model, effort and cost base resolved from a chat chain for a forked aside process
 /// (shared by `aside.ask` and `chat.describe`).
 pub(crate) struct ForkContext {
+    /// The last finished turn of `account`. `None`: it has no session of this chat.
     pub fork_idx: Option<usize>,
-    /// The account of the forked session, else of the newest message.
+    /// The one of the newest message. The one before may be at its limit.
     pub account: AccountId,
     pub resume: Option<String>,
     pub resume_node: Option<NodeId>,
@@ -315,9 +354,12 @@ pub(crate) struct ForkContext {
 }
 
 pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Step]) -> Result<ForkContext, RpcError> {
-    let read = |s: &Step| app.store.get_node(s.id).map_err(internal);
-    let fork_idx = fork_point(chain);
-    let forked = (fork_idx.map(|i| read(&chain[i]))).transpose()?.flatten();
+    let account = chain.last().map_or(FIRST_ACCOUNT, |n| n.account_id);
+    let fork_idx = (chain.iter()).rposition(|n| can_be_forked(n) && n.account_id == account);
+    let forked = (fork_idx.map(|i| app.store.get_node(chain[i].id)))
+        .transpose()
+        .map_err(internal)?
+        .flatten();
     let (resume, resume_node) = match forked {
         Some(n) => (n.claude_session_id, Some(n.id)),
         None => (None, None),
@@ -325,27 +367,11 @@ pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Step]) -> Result<ForkContext
     // The model and effort of the turn whose session is forked (the user node above that reply),
     // then the setting: another model than the session's would miss its prompt cache. With
     // nothing to fork, the newest user node that named one.
-    let forked_user = fork_idx
-        .and_then(|i| i.checked_sub(1))
-        .map(|i| &chain[i])
-        .filter(|u| u.role == Role::User);
-    let (mut model, mut effort) = (None, None);
-    let asked: &[Step] = match forked_user {
-        Some(u) => std::slice::from_ref(u),
-        None => chain,
+    let asked = match fork_idx.and_then(|i| i.checked_sub(1)) {
+        Some(i) if chain[i].role == Role::User => &chain[i..=i],
+        _ => chain,
     };
-    for s in asked.iter().rev().filter(|s| s.role == Role::User) {
-        if let Some(n) = read(s)? {
-            model = model.or(n.content.model);
-            effort = effort.or(n.content.effort);
-        }
-        if model.is_some() && effort.is_some() {
-            break;
-        }
-    }
-    let account = (fork_idx.map(|i| &chain[i]))
-        .or(chain.last())
-        .map_or(FIRST_ACCOUNT, |n| n.account_id);
+    let (model, effort) = picked(app, asked, account)?;
     let model = match model {
         Some(m) => Some(m),
         None => accounts::default_model(app, account)?,
@@ -385,7 +411,7 @@ pub(crate) fn compose_prompt(
 ) -> Result<(String, Option<Retry>), RpcError> {
     Ok(match fork_idx {
         Some(i) => (history.since(i + 1, prompt)?, history.again(prompt)),
-        None => (history.before(prompt)?, None),
+        None => (history.before(prompt)?.text, None),
     })
 }
 
@@ -420,14 +446,14 @@ pub(crate) async fn run_one_shot(
     };
     let mut outcome = first.run(&mut sink).await;
     if matches!(outcome, AttemptOutcome::ResumeMiss)
-        && let Some(text) = retry.and_then(|r| r.text(app, vec![]))
+        && let Some(told) = retry.and_then(|r| r.told(app, vec![]))
     {
         sink = OneShotSink::default();
         let again = Attempt {
             app,
             setup,
             origin: Origin::New,
-            text,
+            text: told.text,
             cost_base: Some(0.0),
             cancel: None,
             can_retry: false,
@@ -682,6 +708,8 @@ struct Run {
     aside: Aside,
     setup: Setup,
     cost_base: Option<f64>,
+    /// The reply whose session it forks.
+    forked: Option<NodeId>,
     cancel: Arc<Notify>,
     /// For one more try without the session it forks; taken when that is gone.
     retry: Option<Retry>,
@@ -700,6 +728,7 @@ impl Drop for Run {
 struct BtwSink<'a> {
     app: &'a Arc<App>,
     aside: &'a mut Aside,
+    forked: Option<NodeId>,
 }
 
 impl BtwSink<'_> {
@@ -742,14 +771,19 @@ impl AsideSink for BtwSink<'_> {
     }
 
     /// The text so far goes into the aside (saved at block end, on tool calls and on a clean
-    /// shutdown, ADR 0021); the CLI's final answer replaces it when the run ends.
+    /// shutdown, ADR 0021; reads have it at once); the CLI's final answer replaces it when the run
+    /// ends.
     fn on_text(&mut self, text: String) {
-        self.aside.content.text.push_str(&text);
+        let whole = &mut self.aside.content.text;
+        let offset = u32::try_from(whole.len()).ok();
+        whole.push_str(&text);
+        (self.app.store).append_live_aside(self.aside.id, &text, whole);
         self.app.emit(
             self.aside.project_id,
             Event::AsideDelta {
                 aside_id: self.aside.id,
                 text,
+                offset,
             },
         );
     }
@@ -786,7 +820,8 @@ impl AsideSink for BtwSink<'_> {
             t.stopped = tool.stopped;
             t.finished_at = Some(now_ms());
             if let Some(node) = self.aside.node_id {
-                crate::features::plan::on_btw_result(self.app, self.aside.project_id, node, t);
+                let project = self.aside.project_id;
+                crate::features::plan::on_btw_result(self.app, project, node, self.forked, t);
             }
         }
     }
@@ -798,7 +833,7 @@ impl Run {
         if self.attempt(origin, text).await
             && let Some(retry) = self.retry.take()
         {
-            let Some(text) = retry.text(&self.app, vec![]) else {
+            let Some(told) = retry.told(&self.app, vec![]) else {
                 let why =
                     "the CLI no longer has this chat's session, and the chat could not be read";
                 self.finish(EndReason::CliError, Some(why.into()));
@@ -806,7 +841,7 @@ impl Run {
             };
             self.aside.content = Default::default();
             self.cost_base = Some(0.0);
-            self.attempt(Origin::New, text).await;
+            self.attempt(Origin::New, told.text).await;
         }
     }
 
@@ -826,6 +861,7 @@ impl Run {
             .run(&mut BtwSink {
                 app: &self.app,
                 aside: &mut self.aside,
+                forked: self.forked,
             })
             .await;
         match outcome {
@@ -871,6 +907,38 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both turns failed, so there is no session to fork: the newest message says who is asked.
+    #[tokio::test]
+    async fn a_side_question_takes_no_model_of_another_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("btw.db")).unwrap();
+        let app = App::for_test(store);
+        let codex = accounts::add(&app, Driver::Codex, "Codex".into(), None, None);
+        let codex = codex.unwrap().id;
+        let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;
+        let mut last = None;
+        for (account, model) in [(1, Some("opus")), (codex, None)] {
+            for (role, status) in [
+                (Role::User, NodeStatus::Done),
+                (Role::Assistant, NodeStatus::Error),
+            ] {
+                let model = model.filter(|_| role == Role::User).map(str::to_owned);
+                let content = NodeContent {
+                    effort: model.is_some().then(|| "high".into()),
+                    model,
+                    ..Default::default()
+                };
+                let n = (app.store).insert_node_as(Some(account), p, last, role, status, content);
+                last = Some(n.unwrap().id);
+            }
+        }
+        let chain = app.store.context(last.unwrap()).unwrap();
+        let fork = resolve_fork(&app, &chain).unwrap();
+        assert_eq!((fork.account, fork.model, fork.effort), (codex, None, None));
+        let fork = resolve_fork(&app, &chain[..2]).unwrap();
+        assert_eq!((fork.account, fork.model.as_deref()), (1, Some("opus")));
+    }
 
     /// Else a message without its answer stands in the chat, and the next press makes another one.
     #[tokio::test]

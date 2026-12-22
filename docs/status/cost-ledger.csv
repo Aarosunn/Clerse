@@ -42,3 +42,5 @@ date,test,model,total_cost_usd
 2026-12-22T16:35:59,real_two_logins_answer_each_on_its_own,haiku,0.007358
 2026-12-22T16:36:00,real_capture_not_logged_in,haiku,0.000000
 2026-12-22T16:46:30,v0.2.0 FRESH context by resume 2 (no hooks),haiku,0.002443
+2026-12-22T16:54:30,v0.2.0 D5 a chat moves between accounts (3 processes),haiku,0.011800
+2026-12-22T17:16:00,v0.2.0 MODELS initialize and get_usage in one process (no prompt),none,0.000000

@@ -107,6 +107,13 @@ fn the_canvas_keys_are_the_artifacts_table() {
             }
             (title.to_string(), pairs)
         })
+        // The page knows one agent, the app several.
+        .map(|(title, mut rows)| {
+            for (_, what) in &mut rows {
+                *what = what.replace("Answer Claude's question", "Answer its question");
+            }
+            (title.replace("Claude asks", "An agent asks"), rows)
+        })
         .collect();
     let got: Vec<_> = super::super::overlays::canvas_keys()
         .groups

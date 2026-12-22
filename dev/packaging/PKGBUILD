@@ -12,7 +12,7 @@ license=('MIT')
 # Linked (ldd on the built binaries): glibc, libgcc (libgcc_s), libxcb, libxkbcommon, libxkbcommon-x11.
 # Loaded at run time by the app itself (/proc/<pid>/maps of a running window): vulkan-icd-loader
 # (libvulkan.so.1), wayland (libwayland-client.so.0). Fonts are bundled and read without libfontconfig.
-# The daemon links only glibc and libgcc. The `claude` CLI is your own install, not a pacman package.
+# The daemon links only glibc and libgcc. The `claude` and `codex` CLIs are your own installs, not dependencies.
 depends=('glibc' 'libgcc' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland')
 optdepends=('vulkan-driver: Vulkan for your GPU (mesa or the vendor driver); the window needs one'
             'yazi: the folder picker for new workspaces (with $TERMINAL set)'
@@ -23,7 +23,7 @@ install=clerse.install
 
 build() {
   cd "$_root"
-  # Only the app and the daemon; never the fake CLI or the tape tool.
+  # Only the app and the daemon; never the fake CLIs or the tape tool.
   cargo build --release --locked --bin clerse --bin clerse-daemon
 }
 

@@ -184,6 +184,60 @@ impl Chat {
     }
 }
 
+/// Bypass picked for one CLI is no pick for another, where it means something else. The client here
+/// sends to the other account without a word about the mode, as one that does not know would.
+#[tokio::test]
+async fn bypass_does_not_cross_to_another_cli() {
+    use PermissionMode::{Auto, Bypass};
+    let mut chat = chat(&script(&[START, SAYS_PINEAPPLE])).await;
+    let (root, codex) = (chat.root, chat.account);
+    let set = json!({"node_id": root, "mode": "bypass"});
+    chat.c.call("chat.set_mode", set).await;
+    let first = chat.c.turn(root, "one").await;
+    assert!(chat.env.argv(0).contains("bypassPermissions"));
+    // A branch made for the other CLI starts in Auto, one for the same keeps Bypass.
+    let branch = json!({"project_id": chat.project, "parent_id": first, "account_id": codex});
+    let other = chat.c.call("branch.create", branch).await["id"].clone();
+    let branch = json!({"project_id": chat.project, "parent_id": first});
+    let same = chat.c.call("branch.create", branch).await["id"].clone();
+    for (id, mode) in [(other, "auto"), (same, "bypass")] {
+        let is = chat.c.call("chat.get_mode", json!({"node_id": id})).await;
+        assert_eq!(is["mode"], mode);
+    }
+
+    let on = |account: i64| json!({ "account_id": account });
+    let (asked, second) = chat.c.turn_with(first, "two", on(codex)).await;
+    let reply = chat.node(second).await;
+    assert_eq!(reply.content.text, "PINEAPPLE", "{:?}", reply.content.error);
+    assert_eq!(chat.node(asked).await.content.permission_mode, Some(Auto));
+    let mode = chat.c.call("chat.get_mode", json!({"node_id": second}));
+    assert_eq!(mode.await["mode"], "auto", "and its pill says so");
+
+    // Picked again there, it is Codex's: moving back ends it too.
+    let set = json!({"node_id": second, "mode": "bypass"});
+    chat.c.call("chat.set_mode", set).await;
+    let (asked, third) = chat.c.turn_with(second, "three", on(1)).await;
+    assert_eq!(chat.node(asked).await.content.permission_mode, Some(Auto));
+    assert!(!chat.env.argv(1).contains("bypassPermissions"));
+    // Picked for the account that is asked next, before it is asked.
+    let set = json!({"node_id": third, "mode": "bypass", "account_id": 1});
+    chat.c.call("chat.set_mode", set).await;
+    let (asked, _) = chat.c.turn_with(third, "four", on(1)).await;
+    assert_eq!(chat.node(asked).await.content.permission_mode, Some(Bypass));
+
+    // A side question that Claude answered, made a branch while the chat's Bypass is Codex's.
+    let ask = json!({"node_id": first, "prompt": "quick q"});
+    let aside = chat.c.call("aside.ask", ask).await["id"].clone();
+    let done = |e: &Event| matches!(e, Event::AsideUpdated { aside: a } if a.id == aside && a.status == NodeStatus::Done);
+    chat.c.wait_event(done).await;
+    let set = json!({"node_id": third, "mode": "bypass", "account_id": codex});
+    chat.c.call("chat.set_mode", set).await;
+    let branch = json!({"aside_id": aside});
+    let made = chat.c.call("aside.branch", branch).await["branch_node_id"].clone();
+    let mode = chat.c.call("chat.get_mode", json!({"node_id": made}));
+    assert_eq!(mode.await["mode"], "auto");
+}
+
 #[tokio::test]
 async fn a_codex_turn_is_stored() {
     let mut script = script(&[START, LISTS_FILES, EDITS_A_FILE]);
@@ -1304,7 +1358,9 @@ async fn a_command_of_bypass_runs_on_in_auto_as_a_shell_and_can_be_stopped() {
     let mut all = leaves_one_running();
     all.extend(fork("workspaceWrite", "on-request"));
     let mut chat = chat(&all).await;
-    let mode = |mode: &str| json!({ "node_id": chat.root, "mode": mode });
+    // Picked for Codex, before its first message goes there.
+    let mode =
+        |mode: &str| json!({ "node_id": chat.root, "mode": mode, "account_id": chat.account });
     let (bypass, auto) = (mode("bypass"), mode("auto"));
     chat.c.call("chat.set_mode", bypass).await;
     let first = chat.start().await;

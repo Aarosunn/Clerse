@@ -595,6 +595,28 @@ mod tests {
         }
     }
 
+    /// The order is made up: each line is in the CLI's schema, the three together were not recorded.
+    #[test]
+    fn a_task_told_as_in_the_background_twice_over_is_started_once() {
+        let mut c = Chat::new(&[]);
+        c.send("two");
+        c.says(init());
+        for background in [false, true] {
+            c.says(
+                json!({"type": "system", "subtype": "task_started", "task_id": "m",
+                "tool_use_id": "toolu_2", "is_backgrounded": background,
+                "task_type": "local_bash", "description": "Build"}),
+            );
+        }
+        c.says(
+            json!({"type": "system", "subtype": "task_updated", "task_id": "m",
+            "patch": {"is_backgrounded": true}}),
+        );
+        let starts =
+            |e: &DriverEvent| matches!(e, DriverEvent::Background(BackgroundLine::Started { .. }));
+        assert_eq!(c.told().iter().filter(|e| starts(e)).count(), 1);
+    }
+
     /// The one in the background waits for it, and so works on (`TurnAgents::works_on`).
     #[test]
     fn what_an_agent_of_a_background_agent_asks_can_be_answered_after_the_turn() {

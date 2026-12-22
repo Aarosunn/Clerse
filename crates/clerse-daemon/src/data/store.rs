@@ -11,6 +11,7 @@ use rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -88,6 +89,8 @@ pub struct Store {
     /// drops it. Only touched while `conn` is held by
     /// readers and `save_node`, so a read never sees a row older than a dropped entry.
     live_text: Mutex<HashMap<NodeId, LiveText>>,
+    /// As `live_text`, the text of a running btw since its last save; `save_aside` drops it.
+    live_asides: Mutex<HashMap<AsideId, String>>,
     late: Mutex<Late>,
     /// See [`Store::put_aside`].
     put_aside: Mutex<Option<PathBuf>>,
@@ -176,6 +179,7 @@ impl Store {
         Ok(Store {
             conn: Mutex::new(conn),
             live_text: Mutex::default(),
+            live_asides: Mutex::default(),
             late: Mutex::default(),
             put_aside: Mutex::default(),
         })
@@ -196,6 +200,10 @@ impl Store {
 
     fn live(&self) -> MutexGuard<'_, HashMap<NodeId, LiveText>> {
         self.live_text.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn live_asides(&self) -> MutexGuard<'_, HashMap<AsideId, String>> {
+        self.live_asides.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn late(&self) -> MutexGuard<'_, Late> {
@@ -235,6 +243,16 @@ impl Store {
         match &mut self.live().entry(id).or_default().thinking {
             Some((i, open)) if *i == index => open.text.push_str(delta),
             other => *other = Some((index, whole.clone())),
+        }
+    }
+
+    /// [`Self::append_live_text`] for running btw `id`.
+    pub fn append_live_aside(&self, id: AsideId, delta: &str, whole: &str) {
+        match self.live_asides().entry(id) {
+            Entry::Occupied(mut text) => text.get_mut().push_str(delta),
+            Entry::Vacant(none) => {
+                none.insert(whole.to_owned());
+            }
         }
     }
 
@@ -318,14 +336,29 @@ impl Store {
 
     /// The plan at `node`: (tasks, note) of the nearest ancestor-or-self with a row.
     pub fn plan_at(&self, node: NodeId) -> DbResult<Option<(Vec<PlanTask>, Option<String>)>> {
-        Ok(plan_at(&self.db(), node)?.map(|(_, tasks, note)| (tasks, note)))
+        Ok(plan_at(&self.db(), node, None)?.map(|(_, tasks, note)| (tasks, note)))
     }
 
-    /// The note of the plan at `node` (nearest ancestor-or-self row) and the node that row is of;
-    /// cleared as it is read.
-    pub fn take_plan_note(&self, node: NodeId) -> DbResult<Option<(NodeId, String)>> {
+    /// [`Self::plan_at`], but only as far up as every reply is `account`'s: the plan that agent made
+    /// itself since it last took over the chat.
+    pub fn own_plan_at(
+        &self,
+        node: NodeId,
+        account: AccountId,
+    ) -> DbResult<Option<(Vec<PlanTask>, Option<String>)>> {
+        let plan = plan_at(&self.db(), node, Some(account))?;
+        Ok(plan.map(|(_, tasks, note)| (tasks, note)))
+    }
+
+    /// The note of `account`'s own plan at `node` ([`Self::own_plan_at`]) and the node that row is
+    /// of; cleared as it is read.
+    pub fn take_plan_note(
+        &self,
+        node: NodeId,
+        account: AccountId,
+    ) -> DbResult<Option<(NodeId, String)>> {
         let db = self.db();
-        let Some((owner, _, Some(note))) = plan_at(&db, node)? else {
+        let Some((owner, _, Some(note))) = plan_at(&db, node, Some(account))? else {
             return Ok(None);
         };
         db.execute("UPDATE plans SET note = NULL WHERE node_id = ?1", [owner])?;
@@ -343,7 +376,8 @@ impl Store {
 
     /// Under one lock: read the plan at `node`, let `f` change it, and when `f` says it did,
     /// store it as `node`'s own row and return it. A node's first row starts from the plan it
-    /// inherited, without the ancestor's note.
+    /// inherited, without the ancestor's note, and never from another agent's: task 1 of this one
+    /// is not task 1 of that.
     pub fn update_plan(
         &self,
         node: NodeId,
@@ -355,7 +389,11 @@ impl Store {
                 r.get(0)
             })
             .optional()?;
-        let mut tasks = plan_at(&db, node)?.map(|p| p.1).unwrap_or_default();
+        let account = db.query_row("SELECT account_id FROM nodes WHERE id = ?1", [node], |r| {
+            r.get(0)
+        })?;
+        let inherited = plan_at(&db, node, Some(account))?;
+        let mut tasks = inherited.map(|p| p.1).unwrap_or_default();
         let mut note = own.flatten();
         if !f(&mut tasks, &mut note) {
             return Ok(None);
@@ -1056,12 +1094,12 @@ impl Store {
         &self,
         project_id: ProjectId,
         node_id: NodeId,
+        account_id: AccountId,
         fork_node_id: Option<NodeId>,
         content: &NodeContent,
     ) -> DbResult<AsideId> {
         let now = now_ms();
         let db = self.db();
-        let account_id = account_of(&db, fork_node_id.unwrap_or(node_id))?;
         db.execute(
             "INSERT INTO asides (project_id, node_id, fork_node_id, status, question, content_json, created_at, updated_at, account_id)
              VALUES (?1, ?2, ?3, 'internal', '', ?4, ?5, ?5, ?6)",
@@ -1070,9 +1108,22 @@ impl Store {
         Ok(db.last_insert_rowid())
     }
 
-    /// A new btw, on the account of the reply it forks (`fork_node_id`), else of `node_id`.
+    /// A new btw, on the account of `fork_node_id`, else of `node_id`.
+    #[cfg(test)]
     pub fn insert_aside(
         &self,
+        project_id: ProjectId,
+        node_id: Option<NodeId>,
+        fork_node_id: Option<NodeId>,
+        question: &str,
+    ) -> DbResult<Aside> {
+        self.insert_aside_as(None, project_id, node_id, fork_node_id, question)
+    }
+
+    /// The same on `account`. `fork_node_id`: the reply its branch will hang under.
+    pub fn insert_aside_as(
+        &self,
+        account: Option<AccountId>,
         project_id: ProjectId,
         node_id: Option<NodeId>,
         fork_node_id: Option<NodeId>,
@@ -1081,9 +1132,10 @@ impl Store {
         let now = now_ms();
         let content = NodeContent::default();
         let db = self.db();
-        let account_id = match fork_node_id.or(node_id) {
-            Some(n) => account_of(&db, n)?,
-            None => FIRST_ACCOUNT,
+        let account_id = match (account, fork_node_id.or(node_id)) {
+            (Some(a), _) => a,
+            (None, Some(n)) => account_of(&db, n)?,
+            (None, None) => FIRST_ACCOUNT,
         };
         db.execute(
             "INSERT INTO asides (project_id, node_id, fork_node_id, status, question, content_json, created_at, updated_at, account_id)
@@ -1124,7 +1176,17 @@ impl Store {
         let tx = db.transaction()?;
         let insert = |parent, role, content| {
             let done = NodeStatus::Done;
-            insert_node_on(&tx, None, a.project_id, Some(parent), role, done, content)
+            // Its session is that account's, whoever's the reply above it is.
+            let account = Some(a.account_id);
+            insert_node_on(
+                &tx,
+                account,
+                a.project_id,
+                Some(parent),
+                role,
+                done,
+                content,
+            )
         };
         let message = insert(parent, Role::User, message)?;
         mark_head_on(&tx, message.id, mode)?;
@@ -1195,7 +1257,7 @@ impl Store {
             .flatten())
     }
 
-    /// The reply whose session the btw forked when it was asked (`aside.branch` hangs there).
+    /// The last finished reply when the btw was asked: `aside.branch` hangs there.
     pub fn aside_fork(&self, id: AsideId) -> DbResult<Option<NodeId>> {
         Ok(self
             .db()
@@ -1224,6 +1286,7 @@ impl Store {
     pub fn save_aside(&self, a: &Aside) -> DbResult<()> {
         let db = self.db();
         let saved = save_aside_on(&db, a);
+        self.live_asides().remove(&a.id);
         if saved.is_ok() {
             self.late().asides.remove(&a.id);
             self.save_late(&db);
@@ -1233,11 +1296,14 @@ impl Store {
         saved
     }
 
-    /// `a` as it should have been saved last. Call with `conn` held.
+    /// `a` as it should have been saved last, with the text since. Call with `conn` held.
     fn overlay_aside(&self, mut a: Aside) -> Aside {
         if let Some(late) = self.late().asides.get(&a.id) {
             a.status = late.status;
             a.content.clone_from(&late.content);
+        }
+        if let Some(text) = self.live_asides().get(&a.id) {
+            a.content.text.clone_from(text);
         }
         a
     }
@@ -1541,17 +1607,19 @@ fn aside_from_row(r: &Row) -> DbResult<Aside> {
 /// (row's node, tasks, note) of the nearest ancestor-or-self of `node` with a plan row.
 type PlanRow = (NodeId, Vec<PlanTask>, Option<String>);
 
-fn plan_at(db: &Connection, node: NodeId) -> DbResult<Option<PlanRow>> {
+fn plan_at(db: &Connection, node: NodeId, account: Option<AccountId>) -> DbResult<Option<PlanRow>> {
     db.query_row(
         "WITH RECURSIVE up(id, epoch, depth) AS (
-             SELECT id, session_epoch, 0 FROM nodes WHERE id = ?1
+             SELECT id, session_epoch, 0 FROM nodes
+             WHERE id = ?1 AND (?2 IS NULL OR role = 'user' OR account_id = ?2)
              UNION ALL SELECT p.id, p.session_epoch, up.depth + 1
              FROM nodes c JOIN up ON c.id = up.id
              JOIN nodes p ON p.id = c.parent_id
-             WHERE p.session_epoch = up.epoch)
+             WHERE p.session_epoch = up.epoch
+               AND (?2 IS NULL OR p.role = 'user' OR p.account_id = ?2))
          SELECT pl.node_id, pl.tasks_json, pl.note FROM plans pl JOIN up ON pl.node_id = up.id
          ORDER BY up.depth LIMIT 1",
-        [node],
+        params![node, account],
         |r| {
             let json: String = r.get(1)?;
             let tasks = serde_json::from_str(&json).map_err(|e| {

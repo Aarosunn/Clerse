@@ -49,10 +49,12 @@ fn side_questions_arm_ask_list_delete_and_branch() {
     m.apply(Event::AsideDelta {
         aside_id: 5,
         text: "ab".into(),
+        offset: None,
     });
     m.apply(Event::AsideDelta {
         aside_id: 5,
         text: "c".into(),
+        offset: None,
     });
     assert_eq!(m.asides[0].content.text, "abc");
     // Finishing shows the answer on the status line once.
@@ -1035,6 +1037,7 @@ fn a_windows_mode_is_what_the_daemon_stored_not_what_was_asked() {
     let set = Call::ChatSetMode {
         node_id: 2,
         mode: P::Auto,
+        account_id: None,
     };
     assert_eq!(m.permission_mode(2), P::Bypass, "no optimistic state");
     m.apply(Event::ChatModeUpdated {

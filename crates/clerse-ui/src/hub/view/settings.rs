@@ -715,7 +715,10 @@ fn account_fields(f: &AccountForm, tx: &Tx) -> Div {
                         .child(
                             text(TYPE_SETTING_DESC, TEXT_HINT)
                                 .line_height(relative(HUB_LINE_HEIGHT))
-                                .child("Sign in there first:"),
+                                .child(match f.is_new {
+                                    true => "No such folder yet. Sign in there first:",
+                                    false => "Sign in there first:",
+                                }),
                         )
                         .child(
                             mono(TYPE_META, TEXT_SECONDARY)

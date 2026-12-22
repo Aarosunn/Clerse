@@ -360,6 +360,69 @@ fn the_cache_cue_shows_after_a_change_and_not_after_the_same_pick(cx: &mut TestA
     assert!(cue(&wb, cx), "another account has no cache of this chat");
 }
 
+/// Chat 1 is in `mode`: the daemon said so.
+fn in_mode(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    mode: clerse_protocol::PermissionMode,
+) {
+    let is = Event::ChatModeUpdated { node_id: 1, mode };
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(is)));
+    sent(wb, cx);
+}
+
+fn cue_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+    let own = Own::first("Opus 5.5");
+    let cue = wb.read_with(cx, |t, _| t.controls.composer(1, own).cue);
+    cue.unwrap_or_default()
+}
+
+/// The user picked Bypass for Claude: with another CLI it is off from the pick on, which the box
+/// says, and can be picked again for that one.
+#[gpui::test]
+fn bypass_stays_with_the_cli_it_was_picked_for(cx: &mut TestAppContext) {
+    use clerse_protocol::PermissionMode as P;
+    let (wb, cx) = open_live(cx);
+    in_mode(&wb, cx, P::Bypass);
+    pick_model(&wb, cx, 1, PickAt::Model(0));
+    assert_eq!(sent(&wb, cx), vec![], "another login of the same CLI");
+    assert!(!cue_of(&wb, cx).contains("Bypass"));
+    pick_model(&wb, cx, 3, PickAt::Model(0));
+    let calls = sent(&wb, cx);
+    let auto = |c: &Call| {
+        matches!(
+            c,
+            Call::ChatSetMode {
+                node_id: 2,
+                mode: P::Auto,
+                ..
+            }
+        )
+    };
+    assert!(calls.len() == 1 && auto(&calls[0]), "{calls:?}");
+    in_mode(&wb, cx, P::Auto);
+    let next = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).next_cli);
+    assert_eq!(next, Some(clerse_protocol::Driver::Codex));
+    let cue = cue_of(&wb, cx);
+    assert!(
+        cue.contains("Bypass off here: pick it again if you want it"),
+        "{cue}"
+    );
+    // Again, for Codex: said of the account it is for, and the words go.
+    click_on(cx, "win-mode-frame-1");
+    let set = serde_json::to_value(sent(&wb, cx)).unwrap();
+    assert_eq!(
+        set[0]["params"],
+        json!({"node_id": 2, "mode": "bypass", "account_id": 4})
+    );
+    assert!(!cue_of(&wb, cx).contains("Bypass"));
+    in_mode(&wb, cx, P::Bypass);
+    // Back to Claude is another CLI again.
+    pick_model(&wb, cx, 0, PickAt::Model(0));
+    let calls = sent(&wb, cx);
+    assert!(calls.len() == 1 && auto(&calls[0]), "{calls:?}");
+}
+
 /// Bypass does not go along to an account that has none: the chat is put in Auto at the pick, so
 /// before its next turn, and its pill has nowhere to go.
 #[gpui::test]
@@ -371,26 +434,24 @@ fn a_bypass_chat_goes_to_auto_with_an_account_that_has_no_bypass(cx: &mut TestAp
         l.model.accounts[1].capabilities.modes = vec![P::Auto];
         l.dirty = true;
     });
-    let bypass = Event::ChatModeUpdated {
-        node_id: 1,
-        mode: P::Bypass,
-    };
-    incoming(&wb, cx, Incoming::msg(ServerMsg::event(bypass)));
-    sent(&wb, cx);
-    pick_model(&wb, cx, 3, PickAt::Model(0));
-    assert_eq!(sent(&wb, cx), vec![], "Codex has it too");
+    in_mode(&wb, cx, P::Bypass);
     pick_model(&wb, cx, 1, PickAt::Model(0));
-    let auto = Call::ChatSetMode {
-        node_id: 2,
-        mode: P::Auto,
+    let calls = sent(&wb, cx);
+    let auto = |c: &Call| {
+        matches!(
+            c,
+            Call::ChatSetMode {
+                node_id: 2,
+                mode: P::Auto,
+                ..
+            }
+        )
     };
-    assert_eq!(sent(&wb, cx), vec![auto]);
-    let now_auto = Event::ChatModeUpdated {
-        node_id: 1,
-        mode: P::Auto,
-    };
-    incoming(&wb, cx, Incoming::msg(ServerMsg::event(now_auto)));
+    assert!(calls.len() == 1 && auto(&calls[0]), "{calls:?}");
+    in_mode(&wb, cx, P::Auto);
     assert!(!wb.read_with(cx, |t, cx| t.windows[&1].read(cx).has_bypass));
+    let cue = cue_of(&wb, cx);
+    assert!(cue.contains("Bypass off: this account has none"), "{cue}");
     click_on(cx, "win-mode-frame-1");
     assert_eq!(sent(&wb, cx), vec![]);
 }
@@ -916,7 +977,8 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
         sent(&wb, cx),
         vec![Call::ChatSetMode {
             node_id: tip,
-            mode: P::Bypass
+            mode: P::Bypass,
+            account_id: Some(1),
         }]
     );
     assert_eq!(mode_of(&wb, cx), Some(P::Auto), "no optimistic state");
@@ -933,6 +995,7 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
     let set = Call::ChatSetMode {
         node_id: tip,
         mode: P::Auto,
+        account_id: None,
     };
     assert_eq!(sent(&wb, cx), vec![set.clone()]);
     // The answer to a read or set shows too.
@@ -1244,7 +1307,8 @@ fn mode_and_clear_follow_the_head_the_daemons_answer_names(cx: &mut TestAppConte
         sent(&wb, cx),
         vec![Call::ChatSetMode {
             node_id: 4,
-            mode: P::Bypass
+            mode: P::Bypass,
+            account_id: Some(1),
         }]
     );
     // `/clear` names the tip; the answer's head carries the cleared divider.
@@ -1530,7 +1594,8 @@ fn the_mode_picked_in_an_empty_project_is_its_first_chats(cx: &mut TestAppContex
         *set,
         Call::ChatSetMode {
             node_id: 5,
-            mode: P::Bypass
+            mode: P::Bypass,
+            account_id: Some(1),
         }
     );
     let mode_and_text = |cx: &mut VisualTestContext| {
@@ -1561,9 +1626,9 @@ fn the_mode_picked_in_an_empty_project_is_its_first_chats(cx: &mut TestAppContex
     assert_eq!(first_mode, P::Auto, "only the first chat's");
 }
 
-/// An open context panel says how old its numbers are and has them asked for: as it opens, and every
-/// five minutes while the window is in front. Shut, or with the window behind others, nothing is
-/// asked.
+/// An open context panel has its numbers asked for: as it opens, and every five minutes while the
+/// window is in front. Shut, or with the window behind others, nothing is asked. It says how old they
+/// are only once something came after them.
 #[gpui::test]
 fn an_open_context_panel_keeps_its_numbers_new(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -1615,6 +1680,27 @@ fn an_open_context_panel_keeps_its_numbers_new(cx: &mut TestAppContext) {
         t.with_live(w, cx, |l| {
             l.model.on_response(&refresh, Ok(json!(answer)));
             l.dirty = true;
+        })
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("ctx-age").is_none(),
+        "nothing came after it"
+    );
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let mut next = l
+                .model
+                .nodes
+                .iter()
+                .find(|n| n.id == reply)
+                .unwrap()
+                .clone();
+            (next.id, next.parent_id) = (reply + 1_000, Some(reply));
+            next.role = Role::User;
+            l.on_incoming(Incoming::msg(ServerMsg::event(Event::NodeCreated {
+                node: next,
+            })));
         })
     });
     draw(cx);
