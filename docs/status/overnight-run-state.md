@@ -297,6 +297,9 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 15:32: main `d0a23890` has FIXS, FIXU, FIXA, FIXB, FIXC's C2 and C5. Held: FIXC's C4 (`da3aaa74`, three memory pairs running; the gpui test script `5971306d` on top; then `gpui.sh` goes into `.runs/run3/gate` for merges that touch `crates/vendor/gpui`, called through cap-build); S2b (seams between a diff's rows, its builder fixes them). FIXB's recording for commands moved to the background: `.runs/tmp/FIXB/record-moved.py` (after 16:10), then the fix B1. FIXA's real run can use `target-L6`.
 
+- 16:06: main `022178e7`: FIXS2, FIXS3, FIXC whole, S2b's first part (stream 26700 -> 13400 layouts; edges on whole pixels), ROWS (`rows.sh --jobs=5`, 7 min; 164 of 164 on `0263297c`, runs again on `022178e7`), `gpui.sh` in the gate. All findings of the older reviews are closed (`.runs/tmp/E/audit.md`). At work: FIXA2 (L4, E1 to E5, E8, the changed script), H2 (L15, app behind with many chats), S2b (L7: tab, then canvas), V6 (L13: last 33 lines of the page, then the new rounding), **D3b** (L12, ad101f05bfe34343a: Antigravity basics, started early; the real `agy` never by a builder, `CLERSE_AGY_BIN=none` everywhere). E's page: `python3 .runs/tmp/E/page.py`; update its `data/reviews.toml` from the audit before the end.
+- BENCH has a third variant "new + malloc limit" for a decision (0.6 to 8 MB less in the app against frame time).
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
