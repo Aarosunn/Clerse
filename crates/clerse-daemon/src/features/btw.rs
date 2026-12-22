@@ -602,7 +602,7 @@ impl Attempt<'_> {
                 // No approval is ever given to an aside: nothing reaches the bridge.
                 DriverEvent::Ask(ask) => session.refuse(ask.id, NO_TOOLS),
                 DriverEvent::Limits(windows) => {
-                    usage::record(self.app, self.setup.cli.account, windows);
+                    usage::record(self.app, &self.setup.cli, windows);
                 }
                 DriverEvent::TurnEnd(end) => break Ok(end),
                 // A btw shows its answer only.

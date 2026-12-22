@@ -191,6 +191,35 @@ fn the_accounts_are_read_on_connect_and_replaced_by_the_event() {
     assert_eq!(m.accounts, two);
 }
 
+#[test]
+fn an_account_with_another_folder_loses_the_limits_of_its_old_login() {
+    let mut m = Model::new("/");
+    let mut accounts = vec![
+        crate::fixtures::account(1, "Claude Code"),
+        crate::fixtures::account(2, "Work"),
+    ];
+    m.on_response(&Call::AccountList {}, Ok(json!(accounts)));
+    for account_id in [1, 2] {
+        m.apply(Event::UsageUpdated {
+            usage: AccountUsage {
+                account_id,
+                windows: vec![],
+                received_at: 1,
+            },
+        });
+    }
+    let mut shown = |accounts: &[Account]| -> Vec<i64> {
+        m.apply(Event::AccountsUpdated {
+            accounts: accounts.to_vec(),
+        });
+        m.usage.iter().map(|u| u.account_id).collect()
+    };
+    accounts[1].name = "Job".into();
+    assert_eq!(shown(&accounts), [1, 2], "a new name is the same login");
+    accounts[1].config_dir = Some("/x/.claude-2".into());
+    assert_eq!(shown(&accounts), [1]);
+}
+
 /// The launch splash ("Connecting to the daemon") waits for the first project list, not for the
 /// socket: a daemon that has connected but not answered yet is still being waited for.
 #[test]

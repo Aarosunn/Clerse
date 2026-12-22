@@ -226,7 +226,7 @@ async fn watch(
                     break;
                 }
                 Ok(DriverEvent::Limits(windows)) => {
-                    usage::record(&app, whose.setup.cli.account, windows);
+                    usage::record(&app, &whose.setup.cli, windows);
                 }
                 Ok(DriverEvent::Commands(line)) => {
                     commands::record(&app, whose.project_id, whose.chat_root, &line);
@@ -340,20 +340,36 @@ mod tests {
         assert!(stays.open());
     }
 
-    #[tokio::test]
-    async fn what_a_parked_session_says_about_its_account_is_kept() {
-        let (_dir, app) = app(&[]);
-        let script = parked(&app, 1, 1);
-        let window = UsageWindow {
+    fn limits() -> DriverEvent {
+        DriverEvent::Limits(vec![UsageWindow {
             id: "five_hour".into(),
             label: "5 hours".into(),
             group: None,
             used: 0.12,
             resets_at: None,
-        };
-        script.says.send(DriverEvent::Limits(vec![window])).unwrap();
+        }])
+    }
+
+    #[tokio::test]
+    async fn what_a_parked_session_says_about_its_account_is_kept() {
+        let (_dir, app) = app(&[]);
+        let script = parked(&app, 1, 1);
+        script.says.send(limits()).unwrap();
         until(|| !app.store.usage_limits().unwrap().is_empty()).await;
         assert_eq!(tips(&app), [1], "that is not a turn");
+    }
+
+    #[tokio::test]
+    async fn the_limits_of_a_login_the_account_no_longer_has_are_not_kept() {
+        let (_dir, app) = app(&[]);
+        let script = parked(&app, 1, 1);
+        let mut account = app.store.account(1).unwrap().unwrap();
+        account.config_dir = Some("/x/other".into());
+        app.store.save_account(&account).unwrap();
+        script.says.send(limits()).unwrap();
+        script.says.send(DriverEvent::SelfTurn).unwrap(); // both were read once this ends it
+        until(|| tips(&app).is_empty()).await;
+        assert_eq!(app.store.usage_limits().unwrap(), []);
     }
 
     #[tokio::test]
