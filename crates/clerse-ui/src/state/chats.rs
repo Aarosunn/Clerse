@@ -475,6 +475,12 @@ impl Model {
         calls
     }
 
+    /// The step that `undo` takes back is on this surface's list ([`Model::arrange_into`] joins it).
+    pub fn takes_back(&self, undo: &Call) -> bool {
+        self.surface()
+            .is_some_and(|s| self.undo.takes_back(s, undo))
+    }
+
     /// [`Model::arrange`] as a part of the step that call `made_by` takes back: what it made
     /// takes its place. Without such a step (the daemon cannot undo it) it is not undoable.
     pub fn arrange_into(

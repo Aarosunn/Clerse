@@ -389,6 +389,11 @@ impl Undo {
         }
     }
 
+    /// A step of `s` that `undo` takes back is done.
+    pub fn takes_back(&self, s: Surface, undo: &Call) -> bool {
+        (self.stacks.get(&s)).is_some_and(|st| st.done.iter().any(|e| e.undo.contains(undo)))
+    }
+
     /// `calls` go out as the undo or redo of entry `id` (as sent: the caller may have
     /// rewritten the entry's calls), `local` being that step's part in the UI.
     pub fn sent(&mut self, id: u64, local: Option<Local>, calls: &[Call]) {

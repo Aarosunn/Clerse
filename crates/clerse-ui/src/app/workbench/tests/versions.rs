@@ -1,6 +1,6 @@
 //! Versions of a message, wired (M52, M20, M21, M22, M23): a branch tile folds onto its message's
-//! switcher and back, a version is pulled out by its counter or with ctrl, and a reply moves into
-//! a note View.
+//! switcher and back, a branch is pulled out by the counter, a message becomes a new branch with ctrl,
+//! and a reply moves into a note View.
 use super::*;
 use clerse_protocol::{CanvasLayout, ViewKind, ViewState};
 
@@ -340,22 +340,72 @@ fn dragging_the_counter_out_opens_the_docked_branch(cx: &mut TestAppContext) {
     assert_eq!(dock_calls(&sent(&wb, cx)), [(5, false)]);
 }
 
-/// M22: ctrl-drag of your message pulls the version it shows out the same way.
+/// On the chat's own line the counter gives the first branch, and what is in the hand is that
+/// branch, not the chat.
 #[gpui::test]
-fn ctrl_dragging_your_message_opens_the_docked_branch_it_shows(cx: &mut TestAppContext) {
+fn on_the_own_line_the_counter_gives_the_first_branch(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    docked(&wb, cx, true);
+    land_rows(&wb, cx);
+    let ask = item_of(&wb, cx, 3);
+    let what = crate::canvas::carrying::Pulled {
+        win: 1,
+        item: ask,
+        what: crate::canvas::carrying::Pull::Undock { head: 5 },
+    };
+    let mini = wb.read_with(cx, |t, _| t.pulled_window(&what, (400., 300.)).unwrap());
+    assert_eq!(mini.win.title, "Try a table keyed by tool");
+    let Body::Thread { items, .. } = &mini.win.body else {
+        panic!("a branch")
+    };
+    let Item::User { blocks, .. } = &items[0] else {
+        panic!("its first message: {items:?}")
+    };
+    let text = crate::markdown::parse("Try a table keyed by tool", false);
+    assert_eq!(*blocks, crate::canvas::scene::Blocks::from(text));
+    let count = sel(format!("att-1-{ask}-count"));
+    let at = cx.debug_bounds(count).expect("the counter").center();
+    let by = under_chat(&wb, cx) - at;
+    drag(cx, at, by, Modifiers::default());
+    assert_eq!(dock_calls(&sent(&wb, cx)), [(5, false)]);
+}
+
+/// How often the canvas is stored.
+fn saved(calls: &[Call]) -> usize {
+    let set = |c: &&Call| matches!(c, Call::CanvasSet { .. });
+    calls.iter().filter(set).count()
+}
+
+/// The branches asked for: at which message.
+fn made_at(calls: &[Call]) -> Vec<NodeId> {
+    (calls.iter())
+        .filter_map(|c| match c {
+            Call::BranchCreate { message_id, .. } => *message_id,
+            _ => None,
+        })
+        .collect()
+}
+
+/// On the bubble of message `item`, at the row's right end: the counter stands left of it.
+fn on_bubble(cx: &mut VisualTestContext, item: usize) -> Point<Pixels> {
+    draw(cx);
+    let row = cx.debug_bounds(sel(format!("msg-1-{item}"))).unwrap();
+    point(row.right() - px(20.), row.center().y)
+}
+
+/// M22: ctrl-drag of your message makes a new branch at it, also where its counter shows one.
+#[gpui::test]
+fn ctrl_dragging_a_message_of_a_branch_in_place_makes_a_new_branch_there(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
     let ask = docked_in_place(&wb, cx);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    let row = cx.debug_bounds(sel(format!("msg-1-{ask}"))).unwrap();
-    // On the bubble, at the row's right end: the switcher stands in the middle, left of it.
-    let row = point(row.right() - px(20.), row.center().y);
+    let row = on_bubble(cx, ask);
     let out = under_chat(&wb, cx) - row;
     // Without ctrl the drag does nothing.
     drag(cx, row, out, Modifiers::default());
     assert!(sent(&wb, cx).is_empty());
     drag(cx, row, out, Modifiers::control());
-    assert_eq!(dock_calls(&sent(&wb, cx)), [(5, false)]);
+    let calls = sent(&wb, cx);
+    assert_eq!((made_at(&calls), dock_calls(&calls)), (vec![5], vec![]));
 }
 
 /// What is pulled out grows out of its message, also in a chat that a pan only moved.
@@ -391,21 +441,55 @@ fn a_press_knows_where_a_pan_left_the_message(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(on_it, MouseButton::Left, Modifiers::control());
 }
 
+/// The Branch button plus a place, in one undo step; also while the chat answers. Over its own
+/// window nothing happens.
 #[gpui::test]
-fn ctrl_dragging_the_only_version_leaves_it_in_the_chat(cx: &mut TestAppContext) {
+fn ctrl_dragging_a_message_out_makes_a_branch_where_it_is_dropped(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
+    let mut running = said(4, Some(3), Role::Assistant, "Do");
+    running.status = clerse_protocol::NodeStatus::Streaming;
+    let ev = ServerMsg::event(Event::NodeUpdated { node: running });
+    incoming(&wb, cx, Incoming::msg(ev));
+    land_rows(&wb, cx);
     let ask = item_of(&wb, cx, 3);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    let row = cx
-        .debug_bounds(sel(format!("msg-1-{ask}")))
-        .unwrap()
-        .center();
-    drag(cx, row, point(px(700.), px(300.)), Modifiers::control());
-    assert!(sent(&wb, cx).is_empty());
-    assert!(wb.read_with(cx, |t, _| {
-        t.live_ref().unwrap().model.status.contains("own version")
-    }));
+    let row = on_bubble(cx, ask);
+    drag(cx, row, point(px(-30.), px(0.)), Modifiers::control());
+    assert!(sent(&wb, cx).is_empty(), "over its own window");
+    // The press selected the chat, and the camera went to it: room under the section again.
+    wb.update(cx, |t, _| t.camera.pan.y = -150.);
+    land_rows(&wb, cx);
+    let row = on_bubble(cx, ask);
+    let out = under_chat(&wb, cx) - row;
+    drag(cx, row, out, Modifiers::control());
+    let calls = sent(&wb, cx);
+    assert_eq!(made_at(&calls), [3]);
+    let create = calls
+        .iter()
+        .find(|c| matches!(c, Call::BranchCreate { .. }));
+    let mut head = heads_branch(said(9, Some(2), Role::User, ""));
+    head.status = clerse_protocol::NodeStatus::Draft;
+    head.content.branch_of = Some(3);
+    // The event comes before the answer.
+    let ev = ServerMsg::event(Event::NodeCreated { node: head.clone() });
+    incoming(&wb, cx, Incoming::msg(ev));
+    draw(cx);
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        l.model.on_response(create.unwrap(), Ok(json!(head)));
+        l.dirty = true;
+        cx.notify();
+    });
+    draw(cx);
+    assert_eq!(saved(&sent(&wb, cx)), 1, "its place is stored");
+    let (chat, new) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 9));
+    assert!(new.y > chat.y && new.x < chat.x + chat.w, "under the chat");
+    assert_eq!(
+        wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string()),
+        "Deny when the timer fires"
+    );
+    let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
+    assert!(undo.contains(&Call::NodeDelete { node_id: 9 }), "{undo:?}");
+    assert_eq!(saved(&undo), 1, "one step");
 }
 
 /// M23: ctrl-drag of a reply makes a note View of it and hides the reply: two calls, and one
@@ -498,11 +582,6 @@ fn a_counter_dropped_in_the_section_opens_its_branch_there_in_one_undo_step(
     docked(&wb, cx, false);
     let (chat, branch) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 5));
     assert!(branch.x == chat.x && branch.y > chat.y, "{branch:?}");
-    let saved = |calls: &[Call]| -> usize {
-        (calls.iter())
-            .filter(|c| matches!(c, Call::CanvasSet { .. }))
-            .count()
-    };
     assert_eq!(saved(&sent(&wb, cx)), 1);
     let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
     assert_eq!((dock_calls(&undo), saved(&undo)), (vec![(5, true)], 1));

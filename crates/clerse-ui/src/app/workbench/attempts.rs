@@ -125,6 +125,8 @@ impl Workbench {
     ) {
         let line = self.live_ref().map_or(win, |l| l.line_in(win));
         let options = self.controls.options(line);
+        // It opens where branches do, not where one that never came was let go.
+        self.arriving = None;
         self.with_live(window, cx, |l| {
             if let Some(&node) = l.node_of_item.get(&(win, item)) {
                 let calls = l.model.branch_beside(node, options);
