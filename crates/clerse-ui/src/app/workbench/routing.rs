@@ -90,7 +90,7 @@ impl Workbench {
         }
         let options = (self.live_ref())
             .filter(|_| key == "b" || key.parse::<u8>().is_ok())
-            .and_then(|l| l.win_of_node.get(&l.model.selected?).copied())
+            .and_then(|l| Some(l.line_in(*l.win_of_node.get(&l.model.selected?)?)))
             .map(|w| self.controls.options(w));
         let Some(l) = self.live_mut() else {
             return;

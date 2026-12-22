@@ -10,7 +10,7 @@ use super::*;
 use clerse_theme::components::AttemptsHit;
 
 /// The artifact's words when a flip is asked for while that window's turn runs.
-pub const FLIP_REFUSED: &str = "switch versions once this answer finishes";
+pub const FLIP_REFUSED: &str = "once this answer finishes";
 
 /// Which nodes are attempts of the same message.
 #[derive(Debug, Default)]
@@ -63,55 +63,31 @@ impl AttemptGroups {
 }
 
 impl UiState {
-    /// Flip the message whose shown attempt is user node `user` one version along `hit`: the
-    /// chat's own line, then the branches docked on it (`docks`). Refused (`FLIP_REFUSED`) while
-    /// `running` (that window's turn runs). `Ok` holds the status line (the artifact's `attGo`
-    /// words); `Ok(None)` when there is nothing to flip to (an end, one version).
+    /// Flip the counter of message `on` one version along `hit`: the chat's own line, then the
+    /// branches docked on it (`docks`). Refused (`FLIP_REFUSED`) while `running` (that window's
+    /// turn runs). `Ok`: what is shown now, a branch or the own line (`None`); `Ok(None)` when
+    /// there is nothing to flip to (an end, one version).
     pub fn flip_version(
         &mut self,
-        nodes: &[Node],
-        user: NodeId,
+        on: NodeId,
         hit: AttemptsHit,
         running: bool,
         docks: &[Dock],
-    ) -> Result<Option<String>, &'static str> {
-        let index: HashMap<NodeId, usize> =
-            nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
-        let origin = AttemptGroups::new(nodes, &index).origin(user);
-        let on = docks_on(docks, origin);
-        let pick = self
-            .dock_pick
-            .get(&origin)
-            .filter(|p| on.iter().any(|d| d.head == p.head && d.tip == p.tip))
-            .map(|p| p.head);
-        let Some(pill) = docked::pill(false, &on, pick) else {
-            return Ok(None);
-        };
-        let Some(to) = pill.step(hit) else {
+    ) -> Result<Option<Option<NodeId>>, &'static str> {
+        let there = docks_on(docks, on);
+        let pick = docked::picked(docks, &self.dock_pick, on);
+        let Some(to) = docked::pill(&there, pick).and_then(|p| p.step(hit)) else {
             return Ok(None);
         };
         if running {
             return Err(FLIP_REFUSED);
         }
-        let Some(d) = to.checked_sub(1).and_then(|k| on.get(k)) else {
-            self.dock_pick.remove(&origin);
-            return Ok(Some("back on the chat's own line".into()));
+        let head = to.checked_sub(1).map(|k| there[k].head);
+        match head {
+            Some(h) => self.dock_pick.insert(on, h),
+            None => self.dock_pick.remove(&on),
         };
-        self.dock_pick.insert(
-            origin,
-            DockPick {
-                head: d.head,
-                tip: d.tip,
-            },
-        );
-        let name = index
-            .get(&d.head)
-            .map_or_else(String::new, |&h| title_of(&nodes[h].content.text));
-        Ok(Some(format!(
-            "version {} of {}: the folded branch \u{201c}{name}\u{201d}, shown in place (drag the counter out to open it as its own chat)",
-            to + 1,
-            pill.count
-        )))
+        Ok(Some(head))
     }
 }
 
@@ -201,39 +177,25 @@ mod tests {
     }
 
     #[test]
-    fn a_retry_makes_no_version_to_flip_to() {
-        let nodes = three_attempts();
-        let mut ui = UiState::default();
-        for hit in [AttemptsHit::Prev, AttemptsHit::Next] {
-            assert_eq!(ui.flip_version(&nodes, 7, hit, false, &[]), Ok(None));
-        }
-    }
-
-    #[test]
     fn flipping_steps_between_the_chats_line_and_its_docked_branches() {
-        let nodes = three_attempts();
         let mut ui = UiState::default();
-        let dock = Dock {
+        let docks = [Dock {
             head: 20,
             owner: 1,
             cut: 2,
             on: 3,
-            msg: 6,
             replaces: true,
-            tip: 8,
-        };
-        let docks = [dock];
-        let mut flip = |hit, running| ui.flip_version(&nodes, 7, hit, running, &docks);
+        }];
+        let mut flip = |hit, running| ui.flip_version(3, hit, running, &docks);
         assert_eq!(flip(AttemptsHit::Prev, false), Ok(None));
         assert_eq!(flip(AttemptsHit::Next, true), Err(FLIP_REFUSED));
-        let said = flip(AttemptsHit::Next, false).unwrap().unwrap();
-        assert!(
-            said.starts_with("version 2 of 2: the folded branch"),
-            "{said}"
-        );
+        assert_eq!(flip(AttemptsHit::Next, false), Ok(Some(Some(20))));
         assert_eq!(flip(AttemptsHit::Next, false), Ok(None));
-        let said = flip(AttemptsHit::Prev, false);
-        assert_eq!(said, Ok(Some("back on the chat's own line".into())));
+        assert_eq!(flip(AttemptsHit::Prev, false), Ok(Some(None)));
         assert!(ui.dock_pick.is_empty());
+        for hit in [AttemptsHit::Prev, AttemptsHit::Next] {
+            let one = ui.flip_version(7, hit, false, &docks);
+            assert_eq!(one, Ok(None), "a message with one version");
+        }
     }
 }

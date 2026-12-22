@@ -361,6 +361,9 @@ pub struct Model {
     /// Editing a sent user message: the next send is `turn.resend` of it, not a continuation.
     /// Dropped when the editor closes (back to Normal).
     pub resend: Option<NodeId>,
+    /// Lines (by their window ids) that go on in a docked branch shown in place, and which: what is
+    /// typed at a message of theirs goes to its end (`Derived::in_place`, from the last derive).
+    pub in_place: HashMap<NodeId, NodeId>,
     /// Each `turn.send` / `turn.resend` written to the daemon and not answered yet: the turn has no
     /// node of its own to see until the answer comes.
     turns_out: Vec<TurnOut>,
@@ -508,6 +511,7 @@ impl Model {
             daemon_paths,
             error_status: None,
             status_node: None,
+            in_place: HashMap::new(),
             turns_out: Vec::new(),
             menu: MenuState::default(),
             prefs: None,

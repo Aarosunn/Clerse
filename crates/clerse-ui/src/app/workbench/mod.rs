@@ -156,7 +156,8 @@ pub struct Workbench {
     /// Unsent composer text per window. The input follows the composer from window to window;
     /// its text stays with the window it was typed in, whatever changed the scene.
     pub(crate) drafts: HashMap<WinId, String>,
-    /// The window whose draft is in the input now.
+    /// The line whose draft is in the input now: a window's id, or that of the docked branch shown in
+    /// place in it (`Live::line_in`).
     pub(crate) composer_win: Option<WinId>,
     /// Prompts sent in this session, oldest first, per chat (a chat and its
     /// branches share one list; key: `history_key`). View state only: not persisted.

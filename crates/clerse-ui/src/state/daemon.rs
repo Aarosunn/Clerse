@@ -627,9 +627,14 @@ impl Model {
                 }
                 calls
             }
-            Call::BranchDock { .. } => {
+            Call::BranchDock { docked, .. } => {
                 if let Some(node) = parse::<Node>(value) {
+                    let id = node.id;
                     self.upsert(node);
+                    // Its window is back: the user is in it.
+                    if !docked && Some(id) != self.selected {
+                        self.select(self.own_line(id).map(|l| l.tip));
+                    }
                 }
                 vec![]
             }
@@ -642,10 +647,10 @@ impl Model {
                     self.set_standing(id);
                     // The daemon takes no send from the attempt that left: go on at the end of
                     // the line that is back.
-                    if let Some(s) = self.live_selected()
-                        && self.same_window(s, id)
-                    {
-                        self.select(self.line_of(id).map(|l| l.tip));
+                    let line = self.own_line(id);
+                    let at = self.live_selected().and_then(|s| self.own_line(s));
+                    if at.map(|l| l.head) == line.map(|l| l.head) {
+                        self.select(line.map(|l| l.tip));
                     }
                 }
                 vec![]

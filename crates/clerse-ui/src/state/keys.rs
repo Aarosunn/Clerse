@@ -391,6 +391,7 @@ impl Model {
             self.status = "no chat selected".into();
             return vec![];
         };
+        let node_id = self.line_of(node_id).map_or(node_id, |l| l.tip);
         self.status = "cancelling turn…".into();
         vec![Call::TurnCancel {
             node_id: Some(node_id),

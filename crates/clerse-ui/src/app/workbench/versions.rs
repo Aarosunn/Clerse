@@ -1,5 +1,5 @@
-//! Versions of a message (M52, M20, M21, M22, M23): folding a branch onto its message's switcher,
-//! pulling a version out of it, and what a press on a message or its count picks up (the drag is
+//! Versions of a message (M52, M20, M21, M22, M23): putting a branch behind its message's counter,
+//! pulling one out of it, and what a press on a message or its count picks up (the drag is
 //! `canvas::carrying`). The model of what is where is `derive::docked`; the calls are
 //! `Model::dock_branch` and `reply_to_note`.
 
@@ -8,7 +8,7 @@ use crate::canvas::carrying::{Pull, Pulled};
 use crate::canvas::scene::{TabStatus, WinKind};
 use crate::canvas::section;
 use crate::chat::pane::WindowKind;
-use crate::derive::pull_out;
+use crate::derive::{can_dock, pull_out};
 
 /// Why the version shown cannot be pulled out.
 const OWN: &str = "this is the chat's own version of the message: it stays in the chat; branch from it for another";
@@ -16,18 +16,11 @@ const OWN: &str = "this is the chat's own version of the message: it stays in th
 const MESSAGE_LEAST: f32 = 24.;
 
 impl Workbench {
-    /// The node a pill or a message of item `item` stands for.
-    fn version_node(&self, win: WinId, item: usize) -> Option<clerse_protocol::NodeId> {
-        let l = self.live_ref()?;
-        (l.attempt_node
-            .get(&(win, item))
-            .or(l.node_of_item.get(&(win, item))))
-        .copied()
-    }
-
-    /// Fold branch window `win` (its `-`, or `p`): in a section it docks onto its message's
-    /// switcher instead of parking (M52). False when `win` is not a tiled branch.
+    /// Minimise branch window `win` (its `-`, or `p`): in a section it goes behind the counter of the
+    /// message it was made at instead of parking (M52). Not while its turn runs, nor when that
+    /// message is gone. False when `win` is not a tiled branch.
     pub(crate) fn fold_branch(&mut self, win: WinId, cx: &mut Context<Self>) -> bool {
+        let running = self.running_reply(win).is_some();
         let Some(l) = self.live_mut() else {
             return false;
         };
@@ -35,57 +28,39 @@ impl Workbench {
         if !l.sections.iter().any(|s| s.open.branches.contains(&head)) {
             return false;
         }
-        let calls = l.model.dock_branch(head, true);
-        l.send_all(calls);
+        let n = l.model.nodes.iter().find(|n| n.id == head);
+        let name = n.map(|n| l.ui.branch_name(n)).unwrap_or_default();
+        if running {
+            l.model.status = "minimise the branch once this answer finishes".into();
+        } else if !can_dock(&l.model.nodes, head) {
+            l.model.status = format!(
+                "the message {name} forks was replaced, so there is nowhere to minimise it to"
+            );
+        } else {
+            // Behind the counter: the chat's own line stays where it is.
+            l.ui.dock_pick.retain(|_, h| *h != head);
+            let calls = l.model.dock_branch(head, true, &name);
+            l.send_all(calls);
+        }
         l.dirty = true;
         cx.notify();
         true
     }
 
-    /// The branch icon of a docked version (or its counter pulled out): open it as a tile.
-    pub(crate) fn undock_version(
-        &mut self,
-        head: clerse_protocol::NodeId,
-        on: clerse_protocol::NodeId,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(l) = self.live_mut() else {
-            return;
-        };
-        l.ui.dock_pick.remove(&on);
-        let calls = l.model.dock_branch(head, false);
-        l.send_all(calls);
-        l.dirty = true;
-        cx.notify();
-    }
-
-    /// What pulling the version shown on item `item` of `win` out of its switcher does: a docked
-    /// branch opens as a tile, the chat's own line stays.
-    fn version_pull(&self, win: WinId, item: usize) -> Option<Pull> {
-        let user = self.version_node(win, item)?;
+    /// What dragging counter `k` of message `item` of `win` out does: the branch it shows, or the
+    /// first one, gets its window back.
+    fn version_pull(&self, win: WinId, item: usize, k: usize) -> Option<Pull> {
         let l = self.live_ref()?;
-        let pull = pull_out(&l.model.nodes, &l.docks, &l.ui.dock_pick, user);
-        Some(match pull {
-            crate::derive::Pull::Undock { head, on } => Pull::Undock { head, on },
-            crate::derive::Pull::OnlyVersion => Pull::Stays(OWN),
-        })
-    }
-
-    /// The branch icon of item `item` of `win`: the branch shown gets the next free place.
-    pub(crate) fn pull_version(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
-        let Some(pull) = self.version_pull(win, item) else {
-            return;
+        let on = l.counters_of.get(&(win, item)).and_then(|c| c.get(k));
+        let Some(head) = on.and_then(|&on| pull_out(&l.docks, &l.ui.dock_pick, on)) else {
+            return Some(Pull::Stays(OWN));
         };
-        let Some(l) = self.live_mut() else {
-            return;
-        };
-        match pull {
-            Pull::Undock { head, on } => return self.undock_version(head, on, cx),
-            Pull::Stays(why) => l.model.status = why.into(),
-            Pull::Reply { .. } => {}
+        // Shown in place while it answers, it stays.
+        let shown = l.ui.dock_pick.values().any(|&h| h == head);
+        if shown && self.running_reply(win).is_some() {
+            return Some(Pull::Stays(crate::derive::FLIP_REFUSED));
         }
-        l.dirty = true;
-        cx.notify();
+        Some(Pull::Undock { head })
     }
 
     /// Ctrl-press on message or reply `item` at `at`: a move pulls it out.
@@ -103,9 +78,12 @@ impl Workbench {
             return;
         };
         if !matches!(items.get(item), Some(Item::Assistant { .. })) {
-            return self.grab_count(win, item, at, cx);
+            return self.grab_count(win, item, 0, at, cx);
         }
-        let (Some(node), Some(l)) = (self.version_node(win, item), self.live_ref()) else {
+        let Some(l) = self.live_ref() else {
+            return;
+        };
+        let Some(&node) = l.node_of_item.get(&(win, item)) else {
             return;
         };
         let Some(n) = l.model.nodes.iter().find(|n| n.id == node) else {
@@ -116,15 +94,16 @@ impl Workbench {
         self.pull(win, item, Pull::Reply { node, text }, at, cx);
     }
 
-    /// A press on the `n/N` count of message `item` at `at`: a move pulls that version out.
+    /// A press on the `n/N` of counter `k` of message `item` at `at`: a move pulls a branch out.
     pub(crate) fn grab_count(
         &mut self,
         win: WinId,
         item: usize,
+        k: usize,
         at: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(what) = self.version_pull(win, item) {
+        if let Some(what) = self.version_pull(win, item, k) {
             self.pull(win, item, what, at, cx);
         }
     }
@@ -138,9 +117,10 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let from = self.message_rect(win, item, cx);
-        let (Some(from), Some(node), Some(l)) =
-            (from, self.version_node(win, item), self.live_ref())
-        else {
+        let (Some(from), Some(l)) = (from, self.live_ref()) else {
+            return;
+        };
+        let Some(&node) = l.node_of_item.get(&(win, item)) else {
             return;
         };
         let head = win as clerse_protocol::NodeId;

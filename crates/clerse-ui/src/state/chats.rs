@@ -158,7 +158,7 @@ impl Model {
         }
         // Which turn comes back shows, wherever the user is.
         let line = calls.iter().find_map(|c| match c {
-            Call::TurnRestore { node_id } => self.line_of(*node_id),
+            Call::TurnRestore { node_id } => self.own_line(*node_id),
             _ => None,
         });
         if let Some(line) = line {
@@ -263,21 +263,18 @@ impl Model {
         self.act("close chat", vec![canvas(false)], vec![canvas(true)])
     }
 
-    /// Fold branch `head` onto its message's version switcher (`docked`), or open it as a tile
-    /// again (M52, M20). Undoable with `u`: the step is the opposite dock.
-    pub fn dock_branch(&mut self, head: NodeId, docked: bool) -> Vec<Call> {
+    /// Put branch `head`, called `name`, behind its message's counter (`docked`), or open it in a
+    /// window again (M52, M20). Undoable with `u`: the step is the opposite dock.
+    pub fn dock_branch(&mut self, head: NodeId, docked: bool, name: &str) -> Vec<Call> {
         let (label, said) = if docked {
             (
-                "fold a branch onto its message",
-                "folded onto its message: the \u{2039} \u{203a} left of the message flips to it (u undoes)",
+                "minimise a branch",
+                "is behind the counter of its message (u undoes)",
             )
         } else {
-            (
-                "open a folded branch",
-                "the branch is its own chat tile again (u undoes)",
-            )
+            ("open a branch", "has its own window again (u undoes)")
         };
-        self.status = said.into();
+        self.status = format!("{name} {said}");
         self.act(
             label,
             vec![Call::BranchDock {

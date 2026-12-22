@@ -383,7 +383,7 @@ impl Workbench {
             Native::Clear => {
                 if let Some((win, _)) = self.composer_now() {
                     self.with_live(window, cx, |l| {
-                        if let Some(dw) = l.daemon_window.get(&win) {
+                        if let Some(dw) = l.daemon_window.get(&l.win_of_line(win)) {
                             l.send_all(vec![Call::ChatClear { node_id: dw.tip }]);
                         }
                     });
@@ -433,10 +433,11 @@ impl Workbench {
         let Source::Live(l) = &mut self.source else {
             return;
         };
+        let win = l.win_of_line(win);
         let last = (l.model.nodes.iter())
             .filter(|n| n.status == clerse_protocol::NodeStatus::Done)
             .filter(|n| n.role == clerse_protocol::Role::Assistant)
-            .filter(|n| l.win_of_node.get(&n.id) == Some(&win))
+            .filter(|n| l.win_of_node.get(&n.id) == Some(&win) && !l.hidden.contains(&n.id))
             .map(|n| n.id)
             .max();
         if let Some(node_id) = last
@@ -446,8 +447,9 @@ impl Workbench {
         }
     }
 
-    /// Whether thread window `win` has no messages yet (empty chat).
+    /// Whether the window of line `win` has no messages yet (empty chat).
     fn window_is_empty(&self, win: WinId) -> bool {
+        let win = self.live_ref().map_or(win, |l| l.win_of_line(win));
         match self.scene.windows.iter().find(|w| w.id == win) {
             Some(w) => match &w.body {
                 Body::Thread { items, .. } => items.is_empty(),
@@ -457,10 +459,11 @@ impl Workbench {
         }
     }
 
-    /// The full composer on screen: its window and the scene's model label.
+    /// The full composer on screen: its line and the scene's model label.
     pub(crate) fn composer_now(&self) -> Option<(WinId, String)> {
         let win = self.composer_win?;
-        let composer = match &self.scene.windows.iter().find(|w| w.id == win)?.body {
+        let at = self.live_ref().map_or(win, |l| l.win_of_line(win));
+        let composer = match &self.scene.windows.iter().find(|w| w.id == at)?.body {
             Body::Thread { composer, .. } => composer.clone(),
             _ => return None,
         };

@@ -63,8 +63,8 @@ pub(crate) struct Pulled {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Pull {
-    /// A docked branch: it gets its window back. `on`: the message it is docked on.
-    Undock { head: NodeId, on: NodeId },
+    /// A docked branch: it gets its window back.
+    Undock { head: NodeId },
     /// It cannot leave now; the reason is said when it is let go.
     Stays(&'static str),
     /// A reply becomes a note View.
@@ -237,7 +237,7 @@ impl Carrying {
     fn real(&self) -> Held {
         match (self.held, self.pulled.as_ref().map(|p| &p.what)) {
             (Held::Tab(w), _) => Held::Tile(SectionTile::Views(w)),
-            (_, Some(Pull::Undock { head: n, .. })) => Held::Tile(SectionTile::Branch(*n)),
+            (_, Some(Pull::Undock { head: n })) => Held::Tile(SectionTile::Branch(*n)),
             (h, _) => h,
         }
     }
@@ -356,7 +356,7 @@ impl Workbench {
             return;
         };
         let held = match &pulled.what {
-            Pull::Undock { head: n, .. } => Held::Tile(SectionTile::Branch(*n)),
+            Pull::Undock { head: n } => Held::Tile(SectionTile::Branch(*n)),
             // Nothing takes it: the tile is never asked for.
             Pull::Stays(_) => Held::Tile(SectionTile::Branch(0)),
             Pull::Reply { .. } => Held::Card(landing::NEW_CARD),
@@ -888,11 +888,11 @@ fn mover(d: &Drawn) -> Mover {
 /// Make what is pulled out: what will come, `None` when it cannot.
 fn pull_out(l: &mut Live, what: &Pull) -> Option<Comes> {
     let (calls, comes) = match what {
-        Pull::Undock { head, on } => {
-            let calls = l.model.dock_branch(*head, false);
-            if !calls.is_empty() {
-                l.ui.dock_pick.remove(on);
-            }
+        // It stays picked: undo of this shows it in place again.
+        Pull::Undock { head } => {
+            let n = l.model.nodes.iter().find(|n| n.id == *head);
+            let name = n.map(|n| l.ui.branch_name(n)).unwrap_or_default();
+            let calls = l.model.dock_branch(*head, false, &name);
             (calls, Comes::Branch(*head))
         }
         Pull::Reply { node, text } => {

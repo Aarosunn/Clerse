@@ -10,7 +10,15 @@ fn said(id: NodeId, parent: Option<NodeId>, role: Role, text: &str) -> clerse_pr
     n
 }
 
-/// Chat 1 -> 2 -> 3 -> 4 and a branch 5 -> 6 forking reply 2 (a tile).
+/// The head of a branch made at message 3.
+fn branch_5(docked: bool) -> clerse_protocol::Node {
+    let mut n = heads_branch(said(5, Some(2), Role::User, "Try a table keyed by tool"));
+    n.content.branch_of = Some(3);
+    n.content.docked = docked;
+    n
+}
+
+/// Chat 1 -> 2 -> 3 -> 4 and a branch 5 -> 6 made at message 3 (a tile).
 fn open_versions(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = live_model();
@@ -19,7 +27,7 @@ fn open_versions(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTest
         said(2, Some(1), Role::Assistant, "A clamped field"),
         said(3, Some(2), Role::User, "Deny when the timer fires"),
         said(4, Some(3), Role::Assistant, "Done"),
-        heads_branch(said(5, Some(2), Role::User, "Try a table keyed by tool")),
+        branch_5(false),
         said(6, Some(5), Role::Assistant, "Bash 30 s"),
     ];
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
@@ -63,21 +71,15 @@ fn thread_wins(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<WinId>
     })
 }
 
-/// The pill under window 1's `item`th item: `n/N` and whether it is a docked branch.
-fn pill_at(
-    wb: &Entity<Workbench>,
-    cx: &mut VisualTestContext,
-    item: usize,
-) -> Option<(String, bool)> {
+/// The counter beside window 1's `item`th item: `n/N`.
+fn pill_at(wb: &Entity<Workbench>, cx: &mut VisualTestContext, item: usize) -> Option<String> {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     wb.read_with(cx, |t, _| {
         let w = t.scene.windows.iter().find(|w| w.id == 1)?;
         match &w.body {
             Body::Thread { items, .. } => match items.get(item) {
-                Some(Item::User { attempts, .. }) => {
-                    attempts.as_ref().map(|a| (a.label(), a.branch))
-                }
+                Some(Item::User { attempts, .. }) => attempts.first().map(|a| a.label()),
                 _ => None,
             },
             _ => None,
@@ -101,14 +103,12 @@ fn item_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> usi
 fn docked(wb: &Entity<Workbench>, cx: &mut VisualTestContext, on: bool) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
-            let mut head = said(5, Some(2), Role::User, "Try a table keyed by tool");
-            head.content.docked = on;
             l.model.on_response(
                 &Call::BranchDock {
                     node_id: 5,
                     docked: on,
                 },
-                Ok(json!(head)),
+                Ok(json!(branch_5(on))),
             );
             l.dirty = true;
         })
@@ -146,26 +146,121 @@ fn folding_a_branch_tile_docks_it_and_undo_opens_it(cx: &mut TestAppContext) {
     docked(&wb, cx, true);
     assert_eq!(thread_wins(&wb, cx), [1], "no tile once docked");
     let ask = item_of(&wb, cx, 3);
-    assert_eq!(pill_at(&wb, cx, ask), Some(("1/2".into(), false)));
+    assert_eq!(pill_at(&wb, cx, ask), Some("1/2".into()));
     let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
     assert_eq!(dock_calls(&undo), [(5, false)], "u unfolds it");
     docked(&wb, cx, false);
     assert_eq!(thread_wins(&wb, cx), [1, 5], "unfolded: the tile is back");
 }
 
-/// M20: the switcher flips to the docked branch, which shows in place with a branch icon; its
-/// icon opens the tile again. Flipping is the UI's own: no call.
+/// The branch shown in place is live: its messages have their actions, what is typed goes to its
+/// end, and each line keeps its own unsent text. Flipping is the UI's own: no call.
 #[gpui::test]
-fn a_docked_branch_shows_on_the_switcher_and_its_icon_opens_the_tile(cx: &mut TestAppContext) {
+fn a_docked_branch_shown_in_place_takes_what_is_typed(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
     docked(&wb, cx, true);
-    sent(&wb, cx);
     let ask = item_of(&wb, cx, 3);
+    wb.update(cx, |t, cx| {
+        t.click_window(1, Some(0), cx);
+        t.input.update(cx, |i, _| i.fill("half a thought".into()));
+    });
+    draw(cx);
+    sent(&wb, cx);
+    let boxed = |cx: &mut VisualTestContext| {
+        draw(cx);
+        wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string())
+    };
     click_on(cx, sel(format!("att-1-{ask}-next")));
-    assert_eq!(pill_at(&wb, cx, ask), Some(("2/2".into(), true)));
+    assert_eq!(pill_at(&wb, cx, ask), Some("2/2".into()));
     assert!(sent(&wb, cx).is_empty(), "a flip is the UI's own");
-    click_on(cx, sel(format!("att-1-{ask}-open")));
-    assert_eq!(dock_calls(&sent(&wb, cx)), [(5, false)]);
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone()),
+        "the branch \u{201c}Try a table keyed by tool\u{201d}: what you type goes to it"
+    );
+    assert_eq!(boxed(cx), "", "the branch has a box of its own");
+    // Also from a message of the chat above it.
+    wb.update(cx, |t, cx| t.click_window(1, Some(0), cx));
+    wb.update_in(cx, |t, w, cx| t.on_submit("more".into(), w, cx));
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(calls[..], [Call::TurnSend { node_id: 6, .. }]),
+        "{calls:?}"
+    );
+    wb.update(cx, |t, cx| {
+        t.input.update(cx, |i, _| i.fill("for the branch".into()));
+        t.retry_message(1, ask, cx);
+    });
+    assert_eq!(
+        sent(&wb, cx),
+        [Call::TurnResend {
+            node_id: 5,
+            prompt: None
+        }]
+    );
+    // Back: the chat's own line, with what was in its box.
+    click_on(cx, sel(format!("att-1-{ask}-prev")));
+    assert_eq!(pill_at(&wb, cx, ask), Some("1/2".into()));
+    assert_eq!(boxed(cx), "half a thought");
+    click_on(cx, sel(format!("att-1-{ask}-next")));
+    assert_eq!(boxed(cx), "for the branch");
+}
+
+/// Going to a message behind a counter (undo, a jump) flips to it; a selection that a flip put
+/// behind one stays with what is shown.
+#[gpui::test]
+fn going_to_a_message_behind_a_counter_flips_to_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    docked(&wb, cx, true);
+    let ask = item_of(&wb, cx, 3);
+    wb.update(cx, |t, cx| t.click_window(1, None, cx));
+    draw(cx);
+    let go = |cx: &mut VisualTestContext, n: NodeId| {
+        wb.update(cx, |t, cx| {
+            let l = t.live_mut().unwrap();
+            l.model.select(Some(n));
+            l.dirty = true;
+            cx.notify();
+        });
+        pill_at(&wb, cx, ask)
+    };
+    assert_eq!(go(cx, 6), Some("2/2".into()));
+    assert_eq!(go(cx, 4), Some("1/2".into()));
+    click_on(cx, sel(format!("att-1-{ask}-next")));
+    let selected = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected);
+    assert_eq!(selected, Some(6));
+}
+
+/// A branch whose turn runs, and one whose message was replaced, keep their window.
+#[gpui::test]
+fn minimise_is_refused_while_it_answers_and_without_its_message(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    let refused = |cx: &mut VisualTestContext| {
+        assert!(wb.update(cx, |t, cx| t.fold_branch(5, cx)));
+        assert!(dock_calls(&sent(&wb, cx)).is_empty());
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone())
+    };
+    let mut reply = said(6, Some(5), Role::Assistant, "Ba");
+    reply.status = clerse_protocol::NodeStatus::Streaming;
+    let update = |cx: &mut VisualTestContext, node| {
+        let ev = ServerMsg::event(Event::NodeUpdated { node });
+        incoming(&wb, cx, Incoming::msg(ev));
+        draw(cx);
+    };
+    update(cx, reply.clone());
+    assert_eq!(refused(cx), "minimise the branch once this answer finishes");
+    reply.status = clerse_protocol::NodeStatus::Done;
+    update(cx, reply);
+    // A retry of message 1 took message 3 with it.
+    let mut first = said(1, None, Role::User, "Make the timeout configurable");
+    first.content.replaced = true;
+    update(cx, first);
+    let mut again = said(20, None, Role::User, "Make the timeout configurable");
+    again.content.resend_of = Some(1);
+    update(cx, again);
+    assert_eq!(
+        refused(cx),
+        "the message Try a table keyed by tool forks was replaced, so there is nowhere to minimise it to"
+    );
 }
 
 /// Message 3 shows branch 5, docked on it, in its place: the item it stands at.
@@ -173,7 +268,7 @@ fn docked_in_place(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> usize 
     docked(wb, cx, true);
     let ask = item_of(wb, cx, 3);
     click_on(cx, sel(format!("att-1-{ask}-next")));
-    assert_eq!(pill_at(wb, cx, ask), Some(("2/2".into(), true)));
+    assert_eq!(pill_at(wb, cx, ask), Some("2/2".into()));
     sent(wb, cx);
     land_rows(wb, cx);
     ask
@@ -202,7 +297,7 @@ fn a_flip_waits_for_the_running_answer(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let ask = item_of(&wb, cx, 3);
     click_on(cx, sel(format!("att-1-{ask}-next")));
-    assert_eq!(pill_at(&wb, cx, ask), Some(("1/2".into(), false)));
+    assert_eq!(pill_at(&wb, cx, ask), Some("1/2".into()));
     assert_eq!(
         wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone()),
         crate::derive::FLIP_REFUSED
@@ -411,4 +506,7 @@ fn a_counter_dropped_in_the_section_opens_its_branch_there_in_one_undo_step(
     assert_eq!(saved(&sent(&wb, cx)), 1);
     let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
     assert_eq!((dock_calls(&undo), saved(&undo)), (vec![(5, true)], 1));
+    // It was shown in place, so it is again.
+    docked(&wb, cx, true);
+    assert_eq!(pill_at(&wb, cx, ask), Some("2/2".into()));
 }

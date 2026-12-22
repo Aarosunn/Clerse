@@ -165,47 +165,46 @@ impl ThreadWindow {
         let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
         let mut attachments: &[crate::canvas::scene::Attachment] = &[];
         let content: AnyElement = match it {
-            Item::User { blocks, attempts } => {
+            Item::User {
+                blocks,
+                attempts,
+                unsent,
+            } => {
                 let bsize = size * TYPE_BUBBLE / TYPE_BODY;
-                let pill = self.attempts_beside(i, attempts.as_ref());
+                let pill = self.attempts_beside(i, attempts);
                 let bubble = self.msg_editor(i, size).unwrap_or_else(|| {
                     let md = ui::markdown_arc(blocks.as_arc(), bsize)
-                        .color(TEXT)
+                        .color(if *unsent { UNSENT_TEXT } else { TEXT })
                         .line(BUBBLE_LINE)
                         .id(("md", i));
-                    match (&pill, column) {
+                    let fit = match (&pill, column) {
                         // Beside its switcher the bubble keeps 118 px of the column clear (UX
                         // page `.bubble.hasatt { max-width: calc(100% - 118px) }`).
                         (Some(_), Some(c)) => {
                             ui::bubble_capped(md, bsize, self.mark(i), (c - ATTEMPTS_ROOM).max(40.))
-                                .child(self.drawn_probe(i))
-                                .into_any_element()
                         }
-                        _ => {
-                            let bubble = ui::bubble_fit(md, bsize, self.mark(i));
-                            (div().w_full().flex().justify_end())
-                                .child(bubble.child(self.drawn_probe(i)))
-                                .into_any_element()
-                        }
+                        _ => ui::bubble_fit(md, bsize, self.mark(i)),
+                    }
+                    .child(self.drawn_probe(i));
+                    let bubble = match unsent {
+                        true => ui::bubble_unsent(fit).into_any_element(),
+                        false => fit.into_any_element(),
+                    };
+                    match (&pill, column) {
+                        (Some(_), Some(_)) => bubble,
+                        _ => (div().w_full().flex().justify_end())
+                            .child(bubble)
+                            .into_any_element(),
                     }
                 });
                 if let Some(pill) = pill {
-                    // The switcher sits 6 px left of the bubble, centred on its first 44 px
-                    // (UX page `attPos`: top + (min(height, 44) - 26) / 2).
+                    // 6 px left of the bubble (UX page `forkPlace`).
                     div()
                         .w_full()
                         .flex()
                         .justify_end()
                         .gap(u(ATTEMPTS_BESIDE_GAP))
-                        .child(
-                            div()
-                                .flex_none()
-                                .max_h(u(ATTEMPTS_ALIGN_H))
-                                .flex()
-                                .flex_col()
-                                .justify_center()
-                                .child(pill),
-                        )
+                        .child(pill)
                         .child(bubble)
                         .into_any_element()
                 } else {

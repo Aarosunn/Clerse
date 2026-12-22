@@ -364,41 +364,27 @@ fn suggest_message_demo(comp: R) -> Div {
         .child(at((o.x, o.y, 0., 0.)).child(suggest_message(g, text, false, "gallery-suggest-msg")))
 }
 
-/// Attempts pills: first of two (prev disabled), the middle of three that ran tools, the last.
+/// Counters: the chat's own line of two (prev disabled), the middle of three, the last, whose
+/// number drags. And the message of a branch that is not sent yet.
 fn attempts_demo() -> Div {
-    let pill = |id: &str, index, count, ran_tools| {
-        div().flex().justify_end().child(attempts_pill(
-            s(id),
-            &Attempts {
-                index,
-                count,
-                ran_tools,
-                branch: false,
-                names: vec![],
-            },
-            std::rc::Rc::new(|_, _, _| {}),
-            None,
-        ))
+    let pill = |id: &str, index, count, grab: Option<CountGrab>| {
+        let a = Attempts {
+            index,
+            count,
+            names: ["Table", "Env"].map(Into::into).to_vec(),
+        };
+        let on = std::rc::Rc::new(|_, _: &mut _, _: &mut _| {});
+        (div().flex().justify_end()).child(attempts_pill(s(id), &a, on, grab))
     };
+    let unsent = bubble_fit(text(14., UNSENT_TEXT).child("Another way"), 14., None);
     div()
         .flex()
         .flex_col()
         .gap(u(10.))
-        .child(pill("att-a", 0, 2, false))
-        .child(pill("att-b", 1, 3, true))
-        .child(pill("att-c", 2, 3, false))
-        .child(div().flex().justify_end().child(attempts_pill(
-            s("att-d"),
-            &Attempts {
-                index: 2,
-                count: 3,
-                ran_tools: false,
-                branch: true,
-                names: vec!["Table".into(), "Env".into()],
-            },
-            std::rc::Rc::new(|_, _, _| {}),
-            Some(std::rc::Rc::new(|_, _, _| {})),
-        )))
+        .child(pill("att-a", 0, 2, None))
+        .child(pill("att-b", 1, 3, None))
+        .child(pill("att-c", 2, 3, Some(std::rc::Rc::new(|_, _, _| {}))))
+        .child((div().flex().justify_end()).child(bubble_unsent(unsent)))
 }
 
 /// Retry / edit / copy / branch under a stand-in bubble (copy just used: its tick), reply actions
