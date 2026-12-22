@@ -64,6 +64,8 @@ pub(super) struct ThreadList {
     blocks_found: BlocksFound,
     /// How much taller the blanks above the view in a long reply are than in the last frame.
     blocks_moved: f32,
+    /// The part of a px that the list has yet to scroll by to keep what shows in place.
+    moved_rest: f32,
     /// The long reply whose blocks had their turn in the last frame ([`ThreadList::rest`]).
     turn: Option<RowId>,
 }
@@ -73,8 +75,8 @@ impl ThreadList {
     fn harvest(&mut self, scroll: &ScrollHandle) {
         if let Some(basis) = self.basis {
             for (child, key) in self.built.drain(..) {
-                if let Some(b) = scroll.bounds_for_item(child) {
-                    (self.heights).laid(basis, key, b.size.height.into(), true);
+                if let Some(h) = scroll.exact_height_of_item(child) {
+                    (self.heights).laid(basis, key, h.into(), true);
                 }
             }
         }
@@ -384,8 +386,14 @@ impl ThreadWindow {
         let mut from = self.scroll.offset();
         let moved =
             list.heights.shift(frame, from.y.into()) + std::mem::take(&mut list.blocks_moved);
-        if moved != 0. && !self.follow_tail {
-            from.y -= px(moved);
+        // By whole px, so that no edge gets soft; the rest is made up for with the next ones.
+        let by = (moved + list.moved_rest).round();
+        list.moved_rest = match self.follow_tail {
+            true => 0.,
+            false => moved + list.moved_rest - by,
+        };
+        if by != 0. && !self.follow_tail {
+            from.y -= px(by);
             self.scroll.set_offset(from);
         }
         let card = self.first_card();

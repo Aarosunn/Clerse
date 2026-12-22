@@ -268,6 +268,15 @@ impl TaffyLayoutEngine {
         }
         at.map(|v| v - v.floor())
     }
+
+    /// See [`Window::exact_layout_size`]; in device pixels.
+    pub fn exact_size(&self, id: LayoutId) -> Size<f32> {
+        let size = self.taffy.unrounded_layout(id.into()).size;
+        Size {
+            width: size.width,
+            height: size.height,
+        }
+    }
 }
 
 /// A unique identifier for a layout node, generated when requesting a layout from Taffy

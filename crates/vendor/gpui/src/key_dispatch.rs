@@ -249,6 +249,18 @@ impl DispatchTree {
         target.modifiers_changed_listeners = mem::take(&mut source.modifiers_changed_listeners);
     }
 
+    /// The nodes below the one of `view`.
+    pub fn nodes_in_view(&self, view: EntityId) -> Range<usize> {
+        let Some(top) = self.view_node_ids.get(&view) else {
+            return 0..0;
+        };
+        // A node comes after its parent and before what is not in it.
+        let start = top.0 + 1;
+        let inside = (self.nodes[start..].iter())
+            .take_while(|node| node.parent.is_some_and(|parent| parent.0 >= top.0));
+        start..start + inside.count()
+    }
+
     /// Moves the nodes in `range` of `source` under the active node and returns whether one of them
     /// has the focus. Every element makes a node, but most hold nothing: those are left out, so
     /// they are only looked at the first time a subtree is used again.

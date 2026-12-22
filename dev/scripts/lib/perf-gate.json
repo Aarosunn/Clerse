@@ -2,12 +2,12 @@
   "drag": {
     "draws": 120,
     "views": 1,
-    "reused_views": 839,
-    "layouts": 6556,
+    "reused_views": 852,
+    "layouts": 6460,
     "shapes": 1,
     "glyphs": 0,
     "primitives": 13153,
-    "allocs": 109329
+    "allocs": 107775
   },
   "idle": {
     "draws": 0,
@@ -22,12 +22,12 @@
   "large-ask": {
     "draws": 120,
     "views": 120,
-    "reused_views": 600,
-    "layouts": 28876,
-    "shapes": 356,
+    "reused_views": 612,
+    "layouts": 28848,
+    "shapes": 348,
     "glyphs": 0,
     "primitives": 6071,
-    "allocs": 514541
+    "allocs": 513687
   },
   "large-views": {
     "draws": 120,
@@ -42,29 +42,29 @@
   "long-chat": {
     "draws": 120,
     "views": 120,
-    "reused_views": 600,
-    "layouts": 30579,
-    "shapes": 125,
+    "reused_views": 1272,
+    "layouts": 26187,
+    "shapes": 103,
     "glyphs": 0,
     "primitives": 5522,
-    "allocs": 572927
+    "allocs": 412488
   },
   "stream": {
     "draws": 120,
     "views": 120,
-    "reused_views": 480,
-    "layouts": 26693,
-    "shapes": 29,
+    "reused_views": 1761,
+    "layouts": 16900,
+    "shapes": 25,
     "glyphs": 11,
     "primitives": 5847,
-    "allocs": 415560
+    "allocs": 288828
   },
   "tiles-20": {
     "draws": 120,
     "views": 2,
     "reused_views": 1428,
     "layouts": 9542,
-    "shapes": 41,
+    "shapes": 39,
     "glyphs": 0,
     "primitives": 15919,
     "allocs": 88344
@@ -89,10 +89,10 @@
     "draws": 120,
     "views": 120,
     "reused_views": 480,
-    "layouts": 22484,
+    "layouts": 20362,
     "shapes": 120,
     "glyphs": 55,
     "primitives": 4342,
-    "allocs": 380635
+    "allocs": 363579
   }
 }

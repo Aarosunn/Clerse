@@ -9,10 +9,11 @@ use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
+    SharedString, StatefulInteractiveElement, Styled, Window, div,
 };
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// A run of text with one style. `link` is the destination, if the run is inside a link.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -103,7 +104,7 @@ pub const MD_ITEM_GAP: f32 = 0.2;
 /// Code text size relative to the body size.
 pub const MD_CODE: f32 = 0.9;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Ctx {
     size: f32,
     color: u32,
@@ -122,7 +123,7 @@ pub struct BlockSpan {
     pub beside: Range<usize>,
 }
 
-/// Told the height (screen px) of top-level block `i` each time it is laid out.
+/// Told the height (screen px, not rounded) of top-level block `i` in each frame it is in.
 pub type BlockSeen = Rc<dyn Fn(usize, Pixels)>;
 
 /// Markdown blocks at a base text size. `.color()` / `.line()` as on [`Prose`]; `.fade()` fades
@@ -132,21 +133,46 @@ pub type BlockSeen = Rc<dyn Fn(usize, Pixels)>;
 /// those built (a long reply in a scroll list).
 #[derive(IntoElement)]
 pub struct Markdown {
-    blocks: std::sync::Arc<[Block]>,
+    blocks: Arc<[Block]>,
     cx: Ctx,
     fade: Option<Fade>,
     id: ElementId,
     span: Option<BlockSpan>,
     seen: Option<BlockSeen>,
     trail: Option<Trail>,
+    kept: Option<Kept>,
+}
+
+/// Which top-level blocks keep their paint from frame to frame ([`Markdown::kept`]).
+#[derive(Clone, Copy)]
+struct Kept {
+    within: f32,
+    growing: bool,
+}
+
+/// All that a kept block is drawn from.
+struct BlockShows {
+    blocks: Arc<[Block]>,
+    i: usize,
+    cx: Ctx,
+    /// Of the whole text.
+    path: SharedString,
+}
+
+impl PartialEq for BlockShows {
+    fn eq(&self, other: &Self) -> bool {
+        (self.i, self.cx, &self.path) == (other.i, other.cx, &other.path)
+            && (Arc::ptr_eq(&self.blocks, &other.blocks)
+                || self.blocks.get(self.i) == other.blocks.get(self.i))
+    }
 }
 
 pub fn markdown(blocks: &[Block], size: f32) -> Markdown {
-    markdown_arc(std::sync::Arc::from(blocks), size)
+    markdown_arc(Arc::from(blocks), size)
 }
 
 /// Like [`markdown`], taking shared blocks without cloning them on every frame.
-pub fn markdown_arc(blocks: std::sync::Arc<[Block]>, size: f32) -> Markdown {
+pub fn markdown_arc(blocks: Arc<[Block]>, size: f32) -> Markdown {
     Markdown {
         blocks,
         cx: Ctx {
@@ -159,6 +185,7 @@ pub fn markdown_arc(blocks: std::sync::Arc<[Block]>, size: f32) -> Markdown {
         span: None,
         seen: None,
         trail: None,
+        kept: None,
     }
 }
 
@@ -190,6 +217,14 @@ impl Markdown {
         self.seen = Some(f);
         self
     }
+    /// Keep what each top-level block painted, and draw it anew only when the block, its style or
+    /// its width differs ([`gpui::kept`]). `within`: a width (design px) the text's follows from.
+    /// `growing`: not the last block, whose text changes all the time; nor is one kept that
+    /// fades or has a trail.
+    pub fn kept(mut self, within: f32, growing: bool) -> Self {
+        self.kept = Some(Kept { within, growing });
+        self
+    }
     /// An element after the last word (see [`Trail`]): at the end of the last block when that is
     /// a paragraph, else on a line of its own under it. Not drawn while the last block is not
     /// built (`.span()`).
@@ -200,8 +235,35 @@ impl Markdown {
 }
 
 impl RenderOnce for Markdown {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let path = self.id.to_string();
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let path = SharedString::from(self.id.to_string());
+        let (blocks, rem) = (self.blocks.clone(), window.rem_size());
+        let changing = self.fade.is_some() || self.trail.is_some();
+        let base = path.clone();
+        let place = |i: usize, shown: bool, draw: &mut dyn FnMut() -> AnyElement| {
+            if self.kept.is_none() && self.seen.is_none() {
+                return draw();
+            }
+            let shows = BlockShows {
+                blocks: blocks.clone(),
+                i,
+                cx: self.cx,
+                path: base.clone(),
+            };
+            let within = self.kept.map_or(0., |kept| kept.within);
+            let within = u(within).to_pixels(rem);
+            let mut el = gpui::kept(("block", i), within, shows, kept_block);
+            let last = i + 1 == blocks.len();
+            let keeps = (self.kept).is_some_and(|kept| !last || !(kept.growing || changing));
+            // One that does not show paints nothing to keep.
+            if !keeps || !shown {
+                el = el.instead(draw());
+            }
+            if let Some(seen) = self.seen.clone() {
+                el = el.on_height(move |h| seen(i, h));
+            }
+            el.into_any_element()
+        };
         let column = if self.span.is_none() && self.seen.is_none() {
             blocks_gap(
                 &self.blocks,
@@ -210,6 +272,7 @@ impl RenderOnce for Markdown {
                 &path,
                 MD_BLOCK_GAP,
                 self.trail,
+                &place,
             )
         } else {
             spanned(
@@ -218,8 +281,8 @@ impl RenderOnce for Markdown {
                 self.fade,
                 &path,
                 self.span,
-                self.seen,
                 self.trail,
+                &place,
             )
         };
         // Like `Prose`, the text stops short of the column's right edge.
@@ -227,16 +290,25 @@ impl RenderOnce for Markdown {
     }
 }
 
-/// The top-level column with only `span`'s blocks built (each in a box that reports its height
-/// to `seen`), the rest as two blank boxes. Same gaps as [`blocks`], so the same height.
+/// Block `i` as it is to stand in its column, where it is `shown` or only measured: kept, or
+/// drawn by the function; its height is told ([`Markdown::on_block_height`]).
+type Place<'a> = &'a dyn Fn(usize, bool, &mut dyn FnMut() -> AnyElement) -> AnyElement;
+
+fn kept_block(shows: &BlockShows, _: &mut Window, _: &mut App) -> AnyElement {
+    let path = format!("{}.{}", shows.path, shows.i);
+    let b = &shows.blocks[shows.i];
+    block(b, shows.cx, None, shows.i == 0, &path, None)
+}
+
+/// The top-level column with only `span`'s blocks built (`place` says how), the rest as two blank boxes. Same gaps as [`blocks`], so the same height.
 fn spanned(
     bs: &[Block],
     cx: Ctx,
     fade: Option<Fade>,
     path: &str,
     span: Option<BlockSpan>,
-    seen: Option<BlockSeen>,
     mut trail: Option<Trail>,
+    place: Place,
 ) -> Div {
     let span = span.unwrap_or(BlockSpan {
         shown: 0..bs.len(),
@@ -248,32 +320,20 @@ fn spanned(
     let shown = span.shown.start.min(bs.len())..span.shown.end.min(bs.len());
     let blank = |h: f32| div().flex_none().h(gpui::px(h)).into_any_element();
     let mut build = |i: usize| {
-        let el = block(
+        block(
             &bs[i],
             cx,
             fade.filter(|_| i == last),
             i == 0,
             &format!("{path}.{i}"),
             if i == last { trail.take() } else { None },
-        );
-        let probe = seen.clone().map(|f| {
-            canvas(move |b, _, _| f(i, b.size.height), |_, _, _, _| {})
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-        });
-        div()
-            .relative()
-            .w_full()
-            .min_w_0()
-            .child(el)
-            .children(probe)
-            .into_any_element()
+        )
     };
-    let built: Vec<_> = shown.clone().map(&mut build).collect();
+    let built: Vec<_> = (shown.clone())
+        .map(|i| place(i, true, &mut || build(i)))
+        .collect();
     let beside: Vec<_> = (span.beside.start..span.beside.end.min(bs.len()))
-        .map(&mut build)
+        .map(|i| place(i, false, &mut || build(i)))
         .collect();
     div()
         .relative()
@@ -303,7 +363,7 @@ fn spanned(
 
 /// A column of blocks. `fade` goes to the last block.
 fn blocks(bs: &[Block], cx: Ctx, fade: Option<Fade>, path: &str) -> Div {
-    blocks_gap(bs, cx, fade, path, MD_BLOCK_GAP, None)
+    blocks_gap(bs, cx, fade, path, MD_BLOCK_GAP, None, &|_, _, draw| draw())
 }
 
 /// [`blocks`] with `gap` between them; `trail` goes after the last one.
@@ -314,6 +374,7 @@ fn blocks_gap(
     path: &str,
     gap: f32,
     mut trail: Option<Trail>,
+    place: Place,
 ) -> Div {
     let last = bs.len().saturating_sub(1);
     div()
@@ -323,15 +384,16 @@ fn blocks_gap(
         .flex_col()
         .gap(u(cx.size * gap))
         .children(bs.iter().enumerate().map(|(i, b)| {
-            let first = i == 0;
-            block(
-                b,
-                cx,
-                fade.filter(|_| i == last),
-                first,
-                &format!("{path}.{i}"),
-                if i == last { trail.take() } else { None },
-            )
+            place(i, true, &mut || {
+                block(
+                    b,
+                    cx,
+                    fade.filter(|_| i == last),
+                    i == 0,
+                    &format!("{path}.{i}"),
+                    if i == last { trail.take() } else { None },
+                )
+            })
         }))
 }
 
@@ -389,7 +451,8 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
             };
             let top = if first { 0. } else { cx.size * MD_HEADING_TOP };
             div()
-                .mt(u(top))
+                // Padding: a kept block has the room above it in it.
+                .pt(u(top))
                 .child(
                     prose_of(inlines, Ctx { color: TEXT, ..cx }, cx.size * k)
                         .weight(WEIGHT_SEMIBOLD)
@@ -419,9 +482,8 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
             .into_any_element(),
         Block::Rule => div()
             .w_full()
-            .my(u(cx.size * 0.3))
-            .h(gpui::px(1.))
-            .bg(color(WINDOW_HAIRLINE))
+            .py(u(cx.size * 0.3))
+            .child(div().h(gpui::px(1.)).bg(color(WINDOW_HAIRLINE)))
             .into_any_element(),
         Block::Table { header, rows } => table(header, rows, cx),
     }

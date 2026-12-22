@@ -53,6 +53,15 @@ by `dev/scripts/tools/perf-gate.sh`):
   When only such elements ask for the next frame, that frame is the last one with only them painted
   again (`Window::draw_live`; the frame keeps the rest of its scene apart, `Frame::still`). A chat
   that works or waits has moving marks all the time, and each step of one rendered the root view.
+- `src/elements/kept.rs` (new): `kept(id, within, shows, draw)`, an element as large as its content
+  that is laid out once and then only placed again, in a cached view that is rendered again too
+  (`AnyView::cached` needs a size known beforehand). Its layer's key (`LayerKey`, `Fit`): what it
+  `shows`, text style, rem size, scale, glyph zoom, its exact width and height, and its place
+  between two device pixels, by which taffy rounds what is in it. For this, layers inside a layer
+  are taken over as well (they were rendered with it), `DispatchTree::nodes_in_view` finds their
+  nodes, and a kept part takes its lines of text along (`LineLayouts`, `TakenLines`).
+  A reply that grows laid out all of its paragraphs again for each word, a scroll all that show.
+- `src/elements/div.rs`: `ScrollHandle::exact_height_of_item`, a child's height before rounding.
 - `src/bounds_tree.rs`: `insert_span` gives a layer as many draw orders as it has.
 - `src/window.rs`: element states live in the window, not in the frame, and go when a frame that
   could have used them did not; hit tests, mouse listeners and cursor styles go through

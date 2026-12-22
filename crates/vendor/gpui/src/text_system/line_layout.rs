@@ -6,12 +6,12 @@ use std::{
     borrow::Borrow,
     hash::{Hash, Hasher},
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicU64, Ordering},
     },
 };
 
-use super::LineWrapper;
+use super::{LineWrapper, WindowTextSystem};
 
 /// A laid out and styled line of text
 #[derive(Default, Debug)]
@@ -416,6 +416,28 @@ pub(crate) struct LineLayoutCache {
     platform_text_system: Arc<dyn PlatformTextSystem>,
     /// Lines shaped so far (`DrawCounters::shapes`).
     shaped: AtomicU64,
+    /// The lines painted since [`WindowTextSystem::note_lines`].
+    noted: Mutex<Option<Vec<Arc<WrappedLineLayout>>>>,
+    taken: Mutex<TakenLines>,
+}
+
+/// The lines that kept parts took with them, so that the same text elsewhere need not be shaped.
+/// They are the parts': when a part goes, so do they.
+#[derive(Default)]
+struct TakenLines {
+    lines: FxHashMap<Arc<CacheKey>, Weak<LineLayout>>,
+    /// How many there may be before those that are gone are cleared out.
+    room: usize,
+}
+
+impl TakenLines {
+    fn insert(&mut self, key: Arc<CacheKey>, line: &Arc<LineLayout>) {
+        if self.lines.len() >= self.room {
+            self.lines.retain(|_, line| line.strong_count() > 0);
+            self.room = (2 * self.lines.len()).max(64);
+        }
+        self.lines.insert(key, Arc::downgrade(line));
+    }
 }
 
 #[derive(Default)]
@@ -508,6 +530,55 @@ impl LineLayouts {
     }
 }
 
+/// A part that is laid out along with what is around it, but then kept by itself, takes its lines
+/// with it, and gives them back when it is laid out there again.
+impl WindowTextSystem {
+    /// From here on the lines that are painted are noted.
+    pub(crate) fn note_lines(&self) {
+        *self.line_layout_cache.noted.lock() = Some(Vec::new());
+    }
+
+    pub(super) fn note_painted(&self, line: &Arc<WrappedLineLayout>) {
+        if let Some(noted) = &mut *self.line_layout_cache.noted.lock() {
+            noted.push(line.clone());
+        }
+    }
+
+    /// Those of the noted lines that are in use here go to `layouts` too.
+    pub(crate) fn copy_noted_lines(&self, layouts: &mut LineLayouts) {
+        let noted = self.line_layout_cache.noted.lock().take();
+        let noted = noted.unwrap_or_default();
+        let current = self.line_layout_cache.current_frame.read();
+        let mut taken = self.line_layout_cache.taken.lock();
+        for (key, line) in &current.wrapped_lines {
+            if noted.iter().any(|noted| Arc::ptr_eq(noted, line)) {
+                layouts.current.insert_wrapped(key.clone(), line.clone());
+                // For another width.
+                let unwrapped = CacheKey {
+                    wrap_width: None,
+                    ..CacheKey::clone(key)
+                };
+                let unwrapped = Arc::new(unwrapped);
+                taken.insert(unwrapped.clone(), &line.unwrapped_layout);
+                (layouts.current).insert_line(unwrapped, line.unwrapped_layout.clone());
+            }
+        }
+    }
+
+    /// The lines in `layouts` are found here, as if the last frame had used them.
+    pub(crate) fn take_lines_from(&self, layouts: &mut LineLayouts) {
+        let from = std::mem::take(&mut layouts.current);
+        let mut previous = self.line_layout_cache.previous_frame.lock();
+        previous.any_size = None;
+        for (key, line) in from.lines {
+            previous.insert_line(key, line);
+        }
+        for (key, line) in from.wrapped_lines {
+            previous.insert_wrapped(key, line);
+        }
+    }
+}
+
 impl LineLayoutCache {
     pub fn new(platform_text_system: Arc<dyn PlatformTextSystem>) -> Self {
         Self {
@@ -515,6 +586,8 @@ impl LineLayoutCache {
             current_frame: RwLock::default(),
             platform_text_system,
             shaped: AtomicU64::new(0),
+            noted: Mutex::default(),
+            taken: Mutex::default(),
         }
     }
 
@@ -620,6 +693,13 @@ impl LineLayoutCache {
 
         let mut current_frame = RwLockUpgradableReadGuard::upgrade(current_frame);
         if let Some((key, layout)) = self.previous_frame.lock().lines.remove_entry(key) {
+            current_frame.insert_line(key, layout.clone());
+            layout
+        } else if let Some((key, layout)) = {
+            let taken = self.taken.lock();
+            (taken.lines.get_key_value(key))
+                .and_then(|(key, line)| Some((key.clone(), line.upgrade()?)))
+        } {
             current_frame.insert_line(key, layout.clone());
             layout
         } else {

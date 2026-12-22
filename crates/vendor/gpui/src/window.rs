@@ -129,6 +129,11 @@ impl WindowInvalidator {
         self.inner.borrow_mut().dirty_views.remove(&view)
     }
 
+    /// Like [`Self::take_view`], but leaves it to be answered.
+    pub fn has_view(&self, view: EntityId) -> bool {
+        self.inner.borrow().dirty_views.contains(&view)
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.inner.borrow().dirty
     }
@@ -3291,6 +3296,15 @@ impl Window {
         let scale_factor = self.scale_factor();
         let engine = self.layout_engine.as_ref().unwrap();
         (engine.layout_fraction(layout_id)).map(|v| px(v / scale_factor))
+    }
+
+    /// The size of the given LayoutId before it was rounded to device pixels.
+    ///
+    /// This method should only be called as part of element drawing, after the layout.
+    pub(crate) fn exact_layout_size(&self, layout_id: LayoutId) -> Size<Pixels> {
+        let scale_factor = self.scale_factor();
+        let engine = self.layout_engine.as_ref().unwrap();
+        (engine.exact_size(layout_id)).map(|v| px(v / scale_factor))
     }
 
     /// This method should be called during `prepaint`. You can use

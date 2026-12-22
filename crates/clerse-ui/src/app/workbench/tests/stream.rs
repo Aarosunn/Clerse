@@ -456,3 +456,35 @@ fn a_chat_brought_to_its_end_by_a_key_rests_there(cx: &mut TestAppContext) {
     let (follow, at, max) = follow_state(&wb, cx);
     assert_eq!((follow, at), (true, -max));
 }
+
+/// A reply that grows lays out only its last block; what it keeps of the others, scrolled or not,
+/// looks as if the whole window were laid out anew.
+#[gpui::test]
+fn a_growing_reply_looks_like_one_drawn_anew(cx: &mut TestAppContext) {
+    // The marks turn between two pictures.
+    clerse_theme::motion::desktop_asks(true);
+    let (wb, cx) = open_live(cx);
+    start_turn(&wb, cx);
+    let over = point(px(800.), px(500.));
+    for (i, piece) in super::work::PIECES.iter().cycle().take(60).enumerate() {
+        let delta = Event::AssistantDelta {
+            node_id: 4,
+            text: (*piece).into(),
+        };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(delta)));
+        advance_chats(cx, 0.2);
+        if i > 40 {
+            let by = if i % 3 == 0 { -31. } else { 40.4 };
+            cx.simulate_event(gpui::ScrollWheelEvent {
+                position: over,
+                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..Default::default()
+            });
+        }
+        cx.run_until_parked();
+        let kept = cx.scene();
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        assert_eq!(kept, cx.scene(), "after piece {i}");
+    }
+}

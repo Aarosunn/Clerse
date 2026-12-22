@@ -219,7 +219,7 @@ fn large_views(cx: &mut TestAppContext) {
     assert_eq!(offsets.len(), FRAMES, "every turn scrolled");
 }
 
-const PIECES: [&str; 8] = [
+pub(super) const PIECES: [&str; 8] = [
     "\n## The canvas pipeline\n\n",
     "The layout pass resolves each section frame before painting child tiles. ",
     "Every frame reuses cached glyph runs when the zoom level is unchanged.\n",
