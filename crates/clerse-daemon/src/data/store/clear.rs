@@ -1055,8 +1055,7 @@ mod tests {
                     .filter_map(|end| {
                         (store.path(end.id).unwrap().into_iter())
                             .filter(|x| store.window_head(x.id).unwrap() == Some(h))
-                            .filter(|x| x.session_epoch == cur_epoch && x.has_session)
-                            .next_back()
+                            .rfind(|x| x.session_epoch == cur_epoch && x.has_session)
                             .and_then(|x| store.get_node(x.id).unwrap()?.claude_session_id)
                     })
                     .collect();
