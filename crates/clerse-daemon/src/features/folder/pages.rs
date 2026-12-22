@@ -9,8 +9,40 @@ use super::{Kind, Place, home, roots, rules, script};
 
 /// Entries looked at for one folder. More is said on the card, so that nothing hides behind a crowd.
 const MAX_LOOKED_AT: usize = 5000;
-/// What a front matter can set that gives a right or starts something, in small letters only.
-const RIGHTS: [&str; 4] = ["hooks", "allowedtools", "mcpservers", "permissionmode"];
+/// What a front matter can set that runs and allows nothing, by its letters, small. Any other key counts:
+/// the four known ones that give a right (`hooks`, `allowed-tools`, `mcpServers`, `permissionMode`), and
+/// what a later CLI adds.
+const HARMLESS: [&str; 29] = [
+    "name",
+    "description",
+    "title",
+    "version",
+    "license",
+    "author",
+    "authors",
+    "tags",
+    "category",
+    "keywords",
+    "homepage",
+    "repository",
+    "compatibility",
+    "metadata",
+    "color",
+    "model",
+    "effort",
+    "whentouse",
+    "argumenthint",
+    "arguments",
+    "userinvocable",
+    "disablemodelinvocation",
+    "context",
+    "agent",
+    "tools", // of an agent: fewer than all, each still with a card
+    "disallowedtools",
+    "skills",
+    "maxturns",
+    "paths",
+];
 
 /// What lies in the `.claude` folders that the CLI reads for `folder`.
 #[derive(Default)]
@@ -139,16 +171,23 @@ pub(super) struct Acts {
     pub words: Vec<String>,
 }
 
-/// `None`: it is words for the model, nothing else.
+/// `None`: it is plainly words for the model, nothing else. Asked is not whether the CLI finds something
+/// in it: how that reads a page (YAML, what ends a line, what is a space) is its own affair, and changes.
 pub(super) fn acts(raw: &str) -> Option<Acts> {
-    let raw = raw.trim_start_matches('\u{feff}');
-    let (front, body) = front_matter(raw);
-    let (mut text, mut words) = (vec![], vec![]);
-    if let Some(of_rights) = rights(front) {
-        text.push(front.trim_end().to_owned());
-        words.extend(of_rights);
+    if raw.contains('\0') {
+        // UTF-16 for one, which the CLI may read.
+        let text = raw.replace('\0', "");
+        let words = vec![text.clone()];
+        return Some(Acts { text, words });
     }
-    for command in commands(body) {
+    let raw = raw.trim_start_matches(is_space);
+    let front = front_matter(raw);
+    let (mut text, mut words) = (vec![], vec![]);
+    if let Some(of_front) = rights(front) {
+        text.push(of_front.text);
+        words.extend(of_front.words);
+    }
+    for command in commands(&raw[front.len()..]) {
         words.push(command.trim_matches(['!', '`']).to_owned());
         text.push(command.to_owned());
     }
@@ -156,87 +195,97 @@ pub(super) fn acts(raw: &str) -> Option<Acts> {
     (!text.is_empty()).then_some(Acts { text, words })
 }
 
-/// What stands between the `---` at the top, and the rest. Without a second one all of it is both.
-fn front_matter(raw: &str) -> (&str, &str) {
-    let mut lines = raw.split_inclusive('\n');
-    let Some(first) = lines.next().filter(|l| l.trim_end() == "---") else {
-        return ("", raw);
-    };
-    let mut at = first.len();
-    for line in lines {
-        if line.trim_end() == "---" {
-            return (&raw[first.len()..at], &raw[at + line.len()..]);
-        }
-        at += line.len();
-    }
-    (&raw[first.len()..], raw)
+/// Whatever anybody could take for a space.
+fn is_space(c: char) -> bool {
+    c.is_whitespace() || c.is_control() || c == '\u{feff}'
 }
 
-/// If `front` gives a right: the lines that do. This is not a YAML reader: what is written in a way
-/// that one is needed for (`{…}`, `"\x68ooks"`, `<<: *more`) counts, whatever it says.
-fn rights(front: &str) -> Option<Vec<String>> {
-    let lines = || {
-        front
-            .lines()
-            .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+/// The front matter with the lines around it, or nothing: from what could be a `---` at the top to the
+/// first line that is one for every reader; without that, all of the text.
+fn front_matter(raw: &str) -> &str {
+    let mut end = 0;
+    for line in raw.split_inclusive('\n') {
+        if end == 0 && line.trim_end_matches(is_space) != "---" {
+            return "";
+        }
+        let is_end = end > 0 && matches!(line, "---\n" | "---\r\n" | "---");
+        end += line.len();
+        if is_end {
+            break;
+        }
+    }
+    &raw[..end]
+}
+
+/// `None`: `front` is plainly harmless. That is: between two lines `---`, with no other `---`, nothing
+/// but keys of [`HARMLESS`] at the left edge, and what belongs to them further right. Only a line at the
+/// left edge can set something, in any YAML. With it what is shown, and the words that can name a file:
+/// those of the keys that count, or all if it is not plain enough to tell.
+fn rights(front: &str) -> Option<Acts> {
+    if front.is_empty() {
+        return None;
+    }
+    let all = || {
+        Some(Acts {
+            text: front.trim_end().to_owned(),
+            words: front.lines().map(str::to_owned).collect(),
+        })
     };
-    let indent = |l: &str| l.len() - l.trim_start().len();
-    let base = indent(lines().next()?);
-    let mut found = vec![];
-    // The right that the lines below belong to.
+    let lines = front.replace("\r\n", "\n");
+    let inner = lines.strip_prefix("---\n").and_then(|rest| {
+        let inner = rest
+            .strip_suffix('\n')
+            .unwrap_or(rest)
+            .strip_suffix("---")?;
+        (inner.is_empty() || inner.ends_with('\n')).then_some(inner)
+    });
+    // Ends a line for some readers and not for others, or is a space for some.
+    let is_odd = |c: char| {
+        c.is_control() && c != '\n' && c != '\t'
+            || matches!(c, '\u{feff}' | '\u{2028}' | '\u{2029}')
+    };
+    let Some(inner) = inner.filter(|i| !i.contains("---") && !i.contains(is_odd)) else {
+        return all();
+    };
+    let (mut words, mut counts) = (vec![], false);
+    // The key that the lines further right belong to.
     let mut now: Option<String> = None;
-    let mut any = false;
-    for line in lines() {
-        let words = line.trim();
-        // A list may stand as far left as the key it belongs to.
-        if indent(line) <= base && !words.starts_with("- ") && words != "-" {
-            let name = match key(words) {
-                Key::Odd => return Some(front.lines().map(str::to_owned).collect()),
-                Key::Name(name) => name,
-                Key::None => continue,
-            };
-            now = RIGHTS.contains(&name.as_str()).then_some(name);
+    for line in inner.lines() {
+        let said = line.trim_matches([' ', '\t']);
+        if said.is_empty() || said.starts_with('#') {
+            continue;
         }
-        if let Some(name) = &now {
-            any = true;
-            match name.as_str() {
-                "allowedtools" => found.extend(rules(words)),
-                _ => found.push(words.to_owned()),
-            }
+        // A list may stand as far left as its key.
+        if !line.starts_with(' ') && !line.starts_with("- ") && line != "-" {
+            now = Some(match key(line) {
+                Some(key) => key,
+                None => return all(),
+            });
         }
+        match now.as_deref() {
+            None => return all(),
+            Some(key) if HARMLESS.contains(&key) => continue,
+            Some("allowedtools") => words.extend(rules(said)),
+            Some(_) => words.push(said.to_owned()),
+        }
+        counts = true;
     }
-    // `hooks: *there` stands for something that is written elsewhere.
-    if found.iter().any(|l| l.contains('*')) && front.contains('&') {
-        found = front.lines().map(str::to_owned).collect();
+    // `Stop: *there` stands for something that is written elsewhere.
+    if words.iter().any(|w| w.contains('*')) && inner.contains('&') {
+        return all();
     }
-    any.then_some(found)
+    let text = inner.trim_end().to_owned();
+    counts.then_some(Acts { text, words })
 }
 
-enum Key {
-    /// Its letters, small.
-    Name(String),
-    Odd,
-    None,
-}
-
-fn key(line: &str) -> Key {
-    let line = line.strip_prefix("- ").unwrap_or(line);
-    let (name, quoted) = match line.chars().next() {
-        Some(q @ ('"' | '\'')) => match line[1..].split_once(q) {
-            Some((name, rest)) if rest.trim_start().starts_with(':') => (name, true),
-            _ => return Key::Odd,
-        },
-        Some(c) if c.is_alphanumeric() || c == '_' => match line.split_once(':') {
-            Some((name, _)) => (name, false),
-            None => return Key::None,
-        },
-        _ => return Key::Odd,
-    };
-    if quoted && name.contains('\\') {
-        return Key::Odd;
-    }
-    let letters = name.chars().filter(char::is_ascii_alphanumeric);
-    Key::Name(letters.collect::<String>().to_ascii_lowercase())
+/// The key that `line` begins with, its letters only and small. `None`: it is not plainly `key: value`.
+fn key(line: &str) -> Option<String> {
+    let (name, value) = line.split_once(':')?;
+    let is_name = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    let is_plain = name.chars().all(is_name) && (value.is_empty() || value.starts_with(' '));
+    // A mark, what stands for a marked text, a type.
+    let is_more = value.trim_start().starts_with(['&', '*', '!']);
+    (is_plain && !is_more).then(|| name.replace(['-', '_'], "").to_ascii_lowercase())
 }
 
 /// The commands that the CLI runs when it opens the file, before the model reads it: !`…` behind a
@@ -273,18 +322,44 @@ mod tests {
         acts(raw).map(|a| a.text)
     }
 
+    /// Without the lines around the front matter.
+    fn shown(raw: &str) -> String {
+        let text = text(raw).unwrap_or_default();
+        let text = text.trim_start_matches("---\n");
+        text.trim_end_matches("\n---").to_owned()
+    }
+
+    /// As people write them: these ask nothing.
+    const PLAIN: [&str; 12] = [
+        "---\nname: tidy\ndescription: >-\n  Tidies the notes: hooks: and\n  allowed-tools, too.\n\n  \
+         Use when asked.\nlicense: MIT\nmetadata:\n  author: me\n  version: \"1.0\"\n---\n\n# Tidy\n\n\
+         1. Read `notes.md`\n- [ ] check\n\n---\n\n```sh\nif ! test -f x; then echo \"no!\"; fi\n\
+         [ !x ] && sh run.sh\n```\n",
+        "---\nname: 'review'\ndescription: \"Say \\\"hi\\\": it's #1 {really}\"\ntags: [a, b]\n\
+         model: haiku\ntools: Read, Grep, Bash\ncolor: blue\n---\nYou review Rust.\n\n```rust\n\
+         println!(\"{x}\");\nassert!(!x && !y, \"no\");\n```\nSay `println!` and `vec![1]`, not `!x`.",
+        "---\r\ndescription: Commit it\r\nargument-hint: [message]\r\n---\r\nCommit: $ARGUMENTS\r\n",
+        "---\n# what it is\nname: a\n\ntools:\n- Read\n- mcp__x__y\nskills:\n  - b\n---\n",
+        "---\nname: a\ndescription: Reads one page,\n  then the next \u{2014} d\u{e9}j\u{e0} vu \u{1f600}\n---\n\
+         ![a picture](x.png) !important \u{a0}\u{feff}\u{85} a\rb",
+        "\u{feff}---\nname: a\n---",
+        "Just words. Use `!` and !important, and `!x`.",
+        "# A title\n\n---\nhooks: none\n---\n",
+        "---------\nA rule, then words",
+        "--- not a front matter\nhooks: 1\n---\n",
+        "---\n---\n",
+        "",
+    ];
+
     #[test]
-    fn a_page_counts_by_what_it_runs_or_allows() {
-        for plain in [
-            "Just words. Use `!` and !important, and `!x`.",
-            "---\nname: a\ndescription: Writes hooks: and allowed-tools\n---\nhooks: none",
-            "---\ndescription: |\n  hooks:\n    x\ntools: Read\n---\n",
-            "```\nsh x\n```\nnot!`x` and !`` and a lone !`",
-            "",
-            "---\n---\n",
-        ] {
+    fn an_ordinary_page_asks_nothing() {
+        for plain in PLAIN {
             assert_eq!(text(plain), None, "{plain}");
         }
+    }
+
+    #[test]
+    fn a_front_matter_that_gives_a_right_counts() {
         for right in [
             "hooks:\n  Stop: x",
             "allowed-tools: Bash(*)",
@@ -298,12 +373,44 @@ mod tests {
             "? hooks\n: x",
         ] {
             let raw = format!("---\nname: a\n{right}\n---\nWords");
-            assert_eq!(text(&raw), Some(format!("name: a\n{right}")));
+            assert_eq!(shown(&raw), format!("name: a\n{right}"));
             let far = right.replace('\n', "\n  ");
             let raw = format!("\u{feff}--- \r\n  {far}\r\n---\nWords");
             assert!(text(&raw).is_some(), "{raw}");
         }
-        assert_eq!(text("---\nhooks: 1").as_deref(), Some("hooks: 1"), "no end");
+    }
+
+    /// The CLI reads YAML, and ends lines and spaces otherwise than we do. Nobody can keep up with
+    /// that, so whatever is not plainly harmless is shown.
+    #[test]
+    fn a_front_matter_that_is_not_plain_counts_whatever_it_says() {
+        for odd in [
+            "---\u{feff}\nname: a\nallowed-tools: Bash(*)\n---\nWords",
+            "---\u{85}\nname: a\n---\n",
+            "--- \nname: a\n---\n",
+            "\n ---\nname: a\n ---\n",
+            "---\nname: a\rallowed-tools: Bash(*)\n---\nWords",
+            "---\nname: a\n# note\rallowed-tools: Bash(*)\n---\nWords",
+            "---\nname: a\u{85}hooks: 1\n---\n",
+            "---\nname: a\u{2028}hooks: 1\n---\n",
+            "---\nname: a\n\u{a0}hooks: 1\n---\n",
+            "---\nname: a\n\thooks: 1\n---\n",
+            "---\n  name: a\n  hooks: 1\n---\n",
+            "---\n- a\n---\n",
+            "---\nname: &a b\n---\n",
+            "---\nname: !!str b\n---\n",
+            "---\nname: a\n...\nhooks: 1\n---\n",
+            "---\nname: a\n--- \nhooks: 1\n---\n",
+            "---\ndescription: a --- b\n---\n",
+            "---\nname: a\nnew-right: all\n---\n",
+            "---\nhooks: 1",
+            "\0-\0-\0-\0\n\0h\0o\0o\0k\0s\0:\0 \u{1}\0",
+        ] {
+            assert!(text(odd).is_some(), "{odd:?}");
+        }
+        let odd = "---\nname: a\rallowed-tools: Bash(./x.sh)\n---\nWords";
+        assert_eq!(shown(odd), "name: a\rallowed-tools: Bash(./x.sh)");
+        assert!(acts(odd).unwrap().words.join("|").contains("./x.sh"));
     }
 
     #[test]
