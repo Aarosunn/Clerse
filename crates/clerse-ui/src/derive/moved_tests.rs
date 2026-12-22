@@ -1,0 +1,114 @@
+//! A chat that goes on with another account: the line that says so, and who its texts name.
+
+use clerse_protocol::{Call, Replayed};
+use serde_json::json;
+
+use super::*;
+use crate::state::tests::{heads_branch, model, node};
+
+/// Chat 1 to 6, one account for each of its three turns, with the accounts of the fixtures (1:
+/// Claude, 2: Claude 2, 4: Codex).
+fn chat(accounts: [i64; 3]) -> Model {
+    let mut m = model();
+    m.on_response(
+        &Call::AccountList {},
+        Ok(json!(crate::fixtures::accounts())),
+    );
+    m.nodes = (1..=6)
+        .map(|id| {
+            let role = [Role::User, Role::Assistant][(id as usize + 1) % 2];
+            let mut n = node(id, (id > 1).then(|| id - 1), role);
+            n.account_id = accounts[(id as usize - 1) / 2];
+            n.content.text = format!("text {id}");
+            n.claude_session_id = (role == Role::Assistant).then(|| format!("s{id}"));
+            n
+        })
+        .collect();
+    m
+}
+
+fn window(m: &Model, id: WinId) -> Win {
+    let d = derive(m, &UiState::default(), 0);
+    d.scene.validate().unwrap();
+    let mut windows = d.scene.windows.iter();
+    windows.find(|w| w.id == id).unwrap().clone()
+}
+
+/// Of window `id`: each line, with how many messages and replies stand above it.
+fn lines(m: &Model, id: WinId) -> Vec<(usize, String)> {
+    let Body::Thread { items, .. } = &window(m, id).body else {
+        panic!("a chat");
+    };
+    let mut above = 0;
+    let mut out = vec![];
+    for it in items {
+        match it {
+            Item::NowOn(words) => out.push((above, words.clone())),
+            _ => above += 1,
+        }
+    }
+    out
+}
+
+#[test]
+fn a_change_of_account_draws_one_line() {
+    let on = |above, name: &str| (above, format!("now on {name}"));
+    assert_eq!(lines(&chat([1, 1, 1]), 1), []);
+    assert_eq!(lines(&chat([2, 2, 2]), 1), [], "it began there");
+    assert_eq!(lines(&chat([1, 2, 2]), 1), [on(2, "Claude 2")]);
+    let back = [on(2, "Codex"), on(4, "Claude")];
+    assert_eq!(lines(&chat([1, 4, 1]), 1), back);
+    let mut m = chat([1, 1, 9]);
+    assert_eq!(lines(&m, 1), [on(4, "another agent")]);
+    // Another model of the same account is not another agent, and a draft runs on none yet.
+    m.nodes[4].status = NodeStatus::Draft;
+    m.nodes[2].content.model = Some("haiku".into());
+    assert_eq!(lines(&m, 1), []);
+}
+
+#[test]
+fn the_line_says_how_much_was_left_out() {
+    let mut m = chat([1, 4, 4]);
+    for (left_out, says) in [
+        (0, "now on Codex"),
+        (1, "now on Codex \u{b7} 1 older message left out"),
+        (12, "now on Codex \u{b7} 12 older messages left out"),
+    ] {
+        m.nodes[3].content.replayed = Some(Replayed { left_out });
+        assert_eq!(lines(&m, 1), [(2, says.to_string())]);
+    }
+}
+
+#[test]
+fn no_line_after_a_clear() {
+    let mut m = chat([1, 4, 4]);
+    m.nodes[0].content.window_session_epoch = Some(1);
+    for n in &mut m.nodes[2..] {
+        n.content.session_epoch = 1;
+    }
+    assert_eq!(lines(&m, 1), []);
+}
+
+#[test]
+fn a_branch_on_another_account_starts_with_it() {
+    let mut m = chat([1, 1, 1]);
+    let mut head = heads_branch(node(7, Some(2), Role::User));
+    head.account_id = 4;
+    head.content.text = "another way".into();
+    m.nodes.push(head);
+    assert_eq!(lines(&m, 7), [(0, "now on Codex".to_string())]);
+    assert_eq!(lines(&m, 1), []);
+}
+
+#[test]
+fn a_moved_chats_texts_name_the_agent_that_answers_next() {
+    let texts = |m: &Model| {
+        let w = window(m, 1);
+        (w.mode.unwrap().1, w.about.unwrap().agent)
+    };
+    let mut m = chat([1, 1, 4]);
+    assert_eq!(texts(&m), (Driver::Codex, "Codex".to_string()));
+    // A description is asked of the last finished reply's session.
+    m.nodes[5].status = NodeStatus::Error;
+    assert_eq!(texts(&m), (Driver::Codex, "Claude".to_string()));
+}

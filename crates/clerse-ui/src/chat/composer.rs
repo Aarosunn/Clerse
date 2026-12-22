@@ -487,6 +487,12 @@ impl Workbench {
         super::mode::has_bypass(&l.model.accounts, self.runs_on(l.line_in(win)))
     }
 
+    /// The CLI that window `win`'s next turn runs on.
+    pub(crate) fn next_cli(&self, win: WinId) -> Option<Driver> {
+        let l = self.live_ref()?;
+        Some(l.model.cli_of(self.runs_on(l.line_in(win))).0)
+    }
+
     /// Ask the daemon (`chat.set_mode`, named by the shown chain's tip: the daemon resolves the
     /// window) for the mode after the stored one of window `win`'s daemon window.
     /// Nothing changes here: the pill shows the new mode when the daemon's answer and its

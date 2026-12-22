@@ -424,11 +424,13 @@ fn buttons(r: &PermissionRequest) -> Vec<Btn> {
         v.push(btn("y", "allow once", BtnStyle::Raised));
     }
     if !limited(r) && r.allow.takes(Decision::AllowAlways) {
-        v.push(btn(
-            "a",
-            &format!("always allow {} here", what(r)),
-            BtnStyle::Ghost,
-        ));
+        // Another CLI's rule is named by what it covers, which can name a place itself (as the
+        // canvas card says it).
+        let always = match r.driver {
+            Driver::Claude => format!("always allow {} here", what(r)),
+            _ => format!("always, in this project: {}", what(r)),
+        };
+        v.push(btn("a", &always, BtnStyle::Ghost));
     }
     v.push(btn("n", "deny", BtnStyle::Ghost));
     v.push(btn("N", "deny, say why", BtnStyle::Ghost));
