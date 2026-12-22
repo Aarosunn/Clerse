@@ -891,8 +891,11 @@ impl Workbench {
         }) else {
             return;
         };
+        // One that did not reach the daemon is there again.
+        let again = (self.live_mut()).and_then(|l| l.model.take_lost_reason(&request_id));
         let input = cx.new(|cx| {
             let mut i = TextInput::new(&format!("Tell {who} why"), window, cx);
+            i.set_text(again.unwrap_or_default());
             i.caret = ACCENT_TEXT;
             i
         });

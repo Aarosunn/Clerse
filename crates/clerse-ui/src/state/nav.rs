@@ -202,6 +202,7 @@ impl Model {
             .position(|p| p.request_id == request_id)?;
         let was_front = self.front_request() == Some(request_id);
         let req = self.permissions.remove(i);
+        self.lost_reasons.remove(request_id);
         if was_front {
             self.reset_question();
         }
