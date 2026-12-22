@@ -175,9 +175,9 @@ impl ThreadWindow {
         if sent(&self.win.body, &new.body) {
             self.send_recoil += 1;
         }
-        if is_empty_thread(&self.win.body) && !is_empty_thread(&new.body) {
+        if asks_first(&self.win) && !asks_first(new) {
             self.first_send_glide += 1;
-        } else if !is_empty_thread(&self.win.body) && is_empty_thread(&new.body) {
+        } else if !asks_first(&self.win) && asks_first(new) {
             self.cleared = Some(self.clock());
         }
         self.win = Rc::new(new.clone());

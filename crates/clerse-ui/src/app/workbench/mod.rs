@@ -177,6 +177,9 @@ pub struct Workbench {
     /// The cursor's mark shows while the last move was j / k (ux.html `.msel`): a click on a
     /// message or a turn the selection followed moves the cursor without one.
     pub(crate) cursor_shown: bool,
+    /// The selection that comes next was made by a click on a window: what was clicked is in view
+    /// already, so its text stays where it is.
+    pub(crate) clicked: bool,
     pub(crate) drag: Option<Point<Pixels>>,
     /// A free window grabbed by its tab: its id and the last pointer position.
     pub(crate) win_drag: Option<(WinId, Point<Pixels>)>,
@@ -526,6 +529,7 @@ impl Workbench {
             hidden: HashSet::new(),
             cursor: None,
             cursor_shown: false,
+            clicked: false,
             drag: None,
             win_drag: None,
             win_hold: None,

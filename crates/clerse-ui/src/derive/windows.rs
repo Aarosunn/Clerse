@@ -484,7 +484,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         chat_root,
         &visible_nodes,
         &branch,
-        items.is_empty(),
+        items.is_empty() && kind.look().asks_first,
     );
     Win {
         id,
@@ -610,7 +610,7 @@ fn composer(
     chat_root: Option<&Node>,
     nodes: &[&Node],
     branch: &str,
-    empty: bool,
+    asks_first: bool,
 ) -> Composer {
     let model = ctx.model;
     // The daemon's snapshot at the end of the thread's last finished turn (exact total and
@@ -631,7 +631,7 @@ fn composer(
     let label = thread_model_label(model, nodes);
     Composer::Full {
         branch: branch.to_string(),
-        placeholder: if empty {
+        placeholder: if asks_first {
             "How can I help you today?".into()
         } else {
             "Reply, or press / for commands".into()
