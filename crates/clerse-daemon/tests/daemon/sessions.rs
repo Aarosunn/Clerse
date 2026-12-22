@@ -2,7 +2,7 @@
 //! commands a process reports.
 
 use crate::harness::{Env, setting, sid_of, spawns, wire_code};
-use clerse_protocol::{ErrorCode, Event, NodeStatus, PermissionOutcome};
+use clerse_protocol::{ErrorCode, Event, Node, NodeStatus, PermissionOutcome};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -199,6 +199,45 @@ async fn a_parked_process_that_starts_a_turn_on_its_own_is_killed_and_not_reused
         "{}",
         env.argv(1)
     );
+}
+
+#[tokio::test]
+async fn a_turn_the_cli_starts_before_it_is_parked_leaves_the_finished_node_alone() {
+    // Between a turn's result and its context answer the daemon still reads. What the CLI does
+    // there by itself, here a whole turn that asks to write a file, belongs to no node.
+    let woken = format!(
+        "{}/../../dev/fixtures/claude/deny.ndjson",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let env = Env::with_aside(
+        "allow",
+        "aside_A",
+        &format!("FAKE_CLAUDE_CONTEXT=silent FAKE_CLAUDE_IDLE_FIXTURE='{woken}'"),
+    )
+    .await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "first").await;
+    let node = |nodes: Vec<Node>| nodes.into_iter().find(|n| n.id == a1).unwrap();
+    let before = node(c.nodes(pid).await);
+    assert_eq!(before.status, NodeStatus::Done);
+    // Well inside the 3 s the daemon would wait for the answer.
+    let killed = tokio::time::timeout(Duration::from_secs(2), async {
+        while !is_dead(fake_pids(&env)[0]) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    killed.await.expect("the process is killed at once");
+
+    let after = node(c.nodes(pid).await);
+    assert_eq!(
+        serde_json::to_value(&after).unwrap(),
+        serde_json::to_value(&before).unwrap()
+    );
+    let inbox = c.call("inbox.list", json!({})).await;
+    assert_eq!(inbox["pending"], json!([]), "no card for nobody's ask");
+    c.turn(a1, "second").await;
+    assert_eq!(spawns(&env), 2, "the next message forks: {}", env.log());
 }
 
 /// Pids of the fake `claude` processes this env started, in order.

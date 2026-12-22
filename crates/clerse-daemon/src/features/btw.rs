@@ -3,12 +3,11 @@
 //! `asides` table, not in the DAG. It never takes a turn slot (`App::claim_turn`), so it runs while a turn runs.
 
 use crate::App;
-use crate::control::permissions;
 use crate::data::store::now_ms;
 use crate::drivers::claude::{
     AbortOnDrop, CliEvent, KillGroup, STDERR_TAIL_BYTES, TASK_LIST_ENV, aside_command, bad_request,
-    check_model, check_prompt, classify, internal, not_found, parse_line, per_turn_cost,
-    spawn_error, task_list_id,
+    check_model, check_prompt, classify, deny_line, internal, not_found, parse_line, per_turn_cost,
+    spawn_error, task_list_id, unsupported_line,
 };
 use crate::execution::history::Replay;
 use crate::features::accounts::{self, Cli};
@@ -672,14 +671,14 @@ async fn run_aside_attempt(
                         } => sink.on_tool_result(&tool_use_id, content, is_error),
                         // No approval is ever given to an aside: nothing reaches the bridge.
                         CliEvent::CanUseTool(a) => {
-                            let line = permissions::deny_line(
+                            let line = deny_line(
                                 &a.request_id,
                                 "side questions cannot use tools that need permission",
                             );
                             let _ = tx.send(line);
                         }
                         CliEvent::OtherControl { request_id } => {
-                            let _ = tx.send(permissions::unsupported_line(&request_id));
+                            let _ = tx.send(unsupported_line(&request_id));
                         }
                         CliEvent::RateLimit(windows) => {
                             crate::features::usage::record(app, attempt.account, windows);
