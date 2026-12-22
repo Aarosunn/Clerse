@@ -1576,6 +1576,9 @@ mod tests {
         std::fs::write(&bin, cli).unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         (turn.setup.cli.bin, turn.setup.cwd) = (bin, dir.path().into());
+        // Of a folder that is no workspace nobody could have said yes to its settings.
+        let folder = dir.path().to_str().unwrap();
+        app.store.add_project(folder, "of this test").unwrap();
 
         let (session, script) = script::session(1);
         drop(script.stdin); // it takes no message any more

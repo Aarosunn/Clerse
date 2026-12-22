@@ -734,11 +734,44 @@ mod tests {
         let late = yes(&card.seen);
         assert_eq!(late.claude, None, "that is not what the card showed");
         assert_ne!(late.seen, card.seen);
-        write("other", "");
         write(FILES[0], hook);
         assert_eq!(yes(&card.seen).claude, Some(FolderChoice::Yes));
         std::fs::remove_file(dir.path().join("now")).unwrap();
         assert_eq!(yes(&card.seen).claude, None, "the card named it");
+    }
+
+    /// Between the look that let the message through and the one right before the start.
+    #[tokio::test]
+    async fn a_reply_whose_settings_changed_before_its_start_fails_and_says_why() {
+        use crate::drivers::{AnySession, Origin, Purpose, Setup};
+        let dir = folder(&[(FILES[0], "{}")]);
+        let store = crate::data::store::Store::open(&dir.path().join("x.db")).unwrap();
+        store
+            .add_project(dir.path().to_str().unwrap(), "p")
+            .unwrap();
+        let app = App::for_test(store);
+        let mode = Default::default();
+        for (purpose, starts) in [(Purpose::Chat { mode }, false), (Purpose::Aside, true)] {
+            let setup = Setup {
+                cli: accounts::Cli {
+                    account: 1,
+                    driver: Driver::Claude,
+                    bin: "true".into(),
+                    config_dir: None,
+                },
+                cwd: dir.path().into(),
+                model: None,
+                effort: None,
+                purpose,
+                chat_key: String::new(),
+                agent_tools: false,
+                own_settings: true,
+            };
+            match AnySession::open(&app, &setup, &Origin::New).await {
+                Ok(_) => assert!(starts),
+                Err(gone) => assert!(!starts && gone.message.contains("Send again")),
+            }
+        }
     }
 
     #[test]

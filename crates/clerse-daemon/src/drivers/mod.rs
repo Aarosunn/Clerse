@@ -287,6 +287,13 @@ impl AnySession {
                 // Before the look at all that counts: a change after this one is seen by either.
                 let held = folder::settings_held(app, &now.cwd);
                 if now.own_settings && !folder::still_used(app, &now.cwd) {
+                    // The user said yes and is waiting for this reply: it does not go on without them.
+                    if matches!(now.purpose, Purpose::Chat { .. }) {
+                        return Err(Gone {
+                            reason: EndReason::CliError,
+                            message: claude::CHANGED_AT_START.into(),
+                        });
+                    }
                     eprintln!(
                         "clerse-daemon: warn: {}: its Claude settings changed before this start: left out",
                         now.cwd.display()

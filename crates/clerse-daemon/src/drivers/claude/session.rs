@@ -59,7 +59,7 @@ pub(crate) struct ClaudeSession {
 pub(crate) type Held = Box<dyn Fn() -> bool + Send>;
 
 /// The settings of the folder changed in the moment between the look at them and the CLI's own.
-const CHANGED_AT_START: &str = "The folder's Claude settings changed while Claude was starting, so it \
+pub(crate) const CHANGED_AT_START: &str = "The folder's Claude settings changed while Claude was starting, so it \
                                 was stopped. Send again: you are asked about them first.";
 
 impl ClaudeSession {
