@@ -14,8 +14,8 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
 22. **Branches share the project's files**: two branches that both edit code can collide (noted with the owner, 2026-12-21; later).
 
 ## Owner's review of `ux` and the Feature map (remove a line when the owner has checked it)
-- Background shells: fourth button on the chat's left edge, list, tabbed window (`demo shells` = B, `demo shells a` = A). To decide: when a
-  shell finishes, Claude reacts by itself (A) or the owner chooses (B)
+- Background shells: the owner likes them and chose B (Tell Claude); to check: their lines minimise. To decide: they stay in the Clerse
+  screen, or go to the Preview screen (the owner meant the preview)
 - No branch icon beside `<1/2>`; a new branch keeps its chat's model, account, effort and permission mode
 
 Later, not in this session (owner, 2026-12-21):
