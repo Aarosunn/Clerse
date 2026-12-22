@@ -715,6 +715,7 @@ fn the_hub_loads_cost_report_with_local_tz_offset() {
         assert!(calls.contains(&call));
     }
     let report = CostReport {
+        turns_without_cost: 0,
         total_usd: 42.5,
         days: vec![CostDay {
             day: "2026-12-08".into(),

@@ -12,7 +12,7 @@ async fn resend_id(c: &mut Client, user: i64) -> i64 {
 }
 
 #[tokio::test]
-async fn a_resent_turn_costs_only_its_own_total_even_for_pre_fix_parent_rows() {
+async fn a_resent_turn_costs_only_its_own_total_and_an_unknown_base_makes_it_unknown() {
     // Every spawn reports total 0.01; each resend resumes a1, whose total is 0.01: cost 0.
     let r = json!({"type":"result","is_error":false,"result":"ok","session_id":"s",
         "total_cost_usd":0.01})
@@ -30,23 +30,19 @@ async fn a_resent_turn_costs_only_its_own_total_even_for_pre_fix_parent_rows() {
         "base = a1's session total"
     );
 
-    // A parent row from before the per-turn fix: only `cost_usd` (the cumulative total) is set.
+    // Nobody recorded the session's total: what this turn added to it cannot be told.
     let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
     let n = db
         .execute(
-            "UPDATE nodes SET content_json = json_remove(content_json, '$.session_cost_usd') WHERE id = ?1",
-            [a1],
+            "UPDATE nodes SET content_json = json_remove(content_json, '$.session_cost_usd') WHERE id IN (?1, ?2)",
+            [a1, a3],
         )
         .unwrap();
-    assert_eq!(n, 1);
+    assert_eq!(n, 2);
     let a4 = resend_id(&mut c, u2).await;
     c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a4))
         .await;
-    assert_eq!(
-        cost(&c.nodes(pid).await, a4),
-        Some(0.0),
-        "old row: falls back to its cost_usd"
-    );
+    assert_eq!(cost(&c.nodes(pid).await, a4), None, "unknown, not free");
 }
 
 #[tokio::test]

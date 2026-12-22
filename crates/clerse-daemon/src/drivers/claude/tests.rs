@@ -145,8 +145,8 @@ fn per_turn_cost_subtracts_the_source_sessions_total() {
     // multiturn.ndjson: two turns in ONE live session, so the totals are cumulative.
     let totals = costs(&fixture("multiturn"));
     assert_eq!(totals.len(), 2);
-    let first = per_turn_cost(None, Some(totals[0]), 0.0).unwrap();
-    let second = per_turn_cost(None, Some(totals[1]), totals[0]).unwrap();
+    let first = per_turn_cost(None, Some(totals[0]), Some(0.0)).unwrap();
+    let second = per_turn_cost(None, Some(totals[1]), Some(totals[0])).unwrap();
     assert_eq!(first, totals[0]);
     assert!((second - (totals[1] - totals[0])).abs() < 1e-12 && second > 0.0 && second < first);
     assert!(
@@ -158,15 +158,20 @@ fn per_turn_cost_subtracts_the_source_sessions_total() {
     // here is invented (the fixture does not record its source): the fix is just the subtraction.
     let resumed = costs(&fixture("resume"))[0];
     let base = 0.005;
-    let turn = per_turn_cost(None, Some(resumed), base).unwrap();
+    let turn = per_turn_cost(None, Some(resumed), Some(base)).unwrap();
     assert!(turn > 0.0 && turn < resumed);
     assert!((turn + base - resumed).abs() < 1e-12);
 
-    assert_eq!(per_turn_cost(None, None, 1.0), None);
+    assert_eq!(per_turn_cost(None, None, Some(1.0)), None);
     assert_eq!(
-        per_turn_cost(None, Some(1.0), 2.0),
-        Some(0.0),
-        "never negative"
+        per_turn_cost(None, Some(1.0), None),
+        None,
+        "a session whose total we never saw"
+    );
+    assert_eq!(
+        per_turn_cost(None, Some(1.0), Some(2.0)),
+        None,
+        "a total that started again: unknown, not free"
     );
 }
 
@@ -179,7 +184,7 @@ fn turn_costs(events: &[CliEvent]) -> Vec<Option<f64>> {
                 cost_usd,
                 turn_cost_usd,
                 ..
-            } => Some(per_turn_cost(*turn_cost_usd, *cost_usd, f64::MAX)),
+            } => Some(per_turn_cost(*turn_cost_usd, *cost_usd, Some(f64::MAX))),
             _ => None,
         })
         .collect()
@@ -483,7 +488,7 @@ fn a_resumed_fork_remembers_and_a_fresh_session_does_not() {
     let total = costs(&resumed)[0];
     assert_eq!((micros(source), micros(total)), (4390, 5206));
     assert_eq!(
-        micros(per_turn_cost(None, Some(total), source).unwrap()),
+        micros(per_turn_cost(None, Some(total), Some(source)).unwrap()),
         816
     );
     // A btw forked from a live chat (its process parked, ADR 0009) does not: tasks_btw's total

@@ -1033,7 +1033,12 @@ pub struct CostModel {
 /// Aggregated API-equivalent spend returned by `usage.cost` over the requested local-day window.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct CostReport {
+    /// What the turns with a known cost add up to.
     pub total_usd: f64,
+    /// Turns and btws in the window whose cost is unknown (their `cost_usd` is absent): the CLI
+    /// gives none, or the turn ended before it said. `total_usd` is short by them.
+    #[serde(default)]
+    pub turns_without_cost: u32,
     /// One entry per local day in the window, oldest first (`days.len() == requested days`).
     #[serde(default)]
     pub days: Vec<CostDay>,
@@ -1091,8 +1096,9 @@ pub struct ContextUsage {
     pub max_tokens: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_compact_threshold: Option<u64>,
-    /// In the CLI's order; a client sorts.
-    pub categories: Vec<ContextCategory>,
+    /// In the CLI's order; a client sorts. `None`: the CLI gives totals only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Vec<ContextCategory>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

@@ -551,11 +551,7 @@ async fn a_finished_turn_stores_its_context_usage_and_clients_are_told() {
     let u: clerse_protocol::ContextUsage =
         serde_json::from_value(c.call("context.usage", json!({"node_id": aid})).await).unwrap();
     assert_eq!((u.node_id, u.model.as_str()), (aid, "claude-haiku-5-5"));
-    assert!(
-        u.categories
-            .iter()
-            .any(|c| c.id.as_deref() == Some("skills"))
-    );
+    assert!((u.categories.iter().flatten()).any(|c| c.id.as_deref() == Some("skills")));
     // The request went to the same process, after the prompt, asking for the summary.
     let log = env.log();
     let (prompt, req) = (

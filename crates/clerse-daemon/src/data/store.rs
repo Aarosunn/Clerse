@@ -65,9 +65,7 @@ const DENY_NOTE_OWED: &str = "a.branch_node_id = (SELECT parent_id FROM nodes WH
 
 /// [`Store::session_cost_base`]'s query, run on every turn: uses the `nodes(claude_session_id)`
 /// index.
-const SESSION_COST_BASE: &str =
-    "SELECT MAX(COALESCE(json_extract(content_json, '$.session_cost_usd'),
-                         json_extract(content_json, '$.cost_usd')))
+const SESSION_COST_BASE: &str = "SELECT MAX(json_extract(content_json, '$.session_cost_usd'))
      FROM nodes WHERE claude_session_id = ?1";
 
 /// [`Store::line_tip`]'s walk down `?1`'s first live non-btw children: one `nodes(parent_id)`
@@ -493,11 +491,9 @@ impl Store {
     /// The largest cumulative `total_cost_usd` any node of session `sid` recorded. A session
     /// continued by a live process, or forked from one, carries the whole session's total (spike:
     /// even past a `--resume-session-at` cut), so a turn's own cost is its total minus this.
-    pub fn session_cost_base(&self, sid: &str) -> DbResult<f64> {
-        Ok(self
-            .db()
-            .query_row(SESSION_COST_BASE, [sid], |r| r.get::<_, Option<f64>>(0))?
-            .unwrap_or(0.0))
+    /// `None`: none recorded one.
+    pub fn session_cost_base(&self, sid: &str) -> DbResult<Option<f64>> {
+        self.db().query_row(SESSION_COST_BASE, [sid], |r| r.get(0))
     }
 
     pub fn get_node(&self, id: NodeId) -> DbResult<Option<Node>> {
@@ -1621,14 +1617,15 @@ mod tests {
                INSERT INTO nodes (id, project_id, parent_id, role, status, content_json,
                                   claude_session_id, created_at, updated_at)
                VALUES (1, 1, NULL, 'user', 'done', '{"text":"q"}', NULL, 1, 1),
-                      (2, 1, 1, 'assistant', 'done', '{"cost_usd":0.5}', 's', 2, 2),
+                      (2, 1, 1, 'assistant', 'done', '{"session_cost_usd":0.5}', 's', 2, 2),
                       (3, 1, 2, 'user', 'done', '{"text":"u"}', NULL, 3, 3);"#,
             )
             .unwrap();
         let line: Vec<NodeId> = s.window_line(1).unwrap().iter().map(|n| n.id).collect();
         assert_eq!(line, [1, 2, 3]);
         assert_eq!(s.line_tip(1).unwrap(), Some(2));
-        assert_eq!(s.session_cost_base("s").unwrap(), 0.5);
+        assert_eq!(s.session_cost_base("s").unwrap(), Some(0.5));
+        assert_eq!(s.session_cost_base("other").unwrap(), None);
 
         // The SQL the store runs searches `nodes` by index; none of it scans the whole table.
         // Without the index each step of a walk is a full scan (BR1: 19 s for `window_head` on

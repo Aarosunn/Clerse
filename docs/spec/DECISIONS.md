@@ -215,6 +215,7 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **A tool says what it does** (`kind`), beside the CLI's own name for it. Clients group, word and draw by kind; the driver, which knows its CLI, maps the names and puts what a client shows under the same `input` keys. An allow rule keeps the kind too, for its icon. An edit's result is a list of files, since one Codex patch changes several.
 - **Thinking is kept** in the reply (`content.thinking`), each stretch with its place among text and tools, and streams like text (ADR 0021: not in the event log). Claude's needs `--thinking-display summarized`: without it the CLI prints empty thinking blocks (recorded 2026-12-21, CLI 2.1.354).
 - **Live tool output is an optional event**, not stored: no CLI we drive is known to need it. Codex may send none.
+- **An unknown cost is null, never 0.** A CLI may give no price (agy), a turn may end before it says, and a session's total may be unknown or start again; `usage.cost` counts such turns (`turns_without_cost`) instead of pricing them at 0. Context categories are optional for the same reason: some CLIs give totals only.
 - **Limits** are a list of named windows per account, stored on the account; an account that reported none has no record, so nothing can show 0 % for "unknown".
 
 ## ADR 0027: One fresh v0.2.0 schema in a new file

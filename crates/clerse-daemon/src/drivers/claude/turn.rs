@@ -74,10 +74,15 @@ impl<T> Drop for AbortOnDrop<T> {
 /// What this turn cost. `reported` is the CLI's own figure for it (`turn_cost_usd`). A `result`
 /// without one only has `total_cost_usd`, which is cumulative for the session: the turn then cost
 /// `total - base`, `base` being the total last seen for the session we resumed (0 for a fresh
-/// one), never negative. The subtraction alone is wrong where a resumed process starts its total
-/// again (CLI 2.1.353; a btw forked from a live chat).
-pub(crate) fn per_turn_cost(reported: Option<f64>, total: Option<f64>, base: f64) -> Option<f64> {
-    reported.or_else(|| total.map(|t| (t - base).max(0.0)))
+/// one). `None` = unknown, never 0: no figure at all, a session whose total we never saw, or a
+/// total below its base (the resumed process started its total again: CLI 2.1.353, a btw forked
+/// from a live chat).
+pub(crate) fn per_turn_cost(
+    reported: Option<f64>,
+    total: Option<f64>,
+    base: Option<f64>,
+) -> Option<f64> {
+    reported.or_else(|| Some(total? - base?).filter(|c| *c >= 0.0))
 }
 
 /// A stop was asked for and not seen yet (`App::cancel_turns` stores a `notify_one` permit when
@@ -550,10 +555,11 @@ fn begin_turn(
         (Some(_), Some(p)) => app.store.resume_point(p.id).map_err(internal)?,
         _ => None,
     };
-    // The resumed session's cumulative total (rows from before the fix kept it in `cost_usd`).
-    let cost_base = resume
-        .as_deref()
-        .map_or(0.0, |sid| app.store.session_cost_base(sid).unwrap_or(0.0));
+    // The resumed session's cumulative total.
+    let cost_base = match resume.as_deref() {
+        Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
+        None => Some(0.0),
+    };
 
     // Linked Views missing from this epoch's context or changed since it last got them
     // (found before anything is stored): with the client's own attachments they
@@ -950,7 +956,7 @@ pub(crate) fn replay_text(chain: &[Node], prompt: &str) -> String {
 
 struct Turn {
     /// Cumulative session total the resumed session started from; see `per_turn_cost`.
-    cost_base: f64,
+    cost_base: Option<f64>,
     /// What the process was started with; a finished turn parks it in the pool under this.
     key: Key,
     /// The idle process that produced the parent node, to continue in if it is still there.
@@ -1033,7 +1039,7 @@ impl Turn {
                 self.fail(EndReason::Cancelled, "cancelled".into());
                 return;
             }
-            self.cost_base = 0.0;
+            self.cost_base = Some(0.0);
             self.node.content.resume_fallback = true;
             self.save();
             self.emit(Event::NodeUpdated {
@@ -1858,7 +1864,7 @@ mod tests {
         let (perm_tx, perm_rx) = mpsc::unbounded_channel();
         let (stdin_tx, _stdin_rx) = mpsc::unbounded_channel();
         let mut turn = Turn {
-            cost_base: 0.0,
+            cost_base: Some(0.0),
             key: Key {
                 cwd: PathBuf::from(&proj.path),
                 cli: accounts::Cli {

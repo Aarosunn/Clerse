@@ -991,7 +991,7 @@ mod tests {
             total_tokens: 10,
             max_tokens: 100,
             auto_compact_threshold: None,
-            categories: vec![ContextCategory {
+            categories: Some(vec![ContextCategory {
                 id: Some("skills".into()),
                 name: "Skills".into(),
                 tokens: 4,
@@ -1000,7 +1000,7 @@ mod tests {
                     name: "x".into(),
                     tokens: 4,
                 }],
-            }],
+            }]),
         };
         let v = serde_json::to_value(&u).unwrap();
         assert!(v.get("auto_compact_threshold").is_none());
@@ -1343,6 +1343,7 @@ mod tests {
 
         let report = CostReport {
             total_usd: 12.5,
+            turns_without_cost: 2,
             days: vec![CostDay {
                 day: "2026-12-08".into(),
                 usd: 12.5,

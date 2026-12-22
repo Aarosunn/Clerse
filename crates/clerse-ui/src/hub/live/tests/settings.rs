@@ -951,6 +951,7 @@ fn the_cost_page_renders_empty_populated_and_no_token_states_and_cycles_with_c()
     let total_usd: f64 = days.iter().map(|d| d.usd).sum(); // 29*10 + 10 = 300.0 -> avg = 10.0
     assert!((total_usd - 300.0).abs() < 1e-9);
     let report = CostReport {
+        turns_without_cost: 0,
         total_usd,
         days,
         tokens: Some(CostTokens {

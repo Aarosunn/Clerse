@@ -322,21 +322,14 @@ pub(crate) struct ForkContext {
     pub resume_at: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
-    pub cost_base: f64,
+    pub cost_base: Option<f64>,
 }
 
 pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Node]) -> Result<ForkContext, RpcError> {
     let fork_idx = fork_point(chain);
-    let (resume, resume_node, mut cost_base) = match fork_idx {
-        Some(i) => {
-            let base = &chain[i].content;
-            (
-                chain[i].claude_session_id.clone(),
-                Some(chain[i].id),
-                base.session_cost_usd.or(base.cost_usd).unwrap_or(0.0),
-            )
-        }
-        None => (None, None, 0.0),
+    let (resume, resume_node) = match fork_idx {
+        Some(i) => (chain[i].claude_session_id.clone(), Some(chain[i].id)),
+        None => (None, None),
     };
     // The model and effort of the turn whose session is forked (the user node above that reply),
     // then the setting: another model than the session's would miss its prompt cache. With
@@ -367,9 +360,10 @@ pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Node]) -> Result<ForkContext
         Some(n) => app.store.resume_point(n).map_err(internal)?,
         None => None,
     };
-    if let Some(sid) = &resume {
-        cost_base = cost_base.max(app.store.session_cost_base(sid).unwrap_or(0.0));
-    }
+    let cost_base = match &resume {
+        Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
+        None => Some(0.0),
+    };
     let account = (fork_idx.map(|i| &chain[i]))
         .or(chain.last())
         .map_or(FIRST_ACCOUNT, |n| n.account_id);
@@ -442,7 +436,7 @@ pub(crate) async fn run_one_shot(
     cmd: tokio::process::Command,
     text: String,
     mut retry: Option<(tokio::process::Command, String)>,
-    mut cost_base: f64,
+    mut cost_base: Option<f64>,
 ) -> OneShotResult {
     let mut sink = OneShotSink::default();
     let started = now_ms();
@@ -464,7 +458,7 @@ pub(crate) async fn run_one_shot(
         && let Some((retry_cmd, retry_text)) = retry.take()
     {
         sink = OneShotSink::default();
-        cost_base = 0.0;
+        cost_base = Some(0.0);
         outcome = run_aside_attempt(
             AsideAttempt {
                 app,
@@ -575,7 +569,7 @@ struct AsideAttempt<'a> {
     account: AccountId,
     bin: &'a Path,
     text: String,
-    cost_base: f64,
+    cost_base: Option<f64>,
     cancel: Option<&'a Notify>,
     can_retry: bool,
 }
@@ -831,7 +825,7 @@ impl Drop for Slot {
 struct Run {
     app: Arc<App>,
     aside: Aside,
-    cost_base: f64,
+    cost_base: Option<f64>,
     cancel: Arc<Notify>,
     /// The command and text for one rerun without `--resume`; taken when the session is gone.
     retry: Option<(tokio::process::Command, String)>,
@@ -953,7 +947,7 @@ impl Run {
             && let Some((cmd, text)) = self.retry.take()
         {
             self.aside.content = Default::default();
-            self.cost_base = 0.0;
+            self.cost_base = Some(0.0);
             self.attempt(cmd, &bin, text).await;
         }
     }

@@ -115,6 +115,21 @@ impl Store {
         }
         let total_usd: f64 = day_buckets.iter().map(|d| d.usd).sum();
 
+        // Turns that ran and never told what they cost. One that is still running, or that never
+        // started, owes nothing.
+        let turns_without_cost = db.query_row(
+            "SELECT COUNT(*) FROM (
+               SELECT content_json, status, created_at FROM nodes WHERE role = 'assistant'
+               UNION ALL
+               SELECT content_json, status, created_at FROM asides)
+             WHERE created_at >= ?1 AND created_at < ?2
+               AND status <> 'streaming'
+               AND json_extract(content_json, '$.cost_usd') IS NULL
+               AND COALESCE(json_extract(content_json, '$.end'), '') <> 'spawn_failed'",
+            params![start_ms, end_ms],
+            |r| r.get(0),
+        )?;
+
         // 2. Token totals and conservative prompt-cache savings estimate over turns with usage.
         // Pricing ratios: input = 1x, 1h cache write = 2x (conservative vs 1.25x 5m), cache read =
         // 0.1x (saves 0.9x), output = 5x.
@@ -377,6 +392,7 @@ impl Store {
 
         Ok(CostReport {
             total_usd,
+            turns_without_cost,
             days: day_buckets,
             tokens,
             by_canvas,
@@ -389,7 +405,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clerse_protocol::{ItemState, NodeContent, NodeStatus, Role, TurnUsage};
+    use clerse_protocol::{EndReason, ItemState, NodeContent, NodeStatus, Role, TurnUsage};
 
     fn open_store() -> (tempfile::TempDir, Store) {
         let dir = tempfile::tempdir().unwrap();
@@ -472,6 +488,48 @@ mod tests {
         assert!(r.by_canvas.is_empty());
         assert!(r.by_chat.is_empty());
         assert!(r.by_model.is_empty());
+    }
+
+    #[test]
+    fn turns_whose_cost_is_unknown_are_counted_and_never_priced() {
+        let (_dir, store) = open_store();
+        let p = store.add_project("/p/c", "c").unwrap().id;
+        let now = 20_795 * DAY_MS;
+        for cost_usd in [Some(1.0), Some(0.0), None, None] {
+            insert_turn(
+                &store,
+                p,
+                TurnSpec {
+                    parent: None,
+                    prompt: "q",
+                    title: None,
+                    cost_usd,
+                    session_cost_usd: None,
+                    model: None,
+                    usage: None,
+                    created_at: now,
+                },
+            );
+        }
+        // One that never ran, and one that still does.
+        let odd = |status, end| {
+            let c = NodeContent {
+                end,
+                ..Default::default()
+            };
+            let n = (store.insert_node(p, None, Role::Assistant, status, c)).unwrap();
+            store
+                .db()
+                .execute(
+                    "UPDATE nodes SET created_at = ?2 WHERE id = ?1",
+                    params![n.id, now],
+                )
+                .unwrap();
+        };
+        odd(NodeStatus::Error, Some(EndReason::SpawnFailed));
+        odd(NodeStatus::Streaming, None);
+        let r = store.cost_report(1, 0, now).unwrap();
+        assert_eq!((r.turns_without_cost, r.total_usd), (2, 1.0));
     }
 
     /// Aggregates per-turn `cost_usd` (never `session_cost_usd`), respects local-day timezone

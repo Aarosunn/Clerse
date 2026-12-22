@@ -2126,12 +2126,12 @@ fn the_context_meter_and_panel_follow_the_daemons_snapshot() {
             total_tokens: 42_263,
             max_tokens: 1_000_000,
             auto_compact_threshold: None,
-            categories: vec![
+            categories: Some(vec![
                 cat("Free space", 900_000, ContextKind::Free),
                 cat("Skills", 4_100, ContextKind::Used),
                 cat("Messages", 21_363, ContextKind::Used),
                 cat("Reserved", 50_000, ContextKind::Buffer),
-            ],
+            ]),
         },
     );
     let d = run(&m, &ui);

@@ -817,7 +817,7 @@ fn switching_projects_clears_per_project_node_maps() {
             total_tokens: 100,
             max_tokens: 200_000,
             auto_compact_threshold: None,
-            categories: vec![],
+            categories: None,
         },
     );
     m.permission_reasons.insert("t1".into(), "no".into());

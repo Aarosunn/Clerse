@@ -715,6 +715,7 @@ fn cost_fixture(l: &Live) -> CostReport {
     })
     .collect();
     CostReport {
+        turns_without_cost: 0,
         total_usd: tot,
         days,
         tokens: Some(CostTokens {
