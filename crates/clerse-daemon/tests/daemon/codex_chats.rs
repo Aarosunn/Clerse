@@ -492,14 +492,14 @@ async fn an_ask_in_bypass_shows_a_card() {
     assert_eq!(chat.decisions(), ["decline"]);
 }
 
-/// Whatever a client sends: another computer's command is something the card cannot show.
+/// Whatever a client sends: a command in a shape we cannot read is something the card cannot show.
 #[tokio::test]
 async fn an_ask_that_hides_something_cannot_be_allowed() {
     let mut all = script(&[START, ASKS_AND_IS_DENIED]);
     let ask = (all.iter_mut())
         .find(|l| l["msg"]["method"] == "item/commandExecution/requestApproval")
         .unwrap();
-    ask["msg"]["params"]["environmentId"] = json!("elsewhere");
+    ask["msg"]["params"]["command"] = json!(["ls"]);
     let mut chat = chat(&all).await;
     let reply = chat.start().await;
     let asked = chat.c.control_request().await;

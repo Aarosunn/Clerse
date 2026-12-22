@@ -472,6 +472,7 @@ impl Thread {
 
     fn ask(&mut self, ask: AskNumber, request: ServerRequest, out: &mut VecDeque<Event>) {
         let mut can_allow = request.can_allow();
+        let mut unknown = request.unknown();
         let (tool_id, what) = match request {
             ServerRequest::Command(a) => (
                 Some(a.item_id),
@@ -490,6 +491,13 @@ impl Thread {
                     .find(|t| t.id == a.item_id)
                     .map_or(&[][..], |t| &t.changes);
                 let files = asked_patches(changes);
+                for change in changes {
+                    let rest = change.rest.iter().filter(|(_, value)| !value.is_null());
+                    let named = |(key, value): (&String, &Value)| {
+                        (format!("{}: {key}", change.path), value.clone())
+                    };
+                    unknown.extend(rest.map(named));
+                }
                 can_allow &= !files.is_empty()
                     && files
                         .iter()
@@ -534,7 +542,7 @@ impl Thread {
             tool_id,
             can_allow,
             what,
-            details: Value::Null,
+            unknown,
         }));
     }
 }

@@ -7,7 +7,7 @@ use super::AskNumber;
 use super::message::lenient;
 use clerse_protocol::{EndReason, FilePatch, PatchHunk, ToolKind};
 use serde::{Deserialize, Deserializer};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 /// Tool output kept per call (the same limit as the Claude driver's).
@@ -156,9 +156,8 @@ pub struct Ask {
     /// show all that would be allowed.
     pub can_allow: bool,
     pub what: AskKind,
-    /// All the agent sent about it, as it wrote it, where `what` does not hold it all (`null`: it
-    /// does).
-    pub details: Value,
+    /// What the agent sent about it that `what` does not hold, by the names it has there.
+    pub unknown: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -362,6 +361,8 @@ pub struct InputQuestion {
     pub multiple: bool,
     #[serde(default, deserialize_with = "lenient")]
     pub options: Vec<InputOption>,
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 /// A flag that asks for more care: on, unless it says that it is off.
@@ -377,6 +378,8 @@ pub struct InputOption {
     pub label: String,
     #[serde(default, deserialize_with = "lenient")]
     pub description: String,
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 /// What the user decided. Always for this one request: "always allow" is our own memory
