@@ -123,7 +123,13 @@ fn still_runs(r: &Work) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Age {
     Same,
-    Older { work: Work },
+    /// Ours by its number, but another build of it was installed since it started.
+    Replaced {
+        work: Work,
+    },
+    Older {
+        work: Work,
+    },
     BeforeVersions,
     Newer,
 }
@@ -137,6 +143,7 @@ pub fn age_of(answer: Result<DaemonVersion, RpcError>) -> Result<Age, String> {
             let ours = (PROTOCOL, release(env!("CARGO_PKG_VERSION")));
             Ok(match (v.protocol, release(&v.version)).cmp(&ours) {
                 Less => Age::Older { work: v.work },
+                Equal if v.replaced => Age::Replaced { work: v.work },
                 Equal => Age::Same,
                 Greater => Age::Newer,
             })
@@ -174,6 +181,7 @@ mod tests {
                 protocol,
                 work,
                 put_aside: None,
+                replaced: false,
             }))
             .unwrap()
         };
