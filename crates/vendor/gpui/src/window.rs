@@ -785,6 +785,8 @@ pub struct Window {
     /// This is used by `with_rem_size` to allow rendering an element tree with
     /// a given rem size.
     rem_size_override_stack: SmallVec<[Pixels; 8]>,
+    /// See [`Window::with_glyph_zoom`].
+    glyph_zoom: f32,
     pub(crate) viewport_size: Size<Pixels>,
     layout_engine: Option<TaffyLayoutEngine>,
     pub(crate) root: Option<AnyView>,
@@ -1183,6 +1185,7 @@ impl Window {
             text_system,
             rem_size: px(16.),
             rem_size_override_stack: SmallVec::new(),
+            glyph_zoom: 1.,
             viewport_size: content_size,
             layout_engine: Some(TaffyLayoutEngine::new()),
             root: None,
@@ -1864,6 +1867,34 @@ impl Window {
         }
     }
 
+    /// Inside `f` glyphs are drawn from pictures `zoom` times as large, scaled to their size. For
+    /// the frames of a zoom under way, with the size it ends at: a picture per glyph is then made
+    /// once, not once per frame, and the last frame (`zoom` 1) has them all.
+    ///
+    /// This method must only be called as part of element drawing.
+    pub fn with_glyph_zoom<R>(&mut self, zoom: f32, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.invalidator.debug_assert_paint_or_prepaint();
+        let outer = std::mem::replace(&mut self.glyph_zoom, zoom);
+        let result = f(self);
+        self.glyph_zoom = outer;
+        result
+    }
+
+    /// See [`Self::with_glyph_zoom`]; 1 outside of it.
+    pub fn glyph_zoom(&self) -> f32 {
+        self.glyph_zoom
+    }
+
+    /// The font size a glyph's picture is made at, and what the picture is scaled by. In steps
+    /// of 1/64 px, so that a zoom's frames and its end agree on it.
+    fn glyph_picture(&self, font_size: Pixels) -> (Pixels, f32) {
+        let size = px((font_size.0 * self.glyph_zoom * 64.).round() / 64.);
+        if self.glyph_zoom == 1. || size.0 <= 0. {
+            return (size, 1.);
+        }
+        (size, font_size / size)
+    }
+
     /// The line height associated with the current text style.
     pub fn line_height(&self) -> Pixels {
         self.text_style().line_height_in_pixels(self.rem_size())
@@ -1908,6 +1939,7 @@ impl Window {
     pub fn draw_counters(&self) -> DrawCounters {
         DrawCounters {
             shapes: self.text_system.lines_shaped(),
+            glyphs: self.text_system.glyphs_pictured(),
             ..self.counters
         }
     }
@@ -2864,14 +2896,21 @@ impl Window {
         let scale_factor = self.scale_factor();
         let glyph_origin = origin.scale(scale_factor);
 
-        let subpixel_variant = Point {
-            x: (glyph_origin.x.0.fract() * SUBPIXEL_VARIANTS_X as f32).floor() as u8,
-            y: (glyph_origin.y.0.fract() * SUBPIXEL_VARIANTS_Y as f32).floor() as u8,
+        let (picture_size, scale) = self.glyph_picture(font_size);
+        // A scaled picture is sampled between its pixels, so one is right for every place.
+        let (subpixel_variant, picture_origin) = if scale == 1. {
+            let variant = Point {
+                x: (glyph_origin.x.0.fract() * SUBPIXEL_VARIANTS_X as f32).floor() as u8,
+                y: (glyph_origin.y.0.fract() * SUBPIXEL_VARIANTS_Y as f32).floor() as u8,
+            };
+            (variant, glyph_origin.map(|px| px.floor()))
+        } else {
+            (Point::default(), glyph_origin)
         };
         let params = RenderGlyphParams {
             font_id,
             glyph_id,
-            font_size,
+            font_size: picture_size,
             subpixel_variant,
             scale_factor,
             is_emoji: false,
@@ -2887,8 +2926,9 @@ impl Window {
                 })?
                 .expect("Callback above only errors or returns Some");
             let bounds = Bounds {
-                origin: glyph_origin.map(|px| px.floor()) + raster_bounds.origin.map(Into::into),
-                size: tile.bounds.size.map(Into::into),
+                origin: picture_origin
+                    + raster_bounds.origin.map(|p| ScaledPixels::from(p) * scale),
+                size: tile.bounds.size.map(|s| ScaledPixels::from(s) * scale),
             };
             let content_mask = self.content_mask().scale(scale_factor);
             self.next_frame.scene.insert_primitive(MonochromeSprite {
@@ -2923,10 +2963,11 @@ impl Window {
 
         let scale_factor = self.scale_factor();
         let glyph_origin = origin.scale(scale_factor);
+        let (picture_size, scale) = self.glyph_picture(font_size);
         let params = RenderGlyphParams {
             font_id,
             glyph_id,
-            font_size,
+            font_size: picture_size,
             // We don't render emojis with subpixel variants.
             subpixel_variant: Default::default(),
             scale_factor,
@@ -2944,8 +2985,9 @@ impl Window {
                 .expect("Callback above only errors or returns Some");
 
             let bounds = Bounds {
-                origin: glyph_origin.map(|px| px.floor()) + raster_bounds.origin.map(Into::into),
-                size: tile.bounds.size.map(Into::into),
+                origin: glyph_origin.map(|px| px.floor())
+                    + raster_bounds.origin.map(|p| ScaledPixels::from(p) * scale),
+                size: tile.bounds.size.map(|s| ScaledPixels::from(s) * scale),
             };
             let content_mask = self.content_mask().scale(scale_factor);
             let opacity = self.element_opacity();
@@ -3109,6 +3151,9 @@ impl Window {
 
             self.sprite_atlas.remove(&params.clone().into());
         }
+        // The last scene may name the texture that is gone: draw a new one before the next present.
+        // Cached views stay; one that shows the image has to be notified by its owner.
+        self.invalidator.set_dirty(true);
 
         Ok(())
     }

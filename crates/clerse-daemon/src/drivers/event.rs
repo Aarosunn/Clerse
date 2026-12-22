@@ -1,10 +1,14 @@
 //! What a driver tells the daemon while a CLI works, in the same words for every CLI.
 //!
 //! "In a turn" starts when a message is sent, not when the CLI says that a turn began. What a CLI
-//! does outside a turn is only [`DriverEvent::SelfTurn`]: its text, tools and asks belong to no node.
+//! does outside a turn is only [`DriverEvent::OwnTurn`] or [`DriverEvent::SelfTurn`]: its text, tools
+//! and asks belong to no node.
 
-use clerse_protocol::{EndReason, FilePatch, TaskStatus, ToolKind, UsageWindow};
+use clerse_protocol::{
+    Allow, EndReason, FilePatch, ShellStatus, TaskStatus, ToolKind, UsageWindow,
+};
 use serde_json::Value;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// No catch-all where these are read: a new one must be decided about everywhere.
@@ -33,6 +37,13 @@ pub(crate) enum DriverEvent {
     Ask(Ask),
     /// The CLI takes no answer to this ask any more. Not said of an ask that was answered.
     AskGone(AskId),
+    /// The bridge said yes to this ask, and the CLI never heard it.
+    YesNotSaid {
+        ask: AskId,
+        /// It was told no instead. Else it took the ask back, or asks something else by now.
+        told_no: bool,
+        why: String,
+    },
     /// Something about an agent the reply started.
     Agent(AgentLine),
     Commands(CommandsLine),
@@ -46,10 +57,45 @@ pub(crate) enum DriverEvent {
     ResumeAt(String),
     /// Exactly one for each message sent, unless the process ends first.
     TurnEnd(TurnEnd),
-    /// The CLI does something nobody sent for, e.g. because a background task ended.
+    /// The CLI does something nobody sent for, and its driver cannot hold it.
     SelfTurn,
+    /// The CLI had started a turn by itself, and its driver has ended it. What it cost, if known.
+    OwnTurn {
+        cost: Option<f64>,
+    },
+    /// Something the CLI leaves running when a turn ends. Can come at any time.
+    Background(BackgroundLine),
     /// A word of the CLI, or of its driver, that is no part of the reply: for the log.
     Warning(String),
+}
+
+/// What is said of a task in the background, by the CLI's id for it.
+#[derive(Debug, PartialEq)]
+pub(crate) enum BackgroundLine {
+    /// `shell`: it is a command; its tool call, and the CLI's few words for it.
+    Started {
+        task: String,
+        shell: Option<(String, String)>,
+    },
+    /// Where its output goes. `ours`: the driver writes that file for a CLI that has none; whoever
+    /// is told removes it when the task is over.
+    Output {
+        task: String,
+        path: PathBuf,
+        ours: bool,
+    },
+    /// Exactly one for each start, unless the process ends first.
+    Ended {
+        task: String,
+        /// `Done`, `Failed` or `Stopped`; `Unknown` if the CLI only says that it is gone.
+        status: ShellStatus,
+        exit_code: Option<i32>,
+        output: Option<PathBuf>,
+    },
+    /// The user wanted it ended, and the CLI could not: it still runs, or may.
+    NotEnded { task: String, why: String },
+    /// It ended in the turn that runs, and the model knows.
+    Told { task: String },
 }
 
 #[derive(Debug, PartialEq)]
@@ -72,7 +118,8 @@ pub(crate) struct ToolEnd {
 
 /// Names one ask in this run of the daemon. Ours, because each CLI process numbers its own from the
 /// start: two chats could ask under the same id. The driver alone knows which of the CLI's it is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// A later ask is greater.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct AskId(u64);
 
 impl AskId {
@@ -100,12 +147,28 @@ pub(crate) struct Ask {
     pub input: Value,
     /// What an edit would change, when `input` does not say it.
     pub files: Vec<FilePatch>,
+    /// Where an edit moves files to, which `files` has no place for.
+    pub moves_to: Vec<String>,
     /// What else an allow covers, one line each: the user sees every one of them.
     pub details: Vec<String>,
     pub description: Option<String>,
     pub reason: Option<String>,
     /// What the CLI takes for an answer.
-    pub allow: clerse_protocol::Allow,
+    pub allow: Allow,
+}
+
+/// How a line of [`Ask::details`] begins that says how far an "always" reaches. No line that has a
+/// CLI's or a model's words begins with them.
+pub(crate) const ALWAYS_COVERS: &str = "\"always\" covers ";
+
+impl Ask {
+    /// No rule answers it and none is made from it, and its card says nothing of one.
+    pub(crate) fn without_rules(&mut self) {
+        if self.allow == Allow::Always {
+            self.allow = Allow::Once;
+            self.details.retain(|line| !line.starts_with(ALWAYS_COVERS));
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -190,7 +253,28 @@ pub(crate) enum AgentLine {
     Notification(TaskNotificationLine),
     ToolUse(Box<SubagentToolUseLine>),
     ToolResult(SubagentToolResultLine),
+    /// What the agent of the tool call `call` was told, or says itself.
+    Said {
+        call: String,
+        said: Said,
+    },
     Result(SubagentResultLine),
+}
+
+/// An agent's own words. As for a reply, a whole message is a start, its text and an end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Said {
+    /// The task it was given, word for word.
+    Prompt(String),
+    TextStart,
+    Text(String),
+    Thinking(String),
+    BlockEnd,
+    /// A piece of a running call's output.
+    ToolOutput {
+        id: String,
+        text: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -198,6 +282,7 @@ pub(crate) struct SubagentToolUseLine {
     pub parent_tool_use_id: String,
     pub tool_use_id: String,
     pub name: String,
+    pub kind: ToolKind,
     pub input: Value,
     pub model: Option<String>,
     pub agent_id: Option<String>,
@@ -211,6 +296,8 @@ pub(crate) struct SubagentToolResultLine {
     pub tool_use_id: String,
     pub content: String,
     pub is_error: bool,
+    /// As [`ToolEnd::files`].
+    pub files: Vec<FilePatch>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,6 +307,8 @@ pub(crate) struct TaskStartedLine {
     pub description: Option<String>,
     pub subagent_type: Option<String>,
     pub task_type: Option<String>,
+    /// It works on beside the reply, and after it.
+    pub background: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

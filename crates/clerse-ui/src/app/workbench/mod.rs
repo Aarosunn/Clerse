@@ -40,6 +40,7 @@ use crate::chat::splash::{Splash, SplashPhase};
 use crate::chat::stream::Stream;
 use crate::chat::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
+use crate::state::shells::ShellAnswer;
 use crate::state::{Mode, Model, View};
 pub(crate) use about::{AboutEdit, AboutEnd};
 
@@ -153,6 +154,9 @@ pub struct Workbench {
     pub(crate) anchors: Anchors,
     pub(crate) last: LastOffsets,
     pub(crate) routes: RouteCache,
+    /// Windows just cleared that had open branches, and until when those branches' lines take
+    /// ([`Workbench::now_ms`]).
+    pub(crate) cut_lines: HashMap<WinId, f64>,
     /// Unsent composer text per window. The input follows the composer from window to window;
     /// its text stays with the window it was typed in, whatever changed the scene.
     pub(crate) drafts: HashMap<WinId, String>,
@@ -173,6 +177,9 @@ pub struct Workbench {
     /// The cursor's mark shows while the last move was j / k (ux.html `.msel`): a click on a
     /// message or a turn the selection followed moves the cursor without one.
     pub(crate) cursor_shown: bool,
+    /// The selection that comes next was made by a click on a window: what was clicked is in view
+    /// already, so its text stays where it is.
+    pub(crate) clicked: bool,
     pub(crate) drag: Option<Point<Pixels>>,
     /// A free window grabbed by its tab: its id and the last pointer position.
     pub(crate) win_drag: Option<(WinId, Point<Pixels>)>,
@@ -231,9 +238,14 @@ pub struct Workbench {
     pub(crate) map_drag: Option<chrome::MapProjection>,
     /// The camera move the app is making by itself (`camera::Glide`), if any.
     pub(crate) glide: Option<Glide>,
+    /// Set while the wheel or a pinch zooms, and a moment after: its end draws the text again
+    /// at its exact size (`paint::picture_zoom`).
+    pub(crate) zooming: Option<gpui::Task<()>>,
     /// The selected chat's section whose tiles came or went: the camera fits it on the next
     /// frame (UX page `camFit` after a refit), when the canvas size is known.
     pub(crate) section_fit: Option<(Rect, bool)>,
+    /// The next selection does not move the camera: a card was let go in another section.
+    pub(crate) keep_camera: bool,
     /// Sections whose tiles move by themselves, and a lifted chat (`canvas::motion`).
     pub(crate) motion: crate::canvas::motion::Motion,
     /// The cursor's dot stream on the canvas grid (`stream`); empty and idle at rest.
@@ -253,6 +265,8 @@ pub struct Workbench {
     pub(crate) note_timer: Option<Task<()>>,
     /// The thumbnails of the composer's picture chips (`chat::thumbs`).
     pub(crate) thumbs: Vec<crate::chat::thumbs::Thumb>,
+    /// The pictures of the messages on screen (`chat::pictures`).
+    pub(crate) pictures: Entity<crate::chat::pictures::SentPictures>,
     /// The pending `@word` files ask (`ask_files_soon`): one at a time, replaced per change.
     pub(crate) files_timer: Option<Task<()>>,
     /// The window of a new empty note: its editor takes the keyboard when it appears.
@@ -276,14 +290,17 @@ pub struct Workbench {
     pub(crate) expanded: Option<crate::canvas::expand::Expand>,
     /// `--fixture canvas-expanded`: expand the selected chat on the first canvas frame.
     pub(crate) expand_on_open: bool,
-    /// The chat that was in full screen when the subagent strips last settled (`agents`).
-    pub(crate) agents_expanded: Option<WinId>,
-    /// How far (screen px) opening subagent panels moved the camera down; closing goes back.
-    pub(crate) agents_pans: agents::AgentsPans,
+    /// `--fixture canvas-agent-tabs`: the first chat's agents and their list open then.
+    pub(crate) sides_on_open: bool,
+    /// The view before the agents and shells lists and windows (`popups::slide`).
+    pub(crate) side_view: Option<crate::popups::Slide>,
+    /// The row of tabs of each open agents or shells window.
+    pub(crate) side_rows:
+        HashMap<crate::state::side_windows::SideKey, clerse_theme::components::TabRowPlace>,
+    /// The agents or shells window that just opened: the camera shows it.
+    pub(crate) side_opened: Option<crate::state::side_windows::SideKey>,
     /// The slide that made room for the open left popup (`popups::slide`).
     pub(crate) left_slide: Option<crate::popups::Slide>,
-    /// `--fixture canvas-agents`: glide for the open panel on the first canvas frame.
-    pub(crate) agents_on_open: bool,
     /// `CLERSE_FRAME_STATS` recording in fixture mode (live mode owns its own on `Live`).
     fixture_stats: Option<super::stats::FrameStats>,
 }
@@ -306,6 +323,7 @@ impl Workbench {
             cx,
         );
         this.cursor = cursor;
+        this.controls.set_accounts(&crate::fixtures::accounts());
         this.fixture_stats = super::stats::FrameStats::from_env();
         if this.fixture_stats.is_some() {
             this._tasks.push(cx.spawn_in(window, async move |wb, cx| {
@@ -465,6 +483,11 @@ impl Workbench {
             t.model_key("enter", false, w, cx);
         })
         .detach();
+        let pictures = cx.new(|_| crate::chat::pictures::SentPictures::default());
+        cx.subscribe(&pictures, |t, _, _: &crate::chat::pictures::Wanted, cx| {
+            t.sync_pictures(cx)
+        })
+        .detach();
         // Derive on notify, before the frame: a derive inside `render` notifies the cached
         // window views mid-draw, which gpui marks but schedules no frame for, so a turn's end
         // stayed unpainted until the next input. Notifies made during a draw do not reach
@@ -497,6 +520,7 @@ impl Workbench {
             anchors: Rc::default(),
             last: Rc::new(RefCell::new(HashMap::new())),
             routes: Rc::default(),
+            cut_lines: HashMap::new(),
             drafts: HashMap::new(),
             queue: Default::default(),
             queue_slide: HashMap::new(),
@@ -505,6 +529,7 @@ impl Workbench {
             hidden: HashSet::new(),
             cursor: None,
             cursor_shown: false,
+            clicked: false,
             drag: None,
             win_drag: None,
             win_hold: None,
@@ -539,10 +564,12 @@ impl Workbench {
             slash_rows_cache: None,
             map_drag: None,
             glide: None,
+            zooming: None,
             section_fit: None,
+            keep_camera: false,
             motion: Default::default(),
             stream: Stream::default(),
-            clock: std::time::Instant::now(),
+            clock: clerse_theme::motion::now(),
             #[cfg(test)]
             frozen_ms: None,
             splash: None,
@@ -551,6 +578,7 @@ impl Workbench {
             note_saves: Default::default(),
             note_timer: None,
             thumbs: vec![],
+            pictures,
             files_timer: None,
             focus_note: None,
             btw: Default::default(),
@@ -561,11 +589,12 @@ impl Workbench {
             radial: Default::default(),
             folder_picker: crate::hub::picker::pick_with_yazi,
             expanded: None,
-            agents_expanded: None,
-            agents_pans: Default::default(),
             left_slide: None,
-            agents_on_open: false,
+            side_view: None,
+            side_rows: HashMap::new(),
+            side_opened: None,
             expand_on_open: false,
+            sides_on_open: false,
             fixture_stats: None,
         }
     }
@@ -611,14 +640,11 @@ impl Workbench {
 pub(crate) enum Toggle {
     Minimap,
     Focus,
-    /// The given window, else the selected one.
-    Park(Option<WinId>),
 }
 
 use crate::canvas::scene::Win;
 
 mod about;
-mod agents;
 mod attempts;
 mod clicks;
 mod held;
@@ -649,6 +675,7 @@ impl Render for Workbench {
         self.sync_side_list(cx);
         self.sync_btw_panel(cx);
         self.sync_tools_panel();
+        self.sync_side_view();
         self.sync_left_slide();
         self.sync_window_flash(cx);
         self.sync_radial(cx);
@@ -818,7 +845,7 @@ impl Render for Workbench {
             .on_action(cx.listener(|t, _: &ZoomReset, w, cx| t.zoom_step(0., w, cx)))
             .on_action(cx.listener(|t, _: &ToggleMinimap, _, cx| t.toggle(Toggle::Minimap, cx)))
             .on_action(cx.listener(|t, _: &ToggleFocus, _, cx| t.toggle(Toggle::Focus, cx)))
-            .on_action(cx.listener(|t, _: &Park, _, cx| t.toggle(Toggle::Park(None), cx)))
+            .on_action(cx.listener(|t, _: &Park, w, cx| t.fold(None, w, cx)))
             .on_action(cx.listener(|t, _: &OpenModelPicker, w, cx| t.open_menu(Menu::Model, w, cx)))
             .on_action(cx.listener(|t, _: &OpenAttachMenu, w, cx| t.open_menu(Menu::Attach, w, cx)))
             .on_action(
@@ -979,6 +1006,7 @@ impl Render for Workbench {
             .children(menu)
             .children(adding.then(|| self.add_project_overlay(win_h)))
             .children(help.then(|| self.help_overlay(cx)))
+            .children(self.shell_ask_overlay(win_h, cx))
             .children(splash)
             .children(fade)
             .children(hold_cursor)

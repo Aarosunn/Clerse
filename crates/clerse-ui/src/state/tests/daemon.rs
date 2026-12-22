@@ -137,6 +137,59 @@ fn a_retried_first_message_is_followed_from_its_chat() {
 }
 
 #[test]
+fn why_the_daemon_did_not_start_shows_until_one_answers() {
+    let mut m = Model::new("/w");
+    let down = NoDaemon::Down("newer data".into());
+    m.on_unreachable(down.clone());
+    assert_eq!(m.status, "newer data");
+    assert!(m.status_is_error());
+    assert_eq!(m.menu_live(0).unreachable, Some(down));
+    m.on_connected();
+    assert!(!m.status_is_error());
+    assert_eq!(m.menu_live(0).unreachable, None);
+}
+
+/// "Restart now" is pressed once: it goes at once, and stays away while the try under way still
+/// finds the old daemon busy.
+#[test]
+fn restart_now_is_taken_by_the_next_try() {
+    let old = NoDaemon::Old {
+        work: clerse_protocol::Work {
+            turns: 1,
+            ..Default::default()
+        },
+        restarting: false,
+    };
+    let mut m = Model::new("/w");
+    m.on_unreachable(old.clone());
+    let offered = |m: &Model| m.menu_live(0).unreachable.unwrap().button();
+    assert_eq!(offered(&m), Some("Restart now"));
+    assert_eq!(m.perform(Action::RestartDaemon), vec![]);
+    assert!(m.restart_daemon);
+    assert_eq!(offered(&m), None);
+    m.on_unreachable(old);
+    assert_eq!(offered(&m), None);
+    m.on_connected();
+    assert!(!m.restart_daemon);
+}
+
+/// "Try again": the reason gives way to the start it asks for, then to the next reason.
+#[test]
+fn try_again_shows_the_start_it_asks_for() {
+    let mut m = Model::new("/w");
+    m.on_unreachable(NoDaemon::Down("no room".into()));
+    let shown = |m: &Model| m.menu_live(0).unreachable.unwrap();
+    assert_eq!(shown(&m).button(), Some("Try again"));
+    m.perform(Action::RestartDaemon);
+    assert!(m.restart_daemon);
+    assert_eq!(shown(&m), NoDaemon::Starting(None));
+    assert_eq!(shown(&m).button(), None);
+    m.restart_daemon = false; // the loop took it
+    m.on_unreachable(NoDaemon::Down("still no room".into()));
+    assert_eq!(shown(&m), NoDaemon::Down("still no room".into()));
+}
+
+#[test]
 fn send_when_disconnected_keeps_the_prompt() {
     let mut m = model();
     press(&mut m, &["enter"]);
@@ -352,17 +405,16 @@ fn returning_to_a_workspace_restores_its_selection() {
 }
 
 /// W verify4 new 2: a turn started over the socket (not from this UI) is followed and its
-/// status says it streams, not the last turn's "turn done".
+/// status forgets what was said before it.
 #[test]
-fn a_turn_started_elsewhere_follows_and_says_streaming() {
+fn a_turn_started_elsewhere_is_followed_and_ends_the_last_words() {
     let mut m = model();
-    m.status = "turn done · $0.0000".into();
+    m.status = "message copied".into();
     let mut reply = node(5, Some(4), Role::Assistant);
     reply.status = NodeStatus::Streaming;
     m.apply(Event::NodeCreated { node: reply });
     assert_eq!(m.selected, Some(5));
-    assert_eq!(m.status, "streaming…");
-    assert_eq!(m.status_scope(), Some(5));
+    assert_eq!(m.status, "", "the chat shows that it runs");
 }
 
 /// F verify4 t2 (safety): a new chat made while a request waits gets the keys, so typed text
@@ -417,14 +469,14 @@ fn a_request_selects_its_thread_unless_typing() {
 }
 
 #[test]
-fn a_new_branch_and_a_new_chat_say_what_they_are() {
+fn a_new_branch_and_a_new_chat_are_selected_without_a_word() {
     let mut m = model();
     let calls = press(&mut m, &["b"]);
     let mut draft = heads_branch(node(9, Some(4), Role::User));
     draft.status = NodeStatus::Draft;
     // Nothing about it is stored by this client: the node says that it heads a branch.
     assert_eq!(m.on_response(&calls[0], Ok(json!(draft))), []);
-    assert!(m.status.starts_with("new branch #9"), "{}", m.status);
+    assert_eq!((m.selected, m.status.as_str()), (Some(9), ""));
     let made = Call::BranchCreate {
         project_id: 1,
         parent_id: None,
@@ -432,12 +484,12 @@ fn a_new_branch_and_a_new_chat_say_what_they_are() {
         options: Default::default(),
     };
     m.on_response(&made, Ok(json!(node(20, None, Role::User))));
-    assert!(m.status.starts_with("new chat #20"), "{}", m.status);
+    assert_eq!((m.selected, m.status.as_str()), (Some(20), ""));
     // Made at the chat's first message, a branch has nothing above it either.
     let mut beside = heads_branch(node(21, None, Role::User));
     beside.content.branch_of = Some(1);
     m.on_response(&made, Ok(json!(beside)));
-    assert!(m.status.starts_with("new branch #21"), "{}", m.status);
+    assert_eq!((m.selected, m.status.as_str()), (Some(21), ""));
 }
 
 #[test]
@@ -603,7 +655,7 @@ fn status_error_flag_and_turn_outcomes() {
         message: "cancelled".into(),
         reason: Some(EndReason::Cancelled),
     });
-    assert_eq!(m.status, "turn cancelled");
+    assert_eq!(m.status, "", "the reply says it");
     assert!(!m.status_is_error());
 }
 

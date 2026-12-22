@@ -589,3 +589,23 @@ fn a_counter_dropped_in_the_section_opens_its_branch_there_in_one_undo_step(
     docked(&wb, cx, true);
     assert_eq!(pill_at(&wb, cx, ask), Some("2/2".into()));
 }
+
+/// A new branch in the hand is what lands: the low tab "Branch" in colour, the text box at the
+/// foot with the message in it.
+#[gpui::test]
+fn a_new_branch_in_the_hand_looks_as_it_lands(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    let what = crate::canvas::carrying::Pulled {
+        win: 1,
+        item: item_of(&wb, cx, 3),
+        what: crate::canvas::carrying::Pull::Branch {
+            message: 3,
+            text: "Try a table ".into(),
+            options: Default::default(),
+        },
+    };
+    let mini = wb.read_with(cx, |t, _| t.pulled_window(&what, (400., 300.)).unwrap());
+    assert!(mini.tile && mini.selected && !mini.named);
+    assert_eq!(mini.draft, Some("Try a table".into()));
+    assert!(mini.branch_from.is_some(), "the arrow of a branch");
+}

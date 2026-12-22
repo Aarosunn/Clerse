@@ -26,6 +26,32 @@ fn the_sidebar_gives_way_as_the_window_narrows(cx: &mut TestAppContext) {
     }
 }
 
+/// A reason longer than a line wraps, in the empty list and above a full one, and its button is
+/// in the window; one line would be cut off at both ends.
+#[gpui::test]
+fn a_long_reason_wraps(cx: &mut TestAppContext) {
+    let height = |cx: &mut TestAppContext, fixture, sel, why: &str| {
+        let mut scene = menu_fixtures::load(fixture).unwrap();
+        let h = &mut scene.screen.as_mut().unwrap().main;
+        h.empty.as_mut().or(h.notice.as_mut()).unwrap().sub = Some(why.into());
+        let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+        cx.simulate_resize(size(px(1000.), px(640.)));
+        cx.run_until_parked();
+        let card = cx.debug_bounds("menu-main-card").unwrap();
+        let button = cx.debug_bounds("hub-restart").unwrap();
+        assert!(card.contains(&button.origin) && card.contains(&button.bottom_right()));
+        cx.debug_bounds(sel).unwrap().size.height
+    };
+    for (fixture, sel) in [
+        ("hub-list-no-daemon", "ws-empty"),
+        ("hub-list-no-daemon-rows", "hub-notice"),
+    ] {
+        let short = height(cx, fixture, sel, "short");
+        let long = height(cx, fixture, sel, &"a long reason ".repeat(25));
+        assert!(long > short + px(20.), "{fixture}: {short:?} {long:?}");
+    }
+}
+
 /// The keyboard's focus on New: its ring ends 4 px outside the button (`.cm-new.kfoc`).
 #[gpui::test]
 fn new_has_a_ring_while_the_keyboard_is_on_it(cx: &mut TestAppContext) {
@@ -511,7 +537,8 @@ fn a_row_dragged_onto_a_collection_icon_lights_it_and_drops_there(cx: &mut TestA
     collections(&wb, cx, &["Inbox", "Work"]);
     cx.simulate_keystrokes("[");
     // The collapse's slide wrapper leaves the tree when it ends: let it, as the bulge test does.
-    std::thread::sleep(std::time::Duration::from_millis(450));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(450));
     let view = wb.read_with(cx, |t, _| t.menu_view.clone().unwrap());
     drag(cx, "ws-row-0", "menu-icon-nav-0", false);
     cx.run_until_parked();
@@ -636,8 +663,9 @@ fn bracket_and_the_chevron_collapse_the_sidebar_and_the_choice_is_saved(cx: &mut
     assert_eq!(width(cx), px(fit::SIDEBAR_ICONS_W));
     assert!(saved());
     // The chevron sits past the icon column and expands it again. (The brand block slides
-    // with the sidebar: let it land first, animations run on the real clock.)
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    // with the sidebar: let it land first.)
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     let at = center(cx, "menu-sidebar-toggle");
@@ -653,7 +681,6 @@ fn hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it(cx: &mut TestA
     cx.simulate_keystrokes("[");
     // Let the slide end first: its wrapper leaving the tree resets the bulge's hover state,
     // which made this test flaky.
-    std::thread::sleep(std::time::Duration::from_millis(450));
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(450));
     cx.run_until_parked();
@@ -720,7 +747,6 @@ fn the_label_that_opened_waiting_is_gone_when_it_closes(cx: &mut TestAppContext)
 fn no_bulge_shows_over_the_keys_sheet(cx: &mut TestAppContext) {
     let (_wb, cx) = open_menu(cx);
     cx.simulate_keystrokes("[");
-    std::thread::sleep(std::time::Duration::from_millis(450));
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(450));
     cx.run_until_parked();
@@ -733,7 +759,8 @@ fn no_bulge_shows_over_the_keys_sheet(cx: &mut TestAppContext) {
 fn a_finished_slide_does_not_replay_and_a_stale_hot_row_is_dropped(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
     cx.simulate_keystrokes("[");
-    std::thread::sleep(std::time::Duration::from_millis(450));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(450));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     // Any later redraw (reopen, a resize that un-draws the animated element) draws the settled
@@ -776,7 +803,8 @@ fn a_click_on_the_bulge_does_not_also_click_the_table_row_under_it(cx: &mut Test
     cx.simulate_keystrokes("[");
     // Let the collapse slide end first (its wrapper leaves the tree when it does, which
     // would swallow a click that straddles it).
-    std::thread::sleep(std::time::Duration::from_millis(450));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(450));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     // Every Click the menu emits, to check the bulge's click is the only one.
@@ -815,12 +843,13 @@ fn a_click_on_the_bulge_does_not_also_click_the_table_row_under_it(cx: &mut Test
     }
 }
 
-/// Let a motion of `ms` finish (motion runs on the wall clock) and draw its end.
+/// Let a motion of `ms` finish and draw its end.
 fn settle(cx: &mut gpui::VisualTestContext, ms: u64) {
     // A frame first: a transition starts when its new state is first drawn.
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    std::thread::sleep(std::time::Duration::from_millis(ms + 40));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(ms + 40));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
 }
@@ -912,7 +941,8 @@ fn the_name_field_slides_back_up_when_it_closes(cx: &mut TestAppContext) {
         (c.0.clone(), c.2.is_some())
     });
     assert_eq!((typed.as_str(), drawn), ("x", true));
-    std::thread::sleep(std::time::Duration::from_millis(450));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(450));
     assert_eq!(view.read_with(cx, |v, _| v.closing()), None, "slid away");
 }
 
@@ -1398,9 +1428,10 @@ fn the_open_row_is_as_tall_as_its_parts_capped_until_e(cx: &mut TestAppContext) 
     // The script is capped at seven rows with its footer; e opens all twelve.
     // Wait out the 380 ms open-in-place animation before checking the settled height.
     cx.simulate_keystrokes("j");
-    std::thread::sleep(std::time::Duration::from_millis(
-        clerse_theme::motion::WAIT_OPEN.ms + 60,
-    ));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(
+            clerse_theme::motion::WAIT_OPEN.ms + 60,
+        ));
     cx.update(|w, _| w.refresh());
     let (o, w) = open_row(&wb, cx);
     assert!(waiting::long(&o.code, waiting::code_w(w)));
@@ -1426,9 +1457,10 @@ fn the_open_row_is_as_tall_as_its_parts_capped_until_e(cx: &mut TestAppContext) 
 fn the_capped_codes_fade_ends_where_show_all_begins(cx: &mut TestAppContext) {
     let (_, cx) = open_waiting(cx);
     cx.simulate_keystrokes("j");
-    std::thread::sleep(std::time::Duration::from_millis(
-        clerse_theme::motion::WAIT_OPEN.ms + 60,
-    ));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(
+            clerse_theme::motion::WAIT_OPEN.ms + 60,
+        ));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     let fade = cx.debug_bounds("wait-fade").expect("fade");

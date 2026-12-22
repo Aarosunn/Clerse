@@ -53,11 +53,11 @@ fn xywh(r: Rect) -> [f32; 4] {
     [r.x, r.y, r.w, r.h]
 }
 /// Every tile and its width, the chat first.
-fn widths(s: &SectionLayout, o: &Open) -> Vec<(SectionTile, f32)> {
-    solve(s, o).all().map(|(t, r)| (t, r.w)).collect()
+fn widths(s: &SectionLayout) -> Vec<(SectionTile, f32)> {
+    solve(s).all().map(|(t, r)| (t, r.w)).collect()
 }
-fn rects(s: &SectionLayout, o: &Open) -> (Rect, Vec<(SectionTile, Rect)>) {
-    let r = solve(s, o);
+fn rects(s: &SectionLayout) -> (Rect, Vec<(SectionTile, Rect)>) {
+    let r = solve(s);
     (r.frame, r.all().collect())
 }
 
@@ -148,10 +148,10 @@ fn the_section_is_laid_out_as_on_the_page() {
                     s.windows[v as usize / 10 - 1].cards.push(v);
                     o.views.push(v);
                 }
-                "edge" => s = drag_edges(&s, &o, by()),
+                "edge" => s = drag_edges(&s, by()),
                 "gutter" => {
-                    let g = solve(&s, &o).gutters[step["gutter"].as_u64().unwrap() as usize];
-                    s = drag_gutter(&s, &o, g.which, by());
+                    let g = solve(&s).gutters[step["gutter"].as_u64().unwrap() as usize];
+                    s = drag_gutter(&s, g.which, by());
                 }
                 "place" => {
                     let target = Target::Beside(tile("on"), side_named(&step["side"]));
@@ -165,7 +165,7 @@ fn the_section_is_laid_out_as_on_the_page() {
                 _ => {}
             }
             s = settle(&s, &home, &o);
-            let r = solve(&s, &o);
+            let r = solve(&s);
             let same = |r: Rect, v: &Value| (0..4).all(|i| (xywh(r)[i] - px(&v[i])).abs() < 0.01);
             let size = &step["size"];
             assert_eq!([r.frame.w, r.frame.h], [px(&size[0]), px(&size[1])], "{at}");
@@ -189,7 +189,7 @@ fn the_section_is_laid_out_as_on_the_page() {
 #[test]
 fn a_chat_alone_fills_its_section() {
     let o = open(&[], &[]);
-    let r = solve(&settled(&o), &o);
+    let r = solve(&settled(&o));
     assert_eq!(xywh(r.frame), [368., 112., 888., 926.]);
     assert_eq!(xywh(r.chat), [382., 124., 860., 900.]);
     assert!(r.tiles.is_empty() && r.gutters.is_empty());
@@ -206,7 +206,7 @@ fn opening_a_tile_widens_only_a_section_without_room() {
     // The tiles right of the chat give first, to their minimums, then the chat.
     assert_eq!(s.w, one.w);
     assert_eq!(
-        widths(&s, &o),
+        widths(&s),
         [(CHAT, 572.), (B2, 390.), (B3, 390.), (W1, 340.)]
     );
     // Without room even for the minimums it grows by what they lack.
@@ -216,7 +216,7 @@ fn opening_a_tile_widens_only_a_section_without_room() {
         settle(&small, &home(), &o).w,
         3. * 390. + 340. + 3. * 14. + 28.
     );
-    let gutters = solve(&s, &o).gutters;
+    let gutters = solve(&s).gutters;
     assert_eq!(gutters.len(), 3);
     assert!((gutters.iter()).all(|g| (g.rect.y, g.rect.w, g.rect.h) == (150., 14., 874.)));
     let mut wide = one;
@@ -230,7 +230,7 @@ fn a_chat_that_starts_with_views_is_narrower() {
     let home = Home::new((860., 900.), true);
     let o = open(&[], &[7]);
     let s = settle(&home.layout(ROOT, (0., 0.)), &home, &o);
-    assert_eq!(widths(&s, &o), [(CHAT, 777.), (W1, 703.)]);
+    assert_eq!(widths(&s), [(CHAT, 777.), (W1, 703.)]);
     // A small chat with Views still gets 300 px of height.
     assert_eq!(Home::new((390., 250.), true).h, 300. + HEAD + PAD);
 }
@@ -243,10 +243,10 @@ fn a_tile_under_the_chat_comes_back_under_it() {
     s.col = split(SplitDir::Column, 0.4, leaf(CHAT), leaf(B2));
     s.tree = None;
     s = settle(&s, &home(), &o);
-    let before = rects(&s, &o);
+    let before = rects(&s);
     let gone = settle(&s, &home(), &open(&[], &[]));
     assert_eq!(gone.col, leaf(CHAT));
-    assert_eq!(rects(&settle(&gone, &home(), &o), &o), before);
+    assert_eq!(rects(&settle(&gone, &home(), &o)), before);
 }
 
 /// When its neighbours are gone too, a tile joins the row instead.
@@ -271,11 +271,11 @@ fn tiles_that_leave_the_chat_alone_come_back_as_they_stood() {
         &[],
     )
     .expect("under branch 2");
-    let was = rects(&s, &o);
+    let was = rects(&s);
     let gone = settle(&s, &home(), &open(&[], &[]));
     assert_eq!(gone.tree, None);
     let back = settle(&gone, &home(), &o);
-    assert_eq!(rects(&back, &o), was);
+    assert_eq!(rects(&back), was);
 }
 
 /// Branch 2 comes back left of branch 3 although the Views window that stood there too was dragged
@@ -325,24 +325,14 @@ fn a_tile_that_shows_has_no_place_to_come_back_to() {
 fn the_default_layout_undoes_every_arrangement() {
     let o = open(&[2, 3], &[7]);
     let fresh = settled(&o);
-    let mut s = drag_gutter(&fresh, &o, GutterId::Tree(1), (200., 0.));
-    s = drag_edges(&s, &o, (900., -200.));
+    let mut s = drag_gutter(&fresh, GutterId::Tree(1), (200., 0.));
+    s = drag_edges(&s, (900., -200.));
     s = settle(&s, &home(), &o);
-    assert_ne!(rects(&s, &o), rects(&fresh, &o));
+    assert_ne!(rects(&s), rects(&fresh));
     assert_eq!(
-        rects(&settle(&home().reset(&s), &home(), &o), &o),
-        rects(&fresh, &o)
+        rects(&settle(&home().reset(&s), &home(), &o)),
+        rects(&fresh)
     );
-}
-
-/// The subagent strip pushes the tiles down inside the same box.
-#[test]
-fn the_subagent_strip_stands_above_the_tiles() {
-    let mut o = open(&[2], &[]);
-    o.strip_h = 30.;
-    let r = solve(&settled(&o), &o);
-    assert_eq!((r.chat.y, r.chat.h), (154., 870.));
-    assert_eq!((r.tiles[0].1.y, r.frame.h), (154., 926.));
 }
 
 /// An agents window stands right of the branch that started its agents; the chat's own stands
@@ -352,7 +342,7 @@ fn an_agents_window_stands_beside_what_started_it() {
     let mut o = open(&[2, 3], &[]);
     let (of_b2, of_chat) = (SectionTile::Agents(2), SectionTile::Shells(ROOT));
     o.agents = vec![of_b2, of_chat, SectionTile::Agents(9)];
-    let order: Vec<_> = solve(&settled(&o), &o).tiles.iter().map(|t| t.0).collect();
+    let order: Vec<_> = solve(&settled(&o)).tiles.iter().map(|t| t.0).collect();
     assert_eq!(order, [of_chat, B2, of_b2, B3]);
 }
 
@@ -363,27 +353,27 @@ fn a_parked_branch_takes_its_agents_window() {
     let mut all = open(&[2, 3], &[]);
     all.agents = vec![agents];
     let s = settled(&all);
-    let was = rects(&s, &all);
+    let was = rects(&s);
     let mut parked = open(&[3], &[]);
     parked.agents = vec![agents];
     let away = settle(&s, &home(), &parked);
-    let left: Vec<_> = solve(&away, &parked).tiles.iter().map(|t| t.0).collect();
+    let left: Vec<_> = solve(&away).tiles.iter().map(|t| t.0).collect();
     assert_eq!(left, [B3]);
-    assert_eq!(rects(&settle(&away, &home(), &all), &all), was);
+    assert_eq!(rects(&settle(&away, &home(), &all)), was);
 }
 
 /// Closing an agents window gives every other tile the width it had.
 #[test]
 fn closing_gives_the_exact_widths_back() {
     let two = open(&[2, 3], &[]);
-    let s = drag_gutter(&settled(&two), &two, GutterId::Tree(1), (120., 0.));
+    let s = drag_gutter(&settled(&two), GutterId::Tree(1), (120., 0.));
     let s = settle(&s, &home(), &two);
-    let was = widths(&s, &two);
+    let was = widths(&s);
     let mut o = two.clone();
     o.agents = vec![SectionTile::Agents(2)];
     let with = settle(&s, &home(), &o);
-    assert_eq!(widths(&with, &o).len(), 4);
-    assert_eq!(widths(&settle(&with, &home(), &two), &two), was);
+    assert_eq!(widths(&with).len(), 4);
+    assert_eq!(widths(&settle(&with, &home(), &two)), was);
 }
 
 /// A window that was closed comes back at its first place, a minimised one where it stood.
@@ -397,7 +387,7 @@ fn x_forgets_the_place_a_fold_keeps_it() {
     moved.tree = Some(shape);
     let order = |s: &SectionLayout| -> Vec<_> {
         let back = settle(s, &home(), &o);
-        solve(&back, &o).tiles.iter().map(|t| t.0).collect()
+        solve(&back).tiles.iter().map(|t| t.0).collect()
     };
     let mut gone = settle(&moved, &home(), &two);
     assert_eq!(order(&gone), [agents, B2, B3]);
@@ -421,14 +411,14 @@ fn a_layout_with_unknown_ids_still_loads() {
         shown: 6,
     }];
     let s = settle(&s, &home(), &o);
-    let tiles: Vec<_> = solve(&s, &o).tiles.iter().map(|t| t.0).collect();
+    let tiles: Vec<_> = solve(&s).tiles.iter().map(|t| t.0).collect();
     assert_eq!(tiles.len(), 2, "{tiles:?}");
     assert!(tiles.contains(&B2) && s.stacks.is_empty());
     let mut bad = first();
     bad.col = column(leaf(B2), leaf(CHAT));
     let s = settle(&bad, &home(), &o);
     assert_eq!(s.col, leaf(CHAT));
-    assert_eq!(solve(&s, &o).tiles.len(), 2);
+    assert_eq!(solve(&s).tiles.len(), 2);
 }
 
 // ---------------------------------------------------------------- whatever happens
@@ -477,7 +467,7 @@ fn take(d: &Drawn, step: &Step) -> Drawn {
         };
         match landing::drop_at(d, held, point(at)) {
             Some((s, rect)) => {
-                let now = solve(&settle(&s, &d.home, &d.open), &d.open);
+                let now = solve(&settle(&s, &d.home, &d.open));
                 let landed = match held {
                     Dragged::Tile(t) => now.tile(t),
                     Dragged::Tab(w) => now.tile(SectionTile::Views(w)),
@@ -500,13 +490,13 @@ fn take(d: &Drawn, step: &Step) -> Drawn {
         Step::Window if s.windows.len() < 4 => drop(views_window::add(&mut s, &o)),
         Step::Window => {}
         Step::Gutter(i, by) => {
-            if let Some(g) = solve(&s, &o).gutters.get(i) {
-                s = drag_gutter(&s, &o, g.which, by);
+            if let Some(g) = solve(&s).gutters.get(i) {
+                s = drag_gutter(&s, g.which, by);
             }
         }
-        Step::Edges(by) => s = drag_edges(&s, &o, by),
+        Step::Edges(by) => s = drag_edges(&s, by),
         Step::Drop(i, at) => {
-            let held = solve(&s, &o).tiles.get(i).map(|t| Dragged::Tile(t.0));
+            let held = solve(&s).tiles.get(i).map(|t| Dragged::Tile(t.0));
             s = dropped(held, at);
         }
         Step::DropTab(i, at) => {
@@ -523,7 +513,7 @@ fn take(d: &Drawn, step: &Step) -> Drawn {
 fn is_a_tiling(d: &Drawn) {
     let (s, o) = (&d.layout, &d.open);
     assert_eq!(&settle(s, &d.home, o), s, "settling twice changes nothing");
-    let r = solve(s, o);
+    let r = solve(s);
     let tiles: Vec<_> = r.all().collect();
     let mut want = o.tiles(s);
     want.push(CHAT);
@@ -580,8 +570,8 @@ proptest! {
         which in 0..8usize,
     ) {
         let d = steps.iter().fold(with(&open(&[], &[])), |d, s| take(&d, s));
-        let before = rects(&d.layout, &d.open);
-        let tiles = solve(&d.layout, &d.open).tiles;
+        let before = rects(&d.layout);
+        let tiles = solve(&d.layout).tiles;
         if tiles.is_empty() {
             return Ok(());
         }
@@ -601,7 +591,7 @@ proptest! {
             }
             _ => return Ok(()),
         };
-        prop_assert_eq!(rects(&back.layout, &back.open), before);
+        prop_assert_eq!(rects(&back.layout), before);
     }
 
     /// A drag that ends where it began changes nothing; dragged on and let go, and dragged back by
@@ -614,17 +604,17 @@ proptest! {
     ) {
         let d = steps.iter().fold(with(&open(&[], &[])), |d, s| take(&d, s));
         let o = &d.open;
-        let gutters = solve(&d.layout, o).gutters;
+        let gutters = solve(&d.layout).gutters;
         if gutters.is_empty() {
             return Ok(());
         }
         let i = which % gutters.len();
         let g = gutters[i];
-        prop_assert_eq!(&drag_gutter(&d.layout, o, g.which, (0., 0.)), &d.layout);
-        prop_assert_eq!(&drag_edges(&d.layout, o, (0., 0.)), &d.layout);
+        prop_assert_eq!(&drag_gutter(&d.layout, g.which, (0., 0.)), &d.layout);
+        prop_assert_eq!(&drag_edges(&d.layout, (0., 0.)), &d.layout);
         let by = (f64::from(by.0), f64::from(by.1));
-        let there = drawn(&drag_gutter(&d.layout, o, g.which, by), o);
-        let now = solve(&there.layout, o).gutters;
+        let there = drawn(&drag_gutter(&d.layout, g.which, by), o);
+        let now = solve(&there.layout).gutters;
         let went = (f64::from(now[i].rect.x - g.rect.x), f64::from(now[i].rect.y - g.rect.y));
         let others = |all: &[Gutter]| {
             let mut all = all.to_vec();
@@ -632,8 +622,8 @@ proptest! {
             all.iter().filter(|o| o.dir == g.dir).map(|o| (o.rect.x, o.rect.y)).collect::<Vec<_>>()
         };
         if others(&gutters) == others(&now) {
-            let back = drawn(&drag_gutter(&there.layout, o, g.which, (-went.0, -went.1)), o);
-            prop_assert_eq!(rects(&back.layout, o), rects(&d.layout, o));
+            let back = drawn(&drag_gutter(&there.layout, g.which, (-went.0, -went.1)), o);
+            prop_assert_eq!(rects(&back.layout), rects(&d.layout));
         }
     }
 
@@ -643,7 +633,7 @@ proptest! {
         let d = steps.iter().fold(with(&open(&[], &[])), |d, s| take(&d, s));
         let text = serde_json::to_string(&d.layout).unwrap();
         let loaded = drawn(&serde_json::from_str(&text).unwrap(), &d.open);
-        prop_assert_eq!(rects(&loaded.layout, &d.open), rects(&d.layout, &d.open));
+        prop_assert_eq!(rects(&loaded.layout), rects(&d.layout));
         prop_assert_eq!(&loaded.layout.widths, &d.layout.widths);
     }
 }
@@ -664,13 +654,18 @@ fn a_chat_made_or_closed_is_shown_at_the_held_zoom_but_opening_a_canvas_is_not()
     let one = [a.clone()];
     let none = BTreeSet::new();
     // Made or reopened.
-    assert_eq!(chats_changed(&one, &both, &b, &none), Some(b.frame()));
-    // Closed: the chat now selected is shown.
-    assert_eq!(chats_changed(&both, &one, &a, &none), Some(a.frame()));
-    assert_eq!(chats_changed(&both, &both, &a, &none), None);
+    assert_eq!(chats_changed(&one, &both, &b, &none, None), Some(b.frame()));
+    // The selected one closed: the chat now selected is shown. Another one: nothing moves.
+    let left = |root| chats_changed(&both, &one, &a, &none, root);
+    assert_eq!(left(Some(10)), Some(a.frame()));
+    assert_eq!(left(None), None);
+    assert_eq!(chats_changed(&both, &both, &a, &none, None), None);
     // The canvas being opened, or the empty project's first chat.
-    assert_eq!(chats_changed(&[], &one, &a, &none), None);
-    assert_eq!(chats_changed(&[drawn(NO_CHAT)], &one, &a, &none), None);
+    assert_eq!(chats_changed(&[], &one, &a, &none, None), None);
+    assert_eq!(
+        chats_changed(&[drawn(NO_CHAT)], &one, &a, &none, None),
+        None
+    );
 }
 
 #[test]
@@ -686,12 +681,18 @@ fn the_only_chat_reopened_from_the_new_chat_window_is_shown() {
     let closed = BTreeSet::from([ROOT]);
     // The only chat was closed (the "New chat" window was drawn) and came back.
     assert_eq!(
-        chats_changed(&[drawn(NO_CHAT)], std::slice::from_ref(&a), &a, &closed),
+        chats_changed(
+            &[drawn(NO_CHAT)],
+            std::slice::from_ref(&a),
+            &a,
+            &closed,
+            None
+        ),
         Some(a.frame())
     );
     // The canvas being opened with that chat closed before: its saved camera stays.
     assert_eq!(
-        chats_changed(&[], std::slice::from_ref(&a), &a, &closed),
+        chats_changed(&[], std::slice::from_ref(&a), &a, &closed, None),
         None
     );
 }
@@ -709,4 +710,35 @@ fn a_new_chat_is_placed_120_under_the_lowest_one_at_the_left_edge() {
     let got = below(&new, &others).unwrap();
     assert_eq!((got.x, got.y), (300., 1020.));
     assert_eq!(below(&new, std::slice::from_ref(&new)), None);
+}
+
+/// A card is in one section (`canvas.set` refuses it in two): the one stored last has it, and an
+/// older step done again leaves it in one.
+#[test]
+fn a_stored_section_takes_its_cards_out_of_the_others() {
+    let with = |root, cards: &[i64], x| SectionLayout {
+        windows: vec![clerse_protocol::ViewsWindow {
+            id: 1,
+            cards: cards.to_vec(),
+            ..Default::default()
+        }],
+        ..home().layout(root, (x, 0.))
+    };
+    let cards = |l: &CanvasLayout| -> Vec<Vec<i64>> {
+        let of = |s: &SectionLayout| s.windows.iter().flat_map(|w| w.cards.clone()).collect();
+        l.sections.iter().map(of).collect()
+    };
+    let one = store(&CanvasLayout::default(), &[with(1, &[], 0.)]);
+    let two = store(&one, &[with(2, &[7, 8], 2000.)]);
+    let step = crate::undo::Placements::between(1, &one, &two);
+    let over = store(&two, &[with(1, &[7], 0.)]);
+    assert_eq!(cards(&over), [vec![7], vec![8]]);
+    assert_eq!(cards(&step.applied(&over, false)), [vec![], vec![7, 8]]);
+
+    let mut old = CanvasLayout {
+        sections: vec![with(1, &[7], 0.), with(2, &[7, 8], 2000.)],
+        ..Default::default()
+    };
+    old.one_place(&[]);
+    assert_eq!(cards(&old), [vec![7], vec![8]]);
 }

@@ -46,7 +46,7 @@ fn project(id: ProjectId, name: &str) -> Project {
 
 /// Model with project 1 open and the tree 1 → 2 → {3, 4}, given
 /// in scrambled order like a daemon replay might.
-fn model() -> Model {
+pub(crate) fn model() -> Model {
     let mut m = Model::new("/home/me");
     m.on_connected();
     let calls = m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));

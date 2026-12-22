@@ -66,6 +66,7 @@ fn no_message(no: &No) -> &str {
         No::Because(words) => words,
         No::PutOff => "The user put this off: go on without it for now",
         No::TimedOut => "Timed out waiting for approval in Clerse",
+        No::TooMany => "Too many requests of this chat already wait for the user in Clerse",
     }
 }
 
@@ -97,6 +98,15 @@ pub(crate) fn interrupt_line(n: u64) -> Line {
     Line::new(
         &json!({"type": "control_request", "request_id": format!("clerse-stop-{n}"),
         "request": {"subtype": "interrupt"}}),
+    )
+}
+
+/// Ends the background task `task` (recorded 2026-12-22): its end is told like any other, as
+/// `stopped`, and the CLI starts no turn for it.
+pub(crate) fn stop_task_line(task: &str) -> Line {
+    Line::new(
+        &json!({"type": "control_request", "request_id": format!("clerse-stop-{task}"),
+        "request": {"subtype": "stop_task", "task_id": task}}),
     )
 }
 

@@ -65,20 +65,14 @@ fn main() {
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-btw"));
     // `--fixture canvas-expanded`: the canvas with its chat in full screen.
     let expanded = args.iter().position(|a| a == "--fixture").is_some_and(|i| {
-        args.get(i + 1).is_some_and(|n| {
-            n == "canvas-expanded" || n == "canvas-agents-full" || n == "canvas-look-full"
-        })
+        args.get(i + 1)
+            .is_some_and(|n| n == "canvas-expanded" || n == "canvas-look-full")
     });
     // `--fixture canvas-look-full`: its finished turns' times and its edited reply.
     let look = args
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-look-full"));
-    // `--fixture canvas-agents`: the subagent panel open, the camera glided to show it.
-    let agents = args.iter().position(|a| a == "--fixture").is_some_and(|i| {
-        args.get(i + 1)
-            .is_some_and(|n| n == "canvas-agents" || n == "canvas-agents-full")
-    });
     // `--fixture canvas-slash`: `/` typed in the composer, its list open.
     let slash = args
         .iter()
@@ -99,6 +93,16 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-chips"));
+    // `--fixture picker-accounts`: the model picker open on the second account.
+    let picker = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "picker-accounts"));
+    // `--fixture sent-files`: the pictures of a sent message.
+    let sent_files = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "sent-files"));
     // `--fixture canvas-plus`: the composer's `+` menu open.
     let plus = args
         .iter()
@@ -119,11 +123,12 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-note"));
-    // `--fixture canvas-agent-tabs`, `-full`: a live model without a daemon, its agents open.
+    // `--fixture canvas-agent-tabs`, `-full`, `canvas-agents-any-model`, `canvas-shell-tabs`,
+    // `-ask`: a live model without a daemon, its agents or shells open.
     let sides = (args.iter().position(|a| a == "--fixture"))
         .and_then(|i| args.get(i + 1))
-        .filter(|n| n.starts_with("canvas-agent-tabs"))
-        .map(|n| n.ends_with("-full"));
+        .filter(|n| n.starts_with("canvas-agent") || n.starts_with("canvas-shell-"))
+        .cloned();
     // `--fixture canvas-tiles-drag`, `canvas-tiles-views`: a tile in the hand.
     let carried = (args.iter().position(|a| a == "--fixture"))
         .and_then(|i| clerse_ui::fixtures::carried(args.get(i + 1)?));
@@ -212,9 +217,26 @@ fn main() {
                     clerse_ui::app::bind_keys(cx);
                     cx.open_window(options, |window, cx| {
                         cx.new(|cx| {
-                            let model = clerse_ui::fixtures::sides::model();
-                            let mut wb = clerse_ui::app::Workbench::with_model(model, window, cx);
-                            wb.show_sides(sides == Some(true), cx);
+                            use clerse_ui::{app::Workbench, fixtures};
+                            if sides
+                                .as_deref()
+                                .is_some_and(|n| n.starts_with("canvas-shell-"))
+                            {
+                                let rights = sides.as_deref() == Some("canvas-shell-rights");
+                                let model = match rights {
+                                    true => fixtures::shells::old_rights(),
+                                    false => fixtures::shells::model(),
+                                };
+                                let mut wb = Workbench::with_model(model, window, cx);
+                                wb.show_shells(sides.as_deref() == Some("canvas-shell-ask"), cx);
+                                return wb;
+                            }
+                            let model = match sides.as_deref() {
+                                Some("canvas-agents-any-model") => fixtures::sides::any_model(),
+                                _ => fixtures::sides::model(),
+                            };
+                            let mut wb = Workbench::with_model(model, window, cx);
+                            wb.show_sides(sides.is_some_and(|n| n.ends_with("-full")));
                             wb
                         })
                     })
@@ -253,20 +275,23 @@ fn main() {
                             if expanded {
                                 wb.show_expanded();
                             }
-                            if agents {
-                                wb.show_agents();
-                            }
                             if slash {
                                 wb.show_slash(window, cx);
                             }
                             if plus {
                                 wb.show_plus(window, cx);
                             }
+                            if picker {
+                                wb.show_picker(window, cx);
+                            }
                             if draft {
                                 wb.show_draft(window, cx);
                             }
                             if chips {
                                 wb.show_chips(cx);
+                            }
+                            if sent_files {
+                                wb.show_sent_files(cx);
                             }
                             if l3b {
                                 wb.show_l3b_states(window, cx);

@@ -101,6 +101,7 @@ pub(super) fn home() -> Home {
             groups,
         },
         empty: None,
+        notice: None,
     }
 }
 
@@ -166,7 +167,6 @@ pub(super) fn settings() -> Settings {
                 focused: false,
                 open: None,
             },
-            model: None,
             rules: rules
                 .iter()
                 .zip(1..)

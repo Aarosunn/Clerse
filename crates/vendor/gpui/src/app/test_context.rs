@@ -805,9 +805,17 @@ impl VisualTestContext {
         self.simulate_window_resize(self.window, size)
     }
 
-    /// What the platform does once per screen refresh: runs what waits for the next frame, and
-    /// draws if that changed something.
+    /// What the platform does once per screen refresh: a sixtieth of a second later it runs what
+    /// waits for the next frame, and draws if that changed something.
     pub fn next_frame(&mut self) {
+        self.background_executor
+            .advance_clock(Duration::from_micros(16_667));
+        self.frame_now();
+    }
+
+    /// [`Self::next_frame`] with no time gone by, so no timer ends and no animation moves on: for
+    /// tests that count what one frame costs.
+    pub fn frame_now(&mut self) {
         self.update(|window, cx| window.run_next_frame_callbacks(cx));
         self.background_executor.run_until_parked();
     }

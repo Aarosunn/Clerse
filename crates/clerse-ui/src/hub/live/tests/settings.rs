@@ -112,7 +112,6 @@ fn the_permissions_page_is_the_timeout_its_choice_the_model_and_the_rules() {
         ]
     );
     assert_eq!((w.selected, w.open), (0, None));
-    assert!(p.model.is_none());
     assert!(!format!("{p:?}").contains("claude_bin"));
     assert_eq!(
         rules_of(&p),
@@ -331,10 +330,14 @@ fn clicks_open_and_pick_the_choice_remove_a_rule_and_put_the_keys_on_the_page() 
 }
 
 #[test]
-fn the_permissions_page_has_no_model_row() {
-    let l = live(vec![]);
-    let st = on_page();
-    assert!(perms(&l, &st).model.is_none());
+fn m_on_the_permissions_page_does_nothing_and_leaves_it_the_keys() {
+    let l = with_rules();
+    let mut st = on_page();
+    let was = st.clone();
+    assert_eq!(key(&mut st, &l, "m"), None);
+    assert_eq!(st, was);
+    key(&mut st, &l, "j");
+    assert_eq!(st.row, 1);
 }
 
 #[test]
@@ -443,12 +446,12 @@ fn ctrl_h_leaves_the_page_even_with_the_choice_open() {
 fn ctrl_l_on_the_page_changes_nothing() {
     let l = live(vec![]);
     let mut st = on_page();
-    keys(&mut st, &l, &["j", "m"]);
-    assert_eq!((st.row, st.ui.open), (1, Some(0)));
+    keys(&mut st, &l, &["j", "enter"]);
+    assert_eq!((st.row, st.sheet.when), (1, Some(0)));
     // menu.js: ctrl l on the page does nothing; the row and the open list stay.
     key(&mut st, &l, "ctrl-l");
     assert_eq!(
-        (st.sheet.zone, st.row, st.ui.open),
+        (st.sheet.zone, st.row, st.sheet.when),
         (SheetZone::Page, 1, Some(0))
     );
 }
@@ -475,26 +478,25 @@ fn the_keys_sheet_takes_the_keys_from_a_field_open_under_it() {
     assert_eq!((st.layer, st.sheet.keys), (Layer::Settings, false));
 }
 
-/// Hfix: an open dropdown or timeout choice never keeps the keys behind a sheet that closed:
-/// the Hub reopening, or Waiting opening, drops them (with a half-typed model).
+/// Hfix: an open timeout choice never keeps the keys behind a sheet that closed: the Hub
+/// reopening, or Waiting opening, drops it.
 #[test]
-fn reopening_the_hub_or_opening_waiting_drops_the_open_controls() {
+fn reopening_the_hub_or_opening_waiting_drops_the_open_choice() {
     let l = with_rules();
     let open = || {
         let mut st = on_page();
-        keys(&mut st, &l, &["m"]);
-        assert!(st.ui.open.is_some());
-        st.sheet.when = Some(0);
+        keys(&mut st, &l, &["j", "enter"]);
+        assert!(st.sheet.when.is_some());
         st
     };
     let mut st = open();
     st.opened();
-    assert_eq!((st.ui.open, st.sheet.when), (None, None));
+    assert_eq!(st.sheet.when, None);
     assert_eq!(key(&mut st, &l, "?"), None);
     assert!(st.keys, "the list has the keys, not a dropdown");
     let mut st = open();
     open_waiting(&mut st, &l);
-    assert_eq!((st.ui.open, st.sheet.when), (None, None));
+    assert_eq!(st.sheet.when, None);
 }
 
 /// Hfix: Settings opens with nothing of the list's still taking the keys: its `?` sheet, a
@@ -571,9 +573,10 @@ fn the_daemon_page_shows_status_counts_and_the_real_paths() {
     l.socket = "/run/user/1000/clerse/clerse.sock".into();
     l.data_dir = "~/.local/share/clerse".into();
     let st = opened(Section::Daemon);
-    let Page::Daemon(rows) = sheet(&l, &st).page else {
+    let Page::Daemon(Daemon { rows, shells }) = sheet(&l, &st).page else {
         panic!()
     };
+    assert_eq!(shells, []);
     let at = |i: usize| (rows[i].0.as_str(), rows[i].1.as_str());
     assert_eq!(at(0), ("Status", "Running"));
     assert_eq!(at(1), ("Canvases and chats", "3 canvases, 3 chats"));
@@ -586,10 +589,49 @@ fn the_daemon_page_shows_status_counts_and_the_real_paths() {
         .daemon_detail;
     assert_eq!(card, rows[1].1);
     l.connected = false;
-    let Page::Daemon(rows) = sheet(&l, &st).page else {
+    let Page::Daemon(Daemon { rows, .. }) = sheet(&l, &st).page else {
         panic!()
     };
     assert_eq!(rows[0].1, "Stopped");
+}
+
+#[test]
+fn the_daemon_page_lists_every_running_shell_also_of_a_branch_that_is_gone() {
+    use crate::chat::shells::tests::shell;
+    use clerse_protocol::{Shell, ShellStatus};
+    let mut l = three();
+    let project = l.projects[0].clone();
+    let chat = l.nodes[&project.id][0].clone();
+    let of = |id, parent_node_id, chat_id| Shell {
+        project_id: project.id,
+        chat_id,
+        parent_node_id,
+        started_at: l.now_ms - 123_000,
+        ..shell(id, ShellStatus::Running)
+    };
+    l.shells = vec![
+        of(1, chat.id, chat.id),
+        of(2, 999, chat.id),
+        of(3, 999, 998),
+    ];
+    let mut st = opened(Section::Daemon);
+    let Page::Daemon(d) = sheet(&l, &st).page else {
+        panic!()
+    };
+    let places: Vec<_> = d.shells.iter().map(|s| s.place.as_str()).collect();
+    let title =
+        (chat.content.title.clone()).unwrap_or_else(|| crate::derive::title_of(&chat.content.text));
+    assert_eq!(places[0], format!("{} \u{b7} {title}", project.name));
+    assert!(places[1].ends_with("its branch was deleted"));
+    assert!(places[2].ends_with("its chat was deleted"));
+    assert_eq!(
+        (&*d.shells[1].command, &*d.shells[1].time),
+        ("npm run s2", "2m 3s")
+    );
+    assert_eq!(
+        click(&mut st, &l, Click::StopShell(2)),
+        Some(Action::Send(Call::ShellStop { shell_id: 2 }))
+    );
 }
 
 #[test]
@@ -614,13 +656,6 @@ fn fixture_scenes_are_untouched() {
         assert_eq!(sc.validate(), Ok(()), "{n}");
         assert_ne!(sc.backdrop, Backdrop::Live);
     }
-    let Some(Overlay::Settings(s)) = menu_fixtures::load("misc-7").unwrap().overlay else {
-        panic!()
-    };
-    let Page::Permissions(p) = s.page else {
-        panic!()
-    };
-    assert!(p.model.is_none());
 }
 
 fn usage_page(l: &Live, st: &MenuState) -> Vec<Usage> {

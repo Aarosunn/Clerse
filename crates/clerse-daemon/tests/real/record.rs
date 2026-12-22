@@ -101,6 +101,7 @@ pub fn chat_args(mode: &str, model: &str) -> Vec<String> {
         "stdio",
         "--thinking-display",
         "summarized",
+        "--forward-subagent-text",
         "--tools",
         TOOLS,
         "--permission-mode",

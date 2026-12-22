@@ -37,12 +37,17 @@ struct CosmicTextSystemState {
     swash_cache: SwashCache,
     font_system: FontSystem,
     scratch: ShapeBuffer,
+    /// Bytes of text shaped since the words cached by `font_system` were last trimmed.
+    shaped_since_trim: usize,
     /// Contains all already loaded fonts, including all faces. Indexed by `FontId`.
     loaded_fonts: Vec<LoadedFont>,
     /// Caches the `FontId`s associated with a specific family to avoid iterating the font database
     /// for every font face in a family.
     font_ids_by_family_cache: HashMap<FontKey, SmallVec<[FontId; 4]>>,
 }
+
+/// After this much shaped text, the words that were not in it nor in as much before it are dropped.
+const TRIM_WORDS_AFTER: usize = 64 * 1024;
 
 struct LoadedFont {
     font: Arc<CosmicTextFont>,
@@ -59,6 +64,7 @@ impl CosmicTextSystem {
             font_system,
             swash_cache: SwashCache::new(),
             scratch: ShapeBuffer::default(),
+            shaped_since_trim: 0,
             loaded_fonts: Vec::new(),
             font_ids_by_family_cache: HashMap::default(),
         }))
@@ -178,6 +184,11 @@ impl PlatformTextSystem for CosmicTextSystem {
         raster_bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
         self.0.write().rasterize_glyph(params, raster_bounds)
+    }
+
+    /// cosmic-text shapes in em and multiplies by the font size at the end.
+    fn scales_with_font_size(&self) -> bool {
+        true
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
@@ -390,6 +401,12 @@ impl CosmicTextSystemState {
                     .font_features(loaded_font.features.clone()),
             );
             offs += run.len;
+        }
+
+        self.shaped_since_trim += text.len();
+        if self.shaped_since_trim > TRIM_WORDS_AFTER {
+            self.shaped_since_trim = 0;
+            self.font_system.shape_run_cache.trim(1);
         }
 
         let line = ShapeLine::new(

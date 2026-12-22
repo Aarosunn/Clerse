@@ -25,6 +25,7 @@ use crate::App;
 use crate::data::store::{ReplacedSession, Store, now_ms};
 use crate::errors::{internal, not_found};
 use crate::execution::start::not_hidden;
+use crate::features::agents::refuse_agents_chat;
 use crate::features::mode;
 use clerse_protocol::{ChatCleared, Driver, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError};
 use std::collections::HashSet;
@@ -410,6 +411,7 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no node {node_id}")))?;
     not_hidden(app, node_id)?;
+    refuse_agents_chat(&node)?;
     let project = app
         .store
         .get_project(node.project_id)

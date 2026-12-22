@@ -41,6 +41,9 @@ pub struct LimitWindow {
 }
 
 pub(super) const DEFAULT_LIMIT: &str = "codex";
+/// How much is kept of what a command writes while its turn runs: what is shown of a shell that is
+/// over.
+const MAX_KEPT: usize = 64 * 1024;
 
 pub fn limit_windows(limits: &RateLimits) -> impl Iterator<Item = LimitWindow> + '_ {
     [&limits.primary, &limits.secondary]
@@ -89,7 +92,7 @@ impl Translator {
         match message {
             Message::Ask(ask, request) => thread.ask(ask, request, out),
             Message::AskGone(ask) => thread.ask_gone(ask, out),
-            Message::StillRunning(ids) => out.push_back(Event::StillRunning { ids }),
+            Message::StillRunning(ids) => thread.still_running(ids, out),
             Message::Event(event) => thread.event(event, out),
         }
         // A subagent's result is what it said last.
@@ -118,8 +121,7 @@ impl Translator {
         }
     }
 
-    /// May this ask be allowed? `None`: it is not open. Can turn to `false` after the ask was
-    /// shown, see [`Thread::changed`].
+    /// May this ask be allowed? `None`: it is not open.
     pub(super) fn can_allow(&self, ask: AskNumber) -> Option<bool> {
         let mut asks = self.threads.values().flat_map(|t| &t.asks);
         asks.find(|a| a.number == ask).map(|a| a.can_allow)
@@ -136,10 +138,27 @@ struct WaitingAsk {
 
 struct OpenTool {
     id: String,
-    /// It can outlive the turn.
-    command: bool,
+    /// What it runs, if it is a command: that can outlive the turn.
+    command: Option<String>,
+    /// The end of what the command wrote so far.
+    output: String,
     /// An edit's files: Codex's ask for it does not repeat them.
     changes: Vec<FileChange>,
+}
+
+impl OpenTool {
+    /// Keeps the end of it, for the case that the command outlives its turn.
+    fn wrote(&mut self, text: &str) {
+        if self.command.is_none() {
+            return;
+        }
+        self.output.push_str(text);
+        // Seldom, and then by half: not each piece moves all that is kept.
+        if self.output.len() > 2 * MAX_KEPT {
+            let from = self.output.ceil_char_boundary(self.output.len() - MAX_KEPT);
+            self.output.drain(..from);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -147,7 +166,9 @@ struct Thread {
     turn: Option<String>,
     open: Vec<OpenTool>,
     /// Tools closed at a turn's end whose own end may still come; it is not reported again.
-    closed: Vec<String>,
+    closed: Vec<OpenTool>,
+    /// Commands that go on after their turn.
+    left: Vec<String>,
     /// Subagents (their threads) that had their call. One that its parent writes to again gets no
     /// second one.
     agents: HashSet<String>,
@@ -179,11 +200,12 @@ impl Thread {
             ThreadEvent::ThinkingSummary(d) => self.thinking(d.item_id, true, d.index, d.text, out),
             ThreadEvent::ThinkingRaw(d) => self.thinking(d.item_id, false, d.index, d.text, out),
             ThreadEvent::OutputDelta(delta) => {
-                if self.open.iter().any(|t| t.id == delta.item_id) {
-                    out.push_back(Event::ToolOutput {
-                        id: delta.item_id,
-                        text: delta.text,
-                    });
+                let (id, text) = (delta.item_id, delta.text);
+                if let Some(tool) = self.open.iter_mut().find(|t| t.id == id) {
+                    tool.wrote(&text);
+                    out.push_back(Event::ToolOutput { id, text });
+                } else if self.left.contains(&id) {
+                    out.push_back(Event::LeftOutput { id, text });
                 }
             }
             ThreadEvent::PatchUpdated { item_id, changes } => self.changed(&item_id, &changes),
@@ -223,15 +245,11 @@ impl Thread {
         out.push_back(Event::TurnStart { turn_id });
     }
 
-    /// The diff of an edit is now `changes`. The user saw the one before: what they were asked
-    /// about it can no longer be allowed.
+    /// The diff of an edit is now `changes`. What was asked about the one before is over by now, and
+    /// comes again (the connection's `ask_again`).
     fn changed(&mut self, item_id: &str, changes: &[FileChange]) {
-        let tool = self.open.iter_mut().find(|t| t.id == item_id);
-        if let Some(tool) = tool.filter(|t| t.changes != changes) {
+        if let Some(tool) = self.open.iter_mut().find(|t| t.id == item_id) {
             tool.changes = changes.to_vec();
-            for ask in &mut self.asks {
-                ask.can_allow &= ask.tool_id.as_deref() != Some(item_id);
-            }
         }
     }
 
@@ -266,10 +284,9 @@ impl Thread {
         for tool in std::mem::take(&mut self.open) {
             // One that still waits for the user has not begun.
             let waits = (self.asks.iter()).any(|a| a.tool_id.as_ref() == Some(&tool.id));
-            let running = tool.command && !waits && !interrupted;
-            self.closed.push(tool.id.clone());
+            let running = tool.command.is_some() && !waits && !interrupted;
             out.push_back(Event::ToolEnd(ToolEnd {
-                id: tool.id,
+                id: tool.id.clone(),
                 outcome: if running {
                     ToolOutcome::Background
                 } else {
@@ -279,11 +296,36 @@ impl Thread {
                 exit_code: None,
                 files: Vec::new(),
             }));
+            match running {
+                true => self.leave(tool, out),
+                false => self.closed.push(tool),
+            }
         }
         let gone = self.asks.drain(..);
         out.extend(gone.map(|ask| Event::AskGone(ask.number)));
         self.streamed.clear();
         self.thought = None;
+    }
+
+    /// `tool` is a command that goes on without its turn.
+    fn leave(&mut self, tool: OpenTool, out: &mut VecDeque<Event>) {
+        self.left.push(tool.id.clone());
+        out.push_back(Event::LeftRunning {
+            id: tool.id,
+            command: tool.command.unwrap_or_default(),
+            output: tool.output,
+        });
+    }
+
+    /// A Stop did not end these commands: they are left running like any other.
+    fn still_running(&mut self, ids: Vec<String>, out: &mut VecDeque<Event>) {
+        let left: Vec<_> = (self.closed)
+            .extract_if(.., |t| t.command.is_some() && ids.contains(&t.id))
+            .collect();
+        out.push_back(Event::StillRunning { ids });
+        for tool in left {
+            self.leave(tool, out);
+        }
     }
 
     fn usage(&mut self, turn_id: &str, usage: TokenUsage, out: &mut VecDeque<Event>) {
@@ -425,7 +467,8 @@ impl Thread {
         }
         self.open.push(OpenTool {
             id: id.clone(),
-            command: false,
+            command: None,
+            output: String::new(),
             changes: Vec::new(),
         });
         let input = json!({ "description": name, "subagent_type": null, "model": model });
@@ -454,8 +497,26 @@ impl Thread {
         let Some((start, open)) = tool_start(&item) else {
             return;
         };
-        if let Some(at) = self.closed.iter().position(|id| *id == open.id) {
+        if let Some(at) = self.closed.iter().position(|t| t.id == open.id) {
             self.closed.swap_remove(at);
+            return;
+        }
+        if let Some(at) = self.left.iter().position(|id| *id == open.id) {
+            self.left.swap_remove(at);
+            // Before it is cut to what a call's line keeps.
+            let output = match &item {
+                Item::CommandExecution {
+                    aggregated_output, ..
+                } => aggregated_output.clone().unwrap_or_default(),
+                _ => String::new(),
+            };
+            let end = tool_end(open, item);
+            out.push_back(Event::LeftEnded {
+                id: end.id,
+                outcome: end.outcome,
+                exit_code: end.exit_code,
+                output,
+            });
             return;
         }
         match self.open.iter().position(|t| t.id == open.id) {
@@ -472,6 +533,7 @@ impl Thread {
 
     fn ask(&mut self, ask: AskNumber, request: ServerRequest, out: &mut VecDeque<Event>) {
         let mut can_allow = request.can_allow();
+        let mut unknown = request.unknown();
         let (tool_id, what) = match request {
             ServerRequest::Command(a) => (
                 Some(a.item_id),
@@ -490,6 +552,13 @@ impl Thread {
                     .find(|t| t.id == a.item_id)
                     .map_or(&[][..], |t| &t.changes);
                 let files = asked_patches(changes);
+                for change in changes {
+                    let rest = change.rest.iter().filter(|(_, value)| !value.is_null());
+                    let named = |(key, value): (&String, &Value)| {
+                        (format!("{}: {key}", change.path), value.clone())
+                    };
+                    unknown.extend(rest.map(named));
+                }
                 can_allow &= !files.is_empty()
                     && files
                         .iter()
@@ -534,7 +603,10 @@ impl Thread {
             tool_id,
             can_allow,
             what,
-            details: Value::Null,
+            details: match unknown.is_empty() {
+                true => Value::Null,
+                false => Value::Object(unknown),
+            },
         }));
     }
 }
@@ -597,7 +669,7 @@ fn tool_start(item: &Item) -> Option<(ToolStart, OpenTool)> {
                 name: format!("{server}.{tool}"),
                 input: arguments.clone(),
             };
-            return Some((start, open_tool(item, id, &[])));
+            return Some((start, open_tool(id, &[])));
         }
         Item::WebSearch { id, query, action } => {
             let mut input = json!({ "query": query, "action": action });
@@ -633,13 +705,18 @@ fn tool_start(item: &Item) -> Option<(ToolStart, OpenTool)> {
         name: name.to_owned(),
         input,
     };
-    Some((start, open_tool(item, id, edits)))
+    let mut open = open_tool(id, edits);
+    if let Item::CommandExecution { .. } = item {
+        open.command = Some(start.input["command"].as_str().unwrap_or_default().into());
+    }
+    Some((start, open))
 }
 
-fn open_tool(item: &Item, id: &str, changes: &[FileChange]) -> OpenTool {
+fn open_tool(id: &str, changes: &[FileChange]) -> OpenTool {
     OpenTool {
         id: id.to_owned(),
-        command: matches!(item, Item::CommandExecution { .. }),
+        command: None,
+        output: String::new(),
         changes: changes.to_vec(),
     }
 }

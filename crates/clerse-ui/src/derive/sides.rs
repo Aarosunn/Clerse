@@ -1,15 +1,17 @@
 //! The agents (and background shells) of each chat and branch, and the windows that show them
-//! (`chat::side`). An agent is listed in the window that shows the reply that started it: one of a
-//! replaced or cleared turn is not listed. The model has its record alone, no conversation of its
-//! own, so its window shows what it was asked, its last tool calls and what it answered.
+//! (`chat::side`). An agent or shell is listed in the window that shows the reply that started it:
+//! one of a replaced or cleared turn is not listed. An agent's window shows its own conversation when the daemon
+//! keeps it, else what its record tells: what it was asked, its last tool calls, what it answered.
 
-use clerse_protocol::{Agent, AgentStatus, ToolCall};
-use clerse_theme::components::SideMark;
+use clerse_protocol::{Agent, AgentStatus, Shell, ToolCall};
+use clerse_theme::components::{AgentLook, SideMark};
 
 use super::*;
 use crate::canvas::scene::{ToolRow, ToolState};
 use crate::chat::pane::WindowKind;
-use crate::chat::side::{self, Entry, Facts, Head, Side, Tab, side_win};
+use crate::chat::side::{
+    self, AgentFacts, Entry, Facts, Head, ShellFacts, ShellTime, Side, Tab, side_win,
+};
 use crate::state::side_windows::{SideId, SideKey, SideKind, SideTabs};
 
 /// Every list, by whose it is.
@@ -23,34 +25,70 @@ pub struct SideSel {
     pub over: Option<WinId>,
 }
 
-/// The lists of chats `roots`, each in the order it is shown. `d` has the windows' items already.
+/// The lists of chats `roots`, each in the order it is shown: what wants the user first, and right
+/// under each agent those it started. `d` has the windows' items already.
 pub(super) fn lists(ctx: &Ctx, d: &Derived, roots: impl Iterator<Item = NodeId>) -> Sides {
-    let mut out = Sides::new();
+    let mut out: HashMap<SideKey, Vec<Started>> = HashMap::new();
     let mut shown: Option<HashMap<NodeId, WinId>> = None;
     for root in roots {
-        for a in ctx.model.agents_of(root) {
-            // Built for the first agent: most projects have none.
+        let all = ctx.model.agents_of(root);
+        let mut window_of = |reply: NodeId| {
+            // Built for the first one: most projects have none.
             let shown = shown
                 .get_or_insert_with(|| (d.node_of_item.iter()).map(|(k, n)| (*n, k.0)).collect());
-            let Some(&win) = shown.get(&a.parent_node_id) else {
+            shown.get(&reply).map(|&win| win as NodeId)
+        };
+        for a in all.iter().filter(|a| a.parent_agent_id.is_none()) {
+            let Some(owner) = window_of(a.parent_node_id) else {
                 continue;
             };
-            let key = SideKey {
-                kind: SideKind::Agents,
-                owner: win as NodeId,
+            let kind = SideKind::Agents;
+            let look = agent_look(ctx.model.driver_of(a.parent_node_id));
+            (out.entry(SideKey { kind, owner }).or_default()).push(started(ctx, all, a, look, 0));
+        }
+        for s in ctx.model.shells_of(root) {
+            let Some(owner) = window_of(s.parent_node_id) else {
+                continue;
             };
-            out.entry(key).or_default().push(agent_entry(ctx, a));
+            let kind = SideKind::Shells;
+            let entry = shell_entry(ctx, s);
+            (out.entry(SideKey { kind, owner }).or_default())
+                .push((rank(kind, entry.mark), vec![entry]));
         }
     }
-    for list in out.values_mut() {
-        list.sort_by_key(|e| rank(e.mark));
-    }
-    out
+    (out.into_iter())
+        .map(|(key, list)| (key, in_order(list).collect()))
+        .collect()
+}
+
+/// A shell, or an agent and, under it, those it started: how much the most urgent of them wants the
+/// user, and their rows.
+type Started = (u8, Vec<Entry>);
+
+/// Agent `a` of the chat whose agents are `all`, `depth` agents under one the chat started. `by`: the
+/// CLI of who started it, which runs it too unless the daemon does, on an account of its own.
+fn started(ctx: &Ctx, all: &[Agent], a: &Agent, by: AgentLook, depth: usize) -> Started {
+    let accounts = &ctx.model.accounts;
+    let own = accounts.iter().find(|x| Some(x.id) == a.account_id);
+    let look = own.map_or(by, |x| agent_look(x.driver));
+    let own = agent_entry(ctx, a, look, depth);
+    let under: Vec<Started> = (all.iter().filter(|c| c.parent_agent_id == Some(a.id)))
+        .map(|c| started(ctx, all, c, look, depth + 1))
+        .collect();
+    let first = (under.iter().map(|(r, _)| *r)).fold(rank(SideKind::Agents, own.mark), u8::min);
+    (first, std::iter::once(own).chain(in_order(under)).collect())
+}
+
+fn in_order(mut list: Vec<Started>) -> impl Iterator<Item = Entry> {
+    list.sort_by_key(|(first, _)| *first);
+    list.into_iter().flat_map(|(_, rows)| rows)
 }
 
 /// What wants the user first, then what runs, then what is over.
-fn rank(m: SideMark) -> u8 {
+fn rank(kind: SideKind, m: SideMark) -> u8 {
     match m {
+        SideMark::Failed if kind == SideKind::Shells => 0,
+        SideMark::Stopped if kind == SideKind::Shells => 4,
         SideMark::Asks => 0,
         SideMark::Stuck => 1,
         SideMark::Running => 2,
@@ -61,7 +99,7 @@ fn rank(m: SideMark) -> u8 {
 /// The chips of window `owner`.
 pub(super) fn chips(ctx: &Ctx, sides: &Sides, owner: WinId) -> Vec<side::Chip> {
     let owner = owner as NodeId;
-    (side::LISTED.into_iter())
+    (side::CHIPS.into_iter())
         .filter_map(|kind| {
             let key = SideKey { kind, owner };
             side::chip(kind, sides.get(&key)?, ctx.model.side_list() == Some(key))
@@ -75,13 +113,7 @@ pub(super) fn open(ui: &UiState, sides: &Sides) -> Vec<(SideKey, SideTabs)> {
     let mut out: Vec<_> = (ui.sides.iter())
         .filter_map(|(key, w)| {
             let list = sides.get(&key)?;
-            let mut tabs = w.tabs.clone();
-            tabs.retain(|t| list.iter().any(|e| e.id == *t));
-            let shown = match tabs.contains(&w.shown) {
-                true => w.shown,
-                false => *tabs.first()?,
-            };
-            Some((key, SideTabs { tabs, shown }))
+            Some((key, w.only(|t| list.iter().any(|e| e.id == t))?))
         })
         .collect();
     out.sort_by_key(|(k, _)| (k.kind == SideKind::Shells, k.owner));
@@ -105,14 +137,22 @@ pub(super) fn window(
             let a = agent(ctx.model, open.shown)?;
             agent_body(ctx, d, id, a, shown, via)
         }
-        // No list has one: nothing lists shells.
-        SideKind::Shells => return None,
+        SideKind::Shells => shell_body(ctx.model, ctx.model.shell(open.shown)?, shown),
     };
     let tab = |t: &SideId| {
         let e = list.iter().find(|e| e.id == *t)?;
         Some(Tab {
             id: e.id,
-            name: e.name.clone(),
+            name: match key.kind {
+                SideKind::Agents => e.name.clone(),
+                SideKind::Shells => shells::tab_name(&e.name),
+            },
+            tip: match key.kind {
+                SideKind::Agents => {
+                    format!("{}: {}", e.name, side::state_word(e.mark).to_lowercase())
+                }
+                SideKind::Shells => format!("{}: {}", e.name, e.now),
+            },
             mark: e.mark,
         })
     };
@@ -123,7 +163,9 @@ pub(super) fn window(
         kind: WinKind::Thread,
         title: shown.name.clone(),
         meta: None,
+        // What runs in the background is no turn.
         status: match shown.mark {
+            _ if key.kind == SideKind::Shells => TabStatus::None,
             SideMark::Running => TabStatus::Running,
             SideMark::Asks => TabStatus::Waiting,
             _ => TabStatus::None,
@@ -147,7 +189,6 @@ pub(super) fn window(
         rect,
         body,
         about: None,
-        agents: None,
         side: Side {
             chips: vec![],
             head: Some(Box::new(Head {
@@ -169,24 +210,40 @@ fn agent(model: &Model, id: SideId) -> Option<&Agent> {
 
 /// The call that started `a`, in the reply it belongs to.
 fn call_of<'a>(model: &'a Model, a: &Agent) -> Option<&'a ToolCall> {
-    let n = &model.nodes[model.index_of(a.parent_node_id)?];
+    let n = model.message(a.parent_node_id)?;
     n.content.tools.iter().find(|t| t.id == a.tool_call_id)
 }
 
-/// What agent `a` was asked: the whole prompt when its call has it, else its few words.
+/// What agent `a` was asked: the whole prompt when its call has it, or its own chat (the call of an
+/// agent's agent is read only with the starter's window), else its few words.
 fn asked_of<'a>(model: &'a Model, a: &'a Agent) -> &'a str {
+    let task = || Some(model.agent_chat(a.id).first()?.content.text.as_str());
+    let told = |s: &&str| !s.trim().is_empty();
     (call_of(model, a))
         .and_then(|t| t.input.get("prompt")?.as_str())
-        .filter(|p| !p.trim().is_empty())
+        .filter(told)
+        .or_else(|| task().filter(told))
         .unwrap_or(&a.description)
 }
 
-/// What agent `a` answered, once it is over.
+/// What agent `a` answered, once it is over: the last it said in its own chat, when that is known.
+/// What its call returned stands in only for one that has no chat, or that failed (the error): with
+/// a chat it is the CLI's words to the model ("launched", "delivered as a message"), no answer. The
+/// call of one that the daemon runs returned only its number.
 fn answer_of<'a>(model: &'a Model, a: &Agent) -> Option<&'a str> {
-    (a.status != AgentStatus::Running)
-        .then(|| call_of(model, a)?.result.as_deref())
-        .flatten()
-        .filter(|r| !r.trim().is_empty())
+    if a.status == AgentStatus::Running {
+        return None;
+    }
+    let said = (model.agent_chat(a.id).iter().rev())
+        .find(|n| n.role == Role::Assistant && !n.content.text.trim().is_empty())
+        .map(|n| n.content.text.as_str());
+    let returned = || {
+        let told = a.child_node_id.is_none() || a.status == AgentStatus::Failed;
+        let told = told && a.account_id.is_none();
+        let result = call_of(model, a)?.result.as_deref();
+        result.filter(|r| told && !r.trim().is_empty())
+    };
+    said.or_else(returned)
 }
 
 /// The text of message `item` in the window of agent `id`, as it is copied.
@@ -216,6 +273,24 @@ fn agent_mark(model: &Model, a: &Agent) -> SideMark {
     }
 }
 
+/// The model that `a` runs on, with its account if it has one of its own ("Opus 5.5 \u{b7} Claude 2").
+fn model_of(model: &Model, a: &Agent) -> Option<String> {
+    let name = model_display(&model.accounts, a.model.as_deref()?);
+    Some(match a.account_id {
+        Some(account) => with_account(&model.accounts, account, name),
+        None => name,
+    })
+}
+
+/// The same with its effort, if that is known ("Opus 5.5 \u{b7} Claude 2 Medium").
+fn runs_on(model: &Model, a: &Agent) -> Option<String> {
+    let name = model_of(model, a)?;
+    Some(match &a.effort {
+        Some(effort) => format!("{name} {}", effort_label(effort)),
+        None => name,
+    })
+}
+
 fn first_line(s: &str) -> String {
     plain_line(s.lines().find(|l| !l.trim().is_empty()).unwrap_or(""))
 }
@@ -224,14 +299,21 @@ fn tools(n: u32) -> String {
     format!("{n} tool{}", if n == 1 { "" } else { "s" })
 }
 
-fn agent_entry(ctx: &Ctx, a: &Agent) -> Entry {
+fn agent_entry(ctx: &Ctx, a: &Agent, look: AgentLook, depth: usize) -> Entry {
     let model = ctx.model;
     let mark = agent_mark(model, a);
     let name = [Some(&a.description), a.agent_type.as_ref()];
     let name = (name.into_iter().flatten().map(|s| first_line(s)))
         .find(|s| !s.is_empty())
         .unwrap_or_else(|| "Agent".into());
-    let answer = || answer_of(model, a).map(first_line);
+    // The daemon says it in the record: its chat is read only once its window shows. An older one
+    // does not.
+    let answer = || {
+        let said = a.answer.as_deref().filter(|_| mark == SideMark::Done);
+        said.or_else(|| answer_of(model, a))
+            .or(a.answer.as_deref())
+            .map(first_line)
+    };
     let now = match mark {
         SideMark::Asks => (agent_requests(model, a).next())
             .map(|r| first_line(r.description.as_ref().unwrap_or(&r.tool_name)))
@@ -248,10 +330,10 @@ fn agent_entry(ctx: &Ctx, a: &Agent) -> Entry {
         true => format!("{} \u{b7} {mins}m", tools(a.tool_call_count)),
         false => format!("{mins}m"),
     };
-    let look = agent_look(model.driver_of(a.parent_node_id));
-    let whose = a.model.as_deref().map(model_display);
+    let whose = runs_on(model, a);
     Entry {
         id: a.id,
+        depth,
         name,
         mark,
         whose: Some((
@@ -261,7 +343,68 @@ fn agent_entry(ctx: &Ctx, a: &Agent) -> Entry {
         now,
         nums,
         mins,
+        since: None,
+        unseen: false,
     }
+}
+
+/// Agent `a`'s own conversation, as a chat shows one: its task, then each of its replies. Empty when
+/// none is known. Each row is noted as its message's, so copy, hide and edit work on it.
+fn conversation(ctx: &Ctx, d: &mut Derived, id: WinId, a: &Agent) -> Vec<Item> {
+    let mut items = vec![];
+    for n in ctx
+        .model
+        .agent_chat(a.id)
+        .iter()
+        .filter(|n| !n.content.replaced)
+    {
+        let rows = match n.role {
+            Role::User => vec![Item::user(parsed(n.id, 0, &n.content.text, false))],
+            Role::Assistant => reply_rows(ctx, n, None, &Left::Words),
+            Role::Unknown => vec![],
+        };
+        for it in rows {
+            d.node_of_item.insert((id, items.len()), n.id);
+            items.push(it);
+        }
+    }
+    items
+}
+
+/// What the record of agent `a` alone tells: what it was asked, its last calls, what it answered.
+fn record(model: &Model, a: &Agent, mark: SideMark) -> Vec<Item> {
+    // Parsed text is kept by node id: an agent's under its own, negated (no node has such).
+    let text = |piece, s| parsed(-a.id, piece, s, false);
+    let mut items = vec![Item::user(text(0, asked_of(model, a)))];
+    // The last calls, the newest last; the one being made is the newest while it runs.
+    for (i, label) in a.recent_tools.iter().enumerate().rev() {
+        let (verb, target) = label.split_once(' ').unwrap_or((label, ""));
+        items.push(Item::Tool(ToolRow {
+            verb: verb.into(),
+            target: target.into(),
+            stat: None,
+            time: None,
+            state: match i {
+                0 if mark == SideMark::Running => ToolState::Running,
+                0 if mark == SideMark::Asks => ToolState::Waiting,
+                _ => ToolState::Done,
+            },
+            index: 0,
+            opens: false,
+            also: None,
+            shell: None,
+        }));
+    }
+    if let Some(answer) = answer_of(model, a) {
+        items.push(match mark {
+            SideMark::Failed => Item::Failed(first_line(answer)),
+            _ => Item::reply(text(1, answer), vec![], false),
+        });
+    }
+    if mark == SideMark::Stopped {
+        items.push(Item::Stopped(None));
+    }
+    items
 }
 
 /// The rows of agent `a` in window `id`, and its facts. `via`: whose agent it is, on the text box
@@ -276,55 +419,36 @@ fn agent_body(
 ) -> (Body, Facts) {
     let model = ctx.model;
     let going = side::unfinished(e.mark);
-    // Parsed text is kept by node id: an agent's under its own, negated (no node has such).
-    let text = |piece, s| parsed(-a.id, piece, s, false);
-    let mut items = vec![Item::user(text(0, asked_of(model, a)))];
-    // The last calls, the newest last; the one being made is the newest while it runs.
-    for (i, label) in a.recent_tools.iter().enumerate().rev() {
-        let (verb, target) = label.split_once(' ').unwrap_or((label, ""));
-        items.push(Item::Tool(ToolRow {
-            verb: verb.into(),
-            target: target.into(),
-            stat: None,
-            time: None,
-            state: match i {
-                0 if e.mark == SideMark::Running => ToolState::Running,
-                0 if e.mark == SideMark::Asks => ToolState::Waiting,
-                _ => ToolState::Done,
-            },
-            index: 0,
-            opens: false,
-            also: None,
-        }));
-    }
-    if let Some(answer) = answer_of(model, a) {
-        items.push(match e.mark {
-            SideMark::Failed => Item::Failed(first_line(answer)),
-            _ => Item::reply(text(1, answer), vec![], false),
-        });
-    }
-    if e.mark == SideMark::Stopped {
-        items.push(Item::Stopped(None));
+    let mut items = conversation(ctx, d, id, a);
+    if items.is_empty() {
+        items = record(model, a, e.mark);
     }
     for r in agent_requests(model, a) {
         (d.request_of_item).insert((id, items.len()), r.request_id.clone());
         let front = model.front_request() == Some(r.request_id.as_str());
-        items.push(Item::Permission(card(model, r, front, ctx.now_ms)));
+        items.push(Item::Permission(card(
+            model,
+            r,
+            front,
+            ctx.ui.asks_open.contains(&r.request_id),
+            ctx.now_ms,
+        )));
     }
-    let label = a.model.as_deref().map(model_display);
     let mut nums = format!("{} \u{b7} {}m", tools(a.tool_call_count), e.mins);
-    if let Some(m) = &label {
+    if let Some(m) = runs_on(model, a) {
         nums = format!("{nums} \u{b7} {m}");
     }
-    let composer = off_box(via, going, label.unwrap_or_else(|| "Model".into()));
-    let facts = Facts {
+    // Without the effort: the box is narrow, and `nums` has it.
+    let label = model_of(model, a).unwrap_or_else(|| "Model".into());
+    let composer = off_box(via, going, label);
+    let facts = AgentFacts {
         task: first_line(asked_of(model, a)),
         mark: e.mark,
         steps: plan_steps(&a.steps),
         nums,
         why: (e.mark.hot() && !e.now.is_empty()).then(|| e.now.clone()),
     };
-    (Body::Thread { items, composer }, facts)
+    (Body::Thread { items, composer }, Facts::Agent(facts))
 }
 
 /// The text box nobody types in.
@@ -340,5 +464,92 @@ fn off_box(via: String, going: bool, model: String) -> Composer {
         context_fill: 0.,
         context: Box::new(context_data(None, None, 0, CONTEXT_MAX as u64, &model)),
         model,
+    }
+}
+
+// ---------------------------------------------------------------- shells
+
+fn shell_entry(ctx: &Ctx, s: &Shell) -> Entry {
+    let word = shell_word(s);
+    let ran = shell_ran(s);
+    let key = |t: &SideTabs| t.shown == s.id;
+    Entry {
+        id: s.id,
+        depth: 0,
+        name: command_line(s),
+        mark: shells::shell_mark(s),
+        whose: None,
+        now: match &ran {
+            Some(ran) => format!("{word} \u{b7} {ran}"),
+            None => word,
+        },
+        nums: String::new(),
+        mins: 0,
+        since: ran.is_none().then_some(s.started_at),
+        // Its tab shows now: that is looking at it.
+        unseen: ctx.model.shell_unseen(s)
+            && !(ctx.ui.sides.iter()).any(|(k, t)| k.kind == SideKind::Shells && key(t)),
+    }
+}
+
+/// What shell `s` wrote, and its facts.
+fn shell_body(model: &Model, s: &Shell, e: &Entry) -> (Body, Facts) {
+    let lines = (model.shell_output(s.id).into_iter()).flat_map(|o| o.lines());
+    let items = lines.map(|(n, line)| Item::Output { n, line }).collect();
+    let mut state = shell_word(s);
+    if let Some(first) = state.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    let facts = ShellFacts {
+        command: format!("$ {}", e.name),
+        mark: e.mark,
+        state,
+        time: shell_ran(s).map_or(ShellTime::Since(s.started_at), ShellTime::Ran),
+    };
+    let composer = Composer::Absent;
+    (Body::Thread { items, composer }, Facts::Shell(facts))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clerse_protocol::Event;
+    use clerse_theme::icons::Icon;
+
+    /// The rows of the first chat's list of agents: whose each is, and what it says.
+    fn rows(model: &Model) -> HashMap<SideId, (Icon, String, String)> {
+        let d = derive(model, &UiState::default(), 0);
+        let key = SideKey {
+            kind: SideKind::Agents,
+            owner: 1,
+        };
+        (d.sides[&key].iter().cloned())
+            .map(|e| {
+                let (icon, whose) = e.whose.unwrap();
+                (e.id, (icon, whose, e.now))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_agent_on_an_account_of_its_own_is_named_by_that() {
+        let rows = rows(&crate::fixtures::sides::any_model());
+        let whose = |id: SideId| (rows[&id].0, &rows[&id].1[..]);
+        let two = "Opus 5.5 \u{b7} Claude 2 Medium";
+        assert_eq!(whose(1), (Icon::AgentClaude, two));
+        assert_eq!(whose(4), (Icon::AgentCodex, "GPT-5.6 Sol Extra high"));
+        assert_eq!(whose(3), (Icon::AgentClaude, "Haiku 5.5"), "its chat's");
+        // What an agent starts in its own CLI runs there too.
+        assert_eq!(whose(6), (Icon::AgentCodex, "GPT-5.6 Terra"));
+    }
+
+    /// The call returned at once: what it says is for the model, whatever became of the agent.
+    #[test]
+    fn a_failed_agent_does_not_answer_with_what_its_call_returned() {
+        let mut model = crate::fixtures::sides::any_model();
+        let mut reply = model.message(2).unwrap().clone();
+        reply.content.tools[3].result = Some(r#"{"agent":4,"status":"running"}"#.into());
+        model.apply(Event::NodeUpdated { node: reply });
+        assert_eq!(rows(&model)[&4].2, "Failed");
     }
 }

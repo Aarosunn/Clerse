@@ -8,11 +8,13 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 |---|---|
 | `lib.rs` | `Config`, `start`/`run`/`Handle::shutdown`, shared `App` state, `emit` (persist + broadcast), `emit_to_all` (events about no one project) |
 | `communication/socket.rs` | socket bind (`<socket>.lock` flock, stale-socket check), one task per connection, request → handler dispatch |
+| `communication/agent_socket.rs`, `features/agent_tools.rs` | the tools a chat's CLI gets to start agents (ADR 0031): a second socket (`clerse-agents.sock`), a key per CLI session, `clerse-daemon agent-tools` (the relay a CLI starts), and the MCP messages themselves |
+| `features/spawned.rs` | the agents those tools start: which call may start one (only one the running reply was seen to make), what `agent_result` answers, and the record that follows the agent's reply. Their turns are ordinary ones (`start_agent_turn` in `execution/start.rs`) in slots of their own (`App::claim_agent`) |
 | `execution/pool.rs` | persistent `claude` processes (ADR 0009): `Live` (child + stdin/stdout tasks), `Pool` (idle, LRU cap, idle timer, settle wait) |
 | `drivers/claude/` | `command.rs` (command builder + env scrub), `parser.rs` (`parse_line`: stdout → `CliEvent`), `turn.rs` (`start_turn`, `Turn` runner) |
 | `control/permissions.rs` | pending approvals, deadline timer (and what a timeout does: deny, or deny and stop the turn), always-allowed tools (stored, ADR 0012), control_response lines |
 | `execution/history.rs` | a chat as text, for a CLI that cannot resume its session (another account, a lost session, after an error) |
-| `data/store.rs` | rusqlite: migrations (`migrations/*.sql`, `PRAGMA user_version`; run with foreign keys off, each checks them before it commits), projects, nodes, events, settings; `store/collections.rs`: the ordered collections (Inbox first, soft delete); `store/allow_rules.rs`: the always-allowed tools (soft delete, restore by id); `store/cost.rs`: `usage.cost` SQL aggregation over per-turn `cost_usd` and recorded `usage`; `store/clear.rs`: `/clear` window epochs, replaced sessions, and active window session cross-check (migration 0021) |
+| `data/store.rs` | rusqlite: migrations (`migrations/*.sql`, `PRAGMA user_version`; run with foreign keys off, each checks them before it commits), projects, nodes, events, settings; `store/collections.rs`: the ordered collections (Inbox first, soft delete); `store/allow_rules.rs`: the always-allowed tools (soft delete, restore by id); `store/cost.rs`: `usage.cost` SQL aggregation over per-turn `cost_usd` and recorded `usage`; `store/backup.rs`: the copy made before a migration; `store/clear.rs`: `/clear` window epochs, replaced sessions, and active window session cross-check (migration 0021) |
 | `features/` | `btw.rs` (side questions), `chat.rs`, `clear.rs` (`chat.clear` epoch clear, deletion safety checks, startup + hourly 7-day transcript retention sweep under `CLERSE_TRANSCRIPTS_DIR`), `collections.rs`, `commands.rs` (per-chat CLI slash commands from `init` / `commands_changed`), `files.rs` (`project.files` workspace file walker and matcher for `@file` completion), `mode.rs` (per-window permission modes), `plan.rs`, `subagents.rs` (in-memory per-chat subagent tracking from `Agent` spawns, `task_*`, and `parent_tool_use_id` lines), `context.rs`, `usage.rs` (Claude plan limits from `rate_limit_event`), `views.rs`: request handlers per feature |
 | `bin/clerse-fake-claude.rs` | replays `dev/fixtures/claude/*.ndjson` in place of `claude`; tests + dev |
 
@@ -42,8 +44,11 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 - **`claude` won't start** (bad path, `global/claude_bin` setting): node `error`, `error` event with
   "failed to start ..." — `Turn::run`. Not on `PATH` nor in the usual folders: the message says how to
   install it — `claude_bin`, `spawn_error` in `drivers/claude/command.rs`.
-- **Second daemon**: binds the socket (flock on `<socket>.lock`) before touching the DB, so it
+- **Second daemon**: claims the socket (flock on `<socket>.lock`) before touching the DB, so it
   exits without "recovering" a running daemon's `streaming` nodes.
+- **The data can't be used** (a newer Clerse upgraded it, or it is not ours): the daemon exits with the
+  reason before it listens, and leaves the file as it is - `refuse_newer`, `refuse_foreign` in
+  `data/store.rs`. The app shows it: it passes a file in `CLERSE_START_NOTE` (`log::tell_starter`).
 - **`claude` exits without `result`**: node `error` with exit status + last 2 KB of stderr.
 - **Daemon killed mid-turn**: child dies with us (`kill_on_drop`); on next start every `streaming`
   node becomes `error` "daemon restarted mid-turn" — `Store::fail_streaming_nodes`.
@@ -57,7 +62,8 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
   Compare raw output to `parse_line` tests in `drivers/claude/parser.rs`.
 
 ## Debugging
-- Daemon logs go to stderr. The DB is plain SQLite: `sqlite3 <data_dir>/canvas.db 'select kind,
+- Daemon logs go to stderr; a daemon the app started writes them to `<data_dir>/daemon.log` (cut
+  to its newest half at 1 MB, `log.rs`). The DB is plain SQLite: `sqlite3 <data_dir>/canvas.db 'select kind,
   payload_json from events order by id desc limit 20'`.
 - Drive it by hand: `CLERSE_SOCKET=/tmp/c.sock CLERSE_DATA_DIR=/tmp/cd
   CLERSE_CLAUDE_BIN=.target/debug/clerse-fake-claude cargo run -p clerse-daemon`, then

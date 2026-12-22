@@ -577,24 +577,40 @@ a_M35() { # the card shows the first 9 lines of the diff, then "... N more lines
 a_define agents "M43 M44" "FAKE_CLAUDE_FIXTURE=@repo/subagent.ndjson FAKE_CLAUDE_RESUMED_FIXTURE=@repo/subagent.ndjson"
 a_boot_agents() { first_chat; pointer_start; }
 agents_done() { q agent.list "{\"node_id\":$(chat)}" | jq -e 'length == 1 and .[0].status == "done"' >/dev/null; }
-a_M43() { # one finished subagent: the strip on the chat's top edge counts it
+a_M43() { # one finished agent: the chip in the chat's head counts it
   [ "$(user_count)" = 0 ] && { prompt agents || return 1; }
-  until_ok 40 agents_done || { fail "no finished subagent: $(q agent.list "{\"node_id\":$(chat)}")"; return 1; }
+  until_ok 40 agents_done || { fail "no finished agent: $(q agent.list "{\"node_id\":$(chat)}")"; return 1; }
   a_settle 30
-  OCR_LEVEL=0%,60% a_ocr_want 15 780x40+440+115 'agent' || return 1
+  wait_for "agents-chip-$(chat)" || { fail "no chip in the chat's head"; return 1; }
+  a_ocr_want 15 "$(a_crop "agents-chip-$(chat)")" '1 done' || return 1
+  row_msg="the chip reads \"1 done\""
 }
-a_M44() { # the strip opens the agent panel (read only); Esc closes it
+# a_crop <name>: WxH+X+Y of what shows of it, for a_ocr.
+a_crop() { ui_box "$1" | awk '{ printf "%dx%d+%d+%d", $3, $4, $1, $2 }'; }
+a_agent_win() { ui_jq -r '.windows[] | select(.kind == "Agent") | .mark'; }
+a_no_agent_win() { [ -z "$(a_agent_win)" ]; }
+a_an_agent_win() { [ -n "$(a_agent_win)" ]; }
+a_M44() { # the chip opens the list, its row the agent's window (read only); Esc closes the list, x the window
   [ "$(user_count)" = 0 ] && { prompt agents || return 1; until_ok 40 agents_done || return 1; }
   until_ok 20 streaming_is0
   a_settle 20
-  OC_MIN=200
-  OC_CLOSE="keys -k Escape -s 2500" # the camera glides back after the panel closes
-  opens_and_closes pc 820 133
-  local rc=$?
-  OC_MIN=300
-  OC_CLOSE="keys -k Escape -s 300"
-  [ $rc = 0 ] || return 1
-  row_msg="the strip opened a panel and Esc closed it again"
+  local before after aw
+  before=$(snap agents-before)
+  click_on "agents-chip-$(chat)" && wait_for side-row-0 || { fail "the chip did not open the list"; return 1; }
+  click_on side-row-0
+  until_ok 8 a_an_agent_win || { fail "the row did not open the agent's window"; return 1; }
+  wait_still
+  aw=$(a_agent_win)
+  a_ocr_want 15 "$(a_crop "$aw")" 'create one task' || return 1
+  grep -qi "agent is finished" <<<"$OCR_TEXT" || { fail "the text box is not off; the window reads: ${OCR_TEXT//$'\n'/ }"; return 1; }
+  keys -k Escape -s 300
+  wait_gone side-panel || { fail "Esc did not close the list"; return 1; }
+  click_on "$aw/win-close-frame-${aw#win-}"
+  until_ok 8 a_no_agent_win || { fail "x did not close the agent's window"; return 1; }
+  a_settle 20
+  after=$(snap agents-after)
+  [ "$(crop_ae "$before" "$after" 1100x700+300+110)" -le 300 ] || { fail "the canvas did not come back ($(crop_ae "$before" "$after" 1100x700+300+110) px differ)"; return 1; }
+  row_msg="the list and the agent's window opened with its conversation, and closed again; the canvas is as before"
 }
 
 # ---------------------------------------------------------------- hover rows

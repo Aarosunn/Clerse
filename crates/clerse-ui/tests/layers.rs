@@ -721,6 +721,130 @@ fn a_moved_layer_tells_where_its_named_elements_are(cx: &mut TestAppContext) {
     assert_eq!(told(), []);
 }
 
+/// A button with a tooltip, and how often that tooltip was painted.
+struct Tipped {
+    button: bool,
+    left: f32,
+    painted: Rc<Cell<usize>>,
+}
+
+struct Tip(Rc<Cell<usize>>);
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let painted = self.0.clone();
+        let paint = move |_, _, _: &mut Window, _: &mut App| painted.set(painted.get() + 1);
+        canvas(|_, _, _| {}, paint).size(px(10.))
+    }
+}
+
+impl Render for Tipped {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let painted = self.painted.clone();
+        let button = div()
+            .id("tipped")
+            .absolute()
+            .left(px(self.left))
+            .size(px(40.))
+            .tooltip(move |_, cx| cx.new(|_| Tip(painted.clone())).into());
+        div().size_full().children(self.button.then_some(button))
+    }
+}
+
+/// `Tipped` in a layer that can stand elsewhere.
+struct Desk(Entity<Tipped>, f32);
+
+impl Render for Desk {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let whole = StyleRefinement::default().size_full();
+        let place = div().absolute().left(px(self.1)).size(px(200.));
+        (div().size_full()).child(place.child(AnyView::from(self.0.clone()).cached(whole)))
+    }
+}
+
+/// A tooltip goes when its element moves (by itself or with its layer) or is gone, without a move
+/// of the pointer. A press before it comes calls it off. The next move of the pointer over the button
+/// brings it again. (Of each change: is the button still under the pointer?)
+#[gpui::test]
+fn a_tooltip_goes_with_its_element(cx: &mut TestAppContext) {
+    type Change = fn(&Entity<Desk>, &mut VisualTestContext);
+    let changes: [(&str, bool, Change); 5] = [
+        ("nothing", true, |_, _| {}),
+        ("the button moves", false, |desk, cx| {
+            let inner = desk.read_with(cx, |d, _| d.0.clone());
+            inner.update(cx, |t, cx| {
+                t.left = 100.;
+                cx.notify();
+            });
+        }),
+        ("the button goes", false, |desk, cx| {
+            let inner = desk.read_with(cx, |d, _| d.0.clone());
+            inner.update(cx, |t, cx| {
+                t.button = false;
+                cx.notify();
+            });
+        }),
+        ("its layer moves a little", true, |desk, cx| {
+            desk.update(cx, |d, cx| {
+                d.1 = 6.;
+                cx.notify();
+            });
+        }),
+        ("a press", true, |_, cx| {
+            cx.simulate_click(point(px(20.), px(20.)), Modifiers::default());
+        }),
+    ];
+    let wait = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+    };
+    for shown_first in [true, false] {
+        for (what, hovered, change) in changes {
+            let painted: Rc<Cell<usize>> = Rc::default();
+            let of = painted.clone();
+            let (desk, cx) = cx.add_window_view(|_, cx| {
+                let inner = cx.new(|_| Tipped {
+                    button: true,
+                    left: 0.,
+                    painted: of,
+                });
+                Desk(inner, 0.)
+            });
+            cx.simulate_mouse_move(point(px(20.), px(20.)), None, Modifiers::default());
+            if shown_first {
+                wait(cx);
+                assert!(painted.get() > 0, "{what}: the tip shows");
+            }
+            change(&desk, cx);
+            cx.run_until_parked();
+            let shows = |cx: &mut VisualTestContext| {
+                painted.set(0);
+                cx.update(|w, _| w.refresh());
+                cx.run_until_parked();
+                painted.get() > 0
+            };
+            let still = what == "nothing";
+            assert_eq!(
+                shows(cx),
+                still && shown_first,
+                "{what}, at once, {shown_first}"
+            );
+            wait(cx);
+            // One that waited over a button that moved a little may come: the pointer is on it.
+            if shown_first || what != "its layer moves a little" {
+                assert_eq!(shows(cx), still, "{what}, later, {shown_first}");
+            }
+            cx.simulate_mouse_move(point(px(21.), px(20.)), None, Modifiers::default());
+            wait(cx);
+            assert_eq!(
+                shows(cx),
+                hovered,
+                "{what}, the pointer moves, {shown_first}"
+            );
+        }
+    }
+}
+
 /// Any mix of moves, changes and input shows what rendering everything anew would show.
 #[gpui::test]
 fn kept_layers_always_look_like_fresh_ones(cx: &mut TestAppContext) {
@@ -779,4 +903,19 @@ fn kept_layers_always_look_like_fresh_ones(cx: &mut TestAppContext) {
         }
         checked_scene(cx);
     }
+}
+
+/// A dropped image may be in the last scene, which a window at rest presents again: the window
+/// draws a new one, and its cached views are kept for it.
+#[gpui::test]
+fn dropping_an_image_draws_the_window_again_from_its_layers(cx: &mut TestAppContext) {
+    let (_, _, cx) = open(cx);
+    let before = cx.update(|w, _| w.draw_counters());
+    let pixel = image::Frame::new(image::RgbaImage::new(1, 1));
+    let picture = std::sync::Arc::new(gpui::RenderImage::new(vec![pixel]));
+    cx.cx.update(|cx| cx.drop_image(picture, None));
+    let after = cx.update(|w, _| w.draw_counters());
+    assert_eq!(after.draws, before.draws + 1);
+    assert_eq!(after.views, before.views);
+    assert_eq!(after.reused_views, before.reused_views + 2);
 }

@@ -2,9 +2,11 @@
 //! folder tab as one line, and the stretched tab of a tile. Both end their tab in the same long
 //! tail. Pure geometry in design px from the shape's top-left corner; painting scales it.
 
+use super::kept::Kept;
 use super::*;
 use crate::tokens::{SECTION_RADIUS, SECTION_TAB};
-use gpui::{Bounds, Hsla, PathBuilder, Pixels, Window, point, px};
+use gpui::{Bounds, Hsla, PathBuilder, Pixels, Point, Window, point, px};
+use std::cell::RefCell;
 
 /// One piece of a [`CurvePath`]; the last point is where it ends.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -123,6 +125,13 @@ impl CurvePath {
     }
 }
 
+/// What a kept curve's triangles depend on: its outline, the scale, the pen (`None`: filled).
+type CurveKey = (CurvePath, f32, Option<Pixels>);
+
+thread_local! {
+    static CURVES: RefCell<Kept<CurveKey>> = const { RefCell::new(Kept::new()) };
+}
+
 /// Paint `shape` from the top-left of `bounds`, `k` px per design px: filled, then its line.
 pub fn paint_curves(
     window: &mut Window,
@@ -132,14 +141,23 @@ pub fn paint_curves(
     fill: Hsla,
     line: Option<(f32, Hsla)>,
 ) {
-    if let Some(p) = shape.path(PathBuilder::fill(), bounds.origin, k) {
-        window.paint_path(p, fill);
-    }
-    if let Some((w, c)) = line {
-        let pen = PathBuilder::stroke(hairline(px(w * k)));
-        if let Some(p) = shape.path(pen, bounds.origin, k) {
-            window.paint_path(p, c);
+    let mut paint = |pen: Option<Pixels>, color: Hsla| {
+        let path = CURVES.with_borrow_mut(|kept| {
+            let cut = || {
+                let b = pen.map_or_else(PathBuilder::fill, PathBuilder::stroke);
+                let path = shape.path(b, Point::default(), k)?;
+                Some(((shape.clone(), k, pen), path))
+            };
+            let path = kept.path(|(s, at, w)| *at == k && *w == pen && s == shape, cut);
+            path.map(|p| p.moved(bounds.origin))
+        });
+        if let Some(path) = path {
+            window.paint_path(path, color);
         }
+    };
+    paint(None, fill);
+    if let Some((w, c)) = line {
+        paint(Some(hairline(px(w * k))), c);
     }
 }
 

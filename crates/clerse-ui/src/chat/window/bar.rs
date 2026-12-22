@@ -42,7 +42,7 @@ impl PillBar {
             self.glide = None;
             return Some(to);
         }
-        self.glide = Some((from, to, Instant::now()));
+        self.glide = Some((from, to, motion::now()));
         None
     }
 
@@ -54,7 +54,7 @@ impl PillBar {
             self.glide = None;
             return Some((to, false));
         }
-        let t = (start.elapsed().as_secs_f32() / dur.as_secs_f32()).clamp(0., 1.);
+        let t = (motion::since(start).as_secs_f32() / dur.as_secs_f32()).clamp(0., 1.);
         let eased = 1. - (1. - t).powi(3);
         let at = from + (to - from) * eased;
         if t >= 1. {
@@ -101,7 +101,7 @@ impl ThreadWindow {
         };
         self.scroll.set_offset(at);
         if axis == ScrollAxis::Vertical {
-            self.follow_tail = near_end(at.y, self.scroll.max_offset().height, px(FOLLOW_SLACK));
+            self.user_scrolled(at.y);
         }
         cx.notify();
     }

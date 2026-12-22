@@ -13,6 +13,7 @@ use super::live::TurnTime;
 use super::slash::{SuggestBody, SuggestView};
 use crate::app::ui_state::{ComposerView, Hit, Menu, Row};
 use crate::canvas::scene::{Dot, Item, WinId};
+use crate::derive::rows_shown;
 
 /// What a click on a tool line means.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -25,20 +26,28 @@ pub enum ToolClick {
     Minimise,
     /// The `+` beside minimised lines' time: bring them all back.
     Restore,
-    /// The plan card's Dismiss, or the quiet Progress note that stands for it.
+    /// The quiet Progress note: unfold the plan's card, or go to the View it is pinned to.
     Plan,
+    /// The plan card's Dismiss.
+    DismissPlan,
     /// "also edited in X" on an edit row (M55): go to that window.
     Window(WinId),
     /// The plan card's "Pin to View" button: open or show the chat's Progress tab.
     PinPlan,
     /// The Retry button of a failed reply: `turn.resend` of its prompt (a new sibling turn).
     Retry,
+    /// "Tell Claude" on the line of a shell that ended.
+    TellShell(clerse_protocol::ShellId),
+    /// Ends the background command.
+    StopShell(clerse_protocol::ShellId),
 }
 
 /// The tooltips the UX page puts on a tool line's dash (`.tfold`), the `+` beside minimised
 /// lines' time (`.tunfold`) and a failed reply's Retry button.
 pub const MINIMISE_TIP: &str = "Minimise to a wrench";
 pub const UNFOLD_TIP: &str = "Show the full line";
+/// The line of a command that was left running in the background.
+pub const SHELL_TIP: &str = "Open its output";
 pub const RETRY_TIP: &str = "Ask the same message again";
 /// A finished turn's time (`.tdur`).
 pub const TURN_TIME_TIP: &str = "How long this turn took";
@@ -58,13 +67,15 @@ fn tool_mark(s: crate::canvas::scene::ToolState) -> ui::ToolMark {
 
 /// The tool lines of a thread item. `key` tells this item's
 /// lines apart from the others'; `on` is the live click handler (none: lines are plain);
-/// `can_open`: a single line may open its attachment window (canvas only).
+/// `can_open`: a single line may open its attachment window (canvas only). `lit`: the panel of
+/// this line is open.
 pub fn tool_view(
     it: &Item,
     size: f32,
     key: &str,
     on: Option<ToolHandler>,
     can_open: bool,
+    lit: bool,
 ) -> AnyElement {
     let note = |stat: &Option<String>, time: &Option<String>| {
         [stat.as_deref(), time.as_deref()]
@@ -93,7 +104,11 @@ pub fn tool_view(
                 .into_any_element(),
         )
     };
-    let line = |row: gpui::Div, id: String, click: Option<ToolClick>| -> AnyElement {
+    let line = |row: gpui::Div,
+                id: String,
+                click: Option<ToolClick>,
+                tip: Option<&'static str>|
+     -> AnyElement {
         let (Some(on), Some(click)) = (on.clone(), click) else {
             return row.into_any_element();
         };
@@ -103,6 +118,7 @@ pub fn tool_view(
             .cursor_pointer()
             .hover(|s| s.bg(color(WINDOW_RAISED)))
             .on_click(move |_, w, cx| on(click, w, cx))
+            .when_some(tip, |d, tip| d.tooltip(ui::text_tip(tip)))
             .into_any_element()
     };
     // The amber "also edited in X" on an edit row: a click goes to X, not to the row's own action.
@@ -127,34 +143,27 @@ pub fn tool_view(
                 .into_any_element(),
         )
     };
-    let one = |r: &crate::canvas::scene::ToolRow, wrench: bool, n: usize| {
+    let one = |r: &crate::canvas::scene::ToolRow, wrench: Option<u32>| {
         let row = ui::tool_row_warned(
             size,
             wrench,
             [&r.verb, &r.target, &note(&r.stat, &r.time)],
-            dash(format!("tool-min-{key}-{}", r.index), !r.state.busy()),
+            dash(format!("tool-min-{key}-{}", r.index), r.over()),
             tool_mark(r.state),
-            n,
             also(r),
         );
         line(
             row,
             format!("tool-{key}-{}", r.index),
             (r.opens && can_open).then_some(ToolClick::Open(r.index)),
+            r.shell.map(|_| SHELL_TIP),
         )
-    };
-    // A spinner's id: unique per line (`n` tells the lines of one item apart), whatever `key` is.
-    let spin = |n: usize| {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        (key, n).hash(&mut h);
-        h.finish() as usize
     };
     match it {
         Item::Tool(r) if r.verb == "You chose:" => ui::text(size, TEXT_SECONDARY)
             .child(SharedString::from(format!("{} {}", r.verb, r.target)))
             .into_any_element(),
-        Item::Tool(r) => one(r, true, spin(r.index)),
+        Item::Tool(r) => one(r, Some(TEXT_HINT)),
         Item::ToolGroup(g) => {
             let mark = g.warn.as_ref().map(|tip| {
                 ui::warn_mark(size)
@@ -168,17 +177,18 @@ pub fn tool_view(
             });
             let head = ui::tool_row_warned(
                 size,
-                true,
+                Some(if lit { ACCENT_TEXT } else { TEXT_HINT }),
                 [&g.lead, &g.rest, &note(&g.stat, &None)],
                 dash(format!("tools-min-{key}"), !g.state.busy()),
                 tool_mark(g.state),
-                spin(usize::MAX),
                 mark,
-            );
+            )
+            .when(lit, |d| d.bg(color(WINDOW_RAISED)));
             let head = line(
                 head,
                 format!("tools-{key}"),
                 Some(ToolClick::Group(g.rows[0].index)),
+                None,
             );
             // UX page `.trows { gap: 1px; padding-left: 23px }` at 13 px.
             let rows = g.open.then(|| {
@@ -188,30 +198,12 @@ pub fn tool_view(
                     .flex()
                     .flex_col()
                     .gap(u(1.))
-                    .children(g.rows.iter().map(|r| one(r, false, spin(r.index))))
+                    .children(g.rows.iter().map(|r| one(r, None)))
             });
             div().w_full().child(head).children(rows).into_any_element()
         }
-        Item::Plan(steps) => {
-            let done = steps
-                .iter()
-                .filter(|s| s.state == crate::canvas::scene::PlanState::Done)
-                .count();
-            let note = ui::plan_note(size, done, steps.len());
-            div().flex().child(note).into_any_element()
-        }
-        Item::PlanNote { done, total } => {
-            let note = ui::plan_note(size, *done, *total);
-            let Some(on) = on else {
-                return div().flex().child(note).into_any_element();
-            };
-            let note = note
-                .id(SharedString::from(format!("plan-note-{key}")))
-                .debug_selector(|| "plan-note".to_string())
-                .cursor_pointer()
-                .hover(|s| s.bg(color(ATTACH_OPEN)))
-                .on_click(move |_, w, cx| on(ToolClick::Plan, w, cx));
-            div().flex().child(note).into_any_element()
+        Item::Plan(_) | Item::PlanNote { .. } => {
+            plan_line(size, it.plan_note().unwrap_or_default(), key, on)
         }
         // "stopped · 12s", small and right-aligned like a turn's time (UX page `.tdur.stopped`).
         Item::Stopped(t) => ui::stopped_row(size, t.as_deref()).into_any_element(),
@@ -225,6 +217,36 @@ pub fn tool_view(
                     .into_any_element()
             });
             ui::failed_row(size, why).children(retry).into_any_element()
+        }
+        Item::ShellRights { shell, text } => {
+            let shell = *shell;
+            let stop = on.map(|on| {
+                ui::quiet_button(format!("rights-stop-{shell}"), "Stop", SHELL_TELL)
+                    .mr(u(-8.))
+                    .on_click(move |_, w, cx| on(ToolClick::StopShell(shell), w, cx))
+            });
+            let k = size / TOOL_ROW_TYPE;
+            ui::shell_news(k, text.clone(), div().children(stop)).into_any_element()
+        }
+        Item::ShellEnded {
+            shell,
+            text,
+            told,
+            agent,
+        } => {
+            let k = size / TOOL_ROW_TYPE;
+            let shell = *shell;
+            let end = match on.filter(|_| !told) {
+                Some(on) => {
+                    ui::quiet_button(format!("tell-{shell}"), format!("Tell {agent}"), SHELL_TELL)
+                        .mr(u(-8.))
+                        .on_click(move |_, w, cx| on(ToolClick::TellShell(shell), w, cx))
+                        .into_any_element()
+                }
+                None if *told => ui::shell_told(k, format!("told {agent}")).into_any_element(),
+                None => div().into_any_element(),
+            };
+            ui::shell_news(k, text.clone(), end).into_any_element()
         }
         Item::ToolsFolded(tools) => {
             // UX page `.tmin-bare`: a 24 px line, its wrenches at the start, their time and mark
@@ -395,6 +417,7 @@ pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<
                 Tok::Heading => SYN_HEADING,
                 Tok::Prompt => SYN_PROMPT,
                 Tok::Ok => SYN_OK,
+                Tok::Bad => TOOL_BAD,
             };
             ui::CodeRun {
                 italic: tok == Tok::Comment,
@@ -406,20 +429,35 @@ pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<
 }
 
 /// What a request card shows under its head: what else an allow covers, then every file of an
-/// edit over its change. Claude's edit is one file, named in the head: its change alone.
-pub fn perm_preview(p: &crate::canvas::scene::PermissionCard) -> Option<AnyElement> {
-    let change = perm_diff(&p.command, &p.preview, p.preview_more);
+/// edit over its change; a file the head names stands without its path. Until the card is open it
+/// shows the first few rows of the change, and a click on the line that counts the rest is `on_more`.
+pub fn perm_preview(
+    p: &crate::canvas::scene::PermissionCard,
+    key: &str,
+    on_more: Rc<impl Fn(&mut Window, &mut App) + 'static>,
+) -> Option<AnyElement> {
     if p.files.is_empty() && p.details.is_empty() && !p.whole {
-        return change.map(IntoElement::into_any_element);
+        return None;
     }
     let details = p.details.iter().map(|d| d.clone().into()).collect();
-    let files = p.files.iter().map(|f| {
+    let shown = rows_shown(&p.files, p.open).enumerate();
+    let files = p.files.iter().zip(shown).map(|(f, (i, shown))| {
+        let more = (f.rows.len() > shown).then(|| {
+            let (sel, on_more) = (format!("ask-more-{key}-{i}"), on_more.clone());
+            let id = SharedString::from(sel.clone());
+            ui::diff_more(id, f.rows.len() - shown, move |_, w, cx| on_more(w, cx))
+                .debug_selector(move || sel.clone())
+                .into_any_element()
+        });
+        let diff = perm_diff(&f.path, &f.rows[..shown], more);
+        if p.files.len() == 1 && f.path == p.command {
+            return diff.unwrap_or_else(gpui::div);
+        }
         let counts = (f.added + f.removed > 0).then_some((f.added, f.removed));
-        let diff = perm_diff(&f.path, &f.rows, f.more);
         ui::perm_file(f.path.clone(), f.change, counts, diff)
     });
     let whole = p.whole.then(|| p.command.clone().into());
-    Some(ui::perm_facts(whole, details, files.chain(change).collect()).into_any_element())
+    Some(ui::perm_facts(whole, details, files.collect()).into_any_element())
 }
 
 /// The rows of a change in the colours of the file's language (UX page `askEdit`:
@@ -427,11 +465,11 @@ pub fn perm_preview(p: &crate::canvas::scene::PermissionCard) -> Option<AnyEleme
 fn perm_diff(
     path: &str,
     rows: &[crate::canvas::scene::DiffLine],
-    more: usize,
+    more: Option<AnyElement>,
 ) -> Option<gpui::Div> {
     use crate::canvas::scene::{CodeLang, DiffKind as K};
     let lang = CodeLang::of_path(path);
-    (!rows.is_empty() || more > 0).then(|| {
+    (!rows.is_empty() || more.is_some()).then(|| {
         let rows = rows.iter().map(|l| {
             let kind = match l.kind {
                 K::Added => ui::DiffKind::Added,
@@ -479,6 +517,8 @@ pub fn hit(h: ComposerHit) -> Option<Hit> {
         ComposerHit::Model => Hit::Model,
         ComposerHit::Context => Hit::Context,
         ComposerHit::Pick(i) => Hit::Pick(i),
+        ComposerHit::Picker(at) => Hit::PickRow(at),
+        ComposerHit::PickerHover(at) => Hit::Point(at),
         ComposerHit::Dismiss => Hit::Dismiss,
     })
 }
@@ -503,6 +543,7 @@ pub fn full_composer(
     let mut c = ui::Composer::full(slot, state)
         .chips(v.chips.clone())
         .cue(v.cue.as_ref().map(|s| SharedString::from(s.clone())))
+        .picker(v.picker.clone())
         .on_hit(move |h, w, cx| hit(h, w, cx));
     if let Some(s) = &v.suggest {
         let (list, at) = suggest_list(s, v.suggest_closing, composer_w, on_hit);
@@ -513,22 +554,14 @@ pub fn full_composer(
     context.model = v.model.clone();
     c = c.context(context);
     match &v.menu {
-        Some((m, rows, cursor)) => {
-            c.menu(
-                match m {
-                    Menu::Model => ui::ComposerMenu::Model,
-                    Menu::Attach => ui::ComposerMenu::Attach,
-                    Menu::Context => ui::ComposerMenu::Context,
-                },
-                match m {
-                    // The panel draws itself from the scene's numbers.
-                    Menu::Context => vec![],
-                    _ => rows.iter().map(popover_row).collect(),
-                },
-                *cursor,
-            )
-        }
-        None => c,
+        Some((Menu::Attach, rows, cursor)) => c.menu(
+            ui::ComposerMenu::Attach,
+            rows.iter().map(popover_row).collect(),
+            *cursor,
+        ),
+        // The panel draws itself from the scene's numbers.
+        Some((Menu::Context, ..)) => c.menu(ui::ComposerMenu::Context, vec![], 0),
+        Some((Menu::Model, ..)) | None => c,
     }
 }
 
@@ -635,6 +668,26 @@ pub fn turn_time_room(big: bool) -> (f32, f32) {
     (TURN_TIME_ROOM * k, TURN_TIME_DROP * k)
 }
 
+/// The Progress note on a line of its own; a click on it (`on`) shows the plan.
+fn plan_line(
+    size: f32,
+    (done, total): (usize, usize),
+    key: &str,
+    on: Option<ToolHandler>,
+) -> AnyElement {
+    let note = ui::plan_note(size, done, total);
+    let Some(on) = on else {
+        return div().flex().child(note).into_any_element();
+    };
+    let note = note
+        .id(SharedString::from(format!("plan-note-{key}")))
+        .debug_selector(|| "plan-note".to_string())
+        .cursor_pointer()
+        .hover(|s| s.bg(color(ATTACH_OPEN)))
+        .on_click(move |_, w, cx| on(ToolClick::Plan, w, cx));
+    div().flex().child(note).into_any_element()
+}
+
 /// How long a finished turn took, right-aligned in the room under its reply
 /// ([`turn_time_room`], which the row keeps whether the time shows or not: nothing moves when it
 /// appears). It shows for a few seconds after the turn ends, then only while the pointer is over
@@ -702,6 +755,7 @@ mod turn_time_tests {
             index,
             opens: true,
             also: None,
+            shell: None,
         };
         let one = |time, state| Item::Tool(row(time, state, 0));
         // One line: its own time and mark.

@@ -2,6 +2,7 @@
 //! and around it (the collections workspaces are grouped in).
 
 pub mod accounts;
+pub mod agent_tools;
 pub mod agents;
 pub mod attachments;
 pub mod btw;
@@ -13,5 +14,7 @@ pub mod context;
 pub mod files;
 pub mod mode;
 pub mod plan;
+pub mod shells;
+pub mod spawned;
 pub mod usage;
 pub mod views;

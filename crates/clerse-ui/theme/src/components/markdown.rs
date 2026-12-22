@@ -118,6 +118,8 @@ pub struct BlockSpan {
     pub shown: Range<usize>,
     pub above: f32,
     pub below: f32,
+    /// Blocks laid out as well, out of sight and without taking room, for their heights.
+    pub beside: Range<usize>,
 }
 
 /// Told the height (screen px) of top-level block `i` each time it is laid out.
@@ -240,13 +242,14 @@ fn spanned(
         shown: 0..bs.len(),
         above: 0.,
         below: 0.,
+        beside: 0..0,
     });
     let last = bs.len().saturating_sub(1);
     let shown = span.shown.start.min(bs.len())..span.shown.end.min(bs.len());
     let blank = |h: f32| div().flex_none().h(gpui::px(h)).into_any_element();
-    let built = bs[shown.clone()].iter().zip(shown.clone()).map(|(b, i)| {
+    let mut build = |i: usize| {
         let el = block(
-            b,
+            &bs[i],
             cx,
             fade.filter(|_| i == last),
             i == 0,
@@ -267,8 +270,13 @@ fn spanned(
             .child(el)
             .children(probe)
             .into_any_element()
-    });
+    };
+    let built: Vec<_> = shown.clone().map(&mut build).collect();
+    let beside: Vec<_> = (span.beside.start..span.beside.end.min(bs.len()))
+        .map(&mut build)
+        .collect();
     div()
+        .relative()
         .w_full()
         .min_w_0()
         .flex()
@@ -277,6 +285,20 @@ fn spanned(
         .children((shown.start > 0).then(|| blank(span.above)))
         .children(built)
         .children((shown.end < bs.len()).then(|| blank(span.below)))
+        // As wide as the column, and in no one's way: no room taken, nothing drawn or clicked.
+        .children((!beside.is_empty()).then(|| {
+            // A column as this one: in a plain box the blocks' margins would collapse, and
+            // without the gaps their heights would round otherwise.
+            let column = (div().absolute().top_0().left_0().w_full())
+                .flex()
+                .flex_col()
+                .gap(u(cx.size * MD_BLOCK_GAP))
+                .children(beside);
+            (div().absolute().top_0().left_0().w_full().h_0())
+                .overflow_hidden()
+                .invisible()
+                .child(column)
+        }))
 }
 
 /// A column of blocks. `fade` goes to the last block.

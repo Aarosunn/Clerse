@@ -814,35 +814,27 @@ row_C31() { # Sections push each other as whole boxes (gap 80)
   row_msg="section 1 pushed as a whole box (w/h preserved, gap >= 80) and u restored"
 }
 
-row_C37() { # Chat window folds to a 32 px Parked strip; u unfolds it back
+row_C37() { # The dash folds a chat in place to its head and a strip; the square that takes the dash's place opens it
   c_two_reset || return 1
   # Chat 1 is at (100,100) w=888 h=626, chat_w=860; with 2 chats, head buttons are [ask] [-] [expand] [x].
-  # `-` sits at world x ~ 890 (the head's pill, `-`, expand, x end 14 px inside the chat's column), y ~ 125.
-  # The layout's camera is what the screen shows (the section stays where canvas.set put it); the `-` is 134 world px
-  # down (head row) and 790 + 100 right.
-  local fx fy a b c
+  # `-` sits at world x ~ 890 (the head's pill, `-`, expand, x end 14 px inside the chat's column), y ~ 134.
+  local fx fy bx by a b c d
   read -r fx fy < <(c_w2s 890 134)
+  # Its body, well under the strip.
+  read -r bx by < <(c_w2s 400 500)
   a=$(snap c37-open)
   pc "$fx" "$fy" 1.0; c_settle
   b=$(snap c37-folded)
-  local d1
-  d1=$(ae "$a" "$b")
-  [ "$d1" -gt 1200 ] || { fail "clicking chat 1 fold '-' at ($fx,$fy) did not fold chat ($d1 px changed)"; return 1; }
-  # Check that chat 1's body area (center of chat 1) cleared to bare canvas while folded
-  magick "$b" -crop 220x120+270+45 +repage "$live_work/c37-park.png"
-  magick "$a" -crop 220x120+270+45 +repage "$live_work/c37-park0.png"
-  local dp
-  dp=$(ae "$live_work/c37-park0.png" "$live_work/c37-park.png")
-  [ "$dp" -gt 200 ] || { fail "Parked strip did not appear at top-left ($dp px diff)"; return 1; }
-  # Unfold chat 1 by clicking the '+' button on the Parked strip (418, 90)
-  pc 418 90 1.2; c_settle
+  d=$(ae "$a" "$b")
+  [ "$d" -gt 600 ] || { fail "clicking chat 1 fold '-' at ($fx,$fy) did not fold chat ($d px changed)"; return 1; }
+  magick "$b" -crop "160x60+$((bx - 80))+$((by - 30))" +repage "$live_work/c37-body.png"
+  d=$(magick "$live_work/c37-body.png" -format '%[fx:maxima<0.25]' info:)
+  [ "$d" = 1 ] || { fail "the folded chat's body still shows at ($bx,$by)"; return 1; }
+  pc "$fx" "$fy" 1.0; c_settle
   c=$(snap c37-unfolded)
-  # Unfolding chat 1 refits the camera to chat 1 and removes the Parked strip
-  local crumb_txt
-  crumb_txt=$(ocr "$c" "500x44+550+12" | tr -s ' \n' ' ')
-  grep -qiE "Chat ?one" <<<"$crumb_txt" || { fail "clicking Parked '+' (418,90) did not unfold Chat one (crumb: '$crumb_txt')"; return 1; }
-  c_canvas_up || { fail "canvas not drawn after unfolding Chat one"; return 1; }
-  row_msg="chat window folded to Parked strip ($d1 px changed, Parked area $dp px) and Parked '+' unfolded Chat one (crumb: '$crumb_txt')"
+  d=$(ae "$a" "$c")
+  [ "$d" -lt 600 ] || { fail "the square at ($fx,$fy) did not open the chat as it was ($d px differ)"; return 1; }
+  row_msg="folded in place to its head and strip, and the square opened it again"
 }
 
 row_C38() { # Scrollbars: wheel scroll moves a tall chat and shows floating scrollbar pill

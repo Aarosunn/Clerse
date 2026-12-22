@@ -94,6 +94,24 @@ fn ghost_label(r: &WsRow, picked: usize) -> String {
     }
 }
 
+/// The button of an empty list or of the notice above a full one.
+pub(super) fn button_of(e: &Empty, tx: Option<&Tx>) -> Option<AnyElement> {
+    let (label, icon, id, click) = match (&e.new_canvas, &e.restart) {
+        (Some(label), _) => (label, Icon::Plus, "hub-new-canvas", Click::New),
+        (None, Some(label)) => (label, Icon::RotateCw, "hub-restart", Click::RestartDaemon),
+        (None, None) => return None,
+    };
+    let b = ui::button(label.clone(), ButtonKind::Primary)
+        .icon(icon)
+        .icon_size(14.);
+    let b = match tx {
+        Some(tx) => b.on_click(id, tx.on(click)),
+        None => b,
+    };
+    let named = div().debug_selector(move || id.into()).child(b);
+    Some(named.into_any_element())
+}
+
 /// The list for a table `w` wide: columns shrink, then hide, so cells never overlap
 /// (`fit::hub_columns`). With `tx`, a row click moves the cursor there or, on the cursor row,
 /// opens it; the empty state's button starts a new canvas.
@@ -122,21 +140,8 @@ pub fn ws_table(t: &WsTable, empty: Option<&Empty>, w: f32, tx: Option<&Tx>) -> 
         .flex_col()
         .child(ui::hub_head(&cols).debug_selector(|| "ws-head".into()));
     if let Some(e) = empty {
-        let button = e.new_canvas.as_ref().map(|label| {
-            let b = ui::button(label.clone(), ButtonKind::Primary)
-                .icon(Icon::Plus)
-                .icon_size(14.);
-            let b = match tx {
-                Some(tx) => b.on_click("hub-new-canvas", tx.on(Click::New)),
-                None => b,
-            };
-            div()
-                .debug_selector(|| "hub-new-canvas".into())
-                .child(b)
-                .into_any_element()
-        });
         out = out.child(
-            ui::hub_empty(&e.message, e.sub.as_deref(), button)
+            ui::hub_empty(&e.message, e.sub.as_deref(), button_of(e, tx))
                 .debug_selector(|| "ws-empty".into()),
         );
     }

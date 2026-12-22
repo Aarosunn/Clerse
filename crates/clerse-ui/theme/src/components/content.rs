@@ -352,6 +352,8 @@ pub fn hidden_reply_line(
         .id(("hidden-reply", id))
         .debug_selector(move || format!("hidden-reply-{id}"))
         .w_full()
+        // In a list that scrolls it would give up its height.
+        .flex_none()
         .h(u(16.))
         .mt(u(top))
         .mb(u(bottom))
@@ -508,6 +510,62 @@ fn bubble_box(content: impl IntoElement, size: f32, mark: Option<MessageMark>) -
         .children(mark.map(message_mark))
 }
 
+/// The files of a sent message, over its text (UX page `.bfiles`).
+pub fn sent_files(files: impl IntoIterator<Item = AnyElement>) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(u(6.))
+        .mb(u(8.))
+        .children(files)
+}
+
+/// One of them (`.bfile`): `glyph` and its name.
+pub fn sent_file(name: SharedString, glyph: Icon) -> Div {
+    div()
+        .flex_none()
+        .h(u(24.))
+        .flex()
+        .items_center()
+        .gap(u(6.))
+        .px(u(8.))
+        .rounded(u(6.))
+        .bg(color(SENT_FILE_FILL))
+        .child(icon(glyph, u(11.), color(TEXT_PLACEHOLDER)))
+        .child(sent_name(TYPE_META, TEXT, name))
+}
+
+/// A picture of it (`.bfile.img`), drawn `w` x `h`, its name under it. `None`: its place is kept.
+pub fn sent_picture(
+    name: SharedString,
+    picture: Option<std::sync::Arc<gpui::RenderImage>>,
+    (w, h): (f32, f32),
+) -> Div {
+    let place = div().w(u(w)).h(u(h));
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(u(4.))
+        .p(u(4.))
+        .rounded(u(6.))
+        .bg(color(SENT_FILE_FILL))
+        .child(match picture {
+            Some(p) => place.child(gpui::img(p).w(u(w)).h(u(h)).rounded(u(SENT_PICTURE_RADIUS))),
+            None => place,
+        })
+        .child(sent_name(TYPE_SENT_PICTURE, TEXT_PLACEHOLDER, name).px(u(2.)))
+}
+
+fn sent_name(size: f32, c: u32, name: SharedString) -> Div {
+    mono(size, c)
+        .max_w(u(180.))
+        .overflow_hidden()
+        .text_ellipsis()
+        .child(name)
+}
+
 /// Its tooltip (`.bdraft`'s `title`).
 pub const UNSENT_TIP: &str = "Not sent yet: type the message below";
 
@@ -559,11 +617,14 @@ pub fn status_glyph(size: f32, k: f32, mark: ToolMark) -> Div {
 }
 
 /// The ring of a running tool (UX page `.tspin`): a 9 px circle, its 1.5 px track in
-/// `TOOL_SPIN_TRACK` with a quarter in `ACCENT_TEXT` that turns. `k` scales it with the row.
-fn tool_spinner(k: f32, key: usize) -> AnyElement {
+/// `TOOL_SPIN_TRACK` with a quarter in `ACCENT_TEXT` that turns. `k` scales it with the row. The
+/// quarter paints alone in each frame: a command can run for hours in the background, and the
+/// window it is in keeps its drawing.
+pub(super) fn tool_spinner(k: f32) -> Div {
     let d = TOOL_SPIN * k;
     div()
         .relative()
+        .flex_none()
         .size(u(d))
         .child(
             div()
@@ -573,28 +634,25 @@ fn tool_spinner(k: f32, key: usize) -> AnyElement {
                 .border(u(1.5 * k))
                 .border_color(color(TOOL_SPIN_TRACK)),
         )
-        .child(div().absolute().size_full().child(crate::motion::pulse(
-            icon(Icon::SpinArc, u(d), color(ACCENT_TEXT)),
-            ("tool-spin", key),
-            crate::motion::SPINNER,
-            |i, t| i.with_transformation(gpui::Transformation::rotate(gpui::percentage(t))),
-        )))
-        .into_any_element()
+        .child(
+            crate::motion::turning(Icon::SpinArc, crate::motion::SPINNER, color(ACCENT_TEXT))
+                .absolute()
+                .size_full(),
+        )
 }
 
 /// One tool line of a thread (owner's preview): wrench, a bright `text[0]` ("Read 3 files", "$",
 /// "Edit"), the quieter `text[1]` (command, path; cut with an ellipsis), then `text[2]` ("+22 −4",
 /// "1.2s") and the status mark at the right end. `wrench: false` is a row under a summary
-/// line: no icon, the caller indents it. `dash`: the minimise control of a finished line (left of the mark). `key` tells the spinners of sibling lines apart.
+/// line: no icon, the caller indents it. `dash`: the minimise control of a finished line (left of the mark).
 pub fn tool_row(
     size: f32,
     wrench: bool,
     text: [&str; 3],
     dash: Option<AnyElement>,
     mark: ToolMark,
-    key: usize,
 ) -> Div {
-    tool_row_warned(size, wrench, text, dash, mark, key, None)
+    tool_row_warned(size, wrench.then_some(TEXT_HINT), text, dash, mark, None)
 }
 
 /// "also edited in fix-tests": the amber line on an edit row (M55). Warns only; blocks nothing.
@@ -629,14 +687,13 @@ pub fn warn_mark(size: f32) -> Div {
 }
 
 /// [`tool_row`] with `warn` (an [`also_edited_line`], or a [`warn_mark`] on a summary line)
-/// between the path and the counts.
+/// between the path and the counts. `wrench`: its colour (brick while the line's panel is open).
 pub fn tool_row_warned(
     size: f32,
-    wrench: bool,
+    wrench: Option<u32>,
     text: [&str; 3],
     dash: Option<AnyElement>,
     mark: ToolMark,
-    key: usize,
     warn: Option<AnyElement>,
 ) -> Div {
     let s = |x: &str| SharedString::from(x.to_string());
@@ -649,9 +706,7 @@ pub fn tool_row_warned(
     let k = size / TOOL_ROW_TYPE;
     let failed = mark == ToolMark::Failed;
     let mark: AnyElement = match mark {
-        // The only moving part, and as small as it can be: while it shows, the window repaints
-        // every frame (`motion::pulse`).
-        ToolMark::Running => tool_spinner(k, key),
+        ToolMark::Running => tool_spinner(k).into_any_element(),
         m => status_glyph(size, k, m).into_any_element(),
     };
     // A failed command's verb and target turn pink (UX page `.tcmd.failed .tk, .ta`).
@@ -671,7 +726,7 @@ pub fn tool_row_warned(
         .flex()
         .items_center()
         .gap(u(9. * k))
-        .children(wrench.then(|| icon(Icon::Wrench, u(size), color(TEXT_HINT))))
+        .children(wrench.map(|c| icon(Icon::Wrench, u(size), color(c))))
         .child(
             mono(size, lead_c)
                 .font_weight(WEIGHT_SEMIBOLD)

@@ -1,4 +1,5 @@
-//! The one popover / dropdown list (model picker, attach menu, menu filter dropdowns).
+//! The one popover / dropdown list (attach menu, menu filter dropdowns). The model picker is its own
+//! part (`model_picker`) and opens, closes and is dismissed with what is here.
 //!
 //! API (shared with the menu agent; keep it this small):
 //!
@@ -12,16 +13,11 @@
 //!     pub fn open(self, open: bool) -> Self;      // closed: renders only the anchor (default open)
 //!     pub fn below(self) -> Self;                 // default opens upward, left edges aligned
 //!     pub fn width(self, design_px: f32) -> Self; // default 200
-//!     pub fn columns(self, left: usize) -> Self;  // two columns, side by side (the model picker)
 //!     pub fn on_pick(self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self;
 //!     pub fn on_dismiss(self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self; // click outside
 //!     // (outside clicks land on a transparent backdrop: they close it and reach nothing else)
 //! }
 //! ```
-//!
-//! `columns(n)`: the first `n` rows are the left column (a divider above its last row, the one that
-//! leads into the right column), the rest the right one. The right column is dim until the cursor
-//! is on that last left row or in it. `width` is then the left column's; the right one has its own.
 //!
 //! The popover only draws: which row is the cursor, which is selected and whether it is open all
 //! come in as arguments, and clicks are reported through the callbacks. Keyboard handling (arrows,
@@ -59,16 +55,6 @@ fn panel_h(n: usize) -> f32 {
     n as f32 * ROW_H + 12.
 }
 
-/// The width of the right column of a two-column popover (design px).
-const RIGHT_W: f32 = 150.;
-/// A divider row of the left column: 1 px line, 5 px air above and below, in design px (page `.mpick hr`).
-const DIVIDER_H: f32 = 11.;
-/// A row of the two-column model picker (page `.mpick .mrow`: 14 px text on a 1.5 line, 8 px above
-/// and below), in design px.
-const PICKER_ROW_H: f32 = 37.;
-/// The gap between the model picker and the control it opens from (page: 4 px above the label).
-const PICKER_GAP: f32 = 4.;
-
 /// How far into its closing (`MENU_OUT`, eased) a just-closed popover is (0..1), or `None` when it is open, was
 /// never open, or has finished closing (or motion is off). Remembers the close time per `id`;
 /// asks for a frame while it runs, since nothing else would redraw it.
@@ -84,7 +70,7 @@ pub(super) fn close_fade(
     let state = window.use_keyed_state(ElementId::from((id.clone(), "closing")), cx, |_, _| {
         Closing::default()
     });
-    let now = Instant::now();
+    let now = crate::motion::now();
     let ms = state.update(cx, |s, _| {
         if open {
             s.was_open = true;
@@ -162,7 +148,6 @@ pub struct Popover {
     below: bool,
     width: f32,
     nudge: (f32, f32),
-    columns: Option<usize>,
     on_pick: Option<PickFn>,
     on_dismiss: Option<DismissFn>,
 }
@@ -182,7 +167,6 @@ pub fn popover(
         below: false,
         width: 200.,
         nudge: (0., 0.),
-        columns: None,
         on_pick: None,
         on_dismiss: None,
     }
@@ -205,10 +189,6 @@ impl Popover {
     /// `dy` up (design px).
     pub fn nudge(mut self, dx: f32, dy: f32) -> Self {
         self.nudge = (dx, dy);
-        self
-    }
-    pub fn columns(mut self, left: usize) -> Self {
-        self.columns = Some(left);
         self
     }
     pub fn on_pick(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
@@ -275,35 +255,64 @@ impl Popover {
                     .map(|s| mono(TYPE_SMALL_WINDOW, right_fg).flex_none().child(s)),
             )
     }
+}
 
-    /// One row of the two-column model picker (page `.mrow`): the label, then at the right the
-    /// row's value and a chevron (the row that leads into the levels), or a check.
-    fn picker_row(i: usize, r: PopoverRow, leads: bool) -> gpui::Stateful<gpui::Div> {
-        div()
-            .id(i)
-            .debug_selector(move || format!("popover-row-{i}"))
-            .h(u(PICKER_ROW_H))
-            .flex_none()
-            .px(u(11.))
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(u(22.))
-            .rounded(u(7.))
-            .child(text(TYPE_BODY, TEXT).child(r.label))
+/// A panel `full` px high that unrolls downward from its top edge, wherever it hangs, and rolls back
+/// up to close (page `dropIn`, `dropOut`; `fade`: [`close_fade`]). The box keeps the full height
+/// meanwhile, so the top edge stays put; the rows are a fixed height, so it is known without
+/// measuring.
+pub(super) fn unroll(panel: impl IntoElement, full: f32, fade: Option<f32>) -> gpui::Div {
+    let roll = move |d: gpui::Div, (shown, opacity, rise): (f32, f32, f32)| {
+        if shown == 1. {
+            return d;
+        }
+        (d.relative().top(u(-rise)).h(u(full * shown)))
+            .overflow_hidden()
+            .opacity(opacity)
+    };
+    let clip = div().child(panel);
+    div().h(u(full)).child(match fade {
+        Some(t) => roll(clip, (1. - t, 1. - t, DROP_TO * t)).into_any_element(),
+        None => crate::motion::timeline(clip, "popover-in", MENU_IN.total_ms(), move |d, ms| {
+            roll(d, drop_in(ms))
+        }),
+    })
+}
+
+/// What an open panel hangs over: a click outside it lands here, closes it (`f`) and goes no further
+/// (a click on the anchor closes it too, instead of reopening it).
+pub(super) fn backdrop(f: impl Fn(&mut Window, &mut App) + 'static, window: &Window) -> AnyElement {
+    let vp = window.viewport_size();
+    deferred(
+        anchored()
+            .position(gpui::point(gpui::px(0.), gpui::px(0.)))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(u(4.))
-                    .children(r.right.map(|s| text(TYPE_BODY, TEXT_HINT).child(s)))
-                    .children(leads.then(|| icon(Icon::ChevronRight, u(15.), color(TEXT_HINT))))
-                    .children(
-                        r.selected
-                            .then(|| icon(Icon::Check, u(15.), color(ACCENT_TEXT))),
-                    ),
-            )
-    }
+                    .id("popover-backdrop")
+                    .occlude()
+                    .w(vp.width)
+                    .h(vp.height)
+                    .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
+                        cx.stop_propagation();
+                        f(w, cx)
+                    }),
+            ),
+    )
+    .with_priority(1)
+    .into_any_element()
+}
+
+/// The box of a panel, before its rows.
+pub(super) fn panel_box(id: ElementId, open: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .when(open, |d| d.occlude())
+        .flex()
+        .rounded(u(10.))
+        .bg(color(RAISED_CARD))
+        .border_1()
+        .border_color(color(CONTROL_BORDER))
+        .shadow(window_shadow())
 }
 
 impl RenderOnce for Popover {
@@ -315,127 +324,32 @@ impl RenderOnce for Popover {
             return wrap;
         }
         let cursor = self.cursor;
-        let cols = self.columns;
         let gutter = self.rows.iter().any(|r| r.selected);
-        // The last left row leads into the right column: lit while the cursor is in there.
-        let leads = |i: usize| cols == Some(i + 1);
-        let rows: Vec<_> = self
-            .rows
-            .clone()
-            .into_iter()
-            .enumerate()
-            .map(|(i, r)| {
-                let disabled = r.disabled;
-                let on_pick = self.on_pick.clone().filter(|_| self.open);
-                let mut row = if cols.is_some() {
-                    Self::picker_row(i, r, leads(i))
-                } else {
-                    Self::list_row(i, r, gutter)
-                };
-                // The cursor row is a grey step, not the accent: the selected window's tab already
-                // holds the screen's one solid orange. The row that leads into the levels keeps a
-                // fainter step while the cursor is in them (page `.mrow.open`).
-                if i == cursor {
-                    row = row.bg(color(CONTROL_FILL));
-                } else if leads(i) && cursor > i {
-                    row = row.bg(color(WINDOW_RAISED));
+        let full = panel_h(self.rows.len());
+        let on_pick = self.on_pick.filter(|_| self.open);
+        let rows = self.rows.into_iter().enumerate().map(|(i, r)| {
+            let disabled = r.disabled;
+            let mut row = Self::list_row(i, r, gutter);
+            // The cursor row is a grey step, not the accent: the selected window's tab already
+            // holds the screen's one solid orange.
+            if i == cursor {
+                row = row.bg(color(CONTROL_FILL));
+            }
+            if !disabled {
+                row = row
+                    .cursor_pointer()
+                    .hover(|s| s.bg(color(hover_fill(RAISED_CARD))));
+                if let Some(f) = on_pick.clone() {
+                    row = row.on_click(move |_, w, cx| f(i, w, cx));
                 }
-                if !disabled {
-                    row = row
-                        .cursor_pointer()
-                        .hover(|s| s.bg(color(hover_fill(RAISED_CARD))));
-                    if let Some(f) = on_pick {
-                        row = row.on_click(move |_, w, cx| f(i, w, cx));
-                    }
-                }
-                row
-            })
-            .collect();
-        let on_dismiss = self.on_dismiss.clone().filter(|_| self.open);
-        let panel = div()
-            .id(self.id)
-            .when(self.open, |d| d.occlude())
-            .flex()
-            .rounded(u(10.))
-            .bg(color(RAISED_CARD))
-            .border_1()
-            .border_color(color(CONTROL_BORDER))
-            .shadow(window_shadow());
-        let column =
-            |w: f32, pad: f32, gap: f32| div().w(u(w)).p(u(pad)).flex().flex_col().gap(u(gap));
-        let (panel, full) = match cols {
-            None => {
-                let n = rows.len();
-                (
-                    panel.child(column(self.width, 5., 0.).children(rows)),
-                    panel_h(n),
-                )
             }
-            Some(n) => {
-                let mut rows = rows;
-                let right = rows.split_off(n);
-                let last = rows.pop();
-                let panel = panel
-                    .child(
-                        column(self.width, 6., 0.)
-                            .children(rows)
-                            .child(divider())
-                            .children(last),
-                    )
-                    .child(
-                        column(RIGHT_W, 6., 0.)
-                            .border_l_1()
-                            .border_color(color(CONTROL_BORDER))
-                            // Dim until the cursor is on Effort or in the levels.
-                            .when(cursor + 1 < n, |d| d.opacity(0.4))
-                            .children(right),
-                    );
-                // Rows, the divider, 6 px padding either side and the 1 px border.
-                (panel, n as f32 * PICKER_ROW_H + DIVIDER_H + 14.)
-            }
-        };
-        // The panel unrolls downward from its top edge, wherever it hangs, and rolls back up to
-        // close (page `dropIn`, `dropOut`). The box keeps the full height meanwhile, so the top
-        // edge stays put; the rows are a fixed height, so it is known without measuring.
-        let roll = move |d: gpui::Div, (shown, opacity, rise): (f32, f32, f32)| {
-            if shown == 1. {
-                return d;
-            }
-            (d.relative().top(u(-rise)).h(u(full * shown)))
-                .overflow_hidden()
-                .opacity(opacity)
-        };
-        let clip = div().child(panel);
-        let panel = div().h(u(full)).child(match fade {
-            Some(t) => roll(clip, (1. - t, 1. - t, DROP_TO * t)).into_any_element(),
-            None => {
-                crate::motion::timeline(clip, "popover-in", MENU_IN.total_ms(), move |d, ms| {
-                    roll(d, drop_in(ms))
-                })
-            }
+            row
         });
+        let column = (div().w(u(self.width)).p(u(5.)).flex().flex_col()).children(rows);
+        let panel = unroll(panel_box(self.id, self.open).child(column), full, fade);
         let below = self.below;
-        // A click outside lands on a transparent backdrop under the panel: it closes the popover
-        // and goes no further (a click on the anchor closes it too, instead of reopening it).
-        let vp = window.viewport_size();
-        let backdrop = on_dismiss.map(|f| {
-            deferred(
-                anchored()
-                    .position(gpui::point(gpui::px(0.), gpui::px(0.)))
-                    .child(
-                        div()
-                            .id("popover-backdrop")
-                            .occlude()
-                            .w(vp.width)
-                            .h(vp.height)
-                            .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
-                                cx.stop_propagation();
-                                f(w, cx)
-                            }),
-                    ),
-            )
-            .with_priority(1)
-        });
+        let on_dismiss = self.on_dismiss.filter(|_| self.open);
+        let backdrop = on_dismiss.map(|f| backdrop(move |w, cx| f(w, cx), window));
         let corner = if below {
             Corner::TopLeft
         } else {
@@ -443,32 +357,17 @@ impl RenderOnce for Popover {
         };
         // A zero-size marker at the anchor's top-left (or bottom-left) edge: `anchored` places
         // the panel from its own laid-out origin, and `deferred` paints it above everything.
-        // The model picker floats a few px clear of its control.
-        let gap = if cols.is_some() && !below {
-            PICKER_GAP
-        } else {
-            0.
-        };
         let marker = div().absolute().left_0().map(|d| {
             if below {
                 d.top_full()
             } else {
-                d.left(u(self.nudge.0)).top(u(-gap - self.nudge.1))
+                d.left(u(self.nudge.0)).top(u(-self.nudge.1))
             }
         });
         wrap.children(backdrop).child(marker.child(
             deferred(anchored().anchor(corner).snap_to_window().child(panel)).with_priority(2),
         ))
     }
-}
-
-fn divider() -> gpui::Div {
-    div()
-        .h(u(DIVIDER_H))
-        .flex_none()
-        .py(u(5.))
-        .px(u(4.))
-        .child(div().h(gpui::px(1.)).w_full().bg(color(CONTROL_BORDER)))
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ use futures::StreamExt;
 use gpui::{Context, Task, Window};
 
 use super::live::unix_ms;
-use crate::app::client::{self, Incoming};
+use crate::app::client::{Finder, Incoming};
 use crate::app::workbench::Workbench;
 
 /// Deltas applied in one go at most (a long backlog still lets frames through).
@@ -20,28 +20,30 @@ fn is_delta(m: &Incoming) -> bool {
         if matches!(**ev, Event::AssistantDelta { .. } | Event::AsideDelta { .. })))
 }
 
-/// Connects (spawning the daemon on first try), pumps messages into the model, and reconnects
-/// every second after the daemon goes away. On reconnect the model reloads the tree.
+/// Connects (starting the daemon if none runs, replacing an older one: [`Finder`]), pumps messages
+/// into the model, and tries again every second after the daemon goes away. On reconnect the model
+/// reloads the tree.
 pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
     cx.spawn_in(window, async move |this, cx| {
         let socket = socket_path();
-        let mut first = true;
+        let mut finder = Finder::default();
         loop {
             let path = socket.clone();
-            let spawn_ok = first;
-            let result = cx
+            let pressed = this.update(cx, |v, _| {
+                v.live_mut()
+                    .is_some_and(|l| std::mem::take(&mut l.model.restart_daemon))
+            });
+            let Ok(pressed) = pressed else {
+                return; // window closed
+            };
+            let (back, result) = cx
                 .background_executor()
                 .spawn(async move {
-                    if spawn_ok {
-                        client::connect_or_spawn(&path)
-                    } else {
-                        client::connect(&path).map_err(|e| {
-                            format!("can't reach clerse-daemon at {}: {e}", path.display())
-                        })
-                    }
+                    let result = finder.find(&path, pressed);
+                    (finder, result)
                 })
                 .await;
-            first = false;
+            finder = back;
             match result {
                 Ok((conn, mut rx)) => {
                     let ok = this.update_in(cx, |v, window, cx| {
@@ -94,13 +96,9 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                         }
                     }
                 }
-                Err(e) => {
+                Err(no) => {
                     let ok = this.update_in(cx, |v, window, cx| {
-                        v.with_live(window, cx, |l| {
-                            if l.model.status != e {
-                                l.model.set_error(e.clone());
-                            }
-                        });
+                        v.with_live(window, cx, |l| l.model.on_unreachable(no));
                     });
                     if ok.is_err() {
                         return;
@@ -139,6 +137,7 @@ pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
                         cx.notify();
                     }
                 }
+                v.tick_shells(cx);
             });
             if ok.is_err() {
                 return;

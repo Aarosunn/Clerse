@@ -1,10 +1,12 @@
 //! Fake daemon. Responses: the next unused recorded response for the request's `method`, with the
 //! client's `id` (fallback: the recorded `project.add` results for `project.list`, `[]` for other
-//! `*.list`, else `null`). Events: sent in recorded order after
+//! `*.list`, else `null`); `daemon.version` is always this build's, whatever recorded the tape, as
+//! the app goes on with no other. Events: sent in recorded order after
 //! their recorded gap, but only once the client has sent as many requests as had been seen on the
 //! tape when the event was recorded.
 
 use crate::{Dir, Tape};
+use clerse_protocol::{DaemonVersion, PROTOCOL};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, VecDeque},
@@ -13,6 +15,9 @@ use std::{
     sync::{Arc, Condvar, Mutex},
     time::Duration,
 };
+
+/// Asked before the app goes on with a daemon: opens no gate, on the tape or live.
+const VERSION: &str = "daemon.version";
 
 #[derive(Clone)]
 struct Event {
@@ -38,7 +43,7 @@ fn plan(tape: &Tape) -> Plan {
     let (mut requests, mut last_request_t, mut last_event_t) = (0, 0, 0);
     for e in &tape.entries {
         match (e.dir, e.msg["method"].as_str(), e.msg["id"].as_u64()) {
-            (Dir::ClientToDaemon, Some(method), id) => {
+            (Dir::ClientToDaemon, Some(method), id) if method != VERSION => {
                 methods.insert(id.unwrap_or(0), method.to_owned());
                 requests += 1;
                 last_request_t = e.t;
@@ -122,6 +127,9 @@ fn answer_requests(
         let reply = reply_for(&mut plan, method, req["id"].clone());
         // Response first, then open the gate: events triggered by this request follow it.
         write_line(writer, &reply)?;
+        if method == VERSION {
+            continue;
+        }
         progress.0.lock().unwrap().0 += 1;
         progress.1.notify_all();
     }
@@ -129,6 +137,14 @@ fn answer_requests(
 }
 
 fn reply_for(plan: &mut Plan, method: &str, id: Value) -> Value {
+    if method == VERSION {
+        let version = DaemonVersion {
+            version: env!("CARGO_PKG_VERSION").into(),
+            protocol: PROTOCOL,
+            work: Default::default(),
+        };
+        return json!({"id": id, "result": version});
+    }
     let mut reply = plan
         .responses
         .get_mut(method)
@@ -255,6 +271,11 @@ mod tests {
             json!({"id": 2, "method": "turn.cancel", "params": {}}),
         );
         assert_eq!(recv(&mut r), json!({"id": 2, "result": null}));
+        send(
+            &mut w,
+            json!({"id": 3, "method": "daemon.version", "params": {}}),
+        );
+        assert_eq!(recv(&mut r)["result"]["protocol"], json!(PROTOCOL));
     }
 
     #[test]

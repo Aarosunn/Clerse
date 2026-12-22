@@ -101,6 +101,7 @@ the probe went on with mode and model changes.
 |---|---|---|
 | `interrupt_text` | 0.006334 (0.005548 the stopped turn) | interrupted while it counted; asked in the next turn for the last number it wrote, it knows |
 | `interrupt_tool` | 0.003880 (0.003115 the stopped turn) | interrupted in a foreground `sleep 47`: the tool fails, the process of the tool is gone, the next turn works |
+| `subagent_forwarded` | 0.006773 | thinking, then a Haiku subagent with `--forward-subagent-text` and nothing interrupted: its task and its answer are whole `user` and `assistant` lines with its `parent_tool_use_id`, no deltas. The turn's own `usage` has 0 five-minute cache tokens, `modelUsage` has 21,489, those of the subagent's message: its cost is in the turn's |
 
 ### CLI 2.1.339 (batch B4, 2026-12-08, Haiku unless named)
 
@@ -140,6 +141,19 @@ Git history note: commits before B4 of `api_error`, `aside_A`, `aside_deny`, `at
 `btw_tasks`, `plan`, `plan_tasks` hold real rate-limit values, and those of `btw_fork_notasks`,
 `btw_tasks`, `plan_tasks` hook lines. History is not rewritten.
 
+### CLI 2.1.355 (2026-12-22, Haiku)
+
+Made by the recorder above (`Direct`, `--permission-mode auto`), `real_capture_background_agent` and
+`real_capture_agent_of_an_agent`. Nothing was asked.
+
+| fixture | cost | shows |
+|---|---|---|
+| `agent_background` | 0.004946 (0.002849 its turn) | an agent with `run_in_background`: `task_started` has `is_backgrounded: true`, its call is answered at once ("Async agent launched"), and all its lines but that come after the turn's `result`. The end of its own command is a `task_notification` too, with that command's tool id. Then the CLI starts two turns by itself: one with the agent's report (`result.origin.kind: "peer"`, `handback: true`), whose cost has what the agent spent after the first `result`, and an empty one (`origin.kind: "task-notification"`, 0 turns, no cost) |
+| `agent_nested` | 0.009774 | an agent that starts an agent (`spawn_depth: 2`): the inner one's lines have the inner call's id as `parent_tool_use_id`, and that call comes before its `task_started` |
+
+In both an agent gives its answer with a tool, `SubagentHandback {message}`, and writes no text; the
+result of the call that started it only says that the report was delivered.
+
 ## Findings on CLI 2.1.339
 
 **(a) Subagent stream** (`subagent`)
@@ -164,8 +178,8 @@ Git history note: commits before B4 of `api_error`, `aside_A`, `aside_deny`, `at
   `per_turn_effort_active: true`).
 - The subagent can use the Task tools (it created and completed task #1). Nothing was asked:
   no control_request for the spawn, Glob, Read or the Task tools under `manual`.
-- `parse_line` drops every line with a `parent_tool_use_id`, so the daemon sees only the
-  `Agent` call, its result and the main reply.
+- The subagent's own words are not among its lines without `--forward-subagent-text`
+  (`subagent_forwarded` has it).
 
 **(b) Permission modes** (`mode_auto`, `mode_plan`)
 - `--permission-mode auto`: init `permissionMode: "auto"` (not mapped to `acceptEdits`). A Write

@@ -164,6 +164,23 @@ fn selected_body() -> Div {
                 )
                 .into_any_element(),
             ),
+        ))
+        // A change with rows left out: a click on the last line shows them.
+        .child(permission_card(
+            "Claude wants to edit",
+            "src/settings.rs",
+            "41 s left",
+            perm_options(),
+            Some(
+                diff_preview(
+                    vec![
+                        diff_line(1, "pub timeout: u64,", DiffKind::Removed),
+                        diff_line(1, "/// Seconds before denying.", DiffKind::Added),
+                    ],
+                    Some(diff_more("gallery-diff-more", 4, |_, _, _| {}).into_any_element()),
+                )
+                .into_any_element(),
+            ),
         ));
     div()
         .size_full()
@@ -197,6 +214,7 @@ fn selected_body() -> Div {
         .child(div().mx(u(-5.)).child(Composer::full(
             text(TYPE_BODY, TEXT_PLACEHOLDER).child("Reply, or press / for commands"),
             FullComposer {
+                fill: WINDOW,
                 quiet: false,
                 busy: false,
                 status: None,
@@ -248,28 +266,14 @@ fn legend_row(state: DotState, word: &str) -> Div {
 }
 
 fn canvas_page() -> impl IntoElement {
-    let lead_icon = |i: Icon| TabLead::Icon(i);
     // Chats have no dot: a live, waiting, failed or stopped one gets a pill instead.
-    let no_lead = TabLead::Dot(DotState::None);
-    let col = |fill: Div| fill.flex().flex_col().gap(u(10.));
 
-    let context = sec(
-        (96., 78., 250., 174.),
-        "Context",
-        2,
-        col(section_fill())
-            .child(folded(lead_icon(Icon::File), "design-v0.pdf", "p. 4"))
-            .child(folded(lead_icon(Icon::FolderTree), "Files", "3 changed")),
-    );
-    let parked = sec(
-        (96., 284., 250., 294.),
-        "Parked",
-        4,
-        col(section_fill())
-            .child(folded(no_lead, ":set modal", "merged"))
-            .child(folded_pill("Codex", "waiting for you", Pill::Waiting))
-            .child(folded_pill("Fork storage", "running", Pill::Live))
-            .child(folded_pill("Tidy tree", "stopped", Pill::Stopped)),
+    // A folded chat: its head on a strip, the dash a square.
+    let folded = at((96., 284., 250., TILE_TAB + FOLD_STRIP)).child(
+        window_frame(true, "Main")
+            .id("folded")
+            .tile(true)
+            .folded(true),
     );
     let states = sec(
         (96., 604., 250., 144.),
@@ -368,25 +372,23 @@ fn canvas_page() -> impl IntoElement {
                             .text("control_request already carries the tool name, so each pending entry can look up its own deadline. I'd keep one default and let a few tools override it."),
                     )
                     .into_any_element(),
-                tool_row(TYPE_TOOL_LINE, true, ["Edit", "src/settings.rs", "+22 \u{2212}4"], None, ToolMark::Done, 0)
+                tool_row(TYPE_TOOL_LINE, true, ["Edit", "src/settings.rs", "+22 \u{2212}4"], None, ToolMark::Done)
                     .into_any_element(),
                 tool_row_warned(
                     TYPE_TOOL_LINE,
-                    true,
+                    Some(TEXT_HINT),
                     ["Edit", "views/input.rs", "+2 \u{2212}4"],
                     None,
                     ToolMark::Done,
-                    1,
                     Some(also_edited_line(TYPE_TOOL_LINE, "also edited in Per-tool timeouts").into_any_element()),
                 )
                 .into_any_element(),
                 tool_row_warned(
                     TYPE_TOOL_LINE,
-                    true,
+                    Some(ACCENT_TEXT),
                     ["Edited 2 files", "", "+24 \u{2212}8"],
                     None,
                     ToolMark::Done,
-                    2,
                     Some(warn_mark(TYPE_TOOL_LINE).into_any_element()),
                 )
                 .into_any_element(),
@@ -487,8 +489,7 @@ fn canvas_page() -> impl IntoElement {
             ],
             LineKind::Attachment,
         ))
-        .child(context)
-        .child(parked)
+        .child(folded)
         .child(states)
         .child(lines)
         .child(main)

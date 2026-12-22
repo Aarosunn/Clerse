@@ -246,10 +246,15 @@ pub const PILL_STOPPED_TEXT: u32 = 0xD4CDC4;
 pub const WAITING: u32 = 0xC27A4E;
 pub const WAIT_PULSE_HI: u32 = 0xD45A46;
 pub const WAIT_PULSE_LO: u32 = 0x5E2C25;
-/// A folded window: its tab, then a base (the body's border strip, contents hidden), design px
-/// (owner's preview `FOLD_STRIP`). The window's rect is tab + base tall.
+/// The tab of a minimised pinned file.
 pub const FOLD_TAB: f32 = 32.0;
-pub const FOLD_BASE: f32 = 32.0;
+/// A folded chat is its head on a strip of its body this tall (UX page `FOLD_STRIP`), with its own
+/// corners and shadow (`.cwin.min .cwin-body`: `0 10px 10px 10px`, `0 6px 16px rgba(0, 0, 0, .4)`).
+pub const FOLD_STRIP: f32 = 32.0;
+pub const FOLD_RADIUS: f32 = 10.0;
+pub const FOLD_SHADOW_A: u32 = 0x00000066;
+pub const FOLD_SHADOW_Y: f32 = 6.;
+pub const FOLD_SHADOW_BLUR: f32 = 16.;
 /// A minimised View's width: its tab plus restore and close.
 pub const MIN_VIEW_W: f32 = 240.;
 
@@ -331,6 +336,9 @@ pub const SCRIM_ONLY_A: u32 = 0x0F0B_0AA3;
 pub const SWATCH_LABEL_A: u32 = 0xFFFFFFC0;
 /// Opacity of windows that recede in the focus stage: lands the mockup's titles on #8A8885.
 pub const DIM_OPACITY: f32 = 0.55;
+/// The composer's branch tab, which stands over the end of the messages (UX page `.cbranch`:
+/// `top: -24px`).
+pub const COMPOSER_TAB_H: f32 = 24.;
 /// The words and controls of a composer nobody can type in (UX page `.ccomposer.off`).
 pub const COMPOSER_OFF_OPACITY: f32 = 0.5;
 /// A window of a chat that is not the selected one is recoloured to clay (UX page `.dim`): its tab
@@ -524,6 +532,8 @@ pub const PERM_CODE_BG: u32 = 0x00000040;
 pub const PERM_MUTED: u32 = 0xB3ADA5;
 pub const PERM_HOVER: u32 = 0x00000040;
 pub const PERM_INDENT: f32 = 19.;
+/// From the box of that line to the card: 21 px from its text, as in the page.
+pub const PERM_UNDER_TOOL: f32 = 2.;
 /// The card's text (13.5 px), its command chip (12.5 px mono) and its key buttons (12.5 px).
 pub const TYPE_PERM: f32 = 13.5;
 /// A card's line height (UX page `.tperm { font: 13.5px/1.45 }`).
@@ -867,6 +877,8 @@ pub const WAIT_W: f32 = 800.;
 pub const WAIT_TOP: f32 = 72.;
 pub const WAIT_ROW_H: f32 = 48.;
 pub const WAIT_CODE_LINE: f32 = 20.;
+/// Why it asks, above the code box (`.wr-q`).
+pub const TYPE_WAIT_REASON: f32 = 13.5;
 
 // C0: shared canvas pieces (docs/artifact/index.html)
 /// Left popups (`.vlib`, `.cside`, `.tpanel`): fill (`#221E1D`), the dark their joins fade into
@@ -913,6 +925,13 @@ pub const FAN_HIT_R: f32 = 108.;
 /// A picture's thumbnail in an attachment chip (`.cchip img`), design px: its side, its corners.
 pub const CHIP_THUMB: f32 = 18.;
 pub const CHIP_THUMB_RADIUS: f32 = 4.;
+/// A file of a message already sent (`.bfile`: `#353331`), and its picture (`.bfile.img img`),
+/// design px: the most it is wide and high, its corners.
+pub const SENT_FILE_FILL: u32 = 0x373230;
+pub const SENT_PICTURE: (f32, f32) = (220., 160.);
+pub const SENT_PICTURE_RADIUS: f32 = 6.;
+/// The name under a sent picture.
+pub const TYPE_SENT_PICTURE: f32 = 11.;
 /// Suggestion list bulging out of the composer (`.cpop.csug`): fill (the box's, which is focused
 /// while the list is open, so no seam shows), a row under
 /// the pointer or the cursor (`#3A3836`), a row's text (`#C9C7C2`; the typed match is
@@ -1014,14 +1033,10 @@ pub const MSG_EDIT_SAVE_HOVER: u32 = 0xFFF3DC;
 pub const MSG_EDIT_SAVE_TEXT: u32 = 0x201C1B;
 
 /// Permission mode pill (`.cwin-ctl button.pmode`): the quiet look (`#262524` / `#A9A7A2`,
-/// hover `#302E2D` / [`TEXT`]), plan (`#1F3036` / `#9CCBD8`, hover `#263B42`), and approvals
-/// off (Bypass: [`BRICK`] / [`CREAM`], hover `#C6523F`).
+/// hover `#302E2D` / [`TEXT`]), and approvals off (Bypass: [`BRICK`] / [`CREAM`], hover `#C6523F`).
 pub const MODE_PILL_BG: u32 = 0x292423;
 pub const MODE_PILL_TEXT: u32 = 0xACA69F;
 pub const MODE_PILL_HOVER: u32 = 0x322D2B;
-pub const MODE_PILL_PLAN_BG: u32 = 0x1F3036;
-pub const MODE_PILL_PLAN_TEXT: u32 = 0x9CCBD8;
-pub const MODE_PILL_PLAN_HOVER: u32 = 0x263B42;
 pub const MODE_PILL_OFF_HOVER: u32 = 0xC6523F;
 /// Geometry (design px): height, side padding, the mode dot.
 pub const MODE_PILL_H: f32 = 22.;
@@ -1084,30 +1099,8 @@ pub const ABOUT_FIELD_ROWS: f32 = 2.;
 /// `field-sizing: content`; a cap keeps the messages from being pushed off the window).
 pub const ABOUT_FIELD_MAX_ROWS: f32 = 6.;
 
-/// A chat's subagent strip (`.cagents`, `docs/artifact/index.html:5253-5299`): the bar 26 px high
-/// fused to the window's top edge, the panel that grows out of it (at most 280 px) and its tabs.
-/// Fills `--ag-bg` / hover, hairline `--ag-line`, text `--ag-ink`; the finished tab and the idle
-/// eye are `--mute-ink`; the step segments are grey, green when done, orange while doing; the
-/// "clear finished" button `#2F2D2C` / hover `#3A3836`; a running tab's dot `--st-live`.
-pub const AGENT_BAR_H: f32 = 26.;
-pub const AGENT_PANEL_MAX_H: f32 = 280.;
-pub const AGENT_TAB_MAX_W: f32 = 190.;
-pub const AGENT_BG: u32 = 0x262220;
-pub const AGENT_LINE: u32 = 0x3B302B;
-pub const AGENT_HOVER: u32 = 0x2C2826;
-pub const AGENT_INK: u32 = 0xCCC6BE;
-pub const AGENT_MUTE_INK: u32 = 0x8F8076;
-pub const AGENT_SEG: u32 = 0x403A38;
-pub const AGENT_SEG_DONE: u32 = 0x8FBF7F;
-pub const AGENT_SEG_DOING: u32 = 0xE0A08C;
-pub const AGENT_CLEAR: u32 = 0x312C2A;
-pub const AGENT_CLEAR_HOVER: u32 = 0x3C3735;
+/// The dot of what works now (`--st-live`).
 pub const AGENT_DOT_LIVE: u32 = 0xC4553F;
-/// The panel's shadow growing up (`0 -8px 22px rgba(0,0,0,.35)`) and hanging down in full screen
-/// (`0 10px 26px rgba(0,0,0,.45)`); the model chip's outline (`rgba(255,255,255,.09)`).
-pub const AGENT_SHADOW_UP_A: u32 = 0x00000059;
-pub const AGENT_SHADOW_DOWN_A: u32 = 0x00000073;
-pub const AGENT_MODEL_LINE_A: u32 = 0xFFFFFF17;
 
 // Menu and settings sheet colours that lived in `components::{menu, menu_shell}` (F1a).
 /// Text on the cursor row (menu-1: #F7EEEA, a warm near-white).
@@ -1219,11 +1212,14 @@ pub const TYPE_VIEW_CARD_OWNER: f32 = 11.;
 pub const SEND_QUIET: u32 = 0x3A3836;
 pub const SEND_QUIET_INK: u32 = 0xC9C7C2;
 /// A window lit after a jump to it (ux.html `.bflash`): a branch's fill, ring and body ring
-/// (brick 16 %, 30 %, 50 %), a View card's one patch (12 %).
+/// (brick 16 %, 30 %, 50 %); a View card's fill (30 %), its 2 px line and the 8 px ring (28 %) behind
+/// that (`bFlashM`).
 pub const FLASH_FILL: u32 = 0xB4473A29;
 pub const FLASH_RING: u32 = 0xB4473A4D;
 pub const FLASH_BODY_RING: u32 = 0xB4473A80;
-pub const FLASH_CARD: u32 = 0xB4473A1F;
+pub const FLASH_CARD: u32 = 0xB4473A4D;
+pub const FLASH_CARD_LINE: u32 = 0xD0604F;
+pub const FLASH_CARD_RING: u32 = 0xB4473A47;
 /// What the pointer carries (`winDrag`: `DSMALL`, `.held`): its size and opacity in the hand.
 pub const HELD_SCALE: f32 = 0.55;
 pub const HELD_OPACITY: f32 = 0.9;
@@ -1295,6 +1291,26 @@ pub const OUTPUT_PAD_Y: f32 = 16.;
 /// Around a background shell's output, which fills its window.
 pub const SHELL_PAD_X: f32 = 20.;
 pub const SHELL_PAD_Y: f32 = 12.;
+/// Behind that output, and its text (`.sh-out`, `.sh-log`).
+pub const SHELL_SURFACE: u32 = 0x121110;
+pub const SHELL_TEXT: u32 = 0xC9C7C2;
+/// Its command over it, the height of the rows with a button of words, and the room of a running
+/// time ("10h 59m").
+pub const SHELL_COMMAND: u32 = 0xC9C7C2;
+pub const SHELL_ROW_H: f32 = 24.;
+/// Each of the two lines of a shell in the list.
+pub const SHELL_LIST_LINE: f32 = 17.;
+pub const RUN_CLOCK_W: f32 = 64.;
+/// Within this of its end the output follows what is written.
+pub const SHELL_FOLLOW_SLACK: f32 = 8.;
+/// A button of words alone under the pointer (`.sh-q`), and the one back to the output's end.
+pub const QUIET_BUTTON_HOVER: u32 = 0x3A3633;
+pub const TO_END_BG: u32 = 0x2E2927;
+pub const TO_END_SHADOW_A: u32 = 0x00000066;
+/// The line about a shell that ended (`.tnews`), and its button.
+pub const SHELL_NEWS: u32 = 0x8D8A85;
+pub const SHELL_TELL: u32 = 0xE0A08C;
+pub const QUESTION_SHEET_W: f32 = 440.;
 /// A file card's padding above and below its lines.
 pub const CODE_PAD_Y: f32 = 12.;
 /// A step not yet started (`.cp-list li`), and an empty card with a file held over it.
@@ -1504,9 +1520,6 @@ mod tests {
             ("MODE_PILL_BG", MODE_PILL_BG, 0x292423),
             ("MODE_PILL_TEXT", MODE_PILL_TEXT, 0xACA69F),
             ("MODE_PILL_HOVER", MODE_PILL_HOVER, 0x322D2B),
-            ("MODE_PILL_PLAN_BG", MODE_PILL_PLAN_BG, 0x1F3036),
-            ("MODE_PILL_PLAN_TEXT", MODE_PILL_PLAN_TEXT, 0x9CCBD8),
-            ("MODE_PILL_PLAN_HOVER", MODE_PILL_PLAN_HOVER, 0x263B42),
             ("BRICK", BRICK, 0xB4473A),
             ("CREAM", CREAM, 0xF1E3C8),
             ("MODE_PILL_OFF_HOVER", MODE_PILL_OFF_HOVER, 0xC6523F),

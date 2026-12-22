@@ -55,6 +55,7 @@ pub fn run_test(
             }
             let result = panic::catch_unwind(|| {
                 let dispatcher = TestDispatcher::new(StdRng::seed_from_u64(seed));
+                let _clock = crate::motion_clock::test_clock::follow(dispatcher.clone());
                 test_fn(dispatcher, seed);
             });
 

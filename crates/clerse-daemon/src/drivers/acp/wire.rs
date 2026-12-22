@@ -291,7 +291,7 @@ impl<'de> Deserialize<'de> for ToolContent {
 /// Something the agent waits for. Nothing in this module answers one by itself.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgentRequest {
-    Permission(PermissionAsk),
+    Permission(Box<PermissionAsk>),
     Form(FormAsk),
     /// A request we do not serve: a file, a terminal, or a page to open.
     Unsupported {

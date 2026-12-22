@@ -149,6 +149,8 @@ motions! {
     WINDOW_FLY: 260, ease_land, PAGE, "{ duration: 260, easing: \"cubic-bezier(.2, .8, .25, 1)\" }";
     /// A View card or the file window coming in.
     CARD_IN: 240, ease_lift, PAGE, "animation: tfIn .24s cubic-bezier(.2, .8, .3, 1) both";
+    /// What a View card shows coming in again when a click asks for it anew.
+    CARD_SWAP: 240, ease_lift, PAGE, ".play .tfloat .tp-body.swap { animation: tfSwap .24s cubic-bezier(.2, .8, .3, 1) both; }";
     /// A View card folding to its header.
     CARD_FOLD: 300, ease_lift, PAGE, ".play .tview.anim { transition: height .3s cubic-bezier(.2, .8, .3, 1)";
     /// The link line of a View under the pointer marching.
@@ -313,6 +315,8 @@ waits! {
     BOX_SETTLE_MS: 70, PAGE, "DSETTLE = 70,";
     /// P3: how long a held card stands over a hidden tab before that tab opens.
     TAB_PEEK_MS: 450, PAGE, "now - peek.t > 450";
+    /// Away from the tab for longer than this, the stop there starts anew.
+    TAB_PEEK_AWAY_MS: 1000, PAGE, "now - peek.last > 1000";
     /// How long a window stays lit after a jump; after a click on its tool row; a message.
     FLASH_MS: 1400, PAGE, "flashEl = (el, ms = 1400)";
     FLASH_TOOL_MS: 900, PAGE, "flashEl(vw.el, 900)";

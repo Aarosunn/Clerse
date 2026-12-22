@@ -29,7 +29,7 @@ A canvas control plane for Claude Code: a local Rust daemon owns a branchable co
 
 **4.6 CLI-only, single-user, local-only.** No auth, cloud sync or server; each user runs their own daemon, CLI and login. If released, keep this; never a credential middleman. Any process of the same user can call the socket (ADR 0003).
 
-**4.7 No Code Mode, memory pager or agent bus** (§9). The `--tools` allowlist leaves out agent-bus, scheduling and worktree tools (ADR 0010).
+**4.7 No Code Mode, memory pager or agent bus** (§9). One exception (ADR 0031): a chat can start up to 3 agents on any account; each gets one task and gives one answer, and they never talk to each other. The `--tools` allowlist leaves out agent-bus, scheduling and worktree tools (ADR 0010).
 
 ## 5. Architecture
 
@@ -41,7 +41,7 @@ A canvas control plane for Claude Code: a local Rust daemon owns a branchable co
 
 **Data flow.** A send makes the daemon store the user node, spawn or reuse a process and write the prompt to its stdin. The parser turns stream-json lines into typed events; the daemon updates the node (text is kept in memory and saved at block end, tool call and turn end), logs events except text deltas (ADR 0021) and broadcasts them. A `can_use_tool` request becomes a pending permission; the answer goes back to that process. The UI applies events; after a restart or a dropped queue it re-lists with `node.list`. A node left streaming by a crash becomes `error` at start.
 
-**Turns.** One turn per window (a chat, or a branch of it), at most `global/max_concurrent_turns` (default 2) in all, branches counted; over either, `busy`, never queued (ADR 0008). Up to `global/max_live_processes` (default 3) idle processes are parked and killed after `global/live_idle_secs` (default 600).
+**Turns.** One turn per window (a chat, or a branch of it), at most `global/max_concurrent_turns` (default 2) in all, branches counted; over either, `busy`, never queued (ADR 0008). Agents a chat starts have their own cap, `global/max_agents` (default 3, ADR 0031). Up to `global/max_live_processes` (default 3) idle processes are parked and killed after `global/live_idle_secs` (default 600).
 
 ## 7. How the app works today
 
@@ -57,7 +57,7 @@ A workspace is a daemon project (a folder; the Hub calls it a canvas). A chat is
 
 **Side questions (btw).** From `+` or the left radial: a panel left of the chat. The question runs in a separate short `claude` forking the chat's last finished session, with no approvals (ADR 0007), at most 2 at once; nothing enters the chat. History per chat: pin as note, turn into branch (resumes the btw's session), delete with undo.
 
-**Plan and subagents.** The Plan card is built from `TaskCreate`/`TaskUpdate` (in the `--tools` allowlist; subagent tasks skipped; one plan per branch, ADR 0010) and pins to a progress View. A subagent strip on the chat's top edge opens one read-only tab per agent; there is no message box (`SendMessage` is not in `--tools`; a finished agent cannot be resumed, the driver always forks).
+**Plan and subagents.** The Plan card is built from `TaskCreate`/`TaskUpdate` (in the `--tools` allowlist; subagent tasks skipped; one plan per branch, ADR 0010) and pins to a progress View. A chip in the head of a chat or branch lists the agents its replies started; a row opens the agent as a tab of one agents window, a tile beside its chat or branch. It is read only: its text box is off (`SendMessage` is not in `--tools`; a finished agent cannot be resumed, the driver always forks).
 
 **Permissions.** A request is a card in its chat window: `y` allow once, `a` always allow this tool in this workspace, `n` deny, `d` defer (= deny), `r` deny with a reason (Bash), `1-9` answer a question. Timeout 60 s by default (Settings: 10-120), then deny and continue, or deny and stop (ADR 0012). "Always" is a stored rule, never for questions. Each window has a mode, Auto (default) or Bypass: a click on the pill switches, only the user sets it, a new branch keeps its chat's (ADR 0023). Waiting lists pending requests of every workspace.
 
@@ -78,7 +78,7 @@ Do not build until asked; keep the seam.
 - Memory backends: the prompt-assembly step in `drivers/claude/turn.rs`.
 - Code Mode: the `--tools` constant in `drivers/claude/command.rs`.
 - Other agents (Codex, Gemini): `drivers/` holds only Claude; add a trait with the second driver.
-- Agent-to-agent and chat-to-chat messages: the `events` table takes any kind.
+- Agent-to-agent and chat-to-chat messages (a chat's own agents answer it once, ADR 0031): the `events` table takes any kind.
 - Plugin host: new protocol methods only; nothing reserved.
 - Other clients (Quickshell/C++, web) and a Windows transport: the socket protocol is the only contract.
 - Terminal, Read mode (cut, in git history), messaging a subagent, a branch line following a scrolled-away message, the Hub's Files and Columns views, other providers' usage, fallback tool row, long-output tail, plan approval card, plan auto-update.
@@ -100,7 +100,7 @@ Not allowed:
 ## 11. Known limits
 
 - Chats and branches of a workspace edit one directory and can collide (§4.3); "always allow" is per workspace and tool, so it also covers its other chats.
-- Background shells die with their parked process; the task list is per chat, not per branch.
+- Background shells keep their process, and end with it when it fails or the daemon stops; the task list is per chat, not per branch.
 - A crash loses streaming text since the last save; soft-deleted branches and btws are never purged.
 - A multi-select question takes one answer; Usage and Cost are Claude only.
-- Unix socket: Linux and macOS only. After an update an old daemon runs until stopped.
+- Unix socket: Linux and macOS only. After an update the app stops an older daemon once it is idle, or when the user says so (ADR 0027).

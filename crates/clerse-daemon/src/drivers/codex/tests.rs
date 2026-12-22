@@ -1,11 +1,13 @@
 //! The pure layers on real recordings (`dev/fixtures/codex/`), on broken input, and against the
 //! pinned schema. The process side is in `process_tests.rs`.
 
+use super::asks::present;
 use super::connection::{AskNumber, Message, Routed};
 use super::translate::{
     Ask, AskKind, Event, FailureKind, ToolEnd, ToolOutcome, ToolStart, Translator, TurnEnd, usage,
 };
 use super::wire::*;
+use crate::drivers::event::AskId;
 use crate::drivers::rpc::message;
 use clerse_protocol::{EndReason, ToolKind};
 use serde_json::{Map, Value, json};
@@ -561,7 +563,112 @@ fn a_command_belongs_to_the_turn_that_a_stop_would_end_it_with() {
     let messages = [start(json!("w")), run(), start(json!("x")), stop()];
     let shown = show(&feed(&mut Translator::new("t"), &messages));
     let background = "end Background \"\"";
-    assert_eq!(shown, ["turn", row, background, "turn", "Interrupted"]);
+    let left = r#"LeftRunning { id: "c", command: "make", output: "" }"#;
+    assert_eq!(
+        shown,
+        ["turn", row, background, left, "turn", "Interrupted"]
+    );
+}
+
+/// The end comes later, under the turn that started it. What came before the turn's end is told with
+/// the start.
+#[test]
+fn a_command_left_running_is_told_until_it_ends() {
+    let events = translate("background-terminals", "073", "073");
+    let left = events.iter().filter_map(|e| match e {
+        Event::LeftRunning {
+            id,
+            command,
+            output,
+        } => Some((&command[2..6], id.as_str(), output.as_str())),
+        _ => None,
+    });
+    let left: Vec<_> = left.collect();
+    assert_eq!(left.len(), 3);
+    assert!(left.iter().all(|(_, _, output)| output.is_empty()));
+    let ends = |name: &str| {
+        let id = left.iter().find(|l| l.0 == name).unwrap().1;
+        let mut pieces = 0;
+        let end = events.iter().find_map(|e| match e {
+            Event::LeftOutput { id: of, .. } if of == id => {
+                pieces += 1;
+                None
+            }
+            Event::LeftEnded {
+                id: of,
+                outcome,
+                exit_code,
+                output,
+            } if of == id => Some((*outcome, *exit_code, output.lines().count())),
+            _ => None,
+        });
+        (pieces, end)
+    };
+    assert_eq!(ends("ends"), (19, Some((ToolOutcome::Failed, Some(3), 20))));
+    assert_eq!(
+        ends("stop"),
+        (21, Some((ToolOutcome::Failed, Some(-1), 22)))
+    );
+    assert_eq!(ends("left").1, None);
+
+    let item = |more: Value| {
+        let mut item = json!({ "type": "commandExecution", "id": "c", "command": "make" });
+        item.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        json!({ "turnId": "x", "item": item })
+    };
+    let wrote = |text: &str| {
+        let delta = json!({ "itemId": "c", "turnId": "x", "delta": text });
+        ("item/commandExecution/outputDelta", delta)
+    };
+    let end = |status: &str| {
+        let turn = json!({ "turn": { "id": "x", "status": status } });
+        ("turn/completed", turn)
+    };
+    let mut translator = Translator::new("t");
+    let messages = [
+        ("item/started", item(json!({}))),
+        wrote("a\n"),
+        end("completed"),
+    ];
+    let left = |output: &str| Event::LeftRunning {
+        id: "c".into(),
+        command: "make".into(),
+        output: output.into(),
+    };
+    let events = feed(&mut translator, &messages);
+    assert!(events.contains(&left("a\n")), "{events:?}");
+    let more = Event::LeftOutput {
+        id: "c".into(),
+        text: "b\n".into(),
+    };
+    assert_eq!(feed(&mut translator, &[wrote("b\n")]), [more]);
+    let over = json!({ "status": "failed", "exitCode": 143, "aggregatedOutput": "a\nb\n" });
+    let over = [("item/completed", item(over))];
+    let ended = Event::LeftEnded {
+        id: "c".into(),
+        outcome: ToolOutcome::Failed,
+        exit_code: Some(143),
+        output: "a\nb\n".into(),
+    };
+    assert_eq!(feed(&mut translator, &over), [ended]);
+    assert_eq!(feed(&mut translator, &[wrote("c")]), []);
+
+    // One that a Stop could not end.
+    let mut translator = Translator::new("t");
+    feed(
+        &mut translator,
+        &[("item/started", item(json!({}))), end("interrupted")],
+    );
+    let mut out = VecDeque::new();
+    let ids = vec!["c".to_owned()];
+    let told = Routed {
+        thread_id: "t".into(),
+        message: Message::StillRunning(ids.clone()),
+    };
+    translator.push(told, &mut out);
+    assert_eq!(out, [Event::StillRunning { ids }, left("")]);
 }
 
 /// PROTOCOL.md, "ToolKind": a client draws a call by its kind, from these fields.
@@ -864,9 +971,10 @@ fn an_ask_that_hides_something_can_only_be_denied() {
             true,
             json!({ "command": "ls", "kind": null, "environmentId": "local" }),
         ),
+        // Elsewhere: the card says where.
         (
             command,
-            false,
+            true,
             json!({ "command": "ls", "environmentId": "elsewhere" }),
         ),
         // Nothing in the ask says what the input is.
@@ -967,6 +1075,151 @@ fn an_ask_that_hides_something_can_only_be_denied() {
         assert_eq!(request.result(&Answer::Allow).is_some(), allow, "{fields}");
         assert!(request.result(&Answer::Deny).is_some(), "{fields}");
     }
+}
+
+/// A part of an ask that we do not know is on its card by name, and no rule covers it.
+#[test]
+fn a_part_of_an_ask_that_is_not_known_is_shown_and_allowed_once() {
+    let command = "item/commandExecution/requestApproval";
+    let edit = "item/fileChange/requestApproval";
+    let ask = |change: Value, method: &str, fields: Value| {
+        let mut params = json!({ "itemId": "e" });
+        if method == command {
+            params = json!({ "itemId": "e", "command": "ls", "cwd": "/p" });
+        }
+        (params.as_object_mut().unwrap()).extend(fields.as_object().unwrap().clone());
+        let mut file = json!({ "path": "/a", "kind": { "type": "add" }, "diff": "x\n" });
+        (file.as_object_mut().unwrap()).extend(change.as_object().unwrap().clone());
+        let item = json!({ "type": "fileChange", "id": "e", "changes": [file] });
+        let sent = [("item/started", json!({ "item": item })), (method, params)];
+        let events = feed(&mut Translator::new("t"), &sent);
+        let mut shown = present(AskId::next(), asks(&events)[0].clone(), None, "/p");
+        // How far an "always" reaches stands on the card that offers one.
+        let reach = |line: &String| line.starts_with("\"always\" covers");
+        let offered = shown.allow == clerse_protocol::Allow::Always;
+        assert_eq!(shown.details.iter().any(reach), offered);
+        shown.details.retain(|line| !reach(line));
+        (shown.allow, shown.details)
+    };
+    let not_known = |part: &str| vec![format!("Clerse does not know this part: {part}")];
+    use clerse_protocol::Allow::{Always, Once};
+    for (change, method, fields, offer, details) in [
+        (json!({}), command, json!({}), Always, vec![]),
+        (
+            json!({}),
+            command,
+            json!({ "elevated": null, "environmentId": "local", "turnId": "x" }),
+            Always,
+            vec![],
+        ),
+        (
+            json!({}),
+            command,
+            json!({ "elevated": { "user": "root" } }),
+            Once,
+            not_known(r#"elevated = {"user":"root"}"#),
+        ),
+        (
+            json!({}),
+            command,
+            json!({ "environmentId": "elsewhere" }),
+            Once,
+            vec![r#"not on this computer, but in the environment "elsewhere""#.to_owned()],
+        ),
+        (
+            json!({}),
+            command,
+            json!({ "networkApprovalContext": { "host": "h", "protocol": "tcp", "port": 22 } }),
+            Once,
+            [
+                vec!["for the command: ls".to_owned()],
+                not_known("networkApprovalContext.port = 22"),
+            ]
+            .concat(),
+        ),
+        (json!({}), edit, json!({}), Always, vec![]),
+        (
+            json!({}),
+            edit,
+            json!({ "sticky": true }),
+            Once,
+            not_known("sticky = true"),
+        ),
+        (
+            json!({ "owner": "root", "note": null }),
+            edit,
+            json!({}),
+            Once,
+            not_known(r#"/a: owner = "root""#),
+        ),
+        (
+            json!({ "kind": { "type": "add", "mode": "0755" } }),
+            edit,
+            json!({}),
+            Once,
+            not_known(r#"/a: kind.mode = "0755""#),
+        ),
+    ] {
+        let of = format!("{method} {fields} {change}");
+        assert_eq!(ask(change, method, fields), (offer, details), "{of}");
+    }
+}
+
+/// Every field of an ask in the pinned schema is read, or left out by name; the recorded asks have
+/// no other.
+#[test]
+fn no_field_of_a_real_ask_is_unknown() {
+    for (name, method, unknown) in [
+        (
+            "CommandExecutionRequestApprovalParams",
+            "item/commandExecution/requestApproval",
+            &["environmentId"][..],
+        ),
+        (
+            "FileChangeRequestApprovalParams",
+            "item/fileChange/requestApproval",
+            &[],
+        ),
+        (
+            "PermissionsRequestApprovalParams",
+            "item/permissions/requestApproval",
+            &["environmentId"],
+        ),
+        (
+            "ToolRequestUserInputParams",
+            "item/tool/requestUserInput",
+            &[],
+        ),
+        (
+            "McpServerElicitationRequestParams",
+            "mcpServer/elicitation/request",
+            // Signed by the user's device: never one we allow.
+            &["challenge", "environmentId"],
+        ),
+    ] {
+        let path = fixtures().join(format!("schema/{name}.json"));
+        let schema: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let forms = schema["oneOf"].as_array().into_iter().flatten();
+        let fields = std::iter::once(&schema)
+            .chain(forms)
+            .filter_map(|s| s["properties"].as_object());
+        let params: Map<_, _> = fields
+            .flatten()
+            .map(|(k, _)| (k.clone(), json!("x")))
+            .collect();
+        let ask = request(method, Value::Object(params));
+        let mut found: Vec<_> = ask.unknown().keys().cloned().collect();
+        found.sort();
+        assert_eq!(found, unknown, "{name}");
+    }
+    let mut recorded = 0;
+    for message in received("approvals-edit") {
+        if let Incoming::Request { request, .. } = parse(&message) {
+            assert_eq!(request.unknown(), Map::new());
+            recorded += 1;
+        }
+    }
+    assert_eq!(recorded, 2, "all that the recordings have");
 }
 
 #[test]
@@ -1107,6 +1360,7 @@ fn broken_messages_are_never_fatal() {
         "resume-badmodel",
         "fork",
         "models-limits",
+        "background-terminals",
     ] {
         for message in received(name) {
             let message = sorted(message);
@@ -1469,6 +1723,21 @@ fn what_we_read_is_in_the_pinned_schema() {
             "ThreadBackgroundTerminalsListResponse",
             "",
             &["data", "nextCursor"],
+        ),
+        (
+            "ThreadBackgroundTerminalsListResponse",
+            "ThreadBackgroundTerminal",
+            &["itemId", "processId"],
+        ),
+        (
+            "ThreadBackgroundTerminalsTerminateParams",
+            "",
+            &["threadId", "processId"],
+        ),
+        (
+            "ThreadBackgroundTerminalsTerminateResponse",
+            "",
+            &["terminated"],
         ),
     ] {
         let path = fixtures().join(format!("schema/{schema}.json"));

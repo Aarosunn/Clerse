@@ -1,0 +1,609 @@
+//! Agents a chat starts on any account (`spawn_agent`, ADR 0031), end to end. The fake `claude` of the
+//! chat prints the call; the test is that CLI's MCP client: it starts the relay from the chat's own
+//! command line, as Claude does.
+
+use crate::harness::*;
+use clerse_protocol::{
+    Account, Agent, AgentStatus, Allow, EndReason, Event, Node, NodeStatus, PermissionMode,
+    ToolKind,
+};
+use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::time::timeout;
+
+const LIMIT: Duration = Duration::from_secs(30);
+pub const HOLD: &str = "FAKE_CLAUDE_HOLD=1";
+
+/// The line of a reply that calls `spawn_agent`.
+pub fn spawn_line(id: &str, input: Value) -> String {
+    json!({"type": "assistant", "parent_tool_use_id": null, "message": {
+        "model": "claude-haiku-5-5",
+        "content": [{"type": "tool_use", "id": id, "name": "mcp__clerse__spawn_agent", "input": input}]}})
+    .to_string()
+}
+
+fn cost_line(text: &str, usd: f64) -> String {
+    json!({"type": "result", "is_error": false, "result": text, "session_id": "s",
+        "total_cost_usd": usd, "model_usage_since_last_result": {"m": {"costUSD": usd}}})
+    .to_string()
+}
+
+/// A chat whose `claude` prints `lines`, with `extra` in its environment.
+pub async fn chat(lines: &[String], extra: &str) -> Env {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.ndjson");
+    std::fs::write(&path, lines.join("\n")).unwrap();
+    Env::build(dir, path.to_str().unwrap(), extra).await
+}
+
+/// A second account, whose `claude` prints `lines` and logs to its own file ([`log_of`]).
+async fn second_account(env: &Env, c: &mut Client, lines: &[String], extra: &str) -> i64 {
+    let d = env.dir.path();
+    let (bin, fixture) = (d.join("second.sh"), d.join("second.ndjson"));
+    std::fs::write(&fixture, lines.join("\n")).unwrap();
+    let script = format!(
+        "#!/bin/sh\nFAKE_CLAUDE_LOG='{}' FAKE_CLAUDE_FIXTURE='{}' {extra} exec '{}' \"$@\"\n",
+        d.join("second.log").display(),
+        fixture.display(),
+        env!("CARGO_BIN_EXE_clerse-fake-claude"),
+    );
+    std::fs::write(&bin, script).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let add = json!({"driver": "claude", "name": "Second", "bin": bin,
+        "config_dir": d.join("claude-2")});
+    let a: Account = serde_json::from_value(c.call("account.add", add).await).unwrap();
+    a.id
+}
+
+/// What the second account's processes logged after `what`, a line each.
+fn log_of(env: &Env, what: &str) -> Vec<String> {
+    let log = std::fs::read_to_string(env.dir.path().join("second.log")).unwrap_or_default();
+    (log.lines().filter_map(|l| l.strip_prefix(what)))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Waits for what no event tells.
+async fn until(what: &str, is: impl Fn() -> bool) {
+    let wait = async {
+        while !is() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(LIMIT, wait).await.expect(what);
+}
+
+/// Waits until none of the second account's processes, one so far, is there any more.
+async fn all_gone(env: &Env) {
+    let gone = |pid: &String| {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        stat.is_empty() || stat.contains(") Z ")
+    };
+    let pids = log_of(env, "pid ");
+    assert_eq!(pids.len(), 1);
+    until("its process ends", || pids.iter().all(gone)).await;
+}
+
+/// The other end of the agent tools, as the CLI has it.
+pub struct Mcp {
+    _relay: Child,
+    stdin: ChildStdin,
+    stdout: Lines<BufReader<ChildStdout>>,
+}
+
+impl Mcp {
+    /// Started from the command line `argv`, whose last argument is the settings of our server.
+    pub async fn start(argv: &str) -> Mcp {
+        let (_, config) = argv.split_once("--mcp-config ").expect("it has the tools");
+        let config: Value = serde_json::from_str(config).unwrap();
+        Self::serve(&config["mcpServers"]["clerse"]).await
+    }
+
+    /// `server`: it as the CLI's settings name it.
+    pub async fn serve(server: &Value) -> Mcp {
+        let args = server["args"].as_array().unwrap();
+        let env = server["env"].as_object().unwrap();
+        let mut relay = Command::new(server["command"].as_str().unwrap())
+            .args(args.iter().map(|a| a.as_str().unwrap()))
+            .envs(env.iter().map(|(k, v)| (k, v.as_str().unwrap())))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let (stdin, stdout) = (relay.stdin.take().unwrap(), relay.stdout.take().unwrap());
+        let mut mcp = Mcp {
+            _relay: relay,
+            stdin,
+            stdout: BufReader::new(stdout).lines(),
+        };
+        let hello = json!({"protocolVersion": "2025-06-18", "capabilities": {}});
+        mcp.ask("initialize", hello).await.expect("its key is good");
+        mcp
+    }
+
+    /// `None`: the daemon closed the connection.
+    async fn ask(&mut self, method: &str, params: Value) -> Option<Value> {
+        let line = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        let line = format!("{line}\n");
+        self.stdin.write_all(line.as_bytes()).await.ok()?;
+        let said = timeout(LIMIT, self.stdout.next_line()).await.unwrap();
+        let said: Value = serde_json::from_str(&said.unwrap()?).unwrap();
+        Some(said["result"].clone())
+    }
+
+    /// Err: what the tool says is wrong.
+    pub async fn call(&mut self, tool: &str, input: Value) -> Result<Value, String> {
+        let params = json!({"name": tool, "arguments": input});
+        let said = (self.ask("tools/call", params).await).ok_or("closed")?;
+        let text = said["content"][0]["text"].as_str().unwrap().to_owned();
+        match said["isError"].as_bool() {
+            Some(true) => Err(text),
+            _ => Ok(serde_json::from_str(&text).unwrap()),
+        }
+    }
+
+    pub async fn spawn(&mut self, input: &Value) -> Result<i64, String> {
+        let said = self.call("spawn_agent", input.clone()).await?;
+        assert_eq!(said["status"], "running");
+        Ok(said["agent"].as_i64().unwrap())
+    }
+}
+
+/// Sends `prompt` and waits until the reply has made `calls` tool calls. Returns the reply.
+pub async fn calls(c: &mut Client, node: i64, prompt: &str, calls: usize) -> i64 {
+    let sent = c.start(node, prompt).await.unwrap();
+    let reply = sent["assistant_node"]["id"].as_i64().unwrap();
+    for _ in 0..calls {
+        c.wait_event(|e| matches!(e, Event::ToolUse { node_id, .. } if *node_id == reply))
+            .await;
+    }
+    reply
+}
+
+/// The record of agent `id` once it has ended.
+pub async fn ended(c: &mut Client, id: i64) -> Agent {
+    let over = |a: &Agent| a.id == id && a.status != AgentStatus::Running;
+    match (c.wait_event(|e| matches!(e, Event::AgentUpdated { agent } if over(agent)))).await {
+        Event::AgentUpdated { agent } => agent,
+        _ => unreachable!(),
+    }
+}
+
+/// Waits until agent `id` has made a tool call: its process is there and works.
+async fn works(c: &mut Client, id: i64) {
+    let works = |a: &Agent| a.id == id && a.tool_call_count == 1;
+    c.wait_event(|e| matches!(e, Event::AgentUpdated { agent } if works(agent)))
+        .await;
+}
+
+async fn agents(c: &mut Client, node: i64) -> Vec<Agent> {
+    serde_json::from_value(c.call("agent.list", json!({"node_id": node})).await).unwrap()
+}
+
+async fn chat_of(c: &mut Client, id: i64) -> [Node; 2] {
+    let nodes = c.call("agent.nodes", json!({"agent_id": id})).await;
+    let nodes: Vec<Node> = serde_json::from_value(nodes).unwrap();
+    nodes.try_into().expect("a task and a reply")
+}
+
+fn count_files(account: i64) -> Value {
+    json!({"name": "Count files", "task": "How many files are here?", "account": account,
+        "model": "opus", "effort": "low"})
+}
+
+fn bash_line() -> String {
+    json!({"type": "assistant", "parent_tool_use_id": null, "message": {
+        "model": "claude-opus-5-5",
+        "content": [{"type": "tool_use", "id": "b", "name": "Bash", "input": {"command": "ls"}}]}})
+    .to_string()
+}
+
+#[tokio::test]
+async fn a_child_runs_on_the_named_account_and_its_answer_comes_back() {
+    let input = count_files(2);
+    let env = chat(&[init_line(), spawn_line("t1", input.clone())], HOLD).await;
+    let mut c = env.client().await;
+    let child = [
+        init_line(),
+        assistant_text_line("Let me look."),
+        bash_line(),
+        tool_result_line("b"),
+        assistant_text_line("Three files."),
+        cost_line("Three files.", 0.25),
+    ];
+    let second = second_account(&env, &mut c, &child, "").await;
+    assert_eq!(second, 2);
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = calls(&mut c, root, "go", 1).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+
+    // Whoever has the key says it, the reply decides: only the task has to be the same.
+    let mut other = input.clone();
+    other["account"] = 1.into();
+    other["model"] = "fable".into();
+    let id = mcp.spawn(&other).await.unwrap();
+    let agent = ended(&mut c, id).await;
+    let argv = &log_of(&env, "argv ")[0];
+    for said in ["--model opus", "--effort low", "--permission-mode auto"] {
+        assert!(argv.contains(said), "{said}: {argv}");
+    }
+    assert!(!argv.contains("--mcp-config"), "an agent starts none");
+    let told = &log_of(&env, "stdin ")[0];
+    let note = "You were started by another chat. Your last message is returned to it.";
+    assert!(told.contains(note) && told.contains("How many files are here?"));
+
+    // Its record, and its own chat.
+    assert_eq!(agent.status, AgentStatus::Done);
+    assert_eq!((agent.parent_node_id, agent.chat_id), (reply, root));
+    assert_eq!(
+        (&agent.tool_call_id[..], &agent.description[..]),
+        ("t1", "Count files")
+    );
+    assert_eq!(
+        (agent.account_id, agent.effort.as_deref()),
+        (Some(2), Some("low"))
+    );
+    assert_eq!(agent.model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(
+        (agent.tool_call_count, &agent.recent_tools[..]),
+        (1, &["Bash ls".into()][..])
+    );
+    assert_eq!(agent.answer.as_deref(), Some("Three files."));
+    let [task, run] = chat_of(&mut c, id).await;
+    assert_eq!(agent.child_node_id, Some(task.id));
+    assert_eq!(
+        task.content.text, "How many files are here?",
+        "without our note"
+    );
+    assert_eq!((task.account_id, run.account_id), (2, 2));
+    assert_eq!(task.content.permission_mode, Some(PermissionMode::Auto));
+    assert_eq!(
+        (run.status, run.content.cost_usd),
+        (NodeStatus::Done, Some(0.25))
+    );
+    all_gone(&env).await;
+
+    // One row, one agent.
+    assert_eq!(agents(&mut c, root).await, [agent]);
+    let nodes = c.nodes(pid).await;
+    let row = &nodes.iter().find(|n| n.id == reply).unwrap().content.tools[0];
+    assert_eq!(
+        (row.kind, &row.name[..]),
+        (ToolKind::Agent, "Start an agent")
+    );
+    assert_eq!(row.input["description"], "Count files");
+    assert_eq!(row.input["prompt"], "How many files are here?");
+
+    // The answer, once by itself and again when asked for.
+    let said = mcp.call("agent_result", json!({})).await.unwrap();
+    let mine = &said["agents"][0];
+    assert_eq!(said["agents"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        (&mine["agent"], &mine["name"]),
+        (&json!(id), &json!("Count files"))
+    );
+    assert_eq!(
+        (&mine["status"], &mine["answer"]),
+        (&json!("done"), &json!("Three files."))
+    );
+    assert_eq!(mine["tools"], 1);
+    let none = mcp.call("agent_result", json!({})).await.unwrap_err();
+    assert!(
+        none.contains("no agent whose answer you do not have"),
+        "{none}"
+    );
+    let again = json!({"agents": [id], "wait_secs": 0});
+    assert_eq!(
+        mcp.call("agent_result", again).await.unwrap()["agents"][0]["answer"],
+        "Three files."
+    );
+    let foreign = mcp.call("agent_result", json!({"agents": [99]})).await;
+    assert!(foreign.unwrap_err().contains("started no agent 99"));
+}
+
+/// The agents' own cap: three at once for the whole daemon, and none of them takes a chat's place.
+#[tokio::test]
+async fn the_fourth_is_refused_and_turn_slots_are_free() {
+    let task = |n: usize| json!({"name": format!("n{n}"), "task": format!("t{n}"), "account": 2});
+    let mut lines = vec![init_line()];
+    lines.extend((0..5).map(|n| spawn_line(&format!("c{n}"), task(n))));
+    let env = chat(&lines, HOLD).await;
+    let mut c = env.client().await;
+    second_account(&env, &mut c, &[init_line()], HOLD).await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    calls(&mut c, root, "go", 5).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let mut ids = vec![];
+    for n in 0..3 {
+        ids.push(mcp.spawn(&task(n)).await.unwrap());
+    }
+    let full = mcp.spawn(&task(3)).await.unwrap_err();
+    assert!(full.contains("3 agents run already"), "{full}");
+    assert_eq!(agents(&mut c, root).await.len(), 3, "nothing was stored");
+    let work = c.call("daemon.version", json!({})).await;
+    assert_eq!((&work["turns"], &work["agents"]), (&json!(1), &json!(3)));
+
+    // Two turns at once are allowed: the chat's is one.
+    let other = c.new_chat(pid).await;
+    c.start(other, "hi").await.unwrap();
+    let third = c.new_chat(pid).await;
+    let busy = c.start(third, "hi").await.unwrap_err();
+    assert_eq!(busy.0, "busy");
+
+    // Stop on an agent ends that one only, and its place is free.
+    let [first, _] = chat_of(&mut c, ids[0]).await;
+    c.call("turn.cancel", json!({"node_id": first.id})).await;
+    assert_eq!(ended(&mut c, ids[0]).await.status, AgentStatus::Stopped);
+    let said = mcp.call("agent_result", json!({})).await.unwrap();
+    let said = said["agents"].as_array().unwrap();
+    let status: Vec<_> = said.iter().map(|a| a["status"].as_str().unwrap()).collect();
+    assert_eq!(status, ["stopped", "running", "running"]);
+    assert_eq!(
+        (&said[0]["reason"], &said[1]["doing"]),
+        (&json!("cancelled"), &json!("thinking"))
+    );
+    mcp.spawn(&task(4)).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_bypass_parent_gets_an_auto_child() {
+    let input = json!({"name": "n", "task": "t", "account": 2});
+    let env = chat(&[init_line(), spawn_line("t1", input.clone())], HOLD).await;
+    let mut c = env.client().await;
+    second_account(&env, &mut c, &[init_line(), result_line("ok")], "").await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let bypass = json!({"node_id": root, "mode": "bypass"});
+    c.call("chat.set_mode", bypass).await;
+    calls(&mut c, root, "go", 1).await;
+    let parent = env.argv(0);
+    assert!(parent.contains("--permission-mode bypassPermissions"));
+    assert!(!parent.contains("--allowedTools"));
+    let id = Mcp::start(&parent).await.spawn(&input).await.unwrap();
+    ended(&mut c, id).await;
+    let argv = &log_of(&env, "argv ")[0];
+    assert!(argv.contains("--permission-mode auto"), "{argv}");
+    assert!(!argv.contains("bypass"), "{argv}");
+}
+
+/// The first is denied, the second has the same task and is allowed: that one starts, as it says.
+#[tokio::test]
+async fn a_denied_call_starts_nothing_later_either() {
+    let on = |account: i64| json!({"name": "n", "task": "t", "account": account});
+    let asks = |id: &str, account: i64| {
+        json!({"type": "control_request", "request_id": id, "request": {
+            "subtype": "can_use_tool", "tool_name": "mcp__clerse__spawn_agent",
+            "tool_use_id": id, "input": on(account)}})
+        .to_string()
+    };
+    let lines = [
+        init_line(),
+        spawn_line("no", on(1)),
+        asks("no", 1),
+        spawn_line("yes", on(2)),
+        asks("yes", 2),
+    ];
+    let env = chat(&lines, HOLD).await;
+    let mut c = env.client().await;
+    second_account(&env, &mut c, &[init_line(), result_line("ok")], "").await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.start(root, "go").await.unwrap();
+    for (decision, account) in [("deny", "Claude"), ("allow", "Second")] {
+        let ask = c.control_request().await;
+        let says = format!("Auto mode on the account \u{201c}{account}\u{201d}");
+        assert!(ask.details[0].contains(&says), "{:?}", ask.details);
+        let answer = json!({"request_id": ask.request_id, "decision": decision});
+        c.call("permission.respond", answer).await;
+    }
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let id = mcp.spawn(&json!({"name": "n", "task": "t"})).await.unwrap();
+    let agent = ended(&mut c, id).await;
+    assert_eq!(
+        (&agent.tool_call_id[..], agent.account_id),
+        ("yes", Some(2))
+    );
+}
+
+/// The key alone starts nothing: the agent's shell can read it.
+#[tokio::test]
+async fn a_call_no_reply_made_is_refused() {
+    let input = json!({"name": "n", "task": "asked for", "account": 9});
+    let env = chat(&[init_line(), spawn_line("t1", input.clone())], HOLD).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    calls(&mut c, root, "go", 1).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let other = json!({"name": "n", "task": "something else"});
+    let why = mcp.spawn(&other).await.unwrap_err();
+    assert!(why.contains("no running reply"), "{why}");
+    // What the reply did ask for is checked too.
+    let why = mcp.spawn(&input).await.unwrap_err();
+    assert!(why.contains("no agent can run on account 9"), "{why}");
+    assert!(agents(&mut c, root).await.is_empty());
+    assert_eq!(spawns(&env), 1);
+}
+
+#[tokio::test]
+async fn stop_ends_the_children() {
+    let task = |n: usize| json!({"name": format!("n{n}"), "task": format!("t{n}"), "account": 2});
+    let lines = [
+        init_line(),
+        spawn_line("c0", task(0)),
+        spawn_line("c1", task(1)),
+    ];
+    let env = chat(&lines, HOLD).await;
+    let mut c = env.client().await;
+    second_account(&env, &mut c, &[init_line(), bash_line()], HOLD).await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let reply = calls(&mut c, root, "go", 2).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let id = mcp.spawn(&task(0)).await.unwrap();
+    works(&mut c, id).await;
+    c.call("turn.cancel", json!({"node_id": reply})).await;
+    // Behind the Stop nothing starts, whether the CLI has heard of it or not.
+    let late = mcp.spawn(&task(1)).await.unwrap_err();
+    assert!(
+        late.contains("over") || late.contains("no running reply"),
+        "{late}"
+    );
+    let agent = ended(&mut c, id).await;
+    assert_eq!(agent.status, AgentStatus::Stopped);
+    let [_, run] = chat_of(&mut c, id).await;
+    assert_eq!(run.content.end, Some(EndReason::Cancelled));
+    all_gone(&env).await;
+    assert_eq!(agents(&mut c, root).await, [agent], "and stays as it is");
+}
+
+/// It answered without waiting for them: they end with it, and none is called done.
+#[tokio::test]
+async fn a_finished_parent_leaves_none_running() {
+    let input = json!({"name": "n", "task": "t", "account": 2});
+    let lines = [
+        init_line(),
+        spawn_line("t1", input.clone()),
+        ask_line("hold on"),
+        result_line("I did not wait."),
+    ];
+    let env = chat(&lines, "").await;
+    let mut c = env.client().await;
+    second_account(&env, &mut c, &[init_line(), bash_line()], HOLD).await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let reply = calls(&mut c, root, "go", 1).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let ask = c.control_request().await;
+    let id = mcp.spawn(&input).await.unwrap();
+    works(&mut c, id).await;
+    assert_eq!((ask.node_id, ask.agent_id), (reply, None));
+    let yes = json!({"request_id": ask.request_id, "decision": "allow"});
+    c.call("permission.respond", yes).await;
+    let agent = ended(&mut c, id).await;
+    assert_eq!(agent.status, AgentStatus::Stopped);
+    all_gone(&env).await;
+
+    // Its process waits for the next message, with its key; no reply runs in it.
+    let why = mcp.call("agent_result", json!({"agents": [id]})).await;
+    assert!(why.unwrap_err().contains("no reply of this chat runs"));
+    let work = c.call("daemon.version", json!({})).await;
+    assert_eq!(
+        (&work["turns"], &work["agents"]),
+        (&json!(0), &json!(0)),
+        "{work}"
+    );
+}
+
+/// Its card is at the reply that started it, where the user is, and says who asks.
+#[tokio::test]
+async fn a_childs_ask_shows_at_its_chats_reply_and_goes_on_with_the_answer() {
+    let input = json!({"name": "n", "task": "t", "account": 2});
+    let env = chat(&[init_line(), spawn_line("t1", input.clone())], HOLD).await;
+    let mut c = env.client().await;
+    let asks = json!({"type": "control_request", "request_id": "r", "request": {
+        "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "b",
+        "input": {"command": "ls"}}});
+    let child = [
+        init_line(),
+        bash_line(),
+        asks.to_string(),
+        tool_result_line("b"),
+        assistant_text_line("Done."),
+        result_line("Done."),
+    ];
+    second_account(&env, &mut c, &child, "").await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let reply = calls(&mut c, root, "go", 1).await;
+    let id = (Mcp::start(&env.argv(0)).await.spawn(&input).await).unwrap();
+    let ask = c.control_request().await;
+    assert_eq!((ask.node_id, ask.agent_id), (reply, Some(id)));
+    assert_eq!((ask.mode, ask.allow), (PermissionMode::Auto, Allow::Always));
+    let yes = json!({"request_id": ask.request_id, "decision": "allow"});
+    c.call("permission.respond", yes).await;
+    assert_eq!(ended(&mut c, id).await.status, AgentStatus::Done);
+    let [_, run] = chat_of(&mut c, id).await;
+    let call = &run.content.tools[0];
+    assert!(call.permission.as_ref().unwrap().resolved_at.is_some());
+    assert_eq!(call.result.as_deref(), Some("ok"));
+}
+
+#[tokio::test]
+async fn children_are_no_chats_and_their_cost_is_their_chats() {
+    let input = json!({"name": "n", "task": "t", "account": 2});
+    let lines = [
+        init_line(),
+        spawn_line("t1", input.clone()),
+        ask_line("hold on"),
+        cost_line("ok", 1.0),
+    ];
+    let env = chat(&lines, "").await;
+    let mut c = env.client().await;
+    second_account(&env, &mut c, &[init_line(), cost_line("ok", 0.5)], "").await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = calls(&mut c, root, "go", 1).await;
+    let ask = c.control_request().await;
+    let id = (Mcp::start(&env.argv(0)).await.spawn(&input).await).unwrap();
+    ended(&mut c, id).await;
+    let yes = json!({"request_id": ask.request_id, "decision": "allow"});
+    c.call("permission.respond", yes).await;
+    c.finished(reply).await;
+    let listed: Vec<_> = c.nodes(pid).await.iter().map(|n| n.id).collect();
+    assert_eq!(listed, [root, reply]);
+    let report = json!({"days": 1, "tz_offset_min": 0});
+    let report = c.call("usage.cost", report).await;
+    let by_chat = report["by_chat"].as_array().unwrap();
+    assert_eq!(by_chat.len(), 1, "{report}");
+    assert_eq!(
+        (&by_chat[0]["root_node"], &by_chat[0]["usd"]),
+        (&json!(root), &json!(1.5))
+    );
+    // It titled no chat either.
+    let [task, _] = chat_of(&mut c, id).await;
+    assert_eq!(task.content.title, None);
+}
+
+/// A side question sees the tools of its chat, for the prompt cache, and can use none.
+#[tokio::test]
+async fn a_btws_key_starts_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, lines: &[String]| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let turn = write("turn.ndjson", &[init_line(), result_line("ok")]);
+    let input = json!({"name": "n", "task": "t"});
+    let btw = write(
+        "btw.ndjson",
+        &[init_line(), spawn_line("t1", input.clone())],
+    );
+    let extra = format!("FAKE_CLAUDE_ASIDE_FIXTURE='{btw}' {HOLD}");
+    let env = Env::build(dir, &turn, &extra).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "one").await;
+    let ask = json!({"node_id": reply, "prompt": "quick"});
+    c.call("aside.ask", ask).await;
+    until("the btw starts", || spawns(&env) == 2).await;
+    let mut mcp = Mcp::start(&env.argv(1)).await;
+    let tools = mcp.ask("tools/list", json!({})).await.unwrap();
+    assert_eq!(tools["tools"].as_array().unwrap().len(), 2);
+    let why = mcp.spawn(&input).await.unwrap_err();
+    assert_eq!(why, "a side question cannot start agents");
+    assert!(agents(&mut c, root).await.is_empty());
+}
+
+/// `global/max_agents` 0: no CLI is offered the tools.
+#[tokio::test]
+async fn with_no_agents_allowed_no_chat_has_the_tools() {
+    let env = Env::synthetic(&[init_line(), result_line("ok")]).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let first = c.turn(root, "one").await;
+    assert!(env.argv(0).contains("--mcp-config"));
+    setting(&mut c, "max_agents", json!(0)).await;
+    c.turn(first, "two").await;
+    assert_eq!(spawns(&env), 2, "the process that has them is not used");
+    assert!(!env.argv(1).contains("--mcp-config"));
+}

@@ -53,7 +53,7 @@ pub(super) fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
             .or_else(|| {
                 chain
                     .iter()
-                    .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
+                    .find(|n| crate::derive::written(n) && !n.content.text.trim().is_empty())
                     .map(|n| title_of(&n.content.text))
             })
             .unwrap_or_else(|| "New chat".into());

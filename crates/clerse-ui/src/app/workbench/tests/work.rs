@@ -1,8 +1,9 @@
-//! The five scenarios of `dev/scripts/tools/perf.sh` for a fixed number of frames, counted instead
+//! The five scenarios of `dev/scripts/tools/perf.sh`, and a zoom over long replies, for a fixed number of frames, counted instead
 //! of timed: no GPU, no fonts, no daemon, and (run by `dev/scripts/tools/perf-gate.sh`, which
 //! compares the counts with a tracked baseline) no motion, whose frames depend on the clock. The
-//! numbers are the same on every machine and under any load. `working` is the one with motion: the
-//! working mark of a chat turns by itself, and nothing else may be drawn for it.
+//! numbers are the same on every machine and under any load. `working` and
+//! `waiting` are the ones with motion: a chat's marks move by themselves, and nothing else may be
+//! drawn for them.
 //!
 //! Each checks that what it counts really happened: work that is not done is no work saved.
 //! Ignored in a normal run, which has no baseline to compare with.
@@ -26,10 +27,22 @@ fn count(
     cx: &mut VisualTestContext,
     mut frame: impl FnMut(usize, &mut VisualTestContext),
 ) {
+    if clerse_theme::motion::disabled() {
+        // What still fades is over, and nothing starts to by the clock while this counts.
+        clerse_theme::motion::hold_clock(clerse_theme::motion::now_ms() + 60_000.);
+        cx.update(|w, _| w.refresh());
+        for _ in 0..3 {
+            cx.frame_now();
+        }
+    }
     let before = cx.update(|w, _| Counts::read(w));
     for i in 0..FRAMES {
         frame(i, cx);
-        cx.next_frame();
+        if clerse_theme::motion::disabled() {
+            cx.frame_now();
+        } else {
+            cx.next_frame();
+        }
     }
     let after = cx.update(|w, _| Counts::read(w));
     let by_the_clock =
@@ -191,6 +204,66 @@ fn stream(cx: &mut TestAppContext) {
     assert!(over > before.1 + px(1000.), "and shows it: {over:?}");
 }
 
+/// The reply of `break.sh`'s stream cases (`gen_stream` in `dev/scripts/lib/perf.py`): 40 sections of
+/// a heading, prose, a list, a code block and a long paragraph.
+fn long_reply() -> String {
+    (0..40)
+        .map(|s| {
+            let batches: String = (s * 20 + 12..s * 20 + 20)
+                .map(|i| {
+                    format!(
+                        "Token batch {i:03} updates `Scene::windows` and checks bounds stability. "
+                    )
+                })
+                .collect();
+            let (prose, code) = (PIECES[1..5].concat(), PIECES[5..].concat());
+            format!(
+                "\n## Section {}: Canvas Pipeline\n\n{prose}{code}{batches}",
+                s + 1
+            )
+        })
+        .collect()
+}
+
+/// A chat of two long replies is zoomed from 200% to 100% and back, a step a frame.
+#[gpui::test]
+#[ignore = "counted by perf-gate.sh"]
+fn zoom(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    sized(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes.push(node(3, Some(2), Role::User));
+        l.model.nodes.push(node(4, Some(3), Role::Assistant));
+        for n in &mut l.model.nodes {
+            if n.role == Role::Assistant {
+                n.content.text = long_reply();
+            }
+        }
+        l.dirty = true;
+    });
+    let to = |cx: &mut VisualTestContext, zoom: f32| {
+        wb.update(cx, |t, cx| t.set_zoom(zoom, point(800., 500.), cx));
+        cx.run_until_parked();
+    };
+    to(cx, 2.);
+    for _ in 0..20 {
+        cx.next_frame();
+    }
+    let zoom_of = |i: usize| 1. + (i as f32 - 60.).abs() / 60.;
+    let mut zooms = Vec::with_capacity(FRAMES);
+    count("zoom", cx, |i, cx| {
+        to(cx, zoom_of(i + 1));
+        zooms.push(wb.read_with(cx, |t, _| t.camera.zoom));
+    });
+    zooms.dedup();
+    assert_eq!(zooms.len(), FRAMES, "every step zoomed");
+    let height = wb.read_with(cx, |t, cx| {
+        t.windows[&1].read(cx).scroll.max_offset().height
+    });
+    assert!(height > px(10_000.), "both replies are there: {height:?}");
+}
+
 /// A turn runs and says nothing yet: the working mark turns, with motion on.
 #[gpui::test]
 #[ignore = "counted by perf-gate.sh"]
@@ -201,10 +274,30 @@ fn working(cx: &mut TestAppContext) {
     sized(cx);
     super::stream::start_turn(&wb, cx);
     // What came with the turn fades in first, on the clock.
-    std::thread::sleep(clerse_theme::motion::dur(1000));
+    cx.executor().advance_clock(clerse_theme::motion::dur(1000));
     cx.next_frame();
     cx.next_frame();
     let scene = cx.scene();
     count("working", cx, |_, _| {});
     assert_ne!(cx.scene(), scene, "the mark turned");
+}
+
+/// A chat waits for an answer to a permission card, with motion on: its marks move, and nothing
+/// else may be drawn for them, for as long as nobody answers.
+#[gpui::test]
+#[ignore = "counted by perf-gate.sh"]
+fn waiting(cx: &mut TestAppContext) {
+    let motion = !clerse_theme::motion::disabled();
+    assert!(motion, "run it without CLERSE_NO_MOTION");
+    let (wb, cx) = open_live(cx);
+    sized(cx);
+    super::stream::start_turn(&wb, cx);
+    incoming(&wb, cx, request("r1", 1));
+    // What came with the card fades in first, on the clock.
+    cx.executor().advance_clock(clerse_theme::motion::dur(1500));
+    cx.next_frame();
+    cx.next_frame();
+    let scene = cx.scene();
+    count("waiting", cx, |_, _| {});
+    assert_ne!(cx.scene(), scene, "the marks moved");
 }

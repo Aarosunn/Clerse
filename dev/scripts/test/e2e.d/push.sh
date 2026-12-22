@@ -5,7 +5,7 @@ open_canvas || fail "the canvas did not open from the Hub"
 w0=win-$chat0
 drag_to "chat-section-$chat0/section-title" 0,30   # the first arrangement: chat 1's section is saved
 one_saved() { [ "$(sections_now | jq length)" = 1 ]; }
-until_ok 5 one_saved || fail "push: dragging chat 1's section did not save it"
+until_ok $patience one_saved || fail "push: dragging chat 1's section did not save it"
 park
 
 # A second root chat is made over the socket (the rail's Add drawer makes the same call); the crumb's chat switcher
@@ -15,12 +15,12 @@ park
 # - it is one undo step "move section": one `u` puts both back (chat 1 as it was, chat 2 where it stood below it).
 chat2=$(q branch.create '{"project_id":1}' | jq .id)
 w2=win-$chat2
-until_ok 5 root_count_is 2 || fail "push: branch.create did not create a second root chat"
+until_ok $patience root_count_is 2 || fail "push: branch.create did not create a second root chat"
 wait_ui "any(.windows[]; .id == $chat2)" || fail "push: the app does not know the second chat"
 wait_still
 click_on crumb-title
 wait_for chat-switcher || fail "push: the crumb's title opened no chat switcher"
-reads chat-switcher/switcher-row-1 "New" || fail "push: the switcher's second row is not the New chat"
+until_ok $patience reads chat-switcher/switcher-row-1 "New" || fail "push: the switcher's second row is not the New chat"
 click_on chat-switcher/switcher-row-1
 wait_ui "any(.windows[]; .id == $chat2 and .selected)" || fail "push: the chat switcher did not select chat 2"
 # The camera follows to chat 2, which stood below the screen's end.
@@ -56,7 +56,7 @@ disjoint_after_push() {
     | $m != null and $o != null and $o != $from[0]
       and ($m.x + $m.w <= $o.x or $o.x + $o.w <= $m.x or $m.y + $m.h <= $o.y or $o.y + $o.h <= $m.y)' >/dev/null
 }
-until_ok 5 disjoint_after_push ||
+until_ok $patience disjoint_after_push ||
   fail "push: dropping chat 2 onto chat 1 did not save chat 2 and push chat 1 clear; was $push_from, now $(sections_now)"
 canvas_now | jq -e --argjson c "$chat2" --argjson x "$(jq '.[0].x' <<<"$push_from")" --argjson z "$(drawn_zoom)" --argjson dx "$moved_x" \
   '[.sections[] | select(.root == $c)][0].x | (. - ($x + $dx / $z) | fabs) <= 1' >/dev/null ||
@@ -78,7 +78,7 @@ undo_until pushed_back || fail "push undo: u did not put chat 1 back and chat 2 
 wait_ui "any(.windows[]; .id == $chat2 and .selected)" || fail "expand: chat 2 is not selected before the click"
 arrows=$w2/win-max-frame-$chat2
 in_a_row() { [ "$(at "$w0" 0 0 | cut -d' ' -f1)" = "$(at "$w2" 0 0 | cut -d' ' -f1)" ]; }
-until_ok 5 in_a_row || fail "push undo: chat 2 is not drawn below chat 1"
+until_ok $patience in_a_row || fail "push undo: chat 2 is not drawn below chat 1"
 wait_still
 push_done=$(sections_now)
 marks_now() { # every named thing of the sections and windows, but the floating scrollbars: they fade with time
@@ -101,7 +101,7 @@ wait_ui 'all(.windows[]; .expanded | not)' || fail "expand: the expanded window'
 wait_still
 hover_on "$w2" 0.5 0.6
 marks_back() { [ "$(marks_now)" = "$marks_before" ]; }
-until_ok 5 marks_back || fail "expand: the windows are not where they were (< before, > now):
+until_ok $patience marks_back || fail "expand: the windows are not where they were (< before, > now):
 $(diff <(jq -c '.[]' <<<"$marks_before") <(marks_now | jq -c '.[]'))"
 # Chat 2's box as pixels, with what changes by itself painted over: the head's buttons (hover), the composer's status
 # line (it names the last action) and the empty chat's mark in the middle (its eye looks around).
@@ -115,9 +115,9 @@ looks_as_before() {
   capture "$live_work/exp-back.png"
   [ "$(masked_sum "$live_work/exp-back.png")" = "$(masked_sum "$live_work/exp-before.png")" ]
 }
-until_ok 10 looks_as_before || {
+until_ok $patience looks_as_before || {
   cp "$live_work/exp-before.png" "$live_work/exp-back.png" "$live_out/"
   fail "expand: chat 2 does not look as it did before (captures kept in $live_out)"
 }
-until_ok 5 sections_are "$push_done" ||
+until_ok $patience sections_are "$push_done" ||
   fail "expand: the layout changed (a click sent canvas.set?); was $push_done, now $(sections_now)"

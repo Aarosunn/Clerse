@@ -31,12 +31,12 @@ shot allowed                                       # card gone, turn done; the r
 pill=$w0/win-mode-frame-$chat0
 [ "$(mode_of "$chat0")" = auto ] || fail "mode pill: a new chat did not start in auto: $(mode_of "$chat0")"
 click_on "$pill"
-until_ok 5 mode_is "$chat0" bypass || fail "mode pill: the click did not store bypass: $(mode_of "$chat0")"
+until_ok $patience mode_is "$chat0" bypass || fail "mode pill: the click did not store bypass: $(mode_of "$chat0")"
 sleep 0.6                                          # the pill steps from the mode the UI holds: let the event reach it
 park
 shot mode-bypass                                   # the brick pill: approvals off
 click_on "$pill"                                   # bypass -> auto: the later steps run in auto again
-until_ok 5 mode_is "$chat0" auto || fail "mode pill: a second click did not come back to auto: $(mode_of "$chat0")"
+until_ok $patience mode_is "$chat0" auto || fail "mode pill: a second click did not come back to auto: $(mode_of "$chat0")"
 park
 
 # The composer's `/` list (C20b): `/` opens it over the chat's composer; `/mo` + Enter runs the lit /model (its picker
@@ -46,10 +46,10 @@ wait_for suggest-row-0 || fail "slash: / did not open the list"
 shot slash                                         # the / list over the chat's composer, /clear first
 keys "$slash_model" -s 300 -k Return
 wait_gone suggest-row-0 || fail "slash: the list is still open after Enter"
-wait_for popover-row-0 || fail "slash: /mo + Enter did not open the model picker"
+wait_for picker-model-0 || fail "slash: /mo + Enter did not open the model picker"
 shot slash-model                                   # the model picker, opened by /model
 keys -k Escape -s 300 -k Escape -s 300
-wait_gone popover-row-0 || fail "slash: Esc did not close the model picker"
+wait_gone picker-model-0 || fail "slash: Esc did not close the model picker"
 nodes_ok '[.[] | select(.role == "user")] | length == 1' || fail "slash: a / command went out as a turn"
 
 # Left of the chat the fan with btw history and Views opens under the pointer; right of it nothing does (the page hides
@@ -72,7 +72,7 @@ park
 # The branch is made from a chat in Bypass and keeps that mode (ADR 0023); a request the CLI still sends prompts all the
 # same. The pill clicks above already cover the UI path; the socket sets it here.
 q chat.set_mode "{\"node_id\":$chat0,\"mode\":\"bypass\"}" >/dev/null
-until_ok 5 mode_is "$chat0" bypass || fail "branch mode: could not put the chat in bypass: $(mode_of "$chat0")"
+until_ok $patience mode_is "$chat0" bypass || fail "branch mode: could not put the chat in bypass: $(mode_of "$chat0")"
 sleep 0.6                                          # let the mode event reach the UI before branching
 keys b
 wait_ui '[.windows[] | select(.kind == "Branch")] | length == 1' || fail "branch: b opened no draft tile"
@@ -94,7 +94,7 @@ fi
 branch0=$(asked "$p_second")
 [ "$(mode_of "$branch0")" = bypass ] || fail "branch mode: a branch of a bypass chat is not in bypass: $(mode_of "$branch0")"
 q chat.set_mode "{\"node_id\":$chat0,\"mode\":\"auto\"}" >/dev/null  # the later steps run in auto again
-until_ok 5 mode_is "$chat0" auto || fail "branch mode: the chat did not come back to auto: $(mode_of "$chat0")"
+until_ok $patience mode_is "$chat0" auto || fail "branch mode: the chat did not come back to auto: $(mode_of "$chat0")"
 mode_is "$branch0" bypass || fail "branch mode: the chat's mode changed its branch's: $(mode_of "$branch0")"
 q chat.set_mode "{\"node_id\":$branch0,\"mode\":\"auto\"}" >/dev/null
 # Sections (C21-C23): the chat and its open branches are one tiled box, the branch a tile right of the chat.
@@ -132,7 +132,7 @@ chat_w_is_narrower() { # by 100 px over the drawn zoom, the branch its one tile
   section_now | jq -e --argjson b "$branch0" --argjson w "$chat_w" --argjson z "$(drawn_zoom)" \
     '. != null and .tree == {"leaf": {"branch": $b}} and (.chat_w - ($w - 100 / $z) | fabs) <= 2' >/dev/null
 }
-until_ok 5 chat_w_is_narrower || fail "gutter drag: the chat's column ($chat_w wide) was not saved 100 px narrower: $(section_now)"
+until_ok $patience chat_w_is_narrower || fail "gutter drag: the chat's column ($chat_w wide) was not saved 100 px narrower: $(section_now)"
 wait_still
 shot gutter-dropped                                # the chat narrower, its branch wider
 
@@ -143,7 +143,7 @@ live_stop_daemon
 sleep 1
 shot offline                                       # the rail shows the daemon offline
 live_start_daemon
-until_ok 5 node_count_is "$before" || fail "tree not recovered after restart"
+until_ok $patience node_count_is "$before" || fail "tree not recovered after restart"
 q node.list '{"project_id":1}' | jq -e '[.[] | select(.content.branch_head)] | length == 1' >/dev/null ||
   fail "the branch is not marked as one after the restart"
 section_is "$section_saved" || fail "restart: the arranged section did not come back; was $section_saved, now $(section_now)"

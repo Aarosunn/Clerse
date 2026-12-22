@@ -57,7 +57,6 @@ impl Scene {
     /// Window `w` is a chat or branch tiled in its chat's section.
     pub fn tiled(&self, w: &Win) -> bool {
         w.kind == WinKind::Thread
-            && !w.folded
             && (self.sections.iter()).any(|s| Some(s.id) == w.section && s.tiled.is_some())
     }
 
@@ -159,9 +158,10 @@ pub struct Win {
     pub status: TabStatus,
     /// How long a chat's running turn has taken so far ("12s", "1m 4s"), drawn after the status.
     pub turn_time: Option<String>,
-    /// A chat's stored permission mode (the pill in its head); `None` on every other window.
-    pub mode: Option<clerse_protocol::PermissionMode>,
-    /// Only the tab shows (parked and context items).
+    /// A chat's stored permission mode (the pill in its head) and the CLI it holds for; `None` on
+    /// every other window.
+    pub mode: Option<(clerse_protocol::PermissionMode, clerse_protocol::Driver)>,
+    /// A chat folded to its head and a strip of its body, or a minimised pinned file's tab.
     pub folded: bool,
     /// Member of a stack of same-kind windows (experiment folders). Stack order is back to
     /// front in `Scene::windows` order; the last member is the front one with a body.
@@ -191,9 +191,6 @@ pub struct Win {
     /// A chat's one-line description row above its messages (`None`: no row; an empty chat and
     /// every window that is not a chat's own).
     pub about: Option<About>,
-    /// The subagent strip above a chat's head (artifact `.cagents`); `None`: the chat has none
-    /// shown, or this is no chat.
-    pub agents: Option<crate::chat::agents::Agents>,
     /// Its agents and shells: the chips of a chat or branch, the head of a window that shows them.
     pub side: crate::chat::side::Side,
 }
@@ -226,7 +223,6 @@ impl Win {
             rect,
             body,
             about,
-            agents,
             side,
         } = self;
         *id == other.id
@@ -251,7 +247,6 @@ impl Win {
             && (rect.w, rect.h) == (other.rect.w, other.rect.h)
             && *body == other.body
             && *about == other.about
-            && *agents == other.agents
             && *side == other.side
     }
 
@@ -264,32 +259,6 @@ impl Win {
     /// A chat of its own, in its section or where `/clear` cut it loose as a branch: it closes.
     pub fn is_own_chat(&self) -> bool {
         self.is_chat() || self.pane == Some(crate::chat::pane::WindowKind::Detached)
-    }
-
-    /// How far the window's box reaches above its rect: a chat's subagent strip stands above its
-    /// head (artifact `C.agTop`, which `bbox(true)` adds to the box).
-    pub fn strip_h(&self) -> f32 {
-        if self.agents.is_some() {
-            crate::chat::agents::STRIP_H
-        } else {
-            0.
-        }
-    }
-
-    /// The rect the window and what stands on it take: the section frame is fitted round this, and
-    /// a window pushing another counts it, so the strip never lies over what is above.
-    pub fn footprint(&self) -> Rect {
-        self.footprint_at(self.rect)
-    }
-
-    /// [`Self::footprint`] with the window at `r` instead.
-    pub fn footprint_at(&self, r: Rect) -> Rect {
-        let up = self.strip_h();
-        Rect {
-            y: r.y - up,
-            h: r.h + up,
-            ..r
-        }
     }
 }
 
@@ -505,7 +474,7 @@ impl From<std::sync::Arc<[u8]>> for ImageBytes {
 }
 
 /// One diff line.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffLine {
     pub number: u32,
     /// A context line's number in the new file, where it differs from `number` (the old one).
@@ -617,9 +586,11 @@ impl From<std::sync::Arc<[Block]>> for Blocks {
 pub enum Item {
     /// A message from the user. `attempts`: the `‹ n/N ›` counters beside it when branches are
     /// docked on it (ADR 0024; this is the version shown), outer first. `unsent`: the text of a
-    /// branch that has no message yet, shown in place.
+    /// branch that has no message yet, shown in place. `files`: what was attached to it, over its
+    /// text.
     User {
         blocks: Blocks,
+        files: Vec<clerse_protocol::AttachmentRef>,
         attempts: Vec<clerse_theme::components::Attempts>,
         unsent: bool,
     },
@@ -657,8 +628,23 @@ pub enum Item {
         question: String,
         options: Vec<String>,
     },
-    /// One line of a background command's output.
-    Output(String),
+    /// A background command ended by itself: a quiet line, with a button that has the model told
+    /// until it was (`told`).
+    ShellEnded {
+        shell: clerse_protocol::ShellId,
+        text: String,
+        told: bool,
+        /// Who is told: "Claude", "Codex".
+        agent: String,
+    },
+    /// A background command still runs with rights that its chat no longer has: a quiet line, with a
+    /// Stop.
+    ShellRights {
+        shell: clerse_protocol::ShellId,
+        text: String,
+    },
+    /// Line `n` of a background command's output, counted from its start.
+    Output { n: u64, line: std::sync::Arc<str> },
 }
 
 /// What a reply's text carries after its last word (UX page: inline after a `.prose`'s words):
@@ -666,8 +652,10 @@ pub enum Item {
 /// time and mark sit at the text's right end (`.ptail`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct After {
-    /// The Progress note that stands for a dismissed plan card: done of total.
+    /// The Progress note: done of total.
     pub plan: Option<(usize, usize)>,
+    /// The plan whose card floats over the chat, unless it was dismissed or pinned to a View.
+    pub card: Option<Vec<PlanStep>>,
     /// Minimised finished tool lines, in order: each an `Item::Tool` or `Item::ToolGroup`.
     pub tools: Vec<Item>,
 }
@@ -688,7 +676,20 @@ impl Item {
     pub fn plan_note(&self) -> Option<(usize, usize)> {
         match self {
             Item::PlanNote { done, total } => Some((*done, *total)),
+            Item::Plan(steps) => {
+                let done = steps.iter().filter(|s| s.state == PlanState::Done);
+                Some((done.count(), steps.len()))
+            }
             Item::Assistant { after, .. } => after.plan,
+            _ => None,
+        }
+    }
+
+    /// The plan whose card floats over the chat, on the item that has its Progress note.
+    pub fn plan_card(&self) -> Option<&[PlanStep]> {
+        match self {
+            Item::Plan(steps) => Some(steps),
+            Item::Assistant { after, .. } => after.card.as_deref(),
             _ => None,
         }
     }
@@ -706,6 +707,7 @@ impl Item {
     pub fn user(blocks: impl Into<Blocks>) -> Item {
         Item::User {
             blocks: blocks.into(),
+            files: vec![],
             attempts: vec![],
             unsent: false,
         }
@@ -769,10 +771,21 @@ pub struct ToolRow {
     pub state: ToolState,
     /// Position among its reply's tool uses (`NodeContent::tools`): which attachment it is.
     pub index: usize,
-    /// A click opens its attachment window (an edit, a command, a read; live threads only).
+    /// A click opens its attachment window (an edit, a command, a read; live threads only), or the
+    /// window of the agent it started.
     pub opens: bool,
     /// Another window of the project also edited this file (M55): a warning, never a block.
     pub also: Option<AlsoEdited>,
+    /// The command was left running in the background: the line says how that stands, and a click
+    /// opens its output.
+    pub shell: Option<clerse_protocol::ShellId>,
+}
+
+impl ToolRow {
+    /// The turn is done with it: it can be minimised. What runs in the background holds nothing up.
+    pub fn over(&self) -> bool {
+        self.shell.is_some() || !self.state.busy()
+    }
 }
 
 /// The window that also edited a file, named on the edit row ("also edited in Per-tool timeouts").
@@ -818,34 +831,28 @@ pub struct Attachment {
 pub struct PermissionCard {
     pub title: String,
     pub command: String,
-    /// `command` is shown on rows of its own, all of it. Not for Claude: its commands stay in one
-    /// line beside the title, cut if they are longer.
+    /// `command` is shown on rows of its own. Claude's stands beside the title, and under it once it
+    /// is too long for that.
     pub whole: bool,
     pub seconds_left: u32,
     pub options: Vec<PermOption>,
-    /// An edit's change as rows (relative line numbers), cut to a few; empty for other tools.
-    pub preview: Vec<DiffLine>,
-    /// Rows left out of `preview`.
-    pub preview_more: usize,
-    /// The files of an edit whose input does not name them, every one; empty for Claude, whose
-    /// one file is `command` and `preview`.
-    pub files: Vec<AskFile>,
+    /// The files an edit would change, every one with all of its change; empty for other tools.
+    pub files: std::sync::Arc<[AskFile]>,
+    /// All rows of `files` show, not only the first few.
+    pub open: bool,
     /// What else an allow covers, one line each.
     pub details: Vec<String>,
 }
 
-/// One file an edit request would change.
-#[derive(Debug, Clone, PartialEq)]
+/// One file an edit request would change. (`Eq`, so the same `Arc` of them is equal at once.)
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskFile {
     pub path: String,
     /// "new" or "deleted".
     pub change: Option<&'static str>,
     pub added: usize,
     pub removed: usize,
-    /// Its first rows, as long as the card has room for them.
     pub rows: Vec<DiffLine>,
-    /// Rows left out of `rows`.
-    pub more: usize,
 }
 
 impl PermissionCard {

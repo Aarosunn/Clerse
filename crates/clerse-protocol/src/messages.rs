@@ -3,9 +3,9 @@
 use crate::accounts::Driver;
 use crate::events::Event;
 use crate::records::{
-    AccountId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout,
-    CollectionId, Decision, ItemState, Node, NodeId, PermissionMode, ProjectId, TurnOptions,
-    ViewId, ViewItem, ViewPlace, ViewState,
+    AccountId, AgentId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout,
+    CollectionId, Decision, ItemState, Node, NodeId, PermissionMode, ProjectId, ShellId,
+    TurnOptions, ViewId, ViewItem, ViewPlace, ViewState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -406,8 +406,8 @@ pub enum Call {
     /// call answers `bad_request` (unknown method), which says the same as another `protocol`.
     #[serde(rename = "daemon.version")]
     DaemonVersion {},
-    /// → `null`, then the daemon stops as on SIGTERM and its socket goes. `busy` while a turn or a
-    /// side question runs, unless `force`: then they end as when it is killed.
+    /// → `null`, then the daemon stops as on SIGTERM and its socket goes. `busy` while anything runs
+    /// ([`Work`](crate::Work)), unless `force`: then it ends as when the daemon is killed.
     #[serde(rename = "daemon.stop")]
     DaemonStop {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -417,6 +417,39 @@ pub enum Call {
     /// unknown node.
     #[serde(rename = "agent.list")]
     AgentList { node_id: NodeId },
+    /// → `Node[]`: the agent's own chat in tree preorder, deleted branches left out. Mid-turn it
+    /// has what the agent wrote so far; the node events carry the rest. `not_found` for an unknown
+    /// agent.
+    #[serde(rename = "agent.nodes")]
+    AgentNodes { agent_id: AgentId },
+    /// → [`Shell`](crate::Shell)`[]`: every command left running in the background in `node_id`'s
+    /// chat, oldest first, ended ones too. `not_found` for an unknown node.
+    #[serde(rename = "shell.list")]
+    ShellList { node_id: NodeId },
+    /// → [`Shell`](crate::Shell)`[]`: every one that runs, in any project, oldest first; also
+    /// those whose chat or branch was deleted, which no other list has.
+    #[serde(rename = "shell.running")]
+    ShellRunning {},
+    /// → [`ShellOutput`](crate::ShellOutput): what it wrote after byte `from` (0, or the `end` of the
+    /// last answer). No event tells of output: ask while somebody looks. `not_found`.
+    #[serde(rename = "shell.output")]
+    ShellOutput {
+        shell_id: ShellId,
+        #[serde(default)]
+        from: u64,
+    },
+    /// → `null` when it has ended; `shell_updated` comes first (`stopped`, or how it ended first).
+    /// Nothing happens to one that is over. `not_found`; `internal`: it was not ended and may still
+    /// run, the message says why.
+    #[serde(rename = "shell.stop")]
+    ShellStop { shell_id: ShellId },
+    /// → [`Shell`](crate::Shell), `told` now. The user wants the model to know how it ended: a turn in
+    /// its window whose user node nobody wrote (`content.shell_id`), at once, or when the running
+    /// turn is over and no message of the user's comes first. Once per shell; `bad_request` for one
+    /// that runs, was stopped or was told. If the turn can't start later, `told` goes back
+    /// (`shell_updated`).
+    #[serde(rename = "shell.tell")]
+    ShellTell { shell_id: ShellId },
     /// → [`ChatDescribed`]. Runs a one-shot no-tools aside turn over `node_id`'s chat session to
     /// write a one-sentence description (at most 200 characters), stores it on the chat's root
     /// node with `described_by = agent` and emits `node_updated` when changed (ADR 0014).

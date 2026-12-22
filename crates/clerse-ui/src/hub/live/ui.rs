@@ -1,64 +1,17 @@
-//! Mouse input for the menu, and the UI-only control (the model pick). Pure: no gpui, no IO.
+//! Mouse input for the menu. Pure: no gpui, no IO.
 //!
 //! The view turns a click into a [`Click`] and emits it; the workbench hands it to
 //! `Model::menu_click`, which calls [`click`]. A click can only produce what [`click`] returns:
 //! an `Action` a key can also produce. Waiting's buttons press their key ([`KeyBtn`]), so a
 //! click on Allow is held and undoable exactly like `y`, and only over Waiting.
 //! ([`Click::RemoveRule`] only takes an always-allowed tool away: it asks again.)
-//!
-//! UI-only state lives in [`MenuUi`] (a field of `MenuState`) behind one reducer,
-//! [`MenuUi::apply`]. It is never sent to the daemon and never persisted.
 
 use super::*;
 use serde::{Deserialize, Serialize};
 
-/// The models the picker offers (same four as the composer's). UI-only: choosing one sends
-/// nothing; `global/model` is written only by the text edit on the settings sheet.
-pub const MODELS: [&str; 4] = ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"];
-
 /// Columns of the canvas list (menu.js `COLS`), newest first and not sortable. The agent is a
 /// mark before the name, not a column.
 pub const COLUMNS: [&str; 5] = ["Name", "Collection", "Chats", "Last active", "Status"];
-
-/// A UI-only change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum UiAction {
-    /// Open the settings sheet's model dropdown (the Hub's only dropdown).
-    Open,
-    Close,
-    /// Move the dropdown cursor.
-    Move(isize),
-    /// Choose row `i` of the open dropdown and close it.
-    Pick(usize),
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct MenuUi {
-    /// The model dropdown's cursor row while it is open.
-    pub open: Option<usize>,
-    /// The model picked in the settings dropdown (index into [`MODELS`]).
-    pub model: Option<usize>,
-}
-
-impl MenuUi {
-    pub fn apply(&mut self, a: UiAction) {
-        match a {
-            UiAction::Open => self.open = Some(self.model.unwrap_or(0)),
-            UiAction::Close => self.open = None,
-            UiAction::Move(d) => {
-                if let Some(c) = self.open {
-                    let last = MODELS.len() as isize - 1;
-                    self.open = Some((c as isize + d).clamp(0, last) as usize);
-                }
-            }
-            UiAction::Pick(i) => {
-                if self.open.take().is_some() && i < MODELS.len() {
-                    self.model = Some(i);
-                }
-            }
-        }
-    }
-}
 
 /// The button keys a click may press (menu.js 437-441: a `[data-k]` button, the `.more` line
 /// and the Copy button run their key). Waiting's decisions press their key, so a click is held
@@ -132,6 +85,8 @@ pub enum Click {
     Daemon,
     /// "New": a new workspace, from the folder picker.
     New,
+    /// The button beside the reason there is no daemon: "Restart now" or "Try again".
+    RestartDaemon,
     /// The pointer moved (3 px or more) while the keyboard's focus mark shows: hide it.
     Pointer,
     /// A press on the list's card: the list has the keys.
@@ -162,6 +117,8 @@ pub enum Click {
     WhenPick(usize),
     /// The `x` of an always-allowed tool: the daemon's rule id.
     RemoveRule(i64),
+    /// Stop on a command that runs in the background.
+    StopShell(clerse_protocol::ShellId),
     /// Row `i` of the Permissions page (the card's rows, then the rules): the keys go there.
     PageRow(usize),
     /// Click outside the sheet (or outside Waiting's keys sheet: that one closes).
@@ -170,7 +127,6 @@ pub enum Click {
     UsageFold(AccountId),
     /// Settings > Cost "Where it went" segmented control (menu.js `cby`).
     CostBy(CostBy),
-    Ui(UiAction),
 }
 
 /// Carry out a click: the same state changes and `Action`s the keys make.
@@ -224,20 +180,8 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
         }
     }
     match c {
-        Click::Ui(a) => {
-            st.ui.apply(a);
-            None
-        }
-        // Anything else first closes an open dropdown (a click outside it).
-        _ if st.ui.open.is_some() && !matches!(c, Click::Dismiss) => {
-            st.ui.apply(UiAction::Close);
-            None
-        }
         Click::Dismiss => {
-            if st.ui.open.is_some() {
-                st.ui.apply(UiAction::Close);
-                None
-            } else if st.sheet.when.is_some() {
+            if st.sheet.when.is_some() {
                 st.sheet.when = None;
                 None
             } else if st.layer == Layer::Settings {
@@ -253,6 +197,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             toggle(st);
             None
         }
+        Click::RestartDaemon => Some(Action::RestartDaemon),
         Click::New => can_add(st).then_some(Action::PickFolder),
         Click::Nav(_)
         | Click::Collection(_)
@@ -300,7 +245,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
                 st.sheet.keys = !st.sheet.keys;
                 // Keys go to the sheet now, not to a field or list that was open under it.
                 if st.sheet.keys {
-                    st.drop_open_controls();
+                    st.drop_open_choice();
                 }
             } else {
                 // The list's and Waiting's sheets: only their dim sends this, to close them.
@@ -308,6 +253,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             }
             None
         }
+        Click::StopShell(shell_id) => Some(Action::Send(Call::ShellStop { shell_id })),
         Click::Row(i) => row(st, live, i),
         Click::Key(b) => {
             // Waiting's buttons are drawn only there: elsewhere their key could mean something
@@ -419,22 +365,6 @@ fn row(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
     }
     st.ws = Some(id);
     None
-}
-
-/// Keys while a dropdown is open: it owns them. j / k and the arrows move, Enter chooses, Esc
-/// closes; everything else is ignored so no canvas or list key fires behind it.
-pub(super) fn menu_key(st: &mut MenuState, key: &str) {
-    match key {
-        "j" | "down" => st.ui.apply(UiAction::Move(1)),
-        "k" | "up" => st.ui.apply(UiAction::Move(-1)),
-        "enter" => {
-            if let Some(c) = st.ui.open {
-                st.ui.apply(UiAction::Pick(c));
-            }
-        }
-        "escape" => st.ui.apply(UiAction::Close),
-        _ => {}
-    }
 }
 
 // ---- the sheet's own state (view-side) ---------------------------------------------------------

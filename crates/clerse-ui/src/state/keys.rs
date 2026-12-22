@@ -78,6 +78,7 @@ impl Model {
             },
             Call::InboxList { since: 0 },
             Call::AllowRuleList {},
+            Call::ShellRunning {},
             Call::SettingsGet {
                 scope: "global".into(),
                 key: ON_TIMEOUT.into(),
@@ -129,6 +130,7 @@ impl Model {
             timeout_secs: self.timeout_secs,
             model: self.model_name.clone(),
             connected: self.connected,
+            unreachable: self.unreachable.clone(),
             now_ms,
             home: self.home.clone(),
             canvas: self.project,
@@ -142,6 +144,7 @@ impl Model {
             usage: self.usage.clone(),
             agents: self.menu_agents.clone(),
             cost_report: self.cost_report.clone(),
+            shells: self.running_shells.clone(),
         }
     }
 
@@ -262,6 +265,13 @@ impl Model {
                 self.pick_folder = true;
                 vec![]
             }
+            Action::RestartDaemon => {
+                self.restart_daemon = true;
+                if let Some(no) = &mut self.unreachable {
+                    no.press();
+                }
+                vec![]
+            }
             Action::Copy(text) => {
                 self.clipboard = Some(text);
                 vec![]
@@ -315,6 +325,7 @@ impl Model {
                 {
                     vec![call]
                 }
+                Call::ShellStop { shell_id } => self.stop_shell(*shell_id),
                 _ => vec![],
             },
         }
@@ -322,7 +333,7 @@ impl Model {
 
     pub(super) fn leave_menu(&mut self, to: View) {
         // Nothing open on a sheet keeps the keys once the Hub is gone.
-        self.menu.drop_open_controls();
+        self.menu.drop_open_choice();
         self.menu.layer = Layer::None;
         self.menu.alone = false;
         self.menu.editing = Editing::None;
@@ -484,7 +495,7 @@ impl Model {
         }
         // The request leaves the queue on `permission_resolved`, which every
         // client receives — so two windows stay in sync.
-        self.status = format!("{} → {:?}…", req.tool_name, decision);
+        self.status.clear();
         vec![Call::PermissionRespond {
             request_id: req.request_id,
             decision,
@@ -496,7 +507,7 @@ impl Model {
     pub(super) fn key_question(&mut self, req: &PermissionRequest, key: &str) -> Vec<Call> {
         // Declining must work whatever the question data looks like.
         if matches!(key, "n" | "escape") {
-            self.status = "question declined".into();
+            self.status.clear();
             return vec![Call::PermissionRespond {
                 request_id: req.request_id.clone(),
                 decision: Decision::Deny,
@@ -560,7 +571,7 @@ impl Model {
                 },
             );
         }
-        self.status = format!("You chose: {chosen}");
+        self.status.clear();
         vec![Call::PermissionRespond {
             request_id: req.request_id.clone(),
             decision: Decision::Allow,
@@ -575,11 +586,10 @@ impl Model {
         if trimmed.is_empty() {
             return vec![];
         }
-        let Some(req) = self.permissions.iter().find(|p| p.request_id == request_id) else {
+        if !self.permissions.iter().any(|p| p.request_id == request_id) {
             return vec![];
-        };
-        let tool = req.tool_name.clone();
-        self.status = format!("{tool} → denied with a reply: \"{trimmed}\"");
+        }
+        self.status.clear();
         vec![Call::PermissionRespond {
             request_id: request_id.to_string(),
             decision: Decision::Deny,

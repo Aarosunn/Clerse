@@ -232,6 +232,55 @@ fn each_location_heads_its_list_and_a_collection_drops_its_column() {
     }
 }
 
+/// Without a daemon an empty list says so, wherever the Hub is: "No canvases yet" would read as
+/// lost data.
+#[test]
+fn an_empty_list_without_a_daemon_gives_the_reason() {
+    let mut l = live(vec![]);
+    l.unreachable = Some(NoDaemon::Down("newer data".into()));
+    for home_view in HomeView::NAV {
+        let st = MenuState {
+            home_view,
+            ..MenuState::default()
+        };
+        let e = home_of(&l, &st).empty.unwrap();
+        assert_eq!(e.message, "Your canvases can't be opened");
+        assert_eq!(e.sub.as_deref(), Some("newer data"));
+        assert_eq!(
+            (e.new_canvas, e.restart.as_deref()),
+            (None, Some("Try again"))
+        );
+    }
+    // An old daemon that still works can be ended.
+    l.unreachable = Some(NoDaemon::Old {
+        work: clerse_protocol::Work {
+            turns: 2,
+            ..Default::default()
+        },
+        restarting: false,
+    });
+    let e = home_of(&l, &MenuState::default()).empty.unwrap();
+    assert_eq!(e.restart.as_deref(), Some("Restart now"));
+    assert_eq!(
+        click(&mut MenuState::default(), &l, Click::RestartDaemon),
+        Some(Action::RestartDaemon)
+    );
+}
+
+/// The rows stay, and why nothing in them works stands above them.
+#[test]
+fn a_list_with_rows_gives_the_reason_above_them() {
+    let mut l = live(vec![(project(1, "a", NOW), vec![])]);
+    assert_eq!(home_of(&l, &MenuState::default()).notice, None);
+    l.unreachable = Some(NoDaemon::Newer { replaced: true });
+    let h = home_of(&l, &MenuState::default());
+    assert_eq!((h.empty, h.table.rows().count()), (None, 1));
+    let notice = h.notice.unwrap();
+    assert_eq!(notice.restart, None);
+    let why = NoDaemon::Newer { replaced: true }.why();
+    assert_eq!(notice.sub, Some(why));
+}
+
 /// An empty list (menu.js `homeScreen`) says why, the first that applies: a
 /// collection with no canvas; no canvas at all (with the button that starts one); a filter
 /// that matches none; an empty Archive or Recent.

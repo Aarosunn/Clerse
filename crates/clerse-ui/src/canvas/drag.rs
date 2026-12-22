@@ -17,9 +17,6 @@
 //! [`MOVE_SLOP`], so hand jitter on a double-click (rename, default layout) is no drag, and the
 //! release of a real move does not also count as a click on the head (the workbench's
 //! `suppress_head_click`, from [`HoldEnd::Moved`]).
-//!
-//! A branch of a parked chat stands free and moves by its head like a View
-//! (`Workbench::drag_window`).
 
 use clerse_protocol::{Call, NodeId, SectionLayout, SectionTile, SplitDir};
 use clerse_theme::components::{HitZone, SectionHit};
@@ -129,7 +126,7 @@ impl SectionHold {
     /// The section's layout when the pointer moved `d` canvas px from the press. `view`: the
     /// canvas rect on screen (canvas px), where a moved section's title stays reachable.
     pub fn at(&self, d: (f32, f32), view: Rect) -> SectionLayout {
-        let (s, open) = (&self.pressed.layout, &self.pressed.open);
+        let s = &self.pressed.layout;
         let by = (f64::from(d.0), f64::from(d.1));
         match self.grip {
             Grip::Move => {
@@ -142,10 +139,10 @@ impl SectionHold {
                     ..s.clone()
                 }
             }
-            Grip::Edge(HitZone::Right) => section::drag_edges(s, open, (by.0, 0.)),
-            Grip::Edge(HitZone::Bottom) => section::drag_edges(s, open, (0., by.1)),
-            Grip::Edge(_) => section::drag_edges(s, open, by),
-            Grip::Gutter(g, _) => section::drag_gutter(s, open, g, by),
+            Grip::Edge(HitZone::Right) => section::drag_edges(s, (by.0, 0.)),
+            Grip::Edge(HitZone::Bottom) => section::drag_edges(s, (0., by.1)),
+            Grip::Edge(_) => section::drag_edges(s, by),
+            Grip::Gutter(g, _) => section::drag_gutter(s, g, by),
         }
     }
 }
@@ -162,11 +159,10 @@ pub fn keep_reachable(at: (f32, f32), w: f32, view: Rect) -> (f32, f32) {
     )
 }
 
-/// Whether window `w` moves something by its head: a chat its section, a free branch itself. Not
-/// a folded window, which is a tab (a click unparks it). A chat in full screen is refused where the press arrives
+/// Whether window `w` moves something by its head: a chat its section, a branch itself. A chat in full screen is refused where the press arrives
 /// (`Workbench::start_hold`): full screen is the workbench's, not the window's.
 pub fn movable(w: &Win) -> bool {
-    w.kind == WinKind::Thread && !w.folded
+    w.kind == WinKind::Thread
 }
 
 /// An empty element that, while drawn, sets the cursor of the whole window to `style` (over
@@ -192,26 +188,26 @@ pub fn arrange(
     mover: Mover,
     label: &str,
 ) -> Vec<Call> {
-    let (drawn, new) = moves(sections, was, changed, mover);
+    let (drawn, new) = moves(sections, std::slice::from_ref(was), vec![changed], mover);
     model.arrange(&drawn, &new, Some(label))
 }
 
-/// Every section as it was before the gesture, and the sections `changed` moves: itself and what
-/// it pushes ([`arrange`]).
+/// Every section as it was before the gesture (`was`: those that change), and the sections that
+/// `changed` moves: themselves and what they push ([`arrange`]).
 pub fn moves(
     sections: &[Drawn],
-    was: &SectionLayout,
-    changed: SectionLayout,
+    was: &[SectionLayout],
+    changed: Vec<SectionLayout>,
     mover: Mover,
 ) -> (Vec<SectionLayout>, Vec<SectionLayout>) {
-    let mut new = section::pushed(sections, Some(&changed), Some(mover));
-    new.push(changed);
-    let drawn = (sections.iter())
-        .map(|s| match s.layout.root == was.root {
-            true => was.clone(),
-            false => s.layout.clone(),
-        })
-        .collect();
+    let mut new = section::pushed(sections, &changed, Some(mover));
+    for c in changed {
+        if new.iter().all(|n| n.root != c.root) {
+            new.push(c);
+        }
+    }
+    let before = |s: &SectionLayout| was.iter().find(|w| w.root == s.root).unwrap_or(s).clone();
+    let drawn = sections.iter().map(|s| before(&s.layout)).collect();
     (drawn, new)
 }
 
@@ -239,7 +235,7 @@ pub(crate) fn arrange_live(
 
 impl Workbench {
     /// A left press on hit zone `zone` of window `id` at screen point `at`: a move by the head
-    /// (a chat's section, a branch tile, a free branch), or a loose card's resize by an edge.
+    /// (a chat's section, a branch tile), or a loose card's resize by an edge.
     pub(crate) fn start_hold(
         &mut self,
         id: WinId,
@@ -263,8 +259,6 @@ impl Workbench {
             } else if let Some(root) = l.sections.iter().find(tiled).map(|s| s.layout.root) {
                 let held = Held::Tile(SectionTile::Branch(id as NodeId));
                 self.start_carry(held, root, at, None, cx);
-            } else if (self.scene.windows.iter()).any(|w| w.id == id && w.section.is_none()) {
-                self.win_drag = Some((id, at));
             }
         }
         self.held();
@@ -317,7 +311,7 @@ impl Workbench {
             SectionHit::Title => Grip::Move,
             SectionHit::Edge(z) => Grip::Edge(z),
             SectionHit::Gutter(i) => {
-                let Some(g) = section::solve(&s.layout, &s.open).gutters.get(i).copied() else {
+                let Some(g) = section::solve(&s.layout).gutters.get(i).copied() else {
                     return;
                 };
                 Grip::Gutter(g.which, g.dir)
@@ -527,9 +521,9 @@ mod tests {
     #[test]
     fn a_title_drag_moves_every_tile_by_the_same_delta() {
         let s = drawn(0, 1, &[2, 3], 100., 200.);
-        let was = section::solve(&s.layout, &s.open);
+        let was = section::solve(&s.layout);
         let to = hold(Grip::Move, s.clone()).at((40., -30.), VIEW);
-        let now = section::solve(&to, &s.open);
+        let now = section::solve(&to);
         let by = |a: Rect, b: Rect| (b.x - a.x, b.y - a.y, b.w - a.w, b.h - a.h);
         assert_eq!(by(was.frame, now.frame), (40., -30., 0., 0.));
         assert_eq!(by(was.chat, now.chat), (40., -30., 0., 0.));
@@ -561,20 +555,33 @@ mod tests {
         let a = drawn(0, 1, &[], 0., 0.);
         let b = drawn(1, 20, &[], a.layout.w + 80., 0.);
         let far = drawn(2, 30, &[], 0., 5000.);
-        let grown = section::drag_edges(&a.layout, &a.open, (100., 0.));
+        let grown = section::drag_edges(&a.layout, (100., 0.));
         let mover = Mover {
             section: a.id,
             dir: None,
         };
         let all = [a, b.clone(), far];
-        assert!(section::pushed(&all, None, None).is_empty(), "80 is clear");
-        let moved = section::pushed(&all, Some(&grown), Some(mover));
+        assert!(section::pushed(&all, &[], None).is_empty(), "80 is clear");
+        let moved = section::pushed(&all, std::slice::from_ref(&grown), Some(mover));
         assert_eq!(
             moved,
             [SectionLayout {
                 x: b.layout.x + 100.,
-                ..b.layout
+                ..b.layout.clone()
             }]
         );
+        // The neighbour changed in the same step: it is pushed as it is now.
+        let less = SectionLayout {
+            h: b.layout.h - 50.,
+            ..b.layout.clone()
+        };
+        let was = [all[0].layout.clone(), b.layout.clone()];
+        let (drawn, new) = moves(&all, &was, vec![grown.clone(), less.clone()], mover);
+        let pushed = SectionLayout {
+            x: b.layout.x + 100.,
+            ..less
+        };
+        assert_eq!(new, [pushed, grown]);
+        assert_eq!(drawn.len(), 3);
     }
 }

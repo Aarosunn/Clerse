@@ -138,10 +138,10 @@ fn the_crumb_owns_its_clicks_over_a_window_under_it(cx: &mut TestAppContext) {
     });
 }
 
-/// Verify C: a turn's status ("streaming…", "new branch #n") shows only in its own window,
+/// Verify C: words about one chat ("a new branch: …") show only in its own window,
 /// not in the composer of the chat it forks from.
 #[gpui::test]
-fn a_turn_status_shows_only_in_its_own_window(cx: &mut TestAppContext) {
+fn words_about_one_chat_show_only_in_its_own_window(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     let status_of = |cx: &mut VisualTestContext, id: WinId| {
         cx.update(|w, _| w.refresh());
@@ -154,8 +154,8 @@ fn a_turn_status_shows_only_in_its_own_window(cx: &mut TestAppContext) {
         let l = t.live_mut().unwrap();
         let made = Call::BranchCreate {
             project_id: 1,
-            parent_id: Some(2),
-            message_id: None,
+            parent_id: None,
+            message_id: Some(1),
             options: Default::default(),
         };
         l.model
@@ -164,7 +164,7 @@ fn a_turn_status_shows_only_in_its_own_window(cx: &mut TestAppContext) {
     });
     assert_eq!(
         status_of(cx, 3).as_deref(),
-        Some("new branch #3 — type a prompt, Enter sends")
+        Some("a new branch: change the message and send it (u undoes)")
     );
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
@@ -1235,4 +1235,53 @@ fn grabbing_a_head_stops_a_camera_glide(cx: &mut TestAppContext) {
         assert!(t.glide.is_none(), "the grab stops the glide");
         assert!(!t.camera_auto, "the camera is the user's again");
     });
+}
+
+/// Where the selected window's text box is, from 0 at the window's top to 1 at its foot.
+fn box_at(cx: &mut VisualTestContext, win: &'static str) -> f32 {
+    draw(cx);
+    let field = cx.debug_bounds("note-editor").expect("the text box");
+    let win = cx.debug_bounds(win).expect("the window");
+    (field.center().y - win.top()) / win.size.height
+}
+
+/// A new branch has its text box at the foot from the start, its answers come above it; only a new
+/// chat asks what to work on. Send has its colour in the selected window only.
+#[gpui::test]
+fn a_new_branch_starts_with_its_text_box_at_the_foot(cx: &mut TestAppContext) {
+    let (wb, cx) = super::sections::open_small(cx);
+    super::sections::with_branches(&wb, cx, &[3]);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.select(Some(3));
+        l.dirty = true;
+    });
+    super::sections::settle(&wb, cx);
+    wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 3).unwrap();
+        assert_eq!(w.pane, Some(crate::chat::pane::WindowKind::Branch));
+        assert!(matches!(&w.body, Body::Thread { items, .. } if items.is_empty()));
+    });
+    // Fading in, its colours are not yet the ones looked for.
+    wb.update(cx, |t, cx| {
+        for w in t.windows.values() {
+            w.update(cx, |w, _| w.stand());
+        }
+    });
+    let at = box_at(cx, "win-3");
+    assert!(at > 0.75, "{at}");
+    let grey = clerse_theme::tokens::color(clerse_theme::tokens::SEND_QUIET);
+    let grey = format!("Solid({grey:?})");
+    let drawn = cx.scene().iter().filter(|l| l.contains(&grey)).count();
+    assert_eq!(drawn, 1, "the chat's Send is grey, the branch's is not");
+
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes.clear();
+        l.dirty = true;
+    });
+    super::sections::settle(&wb, cx);
+    let new = wb.read_with(cx, |t, _| t.scene.selected).unwrap();
+    let at = box_at(cx, Box::leak(format!("win-{new}").into_boxed_str()));
+    assert!((0.4..0.7).contains(&at), "a new chat: {at}");
 }

@@ -13,7 +13,7 @@ fn open_said(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCont
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.update(|w, _| w.activate_window());
     cx.run_until_parked();
-    sent(&wb, cx);
+    camera_saved(&wb, cx);
     (wb, cx)
 }
 
@@ -169,7 +169,7 @@ fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) 
         // The window's own pick, not what its messages asked for.
         t.controls.seed(
             1,
-            &clerse_protocol::TurnOptions {
+            clerse_protocol::TurnOptions {
                 model: Some("opus".into()),
                 effort: Some("low".into()),
                 ..Default::default()
@@ -647,7 +647,7 @@ fn a_hidden_reply_leaves_a_line_to_click(cx: &mut TestAppContext) {
     for full in [false, true] {
         if full {
             wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
-            std::thread::sleep(clerse_theme::motion::dur(1000));
+            cx.executor().advance_clock(clerse_theme::motion::dur(1000));
         }
         let (win, item) = at(&wb, cx, 2);
         let row: &'static str = Box::leak(format!("reply-{win}-{item}").into_boxed_str());
@@ -680,4 +680,32 @@ fn a_hidden_reply_leaves_a_line_to_click(cx: &mut TestAppContext) {
             }
         }
     }
+}
+
+/// The line of a hidden reply stands 6 px under the message above it and keeps the room of the
+/// turn's time below, in a chat longer than its window too (UX page `.rfold`, `.tdur`).
+#[gpui::test]
+fn a_hidden_replys_line_has_the_pages_room(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes[0].content.text = "a line\n\n".repeat(80);
+        let reply = &mut l.model.nodes[1];
+        reply.status = clerse_protocol::NodeStatus::Done;
+        reply.content.hidden = true;
+        reply.content.finished_at = Some(reply.created_at + 5000);
+        l.dirty = true;
+    });
+    draw(cx);
+    let (win, item) = at(&wb, cx, 2);
+    draw(cx);
+    let mut drawn = |s: String| cx.debug_bounds(sel(s)).unwrap();
+    let msg = drawn(format!("msg-{win}-{}", item - 1));
+    let line = drawn(format!("hidden-reply-{item}"));
+    let mark = drawn("tail-mark".into());
+    let k = wb.read_with(cx, |t, _| t.camera.zoom);
+    let above = f32::from(line.center().y - msg.bottom()) / k;
+    let below = f32::from(mark.top() - line.center().y) / k;
+    assert!((above - 7.).abs() < 1.5, "{above} px under the message");
+    assert!((below - 45.).abs() < 1.5, "{below} px over the mark");
 }

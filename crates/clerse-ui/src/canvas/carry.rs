@@ -66,6 +66,36 @@ enum End {
     Gone,
 }
 
+/// A held card over a hidden tab: after a short stop there, that tab opens (`stPeek`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Peek<T> {
+    /// The tab, since when, and when it was last over it.
+    over: Option<(T, f64, f64)>,
+}
+
+impl<T: Copy + PartialEq> Peek<T> {
+    /// It is over `tab` now. True: the tab opens. Away from it for more than
+    /// [`motion::TAB_PEEK_AWAY_MS`], the stop starts anew.
+    pub fn over(&mut self, tab: T, now: f64) -> bool {
+        let away = motion::TAB_PEEK_AWAY_MS as f64;
+        let since = match self.over {
+            Some((t, since, last)) if t == tab && now - last <= away => since,
+            _ => now,
+        };
+        self.over = Some((tab, since, now));
+        let opens = now - since >= motion::TAB_PEEK_MS as f64;
+        if opens {
+            self.over = None;
+        }
+        opens
+    }
+
+    /// It is over something else of the section.
+    pub fn off(&mut self) {
+        self.over = None;
+    }
+}
+
 /// Something in the hand, or on its way out of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Carry {
@@ -203,6 +233,11 @@ impl Carry {
     /// Let go over a place where it will stand: it is on its way there, not home.
     pub fn goes_in(&self) -> bool {
         (self.landing).is_some_and(|l| l.end == End::Stands) && self.goal.0 != Place::Home
+    }
+
+    /// Let go, on its way home.
+    pub fn goes_home(&self) -> bool {
+        self.landing.is_some() && self.goal.0 == Place::Home
     }
 
     /// Let go into `place`, whose box is `rect`; [`Place::Home`]: it goes back.
@@ -437,6 +472,20 @@ mod tests {
             (end.corner, end.scale, end.opacity),
             ((900., 400.), 0.5, 0.)
         );
+    }
+
+    #[test]
+    fn a_hidden_tab_opens_after_450_ms_over_it() {
+        let mut p = Peek::default();
+        assert!(!p.over(2, 1000.) && !p.over(2, 1449.) && p.over(2, 1450.));
+        // Another tab, and one it left for a while, start anew.
+        assert!(!p.over(2, 2000.) && !p.over(3, 2400.) && !p.over(3, 2460.));
+        assert!(!p.over(3, 3461.) && !p.over(3, 3910.) && p.over(3, 3911.));
+        // Out of the section for a moment does not; onto something else in it does.
+        assert!(!p.over(2, 5000.) && p.over(2, 5900.));
+        assert!(!p.over(2, 6000.));
+        p.off();
+        assert!(!p.over(2, 6460.));
     }
 
     /// The recording `P3-card-onto-symbol`: it shrinks to a fifth into the symbol and is gone.

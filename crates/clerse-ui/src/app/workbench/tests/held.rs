@@ -382,9 +382,10 @@ fn enter_over_a_waiting_card_queues_the_text_and_answers_nothing(cx: &mut TestAp
     let (wb, cx) = busy_live(cx);
     cx.simulate_keystrokes("escape");
     incoming(&wb, cx, request("r1", 1));
-    std::thread::sleep(std::time::Duration::from_millis(
-        crate::state::MODAL_GRACE_MS + 50,
-    ));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(
+            crate::state::MODAL_GRACE_MS + 50,
+        ));
     cx.simulate_keystrokes("enter");
     cx.simulate_input("and");
     cx.simulate_keystrokes("enter");

@@ -4,12 +4,13 @@
 # Usage:
 #   dev/scripts/tools/perf.sh <out.json> [scenario...]
 #
-# Scenarios (default: all 5):
+# Scenarios (default: all 6):
 #   idle       Live app + daemon on a small project, no input (~10 s).
 #   long-chat  One chat with 400 messages, tool rows and code blocks; k/j scroll end -> top -> end.
 #   tiles-20   20 chat tiles with 10 open Views; middle-button pan across the canvas.
 #   stream     Live app + daemon streaming ~4000 tokens from clerse-fake-claude.
 #   drag       Live app + daemon, three chats with long replies; one is dragged across the canvas (~10 s).
+#   zoom       Live app + daemon, one chat of two 800-chunk replies; zoom keys to 200%, back to 100%, twice.
 #
 # Output:
 #   - Writes <out.json> with per-scenario medians across PERF_RUNS (default 3) runs:
@@ -45,14 +46,14 @@ shift
 if [ $# -gt 0 ]; then
   scenarios=("$@")
 else
-  scenarios=(idle long-chat tiles-20 stream drag)
+  scenarios=(idle long-chat tiles-20 stream drag zoom)
 fi
 
 for s in "${scenarios[@]}"; do
   case "$s" in
-    idle | long-chat | tiles-20 | stream | drag) ;;
+    idle | long-chat | tiles-20 | stream | drag | zoom) ;;
     *)
-      echo "perf.sh: unknown scenario '$s' (valid: idle long-chat tiles-20 stream drag)" >&2
+      echo "perf.sh: unknown scenario '$s' (valid: idle long-chat tiles-20 stream drag zoom)" >&2
       exit 2
       ;;
   esac

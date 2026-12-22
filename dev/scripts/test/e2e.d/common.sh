@@ -19,6 +19,10 @@ if [ -n "$real" ]; then
   slash_model=model
 fi
 fixtures=$root/dev/fixtures/claude
+# How long a check waits for what the app draws. A debug build shapes and draws text it has not shown before slowly: with
+# every part and the compiles of a busy machine beside it, single frames took 6 s, and it takes no key or event meanwhile.
+patience=20
+export DRIVE_WAIT=$patience DRIVE_STILL=$patience
 # The part chat watches turns stream at the usual pace; in the others a turn only has to end.
 [ "$e2e_part" = chat ] || export FAKE_CLAUDE_DELAY_MS=${FAKE_CLAUDE_DELAY_MS:-10}
 
@@ -122,7 +126,7 @@ open_canvas() { click_on ws-row-0 && wait_ui '.view == "Canvas" and (.windows | 
 # ---- the canvas
 park() { live_park; }
 # undo_until <check...>: one `u` (Esc first: it is a letter while a field has the keys), then the check holds.
-undo_until() { keys -k Escape -s 300 u && until_ok 5 "$@"; }
+undo_until() { keys -k Escape -s 300 u && until_ok $patience "$@"; }
 # is_left_of <name> <name>: the first is drawn further left.
 is_left_of() { [ "$(at "$1" 0 0 | cut -d' ' -f1)" -lt "$(at "$2" 0 0 | cut -d' ' -f1)" ]; }
 # box_at_left_of <name>: the held thing's landing box stands at that window's left edge and is no wider than it (not

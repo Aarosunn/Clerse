@@ -17,11 +17,7 @@ fn row(d: &Drawn) -> Vec<ViewsWindowId> {
     tabs(&d.layout, &d.open, 1)
 }
 fn tiles(d: &Drawn) -> Vec<SectionTile> {
-    solve(&d.layout, &d.open)
-        .tiles
-        .iter()
-        .map(|t| t.0)
-        .collect()
+    solve(&d.layout).tiles.iter().map(|t| t.0).collect()
 }
 
 /// Add > View makes one more window, a tab of the open one used last; its first card takes over
@@ -53,7 +49,7 @@ fn a_stack_shows_one_window() {
     show(&mut s, 1);
     let now = drawn(&s, &d.open);
     assert_eq!(tiles(&now), [W1]);
-    let frame = |d: &Drawn| solve(&d.layout, &d.open).tiles[0].1;
+    let frame = |d: &Drawn| solve(&d.layout).tiles[0].1;
     assert_eq!(frame(&now), frame(&d));
 }
 
