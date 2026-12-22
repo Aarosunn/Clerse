@@ -1,3 +1,4 @@
+use super::super::daemon::{READING, push_new};
 use super::*;
 
 #[test]
@@ -1075,4 +1076,99 @@ fn a_list_that_does_not_read_keeps_what_is_shown_and_is_asked_once_more() {
     m.on_response(&list, Ok(json!([node(1, None, Role::User)])));
     assert_eq!(m.nodes.len(), 1);
     assert_eq!(m.on_response(&list, refused), [list]);
+}
+
+/// The answers up to the open workspace's nodes, from a daemon in which `waiting` wait.
+fn read_again(m: &mut Model, waiting: Value) {
+    m.on_connected();
+    m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+    m.on_response(&Call::EventsSubscribe { project_id: 1 }, Ok(waiting));
+}
+
+/// The daemon lets go of an app that missed events; it is back at once, and nothing tells of it.
+#[test]
+fn a_card_stays_while_a_lost_connection_is_made_again_at_once() {
+    let mut m = model();
+    m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+    m.apply(Event::ControlRequest(permission("r2", "Bash", json!({}))));
+    m.status = "as it was".into();
+    m.on_closed("socket closed");
+    m.on_unreachable(NoDaemon::Down("no room".into()));
+    assert_eq!((m.permissions.len(), m.mode), (2, Mode::Modal));
+    assert_eq!((m.status.as_str(), m.is_away()), ("as it was", false));
+    // One was answered while nobody listened, and one is new.
+    let there = json!([
+        permission("r2", "Bash", json!({})),
+        permission("r3", "Bash", json!({}))
+    ]);
+    read_again(&mut m, there);
+    let nodes = json!(m.nodes);
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(nodes));
+    let ids: Vec<_> = m.permissions.iter().map(|r| &r.request_id[..]).collect();
+    assert_eq!((ids, m.mode), (vec!["r2", "r3"], Mode::Modal));
+    m.on_late();
+    assert_eq!(m.status, "as it was");
+}
+
+#[test]
+fn a_reload_that_takes_longer_than_a_second_is_told() {
+    let list = Call::NodeList { project_id: 1 };
+    // No daemon.
+    let mut m = model();
+    m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+    m.on_closed("socket closed");
+    m.on_late();
+    assert!(m.is_away() && m.permissions.is_empty());
+    assert!(m.status.contains("reconnecting"), "{}", m.status);
+    m.on_unreachable(NoDaemon::Down("no room".into()));
+    assert_eq!(m.status, "no room");
+    // One, and a workspace that takes long to read.
+    let mut m = model();
+    let nodes = json!(m.nodes);
+    m.on_closed("socket closed");
+    read_again(&mut m, json!([]));
+    m.on_late();
+    assert_eq!((m.status.as_str(), m.is_away()), (READING, false));
+    m.on_response(&list, Ok(nodes));
+    assert_eq!(m.status, "");
+}
+
+/// A project's running state from before the gap goes with its list, which has the newer one.
+#[test]
+fn what_ran_before_a_gap_shows_until_the_project_is_read_again() {
+    let mut m = model();
+    m.apply(Event::ProjectActivity {
+        project_id: 1,
+        running_since: Some(5),
+    });
+    m.on_closed("socket closed");
+    read_again(&mut m, json!([]));
+    assert_eq!(m.activity.get(&1), Some(&Some(5)));
+    let nodes = json!(m.nodes);
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(nodes));
+    assert_eq!(m.activity.get(&1), None);
+}
+
+#[test]
+fn a_piece_that_came_after_a_gap_waits_for_the_list() {
+    let mut have = "one".to_string();
+    push_new(&mut have, " three", Some(7));
+    assert_eq!(have, "one");
+    push_new(&mut have, "e two", Some(2));
+    push_new(&mut have, "!", None);
+    assert_eq!(have, "one two!");
+
+    let mut m = model();
+    let think = |index, text: &str, offset| Event::ThinkingDelta {
+        node_id: 2,
+        index,
+        text: text.into(),
+        offset: Some(offset),
+        started_at: None,
+    };
+    m.apply(think(0, "late", 9));
+    let thinking = |m: &Model| m.nodes[m.index_of(2).unwrap()].content.thinking.clone();
+    assert!(thinking(&m).is_empty());
+    m.apply(think(0, "early", 0));
+    assert_eq!(thinking(&m)[0].text, "early");
 }

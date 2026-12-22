@@ -49,10 +49,12 @@ fn side_questions_arm_ask_list_delete_and_branch() {
     m.apply(Event::AsideDelta {
         aside_id: 5,
         text: "ab".into(),
+        offset: None,
     });
     m.apply(Event::AsideDelta {
         aside_id: 5,
         text: "c".into(),
+        offset: None,
     });
     assert_eq!(m.asides[0].content.text, "abc");
     // Finishing shows the answer on the status line once.

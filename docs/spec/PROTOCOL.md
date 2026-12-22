@@ -10,7 +10,7 @@ Source of truth: `crates/clerse-protocol/src/` (`records.rs`, `accounts.rs`, `me
 - The socket beside it, `clerse-agents.sock`, is not for clients: the CLIs that the daemon starts reach their agent tools there (ADR 0031), each with a key of its own.
 - One connection carries both directions: send requests any time, match responses by `id`; events arrive interleaved. A connection receives events from the moment it connects (see Events for which). The events a request caused follow its response, before anything about the next request, except `chat.describe` and `project.files`, which answer when done without blocking the connection.
 - Request line limit 32 MB: longer gets `bad_request` (`id` 0) and the connection is closed.
-- A client that falls far behind silently misses events: re-run `node.list` if you suspect a gap.
+- A client never misses an event without knowing: one that is so far behind that the daemon has dropped events it has not read yet (more than 4096, of all workspaces) is disconnected, a message half written included. It connects again, subscribes and reads its lists anew, as after any lost connection; an answer that did not come may still have been carried out. One that is let go of again and again waits longer each time (the app: at once, then 1, 2, 4 … 30 s, until a connection has held for a minute).
 
 ## Envelopes
 
@@ -97,7 +97,7 @@ An unparseable line, or one with no readable `id` (a `u64`), is answered `bad_re
 | `shell.tell` | `{shell_id}` | `Shell`, `told` now: the user wants the CLI to know how it ended. A turn at the end of its window, with a user node nobody wrote (`content.shell_id`): at once, or when the running turn (or one of the limit) is over and no message of the user's took the place. Once per shell. `bad_request`: it runs, was stopped, or was told. When its turn cannot start later, `told` goes back (`shell_updated`) |
 | `plan.get` | `{node_id}` | `PlanTask[]`: the plan stored at `node_id` or its nearest ancestor that has one; `[]` if none |
 | `context.usage` | `{node_id}` | `ContextUsage`: the newest snapshot of what fills the window after assistant node `node_id`, taken when its turn ended (also by a Stop or an error) or asked for since; else `null` (its process was gone, the CLI did not answer in time, older node, or not an assistant node) |
-| `context.refresh` | `{node_id}` | As `context.usage`, at once. If the snapshot is older than 30 s and the chat's process still idles there, its CLI is asked again, which costs nothing; a new snapshot comes as `context_usage`. No answer is no error: nothing comes. Errors as `context.usage` |
+| `context.refresh` | `{node_id}` | As `context.usage`, at once. If the snapshot is older than 30 s, the CLI is asked again, which costs nothing: the process that idles there, else, for a reply whose own process never said it, a new one that resumes the session only for this (Claude only; one answer holds as long as reply, account and model are the same, and after none it is tried again after an hour; not with the setting `global/context_by_resume` = `false`). A new snapshot comes as `context_usage`. No answer is no error: nothing comes. Errors as `context.usage` |
 | `attachment.get` | `{id}` | `Attachment`: the `AttachmentRef` fields plus `data`, encoded as sent |
 
 ### Turns
@@ -172,7 +172,7 @@ Delivery: a connection gets events of the project it subscribed to (`events.subs
 | `permission_resolved` | `request_id, allowed, reason, tool_use_id?, outcome?, resolved_at?, message?` | a request was answered by any client or timed out; also ("turn ended" / "turn cancelled") when its turn ends first, and ("no longer asked") when the CLI takes the request back; also for requests auto-allowed by an `AllowRule` (never announced by a `control_request`). `reason` is display text: branch on `outcome`; `message` is what the user wrote with a deny. Can come a second time for one request: the CLI never heard an allow (it changed or took back what it asked, could not take the answer, or its process ended), and the later `outcome` (`cancelled`, or `denied` if it was told no) holds for the request and for the call `tool_use_id`. Ignore unknown `request_id`s |
 | `result` | `node_id, text, cost_usd (this turn's; null = unknown), session_id (nullable), usage, is_error, reason?` | the turn's final result (`reason` = `EndReason`) |
 | `error` | `node_id (nullable), message, reason?` | a turn-level failure |
-| `aside_delta` | `aside_id, text` | a piece of a btw's answer streams in (append) |
+| `aside_delta` | `aside_id, text, offset?` | a piece of a btw's answer streams in (append). `offset`: as in `assistant_delta`, of `content.text`; an `aside.list` read meanwhile has the text so far |
 | `aside_updated` | `aside` | a btw was created (`streaming`), finished (`done`), failed (`error`) or got a branch; whole `Aside` |
 | `aside_deleted` | `aside_id` | `aside.delete`; every connection of the project drops it |
 | `project_updated` | `project` | a workspace was added, changed (`project.update[_many]`: collection, archive), restored from Archive (`project.add`, `turn.send`, `turn.resend`), or moved by `collection.delete`/`restore`; whole `Project` |

@@ -57,7 +57,8 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
   (1-12, default 2) in all (ADR 0008) - `App::claim_turn`. The slot is released at `result`.
 - **"another clerse daemon is already listening"**: something answers on the socket. A dead
   socket file is removed automatically. "path must be shorter than SUN_LEN": socket path > 108 bytes.
-- **Slow client**: falls >4096 events behind and silently skips some (stderr logs "slow client").
+- **Slow client**: once it has missed an event (more than 4096 behind) it is disconnected, also in the
+  middle of a write it does not read; stderr says how many it missed. It connects again and reads anew.
 - Unknown CLI line types are ignored; a CLI wire change shows up as missing events, not crashes.
   Compare raw output to `parse_line` tests in `drivers/claude/parser.rs`.
 
