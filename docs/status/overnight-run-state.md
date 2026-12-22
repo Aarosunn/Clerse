@@ -173,6 +173,9 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - M70 (found by E2E, 22 Dec 03:20): after a send the keyboard went to the canvas, so text typed on could answer a permission card (`y` allowed an edit; v0.1.0 has it too).
   Fix in lane L7: the text box keeps the keys after a send, a dropped key restarts the 0.6 s pause, Enter during the pause goes to the text box. Tell the owner in the final report.
 
+- `perf-gate.sh --update` rewrites every scenario. Keep only the numbers the change explains and put the others back, else the 2% slack adds up.
+  Not explained yet, for S: long-chat layouts are 41,602 against 40,876 (since P1's probe per message), "working" draws 50 more primitives.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
