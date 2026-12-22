@@ -404,9 +404,9 @@ pub enum Call {
     #[serde(rename = "chat.describe")]
     ChatDescribe { node_id: NodeId },
     /// → [`ChatMode`]. Sets the permission mode for the chat or branch window `node_id` belongs
-    /// to (ADR 0013). This is the ONLY way `auto` or `bypass` can reach the CLI; every new chat,
-    /// branch, fork, retry, edit, and btw-branch starts in `ask`. Changing the mode evicts any
-    /// idle live process for that window so the next turn spawns with the new mode. Emits
+    /// to (ADR 0023). A new chat is in `auto`; a new branch keeps the mode of the chat window it
+    /// is made from. No setting or turn option sets a mode. Changing it evicts any idle live
+    /// process for that window so the next turn spawns with the new mode. Emits
     /// `chat_mode_updated` when changed. `not_found` for an unknown or hidden node.
     #[serde(rename = "chat.set_mode")]
     ChatSetMode {
@@ -414,7 +414,7 @@ pub enum Call {
         mode: PermissionMode,
     },
     /// → [`ChatMode`]. Returns the permission mode currently stored for the chat or branch window
-    /// `node_id` belongs to (`ask` when never explicitly set). `not_found` for an unknown or
+    /// `node_id` belongs to (`auto` when never set). `not_found` for an unknown or
     /// hidden node.
     #[serde(rename = "chat.get_mode")]
     ChatGetMode { node_id: NodeId },
@@ -474,6 +474,7 @@ pub struct ChatDescribed {
 pub struct ChatMode {
     /// The window head node that owns this mode (the chat root, or the branch's head node).
     pub node_id: NodeId,
+    #[serde(deserialize_with = "crate::records::mode_or_auto")]
     pub mode: PermissionMode,
 }
 
@@ -643,9 +644,7 @@ mod tests {
     #[test]
     fn chat_mode_rpc_and_event_round_trip() {
         for (wire, mode) in [
-            ("ask", PermissionMode::Ask),
             ("auto", PermissionMode::Auto),
-            ("plan", PermissionMode::Plan),
             ("bypass", PermissionMode::Bypass),
         ] {
             let req: Request = serde_json::from_value(json!({
@@ -683,7 +682,19 @@ mod tests {
         assert_eq!(v, json!({"node_id": 42, "mode": "bypass"}));
         assert_eq!(serde_json::from_value::<ChatMode>(v).unwrap(), resp);
 
-        for bad in ["bypassPermissions", "acceptEdits", "dontAsk", "manual"] {
+        // Read from a newer daemon, an unknown mode is `auto`, never `bypass`; sent, it is refused.
+        for unknown in ["ask", "bypassPermissions"] {
+            let said = json!({"node_id": 42, "mode": unknown});
+            let read: ChatMode = serde_json::from_value(said).unwrap();
+            assert_eq!(read.mode, PermissionMode::Auto);
+            let said = json!({"event": "chat_mode_updated", "node_id": 42, "mode": unknown});
+            let mode = PermissionMode::Auto;
+            assert_eq!(
+                serde_json::from_value::<Event>(said).unwrap(),
+                Event::ChatModeUpdated { node_id: 42, mode }
+            );
+        }
+        for bad in ["ask", "plan", "bypassPermissions", "acceptEdits", "dontAsk"] {
             let err: Result<Request, _> = serde_json::from_value(json!({
                 "id": 12,
                 "method": "chat.set_mode",

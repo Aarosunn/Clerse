@@ -494,7 +494,7 @@ impl Workbench {
             WinEvent::Agents(id, hit) => self.agents_hit(id, hit, window, cx),
             WinEvent::Attachment(id, i, k) => self.toggle_attachment_at(id, i, Some(k), cx),
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
-            WinEvent::Mode(id) => self.step_mode(id, crate::chat::mode::next, window, cx),
+            WinEvent::Mode(id) => self.step_mode(id, window, cx),
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
             WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
             WinEvent::Edit(id, i) => self.start_msg_edit(id, i, window, cx),

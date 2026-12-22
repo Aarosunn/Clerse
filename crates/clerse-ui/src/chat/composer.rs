@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use clerse_protocol::{Call, NodeId, PermissionMode};
+use clerse_protocol::{Call, NodeId};
 use clerse_theme::components::ComposerHit;
 use gpui::{Context, KeyDownEvent, Window};
 
@@ -150,23 +150,8 @@ impl Workbench {
         self.ui_action(a, window, cx);
     }
 
-    /// ctrl-l: Plan on / off for the chat or branch whose composer is showing. Not under a modal
-    /// overlay (the key sheet, a request card): the mode would change where the user can't see
-    /// it. On an empty project's "New chat" placeholder (no daemon window yet) the list box says
-    /// to send a message first.
-    pub(crate) fn toggle_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_open_popover() {
-            return;
-        }
-        match self.composer_now() {
-            Some((crate::derive::EMPTY_WIN, _)) => self.say_send_first(cx),
-            Some((win, _)) => self.step_mode(win, super::mode::toggle_plan, window, cx),
-            None => {}
-        }
-    }
-
-    /// `/clear`, `/plan` or ctrl-l on the empty project's "New chat": there is no window to clear
-    /// or set a mode on until its first message makes one.
+    /// `/clear` on the empty project's "New chat": there is no window to clear until its first
+    /// message makes one.
     fn say_send_first(&mut self, cx: &mut Context<Self>) {
         self.slash.say(slash::SEND_FIRST.into());
         self.sync(cx);
@@ -354,9 +339,9 @@ impl Workbench {
                 i.fill_at(text, caret);
                 cx.notify();
             }),
-            // `/clear` or `/plan` on an empty project's "New chat": explained, not run, and the
+            // `/clear` on an empty project's "New chat": explained, not run, and the
             // text stays, as for a terminal-only command (clearing it would drop the message).
-            Outcome::Native(Native::Clear | Native::Plan)
+            Outcome::Native(Native::Clear)
                 if matches!(self.composer_now(), Some((crate::derive::EMPTY_WIN, _))) =>
             {
                 self.say_send_first(cx)
@@ -397,7 +382,6 @@ impl Workbench {
                     });
                 }
             }
-            Native::Plan => self.toggle_plan(window, cx),
             Native::Model => self.open_menu(Menu::Model, window, cx),
             Native::Effort => {
                 if let Some((win, _)) = self.composer_now() {
@@ -421,20 +405,13 @@ impl Workbench {
     }
 
     /// Ask the daemon (`chat.set_mode`, named by the shown chain's tip: the daemon resolves the
-    /// window, ADR 0013) for the mode `step` makes of the stored one of window `win`'s daemon
-    /// window.
+    /// window) for the mode after the stored one of window `win`'s daemon window.
     /// Nothing changes here: the pill shows the new mode when the daemon's answer and its
-    /// `chat_mode_updated` event arrive (ADR 0013: Auto and Bypass come only from this pick).
-    pub(crate) fn step_mode(
-        &mut self,
-        win: WinId,
-        step: fn(PermissionMode) -> PermissionMode,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// `chat_mode_updated` event arrive.
+    pub(crate) fn step_mode(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
         self.with_live(window, cx, |l| {
             if let Some(&dw) = l.daemon_window.get(&win) {
-                let mode = step(l.model.permission_mode(dw.head));
+                let mode = super::mode::next(l.model.permission_mode(dw.head));
                 l.send_all(vec![Call::ChatSetMode {
                     node_id: dw.tip,
                     mode,

@@ -205,9 +205,12 @@ pub struct NodeContent {
     /// assistant node the model the CLI reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
-    /// User node only: the permission mode the turn ran in; absent when the turn ran in the
-    /// default `ask` mode without an explicit per-turn override.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// User node only: the permission mode the turn ran in; absent on a draft.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "some_mode"
+    )]
     pub permission_mode: Option<PermissionMode>,
     /// Assistant node: the CLI could not resume the parent's session ("No conversation found"), so
     /// the daemon ran the turn again once without `--resume`, replaying the history as text.
@@ -589,45 +592,35 @@ pub enum ViewState {
     Unknown,
 }
 
-/// How tool approvals work for a chat or branch window (ADR 0013). A closed list on purpose:
-/// no client string ever reaches `--permission-mode`, and `acceptEdits`, `dontAsk`, and
-/// `--dangerously-skip-permissions` are never representable.
+/// How tool approvals work for a chat or branch window (ADR 0023). A closed list on purpose:
+/// no client string ever reaches a CLI's flag, and `acceptEdits`, `dontAsk` and
+/// `--dangerously-skip-permissions` are never representable. `chat.set_mode` takes these two words
+/// only; where a client reads a mode, one it does not know (a newer daemon's) reads as `auto`,
+/// never as `bypass`.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionMode {
-    /// Every tool the user's own allow rules do not cover asks through the bridge (CLI `manual`).
-    /// The default for every new chat, branch, fork, retry, edit, and btw-branch.
+    /// The CLI approves safe actions itself; risky ones ask through the bridge. The default of
+    /// every new chat.
     #[default]
-    Ask,
-    /// The CLI's own classifier approves safe actions without asking the bridge; unsafe actions
-    /// still ask through the bridge (CLI `auto`). Only reaches the CLI from an explicit user pick
-    /// for that window (`chat.set_mode`).
     Auto,
-    /// The CLI plans (CLI `plan`). Recorded (`dev/fixtures/claude/plan.ndjson`): it runs no project
-    /// tools, but writes its own plan file under `~/.claude/plans/` without any permission
-    /// request (no card, no `permission` on that tool row), and the plan comes back as reply
-    /// text, not as an `ExitPlanMode` request.
-    Plan,
-    /// The CLI skips permission prompts (CLI `bypassPermissions`). Any `control_request` the CLI
-    /// still sends goes through the permission bridge normally. Only reaches the CLI from an
-    /// explicit user pick for that window (`chat.set_mode`).
+    /// The CLI skips its permission prompts; a request it still sends goes through the bridge like
+    /// any other. Only from the user's pick for that window (`chat.set_mode`) or for the chat a
+    /// new branch was made from; an agent never gets it from its parent (ADR 0023).
     Bypass,
 }
 
-impl PermissionMode {
-    /// The value `claude --permission-mode` takes.
-    pub fn cli_flag(self) -> &'static str {
-        match self {
-            PermissionMode::Ask => "manual",
-            PermissionMode::Auto => "auto",
-            PermissionMode::Plan => "plan",
-            PermissionMode::Bypass => "bypassPermissions",
-        }
-    }
+/// Reads a mode; one this build does not know is the default, `auto`.
+pub(crate) fn mode_or_auto<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<PermissionMode, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
+}
 
-    pub fn is_ask(&self) -> bool {
-        *self == PermissionMode::Ask
-    }
+/// [`mode_or_auto`] for an optional mode.
+fn some_mode<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PermissionMode>, D::Error> {
+    let v = Option::<Value>::deserialize(d)?;
+    Ok(v.map(|v| serde_json::from_value(v).unwrap_or_default()))
 }
 
 /// Reads a list of modes, leaving out the ones this build does not know.
@@ -653,11 +646,6 @@ pub struct TurnOptions {
     /// One of the model's [`Model::efforts`]; absent = the CLI and the user's own settings decide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
-    /// Legacy per-turn override (ADR 0006 -> ADR 0013): only `ask` or `plan` is accepted on
-    /// `turn.send`. `auto` and `bypass` are rejected (`bad_request`); they may only be selected
-    /// for a window via `chat.set_mode`. When absent, the turn uses its window's stored mode.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub permission_mode: Option<PermissionMode>,
 }
 
 /// Why a turn ended. `content.error` keeps human-readable text for display only.
@@ -874,9 +862,8 @@ pub struct PermissionRequest {
     pub requested_at: Option<i64>,
     /// Unix milliseconds; the daemon denies automatically after this.
     pub deadline_ms: i64,
-    /// The permission mode of the turn that raised this request (ADR 0013). Omitted when `ask`;
-    /// defaults to `ask` for rows stored before this field existed.
-    #[serde(default, skip_serializing_if = "PermissionMode::is_ask")]
+    /// The permission mode of the turn that asks.
+    #[serde(default, deserialize_with = "mode_or_auto")]
     pub mode: PermissionMode,
 }
 

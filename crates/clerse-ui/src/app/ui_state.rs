@@ -233,8 +233,6 @@ impl Controls {
             account_id: None,
             model: self.model.get(&win).map(|&i| MODEL_ALIASES[i].to_string()),
             effort: self.effort.get(&win).map(|&i| EFFORT_LEVELS[i].to_string()),
-            // The mode is the daemon's per window (`chat.set_mode`), never a per-turn override.
-            permission_mode: None,
         }
     }
 
@@ -473,7 +471,6 @@ mod tests {
                 account_id: None,
                 model: Some("haiku".into()),
                 effort: Some("max".into()),
-                permission_mode: None,
             }
         );
         // Another thread is untouched, then seeded from an ancestor's turn; a chosen one is not.
@@ -482,7 +479,6 @@ mod tests {
             account_id: None,
             model: Some("opus".into()),
             effort: Some("low".into()),
-            permission_mode: None,
         };
         c.seed(2, &inherited);
         assert_eq!(c.options(2), inherited);
@@ -500,17 +496,6 @@ mod tests {
             },
         );
         assert_eq!(c.options(3), TurnOptions::default());
-        // An old turn's per-turn mode is not resent: the window's stored mode is the daemon's.
-        c.seed(
-            4,
-            &TurnOptions {
-                account_id: None,
-                model: Some("opus".into()),
-                permission_mode: Some(clerse_protocol::PermissionMode::Bypass),
-                ..Default::default()
-            },
-        );
-        assert_eq!(c.options(4).permission_mode, None);
     }
 
     #[test]

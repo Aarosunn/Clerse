@@ -800,13 +800,13 @@ fn one_btw_row_is_open_at_a_time_and_a_click_on_it_again_closes_it() {
     assert_eq!(m.btw_mode(), Some(BtwMode::History { open: None }));
 }
 
-// ---------- permission mode (ADR 0013, C23u) ----------
+// ---------- permission mode (ADR 0023, C23u) ----------
 
 #[test]
 fn a_windows_mode_is_what_the_daemon_stored_not_what_was_asked() {
     use clerse_protocol::{ChatMode, PermissionMode as P};
     let mut m = model();
-    assert_eq!(m.permission_mode(2), P::Ask, "ask until the daemon says");
+    assert_eq!(m.permission_mode(2), P::Auto, "auto until the daemon says");
     // Read once per window; asking never changes what shows.
     assert_eq!(m.mode_request(2), Some(Call::ChatGetMode { node_id: 2 }));
     assert_eq!(m.mode_request(2), None);
@@ -814,29 +814,29 @@ fn a_windows_mode_is_what_the_daemon_stored_not_what_was_asked() {
         &Call::ChatGetMode { node_id: 2 },
         Ok(json!(ChatMode {
             node_id: 2,
-            mode: P::Plan
-        })),
-    );
-    assert_eq!(m.permission_mode(2), P::Plan);
-    // A set that is only asked for shows nothing; its answer and the event do.
-    let set = Call::ChatSetMode {
-        node_id: 2,
-        mode: P::Bypass,
-    };
-    assert_eq!(m.permission_mode(2), P::Plan, "no optimistic state");
-    m.apply(Event::ChatModeUpdated {
-        node_id: 2,
-        mode: P::Bypass,
-    });
-    assert_eq!(m.permission_mode(2), P::Bypass);
-    m.on_response(
-        &set,
-        Ok(json!(ChatMode {
-            node_id: 2,
             mode: P::Bypass
         })),
     );
     assert_eq!(m.permission_mode(2), P::Bypass);
+    // A set that is only asked for shows nothing; its answer and the event do.
+    let set = Call::ChatSetMode {
+        node_id: 2,
+        mode: P::Auto,
+    };
+    assert_eq!(m.permission_mode(2), P::Bypass, "no optimistic state");
+    m.apply(Event::ChatModeUpdated {
+        node_id: 2,
+        mode: P::Auto,
+    });
+    assert_eq!(m.permission_mode(2), P::Auto);
+    m.on_response(
+        &set,
+        Ok(json!(ChatMode {
+            node_id: 2,
+            mode: P::Auto
+        })),
+    );
+    assert_eq!(m.permission_mode(2), P::Auto);
     // A refused set leaves it (and tells the owner).
     m.on_response(
         &set,
@@ -845,9 +845,16 @@ fn a_windows_mode_is_what_the_daemon_stored_not_what_was_asked() {
             message: "no".into(),
         }),
     );
-    assert_eq!(m.permission_mode(2), P::Bypass);
-    // Another window is its own: a new branch starts at ask.
-    assert_eq!(m.permission_mode(9), P::Ask);
+    assert_eq!(m.permission_mode(2), P::Auto);
+    // Another window is its own.
+    m.apply(Event::ChatModeUpdated {
+        node_id: 9,
+        mode: P::Bypass,
+    });
+    assert_eq!(
+        (m.permission_mode(2), m.permission_mode(9)),
+        (P::Auto, P::Bypass)
+    );
 }
 
 #[test]

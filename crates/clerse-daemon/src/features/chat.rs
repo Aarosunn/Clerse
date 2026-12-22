@@ -7,7 +7,7 @@
 
 use crate::App;
 use crate::drivers::claude::{bad_request, describe_command, internal};
-use crate::features::{accounts, btw, collections};
+use crate::features::{accounts, btw, collections, mode};
 use clerse_protocol::{
     Author, ChatDescribed, CollectionId, EndReason, ErrorCode, Event, ItemState, Node, NodeContent,
     NodeId, NodeStatus, Project, ProjectId, ProjectPatch, Role, RpcError, preorder,
@@ -258,6 +258,10 @@ pub fn create_branch(
         crate::drivers::claude::not_hidden(app, id)?;
         Ok::<Node, RpcError>(node)
     };
+    // A branch keeps the mode of the chat window it is made from (ADR 0023).
+    let mode = (parent_id.or(message_id))
+        .map(|id| mode::of_window(&app.store, id))
+        .transpose()?;
     let (parent, account, branch_of) = match (parent_id, message_id) {
         (Some(_), Some(_)) => {
             return Err(bad_request("give parent_id or message_id, not both"));
@@ -294,10 +298,11 @@ pub fn create_branch(
             content,
         )
         .map_err(internal)?;
-    if parent_id.is_some() {
-        crate::features::mode::mark_window_head(&app.store, node.id)?;
+    if let Some(mode) = mode {
+        mode::mark_window_head(&app.store, node.id, mode)?;
     }
     app.emit(project_id, Event::NodeCreated { node: node.clone() });
+    mode::announce(app, &node, mode.unwrap_or_default());
     Ok(node)
 }
 

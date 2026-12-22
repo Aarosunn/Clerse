@@ -172,10 +172,12 @@ pub enum Event {
         node_id: NodeId,
         commands: Vec<SlashCommand>,
     },
-    /// A chat or branch window's permission mode changed (`chat.set_mode`, ADR 0013). `node_id`
-    /// is the window's head node (chat root or branch head).
+    /// A chat or branch window's permission mode changed (`chat.set_mode`), or a new branch
+    /// started in another mode than `auto`. `node_id` is the window's head node (chat root or
+    /// branch head).
     ChatModeUpdated {
         node_id: NodeId,
+        #[serde(deserialize_with = "crate::records::mode_or_auto")]
         mode: PermissionMode,
     },
     /// A chat or branch window was cleared (`chat.clear`, ADR 0015). `node_id` is the window's

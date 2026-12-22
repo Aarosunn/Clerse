@@ -940,7 +940,7 @@ mod tests {
             .set_setting(
                 &format!("window:{}", draft.id),
                 "permission_mode",
-                &serde_json::json!("ask"),
+                &serde_json::json!("auto"),
             )
             .unwrap();
         let file_b = write_transcript(&root, cwd, UUID_B);

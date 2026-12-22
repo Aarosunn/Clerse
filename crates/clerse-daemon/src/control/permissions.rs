@@ -128,19 +128,13 @@ pub struct Ask {
     pub decision_reason: Option<String>,
     /// The CLI's `requires_user_interaction` flag on the raw request.
     pub requires_user_interaction: bool,
-    /// The permission mode of the turn that raised this request (ADR 0013). In Plan mode, a
-    /// remembered "allow always" is not applied and `allow_always` does not persist a rule
-    /// (review-4 #6). In Auto / Bypass, any request the CLI still sends goes through the bridge
-    /// normally (never auto-answered by the daemon).
+    /// The permission mode of the turn that asks: shown, never a reason to answer for the user.
     pub mode: PermissionMode,
 }
 
-/// An answer here is the user's input, not a policy: it must be asked every time. A plan is
-/// approved plan by plan: "allow always" on one must not approve every later plan unseen.
+/// An answer here is the user's input, not a policy: it must be asked every time.
 fn is_interactive(ask: &Ask) -> bool {
-    ask.requires_user_interaction
-        || ask.kind == ToolKind::Question
-        || ask.tool_name == "ExitPlanMode"
+    ask.requires_user_interaction || ask.kind == ToolKind::Question
 }
 
 const MAX_TIMEOUT_SECS: f64 = 86_400.0;
@@ -187,9 +181,7 @@ pub fn on_request(
     // UUIDs), so two live turns could send the same id: clients see it prefixed with the node, and
     // `Pending` keeps the CLI's id (ADR 0008). Also on the auto-allowed path.
     let public_id = format!("{node_id}:{}", ask.request_id);
-    let plan_mode = ask.mode == PermissionMode::Plan;
     let remembered = !interactive
-        && !plan_mode
         && app
             .store
             .is_always_allowed(project_id, ask.driver, &ask.tool_name)
@@ -376,11 +368,8 @@ fn resolve(
     let line = match decision {
         Decision::Allow | Decision::AllowAlways => {
             // Stored before the allow goes out, so the turn's next request already finds it.
-            // Interactive requests and plan turns allow once without persisting a rule.
-            if decision == Decision::AllowAlways
-                && !p.interactive
-                && p.req.mode != PermissionMode::Plan
-            {
+            // Interactive requests allow once without persisting a rule.
+            if decision == Decision::AllowAlways && !p.interactive {
                 remember(app, &p.req);
             }
             allow_line(&p.cli_id, updated_input.unwrap_or(p.req.input.clone()))
@@ -660,7 +649,7 @@ mod tests {
             asst,
             stdin_tx,
             turn_tx,
-            bash_ask("r1", PermissionMode::Ask),
+            bash_ask("r1", PermissionMode::Auto),
         );
         let pub1 = format!("{asst}:r1");
         on_timeout_expired(&app, asst, &pub1);
@@ -687,7 +676,7 @@ mod tests {
             asst,
             stdin_tx,
             turn_tx,
-            bash_ask("r2", PermissionMode::Ask),
+            bash_ask("r2", PermissionMode::Auto),
         );
         let pub2 = format!("{asst}:r2");
         on_timeout_expired(&app, asst, &pub2);
@@ -705,55 +694,8 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn allow_always_in_plan_turn_allows_once_without_persisting_a_rule() {
-        let (_dir, app, pid, _root, asst) = test_app();
-        let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (turn_tx, mut turn_rx) = tokio::sync::mpsc::unbounded_channel();
-        on_request(
-            &app,
-            pid,
-            asst,
-            stdin_tx,
-            turn_tx,
-            bash_ask("p1", PermissionMode::Plan),
-        );
-        let pub1 = format!("{asst}:p1");
-        assert_eq!(app.perms.pending()[0].mode, PermissionMode::Plan);
-
-        respond(&app, &pub1, Decision::AllowAlways, None, None).unwrap();
-        let line = stdin_rx.try_recv().expect("request itself is allowed");
-        assert!(line.contains("\"behavior\":\"allow\""), "{line}");
-        assert_eq!(
-            turn_rx.try_recv().unwrap().outcome,
-            PermissionOutcome::Allowed
-        );
-        assert!(
-            app.store.allow_rules().unwrap().is_empty(),
-            "allow_always in a plan turn must not persist a rule"
-        );
-
-        // A later normal turn in the same project must still prompt.
-        let (stdin_tx2, mut stdin_rx2) = tokio::sync::mpsc::unbounded_channel();
-        let (turn_tx2, _turn_rx2) = tokio::sync::mpsc::unbounded_channel();
-        on_request(
-            &app,
-            pid,
-            asst,
-            stdin_tx2,
-            turn_tx2,
-            bash_ask("a1", PermissionMode::Ask),
-        );
-        assert!(
-            stdin_rx2.try_recv().is_err(),
-            "normal turn must not auto-allow from plan-turn allow_always"
-        );
-        assert_eq!(app.perms.pending().len(), 1);
-        assert_eq!(app.perms.pending()[0].mode, PermissionMode::Ask);
-    }
-
-    /// C23d Invariant 6: under Auto or Bypass, any `control_request` the CLI still sends goes
-    /// through the permission bridge exactly as in Ask — never auto-answered by the daemon.
+    /// In either mode a `control_request` the CLI sends goes through the permission bridge, never
+    /// answered by the daemon for the user.
     #[tokio::test]
     async fn auto_and_bypass_control_requests_go_through_the_bridge() {
         let (_dir, app, pid, _root, asst) = test_app();

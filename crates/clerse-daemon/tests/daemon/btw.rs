@@ -9,7 +9,7 @@ use serde_json::json;
 
 /// ADR 0010's allowlist, spelled out here so a change to it shows up in review.
 const TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,\
-ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion,ExitPlanMode";
+ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion";
 
 #[tokio::test]
 async fn an_aside_answers_while_a_turn_waits_on_a_permission() {

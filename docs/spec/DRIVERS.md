@@ -39,7 +39,7 @@ Words used here: a **driver** is the code that talks to one CLI. An **account** 
 - **Claude**: users may sign in to the unmodified binary with their own subscription [V: [legal page](https://code.claude.com/docs/en/legal-and-compliance.md)]. Nothing found about using two accounts side by side for more quota [U]; `docs/plans/ideas.md` already warns against automatic switching.
 - **Codex**: the docs present app-server as the way to build rich clients [V: [app-server](https://learn.chatgpt.com/docs/app-server.md)]. No sentence found that allows or forbids a ChatGPT plan inside a third-party app [U].
 
-**One conflict to know about.** The request names four modes (Ask/Plan/Auto/Bypass). **ADR 0023 (accepted 2026-12-21, not built) keeps only Auto and Bypass**, and the artifact's mode pill already shows only those two. This document follows the ADR and also lists how Ask and Plan would map, in case they return.
+**One conflict to know about.** The request names four modes (Ask/Plan/Auto/Bypass). **ADR 0023 (built) keeps only Auto and Bypass**, and the artifact's mode pill shows only those two. This document follows the ADR and also lists how Ask and Plan would map, in case they return.
 
 ## 2. Capability table
 

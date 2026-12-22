@@ -932,14 +932,13 @@ fn a_menu_open_brings_the_new_projects_card_on_screen() {
 
 #[test]
 fn sends_carry_the_composers_choices_and_forks_inherit_per_field() {
-    use clerse_protocol::{PermissionMode, TurnOptions};
+    use clerse_protocol::TurnOptions;
     let mut m = model();
     m.select(Some(2));
     m.turn_options = TurnOptions {
         account_id: None,
         model: Some("opus".into()),
         effort: Some("high".into()),
-        permission_mode: Some(PermissionMode::Plan),
     };
     let want = m.turn_options.clone();
     match m.submit("hi").as_slice() {
@@ -951,7 +950,7 @@ fn sends_carry_the_composers_choices_and_forks_inherit_per_field() {
         other => panic!("{other:?}"),
     }
     // Nearest user node wins per field: root 1 asked for opus + high, its grandchild 4 for
-    // haiku + plan.
+    // haiku.
     let mut m = model();
     for n in &mut m.nodes {
         if n.id == 1 {
@@ -960,16 +959,11 @@ fn sends_carry_the_composers_choices_and_forks_inherit_per_field() {
         }
         if n.id == 4 {
             n.content.model = Some("haiku".into());
-            n.content.permission_mode = Some(PermissionMode::Plan);
         }
     }
     let got = m.inherited_options(4);
     assert_eq!(got.model.as_deref(), Some("haiku"));
     assert_eq!(got.effort.as_deref(), Some("high"));
-    assert_eq!(
-        got.permission_mode, None,
-        "a mode is the chat's (chat.get_mode), never inherited from a turn"
-    );
     assert_eq!(m.inherited_options(3).model.as_deref(), Some("opus"));
     assert_eq!(m.inherited_options(999), TurnOptions::default());
 }

@@ -39,7 +39,7 @@ const APPLICATION_ID: i64 = 0x436C_7273;
 /// first insert, so every fork is classified as the data stands now (marking one fork cannot turn
 /// a later sibling into a continuation).
 const MARK_FORKED_OFF_HEADS: &str = r#"INSERT OR IGNORE INTO settings (scope, key, value_json)
-    SELECT 'window:' || n.id, 'permission_mode', '"ask"'
+    SELECT 'window:' || n.id, 'permission_mode', '"auto"'
     FROM nodes n
     WHERE n.parent_id IS NOT NULL
       AND n.role = 'user'
@@ -1870,7 +1870,7 @@ mod tests {
         s.set_setting(
             &format!("window:{}", b.id),
             "permission_mode",
-            &serde_json::json!("ask"),
+            &serde_json::json!("auto"),
         )
         .unwrap();
         assert!(
@@ -1977,7 +1977,7 @@ mod tests {
         let branch_win = format!("window:{}", branch.id);
         let branch_chat = format!("chat:{}", branch.id);
         let branch_node = format!("node:{}", branch.id);
-        s.set_setting(&root_win, "permission_mode", &serde_json::json!("plan"))
+        s.set_setting(&root_win, "permission_mode", &serde_json::json!("auto"))
             .unwrap();
         s.set_setting(&branch_win, "permission_mode", &serde_json::json!("bypass"))
             .unwrap();
@@ -2012,7 +2012,7 @@ mod tests {
         // Surviving node's settings stay intact.
         assert_eq!(
             s.get_setting(&root_win, "permission_mode").unwrap(),
-            Some(serde_json::json!("plan"))
+            Some(serde_json::json!("auto"))
         );
 
         let reused = s

@@ -23,7 +23,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 
 /// ADR 0010's `--tools` allowlist, the daemon's own (`drivers/claude/command.rs` `TOOLS`).
 const TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,\
-ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion,ExitPlanMode";
+ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion";
 
 /// `dev/fixtures/claude/`.
 pub fn fixtures_dir() -> PathBuf {
@@ -85,8 +85,8 @@ pub fn write_fixture(name: &str, raw: &str, project: &Path) -> Result<String, St
 }
 
 /// The daemon's argv for a chat process (`drivers/claude/command.rs` `command`, fresh, with a
-/// model and no effort), with `mode` as `--permission-mode`: what [`Direct`] runs for a mode the
-/// daemon cannot pass yet. `the_recorders_argv_is_the_daemons` (free tier) compares it with
+/// model and no effort), with `mode` as `--permission-mode`: what [`Direct`] runs, also for a
+/// mode the daemon never passes. `the_recorders_argv_is_the_daemons` (free tier) compares it with
 /// what the daemon spawns.
 pub fn chat_args(mode: &str, model: &str) -> Vec<String> {
     [

@@ -574,7 +574,7 @@ mod tests {
 
     /// F1a: a fork made before C23d has no `window:<id>` mark; it is a window because its parent
     /// already had a continuation. Deleting that continuation later must not make the fork the
-    /// continuation of the parent's window (inheriting its Auto / Bypass and epoch).
+    /// continuation of the parent's window (inheriting its Bypass and epoch).
     #[test]
     fn an_old_fork_stays_its_own_window_after_its_parents_continuation_is_deleted() {
         let dir = tempfile::tempdir().unwrap();
@@ -683,7 +683,7 @@ mod tests {
         for (node, head) in [(fork, fork), (fork_reply, fork), (late, late)] {
             assert_eq!(store.window_head(node).unwrap(), Some(head), "node {node}");
             let mode = crate::features::mode::get_for_head(&store, head).unwrap();
-            assert_eq!(mode, clerse_protocol::PermissionMode::Ask, "node {node}");
+            assert_eq!(mode, clerse_protocol::PermissionMode::Auto, "node {node}");
         }
         let line: Vec<NodeId> = store.window_line(r).unwrap().iter().map(|n| n.id).collect();
         assert_eq!(line, [r, a1]);
@@ -718,7 +718,7 @@ mod tests {
         let mode =
             |id: NodeId| (store.get_setting(&format!("window:{id}"), "permission_mode")).unwrap();
         for id in [4, 5] {
-            assert_eq!(mode(id), Some(json!("ask")), "node {id}");
+            assert_eq!(mode(id), Some(json!("auto")), "node {id}");
         }
         assert_eq!(mode(7), Some(json!("bypass")), "a picked mode is kept");
         assert_eq!(mode(1), Some(json!("bypass")), "the root keeps its own");
@@ -868,7 +868,7 @@ mod tests {
                             .set_setting(
                                 &format!("window:{}", u.id),
                                 "permission_mode",
-                                &json!("ask"),
+                                &json!("auto"),
                             )
                             .unwrap();
                     }

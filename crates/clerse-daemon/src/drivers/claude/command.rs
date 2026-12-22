@@ -42,10 +42,10 @@ fn entrypoint_label(over: Option<std::ffi::OsString>) -> std::ffi::OsString {
 /// any built-in tool not named here does not exist for Claude. The btw passes the same list so
 /// its prompt prefix (and cache) matches the chat's. `ToolSearch` must stay: the Task tools are
 /// deferred and loaded through it. `WebFetch` is kept although 2.1.333 does not expose it (harmless).
-/// `AskUserQuestion` / `ExitPlanMode` reach the user through the permission bridge (`ask.ndjson`,
-/// `control/permissions.rs` `is_interactive`); in a btw (`--permission-prompts none`) they are refused.
+/// `AskUserQuestion` reaches the user through the permission bridge (`ask.ndjson`,
+/// `control/permissions.rs` `is_interactive`); in a btw (`--permission-prompts none`) it is refused.
 const TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,\
-ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion,ExitPlanMode";
+ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion";
 
 /// Tools in a `system:init` that are not in [`TOOLS`] (user MCP tools, tools a newer CLI adds).
 pub(crate) fn unlisted_tools(init: &[String]) -> Vec<&str> {
@@ -76,6 +76,15 @@ fn start(cli: &Cli) -> Command {
     cmd
 }
 
+/// What `--permission-mode` takes for a window's mode (ADR 0023). In both, a request the CLI
+/// sends goes through our bridge: `auto` asks for risky actions, `bypassPermissions` hardly ever.
+fn mode_flag(mode: PermissionMode) -> &'static str {
+    match mode {
+        PermissionMode::Auto => "auto",
+        PermissionMode::Bypass => "bypassPermissions",
+    }
+}
+
 pub(crate) fn command(
     cli: &Cli,
     cwd: &Path,
@@ -101,21 +110,10 @@ pub(crate) fn command(
         "--tools",
         TOOLS,
     ]);
-    // Always pass `--permission-mode` explicitly so the user's own Claude settings (e.g.
-    // `defaultMode: auto` or `acceptEdits`) can never silently override Clerse's window mode.
-    // - `Ask` (`manual`): asks through our permission bridge for every tool not covered by the
-    //   user's own allow rules. Default for every new chat, branch, fork, retry, edit, and btw-branch.
-    // - `Plan` (`plan`): read-only planning; no project tools run, though (recorded, `plan.ndjson`)
-    //   the CLI writes its own plan file under `~/.claude/plans/` with no permission request.
-    // - `Auto` (`auto`): the CLI's own classifier approves safe actions without hitting the bridge;
-    //   unsafe actions still ask through our bridge. Reaches here ONLY from an explicit user pick
-    //   for that window (`chat.set_mode`, ADR 0013).
-    // - `Bypass` (`bypassPermissions`): the CLI skips permission prompts; any `control_request` it
-    //   still sends goes through our bridge normally. Reaches here ONLY from an explicit user pick
-    //   for that window (`chat.set_mode`, ADR 0013).
-    // Never passed: `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`,
-    // `acceptEdits`, or `dontAsk`.
-    cmd.args(["--permission-mode", mode.cli_flag()]);
+    // Always passed, so the user's own Claude settings (`defaultMode`) can never silently override
+    // the window's mode. Never passed: `--dangerously-skip-permissions`,
+    // `--allow-dangerously-skip-permissions`, `acceptEdits` or `dontAsk`.
+    cmd.args(["--permission-mode", mode_flag(mode)]);
     if let Some(m) = model {
         cmd.args(["--model", m]);
     }
@@ -312,7 +310,7 @@ mod tests {
     fn every_claude_process_is_labelled_clerse() {
         let p = Path::new("/");
         let cmds = [
-            command(&claude(), p, None, None, PermissionMode::Ask, None, None),
+            command(&claude(), p, None, None, PermissionMode::Auto, None, None),
             aside_command(&claude(), p, None, None, None, None),
             describe_command(&claude(), p, None, None, None),
         ];
@@ -352,12 +350,8 @@ mod tests {
 
     #[test]
     fn allowlist_keeps_the_tools_the_permission_bridge_answers() {
-        // ask.ndjson: Claude asks the user through `AskUserQuestion`; a plan-mode turn ends with
-        // an `ExitPlanMode` approval (control/permissions.rs `is_interactive`). Unlisted = gone.
-        let listed: Vec<&str> = TOOLS.split(',').collect();
-        for t in ["AskUserQuestion", "ExitPlanMode"] {
-            assert!(listed.contains(&t), "{t} missing from TOOLS");
-        }
+        // ask.ndjson: Claude asks the user through `AskUserQuestion`. Unlisted = gone.
+        assert!(TOOLS.split(',').any(|t| t == "AskUserQuestion"));
     }
 
     #[test]
@@ -367,7 +361,7 @@ mod tests {
             Path::new("/"),
             Some("haiku"),
             None,
-            PermissionMode::Ask,
+            PermissionMode::Auto,
             Some("S"),
             Some("U"),
         );
@@ -389,9 +383,8 @@ mod tests {
                 .any(|w| w == ["--permission-prompt-tool", "stdio"])
         );
         assert!(
-            args.windows(2)
-                .any(|w| w == ["--permission-mode", "manual"]),
-            "the user's default permission mode must not bypass the bridge"
+            args.windows(2).any(|w| w == ["--permission-mode", "auto"]),
+            "the window's mode is said, so the user's own default never applies"
         );
         assert!(args.windows(2).any(|w| w == ["--model", "haiku"]));
         assert!(
@@ -437,7 +430,7 @@ mod tests {
                 Path::new("/"),
                 model,
                 effort,
-                PermissionMode::Ask,
+                PermissionMode::Auto,
                 None,
                 None,
             )
@@ -527,9 +520,7 @@ mod tests {
     #[test]
     fn no_command_builder_ever_emits_banned_permission_flags() {
         let all_modes = [
-            (PermissionMode::Ask, "manual"),
             (PermissionMode::Auto, "auto"),
-            (PermissionMode::Plan, "plan"),
             (PermissionMode::Bypass, "bypassPermissions"),
         ];
         let mut built: Vec<(&'static str, &'static str, Vec<String>)> = Vec::new();
@@ -610,15 +601,14 @@ mod tests {
         // ADR 0010 & ADR 0014: no describe tool is added to the chat or btw `--tools` allowlist,
         // keeping the prompt-cache prefix byte-for-byte unchanged.
         const EXPECTED_TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,\
-WebFetch,Skill,ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion,\
-ExitPlanMode";
+WebFetch,Skill,ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion";
         for cmd in [
             command(
                 &claude(),
                 Path::new("/"),
                 None,
                 None,
-                PermissionMode::Ask,
+                PermissionMode::Auto,
                 None,
                 None,
             ),

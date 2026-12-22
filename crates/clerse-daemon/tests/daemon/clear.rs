@@ -652,15 +652,15 @@ async fn a_restore_after_clear_resumes_the_newer_lines_post_clear_session() {
     check_modes(
         &mut c,
         "old restored",
-        &[(old_a, "bypass"), (cu, "ask"), (a2, "ask")],
+        &[(old_a, "bypass"), (cu, "auto"), (a2, "auto")],
     )
     .await;
     drop(c);
 
-    // Line c: resumes the post-clear session in Ask, and u3 is stored at epoch 1.
+    // Line c: resumes the post-clear session in Auto, and u3 is stored at epoch 1.
     let (mut c, u3, a3, argv, tasks) = send_spawned(&mut env, pid, a2, "u3").await;
     assert!(argv.contains("--resume"), "line c lost its context: {argv}");
-    assert!(argv.contains("--permission-mode manual"), "{argv}");
+    assert!(argv.contains("--permission-mode auto"), "{argv}");
     assert!(
         tasks.ends_with("-e1"),
         "line c keeps its post-clear task list: {tasks}"
@@ -675,7 +675,7 @@ async fn a_restore_after_clear_resumes_the_newer_lines_post_clear_session() {
             .session_epoch
     };
     assert_eq!((epoch(u3), epoch(a3)), (1, 1));
-    check_modes(&mut c, "u3 sent", &[(a3, "ask"), (old_a, "bypass")]).await;
+    check_modes(&mut c, "u3 sent", &[(a3, "auto"), (old_a, "bypass")]).await;
     drop(c);
 
     // The old line: the chat's Bypass (set by the user), starting fresh after the clear.
@@ -689,10 +689,5 @@ async fn a_restore_after_clear_resumes_the_newer_lines_post_clear_session() {
         "{argv}"
     );
     assert!(tasks.ends_with("-e1"), "{tasks}");
-    check_modes(&mut c, "old line sent", &[(old_b, "bypass"), (a3, "ask")]).await;
-    assert!(
-        !env.log().contains("--permission-mode auto"),
-        "no window got Auto: {}",
-        env.log()
-    );
+    check_modes(&mut c, "old line sent", &[(old_b, "bypass"), (a3, "auto")]).await;
 }

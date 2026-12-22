@@ -192,7 +192,7 @@ mod tests {
             requested_at: None,
             deadline_ms: 5,
             tool_use_id: None,
-            mode: PermissionMode::Ask,
+            mode: PermissionMode::Auto,
         });
         let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
         assert_eq!(v["event"], "control_request");
@@ -218,11 +218,11 @@ mod tests {
             decision_reason: None,
             requested_at: Some(1_000),
             deadline_ms: 61_000,
-            mode: PermissionMode::Ask,
+            mode: PermissionMode::Auto,
         };
         let v = serde_json::to_value(&asked).unwrap();
         assert_eq!(v["requested_at"], 1_000);
-        assert!(v.get("mode").is_none(), "default ask mode is omitted");
+        assert_eq!(v["mode"], "auto");
         assert_eq!(
             serde_json::from_value::<PermissionRequest>(v).unwrap(),
             asked
@@ -233,18 +233,20 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(old.requested_at, None);
-        assert_eq!(old.mode, PermissionMode::Ask);
-        let plan_req = PermissionRequest {
-            driver: crate::Driver::Claude,
-            mode: PermissionMode::Plan,
+        assert_eq!(old.mode, PermissionMode::Auto);
+        let bypass = PermissionRequest {
+            mode: PermissionMode::Bypass,
             ..asked.clone()
         };
-        let pv = serde_json::to_value(&plan_req).unwrap();
-        assert_eq!(pv["mode"], "plan");
+        let mut v = serde_json::to_value(&bypass).unwrap();
+        assert_eq!(v["mode"], "bypass");
         assert_eq!(
-            serde_json::from_value::<PermissionRequest>(pv).unwrap(),
-            plan_req
+            serde_json::from_value::<PermissionRequest>(v.clone()).unwrap(),
+            bypass
         );
+        v["mode"] = json!("a_newer_mode");
+        let newer: PermissionRequest = serde_json::from_value(v).unwrap();
+        assert_eq!(newer.mode, PermissionMode::Auto);
         let unset = PermissionRequest {
             driver: crate::Driver::Claude,
             requested_at: None,
@@ -509,7 +511,6 @@ mod tests {
                 account_id: Some(2),
                 model: Some("opus".into()),
                 effort: Some("xhigh".into()),
-                permission_mode: Some(PermissionMode::Plan),
             },
             attachments: vec![],
         };
@@ -518,16 +519,16 @@ mod tests {
         let v: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(
             v["params"],
-            json!({"node_id": 1, "prompt": "hi", "account_id": 2, "model": "opus", "effort": "xhigh", "permission_mode": "plan"})
+            json!({"node_id": 1, "prompt": "hi", "account_id": 2, "model": "opus", "effort": "xhigh"})
         );
         assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), req);
-        // The mode list is closed (ADR 0013): only our four protocol names parse; raw CLI flags
-        // and banned modes never parse.
+        // The mode list is closed (ADR 0023): only our two names parse; raw CLI flags and banned
+        // modes never do.
         for (mode, ok) in [
-            ("ask", true),
             ("auto", true),
-            ("plan", true),
             ("bypass", true),
+            ("ask", false),
+            ("plan", false),
             ("bypassPermissions", false),
             ("acceptEdits", false),
             ("dontAsk", false),
@@ -536,11 +537,9 @@ mod tests {
             let r: Result<PermissionMode, _> = serde_json::from_value(json!(mode));
             assert_eq!(r.is_ok(), ok, "{mode}");
         }
-        assert_eq!(PermissionMode::default(), PermissionMode::Ask);
-        assert_eq!(PermissionMode::Ask.cli_flag(), "manual");
-        assert_eq!(PermissionMode::Auto.cli_flag(), "auto");
-        assert_eq!(PermissionMode::Plan.cli_flag(), "plan");
-        assert_eq!(PermissionMode::Bypass.cli_flag(), "bypassPermissions");
+        assert_eq!(PermissionMode::default(), PermissionMode::Auto);
+        let c: NodeContent = serde_json::from_str(r#"{"permission_mode":"newer"}"#).unwrap();
+        assert_eq!(c.permission_mode, Some(PermissionMode::Auto));
         // Effort on a node row.
         let c: NodeContent = serde_json::from_str(r#"{"effort":"max"}"#).unwrap();
         assert_eq!(c.effort.as_deref(), Some("max"));
@@ -896,7 +895,7 @@ mod tests {
             decision_reason: None,
             requested_at: None,
             deadline_ms: 9,
-            mode: PermissionMode::Ask,
+            mode: PermissionMode::Auto,
         };
         let inbox = Inbox {
             pending: vec![req.clone()],

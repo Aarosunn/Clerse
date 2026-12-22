@@ -11,6 +11,7 @@ use crate::drivers::claude::{
     replay_text, setting_str, task_list_id,
 };
 use crate::features::accounts::{self, Cli};
+use crate::features::mode;
 use clerse_protocol::{
     AccountId, Aside, AsideId, EndReason, ErrorCode, Event, FIRST_ACCOUNT, Node, NodeContent,
     NodeId, NodeStatus, Role, RpcError, ToolCall, ToolKind, TurnOptions,
@@ -217,8 +218,6 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
             account_id: None, // the reply's
             model: u.model.clone(),
             effort: u.effort.clone(),
-            // ADR 0013: a btw-branch always starts in Ask, never inheriting the parent's mode.
-            permission_mode: None,
         })
         .unwrap_or_default();
     let session = match a.status {
@@ -227,6 +226,7 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     };
     let user = match session {
         Some(sid) => {
+            let kept = mode::of_window(&app.store, chain[fork].id)?;
             let user = app
                 .store
                 .insert_node(
@@ -238,7 +238,6 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                         text: a.question.clone(),
                         model: options.model,
                         effort: options.effort,
-                        permission_mode: None,
                         session_epoch: fork_epoch,
                         branch_of: crate::features::chat::next_message(app, chain[fork].id)?,
                         title: crate::features::chat::auto_branch_title(&a.question),
@@ -251,8 +250,9 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                     },
                 )
                 .map_err(internal)?;
-            crate::features::mode::mark_window_head(&app.store, user.id)?;
+            mode::mark_window_head(&app.store, user.id, kept)?;
             app.emit(a.project_id, Event::NodeCreated { node: user.clone() });
+            mode::announce(app, &user, kept);
             // The btw's answer, tools and session. Its cost was the btw's: this copy cost nothing.
             // Its session starts its total again: the btw's process is killed right after its
             // result, so a resume of its transcript counts from 0 (P2 real smoke: next turn's

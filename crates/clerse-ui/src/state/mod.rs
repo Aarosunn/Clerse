@@ -562,7 +562,7 @@ impl Model {
         heads
     }
 
-    /// Window `head`'s stored permission mode (`ask` until the daemon says otherwise).
+    /// Window `head`'s stored permission mode (`auto` until the daemon says otherwise).
     pub fn permission_mode(&self, head: NodeId) -> clerse_protocol::PermissionMode {
         self.modes.get(&head).copied().unwrap_or_default()
     }

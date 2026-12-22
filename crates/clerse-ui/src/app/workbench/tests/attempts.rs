@@ -470,7 +470,7 @@ fn mode_and_clear_name_the_shown_chains_tip(cx: &mut TestAppContext) {
         window_calls(&wb, cx),
         vec![Call::ChatSetMode {
             node_id: 4,
-            mode: P::Auto
+            mode: P::Bypass
         }]
     );
     cx.simulate_keystrokes("enter");
@@ -485,7 +485,7 @@ fn mode_and_clear_name_the_shown_chains_tip(cx: &mut TestAppContext) {
         window_calls(&wb, cx),
         vec![Call::ChatSetMode {
             node_id: 2,
-            mode: P::Auto
+            mode: P::Bypass
         }]
     );
 }

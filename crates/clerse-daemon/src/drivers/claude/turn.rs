@@ -11,8 +11,8 @@ use crate::execution::pool::{self, Key, Live};
 use crate::features::{accounts, clear, context, mode};
 use clerse_protocol::{
     AccountId, AttachmentInput, AttachmentKind, AttachmentRef, Driver, EndReason, ErrorCode, Event,
-    Node, NodeContent, NodeId, NodeStatus, PermissionMode, PermissionOutcome, ProjectId, Role,
-    RpcError, Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted,
+    Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, ProjectId, Role, RpcError, Thinking,
+    ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -317,14 +317,6 @@ pub fn start_turn(
     if let Some(m) = &options.model {
         check_model(m)?;
     }
-    if matches!(
-        options.permission_mode,
-        Some(PermissionMode::Auto | PermissionMode::Bypass)
-    ) {
-        return Err(bad_request(
-            "auto and bypass permission modes must be set on the window with chat.set_mode",
-        ));
-    }
     let sizes = check_attachments(&attachments)?;
     begin_turn(
         app,
@@ -338,18 +330,17 @@ pub fn start_turn(
 }
 
 /// Start a turn as a brand-new branch window under `parent_id` (used by `aside.branch`'s re-ask
-/// fallback, ADR 0013): the new branch always starts in `Ask` whatever its parent window's mode.
+/// fallback).
 pub(crate) fn start_branch_turn(
     app: &Arc<App>,
     parent_id: NodeId,
     prompt: String,
-    mut options: TurnOptions,
+    options: TurnOptions,
 ) -> Result<TurnStarted, RpcError> {
     check_prompt(&prompt)?;
     if let Some(m) = &options.model {
         check_model(m)?;
     }
-    options.permission_mode = None;
     begin_turn(app, parent_id, Some(prompt), false, true, options, vec![])
 }
 
@@ -518,7 +509,6 @@ fn begin_turn(
             account_id: Some(target.account_id),
             model: target.content.model.clone(),
             effort: target.content.effort.clone(),
-            permission_mode: None,
         };
         (prompt, target.parent_id, Some(target.id), false)
     } else {
@@ -533,28 +523,8 @@ fn begin_turn(
         let prompt = prompt.expect("send always has a prompt");
         (prompt, Some(target.id), None, is_draft)
     };
-    // Permission mode resolution (ADR 0013):
-    // - A brand-new branch or direct fork (sending on a node that already has a continuation)
-    //   always starts in `Ask`, never inheriting its parent window's mode.
-    // - Otherwise, a retry or an edit included, the turn uses its window's stored mode (`chat.set_mode`; default `Ask`).
-    // - Legacy `TurnOptions.permission_mode` may only select `Ask` or `Plan` (never `Auto` or
-    //   `Bypass`, already rejected above and double-checked here).
-    let window_mode = match existing_head {
-        Some(head) => mode::get_for_head(&app.store, head)?,
-        None => PermissionMode::Ask,
-    };
-    let effective_mode = match options.permission_mode {
-        Some(m @ (PermissionMode::Ask | PermissionMode::Plan)) => m,
-        Some(PermissionMode::Auto | PermissionMode::Bypass) => {
-            return Err(bad_request(
-                "auto and bypass permission modes must be set on the window with chat.set_mode",
-            ));
-        }
-        None => window_mode,
-    };
-    let recorded_mode = (effective_mode != PermissionMode::Ask)
-        .then_some(effective_mode)
-        .or(options.permission_mode);
+    // The window's mode; a branch made by this turn keeps the mode of the window it leaves.
+    let mode = mode::of_window(&app.store, target.id)?;
 
     if let Some(e) = &options.effort {
         check_effort(e)?;
@@ -703,7 +673,7 @@ fn begin_turn(
                 n.content.model = options.model.clone();
                 n.content.effort = options.effort.clone();
                 n.account_id = account;
-                n.content.permission_mode = recorded_mode;
+                n.content.permission_mode = Some(mode);
                 n.status = NodeStatus::Done;
                 crate::features::chat::apply_initial_auto_meta(n, &prompt);
                 Ok::<(), RpcError>(())
@@ -719,7 +689,7 @@ fn begin_turn(
             attachments: refs,
             model: options.model.clone(),
             effort: options.effort.clone(),
-            permission_mode: recorded_mode,
+            permission_mode: Some(mode),
             session_epoch: epoch,
             ..Default::default()
         };
@@ -756,7 +726,7 @@ fn begin_turn(
             .map_err(internal)?;
         if creates_new_window {
             if n.parent_id.is_some() {
-                mode::mark_window_head(&app.store, n.id)?;
+                mode::mark_window_head(&app.store, n.id, mode)?;
             }
             app.set_turn_window(root, n.id);
         } else if !resend
@@ -788,6 +758,9 @@ fn begin_turn(
             app.emit(project.id, Event::NodeUpdated { node: old });
         }
         app.emit(project.id, Event::NodeCreated { node: n.clone() });
+        if creates_new_window {
+            mode::announce(app, &n, mode);
+        }
         n
     };
     if let Some(reply) = deny_from {
@@ -814,7 +787,6 @@ fn begin_turn(
         },
     );
 
-    let mode = effective_mode;
     let key = Key {
         cli: cli.clone(),
         cwd: PathBuf::from(&project.path),
@@ -1913,7 +1885,7 @@ mod tests {
                 },
                 model: None,
                 effort: None,
-                mode: PermissionMode::Ask,
+                mode: Default::default(),
             },
             reuse_tip: None,
             settling: None,

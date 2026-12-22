@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Real-claude end-to-end checks: 26 scenarios that drive `clerse-daemon` over its Unix socket against the
+Real-claude end-to-end checks: 25 scenarios that drive `clerse-daemon` over its Unix socket against the
 real `claude` (haiku by default) and assert on what the daemon stores and emits.
 
 Spends real quota, so it runs under lib/realrun.py (CLERSE_REAL=1 required; ledger lock, $50 check,
@@ -10,7 +10,7 @@ work/ (the daemon's data and the scenarios' projects), runs/<time>/ (the run: wr
 stdout), results.json.
 
 Usage:
-  CLERSE_REAL=1 python3 dev/scripts/real/checks.py              # run all 26 scenarios
+  CLERSE_REAL=1 python3 dev/scripts/real/checks.py              # run all 25 scenarios
   CLERSE_REAL=1 python3 dev/scripts/real/checks.py 1 2 3        # run specific scenario numbers
   CLERSE_REAL=1 python3 dev/scripts/real/checks.py --from 10    # run from scenario 10 onward
   CLERSE_REAL=1 python3 dev/scripts/real/checks.py --fresh      # wipe the work dir (DB, projects) first
@@ -120,7 +120,7 @@ class ChecksHarness(DaemonHarness):
 
 
 # ==============================================================================
-# 26 Scenarios
+# 25 Scenarios
 # ==============================================================================
 
 
@@ -335,43 +335,10 @@ def scenario_06_permission_timeout(h: DaemonHarness) -> str:
         c.call("settings.set", {"scope": "global", "key": "permission_timeout_secs", "value": 60})
 
 
-def scenario_07_plan_mode(h: DaemonHarness) -> str:
-    c = h.client
-    pid, proj = h.ensure_proj1()
-    target = proj / "plan_out.txt"
-    if target.exists():
-        target.unlink()
-    root = c.call("branch.create", {"project_id": pid})["id"]
-    mode_res = c.call("chat.set_mode", {"node_id": root, "mode": "plan"})
-    assert mode_res["mode"] == "plan", f"set_mode failed: {mode_res}"
-    assert c.call("chat.get_mode", {"node_id": root})["mode"] == "plan"
-
-    s = c.call(
-        "turn.send",
-        {
-            "node_id": root,
-            "prompt": "Plan how to create plan_out.txt containing planned. Give a 2-bullet plan and do not edit files.",
-        },
-    )
-    asst_id = s["assistant_node"]["id"]
-    user_mode = s["user_node"].get("content", {}).get("permission_mode")
-
-    def on_req(ev: dict[str, Any]) -> None:
-        c.call("permission.respond", {"request_id": ev["request_id"], "decision": "deny", "message": "plan only"})
-
-    node, _ = c.wait_turn(asst_id, on_control_request=on_req)
-    assert node["status"] == "done", f"expected done, got {node}"
-    assert user_mode == "plan", f"expected user_node permission_mode=plan, got {user_mode}"
-    assert not target.exists(), "plan_out.txt should not be created in plan mode"
-    return f"asst={asst_id} mode={user_mode} file_created=False text={node['content'].get('text','')[:60]!r}"
-
-
 def scenario_08_auto_mode(h: DaemonHarness) -> str:
     c = h.client
     pid, _ = h.ensure_proj1()
     root = c.call("branch.create", {"project_id": pid})["id"]
-    mode_res = c.call("chat.set_mode", {"node_id": root, "mode": "auto"})
-    assert mode_res["mode"] == "auto", f"set_mode failed: {mode_res}"
     assert c.call("chat.get_mode", {"node_id": root})["mode"] == "auto"
 
     s = c.call(
@@ -1188,7 +1155,6 @@ SCENARIOS: list[tuple[int, str, str, Callable[[DaemonHarness], str]]] = [
     (4, "permission_deny", "permissions", scenario_04_permission_deny),
     (5, "permission_deny_reason", "permissions", scenario_05_deny_with_reason),
     (6, "permission_timeout_10s", "permissions", scenario_06_permission_timeout),
-    (7, "plan_mode", "modes", scenario_07_plan_mode),
     (8, "auto_mode", "modes", scenario_08_auto_mode),
     (9, "bypass_mode", "modes", scenario_09_bypass_mode),
     (10, "branch_and_turn", "branching", scenario_10_branch_and_turn),
