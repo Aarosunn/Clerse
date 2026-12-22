@@ -6,8 +6,8 @@ impl Model {
     /// The model and effort the nearest user turn at or above `from` asked for, per field: what a
     /// thread (a fork head especially) shows and resends (ADR 0006). Never the permission mode:
     /// that is the chat's own (`chat.get_mode`), and a new branch starts at ask.
-    pub fn inherited_options(&self, from: NodeId) -> clerse_protocol::TurnOptions {
-        let mut out = clerse_protocol::TurnOptions::default();
+    pub fn inherited_options(&self, from: NodeId) -> TurnOptions {
+        let mut out = TurnOptions::default();
         let mut cur = Some(from);
         while let Some(id) = cur {
             let Some(n) = self.nodes.iter().find(|n| n.id == id) else {
@@ -237,9 +237,10 @@ impl Model {
             .any(|n| n.id == id && n.role == Role::User && n.status != NodeStatus::Draft)
     }
 
-    /// The branch button's box: a branch beside the sent user message `id`, which starts with
-    /// `text`. Nothing for a node that is not a sent user message.
-    pub fn branch_beside(&mut self, id: NodeId, text: &str) -> Vec<Call> {
+    /// The branch button: a new branch beside the sent user message `id`, which starts with
+    /// `options` and with that message's text in its box (`branch_made`). Nothing for a node that
+    /// is not a sent user message.
+    pub fn branch_beside(&mut self, id: NodeId, options: TurnOptions) -> Vec<Call> {
         if !self.connected {
             self.status = "not connected".into();
             return vec![];
@@ -248,13 +249,24 @@ impl Model {
             return vec![];
         };
         self.status = "opening a branch…".into();
-        self.queued_prompt = Some(text.into());
         vec![Call::BranchCreate {
             project_id,
             parent_id: None,
             message_id: Some(id),
-            options: Default::default(),
+            options,
         }]
+    }
+
+    /// The daemon made branch `head`: one undo step of its canvas, wherever the user is by now.
+    pub(super) fn branch_made(&mut self, head: &Node) {
+        let node_id = head.id;
+        let entry = Entry::new(
+            "branch from a message",
+            vec![Call::NodeDelete { node_id }],
+            vec![Call::NodeRestore { node_id }],
+        );
+        // It is done already: nothing goes out for it.
+        (self.undo).push_doing(Surface::Canvas(head.project_id), entry, &[]);
     }
 
     /// A new root chat in this project (the bar's "New chat"): a root draft, then Insert mode.
@@ -295,7 +307,7 @@ impl Model {
             project_id,
             parent_id: sel,
             message_id: None,
-            options: Default::default(),
+            options: sel.map(|_| self.turn_options.clone()).unwrap_or_default(),
         }]
     }
 }

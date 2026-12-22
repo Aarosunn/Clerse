@@ -156,38 +156,92 @@ fn hover_shows_retry_and_the_new_turn_takes_the_old_ones_place(cx: &mut TestAppC
     assert!(sent(&wb, cx).is_empty());
 }
 
-/// The branch button's box opens a branch beside the message, and sends its text there.
+/// The branch button opens an empty window with the message's text in its box, also while the
+/// chat's turn runs. Nothing is sent until the user does, and undo takes the window back.
 #[gpui::test]
 fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
+    wb.update(cx, |t, cx| {
+        t.live_mut().unwrap().model.nodes[1].status = clerse_protocol::NodeStatus::Streaming;
+        t.input.update(cx, |i, _| i.fill("half a thought".into()));
+    });
+    let options = wb.update(cx, |t, _| {
+        // The window's own pick, not what its messages asked for.
+        t.controls.seed(
+            1,
+            &clerse_protocol::TurnOptions {
+                model: Some("opus".into()),
+                effort: Some("low".into()),
+                ..Default::default()
+            },
+        );
+        t.controls.options(1)
+    });
+    assert_eq!(options.model.as_deref(), Some("opus"));
     let (w, i) = hover(&wb, cx, 1);
     click_on(cx, sel(format!("branch-{w}-{i}")));
-    cx.simulate_input("Another way");
-    cx.simulate_keystrokes("enter");
+    assert!(!editing(&wb, cx));
     let made = Call::BranchCreate {
         project_id: 1,
         parent_id: None,
         message_id: Some(1),
-        options: Default::default(),
+        options,
     };
-    assert_eq!(sent(&wb, cx), vec![made.clone()]);
-    let mut head = node(5, None, Role::User);
+    assert_eq!(sent(&wb, cx), [made.clone()]);
+    let mut head = heads_branch(node(5, None, Role::User));
     head.status = clerse_protocol::NodeStatus::Draft;
-    head.content.branch_head = true;
     head.content.branch_of = Some(1);
-    let calls = wb.update(cx, |t, _| {
-        let m = &mut t.live_mut().unwrap().model;
-        m.on_response(&made, Ok(json!(head)))
+    let answer = |cx: &mut VisualTestContext, call: &Call, value: serde_json::Value| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                assert_eq!(l.model.on_response(call, Ok(value)), []);
+                l.dirty = true;
+            })
+        });
+        draw(cx);
+    };
+    let boxed = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| {
+            let e = t.input.read(cx);
+            (t.composer_win, e.text().to_string(), e.caret())
+        })
+    };
+    let text = "Make the timeout configurable";
+    answer(cx, &made, json!(head));
+    assert_eq!(boxed(cx), (Some(5), text.into(), text.len()));
+    assert_eq!(sent(&wb, cx), []);
+    // The box has the keys: what is typed changes the message.
+    cx.simulate_input(" now");
+    assert_eq!(boxed(cx).1, format!("{text} now"));
+
+    // Undo: the window goes, and the chat's own unsent text is in its box.
+    let step = |cx: &mut VisualTestContext, back: bool| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                let calls = if back { l.model.undo() } else { l.model.redo() };
+                l.send_all(calls);
+            })
+        });
+        sent(&wb, cx)
+    };
+    assert_eq!(step(cx, true), [Call::NodeDelete { node_id: 5 }]);
+    let gone = Event::NodeDeleted { node_id: 5 };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(gone)));
+    draw(cx);
+    assert_eq!(boxed(cx).0, Some(1));
+    assert_eq!(boxed(cx).1, "half a thought");
+    // Redo: back, with what was typed.
+    let back = Call::NodeRestore { node_id: 5 };
+    assert_eq!(step(cx, false), [back.clone()]);
+    answer(cx, &back, json!([head]));
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        l.model.select(Some(5));
+        l.dirty = true;
+        cx.notify();
     });
-    assert_eq!(
-        calls,
-        vec![Call::TurnSend {
-            node_id: 5,
-            prompt: "Another way".into(),
-            options: Default::default(),
-            attachments: vec![],
-        }]
-    );
+    draw(cx);
+    assert_eq!(boxed(cx).1, format!("{text} now"));
 }
 
 #[gpui::test]

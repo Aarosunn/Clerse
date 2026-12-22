@@ -39,6 +39,11 @@ fn gg_needs_two_gs_and_capital_g_jumps_to_last() {
 fn b_branches_from_the_selected_node_and_enters_insert() {
     let mut m = model();
     press(&mut m, &["k"]); // select 3
+    let picked = clerse_protocol::TurnOptions {
+        model: Some("opus".into()),
+        ..Default::default()
+    };
+    m.turn_options = picked.clone();
     let calls = press(&mut m, &["b"]);
     assert_eq!(
         calls,
@@ -46,7 +51,7 @@ fn b_branches_from_the_selected_node_and_enters_insert() {
             project_id: 1,
             parent_id: Some(3),
             message_id: None,
-            options: Default::default(),
+            options: picked,
         }]
     );
     let mut draft = node(9, Some(3), Role::User);

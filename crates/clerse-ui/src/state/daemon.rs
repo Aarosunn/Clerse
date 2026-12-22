@@ -590,15 +590,20 @@ impl Model {
                 }
                 vec![]
             }
-            Call::BranchCreate { .. } => {
+            Call::BranchCreate { message_id, .. } => {
                 let Some(node) = parse::<Node>(value) else {
                     return vec![];
                 };
+                if node.is_branch() {
+                    self.branch_made(&node);
+                }
                 if Some(node.project_id) != self.project {
                     return vec![]; // the workspace changed meanwhile
                 }
                 let id = node.id;
                 let is_branch = node.is_branch();
+                let beside = message_id.and_then(|m| self.index_of(m));
+                let text = beside.map(|i| self.nodes[i].content.text.clone());
                 self.upsert(node);
                 self.select(Some(id));
                 let mut calls = vec![];
@@ -609,6 +614,11 @@ impl Model {
                         options: self.turn_options.clone(),
                         attachments: std::mem::take(&mut self.queued_attachments),
                     });
+                } else if let Some(text) = text {
+                    self.first_texts.push((id, text));
+                    self.focus_composer_over_card();
+                    self.status = "a new branch: change the message and send it (u undoes)".into();
+                    self.scope_status(id);
                 } else {
                     self.focus_composer_over_card();
                     let what = if is_branch { "branch" } else { "chat" };

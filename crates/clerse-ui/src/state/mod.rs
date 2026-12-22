@@ -13,7 +13,7 @@ use clerse_protocol::{
     Account, AccountUsage, AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout,
     Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event, Inbox, Node, NodeId,
     NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError,
-    Thinking, ToolCall, ToolKind, ToolPermission, TurnStarted, ViewId, preorder,
+    Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted, ViewId, preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -278,7 +278,7 @@ pub struct Model {
     pub model_name: Option<String>,
     /// The composer's model / effort / permission choices for the next send, set by the view from
     /// its per-thread controls just before it submits. Empty = send nothing, daemon defaults.
-    pub turn_options: clerse_protocol::TurnOptions,
+    pub turn_options: TurnOptions,
     /// Context snapshots by assistant node: the breakdown fetched with `context.usage` after the
     /// daemon's `context_usage` event. Absent = the daemon has none (header-only meter).
     pub context: std::collections::HashMap<NodeId, clerse_protocol::ContextUsage>,
@@ -405,6 +405,9 @@ pub struct Model {
     /// The Views that answered `view.create` calls since the view last took them. The daemon may
     /// have handed back one that stood already, out of sight (`views::window::reveal`).
     pub views_made: Vec<clerse_protocol::ViewId>,
+    /// What the box of a branch just made starts with, by its head: the message it was made from,
+    /// ready to change and send. The workbench takes it.
+    pub first_texts: Vec<(NodeId, String)>,
     /// Replies moved into a note View whose `view.create` has not answered: the reply and the
     /// note's text. The answer gives the View its id, which the one undo step needs (M23).
     pub reply_notes: Vec<(NodeId, String)>,
@@ -517,6 +520,7 @@ impl Model {
             pick_folder: false,
             views_refused: 0,
             views_made: vec![],
+            first_texts: vec![],
             reply_notes: Vec::new(),
             clipboard: None,
             tz: Default::default(),

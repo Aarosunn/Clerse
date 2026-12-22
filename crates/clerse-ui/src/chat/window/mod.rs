@@ -159,7 +159,7 @@ pub enum WinEvent {
     Edit(WinId, usize),
     /// The retry button under the user's message `item`: `turn.resend` of it, unchanged.
     Retry(WinId, usize),
-    /// The branch button under the user's message `item`: opens a new version box in place.
+    /// The branch button under the user's message `item`: a new branch window beside it.
     Branch(WinId, usize),
     /// The copy button under assistant reply `item`.
     ReplyCopy(WinId, usize),
@@ -959,7 +959,7 @@ mod strip;
 use rows::RowId;
 
 pub use about::{ABOUT_CONTEXT, about_field};
-pub use actions::{HoverHold, HoverPart, branch_message_field, message_field};
+pub use actions::{HoverHold, HoverPart, message_field};
 
 #[cfg(test)]
 mod tests;
