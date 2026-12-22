@@ -51,25 +51,25 @@
     "draws": 120,
     "views": 120,
     "reused_views": 1956,
-    "layouts": 19683,
+    "layouts": 19419,
     "shapes": 103,
     "glyphs": 0,
     "primitives": 5522,
     "batches": 1320,
     "path_batches": 480,
-    "allocs": 293036
+    "allocs": 291772
   },
   "stream": {
     "draws": 120,
     "views": 120,
     "reused_views": 2360,
-    "layouts": 9953,
+    "layouts": 9803,
     "shapes": 26,
     "glyphs": 11,
     "primitives": 5727,
     "batches": 1290,
     "path_batches": 525,
-    "allocs": 163571
+    "allocs": 162116
   },
   "tiles-20": {
     "draws": 120,
@@ -103,12 +103,12 @@
     "draws": 120,
     "views": 120,
     "reused_views": 480,
-    "layouts": 20362,
+    "layouts": 19522,
     "shapes": 120,
     "glyphs": 55,
     "primitives": 4317,
     "batches": 972,
     "path_batches": 367,
-    "allocs": 354799
+    "allocs": 349630
   }
 }
