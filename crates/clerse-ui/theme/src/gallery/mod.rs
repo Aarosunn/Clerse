@@ -137,7 +137,7 @@ fn selected_body() -> Div {
         .child(folder_card(
             [
                 ("Hook Stop \u{b7} .claude/settings.json".into(), Some("make lint".into())),
-                ("Sets variables: RUST_LOG \u{b7} .claude/settings.json".into(), None),
+                ("Sets variables \u{b7} .claude/settings.json".into(), Some("RUST_LOG=debug".into())),
             ]
             .into_iter(),
             "Use them? 1 hook. Hooks and servers run by themselves, without a card.".into(),
