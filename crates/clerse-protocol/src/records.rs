@@ -1241,8 +1241,8 @@ pub struct FolderAnswered {
 /// What a workspace's folder brings along for Claude (`folder.get`), as it is now: its
 /// `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json` and scheduled tasks, those of the
 /// folders above that the CLI uses here too, and the files these name (a hook's script). For Antigravity:
-/// `AGENTS.md`, `GEMINI.md`, all in `.agents/`, `.gemini/settings.json` and `.mcp.json`, of the folder and
-/// those above up to the root of the repository.
+/// `AGENTS.md`, `GEMINI.md`, all in `.agents/`, `.agent/`, `_agents/` and `_agent/`, `.gemini/settings.json`
+/// and `.mcp.json`, of the folder and those above up to the root of the repository.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FolderSettings {
     pub project_id: ProjectId,

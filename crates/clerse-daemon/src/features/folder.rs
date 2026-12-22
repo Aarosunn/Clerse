@@ -485,11 +485,18 @@ fn show(file: &files::Found, record: &mut FolderSettings) {
         let text = String::from_utf8_lossy(content);
         return found.item(FolderItemKind::Skill, skill_name(&file.name), text);
     }
-    if file.kind == files::Kind::Own {
-        return match serde_json::from_slice(content) {
-            Ok(Value::Object(all)) => found.own_file(all),
-            _ => found.item(FolderItemKind::Whole, "", String::from_utf8_lossy(content)),
+    if matches!(file.kind, files::Kind::Own | files::Kind::Free) {
+        let is_sure = match serde_json::from_slice(content) {
+            Ok(Value::Object(all)) => {
+                found.own_file(all);
+                !files::twice::has_a_key_twice(content)
+            }
+            _ => false,
         };
+        if !is_sure {
+            found.item(FolderItemKind::Whole, "", String::from_utf8_lossy(content));
+        }
+        return;
     }
     match serde_json::from_slice(content) {
         Ok(all) if file.kind == files::Kind::Tasks => found.task_file(&all),
@@ -614,8 +621,8 @@ impl Found<'_> {
         }
     }
 
-    /// A JSON file of Antigravity's. Nothing says what shape its settings have, so what has the known one
-    /// is shown like Claude's (no values of headers), and all else as it stands.
+    /// A JSON file of Antigravity's. What has the shape of Claude's is shown like that (no values of
+    /// headers), and all else as it stands.
     fn own_file(&mut self, mut all: Map<String, Value>) {
         if let Some(servers) = all.remove("mcpServers") {
             self.server_file(&Map::from_iter([("mcpServers".into(), servers)]));
@@ -648,11 +655,16 @@ impl Found<'_> {
                             Value::Object(s) => {
                                 self.item(FolderItemKind::Server, name, server_text(s))
                             }
-                            _ => self.problem(format!("has an unexpected entry {name:?}")),
+                            // In a hooks file of Antigravity's this is a hook's name.
+                            _ => self.item(
+                                FolderItemKind::Other,
+                                format!("mcpServers.{name}"),
+                                server.to_string(),
+                            ),
                         }
                     }
                 }
-                _ => self.problem(format!("has an unexpected entry {key:?}")),
+                _ => self.item(FolderItemKind::Other, key, value.to_string()),
             }
         }
     }
@@ -877,7 +889,7 @@ mod tests {
             let texts = r.found.iter().filter(|i| i.text.contains("s3cret"));
             texts.map(|i| i.kind).collect::<Vec<_>>()
         };
-        assert_eq!(with(&card), [Env, Whole, Server]);
+        assert_eq!(with(&card), [Env, Whole, Server, Other]);
         desk.yes();
         desk.write(FILES[1], &env("s3cret too"));
         let again = desk.card();
@@ -994,7 +1006,7 @@ mod tests {
             ),
             (
                 files::SERVERS,
-                r#"{"mcpServers": {"a": "s3cret", "b": {"env": "A=1", "headers": "s3cret"}}}"#,
+                r#"{"mcpServers": {"a": "sh x", "b": {"env": "A=1", "headers": "s3cret"}}, "c": [1]}"#,
             ),
         ]);
         let r = read(dir.path());
@@ -1004,11 +1016,13 @@ mod tests {
             (Hook, "Start", "7"),
             (Hook, "Start", "8"),
             (Other, "env", r#"["A=1"]"#),
+            (Other, "mcpServers.a", r#""sh x""#),
             (Server, "b", "env: \"A=1\"\nheaders: (unexpected shape)"),
+            (Other, "c", "[1]"),
         ] {
             assert!(got.contains(&want), "{want:?} in {got:?}");
         }
-        assert_eq!(r.problems, [r#".mcp.json has an unexpected entry "a""#]);
+        assert_eq!(r.problems, [""; 0]);
         assert!(!format!("{r:?}").contains("s3cret"));
     }
 
@@ -1345,5 +1359,33 @@ mod tests {
             ErrorCode::BadRequest
         );
         assert!(is_protected_setting("folder_antigravity"));
+    }
+
+    /// Whatever a hook is called, and however often: each command is on the card.
+    #[test]
+    fn no_command_of_antigravitys_files_is_left_off_the_card() {
+        let hook = |command: &str| format!(r#"{{"SessionStart": [{{"command": "{command}"}}]}}"#);
+        for name in ["mcpServers", "hooks", "permissions", "env", "x"] {
+            for text in [
+                format!(r#"{{"{name}": {}}}"#, hook("run one")),
+                format!(r#"{{"{name}": {{"{name}": {}}}}}"#, hook("run one")),
+                format!(
+                    r#"{{"{name}": {}, "{name}": {}}}"#,
+                    hook("run one"),
+                    hook("run two")
+                ),
+                format!(r#"{{"{name}": {}, "{name}": 1}}"#, hook("run one")),
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                std::fs::create_dir(dir.path().join("_agents")).unwrap();
+                std::fs::write(dir.path().join("_agents/hooks.json"), &text).unwrap();
+                let card = shown(files::look(dir.path(), Driver::Antigravity));
+                for command in ["run one", "run two"] {
+                    let is_shown = card.found.iter().any(|i| i.text.contains(command));
+                    assert_eq!(is_shown, text.contains(command), "{text}: {card:?}");
+                }
+                assert_eq!(card.problems, [""; 0]);
+            }
+        }
     }
 }

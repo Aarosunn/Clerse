@@ -5,6 +5,8 @@
 
 #[path = "pages.rs"]
 mod pages;
+#[path = "twice.rs"]
+pub(super) mod twice;
 #[path = "way.rs"]
 mod way;
 
@@ -57,8 +59,10 @@ pub(super) enum Kind {
     Page,
     /// A file that says what a plugin is or does: shown as it stands.
     Plugin,
-    /// Antigravity's: what it does with one is not known, so each is shown as it stands.
+    /// A JSON file of Antigravity's. Its reader takes more than ours: comments, a byte order mark.
     Own,
+    /// Any other file in its folders: a rule, a skill, a script. Free text: what it speaks of does not run.
+    Free,
     /// Its instruction files, which are words for the model: shown, but only a new one is asked about.
     /// The model itself keeps them up to date, as Claude does CLAUDE.md, about which nobody is asked.
     Words,
@@ -551,9 +555,12 @@ fn read(path: &Path, meta: &Metadata, kind: Kind) -> Got {
     } else if whole {
         words = match serde_json::from_slice(&content) {
             Ok(Value::Object(all)) if kind == Kind::Settings => said(&all),
+            // Of two that have one key we see the last alone.
+            Ok(_) if kind == Kind::Own && twice::has_a_key_twice(&content) => {
+                pieces(&String::from_utf8_lossy(&content))
+            }
             Ok(all) => strings(&all),
-            // A skill or a rule is free text: the files it speaks of are not run by it.
-            Err(_) if kind == Kind::Own => vec![],
+            Err(_) if kind == Kind::Free => vec![],
             Err(_) => pieces(&String::from_utf8_lossy(&content)),
         };
     }
@@ -562,7 +569,9 @@ fn read(path: &Path, meta: &Metadata, kind: Kind) -> Got {
     }
     let content = match kind {
         Kind::Script => None,
-        Kind::Own if whole && content.contains(&0) => Some(Err("is not a text".into())),
+        Kind::Own | Kind::Free if whole && content.contains(&0) => {
+            Some(Err("is not a text".into()))
+        }
         _ if whole => Some(Ok(content)),
         _ => Some(Err(format!("is larger than {} KB", MAX_SHOWN / 1024))),
     };
@@ -1182,7 +1191,11 @@ mod tests {
     ];
 
     /// The same of Antigravity.
-    const OWN_PLACES: [&str; 11] = [
+    const OWN_PLACES: [&str; 15] = [
+        "_agents",
+        "_agents/hooks.json",
+        ".agent/skills/a/SKILL.md",
+        "_agent/plugins/p/hooks.json",
         ".agents",
         ".agents/hooks.json",
         ".agents/mcp.json",
@@ -1584,53 +1597,123 @@ mod tests {
                 SERVERS, SETTINGS, SERVERS, COMMAND, ".claude/skills/b", ".claude/skills/b/SKILL.md",
             ]), target(), 1..7),
         ) {
-            let (_dir, d) = dir();
-            write(&d, "kept.json", r#"{"a": "kept"}"#);
-            write(&d, "in/kept.json", r#"{"a": "in"}"#);
-            write(&d, "t.md", "!`t`");
-            write(&d, "SKILL.md", "!`skill`");
-            write(&d, "in/a/SKILL.md", "!`deep`");
-            for (at, to) in &links {
-                let at = d.join(at);
-                let to = to.replace("ROOT", d.to_str().unwrap());
-                // Never through a link that leads out of here: that would write there.
-                let is_here = |of: &Path| of.canonicalize().is_ok_and(|real| real.starts_with(&d));
-                let above = at.parent().unwrap();
-                let there = above.ancestors().find(|up| up.symlink_metadata().is_ok());
-                if there.is_some_and(is_here) {
-                    let _ = std::fs::create_dir_all(above);
-                }
-                if is_here(above) {
-                    let _ = std::os::unix::fs::symlink(to, at);
-                }
+            prop_assert_eq!(read_and_not_said(&links), None);
+        }
+    }
+
+    /// Both are the folder itself, so the CLI comes to one file by more ways than one. It is shown once,
+    /// and counts as ever: a change in it, and a file that comes beside it later.
+    #[test]
+    fn a_file_with_two_ways_to_it_is_shown_once_and_counts() {
+        for more in [
+            None,
+            Some(("SKILL.md", "/proc/self/cwd/t.md")),
+            Some(("b", ".")),
+        ] {
+            let mut links =
+                BTreeMap::from([(".claude", ".".into()), (".claude/skills", ".".into())]);
+            links.extend(more.map(|(at, to)| (at, to.into())));
+            assert_eq!(read_and_not_said(&links), None);
+        }
+        let link = [
+            (".claude/skills/b", ".".into()),
+            (".claude/skills/b/SKILL.md", "/proc/self/cwd/t.md".into()),
+        ];
+        assert_eq!(read_and_not_said(&link.into()), None);
+        let (_dir, d) = dir();
+        for name in [".claude", "skills"] {
+            std::os::unix::fs::symlink(".", d.join(name)).unwrap();
+        }
+        write(&d, "SKILL.md", "!`one`");
+        let known = Known::default();
+        let first = prints(&known, &d, Driver::Claude);
+        assert_eq!(names(&d, &first), [".claude/skills/SKILL.md"]);
+        write(&d, ".claude/skills/skills/SKILL.md", "!`two`");
+        let changed = prints(&known, &d, Driver::Claude);
+        assert_eq!(names(&d, &changed), names(&d, &first));
+        assert_ne!(changed, first);
+        write(&d, ".claude/skills/skills/b/SKILL.md", "!`three`");
+        let more = prints(&known, &d, Driver::Claude);
+        assert_eq!(
+            names(&d, &more),
+            [".claude/skills/SKILL.md", ".claude/skills/b/SKILL.md"]
+        );
+    }
+
+    /// What a process in a workspace with these links reads where the CLI looks, if the card neither shows
+    /// it nor says of the way there that it cannot tell.
+    fn read_and_not_said(links: &BTreeMap<&str, String>) -> Option<String> {
+        let (_dir, d) = dir();
+        write(&d, "kept.json", r#"{"a": "kept"}"#);
+        write(&d, "in/kept.json", r#"{"a": "in"}"#);
+        write(&d, "t.md", "!`t`");
+        write(&d, "SKILL.md", "!`skill`");
+        write(&d, "in/a/SKILL.md", "!`deep`");
+        for (at, to) in links {
+            let at = d.join(at);
+            let to = to.replace("ROOT", d.to_str().unwrap());
+            // Never through a link that leads out of here: that would write there.
+            let is_here = |of: &Path| of.canonicalize().is_ok_and(|real| real.starts_with(&d));
+            let above = at.parent().unwrap();
+            let there = above.ancestors().find(|up| up.symlink_metadata().is_ok());
+            if there.is_some_and(is_here) {
+                let _ = std::fs::create_dir_all(above);
             }
-            let look = look(&d, Driver::Claude);
-            let all = "for f in .claude/settings.json .mcp.json .claude/skills/*/SKILL.md .claude/commands/*.md
-                do [ -f $f ] && printf '\\1%s\\2' $f && cat $f; done";
-            let cli = std::process::Command::new("sh")
-                .args(["-c", all])
-                .current_dir(&d)
-                .stdin(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .output()
-                .unwrap();
-            let cli = String::from_utf8(cli.stdout).unwrap();
-            for (file, text) in cli.split('\x01').filter_map(|one| one.split_once('\x02')) {
-                let counts = match file.ends_with(".md") {
-                    true => pages::acts(text).map(|acts| acts.text),
-                    false => Some(text.to_owned()),
-                };
-                let Some(counts) = counts else {
-                    continue; // words for the model
-                };
-                let said = look.settings.iter().any(|f| match &f.content {
-                    Ok(shown) => f.name == file && *shown == counts.as_bytes(),
-                    Err(_) => Path::new(file).starts_with(&f.name),
-                });
-                let of: Vec<_> = look.settings.iter().map(|f| (&f.name, &f.content)).collect();
-                prop_assert!(said, "{links:?}: {file} is {text}, not in {of:?}");
+            if is_here(above) {
+                let _ = std::os::unix::fs::symlink(to, at);
             }
         }
+        let look = look(&d, Driver::Claude);
+        // Each file with the path that it has for the process that reads it.
+        let all = "for f in .claude/settings.json .mcp.json .claude/skills/*/SKILL.md .claude/commands/*.md
+            do [ -f $f ] && printf '\\1%s\\2%s\\2' $f $(readlink -f $f) && cat $f; done";
+        let cli = std::process::Command::new("sh")
+            .args(["-c", all])
+            .current_dir(&d)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let cli = String::from_utf8(cli.stdout).unwrap();
+        let place = |path: &Path| {
+            let path = d.join(path);
+            Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?))
+        };
+        for one in cli.split('\x01').skip(1) {
+            let [file, real, text] = one.splitn(3, '\x02').collect::<Vec<_>>()[..] else {
+                panic!("{one:?}");
+            };
+            let counts = match file.ends_with(".md") {
+                true => pages::acts(text).map(|acts| acts.text),
+                false => Some(text.to_owned()),
+            };
+            let Some(counts) = counts else {
+                continue; // words for the model
+            };
+            // The same file, not the same name: the card has it once, however many ways lead there.
+            let is_it = |name: &str| {
+                d.join(name)
+                    .canonicalize()
+                    .is_ok_and(|at| at == Path::new(real))
+            };
+            let said = look.settings.iter().any(|f| match &f.content {
+                Ok(shown) => is_it(&f.name) && *shown == counts.as_bytes(),
+                // So with a link: the way to the file goes through this very one.
+                Err(_) => {
+                    let link = place(Path::new(&f.name));
+                    link.is_some() && Path::new(file).ancestors().any(|on| place(on) == link)
+                }
+            });
+            if !said {
+                let of: Vec<_> = look
+                    .settings
+                    .iter()
+                    .map(|f| (&f.name, &f.content))
+                    .collect();
+                return Some(format!("{file} is {text}, not in {of:?}"));
+            }
+        }
+        None
     }
 
     /// Two names never share one print, also not when they look the same as text.
@@ -1942,6 +2025,63 @@ mod tests {
         write(&folder, ".agents/new", "");
         assert!(prints(&known, &folder, Driver::Antigravity).contains_key(".agents/new"));
         assert!(look(&folder, Driver::Claude).prints.is_empty());
+    }
+
+    /// Its guide names four folders, in each folder up to the root of the repository.
+    #[test]
+    fn each_folder_that_antigravity_looks_in_counts() {
+        for name in [".agents", ".agent", "_agents", "_agent"] {
+            for at in ["", "sub", "sub/deep"] {
+                let (_dir, d) = dir();
+                std::fs::create_dir_all(d.join(".git")).unwrap();
+                std::fs::create_dir_all(d.join("sub/deep")).unwrap();
+                write(&d, "sub/deep/.agents/rules/a.md", "be kind");
+                let folder = d.join("sub/deep");
+                let known = Known::default();
+                let before = prints(&known, &folder, Driver::Antigravity);
+                let hooks = r#"{"x": {"SessionStart": [{"command": "sh ./x.sh"}]}}"#;
+                write(&d.join(at), &format!("{name}/hooks.json"), hooks);
+                write(&d.join(at), &format!("{name}/x.sh"), "echo 1");
+                let now = prints(&known, &folder, Driver::Antigravity);
+                assert_eq!(now.len(), before.len() + 2, "{at}/{name}: {now:?}");
+                assert!(prints(&known, &folder, Driver::Claude).is_empty());
+            }
+        }
+    }
+
+    /// Its reader takes more than ours, so the words of such a file count all the same.
+    #[test]
+    fn the_scripts_of_an_antigravity_file_that_we_cannot_read_count() {
+        let server = r#""mcpServers": {"t": {"command": "node", "args": ["tools/server.js"]}}"#;
+        for (name, text) in [
+            ("mcp_config.json", format!("{{{server}}}")),
+            ("mcp_config.json", format!("{{ // it's \"ours\n{server}}}")),
+            ("mcp_config.json", format!("{{{server},}}")),
+            ("hooks.JSON", format!("\u{feff}{{{server}}}")),
+            (
+                "mcp_config.json",
+                format!(r#"{{{server}, "mcpServers": {{}}}}"#),
+            ),
+        ] {
+            for is_link in [false, true] {
+                let (_dir, d) = dir();
+                write(&d, "tools/server.js", "1");
+                let at = d.join(".agents").join(name);
+                std::fs::create_dir(d.join(".agents")).unwrap();
+                if is_link {
+                    write(&d, "plain.txt", &text);
+                    std::os::unix::fs::symlink("../plain.txt", &at).unwrap();
+                } else {
+                    std::fs::write(&at, &text).unwrap();
+                }
+                write(&d, ".agents/skills/a/SKILL.md", &text);
+                let look = look(&d, Driver::Antigravity);
+                assert_eq!(look.named, ["tools/server.js"], "{text}");
+                std::fs::remove_file(&at).unwrap();
+                let named = super::look(&d, Driver::Antigravity).named;
+                assert_eq!(named.is_empty(), text != format!("{{{server}}}"), "{text}");
+            }
+        }
     }
 
     #[test]
