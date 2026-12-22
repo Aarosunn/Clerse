@@ -14,6 +14,7 @@ impl Model {
                 scope: "global".into(),
                 key: "model".into(),
             },
+            Call::AccountList {},
         ];
         if self.view == View::Menu {
             calls.push(Call::CollectionList {});
@@ -737,6 +738,13 @@ impl Model {
                 self.on_timeout = value.as_str().map(str::to_string);
                 vec![]
             }
+            Call::AccountList {} => {
+                // An answer that does not read keeps the accounts it had.
+                if let Some(accounts) = parse(value) {
+                    self.accounts = accounts;
+                }
+                vec![]
+            }
             Call::UsageLimits {} => {
                 let all: Vec<AccountUsage> = parse(value).unwrap_or_default();
                 self.claude_usage = all.into_iter().find(|u| u.account_id == FIRST_ACCOUNT);
@@ -984,7 +992,8 @@ impl Model {
             Event::UsageUpdated { usage } if usage.account_id == FIRST_ACCOUNT => {
                 self.claude_usage = Some(usage)
             }
-            Event::UsageUpdated { .. } | Event::AccountsUpdated { .. } => {}
+            Event::UsageUpdated { .. } => {}
+            Event::AccountsUpdated { accounts } => self.accounts = accounts,
             Event::ProjectActivity {
                 project_id,
                 running_since,

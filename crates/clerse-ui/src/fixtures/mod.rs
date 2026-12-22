@@ -2,7 +2,7 @@
 
 use crate::canvas::scene::*;
 use crate::markdown::{self, paragraph};
-use clerse_protocol::ToolKind;
+use clerse_protocol::{Account, AccountId, Driver, ToolKind};
 
 pub fn names() -> &'static [&'static str] {
     &["canvas-1", "canvas-2", "canvas-3", "canvas-4", "canvas-5"]
@@ -19,6 +19,19 @@ pub fn kind_of(name: &str) -> ToolKind {
         "Agent" => ToolKind::Agent,
         "AskUserQuestion" => ToolKind::Question,
         _ => ToolKind::Other,
+    }
+}
+
+/// A Claude account with no models and no abilities given, for scenes and tests.
+pub fn account(id: AccountId, name: &str) -> Account {
+    Account {
+        id,
+        driver: Driver::Claude,
+        name: name.into(),
+        bin: None,
+        config_dir: None,
+        capabilities: Default::default(),
+        models: vec![],
     }
 }
 
