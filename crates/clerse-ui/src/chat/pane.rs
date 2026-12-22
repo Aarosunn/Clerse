@@ -158,7 +158,7 @@ static AGENT: Look = Look {
     rows: Rows::Messages,
     text_box: TextBox::Off,
     message_actions: &[MsgAction::Copy],
-    reply_actions: &[ReplyAction::Copy],
+    reply_actions: &ReplyAction::ALL,
     message_mark: Some(MessageMark::Outline),
     reply_mark: Some(MessageMark::Outline),
     gives_messages: false,
