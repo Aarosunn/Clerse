@@ -20,10 +20,18 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::broadcast;
 
-/// Bind the socket, refusing to steal it from a live daemon. Returns the listener and the
-/// lock file, which the caller must keep for the daemon's lifetime: the exclusive lock on
-/// `<socket>.lock` is what makes two daemons racing here resolve to exactly one winner.
-pub async fn bind(path: &Path) -> io::Result<(UnixListener, File)> {
+/// How long a daemon that holds the lock without listening may take to come up or to end.
+const HOLDER_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Claim the socket's path, refusing to steal it from a live daemon. Returns the lock file, which
+/// the caller must keep for the daemon's lifetime: the exclusive lock on `<socket>.lock` is what
+/// makes two daemons racing here resolve to exactly one winner. Nothing answers on the path until
+/// [`listen`].
+///
+/// A daemon that is stopping removes its socket a moment before it lets go of the lock (it closes
+/// its database in between), and one that is starting takes the lock before it listens: while the
+/// lock is held and nobody answers, wait for which of the two it is.
+pub async fn claim(path: &Path) -> io::Result<File> {
     if let Some(dir) = path.parent() {
         // The socket is the whole API; only this user may reach it (the socket itself is 0600).
         crate::create_private_dir(dir, 0o700)?;
@@ -45,10 +53,17 @@ pub async fn bind(path: &Path) -> io::Result<(UnixListener, File)> {
         .mode(0o600)
         .open(&lock_path)?;
     // Never removed: unlinking a lock file lets two daemons lock different inodes.
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => return Err(in_use()),
-        Err(TryLockError::Error(e)) => return Err(e),
+    let until = tokio::time::Instant::now() + HOLDER_WAIT;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(e)) => return Err(e),
+        }
+        if UnixStream::connect(path).await.is_ok() || tokio::time::Instant::now() > until {
+            return Err(in_use());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     // We are the only daemon starting now. Anything at `path` is stale or someone else's.
     if let Ok(meta) = std::fs::symlink_metadata(path) {
@@ -67,10 +82,15 @@ pub async fn bind(path: &Path) -> io::Result<(UnixListener, File)> {
         // Nobody answers: a stale file from a daemon that crashed.
         std::fs::remove_file(path)?;
     }
+    Ok(lock)
+}
+
+/// Bind the claimed path: from here on clients connect.
+pub fn listen(path: &Path) -> io::Result<UnixListener> {
     let listener = UnixListener::bind(path)
         .map_err(|e| io::Error::new(e.kind(), format!("cannot bind {}: {e}", path.display())))?;
     crate::private(path, 0o600)?;
-    Ok((listener, lock))
+    Ok(listener)
 }
 
 pub async fn accept_loop(app: Arc<App>, listener: UnixListener) {

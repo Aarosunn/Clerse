@@ -148,7 +148,7 @@ pub const DEV: &[&str] = &[
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 43] = [
+pub const MENU: [&str; 45] = [
     "menu-1",
     "misc-7",
     // The live Hub's sidebar (H2b): `menu::hub`.
@@ -163,6 +163,8 @@ pub const MENU: [&str; 43] = [
     "hub-list-collection",
     "hub-list-archive",
     "hub-list-empty",
+    "hub-list-no-daemon",
+    "hub-list-old-daemon",
     "hub-list-filter",
     "hub-list-filter-open",
     "hub-list-narrow",

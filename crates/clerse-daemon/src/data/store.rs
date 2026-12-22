@@ -7,6 +7,7 @@ use clerse_protocol::{
     PermissionOutcome, PlanTask, Project, ProjectId, ProjectPatch, Role, Thinking, ToolCall, View,
     ViewId, ViewItem, ViewState,
 };
+use rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -17,6 +18,7 @@ mod accounts;
 mod agents;
 mod allow_rules;
 mod attempts;
+mod backup;
 mod clear;
 mod collections;
 mod cost;
@@ -101,13 +103,24 @@ pub fn now_ms() -> i64 {
 
 impl Store {
     pub fn open(path: &Path) -> DbResult<Store> {
+        Self::open_with(path, MIGRATIONS)
+    }
+
+    fn open_with(path: &Path, migrations: &[&str]) -> DbResult<Store> {
         let conn = Connection::open(path)?;
+        // A refused file keeps its bytes: closing it must not write a leftover `-wal` into it.
+        conn.set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
         refuse_foreign(&conn, path)?;
+        let version = refuse_newer(&conn, migrations.len())?;
+        conn.set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         // WAL lets a second reader (sqlite3 CLI while debugging) look while the daemon writes.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?; // safe with WAL
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        migrate(&conn, MIGRATIONS)?;
+        if (1..migrations.len()).contains(&version) {
+            backup::before_migration(&conn, path, version)?;
+        }
+        migrate(&conn, migrations)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         Ok(Store {
             conn: Mutex::new(conn),
@@ -1337,9 +1350,30 @@ fn refuse_foreign(conn: &Connection, path: &Path) -> DbResult<()> {
     ))
 }
 
-/// Run the migrations `user_version` says are pending, each in its own transaction. The one place
-/// that sees the version before anything changes: a backup before a migration and a refusal of a
-/// newer version go here.
+fn schema_version(conn: &Connection) -> DbResult<i64> {
+    conn.pragma_query_value(None, "user_version", |r| r.get(0))
+}
+
+/// Refuse, untouched, a database that has run migrations this build does not have: its queries
+/// could fail on the newer schema or write rows the newer version misreads. Else its version.
+fn refuse_newer(conn: &Connection, known: usize) -> DbResult<usize> {
+    let version = schema_version(conn)?;
+    if let Ok(v) = usize::try_from(version)
+        && v <= known
+    {
+        return Ok(v);
+    }
+    Err(rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA),
+        Some(format!(
+            "this data was upgraded by a newer Clerse (schema {version}, this version knows \
+             {known}); install that version or restore your copy"
+        )),
+    ))
+}
+
+/// Run the migrations `user_version` says are pending, each in its own transaction. The caller
+/// has refused a version newer than `migrations` ([`refuse_newer`]).
 ///
 /// Foreign keys are OFF while they run (the pragma is a no-op inside a transaction, so the caller
 /// turns them on again after the loop): SQLite refuses some schema changes while they are on, such
@@ -1359,7 +1393,7 @@ fn migrate(conn: &Connection, migrations: &[&str]) -> DbResult<()> {
             .collect()
     }
     conn.pragma_update(None, "foreign_keys", "OFF")?;
-    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let version = schema_version(conn)?;
     for (i, sql) in migrations.iter().enumerate().skip(version as usize) {
         let tx = conn.unchecked_transaction()?;
         let before = dangling(&tx)?;
@@ -1710,6 +1744,35 @@ mod tests {
         };
         assert!(err.to_string().contains("v0.1.0 data is not read"), "{err}");
         assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    /// A database whose schema a newer Clerse upgraded, with that upgrade still in the `-wal` (its
+    /// daemon was killed): refused, and neither file changes.
+    #[test]
+    fn a_newer_database_is_refused_and_left_as_it_is() {
+        for version in [MIGRATIONS.len() as i64 + 1, -1] {
+            let dir = tempfile::tempdir().unwrap();
+            let live = dir.path().join("live.db");
+            let newer = Store::open(&live).unwrap();
+            newer
+                .db()
+                .pragma_update(None, "user_version", version)
+                .unwrap();
+            // Copied while open: closing it would empty the `-wal`.
+            let files = ["", "-wal"].map(|end| dir.path().join(format!("canvas.db{end}")));
+            std::fs::copy(&live, &files[0]).unwrap();
+            std::fs::copy(dir.path().join("live.db-wal"), &files[1]).unwrap();
+            let bytes = || files.each_ref().map(|f| std::fs::read(f).unwrap());
+            let before = bytes();
+            assert!(!before[1].is_empty(), "the upgrade is in the -wal");
+
+            let Err(err) = Store::open(&files[0]) else {
+                panic!("schema {version} must not open");
+            };
+            let said = format!("newer Clerse (schema {version}, this version knows 1)");
+            assert!(err.to_string().contains(&said), "{err}");
+            assert!(bytes() == before, "the files changed");
+        }
     }
 
     /// The `EXPLAIN QUERY PLAN` detail lines of `sql`, with `arg` bound to `?1`.
