@@ -56,7 +56,12 @@ fn the_chat_has_two_places() {
     assert_eq!(shape(&s.col), column(leaf(CHAT), leaf(B3)));
     assert_eq!(s.tree, Some(leaf(B2)));
     assert_eq!(
-        preview(&d, Held::Tile(CHAT), Target::Beside(B2, TileSide::Left)),
+        preview(
+            &d,
+            Held::Tile(CHAT),
+            Target::Beside(B2, TileSide::Left),
+            &[]
+        ),
         None
     );
 }
@@ -114,11 +119,11 @@ fn a_window_stacks_on_another_and_leaves_by_its_tab() {
     let r = rect(&d, W1);
     for at in [on(&d, W1, (0.5, 0.5)), (r.x + 4., r.y + TAB as f32 / 2.)] {
         assert_eq!(
-            target(&d, &solve(&d.layout, &d.open), Held::Tile(w2), at),
+            target(&d, &solve(&d.layout, &d.open), Held::Tile(w2), &[], at),
             Some(Target::Stack(1))
         );
     }
-    let (s, mark) = preview(&d, Held::Tile(w2), Target::Stack(1)).unwrap();
+    let (s, mark) = preview(&d, Held::Tile(w2), Target::Stack(1), &[]).unwrap();
     let d = drawn(&s, &d.open);
     assert_eq!(windows::tabs(&d.layout, &d.open, 1), [1, 2]);
     assert_eq!(
@@ -174,14 +179,112 @@ fn the_last_open_tab_of_a_stack_takes_its_tile_along() {
     let third = windows::make(&mut s);
     s.windows[2].empty = true;
     let d = drawn(&s, &o);
-    let (s, _) = preview(&d, Held::Tile(SectionTile::Views(third)), Target::Stack(2)).unwrap();
+    let (s, _) = preview(
+        &d,
+        Held::Tile(SectionTile::Views(third)),
+        Target::Stack(2),
+        &[],
+    )
+    .unwrap();
     let mut s = drawn(&s, &d.open).layout;
     windows::minimise(&mut s, 2, true);
     let d = drawn(&s, &d.open);
     assert_eq!(windows::tabs(&d.layout, &d.open, third), [third]);
-    let (s, mark) = preview(&d, Held::Tab(third), Target::Stack(1)).unwrap();
+    let (s, mark) = preview(&d, Held::Tab(third), Target::Stack(1), &[]).unwrap();
     let tiles: Vec<_> = solve(&s, &d.open).tiles.iter().map(|(t, _)| *t).collect();
     assert_eq!(tiles, [SectionTile::Views(third)]);
     assert_eq!(windows::tabs(&s, &d.open, third), [1, third]);
     assert!(mark.is_some());
+}
+
+/// Three windows in one stack, card `10 * i` in window `i`, window 3 shown.
+fn stacked() -> Drawn {
+    let o = open(&[], &[10, 20, 30]);
+    let mut s = with(&open(&[], &[])).layout;
+    for i in 1..=3 {
+        windows::add(&mut s, &o);
+        s.windows[i - 1].cards.push(10 * i as i64);
+    }
+    drawn(&s, &o)
+}
+
+/// `tabRow`: the tabs whose middle is left of the pointer stand before the held one, whatever
+/// their widths and however far the row is scrolled; the box is its own size after them.
+#[test]
+fn a_tab_takes_its_place_in_the_row_by_the_middles_of_the_others() {
+    let d = stacked();
+    let now = solve(&d.layout, &d.open);
+    let tile = now.tile(SectionTile::Views(3)).unwrap();
+    // Scrolled by 30: the first tab starts left of the row.
+    let mut x = tile.x - 30.;
+    let row: Vec<_> = [(1, 88., 13.), (2, 160., 13.), (3, 120., 32.)]
+        .map(|(id, w, room)| {
+            let rect = Rect {
+                x,
+                y: tile.y + 3.,
+                w,
+                h: 23.,
+            };
+            x += w + room;
+            (id, TabAt { rect, room })
+        })
+        .to_vec();
+    let over = |held, x| target(&d, &now, Held::Tab(held), &row, (x, tile.y - 5.));
+    let middle = |i: usize| row[i].1.rect.x + row[i].1.rect.w / 2.;
+    assert_eq!(over(1, middle(1) - 1.), None, "its own place");
+    assert_eq!(over(1, middle(1) + 1.), Some(Target::Row(1)));
+    assert_eq!(over(1, middle(2) + 1.), Some(Target::Row(2)));
+    assert_eq!(over(3, middle(0) + 1.), Some(Target::Row(1)));
+    assert_eq!(over(3, tile.x), Some(Target::Row(0)));
+
+    let (s, mark) = preview(&d, Held::Tab(1), Target::Row(2), &row).unwrap();
+    assert_eq!(windows::tabs(&s, &d.open, 1), [2, 3, 1]);
+    assert_eq!(s.stacks[0].shown, 3, "the shown tab stays");
+    let mark = mark.unwrap();
+    let start = row[0].1.rect.x;
+    assert_eq!((mark.x, mark.w), (start + 160. + 13. + 120. + 32., 88.));
+    assert_eq!(preview(&d, Held::Tab(1), Target::Row(0), &row), None);
+    // A row that is not measured is no place.
+    assert_eq!(
+        target(&d, &now, Held::Tab(1), &[], (middle(2), tile.y)),
+        None
+    );
+}
+
+/// A symbol takes a card before anything else under the pointer, and its window stays minimised.
+/// Its own window's takes it only when it is loose.
+#[test]
+fn a_symbol_takes_a_card() {
+    let mut s = two_windows().layout;
+    s.windows[1].cards.push(9);
+    windows::minimise(&mut s, 2, true);
+    let d = drawn(&s, &open(&[], &[7, 8, 9]));
+    let now = solve(&d.layout, &d.open);
+    let symbol = windows::symbol_rect(d.frame(), 0, 1);
+    let at = (symbol.x + 12., symbol.y + 12.);
+    let over = |d: &Drawn, v| target(d, &now, Held::Card(v), &[], at);
+    assert_eq!(over(&d, 7), Some(Target::Symbol(2)));
+    assert_eq!(over(&d, 8), None, "its own window");
+    let mut loose = d.clone();
+    loose.open.views.retain(|v| *v != 8);
+    assert_eq!(over(&loose, 8), Some(Target::Symbol(2)));
+    let back = preview(&loose, Held::Card(8), Target::Symbol(2), &[]);
+    assert_eq!(back.unwrap().1, Some(symbol), "the window still listed it");
+    // In front of a window that reaches under it.
+    let mut under = now.clone();
+    under.tiles[0].1.y -= 100.;
+    under.tiles[0].1.h += 100.;
+    assert_eq!(
+        target(&d, &under, Held::Card(7), &[], at),
+        Some(Target::Symbol(2))
+    );
+
+    let (s, mark) = preview(&d, Held::Card(7), Target::Symbol(2), &[]).unwrap();
+    assert_eq!(mark, Some(symbol));
+    let after = drawn(&s, &d.open);
+    assert_eq!(windows::minimised(&after.layout, &after.open), [(2, 3)]);
+    assert!(
+        solve(&after.layout, &after.open).tiles.is_empty(),
+        "the window it left empty is gone"
+    );
 }

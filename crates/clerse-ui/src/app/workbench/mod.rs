@@ -191,6 +191,8 @@ pub struct Workbench {
     pub(crate) switcher_at: f64,
     /// What the pointer carries: a branch, a Views window, a card, a message (`canvas::carrying`).
     pub(crate) carrying: Option<crate::canvas::carrying::Carrying>,
+    /// Where the tabs of the stacks stand (`canvas::landing`).
+    pub(crate) tab_places: crate::views::window::TabPlaces,
     /// The landing box of the drag that just ended, fading since then (ms).
     pub(crate) box_fade: Option<(Rect, f64)>,
     /// Something pulled out of its window whose place waits for the daemon to make it.
@@ -509,6 +511,7 @@ impl Workbench {
             switcher: None,
             switcher_at: 0.,
             carrying: None,
+            tab_places: Default::default(),
             box_fade: None,
             arriving: None,
             new_view_at: Default::default(),

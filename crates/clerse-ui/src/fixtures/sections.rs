@@ -500,7 +500,7 @@ pub(super) fn canvas_tiles(variant: Tiles) -> (Scene, Option<Posed>) {
     if variant == Tiles::Column {
         let under = Target::Beside(SectionTile::Chat, TileSide::Bottom);
         let held = landing::Held::Tile(SectionTile::Branch(5));
-        ui.section_hold = landing::preview(s, held, under).map(|(s, _)| s);
+        ui.section_hold = landing::preview(s, held, under, &[]).map(|(s, _)| s);
     }
     (crate::derive::derive(&m, &ui, NOW).scene, posed)
 }

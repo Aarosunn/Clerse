@@ -422,7 +422,7 @@ fn a_branch_at_the_first_message_is_no_second_chat() {
     );
 
     let mut detached = head.clone();
-    detached.content.detached_from_clear = true;
+    detached.content.detached_from = Some(1);
     m.upsert(detached);
     assert_eq!(roots(&m), [1, 5]);
     assert_eq!(m.root_of(8), Some(5));
