@@ -13,7 +13,7 @@
 
 use clerse_protocol::NodeId;
 use clerse_theme::motion;
-use clerse_theme::tokens::{HELD_OPACITY, HELD_SCALE, PULL_OPACITY};
+use clerse_theme::tokens::{HELD_GONE_SCALE, HELD_OPACITY, HELD_SCALE, PULL_OPACITY};
 
 use crate::canvas::landing::Target;
 use crate::canvas::motion::lerp;
@@ -62,6 +62,8 @@ enum End {
     Stands,
     /// A miniature goes into what it is of (its message, its tab), as wide as that.
     Back,
+    /// It is gone, into a symbol.
+    Gone,
 }
 
 /// Something in the hand, or on its way out of it.
@@ -208,6 +210,7 @@ impl Carry {
         let from = self.pose(now);
         self.head_for((place, rect), now);
         let end = match place {
+            Place::In(_, Target::Symbol(_)) => End::Gone,
             Place::In(_, Target::Row(_)) => End::Back,
             Place::Home if self.mini => End::Back,
             _ => End::Stands,
@@ -237,12 +240,14 @@ impl Carry {
             let to = match l.end {
                 End::Stands => 1.,
                 End::Back => goal.w / self.wide,
+                End::Gone => HELD_GONE_SCALE,
             };
             return Pose {
                 corner: mix_pt(l.from.corner, (goal.x, goal.y), e),
                 scale: mix(l.from.scale, to, e),
                 opacity: match l.end {
                     End::Stands => HELD_OPACITY,
+                    End::Gone => mix(l.from.opacity, 0., e),
                     End::Back if self.still => 0.,
                     End::Back => {
                         let k = ((now - l.t) as f32 / motion::HELD_LAND.ms as f32).min(1.);
@@ -432,6 +437,26 @@ mod tests {
             (end.corner, end.scale, end.opacity),
             ((900., 400.), 0.5, 0.)
         );
+    }
+
+    /// The recording `P3-card-onto-symbol`: it shrinks to a fifth into the symbol and is gone.
+    #[test]
+    fn let_go_over_a_symbol_it_goes_into_it() {
+        let mut c = carry(false);
+        let symbol = r(2000., 93., 24., 24.);
+        let into = Place::In(1, Target::Symbol(2));
+        c.over((2010., 100.), into, symbol, 1000.);
+        c.let_go(into, symbol, 1000.);
+        let start = c.pose(1000.);
+        assert_eq!((start.scale, start.opacity), (HELD_SCALE, HELD_OPACITY));
+        assert!(!c.goes_in(), "it does not stand there");
+        let half = c.pose(1130.);
+        assert!(half.scale < HELD_SCALE && half.scale > HELD_GONE_SCALE);
+        assert!(half.opacity < HELD_OPACITY && half.opacity > 0.);
+        let end = c.pose(1260.);
+        assert_eq!((end.corner, end.opacity), ((2000., 93.), 0.));
+        assert!((end.scale - HELD_GONE_SCALE).abs() < 1e-5);
+        assert!(c.landed(1260.));
     }
 
     /// A tab put down in its own row: its miniature goes into the tab, as wide as that.

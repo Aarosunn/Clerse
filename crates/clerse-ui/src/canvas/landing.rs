@@ -48,6 +48,8 @@ pub enum Target {
     Window(ViewsWindowId),
     /// A card: a Views window of its own.
     NewWindow,
+    /// A card: into this minimised window, which stays minimised.
+    Symbol(ViewsWindowId),
     /// A tab: this place in its own row, counted without itself.
     Row(usize),
 }
@@ -132,14 +134,17 @@ pub fn preview(
     }
     let had = d.layout.tree.is_some();
     let s = settle_from(s, had, &d.home, &open);
-    if unchanged(&d.layout, &s) {
+    // A loose card comes back even when its window still lists it as it was.
+    let joins = matches!(held, Held::Card(v) if !d.open.views.contains(&v));
+    if !joins && unchanged(&d.layout, &s) {
         return None;
     }
     let now = solve(&s, &open);
-    let rect = match held {
-        Held::Tile(t) => now.tile(t),
-        Held::Tab(w) => now.tile(SectionTile::Views(w)),
-        Held::Card(v) => now.card(v),
+    let rect = match (held, target) {
+        (_, Target::Symbol(id)) => symbol(d, id),
+        (Held::Tile(t), _) => now.tile(t),
+        (Held::Tab(w), _) => now.tile(SectionTile::Views(w)),
+        (Held::Card(v), _) => now.card(v),
     };
     Some((s, rect))
 }
@@ -254,7 +259,25 @@ fn tab_target(
     drop_side(now.all(), at, false).map(beside)
 }
 
+/// The symbols of section `d`'s minimised windows, over its top edge.
+fn symbol_rects(d: &Drawn) -> impl Iterator<Item = (ViewsWindowId, Rect)> {
+    let (all, frame) = (windows::minimised(&d.layout, &d.open), d.frame());
+    let n = all.len();
+    (all.into_iter().enumerate()).map(move |(i, (id, _))| (id, windows::symbol_rect(frame, i, n)))
+}
+
+fn symbol(d: &Drawn, id: ViewsWindowId) -> Option<Rect> {
+    symbol_rects(d).find(|(w, _)| *w == id).map(|(_, r)| r)
+}
+
 fn card_target(d: &Drawn, now: &Solved, v: ViewId, at: (f32, f32)) -> Option<Target> {
+    // A symbol first: it stands over the section's edge. A loose card may also go into the window
+    // it was in.
+    let tiled = d.open.views.contains(&v);
+    let own = |id| tiled && windows::find(&d.layout, id).is_some_and(|w| w.cards.contains(&v));
+    if let Some((id, _)) = symbol_rects(d).find(|(id, r)| r.contains(at) && !own(*id)) {
+        return Some(Target::Symbol(id));
+    }
     let over = now
         .cards
         .iter()
@@ -354,7 +377,7 @@ fn stack_on(
 /// Card `v` to `target` (`cardPlace`).
 fn place_card(s: &mut SectionLayout, open: &Open, v: ViewId, target: Target) -> Option<()> {
     let id = match target {
-        Target::CardBeside(id, ..) | Target::Window(id) => id,
+        Target::CardBeside(id, ..) | Target::Window(id) | Target::Symbol(id) => id,
         Target::NewWindow => windows::make(s),
         Target::Beside(..) | Target::Stack(_) | Target::Row(_) => return None,
     };

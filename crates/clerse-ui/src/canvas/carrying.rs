@@ -549,8 +549,21 @@ impl Workbench {
         });
         match place {
             Some((to, rect)) => {
-                c.left = standing(&self.scene, c.chat, c.real()).map_or(rect, |(r, _)| r);
+                let lifted = standing(&self.scene, c.chat, c.real()).map_or(rect, |(r, _)| r);
+                c.left = lifted;
                 if put_down(l, &self.scene, c, to, rect, &mut self.arriving) {
+                    if let (Held::Card(v), Place::In(_, Target::Symbol(_))) = (c.held, to)
+                        && c.small.is_none()
+                    {
+                        // It leaves the canvas with this: what goes into the symbol is its window
+                        // as it was.
+                        c.small = (self.windows.get(&viewer::view_win(v))).map(|w| Small {
+                            draw: Mini::Window(w.clone()),
+                            size: (lifted.w, lifted.h),
+                            from: lifted,
+                            grab: (c.on.as_ref()).map_or((0., 0.), Carry::grab),
+                        });
+                    }
                     if let Some(on) = &mut c.on {
                         on.over(p, to, rect, now);
                         on.let_go(to, rect, now);
@@ -902,7 +915,7 @@ fn put_down(
         return false;
     };
     let (tile, tab) = match c.held {
-        Held::Card(v) => return tile_card(l, v, &d, layout),
+        Held::Card(v) => return tile_card(l, v, &d, layout, target),
         Held::Tile(t) => (t, false),
         Held::Tab(w) => (SectionTile::Views(w), true),
     };
@@ -977,26 +990,40 @@ fn pull_out(l: &mut Live, what: &Pull) -> Option<Comes> {
 
 /// Card `view` lands in a Views window of section `d`, which is `layout` then. False: nothing
 /// changed.
-fn tile_card(l: &mut Live, view: ViewId, d: &Drawn, layout: SectionLayout) -> bool {
+fn tile_card(l: &mut Live, view: ViewId, d: &Drawn, layout: SectionLayout, target: Target) -> bool {
     let Some(v) = l.model.views.iter().find(|v| v.id == view) else {
         return false;
     };
     let (name, chat) = (v.item.title.clone(), d.layout.root);
-    let (moved, said) = match place::step(&l.model, view, None, chat) {
+    let into = match target {
+        Target::Symbol(id) => views_window::find(&d.layout, id).map(views_window::name),
+        _ => None,
+    };
+    let step = place::step(&l.model, view, None, chat);
+    let (label, said) = match (into, &step) {
+        (Some(w), _) => (
+            format!("put View {name} into {w}"),
+            format!("View {name} is in {w}, which stays minimised (u undoes)"),
+        ),
+        (None, Some(_)) => (
+            format!("tile View {name}"),
+            format!("View {name} tiled (u undoes)"),
+        ),
+        (None, None) => (
+            format!("move View {name}"),
+            format!("View {name} moved (u undoes)"),
+        ),
+    };
+    let moved = match step {
         // It was loose: the section's change and the View's own are one step.
         Some((undo, redo)) => {
             let (drawn, new) = moves(&l.sections, &d.layout, layout, mover(d));
-            let label = format!("tile View {name}");
             let calls = l.model.arrange_with(&drawn, &new, &label, undo, redo);
             let moved = !calls.is_empty();
             l.send_all(calls);
-            (moved, format!("View {name} tiled (u undoes)"))
+            moved
         }
-        None => {
-            let label = format!("move View {name}");
-            let moved = arrange_live(l, &d.layout, layout, mover(d), &label);
-            (moved, format!("View {name} moved (u undoes)"))
-        }
+        None => arrange_live(l, &d.layout, layout, mover(d), &label),
     };
     if moved {
         l.ui.card_max.take_if(|v| *v == view);

@@ -250,3 +250,41 @@ fn a_tab_takes_its_place_in_the_row_by_the_middles_of_the_others() {
         None
     );
 }
+
+/// A symbol takes a card before anything else under the pointer, and its window stays minimised.
+/// Its own window's takes it only when it is loose.
+#[test]
+fn a_symbol_takes_a_card() {
+    let mut s = two_windows().layout;
+    s.windows[1].cards.push(9);
+    windows::minimise(&mut s, 2, true);
+    let d = drawn(&s, &open(&[], &[7, 8, 9]));
+    let now = solve(&d.layout, &d.open);
+    let symbol = windows::symbol_rect(d.frame(), 0, 1);
+    let at = (symbol.x + 12., symbol.y + 12.);
+    let over = |d: &Drawn, v| target(d, &now, Held::Card(v), &[], at);
+    assert_eq!(over(&d, 7), Some(Target::Symbol(2)));
+    assert_eq!(over(&d, 8), None, "its own window");
+    let mut loose = d.clone();
+    loose.open.views.retain(|v| *v != 8);
+    assert_eq!(over(&loose, 8), Some(Target::Symbol(2)));
+    let back = preview(&loose, Held::Card(8), Target::Symbol(2), &[]);
+    assert_eq!(back.unwrap().1, Some(symbol), "the window still listed it");
+    // In front of a window that reaches under it.
+    let mut under = now.clone();
+    under.tiles[0].1.y -= 100.;
+    under.tiles[0].1.h += 100.;
+    assert_eq!(
+        target(&d, &under, Held::Card(7), &[], at),
+        Some(Target::Symbol(2))
+    );
+
+    let (s, mark) = preview(&d, Held::Card(7), Target::Symbol(2), &[]).unwrap();
+    assert_eq!(mark, Some(symbol));
+    let after = drawn(&s, &d.open);
+    assert_eq!(windows::minimised(&after.layout, &after.open), [(2, 3)]);
+    assert!(
+        solve(&after.layout, &after.open).tiles.is_empty(),
+        "the window it left empty is gone"
+    );
+}

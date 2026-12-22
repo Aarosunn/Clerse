@@ -525,3 +525,55 @@ fn a_tab_dragged_along_its_row_takes_another_place(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape u");
     assert_eq!(order(&layout(&wb, cx)), (vec![1, 2], 2));
 }
+
+/// `cardPlace`: a card dropped on a minimised window's symbol shrinks into it. The window stays
+/// minimised with one card more, and `u` brings the card back.
+#[gpui::test]
+fn a_card_dropped_on_a_symbol_goes_into_its_window(cx: &mut TestAppContext) {
+    use super::sections::{screen, settle};
+    let (wb, cx) = open_stacked(cx);
+    click_on(cx, "views-tab-1");
+    click_on(cx, "views-win-min");
+    let (views, symbols, _) = shown(&wb, cx);
+    assert_eq!((views.len(), views[0].id), (1, 2));
+    assert_eq!((symbols[0].id, symbols[0].cards), (1, 1));
+    // All of the section on screen, its symbols too.
+    let f = wb.update(cx, |t, _| {
+        let f = t.scene.sections[0].rect;
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera.zoom = 0.4;
+        t.camera.pan = point(100. - f.x * 0.4, 150. - f.y * 0.4);
+        f
+    });
+    draw(cx);
+    sent(&wb, cx);
+    let r = crate::canvas::views_window::symbol_rect(f, 0, 1);
+    let to = screen(&wb, cx, (r.x + r.w / 2., r.y + r.h / 2.));
+    let grab = super::windows::head_of(cx, view_win(2)).center();
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
+    settle(&wb, cx);
+    wb.update(cx, |t, _| t.play_held());
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    cx.run_until_parked();
+    assert!(!has_card(&wb, cx, 2), "it left the canvas");
+    assert!(cx.debug_bounds("in-hand").is_some(), "and is on its way");
+    settle(&wb, cx);
+    assert!(wb.read_with(cx, |t, _| t.carrying.is_none()));
+    let (label, status) = said(&wb, cx);
+    assert_eq!(label.unwrap(), "put View ls into Views");
+    assert_eq!(
+        status,
+        "View ls is in Views, which stays minimised (u undoes)"
+    );
+    let (views, symbols, _) = shown(&wb, cx);
+    assert!(views.is_empty(), "its own window went with its last card");
+    assert_eq!((symbols[0].id, symbols[0].cards), (1, 2));
+    cx.simulate_keystrokes("escape u");
+    let (views, symbols, _) = shown(&wb, cx);
+    assert_eq!((views[0].id, symbols[0].cards), (2, 1));
+    assert!(has_card(&wb, cx, 2));
+}
