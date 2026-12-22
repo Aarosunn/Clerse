@@ -1,0 +1,129 @@
+//! The `attachments` table.
+
+use super::{DbResult, Store, enum_str, now_ms, to_json};
+use clerse_protocol::{
+    Attachment, AttachmentId, AttachmentInput, AttachmentRef, ProjectId, ViewId,
+};
+use rusqlite::{OptionalExtension, params};
+use serde_json::Value;
+use std::collections::HashMap;
+
+impl Store {
+    // ---------- attachments ----------
+
+    /// Stores `a` as received; `size` is its decoded size (checked by the caller).
+    pub fn insert_attachment(
+        &self,
+        project_id: ProjectId,
+        a: &AttachmentInput,
+        size: u64,
+        view_id: Option<ViewId>,
+    ) -> DbResult<AttachmentRef> {
+        let db = self.db();
+        db.execute(
+            "INSERT INTO attachments (project_id, kind, name, media_type, size, data, created_at, view_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                project_id,
+                enum_str(&a.kind),
+                a.name,
+                a.media_type,
+                size as i64,
+                a.data,
+                now_ms(),
+                view_id
+            ],
+        )?;
+        Ok(AttachmentRef {
+            id: db.last_insert_rowid(),
+            kind: a.kind,
+            name: a.name.clone(),
+            media_type: a.media_type.clone(),
+            size,
+            view_id,
+        })
+    }
+
+    /// The attachments among `ids` that a linked View added, in id order, with that View's id.
+    pub fn view_attachments(
+        &self,
+        ids: &[AttachmentId],
+    ) -> DbResult<Vec<(ViewId, AttachmentInput)>> {
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT view_id, kind, name, media_type, data FROM attachments
+             WHERE view_id IS NOT NULL AND id IN (SELECT value FROM json_each(?1)) ORDER BY id",
+        )?;
+        stmt.query_map([to_json(&ids)], |r| {
+            let kind: String = r.get(1)?;
+            let kind = serde_json::from_value(Value::String(kind)).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    1,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?;
+            Ok((
+                r.get(0)?,
+                AttachmentInput {
+                    kind,
+                    name: r.get(2)?,
+                    media_type: r.get(3)?,
+                    data: r.get(4)?,
+                },
+            ))
+        })?
+        .collect()
+    }
+
+    /// The first `chars` characters of the text attachments among `ids`, without pictures.
+    pub fn attachment_texts(
+        &self,
+        ids: &[AttachmentId],
+        chars: usize,
+    ) -> DbResult<HashMap<AttachmentId, String>> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT id, substr(data, 1, ?2) FROM attachments
+             WHERE kind != 'image'
+               AND id IN (SELECT value FROM json_each(?1))",
+        )?;
+        stmt.query_map(params![to_json(&ids), chars as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect()
+    }
+
+    pub fn get_attachment(&self, id: AttachmentId) -> DbResult<Option<Attachment>> {
+        self.db()
+            .query_row(
+                "SELECT id, kind, name, media_type, size, data, view_id FROM attachments WHERE id = ?1",
+                [id],
+                |r| {
+                    let kind: String = r.get(1)?;
+                    let kind = serde_json::from_value(Value::String(kind)).map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            1,
+                            rusqlite::types::Type::Text,
+                            Box::new(e),
+                        )
+                    })?;
+                    Ok(Attachment {
+                        attachment: AttachmentRef {
+                            id: r.get(0)?,
+                            kind,
+                            name: r.get(2)?,
+                            media_type: r.get(3)?,
+                            size: r.get::<_, i64>(4)? as u64,
+                            view_id: r.get(6)?,
+                        },
+                        data: r.get(5)?,
+                    })
+                },
+            )
+            .optional()
+    }
+}

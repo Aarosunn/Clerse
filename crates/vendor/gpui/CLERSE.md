@@ -137,7 +137,8 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `Cargo.toml`: `image` is built with the six picture formats `ImageFormat` names, not with its default list (AVIF,
   EXR and more; 35 crates fewer). `crates/clerse-ui/tests/picture_formats.rs` loads one of each.
 - `src/draw_counters.rs` (new), `Window::draw_counters`: how many views were rendered or reused,
-  elements laid out, lines shaped and primitives painted since the window opened.
+  elements laid out, lines shaped and primitives painted since the window opened; in builds for tests also
+  the batches they are drawn in.
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text) and
   `next_frame` (a sixtieth of a second passes) and `frame_now` (none does), `simulate_scale` (the desktop's scale).
 - `src/motion_clock.rs` (new), `motion_now`: the time animations run on (`src/elements/animation.rs` and all of

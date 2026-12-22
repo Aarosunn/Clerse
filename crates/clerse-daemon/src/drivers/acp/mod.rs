@@ -50,8 +50,8 @@
 //!   count from the start of the text it sends, so for a part they are too low;
 //! - whether a command in Auto can reach the daemon's socket;
 //! - whether agy's own subagents ask under a session id of theirs: nobody would see that ask;
-//! - which files of a folder it takes hooks and servers from, and whether those start with
-//!   `session/new` (`features/folder/pages.rs::own_shelf` has what we look for);
+//! - whether it runs a folder's hooks and starts its servers when nobody marked the folder as trusted, and
+//!   whether with `session/new` already (`features/folder/pages.rs::own_shelf` has the files, from its guide);
 //! - whether both replies of a steered turn count the same tokens (we take the larger count).
 
 use crate::App;
