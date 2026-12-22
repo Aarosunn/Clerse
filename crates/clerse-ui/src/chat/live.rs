@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use clerse_protocol::{Call, Event, NodeId, Outcome, ServerMsg};
+use clerse_protocol::{Call, Event, NodeId, NodeStatus, Outcome, ServerMsg};
 use gpui::Keystroke;
 use serde_json::Value;
 
@@ -159,18 +159,32 @@ impl Live {
             self.looks = Default::default(); // asked again once there is a daemon
             return;
         }
-        let context = self.ui.context_open.and_then(|line| self.last_reply(line));
+        let line = self.ui.context_open;
+        let context = line.and_then(|line| self.last_reply(line, |s| s != NodeStatus::Streaming));
         let usage = self.model.shows_usage();
-        let calls = self.looks.due(usage, context, front, self.now_ms());
+        let mut calls = self.looks.due(usage, context, front, self.now_ms());
+        // A reply that failed may have no numbers: those of the last whole one are shown then.
+        let asks = (calls.iter()).any(|c| matches!(c, Call::ContextRefresh { .. }));
+        let whole = line.filter(|_| asks);
+        let whole = whole.and_then(|line| self.last_reply(line, |s| s == NodeStatus::Done));
+        if let Some(node_id) = whole.filter(|n| Some(*n) != context)
+            && !self.model.context.contains_key(&node_id)
+        {
+            calls.push(Call::ContextUsage { node_id });
+        }
         self.send_all(calls);
     }
 
-    /// The newest reply in the window of `line` that is over.
-    fn last_reply(&self, line: crate::canvas::scene::WinId) -> Option<NodeId> {
-        use clerse_protocol::{NodeStatus, Role};
+    /// The newest reply in the window of `line` whose status `is` the one meant.
+    fn last_reply(
+        &self,
+        line: crate::canvas::scene::WinId,
+        is: impl Fn(NodeStatus) -> bool,
+    ) -> Option<NodeId> {
+        use clerse_protocol::Role;
         let win = self.win_of_line(line);
         (self.model.nodes.iter())
-            .filter(|n| n.role == Role::Assistant && n.status != NodeStatus::Streaming)
+            .filter(|n| n.role == Role::Assistant && is(n.status))
             .filter(|n| self.win_of_node.get(&n.id) == Some(&win) && !self.hidden.contains(&n.id))
             .map(|n| n.id)
             .max()

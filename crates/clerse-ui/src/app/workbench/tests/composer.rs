@@ -1526,7 +1526,7 @@ fn an_open_context_panel_keeps_its_numbers_new(cx: &mut TestAppContext) {
     let refresh = Call::ContextRefresh { node_id: reply };
     cx.simulate_keystrokes("ctrl-g");
     draw(cx);
-    assert_eq!(asked(cx), [refresh.clone()], "as it opens");
+    assert_eq!(asked(cx), std::slice::from_ref(&refresh), "as it opens");
     assert!(cx.debug_bounds("ctx-panel").is_some());
     assert!(cx.debug_bounds("ctx-age").is_none(), "no numbers yet");
     let answer = clerse_protocol::ContextUsage {
@@ -1563,7 +1563,11 @@ fn an_open_context_panel_keeps_its_numbers_new(cx: &mut TestAppContext) {
     minutes(cx, 4);
     assert_eq!(asked(cx), []);
     minutes(cx, 1);
-    assert_eq!(asked(cx), [refresh.clone()], "five minutes later");
+    assert_eq!(
+        asked(cx),
+        std::slice::from_ref(&refresh),
+        "five minutes later"
+    );
     cx.deactivate_window();
     minutes(cx, 11);
     assert_eq!(asked(cx), [], "behind other windows");
@@ -1609,4 +1613,37 @@ fn the_end_of_a_reply_asks_for_its_accounts_limits(cx: &mut TestAppContext) {
         account_id: Some(account),
     };
     assert_eq!(asked, [&once], "after reply {reply}");
+}
+
+/// After a reply that failed, its own numbers are asked for, and those stored with the last whole one:
+/// they are shown when it has none.
+#[gpui::test]
+fn the_context_after_a_failed_reply_falls_back_to_the_last_whole_one(cx: &mut TestAppContext) {
+    use clerse_protocol::NodeStatus;
+    let (wb, cx) = open_live(cx);
+    let (whole, failed) = wb.update_in(cx, |t, w, cx| {
+        let mut ids = (0, 0);
+        t.with_live(w, cx, |l| {
+            l.model.connected = true;
+            let i = (l.model.nodes.iter())
+                .rposition(|n| n.role == Role::Assistant)
+                .unwrap();
+            let mut failed = l.model.nodes[i].clone();
+            ids = (failed.id, failed.id + 1_000);
+            (failed.id, failed.parent_id) = (ids.1, Some(ids.0));
+            failed.status = NodeStatus::Error;
+            l.on_incoming(Incoming::msg(ServerMsg::event(Event::NodeCreated {
+                node: failed,
+            })));
+        });
+        ids
+    });
+    draw(cx);
+    sent_all(&wb, cx);
+    cx.simulate_keystrokes("ctrl-g");
+    draw(cx);
+    let mut calls = sent_all(&wb, cx);
+    calls.retain(|c| matches!(c, Call::ContextRefresh { .. } | Call::ContextUsage { .. }));
+    let own = Call::ContextRefresh { node_id: failed };
+    assert_eq!(calls, [own, Call::ContextUsage { node_id: whole }]);
 }
