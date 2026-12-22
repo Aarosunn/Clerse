@@ -390,7 +390,7 @@ impl ThreadWindow {
         }
         let card = self.first_card();
         let show = self.scroll_to.take();
-        let at = list.heights.offset(
+        let mut at = list.heights.offset(
             frame,
             match (card, show) {
                 (Some(i), _) => Goal::Start(i),
@@ -399,6 +399,14 @@ impl ThreadWindow {
                 (_, None) => Goal::Stay(from.y.into()),
             },
         );
+        // The last message in view is the end: what is left below it is the mark.
+        let tail = list.heights.offset(frame, Goal::Tail);
+        let to_tail = card.is_none() && show.is_some() && at <= tail + frame.pad_bottom;
+        if to_tail {
+            at = tail;
+            self.at_tail.set(true);
+            self.scroll.scroll_to_bottom();
+        }
         let block_gap = size * MD_BLOCK_GAP * k;
         if self.zoom_rests {
             list.rest(basis, frame, at, items, block_gap);
@@ -436,7 +444,7 @@ impl ThreadWindow {
                             .mt(u(-pads.top))
                             .mb(u(pads.top - pads.gap));
                         rows.push(mark.into_any_element());
-                    } else if show == Some(i) {
+                    } else if show == Some(i) && !to_tail {
                         self.scroll.scroll_to_item(rows.len());
                     }
                     list.built.push((rows.len(), self.rows.ids()[i]));

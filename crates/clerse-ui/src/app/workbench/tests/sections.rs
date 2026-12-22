@@ -7,7 +7,7 @@ use crate::derive::{EMPTY_WIN, NO_CHAT};
 use clerse_protocol::{CanvasLayout, SectionLayout};
 
 /// Live, small chats, the saved canvas loaded (empty), the camera at 40% so all shows.
-fn open_small(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+pub(super) fn open_small(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     wb.update(cx, |t, _| {
@@ -366,7 +366,7 @@ fn a_section_name_is_edited_inside_its_tab(cx: &mut TestAppContext) {
 
 /// `open_small` with branches `ids` (each a second answer to the chat's first message), and the
 /// camera back at 40% after they refit it, the heads clear of the crumb above them.
-fn with_branches(
+pub(super) fn with_branches(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
     ids: &[clerse_protocol::NodeId],
@@ -889,6 +889,54 @@ fn the_only_chat_closed_and_reopened_stores_no_place_and_is_shown(cx: &mut TestA
             && (got.zoom - zoom).abs() < 1e-4,
         "the reopened chat's section is fitted: {got:?} vs {want:?}"
     );
+}
+
+/// UX page `closeChat`, `reopenChat`: the camera goes to the chat the selection went to, and to
+/// the one `u` brings back; closing a chat that is not selected leaves it where it is.
+#[gpui::test]
+fn the_camera_goes_to_the_chat_a_close_or_its_undo_selects(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    let tell = |cx: &mut VisualTestContext, off: bool| {
+        let mut root = node(3, None, Role::User);
+        root.content.off_canvas = off;
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.apply(Event::NodeUpdated { node: root });
+            l.dirty = true;
+        });
+        draw(cx);
+    };
+    // Somewhere else, under the zoom a close keeps.
+    let away = |cx: &mut VisualTestContext| {
+        wb.update(cx, |t, _| {
+            t.glide = None;
+            t.camera.zoom = 0.5;
+            t.camera.pan = point(-3000., -3000.);
+        })
+    };
+    tell(cx, false);
+    wb.update_in(cx, |t, w, cx| {
+        t.live_mut().unwrap().model.select(Some(3));
+        t.close_window(3, w, cx);
+    });
+    away(cx);
+    tell(cx, true);
+    fits_section(&wb, cx, 1);
+    away(cx);
+    cx.simulate_keystrokes("u");
+    tell(cx, false);
+    wb.read_with(cx, |t, _| assert_eq!(t.scene.selected, Some(3)));
+    fits_section(&wb, cx, 3);
+
+    wb.update_in(cx, |t, w, cx| {
+        t.live_mut().unwrap().model.select(Some(2));
+        t.close_window(3, w, cx);
+    });
+    draw(cx);
+    away(cx);
+    tell(cx, true);
+    let zoom = wb.read_with(cx, |t, _| t.target_camera().zoom);
+    assert_eq!(zoom, 0.5, "chat 3 was not the selected one");
 }
 
 /// A live, empty workspace with its saved canvas loaded: only the "New chat" window.

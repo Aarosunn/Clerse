@@ -177,6 +177,9 @@ pub struct Workbench {
     /// The cursor's mark shows while the last move was j / k (ux.html `.msel`): a click on a
     /// message or a turn the selection followed moves the cursor without one.
     pub(crate) cursor_shown: bool,
+    /// The selection that comes next was made by a click on a window: what was clicked is in view
+    /// already, so its text stays where it is.
+    pub(crate) clicked: bool,
     pub(crate) drag: Option<Point<Pixels>>,
     /// A free window grabbed by its tab: its id and the last pointer position.
     pub(crate) win_drag: Option<(WinId, Point<Pixels>)>,
@@ -526,6 +529,7 @@ impl Workbench {
             hidden: HashSet::new(),
             cursor: None,
             cursor_shown: false,
+            clicked: false,
             drag: None,
             win_drag: None,
             win_hold: None,
@@ -636,8 +640,6 @@ impl Workbench {
 pub(crate) enum Toggle {
     Minimap,
     Focus,
-    /// The given window, else the selected one.
-    Park(Option<WinId>),
 }
 
 use crate::canvas::scene::Win;
@@ -843,7 +845,7 @@ impl Render for Workbench {
             .on_action(cx.listener(|t, _: &ZoomReset, w, cx| t.zoom_step(0., w, cx)))
             .on_action(cx.listener(|t, _: &ToggleMinimap, _, cx| t.toggle(Toggle::Minimap, cx)))
             .on_action(cx.listener(|t, _: &ToggleFocus, _, cx| t.toggle(Toggle::Focus, cx)))
-            .on_action(cx.listener(|t, _: &Park, _, cx| t.toggle(Toggle::Park(None), cx)))
+            .on_action(cx.listener(|t, _: &Park, w, cx| t.fold(None, w, cx)))
             .on_action(cx.listener(|t, _: &OpenModelPicker, w, cx| t.open_menu(Menu::Model, w, cx)))
             .on_action(cx.listener(|t, _: &OpenAttachMenu, w, cx| t.open_menu(Menu::Attach, w, cx)))
             .on_action(

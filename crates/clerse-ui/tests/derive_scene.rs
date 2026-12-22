@@ -1209,19 +1209,29 @@ fn a_held_section_moves_its_tiles_by_one_delta() {
     );
 }
 
+/// UX page `.cwin.min`: the head and a 32 px strip, in its place; its branch and everything the
+/// chat holds stay.
 #[test]
-fn parked_threads_fold_and_drop_their_lines() {
+fn a_folded_chat_is_shorter_and_nothing_else_changes() {
     let mut nodes = chain();
-    nodes.extend([u(5, Some(2)), a(6, 5)]);
+    nodes.extend([b(5, Some(2)), a(6, 5)]);
+    let m = model(nodes);
+    let open = run(&m, &UiState::default());
     let ui = UiState {
-        parked: [5].into(),
+        folded_chats: [1].into(),
         ..Default::default()
     };
-    let d = run(&model(nodes), &ui);
-    let w = win(&d, 5);
-    assert!(w.folded && w.body == Body::Empty);
-    assert!(d.scene.links.is_empty());
-    assert!(!d.node_of_item.keys().any(|k| k.0 == 5));
+    let mut d = run(&m, &ui);
+    assert_eq!((win(&d, 1).folded, win(&d, 1).rect.h), (true, 58.));
+    let chat = |d: &mut Derived| {
+        let w = d.scene.windows.iter_mut().find(|w| w.id == 1).unwrap();
+        (w.folded, w.rect.h) = (false, 0.);
+    };
+    let mut open = open;
+    chat(&mut d);
+    chat(&mut open);
+    assert_eq!(d.scene, open.scene);
+    assert_eq!(d.node_of_item, open.node_of_item);
 }
 
 #[test]
@@ -2358,6 +2368,8 @@ fn a_chats_agents_take_no_room_until_their_window_opens() {
             description: "scan".into(),
             agent_type: None,
             model: None,
+            account_id: None,
+            effort: None,
             status: AgentStatus::Running,
             stuck: None,
             tool_call_count: 0,

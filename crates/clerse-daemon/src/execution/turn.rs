@@ -13,7 +13,8 @@ use crate::execution::reply;
 use crate::features::agents::TurnAgents;
 use crate::features::plan::{self, PlanNote};
 use crate::features::shells::Running;
-use crate::features::{commands, context, usage};
+use crate::features::spawned::{self, Calls, Spawned};
+use crate::features::{agent_tools, commands, context, usage};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
@@ -132,6 +133,10 @@ pub(super) struct Turn {
     pub(super) agents: TurnAgents,
     /// What runs in the background of its session.
     pub(super) running: Running,
+    /// What the reply calls of the agent tools, while it runs and its CLI has them.
+    pub(super) calls: Option<Arc<Calls>>,
+    /// The turn is an agent's that a chat started: its record.
+    pub(super) spawned: Option<Spawned>,
 }
 
 /// What the turn does after an event.
@@ -242,6 +247,10 @@ impl Turn {
             Ok(s) => s,
             Err(gone) => return self.fail(gone.reason, gone.message),
         };
+        self.calls = session.agent_calls().cloned();
+        if let Some(calls) = &self.calls {
+            calls.begin(self.node.id, &self.setup);
+        }
         eprintln!(
             "clerse-daemon: turn for node {} {} (pid {:?})",
             self.node.id,
@@ -349,6 +358,7 @@ impl Turn {
             let gone = session.ended().await;
             self.fail(gone.reason, gone.message);
         } else if left == Left::Free
+            && self.spawned.is_none()
             && (self.node.status == NodeStatus::Done
                 || (stopped && (has_begun(&self.node) || self.running.busy().is())))
         {
@@ -370,8 +380,8 @@ impl Turn {
                 self.app.live.expire(id);
             }
         } else {
-            // An error result, a resume miss, a late Stop: its process dies, and with it all that
-            // went on in it.
+            // An error result, a resume miss, a late Stop, or an agent, which gets no second message:
+            // its process dies, and with it all that went on in it.
             let mut live = self.live(session);
             drop(live.session);
             live.agents.settle(&self.app, AgentStatus::Stopped);
@@ -394,7 +404,10 @@ impl Turn {
     fn handle(&mut self, ev: DriverEvent) -> Then {
         match ev {
             DriverEvent::Opened { session_id } => self.node.claude_session_id = Some(session_id),
-            DriverEvent::Model(m) => self.node.content.model = Some(m),
+            DriverEvent::Model(m) => {
+                self.node.content.model = Some(m);
+                self.follow();
+            }
             DriverEvent::TextStart => reply::start_text(&self.app, &mut self.node),
             DriverEvent::Text(t) => reply::push_text(&self.app, &mut self.node, t),
             DriverEvent::Thinking(t) => reply::push_thinking(&self.app, &mut self.node, t),
@@ -418,12 +431,18 @@ impl Turn {
                 };
                 (self.agents).on_event(&self.app, line, &self.setup.cwd, asked);
             }
+            // Nobody types a command in an agent's chat.
+            DriverEvent::Commands(_) if self.spawned.is_some() => {}
             DriverEvent::Commands(line) => {
                 commands::record(&self.app, self.project_id, self.chat_root, &line);
             }
-            DriverEvent::Plan(steps) => {
-                plan::replace(&self.app, self.project_id, self.node.id, steps);
-            }
+            DriverEvent::Plan(steps) => match &mut self.spawned {
+                Some(agent) => {
+                    agent.set_steps(plan::tasks(steps));
+                    self.follow();
+                }
+                None => plan::replace(&self.app, self.project_id, self.node.id, steps),
+            },
             DriverEvent::Limits(windows) => {
                 usage::record(&self.app, self.setup.cli.account, windows);
             }
@@ -459,12 +478,34 @@ impl Turn {
 
     fn tool_start(&mut self, tool: ToolStart) {
         let permission = self.early_permission(&tool.id);
+        let ours = tool.name == agent_tools::SPAWN_ROW;
         let agent = (tool.kind == ToolKind::Agent).then(|| (tool.id.clone(), tool.input.clone()));
         reply::start_tool(&self.app, &mut self.node, tool, permission);
-        if let Some((call, input)) = agent {
-            let agent = self.agents.on_spawn(&call, &input, now_ms());
-            self.agents.publish(&self.app, agent);
+        match (agent, &self.calls) {
+            // The daemon runs that one, once the call itself is there: `features/spawned.rs`.
+            (Some((call, input)), Some(calls)) if ours => calls.made(&call, &input),
+            (Some((call, input)), _) if !ours => {
+                let agent = self.agents.on_spawn(&call, &input, now_ms());
+                self.agents.publish(&self.app, agent);
+            }
+            _ => {}
         }
+        self.follow();
+    }
+
+    /// An agent's record goes with its reply.
+    fn follow(&mut self) {
+        if let Some(agent) = &mut self.spawned {
+            agent.follow(&self.app, &self.node, &self.setup.cwd);
+        }
+    }
+
+    /// The reply is over: it starts no more agents, and those it started end with it.
+    fn stop_agents(&mut self) {
+        if let Some(calls) = self.calls.take() {
+            calls.over();
+        }
+        self.app.stop_agents(self.node.id);
     }
 
     /// The request (and its answer) that came before the call `tool_id`.
@@ -487,9 +528,12 @@ impl Turn {
         let task_tool = (self.node.content.tools.iter())
             .find(|t| t.id == call && t.name.starts_with("Task"))
             .cloned();
-        if let Some(t) = task_tool {
-            plan::on_result(&self.app, self.project_id, self.node.id, &t);
+        match (task_tool, &mut self.spawned) {
+            (Some(t), Some(agent)) => agent.on_task_tool(&t),
+            (Some(t), None) => plan::on_result(&self.app, self.project_id, self.node.id, &t),
+            (None, _) => {}
         }
+        self.follow();
     }
 
     /// The call `ask` was about does not say "allowed" any more.
@@ -503,7 +547,16 @@ impl Turn {
         }
     }
 
-    fn ask(&mut self, a: Ask) {
+    fn ask(&mut self, mut a: Ask) {
+        let spawned = self.spawned.as_ref();
+        if spawned.is_some_and(|agent| agent.other_cli) {
+            // Its chat runs on another CLI: what the user allowed this one is not for that chat to use.
+            a.without_rules();
+        }
+        if agent_tools::ours(&a.tool) == Some(agent_tools::SPAWN) {
+            let says = spawned::start_says(&self.app, self.setup.cli.account, &a.input);
+            a.details.extend(says);
+        }
         // Mark the tool pending before the bridge can answer, so updates arrive in order.
         if let Some(tid) = &a.tool_id
             && !reply::ask_tool(&self.app, &mut self.node, tid)
@@ -511,8 +564,13 @@ impl Turn {
         {
             self.early.insert(tid.clone(), (now_ms(), None));
         }
-        let agent = (self.agents).asking(a.tool_id.as_deref(), a.agent.as_deref());
-        let ask = permissions::Ask::new(a, self.setup.cli.driver, self.mode, agent);
+        let agent = (self.agents)
+            .asking(a.tool_id.as_deref(), a.agent.as_deref())
+            .or_else(|| Some((spawned?.id(), false)));
+        let ask = permissions::Ask {
+            started_by: spawned.map(Spawned::started_by),
+            ..permissions::Ask::new(a, self.setup.cli.driver, self.mode, agent)
+        };
         self.asks.ask(self.project_id, self.node.id, ask);
     }
 
@@ -533,6 +591,7 @@ impl Turn {
             End::Interrupted => (EndReason::Cancelled, None, Some("cancelled".to_owned())),
             End::Completed => (EndReason::Completed, None, None),
         };
+        self.stop_agents();
         let is_error = error.is_some();
         let cost_usd = per_turn_cost(turn.cost_turn, turn.cost_session, self.cost_base)
             .map(|c| c + self.own_cost);
@@ -561,6 +620,7 @@ impl Turn {
         if !is_error && self.fail_unsaved() {
             return Then::Leave;
         }
+        self.follow();
         match reason {
             EndReason::Completed => self.agents.turn_over(&self.app, AgentStatus::Done),
             EndReason::Cancelled => self.agents.turn_over(&self.app, AgentStatus::Stopped),
@@ -573,9 +633,13 @@ impl Turn {
             {
                 eprintln!("clerse-daemon: could not save resume point for node {id}: {e}");
             }
-            crate::features::chat::on_turn_completed(&self.app, self.window_head);
+            if self.spawned.is_none() {
+                crate::features::chat::on_turn_completed(&self.app, self.window_head);
+            }
         }
-        if turn.context_follows {
+        // Nobody asks how full an agent's window is once it has answered.
+        let settles = turn.context_follows && self.spawned.is_none();
+        if settles {
             // Also before the slot is free: the next turn from this node waits for this process.
             self.settling = Some(pool::Pool::settling(&self.app, id));
             self.ctx_deadline =
@@ -602,7 +666,7 @@ impl Turn {
                 reason: Some(reason),
             }
         });
-        if turn.context_follows {
+        if settles {
             Then::Settle // The turn is saved: a missing answer costs only the snapshot.
         } else {
             Then::Leave
@@ -667,11 +731,13 @@ impl Turn {
             "clerse-daemon: turn for node {} failed: {msg}",
             self.node.id
         );
+        self.stop_agents();
         self.node.status = NodeStatus::Error;
         self.node.content.error = Some(msg.clone());
         self.node.content.end = Some(reason);
         self.stamp_finished();
         self.save();
+        self.follow();
         let agents = match reason {
             EndReason::Cancelled => AgentStatus::Stopped,
             _ => AgentStatus::Failed,
@@ -816,6 +882,7 @@ mod tests {
                     mode: Default::default(),
                 },
                 chat_key: String::new(),
+                agent_tools: false,
             },
             mode: Default::default(),
             reuse: None,
@@ -829,6 +896,8 @@ mod tests {
             resume_miss: false,
             early: HashMap::new(),
             agents: TurnAgents::new(proj.id, asst.id),
+            calls: None,
+            spawned: None,
             app: app.clone(),
             project_id: proj.id,
             chat_root: root.id,

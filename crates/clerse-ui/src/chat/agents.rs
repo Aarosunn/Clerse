@@ -109,6 +109,8 @@ mod tests {
             description: format!("task {id}"),
             agent_type: None,
             model: Some("claude-haiku".into()),
+            account_id: None,
+            effort: None,
             status,
             stuck: None,
             tool_call_count: 0,

@@ -1,14 +1,19 @@
 //! A conversation with `claude`: one process, whose lines are read as [`DriverEvent`]s.
 
-use super::command::{TASK_LIST_ENV, aside_command, command, describe_command, spawn_error};
+use super::command::{
+    TASK_LIST_ENV, aside_command, command, describe_command, give_agent_tools, spawn_error,
+};
 use super::lines;
 use super::process::Live;
 use super::talk::Talk;
 use crate::control::permissions::Verdict;
 use crate::drivers::event::{AskId, DriverEvent};
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop};
+use crate::features::agent_tools::Given;
+use crate::features::spawned::Calls;
 use clerse_protocol::EndReason;
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::watch;
@@ -27,10 +32,16 @@ pub(crate) struct ClaudeSession {
     yeses: VecDeque<(AskId, u64)>,
     /// Set once the process is reaped.
     gone: Option<Gone>,
+    /// Kept as long as the process: with it goes its key.
+    agent_tools: Option<Given>,
 }
 
 impl ClaudeSession {
-    pub(crate) fn open(setup: &Setup, origin: &Origin) -> Result<Self, Gone> {
+    pub(crate) fn open(
+        setup: &Setup,
+        origin: &Origin,
+        agent_tools: Option<Given>,
+    ) -> Result<Self, Gone> {
         let (resume, resume_at) = match origin {
             Origin::New => (None, None),
             Origin::Fork { session_id, at } => (Some(session_id.as_str()), at.as_deref()),
@@ -44,6 +55,9 @@ impl ClaudeSession {
         };
         if setup.purpose != Purpose::Describe {
             cmd.env(TASK_LIST_ENV, &setup.chat_key);
+        }
+        if let Some(given) = &agent_tools {
+            give_agent_tools(&mut cmd, given);
         }
         let live = Live::spawn(&mut cmd).map_err(|e| Gone {
             reason: EndReason::SpawnFailed,
@@ -60,6 +74,7 @@ impl ClaudeSession {
             killed: false,
             yeses: VecDeque::new(),
             gone: None,
+            agent_tools,
         })
     }
 
@@ -222,6 +237,10 @@ impl Session for ClaudeSession {
     fn pid(&self) -> Option<u32> {
         self.live.pid()
     }
+
+    fn agent_calls(&self) -> Option<&Arc<Calls>> {
+        self.agent_tools.as_ref()?.calls.as_ref()
+    }
 }
 
 #[cfg(test)]
@@ -251,8 +270,9 @@ mod tests {
             effort: None,
             purpose: Purpose::Aside,
             chat_key: String::new(),
+            agent_tools: false,
         };
-        let mut session = ClaudeSession::open(&setup, &Origin::New).unwrap();
+        let mut session = ClaudeSession::open(&setup, &Origin::New, None).unwrap();
         let prompt = Prompt {
             text: "hi".into(),
             attachments: vec![],

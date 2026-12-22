@@ -512,13 +512,13 @@ fn the_bottom_bar_is_focus_and_zoom(cx: &mut TestAppContext) {
 #[gpui::test]
 fn nothing_folds_while_a_window_is_expanded(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    let parked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
-        wb.read_with(cx, |t, _| t.live_ref().unwrap().ui.parked.len())
+    let folded = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().ui.folded_chats.len())
     };
     cx.simulate_keystrokes("z p");
-    assert_eq!(parked(&wb, cx), 0, "expanded: p does nothing");
+    assert_eq!(folded(&wb, cx), 0, "expanded: p does nothing");
     cx.simulate_keystrokes("z p");
-    assert_eq!(parked(&wb, cx), 1, "back on the canvas: p folds");
+    assert_eq!(folded(&wb, cx), 1, "back on the canvas: p folds");
 }
 
 #[gpui::test]

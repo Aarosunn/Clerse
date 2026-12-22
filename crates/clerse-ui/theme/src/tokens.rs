@@ -246,10 +246,15 @@ pub const PILL_STOPPED_TEXT: u32 = 0xD4CDC4;
 pub const WAITING: u32 = 0xC27A4E;
 pub const WAIT_PULSE_HI: u32 = 0xD45A46;
 pub const WAIT_PULSE_LO: u32 = 0x5E2C25;
-/// A folded window: its tab, then a base (the body's border strip, contents hidden), design px
-/// (owner's preview `FOLD_STRIP`). The window's rect is tab + base tall.
+/// The tab of a minimised pinned file.
 pub const FOLD_TAB: f32 = 32.0;
-pub const FOLD_BASE: f32 = 32.0;
+/// A folded chat is its head on a strip of its body this tall (UX page `FOLD_STRIP`), with its own
+/// corners and shadow (`.cwin.min .cwin-body`: `0 10px 10px 10px`, `0 6px 16px rgba(0, 0, 0, .4)`).
+pub const FOLD_STRIP: f32 = 32.0;
+pub const FOLD_RADIUS: f32 = 10.0;
+pub const FOLD_SHADOW_A: u32 = 0x00000066;
+pub const FOLD_SHADOW_Y: f32 = 6.;
+pub const FOLD_SHADOW_BLUR: f32 = 16.;
 /// A minimised View's width: its tab plus restore and close.
 pub const MIN_VIEW_W: f32 = 240.;
 
@@ -1202,11 +1207,14 @@ pub const TYPE_VIEW_CARD_OWNER: f32 = 11.;
 pub const SEND_QUIET: u32 = 0x3A3836;
 pub const SEND_QUIET_INK: u32 = 0xC9C7C2;
 /// A window lit after a jump to it (ux.html `.bflash`): a branch's fill, ring and body ring
-/// (brick 16 %, 30 %, 50 %), a View card's one patch (12 %).
+/// (brick 16 %, 30 %, 50 %); a View card's fill (30 %), its 2 px line and the 8 px ring (28 %) behind
+/// that (`bFlashM`).
 pub const FLASH_FILL: u32 = 0xB4473A29;
 pub const FLASH_RING: u32 = 0xB4473A4D;
 pub const FLASH_BODY_RING: u32 = 0xB4473A80;
-pub const FLASH_CARD: u32 = 0xB4473A1F;
+pub const FLASH_CARD: u32 = 0xB4473A4D;
+pub const FLASH_CARD_LINE: u32 = 0xD0604F;
+pub const FLASH_CARD_RING: u32 = 0xB4473A47;
 /// What the pointer carries (`winDrag`: `DSMALL`, `.held`): its size and opacity in the hand.
 pub const HELD_SCALE: f32 = 0.55;
 pub const HELD_OPACITY: f32 = 0.9;

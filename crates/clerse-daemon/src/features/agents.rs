@@ -13,7 +13,7 @@ use crate::drivers::event::{
     AgentLine, Said, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
     TaskNotificationLine, TaskProgressLine, TaskStartedLine, ToolEnd, ToolStart,
 };
-use crate::errors::{internal, not_found};
+use crate::errors::{bad_request, internal, not_found};
 use crate::execution::reply;
 use crate::execution::start::root_of;
 use clerse_protocol::{
@@ -26,7 +26,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-const MAX_RECENT_TOOLS: usize = 3;
+pub(crate) const MAX_RECENT_TOOLS: usize = 3;
 const MAX_LINE_CHARS: usize = 120;
 
 /// The agents a turn started, and those in the background that earlier turns of its session did.
@@ -347,17 +347,23 @@ fn short_line(s: &str) -> String {
     }
 }
 
-/// The first line of the last an agent said: of its words after its last tool call, or of those
-/// before that call when none came after it.
-fn last_words(reply: &NodeContent) -> Option<String> {
+/// The first line of the last an agent said.
+pub(crate) fn last_words(reply: &NodeContent) -> Option<String> {
+    let line = last_said(reply)?.lines().next()?;
+    Some(short_line(line))
+}
+
+/// The last an agent said: its words after its last tool call, or those before that call when none
+/// came after it.
+pub(crate) fn last_said(reply: &NodeContent) -> Option<&str> {
     let mut rest = reply.text.as_str();
     let cuts = (reply.tools.iter().rev()).filter_map(|t| t.text_offset);
     for at in cuts.map(|at| at as usize).chain([0]) {
         let Some((before, said)) = rest.split_at_checked(at) else {
             continue;
         };
-        if let Some(line) = said.lines().find(|l| !l.trim().is_empty()) {
-            return Some(short_line(line));
+        if !said.trim().is_empty() {
+            return Some(said.trim());
         }
         rest = before;
     }
@@ -424,6 +430,8 @@ impl TurnAgents {
                     description: String::new(),
                     agent_type: None,
                     model: None,
+                    account_id: None,
+                    effort: None,
                     status: AgentStatus::Running,
                     stuck: None,
                     tool_call_count: 0,
@@ -996,6 +1004,17 @@ pub(crate) fn settle(app: &App, node_id: NodeId, status: AgentStatus) {
             }
         }
         Err(e) => eprintln!("clerse-daemon: could not end the agents of node {node_id}: {e}"),
+    }
+}
+
+/// Err for a node of an agent's own chat: it has its one task from the chat that started it, and
+/// takes no order from a client, least of all a wider mode (ADR 0031). It can be stopped, and read.
+pub(crate) fn refuse_agents_chat(node: &Node) -> Result<(), RpcError> {
+    match node.content.agent_id {
+        Some(_) => Err(bad_request(
+            "this chat belongs to an agent: it cannot be changed",
+        )),
+        None => Ok(()),
     }
 }
 

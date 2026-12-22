@@ -846,16 +846,16 @@ async fn the_mode_of_an_agents_own_chat_cannot_be_set() {
     };
     let first = add(None, "user");
     let said = add(Some(first), "assistant");
-    let branch = c
-        .call(
-            "branch.create",
-            json!({"project_id": pid, "parent_id": said}),
-        )
-        .await["id"]
-        .as_i64()
-        .unwrap();
-    let from = json!({"project_id": pid, "message_id": first});
-    let beside = c.call("branch.create", from).await["id"].as_i64().unwrap();
+    // A database from before ADR 0031 can hold branches of it; nobody can make one now.
+    let branch = add(Some(said), "user");
+    let beside = add(None, "user");
+    for from in [
+        json!({"project_id": pid, "parent_id": said}),
+        json!({"project_id": pid, "message_id": first}),
+    ] {
+        let refused = c.try_call("branch.create", from).await;
+        assert_eq!(refused.unwrap_err().0, "bad_request");
+    }
     let listed: Vec<_> = c.nodes(pid).await.iter().map(|n| n.id).collect();
     assert_eq!(listed, [root, reply], "no chat of the project");
 

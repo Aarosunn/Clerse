@@ -132,7 +132,7 @@ pub enum WinEvent {
     Select(WinId),
     /// Mouse down on message `item`: the message cursor goes there (j / k).
     Message(WinId, usize),
-    /// The `–` control, or a click on a parked tab: park / unpark (p).
+    /// The `–` control, or the square it is on a folded chat: fold / unfold (p).
     Park(WinId),
     /// The maximise control of a branch or View, or a double click on the tab: focus stage (z).
     Focus(WinId),
@@ -316,8 +316,15 @@ pub struct ThreadWindow {
     pub staged: bool,
     /// Its opacity on the way into or out of the focus stage (`draw`).
     stage: clerse_theme::motion::Tween,
-    /// How it last came onto the canvas or unfolded: (folded, entry, when).
-    entered: Option<(bool, clerse_theme::motion::Entry, f64)>,
+    /// How it last came onto the canvas or, a pinned file, unfolded: (folded, entry, when).
+    pub(crate) entered: Option<(bool, clerse_theme::motion::Entry, f64)>,
+    /// When a View card's body last came in again (`light`).
+    swapped: Option<f64>,
+    /// How strongly a chat's content shows on the way into its fold and back (`draw`).
+    unfold: clerse_theme::motion::Tween,
+    /// The window's height (design px) when it last stood open: its content keeps that while it
+    /// fades into the fold.
+    open_h: f32,
     /// Status line on the full composer's mode row (live mode): text, is-error.
     pub status: Option<(String, bool)>,
     /// UI-only composer state (model label, open popover); full composer only.
@@ -336,6 +343,8 @@ pub struct ThreadWindow {
     anchors: Anchors,
     /// Streaming windows stick to the bottom until the user scrolls them.
     pub follow_tail: bool,
+    /// What stands in the text box of a window without an editor (a new branch in the hand).
+    pub(crate) draft: Option<SharedString>,
     /// While it follows its tail: a request that waits is shown from its start, even if its end is
     /// out of view then. What is asked has to be seen before it is answered. Until the user scrolls.
     card_first: bool,
@@ -350,6 +359,8 @@ pub struct ThreadWindow {
     list: RefCell<list::ThreadList>,
     /// The item the next draw scrolls to: the list's child it becomes is known only then.
     scroll_to: Cell<Option<usize>>,
+    /// That scroll ended at the tail: the next draw follows it again.
+    at_tail: Cell<bool>,
     /// The decoded picture of an image card, kept while its bytes are the same `Arc`: gpui keys
     /// its image cache by a hash of the bytes, which a rebuild per frame would recompute.
     image: RefCell<Option<Picture>>,
@@ -545,7 +556,7 @@ impl ThreadWindow {
         }
     }
     /// The user has scrolled to offset `y`: near the end the window follows its tail from now on.
-    pub(super) fn user_scrolled(&mut self, y: gpui::Pixels) {
+    pub(crate) fn user_scrolled(&mut self, y: gpui::Pixels) {
         let max = self.scroll.max_offset().height;
         self.follow_tail = near_end(y, max, self.follow_slack());
         self.card_first = false;
@@ -558,7 +569,8 @@ impl ThreadWindow {
         let shown = self.follow_tail && self.card_first;
         shown.then(|| items.iter().position(is_card)).flatten()
     }
-    /// Scroll item `i` into view; the window stops following its tail.
+    /// Scroll item `i` into view; the window stops following its tail, unless that is where the
+    /// item is.
     pub fn scroll_to_item(&mut self, i: usize) {
         self.follow_tail = false;
         self.scroll_to.set(Some(i));
@@ -626,6 +638,9 @@ impl ThreadWindow {
             staged: false,
             stage: clerse_theme::motion::Tween::at_rest(1.),
             entered: None,
+            swapped: None,
+            unfold: clerse_theme::motion::Tween::at_rest(1.),
+            open_h: 0.,
             status: None,
             composer_ui: None,
             turn_times: vec![],
@@ -637,6 +652,7 @@ impl ThreadWindow {
             plan_open: false,
             anchors,
             follow_tail,
+            draft: None,
             card_first: true,
             read_to: None,
             laid_out_zoom: 0.,
@@ -644,6 +660,7 @@ impl ThreadWindow {
             window_h: 0.,
             list: Default::default(),
             scroll_to: Cell::new(None),
+            at_tail: Cell::new(false),
             image: Default::default(),
             note: None,
             step_input: None,
@@ -783,11 +800,9 @@ impl ThreadWindow {
         let Some(input) = &self.input else {
             return;
         };
-        let new_chat = matches!(
-            &self.win.body,
-            Body::Thread { items, composer: Composer::Full { .. } } if items.is_empty()
-        );
-        let roomy = new_chat.then(|| self.box_glide());
+        let full = matches!(&self.win.body, Body::Thread { composer, .. }
+            if matches!(composer, Composer::Full { .. }));
+        let roomy = (full && asks_first(&self.win)).then(|| self.box_glide());
         input.update(cx, |e, cx| e.set_roomy(roomy, cx));
     }
 
@@ -848,6 +863,11 @@ impl ThreadWindow {
 /// Whether `b` is a thread with no messages yet.
 fn is_empty_thread(b: &Body) -> bool {
     matches!(b, Body::Thread { items, .. } if items.is_empty())
+}
+
+/// Whether `w` shows the first-prompt screen.
+fn asks_first(w: &Win) -> bool {
+    is_empty_thread(&w.body) && w.pane.is_some_and(|k| k.look().asks_first)
 }
 
 /// Whether a scroll view (`offset` is 0 at the top and goes negative, `max` is the furthest it

@@ -31,13 +31,17 @@ fn count(
         clerse_theme::motion::hold_clock(clerse_theme::motion::now_ms() + 60_000.);
         cx.update(|w, _| w.refresh());
         for _ in 0..3 {
-            cx.next_frame();
+            cx.frame_now();
         }
     }
     let before = cx.update(|w, _| Counts::read(w));
     for i in 0..FRAMES {
         frame(i, cx);
-        cx.next_frame();
+        if clerse_theme::motion::disabled() {
+            cx.frame_now();
+        } else {
+            cx.next_frame();
+        }
     }
     let after = cx.update(|w, _| Counts::read(w));
     let by_the_clock =

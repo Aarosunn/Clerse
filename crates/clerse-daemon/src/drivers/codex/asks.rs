@@ -11,7 +11,7 @@ use super::diff::file_patch;
 use super::translate::{Ask, AskKind, InputQuestion};
 use super::wire::{Answer, ChangeKind};
 use crate::control::permissions::No;
-use crate::drivers::event::{self, AskId};
+use crate::drivers::event::{self, ALWAYS_COVERS, AskId};
 use clerse_protocol::{Allow, ToolKind};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -47,7 +47,7 @@ fn always(kind: ToolKind) -> String {
         _ => "any command",
     };
     format!(
-        "\"always\" covers {what}: in every chat, for every agent and Codex account of this \
+        "{ALWAYS_COVERS}{what}: in every chat, for every agent and Codex account of this \
          project, until you remove the rule in the Hub"
     )
 }

@@ -301,7 +301,7 @@ fn the_button_of_an_always_names_all_it_covers(cx: &mut TestAppContext) {
 }
 
 /// Move the guard's clock: a future origin freezes it at 0, a past one steps it forward.
-fn set_guard_clock(wb: &Entity<Workbench>, cx: &mut VisualTestContext, secs_ago: i64) {
+pub(super) fn set_guard_clock(wb: &Entity<Workbench>, cx: &mut VisualTestContext, secs_ago: i64) {
     use std::time::Duration;
     let at = if secs_ago < 0 {
         motion::now() + Duration::from_secs(-secs_ago as u64)

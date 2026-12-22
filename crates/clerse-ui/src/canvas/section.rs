@@ -809,8 +809,9 @@ pub fn refitted(was: &[Drawn], now: &Drawn) -> Option<Rect> {
 }
 
 /// The box of the selected chat's section `now` when the chats on the canvas changed (one was
-/// made, reopened or closed: UX page `fitChat(C, true)`), so the camera can show it at the zoom
-/// the user holds. `None` for the same chats, and while no real chat was drawn before (opening a
+/// made, reopened, or closed while it was the selected one, `left`: UX page `fitChat(C, true)`), so
+/// the camera can show it at the zoom the user holds. `None` for the same chats, when a chat closed
+/// that was not selected, and while no real chat was drawn before (opening a
 /// canvas keeps its saved camera; an empty project's first chat takes the "New chat" window's
 /// place), unless `now` is a chat that was closed at the last derive (`was_closed`) coming back:
 /// it is shown even when only the "New chat" window was drawn before it.
@@ -819,6 +820,7 @@ pub fn chats_changed(
     all: &[Drawn],
     now: &Drawn,
     was_closed: &BTreeSet<NodeId>,
+    left: Option<NodeId>,
 ) -> Option<Rect> {
     let roots = |d: &[Drawn]| -> BTreeSet<NodeId> {
         (d.iter().map(|s| s.layout.root))
@@ -826,7 +828,7 @@ pub fn chats_changed(
             .collect()
     };
     let (before, after) = (roots(was), roots(all));
-    let closed = !before.is_subset(&after);
+    let closed = left.is_some_and(|r| before.contains(&r) && !after.contains(&r));
     let opened = !before.contains(&now.layout.root);
     let reopened = !was.is_empty() && was_closed.contains(&now.layout.root);
     ((!before.is_empty() && (closed || opened)) || reopened).then(|| now.frame())

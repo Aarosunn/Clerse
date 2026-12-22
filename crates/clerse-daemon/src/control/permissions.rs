@@ -242,6 +242,8 @@ struct Inner {
 struct Pending {
     req: PermissionRequest,
     ask: AskId,
+    /// The reply that asked; `req` names the one it shows at ([`Ask::started_by`]).
+    node_id: NodeId,
     /// The session that asked.
     turn: UnboundedSender<Decided>,
     outlives: bool,
@@ -318,6 +320,9 @@ pub(crate) struct Ask {
     pub driver: Driver,
     /// The agent whose tool this is; `None`: the reply's own.
     pub agent_id: Option<AgentId>,
+    /// The reply that asks is an agent's own, which is in no window of a chat: clients show the request
+    /// at this one, that started the agent.
+    pub started_by: Option<NodeId>,
     pub tool_use_id: Option<String>,
     pub tool_name: String,
     pub kind: ToolKind,
@@ -348,6 +353,7 @@ impl Ask {
             id: a.id,
             driver,
             agent_id: agent.map(|(id, _)| id),
+            started_by: None,
             tool_use_id: a.tool_id,
             tool_name: a.tool,
             kind: a.kind,
@@ -464,7 +470,7 @@ pub(crate) fn on_request(
     let req = PermissionRequest {
         request_id: public_id.clone(),
         project_id,
-        node_id,
+        node_id: ask.started_by.unwrap_or(node_id),
         driver: ask.driver,
         agent_id: ask.agent_id,
         tool_name: ask.tool_name,
@@ -485,6 +491,7 @@ pub(crate) fn on_request(
         Pending {
             req: req.clone(),
             ask: ask.id,
+            node_id,
             turn,
             outlives: ask.outlives,
         },
@@ -746,7 +753,7 @@ fn resolve(
         // The session is over, and has marked the call itself.
         let asked = Asked {
             project_id: p.req.project_id,
-            node_id: p.req.node_id,
+            node_id: p.node_id,
             tool_use_id: p.req.tool_use_id,
         };
         let _ = not_said(app, p.ask, &asked, PermissionOutcome::Cancelled, ENDED);
@@ -971,6 +978,7 @@ mod tests {
             id: AskId::next(),
             driver: Driver::Claude,
             agent_id: None,
+            started_by: None,
             tool_use_id: Some(format!("tu_{request_id}")),
             tool_name: "Bash".into(),
             kind: ToolKind::Command,

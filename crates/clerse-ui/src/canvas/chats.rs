@@ -24,25 +24,19 @@ impl Workbench {
     pub(crate) fn close_window(&mut self, id: WinId, window: &mut Window, cx: &mut Context<Self>) {
         self.with_live(window, cx, |l| {
             let node = id as NodeId;
-            let section = l.section_of(node);
             let m = &mut l.model;
             if !m.nodes.iter().any(|n| n.id == node && n.is_chat()) {
                 return;
-            }
-            // The selection moves to the chat whose section it stands in, else to the chat before
-            // it, so something stays selected.
-            if m.selected.map(|n| crate::btw::root_of(&m.nodes, n)) == Some(node)
-                && m.chat_roots().len() > 1
-            {
-                match section {
-                    s if s != node => m.select(m.chat_newest(s)),
-                    _ => m.cycle_chat(-1),
-                }
             }
             let calls = m.close_chat(node);
             l.send_all(calls);
             l.dirty = true;
         });
+        // The camera goes there once, when the chat is gone (`section::chats_changed`), not first
+        // for the new selection.
+        self.keep_camera = self
+            .live_ref()
+            .is_some_and(|l| l.model.left == Some(id as NodeId));
         cx.notify();
     }
 }

@@ -1,6 +1,6 @@
-//! The workspace's saved canvas: a free window's drop is saved to the daemon
-//! (`canvas.set`) as an undoable action (a card's: `canvas::carrying`; a section's: `canvas::drag`); the camera is saved a moment
-//! after it comes to rest and put back when the workspace opens. Impls on the workbench.
+//! The workspace's saved camera: saved a moment after it comes to rest and put back when the
+//! workspace opens. Impls on the workbench. (A card's place is saved by `canvas::carrying`, a
+//! section's by `canvas::drag`.)
 
 use std::time::Duration;
 
@@ -14,35 +14,6 @@ use crate::canvas::{camera, placement};
 const CAMERA_SAVE_MS: u64 = 1000;
 
 impl Workbench {
-    /// A free window's drag ended: its spot (a branch of a parked chat) becomes a saved placement
-    /// (`u` puts the layout back).
-    pub(crate) fn commit_drag(&mut self) {
-        let Some((id, _)) = self.win_drag else {
-            return;
-        };
-        // A pinned file is not in the layout (it is not kept across launches): its drag stays.
-        if id & crate::derive::pinned_win(0) != 0 {
-            return;
-        }
-        let Source::Live(l) = &mut self.source else {
-            return;
-        };
-        let Some((x, y)) = l.ui.win_pos.remove(&id) else {
-            return; // a click, not a drag
-        };
-        l.dirty = true;
-        let Some(saved) = &l.model.layout else {
-            return;
-        };
-        // It keeps the size it was given; one never resized keeps its derived size (0).
-        let (w, h) = placement::find(saved, id).map_or((0., 0.), |p| (p.w as f32, p.h as f32));
-        let layout = placement::place_free(saved, id, Some(Rect { x, y, w, h }));
-        if layout != *saved {
-            let calls = l.model.set_layout(layout, Some("move window"));
-            l.send_all(calls);
-        }
-    }
-
     /// Opening a workspace: once its layout has loaded, glide to the camera it saved (`c`: the
     /// canvas area), raised to a readable zoom (`placement::camera_restored`), unless the selected
     /// chat's section would not fit the window at that zoom: then, and when nothing was saved,

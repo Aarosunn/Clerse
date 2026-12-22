@@ -2,6 +2,7 @@
 //! said.
 
 use crate::harness::*;
+use crate::spawned::{self, HOLD, Mcp, spawn_line};
 use clerse_protocol::{
     Account, Allow, AllowRule, Driver, EndReason, Event, Node, NodeStatus, PermissionOutcome,
     ToolCall, ToolKind,
@@ -452,6 +453,38 @@ async fn an_always_answers_the_next_ask_but_tells_codex_once() {
     let is = (rule.driver, rule.kind, &rule.tool[..]);
     let covers = "any command outside the sandbox";
     assert_eq!(is, (Driver::Codex, ToolKind::Command, covers));
+}
+
+/// An agent of a Claude chat that runs on Codex: what the user allowed Codex for good is not for that
+/// chat to use (ADR 0031), so its card offers no "always" either.
+#[tokio::test]
+async fn a_rule_of_codex_does_not_answer_an_agent_of_a_claude_chat() {
+    let input = json!({ "name": "Make a file", "task": "touch it", "account": 2 });
+    let lines = [init_line(), spawn_line("t1", input.clone())];
+    let env = spawned::chat(&lines, HOLD).await;
+    let bin = codex_bin(&env, &script(&[START, ASKS_AND_IS_ALLOWED]), "");
+    let mut c = env.client().await;
+    let account = json!({ "driver": "codex", "name": "Codex", "bin": bin });
+    assert_eq!(c.call("account.add", account).await["id"], 2);
+    let (project, root) = c.setup(&env.proj()).await;
+    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
+    db.execute(
+        "INSERT INTO allow_rules (project_id, driver, tool, created_at, kind)
+         VALUES (?1, 'codex', 'any command outside the sandbox', 1, 'command')",
+        [project],
+    )
+    .unwrap();
+    let reply = spawned::calls(&mut c, root, "go", 1).await;
+    let id = (Mcp::start(&env.argv(0)).await.spawn(&input).await).unwrap();
+    let asked = c.control_request().await;
+    assert_eq!((asked.node_id, asked.agent_id), (reply, Some(id)));
+    assert_eq!((asked.driver, asked.allow), (Driver::Codex, Allow::Once));
+    let of_a_rule = |line: &String| line.contains("always");
+    assert!(!asked.details.iter().any(of_a_rule), "{:?}", asked.details);
+    let yes = json!({ "request_id": asked.request_id, "decision": "allow" });
+    c.call("permission.respond", yes).await;
+    let agent = spawned::ended(&mut c, id).await;
+    assert_eq!(agent.answer.as_deref(), Some("done"));
 }
 
 /// Also not after a chat moved from one agent to the other: a rule is only read for the agent it was

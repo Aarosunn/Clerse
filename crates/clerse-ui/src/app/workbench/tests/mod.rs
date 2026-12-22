@@ -19,6 +19,7 @@ mod composer;
 mod description;
 mod drawer;
 mod expand;
+mod fold;
 mod held;
 mod hub_tapes;
 mod items;

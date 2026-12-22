@@ -1,4 +1,4 @@
-//! Folded items, minimised views, tab stacks and section heads.
+//! Minimised views, tab stacks and section heads.
 
 use super::*;
 use crate::icons::{Icon, icon};
@@ -10,81 +10,9 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// Folded tabs hug their text 7 px tighter than window tabs (canvas-2 Ideas grid).
+/// A minimised card's tab hugs its text 7 px tighter than window tabs (canvas-2 Ideas grid).
 fn folded_pad_right(h: f32) -> f32 {
     f32::from(TabGeom::for_height(px(h)).slant_width(px(h))) + 0.62 * h - 7.
-}
-
-/// A folded item (parked or context): a tab that hugs its title and meta, over a thin body
-/// sliver, chevron at the right. `lead` is the dot or icon before the title.
-pub fn folded(lead: TabLead, title: &str, meta: &str) -> Div {
-    folded_tab(lead, title, meta, None)
-}
-
-/// A folded chat that is live, waiting, failed or stopped: `word` in a status pill.
-pub fn folded_pill(title: &str, word: &str, pill: Pill) -> Div {
-    folded_tab(TabLead::Dot(DotState::None), title, word, Some(pill))
-}
-
-fn folded_tab(lead: TabLead, title: &str, meta: &str, pill: Option<Pill>) -> Div {
-    let tab_h = FOLD_TAB;
-    let waiting = pill == Some(Pill::Waiting);
-    // Body sliver, rounded 0 / 6 / 6 / 6; the tab's fill covers its top border.
-    let sliver = div()
-        .absolute()
-        .top(u(tab_h))
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .bg(color(WINDOW))
-        .border_1()
-        .border_color(color(WINDOW_HAIRLINE))
-        .rounded_tr(u(6.))
-        .rounded_br(u(6.))
-        .rounded_bl(u(6.));
-    div()
-        .relative()
-        .w_full()
-        // The base is whatever the rect leaves under the tab (FOLD_BASE in a live layout); never
-        // thinner than the old 14 px sliver, for a parent without a height.
-        .h_full()
-        .min_h(u(tab_h + 14.))
-        .child(if waiting {
-            waiting_frame(sliver, "wait-sliver")
-        } else {
-            sliver.into_any_element()
-        })
-        .child(tab_slot(
-            folder_tab(tab_h, false)
-                .waiting(waiting)
-                .pad_right(folded_pad_right(tab_h))
-                .pad_left(if matches!(lead, TabLead::Icon(_)) {
-                    19.
-                } else {
-                    17.
-                })
-                .gap(if matches!(lead, TabLead::Icon(_)) {
-                    7.
-                } else {
-                    9.
-                })
-                .children(tab_label(false, lead, title, Some(meta), pill))
-                .into_any_element(),
-            // As wide as the item at most; a long tab may still run under the plus, as before.
-            0.,
-            false,
-        ))
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .right(u(3.))
-                .h(u(tab_h))
-                .flex()
-                .items_center()
-                // A folded window opens again: a plus (owner's preview), not a chevron.
-                .child(icon(Icon::Plus, u(14.), color(TEXT_HINT))),
-        )
 }
 
 /// A minimised View: only its tab (the View's orange tab), with restore (+) and, when given,
@@ -278,7 +206,8 @@ impl RenderOnce for TabStack {
                 HeadButtons {
                     fold: true,
                     arrows: true,
-                    tips: fold_expand_tips(false),
+                    folded: false,
+                    tips: fold_expand_tips(false, false),
                 },
             )
             .top(u(step * front as f32)),
