@@ -342,3 +342,14 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **Stored** as ADR 0026 says: ordinary nodes with `agent_id`, cost counted to the chat.
 - **Transport:** one MCP server for every CLI. The CLI starts `clerse-daemon agent-tools`, which only passes lines between the CLI and a second socket of the daemon; it proves who it belongs to with a key made for that one CLI session (Claude: a process; Codex: a thread). The key is no secret from the agent itself, whose shell can read the CLI's command line: a key takes one connection at a time, and a call starts something only if the running reply made that very tool call, and not while the user is still asked about it, nor after a no.
 - Rejected: Claude's and Codex's in-process tools (two mechanisms, Codex's is experimental); a message to the parent when a child ends (a turn nobody asked for); inheriting Bypass; children that outlive the turn (who reads the answer?).
+
+## ADR 0032: A repo's own Claude settings are asked for once per folder
+2026-12-22 · accepted (v0.2.0 run, row P11c; owner: "ask once per folder, remember it"). Closes a way around ADR 0007 and 0012: every tool approval goes through the bridge, but a repo's hooks and MCP servers do not.
+
+- **Why:** `claude -p` runs the hooks of a folder's `.claude/settings.json` and `settings.local.json` and starts the servers of its `.mcp.json` without a question (real runs, 2026-12-10 and 2026-12-22). So a cloned repo could run commands with the first message.
+- **What:** the first turn of a Claude chat in a folder with one of these files is refused with `folder_question`, before anything is stored or started. The client shows all the files hold, whole (`folder.get`; values of variables and headers by name only), and sends again after the answer (`folder.answer`). Nothing times out.
+- **Yes** runs the command line of before. **No** adds `--setting-sources user --add-dir <folder>` and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`: the folder's `CLAUDE.md` and its `@import`s stay; its hooks, servers, allow rules, skills and commands, `CLAUDE.local.md` and the `CLAUDE.md` of folders above go. Neither gives a right.
+- **Every process of the folder follows the answer**, side questions, descriptions and agents too. These never ask: until there is an answer they run as "no". A changed answer counts from the next turn: a parked process with the old one is not used again.
+- **Asked once.** A later change of the files is not asked about again; the card says so. Settings (Permissions) turns an answer round.
+- **Not for Codex:** its threads start read-only, so its config is not touched (ADR 0029).
+- Rejected: `--append-system-prompt-file CLAUDE.md` for "no" (does not follow `@import`s); asking again at each change of a file (the owner asked for once).

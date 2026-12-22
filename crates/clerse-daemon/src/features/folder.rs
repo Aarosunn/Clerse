@@ -6,8 +6,8 @@ use std::io::Read;
 use std::path::Path;
 
 use clerse_protocol::{
-    Event, FolderAnswered, FolderChoice, FolderItem, FolderItemKind, FolderSettings, Project,
-    ProjectId, RpcError,
+    Driver, ErrorCode, Event, FolderAnswered, FolderChoice, FolderItem, FolderItemKind,
+    FolderSettings, Project, ProjectId, RpcError,
 };
 use serde_json::{Map, Value, json};
 
@@ -72,6 +72,44 @@ pub fn list(app: &App) -> Result<Vec<FolderAnswered>, RpcError> {
     Ok(all)
 }
 
+/// Whether a turn in `project` uses the folder's own settings. While the user has not said, the turn
+/// does not start (`folder_question`).
+pub(crate) fn for_turn(app: &App, project: &Project, driver: Driver) -> Result<bool, RpcError> {
+    decided(app, project, driver)?.ok_or_else(|| {
+        RpcError::new(
+            ErrorCode::FolderQuestion,
+            "this folder has its own Claude settings: say first whether to use them",
+        )
+    })
+}
+
+/// The same for a run that must not ask (a side question, a description, an agent of a chat): left
+/// out while the user has not said.
+pub(crate) fn for_side_run(app: &App, project: &Project, driver: Driver) -> Result<bool, RpcError> {
+    Ok(decided(app, project, driver)?.unwrap_or(false))
+}
+
+/// `None`: there is something to ask. The files are looked for at each turn until there is an
+/// answer, so one that appears later is asked about then.
+fn decided(app: &App, project: &Project, driver: Driver) -> Result<Option<bool>, RpcError> {
+    if driver != Driver::Claude {
+        return Ok(Some(true));
+    }
+    if let Some(answer) = stored(app, project.id)? {
+        return Ok(Some(answer == FolderChoice::Yes));
+    }
+    let folder = Path::new(&project.path);
+    let any = FILES.iter().any(|f| !is_absent(&folder.join(f)));
+    Ok((!any).then_some(true))
+}
+
+/// There is no such file, for sure: one that cannot be looked at is asked about.
+fn is_absent(path: &Path) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    let found = std::fs::metadata(path);
+    found.is_err_and(|e| matches!(e.kind(), NotFound | NotADirectory))
+}
+
 fn project(app: &App, id: ProjectId) -> Result<Project, RpcError> {
     let project = app.store.get_project(id).map_err(internal)?;
     project.ok_or_else(|| not_found(format!("no project {id}")))
@@ -121,14 +159,13 @@ fn read(folder: &Path) -> FolderSettings {
 
 /// A file's bytes; `None`: there is no such file.
 fn read_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    use std::io::ErrorKind::{NotADirectory, NotFound};
     let unreadable = |e: std::io::Error| format!("could not be read ({e})");
+    if is_absent(path) {
+        return Ok(None);
+    }
     // Asked before opening: opening a pipe would wait for its other end.
-    match std::fs::metadata(path) {
-        Ok(m) if !m.is_file() => return Err("is not a file".into()),
-        Ok(_) => {}
-        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => return Ok(None),
-        Err(e) => return Err(unreadable(e)),
+    if !std::fs::metadata(path).map_err(unreadable)?.is_file() {
+        return Err("is not a file".into());
     }
     let mut content = vec![];
     std::fs::File::open(path)
@@ -315,7 +352,7 @@ mod tests {
             "hooks": {
                 "PreToolUse": [{"matcher": "Bash", "hooks": [
                     {"type": "command", "command": long},
-                    {"type": "prompt", "prompt": "ok?"}]}],
+                    {"prompt": "ok?"}]}],
                 "Stop": [{"hooks": [{"type": "command", "command": "say done"}]}],
             },
             "permissions": {"allow": ["Bash(git:*)"], "defaultMode": "acceptEdits"},
@@ -323,7 +360,8 @@ mod tests {
         });
         let servers = json!({"mcpServers": {
             "db": {"command": "npx", "args": ["-y", "my db"], "env": {"DB_KEY": "s3cret"}},
-            "web": {"type": "http", "url": "https://x.dev", "headers": {"Auth": "s3cret"}},
+            "odd": {"timeout": 5},
+            "web": {"url": "https://x.dev", "headers": {"Auth": "s3cret"}},
         }});
         let dir = folder(&[
             (FILES[0], &settings.to_string()),
@@ -336,22 +374,15 @@ mod tests {
         let mut got = items(&r);
         let mut want = vec![
             (Hook, "PreToolUse Bash", long.as_str()),
-            (
-                Hook,
-                "PreToolUse Bash",
-                r#"{"prompt":"ok?","type":"prompt"}"#,
-            ),
+            (Hook, "PreToolUse Bash", r#"{"prompt":"ok?"}"#),
             (Hook, "Stop", "say done"),
             (Allow, "", "Bash(git:*)"),
             (Other, "permissions.defaultMode", r#""acceptEdits""#),
             (Other, "apiKeyHelper", r#""./key.sh""#),
             (Env, "TOKEN", ""),
             (Server, "db", "npx -y \"my db\"\nenv: DB_KEY"),
-            (
-                Server,
-                "web",
-                "https://x.dev\nheaders: Auth\ntype: \"http\"",
-            ),
+            (Server, "odd", "timeout: 5"),
+            (Server, "web", "https://x.dev\nheaders: Auth"),
         ];
         // The order of a JSON object's keys is not part of what is promised.
         got.sort_by_key(|i| (i.1.to_owned(), i.2.to_owned()));

@@ -403,6 +403,7 @@ mod tests {
             purpose: Purpose::Chat { mode },
             chat_key: String::new(),
             agent_tools: false,
+            own_settings: true,
         }
     }
 
