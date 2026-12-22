@@ -12,7 +12,7 @@ fn a_replayed_turn_keeps_the_full_composer_on_its_window(cx: &mut TestAppContext
 }
 
 /// Sends "plan" from window 1; the turn starts with user node 3 and streaming reply 4.
-fn start_turn(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+pub(super) fn start_turn(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     cx.simulate_keystrokes("enter");
     cx.simulate_input("plan");
     cx.simulate_keystrokes("enter");

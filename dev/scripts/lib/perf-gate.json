@@ -1,0 +1,47 @@
+{
+  "drag": {
+    "draws": 120,
+    "views": 1,
+    "reused_views": 359,
+    "layouts": 14483,
+    "shapes": 0,
+    "primitives": 13923,
+    "allocs": 252103
+  },
+  "idle": {
+    "draws": 0,
+    "views": 0,
+    "reused_views": 0,
+    "layouts": 0,
+    "shapes": 0,
+    "primitives": 0,
+    "allocs": 0
+  },
+  "long-chat": {
+    "draws": 240,
+    "views": 240,
+    "reused_views": 0,
+    "layouts": 81481,
+    "shapes": 134,
+    "primitives": 13336,
+    "allocs": 1548649
+  },
+  "stream": {
+    "draws": 220,
+    "views": 220,
+    "reused_views": 0,
+    "layouts": 64688,
+    "shapes": 27,
+    "primitives": 10578,
+    "allocs": 1042851
+  },
+  "tiles-20": {
+    "draws": 120,
+    "views": 2,
+    "reused_views": 828,
+    "layouts": 20692,
+    "shapes": 41,
+    "primitives": 18681,
+    "allocs": 259191
+  }
+}

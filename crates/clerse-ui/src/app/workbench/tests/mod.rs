@@ -34,6 +34,7 @@ mod tips;
 mod versions;
 mod views;
 mod windows;
+mod work;
 
 fn open(scene: Scene, cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
