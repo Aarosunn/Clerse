@@ -2,7 +2,8 @@
 
 use super::command::unlisted_tools;
 use super::parser::{CliEvent, parse_line};
-use super::turn::{classify, per_turn_cost};
+use super::turn::classify;
+use crate::execution::turn::per_turn_cost;
 use clerse_protocol::EndReason;
 use serde_json::Value;
 

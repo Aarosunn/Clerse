@@ -1,7 +1,7 @@
 //! Building the `claude -p` command: argv, the `--tools` allowlist, env scrubbing, process-group kill.
 
-use super::turn::setting_str;
 use crate::App;
+use crate::execution::start::setting_str;
 use crate::features::accounts::Cli;
 use clerse_protocol::PermissionMode;
 use std::ffi::OsStr;

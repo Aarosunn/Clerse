@@ -1,5 +1,5 @@
 //! Driving `claude -p`: building the command (`command`), parsing its stream-json stdout
-//! (`parser`), running one turn (`turn`).
+//! (`parser`). What a turn does with it: `execution/turn.rs`.
 //!
 //! Wire format verified against claude 2.1.332, and re-checked on 2.1.339 by the captures listed
 //! in `dev/fixtures/claude/README.md` (replayed in `tests.rs`); see ADR 0001.
@@ -13,19 +13,25 @@ mod tests;
 mod turn;
 
 pub(crate) use command::{
-    CONFIG_DIR_ENV, KillGroup, aside_command, claude_bin, describe_command, installed,
+    CONFIG_DIR_ENV, KillGroup, aside_command, claude_bin, command, describe_command, installed,
     scrub_inherited_env, spawn_error, warn_unlisted,
 };
+#[cfg(test)]
+pub(crate) use parser::AskLine;
 pub(crate) use parser::{
     CliEvent, CommandMeta, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
     TaskNotificationLine, TaskProgressLine, TaskStartedLine, is_resume_miss, parse_line, truncate,
 };
-pub(crate) use turn::{
-    AbortOnDrop, MAX_TEXT_BYTES, STDERR_TAIL_BYTES, TASK_LIST_ENV, bad_request, check_image_data,
-    check_model, check_options, check_prompt, classify, internal, not_found, not_hidden,
-    per_turn_cost, resend_turn, restore_attempt, root_of, setting_str, start_branch_turn,
-    start_turn, task_list_id,
+pub(crate) use turn::{AbortOnDrop, STDERR_TAIL_BYTES, TASK_LIST_ENV, classify, user_content};
+
+// Not the driver's: here only until their callers name the new places.
+pub(crate) use crate::errors::{bad_request, internal, not_found};
+pub(crate) use crate::execution::start::{
+    check_model, check_options, check_prompt, not_hidden, resend_turn, restore_attempt, root_of,
+    setting_str, start_branch_turn, start_turn, task_list_id,
 };
+pub(crate) use crate::execution::turn::per_turn_cost;
+pub(crate) use crate::features::attachments::{MAX_TEXT_BYTES, check_image_data};
 
 /// What `claude --effort` takes, lowest first.
 pub(crate) const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];

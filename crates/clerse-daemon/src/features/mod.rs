@@ -3,6 +3,7 @@
 
 pub mod accounts;
 pub mod agents;
+pub mod attachments;
 pub mod btw;
 pub mod chat;
 pub mod clear;

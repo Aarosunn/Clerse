@@ -9,6 +9,7 @@ mod communication;
 mod control;
 mod data;
 mod drivers;
+mod errors;
 mod execution;
 mod features;
 
