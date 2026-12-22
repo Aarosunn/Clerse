@@ -383,7 +383,7 @@ a_V1() { # two edits of hello.txt are one card
     { fail "hello.txt has $(view_kinds)"; return 1; }
   row_msg="four edits (hello.txt twice) made three diff cards, one per file"
 }
-a_V2() { # one Views window per chat: header "Views · n" (light text on the brick head: dark levels cut away)
+a_V2() { # the chat's Views window: header "Views · n" (light text on the brick head: dark levels cut away)
   OCR_LEVEL=45%,100% a_ocr_want 10 300x30+929+125 'Views' || return 1
   row_msg="the section's Views window is headed \"Views · 4\""
 }

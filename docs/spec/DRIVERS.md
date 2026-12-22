@@ -1,8 +1,15 @@
 # Drivers: Claude Code, Codex and Antigravity
 
-Research and proposal, 2026-12-21. Nothing here is built. It covers what must change so that a chat can run on another account or another agent CLI.
+Research and proposal of 2026-12-21: what must change so that a chat can run on another account or another agent CLI. The v0.2.0 run built most of it since.
 
-**How to read the marks.** **[V]** = verified: read in the installed CLI's own output, its official docs, or our code. **[U]** = unverified: nobody has seen it work; the open test is named (T1, T2...). No prompt was sent to any model for this document, so **[V] means "documented or declared", not "seen running"**.
+**Where it stands (2026-12-22).** Where this document and the code differ, the code and its ADR win; "Today" below is how it was when the row was written, and line numbers have moved: search for the name.
+
+- Built: the driver interface (`Session` in `crates/clerse-daemon/src/drivers/mod.rs`, which also says how to add a CLI), accounts (ADR 0025), Codex chats (ADR 0029), agents and background shells as records (ADR 0026), `spawn_agent` (ADR 0031), usage per account (ADR 0033).
+- Built below the interface, tested against a fake agent only, not connected to chats: Antigravity (`drivers/acp`).
+- Recorded with the real CLIs: Codex in `dev/fixtures/codex/` (its `README.md` says what each file shows and what is missing), Claude's interrupt, own turns and forwarded agents in `dev/fixtures/claude/`, agy's start without a prompt in `dev/fixtures/agy/`.
+- What the recordings showed differently from the text below: Codex saves a folder it opens as trusted in the user's config; it asks questions in normal mode as an `agentMessage` with `questions`, and the turn then ends; `gpt-6-luna` keeps no plan list; its interrupt leaves a running command alive in the background; an ephemeral fork needs `excludeTurns: true`. A running Claude takes an interrupt, another mode and another model without a restart, sends its thinking as text only with `--thinking-display summarized`, and starts a paid turn by itself when a background shell ends.
+
+**How to read the marks.** **[V]** = verified: read in the installed CLI's own output, its official docs, or our code. **[U]** = unverified when this was written; the test is named (T1, T2...). No prompt had been sent to any model then, so **[V] means "documented or declared", not "seen running"**; §6 says which tests ran since.
 
 | CLI | Version (from `--version`) | How Clerse would drive it |
 |---|---|---|
@@ -32,7 +39,7 @@ Words used here: a **driver** is the code that talks to one CLI. An **account** 
 - Bypass on agy without a flag that our hard rules ban (§4.3).
 - Live view inside agy's *native* subagents: the 1.6.0 binary does not contain ACP's `subagent_update` message, so very likely absent [U, T8]. `spawn_agent` avoids this.
 
-**Order.** The plan says agy, then Codex. **The evidence points to Codex first, with moderate confidence.** Its protocol can be printed as types from the binary, and plan, steer, fork, limits and subagent threads are all declared in it. Bypass is a normal setting. agy has more unknowns: T7, T8, T9 and the Bypass problem. For agy first: Google's terms allow this use in plain words, and an ACP driver could serve other agents later. Against Codex: its help calls `app-server` "[experimental]", and the installed binary is an alpha that ships with the desktop app.
+**Order.** Codex came first, then agy. Why: Its protocol can be printed as types from the binary, and plan, steer, fork, limits and subagent threads are all declared in it. Bypass is a normal setting. agy has more unknowns: T7, T8, T9 and the Bypass problem. For agy first: Google's terms allow this use in plain words, and an ACP driver could serve other agents later. Against Codex: its help calls `app-server` "[experimental]", and the installed binary is an alpha that ships with the desktop app.
 
 **Terms of use.**
 - **agy**: wrapping the unmodified CLI in another UI through ACP is explicitly allowed. Reusing its sign-in tokens is forbidden [V: [terms](https://antigravity.google/terms), [FAQ](https://antigravity.google/docs/faq)].
@@ -137,7 +144,7 @@ struct Capabilities {
 
 What it does not hide: Codex and agy can ask twice for one tool call, so an ask needs its own id, not the tool's id. A Codex file approval carries no diff; the driver must keep the diff from the earlier `item/started` [V].
 
-SPEC §9 already says to add a trait with the second driver. A second Claude account needs only the `account` part, so **the trait should arrive with Codex or agy, not before**.
+The trait arrived with Codex: `Session` and `AnySession` in `drivers/mod.rs`, events in `drivers/event.rs`.
 
 ## 4. Changes per feature
 
@@ -275,7 +282,7 @@ Use the **MCP server for all three**: one piece of code, and no experimental fea
 | `AllowRule` gets `driver` | §4.3 |
 | Child chats: `parent_node_id`, `tool_call_id` | `spawn_agent` windows |
 
-**Database** (next migration is 0029; append only):
+**Database** (all of it is in the one schema of v0.2.0, `crates/clerse-daemon/migrations/0001_v0.2.0.sql`, ADR 0027; names there win):
 
 | Table | Change |
 |---|---|
@@ -292,7 +299,7 @@ Use the **MCP server for all three**: one piece of code, and no experimental fea
 
 ## 6. Open tests
 
-None were run. T1, T2 and T10 (first half) send no prompt but use the sign-in. The others spend quota. Claude runs must go through `dev/scripts/real/claude-capped.sh` (arguments: binary, dollar cap, process limit, run folder) and be added to `docs/status/cost-ledger.csv`; Codex and agy have no such cap yet, so **build one before running these**.
+Run on 2026-12-21: T1, T3, T4, T5, T6, T11 for Codex and agy without a prompt, and of T2 the usage half (`agy models` has no `--output-format` flag). Their results are in the list at the top, the recordings and the ADRs. **Open: T7, T8, T9** (agy had no quota left for a prompt), and agy's half of T10. T1, T2 and T10 (first half) send no prompt but use the sign-in; the others spend quota. Claude runs must go through `dev/scripts/real/claude-capped.sh` (arguments: binary, dollar cap, process limit, run folder) and be added to `docs/status/cost-ledger.csv`.
 
 Helper for the two JSON servers. It keeps the input open so that you can paste one line at a time:
 

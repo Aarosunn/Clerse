@@ -162,7 +162,7 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
     }
 }
 
-/// Longest request line: 20 MB of images as base64 plus slack (review-5 #7).
+/// Longest request line: 20 MB of images as base64 plus slack.
 const MAX_LINE: usize = 32 * 1024 * 1024;
 
 pub(super) enum Line {

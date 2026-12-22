@@ -186,7 +186,7 @@ Handled rows (deleted or already gone) are removed; a missing key directory (a n
 `View.item` (diff, file, output, note, image, progress, list) replaces `tabs`; `place {x, y, w, h}` puts a View loose on the canvas (none = tiled in its chat's Views window). `view.create` returns the existing live View (not deleted, not closed) of the same window for the same thing: `diff`/`file`/`output` with content, matched on `(kind, path or title)` and replacing its item with newer content; `progress`, once per window. Notes, lists, images and empty cards are each their own. Migration 0028 split each tabbed View into one per tab (the first keeps the id).
 
 ## ADR 0018: Chat sections as stored canvas layout
-2026-12-19 · accepted (overnight run 3). Amends the layout storage of ADR 0002/0011.
+2026-12-19 · accepted (overnight run 3). Amends the layout storage of ADR 0002/0011. Amended by ADR 0028 (two trees, own widths, many Views windows, no fold).
 
 `CanvasLayout.sections` (`project:<id>/canvas_layout` in `settings`, no migration) holds one `SectionLayout` per chat (by `root`): the chat column, a tile tree of open branches and one Views window, where folded/closed tiles return, and flags. `canvas.set` stores the whole layout and sends no event. The daemon checks structure only (finite numbers, positive sizes, `views_name` at most 80 characters, shares in `(0, 1)`, at most 4096 sections/windows and 256 tiles per tree, no duplicate tile), not that roots, branches or Views exist; clients drop gone tiles on load. `windows` is still accepted for older data.
 
@@ -290,7 +290,7 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 
 ## ADR 0028: A section is two split trees with own widths; many Views windows, stacks, no fold
 
-2026-12-21, v0.2.0 run (row F3). Amends ADR 0018. Follows the owner's decisions of 2026-12-21 in the artifact (`docs/artifact/versions/ux/`).
+2026-12-21 · accepted (v0.2.0 run, row F3). Amends ADR 0018. Follows the owner's decisions of 2026-12-21 in the artifact (`docs/artifact/versions/ux/`).
 
 - **Two trees.** `col` is the left column, with the chat always its top tile and other tiles only below it; `tree` holds everything right of it. Nothing goes above or left of the chat, so `flipped` is gone.
 - **Own widths.** Each tile's own width is stored in `widths`, apart from the trees. What is drawn is computed from those and the section's width by one rule (`canvas::section::fit`): opening something never widens a section that has room, tiles right of the chat give before the chat does, and the section grows only by what the minimums lack. A tile that leaves and returns finds every width as it was. The artifact keeps the width on the tile itself; a table keeps it while the tile is away too.

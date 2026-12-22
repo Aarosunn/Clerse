@@ -177,7 +177,7 @@ async fn an_aside_runs_on_the_model_and_effort_the_chat_was_sent_with() {
     let argv = env.argv(1);
     assert!(argv.contains("--permission-prompts none"), "{argv}");
     // With no bridge these two flags are the whole guard: a user `defaultMode` of `auto` must not
-    // reach a btw (review-6 #12).
+    // reach a btw.
     assert!(argv.contains("--permission-mode manual"), "{argv}");
     for want in ["--model opus", "--effort high"] {
         assert!(argv.contains(want), "{want} missing in {argv}");
