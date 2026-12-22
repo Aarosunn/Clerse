@@ -49,3 +49,62 @@ fn a_retried_first_message_is_one_chat_named_by_its_first_attempt() {
     let roots: Vec<NodeId> = m.chat_roots().iter().map(|n| n.id).collect();
     assert_eq!(roots, [5]);
 }
+
+/// The daemon's answer to `call` (a `turn.resend`): attempt `user` at message 1, and its reply.
+fn asked_again(m: &mut Model, call: &Call, user: NodeId) {
+    m.batch_tokens(std::slice::from_ref(call));
+    let mut new = node(user, None, Role::User);
+    new.content.resend_of = Some(1);
+    let reply = node(user + 1, Some(user), Role::Assistant);
+    let started = json!({"user_node": new, "assistant_node": reply});
+    m.on_response(call, Ok(started));
+    m.set_standing(user);
+}
+
+/// `calls` is one `turn.restore` of `id`; the daemon does it.
+fn restored(m: &mut Model, calls: &[Call], id: NodeId) {
+    assert_eq!(calls, [Call::TurnRestore { node_id: id }]);
+    m.batch_tokens(calls);
+    let mut back = m.nodes[m.index_of(id).unwrap()].clone();
+    back.content.replaced = false;
+    m.on_response(&calls[0], Ok(json!(back)));
+}
+
+#[test]
+fn retry_is_one_undo_step() {
+    let mut m = model();
+    let nodes = vec![node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    let calls = m.retry(1);
+    asked_again(&mut m, &calls[0], 5);
+    assert_eq!(m.selected, Some(6));
+    // An edit of the retry: what stood before it is the retry, not the first attempt.
+    let calls = m.resend_edited(5, "better");
+    asked_again(&mut m, &calls[0], 7);
+
+    // Undo brings the old turn back, and the next message goes on from it: the daemon takes
+    // none from the attempt that left.
+    let calls = m.undo();
+    assert_eq!(m.status, "undid edit a message");
+    restored(&mut m, &calls, 5);
+    assert_eq!((m.selected, m.send_target(8)), (Some(6), Some(6)));
+    let calls = m.undo();
+    assert_eq!(m.status, "undid retry a message");
+    restored(&mut m, &calls, 1);
+    assert_eq!(m.selected, Some(2));
+    // Redo: the new turns, as they were. Nothing is asked again.
+    let calls = m.redo();
+    restored(&mut m, &calls, 5);
+    let calls = m.redo();
+    restored(&mut m, &calls, 7);
+    assert_eq!(m.selected, Some(8));
+}
+
+#[test]
+fn a_refused_retry_is_no_undo_step() {
+    let mut m = model();
+    let calls = m.retry(1);
+    m.batch_tokens(&calls);
+    m.on_response(&calls[0], Err(rpc(ErrorCode::Busy)));
+    assert_eq!(m.undo(), []);
+}

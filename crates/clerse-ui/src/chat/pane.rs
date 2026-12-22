@@ -118,7 +118,7 @@ static BRANCH: Look = Look {
     fill: BRANCH_WINDOW,
     rows: Rows::Messages,
     text_box: TextBox::On,
-    message_actions: &[MsgAction::Copy, MsgAction::Branch],
+    message_actions: &MsgAction::ALL,
     message_mark: Some(MessageMark::Outline),
     reply_mark: Some(MessageMark::Outline),
     gives_messages: true,

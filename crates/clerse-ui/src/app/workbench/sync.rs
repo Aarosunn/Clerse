@@ -374,7 +374,6 @@ impl Workbench {
         {
             let live_nodes: HashSet<WinId> = l.model.nodes.iter().map(|n| n.id as WinId).collect();
             let keep = |id: WinId| ids.contains(&id) || live_nodes.contains(&id);
-            self.drafts.retain(|&id, _| keep(id));
             self.history.retain(|&id, _| keep(id));
             self.controls.retain(keep);
         }
@@ -608,6 +607,10 @@ impl Workbench {
                     cx.notify();
                 }
             });
+        }
+        if let Source::Live(l) = &mut self.source {
+            let texts = l.model.first_texts.drain(..);
+            self.drafts.extend(texts.map(|(n, t)| (n as WinId, t)));
         }
         self.move_draft(composer_win, cx);
         self.input_win = composer_win;

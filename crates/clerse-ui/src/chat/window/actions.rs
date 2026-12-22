@@ -6,9 +6,8 @@
 use super::*;
 use crate::chat::note_editor::{Enter, Field, NoteEditor};
 use clerse_theme::components::{
-    Attempts, AttemptsHit, BRANCH_PLACEHOLDER, EditEnd, EditMode, MsgAction, ReplyAction,
-    attempts_pill, message_actions_of, message_edit_form_mode, pending_attempts_pill,
-    reply_actions,
+    Attempts, AttemptsHit, EditEnd, EditMode, MsgAction, ReplyAction, attempts_pill,
+    message_actions_of, message_edit_form_mode, reply_actions,
 };
 use std::time::Duration;
 
@@ -120,19 +119,6 @@ pub fn message_field() -> Field {
     }
 }
 
-/// The new-version editor opened by the branch button (artifact `editBubble(b, true)`).
-pub fn branch_message_field() -> Field {
-    Field {
-        max_chars: 100_000,
-        hint: BRANCH_PLACEHOLDER,
-        size: TYPE_BODY,
-        line: 1.45,
-        min_h: 44.,
-        max_h: None,
-        enter: Enter::Save,
-    }
-}
-
 impl ThreadWindow {
     /// The editor of the message the workbench opened for editing (or closed): (item, editor, mode).
     pub fn set_msg_edit(&mut self, edit: Option<(usize, Entity<NoteEditor>, EditMode)>) -> bool {
@@ -176,14 +162,6 @@ impl ThreadWindow {
         attempts: Option<&Attempts>,
     ) -> Option<AnyElement> {
         let id = self.win.id;
-        let editing_branch = self
-            .msg_edit
-            .as_ref()
-            .is_some_and(|(at, _, mode)| *at == i && *mode == EditMode::BranchNew);
-        if editing_branch {
-            let next_n = attempts.map_or(2, |a| a.count + 1);
-            return Some(pending_attempts_pill(format!("att-{id}-{i}"), next_n).into_any_element());
-        }
         let a = attempts.filter(|a| a.shown())?;
         let on = self.on_event.clone();
         let grab = self.on_event.clone();

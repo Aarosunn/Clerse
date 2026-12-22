@@ -233,42 +233,6 @@ pub fn attempts_pill(
         .child(arrow(AttemptsHit::Next, "\u{203a}", a.can_next()))
 }
 
-/// Disabled `‹ N/N ›` pill shown while the branch button's new-version box is open (artifact
-/// `editBubble(b, true)`).
-pub fn pending_attempts_pill(id: impl Into<SharedString>, next_n: usize) -> gpui::Div {
-    let id: SharedString = id.into();
-    let label = format!("{next_n}/{next_n}");
-    let cw = (label.chars().count() as f32 * 0.6 * 11.5).max(ATTEMPTS_COUNT_W);
-    let arrow = |stem: &'static str, glyph: &'static str| {
-        let el_id = format!("{id}-{stem}");
-        let sel = el_id.clone();
-        div()
-            .id(ElementId::Name(el_id.into()))
-            .debug_selector(move || sel.clone())
-            .size(u(ATTEMPTS_ARROW))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(u(6.))
-            .opacity(ATTEMPTS_DISABLED_OPACITY)
-            .child(text(15., ATTEMPTS_TEXT).line_height(u(15.)).child(glyph))
-    };
-    div()
-        .h(u(ATTEMPTS_H))
-        .flex()
-        .items_center()
-        .gap(u(GAP))
-        .child(arrow("prev", "\u{2039}"))
-        .child(
-            mono(11.5, ATTEMPTS_TEXT)
-                .min_w(u(cw))
-                .flex()
-                .justify_center()
-                .child(label),
-        )
-        .child(arrow("next", "\u{203a}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
