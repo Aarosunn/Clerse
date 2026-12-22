@@ -419,7 +419,7 @@ mod tests {
                                 version: env!("CARGO_PKG_VERSION").into(),
                                 protocol,
                                 turns,
-                                shells: 0,
+                                shells: turns, // as many of both
                             };
                             Outcome::Result(serde_json::to_value(v).unwrap())
                         }
@@ -473,7 +473,7 @@ mod tests {
     fn only_an_older_daemon_is_stopped_and_only_when_idle_or_told_to() {
         let busy = NoDaemon::Old {
             turns: 2,
-            shells: 0,
+            shells: 2,
             restarting: false,
         };
         let same = Some(PROTOCOL);

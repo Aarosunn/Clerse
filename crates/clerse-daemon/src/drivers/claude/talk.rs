@@ -264,11 +264,12 @@ mod tests {
     }
 
     fn texts(events: &[DriverEvent]) -> Vec<&str> {
-        let text = |e| match e {
-            &DriverEvent::Text(ref t) => Some(t.as_str()),
-            _ => None,
-        };
-        events.iter().filter_map(text).collect()
+        (events.iter())
+            .filter_map(|e| match e {
+                DriverEvent::Text(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect()
     }
 
     fn own_turns(events: &[DriverEvent]) -> usize {

@@ -3,7 +3,8 @@
 //!
 //! Module map: `data` (SQLite store) · `control` (permission bridge) · `execution` (starting and running a turn, pool of
 //! persistent processes) · `communication` (socket server, request dispatch) · `drivers` (`claude`, `codex`: command,
-//! process, lines in and out) · `features` (btw side questions, chat, plan, context snapshots, background shells, Views) · `errors` (a request's refusals).
+//! process, lines in and out) · `features` (btw side questions, chat, plan, context snapshots,
+//! background shells, Views) · `errors` (a request's refusals).
 
 mod communication;
 mod control;
