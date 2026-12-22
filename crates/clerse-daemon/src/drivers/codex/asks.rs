@@ -37,6 +37,21 @@ input, so it can only be declined";
 const APPROVAL_ID: &str = "mcp_tool_call_approval";
 const LASTING_YES: [&str; 2] = ["Allow for this session", "Allow and don't ask me again"];
 
+/// How far an "always" reaches beside what its name says.
+fn always(kind: ToolKind) -> String {
+    let what = match kind {
+        ToolKind::Edit => {
+            "any file, also shell start files and .git/hooks, so it equals running any command"
+        }
+        ToolKind::Web => "this host on every port",
+        _ => "any command",
+    };
+    format!(
+        "\"always\" covers {what}: in every chat, for every agent and Codex account of this \
+         project, until you remove the rule in the Hub"
+    )
+}
+
 /// `ask` for the permission bridge, under the number `id`; `agent`: the subagent that asks;
 /// `folder`: where the chat works.
 pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) -> event::Ask {
@@ -59,7 +74,10 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
             }
             match network {
                 Some(host) => {
-                    details.extend(command.map(|c| format!("for the command: {c}")));
+                    details.push(match command {
+                        Some(command) => format!("for the command: {command}"),
+                        None => "Codex did not say for which command".into(),
+                    });
                     // A rule goes by the host's name, so that has to be readable.
                     let clear = host.chars().all(|c| c.is_ascii_graphic());
                     let offer = match clear && !more_rights && !input {
@@ -175,6 +193,7 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
     if allow == Allow::No && !question {
         details.insert(0, HIDDEN.into());
     }
+    details.extend((allow == Allow::Always).then(|| always(kind)));
     // Last, and named: they are the model's words, not ours.
     details.extend(reason.map(|r| format!("Codex says: {r}")));
     event::Ask {
@@ -583,8 +602,32 @@ mod tests {
             cwd: Some("/q".into()),
             reason: Some("I must".into()),
         };
+        let of_no_command = AskKind::Command {
+            input: false,
+            command: None,
+            cwd: Some("/p".into()),
+            reason: None,
+            network: Some("https://a.example".into()),
+            permissions: Value::Null,
+        };
+        let command_rule = always(ToolKind::Command);
         for (what, details) in [
-            (command(None, Value::Null), vec![]),
+            (command(None, Value::Null), vec![&command_rule[..]]),
+            (
+                of_no_command,
+                vec![
+                    "Codex did not say for which command",
+                    &always(ToolKind::Web),
+                ],
+            ),
+            (
+                edit(None),
+                vec![
+                    "moves /q/a to /q/b",
+                    &always(ToolKind::Edit),
+                    "Codex says: because",
+                ],
+            ),
             (
                 command(Some("https://a.example"), rights),
                 vec![
@@ -592,14 +635,21 @@ mod tests {
                     "for the command: curl x",
                 ],
             ),
-            (elsewhere(Some("/p")), vec!["Codex says: I must"]),
+            (
+                elsewhere(Some("/p")),
+                vec![&command_rule, "Codex says: I must"],
+            ),
             (
                 elsewhere(Some("/q")),
-                vec!["in the folder /q", "Codex says: I must"],
+                vec!["in the folder /q", &command_rule, "Codex says: I must"],
             ),
             (
                 elsewhere(None),
-                vec!["Codex did not say in which folder", "Codex says: I must"],
+                vec![
+                    "Codex did not say in which folder",
+                    &command_rule,
+                    "Codex says: I must",
+                ],
             ),
             (more, vec!["in the folder /q", "Codex says: I must"]),
             (

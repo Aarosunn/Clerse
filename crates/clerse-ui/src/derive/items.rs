@@ -81,6 +81,14 @@ pub(crate) fn plain_text(s: &str) -> String {
     lines.join("\n")
 }
 
+/// Who asks when it is not the chat itself but one of its agents, by its `name` if that is known.
+pub(crate) fn by_agent(name: Option<&str>) -> String {
+    match name {
+        Some(name) => plain_line(&format!("asked by its agent \u{201c}{name}\u{201d}")),
+        None => "asked by an agent it started".into(),
+    }
+}
+
 /// All of a request that has no layout of its own: what asks, and the input as it came.
 pub(crate) fn other_ask(req: &PermissionRequest) -> String {
     let input = serde_json::to_string_pretty(&req.input).unwrap_or_default();
@@ -119,6 +127,11 @@ pub(super) fn card(
         known => agent_name(known),
     };
     let mut details = ask_details(req);
+    let asker = req.agent_id.map(|id| {
+        let agent = model.agent(id).map(|a| a.description.trim());
+        by_agent(agent.filter(|name| !name.is_empty()))
+    });
+    details.splice(..0, asker);
     if (req.driver, req.kind) == (Driver::Claude, ToolKind::Command) {
         let words = str_of(&req.input, "description");
         details.extend((!words.is_empty()).then(|| plain_line(&format!("{who} says: {words}"))));
@@ -193,10 +206,11 @@ pub(super) fn card(
     let command = plain_text(&command);
     // The page's lower-case wording (UX page `.tperm-keys`): an edit is "always allow edits"
     // and "reject", a command "always allow Bash", "deny" and "deny and tell Claude why".
-    // Another CLI's rule is named by what it covers, edits too.
+    // Another CLI's rule is named by what it covers, edits too, and says where.
     let always = match (req.driver, req.kind) {
         (Driver::Claude, ToolKind::Edit) => "always allow edits".into(),
-        _ => format!("always allow {}", plain_line(&req.tool_name)),
+        (Driver::Claude, _) => format!("always allow {}", plain_line(&req.tool_name)),
+        _ => format!("always, in this project: {}", plain_line(&req.tool_name)),
     };
     let deny_why = format!("deny and tell {who} why");
     let mut options = match req.kind {
@@ -747,6 +761,16 @@ mod tests {
             ..ask(Driver::Codex, ToolKind::Edit, Value::Null)
         };
         assert_eq!(ask_files(&edit)[0].rows[0].text, "    x \u{fffd}y");
+
+        // Another CLI's rule says how far it reaches; one of an agent says whose it is.
+        let by_agent = PermissionRequest {
+            agent_id: Some(7),
+            ..edit
+        };
+        let card = card(&Model::new("/p"), &by_agent, true, false, 0);
+        assert_eq!(card.details[0], "asked by an agent it started");
+        let always = card.options.iter().find(|o| o.key == "a").unwrap();
+        assert_eq!(always.label, "always, in this project: mail\u{fffd}");
     }
 
     fn bare_thread(id: WinId, title: &str, items: Vec<Item>) -> Win {

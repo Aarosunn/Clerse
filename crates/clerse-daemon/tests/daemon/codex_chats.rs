@@ -343,8 +343,15 @@ async fn an_allowed_command_runs_and_a_denied_one_does_not() {
     let says = "Codex says: Do you want to allow creating ../outside/a outside the workspace \
                 sandbox?";
     // Codex's folder is not the project's: the recording was made elsewhere.
-    let details = ["in the folder /tmp/clerse-fixture/repo", says];
-    assert_eq!(asked.details, details);
+    let [folder, always, last] = &asked.details[..] else {
+        panic!("{:?}", asked.details)
+    };
+    assert_eq!(folder, "in the folder /tmp/clerse-fixture/repo");
+    assert!(
+        always.starts_with("\"always\" covers any command"),
+        "{always}"
+    );
+    assert_eq!(last, says);
     chat.answer(asked.request_id, "allow").await;
     chat.c.finished(first).await;
     let second = chat.goes_on(first).await;

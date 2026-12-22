@@ -2655,7 +2655,10 @@ fn every_file_of_an_edit_ask_is_named() {
     );
     // The rule is named by what it covers, never "edits".
     let always = card.options.iter().find(|o| o.key == "a").unwrap();
-    assert_eq!(always.label, "always allow edits outside this folder");
+    assert_eq!(
+        always.label,
+        "always, in this project: edits outside this folder"
+    );
 }
 
 /// Claude's input says what its card shows, and what it says beside the change is a line of its own.
