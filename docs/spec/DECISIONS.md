@@ -382,6 +382,7 @@ A window never draws messages as grey placeholder bars; text is real text at eve
   - *A script changed while a process runs* is run as it is then. Only the settings are held.
   - *With `disableAllHooks`* in the user's or the folder's settings our `ConfigChange` hook does not run either, so a change that turns hooks on again would be read.
   - *Skills in folders below* (`packages/x/.claude/skills`): the CLI takes them when it works there (its documentation). Nobody looks for them at the start.
+  - *A marketplace in the repository* (`extraKnownMarketplaces` with a folder of its own, `enabledPlugins`): the card shows both settings, but not what the plugins there hold, and a change in them does not ask again.
   - *What the words of a skill make the model do.* That goes through the permission cards like anything it does.
   - *"No" and plugins:* the CLI may read `enabledPlugins` of a folder it trusts because of our `--add-dir`, although its settings are left out (from texts in the CLI; a real run has to show it).
   - *A blocked change that another one brings in:* if the CLI reads all its settings anew when the user's own file changes, the folder's changed file may come with it (not known; a real run has to show it).
