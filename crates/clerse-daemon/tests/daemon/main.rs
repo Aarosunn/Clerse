@@ -6,6 +6,7 @@ mod accounts;
 mod agent_tools;
 mod agents;
 mod attachments;
+mod broken;
 mod btw;
 mod chats;
 mod clear;

@@ -49,6 +49,9 @@ mod acp;
 pub mod claude;
 pub mod codex;
 pub(crate) mod event;
+#[cfg(test)]
+mod harm;
+mod json;
 pub(crate) mod process;
 mod rpc;
 #[cfg(test)]
