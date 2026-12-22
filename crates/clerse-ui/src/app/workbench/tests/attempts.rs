@@ -538,3 +538,46 @@ fn an_edited_first_message_keeps_the_chats_title_in_the_switcher_and_crumb(
     assert_eq!(rows, ["Named"]);
     assert_eq!(crumb.get(1).map(String::as_str), Some("Named"), "{crumb:?}");
 }
+
+/// A hidden reply is one line across the text column, in full screen too, and a click on it opens
+/// the reply again.
+#[gpui::test]
+fn a_hidden_reply_leaves_a_line_to_click(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    for full in [false, true] {
+        if full {
+            wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
+            std::thread::sleep(clerse_theme::motion::dur(1000));
+        }
+        let (win, item) = at(&wb, cx, 2);
+        let row: &'static str = Box::leak(format!("reply-{win}-{item}").into_boxed_str());
+        let line: &'static str = Box::leak(format!("hidden-reply-{item}").into_boxed_str());
+        let wide = cx.debug_bounds(row).unwrap().size.width;
+        let mut reply = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.nodes[1].clone());
+        for hidden in [true, false] {
+            reply.content.hidden = hidden;
+            let node = reply.clone();
+            let updated = Event::NodeUpdated { node };
+            incoming(&wb, cx, Incoming::msg(ServerMsg::event(updated)));
+            draw(cx);
+            if hidden {
+                let b = cx.debug_bounds(line).expect("the line is drawn");
+                let off = f32::from(b.size.width - wide).abs();
+                assert!(
+                    off < 1.,
+                    "full screen {full}: {b:?}, the reply was {wide:?} wide"
+                );
+                sent(&wb, cx);
+                click_on(cx, line);
+                assert_eq!(
+                    sent(&wb, cx),
+                    vec![Call::ReplyUpdate {
+                        node_id: 2,
+                        hidden: Some(false),
+                        display_text: None,
+                    }]
+                );
+            }
+        }
+    }
+}
