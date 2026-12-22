@@ -25,6 +25,9 @@ pub const SIZE: (f32, f32) = (1120., 848.);
 
 /// Below this sheet width the section list shrinks (`.cm-sheet.narrow`: the window under 948 px).
 const NARROW_BELOW: f32 = 900.;
+/// Below this the longest limit ("Claude and GPT models, current session", with its reset time)
+/// does not fit beside its bar.
+const TWO_LINES_BELOW: f32 = 990.;
 
 /// The section list: 236 wide, 172 in a narrow sheet (menu.css 112-115, 371-372).
 fn left(nav: &[(Section, NavRow)], narrow: bool, tx: &Tx) -> Div {
@@ -578,7 +581,7 @@ fn shells(of: &[RunningShell], tx: &Tx) -> Div {
 
 /// The Usage page (menu.js 739-746, menu.css 416-437): a block per account, each a header that
 /// folds the card of limit bars (or the empty notice) under it.
-fn usage(p: &UsagePage, tx: &Tx) -> Div {
+fn usage(p: &UsagePage, narrow: bool, tx: &Tx) -> Div {
     div()
         .flex()
         .flex_col()
@@ -590,13 +593,14 @@ fn usage(p: &UsagePage, tx: &Tx) -> Div {
                 shut: a.shut,
                 old: a.old,
                 rows: a.rows.clone(),
+                narrow,
             };
             [
                 usage_header(a, tx).into_any_element(),
                 card.into_any_element(),
             ]
         }))
-        .child(add_row(p.add.focused, tx))
+        .child(add_row(p.add.focused, p.add.form.is_some(), tx))
         .child(AccountFields {
             open: p.add.form.is_some(),
             form: p.add.form.clone().unwrap_or_default(),
@@ -613,6 +617,7 @@ fn of(name: &'static str, account: AccountId) -> (&'static str, u64) {
 fn head_row(id: (&'static str, u64), focused: bool) -> Stateful<Div> {
     div()
         .id(id)
+        .relative()
         .mt(u(10.))
         .mb(u(6.))
         .h(u(USAGE_HEADER_H))
@@ -626,8 +631,9 @@ fn head_row(id: (&'static str, u64), focused: bool) -> Stateful<Div> {
 }
 
 /// "Add a Claude account", quiet under the last block.
-fn add_row(focused: bool, tx: &Tx) -> Stateful<Div> {
+fn add_row(focused: bool, open: bool, tx: &Tx) -> Stateful<Div> {
     head_row(("settings-account-add", 0), focused)
+        .children((focused && !open).then(|| tx.page.mark(0, "add")))
         .debug_selector(|| "settings-account-add".into())
         .gap(u(8.))
         .on_click(tx.on(Click::AddAccount))
@@ -649,11 +655,16 @@ struct AccountFields {
 
 impl RenderOnce for AccountFields {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
-        // Two fields, the borders and the line under them.
-        let full_h = 2. * USAGE_ROW_H + 2. + 44.;
+        // Two fields, the borders and the two lines under them.
+        let full_h = 2. * USAGE_ROW_H + 2. + 64.;
         let ids = [("settings-account-fold", 0), ("settings-account-fade", 0)];
-        folding(ids, self.open, full_h, window, cx, || {
-            account_fields(&self.form, &self.tx)
+        let (form, page) = (&self.form, &self.tx.page);
+        folding(ids, self.open, full_h, window, cx, |height| {
+            // Followed while it unfolds, and again when what it says changes.
+            let shows = format!("{height} {:?} {}", form.refused, form.is_new);
+            account_fields(form, &self.tx)
+                .relative()
+                .children(self.open.then(|| page.hold(shows)))
         })
     }
 }
@@ -708,23 +719,19 @@ fn account_fields(f: &AccountForm, tx: &Tx) -> Div {
                         .child(sh(why))
                 }))
                 .child(
-                    div()
-                        .flex()
-                        .items_baseline()
-                        .gap(u(6.))
-                        .child(
-                            text(TYPE_SETTING_DESC, TEXT_HINT)
-                                .line_height(relative(HUB_LINE_HEIGHT))
-                                .child(match f.is_new {
-                                    true => "No such folder yet. Sign in there first:",
-                                    false => "Sign in there first:",
-                                }),
-                        )
-                        .child(
-                            mono(TYPE_META, TEXT_SECONDARY)
-                                .line_height(relative(HUB_LINE_HEIGHT))
-                                .child("CLAUDE_CONFIG_DIR=<folder> claude auth login"),
-                        ),
+                    text(TYPE_SETTING_DESC, TEXT_HINT)
+                        .line_height(relative(HUB_LINE_HEIGHT))
+                        .child(match f.is_new {
+                            true => "No such folder yet. Sign in there first:",
+                            false => "Sign in there first:",
+                        }),
+                )
+                // On its own line: beside those words it ran out of a narrow sheet.
+                .child(
+                    mono(TYPE_META, TEXT_SECONDARY)
+                        .line_height(relative(HUB_LINE_HEIGHT))
+                        .debug_selector(|| "settings-account-signin".into())
+                        .child("CLAUDE_CONFIG_DIR=<folder> claude auth login"),
                 ),
         )
 }
@@ -772,6 +779,7 @@ fn usage_header(a: &Usage, tx: &Tx) -> Stateful<Div> {
         }
     };
     head_row(of("settings-usage-header", id), a.focused)
+        .children(a.focused.then(|| tx.page.mark(0, &format!("account {id}"))))
         .debug_selector(move || format!("settings-usage-header-{id}"))
         .justify_between()
         .on_click(tx.on(Click::UsageFold(id)))
@@ -810,6 +818,7 @@ struct UsageFold {
     shut: bool,
     old: bool,
     rows: Vec<UsageRow>,
+    narrow: bool,
 }
 
 impl RenderOnce for UsageFold {
@@ -821,8 +830,8 @@ impl RenderOnce for UsageFold {
             self.rows.len() as f32 * USAGE_ROW_H + 2.
         };
         let ids = [of("settings-usage-fold", id), of("settings-usage-fade", id)];
-        folding(ids, !self.shut, full_h, window, cx, || {
-            usage_card(id, self.look, self.old, &self.rows)
+        folding(ids, !self.shut, full_h, window, cx, |_| {
+            usage_card(id, self.look, self.old, self.narrow, &self.rows)
         })
     }
 }
@@ -835,7 +844,7 @@ fn folding(
     full_h: f32,
     window: &mut gpui::Window,
     cx: &mut gpui::App,
-    card: impl FnOnce() -> Div,
+    card: impl FnOnce(f32) -> Div,
 ) -> AnyElement {
     let to = if open { 1. } else { 0. };
     let height = motion::glide(ids[0], to, motion::USAGE_FOLD, window, cx);
@@ -844,17 +853,19 @@ fn folding(
         return div().into_any_element();
     }
     if height == 1. && fade == 1. {
-        return card().into_any_element();
+        return card(1.).into_any_element();
     }
     div()
         .overflow_hidden()
         .max_h(u(full_h * height))
         .opacity(fade)
-        .child(card())
+        .child(card(height))
         .into_any_element()
 }
 
-fn usage_card(id: AccountId, look: AgentLook, old: bool, rows: &[UsageRow]) -> Div {
+/// `narrow`: a row's name and share stand over its reset time and bar, for beside each other the
+/// longest would run out of the card.
+fn usage_card(id: AccountId, look: AgentLook, old: bool, narrow: bool, rows: &[UsageRow]) -> Div {
     let card = settings_card()
         .border_color(color(SHEET_CARD_BORDER))
         .debug_selector(move || format!("settings-usage-card-{id}"));
@@ -873,46 +884,44 @@ fn usage_card(id: AccountId, look: AgentLook, old: bool, rows: &[UsageRow]) -> D
     }
     let n = rows.len();
     card.children(rows.iter().enumerate().map(|(i, r)| {
+        let line = || div().flex().items_center().justify_between();
+        let name = text_w(TYPE_BODY, TEXT, WEIGHT_MEDIUM)
+            .line_height(relative(HUB_LINE_HEIGHT))
+            .child(sh(&r.label));
+        let resets = text_w(TYPE_SETTING_DESC, TEXT_HINT, WEIGHT_MEDIUM)
+            .line_height(relative(HUB_LINE_HEIGHT))
+            .child(sh(&r.resets));
+        let bar = usage_bar(look, r.percent)
+            .debug_selector(move || format!("settings-usage-bar-{id}-{i}"));
+        let share = mono(TYPE_LABEL, if old { TEXT_HINT } else { TEXT })
+            .line_height(relative(HUB_LINE_HEIGHT))
+            .debug_selector(move || format!("settings-usage-share-{id}-{i}"))
+            .child(sh(&format!("{}%", r.percent)));
         let row = div()
+            .flex()
             .w_full()
             .h(u(USAGE_ROW_H))
             .px(u(18.))
-            .flex()
-            .items_center()
-            .justify_between()
-            .debug_selector(move || format!("settings-usage-row-{id}-{i}"))
-            .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap(u(10.))
-                    .child(
-                        text_w(TYPE_BODY, TEXT, WEIGHT_MEDIUM)
-                            .line_height(relative(HUB_LINE_HEIGHT))
-                            .child(sh(&r.label)),
-                    )
-                    .child(
-                        text_w(TYPE_SETTING_DESC, TEXT_HINT, WEIGHT_MEDIUM)
-                            .line_height(relative(HUB_LINE_HEIGHT))
-                            .child(sh(&r.resets)),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(u(26.))
-                    .child(
-                        usage_bar(look, r.percent)
-                            .debug_selector(move || format!("settings-usage-bar-{id}-{i}")),
-                    )
-                    .child(
-                        mono(TYPE_LABEL, if old { TEXT_HINT } else { TEXT })
-                            .line_height(relative(HUB_LINE_HEIGHT))
-                            .w(u(USAGE_PCT_W))
-                            .child(sh(&format!("{}%", r.percent))),
-                    ),
-            );
+            .debug_selector(move || format!("settings-usage-row-{id}-{i}"));
+        let row = match narrow {
+            true => row
+                .flex_col()
+                .justify_center()
+                .child(line().child(name).child(share))
+                .child(line().child(resets).child(bar)),
+            false => row
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(u(10.))
+                        .child(name)
+                        .child(resets),
+                )
+                .child(line().gap(u(26.)).child(bar).child(share.w(u(USAGE_PCT_W)))),
+        };
         if i + 1 < n {
             row.border_b_1().border_color(color(ROW_DIVIDER))
         } else {
@@ -928,11 +937,11 @@ fn column() -> Div {
 
 /// The page: title, subtitle, the section's body; then the footer, which stays when a short sheet
 /// scrolls its body.
-fn right(s: &Settings, tx: &Tx, local: &SheetUi) -> Div {
+fn right(s: &Settings, narrow: bool, tx: &Tx, local: &SheetUi) -> Div {
     let body = match &s.page {
         Page::Daemon(d) => daemon(&d.rows).child(shells(&d.shells, tx)),
         Page::Permissions(p) => permissions(p, tx, local),
-        Page::Usage(accounts) => usage(accounts, tx),
+        Page::Usage(accounts) => usage(accounts, narrow, tx),
         Page::Cost(c) => cost::cost(c, tx, local),
     };
     div()
@@ -950,9 +959,13 @@ fn right(s: &Settings, tx: &Tx, local: &SheetUi) -> Div {
                     "settings-body",
                     s.nav.iter().position(|(_, n)| n.current).unwrap_or(0),
                 ))
+                .debug_selector(|| "settings-body".into())
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .when(matches!(s.page, Page::Usage(_)), |d| {
+                    d.track_scroll(&tx.page.scroll)
+                })
                 // The page keeps its natural height, so a tall one overflows and scrolls (as a
                 // flex child of the scroller it would shrink and be clipped instead).
                 .child(
@@ -987,6 +1000,6 @@ pub fn overlay(s: &Settings, (w, h): (f32, f32), tx: &Tx, local: &SheetUi) -> An
         .overflow_hidden()
         .debug_selector(|| "settings-sheet".into())
         .child(left(&s.nav, w < NARROW_BELOW, tx))
-        .child(right(s, tx, local))
+        .child(right(s, w < TWO_LINES_BELOW, tx, local))
         .into_any_element()
 }
