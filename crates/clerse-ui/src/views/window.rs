@@ -555,6 +555,9 @@ impl Workbench {
     /// window, empty: a tab in the one used last, if one is open. It takes the colour. A chat in
     /// full screen goes back first: the window stands beside it.
     pub(crate) fn add_views_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(chat) = self.live_ref().and_then(|l| l.selected_section()) {
+            self.unfold_chat(chat as u64, cx);
+        }
         let Some(l) = self.live_mut() else {
             return;
         };

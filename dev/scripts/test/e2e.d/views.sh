@@ -6,11 +6,11 @@ click_on "$w1/composer-box/note-field"             # the branch is the window th
 wait_ui "any(.windows[]; .id == $branch0 and .selected)" || fail "a press in the branch's composer did not select it"
 drag_to "chat-section-$chat0/gutter-0" -100,0      # the first arrangement: from here on the section is saved
 arranged() { [ "$(section_now)" != null ]; }
-until_ok 5 arranged || fail "gutter drag: the section was not saved"
+until_ok $patience arranged || fail "gutter drag: the section was not saved"
 wait_still
 
 keys -k Escape -s 300 o                            # the cursor's reply: its Write row opens a View
-until_ok 5 views_are 1 || fail "o: no View from the tool row; views: $(q view.list '{"project_id":1}')"
+until_ok $patience views_are 1 || fail "o: no View from the tool row; views: $(q view.list '{"project_id":1}')"
 view_id=$(q view.list '{"project_id":1}' | jq '.[0].id')
 views=chat-section-$chat0/views-win-$chat0-1
 card=win-$(((1 << 60) | view_id))                  # a View card's window (state::chats `attachment id`)
@@ -36,10 +36,10 @@ box_at_left_of "$w1" || fail "views drag: no box shows where the Views window wo
 shot view-held                                     # the Views window dims in place, a see-through box where it would land
 pointer_up
 park
-until_ok 5 views_left_of_branch || fail "views drag: the Views window was not saved left of the branch: $(section_now)"
-until_ok 5 is_left_of "$views" "$w1" || fail "views drag: the Views window is not drawn left of the branch"
+until_ok $patience views_left_of_branch || fail "views drag: the Views window was not saved left of the branch: $(section_now)"
+until_ok $patience is_left_of "$views" "$w1" || fail "views drag: the Views window is not drawn left of the branch"
 wait_still
 shot view-dropped                                  # the Views window between the chat and the branch
 undo_until section_is "$section_before" ||
   fail "views drag undo: u did not put the section back; was $section_before, now $(section_now)"
-until_ok 5 is_left_of "$w1" "$views" || fail "views drag undo: the Views window is not drawn right of the branch"
+until_ok $patience is_left_of "$w1" "$views" || fail "views drag undo: the Views window is not drawn right of the branch"

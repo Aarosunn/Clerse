@@ -1,7 +1,11 @@
 //! Child chats: the agents replies started (table `agents`, ADR 0026).
 
-use super::{DbResult, NODE_SELECT, Store, chat_of, enum_str, node_from_row, to_json};
-use clerse_protocol::{Agent, AgentId, AgentStatus, Node, NodeId, PlanTask};
+use super::{
+    DbResult, NODE_SELECT, Store, chat_of, enum_str, insert_node_on, node_from_row, to_json,
+};
+use clerse_protocol::{
+    AccountId, Agent, AgentId, AgentStatus, Node, NodeContent, NodeId, NodeStatus, PlanTask, Role,
+};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,6 +17,8 @@ struct Info {
     description: String,
     agent_type: Option<String>,
     model: Option<String>,
+    account_id: Option<AccountId>,
+    effort: Option<String>,
     stuck: Option<String>,
     tool_call_count: u32,
     recent_tools: Vec<String>,
@@ -39,6 +45,8 @@ fn from_row(r: &Row) -> DbResult<Agent> {
         description: info.description,
         agent_type: info.agent_type,
         model: info.model,
+        account_id: info.account_id,
+        effort: info.effort,
         status: serde_json::from_value(Value::String(status)).unwrap_or(AgentStatus::Unknown),
         stuck: info.stuck,
         tool_call_count: info.tool_call_count,
@@ -55,6 +63,8 @@ fn info(a: &Agent) -> String {
         description: a.description.clone(),
         agent_type: a.agent_type.clone(),
         model: a.model.clone(),
+        account_id: a.account_id,
+        effort: a.effort.clone(),
         stuck: a.stuck.clone(),
         tool_call_count: a.tool_call_count,
         recent_tools: a.recent_tools.clone(),
@@ -89,6 +99,44 @@ pub(super) fn write_late(db: &Connection, a: &Agent) -> DbResult<()> {
     Ok(())
 }
 
+/// Writes `a` by the tool call that started it, new or not, and returns the record.
+fn save_agent_on(db: &Connection, a: &Agent, native_id: Option<&str>) -> DbResult<Agent> {
+    let sql = format!(
+        "INSERT INTO agents (project_id, chat_id, parent_node_id, tool_call_id, child_node_id,
+                             native_id, status, info_json, started_at, ended_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT (parent_node_id, tool_call_id) DO UPDATE SET
+             child_node_id = excluded.child_node_id, native_id = excluded.native_id,
+             status = excluded.status, info_json = excluded.info_json,
+             ended_at = excluded.ended_at
+         RETURNING {COLUMNS}"
+    );
+    // Stored ones keep theirs: only a new one asks for the walk up to its chat.
+    let chat = match a.id {
+        0 => chat_of(db, a.parent_node_id)?,
+        _ => a.chat_id,
+    };
+    db.query_row(
+        &sql,
+        params![
+            a.project_id,
+            chat,
+            a.parent_node_id,
+            a.tool_call_id,
+            a.child_node_id,
+            native_id,
+            enum_str(&a.status),
+            info(a),
+            a.started_at,
+            a.ended_at
+        ],
+        from_row,
+    )
+}
+
+/// It runs in the CLI of the reply that started it, not in a turn of its own (`spawn_agent`).
+const IN_ITS_CLI: &str = "json_extract(info_json, '$.account_id') IS NULL";
+
 impl Store {
     /// The reply that started agent `id`.
     pub fn agent_parent(&self, id: AgentId) -> DbResult<Option<NodeId>> {
@@ -109,37 +157,7 @@ impl Store {
     /// node's.
     pub fn save_agent(&self, a: &Agent, native_id: Option<&str>) -> DbResult<Agent> {
         let db = self.db();
-        let sql = format!(
-            "INSERT INTO agents (project_id, chat_id, parent_node_id, tool_call_id, child_node_id,
-                                 native_id, status, info_json, started_at, ended_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-             ON CONFLICT (parent_node_id, tool_call_id) DO UPDATE SET
-                 child_node_id = excluded.child_node_id, native_id = excluded.native_id,
-                 status = excluded.status, info_json = excluded.info_json,
-                 ended_at = excluded.ended_at
-             RETURNING {COLUMNS}"
-        );
-        // Stored ones keep theirs: only a new one asks for the walk up to its chat.
-        let chat = match a.id {
-            0 => chat_of(&db, a.parent_node_id)?,
-            _ => a.chat_id,
-        };
-        let saved = db.query_row(
-            &sql,
-            params![
-                a.project_id,
-                chat,
-                a.parent_node_id,
-                a.tool_call_id,
-                a.child_node_id,
-                native_id,
-                enum_str(&a.status),
-                info(a),
-                a.started_at,
-                a.ended_at
-            ],
-            from_row,
-        );
+        let saved = save_agent_on(&db, a, native_id);
         match saved {
             Ok(saved) => {
                 self.late().agents.remove(&saved.id);
@@ -154,6 +172,45 @@ impl Store {
             }
             Err(e) => Err(e),
         }
+    }
+
+    /// Stores the agent `a` that the daemon runs itself, with its own chat: its task, and the reply that
+    /// is about to be written, on the account `a` names. All of it or nothing.
+    pub fn insert_agent(
+        &self,
+        a: &Agent,
+        task: NodeContent,
+        reply: NodeContent,
+    ) -> DbResult<(Agent, Node, Node)> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let mut agent = save_agent_on(&tx, a, None)?;
+        let node = |parent, role, status, content| {
+            let content = NodeContent {
+                agent_id: Some(agent.id),
+                ..content
+            };
+            let (account, project) = (a.account_id, a.project_id);
+            insert_node_on(&tx, account, project, parent, role, status, content)
+        };
+        let task = node(None, Role::User, NodeStatus::Done, task)?;
+        let reply = node(Some(task.id), Role::Assistant, NodeStatus::Streaming, reply)?;
+        agent.child_node_id = Some(task.id);
+        let agent = save_agent_on(&tx, &agent, None)?;
+        tx.commit()?;
+        Ok((agent, task, reply))
+    }
+
+    /// Agent `id` as it is now.
+    pub fn agent(&self, id: AgentId) -> DbResult<Option<Agent>> {
+        let db = self.db();
+        let sql = format!("SELECT {COLUMNS} FROM agents WHERE id = ?1");
+        let stored = db.query_row(&sql, [id], from_row).optional()?;
+        let late = self.late();
+        Ok(stored.map(|a| match late.agents.get(&id) {
+            Some(now) => filed(now, &a),
+            None => a,
+        }))
     }
 
     /// Files agent `id` under another reply: the one that turned out to have started it.
@@ -202,8 +259,9 @@ impl Store {
             .collect()
     }
 
-    /// Ends the agents that still run, of the reply `node` (and those they started) or, at start-up
-    /// (their processes died with the last daemon), of all; returns them.
+    /// Ends the agents that still run in the CLI of the reply `node` (those they started too; one with
+    /// a turn of its own ends with that) or, at start-up (their processes died with the last daemon),
+    /// all of them; returns them.
     pub fn end_agents(
         &self,
         node: Option<NodeId>,
@@ -213,13 +271,16 @@ impl Store {
         // One condition each: with an OR in it, every turn's end would read all agents ever started.
         let (started, whose) = match node {
             Some(_) => (
-                "WITH RECURSIVE mine(id) AS (
-                     SELECT ?1 UNION
-                     SELECT n.id FROM mine JOIN agents a ON a.parent_node_id = mine.id
-                                           JOIN nodes n ON n.agent_id = a.id)",
-                "parent_node_id IN mine",
+                format!(
+                    "WITH RECURSIVE mine(id) AS (
+                         SELECT ?1 UNION
+                         SELECT n.id FROM mine JOIN agents a ON a.parent_node_id = mine.id
+                                                            AND {IN_ITS_CLI}
+                                               JOIN nodes n ON n.agent_id = a.id)"
+                ),
+                format!("parent_node_id IN mine AND {IN_ITS_CLI}"),
             ),
-            None => ("", "?1 IS NULL"),
+            None => (String::new(), "?1 IS NULL".to_owned()),
         };
         let db = self.db();
         let mut stmt = db.prepare(&format!(
@@ -260,6 +321,8 @@ mod tests {
             description: String::new(),
             agent_type: None,
             model: None,
+            account_id: None,
+            effort: None,
             status: AgentStatus::Running,
             stuck: Some("no answer".into()),
             tool_call_count: 0,
@@ -288,7 +351,11 @@ mod tests {
         };
         let parent = reply(&s, p, None, cost(1.0));
         let chat = root(&s, parent);
-        let a = agent(chat, parent, "t1");
+        let a = Agent {
+            account_id: Some(2),
+            effort: Some("low".into()),
+            ..agent(chat, parent, "t1")
+        };
         let id = s.save_agent(&a, Some("thread-1")).unwrap().id;
         let own = |usd| NodeContent {
             cost_usd: usd,
@@ -384,6 +451,39 @@ mod tests {
         s.purge_deleted(i64::MAX).unwrap();
         assert!(s.get_node(under).unwrap().is_none());
         assert_eq!(ids(s.agents(chat).unwrap()), [other]);
+    }
+
+    /// One that the daemon runs has a turn of its own, which says how it ends: the end of the reply that
+    /// started it leaves its record, and what runs in its CLI, alone. A new daemon ends them all.
+    #[test]
+    fn an_agent_with_a_turn_of_its_own_is_not_ended_with_its_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let p = s.add_project("/tmp/own", "demo").unwrap().id;
+        let parent = reply(&s, p, None, NodeContent::default());
+        let ours = Agent {
+            project_id: p,
+            account_id: Some(1),
+            ..agent(0, parent, "ours")
+        };
+        let task = NodeContent {
+            text: "count".into(),
+            ..Default::default()
+        };
+        let (ours, task, run) = (s.insert_agent(&ours, task, NodeContent::default())).unwrap();
+        assert_eq!(ours.child_node_id, Some(task.id));
+        assert_eq!((run.parent_id, run.account_id), (Some(task.id), 1));
+        assert_eq!(run.status, NodeStatus::Streaming);
+        assert_eq!(s.agent(ours.id).unwrap().as_ref(), Some(&ours));
+        assert_eq!(s.agent_nodes(ours.id).unwrap(), [task, run.clone()]);
+        let theirs = s.save_agent(&agent(0, parent, "theirs"), None).unwrap();
+        let inner = s.save_agent(&agent(0, run.id, "inner"), None).unwrap();
+
+        let ids = |list: Vec<Agent>| list.iter().map(|a| a.id).collect::<Vec<_>>();
+        let end = |node| ids(s.end_agents(node, AgentStatus::Stopped, 5).unwrap());
+        assert_eq!(end(Some(parent)), [theirs.id]);
+        assert_eq!(end(Some(run.id)), [inner.id]);
+        assert_eq!(end(None), [ours.id]);
     }
 
     /// `/clear` makes a branch a chat of its own; `agent.list` asks by chat.

@@ -9,6 +9,7 @@ drawn the result yet), or `error: ...`:
     move X Y      put the pointer at X Y (layout px, integers): one absolute motion
     down B / up B press / release button B: left, middle or right
     wheel DY      one vertical wheel step of DY px (signed integer; positive scrolls down)
+    scroll DY     DY px of a touchpad's vertical scroll (gpui makes 3 px of each)
     keys ARGS     type; ARGS as wtype takes them, split as a shell would (quotes keep spaces): a word is typed,
                   -k NAME one key, -M MOD / -m MOD press / release a modifier, -s MS a pause, -d MS the pause after
                   each key (10). A US keyboard: a character it does not have is an error, and nothing is typed.
@@ -252,8 +253,11 @@ def run(c, pointer, keyboard, width, height, line):
             c.send(pointer, AXIS_SOURCE, 0)  # wheel
             # axis(time, vertical = 0, wl_fixed value): 24.8 fixed point, signed, sent as its u32 bits
             c.send(pointer, AXIS, now_ms(), 0, (int(dy) * 256) & 0xFFFFFFFF)
+        case ["scroll", dy] if dy.lstrip("-").isdigit():
+            c.send(pointer, AXIS_SOURCE, 1)  # finger
+            c.send(pointer, AXIS, now_ms(), 0, (int(dy) * 256) & 0xFFFFFFFF)
         case _:
-            return f"bad command {line.strip()!r} (move X Y, down B, up B, wheel DY, keys ARGS; B = left, middle, right)"
+            return f"bad command {line.strip()!r} (move X Y, down B, up B, wheel DY, scroll DY, keys ARGS; B = left, middle, right)"
     c.send(pointer, FRAME)
     c.roundtrip()
     return None

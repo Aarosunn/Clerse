@@ -28,6 +28,7 @@ pub async fn run_daemon(run: &RealRun) -> (Handle, Client) {
         claude_bin: run.claude_bin().to_owned(),
         codex_bin: None,
         transcripts_dir: run.dir().join("transcripts"),
+        agent_tools: None, // a chat that starts others spends more than its test counts on
     })
     .await
     .expect("the daemon starts");

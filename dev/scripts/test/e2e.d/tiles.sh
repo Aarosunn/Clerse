@@ -49,7 +49,7 @@ section_fits() {
 section_fits || fail "reopen: the camera did not fit the reopened section: $(ui_box "$section") at zoom $(drawn_zoom)"
 shot reopened                                      # back in its row with its branches
 
-section_until() { until_ok 5 "$@"; }
+section_until() { until_ok $patience "$@"; }
 leaves() { section_now | jq -c '[.tree | .. | .leaf? // empty]'; }
 leaves_are() { [ "$(leaves)" = "$1" ]; }
 inner_share() { section_now | jq '.tree.split.a.split.share'; }
@@ -66,7 +66,7 @@ gutter_by() { # gutter_by <DX> [shot]: drag it DX px; it must be drawn that much
   wait_rest "$gutter" && x0=$(left_of "$gutter") && hold "$gutter" 0.5 0.2 && hold_to "$1,0" || return
   if [ -n "${2:-}" ]; then sleep 0.3; shot "$2"; fi
   pointer_up && park || return
-  until_ok 5 drawn_at "$gutter" $((x0 + $1)) || fail "gutter: dragged $1 px, but it went from $x0 to $(left_of "$gutter")"
+  until_ok $patience drawn_at "$gutter" $((x0 + $1)) || fail "gutter: dragged $1 px, but it went from $x0 to $(left_of "$gutter")"
   wait_still
 }
 left_of() { at "$1" 0 0 | cut -d' ' -f1; }
@@ -88,7 +88,7 @@ wide_again() { share_is "($share_wide - \$s | fabs) < 0.005"; }
 section_until wide_again || fail "gutter: dragging 60 px right again did not bring back the share $share_wide (now $(inner_share))"
 undo_until section_is "$section_2" || fail "gutter undo: u did not take the third drag back; was $section_2, now $(section_now)"
 undo_until section_is "$section_1" || fail "gutter undo: a second u did not take the second drag back; was $section_1, now $(section_now)"
-until_ok 5 drawn_at "$gutter" $((gutter_x + 60)) || fail "gutter undo: it is not drawn where the first drag left it"
+until_ok $patience drawn_at "$gutter" $((gutter_x + 60)) || fail "gutter undo: it is not drawn where the first drag left it"
 wait_still
 
 # A branch tile by its head to another side of a tile (C34, `tMove`): the btw's branch dropped on the left edge of
@@ -102,11 +102,11 @@ pointer_up
 park
 section_until leaves_are "[{\"branch\":$aside_branch},{\"branch\":$branch0},{\"views\":1}]" ||
   fail "tile drag: the btw's branch was not saved left of \"second\": $(section_now)"
-until_ok 5 is_left_of "$w2" "$w1" || fail "tile drag: the btw's branch is not drawn left of \"second\""
+until_ok $patience is_left_of "$w2" "$w1" || fail "tile drag: the btw's branch is not drawn left of \"second\""
 wait_still
 shot tile-dropped
 undo_until section_is "$section_1" || fail "tile drag undo: u did not put the tiles back; was $section_1, now $(section_now)"
-until_ok 5 is_left_of "$w1" "$w2" || fail "tile drag undo: the tiles are not drawn as before"
+until_ok $patience is_left_of "$w1" "$w2" || fail "tile drag undo: the tiles are not drawn as before"
 wait_still
 
 # The whole section by its title (C21): the saved x / y move by the pointer's move over the zoom, one undo step.
@@ -128,14 +128,14 @@ section_until section_dragged ||
 wait_still
 shot section-dropped
 undo_until section_is "$section_1" || fail "section drag undo: u did not put the section back; was $section_1, now $(section_now)"
-until_ok 5 drawn_at "$section" "$section_x" || fail "section drag undo: the section is not drawn where it was"
+until_ok $patience drawn_at "$section" "$section_x" || fail "section drag undo: the section is not drawn where it was"
 wait_still
 
 # Dock (M52): the `-` of the branch "second" folds it onto its message's version switcher (`branch.dock`, the head's
 # `content.docked`) instead of closing it, and `u` opens it as a tile again.
 docked_is() { nodes_ok ".[] | select(.id == $branch0) | (.content.docked // false) == $1"; }
 click_on "$w1/win-min-frame-$branch0"
-until_ok 5 docked_is true || fail "dock: the branch's - did not dock it onto its message"
+until_ok $patience docked_is true || fail "dock: the branch's - did not dock it onto its message"
 wait_gone "$w1" || fail "dock: the docked branch is still a tile"
 park
 wait_still

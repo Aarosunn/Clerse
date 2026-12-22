@@ -216,6 +216,7 @@ for adding a README, then mark step 1 done and update the list. Do not run anyth
     let desc_argv = argvs[1];
     assert!(desc_argv.contains("--tools  "), "{desc_argv}");
     assert!(desc_argv.contains("--model haiku"), "{desc_argv}");
+    assert!(!desc_argv.contains("--mcp-config"), "{desc_argv}");
     assert!(
         desc_argv.contains("--permission-mode manual"),
         "{desc_argv}"

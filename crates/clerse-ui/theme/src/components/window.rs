@@ -133,12 +133,12 @@ impl HeadLook {
 }
 
 /// The tooltips of a window head's fold and expand buttons: a chat or branch folds ("Fold",
-/// `#win-min`, `.bw-fold`) and a View card minimises to its tab (`.tv-min`).
-pub(super) const fn fold_expand_tips(view: bool) -> (&'static str, &'static str) {
-    if view {
-        ("Minimise to its tab", "Expand")
-    } else {
-        ("Fold", "Expand")
+/// `#win-min`, `.bw-fold`; folded "Unfold") and a View card minimises to its tab (`.tv-min`).
+pub(super) const fn fold_expand_tips(view: bool, folded: bool) -> (&'static str, &'static str) {
+    match (view, folded) {
+        (true, _) => ("Minimise to its tab", "Expand"),
+        (_, true) => ("Unfold", "Expand"),
+        _ => ("Fold", "Expand"),
     }
 }
 
@@ -155,6 +155,8 @@ pub(super) const fn close_tip(view: bool) -> &'static str {
 #[derive(Clone, Copy)]
 pub(super) struct HeadButtons {
     pub fold: bool,
+    /// It is folded: a square stands in the dash's place.
+    pub folded: bool,
     pub arrows: bool,
     pub tips: (&'static str, &'static str),
 }
@@ -173,6 +175,7 @@ pub(super) fn controls(
 ) -> Div {
     let HeadButtons {
         fold,
+        folded,
         arrows,
         tips: (min_tip, max_tip),
     } = shown;
@@ -222,7 +225,10 @@ pub(super) fn controls(
         .when(bottom == 0., |d| d.items_center())
         .gap(u(gap))
         .children(lead)
-        .children(fold.then(|| btn(Icon::Minus, "win-min", min_tip, min)))
+        .children(fold.then(|| {
+            let i = if folded { Icon::Unfold } else { Icon::Minus };
+            btn(i, "win-min", min_tip, min)
+        }))
         .children(arrows.then(|| btn(Icon::Maximize2, "win-max", max_tip, max)))
 }
 
@@ -301,6 +307,8 @@ pub struct WindowFrame {
     tile: bool,
     /// The body's fill, when it is not a chat's.
     fill: Option<u32>,
+    /// Folded to its head and a strip of its body.
+    folded: bool,
     /// In full screen: no fold control, the canvas colour behind the head row, a deep shadow.
     expanded: bool,
     /// A View card opened from the window that is selected: a quiet brick head.
@@ -317,6 +325,8 @@ pub struct WindowFrame {
     waiting: bool,
     /// How strongly it is lit after a jump to it (0: not).
     lit: f32,
+    /// How strongly its body shows while that comes in.
+    body_in: f32,
     children: Vec<AnyElement>,
 }
 
@@ -354,6 +364,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         picked: false,
         tile: false,
         fill: None,
+        folded: false,
         expanded: false,
         fixed: false,
         own: false,
@@ -362,6 +373,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         clay: false,
         waiting: false,
         lit: 0.,
+        body_in: 1.,
         children: vec![],
     }
 }
@@ -408,6 +420,11 @@ impl WindowFrame {
     /// The body's fill instead of a chat's [`WINDOW`] (a token colour).
     pub fn fill(mut self, c: u32) -> Self {
         self.fill = Some(c);
+        self
+    }
+    /// Folded to its head and a strip of its body (UX page `.cwin.min`); its dash is a square.
+    pub fn folded(mut self, on: bool) -> Self {
+        self.folded = on;
         self
     }
     /// A chat window in full screen (artifact `.cwin.maxed`, index.html 416-417): its fold
@@ -598,8 +615,13 @@ impl WindowFrame {
         self.floating_scroll_v = Some(bar.into_any_element());
         self
     }
-    /// Light the window at `strength` (0..1) after a jump to it: a View card's soft patch with
-    /// its ring (UX `bFlashM`), else a branch window's brick ring (`bFlash` / `bFlashW`).
+    /// The body at `strength` (0..1), on its way in (UX `tfSwap`).
+    pub fn body_in(mut self, strength: f32) -> Self {
+        self.body_in = strength;
+        self
+    }
+    /// Light the window at `strength` (0..1) after a jump to it: a View card's line and
+    /// ring (UX `bFlashM`), else a branch window's brick ring (`bFlash` / `bFlashW`).
     pub fn lit(mut self, strength: f32) -> Self {
         self.lit = strength;
         self
@@ -636,6 +658,16 @@ pub fn body_shadow(k: f32) -> Vec<gpui::BoxShadow> {
         color: color_a(WINDOW_SHADOW_A),
         offset: gpui::point(px(0.), px(BODY_SHADOW_Y * k)),
         blur_radius: px(BODY_SHADOW_BLUR * k),
+        spread_radius: px(0.),
+    }]
+}
+
+/// The lower shadow of a folded chat's strip ([`FOLD_SHADOW_A`]), scaled like [`body_shadow`].
+fn fold_shadow(k: f32) -> Vec<gpui::BoxShadow> {
+    vec![gpui::BoxShadow {
+        color: color_a(FOLD_SHADOW_A),
+        offset: gpui::point(px(0.), px(FOLD_SHADOW_Y * k)),
+        blur_radius: px(FOLD_SHADOW_BLUR * k),
         spread_radius: px(0.),
     }]
 }
@@ -922,6 +954,13 @@ impl RenderOnce for WindowFrame {
             // Cards share one border colour, selected or not.
             .when(card, |d| d.border_color(color(WINDOW_HAIRLINE)))
             .when(self.clay && !card, |d| d.border_color(color(CLAY_HAIRLINE)))
+            .when(self.body_in < 1., |d| d.opacity(self.body_in))
+            .when(self.folded, |d| {
+                d.shadow(fold_shadow(k))
+                    .rounded_tr(u(FOLD_RADIUS))
+                    .rounded_br(u(FOLD_RADIUS))
+                    .rounded_bl(u(FOLD_RADIUS))
+            })
             .mt(u(th))
             .child(
                 div()
@@ -1029,8 +1068,9 @@ impl RenderOnce for WindowFrame {
                 &self.on_max,
                 HeadButtons {
                     fold,
+                    folded: self.folded,
                     arrows,
-                    tips: match (self.head_tips, fold_expand_tips(view)) {
+                    tips: match (self.head_tips, fold_expand_tips(view, self.folded)) {
                         (Some((dash, _)), (_, max)) => (dash, max),
                         (None, tips) => tips,
                     },
@@ -1166,11 +1206,13 @@ impl RenderOnce for WindowFrame {
     }
 }
 
+/// The corners of a lit card (UX page `.bflash:not(.bwin)`).
+const CARD_FLASH_RADIUS: f32 = 7.;
 /// How wide the ring around a lit branch's body is.
 const BODY_RING: f32 = 5.;
 
-/// What lies behind a lit window, at `strength`: a card's patch padded 9 px all round (the fill
-/// and its ring are one colour); a branch's fill over its box, a 6 px ring outside it and a 5 px
+/// What lies behind a lit window, at `strength`: a card's fill, seen beside its tab and through its
+/// body while that comes in, and round it a 2 px line on an 8 px ring; a branch's fill over its box, a 6 px ring outside it and a 5 px
 /// one around its body, which begins `tab` below its top.
 fn flash_layers(strength: f32, card: bool, tab: f32) -> Vec<Div> {
     if strength <= 0. {
@@ -1186,9 +1228,12 @@ fn flash_layers(strength: f32, card: bool, tab: f32) -> Vec<Div> {
     };
     if card {
         return vec![
-            around(9.)
-                .rounded(u(7. + 9.))
+            around(0.)
+                .rounded(u(CARD_FLASH_RADIUS))
                 .bg(color_a(FLASH_CARD).opacity(strength)),
+            ring(0., 8., CARD_FLASH_RADIUS)
+                .border_color(color_a(FLASH_CARD_RING).opacity(strength)),
+            ring(0., 2., CARD_FLASH_RADIUS).border_color(color(FLASH_CARD_LINE).opacity(strength)),
         ];
     }
     vec![
@@ -1209,8 +1254,9 @@ mod tests {
 
     #[test]
     fn head_buttons_carry_the_pages_titles() {
-        assert_eq!(fold_expand_tips(false), ("Fold", "Expand"));
-        assert_eq!(fold_expand_tips(true).0, "Minimise to its tab");
+        assert_eq!(fold_expand_tips(false, false), ("Fold", "Expand"));
+        assert_eq!(fold_expand_tips(false, true).0, "Unfold");
+        assert_eq!(fold_expand_tips(true, false).0, "Minimise to its tab");
         assert_eq!(close_tip(false), "Close this chat (u undoes)");
         assert_eq!(close_tip(true), "Close this View (u undoes)");
     }
@@ -1231,8 +1277,35 @@ mod tests {
         assert_eq!(s.corner_radii.top_left, Some(u(0.).into()));
         assert_eq!(s.corner_radii.top_right, Some(u(17.).into()));
         assert_eq!(s.border_color, Some(color_a(FLASH_BODY_RING)));
-        assert_eq!(flash_layers(1., true, 42.).len(), 1, "a card's one patch");
         assert!(flash_layers(0., false, 42.).is_empty());
+    }
+
+    /// Artifact `bFlashM`: `background: rgba(180, 71, 58, .3)` under the card, `box-shadow:
+    /// 0 0 0 2px #D0604F, 0 0 0 8px rgba(180, 71, 58, .28)` round it, the line over the ring.
+    #[test]
+    fn a_lit_card_has_a_line_and_a_ring_round_it() {
+        use gpui::{AbsoluteLength, Styled};
+        let mut layers = flash_layers(1., true, 28.);
+        let round: Vec<_> = (layers.iter_mut().skip(1))
+            .map(|l| {
+                let s = l.style();
+                (s.inset.left, s.border_widths.left, s.border_color)
+            })
+            .collect();
+        let at = |w: f32, c| {
+            (
+                Some(u(-w).into()),
+                Some(AbsoluteLength::Rems(u(w))),
+                Some(c),
+            )
+        };
+        assert_eq!(
+            round,
+            [
+                at(8., color_a(FLASH_CARD_RING)),
+                at(2., color(FLASH_CARD_LINE))
+            ]
+        );
     }
 
     /// Artifact `.cwin-body` (index.html 368, measured in Chromium 2026-12-11): border 2 px,

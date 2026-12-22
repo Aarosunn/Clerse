@@ -25,10 +25,10 @@ aside=$(q aside.list '{"project_id":1}' | jq '.[0].id')
 count=$(list | jq length)
 aside_branch=$(q aside.branch "{\"aside_id\":$aside}" | jq '.branch_node_id')
 [ "$aside_branch" != null ] && [ -n "$aside_branch" ] || fail "aside.branch gave no branch"
-until_ok 5 nodes_n_gt "$count" || fail "btw -> branch: no new nodes"
+until_ok $patience nodes_n_gt "$count" || fail "btw -> branch: no new nodes"
 wait_for "win-$aside_branch" || fail "btw -> branch: its window is not drawn"
 wait_still
-until_ok 5 is_left_of "$w0" "win-$aside_branch" ||
+until_ok $patience is_left_of "$w0" "win-$aside_branch" ||
   fail "btw -> branch: its window is not right of the chat"
 shot btw-branch                                    # its branch window opens right of the chat, with its own plan card
 
@@ -42,13 +42,13 @@ from_drawer() { # from_drawer <row>: + , then that row (0 Chat, 1 View)
   click_on "add-drawer/add-row-$1"
 }
 from_drawer 0
-until_ok 5 root_count_is 2 || fail "drawer: the Chat row did not make a root chat"
+until_ok $patience root_count_is 2 || fail "drawer: the Chat row did not make a root chat"
 chat1=$(root_id 2)
 wait_ui "any(.windows[]; .id == $chat1 and .selected)" || fail "drawer: the new chat is not drawn as the selected one"
 chat1_views_open() { canvas_now | jq -e --argjson c "$chat1" '[.sections[]? | select(.root == $c)][0].windows[0].empty == true' >/dev/null; }
 ! chat1_views_open || fail "drawer: the new chat's Views window is open before View was picked"
 from_drawer 1
-until_ok 5 chat1_views_open || fail "drawer: the View row did not open the new chat's Views window: $(sections_now)"
+until_ok $patience chat1_views_open || fail "drawer: the View row did not open the new chat's Views window: $(sections_now)"
 wait_for "chat-section-$chat1/views-win-$chat1-1" || fail "drawer: the empty Views window is not drawn"
 wait_still
 shot drawer-view                                   # the new chat with its empty Views window

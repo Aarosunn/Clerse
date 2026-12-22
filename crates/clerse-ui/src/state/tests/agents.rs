@@ -15,6 +15,8 @@ fn agent(id: &str, status: AgentStatus) -> Agent {
         description: format!("task {id}"),
         agent_type: None,
         model: None,
+        account_id: None,
+        effort: None,
         status,
         stuck: None,
         tool_call_count: 0,

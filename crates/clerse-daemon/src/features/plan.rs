@@ -94,19 +94,24 @@ pub(crate) fn on_result(app: &App, project_id: ProjectId, node: NodeId, tool: &T
 /// CLI's own, so it is known by its place. Only Codex, and no real one has sent a list yet:
 /// gpt-6-luna and gpt-6.1-terra say they have no plan tool. Tested with hand-written data.
 pub(crate) fn replace(app: &App, project_id: ProjectId, node: NodeId, steps: Vec<PlanStep>) {
-    let steps = (1..).zip(steps).map(|(n, step)| PlanTask {
-        id: n.to_string(),
-        subject: step.text,
-        description: String::new(),
-        active_form: None,
-        status: step.status,
-    });
-    let steps: Vec<_> = steps.collect();
+    let steps = tasks(steps);
     save(app, project_id, node, |tasks, _| {
         let changed = *tasks != steps;
         *tasks = steps;
         changed
     });
+}
+
+/// A CLI's steps as a plan has them.
+pub(crate) fn tasks(steps: Vec<PlanStep>) -> Vec<PlanTask> {
+    let task = |(n, step): (u32, PlanStep)| PlanTask {
+        id: n.to_string(),
+        subject: step.text,
+        description: String::new(),
+        active_form: None,
+        status: step.status,
+    };
+    (1..).zip(steps).map(task).collect()
 }
 
 /// The part of a btw's finished tool call the daemon applies to the plan: a `TaskUpdate`'s
