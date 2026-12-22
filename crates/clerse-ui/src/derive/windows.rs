@@ -572,10 +572,7 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         .iter()
         .filter(|r| Some(r.project_id) == model.project && r.node_id == n.id)
         .collect();
-    let root = model.root_of(n.id);
-    let shells: Vec<_> = (root.map_or(&[][..], |r| model.shells_of(r)).iter())
-        .filter(|s| s.parent_node_id == n.id)
-        .collect();
+    let shells = model.shells_of_reply(n.id);
     let pinned = plan.is_some() && viewer::plan_pinned(model, n.id);
     reply_items(
         n,

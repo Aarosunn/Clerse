@@ -855,10 +855,11 @@ pub(crate) fn on_turn_completed(app: &Arc<App>, window_head: NodeId) {
     let Ok(epoch) = app.store.window_epoch(window_head) else {
         return;
     };
-    let Ok(line) = app.store.window_line(window_head) else {
+    let Ok(line) = app.store.window_line_ids(window_head) else {
         return;
     };
-    let Some(first_user) = line.iter().find(|n| {
+    let mut nodes = (line.into_iter()).filter_map(|id| app.store.get_node(id).ok().flatten());
+    let Some(first_user) = nodes.find(|n| {
         n.role == Role::User && n.status != NodeStatus::Draft && n.content.session_epoch == epoch
     }) else {
         return;
