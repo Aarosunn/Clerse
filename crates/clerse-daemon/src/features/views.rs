@@ -311,6 +311,22 @@ pub fn linked_context(
     Ok(out)
 }
 
+/// The linked Views that message `id` does not bring itself, for a session that turned out not to
+/// have what came before it (the history as text only names them).
+pub(crate) fn linked_again(app: &App, id: NodeId) -> Result<Vec<AttachmentInput>, RpcError> {
+    let Some(n) = app.store.get_node(id).map_err(internal)? else {
+        return Ok(vec![]);
+    };
+    let path = app.store.path(id).map_err(internal)?;
+    let windows: Vec<NodeId> = path.iter().map(|s| s.first).collect();
+    let brought = |v: ViewId| n.content.attachments.iter().any(|a| a.view_id == Some(v));
+    let linked = linked_context(app, n.project_id, &windows, &[])?;
+    Ok((linked.into_iter())
+        .filter(|(v, _)| !brought(*v))
+        .map(|(_, a)| a)
+        .collect())
+}
+
 /// A View as an attachment. One made by a reply already in `chain` is skipped because this
 /// chat's session already has it; so is the progress card whose originating window
 /// (`window_head`) is the receiving one (a branch's plan linked to the main chat still goes

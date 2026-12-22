@@ -597,7 +597,9 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         // By first attempts: what is linked to a message stays linked to its retry.
         let path = app.store.path(target.id).map_err(internal)?;
         let windows: Vec<NodeId> = path.iter().map(|s| s.first).collect();
-        crate::features::views::linked_context(app, project.id, &windows, epoch_chain)?
+        // A session that is not resumed has none of them: the history as text only names them.
+        let known = if resume.is_some() { epoch_chain } else { &[] };
+        crate::features::views::linked_context(app, project.id, &windows, known)?
     };
     if !linked.is_empty() {
         let own = asked.attachments.iter().map(|(a, _)| a);
