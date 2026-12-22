@@ -28,7 +28,7 @@ live_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 source "$live_root/dev/scripts/lib/sway.sh"
 source "$live_root/dev/scripts/lib/drive.sh"
 
-live_out= live_work= live_real= live_bin= live_sampler_pid= live_sway_pid= live_daemon_pid= live_ui_pid=
+live_out= live_work= live_real= live_bin= live_frames_pid= live_sampler_pid= live_sway_pid= live_daemon_pid= live_ui_pid=
 live_started_at=
 
 # live_real_guard <test> <max-processes> <out-dir> <command...>: with --real, once, before live_init: runs
@@ -61,8 +61,12 @@ live_init() {
   export CLERSE_TASKS_DIR=$live_work/tasks
   export CLERSE_UI_MAP=$live_work/ui-map.json # what the app draws, by name (names.sh)
   if [ -n "$live_real" ]; then
-    [ -n "${CLERSE_REAL_CLAUDE_BIN:-}" ] && [ "${CLERSE_REAL_RUN_DIR:-}" = "$live_out/claude" ] ||
-      { echo "live: --real runs under the guard (live_real_guard), with its run dir <out>/claude" >&2; return 1; }
+    # The guard's run dir is this session's, or stands beside it when one run holds several sessions (test/e2e.sh).
+    local run_dir=${CLERSE_REAL_RUN_DIR:-}
+    if [ -z "${CLERSE_REAL_CLAUDE_BIN:-}" ] || { [ "$run_dir" != "$live_out/claude" ] && [ "$run_dir" != "${live_out%/*}/claude" ]; }; then
+      echo "live: --real runs under the guard (live_real_guard), with its run dir <out>/claude or beside <out>" >&2
+      return 1
+    fi
     export CLERSE_CLAUDE_BIN=$CLERSE_REAL_CLAUDE_BIN
   else
     export CLERSE_CLAUDE_BIN=$live_bin/clerse-fake-claude
@@ -113,9 +117,19 @@ live_start() {
   live_launch_ui || return
   live_started_at=$(date +%s)
   pointer_start || return
+  live_frames & live_frames_pid=$!
   python3 "$live_root/dev/scripts/lib/live-sampler.py" run "$live_out" "$live_work" "$CLERSE_SOCKET" 10 \
     >"$live_work/sampler.log" 2>&1 &
   live_sampler_pid=$!
+}
+
+# live_frames: a display that is looked at. A headless output with nothing new to show may keep the app's next frame
+# waiting until some input comes, so what the app does by itself (a glide, the answer to an event) is drawn late or not at
+# all. Reading one pixel of the screen makes sway finish a frame: twenty times a second, 7 ms of CPU each.
+live_frames() {
+  local display
+  display=$(<"$live_work/wayland-display") || return
+  while sleep 0.05; do WAYLAND_DISPLAY=$display grim -g '0,0 1x1' -t ppm - >/dev/null 2>&1 || true; done
 }
 
 # live_resident_keyboard: a keyboard that stays, to run before every launch of the app: a bare Shift makes it the
@@ -172,11 +186,15 @@ live_stop_ui() {
 live_stop() {
   [ -n "$live_work" ] || return 0
   [ -z "$live_sampler_pid" ] || : >"$live_work/sampler.stop"
+  [ -z "$live_frames_pid" ] || kill "$live_frames_pid" 2>/dev/null || true
   live_stop_ui
   live_stop_daemon term
-  sleep 2
-  python3 "$live_root/dev/scripts/lib/live-sampler.py" claude-pids "$CLERSE_SOCKET" >"$live_out/leftover.txt" 2>/dev/null || true
-  local pid
+  local pid i
+  for i in $(seq 10); do # the daemon's claude processes get 2 s to end
+    python3 "$live_root/dev/scripts/lib/live-sampler.py" claude-pids "$CLERSE_SOCKET" >"$live_out/leftover.txt" 2>/dev/null || true
+    [ -s "$live_out/leftover.txt" ] || break
+    sleep 0.2
+  done
   while read -r pid _; do [ -n "$pid" ] && kill "$pid" 2>/dev/null || true; done <"$live_out/leftover.txt"
   [ -z "$live_sway_pid" ] || { kill "$live_sway_pid" 2>/dev/null || true; wait "$live_sway_pid" 2>/dev/null || true; }
   [ -z "$live_sampler_pid" ] || wait "$live_sampler_pid" 2>/dev/null || true

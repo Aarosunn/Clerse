@@ -9,8 +9,8 @@
 
 # ui_jq [jq options] <filter>: jq over the map.
 ui_jq() { jq "$@" "${CLERSE_UI_MAP:?drive: the app runs without CLERSE_UI_MAP}"; }
-# ui_is <jq filter>: the filter holds for the map now.
-ui_is() { ui_jq -e "$1" >/dev/null 2>&1; }
+# ui_is [jq options] <filter>: the filter holds for the map now.
+ui_is() { ui_jq -e "$@" >/dev/null 2>&1; }
 # ui_names [regex]: the paths of what shows, one per line.
 ui_names() { ui_jq -r --arg re "${1:-.}" '.marks[] | select(.w > 0 and .h > 0) | .path | select(test($re))'; }
 
@@ -41,31 +41,31 @@ ui_unknown() {
   { echo "drive: \"$1\" $why; the names there are:"; ui_names | sed 's/^/  /'; } >&2
 }
 
-# wait_for NAME [seconds (5)]: until it shows; past the time it fails with the names there are.
+# wait_for NAME [seconds (10)]: until it shows; past the time it fails with the names there are.
 wait_for() {
   local i
-  for i in $(seq $((${2:-5} * 20))); do ui_box "$1" >/dev/null && return 0; sleep 0.05; done
+  for i in $(seq $((${2:-10} * 20))); do ui_box "$1" >/dev/null && return 0; sleep 0.05; done
   ui_unknown "$1"
   return 1
 }
 
-# wait_gone NAME [seconds (5)]: until it does not show any more.
+# wait_gone NAME [seconds (10)]: until it does not show any more.
 wait_gone() {
   local i rc
-  for i in $(seq $((${2:-5} * 20))); do
+  for i in $(seq $((${2:-10} * 20))); do
     rc=0; ui_box "$1" >/dev/null || rc=$?
     [ "$rc" != 1 ] || return 0
     sleep 0.05
   done
-  echo "drive: \"$1\" still shows after ${2:-5} s" >&2
+  echo "drive: \"$1\" still shows after ${2:-10} s" >&2
   return 1
 }
 
-# wait_ui <jq filter> [seconds (5)]: until the filter holds for the map.
+# wait_ui <jq filter> [seconds (10)]: until the filter holds for the map.
 wait_ui() {
   local i
-  for i in $(seq $((${2:-5} * 20))); do ui_is "$1" && return 0; sleep 0.05; done
-  echo "drive: not so after ${2:-5} s: $1; there is: $(ui_jq -c '{view, moving, zoom, windows}')" >&2
+  for i in $(seq $((${2:-10} * 20))); do ui_is "$1" && return 0; sleep 0.05; done
+  echo "drive: not so after ${2:-10} s: $1; there is: $(ui_jq -c '{view, moving, zoom, windows}')" >&2
   return 1
 }
 
@@ -84,14 +84,17 @@ wait_still() {
   return 1
 }
 
-# at NAME [FX FY]: "X Y", the px at the fraction FX FY (0.5 0.5: the middle) of what shows of it.
+# at NAME [FX FY [DX DY]]: "X Y", the px at the fraction FX FY (0.5 0.5: the middle) of what shows of it, and
+# DX DY px from there (what lies beside a named thing: `at win-1 0 0.5 -40 0`).
 at() {
   local box
-  box=$(ui_box "${1:?at NAME [FX FY]}") || { ui_unknown "$1"; return 1; }
-  awk -v fx="${2:-0.5}" -v fy="${3:-0.5}" '{ printf "%d %d\n", $1 + $3 * fx, $2 + $4 * fy }' <<<"$box"
+  box=$(ui_box "${1:?at NAME [FX FY [DX DY]]}") || { ui_unknown "$1"; return 1; }
+  awk -v fx="${2:-0.5}" -v fy="${3:-0.5}" -v dx="${4:-0}" -v dy="${5:-0}" \
+    '{ printf "%d %d\n", $1 + $3 * fx + dx, $2 + $4 * fy + dy }' <<<"$box"
 }
 
 # wait_rest NAME [seconds (10)]: until it shows, no glide or fade runs and it has kept its place for 0.2 s.
+# An app that is behind (a loaded machine) also looks at rest: after a gesture or a key, wait for what it must change.
 wait_rest() {
   local i was='' now same=0
   wait_for "${1:?wait_rest NAME [seconds]}" || return
@@ -106,7 +109,7 @@ wait_rest() {
   return 1
 }
 
-# hover_on NAME [FX FY]: wait until it shows and stands still, then put the pointer on it.
+# hover_on NAME [FX FY [DX DY]]: wait until it shows and stands still, then put the pointer on it (`at`).
 hover_on() {
   local xy
   wait_rest "${1:?hover_on NAME [FX FY]}" && xy=$(at "$@") || return
@@ -136,3 +139,14 @@ hold_to() {
 
 # drag_to NAME <NAME | DX,DY>: press on the first, glide to the second (or by DX,DY px), let go.
 drag_to() { hold "${1-}" && hold_to "${2-}" && pointer_up; }
+
+# reads NAME REGEX: what is drawn in NAME's box, read by tesseract, matches REGEX (any case). UI text is light on dark:
+# negated and enlarged for it.
+reads() {
+  local box
+  box=$(ui_box "${1:?reads NAME REGEX}") || { ui_unknown "$1"; return 1; }
+  capture "$drive_dir/reads.png" || return
+  ui_read=$(magick "$drive_dir/reads.png" -crop "$(awk '{ printf "%dx%d+%d+%d", $3, $4, $1, $2 }' <<<"$box")" +repage \
+    -resize 300% -colorspace Gray -level "20%,80%" -negate png:- | tesseract - - --psm 6 2>/dev/null)
+  grep -qiE -- "$2" <<<"$ui_read" || { echo "drive: \"$1\" reads: $ui_read" >&2; return 1; }
+}
