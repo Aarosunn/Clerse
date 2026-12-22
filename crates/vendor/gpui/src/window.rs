@@ -2248,7 +2248,8 @@ impl Window {
         let Some(name) = name.filter(|_| crate::marks_on()) else {
             return false;
         };
-        if self.element_opacity * opacity.unwrap_or(1.) <= 0. {
+        let opacity = self.element_opacity * opacity.unwrap_or(1.);
+        if opacity <= 0. {
             return false;
         }
         self.next_frame.marks.push(crate::Mark {
@@ -2256,6 +2257,7 @@ impl Window {
             depth: self.mark_depth,
             bounds,
             visible: bounds.intersect(&self.content_mask().bounds),
+            opacity,
         });
         self.mark_depth += 1;
         true
