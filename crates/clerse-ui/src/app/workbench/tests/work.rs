@@ -363,3 +363,30 @@ fn waiting(cx: &mut TestAppContext) {
     count("waiting", cx, |_, _| {});
     assert_ne!(cx.scene(), scene, "the marks moved");
 }
+
+/// A running reply from which nothing has come says so under what it wrote, until something comes.
+#[gpui::test]
+fn a_silent_running_reply_has_a_quiet_line(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let delta = || Event::AssistantDelta {
+        node_id: 2,
+        text: "a".into(),
+    };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(delta())));
+    let minutes = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: i64| {
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.hear_running(0);
+            let at = crate::chat::live::unix_ms() - n * 60_000;
+            l.model.hear(&delta(), at);
+            l.dirty = true;
+        });
+        draw(cx);
+        cx.debug_bounds("reply-quiet")
+    };
+    assert_eq!(minutes(&wb, cx, 4), None);
+    assert!(minutes(&wb, cx, 6).is_some());
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(delta())));
+    draw(cx);
+    assert_eq!(cx.debug_bounds("reply-quiet"), None);
+}

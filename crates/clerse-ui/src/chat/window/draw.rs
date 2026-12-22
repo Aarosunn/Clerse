@@ -205,6 +205,9 @@ impl ThreadWindow {
             // propagation (gpui div.rs:2417), so stop it here, above the body. The body has
             // already scrolled (bubble phase), so back at the bottom re-arms follow-tail.
             .on_scroll_wheel(cx.listener(|t, _, _, cx| {
+                if t.carried {
+                    return;
+                }
                 t.user_scrolled(t.scroll.offset().y);
                 cx.stop_propagation();
             }))

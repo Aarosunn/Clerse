@@ -312,6 +312,8 @@ pub struct ThreadWindow {
     pub closed: Vec<WinId>,
     /// In full screen (C12): the rect it is drawn at instead of its own (`Win::rect`).
     pub expanded: Option<crate::canvas::scene::Rect>,
+    /// The miniature of what is pulled out of a chat, in the hand: the wheel is not its own.
+    pub carried: bool,
     /// Tiled in its chat's section (`WinView::tile`).
     pub tile: bool,
     /// The canvas is in the focus stage (`WinView::staged`).
@@ -638,6 +640,7 @@ impl ThreadWindow {
             closed: vec![],
             pictures: None,
             expanded: None,
+            carried: false,
             tile: false,
             staged: false,
             stage: clerse_theme::motion::Tween::at_rest(1.),
@@ -1022,6 +1025,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::Plan(_)
         | Item::PlanNote { .. }
         | Item::Stopped(_)
+        | Item::Quiet(_)
         | Item::Failed(_)
         | Item::ShellEnded { .. }
         | Item::ShellRights { .. } => 1,

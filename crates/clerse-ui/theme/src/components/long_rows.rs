@@ -10,7 +10,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, LineLayout, Pixels, Style, TextRun, Window, black,
+    InspectorElementId, IntoElement, LayoutId, LineLayout, Pixels, Style, TextRun, Window,
     breaks_before, font, px, size,
 };
 
@@ -113,7 +113,7 @@ fn shape(text: &str, window: &Window) -> std::sync::Arc<LineLayout> {
     let run = TextRun {
         len: text.len(),
         font: font(mono_font()),
-        color: black(),
+        color: Default::default(), // measured, never painted
         background_color: None,
         underline: None,
         strikethrough: None,
