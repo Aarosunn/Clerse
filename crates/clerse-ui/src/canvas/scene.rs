@@ -54,10 +54,11 @@ impl Scene {
         from.is_none() || from != tiled(l.to_win)
     }
 
-    /// Window `w` is a chat or branch tiled in its chat's section.
+    /// Window `w` is a chat or branch tiled in its chat's section. A chat alone in it is not.
     pub fn tiled(&self, w: &Win) -> bool {
+        let tiles = |s: &Section| s.tiled.as_ref().is_some_and(|t| t.alone.is_none());
         w.kind == WinKind::Thread
-            && (self.sections.iter()).any(|s| Some(s.id) == w.section && s.tiled.is_some())
+            && (self.sections.iter()).any(|s| Some(s.id) == w.section && tiles(s))
     }
 
     /// A chat window is in full screen: Views, View links and the minimap are hidden, the left
@@ -120,6 +121,8 @@ pub struct Section {
 pub struct Tiled {
     /// The chat's root node.
     pub chat: clerse_protocol::NodeId,
+    /// The window of a chat that stands alone in it, untiled (`section::alone`).
+    pub alone: Option<Rect>,
     pub state: clerse_theme::components::SectionState,
     /// The room between its tiles, each a handle.
     pub gutters: Vec<crate::canvas::section::Gutter>,

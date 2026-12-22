@@ -65,6 +65,11 @@ pub const SECTION_LINE: u32 = 0x6B554C;
 pub const SECTION_TITLE: u32 = 0xD9C2B4;
 /// A section of an unselected chat: the page lays `rgba(47,34,30,.12)` over the box's `.22`.
 pub const SECTION_BOX_DIM_A: u32 = 0x2F221E50;
+/// The section of a chat that stands alone in it (UX page `.psection` before `.spd`): a plain box,
+/// `rgba(47,34,30,.26)`, or `.12` with a line in [`FRAME`] when the chat is not selected.
+pub const SECTION_ALONE_A: u32 = 0x2F221E42;
+pub const SECTION_ALONE_LINE: u32 = 0x6A4538;
+pub const SECTION_ALONE_DIM_A: u32 = 0x2F221E1F;
 pub const SECTION_DOT_IDLE: u32 = 0x5A5450;
 pub const SECTION_DOT_WAITING: u32 = 0xD8A657;
 pub const GUTTER_BAR: u32 = 0x7A655B;
@@ -297,6 +302,10 @@ pub const STATUS_RULE: u32 = 0x2F2A28;
 
 /// Meta text on the selected (accent) tab. Sampled from the canvas-1-workbench mockup at (1190,290); not in the handoff table.
 pub const TAB_META_ON_ACCENT: u32 = 0xD1B4AB;
+/// The time of a running turn there.
+pub const TAB_TIME_ON_ACCENT: u32 = 0xEBD3CB;
+/// What a high tab keeps right of its label for its slope (UX page `.ctab` padding).
+pub const WINDOW_TAB_TAIL: f32 = 84.;
 
 /// Assistant message text, slightly dimmer than TEXT. Sampled from the canvas-1-workbench mockup (message body, "Requests now appear..."); not in the handoff table.
 pub const TEXT_PROSE: u32 = 0xDED8CF;

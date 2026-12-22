@@ -720,6 +720,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                         ui::section_frame(title, t.state, (rect.w, rect.h))
                             .gutters(gutters)
                             .dim(!accent)
+                            .plain(t.alone.is_some())
                             .map(|f| {
                                 let renamed =
                                     (views.section_field).take_if(|(chat, ..)| *chat == t.chat);

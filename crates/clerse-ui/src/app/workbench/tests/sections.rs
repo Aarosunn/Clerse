@@ -40,13 +40,19 @@ fn stored(calls: &[Call]) -> Vec<Vec<SectionLayout>> {
         .collect()
 }
 
+/// The first chat's section as its layout has it: the box round its tiles.
 fn frame(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> crate::canvas::scene::Rect {
-    wb.read_with(cx, |t, _| {
-        (t.scene.sections.iter())
-            .find(|s| s.tiled.is_some())
-            .expect("a chat section")
-            .rect
-    })
+    let s = laid(wb, cx, 0);
+    crate::canvas::scene::Rect {
+        x: s.x as f32,
+        y: s.y as f32,
+        w: s.w as f32,
+        h: s.h as f32,
+    }
+}
+
+fn laid(wb: &Entity<Workbench>, cx: &mut VisualTestContext, i: usize) -> SectionLayout {
+    wb.read_with(cx, |t, _| t.live_ref().unwrap().sections[i].layout.clone())
 }
 
 /// Press at `at`, move by `by` with the button held, release (screen px).
@@ -126,15 +132,16 @@ fn a_dragged_chat_is_moved_and_no_window_is_drawn_again(cx: &mut TestAppContext)
     let title = bounds(cx, "section-title").center();
     cx.simulate_mouse_move(title, None, m);
     cx.simulate_mouse_down(title, left, m);
-    cx.simulate_mouse_move(title + point(px(40.), px(30.)), left, m);
+    // To the left: a pointer that runs ahead of the chat, over its head, lights what it is on.
+    cx.simulate_mouse_move(title + point(px(-40.), px(30.)), left, m);
     let state = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         let drawn = cx.update(|w, _| w.draw_counters());
         (rect_of(wb, cx, 1), drawn.draws, drawn.views)
     };
     let (rect, draws, views) = state(&wb, cx);
-    cx.simulate_mouse_move(title + point(px(80.), px(60.)), left, m);
+    cx.simulate_mouse_move(title + point(px(-80.), px(60.)), left, m);
     let after = state(&wb, cx);
-    assert_eq!((after.0.x - rect.x, after.0.y - rect.y), (100., 75.));
+    assert_eq!((after.0.x - rect.x, after.0.y - rect.y), (-100., 75.));
     assert!(after.1 > draws, "the canvas is drawn");
     assert_eq!(after.2, views, "its windows are not");
 }
@@ -200,6 +207,7 @@ fn a_derived_chats_title_drags_its_section_and_saves_it(cx: &mut TestAppContext)
         (of(1), of(3))
     });
     assert!(second.y > first.y + first.h, "chat 2 stands below chat 1");
+    let was = laid(&wb, cx, 1);
     // The tab's text: 30 canvas px in from the section's corner, half a tab above it.
     let grab = screen(&wb, cx, (second.x + 30., second.y - 16.));
     drag(cx, grab, point(px(40.), px(30.)));
@@ -210,7 +218,7 @@ fn a_derived_chats_title_drags_its_section_and_saves_it(cx: &mut TestAppContext)
         .expect("chat 2 saved");
     assert_eq!(
         (moved.x, moved.y),
-        (f64::from(second.x) + 100., f64::from(second.y) + 75.),
+        (was.x + 100., was.y + 75.),
         "40 x 30 screen px at 40%"
     );
 }
@@ -804,12 +812,12 @@ fn the_views_tab_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppCon
     });
 }
 
-/// C15, C8: a new chat's section is stored 120 under the others, and the camera shows it without
+/// C15, C8: a new chat stands 120 under the others, its section is stored, and the camera shows it without
 /// changing a zoom of 0.7 or more.
 #[gpui::test]
 fn a_new_chat_is_placed_under_the_others_once_and_shown_at_the_held_zoom(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
-    let first = frame(&wb, cx);
+    let (first, chat) = (frame(&wb, cx), rect_of(&wb, cx, 1));
     wb.update(cx, |t, _| {
         t.glide = None;
         t.camera.zoom = 0.8;
@@ -831,7 +839,8 @@ fn a_new_chat_is_placed_under_the_others_once_and_shown_at_the_held_zoom(cx: &mu
     let new = new.expect("the new chat's place is stored");
     assert_eq!(
         (new.x as f32, new.y as f32),
-        (first.x, first.y + first.h + 120.)
+        (first.x, chat.y + chat.h + 120. - section::HEAD as f32),
+        "from chat to chat"
     );
     assert_eq!(wb.read_with(cx, |t, _| t.target_camera().zoom), 0.8);
 }
@@ -842,7 +851,7 @@ fn a_new_chat_is_placed_under_the_others_once_and_shown_at_the_held_zoom(cx: &mu
 #[gpui::test]
 fn the_only_chat_closed_and_reopened_stores_no_place_and_is_shown(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
-    let chat = frame(&wb, cx);
+    let chat = rect_of(&wb, cx, 1);
     let set_canvas = |cx: &mut VisualTestContext, off: bool| {
         wb.update(cx, |t, _| {
             let l = t.live_mut().unwrap();

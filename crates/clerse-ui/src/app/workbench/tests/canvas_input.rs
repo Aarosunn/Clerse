@@ -1117,7 +1117,11 @@ fn glyphs(cx: &mut VisualTestContext) -> u64 {
 fn a_zoom_makes_glyph_pictures_once(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    wb.update(cx, |t, cx| t.set_zoom(1., point(800., 500.), cx));
+    wb.update(cx, |t, cx| {
+        t.set_zoom(1., point(800., 500.), cx);
+        // The section's title is in view all the way: coming into it would make its picture.
+        t.camera.pan.y = 0.;
+    });
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(500));
     cx.run_until_parked();
@@ -1234,7 +1238,25 @@ fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
             _ => format!("Paragraph {i} of a long reply.\n\n"),
         })
         .collect();
-    let (wb, cx) = open_live(cx);
+    let (wb, cx) = cx.add_window_view(|w, cx| {
+        let mut m = live_model();
+        // A tile, whose branch is closed: where the list stands sets how its blocks round.
+        let home = crate::canvas::section::Home::new((860., 900.), false);
+        let mut s = home.layout(1, (368., 112.));
+        s.away.push(clerse_protocol::AwayTile {
+            tile: clerse_protocol::SectionTile::Branch(9),
+            beside: vec![],
+            side: clerse_protocol::TileSide::Right,
+            share: 0.5,
+            section: None,
+        });
+        m.layout = Some(clerse_protocol::CanvasLayout {
+            sections: vec![s],
+            ..Default::default()
+        });
+        Workbench::with_model(m, w, cx)
+    });
+    cx.run_until_parked();
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();

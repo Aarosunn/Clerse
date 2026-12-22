@@ -187,9 +187,18 @@ fn erfc(x: f32) -> f32 {
 /// before `.cwin-body`, whose `0 10px 28px` shadow darkens the tab towards the body by up to
 /// ~10%). gpui orders a shadow by its box, not its blur, so the body's own shadow paints under
 /// the tab; this paints its part over the tab instead: the tab's fill again in bands up from its
-/// foot, each a gradient between [`body_shade`] at its ends. `k`: the canvas zoom.
-pub fn paint_tab_shade(window: &mut Window, bounds: Bounds<Pixels>, g: &TabGeom, k: f32) {
+/// foot, each a gradient between [`body_shade`] at its ends. `tab`: the filled tab; `k`: the canvas
+/// zoom.
+pub fn paint_tab_shade(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    tab: Option<gpui::Path<Pixels>>,
+    k: f32,
+) {
     use crate::tokens::*;
+    let Some(tab) = tab else {
+        return;
+    };
     let foot = f(bounds.origin.y + bounds.size.height);
     let edges = [0., 5., 11., 19., 30.].map(|e: f32| e * k);
     for w in edges.windows(2) {
@@ -208,9 +217,7 @@ pub fn paint_tab_shade(window: &mut Window, bounds: Bounds<Pixels>, g: &TabGeom,
             gpui::linear_color_stop(shade(low), 1.),
         );
         window.with_content_mask(Some(gpui::ContentMask { bounds: band }), |window| {
-            if let Some(path) = tab_fill(bounds, g).and_then(|o| o.to_path(None)) {
-                window.paint_path(path, fill);
-            }
+            window.paint_path(tab.clone(), fill);
         });
     }
 }

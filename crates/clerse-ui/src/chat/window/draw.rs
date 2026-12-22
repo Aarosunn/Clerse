@@ -338,7 +338,7 @@ impl ThreadWindow {
             // tile is renamed by its whole tab, the word on it being short.
             .on_tab_click({
                 let on = self.on_event.clone();
-                let renames = tile.is_some_and(|l| l.renames);
+                let renames = look.is_some_and(|l| l.renames);
                 move |e: &ClickEvent, w, cx| {
                     if e.click_count() == 2 {
                         let what = if renames {

@@ -208,15 +208,19 @@ fn the_view_glides_back_when_the_last_left_popup_shuts(cx: &mut TestAppContext) 
     let before = cut_off(&wb, cx);
     let camera = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.camera);
     cx.simulate_keystrokes("a");
+    // (A hundredth of a px: the slide adds and takes fractions.)
+    let same = |a: Camera, b: Camera| {
+        (a.pan.x - b.pan.x).abs() < 0.01 && (a.pan.y, a.zoom) == (b.pan.y, b.zoom)
+    };
     let slid = camera(cx);
     assert!(slid.pan.x > before.pan.x, "the view made room");
     // The btw panel takes the list's place: the view stays for it.
     wb.update_in(cx, |t, w, cx| t.toggle_btw_history(1, w, cx));
     cx.run_until_parked();
-    assert_eq!(camera(cx), slid);
+    assert!(same(camera(cx), slid));
     wb.update_in(cx, |t, w, cx| t.close_btw(w, cx));
     cx.run_until_parked();
-    assert_eq!(camera(cx), before, "and goes back with the last one");
+    assert!(same(camera(cx), before), "and goes back with the last one");
 }
 
 #[gpui::test]

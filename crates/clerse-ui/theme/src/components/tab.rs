@@ -38,6 +38,7 @@ pub struct FolderTab {
     viewer: bool,
     picked: bool,
     tile: bool,
+    window: bool,
     clay: bool,
     card: bool,
     own: bool,
@@ -57,6 +58,7 @@ pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
         viewer: false,
         picked: false,
         tile: false,
+        window: false,
         clay: false,
         card: false,
         own: false,
@@ -96,6 +98,11 @@ impl FolderTab {
     /// long tail (`shapes::tile_tab_outline`).
     pub fn tile(mut self, on: bool) -> Self {
         self.tile = on;
+        self
+    }
+    /// The high tab of a chat or branch that is no tile (`shapes::window_tab_outline`).
+    pub fn window(mut self, on: bool) -> Self {
+        self.window = on;
         self
     }
     /// The tab of a window of a chat that is not the selected one: clay, no outline.
@@ -138,6 +145,7 @@ impl RenderOnce for FolderTab {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let (picked, clay, card, own) = (self.picked, self.clay, self.card, self.own);
         let tile = self.tile || card;
+        let high = self.window;
         let (selected, plain, two_sided, waiting, viewer, h) = (
             self.selected,
             self.plain,
@@ -191,9 +199,18 @@ impl RenderOnce for FolderTab {
                 shapes::paint_curves(window, bounds, &o, k, style.fill, line);
                 return;
             }
+            if high {
+                let (w, h) = (bounds.size.width / px(k), bounds.size.height / px(k));
+                let o = shapes::window_tab_outline(w, h, WINDOW_BORDER);
+                let line = style.outline.map(|c| (1., c));
+                shapes::paint_curves(window, bounds, &o, k, style.fill, line);
+                shapes::paint_tab_shade(window, bounds, o.filled(bounds, k), k);
+                return;
+            }
             shapes::paint_tab(window, bounds, &g, &style);
             if !plain {
-                shapes::paint_tab_shade(window, bounds, &g, k);
+                let tab = shapes::tab_fill(bounds, &g).and_then(|o| o.to_path(None));
+                shapes::paint_tab_shade(window, bounds, tab, k);
             }
         };
         let shape = if waiting {
@@ -451,15 +468,22 @@ pub(super) fn tab_label(
     tab_label_at(selected, tsize, lead, title, meta, pill)
 }
 
-/// A running turn's time so far, after the status on a tab: quiet mono, no pill.
+/// A running turn's time so far, after the status on a tab: mono, on the high tab in a chip of its
+/// own (UX page `.play .ctab span`).
 pub(super) fn tab_time(selected: bool, time: &str) -> Div {
     let (size, c) = if selected {
-        (TYPE_TAB_PILL, TAB_META_ON_ACCENT)
+        (TYPE_TAB_PILL, TAB_TIME_ON_ACCENT)
     } else {
         (TYPE_TAB_PILL_SMALL, TEXT_HINT)
     };
     mono(size, c)
         .flex_none()
+        .when(selected, |d| {
+            d.px(u(8.))
+                .py(u(3.))
+                .rounded(u(6.))
+                .bg(color_a(PILL_DARK_A))
+        })
         .child(SharedString::from(time.to_string()))
 }
 
