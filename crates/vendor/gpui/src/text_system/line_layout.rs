@@ -6,7 +6,10 @@ use std::{
     borrow::Borrow,
     hash::{Hash, Hasher},
     ops::Range,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use super::LineWrapper;
@@ -393,6 +396,8 @@ pub(crate) struct LineLayoutCache {
     previous_frame: Mutex<FrameCache>,
     current_frame: RwLock<FrameCache>,
     platform_text_system: Arc<dyn PlatformTextSystem>,
+    /// Lines shaped so far (`DrawCounters::shapes`).
+    shaped: AtomicU64,
 }
 
 #[derive(Default)]
@@ -415,7 +420,12 @@ impl LineLayoutCache {
             previous_frame: Mutex::default(),
             current_frame: RwLock::default(),
             platform_text_system,
+            shaped: AtomicU64::new(0),
         }
+    }
+
+    pub fn lines_shaped(&self) -> u64 {
+        self.shaped.load(Ordering::Relaxed)
     }
 
     pub fn layout_index(&self) -> LineLayoutIndex {
@@ -561,6 +571,7 @@ impl LineLayoutCache {
             layout
         } else {
             let text = SharedString::from(text);
+            self.shaped.fetch_add(1, Ordering::Relaxed);
             let mut layout = self
                 .platform_text_system
                 .layout_line(&text, font_size, runs);

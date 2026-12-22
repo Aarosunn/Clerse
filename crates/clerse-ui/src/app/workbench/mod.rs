@@ -940,13 +940,14 @@ impl Render for Workbench {
             .children(hold_cursor)
             .child(release::outside(cx));
         if let Some(t) = started {
+            let counts = super::stats::Counts::read(window);
             if let Some(l) = self.live_mut() {
                 let derive_ms = l.derive_ms.take();
                 if let Some(s) = &mut l.stats {
-                    s.frame(t, derive_ms);
+                    s.frame(t, derive_ms, counts);
                 }
             } else if let Some(s) = &mut self.fixture_stats {
-                s.frame(t, None);
+                s.frame(t, None, counts);
             }
         }
         root

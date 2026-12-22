@@ -212,6 +212,7 @@ impl Element for AnyView {
                         && !window.dirty_views.contains(&self.entity_id())
                         && !window.refreshing
                     {
+                        window.counters.reused_views += 1;
                         let prepaint_start = window.prepaint_index();
                         window.reuse_prepaint(element_state.prepaint_range.clone());
                         cx.entities
@@ -222,6 +223,7 @@ impl Element for AnyView {
                         return (None, element_state);
                     }
 
+                    window.counters.views += 1;
                     let refreshing = mem::replace(&mut window.refreshing, true);
                     let prepaint_start = window.prepaint_index();
                     let (mut element, accessed_entities) = cx.detect_accessed_entities(|cx| {

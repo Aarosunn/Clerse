@@ -344,6 +344,10 @@ impl WindowTextSystem {
         }
     }
 
+    pub(crate) fn lines_shaped(&self) -> u64 {
+        self.line_layout_cache.lines_shaped()
+    }
+
     pub(crate) fn layout_index(&self) -> LineLayoutIndex {
         self.line_layout_cache.layout_index()
     }

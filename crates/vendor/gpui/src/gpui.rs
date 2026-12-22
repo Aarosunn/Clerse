@@ -15,6 +15,7 @@ mod asset_cache;
 mod assets;
 mod bounds_tree;
 mod color;
+mod draw_counters;
 /// The default colors used by GPUI.
 pub mod colors;
 mod element;
@@ -73,6 +74,7 @@ pub use asset_cache::*;
 pub use assets::*;
 pub use color::*;
 pub use ctor::ctor;
+pub use draw_counters::*;
 pub use element::*;
 pub use elements::*;
 pub use executor::*;

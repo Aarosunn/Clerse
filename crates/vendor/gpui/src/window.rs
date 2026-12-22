@@ -4,7 +4,7 @@ use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
     AsyncWindowContext, AvailableSpace, Background, BorderStyle, Bounds, BoxShadow, Capslock,
     Context, Corners, CursorStyle, Decorations, DevicePixels, DispatchActionListener,
-    DispatchNodeId, DispatchTree, DisplayId, Edges, Effect, Entity, EntityId, EventEmitter,
+    DispatchNodeId, DispatchTree, DisplayId, DrawCounters, Edges, Effect, Entity, EntityId, EventEmitter,
     FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, InputHandler, IsZero,
     KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
     LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
@@ -872,6 +872,7 @@ pub struct Window {
     pub(crate) pending_input_observers: SubscriberSet<(), AnyObserver>,
     prompt: Option<RenderablePromptHandle>,
     pub(crate) client_inset: Option<Pixels>,
+    pub(crate) counters: DrawCounters,
     #[cfg(any(feature = "inspector", debug_assertions))]
     inspector: Option<Entity<Inspector>>,
 }
@@ -1255,6 +1256,7 @@ impl Window {
             pending_input_observers: SubscriberSet::new(),
             prompt: None,
             client_inset: None,
+            counters: DrawCounters::default(),
             image_cache_stack: Vec::new(),
             #[cfg(any(feature = "inspector", debug_assertions))]
             inspector: None,
@@ -1904,6 +1906,14 @@ impl Window {
         self.capslock
     }
 
+    /// What drawing this window has cost since it opened.
+    pub fn draw_counters(&self) -> DrawCounters {
+        DrawCounters {
+            shapes: self.text_system.lines_shaped(),
+            ..self.counters
+        }
+    }
+
     fn complete_frame(&self) {
         self.platform_window.completed_frame();
     }
@@ -1935,6 +1945,8 @@ impl Window {
         self.layout_engine.as_mut().unwrap().clear();
         self.text_system().finish_frame();
         self.next_frame.finish(&mut self.rendered_frame);
+        self.counters.draws += 1;
+        self.counters.primitives += self.next_frame.scene.len() as u64;
 
         self.invalidator.set_phase(DrawPhase::Focus);
         let previous_focus_path = self.rendered_frame.focus_path();
@@ -3221,6 +3233,7 @@ impl Window {
         cx: &mut App,
     ) -> LayoutId {
         self.invalidator.debug_assert_prepaint();
+        self.counters.layouts += 1;
 
         cx.layout_id_buffer.clear();
         cx.layout_id_buffer.extend(children);
@@ -3252,6 +3265,7 @@ impl Window {
         measure: F,
     ) -> LayoutId {
         self.invalidator.debug_assert_prepaint();
+        self.counters.layouts += 1;
 
         let rem_size = self.rem_size();
         let scale_factor = self.scale_factor();
