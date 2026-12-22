@@ -1,9 +1,10 @@
 //! Persistence for `/clear` session epochs and replaced transcripts (ADR 0015).
 
 use super::accounts::driver;
-use super::{DbResult, Store, chat_of};
+use super::attempts::ATTEMPTS;
+use super::{DbResult, Store, chat_of, is_hidden_db, save_node_on};
 use clerse_protocol::{AccountId, Driver, Node, NodeId, NodeStatus, Role};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -261,17 +262,20 @@ impl Store {
         ))
     }
 
-    /// Record a `/clear` on window `head`: bump its `window_epochs.session_epoch` to `new_epoch`
-    /// and record every replaced session (account, session id; with `cwd` and `cleared_at`) for the
-    /// retention sweep, all in one transaction.
+    /// A `/clear` of window `head`, whole or not at all: its `window_epochs.session_epoch` becomes
+    /// `new_epoch`, every replaced session (account, session id; with `cwd` and `cleared_at`) is
+    /// noted for the retention sweep, `branches` become chats ([`Self::detach_on`]), and `head`
+    /// loses its title and description ("New chat"; the next message gives it one again). Returns
+    /// the nodes that changed.
     pub fn clear_window(
         &self,
         head: NodeId,
         new_epoch: u32,
         cwd: &str,
         sessions: &[(AccountId, String)],
+        branches: &[NodeId],
         cleared_at: i64,
-    ) -> DbResult<()> {
+    ) -> DbResult<Vec<Node>> {
         let mut db = self.db();
         let tx = db.transaction()?;
         tx.execute(
@@ -285,22 +289,42 @@ impl Store {
         for (account, sid) in sessions {
             tx.execute(REPLACE_SESSION, params![sid, cwd, cleared_at, account])?;
         }
+        let mut changed = vec![];
+        for &branch in branches {
+            changed.extend(self.detach_on(&tx, branch, head)?);
+        }
+        let mut node = self.node_on(&tx, head)?;
+        let before = node.content.clone();
+        node.content.title = None;
+        node.content.title_by = None;
+        node.content.tab_named = false;
+        node.content.description = None;
+        node.content.described_by = None;
+        let renamed = node.content != before;
+        if renamed {
+            save_node_on(&tx, &node)?;
+            changed.push(node);
+        }
         tx.commit()?;
-        Ok(())
+        if renamed {
+            self.live().remove(&head);
+        }
+        Ok(changed)
     }
 
     /// Detach the visible branch whose head is `id` into its own root chat (`parent_id = NULL`,
-    /// every attempt at its first message; [`Store::context`] still finds what was above it), with `content.detached_from = cleared`, the head of the
-    /// window that was cleared. A docked one had no window and gets none: it becomes a closed chat
-    /// (`off_canvas`). Returns the nodes that changed, none if `id` is missing or deleted.
-    pub fn detach_branch_to_root(&self, id: NodeId, cleared: NodeId) -> DbResult<Vec<Node>> {
-        if self.get_node(id)?.is_none() || self.is_hidden(id)? {
+    /// every attempt at its first message; [`Store::context`] still finds what was above it), with
+    /// `content.detached_from = cleared`, the head of the window that was cleared. A docked one had
+    /// no window and gets none: it becomes a closed chat (`off_canvas`). Returns the nodes that
+    /// changed, none if `id` is deleted.
+    fn detach_on(&self, tx: &Connection, id: NodeId, cleared: NodeId) -> DbResult<Vec<Node>> {
+        if is_hidden_db(tx, id)? {
             return Ok(vec![]);
         }
-        let attempts = self.attempts(id)?;
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let left = chat_of(&tx, id)?;
+        let attempts: Vec<NodeId> = (tx.prepare_cached(ATTEMPTS)?)
+            .query_map([id], |r| r.get(0))?
+            .collect::<DbResult<_>>()?;
+        let left = chat_of(tx, id)?;
         tx.execute(
             "UPDATE nodes SET made_from = parent_id WHERE id = ?1 AND parent_id IS NOT NULL",
             [id],
@@ -327,7 +351,7 @@ impl Store {
                 .query_map([left], |r| r.get(0))?
                 .collect::<DbResult<_>>()?;
             for reply in replies {
-                if chat_of(&tx, reply)? == id {
+                if chat_of(tx, reply)? == id {
                     tx.execute(
                         &format!("UPDATE {table} SET chat_id = ?1 WHERE parent_node_id = ?2"),
                         [id, reply],
@@ -335,10 +359,8 @@ impl Store {
                 }
             }
         }
-        tx.commit()?;
-        drop(db);
         (attempts.into_iter())
-            .filter_map(|a| self.get_node(a).transpose())
+            .map(|a| self.node_on(tx, a))
             .collect()
     }
 
@@ -952,7 +974,7 @@ mod tests {
                         let head = store.window_head(pick).unwrap().unwrap();
                         let next_epoch = store.window_epoch(head).unwrap() + 1;
                         store
-                            .clear_window(head, next_epoch, "/tmp/rand-dag", &[], 1_000)
+                            .clear_window(head, next_epoch, "/tmp/rand-dag", &[], &[], 1_000)
                             .unwrap();
                     }
                 }
@@ -1231,7 +1253,7 @@ mod tests {
             assert_eq!(mode_of(store, id), (r, bypass.clone()), "step 4, node {id}");
         }
         let epoch = store.window_epoch(r).unwrap() + 1;
-        (store.clear_window(r, epoch, "/tmp/fix2", &[(1, "s0".into())], 1_000)).unwrap();
+        (store.clear_window(r, epoch, "/tmp/fix2", &[(1, "s0".into())], &[], 1_000)).unwrap();
         assert_eq!(
             context_of(store, c_a),
             (1, vec![]),
@@ -1314,7 +1336,7 @@ mod tests {
 
         // Clearing line c bumps c's own epoch from the one its line is in; r is untouched.
         assert_eq!(store.window_epoch(b.c).unwrap(), 1);
-        (store.clear_window(b.c, 2, "/tmp/fix2", &[(1, "s1".into())], 2_000)).unwrap();
+        (store.clear_window(b.c, 2, "/tmp/fix2", &[(1, "s1".into())], &[], 2_000)).unwrap();
         assert_eq!(context_of(&store, a3), (2, vec![]));
         assert_eq!(store.window_epoch(b.r).unwrap(), 1);
         assert_eq!(sessions(&store), HashSet::new());
@@ -1468,8 +1490,7 @@ mod tests {
             &json!("auto"),
         ))
         .unwrap();
-        (store.clear_window(root, 1, "/tmp/cut", &[(1, "s0".into())], 1_000)).unwrap();
-        store.detach_branch_to_root(branch, root).unwrap();
+        (store.clear_window(root, 1, "/tmp/cut", &[(1, "s0".into())], &[branch], 1_000)).unwrap();
 
         let ids =
             |steps: Vec<crate::data::store::Step>| steps.iter().map(|s| s.id).collect::<Vec<_>>();

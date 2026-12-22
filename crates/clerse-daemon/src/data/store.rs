@@ -4,8 +4,8 @@
 use clerse_protocol::{
     AccountId, Agent, AgentId, Aside, AsideId, Attachment, AttachmentId, AttachmentInput,
     AttachmentRef, CollectionId, FIRST_ACCOUNT, ItemState, Node, NodeContent, NodeId, NodeStatus,
-    PermissionOutcome, PlanTask, Project, ProjectId, ProjectPatch, Role, Thinking, ToolCall, View,
-    ViewId, ViewItem, ViewState,
+    PermissionOutcome, PlanTask, Project, ProjectId, ProjectPatch, Role, Thinking,
+    ToolCall, View, ViewId, ViewItem, ViewState,
 };
 use rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE;
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -257,6 +257,14 @@ impl Store {
     #[cfg(test)]
     pub(crate) fn refuse_replies(&self) {
         let trigger = "CREATE TRIGGER no_replies BEFORE INSERT ON nodes WHEN NEW.role = 'assistant'
+                       BEGIN SELECT RAISE(ABORT, 'no room'); END";
+        self.db().execute_batch(trigger).unwrap();
+    }
+
+    /// No branch can be cut loose any more.
+    #[cfg(test)]
+    pub(crate) fn refuse_detaching(&self) {
+        let trigger = "CREATE TRIGGER no_detaching BEFORE UPDATE OF parent_id ON nodes
                        BEGIN SELECT RAISE(ABORT, 'no room'); END";
         self.db().execute_batch(trigger).unwrap();
     }
@@ -605,12 +613,15 @@ impl Store {
     }
 
     pub fn get_node(&self, id: NodeId) -> DbResult<Option<Node>> {
-        let db = self.db();
+        self.node_on(&self.db(), id).optional()
+    }
+
+    /// [`Self::get_node`] in the caller's transaction, of a node that is there.
+    fn node_on(&self, db: &Connection, id: NodeId) -> DbResult<Node> {
         let n = db
             .prepare_cached(&format!("{NODE_SELECT} WHERE id = ?1"))?
-            .query_row([id], node_from_row)
-            .optional()?;
-        Ok(n.map(|n| self.overlay(n)))
+            .query_row([id], node_from_row)?;
+        Ok(self.overlay(n))
     }
 
     /// The project's nodes minus deleted branches (a stamped node and its whole subtree) and the
@@ -1373,12 +1384,7 @@ impl Store {
     }
 
     pub fn set_setting(&self, scope: &str, key: &str, value: &Value) -> DbResult<()> {
-        self.db().execute(
-            "INSERT INTO settings (scope, key, value_json) VALUES (?1, ?2, ?3)
-             ON CONFLICT (scope, key) DO UPDATE SET value_json = excluded.value_json",
-            params![scope, key, value.to_string()],
-        )?;
-        Ok(())
+        set_setting_on(&self.db(), scope, key, value)
     }
 }
 
@@ -1727,6 +1733,15 @@ fn why_unsaved(db: &Connection, e: &rusqlite::Error) -> String {
         "This answer could not be saved in {dir}: {e}. Check that this folder can be written to, \
          then try again."
     )
+}
+
+fn set_setting_on(db: &Connection, scope: &str, key: &str, value: &Value) -> DbResult<()> {
+    db.execute(
+        "INSERT INTO settings (scope, key, value_json) VALUES (?1, ?2, ?3)
+         ON CONFLICT (scope, key) DO UPDATE SET value_json = excluded.value_json",
+        params![scope, key, value.to_string()],
+    )?;
+    Ok(())
 }
 
 fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
@@ -2489,6 +2504,7 @@ mod tests {
             1,
             "/tmp/demo",
             &[(1, "11111111-1111-1111-1111-111111111111".into())],
+            &[],
             1_000,
         )
         .unwrap();
@@ -2578,7 +2594,8 @@ mod tests {
 
         // Soft-deleting branch B releases S1 from current_window_sessions; purging B cleans
         // window_epochs without violating foreign keys.
-        s.clear_window(b.id, 1, "/tmp/demo", &[], 2_000).unwrap();
+        s.clear_window(b.id, 1, "/tmp/demo", &[], &[], 2_000)
+            .unwrap();
         s.soft_delete_node(b.id).unwrap();
         assert!(
             !s.current_window_sessions()
