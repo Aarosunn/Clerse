@@ -149,6 +149,8 @@ motions! {
     WINDOW_FLY: 260, ease_land, PAGE, "{ duration: 260, easing: \"cubic-bezier(.2, .8, .25, 1)\" }";
     /// A View card or the file window coming in.
     CARD_IN: 240, ease_lift, PAGE, "animation: tfIn .24s cubic-bezier(.2, .8, .3, 1) both";
+    /// What a View card shows coming in again when a click asks for it anew.
+    CARD_SWAP: 240, ease_lift, PAGE, ".play .tfloat .tp-body.swap { animation: tfSwap .24s cubic-bezier(.2, .8, .3, 1) both; }";
     /// A View card folding to its header.
     CARD_FOLD: 300, ease_lift, PAGE, ".play .tview.anim { transition: height .3s cubic-bezier(.2, .8, .3, 1)";
     /// The link line of a View under the pointer marching.
