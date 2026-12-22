@@ -15,12 +15,14 @@ pub(crate) const MAX_LINE_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const LINE_END_BYTES: usize = 256;
 
 /// What carries or picks a login: `claude` must find its own (keychain / its config), never
-/// inherit one from us. The names below the first three are in the 2.1.354 binary; what each does
+/// inherit one from us. The names below the first four are in the 2.1.354 binary; what each does
 /// was not tested. The settings folder is not here: the driver sets or removes it per account.
 pub(crate) const SCRUBBED_ENV: &[&str] = &[
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN",
+    // Any header of a request, so also one with a login.
+    "ANTHROPIC_CUSTOM_HEADERS",
     "ANTHROPIC_FEDERATION_RULE_ID",
     "ANTHROPIC_IDENTITY_TOKEN_FILE",
     "ANTHROPIC_PROFILE",
@@ -561,6 +563,7 @@ mod tests {
         let gone = [
             "ANTHROPIC_API_KEY",
             "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_CUSTOM_HEADERS",
             "ANTHROPIC_FEDERATION_RULE_ID",
             "ANTHROPIC_IDENTITY_TOKEN_FILE",
             "ANTHROPIC_PROFILE",
