@@ -114,8 +114,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   empty chat, taskbar).
 - **For the owner's report**: a v0.1.0 daemon has no stop call, so before the first v0.2.0 start: `pkill -x clerse-daemon`.
 
-- 2026-12-22 00:50, owner, after a review of what the run wasted: apply its five changes, twice as much at once, quiet-machine tests from **02:00**
-  (not 01:00). Done: `cap-build` (6 slots by memory, quick release profile unless `CAP_FULL=1`, 20 minute limit, tests run outside the slot),
+- 2026-12-22 00:50, owner, after a review of what the run wasted: apply its five changes, twice as much **non-compiling** work at once, at most **4** compiles, quiet-machine tests from **02:00**
+  (not 01:00). Done: `cap-build` (4 slots by memory, quick release profile unless `CAP_FULL=1`, 20 minute limit, tests run outside the slot),
   `gate` (rechecks only what both sides affect, `gate-hold`, says whether a failed test is flaky), V-COMMON's last section. F5's timings wait for
   23 Dec 02:00. Rows are merged part by part.
 

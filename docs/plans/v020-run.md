@@ -115,8 +115,8 @@ Zed and gpui upstream, whatever is public on Discord's Phoenix, and user complai
 - An agent starts only for a row that is ready, with one deliverable, and never repeats a check the gate runs.
 
 ## Machine
-- Up to 12 builders and 4 reviewers or designers (owner, 2026-12-22: twice as much at once; before, 6 and 2). **At most 6 compiles**, low
-  priority, by available memory: 6 with 14 GB, 5 with 13, 4 with 12, 3 with 10, 2 with 8, else 1. A compile is stopped after 20 minutes. Release
+- Up to 12 builders and 4 reviewers or designers (owner, 2026-12-22: twice as much work that does not compile; before, 6 and 2). **At most 4 compiles**, low
+  priority, by available memory: 4 with 12 GB, 3 with 10, 2 with 8, else 1. A compile is stopped after 20 minutes. Release
   builds use a quick profile, except the final measurements. Builders write first, then check only their own crate. The full suite runs once per phase.
 - A worktree with a build folder per builder, as far as the disk allows: new builds pause under 25 GB of free disk; finished build folders go first.
 - When main moves during a gate, only the crates both sides can affect are checked again. A shared test broken on main holds every gate until it is fixed.
