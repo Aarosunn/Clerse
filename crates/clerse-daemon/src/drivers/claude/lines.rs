@@ -2,7 +2,7 @@
 //! nothing else; the one that allows a tool takes a [`Verdict`], which only the permission bridge can
 //! make. Whoever adds a way to make a line here answers for that.
 
-use crate::control::permissions::{Say, Verdict};
+use crate::control::permissions::{No, Say, Verdict};
 use crate::features::attachments::text_block;
 use clerse_protocol::{AttachmentInput, AttachmentKind};
 use serde_json::{Value, json};
@@ -54,7 +54,18 @@ pub(crate) fn answer_line(request_id: &str, input: Value, verdict: Verdict) -> L
             "request_id": request_id,
             "response": {"behavior": "allow", "updatedInput": changed.unwrap_or(input)},
         })),
-        Say::Deny { note } => deny_line(request_id, &note),
+        Say::Deny(no) => deny_line(request_id, no_message(&no)),
+    }
+}
+
+/// What Claude reads as the result of the call.
+fn no_message(no: &No) -> &str {
+    match no {
+        No::Plain => "User denied in Clerse",
+        No::Unanswered => "The user declined to answer",
+        No::Because(words) => words,
+        No::PutOff => "The user put this off: go on without it for now",
+        No::TimedOut => "Timed out waiting for approval in Clerse",
     }
 }
 

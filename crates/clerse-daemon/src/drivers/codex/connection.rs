@@ -496,7 +496,6 @@ impl Connection {
     }
 
     /// Adds a message to the running turn. Refused if `turn_id` is not running any more.
-    #[allow(dead_code)] // Until a deny can say why.
     pub async fn steer(&self, thread: &str, turn_id: &str, input: &[Input]) -> Result<(), Error> {
         let params = json!({ "threadId": thread, "expectedTurnId": turn_id, "input": input });
         self.request("turn/steer", params).await.map(drop)
@@ -512,7 +511,6 @@ impl Connection {
     }
 
     /// Compacts the conversation, as a turn of its own.
-    #[allow(dead_code)] // Until `/compact` works with Codex.
     pub async fn compact(&self, thread: &str) -> Result<(), Error> {
         let params = json!({ "threadId": thread });
         let method = "thread/compact/start";

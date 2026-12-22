@@ -780,6 +780,31 @@ fn ask_user_question_lists_its_options_with_the_cursor() {
     );
 }
 
+/// All of it shows, with why; there is nothing to pick.
+#[test]
+fn a_question_that_takes_no_answer_can_only_be_declined() {
+    let questions = json!({"questions": [
+        {"question": "Password\u{202e}?", "options": [{"label": "A"}]},
+        {"question": "And\nthe user?", "options": [{"label": "B"}]},
+    ]});
+    let mut ask = request("q1", 1, 4, "AskUserQuestion", questions);
+    ask.allow = clerse_protocol::Allow::No;
+    ask.driver = clerse_protocol::Driver::Codex;
+    ask.details = vec!["asks for a secret".into()];
+    let mut m = model(chain());
+    m.apply(Event::ControlRequest(ask));
+    let d = run(&m, &UiState::default());
+    let Some(Item::Permission(card)) = items(&d, 1).last() else {
+        panic!()
+    };
+    assert_eq!(card.title, "Codex asks");
+    assert_eq!(card.command, "Password\u{fffd}?\nAnd\nthe user?");
+    assert!(card.whole);
+    assert_eq!(card.details, ["asks for a secret"]);
+    let keys: Vec<_> = card.options.iter().map(|o| o.key.as_str()).collect();
+    assert_eq!(keys, ["n"]);
+}
+
 #[test]
 fn streaming_marks_the_last_reply_and_writes_writing() {
     let mut m = model(chain());
