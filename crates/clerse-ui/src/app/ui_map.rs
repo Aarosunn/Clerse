@@ -8,7 +8,8 @@
 //! - `windows`: each window on the canvas: `id`, `kind`, `title`, its `chat` (none: loose),
 //!   `selected`, `expanded`, and `mark`, its name among the marks.
 //! - `sections`: each chat's section: `chat`, `title`, `mark`; `size`: the window, `zoom`: the
-//!   canvas as drawn; `view`: `Canvas` or `Menu`; `moving`: a glide or fade is still running.
+//!   canvas as drawn; `view`: `Canvas` or `Menu`; `moving`: a glide or fade is still running;
+//!   `typing`: the window whose composer has the keyboard (none: null).
 //!
 //! Unset, nothing here runs: no name is made ([`gpui::marks_on`]) and nothing is written.
 
@@ -18,7 +19,7 @@ use std::sync::Mutex;
 use gpui::{Bounds, Mark, Pixels, Size};
 use serde_json::{Value, json};
 
-use crate::canvas::scene::Scene;
+use crate::canvas::scene::{Scene, WinId};
 
 /// What the workbench knows of the frame it renders ([`scene`]).
 static SCENE: Mutex<Value> = Mutex::new(Value::Null);
@@ -43,10 +44,19 @@ pub fn from_env() {
     });
 }
 
-/// Tell the map what this frame shows, while there is a map. `moving`: it is not at rest yet.
-pub fn scene(scene: &Scene, view: &impl std::fmt::Debug, zoom: f32, moving: bool) {
+/// Tell the map what this frame shows, while there is a map. `moving`: it is not at rest yet;
+/// `typing`: the window whose composer has the keyboard.
+pub fn scene(
+    scene: &Scene,
+    view: &impl std::fmt::Debug,
+    zoom: f32,
+    moving: bool,
+    typing: Option<WinId>,
+) {
     if gpui::marks_on() {
-        *SCENE.lock().unwrap_or_else(|e| e.into_inner()) = facts(scene, view, zoom, moving);
+        let mut now = facts(scene, view, zoom, moving);
+        now["typing"] = json!(typing);
+        *SCENE.lock().unwrap_or_else(|e| e.into_inner()) = now;
     }
 }
 

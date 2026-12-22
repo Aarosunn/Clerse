@@ -77,7 +77,8 @@ impl Workbench {
         let cam = self.drawn_camera();
         let scene = self.world_scene();
         let moving = self.glide.is_some() || shown.moving || self.stage_fade.running(now);
-        super::super::ui_map::scene(&self.scene, &self.view(), cam.zoom, moving);
+        let typing = (self.composer_win).filter(|_| self.input.read(cx).focus.is_focused(window));
+        super::super::ui_map::scene(&self.scene, &self.view(), cam.zoom, moving, typing);
         let world = canvas(
             World {
                 scene: &scene,
@@ -358,8 +359,10 @@ impl Workbench {
         });
         // Artifact `.wsplash .splash`: the 190 px mark, its line 10 below.
         let m = mark(u(190.)).pose(pose);
+        let skippable = self.splash.as_ref().is_some_and(|s| s.skippable(now));
         let el = div()
             .id("splash")
+            .debug_selector(|| if skippable { "splash" } else { "splash-busy" }.into())
             .absolute()
             .top_0()
             .left_0()
