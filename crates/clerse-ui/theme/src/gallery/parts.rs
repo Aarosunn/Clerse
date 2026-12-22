@@ -687,7 +687,7 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((40., 1026., 480., 130.)).child(
             Composer::full(
                 text(TYPE_BODY, TEXT_PLACEHOLDER).child("Agents are read only for now"),
-                FullComposer { quiet: false,
+                FullComposer { fill: WINDOW, quiet: false,
                     busy: false,
                     status: None,
                     branch: "agent".into(),

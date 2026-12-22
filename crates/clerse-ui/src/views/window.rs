@@ -463,7 +463,7 @@ impl Workbench {
         change(l, key.0, back, &format!("bring back {name}"));
         self.light_views(key);
         if let Some(l) = self.live_mut() {
-            l.model.status = format!("{name} is back");
+            l.model.status.clear();
         }
         cx.notify();
     }

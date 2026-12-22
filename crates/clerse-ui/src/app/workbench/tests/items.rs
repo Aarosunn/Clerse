@@ -446,7 +446,7 @@ fn the_plan_card_under_a_long_reply_is_drawn_when_scrolled_to(cx: &mut TestAppCo
     add_plan(&wb, cx);
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    assert!(item_of(&wb, cx, |i| matches!(i, Item::Plan(_))).is_some());
+    assert!(item_of(&wb, cx, |i| i.plan_card().is_some()).is_some());
     let view = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.bounds());
     let pill = cx.debug_bounds("plan-pill");
     assert!(
@@ -463,9 +463,10 @@ fn the_plan_card_under_a_long_reply_is_drawn_when_scrolled_to(cx: &mut TestAppCo
     );
 }
 
-/// `scroll_to_item` onto a plan note that reopened the plan brings the floating pill back.
+/// `scroll_to` onto a long reply that got its words while it was far off shows its end, where the
+/// plan's note is.
 #[gpui::test]
-fn scrolling_to_an_item_that_grew_while_culled_shows_all_of_it(cx: &mut TestAppContext) {
+fn scrolling_to_a_reply_that_grew_while_culled_shows_its_end(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     add_plan(&wb, cx);
     cx.update(|w, _| w.refresh());
@@ -478,14 +479,15 @@ fn scrolling_to_an_item_that_grew_while_culled_shows_all_of_it(cx: &mut TestAppC
     // (Looked up after the reply has words: the note now follows them.)
     let note = item_of(&wb, cx, |i| i.plan_note().is_some()).expect("the note");
     wb.update(cx, |t, cx| {
-        t.tool_click(1, note, crate::chat::items::ToolClick::Plan, cx)
+        t.tool_click(1, note, crate::chat::items::ToolClick::Plan, cx);
+        t.scroll_to(1, note, cx);
     });
     cx.run_until_parked();
-    let card = item_of(&wb, cx, |i| matches!(i, Item::Plan(_))).expect("the card");
-    let (top, bottom, view) = shown(&wb, cx, card);
+    let card = item_of(&wb, cx, |i| i.plan_card().is_some()).expect("the card");
+    let (_, bottom, view) = shown(&wb, cx, card);
     assert!(
-        top >= view.top() && bottom <= view.bottom(),
-        "{top:?}..{bottom:?} in {view:?}"
+        bottom > view.top() && bottom <= view.bottom(),
+        "{bottom:?} in {view:?}"
     );
     assert!(cx.debug_bounds("plan-pill").is_some());
 }
@@ -497,11 +499,10 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
     let has = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, plan: bool| {
         wb.read_with(cx, |t, _| {
             t.scene.windows.iter().any(|w| match &w.body {
-                Body::Thread { items, .. } => items.iter().any(|i| match i {
-                    Item::Plan(_) => plan,
-                    // The note follows the reply's last words.
-                    i => !plan && i.plan_note() == Some((1, 2)),
-                }),
+                // The note follows the reply's last words, with the card or without it.
+                Body::Thread { items, .. } => items
+                    .iter()
+                    .any(|i| i.plan_note() == Some((1, 2)) && i.plan_card().is_some() == plan),
                 _ => false,
             })
         })
@@ -514,7 +515,7 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     assert!(has(&wb, cx, false), "the card became the note");
-    // A long reply above, read from the top: the card would come back below the fold.
+    // A long reply above, read from the top: the card floats, so nothing has to scroll.
     long_reply_read_from_top(&wb, cx);
     // The note's own click (it is below the fold here, so not through the pointer).
     let note = item_of(&wb, cx, |i| i.plan_note().is_some()).unwrap();
@@ -523,14 +524,20 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
     });
     cx.run_until_parked();
     assert!(has(&wb, cx, true), "the note brought the card back");
-    let item = item_of(&wb, cx, |i| matches!(i, Item::Plan(_))).unwrap();
+    let open = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| t.windows[&1].read(cx).plan_open)
+    };
+    assert!(open(&wb, cx), "unfolded");
+    // While the card shows, the note unfolds it too and does not dismiss it.
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    let (top, bottom, view) = shown(&wb, cx, item);
-    assert!(
-        top >= view.origin.y && bottom <= view.bottom(),
-        "{top:?}..{bottom:?} in {view:?}"
-    );
+    click_on(cx, "plan-pill");
+    assert!(!open(&wb, cx));
+    wb.update(cx, |t, cx| {
+        t.tool_click(1, note, crate::chat::items::ToolClick::Plan, cx)
+    });
+    cx.run_until_parked();
+    assert!(open(&wb, cx) && has(&wb, cx, true));
 }
 
 #[gpui::test]
@@ -578,7 +585,7 @@ fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppC
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     assert!(
-        item_of(&wb, cx, |i| matches!(i, Item::Plan(_))).is_none(),
+        item_of(&wb, cx, |i| i.plan_card().is_some()).is_none(),
         "plan card hidden while pinned"
     );
     assert!(

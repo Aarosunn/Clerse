@@ -495,7 +495,7 @@ impl Model {
         }
         // The request leaves the queue on `permission_resolved`, which every
         // client receives — so two windows stay in sync.
-        self.status = format!("{} → {:?}…", req.tool_name, decision);
+        self.status.clear();
         vec![Call::PermissionRespond {
             request_id: req.request_id,
             decision,
@@ -507,7 +507,7 @@ impl Model {
     pub(super) fn key_question(&mut self, req: &PermissionRequest, key: &str) -> Vec<Call> {
         // Declining must work whatever the question data looks like.
         if matches!(key, "n" | "escape") {
-            self.status = "question declined".into();
+            self.status.clear();
             return vec![Call::PermissionRespond {
                 request_id: req.request_id.clone(),
                 decision: Decision::Deny,
@@ -571,7 +571,7 @@ impl Model {
                 },
             );
         }
-        self.status = format!("You chose: {chosen}");
+        self.status.clear();
         vec![Call::PermissionRespond {
             request_id: req.request_id.clone(),
             decision: Decision::Allow,
@@ -586,11 +586,10 @@ impl Model {
         if trimmed.is_empty() {
             return vec![];
         }
-        let Some(req) = self.permissions.iter().find(|p| p.request_id == request_id) else {
+        if !self.permissions.iter().any(|p| p.request_id == request_id) {
             return vec![];
-        };
-        let tool = req.tool_name.clone();
-        self.status = format!("{tool} → denied with a reply: \"{trimmed}\"");
+        }
+        self.status.clear();
         vec![Call::PermissionRespond {
             request_id: request_id.to_string(),
             decision: Decision::Deny,
