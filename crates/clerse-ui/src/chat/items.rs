@@ -480,7 +480,7 @@ pub fn full_composer(
     state.model = v.model.clone().into();
     state.effort = v.effort.clone().unwrap_or_default().into();
     let mut c = ui::Composer::full(slot, state)
-        .chips(v.chips.iter().map(|c| c.clone().into()).collect())
+        .chips(v.chips.clone())
         .cue(v.cue.as_ref().map(|s| SharedString::from(s.clone())))
         .on_hit(move |h, w, cx| hit(h, w, cx));
     if let Some(s) = &v.suggest {

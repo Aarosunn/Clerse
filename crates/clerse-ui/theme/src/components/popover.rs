@@ -29,6 +29,7 @@
 
 use super::*;
 use crate::icons::{Icon, icon};
+use crate::motion::{MENU_IN, MENU_OUT};
 use gpui::{
     AnyElement, App, Corner, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
@@ -39,6 +40,18 @@ use std::{rc::Rc, time::Instant};
 /// A row's height (design px); the panel's height follows from it. Page `.cpop button`: 13 px
 /// text with 7 px above and below, rows touching.
 const ROW_H: f32 = 33.7;
+
+/// How far above its place a panel starts, and ends (page `dropIn` -4 px, `dropOut` -3 px).
+const DROP_FROM: f32 = 4.;
+const DROP_TO: f32 = 3.;
+
+/// A panel `ms` into its opening (page `dropIn`): (part of its height showing from the top,
+/// opacity, px above its place). The page is opaque at 40 %, and runs the curve on each part.
+fn drop_in(ms: f32) -> (f32, f32, f32) {
+    let shown = MENU_IN.at(ms);
+    let opacity = (MENU_IN.ease)((ms / (0.4 * MENU_IN.ms as f32)).min(1.));
+    (shown, opacity, DROP_FROM * (1. - shown))
+}
 
 /// The full height of a panel with `n` rows: rows, then 5 px padding and 1 px border either
 /// side.
@@ -56,9 +69,9 @@ const PICKER_ROW_H: f32 = 37.;
 /// The gap between the model picker and the control it opens from (page: 4 px above the label).
 const PICKER_GAP: f32 = 4.;
 
-/// How far into its fade-out a just-closed popover is (0..1), or `None` when it is open, was
-/// never open, or has finished fading (or motion is off). Remembers the close time per `id`;
-/// asks for a frame while it runs, since nothing else would redraw a fade.
+/// How far into its closing (`MENU_OUT`, eased) a just-closed popover is (0..1), or `None` when it is open, was
+/// never open, or has finished closing (or motion is off). Remembers the close time per `id`;
+/// asks for a frame while it runs, since nothing else would redraw it.
 pub(super) fn close_fade(
     id: &ElementId,
     open: bool,
@@ -72,7 +85,7 @@ pub(super) fn close_fade(
         Closing::default()
     });
     let now = Instant::now();
-    let t = state.update(cx, |s, _| {
+    let ms = state.update(cx, |s, _| {
         if open {
             s.was_open = true;
             s.closed_at = None;
@@ -80,12 +93,12 @@ pub(super) fn close_fade(
             s.closed_at = Some(now);
         }
         s.closed_at
-            .map(|at| now.duration_since(at).as_secs_f32() / crate::motion::fast().as_secs_f32())
+            .map(|at| now.duration_since(at).as_secs_f32() * 1000.)
     });
-    match t {
-        Some(t) if t < 1. => {
+    match ms {
+        Some(ms) if ms < MENU_OUT.ms as f32 => {
             window.request_animation_frame();
-            Some(t)
+            Some(MENU_OUT.at(ms))
         }
         _ => None,
     }
@@ -296,7 +309,7 @@ impl Popover {
 impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let wrap = div().relative().flex_none().child(self.anchor);
-        // A popover that just closed stays drawn, fading out and inert, for a moment.
+        // A popover that just closed stays drawn, rolling up and inert, for a moment.
         let fade = close_fade(&self.id, self.open, window, cx);
         if !self.open && fade.is_none() {
             return wrap;
@@ -381,22 +394,26 @@ impl RenderOnce for Popover {
                 (panel, n as f32 * PICKER_ROW_H + DIVIDER_H + 14.)
             }
         };
-        // Opening: the panel unrolls from its top edge (clip height from 0) while fading in.
-        // Closing: it fades out where it is. The rows are a fixed height, so the full height is
-        // known without measuring.
-        let panel = match fade {
-            Some(t) => panel.opacity(1. - t).into_any_element(),
+        // The panel unrolls downward from its top edge, wherever it hangs, and rolls back up to
+        // close (page `dropIn`, `dropOut`). The box keeps the full height meanwhile, so the top
+        // edge stays put; the rows are a fixed height, so it is known without measuring.
+        let roll = move |d: gpui::Div, (shown, opacity, rise): (f32, f32, f32)| {
+            if shown == 1. {
+                return d;
+            }
+            (d.relative().top(u(-rise)).h(u(full * shown)))
+                .overflow_hidden()
+                .opacity(opacity)
+        };
+        let clip = div().child(panel);
+        let panel = div().h(u(full)).child(match fade {
+            Some(t) => roll(clip, (1. - t, 1. - t, DROP_TO * t)).into_any_element(),
             None => {
-                crate::motion::animate(panel, "popover-in", crate::motion::base(), move |d, t| {
-                    let d = d.opacity(t);
-                    if t < 1. {
-                        d.h(u(full * t)).overflow_hidden()
-                    } else {
-                        d
-                    }
+                crate::motion::timeline(clip, "popover-in", MENU_IN.total_ms(), move |d, ms| {
+                    roll(d, drop_in(ms))
                 })
             }
-        };
+        });
         let below = self.below;
         // A click outside lands on a transparent backdrop under the panel: it closes the popover
         // and goes no further (a click on the anchor closes it too, instead of reopening it).
@@ -463,5 +480,14 @@ mod tests {
         assert_eq!(panel_h(1), ROW_H + 12.);
         assert_eq!(panel_h(3), 3. * ROW_H + 12.);
         assert_eq!(panel_h(0), 12.);
+    }
+
+    #[test]
+    fn a_panel_drops_open_from_4_px_above_and_is_opaque_at_40_percent() {
+        assert_eq!(drop_in(0.), (0., 0., 4.));
+        let (shown, opacity, rise) = drop_in(120.);
+        assert!(shown > 0.9 && shown < 1. && rise < 0.4, "{shown} {rise}");
+        assert_eq!(opacity, 1.);
+        assert_eq!(drop_in(300.), (1., 1., 0.));
     }
 }

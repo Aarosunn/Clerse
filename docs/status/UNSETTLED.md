@@ -48,4 +48,3 @@ None open.
 Not questions, so not in the Tour.
 - Merge the theme gallery and menu fixture screens (you kept both). `crates/clerse-ui/theme/src/gallery`, `crates/clerse-ui/src/fixtures/menu`
 - Task list per branch (now per chat): first copy a sanitized `~/.claude/tasks/<list>/` into a fixture. `docs/spec/DECISIONS.md` (ADR 0010)
-- Composer image chips show an icon, not the page's thumbnail. `crates/clerse-ui/theme/src/components/composer.rs:317`

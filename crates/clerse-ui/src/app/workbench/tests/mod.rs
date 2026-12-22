@@ -95,7 +95,7 @@ fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
     cx.run_until_parked();
     // A menu unrolls on the wall clock, and its lower rows take no press until it is open.
     if sel.starts_with("popover-row") {
-        std::thread::sleep(motion::base());
+        std::thread::sleep(motion::MENU_IN.dur());
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
     }

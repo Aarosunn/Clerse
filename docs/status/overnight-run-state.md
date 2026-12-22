@@ -14,23 +14,42 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | Row | Status | Lane / runs on | Notes |
 |---|---|---|---|
 | F1 protocol and schema | build | L1, session xhigh | |
-| F2 driver trait | todo | needs F1 | |
+| F2 driver trait | todo | needs F1 (all) and P4a | `F2.design.md`, prompt ready; xhigh; review on the other account |
 | F3 section layout, pure | merged, reviewed | L3, claude2; review here | 11 findings (`.runs/briefs/RF3.findings.md`): 2, 4, 5, 8, 11 go into P1, the rest into P3a. 123,000 random layouts agree with the page but for finding 5. ADR 0028. `e2e.sh` needs its pointer spots after the `view` shot measured again (**before phase 1 ends**) |
-| P1 + P2 drags, box, stacking | build | L4, session | |
+| P1 + P2 drags, box, stacking | merging | L4, session | done; 11 files conflict with P3a, its builder resolves them. `canvas.set` refuses more (contract). Not tried live: list in the report, for V |
 | P3a Views windows, symbols, tabs, light | merged | L7, session | no dragging |
-| E2E finds windows by name, not pixels | paused to 01:12 | L3, claude2 | app writes `CLERSE_UI_MAP` for tests; replaces "measure the spots again" |
+| E2E finds windows by name, not pixels | build | L3, session (taken over 00:53) | app writes `CLERSE_UI_MAP` for tests; part 1 (map, helpers) merges alone |
 | D3a ACP below the trait | paused to 01:12 | L2, claude2 | shares `drivers/rpc` with Codex |
 | RD1a review of the Codex lower half | done | claude2, xhigh | 11 findings: `.runs/briefs/RD1a.findings.md` |
 | D1b fixes of those findings | merged | L8, session | all 11 were real. The "not proven" list in `drivers/codex/mod.rs` needs one real Codex run with D1/D2; the second security review (H) reads `connection.rs` `answer`, `deliver`, `end_commands` and `wire.rs` `can_allow` |
-| P7a picker, thumbnails, right radial | build | L7, session | started 00:05 instead of waiting for claude2 |
-| P3b tab drag, card to another section | todo | needs P1, P3a | |
+| P7a picker, thumbnails, right radial | merged | L7, session | the app never had the cut-off picker. Merging the two galleries into one (1,860 lines to move) goes to C; thumbnails in sent messages to P7b |
+| F1a F1's six finished commits, early | build | L6, session | merged up to fc4f5b84 so that P4 and P10 can start; F1 goes on in L1 and must not merge main before that |
+| Briefs P4, P5, P6, P7b, P10, P11b; design of F2 (read and approved) | done | session, no compiling | `.runs/briefs/V-<row>.md`, `F2.design.md` |
+| RD1b, RP3 reviews; CLEAN list for phase 5 | 01:11 | claude2, no compiling | started by `.runs/run3/at` |
+| PROBE five real Haiku questions (P4, P6, P11b) | running | session | `.runs/tmp/PROBE/FINDINGS.md`; at most $2 |
+| D1 Codex above the trait (parts A-G of `V-D1.md`) | todo | A, B, C, D before F2, once F1a is on main; E-G after F2 | B not beside D3a's move to `drivers/rpc`. Folder question (D) is built here for P11c too |
+| D2 Codex permissions, questions, limits (A-F of `V-D2.md`) | todo | B, F before F2; A after D1-C; rest after F2 | about 13 short real Codex turns for D1 + D2, a cap wrapper first |
+| P3b tab order, symbols, other section (5 commits of `V-P3b.md`) | todo | needs P1 merged, P5a | a View keeps its owner and is sent with the chat it stands in |
+| P9 /clear keeps places (4 commits of `V-P9.md`) | todo | needs P1, P4 part 5 | |
+| P11c idle budget, folder question (4 commits of `V-P11c.md`) | todo | needs F2, P11b | one real Haiku check |
+| Briefs D4-D6 | running | session, no compiling | `.runs/briefs/V-<row>.md` |
+| BENCH scripts for 23 Dec 02:00 | running | session, L8 for a dry run | `.runs/tmp/BENCH/`: one command, no improvising |
+| FEEL tools and checklist for phase 4 | running | session, no compiling | `.runs/tmp/FEEL/`: compare.py, 5 packages |
+| P4a branches, daemon half (commits 1-3 of `V-P4.md`) | todo | L6 after F1a, claude2 if back, else session | **before F2 starts**: both change the turn code. Prompt ready |
+| P4b branches, UI half (4-9) | todo | needs P4a, P1 | one real run needed: can the CLI fork a chat while it runs |
+| P5a tab row, tab state (commits 1-2 of `V-P5.md`) | build | L7, session | prompt ready |
+| P5b agent windows (3-7) | todo | needs P1, P7a, F1 | the row stores Claude agents' conversations (`--forward-subagent-text`) |
+| P6 shells | todo | daemon half needs F1, F2; UI half needs P5 | one real Haiku run first: interrupt of a self-started turn, a failing shell, a shell ending inside a turn |
+| P10 usage per account, marks | todo | needs F1a; logo part needs F5 | prompt ready (set the lane). Cost page marks need three new protocol fields |
+| P7b accounts and efforts in the picker | todo | needs F1a, P7a | prompt ready; its commit 1 is shared with P10 |
+| P11b newer data, backup, old daemon | todo | needs F1a (version call: all of F1) | prompt ready; idle budget after F2, folder question after D1's shape is known |
 | F4 one window engine | merged | L4, claude2 | 50 of 50 canvas fixtures pixel-identical. P5/P6: set `pane`, fill `Body::Thread`, one `ThreadWindow` per agent or shell; `reply_rows` builds an agent's answer |
 | P8 names, full screen, small things | merged | L6, session (taken over 23:35) | all six parts done. Not checked: motion by eye, the waiting state against its recording, renaming a branch from its own tab in the live app |
 | F5 render base and counters | build | L5, session xhigh | |
 | F6 motion base | merged | L6, claude2 | not watched in motion yet: phase V. `app/` and `chat/window/` still use `motion/old.rs` |
 | CAP recordings for the drivers | done | session, Sonnet | `.runs/tmp/CAP/FINDINGS.md` + recordings; F2, D1, D2, P6 read it, it wins over DRIVERS.md |
 | RES speed research | done | session, Sonnet | `.runs/tmp/RES/speed.md`; input for F5 and phase 4. gpui 0.3.0 exists: backport pieces, no upgrade in this run |
-| P11a fixes without protocol | merged | L2, session | find `claude` and six bugs done. The gpui panic fix has no test and was never reproduced. **Logo not reproduced** in headless: P10 looks again; the owner may have to say which logo and where |
+| P11a fixes without protocol | merged | L2, session | find `claude` and six bugs done. The gpui panic fix has no test and was never reproduced. Logo not reproduced in headless; the owner checks it at the end |
 | D1a Codex below the trait | merged | L7, session | branch squashed (`v020-L7b`): an early commit held private bits of the recordings. Not reviewed yet: `Shared::route`, `forget_thread` (who owns an ask), `supervise`, with D2 |
 | REF artifact recordings | done | session, Sonnet | `.runs/tmp/REF/INDEX.md`; for P1-P9 and V |
 | P1-P11 | todo | | split below |
@@ -91,7 +110,26 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   themselves. Only rows that others wait for are taken over here. Side jobs run with `CAP_LOW=1` (never the last compile slot).
   **01:10: fill the new window at once.** F5's and F1's reviews also go to claude2.
 
+- 2026-12-22 00:20, owner: release F1 in pieces; much more work that needs no compiler (briefs, designs, reviews, cleanup lists); write a
+  whole part before compiling, clippy and full tests only in the gate (V-COMMON's last section). **claude2 first whenever it has quota**:
+  at 01:11 E2E, D3a, RD1b, RP3, CLEAN; then P4, P10, reviews of F1a and F5. Its week renews 03:00.
+
+- Logo (owner, 2026-12-22): leave it, the owner checks it again at the end. **For the owner's report**: name the places to look at (Hub top bar, rail,
+  empty chat, taskbar).
+- **For the owner's report**: a v0.1.0 daemon has no stop call, so before the first v0.2.0 start: `pkill -x clerse-daemon`.
+
+- 2026-12-22 00:50, owner, after a review of what the run wasted: apply its five changes, twice as much **non-compiling** work at once, at most **4** compiles, quiet-machine tests from **02:00**
+  (not 01:00). Done: `cap-build` (4 slots by memory, quick release profile unless `CAP_FULL=1`, 20 minute limit, tests run outside the slot),
+  `gate` (rechecks only what both sides affect, `gate-hold`, says whether a failed test is flaky), V-COMMON's last section. F5's timings wait for
+  23 Dec 02:00. Rows are merged part by part.
+
+- D2: "Always allow" for a Codex command means any command outside the sandbox; the button says so. **Owner confirms in the report.**
+- P11c: the owner decides where a folder answer can be changed later; until then only over the socket. P9: a branch detached by /clear has an x and no
+  dash, unlike the artifact. **Both for the owner's report.**
+
 ## Facts that later rows need
+- D4: account 1 has no settings folder of its own and inherits `CLAUDE_CONFIG_DIR` from the shell that starts the daemon, which can be the other login.
+- H: a turn Claude starts by itself within 3 s of a result is written onto the finished reply today; F2 step 4-5 closes it, H checks it.
 - "Edited 3 files" opens the left read panel in the artifact, it does not unfold inline (REF): check P8's part d against it.
 - Claude CLI: when a background shell ends, the CLI starts a paid turn by itself. The artifact waits for "Tell Claude" (P6, F2 must hold it).
 - Claude CLI: interrupt, mode and model work in a live process. Thinking text needs `--thinking-display summarized`.
