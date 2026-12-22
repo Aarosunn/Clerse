@@ -212,6 +212,8 @@ pub const KEYCAP_BORDER: u32 = 0x3B3634;
 pub const SEGMENT_TRACK: u32 = 0x24201F;
 /// Segmented toggle selected segment, send button. Sampled from the canvas-1-workbench mockup at (1020,1725); not in the handoff table.
 pub const SEGMENT_SELECTED: u32 = 0x393532;
+/// The launch screen (`.wsplash`).
+pub const SPLASH_BG: u32 = 0x141313;
 /// The context meter (`.play .crow .cctx .cmeter`): its width, height, a bar and the step from one
 /// to the next, what is always lit of what is known, the bars' colour, and the grey of what a
 /// branch began with (at least so wide).

@@ -470,7 +470,7 @@ impl Workbench {
             .top_0()
             .left_0()
             .size_full()
-            .bg(color(CANVAS))
+            .bg(color(SPLASH_BG))
             .occlude()
             // A press skips it (a key too: `Workbench::show_splash`).
             .on_mouse_down(

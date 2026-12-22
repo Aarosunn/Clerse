@@ -13,7 +13,7 @@ use clerse_theme::{
     Icon, components as ui,
     mark::{self, mark},
     motion,
-    tokens::{CANVAS, KEYS_CANVAS_BOTTOM, TEXT_HINT, TYPE_LABEL, color, u},
+    tokens::{KEYS_CANVAS_BOTTOM, SPLASH_BG, TEXT_HINT, TYPE_LABEL, color, u},
 };
 use gpui::{
     AnyElement, App, Context, CursorStyle, Entity, FocusHandle, Focusable, IntoElement,
