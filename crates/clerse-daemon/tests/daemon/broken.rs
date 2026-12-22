@@ -7,7 +7,7 @@ use crate::codex_chats::{
     ASKS_AND_IS_DENIED, SAYS_PINEAPPLE, START, STARTS_A_THREAD, codex_bin, script,
 };
 use crate::harness::*;
-use clerse_protocol::{EndReason, Event, Node, NodeStatus, ServerMsg};
+use clerse_protocol::{EndReason, Event, Node, NodeContent, NodeStatus, ServerMsg};
 use serde_json::json;
 use std::time::Duration;
 
@@ -20,6 +20,52 @@ struct Broken {
     project: i64,
     /// Codex's; Claude's without.
     account: Option<i64>,
+}
+
+/// Which CLI breaks.
+#[derive(Clone, Copy)]
+enum Cli {
+    Claude,
+    Codex,
+}
+
+/// How a line breaks, which one, and whether only a Stop ends its turn.
+type Case = (&'static str, usize, bool);
+
+/// `how` at each of `lines`; `silent`: those at which only a Stop ends the turn.
+fn at_each(
+    how: &'static str,
+    lines: impl IntoIterator<Item = usize>,
+    silent: &[usize],
+) -> Vec<Case> {
+    let case = |at| (how, at, silent.contains(&at));
+    lines.into_iter().map(case).collect()
+}
+
+/// Daemons side by side: a case mostly waits.
+const DAEMONS: usize = 8;
+
+/// Tries all `cases`, each on one of some daemons. Each daemon has a thread to itself: what it asks a
+/// Codex, and so which line is the n-th, then comes in the same order every time.
+fn breaks(cli: Cli, cases: &[Vec<Case>]) {
+    let cases = &cases.concat();
+    std::thread::scope(|threads| {
+        for n in 0..DAEMONS.min(cases.len()) {
+            threads.spawn(move || {
+                let mut runtime = tokio::runtime::Builder::new_current_thread();
+                let runtime = runtime.enable_all().build().unwrap();
+                runtime.block_on(async {
+                    let mut broken = match cli {
+                        Cli::Claude => Broken::claude().await,
+                        Cli::Codex => Broken::codex().await,
+                    };
+                    for &(how, at, silent) in cases.iter().skip(n).step_by(DAEMONS) {
+                        broken.breaks(how, at, silent).await;
+                    }
+                });
+            });
+        }
+    });
 }
 
 impl Broken {
@@ -63,10 +109,6 @@ impl Broken {
             project,
             account,
         }
-    }
-
-    async fn over(mut self) {
-        self.env.daemon.take().unwrap().shutdown().await;
     }
 
     /// Sends a message after `node` and denies what is asked until the reply ends. `silent`: it will
@@ -116,7 +158,7 @@ impl Broken {
     }
 
     /// A chat whose first turn breaks at line `at`; that turn. `silent`: only a Stop ends it.
-    async fn breaks(&mut self, how: &str, at: usize, silent: bool) -> Node {
+    async fn breaks(&mut self, how: &str, at: usize, silent: bool) {
         let case = format!("{how} at {at}");
         std::eprintln!("-- {case}");
         // The processes of the case before are gone, so a new one breaks. Codex's stays while a command
@@ -127,7 +169,7 @@ impl Broken {
             self.c.call("shell.stop", stop).await;
         }
         setting(&mut self.c, "max_live_processes", json!(0)).await;
-        no_children().await;
+        self.no_cli().await;
         setting(&mut self.c, "max_live_processes", json!(3)).await;
         let root = self.c.new_chat(self.project).await;
         let file = self.env.dir.path().join("break");
@@ -143,43 +185,52 @@ impl Broken {
         let open = self.c.call("inbox.list", json!({ "since": 0 })).await;
         assert_eq!(open["pending"], json!([]), "{case}");
 
+        self.says_how_it_died(how, &case, c);
+
         let next = self.turn(reply.id, false).await;
         let c = &next.content;
         assert_eq!(next.status, NodeStatus::Done, "{case}, next: {c:?}");
         assert!(!c.text.is_empty(), "{case}, next");
-        reply
     }
 
-    /// Breaks a turn in one way at each of `lines`; `silent`: those at which only a Stop ends it.
-    async fn at_each(
-        &mut self,
-        how: &str,
-        lines: impl IntoIterator<Item = usize>,
-        silent: &[usize],
-    ) {
-        for at in lines {
-            self.breaks(how, at, silent.contains(&at)).await;
-        }
+    /// Where the CLI died, the user reads how, and what it said last.
+    fn says_how_it_died(&self, how: &str, case: &str, reply: &NodeContent) {
+        let says = match how {
+            "dies" | "quiet" => "(exit status: 3)",
+            "leaves" => "(exit status: 0)",
+            "killed" => "SIGKILL",
+            _ => return,
+        };
+        let why = reply.error.as_deref().unwrap();
+        let case = format!("{case}: {why}");
+        assert_eq!(reply.end, Some(EndReason::Crashed), "{case}");
+        let name = if self.account.is_some() {
+            "Codex"
+        } else {
+            "claude"
+        };
+        assert!(why.starts_with(name) && why.contains(says), "{case}");
+        assert_eq!(why.contains("out of memory"), how == "dies", "{case}");
+        assert!(!why.ends_with(": "), "{case}");
     }
 
-    /// The CLI dies at each of `lines`. The user reads how, and what it said last.
-    async fn dies(&mut self, name: &str, lines: &[usize]) {
-        for (how, says) in [
-            ("dies", "(exit status: 3)"),
-            ("quiet", "(exit status: 3)"),
-            ("leaves", "(exit status: 0)"),
-            ("killed", "SIGKILL"),
-        ] {
-            for &at in lines {
-                let c = self.breaks(how, at, false).await.content;
-                let why = c.error.unwrap();
-                let case = format!("{how} at {at}: {why}");
-                assert_eq!(c.end, Some(EndReason::Crashed), "{case}");
-                assert!(why.starts_with(name) && why.contains(says), "{case}");
-                assert_eq!(why.contains("out of memory"), how == "dies", "{case}");
-                assert!(!why.ends_with(": "), "{case}");
+    /// Waits until no CLI of this daemon is left: each has our `FAKE_BREAK`.
+    async fn no_cli(&self) {
+        let ours = format!("FAKE_BREAK={}/break\0", self.env.dir.path().display());
+        let any = || {
+            (std::fs::read_dir("/proc").unwrap().flatten())
+                .filter_map(|p| std::fs::read(p.path().join("environ")).ok())
+                .any(|env| String::from_utf8_lossy(&env).contains(&ours))
+        };
+        let gone = async {
+            while any() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
-        }
+        };
+        let limit = Duration::from_secs(30);
+        tokio::time::timeout(limit, gone)
+            .await
+            .expect("every CLI ends");
     }
 }
 
@@ -196,89 +247,75 @@ const CODEX_END: usize = 27;
 const CODEX_OPENS: [usize; 5] = [0, 1, 2, 3, 4];
 const CODEX_SOME: [usize; 9] = [0, 2, 4, 9, 12, CODEX_ASK, 14, 26, CODEX_END];
 
-#[tokio::test]
-async fn a_damaged_line_of_claude_does_not_hold_the_turn() {
-    let mut cli = Broken::claude().await;
-    cli.at_each("bytes", 0..LINES, &[]).await;
-    cli.at_each("twice", SOME, &[]).await;
-    // The id of the ask is in its first half: Claude is told no.
-    cli.at_each("cut", 0..LINES, &[]).await;
+const DEATHS: [&str; 4] = ["dies", "quiet", "leaves", "killed"];
+
+#[test]
+fn a_damaged_line_of_claude_does_not_hold_the_turn() {
+    let cases = [
+        at_each("bytes", 0..LINES, &[]),
+        at_each("twice", SOME, &[]),
+        // The id of the ask is in its first half: Claude is told no.
+        at_each("cut", 0..LINES, &[]),
+        at_each("long", [0, 6, ASK, END], &[]),
+    ];
+    breaks(Cli::Claude, &cases);
 }
 
 /// What does not come at all, or never as a line, nobody can know of. Nor can Claude hear an answer
 /// to an ask whose id is of another kind.
-#[tokio::test]
-async fn a_lost_line_of_claude_costs_no_more_than_the_line() {
-    let mut cli = Broken::claude().await;
-    cli.at_each("drop", 0..LINES, &[ASK, END]).await;
-    cli.at_each("glue", SOME, &[ASK, END]).await;
-    cli.at_each("swap", SOME, &[ASK, END]).await;
-    cli.at_each("type", SOME, &[ASK]).await;
+#[test]
+fn a_lost_line_of_claude_costs_no_more_than_the_line() {
+    let cases = [
+        at_each("drop", 0..LINES, &[ASK, END]),
+        at_each("glue", SOME, &[ASK, END]),
+        at_each("swap", SOME, &[ASK, END]),
+        at_each("type", SOME, &[ASK]),
+    ];
+    breaks(Cli::Claude, &cases);
 }
 
-#[tokio::test]
-async fn a_huge_line_of_a_cli_is_skipped() {
-    let mut cli = Broken::claude().await;
-    cli.at_each("long", [0, 6, ASK, END], &[]).await;
-    cli.over().await;
-    let mut cli = Broken::codex().await;
-    cli.at_each("long", [4, 6, CODEX_ASK, CODEX_END], &[4])
-        .await;
-}
-
-#[tokio::test]
-async fn claude_may_die_at_any_point() {
-    let mut cli = Broken::claude().await;
-    cli.dies("claude", &SOME).await;
-}
-
-#[tokio::test]
-async fn codex_may_die_at_any_point() {
-    let mut cli = Broken::codex().await;
-    cli.dies("Codex", &CODEX_SOME).await;
-}
-
-#[tokio::test]
-async fn a_cli_that_dies_with_its_output_held_open_has_died() {
-    let mut cli = Broken::claude().await;
-    cli.at_each("orphan", [0, 12, ASK, END], &[]).await;
-    cli.over().await;
-    let mut cli = Broken::codex().await;
-    cli.at_each("orphan", [CODEX_ASK], &[]).await;
-}
-
-/// It neither says nor reads anything from there on.
-#[tokio::test]
-async fn a_cli_that_goes_silent_is_stopped() {
-    let mut cli = Broken::claude().await;
+/// It dies, also with a child that holds its output open, or neither says nor reads anything any more.
+#[test]
+fn claude_may_die_or_go_silent_at_any_point() {
     let lines = [0, 12, ASK, END];
-    cli.at_each("mute", lines, &lines).await;
-    cli.over().await;
-    let mut cli = Broken::codex().await;
-    let lines = [0, 1, 4, CODEX_ASK, CODEX_END];
-    cli.at_each("mute", lines, &lines).await;
+    let mut cases = DEATHS.map(|how| at_each(how, SOME, &[])).to_vec();
+    cases.push(at_each("orphan", lines, &[]));
+    cases.push(at_each("mute", lines, &lines));
+    breaks(Cli::Claude, &cases);
 }
 
-#[tokio::test]
-async fn a_damaged_line_of_codex_does_not_hold_the_turn() {
-    let mut cli = Broken::codex().await;
-    cli.at_each("bytes", 0..=CODEX_END, &[]).await;
-    cli.at_each("twice", 0..=CODEX_END, &[]).await;
-    // Nothing is sent before Codex has said what the thread may do.
-    cli.at_each("cut", 0..=CODEX_END, &[4]).await;
-    // An end that does not say of which thread is nobody's.
-    cli.at_each("type", 0..=CODEX_END, &[4, CODEX_END]).await;
+#[test]
+fn a_damaged_line_of_codex_does_not_hold_the_turn() {
+    let cases = [
+        at_each("bytes", 0..=CODEX_END, &[]),
+        at_each("twice", 0..=CODEX_END, &[]),
+        // Nothing is sent before Codex has said what the thread may do.
+        at_each("cut", 0..=CODEX_END, &[4]),
+        at_each("long", [4, 6, CODEX_ASK, CODEX_END], &[4]),
+        // An end that does not say of which thread is nobody's.
+        at_each("type", 0..=CODEX_END, &[4, CODEX_END]),
+    ];
+    breaks(Cli::Codex, &cases);
 }
 
-#[tokio::test]
-async fn a_lost_line_of_codex_costs_no_more_than_the_line() {
-    let mut cli = Broken::codex().await;
+#[test]
+fn a_lost_line_of_codex_costs_no_more_than_the_line() {
     let needed = [&CODEX_OPENS[..], &[CODEX_ASK, CODEX_END]].concat();
-    cli.at_each("drop", 0..=CODEX_END, &needed).await;
-    // The reply about the rights may come after the rights.
-    let needed = [0, 1, 2, 4, CODEX_ASK];
-    cli.at_each("swap", 0..CODEX_END, &needed).await;
-    // Half a line is none before the next one comes.
-    let needed = [0, 1, 2, 4, CODEX_ASK, CODEX_END];
-    cli.at_each("glue", 0..=CODEX_END, &needed).await;
+    let cases = [
+        at_each("drop", 0..=CODEX_END, &needed),
+        // The reply about the rights may come after the rights.
+        at_each("swap", 0..CODEX_END, &[0, 1, 2, 4, CODEX_ASK]),
+        // Half a line is none before the next one comes.
+        at_each("glue", 0..=CODEX_END, &[0, 1, 2, 4, CODEX_ASK, CODEX_END]),
+    ];
+    breaks(Cli::Codex, &cases);
+}
+
+#[test]
+fn codex_may_die_or_go_silent_at_any_point() {
+    let lines = [0, 1, 4, CODEX_ASK, CODEX_END];
+    let mut cases = DEATHS.map(|how| at_each(how, CODEX_SOME, &[])).to_vec();
+    cases.push(at_each("orphan", [CODEX_ASK], &[]));
+    cases.push(at_each("mute", lines, &lines));
+    breaks(Cli::Codex, &cases);
 }
