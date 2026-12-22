@@ -30,20 +30,21 @@ pub(crate) fn turn_ms(n: &Node) -> Option<i64> {
 }
 
 /// The failed row's text: the typed end reason picks the wording; the CLI's own text is the detail.
-pub(super) fn failure_text(n: &Node) -> String {
+pub(super) fn failure_text(n: &Node, driver: Driver) -> String {
     let detail = n.content.error.as_deref().unwrap_or("turn failed");
-    let detail = detail.lines().next().unwrap_or(detail);
+    let detail = plain_line(detail.trim().lines().next().unwrap_or(detail));
+    let agent = agent_name(driver);
     let label = match n.content.end {
         Some(EndReason::Overloaded) => "Overloaded",
         Some(EndReason::RateLimited) => "Rate limited",
         Some(EndReason::Auth) => "Not signed in",
         Some(EndReason::ApiError) => "API error",
-        Some(EndReason::SpawnFailed) => "Could not start claude",
-        Some(EndReason::Crashed) => "claude exited early",
+        Some(EndReason::SpawnFailed) => &format!("Could not start {agent}"),
+        Some(EndReason::Crashed) => &format!("{agent} exited early"),
         Some(EndReason::DaemonRestarted) => "Daemon restarted",
         Some(EndReason::Internal) => "Internal error",
         // cli_error, unknown, completed, cancelled and rows with no reason: the text alone.
-        _ => return detail.to_string(),
+        _ => return detail,
     };
     format!("{label} \u{b7} {detail}")
 }

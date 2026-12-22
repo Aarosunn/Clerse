@@ -223,6 +223,11 @@ pub fn permission_card_with_soon(
 /// All that a request is about, over as many rows as it takes: nothing of it is cut, because the
 /// user decides by it.
 fn perm_whole(what: SharedString) -> Div {
+    perm_texts(vec![what])
+}
+
+/// [`perm_whole`] of several texts, with room between them: one that wraps is not taken for two.
+fn perm_texts(texts: Vec<SharedString>) -> Div {
     mono(TYPE_PERM_CODE, CREAM)
         .debug_selector(|| "perm-whole".into())
         .w_full()
@@ -232,7 +237,10 @@ fn perm_whole(what: SharedString) -> Div {
         .bg(color_a(PERM_CODE_BG))
         .line_height(relative(PERM_LINE))
         .whitespace_normal()
-        .child(what)
+        .flex()
+        .flex_col()
+        .gap(u(5.))
+        .children(texts.into_iter().map(|t| div().child(t)))
 }
 
 /// Under a request's head: what it is about, if the head does not say it; what else the answer
@@ -383,7 +391,7 @@ pub fn permission_card_reply(
 /// keycaps: only a click gives one.
 pub fn folder_card(
     title: &'static str,
-    parts: impl Iterator<Item = (SharedString, Option<SharedString>)>,
+    parts: impl Iterator<Item = (SharedString, Vec<SharedString>)>,
     question: SharedString,
     buttons: impl IntoIterator<Item = AnyElement>,
     note: &'static str,
@@ -397,14 +405,14 @@ pub fn folder_card(
     perm_place(
         perm_box()
             .child(line(PERM_CARD_TEXT, TYPE_PERM, title.into()))
-            .children(parts.map(|(label, whole)| {
+            .children(parts.map(|(label, texts)| {
                 div()
                     .w_full()
                     .flex()
                     .flex_col()
                     .gap(u(4.))
                     .child(line(PERM_MUTED, TYPE_PERM_KEY, label))
-                    .children(whole.map(perm_whole))
+                    .children((!texts.is_empty()).then(|| perm_texts(texts)))
             }))
             .child(line(PERM_CARD_TEXT, TYPE_PERM, question))
             .child(

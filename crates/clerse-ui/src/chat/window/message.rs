@@ -353,7 +353,7 @@ impl ThreadWindow {
                         .on_click(self.emit_click(WinEvent::Folder(id, driver, choice)))
                         .into_any_element()
                 });
-                let parts = f.parts.iter().map(|p| (p.label.clone(), p.text.clone()));
+                let parts = f.parts.iter().map(|p| (p.label.clone(), p.texts.clone()));
                 ui::folder_card(title, parts, f.question.clone(), buttons, note).into_any_element()
             }
             Item::Permission(p) if p.is_question() => {
