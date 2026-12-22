@@ -468,7 +468,8 @@ impl Turn {
             DriverEvent::OwnTurn { cost } => self.own_cost += cost.unwrap_or(0.0),
             DriverEvent::Background(line) => {
                 let turn = !self.over();
-                (self.running).on_line(line, self.node.id, &self.node.content.tools, turn);
+                let tools = self.node.content.tools.iter().chain(self.agents.tools());
+                self.running.on_line(line, self.node.id, tools, turn);
             }
             DriverEvent::Warning(text) => {
                 eprintln!("clerse-daemon: warn: node {}: {text}", self.node.id);
@@ -1485,6 +1486,37 @@ mod tests {
             task: task.into(),
             shell: Some(("toolu_1".into(), "Wait".into())),
         })
+    }
+
+    /// The CLI has only the model's words for it. The command is in the agent's own chat.
+    #[tokio::test]
+    async fn the_shell_of_a_subagent_shows_its_command() {
+        let (_dir, app, mut turn) = new_turn();
+        turn.handle(DriverEvent::ToolStart(ToolStart {
+            id: "toolu_agent".into(),
+            name: "Agent".into(),
+            kind: ToolKind::Agent,
+            input: serde_json::json!({"description": "d", "prompt": "p"}),
+        }));
+        turn.handle(DriverEvent::Agent(AgentLine::ToolUse(Box::new(
+            SubagentToolUseLine {
+                parent_tool_use_id: "toolu_agent".into(),
+                tool_use_id: "toolu_1".into(),
+                name: "Bash".into(),
+                kind: ToolKind::Command,
+                input: serde_json::json!({"command": "rm -r build", "description": "Wait"}),
+                model: None,
+                agent_id: None,
+                subagent_type: None,
+                task_description: None,
+            },
+        ))));
+        turn.handle(started("b1"));
+        let shells = app.store.shells(turn.chat_root).unwrap();
+        let is: Vec<_> = (shells.iter())
+            .map(|s| (&s.command[..], &s.title[..]))
+            .collect();
+        assert_eq!(is, [("rm -r build", "Wait")]);
     }
 
     #[tokio::test]

@@ -124,12 +124,13 @@ impl Running {
         self.stops.recv().await
     }
 
-    /// `reply`: the last one in this session, with its tool calls. `turn`: it is still being written.
-    pub(crate) fn on_line(
+    /// `reply`: the last one in this session. `tools`: its calls and those of its agents. `turn`: it
+    /// is still being written.
+    pub(crate) fn on_line<'a>(
         &mut self,
         line: BackgroundLine,
         reply: NodeId,
-        tools: &[ToolCall],
+        tools: impl IntoIterator<Item = &'a ToolCall>,
         turn: bool,
     ) {
         match line {
@@ -202,17 +203,17 @@ impl Running {
         }
     }
 
-    /// Stores the command of the tool call `call` in `reply`.
-    fn start(
+    /// Stores the command of the tool call `call`, one of `tools`.
+    fn start<'a>(
         &self,
         task: &str,
         call: String,
         title: String,
         reply: NodeId,
-        tools: &[ToolCall],
+        tools: impl IntoIterator<Item = &'a ToolCall>,
     ) -> Option<ShellId> {
-        // One an agent started has its call in the agent's own chat: then its few words must do.
-        let command = (tools.iter().find(|t| t.id == call))
+        // A call nobody saw: then the CLI's few words for it must do.
+        let command = (tools.into_iter().find(|t| t.id == call))
             .and_then(|t| t.input["command"].as_str())
             .unwrap_or(&title);
         let shell = Shell {
