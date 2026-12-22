@@ -2038,6 +2038,14 @@ fn a_long_name_leaves_the_send_button_in_its_box(cx: &mut TestAppContext) {
         });
         l.dirty = true;
     });
+    // Up to twelve letters the name keeps its width: they fit.
+    pick_model(&wb, cx, 0, PickAt::Model(1));
+    pick_model(&wb, cx, 0, PickAt::Level(2));
+    cx.run_until_parked();
+    let (the_box, send) = ("composer-box", "composer-send");
+    let right = |cx: &mut VisualTestContext, s| cx.debug_bounds(s).unwrap().right();
+    assert!(cx.debug_bounds("composer-effort").is_some());
+    assert!(right(cx, send) < right(cx, the_box), "Opus 5.5 High");
     let mut accounts = crate::fixtures::accounts();
     accounts[1].name = "Work account of the Berlin team".into();
     let named = ServerMsg::event(Event::AccountsUpdated { accounts });

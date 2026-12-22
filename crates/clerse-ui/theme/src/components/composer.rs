@@ -52,6 +52,9 @@ pub fn composer_status(words: StyledText) -> Div {
 /// Line height of the status line, in text sizes.
 const STATUS_LINE: f32 = 1.25;
 
+/// A model and its effort of so many letters fit in the narrowest chat.
+const ROOMY_NAME: usize = 12;
+
 /// Words with more letters may be cut in a narrow chat: the pointer on them shows them whole.
 const LONG_STATUS: usize = 30;
 
@@ -751,9 +754,14 @@ fn controls(
             ),
     };
     let whole = (st.model.chars().count() > LONG_NAME).then(|| st.model.clone());
+    // One that may shrink is laid out once more when its chat is dragged, so only where it matters.
+    let gives_way = st.model.chars().count() + st.effort.chars().count() > ROOMY_NAME;
     let model = clickable_tip(
         div()
-            .min_w_0()
+            .map(|d| match gives_way {
+                true => d.min_w_0(),
+                false => d.flex_none(),
+            })
             .flex()
             .items_center()
             .gap(u(6.))
