@@ -20,6 +20,7 @@ mod description;
 mod drawer;
 mod expand;
 mod fold;
+mod folder;
 mod held;
 mod hub_tapes;
 mod items;

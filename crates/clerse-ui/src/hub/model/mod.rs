@@ -537,6 +537,16 @@ pub struct Permissions {
     pub when_passes: DropdownSetting,
     /// Newest first; empty: "Nothing yet".
     pub rules: Vec<AllowedRow>,
+    /// The folders whose own Claude settings the user was asked about; empty: no such part.
+    pub folders: Vec<FolderRow>,
+}
+
+/// Whether Claude uses one folder's own settings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FolderRow {
+    pub project_id: i64,
+    pub project: String,
+    pub used: bool,
 }
 
 /// One limit bar on the Usage page (menu.js `.cm-urow`).

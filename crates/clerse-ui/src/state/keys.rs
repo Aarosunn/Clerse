@@ -78,6 +78,7 @@ impl Model {
             },
             Call::InboxList { since: 0 },
             Call::AllowRuleList {},
+            Call::FolderList {},
             Call::ShellRunning {},
             Call::SettingsGet {
                 scope: "global".into(),
@@ -139,6 +140,7 @@ impl Model {
             socket: self.daemon_paths.0.clone(),
             data_dir: self.daemon_paths.1.clone(),
             allow_rules: self.allow_rules.clone(),
+            folders: self.folders.clone(),
             on_timeout: self.on_timeout.clone(),
             accounts: self.accounts.clone(),
             usage: self.usage.clone(),

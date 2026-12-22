@@ -25,6 +25,7 @@ impl Model {
                 key: MENU_SETTINGS[0].into(),
             });
             calls.push(Call::AllowRuleList {});
+            calls.push(Call::FolderList {});
             calls.push(Call::SettingsGet {
                 scope: "global".into(),
                 key: ON_TIMEOUT.into(),
@@ -81,6 +82,7 @@ impl Model {
         self.menu.adding.clear();
         self.undo.drop_in_flight();
         self.turns_out.clear();
+        self.drop_folder_asks();
         // A prompt waiting for its root node must not auto-send after reconnect.
         if let Some(p) = self.queued_prompt.take() {
             self.restore_prompt(&p);
@@ -185,6 +187,8 @@ impl Model {
                     self.restore_prompt(&p);
                 }
             }
+            Call::FolderGet { project_id } => self.drop_folder_ask(*project_id),
+            Call::FolderAnswer { project_id, .. } => self.folder_answer_failed(*project_id),
             // Asked again once the daemon is back.
             Call::AttachmentGet { id } => self.fetched.push((*id, Fetched::Lost)),
             // The Hub's New that never got an answer: nothing to wait for.
@@ -355,6 +359,13 @@ impl Model {
             Err(e) if matches!(call, Call::ChatClear { .. }) && e.code == ErrorCode::Busy => {
                 self.clear_busy = true;
                 return vec![];
+            }
+            // Not refused for good: it waits for the user's answer about the folder.
+            Err(e)
+                if e.code == ErrorCode::FolderQuestion
+                    && let Some(calls) = self.keep_for_folder(call) =>
+            {
+                return calls;
             }
             Err(e) => {
                 // The Hub's New: taken before `on_send_failed` drops it.
@@ -820,6 +831,25 @@ impl Model {
                 }
                 vec![]
             }
+            Call::FolderGet { project_id } => match parse(value) {
+                Some(record) => self.folder_read(&record),
+                None => {
+                    self.notice("folder.get: the answer did not read".into());
+                    self.drop_folder_ask(*project_id);
+                    vec![]
+                }
+            },
+            Call::FolderAnswer { project_id, claude } => self.folder_answered(FolderAnswered {
+                project_id: *project_id,
+                claude: *claude,
+            }),
+            Call::FolderList {} => {
+                match parse(value) {
+                    Some(list) => self.folders = list,
+                    None => self.notice("folder.list: the answer did not read".into()),
+                }
+                vec![]
+            }
             Call::AllowRuleList {} => {
                 match parse(value) {
                     Some(rules) => self.allow_rules = rules,
@@ -1056,7 +1086,7 @@ impl Model {
             }
             Event::CollectionsUpdated { collections } => self.collections = collections,
             Event::AllowRulesUpdated { rules } => self.allow_rules = rules,
-            // Nothing asks or shows it yet.
+            // It also lets go what waited for it, which has calls to send: `Live::on_incoming`.
             Event::FolderAnswered(_) => {}
             Event::UsageUpdated { usage } => {
                 match (self.usage.iter_mut()).find(|u| u.account_id == usage.account_id) {
@@ -1131,7 +1161,7 @@ impl Model {
 }
 
 /// The node a turn call goes from (`turn.send` continues it, `turn.resend` asks it again).
-fn turn_from(call: &Call) -> Option<NodeId> {
+pub(super) fn turn_from(call: &Call) -> Option<NodeId> {
     match call {
         Call::TurnSend { node_id, .. } | Call::TurnResend { node_id, .. } => Some(*node_id),
         _ => None,

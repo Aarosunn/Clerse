@@ -622,6 +622,9 @@ pub enum Item {
     Failed(String),
     /// An inline approval card.
     Permission(PermissionCard),
+    /// The folder has its own Claude settings: may Claude use them? Kept by the model, never
+    /// built while drawing.
+    Folder(std::sync::Arc<FolderCard>),
     /// A question a finished reply left (`state::Left`): no CLI waits, an option is the next
     /// message.
     Question {
@@ -824,6 +827,21 @@ pub struct Attachment {
     pub opens: Option<WinId>,
     /// Marked as the open one.
     pub active: bool,
+}
+
+/// The card that asks about a folder's own Claude settings: all they hold, then the question.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FolderCard {
+    pub parts: Vec<FolderPart>,
+    /// "Use them? 2 hooks, 1 MCP server. …"
+    pub question: gpui::SharedString,
+}
+
+/// One thing they hold: what and where it is, and its text, whole.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FolderPart {
+    pub label: gpui::SharedString,
+    pub text: Option<gpui::SharedString>,
 }
 
 /// The "Allow Claude to run this command?" card.
