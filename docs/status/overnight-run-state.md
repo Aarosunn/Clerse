@@ -282,6 +282,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 14:45, owner: use this account's 5-hour window up before its reset at about 15:20. Started: four xhigh reviews, read only in `wt-rev` (briefs `V-REV2-{A,B,C,D}.md`, findings in `.runs/tmp/REV2/{A,B,C,D}.md` written as they go; they replace the reviews planned on claude2) and S2b (L7, remaining layouts per frame). Already at work: S3 (L4), ROWS (L5). **If the limit stops them: after the reset send each agent "go on"** (A a07e00ca8c331560c, B a13e5c6d4bd64648a, C a9f1fa12b3957567a, D a90374cda4a40ca0c, S2b a3e13385bc118048d, S3 ac1318609bd80aed9, ROWS a4a0d20cf65dcd618).
 
+- 14:47: S3 on main `b53f0ddc` (daemon at rest 2.9 MB; working 5.0, 20 tiles 5.0 MB: both over the goal, decide after tonight's numbers; the first frame after a pause is measured too). The first review findings are confirmed by reading; three builders fix them: FIXA (L4, a6e075679505140cb: the folder card), FIXU (L12, a59ffb0c668eb6192: messages lost, misplaced, doubled), FIXS (L11, a333b560a5abb0b97: `/clear`, store, layout). BN (a5fd5aa1d41a25231) adds "first action after a pause". "go on" after the reset holds for these four too.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
