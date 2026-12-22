@@ -200,8 +200,8 @@ pub(crate) fn rows_shown(files: &[AskFile], open: bool) -> impl Iterator<Item = 
     })
 }
 
-/// The files of an edit, and a line for each whose rows would look the same before and after: that
-/// one has no rows then.
+/// The files of an edit, and a line for each whose rows look the same before and after: one that
+/// only changes white space has no rows then, else the line names the characters.
 fn read(req: &PermissionRequest) -> (Vec<AskFile>, Vec<String>) {
     let mut lines = vec![];
     if !req.files.is_empty() {
@@ -216,15 +216,17 @@ fn read(req: &PermissionRequest) -> (Vec<AskFile>, Vec<String>) {
             let places = rows
                 .split(|r| !changed(r))
                 .filter(|place| !place.is_empty());
-            let unseen = unseen(places);
+            let (unseen, hidden) = (unseen(places.clone()), hidden_change(places));
             let mut file = ask_file(&f.path, change, rows);
+            let of = match req.files.len() {
+                1 => String::new(),
+                _ => format!("{}: ", file.path),
+            };
             if let Some(what) = unseen {
-                let of = match req.files.len() {
-                    1 => String::new(),
-                    _ => format!("{}: ", file.path),
-                };
                 lines.push(format!("{of}{}", only(what, &file)));
                 file.rows.clear();
+            } else if let Some(says) = hidden {
+                lines.push(format!("{of}{says}"));
             }
             file
         };
@@ -239,35 +241,87 @@ fn read(req: &PermissionRequest) -> (Vec<AskFile>, Vec<String>) {
     if places.is_empty() {
         return (vec![], lines);
     }
-    let unseen = unseen(places.iter().map(Vec::as_slice));
-    let mut file = ask_file(&target(&req.input), None, places.concat());
+    let places = places.iter().map(Vec::as_slice);
+    let (unseen, hidden) = (unseen(places.clone()), hidden_change(places.clone()));
+    let mut file = ask_file(
+        &target(&req.input),
+        None,
+        places.collect::<Vec<_>>().concat(),
+    );
     if let Some(what) = unseen {
         lines.push(match same {
             true => "changes nothing: the new text is the old one".into(),
             false => only(what, &file),
         });
         file.rows.clear();
+    } else {
+        lines.extend(hidden);
     }
     (vec![file], lines)
 }
 
-/// What an edit changes if each of its `places` looks the same before and after.
+/// The rows of `kind` in one place of an edit, each as `as_seen` has it.
+fn side(place: &[DiffLine], kind: DiffKind, as_seen: fn(&str) -> String) -> Vec<String> {
+    let rows = place.iter().filter(|r| r.kind == kind);
+    rows.map(|r| as_seen(&r.text)).collect()
+}
+
+/// Is each of `places` the same before and after, `as_seen`?
+fn same<'a>(
+    mut places: impl Iterator<Item = &'a [DiffLine]> + Clone,
+    as_seen: fn(&str) -> String,
+) -> bool {
+    let of = |p: &[DiffLine], kind| side(p, kind, as_seen);
+    places.clone().next().is_some()
+        && places.all(|p| of(p, DiffKind::Removed) == of(p, DiffKind::Added))
+}
+
+/// A line without the white space that does not show: what is at its end, and which one a tab is.
+fn without_space(line: &str) -> String {
+    line.trim_end_matches([' ', '\t', '\r'])
+        .replace('\t', "    ")
+}
+
+/// What an edit changes if all of that is white space nobody sees. By the characters themselves, not
+/// by how they are drawn: one that hides can change what the text does.
 fn unseen<'a>(places: impl Iterator<Item = &'a [DiffLine]> + Clone) -> Option<&'static str> {
-    let same = |as_seen: fn(&str) -> String| {
-        let side = |place: &[DiffLine], kind| {
-            let rows = place.iter().filter(|r| r.kind == kind);
-            rows.map(|r| as_seen(&r.text)).collect::<Vec<_>>()
-        };
-        places.clone().next().is_some()
-            && (places.clone()).all(|p| side(p, DiffKind::Removed) == side(p, DiffKind::Added))
-    };
-    if same(|line| line.trim_end_matches('\r').to_owned()) {
+    if same(places.clone(), |line| {
+        line.trim_end_matches('\r').to_owned()
+    }) {
         Some("line endings")
-    } else if same(|line| plain_text(line.trim_end())) {
+    } else if same(places, without_space) {
         Some("white space that does not show (at the ends of lines, or tabs)")
     } else {
         None
     }
+}
+
+/// How many characters [`hidden_change`] names.
+const NAMED: usize = 8;
+
+/// For an edit whose rows look the same before and after, and are not: which characters change.
+fn hidden_change<'a>(places: impl Iterator<Item = &'a [DiffLine]> + Clone) -> Option<String> {
+    if !same(places.clone(), |line| plain_line(&without_space(line))) {
+        return None;
+    }
+    let text = |p, kind| side(p, kind, without_space).join("\n");
+    let mut changes = vec![];
+    for place in places {
+        let (old, new) = (text(place, DiffKind::Removed), text(place, DiffKind::Added));
+        for (a, b) in old.chars().zip(new.chars()).filter(|(a, b)| a != b) {
+            let says = format!("U+{:04X} becomes U+{:04X}", a as u32, b as u32);
+            if !changes.contains(&says) {
+                changes.push(says);
+            }
+        }
+    }
+    let more = changes.len().saturating_sub(NAMED);
+    changes.truncate(NAMED);
+    changes.extend((more > 0).then(|| format!("{more} more")));
+    (!changes.is_empty()).then(|| {
+        let changes = changes.join(", ");
+        format!("changes characters that do not show, or that look the same: {changes}")
+    })
 }
 
 fn only(what: &str, file: &AskFile) -> String {
@@ -407,6 +461,23 @@ mod tests {
         assert_eq!(of("a", "a"), (0, vec![nothing.to_owned()]));
         // How far a line is indented shows, and can change what it does.
         assert_eq!(of("a", "  a"), (2, vec![]));
+        // These draw alike, and the second turns the line around: no white space.
+        let named = |said: &str| {
+            let what = "changes characters that do not show, or that look the same: ";
+            vec![format!("{what}{said}")]
+        };
+        let turned = "U+200B becomes U+202E";
+        assert_eq!(of("a\u{200b}b", "a\u{202e}b"), (2, named(turned)));
+        assert_eq!(of("a \u{200b}", "a \u{202e} "), (2, named(turned)));
+        let hidden = |from: u32| (from..from + 10).filter_map(char::from_u32).collect();
+        let (old, new): (String, String) = (hidden(0xe0020), hidden(0xe0040));
+        let (rows, says) = of(&old, &new);
+        assert_eq!(rows, 2);
+        assert!(
+            says[0].ends_with("U+E0027 becomes U+E0047, 2 more"),
+            "{says:?}"
+        );
+        assert_eq!(of("a\u{200b}b", "ab"), (2, vec![]), "that shows");
         assert_eq!(of("a \nb", "a\nc").0, 4);
 
         let patch = |path: &str, lines: &[&str]| FilePatch {
