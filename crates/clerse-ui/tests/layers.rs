@@ -26,6 +26,8 @@ struct Dial {
     turn: Cell<f32>,
     spins: Cell<bool>,
     paints: Cell<usize>,
+    /// Painted as a line of text is, in a layer of its own.
+    as_text: Cell<bool>,
 }
 
 /// A window on the canvas: a head, a button that is lighter under the pointer, a text field, a
@@ -147,7 +149,11 @@ impl Render for Tile {
                     live(move |mut bounds, window, _| {
                         dial.paints.set(dial.paints.get() + 1);
                         bounds.size.width *= dial.turn.get();
-                        window.paint_quad(fill(bounds, gpui::black()));
+                        let hand = fill(bounds, gpui::black());
+                        match dial.as_text.get() {
+                            true => window.paint_layer(bounds, |w| w.paint_quad(hand)),
+                            false => window.paint_quad(hand),
+                        }
                         if dial.spins.get() {
                             dial.turn.set((dial.turn.get() + 0.1) % 1.);
                             window.request_animation_frame();
@@ -270,6 +276,7 @@ impl EntityInputHandler for Tile {
 
 /// The canvas: tiles at their places, seen through a clip.
 struct Board {
+    renders: usize,
     tiles: Vec<(Entity<Tile>, Point<Pixels>, f32)>,
     width: f32,
     opacity: f32,
@@ -277,6 +284,7 @@ struct Board {
 
 impl Render for Board {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.renders += 1;
         div()
             .size_full()
             .bg(gpui::rgb(0x222222))
@@ -312,6 +320,7 @@ type Tiles = [Entity<Tile>; 2];
 fn open(cx: &mut TestAppContext) -> (Entity<Board>, Tiles, &mut VisualTestContext) {
     cx.update(|cx| cx.bind_keys([KeyBinding::new("ctrl-p", Poke, Some("Tile"))]));
     let (board, cx) = cx.add_window_view(|_, cx| Board {
+        renders: 0,
         tiles: vec![
             (cx.new(|cx| Tile::new("a", cx)), point(px(0.), px(0.)), 150.),
             (
@@ -405,6 +414,48 @@ fn a_live_painter_runs_in_every_frame_of_a_view_that_is_kept(cx: &mut TestAppCon
     cx.next_frame();
     assert_eq!(dial.paints.get(), paints, "at rest nothing is drawn");
     checked_scene(cx);
+}
+
+/// A frame that only a live painter asked for draws what it paints and nothing else, not even the
+/// view at the root, and looks like one drawn anew. The window still works after it.
+#[gpui::test]
+fn a_frame_for_a_live_painter_renders_nothing(cx: &mut TestAppContext) {
+    let (board, tiles, cx) = open(cx);
+    let dial = tiles[0].read_with(cx, |t, _| t.dial.clone());
+    for as_text in [false, true] {
+        dial.as_text.set(as_text);
+        dial.spins.set(true);
+        pan(&board, point(px(3.), px(2.)), cx);
+        let rendered = board.read_with(cx, |b, _| b.renders);
+        let before = cx.update(|w, _| w.draw_counters());
+        for _ in 0..8 {
+            let scene = cx.scene();
+            cx.next_frame();
+            assert_ne!(cx.scene(), scene, "the dial turned");
+        }
+        let after = cx.update(|w, _| w.draw_counters());
+        assert_eq!(after.draws - before.draws, 8);
+        assert_eq!(after.layouts, before.layouts);
+        assert_eq!(after.views, before.views);
+        assert_eq!(board.read_with(cx, |b, _| b.renders), rendered);
+
+        // What changes in between is drawn, once, with the dial.
+        let paints = dial.paints.get();
+        tiles[1].update(cx, |t, cx| {
+            t.label += 1;
+            cx.notify();
+        });
+        assert_eq!(dial.paints.get(), paints + 1);
+        cx.next_frame();
+        assert_eq!(dial.paints.get(), paints + 2, "and it goes on");
+
+        dial.spins.set(false);
+        cx.next_frame();
+        checked_scene(cx);
+    }
+    let button = cx.debug_bounds("a-button").unwrap().center();
+    cx.simulate_click(button, Modifiers::default());
+    assert_eq!(tiles[0].read_with(cx, |t, _| t.presses.len()), 1);
 }
 
 /// Out of sight it does not run, so it asks for no frames either.

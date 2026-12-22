@@ -50,6 +50,9 @@ by `dev/scripts/tools/perf-gate.sh`):
   (macOS and Windows adapted, not compiled here). `paint_operations` and `replay` are gone.
 - `src/elements/live.rs` (new): `live(paint)`, an element that paints in every frame, also in those
   that keep the layer it is in, at its place in the drawing order (`Scene::reserve`).
+  When only such elements ask for the next frame, that frame is the last one with only them painted
+  again (`Window::draw_live`; the frame keeps the rest of its scene apart, `Frame::still`). A chat
+  that works or waits has moving marks all the time, and each step of one rendered the root view.
 - `src/bounds_tree.rs`: `insert_span` gives a layer as many draw orders as it has.
 - `src/window.rs`: element states live in the window, not in the frame, and go when a frame that
   could have used them did not; hit tests, mouse listeners and cursor styles go through
@@ -93,7 +96,7 @@ by `dev/scripts/tools/perf-gate.sh`):
   that scene may name the texture. Cached views are kept: whoever drops an image a view shows notifies the view.
 - `src/color.rs` and the three shader files: `pattern_dots`, a background of round dots, so that
   the canvas's grid is one quad (macOS and Windows not compiled here).
-- `src/scene.rs`, `Path::moved`: a path cut into triangles once is painted at another place without lyon
+- `src/scene.rs`, `Path::moved`, `Path::resized`: a path cut into triangles once is painted at another place or size without lyon
   (the theme's `shapes::kept`).
 - `src/taffy.rs`, `src/window.rs`: `Window::layout_fraction`, how far an element stands between two device pixels.
   `long_rows` lays out only the rows that show, in a tree of their own, and needs it to round them as the whole

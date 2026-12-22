@@ -52,21 +52,26 @@ pub(super) struct Runs {
 }
 
 impl Runs {
-    pub(super) fn of(drawn: &Primitives) -> Self {
-        fn runs<P: Placed>(list: &[P]) -> Vec<Run> {
-            let mut runs = Vec::new();
-            push_runs(list, &mut runs);
-            runs
-        }
-        Runs {
-            shadows: runs(&drawn.shadows),
-            quads: runs(&drawn.quads),
-            paths: runs(&drawn.paths),
-            underlines: runs(&drawn.underlines),
-            monochrome_sprites: runs(&drawn.monochrome_sprites),
-            polychrome_sprites: runs(&drawn.polychrome_sprites),
-            surfaces: runs(&drawn.surfaces),
-        }
+    /// The runs of `drawn`, in place of those before.
+    pub(super) fn read(&mut self, drawn: &Primitives) {
+        self.clear();
+        push_runs(&drawn.shadows, &mut self.shadows);
+        push_runs(&drawn.quads, &mut self.quads);
+        push_runs(&drawn.paths, &mut self.paths);
+        push_runs(&drawn.underlines, &mut self.underlines);
+        push_runs(&drawn.monochrome_sprites, &mut self.monochrome_sprites);
+        push_runs(&drawn.polychrome_sprites, &mut self.polychrome_sprites);
+        push_runs(&drawn.surfaces, &mut self.surfaces);
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.shadows.clear();
+        self.quads.clear();
+        self.paths.clear();
+        self.underlines.clear();
+        self.monochrome_sprites.clear();
+        self.polychrome_sprites.clear();
+        self.surfaces.clear();
     }
 }
 

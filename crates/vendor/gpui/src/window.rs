@@ -684,8 +684,12 @@ pub(crate) struct Frame {
     pub(crate) layers: Vec<PlacedLayer>,
     /// Those of them that were painted, in that order.
     pub(crate) painted_layers: Vec<PaintedLayer>,
-    /// In the frame of a layer: what is painted anew each time the layer is placed.
+    /// What is painted anew in every frame. In the frame of a layer: each time that is placed.
     pub(crate) live: Vec<LivePaint>,
+    /// What those painted, until it is joined with the rest.
+    pub(crate) live_scene: Scene,
+    /// All but what those painted, while they ask for frames.
+    pub(crate) still: Option<Rc<Scene>>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     pub(crate) marks: Vec<crate::Mark>,
@@ -729,6 +733,8 @@ impl Frame {
             layers: Vec::new(),
             painted_layers: Vec::new(),
             live: Vec::new(),
+            live_scene: Scene::default(),
+            still: None,
 
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds: FxHashMap::default(),
@@ -754,6 +760,10 @@ impl Frame {
         self.layers.clear();
         self.painted_layers.clear();
         self.live.clear();
+        self.live_scene.clear();
+        if let Some(still) = self.still.as_mut().and_then(Rc::get_mut) {
+            still.clear();
+        }
         self.marks.clear();
         self.hitboxes.clear();
         self.window_control_hitboxes.clear();
@@ -818,6 +828,10 @@ pub struct Window {
     pub(crate) layers_moved: bool,
     /// What is painted now goes into a layer.
     pub(crate) in_layer: bool,
+    /// The live painters run ([`crate::live`]).
+    pub(crate) painting_live: bool,
+    /// One of them asked for the next frame.
+    pub(crate) live_asks: Rc<Cell<bool>>,
     /// When a layer last moved; `None` once the one under the pointer was rendered in place.
     pub(crate) layers_moved_at: Option<Instant>,
     next_hitbox_id: HitboxId,
@@ -971,6 +985,7 @@ impl Window {
         let active = Rc::new(Cell::new(platform_window.is_active()));
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
+        let live_asks = Rc::new(Cell::new(false));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
         let last_input_timestamp = Rc::new(Cell::new(Instant::now()));
 
@@ -1001,6 +1016,7 @@ impl Window {
             let invalidator = invalidator.clone();
             let active = active.clone();
             let needs_present = needs_present.clone();
+            let live_asks = live_asks.clone();
             let next_frame_callbacks = next_frame_callbacks.clone();
             let last_input_timestamp = last_input_timestamp.clone();
             move |request_frame_options| {
@@ -1028,9 +1044,12 @@ impl Window {
                             })
                             .log_err();
                     })
-                } else if needs_present {
+                } else if live_asks.get() || needs_present {
                     handle
-                        .update(&mut cx, |_, window, _| window.present())
+                        .update(&mut cx, |_, window, cx| {
+                            window.draw_live(cx);
+                            window.present();
+                        })
                         .log_err();
                 }
 
@@ -1209,6 +1228,8 @@ impl Window {
             awaited_assets: FxHashSet::default(),
             layers_moved: false,
             in_layer: false,
+            painting_live: false,
+            live_asks,
             layers_moved_at: None,
             next_frame_callbacks,
             next_hitbox_id: HitboxId(0),
@@ -1659,7 +1680,12 @@ impl Window {
     /// It will cause the window to redraw on the next frame, even if no other changes have occurred.
     ///
     /// If called from within a view, it will notify that view on the next frame. Otherwise, it will refresh the entire window.
+    /// Clerse: called by a live element ([`crate::live`]), it notifies none: that element is painted again.
     pub fn request_animation_frame(&self) {
+        if self.painting_live {
+            self.live_asks.set(true);
+            return;
+        }
         let entity = self.current_view();
         self.on_next_frame(move |_, cx| cx.notify(entity));
     }
@@ -1974,7 +2000,7 @@ impl Window {
         self.layout_engine.as_mut().unwrap().clear();
         self.text_system().finish_frame();
         self.drop_released_element_states();
-        self.next_frame.scene.finish();
+        self.next_frame.finish_scene(self.live_asks.get());
         self.counters.draws += 1;
         self.counters.primitives += self.next_frame.scene.len() as u64;
 
@@ -2147,6 +2173,8 @@ impl Window {
         } else if let Some(mut tooltip_element) = tooltip_element {
             tooltip_element.paint(self, cx);
         }
+
+        self.run_live_painters(cx);
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         self.paint_inspector_hitbox(cx);

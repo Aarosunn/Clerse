@@ -816,8 +816,14 @@ impl VisualTestContext {
     /// [`Self::next_frame`] with no time gone by, so no timer ends and no animation moves on: for
     /// tests that count what one frame costs.
     pub fn frame_now(&mut self) {
+        let before = self.update(|window, _| window.draw_counters().draws);
         self.update(|window, cx| window.run_next_frame_callbacks(cx));
         self.background_executor.run_until_parked();
+        self.update(|window, cx| {
+            if window.draw_counters().draws == before {
+                window.draw_live(cx);
+            }
+        });
     }
 
     /// debug_bounds returns the bounds of the element with the given selector.

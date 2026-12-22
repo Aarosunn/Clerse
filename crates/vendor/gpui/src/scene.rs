@@ -39,6 +39,8 @@ pub(crate) struct Primitives {
 pub(crate) struct Scene {
     primitive_bounds: BoundsTree<ScaledPixels>,
     layer_stack: Vec<DrawOrder>,
+    /// What is painted now goes into a place that was kept for it.
+    in_reserved: bool,
     /// What was painted into this scene itself; empty once it is finished.
     painted: Primitives,
     layers: Vec<SceneLayer>,
@@ -72,6 +74,19 @@ impl Primitives {
         self.surfaces.clear();
     }
 
+    /// Moves everything out of `other` to the end of these lists.
+    fn append(&mut self, other: &mut Primitives) {
+        self.shadows.append(&mut other.shadows);
+        self.quads.append(&mut other.quads);
+        self.paths.append(&mut other.paths);
+        self.underlines.append(&mut other.underlines);
+        self.monochrome_sprites
+            .append(&mut other.monochrome_sprites);
+        self.polychrome_sprites
+            .append(&mut other.polychrome_sprites);
+        self.surfaces.append(&mut other.surfaces);
+    }
+
     fn sort(&mut self) {
         self.shadows.sort_by_key(|shadow| shadow.order);
         self.quads.sort_by_key(|quad| quad.order);
@@ -98,7 +113,7 @@ impl Scene {
         self.buffers.recycle(&mut self.drawn.paths);
         self.drawn.clear();
         self.reach = None;
-        self.runs = Runs::default();
+        self.runs.clear();
     }
 
     /// Primitives in the finished scene.
@@ -169,7 +184,11 @@ impl Scene {
     }
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
-        let order = self.primitive_bounds.insert(bounds);
+        // A place that was kept is one order: another would lie over what was painted since.
+        let order = match self.layer_stack.last() {
+            Some(kept) if self.in_reserved => *kept,
+            _ => self.primitive_bounds.insert(bounds),
+        };
         self.layer_stack.push(order);
     }
 
@@ -180,9 +199,20 @@ impl Scene {
             .unwrap_or_else(|| self.primitive_bounds.insert(bounds))
     }
 
-    /// Paints into a place that was kept, until [`Self::pop_layer`].
+    /// Paints into a place that was kept, until [`Self::pop_reserved`].
     pub fn push_reserved(&mut self, order: DrawOrder) {
         self.layer_stack.push(order);
+        self.in_reserved = true;
+    }
+
+    pub fn pop_reserved(&mut self) {
+        self.layer_stack.pop();
+        self.in_reserved = false;
+    }
+
+    /// Takes over what was painted into places of this scene in `other`.
+    pub fn take_painted(&mut self, other: &mut Scene) {
+        self.painted.append(&mut other.painted);
     }
 
     pub fn pop_layer(&mut self) {
@@ -241,8 +271,8 @@ impl Scene {
     /// Finishes a scene that will be placed in others with [`Self::insert_layer`].
     pub fn finish_layer(&mut self) {
         self.finish();
-        self.layers = Vec::new();
-        self.runs = Runs::of(&self.drawn);
+        self.layers.clear();
+        self.runs.read(&self.drawn);
     }
 
     #[cfg_attr(
@@ -816,6 +846,19 @@ impl Path<Pixels> {
         path.current = path.current + by;
         for vertex in &mut path.vertices {
             vertex.xy_position = vertex.xy_position + by;
+        }
+        path
+    }
+
+    /// Clerse: the same path `factor` times as large about (0, 0), for a shape of straight lines
+    /// that is cut once and painted in many sizes. A curve would show the corners of its cut.
+    pub fn resized(&self, factor: f32) -> Self {
+        let mut path = self.clone();
+        path.bounds = path.bounds.map(|v| v * factor);
+        path.start = path.start * factor;
+        path.current = path.current * factor;
+        for vertex in &mut path.vertices {
+            vertex.xy_position = vertex.xy_position * factor;
         }
         path
     }
