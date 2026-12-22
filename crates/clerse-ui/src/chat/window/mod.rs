@@ -431,13 +431,6 @@ pub struct ThreadWindow {
     revealed: HashMap<RowId, crate::chat::reveal::Shown>,
     /// The reveal's and the mark's clock.
     born: std::time::Instant,
-    /// Tests move this window's clock on by hand (seconds), so a reveal does not depend on how
-    /// fast the run is.
-    #[cfg(test)]
-    pub(crate) clock_skew: f64,
-    /// ... or hold it still at this second, so real time does not move it at all.
-    #[cfg(test)]
-    pub(crate) clock_held: Option<f64>,
     /// The mark at the thread's end (`chat::work`), and the clock's reading this frame.
     work: crate::chat::work::Work,
     now: f64,
@@ -681,11 +674,7 @@ impl ThreadWindow {
             lit: None,
             reveals: Default::default(),
             revealed: HashMap::new(),
-            born: std::time::Instant::now(),
-            #[cfg(test)]
-            clock_skew: 0.,
-            #[cfg(test)]
-            clock_held: None,
+            born: clerse_theme::motion::now(),
             work: crate::chat::work::Work::Still,
             now: 0.,
         }
@@ -719,10 +708,7 @@ impl ThreadWindow {
 
     /// Seconds on this window's clock (the reveal's and the mark's).
     fn clock(&self) -> f64 {
-        let secs = self.born.elapsed().as_secs_f64();
-        #[cfg(test)]
-        let secs = self.clock_held.unwrap_or(secs) + self.clock_skew;
-        secs
+        clerse_theme::motion::since(self.born).as_secs_f64()
     }
 
     /// Step the reveal of this window's streamed replies to now; true while one is still coming
@@ -822,9 +808,9 @@ impl ThreadWindow {
                     this.update(cx, |_, cx| cx.notify()).ok();
                 })
                 .detach();
-                std::time::Instant::now()
+                clerse_theme::motion::now()
             });
-            if at.elapsed() >= wait {
+            if clerse_theme::motion::since(at) >= wait {
                 self.suggest_ghost = None;
             } else {
                 view.suggest = Some(s.clone());

@@ -303,14 +303,24 @@ pub fn hold_clock(ms: f64) {
     HELD.set(Some(ms));
 }
 
-/// Milliseconds on a clock that only moves forward, for [`Tween`], scrollbars and other
-/// timestamps.
+/// Now, on the clock all motion runs on: read this (or [`since`], [`now_ms`]) and never
+/// `Instant::now()` for what moves on the screen. In tests it moves only by `advance_clock`.
+pub fn now() -> Instant {
+    gpui::motion_now()
+}
+
+/// How long ago `at` was, on the clock of [`now`].
+pub fn since(at: Instant) -> Duration {
+    now().saturating_duration_since(at)
+}
+
+/// Milliseconds on the clock of [`now`], for [`Tween`], scrollbars and other timestamps.
 pub fn now_ms() -> f64 {
     if let Some(held) = HELD.get() {
         return held;
     }
     static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.
+    since(*START.get_or_init(now)).as_secs_f64() * 1000.
 }
 
 /// Draws a view again later, for something that stays as it is until then and changes by itself.

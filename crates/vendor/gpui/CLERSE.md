@@ -80,6 +80,9 @@ by `dev/scripts/tools/perf-gate.sh`):
   elements laid out, lines shaped and primitives painted since the window opened.
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text) and
   `next_frame`.
+- `src/motion_clock.rs` (new), `motion_now`: the time animations run on (`src/elements/animation.rs` and all of
+  the app's own). `Instant::now()` in the app; in a `#[gpui::test]` the test dispatcher's time (`src/test.rs`
+  sets it), so motion and timers move together, by `advance_clock` only.
 
 These have no upstream counterpart to wait for (Zed's gpui, looked at 2026-12-21, still keys a
 cached view on its position). gpui is not a member of the workspace, so its own tests do not run

@@ -186,7 +186,8 @@ fn the_wheel_scrolls_a_long_row_and_not_the_canvas(cx: &mut TestAppContext) {
 /// The frames a row asks for, until its tabs are as wide as they get.
 fn rest(view: &Entity<Row>, cx: &mut VisualTestContext) {
     for _ in 0..2 {
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
         for _ in 0..2 {
             view.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();

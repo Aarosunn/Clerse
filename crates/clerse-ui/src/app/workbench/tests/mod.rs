@@ -80,23 +80,19 @@ fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.run_until_parked();
 }
 
-/// Let `secs` of chat time pass: every chat window's clock (the paced reveal of a streamed reply,
-/// the mark) moves on by 0.1 s a frame, each followed by a draw. Not wall time, so a slow or fast
-/// run reads the same.
-fn advance_chats(wb: &Entity<Workbench>, cx: &mut VisualTestContext, secs: f64) {
+/// Let `secs` of chat time pass: the clock (the paced reveal of a streamed reply, the mark) moves on by
+/// 0.1 s a frame, each followed by a draw.
+fn advance_chats(cx: &mut VisualTestContext, secs: f64) {
     for _ in 0..(secs * 10.).ceil() as usize {
-        wb.update(cx, |t, cx| {
-            for w in t.windows.values() {
-                w.update(cx, |w, _| w.clock_skew += 0.1);
-            }
-        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
     }
 }
 
-/// Put every chat's rows in their places and draw. A row that just arrived rises on the wall
-/// clock, so where it was read and where it is pressed differ by how slow the run is.
+/// Put every chat's rows in their places and draw. A row that just arrived rises
+/// first.
 fn land_rows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update(cx, |t, cx| {
         for w in t.windows.values() {
@@ -110,25 +106,27 @@ fn land_rows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// Click the centre of the element with debug selector `sel`.
+/// Let what has just come or gone finish and draw it: a menu unrolls, the drawer and the panels at
+/// the edges slide, and their rows take no press until they stand.
+fn opened(cx: &mut VisualTestContext) {
+    // A frame first: a motion starts when it is first drawn.
+    draw(cx);
+    let longest = [
+        motion::MENU_IN,
+        motion::DRAWER_IN,
+        motion::LEFT_POPUP_IN,
+        motion::LEFT_POPUP_OUT,
+    ]
+    .map(|m| m.dur())
+    .into_iter()
+    .max();
+    cx.executor().advance_clock(longest.unwrap());
+    draw(cx);
+}
+
+/// Click the centre of the element with debug selector `sel`, once what opens stands.
 fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    // A menu unrolls, the drawer and the edits panel slide out, all on the wall clock, and their
-    // rows take no press until they are open.
-    let opening = match sel {
-        _ if sel.starts_with("popover-row") || sel.starts_with("picker-") => {
-            Some(motion::MENU_IN.dur())
-        }
-        _ if sel.starts_with("add-row") => Some(motion::DRAWER_IN.dur()),
-        _ if sel.starts_with("tools-row") => Some(motion::LEFT_POPUP_IN.dur()),
-        _ => None,
-    };
-    if let Some(opening) = opening {
-        std::thread::sleep(opening);
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
-    }
+    opened(cx);
     let b = cx
         .debug_bounds(sel)
         .unwrap_or_else(|| panic!("{sel} is drawn"));
@@ -213,6 +211,15 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
         )
     });
     calls
+}
+
+/// The camera moved (the window got its size, a panel made room): let its own save go out and
+/// forget it, so what is sent after this is the owner's.
+fn camera_saved(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    draw(cx);
+    sent(wb, cx);
 }
 
 fn draw(cx: &mut VisualTestContext) {

@@ -103,6 +103,8 @@ fn a_lit_branch_gets_its_rings_and_loses_them(cx: &mut TestAppContext) {
     while wb.read_with(cx, |t, cx| {
         t.windows[&5].read(cx).lit_strength(now_ms()) > 0.
     }) {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
         cx.next_frame();
     }
     // The frame after it has gone out.

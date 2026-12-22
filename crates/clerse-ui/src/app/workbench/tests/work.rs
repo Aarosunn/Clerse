@@ -269,7 +269,7 @@ fn working(cx: &mut TestAppContext) {
     sized(cx);
     super::stream::start_turn(&wb, cx);
     // What came with the turn fades in first, on the clock.
-    std::thread::sleep(clerse_theme::motion::dur(1000));
+    cx.executor().advance_clock(clerse_theme::motion::dur(1000));
     cx.next_frame();
     cx.next_frame();
     let scene = cx.scene();

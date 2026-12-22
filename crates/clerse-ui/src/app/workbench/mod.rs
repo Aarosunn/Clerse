@@ -565,7 +565,7 @@ impl Workbench {
             keep_camera: false,
             motion: Default::default(),
             stream: Stream::default(),
-            clock: std::time::Instant::now(),
+            clock: clerse_theme::motion::now(),
             #[cfg(test)]
             frozen_ms: None,
             splash: None,

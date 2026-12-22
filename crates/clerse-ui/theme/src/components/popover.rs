@@ -70,7 +70,7 @@ pub(super) fn close_fade(
     let state = window.use_keyed_state(ElementId::from((id.clone(), "closing")), cx, |_, _| {
         Closing::default()
     });
-    let now = Instant::now();
+    let now = crate::motion::now();
     let ms = state.update(cx, |s, _| {
         if open {
             s.was_open = true;
