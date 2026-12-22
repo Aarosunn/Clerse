@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The work and the samples of test/soak.sh (its header says what comes out).
 
-  soak.py <work-dir> <out-dir> <daemon-pid> <app-pid> <seconds per phase> [--until=HH:MM] [phase...]
+  soak.py <work-dir> <out-dir> <daemon-pid> <app-pid> <seconds per phase> [--until=HH:MM] [--chats=N] [phase...]
+  soak.py seed <work-dir> <chats>      that many chats of 20 replies, before the app starts
 
 Phases: text (turns of 40 pieces), asks (a permission request each), shells (a background command each, stopped),
 agents (a recorded turn with an agent in the background), views (made, edited five times, closed, deleted),
@@ -13,8 +14,11 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
+
+from proc_cpu import CLK, cpu_ticks
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures/claude"
 PACE = 0.4  # seconds between two rounds, at least: a debug build of the app has to keep up
@@ -94,6 +98,38 @@ def shell_fixture(output):
     yield {"type": "result", "subtype": "success", "is_error": False, "result": "started", "session_id": "s"}
 
 
+def seed(work, chats):
+    """Chats of 20 replies in workspace 1, eight at a time."""
+    Path(work, "text.ndjson").write_text("".join(json.dumps(line) + "\n" for line in text_fixture()))
+    Path(work, "play.sh").write_text(f"export FAKE_CLAUDE_FIXTURE='{work}/text.ndjson'\n")
+    first = Client(f"{work}/clerse.sock")
+    first.call("project.add", path=f"{work}/project")
+    for key, most in (("max_live_processes", 8), ("max_concurrent_turns", 12)):
+        first.call("settings.set", scope="global", key=key, value=most)
+    left = iter(range(chats))  # shared: each chat goes to one of them
+    failed = []
+
+    def fill():
+        c = Client(f"{work}/clerse.sock")
+        c.call("events.subscribe", project_id=1)
+        try:
+            for n in left:
+                at = c.call("branch.create", project_id=1)["id"]
+                for reply in range(20):
+                    at = c.turn(at, f"chat {n}, message {reply}")
+        except (RuntimeError, OSError) as e:
+            failed.append(e)
+
+    workers = [threading.Thread(target=fill) for _ in range(8)]
+    for w in workers:
+        w.start()
+    for w in workers:
+        w.join()
+    if failed:
+        sys.exit(f"soak: the seed failed: {failed[0]}")
+    first.call("settings.set", scope="global", key="max_concurrent_turns", value=None)
+
+
 class Soak:
     def __init__(self, work, out, daemon, app, secs):
         self.work, self.out, self.secs = Path(work), Path(out), secs
@@ -103,6 +139,8 @@ class Soak:
         self.c.call("events.subscribe", project_id=1)
         self.rows = []
         self.t0 = time.time()
+        self.ignored = None  # a client that does not read
+        self.took = 0  # seconds the last round needed
         self.hung = False
         self.titles, self.shown = [], -1  # when each was given to the first chat, and the last one the app drew
         self.write("text", text_fixture())
@@ -195,6 +233,7 @@ class Soak:
             row[f"{who}_kb"] = int(status["RssAnon"].split()[0])
             row[f"{who}_threads"] = int(status["Threads"])
             row[f"{who}_files"] = len(os.listdir(f"/proc/{pid}/fd"))
+            row[f"{who}_cpu_ms"] = cpu_ticks(pid) * 1000 // CLK
         me = str(self.pids["daemon"])
         row["daemon_children"] = 0
         for p in Path("/proc").glob("[0-9]*/stat"):
@@ -206,6 +245,7 @@ class Soak:
             f = self.work / f"data/canvas.db{suffix}"
             row[name] = f.stat().st_size // 1024 if f.exists() else 0
         row["queued"] = self.queued()
+        row["round_ms"] = round(self.took * 1000)
         row["app_behind_s"] = round(self.look(), 1)
         self.give_title()
         self.rows.append(row)
@@ -261,12 +301,16 @@ class Soak:
             while time.time() < end:
                 began = time.time()
                 getattr(self, phase)(n)
+                self.took = time.time() - began
                 time.sleep(max(0, began + PACE - time.time()))
                 n += 1
                 if time.time() > due:
                     self.sample(phase, n)
                     due = time.time() + 3
             self.rounds.append(n)
+            if self.ignored:  # or what the daemon keeps for it counts as the next phases'
+                self.ignored.sock.close()
+                self.ignored = None
             late = [r["app_behind_s"] for r in self.rows if r["phase"] == phase]
             self.behind[phase] = max(self.catches_up(), *late[-n:])
             print(f"soak: {phase}: {n} rounds, the app was up to {self.behind[phase]:.1f} s behind", flush=True)
@@ -314,7 +358,9 @@ def line_slope(points):
 
 
 ALL = ["text", "asks", "shells", "agents", "views", "branches", "clears", "deaf"]
-if __name__ == "__main__":
+if __name__ == "__main__" and sys.argv[1] == "seed":
+    seed(sys.argv[2], int(sys.argv[3]))
+elif __name__ == "__main__":
     work, out, daemon, app, secs, *phases = sys.argv[1:]
     until = [p.removeprefix("--until=") for p in phases if p.startswith("--until=")]
     phases = [p for p in phases if not p.startswith("--")] or ALL

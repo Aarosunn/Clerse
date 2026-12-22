@@ -17,6 +17,7 @@ use clerse_protocol::{
     ToolPermission, TurnOptions, TurnStarted, preorder,
 };
 use serde_json::{Map, Value};
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
 use crate::chat::queue::Message;
@@ -268,6 +269,8 @@ pub struct Model {
     /// The workspace whose nodes those are; `None` until the opened one's list has come.
     pub nodes_of: Option<ProjectId>,
     pub depth: Vec<usize>,
+    /// Where messages were found in `nodes` ([`Model::index_of`]).
+    places: RefCell<HashMap<NodeId, usize>>,
     pub selected: Option<NodeId>,
     /// The reply the selection just moved to by itself because its turn started (`follow_turn`):
     /// the view takes it (`Workbench::refresh`) and follows that reply's stream. A user move
@@ -528,6 +531,7 @@ impl Model {
             nodes: vec![],
             nodes_of: None,
             depth: vec![],
+            places: RefCell::default(),
             selected: None,
             followed: None,
             left: None,
@@ -846,8 +850,17 @@ impl Model {
         self.messages().find(|n| n.id == id)
     }
 
+    /// Where message `id` is in `nodes`. Each window asks on each derive, so the places are kept; one
+    /// counts only while that message still stands there.
     pub fn index_of(&self, id: NodeId) -> Option<usize> {
-        self.nodes.iter().position(|n| n.id == id)
+        let stands = |i: &usize| self.nodes.get(*i).is_some_and(|n| n.id == id);
+        let kept = self.places.borrow().get(&id).copied().filter(stands);
+        kept.or_else(|| {
+            let at = self.nodes.iter().position(|n| n.id == id)?;
+            let places = self.nodes.iter().enumerate().map(|(i, n)| (n.id, i));
+            *self.places.borrow_mut() = places.collect();
+            Some(at)
+        })
     }
 
     pub fn selected_index(&self) -> Option<usize> {
@@ -907,7 +920,7 @@ mod agents;
 mod answer;
 pub use about::{DESCRIPTION_MAX, edited};
 mod chats;
-pub(crate) use chats::{ADD_VIEWS_WINDOW, chat_root};
+pub(crate) use chats::ADD_VIEWS_WINDOW;
 mod daemon;
 mod folder;
 mod heard;

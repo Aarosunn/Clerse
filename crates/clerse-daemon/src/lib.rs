@@ -32,7 +32,9 @@ mod lock;
 pub mod log;
 pub mod memory;
 
-use clerse_protocol::{AgentStatus, ErrorCode, Event, NodeId, ProjectId, RpcError, Work};
+use clerse_protocol::{
+    AgentStatus, ErrorCode, Event, NodeId, NodeStatus, ProjectId, RpcError, Work,
+};
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -235,9 +237,15 @@ impl App {
             Event::NodeCreated { .. } | Event::NodeUpdated { .. } | Event::NodeDeleted { .. }
         );
         // Err only means nobody is subscribed right now; the event is still in the DB.
+        let goes_on = match &event {
+            Event::NodeUpdated { node } if node.status == NodeStatus::Streaming => {
+                Some(node.created_at)
+            }
+            _ => None,
+        };
         let _ = self.events.send((project_id, Arc::new(event)));
         if node_change && project_id != NO_PROJECT {
-            self.note_activity(project_id);
+            self.note_activity(project_id, goes_on);
         }
     }
 
@@ -264,8 +272,14 @@ impl App {
 
     /// Send `project_activity` for `project_id` if its running state differs from the last one
     /// sent (none sent reads as `None`: a daemon starts with nothing streaming).
-    fn note_activity(&self, project_id: ProjectId) {
+    /// `goes_on`: the change is only a new version of a reply made then, which still runs. Beside one
+    /// as old, that says nothing new, and a turn sends many: the store is not asked.
+    fn note_activity(&self, project_id: ProjectId, goes_on: Option<i64>) {
         let mut sent = self.activity.lock().unwrap_or_else(|e| e.into_inner());
+        let known = sent.get(&project_id).copied().flatten();
+        if goes_on.is_some_and(|made| known.is_some_and(|since| since <= made)) {
+            return;
+        }
         let now = match self.store.running_since(project_id) {
             Ok(v) => v,
             Err(e) => {
@@ -870,5 +884,52 @@ mod tests {
             .unwrap();
         assert!(!logged.contains("long output"), "{logged}");
         assert!(logged.contains("t1"), "{logged}");
+    }
+
+    /// Each change of what runs is told, and a new version of a reply that goes on is none.
+    #[test]
+    fn a_workspace_runs_since_its_oldest_running_reply() {
+        use clerse_protocol::{NodeContent, Role};
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("a.db");
+        let app = App::for_test(data::store::Store::open(&db).unwrap());
+        let db = rusqlite::Connection::open(&db).unwrap();
+        let project = app.store.add_project("/p", "p").unwrap().id;
+        let mut heard = app.events.subscribe();
+        let mut told = || {
+            let events = std::iter::from_fn(|| heard.try_recv().ok());
+            let since = events.filter_map(|(_, e)| match *e {
+                Event::ProjectActivity { running_since, .. } => Some(running_since),
+                _ => None,
+            });
+            since.collect::<Vec<_>>()
+        };
+        let change = |mut node: clerse_protocol::Node, status| {
+            node.status = status;
+            app.store.save_node(&node).unwrap();
+            app.emit(project, Event::NodeUpdated { node: node.clone() });
+            node
+        };
+        let reply = |made: i64| {
+            let (role, content) = (Role::Assistant, NodeContent::default());
+            let mut node = (app.store)
+                .insert_node(project, None, role, NodeStatus::Streaming, content)
+                .unwrap();
+            node.created_at = made;
+            let sql = "UPDATE nodes SET created_at = ?2 WHERE id = ?1";
+            db.execute(sql, [node.id, made]).unwrap();
+            app.emit(project, Event::NodeCreated { node: node.clone() });
+            node
+        };
+        let first = reply(10);
+        assert_eq!(told(), [Some(10)]);
+        let second = reply(20);
+        change(first.clone(), NodeStatus::Streaming);
+        change(second.clone(), NodeStatus::Streaming);
+        assert_eq!(told(), [], "nothing new");
+        change(first, NodeStatus::Done);
+        assert_eq!(told(), [Some(20)]);
+        change(second, NodeStatus::Done);
+        assert_eq!(told(), [None]);
     }
 }
