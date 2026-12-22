@@ -24,14 +24,16 @@ fn recorded(name: &str, lines: RangeInclusive<usize>) -> Vec<Value> {
 }
 
 /// Of `approvals-edit`: the start of the process and of a thread, and its turns.
-const START: RangeInclusive<usize> = 0..=4;
-const SAYS_PINEAPPLE: RangeInclusive<usize> = 5..=20;
+pub const START: RangeInclusive<usize> = 0..=4;
+/// Of it: the start of a thread.
+pub const STARTS_A_THREAD: RangeInclusive<usize> = 3..=4;
+pub const SAYS_PINEAPPLE: RangeInclusive<usize> = 5..=20;
 const LISTS_FILES: RangeInclusive<usize> = 21..=38;
 const ASKS_AND_IS_ALLOWED: RangeInclusive<usize> = 39..=60;
-const ASKS_AND_IS_DENIED: RangeInclusive<usize> = 61..=84;
+pub const ASKS_AND_IS_DENIED: RangeInclusive<usize> = 61..=84;
 const EDITS_A_FILE: RangeInclusive<usize> = 85..=103;
 
-fn script(parts: &[RangeInclusive<usize>]) -> Vec<Value> {
+pub fn script(parts: &[RangeInclusive<usize>]) -> Vec<Value> {
     (parts.iter())
         .flat_map(|lines| recorded("approvals-edit", lines.clone()))
         .collect()
@@ -57,7 +59,7 @@ struct Chat {
 }
 
 /// A `codex` in the folder of `env` that plays `script`; `extra`: more of the fake's variables.
-fn codex_bin(env: &Env, script: &[Value], extra: &str) -> PathBuf {
+pub fn codex_bin(env: &Env, script: &[Value], extra: &str) -> PathBuf {
     let dir = env.dir.path();
     let lines: String = script.iter().map(|e| format!("{e}\n")).collect();
     std::fs::write(dir.join("codex.jsonl"), lines).unwrap();

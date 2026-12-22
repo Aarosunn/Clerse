@@ -147,6 +147,19 @@ fn selected_body() -> Div {
                 .into_any_element(),
             ),
         ))
+        // A folder's own Claude settings: used or left out?
+        .child(folder_card(
+            [
+                ("Hook Stop \u{b7} .claude/settings.json".into(), Some("make lint".into())),
+                ("Sets variables: RUST_LOG \u{b7} .claude/settings.json".into(), None),
+            ]
+            .into_iter(),
+            "Use them? 1 hook. Hooks and servers run by themselves, without a card.".into(),
+            [
+                perm_button("Yes, use them", true).into_any_element(),
+                perm_button("No, leave them out", false).into_any_element(),
+            ],
+        ))
         // An edit of several files that covers more than its files.
         .child(permission_card(
             "Codex wants to edit",
@@ -377,7 +390,7 @@ fn canvas_page() -> impl IntoElement {
                 tool_row_warned(
                     TYPE_TOOL_LINE,
                     Some(TEXT_HINT),
-                    ["Edit", "views/input.rs", "+2 \u{2212}4"],
+                    ["Edit", "views/input.rs", "", "+2 \u{2212}4"],
                     None,
                     ToolMark::Done,
                     Some(also_edited_line(TYPE_TOOL_LINE, "also edited in Per-tool timeouts").into_any_element()),
@@ -386,7 +399,7 @@ fn canvas_page() -> impl IntoElement {
                 tool_row_warned(
                     TYPE_TOOL_LINE,
                     Some(ACCENT_TEXT),
-                    ["Edited 2 files", "", "+24 \u{2212}8"],
+                    ["Edited 2 files", "", "+24 \u{2212}8", "3.1s"],
                     None,
                     ToolMark::Done,
                     Some(warn_mark(TYPE_TOOL_LINE).into_any_element()),

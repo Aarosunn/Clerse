@@ -83,6 +83,58 @@ fn a_long_tool_target_keeps_its_end(cx: &mut gpui::TestAppContext) {
     );
 }
 
+/// A line `.1` px wide with these four texts and, on it, an "also edited" of 150 px.
+struct Line([&'static str; 4], f32);
+
+impl gpui::Render for Line {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let warn = div().flex_none().w(px(150.)).h(px(10.));
+        div()
+            .w(px(self.1))
+            .flex()
+            .flex_col()
+            .child(ui::tool_row_warned(
+                13.,
+                None,
+                self.0,
+                None,
+                ui::ToolMark::Done,
+                Some(warn.into_any_element()),
+            ))
+    }
+}
+
+/// UX page `.tsum`: "Edited 2 files +24 \u{2212}8", and the time at the end of the line.
+#[gpui::test]
+fn a_summary_lines_counts_stand_after_its_words(cx: &mut gpui::TestAppContext) {
+    let texts = ["Edited 2 files", "", "+24 \u{2212}8", "3.1s"];
+    let (_, cx) = cx.add_window_view(|_, _| Line(texts, 520.));
+    cx.run_until_parked();
+    let counts = cx.debug_bounds("tool-counts").unwrap();
+    let time = cx.debug_bounds("tool-note").unwrap();
+    assert!(counts.right() < px(260.), "in the left half: {counts:?}");
+    assert!(time.left() > px(400.), "at the end: {time:?}");
+}
+
+/// UX page `.trow .tm`: a narrow line cuts the path, never the counts at its end.
+#[gpui::test]
+fn a_narrow_line_keeps_its_counts(cx: &mut gpui::TestAppContext) {
+    let texts = [
+        "Write",
+        "/tmp/some/deeper/folder/probe.txt",
+        "",
+        "+12 \u{2212}3",
+    ];
+    let mut width = |w: f32| {
+        let (_, cx) = cx.add_window_view(|_, _| Line(texts, w));
+        cx.run_until_parked();
+        cx.debug_bounds("tool-note").unwrap().size.width
+    };
+    let whole = width(900.);
+    assert!(whole > px(40.));
+    assert_eq!(width(300.), whole);
+}
+
 /// W verify4 12: in a narrow window the long status text gives way first; the path keeps its
 /// room ("Write proj/note.txt", not "Write txt").
 #[gpui::test]
@@ -146,6 +198,7 @@ fn a_new_permission_card_refollows() {
             closed: vec![],
             expanded: None,
             tile: false,
+            quiet: false,
             staged: false,
         };
         t.apply(v, false, None);
@@ -195,6 +248,7 @@ fn text_after_a_tool_does_not_refollow() {
             closed: vec![],
             expanded: None,
             tile: false,
+            quiet: false,
             staged: false,
         };
         t.apply(v, false, None);
@@ -309,6 +363,7 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
             closed: vec![],
             expanded: None,
             tile: false,
+            quiet: false,
             staged: false,
         };
         t.apply(v, false, None)
@@ -385,6 +440,7 @@ fn input_during_a_clear_hold_is_dropped_and_the_hold_ends_without_a_draw(
             closed: vec![],
             expanded: None,
             tile: false,
+            quiet: false,
             staged: false,
         };
         t.apply(v, false, None);

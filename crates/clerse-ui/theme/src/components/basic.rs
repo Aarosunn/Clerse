@@ -23,6 +23,15 @@ pub(super) fn ring(gap: f32, w: f32, radius: f32) -> Div {
         .border(u(w))
 }
 
+/// The x that closes a list or a panel: a character of the UI face, as on the page
+/// (`.cside-x`, `.tp-x`, `.cx-x`: `&times;` at 15 px), thinner than the icon. It lights with `group`.
+pub(super) fn close_x(ink: u32, group: &'static str) -> Div {
+    text(TYPE_CLOSE_X, ink)
+        .line_height(relative(1.))
+        .group_hover(group, |s| s.text_color(color(TEXT)))
+        .child("\u{d7}")
+}
+
 /// A keycap: 18 x 18 minimum, hairline outline, Geist Mono. `on_warm` is for keys inside the
 /// warm primary button, whose outline and text are lighter.
 #[derive(IntoElement)]

@@ -89,8 +89,8 @@ use crate::hub::model::MenuScene;
 use crate::state::NoDaemon;
 use clerse_protocol::{
     Account, AccountUsage, AllowRule, Call, Collection, CollectionId, CostCanvas, CostChat,
-    CostDay, CostModel, CostReport, CostTokens, Driver, INBOX, ItemState, Node, NodeContent,
-    NodeStatus, PermissionRequest, Project, Role, UsageWindow,
+    CostDay, CostModel, CostReport, CostTokens, Driver, FolderAnswered, FolderChoice, INBOX,
+    ItemState, Node, NodeContent, NodeStatus, PermissionRequest, Project, Role, UsageWindow,
 };
 use serde_json::{Value, json};
 
@@ -658,6 +658,10 @@ fn data() -> Live {
             .find(|p| p.name == name)
             .map_or(0, |p| p.id)
     };
+    let folder = |project: &str, claude| FolderAnswered {
+        project_id: id_of(project),
+        claude,
+    };
     let rule = |id, project: &str, tool: &str, ago| AllowRule {
         driver: clerse_protocol::Driver::Claude,
         id,
@@ -666,6 +670,10 @@ fn data() -> Live {
         kind: crate::fixtures::kind_of(tool),
         created_at: NOW - ago,
     };
+    l.folders = vec![
+        folder("clerse", FolderChoice::Yes),
+        folder("dotfiles", FolderChoice::No),
+    ];
     l.allow_rules = vec![
         rule(3, "clerse", "Bash", 20 * MIN),
         rule(2, "clerse", "Edit", 3 * HOUR),

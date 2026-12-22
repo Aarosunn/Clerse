@@ -49,6 +49,9 @@ mod acp;
 pub mod claude;
 pub mod codex;
 pub(crate) mod event;
+#[cfg(test)]
+mod harm;
+mod json;
 pub(crate) mod process;
 mod rpc;
 #[cfg(test)]
@@ -144,6 +147,9 @@ pub(crate) struct Setup {
     pub chat_key: String,
     /// Its CLI gets the agent tools, if its driver has a way to give them ([`agent_tools::give`]).
     pub agent_tools: bool,
+    /// The CLI uses the settings the folder brings along ([`folder`](crate::features::folder)). Only
+    /// Claude's driver can leave them out.
+    pub own_settings: bool,
 }
 
 /// What a session is for, which says who decides about its tools.

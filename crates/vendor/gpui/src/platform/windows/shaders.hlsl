@@ -399,17 +399,13 @@ float4 gradient_color(Background background,
             break;
         }
         case 3: {
-            // The same pixels as one round quad per dot would cover.
+            // The soft edge goes all the way round: a quad per dot would cut it off at its box.
             float dot_step = background.gradient_angle_or_pattern_height;
             float radius = background.colors[0].percentage / 2.0;
             float2 from_corner = position - bounds.origin;
             float2 from_dot = from_corner - dot_step * round(from_corner / dot_step);
             color = solid_color;
-            if (any(from_dot < -radius) || any(from_dot >= radius)) {
-                color.a = 0.0;
-            } else {
-                color.a *= saturate(0.5 - (length(from_dot) - radius));
-            }
+            color.a *= saturate(0.5 - (length(from_dot) - radius));
             break;
         }
     }

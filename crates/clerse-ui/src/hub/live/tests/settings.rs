@@ -1135,3 +1135,24 @@ fn the_cost_page_renders_empty_populated_and_no_token_states_and_cycles_with_c()
     );
     assert!(c.rows.iter().all(|r| r.tokens == "\u{2014}"));
 }
+
+/// A row per folder the user was asked about; a click on its answer gives the other one.
+#[test]
+fn a_folders_answer_is_a_row_and_a_click_turns_it_round() {
+    use clerse_protocol::{FolderAnswered, FolderChoice};
+    let mut l = with_rules();
+    let mut st = opened(Section::Permissions);
+    assert!(perms(&l, &st).folders.is_empty());
+    l.folders = vec![FolderAnswered {
+        project_id: 2,
+        claude: FolderChoice::Yes,
+    }];
+    let rows = perms(&l, &st).folders;
+    assert_eq!((rows[0].project.as_str(), rows[0].used), ("dotfiles", true));
+    let turned = Action::Send(Call::FolderAnswer {
+        project_id: 2,
+        claude: FolderChoice::No,
+    });
+    assert_eq!(click(&mut st, &l, Click::Folder(2)), Some(turned));
+    assert_eq!(click(&mut st, &l, Click::Folder(1)), None);
+}

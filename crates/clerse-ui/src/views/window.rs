@@ -307,7 +307,7 @@ impl Workbench {
                 .collect();
             let (pick, shut) = (cx.entity().downgrade(), cx.entity().downgrade());
             let anchor = div().size(u(clerse_theme::tokens::VIEWS_WIN_BTN));
-            let pop = ui::popover("views-win-menu", anchor, rows, 0)
+            let pop = ui::popover("views-win-menu", anchor, rows, None)
                 .below()
                 .width(clerse_theme::tokens::VIEWS_WIN_MENU_W)
                 .on_pick(move |i, w, cx| {

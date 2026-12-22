@@ -80,7 +80,7 @@ impl Live {
             .chain(all.iter().map(|s| s.layout.clone()))
             .collect();
         let at = section::below(&new.layout, &others)?;
-        let frame = section::frame(&at);
+        let frame = section::fitted(&at);
         // Nothing was there before it: no undo step, and no earlier place to keep.
         let calls = self.model.arrange(&[], &[at], None);
         self.send_all(calls);
@@ -276,7 +276,8 @@ impl Workbench {
             .filter_map(|dw| l.model.mode_request(dw.tip))
             .collect();
         // So are a chat's subagents and background shells (its windows share the one read).
-        for w in scene.windows.iter().filter(|w| w.mode.is_some()) {
+        let of_chats = |w: &&Win| w.mode.is_some() && l.daemon_window.contains_key(&w.id);
+        for w in scene.windows.iter().filter(of_chats) {
             let win = w.id as NodeId;
             asks.extend(l.model.agents_request(win));
             asks.extend(l.model.shells_request(win));

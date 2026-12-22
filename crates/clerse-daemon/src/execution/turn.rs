@@ -276,7 +276,11 @@ impl Turn {
                         break Left::Spent;
                     }
                     match session.interrupt() {
-                        Stop::Asked(limit) => stop_by = Some(Instant::now() + limit),
+                        Stop::Asked(limit) => {
+                            stop_by = Some(Instant::now() + limit);
+                            // Before the CLI takes them back: no yes from here on.
+                            self.settle_permissions("turn cancelled");
+                        }
                         Stop::MustKill => break Left::Stopped,
                     }
                 }
@@ -934,6 +938,7 @@ mod tests {
                 },
                 chat_key: String::new(),
                 agent_tools: false,
+                own_settings: true,
             },
             mode: Default::default(),
             reuse: None,

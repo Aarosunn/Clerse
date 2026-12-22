@@ -181,6 +181,12 @@ fn stream(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     sized(cx);
     super::stream::start_turn(&wb, cx);
+    // Its time on the tab goes by the wall clock: a turn yet to begin stands at 0s, so a slow
+    // machine does not count more texts than a fast one.
+    wb.update(cx, |t, _| {
+        let nodes = &mut t.live_mut().unwrap().model.nodes;
+        nodes.iter_mut().find(|n| n.id == 4).unwrap().created_at = i64::MAX / 2;
+    });
     // The length of the reply, and how much of the chat is out of sight.
     let grown = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, cx| {
