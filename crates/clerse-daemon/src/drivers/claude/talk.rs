@@ -595,8 +595,7 @@ mod tests {
         }
     }
 
-    /// REV4: fails until a start in the background takes the task off the foreground ones. The order
-    /// is made up: each line is in the CLI's schema, the three together were not recorded.
+    /// The order is made up: each line is in the CLI's schema, the three together were not recorded.
     #[test]
     fn a_task_told_as_in_the_background_twice_over_is_started_once() {
         let mut c = Chat::new(&[]);
