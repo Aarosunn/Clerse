@@ -6,6 +6,23 @@
 //! process, lines in and out) · `features` (btw side questions, chat, plan, context snapshots, Views) · `errors` (a request's refusals) ·
 //! `lock` (one daemon per socket and per database).
 
+/// The standard `eprintln!`, but for one thing: it panics when it cannot write, and this one goes on.
+/// The daemon's messages go to a file on the disk its data is on (`daemon.log`), so on a full disk
+/// the line that says a save failed would end the turn's task before it says so to the user.
+///
+/// Defined before the modules, it is the `eprintln!` of all of them, those of the crate's binaries
+/// that import it included.
+#[macro_export]
+macro_rules! eprintln {
+    ($($line:tt)*) => {{
+        let line = ::std::format_args!($($line)*);
+        let _ = ::std::io::Write::write_fmt(
+            &mut ::std::io::stderr(),
+            ::std::format_args!("{line}\n"),
+        );
+    }};
+}
+
 mod communication;
 mod control;
 mod data;

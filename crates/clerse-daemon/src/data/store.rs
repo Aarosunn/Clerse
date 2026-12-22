@@ -80,18 +80,26 @@ pub type DbResult<T> = rusqlite::Result<T>;
 // log scan) would stall the tokio worker; upgrade to a pool + spawn_blocking if that ever shows up.
 pub struct Store {
     conn: Mutex<Connection>,
-    /// Text of streaming nodes newer than their row (deltas since the last save; backend item
-    /// 11). Node reads overlay it, `save_node` drops it. Only touched while `conn` is held by
+    /// What of a node is newer than its row: the text of a streaming one (deltas since the last
+    /// save; backend item 11), all of one whose save failed. Node reads overlay it, `save_node`
+    /// drops it. Only touched while `conn` is held by
     /// readers and `save_node`, so a read never sees a row older than a dropped entry.
     live_text: Mutex<HashMap<NodeId, LiveText>>,
 }
 
-/// What came since a streaming node's last save: each part whole, not only the new piece.
+/// What came since a node's last save: each part whole, not only the new piece.
 #[derive(Default)]
 struct LiveText {
+    unsaved: Option<Unsaved>,
     text: Option<String>,
     /// The open stretch of thinking, and its index in `NodeContent::thinking`.
     thinking: Option<(usize, Thinking)>,
+}
+
+/// A node as it should have been saved (the disk is full, say), and why it was not, for the user.
+struct Unsaved {
+    node: Node,
+    why: String,
 }
 
 pub fn now_ms() -> i64 {
@@ -156,20 +164,47 @@ impl Store {
         }
     }
 
-    /// Clean shutdown: write every in-memory text into its row.
+    /// Clean shutdown: write everything in memory into its row. The first error, after trying all.
     pub fn flush_live_text(&self) -> DbResult<()> {
         let ids: Vec<NodeId> = self.live().keys().copied().collect();
+        let mut done = Ok(());
         for id in ids {
-            if let Some(n) = self.get_node(id)? {
-                self.save_node(&n)?;
-            }
+            let saved = (self.get_node(id)).and_then(|n| n.map_or(Ok(()), |n| self.save_node(&n)));
+            done = done.and(saved);
         }
-        Ok(())
+        done
     }
 
-    /// `n` with its in-memory text, if newer than the row. Call with `conn` held.
+    /// Why node `id` could not be saved, for the user; `None`: it was. Until it is, reads give the
+    /// node as it should have been.
+    pub fn unsaved(&self, id: NodeId) -> Option<String> {
+        Some(self.live().get(&id)?.unsaved.as_ref()?.why.clone())
+    }
+
+    /// `e`, which kept an answer from being saved, in words for the user.
+    pub fn why_unsaved(&self, e: &rusqlite::Error) -> String {
+        why_unsaved(&self.db(), e)
+    }
+
+    /// The disk has no room for anything more, or has again.
+    #[cfg(test)]
+    pub(crate) fn fill_disk(&self, full: bool) {
+        // SQLite takes the size the file has for a limit below that.
+        let pages = if full { 1 } else { 1 << 30 };
+        let set = format!("PRAGMA max_page_count = {pages}");
+        self.db().query_row(&set, [], |_| Ok(())).unwrap();
+    }
+
+    /// `n` with what is in memory of it, if newer than the row. Call with `conn` held.
     fn overlay(&self, mut n: Node) -> Node {
         if let Some(live) = self.live().get(&n.id) {
+            if let Some(Unsaved { node, .. }) = &live.unsaved {
+                // What `save_node` writes.
+                n.status = node.status;
+                n.content.clone_from(&node.content);
+                n.claude_session_id.clone_from(&node.claude_session_id);
+                n.account_id = node.account_id;
+            }
             if let Some(t) = &live.text {
                 n.content.text.clone_from(t);
             }
@@ -363,12 +398,38 @@ impl Store {
         })
     }
 
-    /// Writes the mutable fields (status, content, account, session id) of `node`.
+    /// Writes the mutable fields (status, content, account, session id) of `node`. If that fails it
+    /// is kept in memory ([`Self::unsaved`]) and written with the next save that works.
     pub fn save_node(&self, node: &Node) -> DbResult<()> {
         let db = self.db();
-        save_node_on(&db, node)?;
-        self.live().remove(&node.id);
-        Ok(())
+        let saved = save_node_on(&db, node);
+        let mut live = self.live();
+        match &saved {
+            Ok(()) => {
+                live.remove(&node.id);
+                live.retain(|_, l| match l {
+                    // Not one that goes on since: its own next save has more.
+                    LiveText {
+                        unsaved: Some(u),
+                        text: None,
+                        thinking: None,
+                    } => save_node_on(&db, &u.node).is_err(),
+                    _ => true,
+                });
+            }
+            Err(e) => {
+                let unsaved = Some(Unsaved {
+                    node: node.clone(),
+                    why: why_unsaved(&db, e),
+                });
+                let whole = LiveText {
+                    unsaved,
+                    ..Default::default()
+                };
+                live.insert(node.id, whole);
+            }
+        }
+        saved
     }
 
     /// Read, change and write node `id` under ONE hold of the store lock, so two writers (the
@@ -409,12 +470,14 @@ impl Store {
         else {
             return Ok(None);
         };
+        node = self.overlay(node);
         let before = node.clone();
         if let Err(e) = f(&mut node) {
             return Ok(Some(Err(e)));
         }
         if before != node {
             save_node_on(&db, &node)?;
+            self.live().remove(&id);
         }
         Ok(Some(Ok(node)))
     }
@@ -561,13 +624,21 @@ impl Store {
     /// When the project's oldest `streaming` node outside deleted branches was made (what
     /// `project_activity` carries), or None when none streams.
     pub fn running_since(&self, project_id: ProjectId) -> DbResult<Option<i64>> {
-        self.db().query_row(
+        let db = self.db();
+        // Those that ended while they could not be saved.
+        let over: Vec<NodeId> = (self.live().values())
+            .filter_map(|l| l.unsaved.as_ref())
+            .filter(|u| u.node.status != NodeStatus::Streaming)
+            .map(|u| u.node.id)
+            .collect();
+        db.query_row(
             "WITH RECURSIVE gone(id) AS (
                  SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
                  UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)
              SELECT MIN(created_at) FROM nodes
-             WHERE project_id = ?1 AND status = 'streaming' AND id NOT IN gone",
-            [project_id],
+             WHERE project_id = ?1 AND status = 'streaming' AND id NOT IN gone
+               AND id NOT IN (SELECT value FROM json_each(?2))",
+            params![project_id, to_json(&over)],
             |r| r.get(0),
         )
     }
@@ -1416,6 +1487,24 @@ fn migrate(conn: &Connection, migrations: &[&str]) -> DbResult<()> {
 }
 
 const PROJECT_COLS: &str = "id, path, name, created_at, collection_id, state, restored_at";
+
+fn why_unsaved(db: &Connection, e: &rusqlite::Error) -> String {
+    let file = db.path().unwrap_or_default();
+    let dir = Path::new(file)
+        .parent()
+        .unwrap_or(Path::new(file))
+        .display();
+    if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
+        return format!(
+            "This answer could not be saved: the disk with {dir} is full. Free some space, then \
+             try again."
+        );
+    }
+    format!(
+        "This answer could not be saved in {dir}: {e}. Check that this folder can be written to, \
+         then try again."
+    )
+}
 
 fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
     db.execute(

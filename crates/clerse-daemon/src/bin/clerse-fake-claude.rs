@@ -25,6 +25,7 @@
 //! Every `assistant` line gets `uuid` = `u-<session_id>-<turn number, from 1>` (the real CLI
 //! always writes one; a fork resumes at it with `--resume-session-at`).
 
+use clerse_daemon::eprintln;
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::io::{BufRead, Write};

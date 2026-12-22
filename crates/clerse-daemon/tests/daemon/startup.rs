@@ -193,6 +193,74 @@ async fn second_daemon_on_same_db_leaves_live_turn_streaming() {
     assert_eq!(c.nodes(pid).await[1].status, NodeStatus::Streaming);
 }
 
+/// The daemon itself, with a full disk under its data and its log: the reply says so, the daemon
+/// goes on, and what it could not write is written when it stops.
+#[tokio::test]
+async fn a_full_disk_ends_the_reply_and_not_the_daemon() {
+    let mut env = Env::new("deny").await; // blocks on its control_request
+    env.daemon.take().unwrap().shutdown().await;
+    let d = env.dir.path();
+    let full = std::fs::File::options()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let mut daemon = tokio::process::Command::new(env!("CARGO_BIN_EXE_clerse-daemon"))
+        .env("CLERSE_SOCKET", d.join("run/clerse.sock"))
+        .env("CLERSE_DATA_DIR", d.join("data"))
+        .env("CLERSE_TRANSCRIPTS_DIR", d.join("transcripts"))
+        .env("CLERSE_TASKS_DIR", d.join("tasks"))
+        .env("CLERSE_CLAUDE_BIN", d.join("claude.sh"))
+        .env("CLERSE_CODEX_BIN", "none")
+        .stderr(full)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let up = async {
+        while UnixStream::connect(d.join("run/clerse.sock"))
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(Duration::from_secs(30), up)
+        .await
+        .expect("it is up");
+
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    let ask = c.control_request().await;
+    let db = rusqlite::Connection::open(d.join("data/canvas.db")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER no_room BEFORE UPDATE ON nodes BEGIN SELECT RAISE(ABORT, 'no room'); END",
+    )
+    .unwrap();
+    let no = json!({"request_id": ask.request_id, "decision": "deny"});
+    c.call("permission.respond", no).await;
+    let Event::Error { message, .. } = c.wait_event(|e| matches!(e, Event::Error { .. })).await
+    else {
+        unreachable!()
+    };
+    let folder = d.join("data").display().to_string();
+    assert!(message.contains(&folder), "{message}");
+    let read = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(read.status, NodeStatus::Error);
+    assert_eq!(read.content.error, Some(message));
+
+    db.execute_batch("DROP TRIGGER no_room").unwrap();
+    c.call("daemon.stop", json!({})).await;
+    let ended = timeout(Duration::from_secs(30), daemon.wait()).await;
+    assert!(ended.expect("it stops").unwrap().success());
+    let status: String = db
+        .query_row("SELECT status FROM nodes WHERE id = ?1", [read.id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(status, "error");
+}
+
 /// With its own socket a second daemon would pass the first lock: the database has one too.
 #[tokio::test]
 async fn a_daemon_on_another_socket_is_refused_the_same_database() {

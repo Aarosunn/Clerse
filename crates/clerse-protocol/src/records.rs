@@ -850,6 +850,8 @@ pub enum EndReason {
     DaemonRestarted,
     /// The turn task panicked.
     Internal,
+    /// The reply could not be written to the database (the disk is full, say): `error` says why.
+    NotSaved,
     /// Never written. What a client reads for a value added after it was built; without this,
     /// a new reason would make an older client fail to parse the whole Node.
     #[serde(other)]

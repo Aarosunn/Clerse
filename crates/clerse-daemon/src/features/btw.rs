@@ -849,7 +849,12 @@ impl Run {
         if a.status == NodeStatus::Error {
             a.content.error = Some(error.unwrap_or_else(|| "side question failed".into()));
         }
-        save_running(&self.app, a);
+        if let Err(e) = self.app.store.save_aside(a) {
+            eprintln!("clerse-daemon: could not save aside {}: {e}", a.id);
+            a.status = NodeStatus::Error;
+            a.content.end = Some(EndReason::NotSaved);
+            a.content.error = Some(self.app.store.why_unsaved(&e));
+        }
         self.app
             .emit(a.project_id, Event::AsideUpdated { aside: a.clone() });
     }
