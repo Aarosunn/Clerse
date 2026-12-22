@@ -112,6 +112,9 @@ pub(crate) enum CliEvent {
         task_id: String,
         status: Option<String>,
         end_time: Option<i64>,
+        /// It ran in the foreground until now, and goes on after its turn. In the CLI's own schema,
+        /// not recorded: a command that is moved is started only then (`moved_to_background`).
+        background: bool,
     },
     /// Top-level `system:task_notification` line.
     TaskNotification(TaskNotificationLine),
@@ -511,6 +514,7 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                     task_id,
                     status: s(&patch["status"]).or_else(|| s(&v["status"])),
                     end_time: patch["end_time"].as_i64(),
+                    background: patch["is_backgrounded"] == true,
                 });
             }
         }
@@ -1436,6 +1440,7 @@ mod tests {
                 task_id: "a9c".into(),
                 status: Some("completed".into()),
                 end_time: Some(1_796_725_333_966),
+                background: false,
             }]
         );
 
