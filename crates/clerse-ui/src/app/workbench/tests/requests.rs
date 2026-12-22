@@ -67,6 +67,89 @@ fn request_keys_wait_for_the_grace_period(cx: &mut TestAppContext) {
     );
 }
 
+/// Row M70: a message is sent, its reply asks for something, and the next message is typed on
+/// without looking. All of it is text: `y` in it once allowed the request.
+#[gpui::test]
+fn what_is_typed_after_a_send_is_text_and_answers_no_card(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("go");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::TurnSend { node_id: 2, .. }]),
+        "{calls:?}"
+    );
+    assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+    let mut reply = node(4, Some(3), Role::Assistant);
+    reply.status = clerse_protocol::NodeStatus::Streaming;
+    let started = json!(clerse_protocol::TurnStarted {
+        user_node: node(3, Some(2), Role::User),
+        assistant_node: reply,
+    });
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_response(&calls[0], Ok(started));
+        });
+    });
+    cx.run_until_parked();
+    // The selection goes to the reply although the text box has the keys.
+    let selected = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected);
+    assert_eq!(selected, Some(4));
+    incoming(&wb, cx, request("r1", 1));
+    set_guard_clock(&wb, cx, 10);
+    cx.simulate_input("yes and any day");
+    assert_eq!(
+        input.read_with(cx, |i, _| i.text().to_string()),
+        "yes and any day"
+    );
+    assert!(responses(&sent(&wb, cx)).is_empty(), "text, not an answer");
+}
+
+/// A key the pause drops starts it again: a text typed on over the canvas never gets to the card.
+#[gpui::test]
+fn a_text_typed_over_a_new_card_never_answers_it(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (wb, cx) = open_live(cx);
+    sent(&wb, cx);
+    set_guard_clock(&wb, cx, -3600);
+    incoming(&wb, cx, request("r1", 1));
+    let start = std::time::Instant::now();
+    // Three seconds of typing, a key every 90 ms, on a clock of its own.
+    for i in 0..34 {
+        wb.update(cx, |t, _| {
+            t.live_mut().unwrap().started = start - Duration::from_millis(i * 90);
+        });
+        cx.simulate_keystrokes(["o", "y", "a", "n", "d"][i as usize % 5]);
+    }
+    assert!(responses(&sent(&wb, cx)).is_empty(), "still typing");
+    // Hands off for longer than the pause: now it is an answer.
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().started = start - Duration::from_secs(5);
+    });
+    cx.simulate_keystrokes("y");
+    assert_eq!(
+        responses(&sent(&wb, cx)),
+        vec![("r1".to_string(), Decision::Allow)]
+    );
+}
+
+/// Enter goes to the text box right after a card appeared too: what follows is text.
+#[gpui::test]
+fn enter_reaches_the_text_box_during_the_grace_period(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    sent(&wb, cx);
+    set_guard_clock(&wb, cx, -3600);
+    incoming(&wb, cx, request("r1", 1));
+    cx.simulate_keystrokes("enter");
+    set_guard_clock(&wb, cx, 10);
+    cx.simulate_input("okay why");
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    assert_eq!(input.read_with(cx, |i, _| i.text().to_string()), "okay why");
+    assert!(responses(&sent(&wb, cx)).is_empty());
+}
+
 /// Click decision `key` on the canvas card that shows request `id`.
 fn click_decision_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str, key: &str) {
     cx.update(|w, _| w.refresh());

@@ -216,6 +216,7 @@ fn disconnect_returns_queued_prompt_and_it_never_auto_sends() {
     m.on_disconnected("gone");
     assert_eq!(m.prompt.text, "hi");
     m.on_connected();
+    m.key("escape"); // out of the text box, which kept the keys
     let calls = m.key("b");
     let next = m.on_response(&calls[0], Ok(json!(node(1, None, Role::User))));
     assert!(next.is_empty(), "stale prompt must not send: {next:?}");

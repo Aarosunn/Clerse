@@ -229,6 +229,12 @@ impl ModalGuard {
         }
     }
 
+    /// A key was dropped: the pause starts again, so a text typed on without looking never gets
+    /// to the card, however long it is.
+    pub fn restart(&mut self, now_ms: u64) {
+        self.since_ms = now_ms;
+    }
+
     pub fn blocks(&self, now_ms: u64) -> bool {
         self.front.is_some() && now_ms.saturating_sub(self.since_ms) < MODAL_GRACE_MS
     }
