@@ -566,8 +566,7 @@ impl Window {
         self.invalidator.set_phase(DrawPhase::None);
         self.next_frame.join_scenes();
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
-        self.counters.draws += 1;
-        self.counters.primitives += self.rendered_frame.scene.len() as u64;
+        self.counters.count_frame(&self.rendered_frame.scene);
         self.needs_present.set(true);
         true
     }
