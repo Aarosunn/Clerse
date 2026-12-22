@@ -458,3 +458,245 @@ fn a_chat_brought_to_its_end_by_a_key_rests_there(cx: &mut TestAppContext) {
     let (follow, at, max) = follow_state(&wb, cx);
     assert_eq!((follow, at), (true, -max));
 }
+
+/// A reply that grows lays out only its last block; what it keeps of the others, scrolled or not,
+/// looks as if the whole window were laid out anew.
+#[gpui::test]
+fn a_growing_reply_looks_like_one_drawn_anew(cx: &mut TestAppContext) {
+    // The marks turn between two pictures.
+    clerse_theme::motion::desktop_asks(true);
+    let (wb, cx) = open_live(cx);
+    start_turn(&wb, cx);
+    let over = point(px(800.), px(500.));
+    for (i, piece) in super::work::PIECES.iter().cycle().take(60).enumerate() {
+        let delta = Event::AssistantDelta {
+            node_id: 4,
+            text: (*piece).into(),
+            offset: None,
+        };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(delta)));
+        advance_chats(cx, 0.2);
+        if i > 40 {
+            let by = if i % 3 == 0 { -31. } else { 40.4 };
+            cx.simulate_event(gpui::ScrollWheelEvent {
+                position: over,
+                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..Default::default()
+            });
+        }
+        cx.run_until_parked();
+        let kept = cx.scene();
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        assert_eq!(kept, cx.scene(), "after piece {i}");
+    }
+}
+
+/// What a chat says in the tests below: every kind of block, so of every height, and marks (rules,
+/// tables, code) that tell where the text stands: tests draw no glyphs.
+fn mixed_reply(i: usize) -> String {
+    let words = "some words that wrap in a narrow column ".repeat(1 + i % 4);
+    format!(
+        "Reply {i}, {words}\n\n---\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\n{words}\n\n\
+         - one\n- two\n\n```rust\nlet a = {i};\nlet b = 2;\n```\n\n### A head\n\n---\n\n{words}\n\n"
+    )
+}
+
+/// Chat 1 with `turns` such replies, in full screen, at a zoom and a scale of the desktop.
+fn open_mixed(
+    cx: &mut TestAppContext,
+    turns: usize,
+    zoom: f32,
+    scale: f32,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    clerse_theme::motion::desktop_asks(true);
+    cx.update(crate::app::bind_keys);
+    let mut m = live_model();
+    let nodes: Vec<_> = (0..turns as i64 * 2)
+        .map(|i| {
+            let role = [Role::User, Role::Assistant][i as usize % 2];
+            let mut n = node(i + 1, (i > 0).then_some(i), role);
+            n.content.text = match n.role {
+                Role::Assistant => mixed_reply(i as usize / 2),
+                _ => format!("Question {i}"),
+            };
+            n
+        })
+        .collect();
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.simulate_scale(scale);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    super::sections::settle(&wb, cx);
+    click_on(cx, "win-max-frame-1");
+    wb.update(cx, |t, cx| t.set_zoom(zoom, point(300., 200.), cx));
+    advance_chats(cx, 1.);
+    super::sections::settle(&wb, cx);
+    (wb, cx)
+}
+
+/// The boxes painted in a frame, in device pixels: where, how large, and how they look.
+struct Marks {
+    marks: Vec<(f32, String)>,
+    /// The part of the screen the chat scrolls in, without its edges.
+    view: std::ops::Range<f32>,
+    offset: f32,
+}
+
+fn marks(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Marks {
+    let scale = cx.update(|w, _| w.scale_factor());
+    let (bounds, offset) = wb.read_with(cx, |t, cx| {
+        let scroll = &t.windows[&1].read(cx).scroll;
+        (scroll.bounds(), scroll.offset().y)
+    });
+    let mark = |line: String| {
+        let (place, look) = line.split_once(" seen ")?;
+        let (_, look) = look.split_once(" quad ")?;
+        let (_order, look) = look.split_once(' ')?;
+        let mut place = place.splitn(3, ' ');
+        let (left, top, size) = (place.next()?, place.next()?, place.next()?);
+        // Not the scrollbar.
+        (left.parse::<f32>().unwrap() < f32::from(bounds.right() - px(30.)) * scale)
+            .then_some(())?;
+        Some((top.parse().unwrap(), format!("{left} {size} {look}")))
+    };
+    Marks {
+        marks: cx.scene().into_iter().filter_map(mark).collect(),
+        view: f32::from(bounds.top()) * scale + 20. ..f32::from(bounds.bottom()) * scale - 20.,
+        offset: f32::from(offset) * scale,
+    }
+}
+
+/// All that stood in the chat in frame `was` and still does in `now` moved equally far, about
+/// `by`: how many boxes that were.
+fn moved_as_one(was: &Marks, now: &Marks, by: f32) -> Result<usize, String> {
+    // What stands where it was belongs to the window, not to the text.
+    let texts: Vec<_> = (was.marks.iter())
+        .filter(|mark| !now.marks.contains(mark))
+        .filter(|(y, _)| was.view.contains(y) && now.view.contains(&(y + by)))
+        .collect();
+    let is_at = |at: f32, look: &str| {
+        let same = |m: &&(f32, String)| (m.0 - at).abs() < 0.03 && m.1 == look;
+        now.marks.iter().any(|m| same(&m))
+    };
+    let lost = |by: f32| texts.iter().find(|(y, look)| !is_at(y + by, look));
+    let tries = [0., 1., -1.].map(|more| by.round() + more);
+    match tries.iter().any(|by| lost(*by).is_none()) {
+        true => Ok(texts.len()),
+        false => {
+            let short = |look: &str| look.split(" Hsla").next().unwrap().to_owned();
+            let (y, look) = lost(by.round()).unwrap();
+            let there: Vec<_> = (now.marks.iter())
+                .filter(|(at, _)| (at - y - by).abs() < 60.)
+                .map(|(at, look)| (at, short(look)))
+                .collect();
+            Err(format!(
+                "by {by}: {y} {} is not among {there:?}",
+                short(look)
+            ))
+        }
+    }
+}
+
+fn wheel(cx: &mut VisualTestContext, by: f32) {
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: point(px(800.), px(400.)),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(by))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+}
+
+const ZOOMS_AND_SCALES: [(f32, f32); 5] =
+    [(1., 1.), (0.83, 1.), (1.17, 1.25), (1.4, 1.5), (0.77, 2.)];
+
+/// A chat that scrolls moves as one: no line against its neighbours, and nothing jumps when a
+/// message above comes into sight or goes out of it. Each message has the same place in the whole
+/// wherever the chat is scrolled, so it is as tall out of sight as in sight.
+#[gpui::test]
+fn a_chat_that_scrolls_moves_as_one(cx: &mut TestAppContext) {
+    for (zoom, scale) in ZOOMS_AND_SCALES {
+        let of = format!("zoom {zoom}, scale {scale}");
+        let (wb, cx) = open_mixed(cx, 14, zoom, scale);
+        let mut places = std::collections::HashMap::new();
+        let mut compared = 0;
+        // Up from the end, where nothing above has been laid out yet; then down and up again.
+        for (pass, step) in [97., -113., 81.4].into_iter().enumerate() {
+            for i in 0..400 {
+                let was = marks(&wb, cx);
+                wheel(cx, step);
+                let now = marks(&wb, cx);
+                if was.offset == now.offset {
+                    assert!(i > 20, "{of}: pass {pass} is over after {i} steps");
+                    break;
+                }
+                let (_, at, max) = follow_state(&wb, cx);
+                let ends = at == px(0.) || at == -max;
+                // Where the chat ends it moves by what is left.
+                let by = if ends || pass > 0 {
+                    now.offset - was.offset
+                } else {
+                    step * scale
+                };
+                compared += moved_as_one(&was, &now, by)
+                    .unwrap_or_else(|e| panic!("{of}, pass {pass}, step {i}: {e}"));
+                if pass == 0 {
+                    continue;
+                }
+                for item in 0..28 {
+                    let name = ["msg", "reply"][item % 2];
+                    let name = Box::leak(format!("{name}-1-{item}").into_boxed_str());
+                    if let Some(b) = cx.debug_bounds(name) {
+                        // In device pixels; the list is drawn scrolled by whole ones.
+                        let pixels = |v: Pixels| (f32::from(v) * scale).round();
+                        let place = (pixels(b.top()) - pixels(at), pixels(b.size.height));
+                        let known = *places.entry(item).or_insert(place);
+                        assert_eq!(known, place, "{of}, pass {pass}, step {i}: item {item}");
+                    }
+                }
+            }
+        }
+        assert_eq!(places.len(), 28, "{of}: every message was seen");
+        assert!(compared > 1000, "{of}: {compared} boxes compared");
+    }
+}
+
+/// While a reply grows at the end of a chat, all above it moves as one.
+#[gpui::test]
+fn a_chat_moves_as_one_while_its_reply_grows(cx: &mut TestAppContext) {
+    for (zoom, scale) in ZOOMS_AND_SCALES {
+        let (wb, cx) = open_mixed(cx, 6, zoom, scale);
+        let mut reply = node(14, Some(13), Role::Assistant);
+        reply.status = clerse_protocol::NodeStatus::Streaming;
+        for node in [node(13, Some(12), Role::User), reply] {
+            incoming(
+                &wb,
+                cx,
+                Incoming::msg(ServerMsg::event(Event::NodeCreated { node })),
+            );
+        }
+        advance_chats(cx, 1.);
+        let text = mixed_reply(3).repeat(3);
+        let mut compared = 0;
+        for (i, piece) in text.as_bytes().chunks(41).enumerate() {
+            let was = marks(&wb, cx);
+            let text = String::from_utf8(piece.to_vec()).unwrap();
+            let delta = Event::AssistantDelta {
+                node_id: 14,
+                text,
+                offset: None,
+            };
+            incoming(&wb, cx, Incoming::msg(ServerMsg::event(delta)));
+            advance_chats(cx, 0.1);
+            let now = marks(&wb, cx);
+            // The block that grows is not one of those above.
+            let was = Marks {
+                view: was.view.start..was.view.end - 0.5 * (was.view.end - was.view.start),
+                ..was
+            };
+            compared += moved_as_one(&was, &now, now.offset - was.offset)
+                .unwrap_or_else(|e| panic!("zoom {zoom}, scale {scale}, piece {i}: {e}"));
+        }
+        assert!(compared > 100, "{compared} boxes compared");
+    }
+}

@@ -48,6 +48,8 @@ pub(crate) struct Scene {
     pub(crate) drawn: Primitives,
     /// What the visible part of everything in the scene covers.
     reach: Option<Bounds<ScaledPixels>>,
+    /// The same with the blur of the shadows, which their bounds leave out.
+    blurred_reach: Option<Bounds<ScaledPixels>>,
     /// Set by `finish_layer`.
     runs: Runs,
     buffers: MergeBuffers,
@@ -113,6 +115,7 @@ impl Scene {
         self.buffers.recycle(&mut self.drawn.paths);
         self.drawn.clear();
         self.reach = None;
+        self.blurred_reach = None;
         self.runs.clear();
     }
 
@@ -194,7 +197,7 @@ impl Scene {
 
     /// Keeps a place in the drawing order for what will be painted within `bounds` later.
     pub fn reserve(&mut self, bounds: Bounds<ScaledPixels>) -> DrawOrder {
-        self.reach = Some(self.reach.map_or(bounds, |reach| reach.union(&bounds)));
+        self.add_reach(bounds, bounds);
         (self.layer_stack.last().copied())
             .unwrap_or_else(|| self.primitive_bounds.insert(bounds))
     }
@@ -229,10 +232,11 @@ impl Scene {
             return;
         }
 
-        self.reach = Some(
-            self.reach
-                .map_or(clipped_bounds, |reach| reach.union(&clipped_bounds)),
-        );
+        let blurred = match &primitive {
+            Primitive::Shadow(shadow) => shadow.drawn_area(),
+            _ => clipped_bounds,
+        };
+        self.add_reach(clipped_bounds, blurred);
         let order = self
             .layer_stack
             .last()
@@ -260,6 +264,14 @@ impl Scene {
                 painted.surfaces.push(PaintSurface { order, ..surface })
             }
         }
+    }
+
+    fn add_reach(&mut self, bounds: Bounds<ScaledPixels>, blurred: Bounds<ScaledPixels>) {
+        let with = |reach: Option<Bounds<ScaledPixels>>, more| {
+            Some(reach.map_or(more, |reach| reach.union(&more)))
+        };
+        self.reach = with(self.reach, bounds);
+        self.blurred_reach = with(self.blurred_reach, blurred);
     }
 
     /// Puts everything painted and every layer into `drawn`, in drawing order.
@@ -627,6 +639,13 @@ pub(crate) struct Shadow {
     pub corner_radii: Corners<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: Hsla,
+}
+
+impl Shadow {
+    /// Where the shaders draw it (`vs_shadow`): its bounds and the blur around them.
+    fn drawn_area(&self) -> Bounds<ScaledPixels> {
+        (self.bounds.dilate(self.blur_radius * 3.)).intersect(&self.content_mask.bounds)
+    }
 }
 
 impl From<Shadow> for Primitive {

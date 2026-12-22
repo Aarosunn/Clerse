@@ -129,6 +129,11 @@ impl WindowInvalidator {
         self.inner.borrow_mut().dirty_views.remove(&view)
     }
 
+    /// Like [`Self::take_view`], but leaves it to be answered.
+    pub fn has_view(&self, view: EntityId) -> bool {
+        self.inner.borrow().dirty_views.contains(&view)
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.inner.borrow().dirty
     }
@@ -3290,10 +3295,28 @@ impl Window {
     /// its own starts it there to get the same sizes.
     ///
     /// This method should only be called as part of element drawing, after the layout.
-    pub fn layout_fraction(&self, layout_id: LayoutId) -> Point<Pixels> {
+    pub fn layout_fraction(&mut self, layout_id: LayoutId) -> Point<Pixels> {
+        let scale_factor = self.scale_factor();
+        let engine = self.layout_engine.as_mut().unwrap();
+        (engine.layout_fraction(layout_id, scale_factor)).map(|v| px(v / scale_factor))
+    }
+
+    /// The size of the given LayoutId before it was rounded to device pixels.
+    ///
+    /// This method should only be called as part of element drawing, after the layout.
+    pub fn exact_layout_size(&self, layout_id: LayoutId) -> Size<Pixels> {
         let scale_factor = self.scale_factor();
         let engine = self.layout_engine.as_ref().unwrap();
-        (engine.layout_fraction(layout_id)).map(|v| px(v / scale_factor))
+        (engine.exact_size(layout_id)).map(|v| px(v / scale_factor))
+    }
+
+    /// How much of a column the given LayoutId takes, with its margins, before it was rounded to
+    /// device pixels.
+    ///
+    /// This method should only be called as part of element drawing, after the layout.
+    pub(crate) fn exact_layout_room(&self, layout_id: LayoutId) -> Pixels {
+        let engine = self.layout_engine.as_ref().unwrap();
+        px(engine.exact_room(layout_id) / self.scale_factor())
     }
 
     /// This method should be called during `prepaint`. You can use

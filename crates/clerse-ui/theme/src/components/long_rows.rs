@@ -450,9 +450,7 @@ impl<S: RowSource> Element for LongRows<S> {
             cx.defer(move |cx| cx.notify(view));
         }
         // What the tree begins with is in the bounds already, rounded.
-        let scale = window.scale_factor();
-        let begun = begin.map(|at| px((f32::from(at) * scale).round() / scale));
-        let down = bounds.origin - begun - window.element_offset();
+        let down = bounds.origin - window.layout_bounds(rows_layout).origin;
         window.with_element_offset(down, |window| {
             for row in &mut rows {
                 row.prepaint(window, cx);

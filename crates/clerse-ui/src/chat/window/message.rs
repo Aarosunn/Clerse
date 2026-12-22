@@ -232,7 +232,7 @@ impl ThreadWindow {
                 blocks,
                 attachments: a,
                 after,
-                ..
+                streaming,
             } => {
                 let meta = self.reply_meta.get(i).copied().unwrap_or_default();
                 if meta.hidden {
@@ -258,6 +258,7 @@ impl ThreadWindow {
                     // The newest words fade in as they land (no caret: the page has none).
                     let mut md_el = ui::markdown_arc(blocks.as_arc(), size)
                         .fade(self.fade_of(i))
+                        .kept(column.unwrap_or(self.body_width()), *streaming)
                         .id(("md", i));
                     if let Some(m) = md {
                         md_el = md_el.span(m.span).on_block_height(m.seen);
@@ -506,7 +507,6 @@ impl ThreadWindow {
             .flex_none()
             .flex()
             .items_start()
-            // Padding, not margin: the list measures each row by its bounds.
             .when(
                 after_reply
                     && matches!(

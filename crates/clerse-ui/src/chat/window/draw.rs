@@ -147,6 +147,7 @@ impl ThreadWindow {
         let id = self.win.id;
         let k = zoom * self.win.scale;
         self.laid_out_zoom = k;
+        self.scale_factor = window.scale_factor();
         // While it moves, glyphs are scaled; the frame after draws the window anew.
         self.zoom_rests = window.glyph_zoom() == 1.;
         self.window_h = window.viewport_size().height.into();
