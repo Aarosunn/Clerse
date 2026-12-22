@@ -295,6 +295,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - **H2's long run** (f1f12714, ended 15:13): all checks passed, but with many chats the app fell up to 60 s behind and the daemon grew to 94 MB with 12 idle processes. H2 looks for the cause on today's main. Must be solved or explained before the release.
 - After 16:10 also: `CLERSE_REAL=1 python3 .runs/tmp/FIXA/real.py .runs/target-L4/debug` (2 processes, $0.03; without `touch=`: that would touch the owner's settings file), FIXB's recording.
 
+- 15:32: main `d0a23890` has FIXS, FIXU, FIXA, FIXB, FIXC's C2 and C5. Held: FIXC's C4 (`da3aaa74`, three memory pairs running; the gpui test script `5971306d` on top; then `gpui.sh` goes into `.runs/run3/gate` for merges that touch `crates/vendor/gpui`, called through cap-build); S2b (seams between a diff's rows, its builder fixes them). FIXB's recording for commands moved to the background: `.runs/tmp/FIXB/record-moved.py` (after 16:10), then the fix B1. FIXA's real run can use `target-L6`.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
