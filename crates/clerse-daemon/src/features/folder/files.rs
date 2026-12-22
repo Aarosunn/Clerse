@@ -300,7 +300,10 @@ fn read(path: &Path, settings: bool) -> Option<Got> {
     // Of a file that grew meanwhile neither the content nor the stamp would be that of the print.
     let whole = shown && size <= MAX_SHOWN;
     let words = match whole {
-        true => serde_json::from_slice(&content).map_or(vec![], |all| strings(&all)),
+        true => match serde_json::from_slice(&content) {
+            Ok(all) => strings(&all),
+            Err(_) => pieces(&String::from_utf8_lossy(&content)),
+        },
         false => vec![],
     };
     let content = match settings {
@@ -326,6 +329,40 @@ fn strings(v: &Value) -> Vec<String> {
         Value::Object(all) => all.values().flat_map(strings).collect(),
         _ => vec![],
     }
+}
+
+/// The texts of a file that is no JSON for us, while the CLI may read it. What stands between two
+/// quotes, and what stands outside them: one quote too many must hide nothing.
+fn pieces(raw: &str) -> Vec<String> {
+    // In UTF-16, as JSON writes a character that is not in its first plane.
+    let mut all: Vec<Vec<u16>> = vec![vec![]];
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        let mut add = |c: char| {
+            let last = all.last_mut().expect("starts with one");
+            last.extend_from_slice(c.encode_utf16(&mut [0; 2]));
+        };
+        match c {
+            '"' => all.push(vec![]),
+            '\\' => match chars.next() {
+                Some('u') => {
+                    let hex = chars.as_str().get(..4);
+                    match hex.and_then(|hex| u16::from_str_radix(hex, 16).ok()) {
+                        Some(unit) => {
+                            chars.nth(3);
+                            all.last_mut().expect("starts with one").push(unit);
+                        }
+                        None => add('u'),
+                    }
+                }
+                Some('n' | 'r' | 't' | 'b' | 'f') => add(' '),
+                Some(c) => add(c),
+                None => {}
+            },
+            c => add(c),
+        }
+    }
+    all.iter().map(|p| String::from_utf16_lossy(p)).collect()
 }
 
 /// The files that `text`, a command line or a part of one, names: by a path that is there, seen

@@ -1237,11 +1237,12 @@ pub struct FolderItem {
     pub kind: FolderItemKind,
     /// The file it is in, as in [`FolderSettings::files`].
     pub file: String,
-    /// Hook: its event and matcher. Server, variable, other setting: its name. Allow rule: empty.
+    /// Hook: its event and matcher. Server, variable, other setting: its name. Allow rule, whole
+    /// file: empty.
     pub name: String,
-    /// Hook: its command. Server: its command or address, then its other settings, a line each.
-    /// Allow rule: the rule. Other setting: its value as JSON. Variable: empty, a value is never
-    /// sent.
+    /// Hook: its command with its arguments, then its other settings, a line each (one that is no
+    /// command: as JSON). Server: its command or address, then its other settings. Allow rule: the
+    /// rule. Other setting: its value as JSON. Variable: empty, a value is not sent.
     pub text: String,
 }
 
@@ -1252,6 +1253,8 @@ pub enum FolderItemKind {
     Server,
     Allow,
     Env,
+    /// A file that the daemon cannot read as JSON, as it stands: the CLI may read it all the same.
+    Whole,
     /// Any other setting, also one this build does not know.
     #[serde(other)]
     Other,

@@ -11,7 +11,10 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
     use FolderItemKind::*;
     let of = |kind: FolderItemKind| f.found.iter().filter(move |i| i.kind == kind);
     let part = |what: &str, i: &FolderItem| FolderPart {
-        label: plain_line(&format!("{what} {} \u{b7} {}", i.name, i.file)).into(),
+        label: match i.name.as_str() {
+            "" => plain_line(&format!("{what} \u{b7} {}", i.file)).into(),
+            name => plain_line(&format!("{what} {name} \u{b7} {}", i.file)).into(),
+        },
         text: Some(plain_text(&i.text).into()),
     };
     // First: why it asks again.
@@ -43,9 +46,10 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
     }
     parts.extend(of(Other).map(|i| part("Setting", i)));
     parts.extend(f.problems.iter().map(|p| FolderPart {
-        label: plain_line(&format!("Not shown: {p}")).into(),
+        label: plain_line(&format!("Not read: {p}")).into(),
         text: None,
     }));
+    parts.extend(of(Whole).map(|i| part("The whole file", i)));
     if !f.named.is_empty() {
         let names: Vec<_> = f.named.iter().map(|n| plain_line(n)).collect();
         parts.push(FolderPart {
@@ -61,12 +65,19 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
     }
     FolderCard {
         parts,
-        question: question(of(Hook).count(), of(Server).count(), of(Allow).count()).into(),
+        question: question(
+            of(Hook).count(),
+            of(Server).count(),
+            of(Allow).count(),
+            !f.problems.is_empty(),
+        )
+        .into(),
     }
 }
 
 /// The line beside the answers, with what counts most: a long card's top may be scrolled away.
-fn question(hooks: usize, servers: usize, rules: usize) -> String {
+/// `unread`: not all of it could be read, so the counts may leave something out.
+fn question(hooks: usize, servers: usize, rules: usize, unread: bool) -> String {
     let some = |n: usize, one: &str| match n {
         0 => None,
         1 => Some(format!("1 {one}")),
@@ -82,9 +93,13 @@ fn question(hooks: usize, servers: usize, rules: usize) -> String {
         0 => "",
         _ => " Hooks and servers run by themselves, without a card.",
     };
+    let unread = match unread {
+        true => " Not all could be read here: what Claude reads there can run commands too.",
+        false => "",
+    };
     match all.is_empty() {
-        true => "Use them?".into(),
-        false => format!("Use them? {}.{runs}", all.join(", ")),
+        true => format!("Use them?{unread}"),
+        false => format!("Use them? {}.{runs}{unread}", all.join(", ")),
     }
 }
 
@@ -146,13 +161,29 @@ mod tests {
                     "Setting apiKeyHelper · .claude/settings.json",
                     Some("\"./k\"")
                 ),
-                ("Not shown: .mcp.json is larger than 256 KB", None),
+                ("Not read: .mcp.json is larger than 256 KB", None),
             ]
         );
         assert_eq!(
             c.question.as_ref(),
-            "Use them? 2 hooks, 2 allow rules. Hooks and servers run by themselves, without a card."
+            "Use them? 2 hooks, 2 allow rules. Hooks and servers run by themselves, without a card. \
+             Not all could be read here: what Claude reads there can run commands too."
         );
+    }
+
+    #[test]
+    fn a_file_that_could_not_be_read_stands_there_whole_with_a_warning() {
+        let whole = item(FolderItemKind::Whole, "", "{\"hooks\": 1e999");
+        let c = card(vec![whole], &[".claude/settings.json is not valid JSON"]);
+        assert_eq!(
+            c.parts[1].label.as_ref(),
+            "The whole file \u{b7} .claude/settings.json"
+        );
+        assert_eq!(
+            c.parts[1].text.as_ref().unwrap().as_ref(),
+            "{\"hooks\": 1e999"
+        );
+        assert!(c.question.contains("can run commands too"));
     }
 
     #[test]

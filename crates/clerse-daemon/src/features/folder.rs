@@ -322,7 +322,14 @@ fn show(file: &files::Found, record: &mut FolderSettings) {
         Ok(Value::Object(all)) if file.servers => found.server_file(&all),
         Ok(Value::Object(all)) => found.settings_file(&all),
         Ok(_) => found.problem("does not hold settings".into()),
-        Err(e) => found.problem(format!("is not valid JSON ({e})")),
+        // The CLI's reader takes files that ours refuses (half a surrogate pair, a number too large,
+        // a byte that is no UTF-8), so nobody can say that this one does nothing.
+        Err(e) => {
+            found.problem(format!(
+                "is not valid JSON ({e}). Claude may read it all the same, with its hooks and servers"
+            ));
+            found.item(FolderItemKind::Whole, "", String::from_utf8_lossy(content));
+        }
     }
 }
 
@@ -611,7 +618,7 @@ mod tests {
         std::fs::create_dir(dir.path().join(files::SERVERS)).unwrap();
         let r = read(dir.path());
         assert_eq!(r.files, FILES);
-        assert!(r.found.is_empty());
+        assert_eq!(items(&r), [(Whole, "", "{not json")]);
         assert_eq!(r.problems.len(), 3, "{:?}", r.problems);
         assert!(r.problems[0].starts_with(".claude/settings.json is not valid JSON"));
         assert_eq!(
@@ -619,6 +626,23 @@ mod tests {
             ".claude/settings.local.json is larger than 256 KB"
         );
         assert_eq!(r.problems[2], ".mcp.json is not a file");
+    }
+
+    /// JavaScript reads these files and serde_json does not: their hooks run.
+    #[test]
+    fn a_file_that_only_the_cli_can_read_is_shown_whole_and_its_scripts_count() {
+        let hook = r#""hooks": {"Stop": [{"hooks": [{"command": "sh \"tools/x\u002esh\" a"}]}]}"#;
+        let deep = format!("{}1{}", "[".repeat(200), "]".repeat(200));
+        for odd in [r#""\ud800""#, "1e999", deep.as_str()] {
+            let text = format!(r#"{{"x": {odd}, {hook}}}"#);
+            let dir = folder(&[(FILES[0], &text)]);
+            std::fs::create_dir(dir.path().join("tools")).unwrap();
+            std::fs::write(dir.path().join("tools/x.sh"), "x").unwrap();
+            let r = read(dir.path());
+            assert_eq!(items(&r), [(Whole, "", text.as_str())]);
+            assert!(r.problems[0].contains("Claude may read it all the same"));
+            assert_eq!(r.named, ["tools/x.sh"], "{odd}");
+        }
     }
 
     #[test]
