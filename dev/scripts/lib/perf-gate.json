@@ -3,11 +3,11 @@
     "draws": 120,
     "views": 1,
     "reused_views": 359,
-    "layouts": 13766,
+    "layouts": 13763,
     "shapes": 0,
     "glyphs": 0,
-    "primitives": 13923,
-    "allocs": 252955
+    "primitives": 13922,
+    "allocs": 250302
   },
   "idle": {
     "draws": 0,
@@ -23,31 +23,31 @@
     "draws": 120,
     "views": 120,
     "reused_views": 0,
-    "layouts": 41602,
+    "layouts": 40876,
     "shapes": 130,
     "glyphs": 0,
     "primitives": 6668,
-    "allocs": 776622
+    "allocs": 775355
   },
   "stream": {
     "draws": 120,
     "views": 120,
     "reused_views": 0,
-    "layouts": 34853,
+    "layouts": 34828,
     "shapes": 27,
     "glyphs": 8,
     "primitives": 5847,
-    "allocs": 579507
+    "allocs": 577648
   },
   "tiles-20": {
     "draws": 120,
     "views": 2,
     "reused_views": 828,
-    "layouts": 20706,
+    "layouts": 20690,
     "shapes": 41,
     "glyphs": 0,
-    "primitives": 18731,
-    "allocs": 257844
+    "primitives": 18681,
+    "allocs": 257588
   },
   "working": {
     "draws": 120,
