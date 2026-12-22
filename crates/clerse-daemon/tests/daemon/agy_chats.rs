@@ -928,10 +928,49 @@ async fn what_it_cannot_do_is_refused_before_anything_is_stored() {
     assert!(message.contains("no images"), "{message}");
     assert_eq!(chat.c.nodes(chat.project).await.len(), before);
 
-    // It is not asked for limits, so nothing says that it failed to tell them.
+    // No session of its login was opened, so it is not asked for limits, and nothing says it failed.
     let account = json!({ "account_id": chat.account });
     let limits = chat.c.call("usage.refresh", account).await;
     assert_eq!(limits, json!([]));
+    assert!(!chat.log().contains("argv usage"));
+}
+
+/// `usage.json`: what the real `agy usage --json` said. A failed question keeps the last numbers.
+#[tokio::test]
+async fn limits_come_from_agy_once_its_login_has_opened_a_session() {
+    let answer = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../dev/fixtures/agy/usage.json"
+    );
+    let script = [start(), turn(ONE, 3, "Hello")].concat();
+    let mut chat = chat_with(&script, &format!("FAKE_ACP_USAGE='{answer}'")).await;
+    let id = chat.start().await;
+    chat.reply(id).await;
+    chat.c.call("usage.refresh", json!({})).await;
+    let usage = timeout(Duration::from_secs(10), async {
+        loop {
+            let all = chat.c.call("usage.limits", json!({})).await;
+            let of_agy = |u: &&Value| u["account_id"] == chat.account;
+            if let Some(usage) = all.as_array().unwrap().iter().find(of_agy) {
+                return usage.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    let usage = usage.await.expect("the limits of agy");
+    let week = &usage["windows"][0];
+    assert_eq!(
+        (&week["id"], &week["label"]),
+        (&json!("gemini-weekly"), &json!("This week"))
+    );
+    assert_eq!(week["group"], "Gemini Models");
+    assert_eq!(
+        week["resets_at"], 1_798_267_908_000_i64,
+        "2026-12-26T06:51:48Z"
+    );
+    assert!((week["used"].as_f64().unwrap() - 0.994).abs() < 0.001);
+    assert_eq!(usage["windows"].as_array().unwrap().len(), 4);
+    assert_eq!(chat.log().matches("argv usage --json").count(), 1);
 }
 
 #[tokio::test]

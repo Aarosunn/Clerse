@@ -4,6 +4,7 @@ use crate::drivers::claude;
 use crate::drivers::rpc::command::{EnvRules, Tested, agent, serve, version_in};
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::process::Stdio;
 use tokio::process::Command;
 
 /// agy must use the login of its own config folder. `GEMINI_*` and `GOOGLE_*` are keys, projects
@@ -88,13 +89,27 @@ impl Launch {
     }
 
     pub(super) fn server(&self) -> Command {
+        let mut cmd = self.command(&["acp"]);
+        serve(&mut cmd);
+        cmd
+    }
+
+    /// Says the limits of the login, and ends.
+    pub(super) fn usage(&self) -> Command {
+        let mut cmd = self.command(&["usage", "--json"]);
+        cmd.stderr(Stdio::null());
+        #[cfg(unix)]
+        cmd.process_group(0); // for `KillTree`
+        cmd
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
         let mut cmd = agent(self.bin.as_os_str(), &ENV);
-        cmd.current_dir(&self.folder).arg("acp");
+        cmd.current_dir(&self.folder).args(args);
         if let Some(home) = &self.home {
             cmd.arg("--gemini-dir").arg(home);
         }
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
-        serve(&mut cmd);
         cmd
     }
 }
@@ -169,15 +184,20 @@ mod tests {
     #[test]
     fn the_arguments_are_these_and_no_others() {
         let mut launch = Launch::new("agy", "/tmp");
-        let args = |launch: &Launch| {
-            let cmd = launch.server();
+        let args = |cmd: Command| {
             let args = cmd.as_std().get_args();
             args.map(|a| a.to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(args(&launch), ["acp"]);
+        assert_eq!(args(launch.server()), ["acp"]);
+        assert_eq!(args(launch.usage()), ["usage", "--json"]);
         launch.home = Some("/tmp/second".into());
-        assert_eq!(args(&launch), ["acp", "--gemini-dir", "/tmp/second"]);
+        let second = ["--gemini-dir", "/tmp/second"];
+        assert_eq!(args(launch.server()), [&["acp"], &second[..]].concat());
+        assert_eq!(
+            args(launch.usage()),
+            [&["usage", "--json"], &second[..]].concat()
+        );
     }
 
     #[test]

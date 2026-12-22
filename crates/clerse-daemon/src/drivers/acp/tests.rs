@@ -2,6 +2,7 @@
 //! and on broken input. The process side is in `process_tests.rs`.
 
 use super::connection::{AskNumber, Message, Said};
+use super::limits::windows;
 use super::translate::{
     Ask, AskKind, Event, FailureKind, ToolEnd, ToolKind, ToolOutcome, ToolStart, Translator,
     TurnEnd,
@@ -22,6 +23,46 @@ fn recorded() -> Vec<Value> {
         .filter(|l| l["dir"] == "recv")
         .map(|mut l| l["msg"].take())
         .collect()
+}
+
+#[test]
+fn limits_as_agy_says_them() {
+    let recorded = include_str!("../../../../../dev/fixtures/agy/usage.json");
+    let all = windows(&serde_json::from_str(recorded).unwrap()).unwrap();
+    let said: Vec<_> = (all.iter())
+        .map(|w| {
+            (
+                &w.id[..],
+                &w.label[..],
+                w.group.as_deref().unwrap(),
+                w.resets_at.is_some(),
+            )
+        })
+        .collect();
+    let (gemini, others) = ("Gemini Models", "Claude and GPT models");
+    assert_eq!(
+        said,
+        [
+            ("gemini-weekly", "This week", gemini, true),
+            ("gemini-5h", "Current session", gemini, true),
+            ("3p-weekly", "This week", others, true),
+            ("3p-5h", "Current session", others, false),
+        ]
+    );
+    assert_eq!(all[1].used, 0.0);
+    // Unknown is left out, not 0 %, and another shape is no answer.
+    let bucket = json!({ "id": "x", "window": "monthly", "name": "Monthly", "reset_time": "soon" });
+    let mut known = bucket.clone();
+    known["remaining_fraction"] = json!(0.25);
+    let groups = json!([{ "buckets": [bucket, known] }]);
+    let all = windows(&json!({ "command": { "data": { "groups": groups } } })).unwrap();
+    assert_eq!(all.len(), 1);
+    let w = &all[0];
+    assert_eq!(
+        (&w.label[..], &w.group, w.used, w.resets_at),
+        ("Monthly", &None, 0.75, None)
+    );
+    assert_eq!(windows(&json!({ "response": "no" })), None);
 }
 
 fn parse(message: &Value) -> Incoming {

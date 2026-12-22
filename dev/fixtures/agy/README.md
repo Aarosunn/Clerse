@@ -14,6 +14,8 @@ replays them; the driver's tests read them directly.
 - `quota.jsonl` (same day, the same session resumed in a new process): `session/resume`, the same
   settings, and a prompt that finds the quota used up. agy says so in an ordinary message and ends with
   `end_turn`, but without `usage`: that is all that tells it from an answer.
+- `usage.json` (agy 1.6.0, 2026-12-22): what `agy usage --json` wrote, as it was. The fake says it with
+  `FAKE_ACP_USAGE`.
 
 Taken out by the scripts that copied them: the recorder's notes, the account's plan (`_meta` of the
 `session/new` and `session/resume` replies), and the project's path (now `/tmp/clerse-fixture/proj`, also
