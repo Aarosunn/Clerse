@@ -459,7 +459,7 @@ async fn daemon_startup_sweep_deletes_expired_replaced_transcript() {
     let tfile = tdir.join(format!("{sid}.jsonl"));
     std::fs::write(&tfile, "{}\n").unwrap();
 
-    // First daemon boot runs migrations (0021) cleanly.
+    // First daemon boot makes the database.
     let cfg = || Config {
         socket: dir.path().join("run/clerse.sock"),
         db_path: dir.path().join("data/clerse.db"),

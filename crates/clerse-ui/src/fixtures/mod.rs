@@ -498,6 +498,7 @@ fn canvas_cleared() -> Scene {
                 detached_from_clear: true,
                 ..Default::default()
             },
+            account_id: 1,
             claude_session_id: None,
             x: 0.,
             y: 0.,
@@ -513,6 +514,7 @@ fn canvas_cleared() -> Scene {
                 text: "Bash 30 s, Edit and Write 120 s, the rest the default.".into(),
                 ..Default::default()
             },
+            account_id: 1,
             claude_session_id: None,
             x: 0.,
             y: 0.,
@@ -1247,6 +1249,7 @@ fn canvas_branches() -> Scene {
             text: text.into(),
             ..Default::default()
         },
+        account_id: 1,
         claude_session_id: None,
         x: 0.,
         y: 0.,

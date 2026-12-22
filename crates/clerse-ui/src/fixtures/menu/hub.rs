@@ -73,7 +73,7 @@
 use crate::hub::live::{self, Action, Click, Live, MenuState};
 use crate::hub::model::MenuScene;
 use clerse_protocol::{
-    AllowRule, Call, ClaudeUsage, Collection, CollectionId, CostCanvas, CostChat, CostDay,
+    AccountUsage, AllowRule, Call, Collection, CollectionId, CostCanvas, CostChat, CostDay,
     CostModel, CostReport, CostTokens, INBOX, ItemState, Node, NodeContent, NodeStatus,
     PermissionRequest, Project, Role, UsageWindow,
 };
@@ -342,6 +342,7 @@ fn canvas(l: &mut Live, name: &str, chats: u32, at: i64, c: CollectionId, state:
                 text: format!("chat {k} in {name}"),
                 ..Default::default()
             },
+            account_id: 1,
             claude_session_id: None,
             x: 0.,
             y: 0.,
@@ -391,6 +392,7 @@ fn list_data() -> Live {
     // clerse waits on the preview's six requests, the nearest due in 30 s.
     l.pending = (0..6)
         .map(|i| PermissionRequest {
+            driver: clerse_protocol::Driver::Claude,
             request_id: format!("r{i}"),
             project_id: 1,
             node_id: 1,
@@ -494,6 +496,7 @@ fn data() -> Live {
                         text: format!("chat {k} in {name}"),
                         ..Default::default()
                     },
+                    account_id: 1,
                     claude_session_id: None,
                     x: 0.,
                     y: 0.,
@@ -520,6 +523,7 @@ fn data() -> Live {
     // Six requests waiting, on the first canvases.
     l.pending = (1..=6)
         .map(|i| PermissionRequest {
+            driver: clerse_protocol::Driver::Claude,
             request_id: format!("r{i}"),
             project_id: i,
             node_id: i,
@@ -542,6 +546,7 @@ fn data() -> Live {
             .map_or(0, |p| p.id)
     };
     let rule = |id, project: &str, tool: &str, ago| AllowRule {
+        driver: clerse_protocol::Driver::Claude,
         id,
         project_id: id_of(project),
         tool: tool.into(),
@@ -553,25 +558,25 @@ fn data() -> Live {
         rule(1, "dotfiles", "WebFetch", 48 * HOUR),
     ];
     // Claude Code plan usage (menu.js USAGE[0], two CLI windows: five_hour 34%, seven_day 21%).
-    let mut windows = std::collections::BTreeMap::new();
-    windows.insert(
-        "five_hour".into(),
+    let windows = vec![
         UsageWindow {
-            utilization: 0.34,
-            resets_at: NOW + 3 * HOUR + 12 * MIN,
-            status: "allowed".into(),
+            id: "five_hour".into(),
+            label: "Current session".into(),
+            group: None,
+            used: 0.34,
+            resets_at: Some(NOW + 3 * HOUR + 12 * MIN),
         },
-    );
-    windows.insert(
-        "seven_day".into(),
         UsageWindow {
-            utilization: 0.21,
+            id: "seven_day".into(),
+            label: "This week".into(),
+            group: None,
+            used: 0.21,
             // 2025-12-08 09:00:00 UTC (Mon 9:00).
-            resets_at: 1_765_184_400_000,
-            status: "allowed".into(),
+            resets_at: Some(1_765_184_400_000),
         },
-    );
-    l.claude_usage = Some(ClaudeUsage {
+    ];
+    l.claude_usage = Some(AccountUsage {
+        account_id: 1,
         windows,
         received_at: NOW - 2 * MIN,
     });
@@ -817,12 +822,14 @@ fn waiting_data() -> Live {
                 title: Some(chat.into()),
                 ..Default::default()
             },
+            account_id: 1,
             claude_session_id: None,
             x: 0.,
             y: 0.,
             created_at: NOW - 40 * 24 * HOUR,
         });
         l.pending.push(PermissionRequest {
+            driver: clerse_protocol::Driver::Claude,
             request_id: format!("w{i}"),
             project_id,
             node_id,

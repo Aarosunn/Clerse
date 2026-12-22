@@ -26,6 +26,7 @@ fn node(id: NodeId, parent: Option<NodeId>, role: Role, text: &str) -> Node {
             text: text.into(),
             ..Default::default()
         },
+        account_id: 1,
         claude_session_id: None,
         x: 0.,
         y: 0.,
@@ -636,6 +637,7 @@ fn a_running_read_names_its_file() {
 
 fn request(id: &str, project: i64, node: NodeId, tool: &str, input: Value) -> PermissionRequest {
     PermissionRequest {
+        driver: clerse_protocol::Driver::Claude,
         request_id: id.into(),
         project_id: project,
         node_id: node,

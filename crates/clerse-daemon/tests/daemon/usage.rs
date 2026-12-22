@@ -4,7 +4,7 @@ use crate::harness::{
     Client, Env, assistant_text_line, init_line, last_stdin, spawns, two_turns, wire_code,
 };
 use clerse_protocol::{ErrorCode, Event, Node, Role};
-use serde_json::{Value, json};
+use serde_json::json;
 
 async fn resend_id(c: &mut Client, user: i64) -> i64 {
     let started = c.call("turn.resend", json!({"node_id": user})).await;
@@ -160,16 +160,15 @@ async fn the_first_turn_on_a_btw_branch_costs_its_own_total() {
     );
 }
 
-/// H7c: replaying a recorded fixture with `rate_limit_event` merges every `unifiedWindows` entry,
-/// stamps `received_at`, broadcasts `usage_updated` to every connection (subscribed or not), and
-/// keeps the report under `settings.get global/usage.claude` across a daemon restart.
+/// Replaying a recorded fixture with `rate_limit_event` merges every window into the record of the
+/// turn's account, stamps `received_at`, tells every connection (subscribed or not) and keeps the
+/// record across a daemon restart.
 #[tokio::test]
-async fn rate_limit_event_updates_stored_usage_and_notifies_every_client() {
+async fn rate_limit_event_updates_the_accounts_limits_and_notifies_every_client() {
     let mut env = Env::new("model_fable_turn").await;
     let mut c = env.client().await;
     let mut watcher = env.client().await;
-    let get = json!({"scope": "global", "key": clerse_protocol::USAGE_CLAUDE_KEY});
-    assert_eq!(c.call("settings.get", get.clone()).await, Value::Null);
+    assert_eq!(c.call("usage.limits", json!({})).await, json!([]));
 
     let (_, root) = c.setup(&env.proj()).await;
     c.call("turn.send", json!({"node_id": root, "prompt": "hi"}))
@@ -182,33 +181,26 @@ async fn rate_limit_event_updates_stored_usage_and_notifies_every_client() {
     };
     c.wait_event(|e| matches!(e, Event::Result { .. })).await;
     assert!(usage.received_at > 0);
+    assert_eq!(usage.account_id, 1);
+    let ids: Vec<_> = usage.windows.iter().map(|w| w.id.as_str()).collect();
     assert_eq!(
-        usage.windows["five_hour"],
-        clerse_protocol::UsageWindow {
-            utilization: 0.5,
-            resets_at: 1_800_000_000_000,
-            status: "allowed".into(),
-        }
+        ids,
+        ["five_hour", "seven_day", "seven_day_overage_included"]
+    );
+    let five = usage.window("five_hour").unwrap();
+    assert_eq!(
+        (five.label.as_str(), five.used, five.resets_at),
+        ("Current session", 0.5, Some(1_800_000_000_000))
     );
     assert_eq!(
-        usage.windows["seven_day"],
-        clerse_protocol::UsageWindow {
-            utilization: 0.5,
-            resets_at: 1_800_604_800_000,
-            status: "allowed".into(),
-        }
+        c.call("usage.limits", json!({})).await,
+        json!([usage.clone()])
     );
-    assert!(usage.windows.contains_key("seven_day_overage_included"));
-    let stored: clerse_protocol::ClaudeUsage =
-        serde_json::from_value(c.call("settings.get", get.clone()).await).unwrap();
-    assert_eq!(stored, usage);
     drop((c, watcher));
 
     env.restart().await;
     let mut c = env.client().await;
-    let after: clerse_protocol::ClaudeUsage =
-        serde_json::from_value(c.call("settings.get", get).await).unwrap();
-    assert_eq!(after, usage);
+    assert_eq!(c.call("usage.limits", json!({})).await, json!([usage]));
 }
 
 /// H7d: replaying a real fixture persists per-turn `content.usage` on the assistant node, and

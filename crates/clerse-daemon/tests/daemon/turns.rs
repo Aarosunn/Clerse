@@ -413,7 +413,7 @@ async fn model_and_effort_ride_the_turn_and_are_kept_on_the_user_node() {
     let check = |nodes: &[Node]| {
         let u = nodes.iter().find(|n| n.id == u2).unwrap();
         assert_eq!(u.content.model.as_deref(), Some("opus"));
-        assert_eq!(u.content.effort, Some(clerse_protocol::Effort::High));
+        assert_eq!(u.content.effort.as_deref(), Some("high"));
         let a = nodes.iter().find(|n| n.id == a2).unwrap();
         assert_ne!(
             a.content.model.as_deref(),

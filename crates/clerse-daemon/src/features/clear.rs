@@ -1,7 +1,7 @@
 //! `/clear` transcript retention sweep and deletion safety (C21d, ADR 0015).
 //!
 //! When a chat or branch window is cleared, its replaced CLI session(s) are recorded in the
-//! `replaced_sessions` table (migration 0021) and kept on disk for a **7-day retention window**
+//! `replaced_sessions` table and kept on disk for a **7-day retention window**
 //! so branches or side questions from pre-clear nodes can still `--resume` the old session.
 //!
 //! At daemon startup and hourly thereafter, [`sweep_replaced_sessions`] unlinks transcripts whose
@@ -25,8 +25,10 @@ use crate::App;
 use crate::data::store::{ReplacedSession, Store, now_ms};
 use crate::drivers::claude::{internal, not_found, not_hidden};
 use crate::features::mode;
-use clerse_protocol::{ChatCleared, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError};
-use std::collections::HashSet;
+use clerse_protocol::{
+    AccountId, ChatCleared, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError,
+};
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -313,8 +315,9 @@ pub(crate) struct SweepReport {
     pub refused: usize,
 }
 
-/// Run one retention sweep over `replaced_sessions` using `root` as the transcripts root and
-/// `now` (unix ms UTC) as the current time. Removes rows whose transcript was deleted or was
+/// Run one retention sweep over `replaced_sessions` at `now` (unix ms UTC). `root` is the
+/// transcripts root of the CLI's default folder; an account with its own folder has its transcripts
+/// in that folder's `projects`. Removes rows whose transcript was deleted or was
 /// already gone; keeps everything else.
 pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> SweepReport {
     let mut report = SweepReport::default();
@@ -328,6 +331,15 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
     if rows.is_empty() {
         return report;
     }
+    let folders: HashMap<AccountId, PathBuf> = match store.accounts() {
+        Ok(all) => (all.into_iter())
+            .filter_map(|a| Some((a.id, Path::new(&a.config_dir?).join("projects"))))
+            .collect(),
+        Err(e) => {
+            eprintln!("clerse-daemon: transcript sweep could not read the accounts: {e}");
+            return report;
+        }
+    };
     let current = match store.current_window_sessions() {
         Ok(c) => c,
         Err(e) => {
@@ -349,6 +361,7 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
             continue;
         }
         let key = cwd_key(&row.cwd);
+        let root = folders.get(&row.account_id).map_or(root, PathBuf::as_path);
         match delete_transcript_in(root, &key, &row.session_id) {
             DeleteOutcome::Deleted => {
                 if let Err(e) = store.remove_replaced_session(row.id) {
@@ -456,9 +469,9 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
     let mut replaced_sids = Vec::new();
     for n in &epoch_nodes {
         if let Some(sid) = n.claude_session_id.as_ref()
-            && seen.insert(sid.clone())
+            && seen.insert((n.account_id, sid.clone()))
         {
-            replaced_sids.push(sid.clone());
+            replaced_sids.push((n.account_id, sid.clone()));
         }
     }
     app.store
@@ -713,7 +726,7 @@ mod tests {
         let file = write_transcript(&root, cwd, UUID_A);
         let replaced_at = 1_000_000;
         store
-            .record_replaced_session(UUID_A, cwd, replaced_at)
+            .record_replaced_session(1, UUID_A, cwd, replaced_at)
             .unwrap();
 
         let report = sweep_replaced_sessions(&store, &root, replaced_at + RETENTION_MS);
@@ -858,7 +871,7 @@ mod tests {
         let file = write_transcript(&root, cwd, UUID_A);
         let replaced_at = 10_000_000;
         store
-            .record_replaced_session(UUID_A, cwd, replaced_at)
+            .record_replaced_session(1, UUID_A, cwd, replaced_at)
             .unwrap();
 
         // 1 millisecond before 7 days elapse -> must be kept.
@@ -902,7 +915,7 @@ mod tests {
         let file_a = write_transcript(&root, cwd, UUID_A);
         let replaced_at = 1_000;
         store
-            .record_replaced_session(UUID_A, cwd, replaced_at)
+            .record_replaced_session(1, UUID_A, cwd, replaced_at)
             .unwrap();
 
         // Even past 7 days, UUID_A is still the current session of R -> must NOT be deleted.
@@ -917,7 +930,7 @@ mod tests {
         // Now clear R, AND create an unsent draft branch from A1 -> UUID_A is STILL protected by
         // the draft branch; meanwhile another replaced session UUID_B (not current anywhere) IS deleted.
         store
-            .clear_window(r.id, 1, cwd, &[UUID_A.into()], replaced_at)
+            .clear_window(r.id, 1, cwd, &[(1, UUID_A.into())], replaced_at)
             .unwrap();
         let draft = store
             .insert_node(
@@ -937,7 +950,7 @@ mod tests {
             .unwrap();
         let file_b = write_transcript(&root, cwd, UUID_B);
         store
-            .record_replaced_session(UUID_B, cwd, replaced_at)
+            .record_replaced_session(1, UUID_B, cwd, replaced_at)
             .unwrap();
 
         let report2 = sweep_replaced_sessions(&store, &root, replaced_at + RETENTION_MS + 1000);
@@ -954,6 +967,32 @@ mod tests {
     }
 
     #[test]
+    fn sweep_looks_in_the_folder_of_the_account_that_made_the_session() {
+        let guard = TranscriptsEnvGuard::new();
+        let store = test_store(guard.temp_path());
+        let own = guard.temp_path().join("second");
+        let second = store
+            .add_account(&crate::data::store::AccountRow {
+                id: 0,
+                driver: clerse_protocol::Driver::Claude,
+                name: "Second".into(),
+                bin: None,
+                config_dir: Some(own.to_string_lossy().into_owned()),
+            })
+            .unwrap();
+        let cwd = "/tmp/proj";
+        let first_file = write_transcript(&guard.root(), cwd, UUID_A);
+        let second_file = write_transcript(&own.join("projects"), cwd, UUID_A);
+        store
+            .record_replaced_session(second, UUID_A, cwd, 1_000)
+            .unwrap();
+        let report = sweep_replaced_sessions(&store, &guard.root(), 1_000 + RETENTION_MS);
+        assert_eq!(report.deleted, 1);
+        assert!(!second_file.exists(), "the second account's transcript");
+        assert!(first_file.exists(), "not the first account's");
+    }
+
+    #[test]
     fn sweep_removes_row_without_error_when_file_already_gone() {
         let guard = TranscriptsEnvGuard::new();
         let root = guard.root();
@@ -963,11 +1002,11 @@ mod tests {
         // Case 1: project dir exists, file missing.
         std::fs::create_dir_all(root.join(cwd_key(cwd))).unwrap();
         store
-            .record_replaced_session(UUID_A, cwd, replaced_at)
+            .record_replaced_session(1, UUID_A, cwd, replaced_at)
             .unwrap();
         // Case 2: project dir itself missing.
         store
-            .record_replaced_session(UUID_B, "/tmp/never-created", replaced_at)
+            .record_replaced_session(1, UUID_B, "/tmp/never-created", replaced_at)
             .unwrap();
 
         let report = sweep_replaced_sessions(&store, &root, replaced_at + RETENTION_MS);
@@ -1015,6 +1054,7 @@ mod tests {
                 session_epoch: epoch,
                 ..Default::default()
             },
+            account_id: 1,
             claude_session_id: None,
             x: 0.0,
             y: 0.0,

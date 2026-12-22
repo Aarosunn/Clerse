@@ -1172,6 +1172,7 @@ mod group2_tests {
                 end: Some(EndReason::Cancelled),
                 ..Default::default()
             },
+            account_id: 1,
             claude_session_id: None,
             x: 0.,
             y: 0.,
@@ -1420,6 +1421,7 @@ mod group2_tests {
                 }],
                 ..Default::default()
             },
+            account_id: 1,
             claude_session_id: None,
             x: 0.,
             y: 0.,

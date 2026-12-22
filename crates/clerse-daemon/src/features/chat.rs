@@ -2,17 +2,17 @@
 //!
 //! A chat is the tree under a root node, so its metadata lives in the root node's `content_json`
 //! (no migration); its `collection` is still free text. A workspace's lives in `projects`
-//! columns (migrations 0006, 0017, 0018: its collection is a row of `collections`). Archive is
+//! columns (its collection is a row of `collections`). Archive is
 //! soft: nothing here deletes a row.
 
 use crate::App;
-use crate::drivers::claude::{bad_request, describe_command, internal, setting_str};
-use crate::features::{btw, collections};
+use crate::drivers::claude::{bad_request, describe_command, internal};
+use crate::features::{accounts, btw, collections};
 use clerse_protocol::{
     Author, ChatDescribed, CollectionId, EndReason, ErrorCode, Event, ItemState, Node, NodeId,
     NodeStatus, Project, ProjectId, ProjectPatch, Role, RpcError,
 };
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 const MAX_TITLE: usize = 80;
@@ -433,7 +433,7 @@ pub fn add_project(
         }
     };
     // Adding an archived workspace again brings it back to the top of Recent (picking its folder
-    // restores it, menu.js; formerly trashed ones are archived since migration 0017).
+    // restores it, menu.js).
     if known.state == ItemState::Archived {
         return restore(app, known.id);
     }
@@ -556,12 +556,10 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
     let _slot = DescribeSlot(app.clone(), chat_id);
 
     let (text, fallback) = btw::compose_prompt(&chain, fork.fork_idx, DESCRIBE_PROMPT);
-    let bin = setting_str(app, "claude_bin")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| app.claude_bin.clone());
+    let cli = accounts::cli(app, fork.account)?;
     let cmd_for = |resume: Option<&str>, at: Option<&str>| {
         describe_command(
-            &bin,
+            &cli,
             Path::new(&project.path),
             fork.model.as_deref(),
             resume,
@@ -571,7 +569,7 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
     let cmd = cmd_for(fork.resume.as_deref(), fork.resume_at.as_deref());
     let retry = Some((cmd_for(None, None), fallback));
 
-    let out = btw::run_one_shot(app, &bin, cmd, text, retry, fork.cost_base).await;
+    let out = btw::run_one_shot(app, &cli, cmd, text, retry, fork.cost_base).await;
 
     // Record spend like an aside's (even if the answer was empty or errored after billing),
     // invisible to btw history (`status = 'internal'`).

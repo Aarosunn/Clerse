@@ -1233,6 +1233,7 @@ fn open_waiting(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut gpui::Visua
     let now = crate::chat::live::unix_ms();
     let script: Vec<String> = (1..=12).map(|i| format!("echo step {i}")).collect();
     let ask = |id: &str, command: String, left: i64| clerse_protocol::PermissionRequest {
+        driver: clerse_protocol::Driver::Claude,
         request_id: id.into(),
         project_id: 1,
         node_id: 2,

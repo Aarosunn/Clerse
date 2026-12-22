@@ -2,7 +2,9 @@
 
 use crate::control::permissions;
 use crate::drivers::claude::{self, bad_request, internal, not_found};
-use crate::features::{chat, clear, collections, commands, context, files, mode, subagents};
+use crate::features::{
+    accounts, chat, clear, collections, commands, context, files, mode, subagents,
+};
 use crate::{App, NO_PROJECT, execution};
 use clerse_protocol::{
     AwayTile, Call, CanvasLayout, Event, Node, NodeContent, NodeStatus, Outcome, ProjectId,
@@ -706,6 +708,20 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             permissions::respond(app, &request_id, decision, updated_input, message)?;
             Ok(Value::Null)
         }
+        Call::AccountList {} => to_value(accounts::list(app)?),
+        Call::AccountAdd {
+            driver,
+            name,
+            bin,
+            config_dir,
+        } => to_value(accounts::add(app, driver, name, bin, config_dir)?),
+        Call::AccountUpdate {
+            account_id,
+            name,
+            bin,
+            config_dir,
+        } => to_value(accounts::update(app, account_id, name, bin, config_dir)?),
+        Call::UsageLimits {} => to_value(app.store.usage_limits().map_err(internal)?),
         Call::AllowRuleList {} => to_value(permissions::allow_rules(app)?),
         Call::AllowRuleDelete { rule_id } => {
             permissions::delete_rule(app, rule_id)?;

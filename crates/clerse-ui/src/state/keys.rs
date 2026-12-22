@@ -78,10 +78,7 @@ impl Model {
                 scope: "global".into(),
                 key: ON_TIMEOUT.into(),
             },
-            Call::SettingsGet {
-                scope: "global".into(),
-                key: USAGE_CLAUDE_KEY.into(),
-            },
+            Call::UsageLimits {},
             Call::UsageCost {
                 days: 30,
                 tz_offset_min: self.tz_offset_min(),

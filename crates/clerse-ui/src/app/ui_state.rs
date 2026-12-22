@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use clerse_protocol::{Effort, TurnOptions};
+use clerse_protocol::TurnOptions;
 
 use crate::canvas::scene::WinId;
 
@@ -19,13 +19,7 @@ pub const MODELS: [&str; 4] = ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5
 pub const MODEL_ALIASES: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
 /// The effort levels (owner's list), one `--effort` level each (`EFFORT_LEVELS`).
 pub const EFFORTS: [&str; 5] = ["Low", "Medium", "High", "Extra high", "Max"];
-pub const EFFORT_LEVELS: [Effort; 5] = [
-    Effort::Low,
-    Effort::Medium,
-    Effort::High,
-    Effort::Xhigh,
-    Effort::Max,
-];
+pub const EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 const DEFAULT_EFFORT: usize = 2;
 /// The model picker is one flat list of rows, drawn as two columns: the models then the "Effort"
 /// row (the left column, `LEFT` rows), then the levels (the right column). The cursor and `Pick`
@@ -236,8 +230,9 @@ impl Controls {
     /// untouched thread sends nothing and the daemon's defaults apply.
     pub fn options(&self, win: WinId) -> TurnOptions {
         TurnOptions {
+            account_id: None,
             model: self.model.get(&win).map(|&i| MODEL_ALIASES[i].to_string()),
-            effort: self.effort.get(&win).map(|&i| EFFORT_LEVELS[i]),
+            effort: self.effort.get(&win).map(|&i| EFFORT_LEVELS[i].to_string()),
             // The mode is the daemon's per window (`chat.set_mode`), never a per-turn override.
             permission_mode: None,
         }
@@ -258,6 +253,7 @@ impl Controls {
         }
         if let Some(i) = inherited
             .effort
+            .as_deref()
             .and_then(|e| EFFORT_LEVELS.iter().position(|l| *l == e))
         {
             self.effort.insert(win, i);
@@ -474,16 +470,18 @@ mod tests {
         assert_eq!(
             c.options(1),
             TurnOptions {
+                account_id: None,
                 model: Some("haiku".into()),
-                effort: Some(Effort::Max),
+                effort: Some("max".into()),
                 permission_mode: None,
             }
         );
         // Another thread is untouched, then seeded from an ancestor's turn; a chosen one is not.
         assert_eq!(c.options(2), TurnOptions::default());
         let inherited = TurnOptions {
+            account_id: None,
             model: Some("opus".into()),
-            effort: Some(Effort::Low),
+            effort: Some("low".into()),
             permission_mode: None,
         };
         c.seed(2, &inherited);
@@ -496,6 +494,7 @@ mod tests {
         c.seed(
             3,
             &TurnOptions {
+                account_id: None,
                 model: Some("claude-x".into()),
                 ..Default::default()
             },
@@ -505,6 +504,7 @@ mod tests {
         c.seed(
             4,
             &TurnOptions {
+                account_id: None,
                 model: Some("opus".into()),
                 permission_mode: Some(clerse_protocol::PermissionMode::Bypass),
                 ..Default::default()
@@ -539,7 +539,7 @@ mod tests {
         let (_, rows, _) = c.menu(1, "").unwrap();
         assert_eq!(rows[EFFORT_ROW].hint, Some("Extra high"));
         assert!(rows[LEFT + 3].selected);
-        assert_eq!(c.options(1).effort, Some(Effort::Xhigh));
+        assert_eq!(c.options(1).effort.as_deref(), Some("xhigh"));
     }
 
     #[test]

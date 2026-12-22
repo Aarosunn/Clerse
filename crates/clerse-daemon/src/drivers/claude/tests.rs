@@ -508,7 +508,7 @@ fn task_tools_are_never_asked_under_the_daemons_flags() {
 
 #[test]
 fn recorded_rate_limit_events_parse_every_unified_window() {
-    let windows = |name: &str| -> Vec<(String, clerse_protocol::UsageWindow)> {
+    let windows = |name: &str| -> Vec<clerse_protocol::UsageWindow> {
         fixture(name)
             .into_iter()
             .filter_map(|e| match e {
@@ -522,27 +522,25 @@ fn recorded_rate_limit_events_parse_every_unified_window() {
     assert_eq!(
         deny,
         vec![
-            (
-                "five_hour".into(),
-                clerse_protocol::UsageWindow {
-                    utilization: 0.95,
-                    resets_at: 1_800_000_000_000,
-                    status: "allowed_warning".into(),
-                }
-            ),
-            (
-                "seven_day".into(),
-                clerse_protocol::UsageWindow {
-                    utilization: 0.5,
-                    resets_at: 1_800_604_800_000,
-                    status: "allowed".into(),
-                }
-            ),
+            clerse_protocol::UsageWindow {
+                id: "five_hour".into(),
+                label: "Current session".into(),
+                group: None,
+                used: 0.95,
+                resets_at: Some(1_800_000_000_000),
+            },
+            clerse_protocol::UsageWindow {
+                id: "seven_day".into(),
+                label: "This week".into(),
+                group: None,
+                used: 0.5,
+                resets_at: Some(1_800_604_800_000),
+            },
         ]
     );
     let fable = windows("model_fable_turn");
     assert_eq!(
-        fable.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+        fable.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
         ["five_hour", "seven_day", "seven_day_overage_included"]
     );
 }

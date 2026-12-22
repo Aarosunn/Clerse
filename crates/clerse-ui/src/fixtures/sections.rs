@@ -23,6 +23,7 @@ pub(super) fn canvas_section(drag: Option<(f32, f32)>) -> Scene {
             text: text.into(),
             ..Default::default()
         },
+        account_id: 1,
         claude_session_id: None,
         x: 0.,
         y: 0.,
@@ -128,6 +129,7 @@ pub(super) fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
             text: text.into(),
             ..Default::default()
         },
+        account_id: 1,
         claude_session_id: None,
         x: 0.,
         y: 0.,
@@ -244,6 +246,7 @@ pub(super) fn canvas_tiles(variant: Tiles) -> Scene {
             text: text.into(),
             ..Default::default()
         },
+        account_id: 1,
         claude_session_id: None,
         x: 0.,
         y: 0.,
@@ -352,6 +355,7 @@ pub(super) fn canvas_tiles(variant: Tiles) -> Scene {
     }
     if variant == Tiles::Waiting {
         m.apply(Event::ControlRequest(clerse_protocol::PermissionRequest {
+            driver: clerse_protocol::Driver::Claude,
             request_id: "r1".into(),
             project_id: 1,
             node_id: 8,

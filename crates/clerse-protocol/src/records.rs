@@ -1,8 +1,8 @@
 //! Records and small shared types: what the daemon stores and both sides pass around.
 
+use crate::accounts::{Driver, first_account};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 pub type ProjectId = i64;
 pub type CollectionId = i64;
@@ -10,6 +10,7 @@ pub type NodeId = i64;
 pub type AttachmentId = i64;
 pub type AsideId = i64;
 pub type ViewId = i64;
+pub type AccountId = i64;
 
 /// Who wrote a title or description. The owner's text is never replaced by the agent's.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,7 +134,10 @@ pub struct Node {
     pub role: Role,
     pub status: NodeStatus,
     pub content: NodeContent,
-    /// Session id `claude` reported for this assistant turn; children resume from it.
+    /// The account that ran the turn (a user node: that was asked).
+    #[serde(default = "first_account")]
+    pub account_id: AccountId,
+    /// The CLI's session id for this assistant turn, in that account; children resume from it.
     pub claude_session_id: Option<String>,
     /// Reserved for manual positioning; v0 clients auto-layout and ignore these.
     pub x: f64,
@@ -188,7 +192,7 @@ pub struct NodeContent {
     /// client sent none. `model` on a user node likewise holds the model asked for, on an
     /// assistant node the model the CLI reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<Effort>,
+    pub effort: Option<String>,
     /// User node only: the permission mode the turn ran in; absent when the turn ran in the
     /// default `ask` mode without an explicit per-turn override.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -302,6 +306,9 @@ pub struct Aside {
     #[serde(default)]
     pub node_id: Option<NodeId>,
     pub question: String,
+    /// The account it was asked on: the one of the chat's last turn.
+    #[serde(default = "first_account")]
+    pub account_id: AccountId,
     /// `streaming`, `done` or `error` (never `draft`).
     pub status: NodeStatus,
     /// `text` = the answer; also `tools`, `cost_usd`, `model`, `error`, `end`.
@@ -570,30 +577,6 @@ pub enum ViewState {
     Unknown,
 }
 
-/// The CLI's `--effort` levels, in its own words.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Effort {
-    Low,
-    Medium,
-    High,
-    Xhigh,
-    Max,
-}
-
-impl Effort {
-    /// The value `claude --effort` takes.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Effort::Low => "low",
-            Effort::Medium => "medium",
-            Effort::High => "high",
-            Effort::Xhigh => "xhigh",
-            Effort::Max => "max",
-        }
-    }
-}
-
 /// How tool approvals work for a chat or branch window (ADR 0013). A closed list on purpose:
 /// no client string ever reaches `--permission-mode`, and `acceptEdits`, `dontAsk`, and
 /// `--dangerously-skip-permissions` are never representable.
@@ -635,16 +618,29 @@ impl PermissionMode {
     }
 }
 
+/// Reads a list of modes, leaving out the ones this build does not know.
+pub(crate) fn known_modes<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<PermissionMode>, D::Error> {
+    let all = Vec::<Value>::deserialize(d)?;
+    Ok((all.into_iter())
+        .filter_map(|v| serde_json::from_value(v).ok())
+        .collect())
+}
+
 /// What the user chose for one turn. Every field is optional: a client that sends none gets the
 /// old behaviour. Sits flat beside `node_id` and `prompt` in `turn.send`'s params.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct TurnOptions {
+    /// Who runs the turn. Absent = the account the chat last used, else [`FIRST_ACCOUNT`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<AccountId>,
     /// Model alias or full name for this turn. Overrides the `global/model` setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// Passed as `--effort`; absent = the CLI and the user's own settings decide.
+    /// One of the model's [`Model::efforts`]; absent = the CLI and the user's own settings decide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<Effort>,
+    pub effort: Option<String>,
     /// Legacy per-turn override (ADR 0006 -> ADR 0013): only `ask` or `plan` is accepted on
     /// `turn.send`. `auto` and `bypass` are rejected (`bad_request`); they may only be selected
     /// for a window via `chat.set_mode`. When absent, the turn uses its window's stored mode.
@@ -763,6 +759,9 @@ pub struct PermissionRequest {
     pub request_id: String,
     pub project_id: ProjectId,
     pub node_id: NodeId,
+    /// The CLI that asks: `tool_name` is its name for the tool.
+    #[serde(default)]
+    pub driver: Driver,
     pub tool_name: String,
     pub input: Value,
     /// The `ToolCall.id` this request is for, when the CLI said (links the card to the tool row).
@@ -828,35 +827,13 @@ pub type AllowRuleId = i64;
 pub struct AllowRule {
     pub id: AllowRuleId,
     pub project_id: ProjectId,
+    /// The CLI the tool belongs to: the same name in another CLI is another tool.
+    #[serde(default)]
+    pub driver: Driver,
     /// The whole tool, as the CLI names it ("Bash", "Edit", "mcp__x__y").
     pub tool: String,
     /// Unix ms: when the answer was given.
     pub created_at: i64,
-}
-
-/// The `global` setting key holding the latest [`ClaudeUsage`] report (`settings.get`).
-pub const USAGE_CLAUDE_KEY: &str = "usage.claude";
-
-/// One rate-limit window from Claude's `rate_limit_event` (`unifiedWindows`).
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct UsageWindow {
-    /// 0.0–1.0 fraction reported by the CLI.
-    pub utilization: f64,
-    /// Unix ms, UTC: when this window resets (converted from the CLI's unix-seconds `resetsAt`).
-    pub resets_at: i64,
-    /// `"allowed"`, `"allowed_warning"`, `"rejected"`, or any other value the CLI sends.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub status: String,
-}
-
-/// Latest Claude Code plan usage (`settings.get global/usage.claude`, `Event::UsageUpdated`).
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
-pub struct ClaudeUsage {
-    /// Latest entry per window key (`"five_hour"`, `"seven_day"`, ...).
-    #[serde(default)]
-    pub windows: BTreeMap<String, UsageWindow>,
-    /// Unix ms, UTC (daemon clock): when the last `rate_limit_event` arrived.
-    pub received_at: i64,
 }
 
 /// Per-turn token counts persisted on an assistant node from Claude's `result.usage`.
@@ -1177,6 +1154,7 @@ mod tests {
             role: Role::User,
             status: NodeStatus::Done,
             content: NodeContent::default(),
+            account_id: 1,
             claude_session_id: None,
             x: 0.0,
             y: 0.0,

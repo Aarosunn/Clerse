@@ -10,9 +10,10 @@ use crate::drivers::claude::{
     check_model, check_prompt, classify, internal, not_found, parse_line, per_turn_cost,
     replay_text, setting_str, task_list_id,
 };
+use crate::features::accounts::{self, Cli};
 use clerse_protocol::{
-    Aside, AsideId, Effort, EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus,
-    Role, RpcError, ToolCall, TurnOptions,
+    AccountId, Aside, AsideId, EndReason, ErrorCode, Event, FIRST_ACCOUNT, Node, NodeContent,
+    NodeId, NodeStatus, Role, RpcError, ToolCall, TurnOptions,
 };
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -57,6 +58,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     }
     let (text, fallback) = compose_prompt(&epoch_chain, fork.fork_idx, &ask_prompt);
 
+    let cli = accounts::cli(app, fork.account)?;
     // The parent chat's task list: a btw's TaskUpdate changes the real plan (ADR 0010). Before
     // the row and the slot: an error here must not leave a `streaming` btw holding a slot.
     let task_list = task_list_id(app, node_id, epoch)?;
@@ -88,15 +90,12 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         },
     );
 
-    let bin = setting_str(app, "claude_bin")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| app.claude_bin.clone());
     let cmd_for = |resume: Option<&str>, at: Option<&str>| {
         let mut cmd = aside_command(
-            &bin,
+            &cli,
             Path::new(&project.path),
             fork.model.as_deref(),
-            fork.effort,
+            fork.effort.as_deref(),
             resume,
             at,
         );
@@ -116,7 +115,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         cancel,
         retry,
     };
-    app.spawn(run.run(cmd, bin, text));
+    app.spawn(run.run(cmd, cli.bin, text));
     Ok(aside)
 }
 
@@ -215,8 +214,9 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
         .checked_sub(1)
         .map(|i| &chain[i].content)
         .map(|u| TurnOptions {
+            account_id: None, // the reply's
             model: u.model.clone(),
-            effort: u.effort,
+            effort: u.effort.clone(),
             // ADR 0013: a btw-branch always starts in Ask, never inheriting the parent's mode.
             permission_mode: None,
         })
@@ -315,11 +315,13 @@ pub(crate) fn fork_point(chain: &[Node]) -> Option<usize> {
 /// (shared by `aside.ask` and `chat.describe`).
 pub(crate) struct ForkContext {
     pub fork_idx: Option<usize>,
+    /// The account of the forked session, else of the newest message.
+    pub account: AccountId,
     pub resume: Option<String>,
     pub resume_node: Option<NodeId>,
     pub resume_at: Option<String>,
     pub model: Option<String>,
-    pub effort: Option<Effort>,
+    pub effort: Option<String>,
     pub cost_base: f64,
 }
 
@@ -358,7 +360,7 @@ pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Node]) -> Result<ForkContext
     if let Some(m) = &model {
         check_model(m)?;
     }
-    let effort = asked.iter().find_map(|n| n.content.effort);
+    let effort = asked.iter().find_map(|n| n.content.effort.clone());
     // A session a live process kept appending to holds later turns too: cut the fork at the node
     // it resumes (ADR 0009), and subtract the whole session's total (the fork inherits it).
     let resume_at = match resume_node {
@@ -368,8 +370,12 @@ pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Node]) -> Result<ForkContext
     if let Some(sid) = &resume {
         cost_base = cost_base.max(app.store.session_cost_base(sid).unwrap_or(0.0));
     }
+    let account = (fork_idx.map(|i| &chain[i]))
+        .or(chain.last())
+        .map_or(FIRST_ACCOUNT, |n| n.account_id);
     Ok(ForkContext {
         fork_idx,
+        account,
         resume,
         resume_node,
         resume_at,
@@ -432,7 +438,7 @@ pub(crate) struct OneShotResult {
 /// without writing a visible `asides` row or emitting `aside_*` events.
 pub(crate) async fn run_one_shot(
     app: &Arc<App>,
-    bin: &Path,
+    cli: &Cli,
     cmd: tokio::process::Command,
     text: String,
     mut retry: Option<(tokio::process::Command, String)>,
@@ -444,7 +450,8 @@ pub(crate) async fn run_one_shot(
         AsideAttempt {
             app,
             cmd,
-            bin,
+            account: cli.account,
+            bin: &cli.bin,
             text,
             cost_base,
             cancel: None,
@@ -462,7 +469,8 @@ pub(crate) async fn run_one_shot(
             AsideAttempt {
                 app,
                 cmd: retry_cmd,
-                bin,
+                account: cli.account,
+                bin: &cli.bin,
                 text: retry_text,
                 cost_base,
                 cancel: None,
@@ -564,6 +572,7 @@ async fn wait_cancel(cancel: Option<&Notify>) {
 struct AsideAttempt<'a> {
     app: &'a Arc<App>,
     cmd: tokio::process::Command,
+    account: AccountId,
     bin: &'a Path,
     text: String,
     cost_base: f64,
@@ -694,7 +703,7 @@ async fn run_aside_attempt(
                             let _ = tx.send(permissions::unsupported_line(&request_id));
                         }
                         CliEvent::RateLimit(windows) => {
-                            crate::features::usage::record(app, windows);
+                            crate::features::usage::record(app, attempt.account, windows);
                         }
                         CliEvent::AssistantModel(m) => {
                             reply_model_seen = true;
@@ -948,6 +957,7 @@ impl Run {
     /// the caller reruns; nothing was finished.
     async fn attempt(&mut self, cmd: tokio::process::Command, bin: &Path, text: String) -> bool {
         let can_retry = self.retry.is_some();
+        let account = self.aside.account_id;
         let outcome = {
             let mut sink = BtwSink {
                 app: &self.app,
@@ -957,6 +967,7 @@ impl Run {
                 AsideAttempt {
                     app: &self.app,
                     cmd,
+                    account,
                     bin,
                     text,
                     cost_base: self.cost_base,

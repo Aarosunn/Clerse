@@ -1,7 +1,8 @@
 //! Server-pushed events (they never carry an `id`).
 
+use crate::accounts::{Account, AccountUsage};
 use crate::records::{
-    AllowRule, Aside, AsideId, ClaudeUsage, Collection, EndReason, Node, NodeId, PermissionMode,
+    AllowRule, Aside, AsideId, Collection, EndReason, Node, NodeId, PermissionMode,
     PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, SlashCommand, Subagent,
     View, ViewId,
 };
@@ -109,11 +110,15 @@ pub enum Event {
     AllowRulesUpdated {
         rules: Vec<AllowRule>,
     },
-    /// Claude Code's plan limits updated (the CLI sent a `rate_limit_event`). Carries the latest
-    /// report (same value stored under `settings` `global/usage.claude`). Sent to every
-    /// connection, subscribed or not, like `allow_rules_updated`.
+    /// An account was added or changed: every account, by id, as `account.list` answers. Sent to
+    /// every connection, like `allow_rules_updated`.
+    AccountsUpdated {
+        accounts: Vec<Account>,
+    },
+    /// An account's CLI reported its limits: the whole record of that account, as `usage.limits`
+    /// holds it. Sent to every connection, like `allow_rules_updated`.
     UsageUpdated {
-        usage: ClaudeUsage,
+        usage: AccountUsage,
     },
     /// `aside.delete` hid this aside; every connection drops it (not only the caller).
     AsideDeleted {

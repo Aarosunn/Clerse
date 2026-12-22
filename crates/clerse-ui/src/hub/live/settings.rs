@@ -319,28 +319,18 @@ fn usage(live: &Live, st: &MenuState) -> Usage {
     let mut rows = Vec::new();
     let mut updated = String::new();
     if let Some(u) = &live.claude_usage {
-        if let Some(w) = u.windows.get("five_hour") {
-            let expired = w.resets_at <= live.now_ms;
+        for id in ["five_hour", "seven_day"] {
+            let Some(w) = u.window(id) else { continue };
+            let expired = w.resets_at.is_some_and(|at| at <= live.now_ms);
             rows.push(UsageRow {
-                label: s("Current session"),
-                resets: if expired {
-                    s(RESET_STALE)
-                } else {
-                    reset_in(w.resets_at, live.now_ms)
+                label: w.label.clone(),
+                resets: match w.resets_at {
+                    Some(_) if expired => s(RESET_STALE),
+                    Some(at) if id == "five_hour" => reset_in(at, live.now_ms),
+                    Some(at) => reset_at(at, &live.tz.0),
+                    None => String::new(),
                 },
-                percent: if expired { 0 } else { pct_of(w.utilization) },
-            });
-        }
-        if let Some(w) = u.windows.get("seven_day") {
-            let expired = w.resets_at <= live.now_ms;
-            rows.push(UsageRow {
-                label: s("This week"),
-                resets: if expired {
-                    s(RESET_STALE)
-                } else {
-                    reset_at(w.resets_at, &live.tz.0)
-                },
-                percent: if expired { 0 } else { pct_of(w.utilization) },
+                percent: if expired { 0 } else { pct_of(w.used) },
             });
         }
         if !rows.is_empty() {

@@ -26,10 +26,7 @@ impl Model {
                 scope: "global".into(),
                 key: ON_TIMEOUT.into(),
             });
-            calls.push(Call::SettingsGet {
-                scope: "global".into(),
-                key: USAGE_CLAUDE_KEY.into(),
-            });
+            calls.push(Call::UsageLimits {});
             calls.push(Call::UsageCost {
                 days: 30,
                 tz_offset_min: self.tz_offset_min(),
@@ -761,8 +758,9 @@ impl Model {
                 self.on_timeout = value.as_str().map(str::to_string);
                 vec![]
             }
-            Call::SettingsGet { scope, key } if scope == "global" && key == USAGE_CLAUDE_KEY => {
-                self.claude_usage = if value.is_null() { None } else { parse(value) };
+            Call::UsageLimits {} => {
+                let all: Vec<AccountUsage> = parse(value).unwrap_or_default();
+                self.claude_usage = all.into_iter().find(|u| u.account_id == FIRST_ACCOUNT);
                 vec![]
             }
             // The daemon stored a menu setting: show it.
@@ -982,7 +980,10 @@ impl Model {
             }
             Event::CollectionsUpdated { collections } => self.collections = collections,
             Event::AllowRulesUpdated { rules } => self.allow_rules = rules,
-            Event::UsageUpdated { usage } => self.claude_usage = Some(usage),
+            Event::UsageUpdated { usage } if usage.account_id == FIRST_ACCOUNT => {
+                self.claude_usage = Some(usage)
+            }
+            Event::UsageUpdated { .. } | Event::AccountsUpdated { .. } => {}
             Event::ProjectActivity {
                 project_id,
                 running_since,

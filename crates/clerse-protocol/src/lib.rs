@@ -9,14 +9,16 @@
 //! A future client (C++/Quickshell, web) speaks exactly this; see `docs/spec/PROTOCOL.md`.
 //!
 //! Modules (all re-exported flat, so paths stay `clerse_protocol::X`):
-//! `records` = data types + `preorder`, `messages` = requests/responses/envelope,
+//! `records` = data types + `preorder`, `accounts` = accounts, models, limits, `messages` = requests/responses/envelope,
 //! `events` = server-pushed events, `paths` = socket and data dirs.
 
+mod accounts;
 mod events;
 mod messages;
 mod paths;
 mod records;
 
+pub use accounts::*;
 pub use events::*;
 pub use messages::*;
 pub use paths::*;
@@ -177,6 +179,7 @@ mod tests {
     #[test]
     fn control_request_event_is_flat() {
         let ev = Event::ControlRequest(PermissionRequest {
+            driver: crate::Driver::Claude,
             request_id: "r1".into(),
             project_id: 1,
             node_id: 2,
@@ -200,6 +203,7 @@ mod tests {
     #[test]
     fn a_permission_request_carries_when_it_was_asked() {
         let asked = PermissionRequest {
+            driver: crate::Driver::Claude,
             request_id: "4:1".into(),
             project_id: 1,
             node_id: 4,
@@ -227,6 +231,7 @@ mod tests {
         assert_eq!(old.requested_at, None);
         assert_eq!(old.mode, PermissionMode::Ask);
         let plan_req = PermissionRequest {
+            driver: crate::Driver::Claude,
             mode: PermissionMode::Plan,
             ..asked.clone()
         };
@@ -237,6 +242,7 @@ mod tests {
             plan_req
         );
         let unset = PermissionRequest {
+            driver: crate::Driver::Claude,
             requested_at: None,
             ..asked
         };
@@ -406,8 +412,9 @@ mod tests {
             node_id: 1,
             prompt: "hi".into(),
             options: TurnOptions {
+                account_id: Some(2),
                 model: Some("opus".into()),
-                effort: Some(Effort::Xhigh),
+                effort: Some("xhigh".into()),
                 permission_mode: Some(PermissionMode::Plan),
             },
             attachments: vec![],
@@ -417,14 +424,9 @@ mod tests {
         let v: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(
             v["params"],
-            json!({"node_id": 1, "prompt": "hi", "model": "opus", "effort": "xhigh", "permission_mode": "plan"})
+            json!({"node_id": 1, "prompt": "hi", "account_id": 2, "model": "opus", "effort": "xhigh", "permission_mode": "plan"})
         );
         assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), req);
-        // The effort list is closed: an unknown level is a parse error, not a CLI argument.
-        let bad: Result<Request, _> =
-            serde_json::from_value(json!({"id": 1, "method": "turn.send",
-            "params": {"node_id": 1, "prompt": "x", "effort": "ultra"}}));
-        assert!(bad.is_err());
         // The mode list is closed (ADR 0013): only our four protocol names parse; raw CLI flags
         // and banned modes never parse.
         for (mode, ok) in [
@@ -447,7 +449,7 @@ mod tests {
         assert_eq!(PermissionMode::Bypass.cli_flag(), "bypassPermissions");
         // Effort on a node row.
         let c: NodeContent = serde_json::from_str(r#"{"effort":"max"}"#).unwrap();
-        assert_eq!(c.effort, Some(Effort::Max));
+        assert_eq!(c.effort.as_deref(), Some("max"));
         let empty = serde_json::to_string(&NodeContent::default()).unwrap();
         assert!(
             !empty.contains("effort")
@@ -559,6 +561,7 @@ mod tests {
                 ..Default::default()
             },
             created_at: 7,
+            account_id: 1,
             branch_node_id: Some(9),
         };
         let v = serde_json::to_value(&aside).unwrap();
@@ -787,6 +790,7 @@ mod tests {
         let r = parse(json!({"id": 2, "method": "inbox.list", "params": {}}));
         assert_eq!(r.call, Call::InboxList { since: 0 });
         let req = PermissionRequest {
+            driver: crate::Driver::Claude,
             request_id: "4:1".into(),
             project_id: 1,
             node_id: 4,
@@ -1167,6 +1171,7 @@ mod tests {
         }
         let ev = Event::AllowRulesUpdated {
             rules: vec![AllowRule {
+                driver: crate::Driver::Claude,
                 id: 4,
                 project_id: 2,
                 tool: "Bash".into(),
@@ -1177,73 +1182,9 @@ mod tests {
         assert_eq!(
             v,
             json!({"event": "allow_rules_updated", "rules": [
-                {"id": 4, "project_id": 2, "tool": "Bash", "created_at": 1_700}]})
+                {"id": 4, "project_id": 2, "driver": "claude", "tool": "Bash", "created_at": 1_700}]})
         );
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
-    }
-
-    /// H7c: Claude plan usage (`global/usage.claude` and `usage_updated`) round-trips and ignores
-    /// unknown fields from a newer daemon.
-    #[test]
-    fn claude_usage_and_usage_updated_round_trip() {
-        let mut windows = std::collections::BTreeMap::new();
-        windows.insert(
-            "five_hour".into(),
-            UsageWindow {
-                utilization: 0.34,
-                resets_at: 1_800_000_000_000,
-                status: "allowed".into(),
-            },
-        );
-        windows.insert(
-            "seven_day".into(),
-            UsageWindow {
-                utilization: 0.21,
-                resets_at: 1_800_604_800_000,
-                status: "allowed_warning".into(),
-            },
-        );
-        let usage = ClaudeUsage {
-            windows,
-            received_at: 1_764_000_000_000,
-        };
-        let ev = Event::UsageUpdated {
-            usage: usage.clone(),
-        };
-        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
-        assert_eq!(
-            v,
-            json!({
-                "event": "usage_updated",
-                "usage": {
-                    "windows": {
-                        "five_hour": {
-                            "utilization": 0.34,
-                            "resets_at": 1_800_000_000_000_i64,
-                            "status": "allowed"
-                        },
-                        "seven_day": {
-                            "utilization": 0.21,
-                            "resets_at": 1_800_604_800_000_i64,
-                            "status": "allowed_warning"
-                        }
-                    },
-                    "received_at": 1_764_000_000_000_i64
-                }
-            })
-        );
-        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
-        // Unknown fields and omitted status read cleanly.
-        let extra = json!({
-            "windows": {
-                "five_hour": {"utilization": 0.5, "resets_at": 1000, "extra": true}
-            },
-            "received_at": 500,
-            "future_field": "ignored"
-        });
-        let parsed: ClaudeUsage = serde_json::from_value(extra).unwrap();
-        assert_eq!(parsed.received_at, 500);
-        assert_eq!(parsed.windows["five_hour"].status, "");
     }
 
     /// H7d: `usage.cost` request defaults/round-trip, `TurnUsage` extraction/omission on

@@ -1,6 +1,7 @@
 //! Building the `claude -p` command: argv, the `--tools` allowlist, env scrubbing, process-group kill.
 
-use clerse_protocol::{Effort, PermissionMode};
+use crate::features::accounts::Cli;
+use clerse_protocol::PermissionMode;
 use std::path::Path;
 use std::process::Stdio;
 use tokio::process::Command;
@@ -23,6 +24,9 @@ const ENTRYPOINT: &str = "clerse";
 /// `CLAUDE_CODE_ENTRYPOINT` is replaced on purpose: a daemon started from a terminal inside
 /// Claude Code would otherwise pass on `cli` or `sdk-cli`. (`CLERSE_*` never reaches the child.)
 const ENTRYPOINT_OVERRIDE_ENV: &str = "CLERSE_CLAUDE_ENTRYPOINT";
+
+/// The CLI's settings folder, set for an account that has its own (`accounts::Cli::config_dir`).
+const CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 
 /// The entrypoint label for a child: a non-empty override, else [`ENTRYPOINT`].
 fn entrypoint_label(over: Option<std::ffi::OsString>) -> std::ffi::OsString {
@@ -59,16 +63,25 @@ pub(crate) fn warn_unlisted(init: &[String], who: &str) {
     }
 }
 
-pub fn command(
-    bin: &Path,
+/// An account's CLI: its binary, and its settings folder when it has its own.
+fn start(cli: &Cli) -> Command {
+    let mut cmd = Command::new(&cli.bin);
+    if let Some(dir) = &cli.config_dir {
+        cmd.env(CONFIG_DIR_ENV, dir);
+    }
+    cmd
+}
+
+pub(crate) fn command(
+    cli: &Cli,
     cwd: &Path,
     model: Option<&str>,
-    effort: Option<Effort>,
+    effort: Option<&str>,
     mode: PermissionMode,
     resume: Option<&str>,
     resume_at: Option<&str>,
 ) -> Command {
-    let mut cmd = Command::new(bin);
+    let mut cmd = start(cli);
     cmd.args([
         "-p",
         "--input-format",
@@ -101,7 +114,7 @@ pub fn command(
         cmd.args(["--model", m]);
     }
     if let Some(e) = effort {
-        cmd.args(["--effort", e.as_str()]);
+        cmd.args(["--effort", e]);
     }
     resume_args(&mut cmd, resume, resume_at);
     finish_command(cmd, cwd)
@@ -128,15 +141,15 @@ fn resume_args(cmd: &mut Command, resume: Option<&str>, resume_at: Option<&str>)
 /// deliberately the chat's own: the same `--tools` (ADR 0010); any other tool flag changes the
 /// prompt prefix and loses the cache (recorded: cache_read 25k -> 0).
 pub(crate) fn aside_command(
-    bin: &Path,
+    cli: &Cli,
     cwd: &Path,
     model: Option<&str>,
-    effort: Option<Effort>,
+    effort: Option<&str>,
     resume: Option<&str>,
     resume_at: Option<&str>,
 ) -> Command {
     build_aside_command(AsideCommandSpec {
-        bin,
+        cli,
         cwd,
         tools: TOOLS,
         persist_session: true,
@@ -152,14 +165,14 @@ pub(crate) fn aside_command(
 /// (`--tools ""`), does not persist a throwaway transcript (`--no-session-persistence`), and uses
 /// the chat's model over a forked resume of its session.
 pub(crate) fn describe_command(
-    bin: &Path,
+    cli: &Cli,
     cwd: &Path,
     model: Option<&str>,
     resume: Option<&str>,
     resume_at: Option<&str>,
 ) -> Command {
     build_aside_command(AsideCommandSpec {
-        bin,
+        cli,
         cwd,
         tools: "",
         persist_session: false,
@@ -171,18 +184,18 @@ pub(crate) fn describe_command(
 }
 
 struct AsideCommandSpec<'a> {
-    bin: &'a Path,
+    cli: &'a Cli,
     cwd: &'a Path,
     tools: &'a str,
     persist_session: bool,
     model: Option<&'a str>,
-    effort: Option<Effort>,
+    effort: Option<&'a str>,
     resume: Option<&'a str>,
     resume_at: Option<&'a str>,
 }
 
 fn build_aside_command(spec: AsideCommandSpec<'_>) -> Command {
-    let mut cmd = Command::new(spec.bin);
+    let mut cmd = start(spec.cli);
     cmd.args([
         "-p",
         "--input-format",
@@ -205,7 +218,7 @@ fn build_aside_command(spec: AsideCommandSpec<'_>) -> Command {
         cmd.args(["--model", m]);
     }
     if let Some(e) = spec.effort {
-        cmd.args(["--effort", e.as_str()]);
+        cmd.args(["--effort", e]);
     }
     resume_args(&mut cmd, spec.resume, spec.resume_at);
     finish_command(cmd, spec.cwd)
@@ -272,6 +285,15 @@ impl Drop for KillGroup {
 mod tests {
     use super::*;
 
+    /// The first account's CLI.
+    fn claude() -> Cli {
+        Cli {
+            account: 1,
+            bin: "claude".into(),
+            config_dir: None,
+        }
+    }
+
     /// The value `cmd` sets for `key` (`None`: not set by us, so inherited or absent).
     fn env_of(cmd: &Command, key: &str) -> Option<String> {
         (cmd.as_std().get_envs())
@@ -284,17 +306,9 @@ mod tests {
     fn every_claude_process_is_labelled_clerse() {
         let p = Path::new("/");
         let cmds = [
-            command(
-                Path::new("claude"),
-                p,
-                None,
-                None,
-                PermissionMode::Ask,
-                None,
-                None,
-            ),
-            aside_command(Path::new("claude"), p, None, None, None, None),
-            describe_command(Path::new("claude"), p, None, None, None),
+            command(&claude(), p, None, None, PermissionMode::Ask, None, None),
+            aside_command(&claude(), p, None, None, None, None),
+            describe_command(&claude(), p, None, None, None),
         ];
         for cmd in &cmds {
             assert_eq!(
@@ -343,7 +357,7 @@ mod tests {
     #[test]
     fn command_scrubs_credentials_and_forks_on_resume() {
         let cmd = command(
-            Path::new("claude"),
+            &claude(),
             Path::new("/"),
             Some("haiku"),
             None,
@@ -413,7 +427,7 @@ mod tests {
     fn effort_and_model_are_separate_argv_elements() {
         let args = |model: Option<&str>, effort| -> Vec<String> {
             command(
-                Path::new("claude"),
+                &claude(),
                 Path::new("/"),
                 model,
                 effort,
@@ -426,7 +440,7 @@ mod tests {
             .map(|a| a.to_string_lossy().into_owned())
             .collect()
         };
-        let a = args(Some("opus"), Some(Effort::Xhigh));
+        let a = args(Some("opus"), Some("xhigh"));
         assert!(a.windows(2).any(|w| w == ["--model", "opus"]));
         assert!(a.windows(2).any(|w| w == ["--effort", "xhigh"]));
         let a = args(None, None);
@@ -445,15 +459,15 @@ mod tests {
                 .collect()
         };
         let aside = argv(aside_command(
-            Path::new("claude"),
+            &claude(),
             Path::new("/"),
             Some("haiku"),
-            Some(Effort::Low),
+            Some("low"),
             Some("S"),
             Some("U"),
         ));
         let describe = argv(describe_command(
-            Path::new("claude"),
+            &claude(),
             Path::new("/"),
             Some("haiku"),
             Some("S"),
@@ -515,10 +529,10 @@ mod tests {
         let mut built: Vec<(&'static str, &'static str, Vec<String>)> = Vec::new();
         for (mode, expected) in all_modes {
             let args = command(
-                Path::new("claude"),
+                &claude(),
                 Path::new("/"),
                 Some("haiku"),
-                Some(Effort::High),
+                Some("high"),
                 mode,
                 Some("S"),
                 Some("U"),
@@ -533,10 +547,10 @@ mod tests {
             "aside_command",
             "manual",
             aside_command(
-                Path::new("claude"),
+                &claude(),
                 Path::new("/"),
                 Some("haiku"),
-                Some(Effort::High),
+                Some("high"),
                 Some("S"),
                 Some("U"),
             )
@@ -549,7 +563,7 @@ mod tests {
             "describe_command",
             "manual",
             describe_command(
-                Path::new("claude"),
+                &claude(),
                 Path::new("/"),
                 Some("haiku"),
                 Some("S"),
@@ -594,7 +608,7 @@ WebFetch,Skill,ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUse
 ExitPlanMode";
         for cmd in [
             command(
-                Path::new("claude"),
+                &claude(),
                 Path::new("/"),
                 None,
                 None,
@@ -602,7 +616,7 @@ ExitPlanMode";
                 None,
                 None,
             ),
-            aside_command(Path::new("claude"), Path::new("/"), None, None, None, None),
+            aside_command(&claude(), Path::new("/"), None, None, None, None),
         ] {
             let args: Vec<String> = cmd
                 .as_std()
@@ -617,7 +631,7 @@ ExitPlanMode";
     #[test]
     fn describe_command_has_no_tools_uses_chat_model_and_never_prompts() {
         let cmd = describe_command(
-            Path::new("claude"),
+            &claude(),
             Path::new("/"),
             Some("sonnet"),
             Some("S"),
@@ -679,12 +693,11 @@ ExitPlanMode";
             assert!(removed.contains(&k.to_string()), "{k} not scrubbed");
         }
 
-        let no_model: Vec<String> =
-            describe_command(Path::new("claude"), Path::new("/"), None, None, None)
-                .as_std()
-                .get_args()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect();
+        let no_model: Vec<String> = describe_command(&claude(), Path::new("/"), None, None, None)
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
         assert!(!no_model.iter().any(|a| a == "--model"));
     }
 }

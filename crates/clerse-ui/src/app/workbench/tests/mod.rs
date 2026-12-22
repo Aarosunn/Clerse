@@ -135,6 +135,7 @@ fn open_live(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCont
 
 fn request(id: &str, project: i64) -> Incoming {
     Incoming::msg(ServerMsg::event(Event::ControlRequest(PermissionRequest {
+        driver: clerse_protocol::Driver::Claude,
         request_id: id.into(),
         project_id: project,
         node_id: 2,

@@ -1,10 +1,11 @@
 //! Requests, responses and the envelope the daemon writes to a client.
 
+use crate::accounts::Driver;
 use crate::events::Event;
 use crate::records::{
-    AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout, CollectionId,
-    Decision, ItemState, Node, NodeId, PermissionMode, ProjectId, TurnOptions, ViewId, ViewItem,
-    ViewPlace, ViewState,
+    AccountId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout,
+    CollectionId, Decision, ItemState, Node, NodeId, PermissionMode, ProjectId, TurnOptions,
+    ViewId, ViewItem, ViewPlace, ViewState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -331,6 +332,39 @@ pub enum Call {
         key: String,
         value: Value,
     },
+    /// → `Account[]`: every account by id; [`FIRST_ACCOUNT`](crate::FIRST_ACCOUNT) is always there.
+    #[serde(rename = "account.list")]
+    AccountList {},
+    /// → [`Account`](crate::Account): one more login of a CLI. `config_dir` (absolute) is the
+    /// CLI's own settings folder for it: the user signs in there with the CLI itself. `bin`: a
+    /// path or a name on `PATH`. `bad_request`: an unknown driver, an empty or too long name, a
+    /// relative folder; `already_exists`: another account of that driver has the folder.
+    #[serde(rename = "account.add")]
+    AccountAdd {
+        driver: Driver,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bin: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config_dir: Option<String>,
+    },
+    /// → [`Account`](crate::Account). Sets what is given; `""` clears `bin` or `config_dir` (the
+    /// default again). A running turn is not touched; the next one starts a new process. Errors
+    /// as `account.add`, and `not_found`.
+    #[serde(rename = "account.update")]
+    AccountUpdate {
+        account_id: AccountId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bin: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config_dir: Option<String>,
+    },
+    /// → `AccountUsage[]`: the last limits each account's CLI reported, by account id. An account
+    /// that reported none is not in it.
+    #[serde(rename = "usage.limits")]
+    UsageLimits {},
     /// → [`CostReport`](crate::CostReport): aggregated per-turn `cost_usd` and recorded tokens
     /// over the last `days` (1–365, default 30) local calendar days using `tz_offset_min`
     /// (-840..=840, default 0 UTC). Archived canvases are included.

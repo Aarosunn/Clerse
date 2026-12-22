@@ -147,6 +147,7 @@ fn node(id: NodeId, parent: Option<NodeId>, role: Role, text: &str, tools: Vec<T
             finished_at: None,
             ..Default::default()
         },
+        account_id: 1,
         claude_session_id: assistant.then(|| format!("synth-session-{id}")),
         x: 0.0,
         y: 0.0,

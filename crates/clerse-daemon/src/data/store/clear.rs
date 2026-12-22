@@ -1,7 +1,7 @@
-//! Persistence for `/clear` session epochs and replaced transcripts (migration 0021, ADR 0015).
+//! Persistence for `/clear` session epochs and replaced transcripts (ADR 0015).
 
 use super::{DbResult, Store};
-use clerse_protocol::{Node, NodeId, NodeStatus, Role};
+use clerse_protocol::{AccountId, Node, NodeId, NodeStatus, Role};
 use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -83,6 +83,8 @@ pub(crate) fn line_epoch(cleared: Option<u32>, head: u32, last: u32) -> u32 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplacedSession {
     pub id: i64,
+    /// The account whose CLI made it.
+    pub account_id: AccountId,
     pub session_id: String,
     pub cwd: String,
     /// Unix milliseconds, UTC, when the session was replaced.
@@ -90,7 +92,7 @@ pub struct ReplacedSession {
 }
 
 /// [`Store::window_children`]'s query: every child of `?1`, deleted ones included, by id. Each
-/// window walk runs it once per node, so it must use the `nodes(parent_id)` index (migration 0027).
+/// window walk runs it once per node, so it must use the `nodes(parent_id)` index.
 pub(super) const WINDOW_CHILDREN: &str = "SELECT id, deleted_seq,
         json_extract(content_json, '$.resend_of') IS NOT NULL, role = 'user'
     FROM nodes WHERE parent_id = ?1 ORDER BY id";
@@ -214,14 +216,14 @@ impl Store {
     }
 
     /// Record a `/clear` on window `head`: bump its `window_epochs.session_epoch` to `new_epoch`
-    /// and record every replaced `session_id` (with `cwd` and `cleared_at`) for the retention
-    /// sweep, all in one transaction.
+    /// and record every replaced session (account, session id; with `cwd` and `cleared_at`) for the
+    /// retention sweep, all in one transaction.
     pub fn clear_window(
         &self,
         head: NodeId,
         new_epoch: u32,
         cwd: &str,
-        session_ids: &[String],
+        sessions: &[(AccountId, String)],
         cleared_at: i64,
     ) -> DbResult<()> {
         let mut db = self.db();
@@ -234,14 +236,14 @@ impl Store {
                  cleared_at = excluded.cleared_at",
             params![head, new_epoch as i64, cleared_at],
         )?;
-        for sid in session_ids {
+        for (account, sid) in sessions {
             tx.execute(
-                "INSERT INTO replaced_sessions (session_id, cwd, replaced_at)
-                 VALUES (?1, ?2, ?3)
-                 ON CONFLICT(session_id) DO UPDATE SET
+                "INSERT INTO replaced_sessions (session_id, cwd, replaced_at, account_id)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(account_id, session_id) DO UPDATE SET
                      cwd = excluded.cwd,
                      replaced_at = MAX(replaced_sessions.replaced_at, excluded.replaced_at)",
-                params![sid, cwd, cleared_at],
+                params![sid, cwd, cleared_at, account],
             )?;
         }
         tx.commit()?;
@@ -273,22 +275,23 @@ impl Store {
     #[cfg(test)]
     pub fn record_replaced_session(
         &self,
+        account: AccountId,
         session_id: &str,
         cwd: &str,
         replaced_at: i64,
     ) -> DbResult<i64> {
         let db = self.db();
         db.execute(
-            "INSERT INTO replaced_sessions (session_id, cwd, replaced_at)
-             VALUES (?1, ?2, ?3)
-             ON CONFLICT(session_id) DO UPDATE SET
+            "INSERT INTO replaced_sessions (session_id, cwd, replaced_at, account_id)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(account_id, session_id) DO UPDATE SET
                  cwd = excluded.cwd,
                  replaced_at = MAX(replaced_sessions.replaced_at, excluded.replaced_at)",
-            params![session_id, cwd, replaced_at],
+            params![session_id, cwd, replaced_at, account],
         )?;
         db.query_row(
-            "SELECT id FROM replaced_sessions WHERE session_id = ?1",
-            [session_id],
+            "SELECT id FROM replaced_sessions WHERE session_id = ?1 AND account_id = ?2",
+            params![session_id, account],
             |r| r.get(0),
         )
     }
@@ -297,7 +300,7 @@ impl Store {
     pub fn list_replaced_sessions(&self) -> DbResult<Vec<ReplacedSession>> {
         let db = self.db();
         let mut stmt = db.prepare(
-            "SELECT id, session_id, cwd, replaced_at
+            "SELECT id, session_id, cwd, replaced_at, account_id
              FROM replaced_sessions
              ORDER BY replaced_at ASC, id ASC",
         )?;
@@ -307,6 +310,7 @@ impl Store {
                 session_id: r.get(1)?,
                 cwd: r.get(2)?,
                 replaced_at: r.get(3)?,
+                account_id: r.get(4)?,
             })
         })?
         .collect()
@@ -621,48 +625,6 @@ mod tests {
         assert!(store.current_window_sessions().unwrap().is_empty());
     }
 
-    /// The upgrade orders rows deleted before migration 0024 by their clock, a tie counting as
-    /// made before the deletion; with no node made by then (a clock step), every node does.
-    #[test]
-    fn migration_24_orders_old_deletions_by_their_clock() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("v23.db");
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        crate::data::store::migrate(&conn, &crate::data::store::MIGRATIONS[..23]).unwrap();
-        conn.execute_batch(
-            "INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 0);
-             INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at, updated_at, deleted_at) VALUES
-                 (1, 1, NULL, 'user', 'done', '{}', 100, 100, NULL),
-                 (2, 1, 1, 'assistant', 'done', '{}', 200, 200, NULL),
-                 (3, 1, 2, 'user', 'done', '{}', 300, 300, 500),
-                 (4, 1, 2, 'user', 'done', '{}', 500, 500, NULL),
-                 (5, 1, 2, 'user', 'done', '{}', 600, 600, 50),
-                 (6, 1, 2, 'user', 'done', '{}', 700, 700, NULL);",
-        )
-        .unwrap();
-        drop(conn);
-        let store = Store::open(&path).unwrap();
-        let seq = |id: NodeId| -> Option<NodeId> {
-            store
-                .db()
-                .query_row("SELECT deleted_seq FROM nodes WHERE id = ?1", [id], |r| {
-                    r.get(0)
-                })
-                .unwrap()
-        };
-        assert_eq!(
-            seq(3),
-            Some(4),
-            "node 4 was made in the deletion's millisecond"
-        );
-        assert_eq!(
-            seq(5),
-            Some(6),
-            "no node is that old: all count as made before"
-        );
-        assert_eq!(seq(4), None);
-    }
-
     /// R-F3: an old fork (no mark) is a window only while the sibling it forked beside is in
     /// `nodes`. Purging that deleted sibling must not make the fork the continuation of a Bypass
     /// parent. `late` forked beside `fork` after the sibling's deletion: marking `fork` first must
@@ -698,12 +660,10 @@ mod tests {
     /// Migration 0025 marks the user children rule 4 classifies as forked off today, all at once,
     /// and nothing else; a mode already picked is kept.
     #[test]
-    fn migration_25_marks_old_forks_window_heads_in_ask() {
+    fn a_purge_marks_the_forks_it_would_unfork_as_window_heads() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("v24.db");
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        crate::data::store::migrate(&conn, &crate::data::store::MIGRATIONS[..24]).unwrap();
-        conn.execute_batch(
+        let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+        store.db().execute_batch(
             r#"INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 0);
              INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at, updated_at, deleted_at, deleted_seq) VALUES
                  (1, 1, NULL, 'user', 'done', '{}', 1, 1, NULL, NULL),
@@ -721,8 +681,7 @@ mod tests {
                  ('window:7', 'permission_mode', '"bypass"');"#,
         )
         .unwrap();
-        drop(conn);
-        let store = Store::open(&path).unwrap();
+        store.purge_deleted(100).unwrap();
         let mode =
             |id: NodeId| (store.get_setting(&format!("window:{id}"), "permission_mode")).unwrap();
         for id in [4, 5] {
@@ -730,7 +689,7 @@ mod tests {
         }
         assert_eq!(mode(7), Some(json!("bypass")), "a picked mode is kept");
         assert_eq!(mode(1), Some(json!("bypass")), "the root keeps its own");
-        for id in [3, 6, 8, 9, 11] {
+        for id in [6, 8, 11] {
             assert_eq!(mode(id), None, "node {id} did not fork off");
         }
         assert_eq!(store.window_head(11).unwrap(), Some(1));
@@ -1121,7 +1080,7 @@ mod tests {
             assert_eq!(mode_of(store, id), (r, bypass.clone()), "step 4, node {id}");
         }
         let epoch = store.window_epoch(r).unwrap() + 1;
-        (store.clear_window(r, epoch, "/tmp/fix2", &["s0".into()], 1_000)).unwrap();
+        (store.clear_window(r, epoch, "/tmp/fix2", &[(1, "s0".into())], 1_000)).unwrap();
         assert_eq!(
             context_of(store, c_a),
             (1, vec![]),
@@ -1204,7 +1163,7 @@ mod tests {
 
         // Clearing line c bumps c's own epoch from the one its line is in; r is untouched.
         assert_eq!(store.window_epoch(b.c).unwrap(), 1);
-        (store.clear_window(b.c, 2, "/tmp/fix2", &["s1".into()], 2_000)).unwrap();
+        (store.clear_window(b.c, 2, "/tmp/fix2", &[(1, "s1".into())], 2_000)).unwrap();
         assert_eq!(context_of(&store, a3), (2, vec![]));
         assert_eq!(store.window_epoch(b.r).unwrap(), 1);
         assert_eq!(sessions(&store), HashSet::new());

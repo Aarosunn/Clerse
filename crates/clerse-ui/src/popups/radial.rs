@@ -693,6 +693,7 @@ mod tests {
                 ..Default::default()
             },
             created_at: 0,
+            account_id: 1,
             branch_node_id: None,
         }
     }

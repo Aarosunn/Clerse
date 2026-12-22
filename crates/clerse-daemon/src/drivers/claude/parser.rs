@@ -60,7 +60,7 @@ pub enum CliEvent {
         request_id: String,
     },
     /// Plan rate-limit windows from a `rate_limit_event` line (`unifiedWindows`).
-    RateLimit(Vec<(String, UsageWindow)>),
+    RateLimit(Vec<UsageWindow>),
     /// A subagent's own tool call (`assistant` line with a non-null `parent_tool_use_id`).
     /// Never turned into a top-level chat `ToolCall`.
     SubagentToolUse(Box<SubagentToolUseLine>),
@@ -598,10 +598,20 @@ fn shorten_chars(s: &str, max_chars: usize) -> String {
     }
 }
 
+/// What a client shows for one of Claude's limits; a name we do not know is shown as words.
+fn limit_label(name: &str) -> String {
+    match name {
+        "five_hour" => "Current session".into(),
+        "seven_day" => "This week".into(),
+        "seven_day_overage_included" => "This week, extra usage included".into(),
+        other => other.replace('_', " "),
+    }
+}
+
 /// Parse every valid window in `rate_limit_info.unifiedWindows` (falling back to top-level
 /// `rateLimitType` when `unifiedWindows` is absent). Unknown or malformed fields are ignored.
-fn parse_rate_limit(info: &Value) -> Vec<(String, UsageWindow)> {
-    let parse_entry = |entry: &Value| -> Option<UsageWindow> {
+fn parse_rate_limit(info: &Value) -> Vec<UsageWindow> {
+    let parse_entry = |name: &str, entry: &Value| -> Option<UsageWindow> {
         let utilization = entry["utilization"].as_f64().filter(|u| u.is_finite())?;
         let resets_secs = entry["resetsAt"].as_i64().or_else(|| {
             entry["resetsAt"]
@@ -610,24 +620,26 @@ fn parse_rate_limit(info: &Value) -> Vec<(String, UsageWindow)> {
                 .map(|n| n as i64)
         })?;
         Some(UsageWindow {
-            utilization,
-            resets_at: resets_secs.saturating_mul(1000),
-            status: entry["status"].as_str().unwrap_or_default().to_owned(),
+            id: name.to_owned(),
+            label: limit_label(name),
+            group: None,
+            used: utilization,
+            resets_at: Some(resets_secs.saturating_mul(1000)),
         })
     };
     let mut out = Vec::new();
     if let Some(windows) = info["unifiedWindows"].as_object() {
         for (name, entry) in windows {
-            if let Some(w) = parse_entry(entry) {
-                out.push((name.clone(), w));
+            if let Some(w) = parse_entry(name, entry) {
+                out.push(w);
             }
         }
     }
     if out.is_empty()
         && let Some(name) = info["rateLimitType"].as_str()
-        && let Some(w) = parse_entry(info)
+        && let Some(w) = parse_entry(name, info)
     {
-        out.push((name.to_owned(), w));
+        out.push(w);
     }
     out
 }
@@ -973,36 +985,33 @@ mod tests {
         assert_eq!(
             parse_line(line),
             vec![CliEvent::RateLimit(vec![
-                (
-                    "five_hour".into(),
-                    UsageWindow {
-                        utilization: 0.95,
-                        resets_at: 1_800_000_000_000,
-                        status: "allowed_warning".into(),
-                    }
-                ),
-                (
-                    "seven_day".into(),
-                    UsageWindow {
-                        utilization: 0.5,
-                        resets_at: 1_800_604_800_000,
-                        status: "allowed".into(),
-                    }
-                ),
+                UsageWindow {
+                    id: "five_hour".into(),
+                    label: "Current session".into(),
+                    group: None,
+                    used: 0.95,
+                    resets_at: Some(1_800_000_000_000),
+                },
+                UsageWindow {
+                    id: "seven_day".into(),
+                    label: "This week".into(),
+                    group: None,
+                    used: 0.5,
+                    resets_at: Some(1_800_604_800_000),
+                },
             ])]
         );
         // Fallback when unifiedWindows is absent, and never fatal on empty/missing info.
         let top = r#"{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour","resetsAt":1800000000,"status":"allowed","utilization":0.4}}"#;
         assert_eq!(
             parse_line(top),
-            vec![CliEvent::RateLimit(vec![(
-                "five_hour".into(),
-                UsageWindow {
-                    utilization: 0.4,
-                    resets_at: 1_800_000_000_000,
-                    status: "allowed".into(),
-                }
-            )])]
+            vec![CliEvent::RateLimit(vec![UsageWindow {
+                id: "five_hour".into(),
+                label: "Current session".into(),
+                group: None,
+                used: 0.4,
+                resets_at: Some(1_800_000_000_000),
+            }])]
         );
         assert_eq!(parse_line(r#"{"type":"rate_limit_event"}"#), vec![]);
         assert_eq!(

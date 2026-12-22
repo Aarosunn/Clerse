@@ -11,7 +11,7 @@
 use crate::App;
 use crate::data::store::now_ms;
 use clerse_protocol::{
-    AllowRule, AllowRuleId, DecidedPermission, Decision, ErrorCode, Event, Inbox, NodeId,
+    AllowRule, AllowRuleId, DecidedPermission, Decision, Driver, ErrorCode, Event, Inbox, NodeId,
     PermissionMode, PermissionOutcome, PermissionRequest, ProjectId, RpcError,
 };
 use serde_json::{Value, json};
@@ -117,6 +117,8 @@ pub fn inbox(app: &App, since: i64) -> Result<Inbox, RpcError> {
 
 /// What the turn runner got from a `can_use_tool` control request.
 pub struct Ask {
+    /// The CLI that asks: a rule is for one CLI's tool.
+    pub driver: Driver,
     pub request_id: String,
     pub tool_use_id: Option<String>,
     pub tool_name: String,
@@ -189,7 +191,7 @@ pub fn on_request(
         && !plan_mode
         && app
             .store
-            .is_always_allowed(project_id, &ask.tool_name)
+            .is_always_allowed(project_id, ask.driver, &ask.tool_name)
             // A rule that cannot be read is not applied: the request asks.
             .unwrap_or_else(|e| {
                 eprintln!("clerse-daemon: could not read the always-allowed tools: {e}");
@@ -229,6 +231,7 @@ pub fn on_request(
         request_id: public_id.clone(),
         project_id,
         node_id,
+        driver: ask.driver,
         tool_name: ask.tool_name,
         input: ask.input,
         tool_use_id: ask.tool_use_id,
@@ -376,7 +379,7 @@ fn resolve(
                 && !p.interactive
                 && p.req.mode != PermissionMode::Plan
             {
-                remember(app, p.req.project_id, &p.req.tool_name);
+                remember(app, p.req.project_id, p.req.driver, &p.req.tool_name);
             }
             allow_line(&p.cli_id, updated_input.unwrap_or(p.req.input.clone()))
         }
@@ -422,9 +425,9 @@ fn resolve(
 
 /// Store "allow always" for `tool` in `project` and tell every client, unless a rule already
 /// covers it. A store error is logged: the answer itself (allow) still goes out.
-fn remember(app: &App, project: ProjectId, tool: &str) {
+fn remember(app: &App, project: ProjectId, driver: Driver, tool: &str) {
     let _order = app.perms.rule_changes();
-    match app.store.add_allow_rule(project, tool, now_ms()) {
+    match app.store.add_allow_rule(project, driver, tool, now_ms()) {
         Ok(true) => rules_changed(app),
         Ok(false) => {}
         Err(e) => eprintln!("clerse-daemon: could not remember {tool} as always allowed: {e}"),
@@ -617,6 +620,7 @@ mod tests {
 
     fn bash_ask(request_id: &str, mode: PermissionMode) -> Ask {
         Ask {
+            driver: Driver::Claude,
             request_id: request_id.into(),
             tool_use_id: Some(format!("tu_{request_id}")),
             tool_name: "Bash".into(),

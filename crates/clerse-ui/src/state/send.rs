@@ -16,7 +16,7 @@ impl Model {
             if n.role == Role::User {
                 let c = &n.content;
                 out.model = out.model.or_else(|| c.model.clone());
-                out.effort = out.effort.or(c.effort);
+                out.effort = out.effort.or_else(|| c.effort.clone());
             }
             cur = n.parent_id;
         }

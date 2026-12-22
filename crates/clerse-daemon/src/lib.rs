@@ -53,8 +53,8 @@ pub(crate) struct App {
     pub events: broadcast::Sender<(ProjectId, Arc<Event>)>,
     /// See [`App::workspace_changes`].
     workspace_changes: Mutex<()>,
-    /// See [`App::usage_changes`].
-    usage_changes: Mutex<()>,
+    /// See [`App::account_changes`].
+    account_changes: Mutex<()>,
     /// See [`App::commands_changes`].
     commands_changes: Mutex<()>,
     /// See [`App::mode_changes`].
@@ -174,8 +174,10 @@ impl App {
 
     /// Hold while merging and emitting Claude plan usage so concurrent turns/btws write and
     /// broadcast in one order. Taken before the store lock, never inside it.
-    pub(crate) fn usage_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.usage_changes.lock().unwrap_or_else(|e| e.into_inner())
+    pub(crate) fn account_changes(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.account_changes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     /// Hold while updating and emitting a chat's CLI slash commands so updates stay ordered.
@@ -290,7 +292,7 @@ impl App {
             perms: control::permissions::Permissions::default(),
             events: broadcast::channel(64).0,
             workspace_changes: Mutex::new(()),
-            usage_changes: Mutex::new(()),
+            account_changes: Mutex::new(()),
             commands_changes: Mutex::new(()),
             mode_changes: Mutex::new(()),
             clear_changes: Mutex::new(()),
@@ -345,7 +347,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 perms: control::permissions::Permissions::default(),
                 events: broadcast::channel(4096).0,
                 workspace_changes: Mutex::new(()),
-                usage_changes: Mutex::new(()),
+                account_changes: Mutex::new(()),
                 commands_changes: Mutex::new(()),
                 mode_changes: Mutex::new(()),
                 clear_changes: Mutex::new(()),

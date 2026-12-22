@@ -205,3 +205,18 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **To build:** `PermissionMode` loses `ask` and `plan`; `chat/mode.rs`, the pill, `/plan` (`chat/slash.rs`), `ctrl-l`, the daemon's mode handling, the artifact's `/plan` command and its Plan wording, then PROTOCOL.md and the tests. Old stored `ask` or `plan` values read as Auto.
 - **Bring Plan back only when** the approval step works in `-p`, or the CLI can switch mode inside a running process. Neither is checked.
 
+## ADR 0025: The protocol names accounts and CLIs, not Claude
+2026-12-21 · accepted (v0.2.0 run, `docs/spec/DRIVERS.md`). Codex, agy and a second Claude login come later in the run; the protocol and the schema change once, now.
+
+- **Account** = one login of one CLI (`accounts`: driver, name, CLI path, settings folder; row 1 = the user's own `claude`). Clerse stores where a login lives and hands that folder to the CLI (`CLAUDE_CONFIG_DIR` for Claude). It never opens the folder, never stores a secret and never signs in. An account can be changed, not removed: nodes, btws and replaced sessions name it.
+- **A turn names its account**; without one it takes the account of the node it is sent from. A session belongs to the account that made it: a turn on another account starts fresh with the history as text, the same way a lost session does. The account's CLI is part of what a parked process is matched on, so a process is never reused across logins.
+- **Capabilities, models and effort levels come with the account** (`account.list`), so a client asks instead of knowing. Effort is a string: each CLI has its own levels. The daemon only checks that it is one safe word.
+- **Always-allowed tools are per CLI** (`allow_rules.driver`): `Bash` in one CLI is not `Bash` in another.
+- **Limits** are a list of named windows per account, stored on the account; an account that reported none has no record, so nothing can show 0 % for "unknown".
+
+## ADR 0027: One fresh v0.2.0 schema in a new file
+2026-12-21 · accepted (v0.2.0 run; the owner: no data from v0.1.0 has to survive).
+
+- The database is `canvas.db` in the data dir, with one migration (`migrations/0001_v0.2.0.sql`) instead of the 28 of v0.1.0. v0.1.0's `clerse.db` is neither opened nor deleted: a v0.1.0 daemon still finds its data.
+- The file is marked (`application_id` = "Clrs"). A database that has tables but not the mark (someone pointed the daemon at a v0.1.0 file, or at another program's) is refused with a message and left as it is.
+- `migrate` (`data/store.rs`) is the one place that sees the old version before anything changes: backup-before-migrate and refuse-newer go there (row P11). Until then `rusqlite_migration` refuses a newer `user_version` with its own error.

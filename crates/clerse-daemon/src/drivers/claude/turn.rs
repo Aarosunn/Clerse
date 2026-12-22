@@ -8,11 +8,11 @@ use crate::App;
 use crate::control::permissions::{self, Ask, PermUpdate};
 use crate::data::store::{cancel_pending, now_ms};
 use crate::execution::pool::{self, Key, Live};
-use crate::features::{clear, context, mode};
+use crate::features::{accounts, clear, context, mode};
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, AttachmentRef, EndReason, ErrorCode, Event, Node, NodeContent,
-    NodeId, NodeStatus, PermissionMode, PermissionOutcome, ProjectId, Role, RpcError, ToolCall,
-    ToolPermission, TurnOptions, TurnStarted,
+    AccountId, AttachmentInput, AttachmentKind, AttachmentRef, Driver, EndReason, ErrorCode, Event,
+    Node, NodeContent, NodeId, NodeStatus, PermissionMode, PermissionOutcome, ProjectId, Role,
+    RpcError, ToolCall, ToolPermission, TurnOptions, TurnStarted,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -360,6 +360,19 @@ pub(crate) fn start_branch_turn(
     begin_turn(app, parent_id, Some(prompt), false, true, options, vec![])
 }
 
+/// `effort` as `--effort` takes it: one word (the CLI itself knows which ones a model has).
+fn check_effort(effort: &str) -> Result<(), RpcError> {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if effort.is_empty()
+        || effort.len() > 32
+        || effort.starts_with('-')
+        || !effort.chars().all(word)
+    {
+        return Err(bad_request(format!("not an effort level: {effort:?}")));
+    }
+    Ok(())
+}
+
 /// `turn.resend`: ask the sent user node `node_id` again as a new sibling turn (ADR 0005).
 /// Starts in `Ask` whatever the original turn's or parent window's mode was (ADR 0013).
 pub fn resend_turn(
@@ -461,8 +474,9 @@ fn begin_turn(
         let prompt = prompt.unwrap_or_else(|| target.content.text.clone());
         check_prompt(&prompt)?;
         options = TurnOptions {
+            account_id: Some(target.account_id),
             model: target.content.model.clone(),
-            effort: target.content.effort,
+            effort: target.content.effort.clone(),
             // ADR 0013: a retry/edit sibling starts in Ask, never inheriting Bypass/Auto/Plan.
             permission_mode: None,
         };
@@ -502,6 +516,14 @@ fn begin_turn(
         .then_some(effective_mode)
         .or(options.permission_mode);
 
+    if let Some(e) = &options.effort {
+        check_effort(e)?;
+    }
+    // Who runs it: this turn's choice, else the account the chat last used. (Read before any node
+    // exists, like the plan below.)
+    let account = options.account_id.unwrap_or(target.account_id);
+    let cli = accounts::cli(app, account)?;
+
     // Plan before touching the DB, so a failure here can't leave a node stuck `streaming`.
     if !resend && !is_draft {
         chain.push(target.clone());
@@ -522,7 +544,7 @@ fn begin_turn(
     // `epoch_chain` is empty so the next turn starts fresh with no `--resume` and no replayed
     // pre-clear messages.
     let epoch_chain = clear::epoch_suffix(&chain, epoch);
-    let (resume, prompt_to_send) = plan_resume(&epoch_chain, &prompt);
+    let (resume, prompt_to_send) = plan_resume(&epoch_chain, account, &prompt);
     // Where in that session the parent's turn ended (None for rows from before ADR 0009).
     let resume_at = match (&resume, epoch_chain.last()) {
         (Some(_), Some(p)) => app.store.resume_point(p.id).map_err(internal)?,
@@ -636,7 +658,8 @@ fn begin_turn(
                 n.content.text = prompt.clone();
                 n.content.attachments = refs;
                 n.content.model = options.model.clone();
-                n.content.effort = options.effort;
+                n.content.effort = options.effort.clone();
+                n.account_id = account;
                 n.content.permission_mode = recorded_mode;
                 n.status = NodeStatus::Done;
                 crate::features::chat::apply_initial_auto_meta(n, &prompt);
@@ -652,7 +675,7 @@ fn begin_turn(
             resend_of,
             attachments: refs,
             model: options.model.clone(),
-            effort: options.effort,
+            effort: options.effort.clone(),
             permission_mode: recorded_mode,
             session_epoch: epoch,
             ..Default::default()
@@ -683,7 +706,14 @@ fn begin_turn(
         }
         let n = app
             .store
-            .insert_node(project.id, parent, Role::User, NodeStatus::Done, content)
+            .insert_node_as(
+                Some(account),
+                project.id,
+                parent,
+                Role::User,
+                NodeStatus::Done,
+                content,
+            )
             .map_err(internal)?;
         if creates_new_window {
             if n.parent_id.is_some() {
@@ -739,15 +769,12 @@ fn begin_turn(
         },
     );
 
-    let bin = setting_str(app, "claude_bin")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| app.claude_bin.clone());
     let mode = effective_mode;
     let key = Key {
-        bin: bin.clone(),
+        cli: cli.clone(),
         cwd: PathBuf::from(&project.path),
         model: model.clone(),
-        effort: options.effort,
+        effort: options.effort.clone(),
         mode,
     };
     // The process that produced the parent, if still idle with the same settings, is written to
@@ -759,10 +786,10 @@ fn begin_turn(
         _ => None,
     };
     let mut cmd = command(
-        &bin,
+        &cli,
         Path::new(&project.path),
         model.as_deref(),
-        options.effort,
+        options.effort.as_deref(),
         mode,
         resume.as_deref(),
         resume_at.as_deref(),
@@ -770,10 +797,10 @@ fn begin_turn(
     cmd.env(TASK_LIST_ENV, &task_list);
     let retry = resume.is_some().then(|| {
         let mut cmd = command(
-            &bin,
+            &cli,
             Path::new(&project.path),
             model.as_deref(),
-            options.effort,
+            options.effort.as_deref(),
             mode,
             None,
             None,
@@ -811,7 +838,7 @@ fn begin_turn(
         busy: Some(busy),
         cancel,
     };
-    let run = AbortOnDrop(tokio::spawn(turn.run(cmd, bin, content)));
+    let run = AbortOnDrop(tokio::spawn(turn.run(cmd, cli.bin, content)));
     app.spawn(supervise(app.clone(), project.id, root, assistant.id, run));
     Ok(TurnStarted {
         user_node: user,
@@ -865,12 +892,14 @@ pub(crate) fn setting_str(app: &App, key: &str) -> Option<String> {
 
 /// Resume the parent assistant's session if we can; otherwise start fresh, replaying the
 /// ancestor chain as plain text when there is history the new process would not know about.
-/// `chain` = the new user node's ancestors, root first.
-fn plan_resume(chain: &[Node], prompt: &str) -> (Option<String>, String) {
+/// `chain` = the new user node's ancestors, root first. A session belongs to the account that made
+/// it: another account starts fresh.
+fn plan_resume(chain: &[Node], account: AccountId, prompt: &str) -> (Option<String>, String) {
     let prompt = prompt.to_owned();
     if let Some(parent) = chain.last()
         && parent.role == Role::Assistant
         && parent.status == NodeStatus::Done
+        && parent.account_id == account
         && let Some(sid) = &parent.claude_session_id
     {
         return (Some(sid.clone()), prompt);
@@ -1269,6 +1298,7 @@ impl Turn {
             }
             CliEvent::CanUseTool(a) => {
                 let ask = Ask {
+                    driver: Driver::Claude,
                     request_id: a.request_id,
                     tool_use_id: a.tool_use_id.clone(),
                     tool_name: a.tool_name,
@@ -1320,7 +1350,7 @@ impl Turn {
                 let _ = stdin.send(permissions::unsupported_line(&request_id));
             }
             CliEvent::RateLimit(windows) => {
-                crate::features::usage::record(&self.app, windows);
+                crate::features::usage::record(&self.app, self.key.cli.account, windows);
             }
             CliEvent::SubagentToolUse(line) => {
                 self.subagent_tools.insert(line.tool_use_id.clone());
@@ -1777,7 +1807,11 @@ mod tests {
             cost_base: 0.0,
             key: Key {
                 cwd: PathBuf::from(&proj.path),
-                bin: PathBuf::from("claude"),
+                cli: accounts::Cli {
+                    account: 1,
+                    bin: PathBuf::from("claude"),
+                    config_dir: None,
+                },
                 model: None,
                 effort: None,
                 mode: PermissionMode::Ask,
