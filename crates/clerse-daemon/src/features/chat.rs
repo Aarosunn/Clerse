@@ -590,6 +590,7 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
         effort: None,
         purpose: Purpose::Describe,
         chat_key: String::new(),
+        agent_tools: false,
     };
     let origin = Origin::from(fork.resume, fork.resume_at);
 

@@ -12,12 +12,13 @@ use crate::features::agents::{self, TurnAgents};
 use crate::features::attachments::{base64_len, check_attachments};
 use crate::features::plan::PlanNote;
 use crate::features::shells::Running;
-use crate::features::{accounts, clear, mode};
+use crate::features::spawned::{self, Spawned};
+use crate::features::{accounts, agent_tools, clear, mode};
 use crate::{App, STOP_WAIT, TurnSlot};
 use clerse_protocol::{
-    AccountId, AgentStatus, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Driver,
-    EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionMode, Project,
-    ProjectId, Role, RpcError, ShellId, TurnOptions, TurnStarted, ViewId,
+    AccountId, Agent, AgentStatus, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef,
+    Driver, EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionMode,
+    Project, ProjectId, Role, RpcError, ShellId, TurnOptions, TurnStarted, ViewId,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -41,10 +42,15 @@ pub(crate) fn task_list_id(app: &App, node: NodeId, epoch: u32) -> Result<String
         .get_node(root)
         .map_err(internal)?
         .map_or(0, |n| n.created_at);
+    Ok(task_list_of(root, created, epoch))
+}
+
+/// The list of the chat whose first message is `root`.
+fn task_list_of(root: NodeId, created_at: i64, epoch: u32) -> String {
     if epoch == 0 {
-        Ok(format!("clerse-{root}-{created}"))
+        format!("clerse-{root}-{created_at}")
     } else {
-        Ok(format!("clerse-{root}-{created}-e{epoch}"))
+        format!("clerse-{root}-{created_at}-e{epoch}")
     }
 }
 
@@ -76,6 +82,21 @@ pub(crate) const MAX_TURNS: u64 = 12;
 /// The most agents that chats start themselves can run at once, and how many may unless
 /// `global/max_agents` says less (ADR 0031).
 pub(crate) const MAX_AGENTS: u64 = 3;
+
+/// The mode of every agent that a chat starts, whatever that chat's own is, and never read from
+/// anywhere else (ADR 0031). An agent must not have more rights than its chat, and there is no mode
+/// below this one: if one comes, an agent gets the lower of the two.
+pub(crate) const AGENT_MODE: PermissionMode = PermissionMode::Auto;
+
+/// What an agent is told before its task. Not stored: the user sees the task.
+const AGENT_NOTE: &str = "You were started by another chat. Your last message is returned to it.";
+
+/// `global/max_agents`: 0 (no chat can start one) to [`MAX_AGENTS`], the default.
+pub(crate) fn max_agents(app: &App) -> usize {
+    let set = app.store.get_setting("global", "max_agents").ok().flatten();
+    let n = set.and_then(|v| v.as_u64()).unwrap_or(MAX_AGENTS);
+    n.min(MAX_AGENTS) as usize
+}
 
 /// `global/max_concurrent_turns`: 1 to [`MAX_TURNS`], default 2 (the quota guard, ADR 0008).
 fn max_turns(app: &App) -> usize {
@@ -590,6 +611,7 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         effort: options.effort.clone(),
         purpose: Purpose::Chat { mode },
         chat_key: task_list,
+        agent_tools: agent_tools::offered(app),
     };
     Ok(Plan {
         epoch,
@@ -893,41 +915,176 @@ fn launch(app: &Arc<App>, place: Place, plan: Plan, stored: Stored, slot: TurnSl
     let Stored {
         user, assistant, ..
     } = stored;
-    let project = place.project.id;
+    if plan.setup.agent_tools {
+        slot.starts_agents(assistant.id);
+    }
+    let head = place.head.unwrap_or(user.id);
     let turn = Turn {
         cost_base: plan.cost_base,
         plan_note: stored.plan_note,
-        setup: plan.setup,
-        mode: plan.mode,
         reuse: plan.reuse,
+        retry: plan.retry,
+        ..new_turn(
+            app,
+            slot,
+            assistant.clone(),
+            place.root,
+            head,
+            plan.setup,
+            plan.mode,
+        )
+    };
+    let prompt = Prompt {
+        text: plan.text,
+        attachments: stored.attachments,
+    };
+    run(app, turn, plan.origin, prompt);
+    TurnStarted {
+        user_node: user,
+        assistant_node: assistant,
+    }
+}
+
+/// A turn that writes `reply`, in a session of its own from its first message on.
+fn new_turn(
+    app: &Arc<App>,
+    slot: TurnSlot,
+    reply: Node,
+    chat_root: NodeId,
+    window_head: NodeId,
+    setup: Setup,
+    mode: PermissionMode,
+) -> Turn {
+    let project = reply.project_id;
+    Turn {
+        cost_base: Some(0.0),
+        plan_note: None,
+        setup,
+        mode,
+        reuse: None,
         own_cost: 0.0,
         settling: None,
         resume_at: None,
         asks: Asks::new(app),
         running: Running::new(app, project),
         ctx_deadline: None,
-        retry: plan.retry,
+        retry: None,
         resume_miss: false,
         early: HashMap::new(),
-        agents: TurnAgents::new(project, assistant.id),
+        agents: TurnAgents::new(project, reply.id),
+        calls: None,
+        spawned: None,
         app: app.clone(),
         project_id: project,
-        chat_root: place.root,
-        window_head: place.head.unwrap_or(user.id),
-        node: assistant.clone(),
+        chat_root,
+        window_head,
+        node: reply,
         cancel: slot.cancel.clone(),
         slot: Some(slot),
+    }
+}
+
+/// Runs `turn` in a task of its own.
+fn run(app: &Arc<App>, turn: Turn, origin: Origin, prompt: Prompt) {
+    let (project, reply) = (turn.project_id, turn.node.id);
+    let run = AbortOnDrop(tokio::spawn(turn.run(origin, prompt)));
+    app.spawn(supervise(app.clone(), project, reply, run));
+}
+
+/// What a reply asks an agent to do.
+pub(crate) struct AgentTask {
+    pub reply: NodeId,
+    /// What the turn of that reply runs with.
+    pub by: Setup,
+    /// Its tool call.
+    pub call: String,
+    pub name: String,
+    pub task: String,
+    pub account: AccountId,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+/// Starts an agent for a reply (`spawn_agent`, ADR 0031): a chat of its own, in the same folder, with
+/// one message and one turn. As in [`begin_turn`], nothing is stored before all that can be refused has
+/// been.
+pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent, RpcError> {
+    check_prompt(&asked.task)?;
+    if let Some(m) = &asked.model {
+        check_model(m)?;
+    }
+    if let Some(e) = &asked.effort {
+        check_effort(e)?;
+    }
+    let cli = accounts::cli(app, asked.account)?;
+    check_mode(cli.driver, AGENT_MODE)?;
+    let parent = (app.store.get_node(asked.reply).map_err(internal)?)
+        .ok_or_else(|| not_found("the reply that asked for it is gone"))?;
+    agents::refuse_agents_chat(&parent)?; // an agent starts none
+    let slot = app.claim_agent(parent.id, max_agents(app))?; // any early return frees it
+
+    let agent = Agent {
+        id: 0, // the store gives it, and the chat
+        project_id: parent.project_id,
+        chat_id: 0,
+        parent_node_id: parent.id,
+        parent_agent_id: None,
+        tool_call_id: asked.call,
+        child_node_id: None,
+        description: asked.name,
+        agent_type: None,
+        model: asked.model.clone(),
+        account_id: Some(asked.account),
+        effort: asked.effort.clone(),
+        status: AgentStatus::Running,
+        stuck: None,
+        tool_call_count: 0,
+        recent_tools: vec![],
+        steps: vec![],
+        answer: None,
+        started_at: now_ms(),
+        ended_at: None,
+    };
+    let task = NodeContent {
+        text: asked.task.clone(),
+        model: asked.model.clone(),
+        effort: asked.effort.clone(),
+        permission_mode: Some(AGENT_MODE),
+        ..Default::default()
+    };
+    let (agent, task, reply) =
+        (app.store.insert_agent(&agent, task, NodeContent::default())).map_err(internal)?;
+    slot.in_window(task.id);
+    for node in [&task, &reply] {
+        app.emit(node.project_id, Event::NodeCreated { node: node.clone() });
+    }
+    app.emit(
+        agent.project_id,
+        Event::AgentUpdated {
+            agent: agent.clone(),
+        },
+    );
+
+    let other_cli = cli.driver != asked.by.cli.driver;
+    let setup = Setup {
+        cli,
+        cwd: asked.by.cwd,
+        model: asked.model,
+        effort: asked.effort,
+        purpose: Purpose::Chat { mode: AGENT_MODE },
+        chat_key: task_list_of(task.id, task.created_at, 0),
+        agent_tools: false,
+    };
+    let turn = Turn {
+        spawned: Some(Spawned::new(agent.clone(), other_cli)),
+        ..new_turn(app, slot, reply, task.id, task.id, setup, AGENT_MODE)
     };
     let prompt = Prompt {
-        text: plan.text,
-        attachments: stored.attachments,
+        text: format!("{AGENT_NOTE}\n\n{}", asked.task),
+        attachments: vec![],
     };
-    let run = AbortOnDrop(tokio::spawn(turn.run(plan.origin, prompt)));
-    app.spawn(supervise(app.clone(), project, assistant.id, run));
-    TurnStarted {
-        user_node: user,
-        assistant_node: assistant,
-    }
+    run(app, turn, Origin::New, prompt);
+    Ok(agent)
 }
 
 /// Waits for the turn task. If it panicked, the node must not stay `streaming` forever
@@ -936,12 +1093,13 @@ fn launch(app: &Arc<App>, place: Place, plan: Plan, stored: Stored, slot: TurnSl
 async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut run: AbortOnDrop) {
     let Err(e) = (&mut run.0).await else { return };
     eprintln!("clerse-daemon: turn task for node {node_id} died: {e}");
+    app.stop_agents(node_id);
     agents::settle(&app, node_id, AgentStatus::Failed);
     let Ok(Some(mut n)) = app.store.get_node(node_id) else {
         return;
     };
     if n.status != NodeStatus::Streaming {
-        return;
+        return spawned::settle(&app, &n);
     }
     let msg = format!("turn task failed: {e}");
     n.status = NodeStatus::Error;
@@ -953,6 +1111,7 @@ async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut ru
     if let Err(e) = app.store.save_node(&n) {
         eprintln!("clerse-daemon: could not save node {node_id}: {e}");
     }
+    spawned::settle(&app, &n);
     app.emit(
         project_id,
         Event::Error {

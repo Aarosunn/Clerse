@@ -905,6 +905,7 @@ mod tests {
             effort: None,
             purpose: Purpose::Chat { mode },
             chat_key: String::new(),
+            agent_tools: false,
         }
     }
 

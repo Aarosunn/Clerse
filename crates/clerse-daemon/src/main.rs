@@ -1,7 +1,7 @@
 //! Binary entry point for `clerse-daemon`: resolves socket, database, CLI, and transcript
 //! paths from the environment (or OS defaults) and runs the daemon server.
 
-use clerse_daemon::{Config, eprintln, run};
+use clerse_daemon::{Config, RELAY_ARG, eprintln, run};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -11,10 +11,7 @@ const DB_FILE: &str = "canvas.db";
 
 fn main() -> ExitCode {
     // A CLI starts this program too, for the tools of its chat (ADR 0031). Then it is no daemon.
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|a| a == "agent-tools")
-    {
+    if std::env::args_os().nth(1).is_some_and(|a| a == RELAY_ARG) {
         return clerse_daemon::relay_agent_tools();
     }
     daemon()
