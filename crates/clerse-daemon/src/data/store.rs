@@ -706,16 +706,16 @@ impl Store {
             .filter(|u| u.node.status != NodeStatus::Streaming)
             .map(|u| u.node.id)
             .collect();
-        db.query_row(
-            "WITH RECURSIVE gone(id) AS (
-                 SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
-                 UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)
-             SELECT MIN(created_at) FROM nodes
-             WHERE project_id = ?1 AND status = 'streaming' AND id NOT IN gone
-               AND id NOT IN (SELECT value FROM json_each(?2))",
-            params![project_id, to_json(&over)],
-            |r| r.get(0),
-        )
+        let running: Vec<(NodeId, i64)> = db
+            .prepare_cached(RUNNING)?
+            .query_map([project_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<DbResult<_>>()?;
+        for (id, since) in running {
+            if !over.contains(&id) && !is_hidden_db(&db, id)? {
+                return Ok(Some(since));
+            }
+        }
+        Ok(None)
     }
 
     /// `id` and everything under it, unordered.
@@ -1823,6 +1823,11 @@ fn account_of(db: &Connection, id: NodeId) -> DbResult<AccountId> {
     Ok(a.unwrap_or(FIRST_ACCOUNT))
 }
 
+/// The replies of project `?1` that run, oldest first. Asked after each change of a node: not one that
+/// ended may be looked at.
+const RUNNING: &str = "SELECT id, created_at FROM nodes
+     WHERE project_id = ?1 AND status = 'streaming' ORDER BY created_at";
+
 /// True when `id` or one of its ancestors is soft-deleted.
 fn is_hidden_db(db: &Connection, id: NodeId) -> DbResult<bool> {
     db.query_row(
@@ -2347,6 +2352,7 @@ mod tests {
             (attempts::ATTEMPTS, &1, "nodes_by_first_attempt"),
             (attempts::STANDING, &1, "nodes_standing"),
             (SESSION_COST_BASE, &"s", "nodes_by_session"),
+            (RUNNING, &1, "nodes_running"),
         ] {
             let plan = query_plan(&db, sql, arg);
             assert!(
@@ -2358,6 +2364,31 @@ mod tests {
                 "unexpected scan: {plan:?}\n{sql}"
             );
         }
+    }
+
+    #[test]
+    fn a_project_runs_since_its_oldest_reply_that_is_not_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("runs.db")).unwrap();
+        let p = s.add_project("/p", "p").unwrap().id;
+        let running_reply = |at: i64| {
+            let content = NodeContent::default;
+            let (user, done, runs) = (Role::User, NodeStatus::Done, NodeStatus::Streaming);
+            let root = s.insert_node(p, None, user, done, content()).unwrap().id;
+            let reply = (s.insert_node(p, Some(root), Role::Assistant, runs, content())).unwrap();
+            let sql = "UPDATE nodes SET created_at = ?2 WHERE id = ?1";
+            s.db().execute(sql, [reply.id, at]).unwrap();
+            (root, reply.id)
+        };
+        assert_eq!(s.running_since(p).unwrap(), None);
+        let (_, newer) = running_reply(20);
+        let (root, _) = running_reply(10);
+        assert_eq!(s.running_since(p).unwrap(), Some(10));
+        assert_eq!(s.running_since(p + 1).unwrap(), None, "another project");
+        s.soft_delete_node(root).unwrap();
+        assert_eq!(s.running_since(p).unwrap(), Some(20), "under a deleted one");
+        s.soft_delete_node(newer).unwrap();
+        assert_eq!(s.running_since(p).unwrap(), None);
     }
 
     #[test]
