@@ -1147,6 +1147,24 @@ fn the_permissions_page_without_rules_says_nothing_yet(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("settings-rule-3").is_none());
 }
 
+/// P10 (menu.css 241-246): the other agents' pill is on the cursor row alone, right of the name:
+/// one 13 px mark padded 8 and 3.
+#[gpui::test]
+fn only_the_cursor_row_shows_the_other_agents(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-list-agents").unwrap();
+    let rows: Vec<_> = scene.screen.as_ref().unwrap().main.table.rows().collect();
+    assert!(rows[0].cursor && !rows[1].cursor);
+    assert!(!rows[0].others.is_empty() && !rows[1].others.is_empty());
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    // Bounds are kept by name and row 1 is drawn after row 0: a pill of its own would be found.
+    let pill = cx.debug_bounds("agents-pill").expect("pill");
+    let row = cx.debug_bounds("ws-row-0").expect("row");
+    assert_eq!(pill.size, size(px(29.), px(19.)));
+    assert!(row.contains(&pill.origin) && row.contains(&pill.bottom_right()));
+}
+
 /// H7c, P10 (menu.css 416-437): an account's header is 32 high, its window rows 44, its bars
 /// 160x6; clicking a header sends its account's `Click::UsageFold`; folded hides that card and
 /// shows its summary; an account without a report shows the empty notice.

@@ -242,6 +242,7 @@ impl Model {
     pub(super) fn load_others(&mut self, cur: ProjectId) -> Vec<Call> {
         let ids: Vec<ProjectId> = self.projects.iter().map(|p| p.id).collect();
         self.menu_nodes.retain(|id, _| ids.contains(id));
+        self.menu_agents.retain(|id, _| ids.contains(id));
         ids.into_iter()
             .filter(|&id| id != cur)
             .flat_map(|id| {
@@ -469,6 +470,7 @@ impl Model {
             Call::NodeList { project_id } if Some(*project_id) == self.project => {
                 self.nodes = parse(value).unwrap_or_default();
                 self.reorder();
+                self.read_agents(*project_id);
                 let mut calls = vec![];
                 if let Some(n) = self.select_after_load.take() {
                     calls = self.open_node(n);
@@ -718,6 +720,7 @@ impl Model {
             Call::NodeList { project_id } => {
                 self.menu_nodes
                     .insert(*project_id, parse(value).unwrap_or_default());
+                self.read_agents(*project_id);
                 vec![]
             }
             Call::SettingsGet { scope, key } if key == FORK_HEADS_KEY => {
@@ -741,7 +744,7 @@ impl Model {
             Call::AccountList {} => {
                 // An answer that does not read keeps the accounts it had.
                 if let Some(accounts) = parse(value) {
-                    self.accounts = accounts;
+                    self.set_accounts(accounts);
                 }
                 vec![]
             }
@@ -994,7 +997,7 @@ impl Model {
                     None => self.usage.push(usage),
                 }
             }
-            Event::AccountsUpdated { accounts } => self.accounts = accounts,
+            Event::AccountsUpdated { accounts } => self.set_accounts(accounts),
             Event::ProjectActivity {
                 project_id,
                 running_since,

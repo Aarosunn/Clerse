@@ -57,6 +57,7 @@
 //!
 //! Settings (H7a-H7d):
 //!
+//! - `hub-list-agents`: the list with the marks of more than one agent (P10).
 //! - `hub-settings-daemon`: the settings sheet opened from the daemon card (Daemon page). Shot at
 //!   SHOT_W=900 it is the narrow sheet.
 //! - `hub-settings-permissions`: the sheet on Permissions with the keys on its page (`j l`):
@@ -182,6 +183,16 @@ fn list(name: &str) -> Option<MenuScene> {
     };
     match name {
         "hub-list" | "hub-list-empty" => {}
+        // P10: the cursor row's workspace and the next one used a second agent; the third's main
+        // agent is not Claude.
+        "hub-list-agents" => {
+            l.agents = [
+                (1, vec![Driver::Claude, Driver::Unknown]),
+                (2, vec![Driver::Claude, Driver::Unknown]),
+                (3, vec![Driver::Unknown]),
+            ]
+            .into();
+        }
         "hub-list-collection" => {
             live::click(&mut st, &l, Click::Collection(1));
             live::click(&mut st, &l, Click::List);

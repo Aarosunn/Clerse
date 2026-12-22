@@ -13,7 +13,8 @@
 //! rows onto a sidebar collection moves them too ([`drag`], H4b); New picks a folder and adds a
 //! canvas in the viewed collection, or finds the one that folder has and opens it ([`added`],
 //! H8a);
-//! agent → "Claude Code" for every row; "N live" chip → hidden (0); settings sheet → Daemon
+//! a row's mark is its newest reply's agent, the others show on the cursor row (P10);
+//! "N live" chip → hidden (0); settings sheet → Daemon
 //! (status, counts, the real paths), Permissions (H7b: the timeout, what a timeout does, the
 //! model, and the always-allowed tools the daemon stores, removable with `d d` / `x` and `u`;
 //! misc-7's toggles and per-tool timeouts have no backend and are gone), Usage (H7c: each
@@ -37,8 +38,8 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use clerse_protocol::{
     Account, AccountId, AccountUsage, AllowRule, Call, Collection, CollectionId, CostReport,
-    Decision, INBOX, ItemState, Node, NodeId, NodeStatus, PermissionRequest, Project, ProjectId,
-    Role, ToolKind,
+    Decision, Driver, INBOX, ItemState, Node, NodeId, NodeStatus, PermissionRequest, Project,
+    ProjectId, Role, ToolKind,
 };
 use serde_json::{Value, json};
 
@@ -64,6 +65,7 @@ pub use added::{
     Adding, OPEN_DELAY_MS, Opening, add_answered, added, begin_add, can_add, open_due, open_timer,
 };
 use ctx::*;
+pub use home::agents_of;
 use home::*;
 pub use keys::key;
 use keys::*;
@@ -130,6 +132,9 @@ pub struct Live {
     pub accounts: Vec<Account>,
     /// The limits of each account that has reported any, as its CLI last did.
     pub usage: Vec<AccountUsage>,
+    /// Which agents each workspace's replies came from, the main one first ([`agents_of`]): as
+    /// fresh as its nodes were when the Hub opened. A missing or empty entry: no reply yet.
+    pub agents: HashMap<ProjectId, Vec<Driver>>,
     /// `usage.cost`: aggregated 30-day per-turn spend and recorded token counts.
     pub cost_report: Option<CostReport>,
 }

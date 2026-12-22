@@ -1426,3 +1426,36 @@ fn a_project_added_elsewhere_appears_in_the_open_hub() {
     });
     assert!(listed(&m));
 }
+
+/// P10: the Hub reads a workspace's agents when its nodes come in, when the accounts change and,
+/// for the one on the canvas, when it opens.
+#[test]
+fn the_hub_reads_each_workspaces_agents_from_its_replies() {
+    let mut m = menu_model();
+    let agents = |m: &Model, p: ProjectId| m.menu_live(0).agents.get(&p).cloned();
+    // The nodes came before the accounts.
+    assert_eq!(agents(&m, 2), Some(vec![]));
+    let mut other = crate::fixtures::account(2, "Another CLI");
+    other.driver = Driver::Unknown;
+    let accounts = vec![crate::fixtures::account(1, "Claude Code"), other];
+    m.on_response(&Call::AccountList {}, Ok(json!(accounts)));
+    assert_eq!(agents(&m, 1), Some(vec![Driver::Claude]));
+    assert_eq!(agents(&m, 2), Some(vec![Driver::Claude]));
+    let by_other = |id, project_id| Node {
+        project_id,
+        account_id: 2,
+        created_at: 10,
+        ..node(id, None, Role::Assistant)
+    };
+    m.on_response(
+        &Call::NodeList { project_id: 2 },
+        Ok(json!([by_other(12, 2)])),
+    );
+    assert_eq!(agents(&m, 2), Some(vec![Driver::Unknown]));
+    // A turn on the canvas shows the next time the Hub opens.
+    m.apply(Event::NodeCreated {
+        node: by_other(20, 1),
+    });
+    m.menu_refresh();
+    assert_eq!(agents(&m, 1), Some(vec![Driver::Unknown, Driver::Claude]));
+}

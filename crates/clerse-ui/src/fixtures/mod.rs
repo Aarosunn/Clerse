@@ -161,6 +161,8 @@ pub const MENU: [&str; 40] = [
     "hub-list-archived",
     // An archive taken back with `u` (H8b).
     "hub-list-undone",
+    // The marks of more than one agent (P10): `menu::hub`.
+    "hub-list-agents",
     // Dragging rows onto a collection (H4b): `menu::hub`.
     "hub-list-drag",
     "hub-list-dropped",

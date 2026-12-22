@@ -11,9 +11,9 @@
 
 use clerse_protocol::{
     Account, AccountUsage, AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout,
-    Collection, CostReport, Decision, EndReason, ErrorCode, Event, Inbox, Node, NodeId, NodeStatus,
-    PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError, Thinking,
-    ToolCall, ToolKind, ToolPermission, TurnStarted, ViewId, preorder,
+    Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event, Inbox, Node, NodeId,
+    NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError,
+    Thinking, ToolCall, ToolKind, ToolPermission, TurnStarted, ViewId, preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -374,6 +374,9 @@ pub struct Model {
     /// each time it opens (events arrive for the current project only).
     pub menu_nodes: HashMap<ProjectId, Vec<Node>>,
     menu_forks: HashMap<ProjectId, BTreeSet<NodeId>>,
+    /// Which agents each project's replies came from (`hub::live::Live::agents`): read when its
+    /// nodes or the accounts come in and when the menu opens, not when it is drawn.
+    menu_agents: HashMap<ProjectId, Vec<Driver>>,
     /// The selection each workspace had when it was left: put back on return, with its camera,
     /// so actions on "the selected message" never land on a chat off screen.
     left_selection: HashMap<ProjectId, NodeId>,
@@ -495,6 +498,7 @@ impl Model {
             prefs: None,
             menu_nodes: HashMap::new(),
             menu_forks: HashMap::new(),
+            menu_agents: HashMap::new(),
             left_selection: HashMap::new(),
             timeout_secs: None,
             select_after_load: None,

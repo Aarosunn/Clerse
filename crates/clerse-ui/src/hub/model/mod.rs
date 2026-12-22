@@ -221,12 +221,15 @@ pub struct Column {
     pub name: String,
 }
 
-/// A canvas row of the list (menu.js `wsRow`). The lead mark is Claude's: the daemon drives only
-/// `claude`. `cursor`: solid accent; `marked` (a mark or the live range, `space` / `v`): the pill
+/// A canvas row of the list (menu.js `wsRow`). `cursor`: solid accent; `marked` (a mark or the live range, `space` / `v`): the pill
 /// fill, under the cursor too, and a dot at its left; `cut` (`x`): faded until it is pasted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WsRow {
     pub name: String,
+    /// The workspace's main agent: the lead mark.
+    pub agent: Driver,
+    /// The other agents used in it, newest first; drawn beside the name on the cursor row only.
+    pub others: Vec<Driver>,
     pub collection: String,
     pub threads: u32,
     /// "4 min ago", "today 9:12", "Nov 25".
