@@ -1006,13 +1006,14 @@ fn floating_scrollbar_sits_outside_window_edges_and_interacts(cx: &mut TestAppCo
 #[gpui::test]
 fn a_lit_pill_is_in_step_and_draws_only_while_it_fades(cx: &mut TestAppContext) {
     use clerse_theme::motion::{SCROLL_FADE_MS, SCROLLBAR_OUT};
-    use std::{thread::sleep, time::Duration};
+    use std::time::Duration;
     let (wb, cx) = open(fixtures::load("perf-long-chat").unwrap(), cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.run_until_parked();
     // Opening the chat lights the pill too. That light has to be over, however slow the machine:
     // a frame it still wants would be counted below.
-    sleep(Duration::from_millis(SCROLL_FADE_MS) + SCROLLBAR_OUT.dur());
+    cx.executor()
+        .advance_clock(Duration::from_millis(SCROLL_FADE_MS) + SCROLLBAR_OUT.dur());
     cx.next_frame();
     cx.next_frame();
     let views = |cx: &mut VisualTestContext| cx.update(|w, _| w.draw_counters().views);
@@ -1040,14 +1041,12 @@ fn a_lit_pill_is_in_step_and_draws_only_while_it_fades(cx: &mut TestAppContext) 
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     assert_eq!(thumb(cx), after, "no second frame had to put it right");
-    // The pill goes by the wall clock, its timer by the test's.
     let lit = views(cx);
     let hold = Duration::from_millis(SCROLL_FADE_MS);
-    sleep(hold);
     cx.executor().advance_clock(hold);
     cx.run_until_parked();
     assert!(views(cx) > lit, "the end of the hold starts the fade");
-    sleep(SCROLLBAR_OUT.dur());
+    cx.executor().advance_clock(SCROLLBAR_OUT.dur());
     cx.next_frame();
     cx.next_frame();
     let gone = views(cx);
@@ -1099,6 +1098,10 @@ fn a_chat_windows_pill_drags_the_list_and_its_track_pages(cx: &mut TestAppContex
     cx.simulate_mouse_down(above, MouseButton::Left, none);
     cx.simulate_mouse_up(above, MouseButton::Left, none);
     cx.run_until_parked();
+    // It glides there.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.next_frame();
     let paged = offset(&wb, cx);
     assert!(paged > dragged, "paged up: {dragged:?} -> {paged:?}");
 }

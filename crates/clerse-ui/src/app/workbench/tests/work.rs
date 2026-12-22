@@ -32,13 +32,17 @@ fn count(
         clerse_theme::motion::hold_clock(clerse_theme::motion::now_ms() + 60_000.);
         cx.update(|w, _| w.refresh());
         for _ in 0..3 {
-            cx.next_frame();
+            cx.frame_now();
         }
     }
     let before = cx.update(|w, _| Counts::read(w));
     for i in 0..FRAMES {
         frame(i, cx);
-        cx.next_frame();
+        if clerse_theme::motion::disabled() {
+            cx.frame_now();
+        } else {
+            cx.next_frame();
+        }
     }
     let after = cx.update(|w, _| Counts::read(w));
     let by_the_clock =
@@ -270,7 +274,7 @@ fn working(cx: &mut TestAppContext) {
     sized(cx);
     super::stream::start_turn(&wb, cx);
     // What came with the turn fades in first, on the clock.
-    std::thread::sleep(clerse_theme::motion::dur(1000));
+    cx.executor().advance_clock(clerse_theme::motion::dur(1000));
     cx.next_frame();
     cx.next_frame();
     let scene = cx.scene();
@@ -290,7 +294,7 @@ fn waiting(cx: &mut TestAppContext) {
     super::stream::start_turn(&wb, cx);
     incoming(&wb, cx, request("r1", 1));
     // What came with the card fades in first, on the clock.
-    std::thread::sleep(clerse_theme::motion::dur(1500));
+    cx.executor().advance_clock(clerse_theme::motion::dur(1500));
     cx.next_frame();
     cx.next_frame();
     let scene = cx.scene();
