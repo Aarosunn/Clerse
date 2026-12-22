@@ -207,7 +207,7 @@ Handled rows (deleted or already gone) are removed; a missing key directory (a n
 ## ADR 0021: Text deltas are not written to the event log
 2026-12-19 · accepted. Deviates from the old SPEC §5.2 ("persists events rows for replay").
 
-`assistant_delta`, `thinking_delta`, `tool_output` and `aside_delta` reach subscribers but get no `events` row (a row per token: 809 rows and a 4 MB WAL for one 4000-token turn; nothing reads them). Nothing durable is lost: the full text is in the node row, written at each text block's end, on tool calls, at turn end and on a clean shutdown. A crash mid-block loses that block. A running aside has no in-memory overlay: `aside.list` shows its text as of the last save.
+`assistant_delta`, `thinking_delta`, `tool_output` and `aside_delta` reach subscribers but get no `events` row (a row per token: 809 rows and a 4 MB WAL for one 4000-token turn; nothing reads them). Nothing durable is lost: the full text is in the node row, written at each text block's end, on tool calls, at turn end and on a clean shutdown. A crash mid-block loses that block. A running aside had no in-memory overlay (`aside.list` showed its text as of the last save); since 2026-12-22 `aside.list` has its text so far, and `aside_delta` an `offset`.
 
 2026-12-22: what has a row of its own is left out of the other events too (a node's and an aside's `content`, a View's `item`, the text of `result`, input and result of a tool call): each change of a reply logged the whole reply again, two thirds of the database after 800 short turns. `control_request` is logged in full; the inbox reads it back.
 
