@@ -1,4 +1,7 @@
 use super::*;
+use std::cell::Cell;
+use std::rc::Rc;
+
 use crate::canvas::camera::{ZOOM_HOME, home_size};
 
 #[gpui::test]
@@ -258,6 +261,45 @@ fn a_window_that_is_behind_catches_up_in_a_few_derives(cx: &mut TestAppContext) 
         assert!(derives <= 8, "{derives} derives for 1000 messages");
         assert!(format!("{:?}", t.scene.windows).contains("reply 999"));
     });
+}
+
+/// Found by the soak with many chats: where a step takes longer than the next message needs to come,
+/// one always waits when the step ends. The window still draws and hears its keys in between.
+#[gpui::test]
+fn messages_without_a_pause_leave_the_window_its_turn(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let (tx, rx) = futures::channel::mpsc::unbounded();
+    let next = move |i: usize| {
+        let msg = Incoming::msg(ServerMsg::event(Event::AssistantDelta {
+            node_id: 2,
+            text: format!("w{i} "),
+            offset: None,
+        }));
+        tx.unbounded_send(msg).unwrap();
+    };
+    next(0);
+    let came = Rc::new(Cell::new(1));
+    let count = came.clone();
+    let more = cx.update(|_, cx| {
+        cx.observe(&wb, move |_, _| {
+            if count.get() < 200 {
+                next(count.get());
+                count.set(count.get() + 1);
+            }
+        })
+    });
+    let pump = wb.update_in(cx, |_, w, cx| {
+        cx.spawn_in(w, async move |this, cx| {
+            crate::chat::connection::pump(&this, cx, rx).await
+        })
+    });
+    let at_turn = Rc::new(Cell::new(0));
+    let (turn, seen) = (at_turn.clone(), came.clone());
+    let other = cx.update(|_, cx| cx.spawn(async move |_| turn.set(seen.get())));
+    cx.run_until_parked();
+    assert_eq!(came.get(), 200, "all came");
+    assert!(at_turn.get() < 200, "a turn only after the last message");
+    drop((more, pump, other));
 }
 
 /// A live model whose chat 1 is a long finished conversation (user 1 → reply 2 → user 3 →
