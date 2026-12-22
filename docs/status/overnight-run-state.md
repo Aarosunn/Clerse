@@ -136,7 +136,15 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   quality; claude2 used up as far as possible before 03:00 and after it; most of this session's week may be used. So P4a (L9), DA (L10), DB (L11) and
   P10 (L12) **write first without a build folder**; each gets the folder of a lane whose gate has passed (tell the agent `target-L<n>`).
   Tonight nothing is measured, so nothing has to stop. On 23 and 24 Dec builders, gates and tests stop from 01:50 until the measuring is done.
-- Caches of the owner (`~/.cache/sccache`, `.target/debug/incremental`): asked twice, not answered; do not touch.
+- Owner said yes: both caches (`~/.cache/sccache`, `.target/debug/incremental`) were cleared at 01:24, once; 15 GB came free.
+- 01:28, owner: "most of the subagents are always waiting on something". Cause: the four compile slots are the limit and the CPU is full. A benchmark
+  trial build held a slot (stopped; not again before the measurements), and two bare cargo calls built outside the queue (`nextest list`,
+  `nextest show-config`: these compile too). FX (L13) and P11b (L14, claude2) write first without a build folder.
+
+- Hourly speed review (owner's request, 01:30; aim 3x): cron job of the session, table in `docs/status/speed-log.md`. After a restart of the session
+  create it again. It does nothing in the measuring windows.
+- RF1 (review of F1): 8 findings, 1 medium (a side question's branch takes the mode of the wrong window): F1's builder fixes them before gate L1. F1a may
+  merge first. RP1: 6 findings, fixed by P1's builder after the merge. L7 (`b7350407`) contains L4: one gate for both, once the counter test is fixed.
 
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
