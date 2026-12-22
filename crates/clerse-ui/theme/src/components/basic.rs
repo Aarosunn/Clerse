@@ -8,6 +8,21 @@ use gpui::{
     SharedString, Styled, Window, div, relative,
 };
 
+/// A ring `w` wide, `gap` outside the box of the positioned element it is put in, whose corners
+/// have `radius` (design px). A border: gpui draws nothing for a shadow without blur, which is
+/// how the page draws its rings.
+pub(super) fn ring(gap: f32, w: f32, radius: f32) -> Div {
+    let out = gap + w;
+    div()
+        .absolute()
+        .top(u(-out))
+        .right(u(-out))
+        .bottom(u(-out))
+        .left(u(-out))
+        .rounded(u(radius + out))
+        .border(u(w))
+}
+
 /// A keycap: 18 x 18 minimum, hairline outline, Geist Mono. `on_warm` is for keys inside the
 /// warm primary button, whose outline and text are lighter.
 #[derive(IntoElement)]

@@ -26,6 +26,18 @@ fn the_sidebar_gives_way_as_the_window_narrows(cx: &mut TestAppContext) {
     }
 }
 
+/// The keyboard's focus on New: its ring ends 4 px outside the button (`.cm-new.kfoc`).
+#[gpui::test]
+fn new_has_a_ring_while_the_keyboard_is_on_it(cx: &mut TestAppContext) {
+    let mut scene = menu_fixtures::load("hub-sidebar").unwrap();
+    scene.screen.as_mut().unwrap().shell.sidebar.focus = Some(SideItem::New);
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let button = cx.debug_bounds("menu-new").unwrap();
+    assert_eq!(cx.debug_bounds("focus-ring"), Some(button.dilate(px(4.))));
+}
+
 /// Rewritten (H2b): the header's "+" went (menu.js has none); "New" asks for a new workspace,
 /// "New collection" for the name field, each sidebar row for its own `Click`.
 #[gpui::test]
