@@ -94,8 +94,7 @@ pub const DEV: [&str; 43] = [
     "canvas-tiles-column",
     // C34: its last branch held by its head over the chat: the landing box first beside it.
     "canvas-tiles-drag",
-    // V12: its Views window held by the tab over the chat: dimmed, the landing box first beside
-    // the chat (the blob at the pointer is the workbench's, so a shot does not show it).
+    // V12: its Views window held by the tab over the chat, the landing box first beside the chat.
     "canvas-tiles-views",
     // C19u: canvas-1 whose chats show the description row: the main chat's empty and being
     // written (main.rs opens its field), one chat has the owner's text, one Claude's.
@@ -263,6 +262,15 @@ pub fn btw_rows() -> Vec<crate::btw::HistoryRow> {
     ]
 }
 
+/// What fixture `name` shows in the hand (`Workbench::show_carried`).
+pub fn carried(name: &str) -> Option<sections::Posed> {
+    match name {
+        "canvas-tiles-drag" => canvas_tiles(Tiles::Drag).1,
+        "canvas-tiles-views" => canvas_tiles(Tiles::Views).1,
+        _ => None,
+    }
+}
+
 pub fn load(name: &str) -> Option<Scene> {
     let mut scene = match name {
         "canvas-1" => canvas_1(),
@@ -334,11 +342,11 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-views-stack" => views::views_window(views::Look::Stack),
         "canvas-views-lit" => views::views_window(views::Look::Lit),
         "canvas-views-loose" => views::views_window(views::Look::Loose),
-        "canvas-tiles" => canvas_tiles(Tiles::Plain),
-        "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting),
-        "canvas-tiles-column" => canvas_tiles(Tiles::Column),
-        "canvas-tiles-drag" => canvas_tiles(Tiles::Drag),
-        "canvas-tiles-views" => canvas_tiles(Tiles::Views),
+        "canvas-tiles" => canvas_tiles(Tiles::Plain).0,
+        "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting).0,
+        "canvas-tiles-column" => canvas_tiles(Tiles::Column).0,
+        "canvas-tiles-drag" => canvas_tiles(Tiles::Drag).0,
+        "canvas-tiles-views" => canvas_tiles(Tiles::Views).0,
         "splash" => splash(),
         _ => perf::load(name)?,
     };
@@ -1258,7 +1266,7 @@ pub mod menu;
 mod parts;
 pub(crate) use parts::*;
 mod perf;
-mod sections;
+pub mod sections;
 use sections::*;
 mod views;
 

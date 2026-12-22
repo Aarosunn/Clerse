@@ -137,6 +137,7 @@ impl Workbench {
             return;
         };
         self.win_drag = None;
+        self.carry_home(cx);
         self.cancel_hold();
         let mut to = self.target_camera();
         // An open subagent directory moved the camera to show itself: undo that first (artifact
