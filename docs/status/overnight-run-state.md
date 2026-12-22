@@ -268,6 +268,10 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - Real runs after 16:12, added: `.runs/tmp/FRESH/probe_resume.py` (all lines ok = turn `global/context_by_resume` on), `.runs/tmp/RFIX/f7.py run`. For D4b: a signed-out account is still asked for its usage (FRESH); its sign-in state should stop that.
 - For the report: a builder ran `clerse --help` at 12:32, which opened the app on the owner's desktop with their data folder for 3 minutes (no chat, no message; empty `canvas.db` left there). "Deny and stop" and its line in Settings differ from the page: while agents work only the request is denied.
 
+- 13:25: on main `28378189` (e2e 10/10): H2 complete (undo step whose answer never came, `bbf196ab`), S2's zoom shapes, B-6, the logo's eye (one pixel taller, nearer the design: 0.976 high per width, was 0.875), a waiting or working chat 0 layouts a frame, V5's five look fixes. In work: V5 (L7: the start that showed the default layout instead of the stored one, seen once; then dots, a section's edge selects, the crumb's list), S2 (L4: soft edges of small paths cut off by gpui, then a large View's body), P11d (L12: folder question for agents, changed files, subfolders; parts B and C of P11c, whose own job at 16:12 does only the idle budget). `unattended.sh` runs in L15 to 15:15 (break 28/28, long_thread passed); do not touch L15 before.
+- Owner asked at 13:20, no answer yet: B-10 "12 passed" on a finished command (default: time only).
+- xhigh review on claude2 also: `5a34aa7e` (gpui `Window::draw_live`, `Frame::still`), P11d.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
