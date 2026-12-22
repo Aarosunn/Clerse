@@ -20,6 +20,7 @@ use super::wire::{
     ASK_MODE, Access, Agent, AgentRequest, Answer, Incoming, Input, Open, Opened, RequestId,
     RpcError, SessionOptions, Setting, Settings, Update, VERSION, parse_line, parse_unread, prompt,
 };
+use crate::drivers::Users;
 use crate::drivers::rpc::inbox::{Inbox, Slot, inbox};
 use crate::drivers::rpc::link::{Link, Peer, Running, start};
 use crate::drivers::rpc::message::REFUSED;
@@ -109,6 +110,8 @@ struct Shared {
     state: Mutex<State>,
     /// A prompt got its reply, or the process ended.
     prompt_ended: Notify,
+    /// It did not answer a request in time.
+    hangs: AtomicBool,
     /// The agent serves `session/close`.
     closes: AtomicBool,
     /// A chat can be dropped where there is none.
@@ -119,6 +122,7 @@ pub struct Connection {
     shared: Arc<Shared>,
     process: Running,
     agent: Agent,
+    pub(crate) users: Users,
 }
 
 impl Connection {
@@ -139,6 +143,7 @@ impl Connection {
             shared,
             process,
             agent,
+            users: Users::default(),
         })
     }
 
@@ -146,7 +151,27 @@ impl Connection {
         &self.agent
     }
 
+    pub fn pid(&self) -> Option<u32> {
+        self.process.pid()
+    }
+
+    /// How the process ended; `None`: it runs.
+    pub fn ended(&self) -> Option<Exit> {
+        self.shared.link.exit()
+    }
+
+    /// It runs, and has let no request of a chat wait for too long.
+    pub fn answers(&self) -> bool {
+        !self.shared.hangs.load(Ordering::Relaxed) && self.ended().is_none()
+    }
+
+    /// Does a chat have this session?
+    pub fn has_open(&self, session: &str) -> bool {
+        self.shared.state().sessions.contains_key(session)
+    }
+
     /// Ends the process: closes its stdin, then kills what is left after [`Limits::stop`].
+    #[cfg(test)] // A chat that goes drops it.
     pub async fn close(self) {
         self.process.close().await;
     }
@@ -198,7 +223,8 @@ impl Connection {
         };
         let reply = (self.shared.link)
             .call(method, params, Some(Box::new(opens)), limits.open)
-            .await?;
+            .await;
+        let reply = self.shared.heed(reply)?;
         let session_id = open.opened(&reply).ok_or(Error::BadReply { method })?;
         events.session_id = session_id.clone();
         // An error drops `events`, which gives the session up.
@@ -262,7 +288,8 @@ impl Connection {
     ) -> Result<Settings, Error> {
         let params = json!({ "sessionId": session, "configId": setting.name(), "value": value });
         let link = &self.shared.link;
-        let reply = link.request("session/set_config_option", params).await?;
+        let reply = link.request("session/set_config_option", params).await;
+        let reply = self.shared.heed(reply)?;
         // Only the reply that opened the session tells the efforts of every model.
         Ok(Settings {
             models: before.models,
@@ -273,12 +300,22 @@ impl Connection {
     /// Sends a user message. It starts a turn, or steers the running one. After `Ok` the turn has
     /// exactly one end, or the process is gone.
     pub async fn prompt(&self, session: &str, input: &[Input]) -> Result<(), Error> {
+        self.say(session, input, false).await
+    }
+
+    /// The same, but only into a turn that runs: it never starts one.
+    pub async fn steer(&self, session: &str, input: &[Input]) -> Result<(), Error> {
+        self.say(session, input, true).await
+    }
+
+    async fn say(&self, session: &str, input: &[Input], steers: bool) -> Result<(), Error> {
         let link = &self.shared.link;
         let message = prompt(session, input);
-        let place = link.place(link.limits.request).await?;
+        let place = self.shared.heed(link.place(link.limits.request).await)?;
         {
             let mut state = self.shared.state();
-            if state.sessions.contains_key(session) {
+            let runs = state.prompts_of(session).any(|p| !p.stopped);
+            if state.sessions.contains_key(session) && (runs || !steers) {
                 let id = link.next_id();
                 let open = OpenPrompt {
                     session: session.to_owned(),
@@ -414,9 +451,18 @@ impl Shared {
             link,
             state: Mutex::default(),
             prompt_ended: Notify::new(),
+            hangs: AtomicBool::new(false),
             closes: AtomicBool::new(false),
             runtime: Handle::current(),
         }
+    }
+
+    /// Notes a request that got no answer in time: new chats then get a process of their own.
+    fn heed<T>(&self, said: Result<T, Error>) -> Result<T, Error> {
+        if matches!(said, Err(Error::TimedOut { .. })) {
+            self.hangs.store(true, Ordering::Relaxed);
+        }
+        said
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -524,7 +570,15 @@ impl Shared {
             })
         };
         let Some((session, slot, stopped, last, asks)) = ended else {
-            return self.link.replied(&id, result);
+            // Only the reply to `session/new` names one: whoever opened that has given up.
+            let opened = result.as_ref().ok().and_then(|r| r["sessionId"].as_str());
+            let opened = opened.map(str::to_owned);
+            if !self.link.replied(&id, result)
+                && let Some(session) = opened
+            {
+                self.leave(session);
+            }
+            return;
         };
         self.prompt_ended.notify_waiters();
         self.refuse_all(asks, "the turn is over");
@@ -642,6 +696,7 @@ pub(super) mod tests {
             shared,
             process: Running::nothing(),
             agent: Agent::parse(&agent).unwrap(),
+            users: Users::default(),
         };
         Played {
             connection: Arc::new(connection),

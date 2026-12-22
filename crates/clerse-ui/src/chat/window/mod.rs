@@ -152,8 +152,12 @@ pub enum WinEvent {
     Decide(WinId, usize, &'static str),
     /// Show all of the change on the request card at (window, item).
     AskMore(WinId, usize),
-    /// An answer on the card about the folder's own settings; None: not now.
-    Folder(WinId, Option<clerse_protocol::FolderChoice>),
+    /// An answer on the card about what the folder brings along for that CLI; `None`: "Not now".
+    Folder(
+        WinId,
+        clerse_protocol::Driver,
+        Option<clerse_protocol::FolderChoice>,
+    ),
     /// Answer `k` of the question message `item` shows: the chat's next message.
     Answer(WinId, usize, usize),
     /// The copy button under the user's message `item`.
@@ -430,10 +434,9 @@ pub struct ThreadWindow {
     pub(crate) lit_line: Option<usize>,
     /// Where the pictures of its sent messages are made and kept.
     pub(crate) pictures: Option<Entity<crate::chat::pictures::SentPictures>>,
-    /// The account it runs on has a Bypass mode for its pill to go to.
-    pub has_bypass: bool,
-    /// The CLI its next turn runs on, a picked account's too; `None`: as the scene says (a fixture).
-    pub next_cli: Option<clerse_protocol::Driver>,
+    /// What the account of its next turn makes of the modes, for its pill. `None`: a scene without a
+    /// daemon, whose window names only the CLI.
+    pub modes: Option<crate::chat::mode::Modes>,
     /// A branch's chip tooltip ("Show the message this branch forks"): the chip shows when it is set (M51).
     pub branch_from: Option<String>,
     /// The message being pulled out of the window: drawn faint meanwhile.
@@ -697,8 +700,7 @@ impl ThreadWindow {
             reply_meta: vec![],
             can_close_chat: false,
             lit_line: None,
-            has_bypass: true,
-            next_cli: None,
+            modes: None,
             branch_from: None,
             pulled: None,
             drawn_at: Default::default(),
@@ -755,15 +757,15 @@ impl ThreadWindow {
             self.revealed.clear();
             return false;
         }
+        let now = self.clock();
         let replies: Vec<_> = (items.iter().zip(self.rows.ids()))
             .filter_map(|(it, k)| match it {
                 Item::Assistant {
                     blocks, streaming, ..
-                } => Some((*k, crate::chat::reveal::text_bytes(blocks), *streaming)),
+                } => Some((*k, &blocks[..], *streaming)),
                 _ => None,
             })
             .collect();
-        let now = self.clock();
         self.revealed = self.reveals.step(&replies, now);
         self.reveals.moving()
     }
@@ -868,11 +870,7 @@ impl ThreadWindow {
 
     /// How reply `i`'s newest text fades in this frame, if it is being revealed.
     pub(super) fn fade_of(&self, i: usize) -> Option<ui::Fade> {
-        let s = self.revealed.get(self.rows.ids().get(i)?)?;
-        Some(ui::Fade {
-            len: s.shown - s.fade_from,
-            newest: s.newest,
-        })
+        Some(self.revealed.get(self.rows.ids().get(i)?)?.fade)
     }
 }
 

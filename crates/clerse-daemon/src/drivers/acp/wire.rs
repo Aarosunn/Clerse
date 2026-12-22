@@ -117,6 +117,9 @@ pub enum Update {
     Usage {
         used: u64,
         size: Option<u64>,
+        /// What the turn has used so far (agy's own addition). `None`: this only says how full the
+        /// session is, which also comes when it is opened.
+        turn: Option<Tokens>,
     },
     /// It can have changed what a tool call is about to do.
     Unreadable,
@@ -163,6 +166,9 @@ fn update(mut params: Value) -> Option<Incoming> {
         "usage_update" => Update::Usage {
             used: u["used"].as_u64()?,
             size: u["size"].as_u64(),
+            turn: serde_json::from_value(u["_meta"]["antigravity"]["turnUsage"].take())
+                .ok()
+                .and_then(Usage::tokens),
         },
         _ => return None,
     };
@@ -756,6 +762,7 @@ pub enum Open {
     Resume {
         session_id: String,
     },
+    #[allow(dead_code)] // Not used until a real run has shown that agy cuts where we say.
     /// A copy that ends after the turn with `message_id` (`None`: the whole session).
     Fork {
         session_id: String,
@@ -820,6 +827,8 @@ pub struct Agent {
     pub resume: bool,
     pub fork: bool,
     pub close: bool,
+    /// It counts the tokens of each turn that a model has answered (agy's own addition).
+    pub counts_turns: bool,
 }
 
 impl Agent {
@@ -840,6 +849,7 @@ impl Agent {
             resume: has("resume"),
             fork: has("fork"),
             close: has("close"),
+            counts_turns: is(&can["_meta"]["antigravity"]["turnUsage"]),
         })
     }
 
@@ -856,11 +866,13 @@ impl Agent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
     Text(String),
+    #[allow(dead_code)] // Pictures are not offered yet (ADR 0035).
     /// Base64.
     Image {
         mime: String,
         data: String,
     },
+    #[allow(dead_code)] // As the pictures.
     /// A file with its content in base64, e.g. a PDF.
     File {
         uri: String,
@@ -935,10 +947,16 @@ impl PromptReply {
         serde_json::from_value(reply).unwrap_or_default()
     }
 
+    pub fn tokens(&self) -> Option<Tokens> {
+        self.usage?.tokens()
+    }
+}
+
+impl Usage {
     /// The protocol does not say whether the input includes the cached tokens and the output the
     /// thoughts; the total does. Ours include both.
-    pub fn tokens(&self) -> Option<Tokens> {
-        let u = self.usage?;
+    fn tokens(self) -> Option<Tokens> {
+        let u = self;
         let cached = u.cached_read_tokens.saturating_add(u.cached_write_tokens);
         let parts = u.input_tokens.saturating_add(u.output_tokens);
         let total = match u.total_tokens {

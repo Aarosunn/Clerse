@@ -4,9 +4,8 @@ Research and proposal of 2026-12-21: what must change so that a chat can run on 
 
 **Where it stands (2026-12-22).** The table says what Claude and Codex do now. Sections 1 to 5 are the proposal as it was written: "Today" there means 2026-12-21, before the run. Where the proposal and the code differ, the code and its ADR win.
 
-- Built: the driver interface (`Session` in `crates/clerse-daemon/src/drivers/mod.rs`, which also says how to add a CLI), accounts (ADR 0025), Codex chats (ADR 0029), agents and background shells as records (ADR 0026), `spawn_agent` (ADR 0031), usage per account (ADR 0033).
-- Built below the interface, tested against a fake agent only, not connected to chats: Antigravity (`drivers/acp`).
-- Recorded with the real CLIs: Codex in `dev/fixtures/codex/` (its `README.md` says what each file shows and what is missing), Claude's interrupt, own turns and forwarded agents in `dev/fixtures/claude/`, agy's start without a prompt in `dev/fixtures/agy/`.
+- Built: the driver interface (`Session` in `crates/clerse-daemon/src/drivers/mod.rs`, which also says how to add a CLI), accounts (ADR 0025), Codex chats (ADR 0029), Antigravity chats, basics only (ADR 0035, which says what a real turn has proven), agents and background shells as records (ADR 0026), `spawn_agent` (ADR 0031), usage per account (ADR 0033).
+- Recorded with the real CLIs: Codex in `dev/fixtures/codex/` (its `README.md` says what each file shows and what is missing), Claude's interrupt, own turns and forwarded agents in `dev/fixtures/claude/`, agy's start, one turn and the end without quota in `dev/fixtures/agy/`.
 - What the recordings showed differently from the text below: Codex saves a folder it opens as trusted in the user's config; it asks questions in normal mode as an `agentMessage` with `questions`, and the turn then ends; `gpt-6-luna` keeps no plan list; its interrupt leaves a running command alive in the background; an ephemeral fork needs `excludeTurns: true`. A running Claude takes an interrupt, another mode and another model without a restart, sends its thinking as text only with `--thinking-display summarized`, and starts a paid turn by itself when a background shell ends.
 
 **What is built for Claude and Codex** (§ = the proposal's section below)
@@ -273,9 +272,11 @@ Use the **MCP server for all three**: one piece of code, and no experimental fea
 
 ### 4.8 Model, usage, cost, titles, resume, pool
 
+**Claude's models (since 2026-12-22).** The CLI lists them with their effort levels when asked with the control request `initialize` (ADR 0025).
+
 **Model and effort picker.** *Today:* the model is a free string (`check_model`, `execution/start.rs`); effort is a fixed list (`crates/clerse-protocol/src/records.rs`). *Codex:* `model/list` gives models with their effort levels. *agy:* session options `model` and `thought_level`. *Change:* an entry = driver + account + model + its efforts, as the artifact draws it. Effort becomes a string chosen from the model's list: the Codex catalogue already has `ultra` and `persistent` [V: `codex debug models --bundled`]. The artifact's four levels for Codex and agy are sample data. If the list cannot be read, show the last saved one.
 
-**Usage limits.** *Today:* `features/usage.rs` stores one record under `usage.claude`. *Codex:* `account/rateLimits/read` and `updated`; percent 0-100, reset time in **seconds**; ours is 0-1 and milliseconds. *agy:* `agy usage --json`, with weekly and 5-hour limits per model group; it sends no push, so read it after a turn. *Change:* one record per account with a list of named windows. If missing, show "no data", never 0 %.
+**Usage limits.** *Today:* `features/usage.rs` stores one record under `usage.claude`. *Codex:* `account/rateLimits/read` and `updated`; percent 0-100, reset time in **seconds**; ours is 0-1 and milliseconds. *agy:* `agy usage --json`, with weekly and 5-hour limits per model group; it sends no push, so it is read when somebody looks (ADR 0035). *Change:* one record per account with a list of named windows. If missing, show "no data", never 0 %.
 
 **Cost.** *Codex:* tokens only. *Change:* cost becomes "unknown" (null) instead of 0, so that totals are not silently wrong. Show tokens for those chats. On a subscription, dollars are an estimate anyway.
 
@@ -324,7 +325,7 @@ Use the **MCP server for all three**: one piece of code, and no experimental fea
 
 ## 6. Open tests
 
-Run on 2026-12-21: T1, T3, T4, T5, T6, T11 for Codex and agy without a prompt, and of T2 the usage half (`agy models` has no `--output-format` flag). Their results are in the list at the top, the recordings and the ADRs. **Open: T7, T8, T9** (agy had no quota left for a prompt), and agy's half of T10. T1, T2 and T10 (first half) send no prompt but use the sign-in; the others spend quota. Claude runs must go through `dev/scripts/real/claude-capped.sh` (arguments: binary, dollar cap, process limit, run folder) and be added to `docs/status/cost-ledger.csv`.
+Run on 2026-12-21: T1, T3, T4, T5, T6, T11 for Codex and agy without a prompt, and of T2 the usage half (`agy models` has no `--output-format` flag). Their results are in the list at the top, the recordings and the ADRs. T7 in part on 2026-12-22 with agy 1.6.0: a turn with an edit and two commands sent a title (`session_info_update`), no `plan` and no cost, but it was not asked for a plan. **Open: a plan (T7), T8, T9** (agy's quota is used up), and agy's half of T10. T1, T2 and T10 (first half) send no prompt but use the sign-in; the others spend quota. Claude runs must go through `dev/scripts/real/claude-capped.sh` (arguments: binary, dollar cap, process limit, run folder) and be added to `docs/status/cost-ledger.csv`.
 
 Helper for the two JSON servers. It keeps the input open so that you can paste one line at a time:
 
@@ -346,7 +347,7 @@ Use an empty git repo at `/tmp/drv`. Replace `TID` / `SID` with the id from the 
 | # | Question | Exact command |
 |---|---|---|
 | T1 | Codex: which models and limits does this account see? | `say '{"id":1,"method":"model/list","params":{}}'` then `say '{"id":2,"method":"account/rateLimits/read"}'` |
-| T2 | agy: the same | `agy models --output-format json; agy usage --json` |
+| T2 | agy: the same | `agy models; agy usage --json` |
 | T3 | Claude: interrupt, change mode or steer without a restart? The JSON form is a guess from the Agent SDK | `(echo '{"type":"user","message":{"role":"user","content":"Count slowly to 200"}}'; sleep 4; echo '{"type":"control_request","request_id":"1","request":{"subtype":"interrupt"}}'; sleep 5) \| bash dev/scripts/real/claude-capped.sh ~/.local/bin/claude 0.10 1 $(mktemp -d) -p --model haiku --input-format stream-json --output-format stream-json --verbose`. Repeat with `{"subtype":"set_permission_mode","mode":"auto"}`, and with a second user line instead |
 | T4 | Codex: approvals, child-thread events, trust side effect | `say '{"id":3,"method":"thread/start","params":{"cwd":"/tmp/drv","model":"gpt-6-luna","sandbox":"workspace-write","approvalPolicy":"on-request"}}'` then `say '{"id":4,"method":"turn/start","params":{"threadId":"TID","input":[{"type":"text","text":"Start one subagent that lists the files here. Then run: touch /var/tmp/drv-x"}]}}'`. For trust, ask the owner whether a new project entry appeared in the Codex config |
 | T5 | Codex: questions in normal mode? | as T4, text `"Ask me one multiple-choice question with your question tool, then stop"` |

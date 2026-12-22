@@ -6,7 +6,7 @@
 use crate::App;
 use crate::data::store::{Step, now_ms};
 use crate::drivers::event::{DriverEvent, End, ToolEnd, ToolStart, TurnEnd};
-use crate::drivers::{AnySession, Gone, Origin, Prompt, Purpose, Setup};
+use crate::drivers::{self, AnySession, Gone, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::history::{Replay, Retry};
 use crate::execution::start::{check_model, check_prompt, task_list_id};
@@ -29,6 +29,16 @@ const MAX_RUNNING: usize = 2;
 const TIMEOUT: Duration = Duration::from_secs(120);
 /// What the CLI is told when it asks for anything.
 const NO_TOOLS: &str = "side questions cannot use tools that need permission";
+
+/// Err: this CLI can answer no question beside a chat.
+pub(crate) fn check_driver(driver: Driver) -> Result<(), RpcError> {
+    match drivers::capabilities(driver).asides {
+        true => Ok(()),
+        false => Err(bad_request(format!(
+            "side questions and descriptions are not available with {driver:?}"
+        ))),
+    }
+}
 
 const FRAMING: &str = "[Side question from the user while the main chat continues. \
 Answer briefly. Do not continue or change the main task.]";
@@ -56,6 +66,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     let epoch_chain = crate::features::clear::epoch_suffix(&chain, epoch);
     let fork = resolve_fork(app, epoch_chain)?;
     let cli = accounts::cli(app, fork.account)?;
+    check_driver(cli.driver)?;
     let own_settings = folder::for_side_run(app, &project, cli.driver)?;
     let mut ask_prompt = format!("{FRAMING}\n\n{prompt}");
     // The hint names Claude's tool for it.

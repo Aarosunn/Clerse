@@ -150,7 +150,7 @@ pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<R
         .map(|c| c.name.as_str());
     let known = match driver {
         Driver::Claude => &TERMINAL_ONLY[..],
-        Driver::Codex | Driver::Unknown => &[],
+        Driver::Codex | Driver::Antigravity | Driver::Unknown => &[],
     };
     for name in reported.chain(known.iter().copied()) {
         if name != UNLISTED && !rows.iter().any(|r| r.name == name) {

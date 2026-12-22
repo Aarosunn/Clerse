@@ -205,7 +205,7 @@ fn thread_model_label(ctx: &Ctx, visible: &[&Node]) -> String {
         .or_else(|| visible.iter().rev().find_map(|n| said(n)))
         .or_else(|| ctx.said_model(account));
     let name = match (raw, own) {
-        (Some(raw), _) => model_display(&model.accounts, &raw),
+        (Some(raw), _) => model_display(&model.accounts, account, &raw),
         (None, Some(a)) if !claude => return a.name.clone(),
         (None, _) => "Model".into(),
     };
@@ -570,8 +570,11 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
 /// carried over, so nothing is said. `next`: what follows `n` on screen.
 fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
     let (model, sent) = (ctx.model, n.status != NodeStatus::Draft);
-    let before = &model.nodes[*ctx.index.get(&n.parent_id?)?];
-    let goes_on = before.content.session_epoch == n.content.session_epoch;
+    // None before a chat's first message. A branch that a `/clear` cut loose has one too, and what it
+    // was made from was told: how much of it is said all the same.
+    let before = n.parent_id.and_then(|p| ctx.index.get(&p));
+    let before = before.map(|&i| &model.nodes[i]);
+    let goes_on = before.is_none_or(|b| b.content.session_epoch == n.content.session_epoch);
     if n.role != Role::User || !sent || !goes_on {
         return None;
     }
@@ -581,7 +584,8 @@ fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
     let left_out = reply
         .and_then(|r| r.content.replayed)
         .map_or(0, |r| r.left_out);
-    let moved = (before.account_id != n.account_id).then(|| format!("now on {name}"));
+    let moved = before.is_some_and(|b| b.account_id != n.account_id);
+    let moved = moved.then(|| format!("now on {name}"));
     let cut = match left_out {
         0 => None,
         1 => Some("1 older message left out".to_string()),
@@ -797,6 +801,9 @@ fn about(
         Some(About {
             text: (unwritten.then(|| working_on(&said)).flatten()).unwrap_or(stored),
             agent: model.agent_of(writer.unwrap_or(root).id).into(),
+            describes: model
+                .lacks(writer.unwrap_or(root).id, Lack::Asides)
+                .is_none(),
             by_agent,
             rewriting: model.rewriting(root.id),
         })
@@ -804,6 +811,7 @@ fn about(
         working_on(&said).map(|text| About {
             text,
             agent: nodes.first().map_or("", |n| model.agent_of(n.id)).into(),
+            describes: true,
             by_agent: false,
             rewriting: false,
         })

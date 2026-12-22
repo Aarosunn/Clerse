@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 
 use super::*;
 use crate::derive::{is_old, relative_time};
-use clerse_protocol::{FolderChoice, UsageWindow};
+use clerse_protocol::{Driver, FolderChoice, UsageWindow};
 use std::path::Path;
 
 /// The timeout as the daemon applies it (it takes 1 s to 24 h).
@@ -92,9 +92,15 @@ pub(super) fn remove_rule(st: &mut MenuState, live: &Live, i: usize) -> Option<A
     })
 }
 
+/// The answers that can be turned round here: Claude's. The one there is about Antigravity, a yes, could
+/// not be taken back: it reads the files anyway.
+fn folders(live: &Live) -> impl Iterator<Item = &clerse_protocol::FolderAnswered> {
+    (live.folders.iter()).filter(|f| f.driver == Driver::Claude)
+}
+
 /// A click on a folder's answer: the other one, from its next turn on.
 pub(super) fn turn_folder(live: &Live, project_id: ProjectId) -> Option<Action> {
-    let now = live.folders.iter().find(|f| f.project_id == project_id)?;
+    let now = folders(live).find(|f| f.project_id == project_id)?;
     let claude = match now.claude {
         FolderChoice::Yes => FolderChoice::No,
         FolderChoice::No => FolderChoice::Yes,
@@ -103,6 +109,7 @@ pub(super) fn turn_folder(live: &Live, project_id: ProjectId) -> Option<Action> 
     let seen = None;
     Some(Action::Send(Call::FolderAnswer {
         project_id,
+        driver: Driver::Claude,
         claude,
         seen,
     }))
@@ -368,7 +375,7 @@ fn permissions(live: &Live, st: &MenuState) -> Permissions {
             open: st.sheet.when,
         },
         rules: rule_rows(live, st, row),
-        folders: (live.folders.iter())
+        folders: folders(live)
             .map(|f| FolderRow {
                 project_id: f.project_id,
                 project: project_name(live, f.project_id),

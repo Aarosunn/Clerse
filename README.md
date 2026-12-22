@@ -86,7 +86,7 @@ Known limits:
 - You can read along with an agent, not write to it; the Stop of its chat ends it.
 - Background commands end when the daemon stops.
 - Not everything works from the keyboard yet.
-- Antigravity (Gemini) is not connected yet.
+- Antigravity (Gemini) runs chats, basics only: no agents, side questions, images or `/compact`. One real turn has been checked; a real Stop, a permission card and the answer after a restart have not.
 
 Ideas for later (quota scheduling, multiplayer, a recursive harness) are in [`docs/plans/ideas.md`](docs/plans/ideas.md). Nothing there is decided. The benchmarks behind the design (kept processes, forks and trimming against the prompt cache) are in the presentation deck in [`docs/artifact/`](docs/artifact/).
 
@@ -144,7 +144,7 @@ paru -U dev/packaging/clerse-0.2.0-1-x86_64.pkg.tar.zst    # install or update
 | `dev/clerse-tape` | Record and replay of the daemon socket, for development. The app links it only with `--features replay` (`just replay <tape>`). |
 | `crates/vendor/gpui` | gpui 0.2.2 with a few patches (listed in `crates/vendor/gpui/CLERSE.md`). |
 | `docs/artifact/` | The clickable HTML prototype (every screen, the deck, the benchmark data). The design source the app is ported from. |
-| `dev/fixtures/` | `claude/` and `codex/`: sanitised recordings of the real CLIs, used by tests. `agy/`: the start of an Antigravity session. `tapes/`: recorded daemon socket sessions that `clerse-tape` replays. |
+| `dev/fixtures/` | `claude/` and `codex/`: sanitised recordings of the real CLIs, used by tests. `agy/`: the same for Antigravity: a start, a turn, an end without quota, the limits. `tapes/`: recorded daemon socket sessions that `clerse-tape` replays. |
 | `dev/scripts/` | `test/` (`e2e.sh`: end-to-end run against the replay CLI; `rows.sh`, `break.sh`: click-through passes of the real window), `tools/` (`shot.sh` and `measure.sh`: headless screenshots and pixel checks; `perf.sh`, `observe.sh`), `real/` (the real CLI, spends quota: `e2e.sh`, `checks.py`, `cost.py`). Each script's header says how to run it. |
 | `dev/packaging/` | Arch package (`PKGBUILD`, desktop entry, icon). |
 | `docs/` | [`SPEC.md`](docs/spec/SPEC.md) (decisions, architecture, how the app works), [`PROTOCOL.md`](docs/spec/PROTOCOL.md) (the client contract), [`DECISIONS.md`](docs/spec/DECISIONS.md) (ADRs). |

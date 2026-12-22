@@ -145,9 +145,10 @@ fn selected_body() -> Div {
         ))
         // A folder's own Claude settings: used or left out?
         .child(folder_card(
+                "This folder has its own Claude settings",
             [
                 ("Hook Stop \u{b7} .claude/settings.json".into(), Some("make lint".into())),
-                ("Sets variables: RUST_LOG \u{b7} .claude/settings.json".into(), None),
+                ("Sets variables \u{b7} .claude/settings.json".into(), Some("RUST_LOG=debug".into())),
             ]
             .into_iter(),
             "Use them? 1 hook. Hooks and servers run by themselves, without a card.".into(),
@@ -155,6 +156,7 @@ fn selected_body() -> Div {
                 perm_button("Yes, use them", true).into_any_element(),
                 perm_button("No, leave them out", false).into_any_element(),
             ],
+            "What you sent waits for the answer.",
         ))
         // An edit of several files that covers more than its files.
         .child(perm_card(
@@ -679,10 +681,9 @@ fn markdown_page() -> impl IntoElement {
             "streaming: cut mid-**bold",
             div().child(
                 markdown(&streaming, TYPE_BODY)
-                    .fade(Some(Fade {
-                        len: 40,
-                        newest: 0.1,
-                    }))
+                    .fade(Some(Fade::new(
+                        [(12, 0.9), (9, 0.6), (11, 0.3), (8, 0.1)].into_iter(),
+                    )))
                     .id("m-stream"),
             ),
         ))

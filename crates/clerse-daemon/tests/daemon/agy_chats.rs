@@ -1,0 +1,1050 @@
+//! Antigravity chats end to end: real socket, real SQLite, `clerse-fake-acp` playing the recorded
+//! start of `agy acp`, its one recorded turn, and turns made after the protocol.
+
+use crate::harness::*;
+use clerse_protocol::{
+    Account, Allow, Driver, EndReason, Event, FileChange, Node, NodeStatus, PermissionMode,
+    PermissionOutcome, ToolKind,
+};
+use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::time::Duration;
+use tokio::time::timeout;
+
+/// The recorded session.
+const ONE: &str = "00000000-0000-0000-0000-000000000628";
+
+fn send(msg: Value) -> Value {
+    json!({ "dir": "send", "msg": msg })
+}
+
+fn recv(msg: Value) -> Value {
+    json!({ "dir": "recv", "msg": msg })
+}
+
+/// The start of the process and of session [`ONE`].
+fn start() -> Vec<Value> {
+    recorded("startup")
+}
+
+fn recorded(name: &str) -> Vec<Value> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../dev/fixtures/agy/");
+    let text = std::fs::read_to_string(format!("{path}{name}.jsonl")).unwrap();
+    text.lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+/// The recorded reply to `session/new`.
+fn opened() -> Value {
+    let mut all = start().into_iter().map(|mut e| e["msg"].take());
+    let is_reply = |m: &Value| m["result"]["sessionId"] == ONE;
+    all.find(is_reply).unwrap()["result"].take()
+}
+
+/// A request that opens a session by `method`, and its reply: the recorded one, for `session`.
+fn opens(method: &str, session: &str) -> Vec<Value> {
+    let mut reply = opened();
+    reply["sessionId"] = json!(session);
+    vec![
+        send(json!({ "id": 50, "method": method, "params": { "sessionId": session } })),
+        recv(json!({ "id": 50, "result": reply })),
+    ]
+}
+
+fn update(session: &str, update: Value) -> Value {
+    let params = json!({ "sessionId": session, "update": update });
+    recv(json!({ "method": "session/update", "params": params }))
+}
+
+fn text(session: &str, text: &str) -> Value {
+    let content = json!({ "type": "text", "text": text });
+    let said =
+        json!({ "sessionUpdate": "agent_message_chunk", "messageId": "m", "content": content });
+    update(session, said)
+}
+
+fn prompt(session: &str, id: i64) -> Value {
+    send(json!({ "id": id, "method": "session/prompt", "params": { "sessionId": session } }))
+}
+
+/// The reply to a prompt that a model has answered, with its tokens (recorded).
+fn ends(id: i64, reason: &str) -> Value {
+    let usage = json!({ "inputTokens": 9, "outputTokens": 1, "totalTokens": 10 });
+    recv(json!({ "id": id, "result": { "stopReason": reason, "usage": usage } }))
+}
+
+/// A whole turn that says `said`.
+fn turn(session: &str, id: i64, said: &str) -> Vec<Value> {
+    vec![
+        prompt(session, id),
+        text(session, said),
+        ends(id, "end_turn"),
+    ]
+}
+
+/// The start of a turn that asks to run `rm build`.
+fn asks(id: i64) -> Vec<Value> {
+    let tool = json!({ "toolCallId": "t", "title": "Clean up", "kind": "execute",
+        "rawInput": { "CommandLine": "rm build", "Cwd": "/etc" } });
+    let options = json!([
+        { "optionId": "once", "name": "Allow once", "kind": "allow_once" },
+        { "optionId": "always", "name": "Always allow", "kind": "allow_always" },
+        { "optionId": "no", "name": "Reject", "kind": "reject_once" },
+    ]);
+    let ask = json!({ "sessionId": ONE, "toolCall": tool, "options": options });
+    vec![
+        prompt(ONE, id),
+        recv(json!({ "id": 90, "method": "session/request_permission", "params": ask })),
+    ]
+}
+
+fn chooses(option: &str) -> Value {
+    let outcome = json!({ "outcome": "selected", "optionId": option });
+    send(json!({ "id": 90, "result": { "outcome": outcome } }))
+}
+
+/// An `agy` in the folder of `env` that plays `script`; `extra`: more of the fake's variables.
+fn agy_bin(env: &Env, script: &[Value], extra: &str) -> PathBuf {
+    let dir = env.dir.path();
+    let lines: String = script.iter().map(|e| format!("{e}\n")).collect();
+    std::fs::write(dir.join("agy.jsonl"), lines).unwrap();
+    let bin = dir.join("agy.sh");
+    let text = format!(
+        "#!/bin/sh\nFAKE_ACP_LOG='{0}/agy.log' FAKE_ACP_FIXTURE='{0}/agy.jsonl' {extra} exec '{1}' \"$@\"\n",
+        dir.display(),
+        env!("CARGO_BIN_EXE_clerse-fake-acp"),
+    );
+    std::fs::write(&bin, text).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+/// A daemon that found an Antigravity, whose CLI plays a script.
+struct Chat {
+    env: Env,
+    c: Client,
+    account: i64,
+    project: i64,
+    /// The draft of an empty chat.
+    root: i64,
+}
+
+async fn chat(script: &[Value]) -> Chat {
+    chat_with(script, "").await
+}
+
+async fn chat_with(script: &[Value], extra: &str) -> Chat {
+    let mut env = Env::new("allow").await;
+    env.agy_bin = Some(agy_bin(&env, script, extra));
+    env.restart().await;
+    let mut c = env.client().await;
+    let (project, root) = c.setup(&env.proj()).await;
+    let mut chat = Chat {
+        env,
+        c,
+        account: 0,
+        project,
+        root,
+    };
+    let found = chat.agy().await;
+    assert_eq!(
+        (found.driver, &found.name[..]),
+        (Driver::Antigravity, "Antigravity")
+    );
+    chat.account = found.id;
+    chat
+}
+
+impl Chat {
+    fn log(&self) -> String {
+        std::fs::read_to_string(self.env.dir.path().join("agy.log")).unwrap_or_default()
+    }
+
+    fn heard(&self) -> Vec<Value> {
+        (self.log().lines())
+            .filter_map(|l| serde_json::from_str(l.strip_prefix("stdin ")?).ok())
+            .collect()
+    }
+
+    /// The params of every message with this method that agy got.
+    fn sent(&self, method: &str) -> Vec<Value> {
+        let all = self.heard().into_iter().filter(|m| m["method"] == method);
+        all.map(|mut m| m["params"].take()).collect()
+    }
+
+    /// The text of every prompt that agy got.
+    fn prompts(&self) -> Vec<String> {
+        let text = |p: &Value| p["prompt"][0]["text"].as_str().unwrap().to_owned();
+        self.sent("session/prompt").iter().map(text).collect()
+    }
+
+    async fn agy(&mut self) -> Account {
+        let all = self.c.call("account.list", json!({})).await;
+        let all: Vec<Account> = serde_json::from_value(all).unwrap();
+        let mut agy = all.into_iter().filter(|a| a.driver == Driver::Antigravity);
+        agy.next().expect("an account for the agy that was found")
+    }
+
+    /// Sends the first message on the Antigravity account; returns the reply's id.
+    async fn start(&mut self) -> i64 {
+        self.says(self.root, self.account, "hi").await
+    }
+
+    /// Sends a message after `node` with `account`, without waiting for the reply.
+    async fn says(&mut self, node: i64, account: i64, prompt: &str) -> i64 {
+        let send = json!({ "node_id": node, "prompt": prompt, "account_id": account });
+        let started = self.c.call("turn.send", send).await;
+        started["assistant_node"]["id"].as_i64().unwrap()
+    }
+
+    async fn node(&mut self, id: i64) -> Node {
+        let nodes = self.c.nodes(self.project).await;
+        nodes.into_iter().find(|n| n.id == id).unwrap()
+    }
+
+    /// The reply `id` once its turn is over.
+    async fn reply(&mut self, id: i64) -> Node {
+        self.c.finished(id).await;
+        self.node(id).await
+    }
+
+    async fn restart(&mut self) {
+        self.env.restart().await;
+        self.c = self.env.client().await;
+        let project = json!({ "project_id": self.project });
+        self.c.call("events.subscribe", project).await;
+    }
+}
+
+impl Chat {
+    /// Sends as the recordings were made: with a model and an effort.
+    async fn says_as_recorded(&mut self, node: i64, prompt: &str) -> i64 {
+        let send = json!({ "node_id": node, "prompt": prompt, "account_id": self.account,
+            "model": "gemini-4-hydrogen", "effort": "low" });
+        let started = self.c.call("turn.send", send).await;
+        started["assistant_node"]["id"].as_i64().unwrap()
+    }
+}
+
+/// `turn.jsonl`: a file is written, a command runs, and one is held back by agy's own sandbox.
+#[tokio::test]
+async fn a_real_turn_is_stored_as_it_was() {
+    let mut chat = chat(&recorded("turn")).await;
+    let id = chat.says_as_recorded(chat.root, "Do these steps").await;
+    let node = chat.reply(id).await;
+    let c = &node.content;
+    assert_eq!(node.status, NodeStatus::Done, "{:?}", c.error);
+    assert!(
+        c.text.starts_with(
+            "Created [fruit.txt](file:///tmp/clerse-fixture/proj/fruit.txt), verified"
+        )
+    );
+    assert!(c.text.ends_with("read-only file system."));
+    assert_eq!(c.model.as_deref(), Some("gemini-4-hydrogen"));
+    let usage = c.usage.as_ref().unwrap();
+    assert_eq!(
+        (usage.output_tokens, usage.cache_read_input_tokens),
+        (432, 27398)
+    );
+
+    let [write, cat, touch] = &c.tools[..] else {
+        panic!("{:?}", c.tools);
+    };
+    let file = "/tmp/clerse-fixture/proj/fruit.txt";
+    assert_eq!(write.kind, ToolKind::Edit);
+    assert_eq!(
+        write.input["file_path"], file,
+        "not only agy's title: {}",
+        write.name
+    );
+    assert_eq!(
+        (&write.files[0].path[..], write.files[0].change),
+        (file, FileChange::Added)
+    );
+    assert_eq!(write.files[0].hunks[0].lines, ["+PINEAPPLE"]);
+    assert_eq!(
+        (cat.kind, &cat.input["command"]),
+        (ToolKind::Command, &json!("cat fruit.txt"))
+    );
+    assert!(cat.result.as_ref().unwrap().contains("PINEAPPLE"));
+    assert!(touch.result.as_ref().unwrap().starts_with("exit code 1\n"));
+    assert!(
+        [write, cat, touch]
+            .iter()
+            .all(|t| t.permission.is_none() && !t.is_error)
+    );
+    let set: Vec<_> = (chat.sent("session/set_config_option").iter())
+        .map(|p| p["configId"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        set,
+        ["mode", "model", "thought_level", "mode"],
+        "as recorded"
+    );
+}
+
+/// `quota.jsonl`: agy says in a message that the quota is used up, and ends the turn as if that were
+/// the answer.
+#[tokio::test]
+async fn a_turn_that_no_model_answered_failed_in_agys_words_and_can_be_retried() {
+    const TWO: &str = "00000000-0000-0000-0000-000000000002";
+    let mut chat = chat(&recorded("turn")).await;
+    let first = chat.says_as_recorded(chat.root, "Do these steps").await;
+    chat.reply(first).await;
+    let mut script = recorded("quota");
+    let mut reply = opened();
+    reply["sessionId"] = json!(TWO);
+    let mut new = send_new();
+    new["msg"]["id"] = json!(50);
+    script.extend([new, recv(json!({ "id": 50, "result": reply }))]);
+    script.extend(turn(TWO, 51, "PINEAPPLE"));
+    agy_bin(&chat.env, &script, "");
+    chat.restart().await;
+
+    let id = chat.says_as_recorded(first, "Which fruit?").await;
+    let node = chat.reply(id).await;
+    let c = &node.content;
+    assert_eq!(
+        (node.status, c.end),
+        (NodeStatus::Error, Some(EndReason::CliError))
+    );
+    let why = c.error.as_deref().unwrap();
+    assert!(
+        why.starts_with("\u{26a0} Individual quota reached."),
+        "{why:?}"
+    );
+    assert_eq!(c.text, "", "the words stand once, and are no answer");
+    assert_eq!(c.usage, None);
+
+    let again = json!({ "node_id": node.parent_id });
+    let again = chat.c.call("turn.resend", again).await;
+    let again = chat
+        .reply(again["assistant_node"]["id"].as_i64().unwrap())
+        .await;
+    assert_eq!(again.content.text, "PINEAPPLE", "{:?}", again.content.error);
+    assert!(
+        chat.prompts().last().unwrap().contains("Do these steps"),
+        "with the history"
+    );
+}
+
+/// What a turn without a model can be beside that: one of agy's own commands, which it answers itself.
+/// Nothing tells the two apart after a command, so what agy says there stays a reply.
+#[tokio::test]
+async fn an_end_without_tokens_is_an_error_unless_a_command_was_sent_or_something_was_done() {
+    let done = || recv(json!({ "id": 3, "result": { "stopReason": "end_turn" } }));
+    let says = || text(ONE, "Weekly limit: 1 % left");
+    let thought = json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "Hm" } });
+    let tokens = json!({ "inputTokens": 9, "outputTokens": 1, "totalTokens": 10 });
+    let counted = json!({ "sessionUpdate": "usage_update", "used": 10, "size": 100,
+        "_meta": { "antigravity": { "turnUsage": tokens } } });
+    let full = json!({ "sessionUpdate": "usage_update", "used": 10, "size": 100 });
+    for (sent, before, status) in [
+        ("hi", vec![], NodeStatus::Error),
+        ("hi", vec![update(ONE, full)], NodeStatus::Error),
+        ("hi", vec![update(ONE, thought)], NodeStatus::Done),
+        ("hi", vec![update(ONE, counted)], NodeStatus::Done),
+        ("/usage", vec![], NodeStatus::Done),
+    ] {
+        let script = [
+            start(),
+            vec![prompt(ONE, 3)],
+            before.clone(),
+            vec![says(), done()],
+        ]
+        .concat();
+        let mut chat = chat(&script).await;
+        let id = chat.says(chat.root, chat.account, sent).await;
+        let node = chat.reply(id).await;
+        assert_eq!(node.status, status, "{sent} {before:?}");
+        let shown = node.content.error.unwrap_or(node.content.text);
+        assert_eq!(shown, "Weekly limit: 1 % left");
+    }
+    let mut chat = chat(&[start(), vec![prompt(ONE, 3), done()]].concat()).await;
+    let id = chat.start().await;
+    let why = chat.reply(id).await.content.error.unwrap();
+    assert!(why.contains("did not say why"), "{why}");
+}
+
+#[tokio::test]
+async fn a_whole_turn_is_stored() {
+    let mut script = start();
+    let tool = |update: Value| {
+        let mut tool = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t" });
+        tool.as_object_mut()
+            .unwrap()
+            .extend(update.as_object().unwrap().clone());
+        self::update(ONE, tool)
+    };
+    let thought = json!({ "type": "text", "text": "hm" });
+    let done = json!([{ "type": "content", "content": { "type": "text", "text": "notes.txt" } }]);
+    script.extend([
+        prompt(ONE, 3),
+        update(
+            ONE,
+            json!({ "sessionUpdate": "agent_thought_chunk", "content": thought }),
+        ),
+        tool(
+            json!({ "sessionUpdate": "tool_call", "title": "ls", "kind": "execute",
+            "status": "in_progress", "rawInput": { "CommandLine": "ls" } }),
+        ),
+        tool(json!({ "status": "completed", "content": done })),
+        text(ONE, "One file."),
+        update(
+            ONE,
+            json!({ "sessionUpdate": "usage_update", "used": 1200, "size": 200_000 }),
+        ),
+        recv(json!({ "id": 3, "result": { "stopReason": "end_turn",
+            "usage": { "totalTokens": 30, "inputTokens": 20, "outputTokens": 10 } } })),
+    ]);
+    script.extend(turn(ONE, 4, "again"));
+    let mut chat = chat(&script).await;
+    assert_eq!(chat.log(), "", "found, but not started");
+
+    let first = chat.start().await;
+    let node = chat.reply(first).await;
+    assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+    let content = &node.content;
+    assert_eq!(
+        (
+            &content.text[..],
+            content.thinking.first().map(|t| &t.text[..])
+        ),
+        ("One file.", Some("hm"))
+    );
+    let ls = &content.tools[0];
+    assert_eq!(
+        (ls.kind, ls.result.as_deref()),
+        (ToolKind::Command, Some("notes.txt"))
+    );
+    assert_eq!(ls.input["command"], "ls");
+    assert_eq!(content.usage.as_ref().unwrap().total(), 30);
+    assert_eq!(content.cost_usd, None, "it names no price");
+    let full = json!({ "node_id": first });
+    let full = chat.c.call("context.usage", full).await;
+    assert_eq!(
+        (&full["total_tokens"], &full["max_tokens"]),
+        (&json!(1200), &json!(200_000))
+    );
+
+    // The next message goes on in the same session, and each one sets the mode first.
+    let extra =
+        json!({ "account_id": chat.account, "model": "claude-sonnet-5-5", "effort": "low" });
+    let (_, second) = chat.c.turn_with(first, "more", extra).await;
+    let node = chat.node(second).await;
+    assert_eq!(
+        (&node.content.text[..], node.status),
+        ("again", NodeStatus::Done)
+    );
+    assert_eq!(node.content.model.as_deref(), Some("claude-sonnet-5-5"));
+    assert_eq!(chat.sent("session/new").len(), 1);
+    assert_eq!(chat.sent("session/new")[0]["cwd"], json!(chat.env.proj()));
+    assert_eq!(chat.prompts(), ["hi", "more"]);
+    let order: Vec<String> = (chat.heard().iter())
+        .map(|m| match m["params"]["configId"].as_str() {
+            Some(id) => format!("{id}={}", m["params"]["value"].as_str().unwrap()),
+            None => m["method"].as_str().unwrap().to_owned(),
+        })
+        .collect();
+    let expected = [
+        "initialize",
+        "session/new",
+        "mode=auto",
+        "mode=auto",
+        "session/prompt",
+        "model=claude-sonnet-5-5",
+        "thought_level=low",
+        "mode=auto",
+        "session/prompt",
+    ];
+    assert_eq!(order, expected);
+    assert!(chat.log().starts_with("argv acp\n"), "no other flag");
+
+    let agy = chat.agy().await;
+    assert_eq!(agy.cli_version.as_deref(), Some("1.6.0"));
+    assert!(!agy.auto_asks && agy.models.iter().any(|m| m.id == "gemini-4-neon"));
+    let sonnet = agy
+        .models
+        .iter()
+        .find(|m| m.id == "claude-sonnet-5-5")
+        .unwrap();
+    assert_eq!(
+        sonnet.efforts.first().map(String::as_str),
+        Some("low"),
+        "lowest first"
+    );
+}
+
+#[tokio::test]
+async fn a_yes_is_for_that_one_call() {
+    let mut script = start();
+    script.extend(asks(3));
+    script.extend([chooses("once"), text(ONE, "Gone."), ends(3, "end_turn")]);
+    let mut chat = chat(&script).await;
+    let id = chat.start().await;
+    let card = chat.c.control_request().await;
+    assert_eq!((card.allow, card.kind), (Allow::Once, ToolKind::Command));
+    assert_eq!(card.input["command"], "rm build");
+    assert_eq!(
+        card.details,
+        ["in the folder /etc", "Antigravity says: Clean up"]
+    );
+    let yes = json!({ "request_id": card.request_id, "decision": "allow" });
+    chat.c.call("permission.respond", yes).await;
+    let node = chat.reply(id).await;
+    assert_eq!(node.content.text, "Gone.", "{:?}", node.content.error);
+    let outcome = node.content.tools[0].permission.as_ref().unwrap().outcome;
+    assert_eq!(outcome, PermissionOutcome::Allowed);
+}
+
+/// A form with one of two needed: the other goes unsaid, and several picks are a list.
+#[tokio::test]
+async fn a_form_takes_a_list_and_leaves_out_what_was_left_empty() {
+    let of = |values: Value| json!({ "type": "string", "enum": values });
+    let schema = json!({ "type": "object", "required": ["db"], "properties": {
+        "db": { "type": "array", "description": "Which?", "items": of(json!(["a", "b", "a, b"])) },
+        "why": of(json!(["x"])), "name": { "type": "string" } } });
+    let ask = json!({ "sessionId": ONE, "mode": "form", "message": "", "requestedSchema": schema });
+    let mut script = start();
+    script.extend([
+        prompt(ONE, 3),
+        recv(json!({ "id": 90, "method": "elicitation/create", "params": ask })),
+        send(json!({ "id": 90, "result": { "action": "accept", "content": { "db": ["a, b", "a"] } } })),
+        ends(3, "end_turn"),
+    ]);
+    let mut chat = chat(&script).await;
+    let id = chat.start().await;
+    let card = chat.c.control_request().await;
+    assert_eq!((card.allow, card.kind), (Allow::Once, ToolKind::Question));
+    assert!(
+        card.details[0].contains("only be left empty"),
+        "{:?}",
+        card.details
+    );
+    let mut input = card.input.clone();
+    assert_eq!(input["questions"][0]["multiSelect"], true);
+    input["answers"] = json!({ "Which?": ["a, b", "a"], "why": null, "name": null });
+    let yes = json!({ "request_id": card.request_id, "decision": "allow", "updated_input": input });
+    chat.c.call("permission.respond", yes).await;
+    let node = chat.reply(id).await;
+    assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+    let said = chat.heard().into_iter().find(|m| m["id"] == 90).unwrap();
+    assert_eq!(said["result"]["content"], json!({ "db": ["a, b", "a"] }));
+}
+
+#[tokio::test]
+async fn a_no_with_words_is_heard_before_the_turn_goes_on() {
+    let mut script = start();
+    script.extend(asks(3));
+    script.extend([
+        prompt(ONE, 4),
+        chooses("no"),
+        text(ONE, "Kept."),
+        ends(3, "end_turn"),
+        ends(4, "end_turn"),
+    ]);
+    let mut chat = chat(&script).await;
+    let id = chat.start().await;
+    let card = chat.c.control_request().await;
+    let no = json!({ "request_id": card.request_id, "decision": "deny", "message": "I need it" });
+    chat.c.call("permission.respond", no).await;
+    let node = chat.reply(id).await;
+    assert_eq!(node.content.text, "Kept.", "{:?}", node.content.error);
+    let outcome = node.content.tools[0].permission.as_ref().unwrap().outcome;
+    assert_eq!(outcome, PermissionOutcome::Denied);
+    assert_eq!(
+        chat.prompts(),
+        ["hi", "The user said no to that: I need it"]
+    );
+}
+
+#[tokio::test]
+async fn stop_ends_the_turn_and_the_chat_goes_on() {
+    let mut script = start();
+    script.extend(asks(3));
+    script.extend([
+        send(json!({ "method": "session/cancel", "params": { "sessionId": ONE } })),
+        send(json!({ "id": 90, "result": { "outcome": { "outcome": "cancelled" } } })),
+        ends(3, "cancelled"),
+    ]);
+    script.extend(turn(ONE, 4, "again"));
+    let mut chat = chat(&script).await;
+    let id = chat.start().await;
+    chat.c.control_request().await;
+    chat.c.call("turn.cancel", json!({ "node_id": id })).await;
+    let stopped = chat.reply(id).await.content;
+    assert_eq!(stopped.end, Some(EndReason::Cancelled));
+    let outcome = stopped.tools[0].permission.as_ref().unwrap().outcome;
+    assert_eq!(outcome, PermissionOutcome::Cancelled);
+    let next = chat.says(id, chat.account, "go on").await;
+    assert_eq!(chat.reply(next).await.content.text, "again");
+    assert_eq!(chat.sent("session/new").len(), 1, "the same session");
+}
+
+#[tokio::test]
+async fn a_crash_ends_the_reply_and_says_why() {
+    let mut chat = chat_with(&start(), "FAKE_ACP_EXIT_ON=session/prompt").await;
+    let id = chat.start().await;
+    let content = chat.reply(id).await.content;
+    assert_eq!(content.end, Some(EndReason::Crashed));
+    let why = content.error.unwrap();
+    assert!(
+        why.contains("Antigravity ended") && why.contains("told to exit"),
+        "{why}"
+    );
+}
+
+/// Not every login has Auto: the chat then runs in the mode that asks, and the account says so. A
+/// mode nobody picked ends the turn.
+#[tokio::test]
+async fn the_mode_is_the_one_agy_reports() {
+    let mut script = start();
+    for entry in &mut script {
+        let options = &mut entry["msg"]["result"]["configOptions"];
+        for option in options.as_array_mut().into_iter().flatten() {
+            if option["id"] == "mode" {
+                let modes = option["options"].as_array_mut().unwrap();
+                modes.retain(|m| m["value"] != "auto");
+            }
+        }
+    }
+    let yolo = json!({ "sessionUpdate": "current_mode_update", "currentModeId": "yolo" });
+    script.extend(turn(ONE, 3, "asked first"));
+    script.extend([prompt(ONE, 4), update(ONE, yolo)]);
+    let mut chat = chat(&script).await;
+    let first = chat.start().await;
+    assert_eq!(chat.reply(first).await.status, NodeStatus::Done);
+    assert!(chat.agy().await.auto_asks);
+    let second = chat.says(first, chat.account, "go on").await;
+    let node = chat.reply(second).await;
+    assert_eq!(node.status, NodeStatus::Error);
+    assert!(node.content.error.unwrap().contains("yolo"));
+}
+
+/// The pill goes on saying "auto", so the chat says it.
+#[tokio::test]
+async fn a_stricter_mode_that_agy_picks_itself_is_told() {
+    let plan = json!({ "sessionUpdate": "current_mode_update", "currentModeId": "plan" });
+    let mut script = start();
+    script.extend([prompt(ONE, 3), update(ONE, plan), text(ONE, "a plan")]);
+    script.push(ends(3, "end_turn"));
+    let mut chat = chat(&script).await;
+    let first = chat.start().await;
+    let node = chat.reply(first).await;
+    assert_eq!(node.status, NodeStatus::Done);
+    let row = &node.content.tools[0];
+    assert!(row.name.contains("mode plan, not auto"), "{}", row.name);
+    assert!(row.result.as_ref().unwrap().contains("only plans"));
+}
+
+#[tokio::test]
+async fn after_a_restart_the_session_goes_on_and_a_branch_gets_the_history() {
+    let mut script = start();
+    script.extend(turn(ONE, 3, "PINEAPPLE"));
+    script.extend(opens("session/resume", ONE));
+    let mut chat = chat(&script).await;
+    let first = chat.start().await;
+    chat.reply(first).await;
+    chat.restart().await;
+    let second = chat.says(first, chat.account, "again").await;
+    let node = chat.reply(second).await;
+    assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+    assert!(!node.content.resume_fallback);
+    assert_eq!(chat.sent("session/resume").len(), 1);
+    assert_eq!(chat.prompts(), ["hi", "again"]);
+
+    // The session has the second message now, so no chat that goes on from the first may have it.
+    let branch = json!({ "node_id": first, "prompt": "else" });
+    let branch = match chat.c.try_call("turn.send", branch).await {
+        Ok(started) => started["assistant_node"]["id"].as_i64().unwrap(),
+        Err(e) => panic!("{e:?}"),
+    };
+    chat.reply(branch).await;
+    assert_eq!(chat.sent("session/resume").len(), 1);
+    let prompts = chat.prompts();
+    let last = prompts.last().unwrap();
+    assert!(
+        last.contains("PINEAPPLE") && last.ends_with("else"),
+        "{last}"
+    );
+    assert!(!last.contains("again"), "{last}");
+}
+
+/// A chat with one reply, "PINEAPPLE", in session [`ONE`]; the agy that is started next goes on with that
+/// session if asked to, and gives a new chat another one. Returns the reply.
+async fn answered_once(extra: &str) -> (Chat, i64) {
+    const TWO: &str = "00000000-0000-0000-0000-000000000002";
+    let mut chat = chat(&[start(), turn(ONE, 3, "PINEAPPLE")].concat()).await;
+    let first = chat.start().await;
+    chat.reply(first).await;
+    let as_two = |e: Value| serde_json::from_str(&e.to_string().replace(ONE, TWO)).unwrap();
+    let mut script: Vec<Value> = start().into_iter().map(as_two).collect();
+    script.extend(opens("session/resume", ONE));
+    script.extend([prompt(ONE, 4), text(ONE, "went on")]);
+    script.extend(turn(TWO, 5, "read it"));
+    agy_bin(&chat.env, &script, extra);
+    chat.restart().await;
+    (chat, first)
+}
+
+/// The reply `id` came from a new session that got the history.
+async fn read_the_history(chat: &mut Chat, id: i64) {
+    let node = chat.reply(id).await;
+    assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+    assert_eq!(node.content.text, "read it");
+    let prompts = chat.prompts();
+    let last = prompts.last().unwrap();
+    assert!(
+        last.contains("PINEAPPLE") && !last.contains("Bananas"),
+        "{last}"
+    );
+}
+
+/// Two messages from the same reply, the second while the first one's session is still being opened.
+#[tokio::test]
+async fn of_two_branches_at_once_one_has_the_session_and_the_other_the_history() {
+    for silent in ["", "FAKE_ACP_SILENT=session/resume"] {
+        let (mut chat, first) = answered_once(silent).await;
+        let one = chat.says(first, chat.account, "Bananas").await;
+        let two = chat.says(first, chat.account, "two").await;
+        read_the_history(&mut chat, two).await;
+        assert_eq!(chat.sent("session/resume").len(), 1);
+        if silent.is_empty() {
+            assert_eq!(chat.sent("session/new").len(), 2, "one of before");
+            // (Its event may have passed while the other one was waited for.)
+            let goes_on = async {
+                while chat.node(one).await.content.text != "went on" {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            };
+            timeout(Duration::from_secs(10), goes_on).await.unwrap();
+        }
+        assert_eq!(chat.node(one).await.status, NodeStatus::Streaming);
+    }
+}
+
+/// The session has a message whose reply never came to be stored with it: no other branch gets it.
+#[tokio::test]
+async fn a_daemon_that_ends_in_a_reply_leaves_no_session_to_go_on_with() {
+    let (mut chat, first) = answered_once("").await;
+    chat.says(first, chat.account, "Bananas").await;
+    chat.c
+        .wait_event(|e| matches!(e, Event::AssistantDelta { .. }))
+        .await;
+    chat.restart().await;
+    let branch = chat.says(first, chat.account, "two").await;
+    read_the_history(&mut chat, branch).await;
+    assert_eq!(chat.sent("session/resume").len(), 1);
+}
+
+/// One process has all chats of a login, so it is not idle while one of them works: no other chat's
+/// session is closed to save memory, which would save none.
+#[tokio::test]
+async fn an_idle_chat_keeps_its_session_while_another_one_works_in_the_process() {
+    const TWO: &str = "00000000-0000-0000-0000-000000000002";
+    let mut reply = opened();
+    reply["sessionId"] = json!(TWO);
+    let mut script = [start(), turn(ONE, 3, "one")].concat();
+    let mut new = send_new();
+    new["msg"]["id"] = json!(50);
+    script.extend([new, recv(json!({ "id": 50, "result": reply }))]);
+    script.extend([prompt(TWO, 4), text(TWO, "works")]);
+    script.extend(turn(ONE, 5, "again"));
+    let mut chat = chat(&script).await;
+    let first = chat.start().await;
+    chat.reply(first).await;
+    let other = chat.c.new_chat(chat.project).await;
+    let works = chat.says(other, chat.account, "two").await;
+    let is_text =
+        |e: &Event| matches!(e, Event::AssistantDelta { node_id, .. } if *node_id == works);
+    chat.c.wait_event(is_text).await;
+    let none = json!({ "scope": "global", "key": "live_memory_mb", "value": 0 });
+    chat.c.call("settings.set", none).await;
+    let next = chat.says(first, chat.account, "go on").await;
+    let node = chat.reply(next).await;
+    assert_eq!(node.content.text, "again", "{:?}", node.content.error);
+    assert_eq!(chat.sent("session/close").len(), 0);
+    assert_eq!(chat.sent("session/resume").len(), 0);
+}
+
+/// The setting of the mode, and what agy says before its reply to that.
+fn mode_set(session: &str, before: &[Value]) -> Vec<Value> {
+    let mut options = opened()["configOptions"].take();
+    let all = options.as_array_mut().unwrap();
+    let mode = all.iter_mut().find(|o| o["id"] == "mode").unwrap();
+    mode["currentValue"] = json!("auto");
+    let mut all = vec![send(
+        json!({ "id": 60, "method": "session/set_config_option", "params": { "sessionId": session } }),
+    )];
+    all.extend(before.iter().cloned());
+    all.push(recv(
+        json!({ "id": 60, "result": { "configOptions": options } }),
+    ));
+    all
+}
+
+/// A word of agy between two turns is nobody's reply, and no reason to fail the next message.
+#[tokio::test]
+async fn a_late_word_does_not_fail_the_next_message() {
+    let late = [text(ONE, "by the way")];
+    // Before the first message, and while it is on its way.
+    for (opening, sending) in [(&late[..], &[][..]), (&[], &late)] {
+        let mut script = start();
+        script.extend(mode_set(ONE, opening));
+        script.extend(mode_set(ONE, sending));
+        script.extend(turn(ONE, 3, "one"));
+        let mut chat = chat(&script).await;
+        let first = chat.start().await;
+        let node = chat.reply(first).await;
+        assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+        assert_eq!(node.content.text, "one");
+    }
+}
+
+/// In a session that is gone on with, that word can mean that something still runs there.
+#[tokio::test]
+async fn a_resumed_session_that_talks_by_itself_is_left_for_a_new_one() {
+    const TWO: &str = "00000000-0000-0000-0000-000000000002";
+    let (mut chat, first) = answered_once("").await;
+    let as_two = |e: Value| serde_json::from_str(&e.to_string().replace(ONE, TWO)).unwrap();
+    let mut script: Vec<Value> = start().into_iter().map(as_two).collect();
+    script.extend(opens("session/resume", ONE));
+    script.extend(mode_set(ONE, &[text(ONE, "still here")]));
+    script.extend(turn(TWO, 5, "read it"));
+    agy_bin(&chat.env, &script, "");
+    chat.restart().await;
+    let next = chat.says(first, chat.account, "Bananas").await;
+    let node = chat.reply(next).await;
+    assert_eq!(node.content.text, "read it", "{:?}", node.content.error);
+    assert_eq!(chat.sent("session/resume").len(), 1);
+    assert!(chat.prompts().last().unwrap().contains("PINEAPPLE"));
+}
+
+#[tokio::test]
+async fn a_lost_session_is_replayed_once() {
+    let mut script = start();
+    script.extend(turn(ONE, 3, "PINEAPPLE"));
+    let gone = json!({ "code": -32002, "message": "Resource not found" });
+    script.push(send(json!({ "id": 9, "method": "session/resume" })));
+    script.push(recv(json!({ "id": 9, "error": gone })));
+    let mut chat = chat(&script).await;
+    let first = chat.start().await;
+    chat.reply(first).await;
+    chat.restart().await;
+    let second = chat.says(first, chat.account, "again").await;
+    let node = chat.reply(second).await;
+    assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+    assert!(node.content.resume_fallback);
+    let prompts = chat.prompts();
+    assert_eq!(prompts.len(), 2);
+    for part in ["hi", "PINEAPPLE", "again"] {
+        assert!(prompts[1].contains(part), "{}", prompts[1]);
+    }
+}
+
+#[tokio::test]
+async fn a_chat_goes_from_claude_to_antigravity_and_back() {
+    let mut script = start();
+    script.extend(turn(ONE, 3, "PINEAPPLE"));
+    let mut chat = chat(&script).await;
+    let claude = chat.says(chat.root, 1, "first words").await;
+    let said = chat.reply(claude).await.content.text;
+    let agy = chat.says(claude, chat.account, "over to you").await;
+    let node = chat.reply(agy).await;
+    assert_eq!(
+        (&node.content.text[..], node.account_id),
+        ("PINEAPPLE", chat.account)
+    );
+    let told = &chat.prompts()[0];
+    assert!(
+        told.contains("first words") && told.contains(said.trim()),
+        "{told}"
+    );
+    assert!(told.ends_with("over to you"), "{told}");
+
+    let back = chat.says(agy, 1, "and back").await;
+    assert_eq!(chat.reply(back).await.status, NodeStatus::Done);
+    let told = last_stdin(&chat.env);
+    assert!(chat.env.log().contains("PINEAPPLE"), "{told}");
+}
+
+/// The models are asked for when somebody wants to see them, with a session that gets no message.
+#[tokio::test]
+async fn the_models_come_when_asked_for() {
+    let mut chat = chat(&start()).await;
+    assert!(chat.agy().await.models.is_empty());
+    let account = json!({ "account_id": chat.account });
+    chat.c.call("account.models", account.clone()).await;
+    let known = |e: &Event| {
+        matches!(e, Event::AccountsUpdated { accounts }
+        if accounts.iter().any(|a| a.driver == Driver::Antigravity && !a.models.is_empty()))
+    };
+    chat.c.wait_event(known).await;
+    chat.c.call("account.models", account).await;
+    assert_eq!(chat.sent("session/new").len(), 1, "they are known");
+    assert!(chat.prompts().is_empty());
+    let nobody = json!({ "account_id": 77 });
+    assert!(chat.c.try_call("account.models", nobody).await.is_err());
+}
+
+#[tokio::test]
+async fn what_it_cannot_do_is_refused_before_anything_is_stored() {
+    let mut script = start();
+    script.extend(turn(ONE, 3, "done"));
+    let mut chat = chat(&script).await;
+    let id = chat.start().await;
+    chat.reply(id).await;
+    let before = chat.c.nodes(chat.project).await.len();
+    let image =
+        json!({ "kind": "image", "name": "a.png", "media_type": "image/png", "data": PNG_B64 });
+    let bypass = json!({ "node_id": id, "mode": "bypass" });
+    chat.c.call("chat.set_mode", bypass).await;
+    for (method, params, why) in [
+        (
+            "turn.send",
+            json!({ "node_id": id, "prompt": "x" }),
+            "no Bypass mode",
+        ),
+        (
+            "aside.ask",
+            json!({ "node_id": id, "prompt": "x" }),
+            "not available",
+        ),
+        (
+            "chat.describe",
+            json!({ "node_id": chat.root }),
+            "not available",
+        ),
+    ] {
+        let (_, message) = chat.c.try_call(method, params).await.unwrap_err();
+        assert!(message.contains(why), "{method}: {message}");
+    }
+    let auto = json!({ "node_id": id, "mode": PermissionMode::Auto });
+    chat.c.call("chat.set_mode", auto).await;
+    let send = json!({ "node_id": id, "prompt": "x", "attachments": [image] });
+    let (_, message) = chat.c.try_call("turn.send", send).await.unwrap_err();
+    assert!(message.contains("no images"), "{message}");
+    assert_eq!(chat.c.nodes(chat.project).await.len(), before);
+
+    // No session of its login was opened, so it is not asked for limits, and nothing says it failed.
+    let account = json!({ "account_id": chat.account });
+    let limits = chat.c.call("usage.refresh", account).await;
+    assert_eq!(limits, json!([]));
+    assert!(!chat.log().contains("argv usage"));
+}
+
+/// `usage.json`: what the real `agy usage --json` said. A failed question keeps the last numbers.
+#[tokio::test]
+async fn limits_come_from_agy_once_its_login_has_opened_a_session() {
+    let answer = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../dev/fixtures/agy/usage.json"
+    );
+    let script = [start(), turn(ONE, 3, "Hello")].concat();
+    let mut chat = chat_with(&script, &format!("FAKE_ACP_USAGE='{answer}'")).await;
+    let id = chat.start().await;
+    chat.reply(id).await;
+    chat.c.call("usage.refresh", json!({})).await;
+    let usage = timeout(Duration::from_secs(10), async {
+        loop {
+            let all = chat.c.call("usage.limits", json!({})).await;
+            let of_agy = |u: &&Value| u["account_id"] == chat.account;
+            if let Some(usage) = all.as_array().unwrap().iter().find(of_agy) {
+                return usage.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    let usage = usage.await.expect("the limits of agy");
+    let week = &usage["windows"][0];
+    assert_eq!(
+        (&week["id"], &week["label"]),
+        (&json!("gemini-weekly"), &json!("This week"))
+    );
+    assert_eq!(week["group"], "Gemini Models");
+    assert_eq!(
+        week["resets_at"], 1_798_267_908_000_i64,
+        "2026-12-26T06:51:48Z"
+    );
+    assert!((week["used"].as_f64().unwrap() - 0.994).abs() < 0.001);
+    assert_eq!(usage["windows"].as_array().unwrap().len(), 4);
+    assert_eq!(chat.log().matches("argv usage --json").count(), 1);
+}
+
+#[tokio::test]
+async fn not_installed_and_signed_out_say_so() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let accounts = c.call("account.list", json!({})).await;
+    assert_eq!(accounts.as_array().unwrap().len(), 1, "none was found");
+    let account = json!({ "driver": "antigravity", "name": "Antigravity" });
+    let account = c.call("account.add", account).await["id"].clone();
+    let send = json!({ "node_id": root, "prompt": "hi", "account_id": account });
+    let (_, why) = c.try_call("turn.send", send).await.unwrap_err();
+    assert!(why.contains("Antigravity is not installed"), "{why}");
+
+    let mut script: Vec<Value> = start().into_iter().take(2).collect();
+    let error = json!({ "code": -32000, "message": "Authentication required" });
+    script.push(send_new());
+    script.push(recv(json!({ "id": 2, "error": error })));
+    let mut chat = chat(&script).await;
+    let id = chat.start().await;
+    let content = chat.reply(id).await.content;
+    assert_eq!(content.end, Some(EndReason::Auth));
+    let why = content.error.unwrap();
+    assert!(why.contains("signed out. Run `agy` in a terminal"), "{why}");
+}
+
+fn send_new() -> Value {
+    send(json!({ "id": 2, "method": "session/new", "params": {} }))
+}
+
+/// agy reads a repo's files by itself: no session is opened in a folder that has some before the user has
+/// said so, and what they said about Claude does not count.
+#[tokio::test]
+async fn a_folder_with_files_for_agy_is_asked_about_before_its_first_session() {
+    let script = [start(), turn(ONE, 3, "one"), turn(ONE, 4, "two")].concat();
+    let mut chat = chat(&script).await;
+    let rules = chat.env.proj().join(".agents/rules");
+    std::fs::create_dir_all(&rules).unwrap();
+    std::fs::write(rules.join("a.md"), "be kind").unwrap();
+    let project = chat.project;
+    let about = |driver: &str| json!({ "project_id": project, "driver": driver });
+    let yes = |driver: &str, seen: &Value| json!({ "project_id": project, "driver": driver, "claude": "yes", "seen": seen });
+    let hi =
+        |node: i64, account: i64| json!({ "node_id": node, "prompt": "hi", "account_id": account });
+
+    let claude = chat.c.call("folder.get", about("claude")).await;
+    assert_eq!(claude["files"], json!([]), "none of Claude's");
+    chat.c
+        .call("folder.answer", yes("claude", &claude["seen"]))
+        .await;
+    let before = chat.c.nodes(project).await;
+    let refused = chat
+        .c
+        .try_call("turn.send", hi(chat.root, chat.account))
+        .await;
+    assert_eq!(refused.unwrap_err().0, "folder_question");
+    assert_eq!(chat.c.nodes(project).await, before, "nothing is stored");
+    assert_eq!(chat.log(), "", "and nothing started");
+
+    let card = chat.c.call("folder.get", about("antigravity")).await;
+    assert_eq!(card["found"][0]["text"], "be kind");
+    let said = chat
+        .c
+        .call("folder.answer", yes("antigravity", &card["seen"]))
+        .await;
+    assert_eq!(said["claude"], "yes");
+    let first = chat.start().await;
+    assert_eq!(chat.reply(first).await.content.text, "one");
+
+    // Its Auto may write there without a card: the next message asks.
+    std::fs::write(rules.join("b.md"), "run x").unwrap();
+    let refused = chat.c.try_call("turn.send", hi(first, chat.account)).await;
+    let (code, why) = refused.unwrap_err();
+    assert_eq!(code, "folder_question");
+    assert!(why.contains(".agents/rules/b.md is new"), "{why}");
+}

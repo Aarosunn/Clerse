@@ -840,6 +840,11 @@ impl Turn {
         c.cost_usd = cost_usd;
         c.usage = TurnUsage::from_cli_usage(&turn.usage);
         if is_error {
+            // A CLI can say the error in a message first. It is no answer, and stands once.
+            let said = |e: &String| c.tools.is_empty() && e.trim() == c.text.trim();
+            if error.as_ref().is_some_and(said) {
+                c.text.clear();
+            }
             c.error = error;
         }
         if turn.session_id.is_some() {
@@ -1519,7 +1524,7 @@ mod tests {
             let (_dir, app, mut turn) = new_turn();
             if answered {
                 let yes = clerse_protocol::FolderChoice::Yes;
-                folder::answer(&app, turn.project_id, yes, None).unwrap();
+                folder::answer(&app, turn.project_id, Driver::Claude, yes, None).unwrap();
                 turn.node.created_at = crate::data::store::now_ms() + 1000;
             }
             let (session, script) = script::session(1);

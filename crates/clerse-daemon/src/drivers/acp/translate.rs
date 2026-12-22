@@ -157,9 +157,13 @@ impl Translator {
                     out.extend(self.model.clone().map(Event::Model));
                 }
             }
-            // 0 comes when a session is opened, before anything was counted (recorded).
-            Update::Usage { used: 0, .. } => {}
-            Update::Usage { used, size } => out.push_back(Event::Context { used, max: size }),
+            Update::Usage { used, size, turn } => {
+                self.count(turn.filter(|_| self.running));
+                // 0 comes when a session is opened, before anything was counted (recorded).
+                if used > 0 {
+                    out.push_back(Event::Context { used, max: size });
+                }
+            }
             // Whatever it changed was not shown.
             Update::Unreadable => {
                 self.open.iter_mut().for_each(|tool| tool.unread = true);
@@ -178,6 +182,12 @@ impl Translator {
             Update::ToolChanged(change) => self.tool(change, out),
             Update::Plan(steps) => out.push_back(Event::Plan(steps)),
         }
+    }
+
+    /// Each report counts all of the turn so far, both replies of a steered one too: never the sum.
+    fn count(&mut self, tokens: Option<Tokens>) {
+        let more = |t: &Tokens| self.tokens.is_none_or(|now| now.total < t.total);
+        self.tokens = tokens.filter(more).or(self.tokens);
     }
 
     fn mode(&mut self, mode: Option<String>, out: &mut VecDeque<Event>) {
@@ -309,7 +319,14 @@ impl Translator {
                     tool_call, meta, ..
                 } = *a;
                 let tool = &mut self.open[at];
+                let shown = tool.asked_about();
                 tool.apply(tool_call);
+                // The same call asked about once more, and not the same any more.
+                if tool.unread || shown != tool.asked_about() {
+                    let earlier = |a: &&mut WaitingAsk| a.tool_id.as_ref() == Some(&tool.id);
+                    let earlier = self.asks.iter_mut().filter(earlier);
+                    earlier.for_each(|ask| ask.can_allow = false);
+                }
                 tool.start(out);
                 let (what, whole) = tool.asked();
                 can_allow &= whole && !tool.unread;
@@ -369,9 +386,7 @@ impl Translator {
         let end = match reply {
             Ok(reply) => {
                 let reply = PromptReply::parse(reply);
-                // Both replies of a steered turn can count all of it, so never the sum.
-                let more = |t: &Tokens| self.tokens.is_none_or(|now| now.total < t.total);
-                self.tokens = reply.tokens().filter(more).or(self.tokens);
+                self.count(reply.tokens());
                 turn_end(reply.stop_reason, stopped)
             }
             // An agent may also end a stopped prompt with an error.
@@ -598,10 +613,11 @@ impl Tool {
     }
 
     /// All that an ask about it shows: when this changes, the user has not seen it.
-    fn asked_about(&self) -> (AskKind, String, String, Value, Vec<String>) {
+    fn asked_about(&self) -> (AskKind, [String; 2], [Value; 2], Vec<String>) {
         let (what, _) = self.asked();
-        let (title, text) = (self.title.clone(), self.text.clone());
-        (what, title, text, self.input.clone(), self.paths.clone())
+        let words = [self.title.clone(), self.text.clone()];
+        let values = [self.input.clone(), self.meta.clone()];
+        (what, words, values, self.paths.clone())
     }
 
     /// What the user is asked to allow, and whether that shows all of it.
@@ -694,6 +710,7 @@ fn question(field: Field, message: Option<String>) -> InputQuestion {
         ),
         is_secret: false,
         multiple,
+        optional: !field.required,
         options,
         rest: Default::default(),
     }

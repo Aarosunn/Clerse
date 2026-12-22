@@ -17,9 +17,9 @@ A canvas control plane for coding agents, Claude Code first and Codex beside it:
 
 ## 4. Key decisions
 
-**4.1 Drive `claude -p`, not the Agent SDK.** The SDKs wrap the same CLI; `--input-format stream-json --output-format stream-json` is the whole wire protocol. Consumer OAuth is restricted for SDK use in third-party products. We own the session graph; the CLI executes the turns it is sent. A finished turn's process may stay parked for the next turn from its node (ADR 0009); every spawn forks (`--fork-session`). AskUserQuestion needs no hook: it is an ordinary permission request (ADR 0001).
+**4.1 Drive `claude -p`, not the Agent SDK.** The SDKs wrap the same CLI; `--input-format stream-json --output-format stream-json` is the whole wire protocol. Consumer OAuth is restricted for SDK use in third-party products. We own the session graph; the CLI executes the turns it is sent. The one it starts by itself is interrupted, except while an agent of its own works in the background (ADR 0009). A finished turn's process may stay parked for the next turn from its node (ADR 0009); every spawn that resumes a session forks it (`--fork-session`), and a new session has nothing to fork. AskUserQuestion needs no hook: it is an ordinary permission request (ADR 0001).
 
-**4.2 Own the message DAG in SQLite.** A fork is one new row with `parent_id`; the CLI's own fork copies the whole transcript. Sent nodes are never rewritten (ADR 0005; a retry stands beside the old turn and takes its place, ADR 0024); display edits, hide, dock and layout are stored beside them (ADR 0017-0020). Cost: prompt assembly and context trimming are ours; today that only happens when a session cannot be resumed and the chain is replayed as text, untrimmed.
+**4.2 Own the message DAG in SQLite.** A fork is one new row with `parent_id`; the CLI's own fork copies the whole transcript. Sent nodes are never rewritten (ADR 0005; a retry stands beside the old turn and takes its place, ADR 0024); display edits, hide, dock and layout are stored beside them (ADR 0017-0020). Cost: prompt assembly and context trimming are ours; today that happens when a session cannot be resumed, or when a chat goes on with another account: the chain is replayed as text, at most 300,000 bytes of it, and the chat says how many older messages were left out (ADR 0025).
 
 **4.3 No worktrees.** Branching copies history, not files: branches and chats of a workspace share its directory. The edit row warns "also edited in <branch>". Per-node worktrees stay optional and need an ADR (§9).
 
@@ -29,7 +29,7 @@ A canvas control plane for coding agents, Claude Code first and Codex beside it:
 
 **4.6 CLI-only, single-user, local-only.** No auth, cloud sync or server; each user runs their own daemon, CLI and login. If released, keep this; never a credential middleman. Any process of the same user can call the socket (ADR 0003).
 
-**4.7 No Code Mode, memory pager or agent bus** (§9). One exception (ADR 0031): a chat can start up to 3 agents on any account; each gets one task and gives one answer, and they never talk to each other. The `--tools` allowlist leaves out agent-bus, scheduling and worktree tools (ADR 0010).
+**4.7 No Code Mode, memory pager or agent bus** (§9). One exception (ADR 0031): a chat can start agents on any account, at most 3 at once in the whole daemon; each gets one task and gives one answer, and they never talk to each other. The `--tools` allowlist leaves out agent-bus, scheduling and worktree tools (ADR 0010).
 
 ## 5. Architecture
 
@@ -81,7 +81,7 @@ Do not build until asked; keep the seam.
 - Worktree per branch: the driver takes a cwd per spawn; needs an ADR (§4.3) and a bridge guard for edits outside the folder.
 - Memory backends: the prompt-assembly step in `execution/history.rs`.
 - Code Mode: the `--tools` constant in `drivers/claude/command.rs`.
-- Antigravity (Gemini): its driver (`drivers/acp`) is built below the `Session` trait and not connected to the turns. Another CLI: the steps are in the doc of `drivers/mod.rs`.
+- Antigravity (Gemini) runs chats, basics only (`drivers/acp`, ADR 0035); its agents, side questions, images, shells and plan list are not built. Another CLI: the steps are in the doc of `drivers/mod.rs`.
 - Agent-to-agent and chat-to-chat messages (a chat's own agents answer it once, ADR 0031): the `events` table takes any kind.
 - Plugin host: new protocol methods only; nothing reserved.
 - Other clients (Quickshell/C++, web) and a Windows transport: the socket protocol is the only contract.

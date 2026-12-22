@@ -611,7 +611,11 @@ fn the_kinds_differ_only_where_the_page_says(cx: &mut gpui::TestAppContext) {
         } else {
             WinEvent::Focus(1)
         };
-        assert!(told.borrow().contains(&want), "{:?}", told.borrow());
+        assert!(
+            told.borrow().contains(&want),
+            "{:?} {kind:?} {arrows:?}",
+            told.borrow()
+        );
     }
 }
 
@@ -950,4 +954,38 @@ fn rows_out_of_view_take_their_own_room(cx: &mut gpui::TestAppContext) {
         }
     }
     assert!(touching > 20, "{touching} rows that touch");
+}
+
+/// The quiet lines in the narrowest chat window: what does not fit goes on below, inside its row.
+#[gpui::test]
+fn quiet_lines_wrap_in_a_narrow_window(cx: &mut gpui::TestAppContext) {
+    use clerse_theme::components as ui;
+    use gpui::{IntoElement as _, ParentElement as _, Styled as _, point, size};
+    let cx = cx.add_empty_window();
+    let mut drawn = |w: f32| {
+        cx.draw(point(px(0.), px(0.)), size(px(w), px(600.)), |_, _| {
+            let line = "now on Work account of the Berlin team \u{b7} 128 older messages left out";
+            let cue = [
+                crate::chat::BYPASS_OFF_CUE,
+                crate::chat::CACHE_RESET_CUE,
+                crate::chat::NO_BYPASS_CUE,
+            ];
+            gpui::div()
+                .w(px(w))
+                .flex()
+                .flex_col()
+                .child(ui::account_line(1., line))
+                .child(ui::composer_cue(cue.join(" \u{b7} ")))
+                .into_any_element()
+        });
+        ["account-line-words", "composer-cache-cue"].map(|s| cx.debug_bounds(s).expect(s))
+    };
+    let wide = drawn(2000.);
+    for (narrow, wide) in drawn(330.).into_iter().zip(wide) {
+        assert!(narrow.size.height > wide.size.height * 1.9, "{narrow:?}");
+        assert!(
+            narrow.left() >= px(0.) && narrow.right() <= px(330.),
+            "{narrow:?}"
+        );
+    }
 }

@@ -7,10 +7,13 @@ use std::ffi::OsString;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use super::{Kind, Place, home, roots, rules, script};
+use super::{Kind, Named, Place, Roots, SERVERS, Unsure, Way, home, rules, script, text, way};
 
 /// Entries looked at for one folder. More is said on the card, so that nothing hides behind a crowd.
 const MAX_LOOKED_AT: usize = 5000;
+/// The same for Antigravity's, which are all shown.
+const MAX_SHOWN_FILES: usize = 500;
+const TOO_MANY: &str = "holds more files than are looked at: some can run commands too";
 /// What a front matter can set that runs and allows nothing, by its letters, small. Any other key counts:
 /// the four known ones that give a right (`hooks`, `allowed-tools`, `mcpServers`, `permissionMode`), and
 /// what a later CLI adds.
@@ -54,88 +57,242 @@ pub(super) const MANIFEST: &str = ".claude-plugin/plugin.json";
 /// What lies in the `.claude` folders that the CLI reads for `folder`.
 #[derive(Default)]
 pub(super) struct Shelf {
+    /// Also the links and folders that cannot be followed or looked into.
     pub places: Vec<Place>,
     /// Programs and scripts of plugins.
-    pub brought: Vec<PathBuf>,
-    /// Folders that hold more than is looked at.
-    pub cut: Vec<PathBuf>,
+    pub brought: Vec<Named>,
+    /// What is there and not looked into, with why.
+    pub unseen: Vec<(PathBuf, String)>,
 }
 
-pub(super) fn shelf(folder: &Path) -> Shelf {
+pub(super) fn shelf(folder: &Path, roots: &Roots) -> Shelf {
     let mut shelf = Shelf::default();
-    for up in claude_folders(folder) {
+    for up in claude_folders(folder, roots) {
         for of in ["skills", "commands", "agents", WORKFLOWS] {
-            shelf.fill(folder, &up, &up.join(".claude").join(of), of);
+            shelf.fill(folder, &up, of);
         }
+    }
+    shelf
+}
+
+/// What Antigravity reads for `folder`. `AGENTS.md`, `GEMINI.md`, `.agents/rules/` and `.agents/skills/` are
+/// documented; which file holds its hooks, plugins and servers is not known to us, so all of `.agents/`
+/// counts, and `.gemini/settings.json` and `.mcp.json` as a guess (ADR 0035). Nothing of the home folder:
+/// that is the user's own, and `.gemini` there holds the login.
+pub(super) fn own_shelf(folder: &Path, roots: &Roots) -> Shelf {
+    let mut shelf = Shelf::default();
+    let root = roots.top.as_ref();
+    let root = root.filter(|root| home().as_ref() != Some(root));
+    for up in claude_folders(folder, roots) {
+        // Links inside one repository are the repo's own.
+        let within = root.as_ref().filter(|root| up.starts_with(root));
+        let within = within.map_or(&up, |root| root);
+        let words = ["AGENTS.md", "GEMINI.md"].map(|name| (name, Kind::Words));
+        let settings = [(".gemini/settings.json", Kind::Own), (SERVERS, Kind::Own)];
+        for (name, kind) in words.into_iter().chain(settings) {
+            let way = way(&up, name.as_ref());
+            shelf.own(folder, within, up.join(name), way, kind);
+        }
+        shelf.fill_own(folder, &up, within);
     }
     shelf
 }
 
 /// The CLI takes them from the folder and each one above, up to the repository's root (documented for
 /// skills), and for a worktree from the main checkout. Never from the home folder: those are the user's.
-fn claude_folders(folder: &Path) -> Vec<PathBuf> {
-    let (roots, home) = (roots(folder), home());
+fn claude_folders(folder: &Path, roots: &Roots) -> Vec<PathBuf> {
+    let home = home();
     let is_home = |up: &Path| home.as_deref() == Some(up);
     let mut all = vec![];
     for up in folder.ancestors().take_while(|up| !is_home(up)) {
         all.push(up.to_owned());
-        if roots.first().is_some_and(|root| root == up) {
+        if roots.top.as_deref() == Some(up) {
             break;
         }
     }
-    let main = roots.into_iter().nth(1).filter(|main| !is_home(main));
-    all.extend(main.filter(|main| !all.contains(main)));
+    let main = roots.main.as_ref().filter(|main| !is_home(main));
+    all.extend(main.filter(|main| !all.contains(main)).cloned());
     all
 }
 
+/// A folder on the way through a shelf.
+#[derive(Clone)]
+struct Dir {
+    /// Where it stands in the workspace. Links may lead there.
+    path: PathBuf,
+    real: PathBuf,
+}
+
 impl Shelf {
-    /// Level by level, so that what lies deep never keeps out what lies in front.
-    fn fill(&mut self, folder: &Path, up: &Path, top: &Path, of: &str) {
-        let skills = of == "skills";
-        let mut left = MAX_LOOKED_AT;
-        // A link can lead back. The same folder counts again where its files mean something else.
-        let mut seen = HashSet::new();
-        let mut next = VecDeque::from([(top.to_owned(), None::<PathBuf>)]);
-        while let Some((dir, plugin)) = next.pop_front() {
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
+    /// Says that what is at `path` cannot be told.
+    fn cannot(&mut self, path: PathBuf, mut unsure: Unsure) {
+        unsure.at.clone_from(&path);
+        self.places.push(Place {
+            path,
+            way: Way::Unsure(unsure),
+            kind: Kind::Page,
+            from: vec![],
+        });
+    }
+
+    /// One file of Antigravity's, at the end of the `way` to `path`. A link out of the folder is named and
+    /// not followed: it can lead to anything of the user's.
+    fn own(&mut self, folder: &Path, within: &Path, path: PathBuf, way: Way, kind: Kind) {
+        match way {
+            Way::Nothing => {}
+            // Said once of a folder on the way there.
+            Way::Unsure(unsure) if path.starts_with(&unsure.at) => {
+                self.cannot(unsure.at.clone(), unsure);
+            }
+            Way::Unsure(unsure) => self.cannot(path, unsure),
+            Way::To(real, _) if !real.starts_with(within) => {
+                let why = format!("is a link to {}, outside this folder", text(&real));
+                self.unseen.push((path, why));
+            }
+            Way::To(..) => {
+                let mut from = vec![folder.to_owned()];
+                from.extend(path.parent().map(Path::to_owned));
+                self.places.push(Place {
+                    path,
+                    way,
+                    kind,
+                    from,
+                });
+            }
+        }
+    }
+
+    /// All that lies in `.agents` of `up`, level by level.
+    fn fill_own(&mut self, folder: &Path, up: &Path, within: &Path) {
+        let top = up.join(".agents");
+        let is_inside = |way: &Way| match way {
+            Way::To(real, meta) if meta.is_dir() && real.starts_with(within) => Some(real.clone()),
+            _ => None,
+        };
+        let way_there = way(up, ".agents".as_ref());
+        let Some(real) = is_inside(&way_there) else {
+            return self.own(folder, within, top, way_there, Kind::Own);
+        };
+        let mut left = MAX_SHOWN_FILES;
+        let mut seen = HashSet::from([real.clone()]); // a link can lead back
+        let path = top.clone();
+        let mut next = VecDeque::from([Dir { path, real }]);
+        while let Some(dir) = next.pop_front() {
+            let entries = std::fs::read_dir(&dir.real);
+            let names = entries.and_then(|all| all.map(|e| Ok(e?.file_name())).collect());
+            let mut names: Vec<OsString> = match names {
+                Ok(names) => names,
+                Err(e) => {
+                    self.cannot(dir.path, Unsure::unread(&dir.real, &e));
+                    continue;
+                }
             };
-            let plugin = plugin.or_else(|| {
-                let is_one = skills && dir.join(".claude-plugin").is_dir();
-                is_one.then(|| dir.clone())
-            });
-            let mut entries: Vec<_> = entries.flatten().collect();
-            entries.sort_by_key(std::fs::DirEntry::file_name);
-            for entry in entries {
+            names.sort();
+            for name in names {
                 if left == 0 {
-                    self.cut.push(top.to_owned());
+                    self.unseen.push((top, TOO_MANY.into()));
                     return;
                 }
                 left -= 1;
-                let path = entry.path();
-                let is_dir = match entry.file_type() {
-                    Ok(t) if t.is_symlink() => path.is_dir(),
-                    Ok(t) => t.is_dir(),
-                    Err(_) => continue,
-                };
-                if is_dir {
-                    let part = plugin.as_ref().map(|p| (p.clone(), part_of(p, &path)));
-                    if (path.canonicalize()).is_ok_and(|real| seen.insert((real, part))) {
-                        next.push_back((path, plugin.clone()));
-                    }
+                let (path, way) = (dir.path.join(&name), way(&dir.real, name.as_ref()));
+                match is_inside(&way) {
+                    Some(real) if seen.insert(real.clone()) => next.push_back(Dir { path, real }),
+                    Some(_) => {}
+                    None => self.own(folder, within, path, way, Kind::Own),
+                }
+            }
+        }
+    }
+
+    /// Level by level, so that what lies deep never keeps out what lies in front.
+    fn fill(&mut self, folder: &Path, up: &Path, of: &str) {
+        let skills = of == "skills";
+        let top = Path::new(".claude").join(of);
+        let real = match way(up, &top) {
+            Way::To(real, meta) if meta.is_dir() => real,
+            Way::To(_, meta) if meta.is_file() => return, // nobody finds a file in it
+            Way::Nothing => return,
+            Way::To(real, _) => return self.cannot(up.join(top), Unsure::no_file(real)),
+            Way::Unsure(unsure) => return self.cannot(unsure.at.clone(), unsure),
+        };
+        let top = up.join(top);
+        let mut left = MAX_LOOKED_AT;
+        // A link can lead back. The same folder counts again where its files mean something else.
+        let mut seen = HashSet::new();
+        let path = top.clone();
+        let mut next = VecDeque::from([(Dir { path, real }, None::<Dir>)]);
+        while let Some((dir, plugin)) = next.pop_front() {
+            let entries = std::fs::read_dir(&dir.real).and_then(Iterator::collect);
+            let mut entries: Vec<_> = match entries {
+                Ok(entries) => entries,
+                Err(e) => {
+                    self.cannot(dir.path, Unsure::unread(&dir.real, &e));
                     continue;
                 }
+            };
+            let plugin = plugin.or_else(|| {
+                let is_one = skills
+                    && match way(&dir.real, ".claude-plugin".as_ref()) {
+                        Way::Nothing => false,
+                        Way::To(_, meta) => meta.is_dir(),
+                        Way::Unsure(_) => true, // it is on the card, and with it what it may bring
+                    };
+                is_one.then(|| dir.clone())
+            });
+            entries.sort_by_key(std::fs::DirEntry::file_name);
+            for entry in entries {
+                if left == 0 {
+                    self.unseen.push((top, TOO_MANY.into()));
+                    return;
+                }
+                left -= 1;
+                let path = dir.path.join(entry.file_name());
                 let kind = match &plugin {
-                    Some(plugin) => kind_in_plugin(plugin, &path),
+                    Some(plugin) => kind_in_plugin(&plugin.path, &path),
                     None if of == WORKFLOWS => workflow(&path),
                     None => is_page(&path, skills).then_some(Kind::Page),
                 };
-                if let Some(kind) = kind {
-                    let mut from = vec![folder.to_owned(), up.to_owned(), dir.clone()];
-                    from.extend(plugin.clone());
-                    self.places.push(Place { path, kind, from });
+                let is_other = kind.is_none() && plugin.is_none();
+                if is_other && entry.file_type().is_ok_and(|t| t.is_file()) {
+                    continue;
+                }
+                let way = match way(&dir.real, entry.file_name().as_ref()) {
+                    // Nothing in it can be looked at.
+                    Way::Unsure(unsure) if unsure.at == dir.real => {
+                        self.cannot(dir.path, unsure);
+                        break;
+                    }
+                    // Whatever its name says: it may be a folder for the CLI.
+                    Way::Unsure(unsure) => {
+                        self.cannot(path, unsure);
+                        continue;
+                    }
+                    Way::To(_, meta) if is_other && meta.is_file() => continue,
+                    Way::To(real, meta) if !meta.is_file() && !meta.is_dir() => {
+                        self.cannot(path, Unsure::no_file(real));
+                        continue;
+                    }
+                    way => way,
+                };
+                if let Way::To(real, meta) = &way
+                    && meta.is_dir()
+                {
+                    let part = (plugin.as_ref()).map(|p| (p.path.clone(), part_of(&p.path, &path)));
+                    if seen.insert((real.clone(), part)) {
+                        let real = real.clone();
+                        next.push_back((Dir { path, real }, plugin.clone()));
+                    }
+                } else if let Some(kind) = kind {
+                    let mut from = vec![folder.to_owned(), up.to_owned(), dir.real.clone()];
+                    from.extend(plugin.as_ref().map(|p| p.real.clone()));
+                    self.places.push(Place {
+                        path,
+                        way,
+                        kind,
+                        from,
+                    });
                 } else if plugin.is_some() {
-                    self.brought.extend(script(&path, false));
+                    self.brought.extend(script(&path, way, false));
                 }
             }
         }

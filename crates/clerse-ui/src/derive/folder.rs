@@ -1,6 +1,6 @@
-//! The card that asks about a folder's own Claude settings, from what the daemon read there.
+//! The card that asks about what a folder brings along for Claude or Antigravity, from what the daemon read there.
 
-use clerse_protocol::{FolderItem, FolderItemKind, FolderSettings};
+use clerse_protocol::{Driver, FolderItem, FolderItemKind, FolderSettings};
 
 use super::items::{plain_line, plain_text};
 use crate::canvas::scene::{FolderCard, FolderPart};
@@ -38,11 +38,14 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
                 text: Some(rules.join("\n").into()),
             });
         }
-        let names: Vec<_> = here(Env).map(|i| plain_line(&i.name)).collect();
-        if !names.is_empty() {
+        // A line each: a line break in a value is visible and starts none.
+        let vars: Vec<_> = here(Env)
+            .map(|i| plain_line(&format!("{}={}", i.name, i.text)))
+            .collect();
+        if !vars.is_empty() {
             parts.push(FolderPart {
-                label: format!("Sets variables: {} \u{b7} {file}", names.join(", ")).into(),
-                text: None,
+                label: format!("Sets variables \u{b7} {file}").into(),
+                text: Some(vars.join("\n").into()),
             });
         }
     }
@@ -65,16 +68,24 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
             text: None,
         });
     }
-    FolderCard {
-        parts,
-        question: question(
+    let question = match f.driver {
+        Driver::Antigravity => {
+            "Start anyway? Antigravity reads these itself; Clerse cannot switch \
+                                them off. What they start may run without a card."
+                .into()
+        }
+        _ => question(
             of(Hook).count(),
             of(Server).count(),
             of(Allow).count(),
             of(Skill).count(),
             !f.problems.is_empty(),
-        )
-        .into(),
+        ),
+    };
+    FolderCard {
+        driver: f.driver,
+        parts,
+        question: question.into(),
     }
 }
 
@@ -127,6 +138,7 @@ mod tests {
     fn card(found: Vec<FolderItem>, problems: &[&str]) -> FolderCard {
         folder_card(&FolderSettings {
             project_id: 1,
+            driver: Driver::Claude,
             claude: None,
             changed: vec![],
             seen: String::new(),
@@ -144,8 +156,9 @@ mod tests {
             vec![
                 item(FolderItemKind::Allow, "", "Bash(git:*)"),
                 item(FolderItemKind::Allow, "", "Edit"),
-                item(FolderItemKind::Env, "A", ""),
-                item(FolderItemKind::Env, "B", ""),
+                item(FolderItemKind::Env, "NODE_OPTIONS", "--require ./x.js"),
+                item(FolderItemKind::Env, "B", "1\nC=2"),
+                item(FolderItemKind::Env, "D", ""),
                 item(FolderItemKind::Hook, "Stop", &long),
                 item(FolderItemKind::Hook, "Start", "a\nb\u{202e}c"),
                 item(FolderItemKind::Other, "apiKeyHelper", "\"./k\""),
@@ -164,7 +177,10 @@ mod tests {
                     "Allowed without asking · .claude/settings.json",
                     Some("Bash(git:*)\nEdit")
                 ),
-                ("Sets variables: A, B · .claude/settings.json", None),
+                (
+                    "Sets variables · .claude/settings.json",
+                    Some("NODE_OPTIONS=--require ./x.js\nB=1\u{fffd}C=2\nD=")
+                ),
                 (
                     "Setting apiKeyHelper · .claude/settings.json",
                     Some("\"./k\"")
@@ -214,6 +230,7 @@ mod tests {
     fn a_card_that_asks_again_says_first_which_file_changed() {
         let c = folder_card(&FolderSettings {
             project_id: 1,
+            driver: Driver::Claude,
             claude: None,
             changed: vec![
                 "ci/x\u{202e}.sh changed".into(),
