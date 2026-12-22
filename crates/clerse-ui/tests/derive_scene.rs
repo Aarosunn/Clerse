@@ -1209,19 +1209,29 @@ fn a_held_section_moves_its_tiles_by_one_delta() {
     );
 }
 
+/// UX page `.cwin.min`: the head and a 32 px strip, in its place; its branch and everything the
+/// chat holds stay.
 #[test]
-fn parked_threads_fold_and_drop_their_lines() {
+fn a_folded_chat_is_shorter_and_nothing_else_changes() {
     let mut nodes = chain();
-    nodes.extend([u(5, Some(2)), a(6, 5)]);
+    nodes.extend([b(5, Some(2)), a(6, 5)]);
+    let m = model(nodes);
+    let open = run(&m, &UiState::default());
     let ui = UiState {
-        parked: [5].into(),
+        folded_chats: [1].into(),
         ..Default::default()
     };
-    let d = run(&model(nodes), &ui);
-    let w = win(&d, 5);
-    assert!(w.folded && w.body == Body::Empty);
-    assert!(d.scene.links.is_empty());
-    assert!(!d.node_of_item.keys().any(|k| k.0 == 5));
+    let mut d = run(&m, &ui);
+    assert_eq!((win(&d, 1).folded, win(&d, 1).rect.h), (true, 58.));
+    let chat = |d: &mut Derived| {
+        let w = d.scene.windows.iter_mut().find(|w| w.id == 1).unwrap();
+        (w.folded, w.rect.h) = (false, 0.);
+    };
+    let mut open = open;
+    chat(&mut d);
+    chat(&mut open);
+    assert_eq!(d.scene, open.scene);
+    assert_eq!(d.node_of_item, open.node_of_item);
 }
 
 #[test]
@@ -1522,7 +1532,7 @@ fn a_tool_row_shows_its_run_time_and_a_live_running_time() {
     });
     let r = row(vec![t.clone()], NodeStatus::Streaming, 99_000);
     assert_eq!(r.time.as_deref(), Some("0.5s"));
-    // Still pending: no run time at all, and the row waits.
+    // Still pending: no run time at all, and the row says that it waits.
     let mut w = tool("Bash", json!({"command": "ls"}), None, false);
     w.started_at = Some(10_000);
     w.permission = Some(ToolPermission {
@@ -1532,7 +1542,10 @@ fn a_tool_row_shows_its_run_time_and_a_live_running_time() {
         message: None,
     });
     let r = row(vec![w], NodeStatus::Streaming, 30_000);
-    assert_eq!((r.state, r.time), (ToolState::Waiting, None));
+    assert_eq!(
+        (r.state, r.time.as_deref()),
+        (ToolState::Waiting, Some("waiting"))
+    );
     // A row from before the daemon recorded times shows none.
     let r = row(
         vec![tool("Bash", json!({"command": "ls"}), Some("ok"), false)],
@@ -1597,7 +1610,7 @@ fn the_daemon_plan_is_a_card_where_the_thread_last_used_a_task_tool() {
     let mut m = model(nodes);
     // No plan from the daemon yet: Task tool lines still draw nothing.
     let d = run(&m, &UiState::default());
-    assert!(!items(&d, 1).iter().any(|i| matches!(i, Item::Plan(_))));
+    assert!(!items(&d, 1).iter().any(|i| i.plan_card().is_some()));
     assert!(
         !items(&d, 1)
             .iter()
@@ -1614,13 +1627,7 @@ fn the_daemon_plan_is_a_card_where_the_thread_last_used_a_task_tool() {
     });
     let d = run(&m, &UiState::default());
     let its = items(&d, 1);
-    let plans: Vec<_> = its
-        .iter()
-        .filter_map(|i| match i {
-            Item::Plan(p) => Some(p),
-            _ => None,
-        })
-        .collect();
+    let plans: Vec<_> = its.iter().filter_map(|i| i.plan_card()).collect();
     assert_eq!(plans.len(), 1, "one card per thread");
     let states: Vec<_> = plans[0].iter().map(|s| s.state).collect();
     assert_eq!(states, [PlanState::Done, PlanState::Doing, PlanState::Todo]);
@@ -1639,8 +1646,21 @@ fn a_message_carries_what_was_attached_apart_from_its_text() {
         name: "shot.png".into(),
         media_type: Some("image/png".into()),
         size: 8,
+        view_id: None,
     }];
     let sent = nodes[0].content.attachments.clone();
+    // A card linked to the chat went along too: the card shows that, not the message.
+    nodes[0]
+        .content
+        .attachments
+        .push(clerse_protocol::AttachmentRef {
+            id: 2,
+            kind: clerse_protocol::AttachmentKind::Note,
+            name: "idea".into(),
+            media_type: None,
+            size: 5,
+            view_id: Some(9),
+        });
     let bare = run(&model(chain()), &UiState::default());
     let Item::User { blocks: text, .. } = &items(&bare, 1)[0] else {
         panic!()
@@ -2746,10 +2766,10 @@ fn a_plan_without_task_lines_is_shown() {
     let mut m = codex_model(chain());
     m.apply(one_task(2));
     let d = run(&m, &UiState::default());
-    // After the words of the reply whose turn made it.
-    let at = items(&d, 1).iter().position(|i| matches!(i, Item::Plan(_)));
+    // With the words of the reply whose turn made it.
+    let at = items(&d, 1).iter().position(|i| i.plan_card().is_some());
     assert_eq!(at.map(|i| d.node_of_item[&(1, i)]), Some(2));
-    assert_eq!(at, Some(2));
+    assert_eq!(at, Some(1));
 }
 
 #[test]
@@ -2758,7 +2778,7 @@ fn claudes_plan_card_stays_where_it_was() {
     let mut m = model(chain());
     m.apply(one_task(4));
     let d = run(&m, &UiState::default());
-    assert!(!items(&d, 1).iter().any(|i| matches!(i, Item::Plan(_))));
+    assert!(!items(&d, 1).iter().any(|i| i.plan_card().is_some()));
 }
 
 #[test]

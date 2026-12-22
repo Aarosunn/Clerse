@@ -42,10 +42,7 @@ pub const FRAME_A: u32 = 0x2F221E80;
 pub const CANVAS: u32 = 0x161211;
 /// Faint dots on the canvas (24 px grid).
 pub const CANVAS_DOT: u32 = 0x24201F;
-/// Dot stream (the cursor effect on the canvas dots; owner's preview): a freshly lit dot. It
-/// ages to `ACCENT`, the tab's dark brick.
-pub const STREAM_FRESH: u32 = 0xD7754F;
-/// Opacity of a fresh dot on the stroke's centre line; weaker and older dots are fainter.
+/// Opacity of a fresh dot of the stream (the cursor effect on the canvas dots, in `BRICK`) on the stroke's centre line; weaker and older dots are fainter.
 pub const STREAM_ALPHA: f32 = 0.9;
 /// Diameter of a lit dot (design px): a faded one is the size of a grid dot, a fresh one on the
 /// centre line is the largest (the preview's radii 1.3 and 3.5).
@@ -65,13 +62,18 @@ pub const SECTION_LINE: u32 = 0x6B554C;
 pub const SECTION_TITLE: u32 = 0xD9C2B4;
 /// A section of an unselected chat: the page lays `rgba(47,34,30,.12)` over the box's `.22`.
 pub const SECTION_BOX_DIM_A: u32 = 0x2F221E50;
+/// The section of a chat that stands alone in it (UX page `.psection` before `.spd`): a plain box,
+/// `rgba(47,34,30,.26)`, or `.12` with a line in [`FRAME`] when the chat is not selected.
+pub const SECTION_ALONE_A: u32 = 0x2F221E42;
+pub const SECTION_ALONE_LINE: u32 = 0x6A4538;
+pub const SECTION_ALONE_DIM_A: u32 = 0x2F221E1F;
 pub const SECTION_DOT_IDLE: u32 = 0x5A5450;
 pub const SECTION_DOT_WAITING: u32 = 0xD8A657;
 pub const GUTTER_BAR: u32 = 0x7A655B;
 /// Where a dragged tile or chat would land (UX page `.bmark`): a see-through brick box,
-/// `rgba(224,112,90,.16)` filled, `rgba(224,112,90,.8)` lined 2 px, radius 12.
-pub const LANDING_FILL_A: u32 = 0xE0705A29;
-pub const LANDING_LINE_A: u32 = 0xE0705ACC;
+/// `rgba(224,112,90,.07)` filled, `rgba(224,112,90,.75)` lined 2 px, radius 12.
+pub const LANDING_FILL_A: u32 = 0xE0705A12;
+pub const LANDING_LINE_A: u32 = 0xE0705ABF;
 pub const LANDING_LINE_W: f32 = 2.;
 pub const LANDING_RADIUS: f32 = 12.;
 /// A branch tiled in a section is a shade off its chat's [`WINDOW`].
@@ -139,7 +141,7 @@ pub const LINE_BRANCH_SELECTED: u32 = 0xB4473A;
 pub const LINE_BRANCH_RADIUS: f32 = 14.;
 
 // ---- Sampled from mockups; not in the handoff table ----
-/// Window outline. Sampled from the canvas-1-workbench mockup at (1921,1400); not in the handoff table.
+/// Window outline, selected or not. Sampled from the canvas-1-workbench mockup at (1921,1400); not in the handoff table.
 pub const WINDOW_HAIRLINE: u32 = 0x3B3634;
 /// Side-by-side diff (canvas): line-number column width, padding before the code, and the Changes
 /// window width that fits two such columns (preview v29-v31).
@@ -151,8 +153,6 @@ pub const DIFF_NIL_STRIPE: u32 = 0xFFFFFF06;
 /// Diff added-row tint. Sampled from the canvas-1-workbench mockup at (2800,1498); not in the handoff table.
 pub const DIFF_ADDED_BG: u32 = 0x1F2A21;
 
-/// Selected window's body border. Sampled from the canvas-1-workbench mockup at (764,700); not in the handoff table.
-pub const SELECTED_BODY_BORDER: u32 = 0x514B48;
 /// Rail group background (also the logo button, one step lighter). Sampled from the canvas-1-workbench mockup at (30,300); not in the handoff table.
 pub const RAIL_GROUP: u32 = 0x3B2E29;
 /// Rail logo button fill. Sampled from the canvas-1-workbench mockup at (40,60); not in the handoff table.
@@ -246,10 +246,15 @@ pub const PILL_STOPPED_TEXT: u32 = 0xD4CDC4;
 pub const WAITING: u32 = 0xC27A4E;
 pub const WAIT_PULSE_HI: u32 = 0xD45A46;
 pub const WAIT_PULSE_LO: u32 = 0x5E2C25;
-/// A folded window: its tab, then a base (the body's border strip, contents hidden), design px
-/// (owner's preview `FOLD_STRIP`). The window's rect is tab + base tall.
+/// The tab of a minimised pinned file.
 pub const FOLD_TAB: f32 = 32.0;
-pub const FOLD_BASE: f32 = 32.0;
+/// A folded chat is its head on a strip of its body this tall (UX page `FOLD_STRIP`), with its own
+/// corners and shadow (`.cwin.min .cwin-body`: `0 10px 10px 10px`, `0 6px 16px rgba(0, 0, 0, .4)`).
+pub const FOLD_STRIP: f32 = 32.0;
+pub const FOLD_RADIUS: f32 = 10.0;
+pub const FOLD_SHADOW_A: u32 = 0x00000066;
+pub const FOLD_SHADOW_Y: f32 = 6.;
+pub const FOLD_SHADOW_BLUR: f32 = 16.;
 /// A minimised View's width: its tab plus restore and close.
 pub const MIN_VIEW_W: f32 = 240.;
 
@@ -292,6 +297,10 @@ pub const STATUS_RULE: u32 = 0x2F2A28;
 
 /// Meta text on the selected (accent) tab. Sampled from the canvas-1-workbench mockup at (1190,290); not in the handoff table.
 pub const TAB_META_ON_ACCENT: u32 = 0xD1B4AB;
+/// The time of a running turn there.
+pub const TAB_TIME_ON_ACCENT: u32 = 0xEBD3CB;
+/// What a high tab keeps right of its label for its slope (UX page `.ctab` padding).
+pub const WINDOW_TAB_TAIL: f32 = 84.;
 
 /// Assistant message text, slightly dimmer than TEXT. Sampled from the canvas-1-workbench mockup (message body, "Requests now appear..."); not in the handoff table.
 pub const TEXT_PROSE: u32 = 0xDED8CF;
@@ -331,6 +340,9 @@ pub const SCRIM_ONLY_A: u32 = 0x0F0B_0AA3;
 pub const SWATCH_LABEL_A: u32 = 0xFFFFFFC0;
 /// Opacity of windows that recede in the focus stage: lands the mockup's titles on #8A8885.
 pub const DIM_OPACITY: f32 = 0.55;
+/// The composer's branch tab, which stands over the end of the messages (UX page `.cbranch`:
+/// `top: -24px`).
+pub const COMPOSER_TAB_H: f32 = 24.;
 /// The words and controls of a composer nobody can type in (UX page `.ccomposer.off`).
 pub const COMPOSER_OFF_OPACITY: f32 = 0.5;
 /// A window of a chat that is not the selected one is recoloured to clay (UX page `.dim`): its tab
@@ -524,6 +536,8 @@ pub const PERM_CODE_BG: u32 = 0x00000040;
 pub const PERM_MUTED: u32 = 0xB3ADA5;
 pub const PERM_HOVER: u32 = 0x00000040;
 pub const PERM_INDENT: f32 = 19.;
+/// From the box of that line to the card: 21 px from its text, as in the page.
+pub const PERM_UNDER_TOOL: f32 = 2.;
 /// The card's text (13.5 px), its command chip (12.5 px mono) and its key buttons (12.5 px).
 pub const TYPE_PERM: f32 = 13.5;
 /// A card's line height (UX page `.tperm { font: 13.5px/1.45 }`).
@@ -668,16 +682,14 @@ pub const VIEW_TAB_PICKED: u32 = 0x4A4542;
 /// A View's tab strip (the frame's fill) and its code body (and the shown tab's chip).
 pub const VIEW_STRIP: u32 = 0x2E2927;
 pub const VIEW_CODE: u32 = 0x1F1D1C;
-/// View link lines: linked (solid), unlinked (dotted), and the chain's hover preview (dashed).
+/// A linked View's line.
 pub const VIEW_LINK_ON: u32 = 0x8D8781;
-pub const VIEW_LINK_OFF: u32 = 0x4A4542;
-/// Dash and gap of the unlinked (dotted) and preview (dashed) View lines, design px.
-pub const VIEW_DOT: (f32, f32) = (2., 6.);
 /// The Views list (`.vl-r`): a row's dots (an open View's lit, the rest dim), its name's size.
 pub const VIEWS_DOT_OPEN: u32 = 0xACA69F;
 pub const VIEWS_DOT_IDLE: u32 = 0x5A5450;
 pub const VIEWS_ROW_TEXT: f32 = 13.5;
 /// A left popup's close button on hover (`.cside-x:hover`).
+pub const TYPE_CLOSE_X: f32 = 15.;
 pub const LEFT_POPUP_X_HOVER: u32 = 0x2E2927;
 /// A left popup's head tag (`.cside-tag`: 700 15px).
 pub const TYPE_LEFT_POPUP_TAG: f32 = 15.;
@@ -1202,11 +1214,14 @@ pub const TYPE_VIEW_CARD_OWNER: f32 = 11.;
 pub const SEND_QUIET: u32 = 0x3A3836;
 pub const SEND_QUIET_INK: u32 = 0xC9C7C2;
 /// A window lit after a jump to it (ux.html `.bflash`): a branch's fill, ring and body ring
-/// (brick 16 %, 30 %, 50 %), a View card's one patch (12 %).
+/// (brick 16 %, 30 %, 50 %); a View card's fill (30 %), its 2 px line and the 8 px ring (28 %) behind
+/// that (`bFlashM`).
 pub const FLASH_FILL: u32 = 0xB4473A29;
 pub const FLASH_RING: u32 = 0xB4473A4D;
 pub const FLASH_BODY_RING: u32 = 0xB4473A80;
-pub const FLASH_CARD: u32 = 0xB4473A1F;
+pub const FLASH_CARD: u32 = 0xB4473A4D;
+pub const FLASH_CARD_LINE: u32 = 0xD0604F;
+pub const FLASH_CARD_RING: u32 = 0xB4473A47;
 /// What the pointer carries (`winDrag`: `DSMALL`, `.held`): its size and opacity in the hand.
 pub const HELD_SCALE: f32 = 0.55;
 pub const HELD_OPACITY: f32 = 0.9;
@@ -1245,8 +1260,11 @@ pub const LIST_THUMB_A: u32 = 0xECEBE742;
 pub const VIEW_CARD_TAB: u32 = 0x262422;
 pub const VIEW_CARD_TAB_TEXT: u32 = 0x8D8A85;
 pub const VIEW_CARD_TAB_H: f32 = 28.;
-/// The room the tab leaves at the right for the card's buttons (`calc(100% - 80px)`).
-pub const VIEW_CARD_KEEP: f32 = 80.;
+/// The room right of the tab for the card's buttons: `calc(100% - 80px)` of a strip that keeps 30
+/// itself (`.tf-tabs`), less the 25 the tail's foot hangs out (`.tf-curve`).
+pub const VIEW_CARD_KEEP: f32 = 85.;
+/// The tab with its tail in a narrow card (`.tf-t` `min-width: 84px`): a short name still shows.
+pub const VIEW_CARD_TAB_MIN: f32 = 109.;
 /// A card button's hover box (`.vctl button`), and the chain's two colours.
 pub const VIEW_CARD_BTN: f32 = 26.;
 pub const VIEW_CHAIN_ON: u32 = 0xD9A592;

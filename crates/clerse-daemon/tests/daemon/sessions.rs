@@ -1,7 +1,9 @@
 //! Persistent sessions (ADR 0009): live `claude` processes, reuse, idle limits; and the slash
 //! commands a process reports.
 
-use crate::harness::{Client, Env, last_stdin, setting, sid_of, spawns, wire_code};
+use crate::harness::{
+    Client, Env, command_gone, give_command, last_stdin, setting, sid_of, spawns, wire_code,
+};
 use clerse_protocol::{EndReason, ErrorCode, Event, Node, NodeStatus, PermissionOutcome};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -39,12 +41,13 @@ async fn a_fork_from_an_older_node_respawns_cut_at_that_nodes_message() {
     let nodes = c.nodes(pid).await;
     let sid = sid_of(&nodes, a1);
     // Cut at turn 1's message, not turn 2's: the fork must not see "two".
+    let argv = env.argv(1);
+    let (argv, _) = argv.split_once(" --mcp-config ").expect("the agent tools");
     assert!(
-        env.argv(1).ends_with(&format!(
+        argv.ends_with(&format!(
             "--resume {sid} --resume-session-at u-{sid}-1 --fork-session"
         )),
-        "{}",
-        env.argv(1)
+        "{argv}"
     );
     assert_ne!(sid_of(&nodes, a3), sid);
 }
@@ -362,19 +365,62 @@ async fn a_cli_that_ignores_the_interrupt_is_killed() {
     assert!(is_dead(fake_pids(&env)[0]), "before the turn is over");
 }
 
-/// What an interrupt does to an open permission request was never recorded, and a stop must not
-/// let the CLI act on one.
+/// The CLI takes an open permission request back when it is interrupted (`interrupt_ask`): it gets no
+/// answer, also not from a user who is late, and goes on in the same process.
 #[tokio::test]
-async fn a_stop_with_an_open_request_writes_nothing_to_the_cli() {
+async fn a_stop_with_an_open_request_gives_no_answer_and_keeps_the_process() {
     let env = Env::new("deny").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let started = c.start(root, "write").await.unwrap();
     let id = started["assistant_node"]["id"].as_i64().unwrap();
+    let ask = c.control_request().await;
+    let node = stopped(&mut c, pid, id).await;
+    let outcome = node.content.tools[0].permission.as_ref().unwrap().outcome;
+    assert_eq!(outcome, PermissionOutcome::Cancelled);
+    let yes = json!({"request_id": ask.request_id, "decision": "allow"});
+    assert!(c.try_call("permission.respond", yes).await.is_err());
+    let log = env.log();
+    assert_eq!(log.matches(r#""subtype":"interrupt""#).count(), 1, "{log}");
+    assert!(!log.contains(r#""behavior""#), "{log}");
+
+    c.start(id, "go on").await.unwrap();
     c.control_request().await;
-    stopped(&mut c, pid, id).await;
-    assert!(is_dead(fake_pids(&env)[0]));
-    assert_eq!(env.log().matches("stdin ").count(), 1, "only the message");
+    assert_eq!(spawns(&env), 1, "{}", env.log());
+}
+
+/// `claude` runs its commands in sessions of their own: no signal to its group reaches them.
+#[tokio::test]
+async fn a_process_that_is_killed_takes_its_commands_along() {
+    for when in ["no reaction to Stop", "evicted", "idle", "shutdown"] {
+        let deaf = when == "no reaction to Stop";
+        let extra = match deaf {
+            true => "FAKE_CLAUDE_DEAF=1 FAKE_CLAUDE_DELAY_MS=400",
+            false => "",
+        };
+        let mut env = Env::with_aside("allow", "aside_A", extra).await;
+        let cli = env.dir.path().join("claude.sh");
+        give_command(&cli);
+        let mut c = env.client().await;
+        let (_, root) = c.setup(&env.proj()).await;
+        if deaf {
+            let started = c.start(root, "one").await.unwrap();
+            c.wait_event(|e| matches!(e, Event::ToolUse { .. })).await;
+            let id = &started["assistant_node"]["id"];
+            c.call("turn.cancel", json!({"node_id": id})).await;
+        } else {
+            if when == "idle" {
+                setting(&mut c, "live_idle_secs", json!(1)).await;
+            }
+            c.turn(root, "one").await;
+        }
+        match when {
+            "evicted" => setting(&mut c, "max_live_processes", json!(0)).await,
+            "shutdown" => env.daemon.take().unwrap().shutdown().await,
+            _ => {}
+        }
+        command_gone(&cli, when).await;
+    }
 }
 
 #[tokio::test]

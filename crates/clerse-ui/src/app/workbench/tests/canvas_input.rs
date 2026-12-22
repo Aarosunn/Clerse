@@ -373,6 +373,9 @@ fn a_closed_path_field_leaves_no_dead_shift_pan_zone(cx: &mut TestAppContext) {
 /// the headless shots, which have no pointer): only which dots are lit, and when.
 #[gpui::test]
 fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
+    if clerse_theme::motion::disabled() {
+        return; // This is about motion; without it: `motion_off::the_grid_dots_stop`.
+    }
     use std::time::Duration;
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -436,6 +439,9 @@ fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
 /// the bare canvas beside the section lights dots.
 #[gpui::test]
 fn the_pointer_lights_grid_dots_in_a_live_canvas(cx: &mut TestAppContext) {
+    if clerse_theme::motion::disabled() {
+        return; // This is about motion; without it: `motion_off::the_grid_dots_stop`.
+    }
     use std::time::Duration;
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -530,13 +536,13 @@ fn the_bottom_bar_is_focus_and_zoom(cx: &mut TestAppContext) {
 #[gpui::test]
 fn nothing_folds_while_a_window_is_expanded(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    let parked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
-        wb.read_with(cx, |t, _| t.live_ref().unwrap().ui.parked.len())
+    let folded = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().ui.folded_chats.len())
     };
     cx.simulate_keystrokes("z p");
-    assert_eq!(parked(&wb, cx), 0, "expanded: p does nothing");
+    assert_eq!(folded(&wb, cx), 0, "expanded: p does nothing");
     cx.simulate_keystrokes("z p");
-    assert_eq!(parked(&wb, cx), 1, "back on the canvas: p folds");
+    assert_eq!(folded(&wb, cx), 1, "back on the canvas: p folds");
 }
 
 #[gpui::test]
@@ -563,6 +569,9 @@ fn a_chat_windows_focus_button_flips_focus_like_z_and_stays_on_the_canvas(cx: &m
 /// and the key goes no further.
 #[gpui::test]
 fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
+    if clerse_theme::motion::disabled() {
+        return; // This is about motion; without it: `motion_off::no_splash_stands_in_the_way`.
+    }
     use crate::chat::splash::SplashPhase;
     let (wb, cx) = open_live(cx);
     let phase = |cx: &mut VisualTestContext| {
@@ -677,6 +686,9 @@ fn space_left_drag_pans_over_windows(cx: &mut TestAppContext) {
 /// C5: Shift+H/J/K/L pans a quarter of the canvas view, eased 0.22 per frame.
 #[gpui::test]
 fn shift_hjkl_pans_quarter_screen(cx: &mut TestAppContext) {
+    if clerse_theme::motion::disabled() {
+        return; // This is about motion; without it: `motion_off::a_key_pan_is_there_at_once`.
+    }
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.run_until_parked();
@@ -1024,13 +1036,14 @@ fn floating_scrollbar_sits_outside_window_edges_and_interacts(cx: &mut TestAppCo
 #[gpui::test]
 fn a_lit_pill_is_in_step_and_draws_only_while_it_fades(cx: &mut TestAppContext) {
     use clerse_theme::motion::{SCROLL_FADE_MS, SCROLLBAR_OUT};
-    use std::{thread::sleep, time::Duration};
+    use std::time::Duration;
     let (wb, cx) = open(fixtures::load("perf-long-chat").unwrap(), cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.run_until_parked();
     // Opening the chat lights the pill too. That light has to be over, however slow the machine:
     // a frame it still wants would be counted below.
-    sleep(Duration::from_millis(SCROLL_FADE_MS) + SCROLLBAR_OUT.dur());
+    cx.executor()
+        .advance_clock(Duration::from_millis(SCROLL_FADE_MS) + SCROLLBAR_OUT.dur());
     cx.next_frame();
     cx.next_frame();
     let views = |cx: &mut VisualTestContext| cx.update(|w, _| w.draw_counters().views);
@@ -1058,14 +1071,12 @@ fn a_lit_pill_is_in_step_and_draws_only_while_it_fades(cx: &mut TestAppContext) 
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     assert_eq!(thumb(cx), after, "no second frame had to put it right");
-    // The pill goes by the wall clock, its timer by the test's.
     let lit = views(cx);
     let hold = Duration::from_millis(SCROLL_FADE_MS);
-    sleep(hold);
     cx.executor().advance_clock(hold);
     cx.run_until_parked();
     assert!(views(cx) > lit, "the end of the hold starts the fade");
-    sleep(SCROLLBAR_OUT.dur());
+    cx.executor().advance_clock(SCROLLBAR_OUT.dur());
     cx.next_frame();
     cx.next_frame();
     let gone = views(cx);
@@ -1117,6 +1128,10 @@ fn a_chat_windows_pill_drags_the_list_and_its_track_pages(cx: &mut TestAppContex
     cx.simulate_mouse_down(above, MouseButton::Left, none);
     cx.simulate_mouse_up(above, MouseButton::Left, none);
     cx.run_until_parked();
+    // It glides there.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.next_frame();
     let paged = offset(&wb, cx);
     assert!(paged > dragged, "paged up: {dragged:?} -> {paged:?}");
 }
@@ -1132,7 +1147,11 @@ fn glyphs(cx: &mut VisualTestContext) -> u64 {
 fn a_zoom_makes_glyph_pictures_once(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    wb.update(cx, |t, cx| t.set_zoom(1., point(800., 500.), cx));
+    wb.update(cx, |t, cx| {
+        t.set_zoom(1., point(800., 500.), cx);
+        // The section's title is in view all the way: coming into it would make its picture.
+        t.camera.pan.y = 0.;
+    });
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(500));
     cx.run_until_parked();
@@ -1249,7 +1268,25 @@ fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
             _ => format!("Paragraph {i} of a long reply.\n\n"),
         })
         .collect();
-    let (wb, cx) = open_live(cx);
+    let (wb, cx) = cx.add_window_view(|w, cx| {
+        let mut m = live_model();
+        // A tile, whose branch is closed: where the list stands sets how its blocks round.
+        let home = crate::canvas::section::Home::new((860., 900.), false);
+        let mut s = home.layout(1, (368., 112.));
+        s.away.push(clerse_protocol::AwayTile {
+            tile: clerse_protocol::SectionTile::Branch(9),
+            beside: vec![],
+            side: clerse_protocol::TileSide::Right,
+            share: 0.5,
+            section: None,
+        });
+        m.layout = Some(clerse_protocol::CanvasLayout {
+            sections: vec![s],
+            ..Default::default()
+        });
+        Workbench::with_model(m, w, cx)
+    });
+    cx.run_until_parked();
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();

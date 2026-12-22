@@ -12,7 +12,7 @@ use crate::execution::history::Replay;
 use crate::execution::start::{check_model, check_prompt, task_list_id};
 use crate::execution::turn::per_turn_cost;
 use crate::features::agents::refuse_agents_chat;
-use crate::features::{accounts, mode, usage};
+use crate::features::{accounts, agent_tools, folder, mode, usage};
 use clerse_protocol::{
     AccountId, Aside, AsideId, Driver, EndReason, ErrorCode, Event, FIRST_ACCOUNT, Node,
     NodeContent, NodeId, NodeStatus, Role, RpcError, ToolCall, TurnOptions, TurnUsage,
@@ -57,6 +57,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     let epoch_chain = crate::features::clear::epoch_suffix(&chain, epoch);
     let fork = resolve_fork(app, &epoch_chain)?;
     let cli = accounts::cli(app, fork.account)?;
+    let own_settings = folder::for_side_run(app, &project, cli.driver)?;
     let mut ask_prompt = format!("{FRAMING}\n\n{prompt}");
     // The hint names Claude's tool for it.
     if cli.driver == Driver::Claude && crate::features::plan::has_plan(app, node_id) {
@@ -104,6 +105,9 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         effort: fork.effort,
         purpose: Purpose::Aside,
         chat_key: task_list,
+        // As its chat: another list of tools loses the prompt cache. Its key opens none of them.
+        agent_tools: agent_tools::offered(app),
+        own_settings,
     };
     let run = Run {
         app: app.clone(),
@@ -606,7 +610,7 @@ impl Attempt<'_> {
                 // No approval is ever given to an aside: nothing reaches the bridge.
                 DriverEvent::Ask(ask) => session.refuse(ask.id, NO_TOOLS),
                 DriverEvent::Limits(windows) => {
-                    usage::record(self.app, self.setup.cli.account, windows);
+                    usage::record(self.app, &self.setup.cli, windows);
                 }
                 DriverEvent::TurnEnd(end) => break Ok(end),
                 // A btw shows its answer only.

@@ -8,8 +8,10 @@ use super::translate::{
 };
 use super::wire::*;
 use crate::drivers::event::AskId;
+use crate::drivers::harm::{harmed, harms};
 use crate::drivers::rpc::message;
 use clerse_protocol::{EndReason, ToolKind};
+use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -563,7 +565,112 @@ fn a_command_belongs_to_the_turn_that_a_stop_would_end_it_with() {
     let messages = [start(json!("w")), run(), start(json!("x")), stop()];
     let shown = show(&feed(&mut Translator::new("t"), &messages));
     let background = "end Background \"\"";
-    assert_eq!(shown, ["turn", row, background, "turn", "Interrupted"]);
+    let left = r#"LeftRunning { id: "c", command: "make", output: "" }"#;
+    assert_eq!(
+        shown,
+        ["turn", row, background, left, "turn", "Interrupted"]
+    );
+}
+
+/// The end comes later, under the turn that started it. What came before the turn's end is told with
+/// the start.
+#[test]
+fn a_command_left_running_is_told_until_it_ends() {
+    let events = translate("background-terminals", "073", "073");
+    let left = events.iter().filter_map(|e| match e {
+        Event::LeftRunning {
+            id,
+            command,
+            output,
+        } => Some((&command[2..6], id.as_str(), output.as_str())),
+        _ => None,
+    });
+    let left: Vec<_> = left.collect();
+    assert_eq!(left.len(), 3);
+    assert!(left.iter().all(|(_, _, output)| output.is_empty()));
+    let ends = |name: &str| {
+        let id = left.iter().find(|l| l.0 == name).unwrap().1;
+        let mut pieces = 0;
+        let end = events.iter().find_map(|e| match e {
+            Event::LeftOutput { id: of, .. } if of == id => {
+                pieces += 1;
+                None
+            }
+            Event::LeftEnded {
+                id: of,
+                outcome,
+                exit_code,
+                output,
+            } if of == id => Some((*outcome, *exit_code, output.lines().count())),
+            _ => None,
+        });
+        (pieces, end)
+    };
+    assert_eq!(ends("ends"), (19, Some((ToolOutcome::Failed, Some(3), 20))));
+    assert_eq!(
+        ends("stop"),
+        (21, Some((ToolOutcome::Failed, Some(-1), 22)))
+    );
+    assert_eq!(ends("left").1, None);
+
+    let item = |more: Value| {
+        let mut item = json!({ "type": "commandExecution", "id": "c", "command": "make" });
+        item.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        json!({ "turnId": "x", "item": item })
+    };
+    let wrote = |text: &str| {
+        let delta = json!({ "itemId": "c", "turnId": "x", "delta": text });
+        ("item/commandExecution/outputDelta", delta)
+    };
+    let end = |status: &str| {
+        let turn = json!({ "turn": { "id": "x", "status": status } });
+        ("turn/completed", turn)
+    };
+    let mut translator = Translator::new("t");
+    let messages = [
+        ("item/started", item(json!({}))),
+        wrote("a\n"),
+        end("completed"),
+    ];
+    let left = |output: &str| Event::LeftRunning {
+        id: "c".into(),
+        command: "make".into(),
+        output: output.into(),
+    };
+    let events = feed(&mut translator, &messages);
+    assert!(events.contains(&left("a\n")), "{events:?}");
+    let more = Event::LeftOutput {
+        id: "c".into(),
+        text: "b\n".into(),
+    };
+    assert_eq!(feed(&mut translator, &[wrote("b\n")]), [more]);
+    let over = json!({ "status": "failed", "exitCode": 143, "aggregatedOutput": "a\nb\n" });
+    let over = [("item/completed", item(over))];
+    let ended = Event::LeftEnded {
+        id: "c".into(),
+        outcome: ToolOutcome::Failed,
+        exit_code: Some(143),
+        output: "a\nb\n".into(),
+    };
+    assert_eq!(feed(&mut translator, &over), [ended]);
+    assert_eq!(feed(&mut translator, &[wrote("c")]), []);
+
+    // One that a Stop could not end.
+    let mut translator = Translator::new("t");
+    feed(
+        &mut translator,
+        &[("item/started", item(json!({}))), end("interrupted")],
+    );
+    let mut out = VecDeque::new();
+    let ids = vec!["c".to_owned()];
+    let told = Routed {
+        thread_id: "t".into(),
+        message: Message::StillRunning(ids.clone()),
+    };
+    translator.push(told, &mut out);
+    assert_eq!(out, [Event::StillRunning { ids }, left("")]);
 }
 
 /// PROTOCOL.md, "ToolKind": a client draws a call by its kind, from these fields.
@@ -1191,6 +1298,49 @@ fn a_request_that_cannot_be_read_still_has_its_id() {
     assert_eq!(unread_request(br#"{"id":7,"result":{"x":"#), None);
 }
 
+#[test]
+fn half_a_line_costs_not_the_line_that_follows_it() {
+    let whole = r#"{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u"}}}"#;
+    let glued = |half: &str| parse_line(format!("{half}{whole}").as_bytes());
+    let half = r#"{"method":"item/completed","params":{"item":{"text":"a {\"b"#;
+    assert_eq!(glued(half), parse_line(whole.as_bytes()));
+    // An answer to us is not left waiting.
+    let reply = Incoming::UnreadReply(RequestId::Number(3));
+    assert_eq!(glued(r#"{"id":3,"result":{"#), reply);
+}
+
+proptest! {
+    /// Whatever happens to the lines of a turn before its end: nothing panics, and the turn ends.
+    #[test]
+    fn a_damaged_turn_still_ends(
+        name in proptest::sample::select(&["approvals-edit", "interrupt-steer", "subagent-question"]),
+        harms in harms(),
+    ) {
+        let mut lines = received(name);
+        let end = lines.iter().position(|m| m["method"] == "turn/completed").unwrap();
+        lines.truncate(end + 1);
+        let end = lines.pop().unwrap();
+        let root = end["params"]["threadId"].as_str().unwrap();
+        let mut translator = Translator::new(root);
+        let (mut router, mut out) = (Router::default(), VecDeque::new());
+        translator.sent(true);
+        let lines = harmed(lines.iter().map(Value::to_string).collect(), &harms);
+        // A start that names another turn is no damage: the end of this one says nothing about that.
+        let id = |m: &Value| m["params"]["turn"]["id"].as_str().map(str::to_owned);
+        let other = lines.iter().filter_map(|l| serde_json::from_str::<Value>(l).ok()).any(|m| {
+            m["method"] == "turn/started" && id(&m).is_some_and(|now| Some(now) != id(&end))
+        });
+        prop_assume!(!other);
+        for line in lines.into_iter().chain([end.to_string()]) {
+            if let Some(routed) = router.route(parse_line(line.as_bytes())) {
+                translator.push(routed, &mut out);
+            }
+        }
+        let ends = |e: &Event| matches!(e, Event::TurnEnd { .. });
+        prop_assert!(out.iter().any(ends));
+    }
+}
+
 /// Without it the chat would go on "working".
 #[test]
 fn the_end_of_a_turn_that_cannot_be_read_still_arrives() {
@@ -1255,6 +1405,7 @@ fn broken_messages_are_never_fatal() {
         "resume-badmodel",
         "fork",
         "models-limits",
+        "background-terminals",
     ] {
         for message in received(name) {
             let message = sorted(message);
@@ -1617,6 +1768,21 @@ fn what_we_read_is_in_the_pinned_schema() {
             "ThreadBackgroundTerminalsListResponse",
             "",
             &["data", "nextCursor"],
+        ),
+        (
+            "ThreadBackgroundTerminalsListResponse",
+            "ThreadBackgroundTerminal",
+            &["itemId", "processId"],
+        ),
+        (
+            "ThreadBackgroundTerminalsTerminateParams",
+            "",
+            &["threadId", "processId"],
+        ),
+        (
+            "ThreadBackgroundTerminalsTerminateResponse",
+            "",
+            &["terminated"],
         ),
     ] {
         let path = fixtures().join(format!("schema/{schema}.json"));

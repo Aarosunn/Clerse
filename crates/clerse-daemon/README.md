@@ -9,6 +9,7 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 | `lib.rs` | `Config`, `start`/`run`/`Handle::shutdown`, shared `App` state, `emit` (persist + broadcast), `emit_to_all` (events about no one project) |
 | `communication/socket.rs` | socket bind (`<socket>.lock` flock, stale-socket check), one task per connection, request → handler dispatch |
 | `communication/agent_socket.rs`, `features/agent_tools.rs` | the tools a chat's CLI gets to start agents (ADR 0031): a second socket (`clerse-agents.sock`), a key per CLI session, `clerse-daemon agent-tools` (the relay a CLI starts), and the MCP messages themselves |
+| `features/spawned.rs` | the agents those tools start: which call may start one (only one the running reply was seen to make), what `agent_result` answers, and the record that follows the agent's reply. Their turns are ordinary ones (`start_agent_turn` in `execution/start.rs`) in slots of their own (`App::claim_agent`) |
 | `execution/pool.rs` | persistent `claude` processes (ADR 0009): `Live` (child + stdin/stdout tasks), `Pool` (idle, LRU cap, idle timer, settle wait) |
 | `drivers/claude/` | `command.rs` (command builder + env scrub), `parser.rs` (`parse_line`: stdout → `CliEvent`), `turn.rs` (`start_turn`, `Turn` runner) |
 | `control/permissions.rs` | pending approvals, deadline timer (and what a timeout does: deny, or deny and stop the turn), always-allowed tools (stored, ADR 0012), control_response lines |

@@ -11,10 +11,10 @@
 
 use clerse_protocol::{
     Account, AccountUsage, AllowRule, Aside, AsideId, AttachmentId, AttachmentInput, Call,
-    CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event, Inbox,
-    Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId,
-    Role, RpcError, Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted, ViewId,
-    preorder,
+    CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event,
+    FolderAnswered, Inbox, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
+    PlanTask, Project, ProjectId, Role, RpcError, Thinking, ToolCall, ToolKind, ToolPermission,
+    TurnOptions, TurnStarted, ViewId, preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -271,6 +271,9 @@ pub struct Model {
     /// (`select`: j/k, a click) drops it, and moving onto a streaming reply never sets it, so
     /// that move only scrolls to the reply.
     pub followed: Option<NodeId>,
+    /// The chat closed last while the selection was in it: once it is gone the camera goes to the
+    /// chat the selection went to. Closing any other chat leaves the camera where it is.
+    pub left: Option<NodeId>,
     pub mode: Mode,
     pub view: View,
     /// Where `tab` in the menu goes back to.
@@ -385,6 +388,9 @@ pub struct Model {
     pending_g: bool,
     /// Prompt typed in an empty project: sent once `branch.create` answers.
     queued_prompt: Option<String>,
+    /// The mode picked in an empty project's window: its first chat gets it (`branch.create` has no
+    /// field for one).
+    first_mode: Option<(ProjectId, clerse_protocol::PermissionMode)>,
     /// Editing a sent user message: the next send is `turn.resend` of it, not a continuation.
     /// Dropped when the editor closes (back to Normal).
     pub resend: Option<NodeId>,
@@ -460,6 +466,13 @@ pub struct Model {
     /// The always-allowed tools (`allow_rule.list` when the Hub opens, then
     /// `allow_rules_updated`), newest first. Empty until the Hub first shows.
     pub allow_rules: Vec<AllowRule>,
+    /// Whether Claude uses each folder's own settings, by workspace: `folder.list` when the Hub
+    /// opens, then `folder_answered`.
+    pub folders: Vec<FolderAnswered>,
+    /// The folders whose question waits for the user, with the sends it holds back.
+    folder_asks: HashMap<ProjectId, folder::FolderAsk>,
+    /// Texts that go back to the box of the window that shows the node: the workbench takes them.
+    pub returned: Vec<(NodeId, String)>,
     /// `global/permission_on_timeout`, read when the Hub opens; None = the daemon default.
     pub on_timeout: Option<String>,
     /// Every account, by id: `account.list`, asked on every connect, then `accounts_updated`.
@@ -490,6 +503,7 @@ impl Model {
             depth: vec![],
             selected: None,
             followed: None,
+            left: None,
             mode: Mode::Normal,
             view: View::Canvas,
             view_before_menu: View::Canvas,
@@ -542,6 +556,7 @@ impl Model {
             loaded: false,
             pending_g: false,
             queued_prompt: None,
+            first_mode: None,
             resend: None,
             cwd: cwd.to_string(),
             home,
@@ -570,6 +585,9 @@ impl Model {
             system_tz: false,
             activity: HashMap::new(),
             allow_rules: vec![],
+            folders: vec![],
+            folder_asks: HashMap::new(),
+            returned: vec![],
             on_timeout: None,
             accounts: vec![],
             usage: vec![],
@@ -623,7 +641,22 @@ impl Model {
 
     /// Window `head`'s stored permission mode (`auto` until the daemon says otherwise).
     pub fn permission_mode(&self, head: NodeId) -> clerse_protocol::PermissionMode {
-        self.modes.get(&head).copied().unwrap_or_default()
+        self.known_mode(head).unwrap_or_default()
+    }
+
+    /// The mode the first chat of this (empty) project will get.
+    pub fn first_mode(&self) -> clerse_protocol::PermissionMode {
+        let of = self.first_mode.filter(|(p, _)| Some(*p) == self.project);
+        of.map(|(_, mode)| mode).unwrap_or_default()
+    }
+
+    pub fn set_first_mode(&mut self, mode: clerse_protocol::PermissionMode) {
+        self.first_mode = self.project.map(|p| (p, mode));
+    }
+
+    /// That mode, once the daemon has said it.
+    pub fn known_mode(&self, head: NodeId) -> Option<clerse_protocol::PermissionMode> {
+        self.modes.get(&head).copied()
     }
 
     /// Window `head` is now in `epoch` (`chat.clear` answer or `chat_cleared`): its head node
@@ -875,6 +908,7 @@ pub use about::{DESCRIPTION_MAX, edited};
 mod chats;
 pub(crate) use chats::{ADD_VIEWS_WINDOW, chat_root};
 mod daemon;
+mod folder;
 mod keys;
 mod nav;
 pub mod no_daemon;

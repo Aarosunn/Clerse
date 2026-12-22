@@ -1,7 +1,6 @@
 //! The Views list's body (the left popup naming every View of a chat).
 
 use super::*;
-use crate::icons::{Icon, icon};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     App, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement, Styled,
@@ -129,10 +128,7 @@ pub(super) fn list_head(
                 .cursor_pointer()
                 .group(id)
                 .hover(|s| s.bg(color(LEFT_POPUP_X_HOVER)))
-                .child(
-                    icon(Icon::X, u(14.), color(TEXT_PLACEHOLDER))
-                        .group_hover(id, |s| s.text_color(color(TEXT))),
-                )
+                .child(close_x(TEXT_PLACEHOLDER, id))
                 .tooltip(text_tip(tip))
                 .on_click(move |_, w, cx| on_close(w, cx)),
         )

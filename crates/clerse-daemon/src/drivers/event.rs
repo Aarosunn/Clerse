@@ -4,7 +4,9 @@
 //! does outside a turn is only [`DriverEvent::OwnTurn`] or [`DriverEvent::SelfTurn`]: its text, tools
 //! and asks belong to no node.
 
-use clerse_protocol::{EndReason, FilePatch, ShellStatus, TaskStatus, ToolKind, UsageWindow};
+use clerse_protocol::{
+    Allow, EndReason, FilePatch, ShellStatus, TaskStatus, ToolKind, UsageWindow,
+};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -33,7 +35,8 @@ pub(crate) enum DriverEvent {
     ToolEnd(ToolEnd),
     /// The CLI waits for the user's decision.
     Ask(Ask),
-    /// The CLI takes no answer to this ask any more. Not said of an ask that was answered.
+    /// The CLI takes no answer to this ask any more. Not said of an ask that was answered: a yes it
+    /// did not hear is [`Self::YesNotSaid`].
     AskGone(AskId),
     /// The bridge said yes to this ask, and the CLI never heard it.
     YesNotSaid {
@@ -75,16 +78,23 @@ pub(crate) enum BackgroundLine {
         task: String,
         shell: Option<(String, String)>,
     },
-    /// Where its output goes.
-    Output { task: String, path: PathBuf },
+    /// Where its output goes. `ours`: the driver writes that file for a CLI that has none; whoever
+    /// is told removes it when the task is over.
+    Output {
+        task: String,
+        path: PathBuf,
+        ours: bool,
+    },
     /// Exactly one for each start, unless the process ends first.
     Ended {
         task: String,
-        /// `Done`, `Failed` or `Stopped`.
+        /// `Done`, `Failed` or `Stopped`; `Unknown` if the CLI only says that it is gone.
         status: ShellStatus,
         exit_code: Option<i32>,
         output: Option<PathBuf>,
     },
+    /// The user wanted it ended, and the CLI could not: it still runs, or may.
+    NotEnded { task: String, why: String },
     /// It ended in the turn that runs, and the model knows.
     Told { task: String },
 }
@@ -145,7 +155,21 @@ pub(crate) struct Ask {
     pub description: Option<String>,
     pub reason: Option<String>,
     /// What the CLI takes for an answer.
-    pub allow: clerse_protocol::Allow,
+    pub allow: Allow,
+}
+
+/// How a line of [`Ask::details`] begins that says how far an "always" reaches. No line that has a
+/// CLI's or a model's words begins with them.
+pub(crate) const ALWAYS_COVERS: &str = "\"always\" covers ";
+
+impl Ask {
+    /// No rule answers it and none is made from it, and its card says nothing of one.
+    pub(crate) fn without_rules(&mut self) {
+        if self.allow == Allow::Always {
+            self.allow = Allow::Once;
+            self.details.retain(|line| !line.starts_with(ALWAYS_COVERS));
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]

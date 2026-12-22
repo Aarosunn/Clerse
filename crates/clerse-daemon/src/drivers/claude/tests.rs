@@ -99,6 +99,7 @@ fn recorded_init_tools_are_all_in_the_allowlist_and_extras_are_named() {
     assert!(unlisted_tools(tools).is_empty(), "{tools:?}");
     let mut more = tools.clone();
     more.push("mcp__x__y".into());
+    more.push("mcp__clerse__spawn_agent".into()); // ours (ADR 0031)
     assert_eq!(unlisted_tools(&more), ["mcp__x__y"]);
 }
 
@@ -688,8 +689,8 @@ fn told(t: &mut Translator, evs: Vec<CliEvent>) -> Out {
 }
 
 /// The recording `name` as events. A message was sent before its first line and before each later
-/// init, except in `bg_idle` and after the first result of `agent_background`, where the CLI woke up
-/// by itself.
+/// init, except where the CLI woke up by itself: in `bg_idle`, after the first result of
+/// `agent_background`, and in the turns of `own_turn_…` whose result has an origin.
 fn told_all(name: &str) -> Vec<DriverEvent> {
     // The one recorded context answer is from its process's second turn; here it is the first.
     let text = fixture_text(name).replace("clerse-ctx-2", "clerse-ctx-1");
@@ -700,9 +701,22 @@ fn told_all(name: &str) -> Vec<DriverEvent> {
             t.begin();
         }
         let over = matches!(ev, CliEvent::Result { .. });
+        let own = matches!(
+            ev,
+            CliEvent::Result {
+                origin: Some(_),
+                ..
+            }
+        );
         t.push(ev, &mut out);
         // The line after a result starts the next turn, unless it answers our own question.
-        sent = !over || matches!(name, "tasks_chat" | "agent_background");
+        sent = !over
+            || match name {
+                "tasks_chat" | "agent_background" => true,
+                "own_turn_interrupted" => !own,
+                "own_turn_first" => own, // the message was sent before it
+                _ => false,
+            };
     }
     out.events.into()
 }
@@ -752,7 +766,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
 
 /// Every recording, with what it has to say. The right side was read off the recordings, not
 /// printed by the code under test.
-const TOLD: [(&str, &str); 35] = [
+const TOLD: [(&str, &str); 39] = [
     (
         "agent_background",
         "opened model thinking end Agent agent background done agent start text end completed agent \
@@ -791,6 +805,15 @@ const TOLD: [(&str, &str); 35] = [
     ("gone", "gone"),
     ("gone_uuid", "gone"),
     (
+        "interrupt_agent_ask",
+        "opened model Agent agent background done agent start text end completed agent ask \
+         opened model ask gone agent background agent stopped",
+    ),
+    (
+        "interrupt_ask",
+        "opened model Bash agent background done background Write ask ask gone failed stopped",
+    ),
+    (
         "interrupt_text",
         "opened model start text end stopped opened model start text end completed",
     ),
@@ -811,6 +834,16 @@ const TOLD: [(&str, &str); 35] = [
     (
         "multiturn",
         "opened model start text end completed opened model start text end completed",
+    ),
+    (
+        "own_turn_first",
+        "opened model Bash agent background done background start text end completed agent \
+         background own turn opened model start text end completed",
+    ),
+    (
+        "own_turn_interrupted",
+        "opened model Agent agent background done agent start text end completed \
+         agent background own turn opened model start text end completed",
     ),
     (
         "plan",
@@ -867,7 +900,9 @@ fn every_recording_is_told_in_the_neutral_events() {
 
 #[test]
 fn a_told_turn_has_its_text_once_its_last_uuid_and_the_model_that_answered() {
-    for (name, _) in TOLD.iter().filter(|(_, told)| told.contains("completed")) {
+    for (name, _) in
+        (TOLD.iter()).filter(|(_, told)| told.contains("completed") && !told.ends_with("stopped"))
+    {
         let evs = told_all(name);
         // As the runner joins them: a paragraph between two pieces.
         let (mut text, mut resume_at, mut model) = (String::new(), None, None);
@@ -1203,13 +1238,13 @@ fn an_ask_is_open_until_it_is_answered_or_its_turn_ends() {
         }
     };
     let first = ask(&mut t);
-    let open = t.close_ask(first.id).expect("it waits");
+    let open = t.close_ask(first.id, true).expect("it waits");
     let recorded = fixture("deny").into_iter().find_map(|e| match e {
         CliEvent::CanUseTool(a) => Some((a.request_id, a.input)),
         _ => None,
     });
     assert_eq!(Some((open.request_id, open.input)), recorded);
-    assert!(t.close_ask(first.id).is_none(), "answered once");
+    assert!(t.close_ask(first.id, true).is_none(), "answered once");
 
     let second = ask(&mut t);
     assert_ne!(
@@ -1217,7 +1252,7 @@ fn an_ask_is_open_until_it_is_answered_or_its_turn_ends() {
         "the CLI's own id is the same in both turns"
     );
     told(&mut t, fixture("resume")); // its turn ends
-    assert!(t.close_ask(second.id).is_none(), "too late");
+    assert!(t.close_ask(second.id, true).is_none(), "too late");
 }
 
 #[test]
@@ -1263,8 +1298,8 @@ fn a_turn_is_interrupted_only_while_it_works() {
             }
         }
         if let Some(id) = asked.take() {
-            assert!(!t.can_interrupt(), "it waits for an answer");
-            t.close_ask(id);
+            assert!(t.can_interrupt(), "it waits for an answer");
+            t.close_ask(id, false);
             assert!(t.can_interrupt());
         }
         assert!(!ends || !t.can_interrupt(), "the turn is over");

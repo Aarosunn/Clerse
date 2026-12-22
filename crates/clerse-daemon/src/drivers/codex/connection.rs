@@ -21,6 +21,9 @@
 //! Codex stops a turn, not its commands. The reader keeps the commands of each running turn, and
 //! ends them when it sees that the turn was interrupted: nobody has to read events for that. The
 //! chat is told which ones may run on ([`Message::StillRunning`]).
+//!
+//! What a turn leaves running when it ends by itself goes on while its chat has the thread, and is
+//! ended with that: a command never runs on without a chat that shows it.
 
 use super::command::{Launch, path_text};
 use super::translate::{DEFAULT_LIMIT, LimitWindow, limit_windows};
@@ -37,7 +40,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, Once};
 use tokio::runtime::Handle;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{Notify, oneshot, watch};
 use tokio::time::timeout;
 
 pub use crate::drivers::rpc::AskNumber;
@@ -115,6 +118,7 @@ struct RunningTurn {
     stopped: bool,
 }
 
+#[derive(Clone)]
 struct RunningCommand {
     item_id: String,
     /// Codex's `processId`. A command that needed an ask starts without one, and never gets one
@@ -131,7 +135,10 @@ struct State {
     asks: HashMap<AskNumber, OpenAsk>,
     /// By thread, whether or not a chat has it open.
     turns: HashMap<String, RunningTurn>,
-    /// Commands (thread, item) of stopped turns that did not report their end yet.
+    /// What runs on after its turn, by thread.
+    left_running: HashMap<String, Vec<RunningCommand>>,
+    /// Commands (thread, item) that we end, of stopped turns and closed chats, and that did not
+    /// report their end yet.
     stopping: HashSet<(String, String)>,
     /// Threads whose turn we asked for and that did not start yet.
     starting: HashSet<String>,
@@ -187,10 +194,12 @@ impl State {
                 let turn = self.turns.entry(thread_id.to_owned()).or_default();
                 if !same_turn(&turn.id, turn_id) {
                     // The end of the turn before was lost. Its commands are not this one's.
-                    *turn = RunningTurn {
+                    let new = RunningTurn {
                         id: turn_id.clone(),
                         ..RunningTurn::default()
                     };
+                    let old = std::mem::replace(turn, new);
+                    self.leave_running(thread_id, old.commands);
                     return self.take_asks(|ask| ask.from == thread_id);
                 }
                 if !turn_id.is_empty() {
@@ -222,6 +231,9 @@ impl State {
             }
             ThreadEvent::ItemCompleted(Item::CommandExecution { id, .. }) => {
                 self.stopping.remove(&(thread_id.to_owned(), id.clone()));
+                if let Some(left) = self.left_running.get_mut(thread_id) {
+                    left.retain(|c| c.item_id != *id);
+                }
                 if let Some(turn) = self.turns.get_mut(thread_id) {
                     turn.commands.retain(|c| c.item_id != *id);
                 }
@@ -248,6 +260,36 @@ impl State {
             (old, new, request)
         };
         asks.into_iter().map(renew).collect()
+    }
+
+    /// `commands` of `thread` go on without a turn.
+    fn leave_running(&mut self, thread: &str, commands: Vec<RunningCommand>) {
+        if !commands.is_empty() {
+            let left = self.left_running.entry(thread.to_owned()).or_default();
+            left.extend(commands);
+        }
+    }
+
+    /// What was left running in an opened thread and its subagents, by thread, to be ended.
+    fn end_left(&mut self, root: &str) -> Vec<(String, Vec<RunningCommand>)> {
+        let threads: Vec<_> = (self.left_running.keys())
+            .filter(|thread| self.root(thread) == root)
+            .cloned()
+            .collect();
+        let left: Vec<_> = (threads.iter())
+            .filter_map(|thread| self.left_running.remove_entry(thread))
+            .filter(|(_, commands)| !commands.is_empty())
+            .collect();
+        for (thread, commands) in &left {
+            self.ends(thread, commands);
+        }
+        left
+    }
+
+    /// From now on we end `commands` of `thread`.
+    fn ends(&mut self, thread: &str, commands: &[RunningCommand]) {
+        let items = commands.iter().map(|c| c.item_id.clone());
+        (self.stopping).extend(items.map(|item| (thread.to_owned(), item)));
     }
 
     /// The turns (thread, turn) that run in an opened thread and its subagents, to be stopped.
@@ -284,7 +326,12 @@ impl State {
         self.left.contains(root)
             && !self.starting.contains(root)
             && !self.turns.keys().any(|thread| self.root(thread) == root)
-            && !(self.stopping.iter()).any(|(thread, _)| self.root(thread) == root)
+            && !self.is_stopping(root)
+    }
+
+    /// Are commands of this opened thread, or of its subagents, being ended?
+    fn is_stopping(&self, root: &str) -> bool {
+        (self.stopping.iter()).any(|(thread, _)| self.root(thread) == root)
     }
 
     /// Is `end` the end of the running turn, unreadable, after we asked for a stop?
@@ -312,6 +359,8 @@ impl State {
 struct Shared {
     link: Link,
     state: Mutex<State>,
+    /// Commands that had to end were ended, or could not be.
+    commands_ended: Notify,
     windows: watch::Sender<Vec<LimitWindow>>,
     /// Done when the log says that Codex does not tell which folders it trusts.
     unchecked: Once,
@@ -549,6 +598,52 @@ impl Connection {
         self.shared.interrupt(thread, turn_id).await
     }
 
+    /// Asks Codex to end one command that `thread` left running, and no other. `Ok`: it was asked,
+    /// or knows no such command; that it is over, its own end says, or [`Self::left_running`].
+    pub async fn end_command(&self, thread: &str, item: &str) -> Result<(), Error> {
+        let known = {
+            let state = self.shared.state();
+            let mut left = state.left_running.get(thread).into_iter().flatten();
+            left.find(|c| c.item_id == item)
+                .and_then(|c| c.terminal.clone())
+        };
+        let terminal = match known {
+            Some(terminal) => terminal,
+            None => match self.left_running(thread).await?.remove(item) {
+                Some(terminal) => terminal,
+                None => return Ok(()),
+            },
+        };
+        self.shared.terminate(thread, &terminal).await.map(drop)
+    }
+
+    /// The commands that run in `thread` without its turn waiting for them, as Codex lists them: its
+    /// name for the terminal, by item.
+    pub async fn left_running(&self, thread: &str) -> Result<HashMap<String, String>, Error> {
+        self.shared.terminals(thread).await
+    }
+
+    /// Keeps the process until the commands of `thread`, whose chat was closed just now, are ended:
+    /// this can be the last chat that holds it.
+    pub fn outlive_commands(self: &Arc<Self>, thread: &str) {
+        if !self.shared.state().is_stopping(thread) {
+            return;
+        }
+        let (connection, thread) = (self.clone(), thread.to_owned());
+        self.shared.runtime.spawn(async move {
+            let shared = &connection.shared;
+            loop {
+                let ended = shared.commands_ended.notified();
+                tokio::pin!(ended);
+                ended.as_mut().enable(); // before the look: an end in between must wake us
+                if !shared.state().is_stopping(&thread) {
+                    return;
+                }
+                ended.await;
+            }
+        });
+    }
+
     /// Compacts the conversation, as a turn of its own.
     pub async fn compact(&self, thread: &str) -> Result<(), Error> {
         let params = json!({ "threadId": thread });
@@ -631,7 +726,8 @@ impl Connection {
 }
 
 /// The messages of one opened thread. Dropping it gives the thread up: asks still open are
-/// refused, its turn and those of its subagents are stopped, and later messages are thrown away.
+/// refused, its turn and those of its subagents are stopped, what they left running is ended, and
+/// later messages are thrown away.
 pub struct ThreadEvents {
     thread_id: String,
     messages: Inbox<Routed>,
@@ -678,6 +774,7 @@ impl Peer for Shared {
         for slot in state.threads.values() {
             slot.end(ThreadEnd::Closed(exit.clone()));
         }
+        self.commands_ended.notify_waiters();
         let limits = std::mem::take(&mut state.limits);
         // Dropping the slots wakes the chats.
         *state = State {
@@ -692,6 +789,7 @@ impl Shared {
         Self {
             link,
             state: Mutex::default(),
+            commands_ended: Notify::new(),
             windows: watch::Sender::new(Vec::new()),
             unchecked: Once::new(),
             runtime: Handle::current(),
@@ -773,26 +871,41 @@ impl Shared {
         });
     }
 
-    /// Ends what an interrupted turn left running, and nothing else. Tells the chat what may run
-    /// on: it has already heard that the turn is stopped.
+    /// Ends `commands` of `thread` ([`State::ends`]) beside the reader, which must bring the replies.
+    fn end_soon(self: &Arc<Self>, root: String, thread: String, commands: Vec<RunningCommand>) {
+        let shared = self.clone();
+        self.runtime.spawn(async move {
+            shared.end_commands(thread, commands).await;
+            shared.commands_ended.notify_waiters();
+            shared.leave(&root);
+        });
+    }
+
+    /// Ends what an interrupted turn or a closed chat left running, and nothing else. Tells the chat
+    /// what may run on: it has already heard that the turn is stopped.
     async fn end_commands(&self, thread: String, commands: Vec<RunningCommand>) {
         let ended = self.end_each(&thread, &commands).await;
         let (left, slot) = {
             let mut state = self.state();
             let mut left = Vec::new();
-            for RunningCommand { item_id, .. } in commands {
+            for command in commands {
                 // Gone from here: it reported its own end meanwhile, or the process is gone.
-                let open = state.stopping.remove(&(thread.clone(), item_id.clone()));
-                if open && !ended.contains(&item_id) {
-                    left.push(item_id);
+                let item = (thread.clone(), command.item_id.clone());
+                if state.stopping.remove(&item) && !ended.contains(&command.item_id) {
+                    left.push(command);
                 }
             }
-            (left, state.threads.get(&state.root(&thread)).cloned())
+            let slot = state.threads.get(&state.root(&thread)).cloned();
+            if slot.is_some() {
+                state.leave_running(&thread, left.clone());
+            }
+            let left: Vec<_> = left.into_iter().map(|c| c.item_id).collect();
+            (left, slot)
         };
         if left.is_empty() {
             return;
         }
-        eprintln!("clerse-daemon: warn: codex: stopped commands may run on: {left:?}");
+        eprintln!("clerse-daemon: warn: codex: ended commands may run on: {left:?}");
         if let Some(slot) = slot {
             let routed = Routed {
                 thread_id: thread,
@@ -817,29 +930,44 @@ impl Shared {
         }
         let failed = |e: Error| warn("ending a command", &e);
         if !unnamed.is_empty() {
-            let method = "thread/backgroundTerminals/list";
-            match self.list(method, json!({ "threadId": thread })).await {
-                Ok(listed) => named.extend(listed.iter().filter_map(|t| {
-                    let item = unnamed.iter().find(|id| t["itemId"] == ***id)?;
-                    Some((item.to_string(), t["processId"].as_str()?.to_owned()))
-                })),
+            match self.terminals(thread).await {
+                Ok(mut listed) => named.extend(
+                    (unnamed.into_iter()).filter_map(|item| listed.remove_entry(item.as_str())),
+                ),
                 Err(e) if e.not_served() => return self.end_all_commands(thread, commands).await,
                 Err(e) => failed(e),
             }
         }
         let mut ended = Vec::new();
         for (item, terminal) in named {
-            let params = json!({ "threadId": thread, "processId": terminal });
-            let method = "thread/backgroundTerminals/terminate";
-            match self.link.request(method, params).await {
-                // `false`: it was not there. If it has ended by itself, it says so.
-                Ok(reply) if reply["terminated"] == true => ended.push(item),
-                Ok(_) => {}
+            match self.terminate(thread, &terminal).await {
+                Ok(true) => ended.push(item),
+                // It was not there. If it has ended by itself, it says so.
+                Ok(false) => {}
                 Err(e) if e.not_served() => return self.end_all_commands(thread, commands).await,
                 Err(e) => failed(e),
             }
         }
         ended
+    }
+
+    /// What Codex lists as running in the background of `thread`: its name for the terminal, by item.
+    async fn terminals(&self, thread: &str) -> Result<HashMap<String, String>, Error> {
+        let method = "thread/backgroundTerminals/list";
+        let listed = self.list(method, json!({ "threadId": thread })).await?;
+        let text = |v: &Value| v.as_str().map(str::to_owned);
+        let entries = listed.iter();
+        Ok(entries
+            .filter_map(|t| Some((text(&t["itemId"])?, text(&t["processId"])?)))
+            .collect())
+    }
+
+    /// Ends one command. `false`: Codex has none of that name.
+    async fn terminate(&self, thread: &str, terminal: &str) -> Result<bool, Error> {
+        let params = json!({ "threadId": thread, "processId": terminal });
+        let method = "thread/backgroundTerminals/terminate";
+        let reply = self.link.request(method, params).await?;
+        Ok(reply["terminated"] == true)
     }
 
     /// Only for a Codex that cannot end single commands: a stopped turn must not go on working,
@@ -869,6 +997,7 @@ impl Shared {
             Incoming::Event { thread_id, event } => self.happened(thread_id, event).await,
             Incoming::RateLimits(limits) => self.merge_limits(limits),
             Incoming::Unreadable(id) => self.link.refuse_unread(id),
+            Incoming::UnreadReply(id) => self.link.replied_unread(&id),
             Incoming::Ignored => {}
         }
     }
@@ -929,6 +1058,7 @@ impl Shared {
         let turn_over = matches!(event, ThreadEvent::TurnCompleted(_));
         let mut asks;
         let mut stop = Vec::new();
+        let mut end = None;
         let (root, slot, messages) = {
             let mut state = self.state();
             let root = state.root(&thread_id);
@@ -966,15 +1096,12 @@ impl Shared {
                     // For the chat its subagents are over with this turn.
                     stop = state.stop_all(&root);
                 }
-                if turn.status == Status::Interrupted && !commands.is_empty() {
-                    let items = commands.iter().map(|c| c.item_id.clone());
-                    (state.stopping).extend(items.map(|item| (thread_id.clone(), item)));
-                    let (shared, thread_id, root) = (self.clone(), thread_id.clone(), root.clone());
-                    // Beside the reader, which must bring the replies.
-                    tokio::spawn(async move {
-                        shared.end_commands(thread_id, commands).await;
-                        shared.leave(&root);
-                    });
+                // A turn can end by itself just when its chat is closed.
+                if turn.status == Status::Interrupted || state.left.contains(&root) {
+                    state.ends(&thread_id, &commands);
+                    end = Some(commands).filter(|commands| !commands.is_empty());
+                } else {
+                    state.leave_running(&thread_id, commands);
                 }
             }
             let mut messages = Vec::new();
@@ -999,6 +1126,9 @@ impl Shared {
             self.link.refuse(id, REFUSED, "the turn is over");
         }
         self.stop_turns(stop);
+        if let Some(commands) = end {
+            self.end_soon(root.clone(), thread_id.clone(), commands);
+        }
         if turn_over {
             self.leave(&root);
         }
@@ -1047,7 +1177,7 @@ impl Shared {
     }
 
     /// Takes a thread from its owner: refuses what still waits for them, stops what still works for
-    /// them, and lets Codex unload the thread after that.
+    /// them, what they left running too, and lets Codex unload the thread after that.
     fn forget_thread(self: &Arc<Self>, owned: impl Fn(&Slot<Routed>) -> bool) {
         let mut state = self.state();
         let Some(thread_id) = (state.threads.iter())
@@ -1062,9 +1192,13 @@ impl Shared {
         state.narrow.remove(&thread_id);
         let gone = state.take_asks(|ask| ask.root == thread_id);
         let turns = state.stop_all(&thread_id);
+        let left = state.end_left(&thread_id);
         drop(state);
         self.refuse_unowned(gone);
         self.stop_turns(turns);
+        for (thread, commands) in left {
+            self.end_soon(thread_id.clone(), thread, commands);
+        }
         self.leave(&thread_id);
     }
 
@@ -1345,8 +1479,8 @@ pub(super) mod tests {
     }
 
     /// One turn that leaves `old` in the background, then one that is stopped while `approved`
-    /// (without a `processId`) and `named` run. The chat closes before they start.
-    async fn stopped_turn(codex: &mut Played) {
+    /// (without a `processId`) and `named` run.
+    async fn stopped_turn(codex: &mut Played) -> ThreadEvents {
         let events = codex.opens("t").await;
         codex.tells("turn/started", "t", turn("x", "")).await;
         let old = command("old", Some("1"));
@@ -1355,9 +1489,13 @@ pub(super) mod tests {
             .tells("turn/completed", "t", turn("x", "completed"))
             .await;
         codex.tells("turn/started", "t", turn("y", "")).await;
-        drop(events);
-        let stopped = codex.serves("turn/interrupt", done()).await;
-        assert_eq!(stopped, json!({ "threadId": "t", "turnId": "y" }));
+        let connection = codex.connection.clone();
+        let (stopped, asked) = tokio::join!(
+            connection.interrupt("t", "y"),
+            codex.serves("turn/interrupt", done())
+        );
+        assert_eq!(stopped, Ok(()));
+        assert_eq!(asked, json!({ "threadId": "t", "turnId": "y" }));
         for (id, terminal) in [
             ("approved", None),
             ("named", Some("2")),
@@ -1373,12 +1511,26 @@ pub(super) mod tests {
         codex
             .tells("turn/completed", "t", turn("y", "interrupted"))
             .await;
+        events
+    }
+
+    /// The terminals of the next `n` commands that are ended.
+    async fn terminated(codex: &mut Played, n: usize) -> Vec<String> {
+        let mut ended = Vec::new();
+        for _ in 0..n {
+            let reply = json!({ "result": { "terminated": true } });
+            let method = "thread/backgroundTerminals/terminate";
+            let asked = codex.serves(method, reply).await;
+            ended.push(asked["processId"].as_str().unwrap().to_owned());
+        }
+        ended.sort();
+        ended
     }
 
     #[tokio::test]
     async fn a_stop_ends_the_turns_commands_and_no_other() {
         let mut codex = play(Limits::default(), 8);
-        stopped_turn(&mut codex).await;
+        let events = stopped_turn(&mut codex).await;
         let list = "thread/backgroundTerminals/list";
         let terminate = "thread/backgroundTerminals/terminate";
         let entry = |item: &str, id: &str| json!({ "itemId": item, "processId": id });
@@ -1395,10 +1547,94 @@ pub(super) mod tests {
         let mut ended = [first, second].map(|p| p["processId"].as_str().unwrap().to_owned());
         ended.sort();
         assert_eq!(ended, ["2", "9"]);
+        codex.is_quiet().await; // nothing else is ended
+        // With its chat goes what still runs: the older one, and the one that was not ended.
+        drop(events);
+        assert_eq!(terminated(&mut codex, 2).await, ["1", "2"]);
         // Now Codex may unload it.
         codex.serves("thread/unsubscribe", done()).await;
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(codex.lines.try_recv().is_err(), "nothing else is ended");
+        codex.is_quiet().await;
+    }
+
+    /// Nobody would see it any more. A subagent's too, and one of a turn that ends by itself just
+    /// when its chat is closed.
+    #[tokio::test]
+    async fn a_command_left_running_ends_with_its_chat() {
+        let mut codex = play(Limits::default(), 8);
+        let events = codex.opens("t").await;
+        codex
+            .tells("item/started", "t", activity("c", "started"))
+            .await;
+        for (thread, item, terminal) in [("t", "a", "1"), ("c", "b", "2"), ("t", "over", "3")] {
+            let run = command(item, Some(terminal));
+            codex.tells("item/started", thread, run).await;
+        }
+        for thread in ["c", "t"] {
+            let end = turn("x", "completed");
+            codex.tells("turn/completed", thread, end).await;
+        }
+        let over = command("over", Some("3"));
+        codex.tells("item/completed", "t", over).await;
+        codex.tells("turn/started", "t", turn("y", "")).await;
+        let run = command("d", Some("4"));
+        codex.tells("item/started", "t", run).await;
+        codex.is_quiet().await;
+        let connection = codex.connection.clone();
+        drop(events);
+        connection.outlive_commands("t");
+        // The Stop of the running turn goes out at the same time.
+        let mut ended = Vec::new();
+        for _ in 0..3 {
+            let sent = codex.sent().await;
+            ended.extend(sent["params"]["processId"].as_str().map(str::to_owned));
+            let result = json!({ "terminated": true });
+            codex
+                .says(json!({ "id": sent["id"], "result": result }))
+                .await;
+        }
+        ended.sort();
+        assert_eq!(ended, ["1", "2"]);
+        let end = turn("y", "completed");
+        codex.tells("turn/completed", "t", end).await;
+        assert_eq!(terminated(&mut codex, 1).await, ["4"]);
+        codex.serves("thread/unsubscribe", done()).await;
+        // Nothing keeps the process now.
+        let only = async {
+            while Arc::strong_count(&connection) > 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        timeout(SOON, only).await.expect("the wait is over");
+    }
+
+    #[tokio::test]
+    async fn one_command_is_ended_and_no_other() {
+        let mut codex = play(Limits::default(), 8);
+        let _events = codex.opens("t").await;
+        for (item, terminal) in [("a", Some("1")), ("approved", None), ("gone", None)] {
+            let run = command(item, terminal);
+            codex.tells("item/started", "t", run).await;
+        }
+        let end = turn("x", "completed");
+        codex.tells("turn/completed", "t", end).await;
+        let connection = codex.connection.clone();
+        let (asked, ended) =
+            tokio::join!(connection.end_command("t", "a"), terminated(&mut codex, 1));
+        assert_eq!((asked, ended), (Ok(()), vec!["1".to_owned()]));
+        let list = "thread/backgroundTerminals/list";
+        let page = json!({ "data": [{ "itemId": "approved", "processId": "9" }] });
+        let (asked, ended) = tokio::join!(connection.end_command("t", "approved"), async {
+            codex.serves(list, json!({ "result": page })).await;
+            terminated(&mut codex, 1).await
+        });
+        assert_eq!((asked, ended), (Ok(()), vec!["9".to_owned()]));
+        // One that Codex does not list: there is nothing to end.
+        let (asked, _) = tokio::join!(
+            connection.end_command("t", "gone"),
+            codex.serves(list, json!({ "result": page }))
+        );
+        assert_eq!(asked, Ok(()));
+        codex.is_quiet().await;
     }
 
     #[tokio::test]
@@ -1408,7 +1644,7 @@ pub(super) mod tests {
         let variant = format!("Invalid request: unknown variant `{list}`, expected one of `x`");
         for (code, message) in [(NOT_SERVED, "?"), (REFUSED, &variant)] {
             let mut codex = play(Limits::default(), 8);
-            stopped_turn(&mut codex).await;
+            let _events = stopped_turn(&mut codex).await;
             let unknown = json!({ "error": { "code": code, "message": message } });
             codex.serves(list, unknown).await;
             let clean = "thread/backgroundTerminals/clean";

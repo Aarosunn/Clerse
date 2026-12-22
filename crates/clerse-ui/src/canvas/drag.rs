@@ -17,9 +17,6 @@
 //! [`MOVE_SLOP`], so hand jitter on a double-click (rename, default layout) is no drag, and the
 //! release of a real move does not also count as a click on the head (the workbench's
 //! `suppress_head_click`, from [`HoldEnd::Moved`]).
-//!
-//! A branch of a parked chat stands free and moves by its head like a View
-//! (`Workbench::drag_window`).
 
 use clerse_protocol::{Call, NodeId, SectionLayout, SectionTile, SplitDir};
 use clerse_theme::components::{HitZone, SectionHit};
@@ -137,8 +134,8 @@ impl SectionHold {
                 let title = (f.x + d.0, f.y + d.1 - SECTION_TAB);
                 let (x, y) = keep_reachable(title, f.w, view);
                 SectionLayout {
-                    x: f64::from(x),
-                    y: f64::from(y + SECTION_TAB),
+                    x: s.x + f64::from(x - f.x),
+                    y: s.y + f64::from(y + SECTION_TAB - f.y),
                     ..s.clone()
                 }
             }
@@ -162,11 +159,10 @@ pub fn keep_reachable(at: (f32, f32), w: f32, view: Rect) -> (f32, f32) {
     )
 }
 
-/// Whether window `w` moves something by its head: a chat its section, a free branch itself. Not
-/// a folded window, which is a tab (a click unparks it). A chat in full screen is refused where the press arrives
+/// Whether window `w` moves something by its head: a chat its section, a branch itself. A chat in full screen is refused where the press arrives
 /// (`Workbench::start_hold`): full screen is the workbench's, not the window's.
 pub fn movable(w: &Win) -> bool {
-    w.kind == WinKind::Thread && !w.folded
+    w.kind == WinKind::Thread
 }
 
 /// An empty element that, while drawn, sets the cursor of the whole window to `style` (over
@@ -239,7 +235,7 @@ pub(crate) fn arrange_live(
 
 impl Workbench {
     /// A left press on hit zone `zone` of window `id` at screen point `at`: a move by the head
-    /// (a chat's section, a branch tile, a free branch), or a loose card's resize by an edge.
+    /// (a chat's section, a branch tile), or a loose card's resize by an edge.
     pub(crate) fn start_hold(
         &mut self,
         id: WinId,
@@ -263,8 +259,6 @@ impl Workbench {
             } else if let Some(root) = l.sections.iter().find(tiled).map(|s| s.layout.root) {
                 let held = Held::Tile(SectionTile::Branch(id as NodeId));
                 self.start_carry(held, root, at, None, cx);
-            } else if (self.scene.windows.iter()).any(|w| w.id == id && w.section.is_none()) {
-                self.win_drag = Some((id, at));
             }
         }
         self.held();
@@ -559,7 +553,8 @@ mod tests {
     #[test]
     fn a_grown_section_pushes_its_neighbour() {
         let a = drawn(0, 1, &[], 0., 0.);
-        let b = drawn(1, 20, &[], a.layout.w + 80., 0.);
+        // From chat to chat: each stands alone, 14 inside its layout.
+        let b = drawn(1, 20, &[], a.layout.w + 80. - 28., 0.);
         let far = drawn(2, 30, &[], 0., 5000.);
         let grown = section::drag_edges(&a.layout, (100., 0.));
         let mover = Mover {

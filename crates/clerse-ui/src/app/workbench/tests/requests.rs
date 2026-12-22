@@ -5,9 +5,10 @@ fn request_keys_are_ignored_while_typing(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_keystrokes("enter");
     incoming(&wb, cx, request("r1", 1));
-    std::thread::sleep(std::time::Duration::from_millis(
-        crate::state::MODAL_GRACE_MS + 50,
-    ));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(
+            crate::state::MODAL_GRACE_MS + 50,
+        ));
     cx.simulate_input("y");
     let input = wb.read_with(cx, |t, _| t.input.clone());
     assert_eq!(input.read_with(cx, |i, _| i.text().to_string()), "y");
@@ -51,7 +52,7 @@ fn request_keys_wait_for_the_grace_period(cx: &mut TestAppContext) {
     let set_clock = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, at: Instant| {
         wb.update(cx, |t, _| t.live_mut().unwrap().started = at)
     };
-    set_clock(&wb, cx, Instant::now() + Duration::from_secs(3600));
+    set_clock(&wb, cx, motion::now() + Duration::from_secs(3600));
     incoming(&wb, cx, request("r1", 1));
     cx.simulate_keystrokes("y");
     assert!(
@@ -59,7 +60,7 @@ fn request_keys_wait_for_the_grace_period(cx: &mut TestAppContext) {
         "too soon after it appeared"
     );
     // Ten seconds later.
-    set_clock(&wb, cx, Instant::now() - Duration::from_secs(10));
+    set_clock(&wb, cx, motion::now() - Duration::from_secs(10));
     cx.simulate_keystrokes("y");
     assert_eq!(
         responses(&sent(&wb, cx)),
@@ -115,7 +116,7 @@ fn a_text_typed_over_a_new_card_never_answers_it(cx: &mut TestAppContext) {
     sent(&wb, cx);
     set_guard_clock(&wb, cx, -3600);
     incoming(&wb, cx, request("r1", 1));
-    let start = std::time::Instant::now();
+    let start = motion::now();
     // Three seconds of typing, a key every 90 ms, on a clock of its own.
     for i in 0..34 {
         wb.update(cx, |t, _| {
@@ -300,12 +301,12 @@ fn the_button_of_an_always_names_all_it_covers(cx: &mut TestAppContext) {
 }
 
 /// Move the guard's clock: a future origin freezes it at 0, a past one steps it forward.
-fn set_guard_clock(wb: &Entity<Workbench>, cx: &mut VisualTestContext, secs_ago: i64) {
-    use std::time::{Duration, Instant};
+pub(super) fn set_guard_clock(wb: &Entity<Workbench>, cx: &mut VisualTestContext, secs_ago: i64) {
+    use std::time::Duration;
     let at = if secs_ago < 0 {
-        Instant::now() + Duration::from_secs(-secs_ago as u64)
+        motion::now() + Duration::from_secs(-secs_ago as u64)
     } else {
-        Instant::now() - Duration::from_secs(secs_ago as u64)
+        motion::now() - Duration::from_secs(secs_ago as u64)
     };
     wb.update(cx, |t, _| t.live_mut().unwrap().started = at);
 }
@@ -396,9 +397,10 @@ fn a_request_for_another_project_does_not_take_the_keys(cx: &mut TestAppContext)
     let (wb, cx) = open_live(cx);
     sent(&wb, cx);
     incoming(&wb, cx, request("r9", 7));
-    std::thread::sleep(std::time::Duration::from_millis(
-        crate::state::MODAL_GRACE_MS + 50,
-    ));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(
+            crate::state::MODAL_GRACE_MS + 50,
+        ));
     cx.simulate_keystrokes("y n a");
     assert!(responses(&sent(&wb, cx)).is_empty());
     wb.read_with(cx, |t, _| {
@@ -453,8 +455,7 @@ fn a_dropped_esc_leaves_the_focus_in_the_composer(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     // Freeze the guard's clock inside the grace period.
     wb.update(cx, |t, _| {
-        t.live_mut().unwrap().started =
-            std::time::Instant::now() + std::time::Duration::from_secs(3600)
+        t.live_mut().unwrap().started = motion::now() + std::time::Duration::from_secs(3600)
     });
     incoming(&wb, cx, request("r1", 1));
     cx.simulate_keystrokes("escape");

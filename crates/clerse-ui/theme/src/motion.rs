@@ -42,7 +42,7 @@ mod tween;
 
 pub use curves::*;
 pub use old::*;
-pub use reduced::{disabled, dur, follow_desktop};
+pub use reduced::{desktop_asks, disabled, dur, follow_desktop};
 pub use table::*;
 pub use tween::{Mix, Tween};
 
@@ -51,7 +51,12 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use gpui::{Animation, AnimationExt, AnyElement, App, ElementId, IntoElement, Window};
+use gpui::{
+    Animation, AnimationExt, AnyElement, App, Bounds, ElementId, Hsla, IntoElement, Live, Pixels,
+    ScaledPixels, TransformationMatrix, Window, fill, live, percentage, point, size,
+};
+
+use crate::icons::Icon;
 
 // ---- how far things move (design px, unless said otherwise) ----
 
@@ -303,14 +308,24 @@ pub fn hold_clock(ms: f64) {
     HELD.set(Some(ms));
 }
 
-/// Milliseconds on a clock that only moves forward, for [`Tween`], scrollbars and other
-/// timestamps.
+/// Now, on the clock all motion runs on: read this (or [`since`], [`now_ms`]) and never
+/// `Instant::now()` for what moves on the screen. In tests it moves only by `advance_clock`.
+pub fn now() -> Instant {
+    gpui::motion_now()
+}
+
+/// How long ago `at` was, on the clock of [`now`].
+pub fn since(at: Instant) -> Duration {
+    now().saturating_duration_since(at)
+}
+
+/// Milliseconds on the clock of [`now`], for [`Tween`], scrollbars and other timestamps.
 pub fn now_ms() -> f64 {
     if let Some(held) = HELD.get() {
         return held;
     }
     static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.
+    since(*START.get_or_init(now)).as_secs_f64() * 1000.
 }
 
 /// Draws a view again later, for something that stays as it is until then and changes by itself.
@@ -360,8 +375,8 @@ pub fn linger<E: IntoElement + 'static>(
 /// round of `m`, linearly (shape it in `f`: the motion's own curve, or [`breath`]). Keyed by
 /// `id`. With motion off the element is drawn at phase 0, which must be its rest state.
 ///
-/// While one of these is on screen the window repaints every frame (gpui has no cheaper
-/// repeat), so use it only for states that should catch the eye; it never re-derives a scene.
+/// While one of these is on screen the view it is in, and those around it, are rendered every
+/// frame: for a state that can last, use [`pulse_live`].
 pub fn pulse<E: IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,
@@ -373,6 +388,46 @@ pub fn pulse<E: IntoElement + 'static>(
     }
     el.with_animation(id, Animation::new(Duration::from_millis(m.ms)).repeat(), f)
         .into_any_element()
+}
+
+/// A [`pulse`] of something that needs no layout: `paint(bounds, phase)` in every frame, without
+/// rendering the view it is in. For a state that can last: a running turn or tool. All that
+/// repeat the same `m` are in step. With motion off it is painted once, at phase 0.
+pub fn pulse_live(
+    m: Motion,
+    paint: impl Fn(Bounds<Pixels>, f32, &mut Window, &mut App) + 'static,
+) -> Live {
+    static START: OnceLock<Instant> = OnceLock::new();
+    live(move |bounds, window, cx| {
+        if disabled() {
+            return paint(bounds, 0., window, cx);
+        }
+        let ms = START.get_or_init(Instant::now).elapsed().as_millis() % m.ms as u128;
+        paint(bounds, ms as f32 / m.ms as f32, window, cx);
+        window.request_animation_frame();
+    })
+}
+
+/// A dot in the middle of `bounds`, for [`pulse_live`].
+pub fn paint_dot(window: &mut Window, bounds: Bounds<Pixels>, d: Pixels, color: Hsla) {
+    let dot = Bounds::centered_at(bounds.center(), size(d, d));
+    window.paint_quad(fill(dot, color).corner_radii(d / 2.));
+}
+
+/// `icon` turning on the spot, once a round of `m`; as large as the element.
+pub fn turning(icon: Icon, m: Motion, color: Hsla) -> Live {
+    pulse_live(m, move |bounds, t, window, cx| {
+        let center = bounds.center().scale(window.scale_factor());
+        let turn = TransformationMatrix::unit()
+            .translate(center)
+            .rotate(percentage(t).into())
+            .translate(point(
+                ScaledPixels::from(0.) - center.x,
+                ScaledPixels::from(0.) - center.y,
+            ));
+        // An error is an icon that is not there; `every_icon_loads` sees to that.
+        (window.paint_svg(bounds, icon.path().into(), turn, color, cx)).ok();
+    })
 }
 
 /// Drain `f(element, progress)` linearly over `ms` (a countdown bar running out with its

@@ -335,6 +335,11 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         at += s.nodes.len();
     }
     let mut news = shells::news(model, &visible_nodes);
+    if let Some(head) = session_head {
+        let nodes = line.iter().flat_map(chain);
+        let nodes: Vec<&Node> = nodes.map(|&i| &model.nodes[i]).collect();
+        news.extend(shells::old_rights(model, head, &nodes, &visible_nodes));
+    }
     news.sort_by_key(|(at, _)| *at);
     let mut news = news.into_iter().peekable();
     // Where the last stretch begins: what is above it waits for nothing.
@@ -358,7 +363,11 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
                         true => (unsent_text(ctx, n), vec![]),
                         false => (
                             parsed(n.id, 0, &n.content.text, false),
-                            n.content.attachments.clone(),
+                            // Not the cards linked to the chat: each shows its link itself.
+                            (n.content.attachments.iter())
+                                .filter(|a| a.view_id.is_none())
+                                .cloned()
+                                .collect(),
                         ),
                     };
                     instead.push(ctx.groups.origin(n.id));
@@ -416,8 +425,13 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             unsent: true,
         });
     }
-    // Pending requests for this thread's visible nodes (current project only).
     let mut waiting = false;
+    if let Some((from, card)) = model.folder_card(|n| visible_nodes.iter().any(|v| v.id == n)) {
+        waiting = true;
+        d.node_of_item.insert((id, items.len()), from);
+        items.push(Item::Folder(card.clone()));
+    }
+    // Pending requests for this thread's visible nodes (current project only).
     for req in &model.permissions {
         if Some(req.project_id) != model.project
             || !visible_nodes.iter().any(|n| n.id == req.node_id)
@@ -503,8 +517,11 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             .iter()
             .find(|n| n.status == NodeStatus::Streaming)
             .map(|n| format_duration(ctx.now_ms - n.created_at)),
-        // The empty project's placeholder has no daemon window to hold a mode.
-        mode: session_head.map(|h| (model.permission_mode(h), model.driver_of(h))),
+        // The empty project's placeholder has no daemon window: its mode is the UI's until then.
+        mode: Some(session_head.map_or_else(
+            || (model.first_mode(), Driver::Claude),
+            |h| (model.permission_mode(h), model.driver_of(h)),
+        )),
         folded: false,
         stack: None,
         dimmed: false,
@@ -560,10 +577,7 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         .iter()
         .filter(|r| Some(r.project_id) == model.project && r.node_id == n.id)
         .collect();
-    let root = model.root_of(n.id);
-    let shells: Vec<_> = (root.map_or(&[][..], |r| model.shells_of(r)).iter())
-        .filter(|s| s.parent_node_id == n.id)
-        .collect();
+    let shells = model.shells_of_reply(n.id);
     let pinned = plan.is_some() && viewer::plan_pinned(model, n.id);
     reply_items(
         n,

@@ -244,6 +244,35 @@ fn the_accounts_are_read_on_connect_and_replaced_by_the_event() {
     assert_eq!(m.accounts, two);
 }
 
+#[test]
+fn an_account_with_another_folder_loses_the_limits_of_its_old_login() {
+    let mut m = Model::new("/");
+    let mut accounts = vec![
+        crate::fixtures::account(1, "Claude Code"),
+        crate::fixtures::account(2, "Work"),
+    ];
+    m.on_response(&Call::AccountList {}, Ok(json!(accounts)));
+    for account_id in [1, 2] {
+        m.apply(Event::UsageUpdated {
+            usage: AccountUsage {
+                account_id,
+                windows: vec![],
+                received_at: 1,
+            },
+        });
+    }
+    let mut shown = |accounts: &[Account]| -> Vec<i64> {
+        m.apply(Event::AccountsUpdated {
+            accounts: accounts.to_vec(),
+        });
+        m.usage.iter().map(|u| u.account_id).collect()
+    };
+    accounts[1].name = "Job".into();
+    assert_eq!(shown(&accounts), [1, 2], "a new name is the same login");
+    accounts[1].config_dir = Some("/x/.claude-2".into());
+    assert_eq!(shown(&accounts), [1]);
+}
+
 /// The launch splash ("Connecting to the daemon") waits for the first project list, not for the
 /// socket: a daemon that has connected but not answered yet is still being waited for.
 #[test]
@@ -376,17 +405,16 @@ fn returning_to_a_workspace_restores_its_selection() {
 }
 
 /// W verify4 new 2: a turn started over the socket (not from this UI) is followed and its
-/// status says it streams, not the last turn's "turn done".
+/// status forgets what was said before it.
 #[test]
-fn a_turn_started_elsewhere_follows_and_says_streaming() {
+fn a_turn_started_elsewhere_is_followed_and_ends_the_last_words() {
     let mut m = model();
-    m.status = "turn done · $0.0000".into();
+    m.status = "message copied".into();
     let mut reply = node(5, Some(4), Role::Assistant);
     reply.status = NodeStatus::Streaming;
     m.apply(Event::NodeCreated { node: reply });
     assert_eq!(m.selected, Some(5));
-    assert_eq!(m.status, "streaming…");
-    assert_eq!(m.status_scope(), Some(5));
+    assert_eq!(m.status, "", "the chat shows that it runs");
 }
 
 /// F verify4 t2 (safety): a new chat made while a request waits gets the keys, so typed text
@@ -441,14 +469,14 @@ fn a_request_selects_its_thread_unless_typing() {
 }
 
 #[test]
-fn a_new_branch_and_a_new_chat_say_what_they_are() {
+fn a_new_branch_and_a_new_chat_are_selected_without_a_word() {
     let mut m = model();
     let calls = press(&mut m, &["b"]);
     let mut draft = heads_branch(node(9, Some(4), Role::User));
     draft.status = NodeStatus::Draft;
     // Nothing about it is stored by this client: the node says that it heads a branch.
     assert_eq!(m.on_response(&calls[0], Ok(json!(draft))), []);
-    assert!(m.status.starts_with("new branch #9"), "{}", m.status);
+    assert_eq!((m.selected, m.status.as_str()), (Some(9), ""));
     let made = Call::BranchCreate {
         project_id: 1,
         parent_id: None,
@@ -456,12 +484,12 @@ fn a_new_branch_and_a_new_chat_say_what_they_are() {
         options: Default::default(),
     };
     m.on_response(&made, Ok(json!(node(20, None, Role::User))));
-    assert!(m.status.starts_with("new chat #20"), "{}", m.status);
+    assert_eq!((m.selected, m.status.as_str()), (Some(20), ""));
     // Made at the chat's first message, a branch has nothing above it either.
     let mut beside = heads_branch(node(21, None, Role::User));
     beside.content.branch_of = Some(1);
     m.on_response(&made, Ok(json!(beside)));
-    assert!(m.status.starts_with("new branch #21"), "{}", m.status);
+    assert_eq!((m.selected, m.status.as_str()), (Some(21), ""));
 }
 
 #[test]
@@ -627,7 +655,7 @@ fn status_error_flag_and_turn_outcomes() {
         message: "cancelled".into(),
         reason: Some(EndReason::Cancelled),
     });
-    assert_eq!(m.status, "turn cancelled");
+    assert_eq!(m.status, "", "the reply says it");
     assert!(!m.status_is_error());
 }
 

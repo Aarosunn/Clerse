@@ -357,9 +357,33 @@ fn a_card_lights_its_window_and_the_chat_lights_its_cards(cx: &mut TestAppContex
     assert_eq!(look(cx), (false, 2, false));
 }
 
+/// Minimising a card is a press on it, so its window takes the colour; so does the window of one
+/// that the list brings back.
+#[gpui::test]
+fn a_card_minimised_or_brought_back_lights_its_window(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_views(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
+    assert!(!shown(&wb, cx).2);
+    let minus = format!("win-min-frame-{}", view_win(1));
+    click_on(cx, Box::leak(minus.into_boxed_str()));
+    let mut v = a_view(1, tool_item(&wb, cx, 0));
+    v.state = ViewState::Minimised;
+    view_answer(&wb, cx, v);
+    assert!(!has_card(&wb, cx, 1) && shown(&wb, cx).2);
+    wb.update(cx, |t, cx| t.click_window(1, None, cx));
+    assert!(!shown(&wb, cx).2, "the chat has it again");
+    wb.update(cx, |t, cx| t.open_view(1, cx));
+    let item = tool_item(&wb, cx, 0);
+    view_answer(&wb, cx, a_view(1, item));
+    assert!(has_card(&wb, cx, 1) && shown(&wb, cx).2);
+}
+
 /// [`open_with_views`] with View 1 made in branch 31 of the chat (31 asks, 32 answers), its reply
 /// selected.
-fn open_with_branch_card(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+pub(super) fn open_with_branch_card(
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_with_views(cx);
     let branch = |id, parent, role| {
         wb.read_with(cx, |t, _| {
@@ -620,4 +644,71 @@ fn a_card_held_over_a_hidden_tab_opens_it(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape u");
     let s = layout(&wb, cx);
     assert_eq!((s.stacks[0].shown, &s.windows[1].cards[..]), (2, &[2][..]));
+}
+
+/// The page's wheel while a Views window is held by its tab over the chat: a tab out of a row is a
+/// miniature, so the chat under it scrolls; a window with no other tab is over the chat itself, so
+/// nothing does. The canvas stands still both times.
+#[gpui::test]
+fn the_wheel_while_a_tab_is_held_scrolls_the_chat_under_it(cx: &mut TestAppContext) {
+    use super::sections::{screen, settle};
+    let (wb, cx) = open_stacked(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let reply = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        reply.content.text = "a line\n\n".repeat(300);
+        l.dirty = true;
+    });
+    draw(cx);
+    let (m, left) = (Modifiers::default(), Some(MouseButton::Left));
+    let state = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| {
+            let y = f32::from(t.windows[&1].read(cx).scroll.offset().y);
+            (y, t.camera.pan)
+        })
+    };
+    let wheel = |cx: &mut VisualTestContext, at| {
+        cx.simulate_event(ScrollWheelEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(point(px(0.), px(60.))),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+        });
+        cx.run_until_parked();
+    };
+    for (tab, scrolls) in [("views-tab-2", true), ("views-tab-1", false)] {
+        draw(cx);
+        let tab = cx.debug_bounds(tab).expect("the tab").center();
+        let chat = rect_of(&wb, cx, 1);
+        let over = screen(&wb, cx, (chat.x + 200., chat.y + chat.h / 2.));
+        // Over the bare canvas it pans, but not with something in the hand.
+        let bare = point(px(1590.), px(500.));
+        let pan = state(&wb, cx).1;
+        wheel(cx, bare);
+        assert!((state(&wb, cx).1.y - pan.y - 60.).abs() < 1.);
+        wb.update(cx, |t, _| t.camera.pan = pan);
+        draw(cx);
+        cx.simulate_mouse_move(tab, None, m);
+        cx.simulate_mouse_down(tab, MouseButton::Left, m);
+        cx.simulate_mouse_move(bare, left, m);
+        settle(&wb, cx);
+        wheel(cx, bare);
+        assert_eq!(state(&wb, cx).1, pan);
+        cx.simulate_mouse_move(over, left, m);
+        settle(&wb, cx);
+        assert!(wb.read_with(cx, |t, _| t.in_hand()));
+        let before = state(&wb, cx);
+        wheel(cx, over);
+        let after = state(&wb, cx);
+        assert_eq!(after.0 != before.0, scrolls, "{before:?} {after:?}");
+        assert_eq!(after.1, before.1, "the canvas stands still");
+        cx.simulate_keystrokes("escape");
+        cx.simulate_mouse_up(over, MouseButton::Left, m);
+        settle(&wb, cx);
+        // The second time window 1 has no other tab beside it.
+        if scrolls {
+            click_on(cx, "views-tab-2");
+            click_on(cx, "views-win-min");
+        }
+    }
 }

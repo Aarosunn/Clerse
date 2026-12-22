@@ -57,10 +57,13 @@ impl Store {
         Ok(db.last_insert_rowid())
     }
 
-    /// Writes an account's name, CLI and folder. Its driver never changes.
+    /// Writes an account's name, CLI and folder. Its driver never changes. The limits of a folder
+    /// it no longer has go with it.
     pub fn save_account(&self, a: &AccountRow) -> DbResult<()> {
         self.db().execute(
-            "UPDATE accounts SET name = ?2, bin = ?3, config_dir = ?4 WHERE id = ?1",
+            "UPDATE accounts SET name = ?2, bin = ?3, config_dir = ?4,
+                 usage_json = CASE WHEN config_dir IS ?4 THEN usage_json END
+             WHERE id = ?1",
             params![a.id, a.name, a.bin, a.config_dir],
         )?;
         Ok(())

@@ -4,8 +4,8 @@ use crate::accounts::Driver;
 use crate::events::Event;
 use crate::records::{
     AccountId, AgentId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout,
-    CollectionId, Decision, ItemState, Node, NodeId, PermissionMode, ProjectId, ShellId,
-    TurnOptions, ViewId, ViewItem, ViewPlace, ViewState,
+    CollectionId, Decision, FolderChoice, ItemState, Node, NodeId, PermissionMode, ProjectId,
+    ShellId, TurnOptions, ViewId, ViewItem, ViewPlace, ViewState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -342,6 +342,20 @@ pub enum Call {
     /// `allow_rules_updated` when it came back. `not_found` for an unknown rule.
     #[serde(rename = "allow_rule.restore")]
     AllowRuleRestore { rule_id: AllowRuleId },
+    /// → [`FolderSettings`](crate::FolderSettings): the Claude settings the workspace's folder
+    /// brings along, read from its files now, and the user's answer about them.
+    #[serde(rename = "folder.get")]
+    FolderGet { project_id: ProjectId },
+    /// → the same record. Whether Claude uses this folder's own settings, from the next turn on;
+    /// a later call changes the answer. Emits `folder_answered`.
+    #[serde(rename = "folder.answer")]
+    FolderAnswer {
+        project_id: ProjectId,
+        claude: FolderChoice,
+    },
+    /// → [`FolderAnswered`](crate::FolderAnswered)`[]`: every workspace that has an answer, by id.
+    #[serde(rename = "folder.list")]
+    FolderList {},
     /// → the stored JSON value, or `null`
     #[serde(rename = "settings.get")]
     SettingsGet { scope: String, key: String },
@@ -358,7 +372,8 @@ pub enum Call {
     /// → [`Account`](crate::Account): one more login of a CLI. `config_dir` (absolute) is the
     /// CLI's own settings folder for it: the user signs in there with the CLI itself. `bin`: a
     /// path or a name on `PATH`. `bad_request`: an unknown driver, an empty or too long name, a
-    /// relative folder; `already_exists`: another account of that driver has the folder.
+    /// folder that is relative or has a `..`; `already_exists`: another account of that driver has
+    /// the folder (without one: the CLI's default folder).
     #[serde(rename = "account.add")]
     AccountAdd {
         driver: Driver,
@@ -369,8 +384,9 @@ pub enum Call {
         config_dir: Option<String>,
     },
     /// → [`Account`](crate::Account). Sets what is given; `""` clears `bin` or `config_dir` (the
-    /// default again). A running turn is not touched; the next one starts a new process. Errors
-    /// as `account.add`, and `not_found`.
+    /// default again). A running turn is not touched; the next one starts a new process. Another
+    /// folder is another login: the account's limits are forgotten. Errors as `account.add`, and
+    /// `not_found`.
     #[serde(rename = "account.update")]
     AccountUpdate {
         account_id: AccountId,
@@ -436,8 +452,9 @@ pub enum Call {
         #[serde(default)]
         from: u64,
     },
-    /// → `null`. Asks its CLI to end it; `shell_updated` says when it has (`stopped`, or how it ended
-    /// first). Nothing happens to one that is over. `not_found`.
+    /// → `null` when it has ended; `shell_updated` comes first (`stopped`, or how it ended first).
+    /// Nothing happens to one that is over. `not_found`; `internal`: it was not ended and may still
+    /// run, the message says why.
     #[serde(rename = "shell.stop")]
     ShellStop { shell_id: ShellId },
     /// → [`Shell`](crate::Shell), `told` now. The user wants the model to know how it ended: a turn in
@@ -593,6 +610,9 @@ pub enum ErrorCode {
     InboxLocked,
     /// Another collection already has that name, or another account that folder.
     AlreadyExists,
+    /// The workspace's folder has its own Claude settings and the user has not said whether to
+    /// use them: nothing was started or stored. `folder.get`, `folder.answer`, then send again.
+    FolderQuestion,
     /// A code this build does not know (a newer daemon): a failure; show `message`.
     #[serde(other)]
     Unknown,

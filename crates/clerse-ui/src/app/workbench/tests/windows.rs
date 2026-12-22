@@ -138,10 +138,10 @@ fn the_crumb_owns_its_clicks_over_a_window_under_it(cx: &mut TestAppContext) {
     });
 }
 
-/// Verify C: a turn's status ("streaming…", "new branch #n") shows only in its own window,
+/// Verify C: words about one chat ("a new branch: …") show only in its own window,
 /// not in the composer of the chat it forks from.
 #[gpui::test]
-fn a_turn_status_shows_only_in_its_own_window(cx: &mut TestAppContext) {
+fn words_about_one_chat_show_only_in_its_own_window(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     let status_of = |cx: &mut VisualTestContext, id: WinId| {
         cx.update(|w, _| w.refresh());
@@ -154,8 +154,8 @@ fn a_turn_status_shows_only_in_its_own_window(cx: &mut TestAppContext) {
         let l = t.live_mut().unwrap();
         let made = Call::BranchCreate {
             project_id: 1,
-            parent_id: Some(2),
-            message_id: None,
+            parent_id: None,
+            message_id: Some(1),
             options: Default::default(),
         };
         l.model
@@ -164,7 +164,7 @@ fn a_turn_status_shows_only_in_its_own_window(cx: &mut TestAppContext) {
     });
     assert_eq!(
         status_of(cx, 3).as_deref(),
-        Some("new branch #3 — type a prompt, Enter sends")
+        Some("a new branch: change the message and send it (u undoes)")
     );
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
@@ -755,12 +755,9 @@ fn a_chat_dropped_onto_another_pushes_it_and_one_undo_puts_both_back(cx: &mut Te
         (c1_1.y - (c1_0.y + dy_canvas)).abs() < 1.,
         "{c1_0:?} {c1_1:?}"
     );
-    // Section boxes 80 clear: chat 1's section ends PAD under it, chat 2's tiles start HEAD in.
-    let (pad, head) = (
-        crate::canvas::section::PAD as f32,
-        crate::canvas::section::HEAD as f32,
-    );
-    let expected_c2_y = c1_1.y + c1_1.h + pad + crate::canvas::relax::GAP + head;
+    // Two chats alone in their sections stand 80 apart, chat to chat (UX page `C.rects`); their
+    // boxes then nearly touch.
+    let expected_c2_y = c1_1.y + c1_1.h + crate::canvas::relax::GAP;
     assert!(
         (c2_1.y - expected_c2_y).abs() < 1. && (c2_1.x - c2_0.x).abs() < 1.,
         "chat 2 pushed down clear of chat 1: {c2_0:?} -> {c2_1:?} (expected y {expected_c2_y})"

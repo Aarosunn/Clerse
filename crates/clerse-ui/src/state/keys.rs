@@ -78,6 +78,7 @@ impl Model {
             },
             Call::InboxList { since: 0 },
             Call::AllowRuleList {},
+            Call::FolderList {},
             Call::ShellRunning {},
             Call::SettingsGet {
                 scope: "global".into(),
@@ -139,6 +140,7 @@ impl Model {
             socket: self.daemon_paths.0.clone(),
             data_dir: self.daemon_paths.1.clone(),
             allow_rules: self.allow_rules.clone(),
+            folders: self.folders.clone(),
             on_timeout: self.on_timeout.clone(),
             accounts: self.accounts.clone(),
             usage: self.usage.clone(),
@@ -495,7 +497,7 @@ impl Model {
         }
         // The request leaves the queue on `permission_resolved`, which every
         // client receives — so two windows stay in sync.
-        self.status = format!("{} → {:?}…", req.tool_name, decision);
+        self.status.clear();
         vec![Call::PermissionRespond {
             request_id: req.request_id,
             decision,
@@ -507,7 +509,7 @@ impl Model {
     pub(super) fn key_question(&mut self, req: &PermissionRequest, key: &str) -> Vec<Call> {
         // Declining must work whatever the question data looks like.
         if matches!(key, "n" | "escape") {
-            self.status = "question declined".into();
+            self.status.clear();
             return vec![Call::PermissionRespond {
                 request_id: req.request_id.clone(),
                 decision: Decision::Deny,
@@ -571,7 +573,7 @@ impl Model {
                 },
             );
         }
-        self.status = format!("You chose: {chosen}");
+        self.status.clear();
         vec![Call::PermissionRespond {
             request_id: req.request_id.clone(),
             decision: Decision::Allow,
@@ -586,11 +588,10 @@ impl Model {
         if trimmed.is_empty() {
             return vec![];
         }
-        let Some(req) = self.permissions.iter().find(|p| p.request_id == request_id) else {
+        if !self.permissions.iter().any(|p| p.request_id == request_id) {
             return vec![];
-        };
-        let tool = req.tool_name.clone();
-        self.status = format!("{tool} → denied with a reply: \"{trimmed}\"");
+        }
+        self.status.clear();
         vec![Call::PermissionRespond {
             request_id: request_id.to_string(),
             decision: Decision::Deny,

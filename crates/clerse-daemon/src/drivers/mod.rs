@@ -36,6 +36,8 @@
 use crate::App;
 use crate::control::permissions::Verdict;
 use crate::features::accounts::Cli;
+use crate::features::agent_tools;
+use crate::features::spawned::Calls;
 use clerse_protocol::{AttachmentInput, Capabilities, Driver, EndReason, Model, PermissionMode};
 use event::{AskId, DriverEvent};
 use std::path::PathBuf;
@@ -47,6 +49,9 @@ mod acp;
 pub mod claude;
 pub mod codex;
 pub(crate) mod event;
+#[cfg(test)]
+mod harm;
+mod json;
 pub(crate) mod process;
 mod rpc;
 #[cfg(test)]
@@ -93,11 +98,22 @@ pub(crate) trait Session {
     fn stop_task(&mut self, task: &str);
     /// Ends the conversation now, with everything it started. [`Self::next`] then says `Gone`.
     fn kill(&mut self);
+    /// Ends the conversation when there is time: the CLI may end what it runs itself first.
+    async fn close(self)
+    where
+        Self: Sized,
+    {
+    }
     /// May an idle session whose last turn ran as `was` run one as `wanted`? Each driver knows what
     /// its CLI fixes when it starts.
     fn fits(was: &Setup, wanted: &Setup) -> bool;
     /// Sessions in one process have the same.
     fn pid(&self) -> Option<u32>;
+    /// Where its turns note what they call of the agent tools; `None`: its CLI has them not, or only for
+    /// show.
+    fn agent_calls(&self) -> Option<&Arc<Calls>> {
+        None
+    }
 }
 
 /// What came of [`Session::interrupt`].
@@ -120,6 +136,11 @@ pub(crate) struct Setup {
     pub purpose: Purpose,
     /// Names what a CLI keeps for a whole chat (Claude's task list).
     pub chat_key: String,
+    /// Its CLI gets the agent tools, if its driver has a way to give them ([`agent_tools::give`]).
+    pub agent_tools: bool,
+    /// The CLI uses the settings the folder brings along ([`folder`](crate::features::folder)). Only
+    /// Claude's driver can leave them out.
+    pub own_settings: bool,
 }
 
 /// What a session is for, which says who decides about its tools.
@@ -210,7 +231,9 @@ impl AnySession {
     ) -> Result<AnySession, Gone> {
         match setup.cli.driver {
             Driver::Claude => {
-                claude::ClaudeSession::open(setup, origin).map(|s| AnySession::Claude(Box::new(s)))
+                let tools = agent_tools::give(app, setup);
+                claude::ClaudeSession::open(setup, origin, tools)
+                    .map(|s| AnySession::Claude(Box::new(s)))
             }
             Driver::Codex => (codex::CodexSession::open(app, setup, origin).await)
                 .map(|s| AnySession::Codex(Box::new(s))),
@@ -250,6 +273,16 @@ impl AnySession {
         each!(self, s => s.kill());
     }
 
+    /// See [`Session::close`].
+    pub(crate) async fn close(self) {
+        match self {
+            AnySession::Claude(s) => s.close().await,
+            AnySession::Codex(s) => s.close().await,
+            #[cfg(test)]
+            AnySession::Script(s) => s.close().await,
+        }
+    }
+
     /// Reads until there is no session any more.
     pub(crate) async fn ended(&mut self) -> Gone {
         loop {
@@ -261,5 +294,9 @@ impl AnySession {
 
     pub(crate) fn pid(&self) -> Option<u32> {
         each!(self, s => s.pid())
+    }
+
+    pub(crate) fn agent_calls(&self) -> Option<&Arc<Calls>> {
+        each!(self, s => s.agent_calls())
     }
 }

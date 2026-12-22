@@ -243,6 +243,7 @@ impl Workbench {
     /// A View's x: it closes (kept in the collection; `u` reopens it).
     pub(crate) fn close_view(&mut self, id: WinId, cx: &mut Context<Self>) {
         self.flush_note_saves(cx);
+        self.pick_view(id, cx);
         if let Some(l) = self.live_mut()
             && let Some(v) = viewer::view_of_win(id)
         {

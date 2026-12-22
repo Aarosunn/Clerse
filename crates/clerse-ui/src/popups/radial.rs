@@ -105,15 +105,9 @@ pub(crate) fn fan_badges(
     [count(views), count(btws)]
 }
 
-/// The edge of the bump: the window's own border colour (waiting, selected, or plain).
-pub(crate) fn edge_line(selected: bool, waiting: bool) -> u32 {
-    if waiting {
-        WAITING
-    } else if selected {
-        SELECTED_BODY_BORDER
-    } else {
-        WINDOW_HAIRLINE
-    }
+/// The edge of the bump: the window's own border colour (waiting or plain).
+pub(crate) fn edge_line(waiting: bool) -> u32 {
+    if waiting { WAITING } else { WINDOW_HAIRLINE }
 }
 
 // ---------------------------------------------------------------- hover
@@ -363,7 +357,7 @@ impl Workbench {
                 .windows
                 .iter()
                 .any(|w| w.id == id && w.status == TabStatus::Waiting);
-            let edge = edge_line(self.scene.selected == Some(id), waiting);
+            let edge = edge_line(waiting);
             let buttons = self.fan_buttons(l, id, cx);
             let at = fan_anchor(*r);
             out.push(
@@ -601,9 +595,8 @@ mod tests {
 
     #[test]
     fn the_bump_edge_takes_the_windows_border_colour() {
-        assert_eq!(edge_line(false, false), WINDOW_HAIRLINE);
-        assert_eq!(edge_line(true, false), SELECTED_BODY_BORDER);
-        assert_eq!(edge_line(true, true), WAITING, "waiting wins");
+        assert_eq!(edge_line(false), WINDOW_HAIRLINE);
+        assert_eq!(edge_line(true), WAITING);
     }
 
     // ---------------------------------------------------------------- through gpui
@@ -642,12 +635,13 @@ mod tests {
         wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox))
     }
 
-    /// Draw once the fan's open motion has run: its buttons fly out over real time (gpui
-    /// animations read the wall clock), and one still at zero is not drawn.
+    /// Draw once the fan's open motion has run: its buttons fly out, and one still at zero is
+    /// not drawn.
     fn settle(cx: &mut VisualTestContext) {
-        std::thread::sleep(std::time::Duration::from_millis(
-            clerse_theme::components::fan_duration_ms(3, false) + 30,
-        ));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(
+                clerse_theme::components::fan_duration_ms(3, false) + 30,
+            ));
         redraw(cx);
     }
 
@@ -656,12 +650,13 @@ mod tests {
         cx.run_until_parked();
     }
 
-    /// Draw once a left popup has opened: it wipes in over real time (gpui animations read the
-    /// wall clock), and until then its rows are partly clipped, so a click on one can miss.
+    /// Draw once a left popup has opened: it wipes in, and until then its rows are partly
+    /// clipped, so a click on one can miss.
     fn settle_popup(cx: &mut VisualTestContext) {
-        std::thread::sleep(std::time::Duration::from_millis(
-            clerse_theme::motion::LEFT_POPUP_IN.ms + 30,
-        ));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(
+                clerse_theme::motion::LEFT_POPUP_IN.ms + 30,
+            ));
         redraw(cx);
     }
 
@@ -1004,7 +999,7 @@ mod tests {
                 t.controls.open = on.then_some((crate::app::ui_state::Menu::Model, 1))
             }),
             ("splash", |t, on| {
-                t.splash = on.then(|| crate::chat::splash::Splash::new(std::time::Instant::now()))
+                t.splash = on.then(|| crate::chat::splash::Splash::new(clerse_theme::motion::now()))
             }),
         ];
         for (what, set) in overlays {
@@ -1227,7 +1222,7 @@ mod tests {
             l.model.asides.insert(0, a);
             l.dirty = true;
         });
-        redraw(cx);
+        settle_popup(cx);
         let pin = cx
             .debug_bounds("btw-pin")
             .expect("pin shown when done")

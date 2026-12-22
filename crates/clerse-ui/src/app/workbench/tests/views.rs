@@ -52,6 +52,38 @@ fn a_viewers_minus_shrinks_it_to_its_tab_and_its_tab_or_plus_restores_it(cx: &mu
     assert!(!is_folded(cx));
 }
 
+/// UX page `openFloat` on a file whose card is open: its content dips (`tfSwap`), it is lit, and
+/// when the light goes out it comes in once more (`tfIn`, which the flash stood in for). A jump
+/// from a list (`FLASH_MS`) lights it without the dip.
+#[gpui::test]
+fn a_lit_card_dips_its_content_and_comes_in_again(cx: &mut TestAppContext) {
+    if clerse_theme::motion::disabled() {
+        return; // This is about motion; without it: `motion_off::a_lit_card_shows_its_content_and_its_light_goes_out`.
+    }
+    use clerse_theme::motion::{Entry, FLASH_MS, FLASH_TOOL_MS};
+    let (wb, cx) = open_with_viewer(cx);
+    let card = wb.read_with(cx, |t, _| t.windows[&crate::derive::pinned_win(0)].clone());
+    let now = clerse_theme::components::now_ms;
+    card.update(cx, |c, cx| {
+        c.stand();
+        c.light(FLASH_MS);
+        assert_eq!(c.body_in(now()), 1., "asked for in a list");
+        let at = now();
+        c.light(FLASH_TOOL_MS);
+        assert!(c.body_in(at) < 0.1);
+        assert_eq!(c.body_in(at + 1000.), 1.);
+        cx.notify();
+    });
+    let lit = now();
+    while card.read_with(cx, |c, _| c.lit_strength(now()) > 0.) {
+        cx.next_frame();
+    }
+    cx.next_frame();
+    let (_, entry, since) = card.read_with(cx, |c, _| c.entered).unwrap();
+    assert_eq!(entry, Entry::Card);
+    assert!(since > lit, "after the light, not before it");
+}
+
 /// V16: a minimised card leaves the canvas; the Views list brings it back.
 #[gpui::test]
 fn a_minimised_card_leaves_and_the_views_list_brings_it_back(cx: &mut TestAppContext) {
@@ -321,6 +353,9 @@ fn the_views_list_slides_a_cut_off_canvas_into_view(cx: &mut TestAppContext) {
 fn the_views_list_and_the_btw_history_take_turns_and_a_closed_list_fades_out(
     cx: &mut TestAppContext,
 ) {
+    if clerse_theme::motion::disabled() {
+        return; // This is about motion; without it: `motion_off::a_closed_list_is_gone_at_once`.
+    }
     let (wb, cx) = open_live(cx);
     let win = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
     wb.update_in(cx, |t, window, cx| t.toggle_btw_history(win, window, cx));

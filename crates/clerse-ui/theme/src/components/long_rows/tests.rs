@@ -7,19 +7,18 @@ fn lines(text: &str, width: f32) -> usize {
 }
 
 #[test]
-fn a_line_breaks_after_a_space_and_before_a_sign() {
+fn a_line_breaks_at_its_spaces() {
     assert_eq!(lines("", 5.), 1);
     assert_eq!(lines("12345", 5.), 1);
-    assert_eq!(lines("aaa bbb ccc", 8.), 2);
-    assert_eq!(lines("aaa bbb ccc", 7.), 2, "bbb goes down with its space");
-    assert_eq!(lines("aaa bbb ccc", 6.), 3);
-    assert_eq!(lines("aaaa(bbbb)", 6.), 2, "before the bracket");
     assert_eq!(
-        lines(&"x".repeat(21), 5.),
-        5,
-        "a word without a place to break it"
+        lines("aaa bbb ccc", 7.),
+        2,
+        "the space after bbb hangs over"
     );
-    assert_eq!(lines("      aaaa", 5.), 2, "an indent is no place to break");
+    assert_eq!(lines("aaa bbb ccc", 6.), 3);
+    assert_eq!(lines("aaaa(bbbb)", 6.), 2, "a word that has no room");
+    assert_eq!(lines(&"x".repeat(21), 5.), 5);
+    assert_eq!(lines("    aaaa", 6.), 2, "after the indent");
 }
 
 #[test]

@@ -5,7 +5,7 @@ use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
 use crate::features::{
-    accounts, agents, chat, clear, collections, commands, context, files, mode, shells,
+    accounts, agents, chat, clear, collections, commands, context, files, folder, mode, shells,
 };
 use crate::{App, NO_PROJECT, execution, lock};
 use clerse_protocol::{
@@ -362,6 +362,17 @@ fn handle_line(
                 files::list(&app_c, project_id, query, limit)
                     .await
                     .and_then(to_value)
+            });
+            None
+        }
+        // It waits until the shell is over.
+        Ok(Request {
+            id,
+            call: Call::ShellStop { shell_id },
+        }) => {
+            let app_c = app.clone();
+            spawn_async_response(app, id, resp_tx, async move {
+                shells::stop(&app_c, shell_id).await.and_then(to_value)
             });
             None
         }
@@ -799,6 +810,11 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             config_dir,
         } => to_value(accounts::update(app, account_id, name, bin, config_dir)?),
         Call::UsageLimits {} => to_value(app.store.usage_limits().map_err(internal)?),
+        Call::FolderGet { project_id } => to_value(folder::get(app, project_id)?),
+        Call::FolderAnswer { project_id, claude } => {
+            to_value(folder::answer(app, project_id, claude)?)
+        }
+        Call::FolderList {} => to_value(folder::list(app)?),
         Call::AllowRuleList {} => to_value(permissions::allow_rules(app)?),
         Call::AllowRuleDelete { rule_id } => {
             permissions::delete_rule(app, rule_id)?;
@@ -848,6 +864,9 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 return Err(bad_request(
                     "permission_mode cannot be set through settings.set; use chat.set_mode",
                 ));
+            }
+            if folder::is_protected_setting(&key) {
+                return Err(bad_request("use folder.answer"));
             }
             // `global/model` goes straight to `--model`: same check as a turn's own model.
             // `null` or "" clears it (the settings sheet's "claude's default").
@@ -941,10 +960,10 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::ShellList { node_id } => to_value(shells::list(app, node_id)?),
         Call::ShellRunning {} => to_value(app.store.running_shells().map_err(internal)?),
         Call::ShellOutput { shell_id, from } => to_value(shells::output(app, shell_id, from)?),
-        Call::ShellStop { shell_id } => to_value(shells::stop(app, shell_id)?),
         Call::ShellTell { shell_id } => to_value(shells::tell(app, shell_id)?),
         Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
+        | Call::ShellStop { .. }
         | Call::NodeDelete { .. }
         | Call::TurnRestore { .. } => {
             unreachable!("handled asynchronously in handle_line")

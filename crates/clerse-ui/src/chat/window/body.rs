@@ -10,8 +10,6 @@ const FIRST_PROMPT_GAP: f32 = 16.;
 const FIRST_PROMPT_BELOW: f32 = 26.;
 /// How far the question rises as it comes in after `/clear` (page `translateY(6px)`).
 const HELLO_RISE: f32 = 6.;
-/// From the full composer to the window's bottom edge.
-const COMPOSER_BELOW: f32 = 16.;
 
 /// An empty thread's middle: the idling mark (the page's brick and cream) and the question,
 /// centred in the space the messages will fill. `since_clear`: the question comes in ([`HELLO_RISE`]
@@ -48,7 +46,7 @@ impl ThreadWindow {
     /// What stands between the list and the window's edge, and how far from the edge it stands.
     fn foot(&self, composer: &Composer, new_chat: bool, big: bool) -> (Option<AnyElement>, f32) {
         match composer {
-            Composer::Full { .. } => (self.full_foot(composer, new_chat), COMPOSER_BELOW),
+            Composer::Full { .. } => (self.full_foot(composer, new_chat), ui::COMPOSER_BELOW),
             Composer::Compact { placeholder } => {
                 let (inset, size) = if big {
                     (15., TYPE_BODY)
@@ -102,7 +100,8 @@ impl ThreadWindow {
             .into_any_element(),
         };
         let state = FullComposer {
-            busy: typable && (self.win.status.live() || self.win.status == TabStatus::Waiting),
+            fill: self.look().map_or(WINDOW, |l| l.fill),
+            busy: typable && turn_runs(&self.win),
             branch: branch.clone().into(),
             mode: mode.clone().into(),
             context_filled: (context_fill.clamp(0., 1.) * 10.).round() as usize,
@@ -195,9 +194,7 @@ impl ThreadWindow {
     /// M41/M42): its head folds and unfolds the steps.
     fn plan_overlay(&self, items: &[Item]) -> Option<gpui::Div> {
         items.iter().enumerate().rev().find_map(|(i, it)| {
-            let Item::Plan(steps) = it else {
-                return None;
-            };
+            let steps = it.plan_card()?;
             let (me, id) = (self.me.clone(), self.win.id);
             let (on_pin, on_x) = (self.on_event.clone(), self.on_event.clone());
             let card = ui::plan_float(
@@ -220,7 +217,7 @@ impl ThreadWindow {
                         on_pin(WinEvent::Tool(id, i, ToolClick::PinPlan), w, cx)
                     }),
                     on_dismiss: Rc::new(move |w, cx| {
-                        on_x(WinEvent::Tool(id, i, ToolClick::Plan), w, cx)
+                        on_x(WinEvent::Tool(id, i, ToolClick::DismissPlan), w, cx)
                     }),
                 },
             );
@@ -347,7 +344,7 @@ impl gpui::Element for FromFoot {
         cx: &mut App,
     ) {
         let px = window.rem_size() / 16.;
-        let foot = self.body.get().bottom() - px * COMPOSER_BELOW;
+        let foot = self.body.get().bottom() - px * ui::COMPOSER_BELOW;
         // The body centres the box and what is above it, so what the box still has to grow puts
         // half of that below where it stands now: the way ends there.
         let end = bounds.bottom() + px * (self.growth * self.left / 2.);

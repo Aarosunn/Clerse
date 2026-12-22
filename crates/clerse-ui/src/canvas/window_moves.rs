@@ -1,5 +1,4 @@
-//! Windows that stand free of every section and just follow the pointer (a parked chat's branch,
-//! a pinned file), and a card's `-`. Impls on the workbench.
+//! Pinned files, which stand free of every section and just follow the pointer, and a card's `-`. Impls on the workbench.
 
 use gpui::{Context, Pixels, Point};
 
@@ -10,6 +9,7 @@ impl Workbench {
     /// A card's `-`: a View leaves the canvas until the Views list brings it back (the daemon's
     /// state, undoable); a pinned file folds to tab + base and back (UI state).
     pub(crate) fn minimise(&mut self, id: WinId, cx: &mut Context<Self>) {
+        self.pick_view(id, cx);
         if let Some(l) = self.live_mut() {
             match crate::viewer::view_of_win(id) {
                 Some(v) => {
@@ -31,7 +31,7 @@ impl Workbench {
         }
     }
 
-    /// Drag the grabbed window (a pinned file, a branch of a parked chat) to the pointer: the override is its rect's top-left plus the
+    /// Drag the grabbed pinned file to the pointer: the override is its rect's top-left plus the
     /// pointer's move in canvas px (screen px / zoom).
     pub(crate) fn drag_window(&mut self, to: Point<Pixels>, cx: &mut Context<Self>) {
         let Some((id, from)) = self.win_drag else {

@@ -183,6 +183,20 @@ impl Model {
         if let Some(line) = line {
             self.select(Some(line.tip));
         }
+        // So does a chat that comes back (UX page `reopenChat`); one that goes again gives the
+        // selection away as its x did.
+        for c in &calls {
+            if let Call::ChatCanvas {
+                node_id,
+                off_canvas,
+            } = c
+            {
+                match off_canvas {
+                    true => self.leave_chat(*node_id),
+                    false => self.select_chat(*node_id),
+                }
+            }
+        }
         // `canvas.set` has no event: the layout it puts back shows at once.
         for c in &calls {
             if let Call::CanvasSet { project_id, layout } = c
@@ -254,11 +268,45 @@ impl Model {
         if self.open_root_chat_count() < 2 {
             return vec![];
         }
+        if self.connected {
+            self.leave_chat(root);
+        }
         let canvas = |off_canvas| Call::ChatCanvas {
             node_id: root,
             off_canvas,
         };
         self.act("close chat", vec![canvas(false)], vec![canvas(true)])
+    }
+
+    /// Chat `root` goes off the canvas: a selection in it goes to the chat whose section it stands
+    /// in (one `/clear` cut loose), else to the chat before it, or the next one if it is the first
+    /// (UX page `closeChat`: `chats[max(0, i - 1)]`).
+    fn leave_chat(&mut self, root: NodeId) {
+        if self.selected.and_then(|s| self.root_of(s)) != Some(root) {
+            return;
+        }
+        let roots: Vec<NodeId> = self.chat_roots().iter().map(|n| n.id).collect();
+        let node = |id| self.index_of(id).map(|i| &self.nodes[i]);
+        let home = clerse_protocol::section_chat(node, root);
+        let to = if home != root && roots.contains(&home) {
+            Some(home)
+        } else {
+            let at = roots.iter().position(|&r| r == root);
+            at.and_then(|i| roots.get(if i == 0 { 1 } else { i - 1 }).copied())
+        };
+        if let Some(to) = to {
+            // The text box went with the chat: what is typed next is not for another one
+            // (`if (C.el.contains(document.activeElement)) document.activeElement.blur()`).
+            self.enter_mode(Mode::Normal);
+            self.select_chat(to);
+            self.left = Some(root);
+        }
+    }
+
+    /// Select chat `root` itself, at the end of what its window shows: not a branch of it.
+    fn select_chat(&mut self, root: NodeId) {
+        let tip = self.line_of(root).map_or(root, |l| l.tip);
+        self.select(Some(tip));
     }
 
     /// Put branch `head`, called `name`, behind its message's counter (`docked`), or open it in a
@@ -969,14 +1017,17 @@ impl Model {
 /// subagents by. `None` when `id` (or a parent) is not loaded; a root whose first attempt or
 /// message beside it is not loaded stands for its chat.
 pub(crate) fn chat_root(nodes: &[Node], id: NodeId) -> Option<NodeId> {
-    let find = |id: NodeId| nodes.iter().find(|n| n.id == id);
-    let mut n = find(id)?;
-    while let Some(up) = n.toward_chat() {
-        n = match find(up) {
+    let mut at = nodes.iter().position(|n| n.id == id)?;
+    while let Some(up) = nodes[at].toward_chat() {
+        // Nearly always just before it (preorder): looked for from there, a long chat is walked in
+        // one pass, not one per message.
+        let is_up = |n: &Node| n.id == up;
+        let before = nodes[..at].iter().rposition(is_up);
+        at = match before.or_else(|| nodes.iter().position(is_up)) {
             Some(up) => up,
-            None if n.parent_id.is_none() => break,
+            None if nodes[at].parent_id.is_none() => break,
             None => return None,
         };
     }
-    Some(n.id)
+    Some(nodes[at].id)
 }

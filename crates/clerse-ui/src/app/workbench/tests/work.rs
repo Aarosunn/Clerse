@@ -1,8 +1,9 @@
 //! The five scenarios of `dev/scripts/tools/perf.sh`, a zoom over long replies, and changes, files
 //! and outputs of 5,000 lines, for a fixed number of frames, counted instead of timed: no GPU, no fonts, no daemon, and (run by `dev/scripts/tools/perf-gate.sh`, which
 //! compares the counts with a tracked baseline) no motion, whose frames depend on the clock. The
-//! numbers are the same on every machine and under any load. `working` is the one with motion: the
-//! working mark of a chat turns by itself, and nothing else may be drawn for it.
+//! numbers are the same on every machine and under any load. `working` and
+//! `waiting` are the ones with motion: a chat's marks move by themselves, and nothing else may be
+//! drawn for them.
 //!
 //! Each checks that what it counts really happened: work that is not done is no work saved.
 //! Ignored in a normal run, which has no baseline to compare with.
@@ -31,13 +32,17 @@ fn count(
         clerse_theme::motion::hold_clock(clerse_theme::motion::now_ms() + 60_000.);
         cx.update(|w, _| w.refresh());
         for _ in 0..3 {
-            cx.next_frame();
+            cx.frame_now();
         }
     }
     let before = cx.update(|w, _| Counts::read(w));
     for i in 0..FRAMES {
         frame(i, cx);
-        cx.next_frame();
+        if clerse_theme::motion::disabled() {
+            cx.frame_now();
+        } else {
+            cx.next_frame();
+        }
     }
     let after = cx.update(|w, _| Counts::read(w));
     let by_the_clock =
@@ -232,6 +237,12 @@ fn stream(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     sized(cx);
     super::stream::start_turn(&wb, cx);
+    // Its time on the tab goes by the wall clock: a turn yet to begin stands at 0s, so a slow
+    // machine does not count more texts than a fast one.
+    wb.update(cx, |t, _| {
+        let nodes = &mut t.live_mut().unwrap().model.nodes;
+        nodes.iter_mut().find(|n| n.id == 4).unwrap().created_at = i64::MAX / 2;
+    });
     // The length of the reply, and how much of the chat is out of sight.
     let grown = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, cx| {
@@ -325,10 +336,30 @@ fn working(cx: &mut TestAppContext) {
     sized(cx);
     super::stream::start_turn(&wb, cx);
     // What came with the turn fades in first, on the clock.
-    std::thread::sleep(clerse_theme::motion::dur(1000));
+    cx.executor().advance_clock(clerse_theme::motion::dur(1000));
     cx.next_frame();
     cx.next_frame();
     let scene = cx.scene();
     count("working", cx, |_, _| {});
     assert_ne!(cx.scene(), scene, "the mark turned");
+}
+
+/// A chat waits for an answer to a permission card, with motion on: its marks move, and nothing
+/// else may be drawn for them, for as long as nobody answers.
+#[gpui::test]
+#[ignore = "counted by perf-gate.sh"]
+fn waiting(cx: &mut TestAppContext) {
+    let motion = !clerse_theme::motion::disabled();
+    assert!(motion, "run it without CLERSE_NO_MOTION");
+    let (wb, cx) = open_live(cx);
+    sized(cx);
+    super::stream::start_turn(&wb, cx);
+    incoming(&wb, cx, request("r1", 1));
+    // What came with the card fades in first, on the clock.
+    cx.executor().advance_clock(clerse_theme::motion::dur(1500));
+    cx.next_frame();
+    cx.next_frame();
+    let scene = cx.scene();
+    count("waiting", cx, |_, _| {});
+    assert_ne!(cx.scene(), scene, "the marks moved");
 }

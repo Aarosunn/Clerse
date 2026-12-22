@@ -352,6 +352,8 @@ pub fn hidden_reply_line(
         .id(("hidden-reply", id))
         .debug_selector(move || format!("hidden-reply-{id}"))
         .w_full()
+        // In a list that scrolls it would give up its height.
+        .flex_none()
         .h(u(16.))
         .mt(u(top))
         .mb(u(bottom))
@@ -620,30 +622,6 @@ pub fn status_glyph(size: f32, k: f32, mark: ToolMark) -> Div {
 /// window it is in keeps its drawing.
 pub(super) fn tool_spinner(k: f32) -> Div {
     let d = TOOL_SPIN * k;
-    let turning = gpui::live(|b, window, cx| {
-        let turn = crate::motion::SPINNER;
-        let moves = !crate::motion::disabled();
-        let t = match moves {
-            true => (now_ms() / turn.ms as f64).fract() as f32,
-            false => 0.,
-        };
-        let mid = b.center().scale(window.scale_factor());
-        let turned = gpui::TransformationMatrix::unit()
-            .translate(mid)
-            .rotate(gpui::percentage((turn.ease)(t)).into())
-            .translate(mid * -1.);
-        // An icon that is not there draws nothing, as any other.
-        let _ = window.paint_svg(
-            b,
-            Icon::SpinArc.path().into(),
-            turned,
-            color(ACCENT_TEXT),
-            cx,
-        );
-        if moves {
-            window.request_animation_frame();
-        }
-    });
     div()
         .relative()
         .flex_none()
@@ -656,8 +634,15 @@ pub(super) fn tool_spinner(k: f32) -> Div {
                 .border(u(1.5 * k))
                 .border_color(color(TOOL_SPIN_TRACK)),
         )
-        .child(turning.absolute().size_full())
+        .child(
+            crate::motion::turning(Icon::SpinArc, crate::motion::SPINNER, color(ACCENT_TEXT))
+                .absolute()
+                .size_full(),
+        )
 }
+
+/// The longest note of a tool line that keeps its room, in characters: "exit 101  12.3s".
+const SHORT_NOTE: usize = 16;
 
 /// One tool line of a thread (owner's preview): wrench, a bright `text[0]` ("Read 3 files", "$",
 /// "Edit"), the quieter `text[1]` (command, path; cut with an ellipsis), then `text[2]` ("+22 −4",
@@ -670,7 +655,9 @@ pub fn tool_row(
     dash: Option<AnyElement>,
     mark: ToolMark,
 ) -> Div {
-    tool_row_warned(size, wrench, text, dash, mark, None)
+    let [lead, rest, note] = text;
+    let text = [lead, rest, "", note];
+    tool_row_warned(size, wrench.then_some(TEXT_HINT), text, dash, mark, None)
 }
 
 /// "also edited in fix-tests": the amber line on an edit row (M55). Warns only; blocks nothing.
@@ -704,18 +691,20 @@ pub fn warn_mark(size: f32) -> Div {
         ))
 }
 
-/// [`tool_row`] with `warn` (an [`also_edited_line`], or a [`warn_mark`] on a summary line)
-/// between the path and the counts.
+/// [`tool_row`] with `text[2]` the counts of a summary line, right after its words (UX page
+/// `.tsum .ta`; `text[3]` is the note at the end), and after them `warn` (an [`also_edited_line`],
+/// or a [`warn_mark`] on a summary line). `wrench`: its colour (brick while the line's panel is
+/// open).
 pub fn tool_row_warned(
     size: f32,
-    wrench: bool,
-    text: [&str; 3],
+    wrench: Option<u32>,
+    text: [&str; 4],
     dash: Option<AnyElement>,
     mark: ToolMark,
     warn: Option<AnyElement>,
 ) -> Div {
     let s = |x: &str| SharedString::from(x.to_string());
-    let [lead, rest, note_full] = text;
+    let [lead, rest, counts, note_full] = text;
     let (note, subline) = match note_full.split_once('\n') {
         Some((a, b)) => (a, Some(b)),
         None => (note_full, None),
@@ -733,6 +722,26 @@ pub fn tool_row_warned(
     } else {
         (TEXT_PROSE, TEXT_SECONDARY)
     };
+    // "+22 \u{2212}4" counts are green and red; a time stays hint grey.
+    let words = |text: &str, size: f32| -> Vec<Div> {
+        let word = |w: &str| {
+            let c = match w.chars().next() {
+                Some('+') => SUCCESS,
+                Some('\u{2212}') => DANGER,
+                _ => TEXT_HINT,
+            };
+            mono(size, c).child(s(w))
+        };
+        text.split_whitespace().map(word).collect()
+    };
+    let counts = (!counts.is_empty()).then(|| {
+        div()
+            .debug_selector(|| "tool-counts".to_string())
+            .flex_none()
+            .flex()
+            .gap(u(size * 0.6))
+            .children(words(counts, size))
+    });
     // No width of its own: the negative margin widens it past the column, the fill (and the
     // mark) then sit level with the text on both sides.
     let row = div()
@@ -744,7 +753,7 @@ pub fn tool_row_warned(
         .flex()
         .items_center()
         .gap(u(9. * k))
-        .children(wrench.then(|| icon(Icon::Wrench, u(size), color(TEXT_HINT))))
+        .children(wrench.map(|c| icon(Icon::Wrench, u(size), color(c))))
         .child(
             mono(size, lead_c)
                 .font_weight(WEIGHT_SEMIBOLD)
@@ -758,45 +767,47 @@ pub fn tool_row_warned(
             // ponytail: a hard clip, no "…"; measuring the text (as `Crumb` does) would add one.
             // Sized by its text (not `flex_1`'s zero basis), so in a narrow row the note below
             // gives way first and the path keeps its room (W verify4 12: "Write txt").
-            div().flex_grow().flex_shrink().min_w_0().flex().child(
-                div()
-                    .debug_selector(|| "tool-target-box".to_string())
-                    .min_w_0()
-                    .overflow_hidden()
-                    .flex()
-                    .justify_end()
-                    .child(
-                        mono(size, rest_c)
-                            .debug_selector(|| "tool-target".to_string())
-                            .flex_none()
-                            .whitespace_nowrap()
-                            .child(s(rest)),
-                    ),
-            ),
+            div()
+                .flex_grow()
+                .flex_shrink()
+                .min_w_0()
+                .flex()
+                .gap(u(9. * k))
+                .children((!rest.is_empty()).then(|| {
+                    div()
+                        .debug_selector(|| "tool-target-box".to_string())
+                        .min_w_0()
+                        .overflow_hidden()
+                        .flex()
+                        .justify_end()
+                        .child(
+                            mono(size, rest_c)
+                                .debug_selector(|| "tool-target".to_string())
+                                .flex_none()
+                                .whitespace_nowrap()
+                                .child(s(rest)),
+                        )
+                }))
+                .children(counts)
+                .children(warn),
         )
-        .children(warn)
         // The fold dash sits before the time (UX page `.tfold + .tm`).
         .children(dash)
         .child(
-            // "+22 \u{2212}4" counts are green and red; a time stays hint grey. A long status
+            // Counts and times keep their room (UX page `.tm`: `flex: none`). A long status
             // ("did not apply · User denied in Clerse") shrinks, clipped, before the path does.
             div()
+                .debug_selector(|| "tool-note".to_string())
                 .flex()
                 .min_w_0()
                 .overflow_hidden()
                 .map(|mut d| {
-                    d.style().flex_shrink = Some(1000.);
+                    let long = note.chars().count() > SHORT_NOTE;
+                    d.style().flex_shrink = Some(if long { 1000. } else { 0. });
                     d
                 })
                 .gap(u(size * 0.6))
-                .children(note.split_whitespace().map(|w| {
-                    let c = match w.chars().next() {
-                        Some('+') => SUCCESS,
-                        Some('\u{2212}') => DANGER,
-                        _ => TEXT_HINT,
-                    };
-                    mono(12. * k, c).child(s(w))
-                })),
+                .children(words(note, 12. * k)),
         )
         .child(
             div()

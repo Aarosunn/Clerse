@@ -567,26 +567,33 @@ pub fn diff_split<L: DiffLines>(id: impl Into<ElementId>, lines: L) -> LongRows<
 }
 
 /// See [`diff_stacked`].
-pub struct StackedDiff<L>(L);
+pub struct StackedDiff<L> {
+    lines: L,
+    /// The line each row shows.
+    order: Vec<usize>,
+}
 
 impl<L: DiffLines> RowSource for StackedDiff<L> {
     fn count(&self) -> usize {
-        self.0.count()
+        self.order.len()
     }
     fn same(&self, was: &Self) -> bool {
-        self.0.same(&was.0)
+        self.lines.same(&was.lines)
+    }
+    fn prepare(&mut self) {
+        self.order = stacked_rows((0..self.lines.count()).map(|i| self.lines.kind(i)));
     }
     fn height(&self, i: usize, width: f32, text: &mut RowText) -> f32 {
-        match self.0.kind(i) {
-            DiffKind::Gap => gap_height(text),
-            _ => half_height(&self.0, i, width, text),
+        match self.fixed(i) {
+            true => gap_height(text),
+            false => half_height(&self.lines, self.order[i], width, text),
         }
     }
     fn fixed(&self, i: usize) -> bool {
-        self.0.kind(i) == DiffKind::Gap
+        self.lines.kind(self.order[i]) == DiffKind::Gap
     }
     fn row(&self, i: usize) -> AnyElement {
-        let l = line_of(&self.0, i);
+        let l = line_of(&self.lines, self.order[i]);
         if l.kind == DiffKind::Gap {
             return diff_gap(l.text).into_any_element();
         }
@@ -595,9 +602,17 @@ impl<L: DiffLines> RowSource for StackedDiff<L> {
     }
 }
 
-/// The rows of an edit stacked (a narrow View): one full-width row each, in order.
+/// The rows of an edit for one column: each removed line, then the added line it sits beside in
+/// two (UX page `.tview.narrow .dl2`), an unchanged line once.
+fn stacked_rows(kinds: impl Iterator<Item = DiffKind>) -> Vec<usize> {
+    let one = |(l, r): Pair| l.into_iter().chain(r.filter(|r| l != Some(*r)));
+    pair_rows(kinds).into_iter().flat_map(one).collect()
+}
+
+/// The rows of an edit stacked (a narrow View): one full-width row each.
 pub fn diff_stacked<L: DiffLines>(id: impl Into<ElementId>, lines: L) -> LongRows<StackedDiff<L>> {
-    long_rows(id, StackedDiff(lines))
+    let order = vec![];
+    long_rows(id, StackedDiff { lines, order })
 }
 
 #[cfg(test)]
@@ -618,6 +633,9 @@ mod split_tests {
             pair_rows(rows.into_iter()),
             [(Some(0), Some(3)), (Some(1), Some(4)), (Some(2), None)]
         );
+        // In one column the pairs stay together.
+        let rows = [Context, Removed, Removed, Added, Context];
+        assert_eq!(stacked_rows(rows.into_iter()), [0, 1, 3, 2, 4]);
         // Pure addition: blank old side.
         assert_eq!(pair_rows([Added].into_iter()), [(None, Some(0))]);
         assert_eq!(

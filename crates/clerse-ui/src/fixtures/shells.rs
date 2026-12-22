@@ -1,7 +1,9 @@
 //! `canvas-shell-tabs`: a chat that left four commands running in the background (two still run, one
 //! failed, one passed), live but without a daemon (`Workbench::show_shells`).
 
-use clerse_protocol::{Call, Role, Shell, ShellId, ShellOutput, ShellStatus, ToolCall, ToolKind};
+use clerse_protocol::{
+    Call, PermissionMode, Role, Shell, ShellId, ShellOutput, ShellStatus, ToolCall, ToolKind,
+};
 
 use super::sides::{loaded, node};
 use crate::state::Model;
@@ -74,6 +76,20 @@ pub fn model() -> Model {
         .collect();
     let list = Call::ShellList { node_id: 1 };
     loaded(nodes, list, serde_json::json!(shells))
+}
+
+/// `canvas-shell-rights`: the same of a Codex chat that was in Bypass and is in Auto now.
+pub fn old_rights() -> Model {
+    let mut m = model();
+    let accounts = serde_json::json!(super::accounts());
+    m.on_response(&Call::AccountList {}, Ok(accounts));
+    for n in &mut m.nodes {
+        n.account_id = 4;
+        n.content.permission_mode = Some(PermissionMode::Bypass);
+    }
+    let (node_id, mode) = (1, PermissionMode::Auto);
+    m.apply(clerse_protocol::Event::ChatModeUpdated { node_id, mode });
+    m
 }
 
 /// Every shell has a tab, and has written what it does here.

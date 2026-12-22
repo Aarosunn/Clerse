@@ -3,7 +3,8 @@
 //! Env: `FAKE_CODEX_FIXTURE` (a recording from `dev/fixtures/codex/`), `FAKE_CODEX_LOG` (append
 //! argv, the names of `OPENAI_*` / `CODEX_*` / `CLERSE_*` variables, and every stdin line),
 //! `FAKE_CODEX_DELAY_MS` (pause between lines), `FAKE_CODEX_SILENT` (comma-separated methods that
-//! get no answer), `FAKE_CODEX_EXIT_ON` (a method that makes it write to stderr and exit 7).
+//! get no answer), `FAKE_CODEX_EXIT_ON` (a method that makes it write to stderr and exit 7),
+//! `FAKE_BREAK` (a file): one line comes damaged, or the process dies there (`fake/damage.rs`).
 //!
 //! A recording is cut into steps: one line the client sent, and all that Codex wrote until the
 //! client's next line. A line on stdin plays the first unplayed step with the same method (one
@@ -12,20 +13,25 @@
 //! interrupt, steer).
 //!
 //! It never invents an outcome: an answer to an ask that differs from the recorded one ends the
-//! process with an error, and a request without a step gets an error reply. Four methods are
-//! answered without a step because no recording has them: `thread/unsubscribe`;
-//! `mcpServerStatus/list`, which names no server;
-//! `thread/backgroundTerminals/terminate`, which says `terminated: true` only for a terminal that
-//! was named so far and has not ended; and `thread/settings/update`, which gives a thread started
-//! here the sandbox that is asked for and reports all of its rights, in the real one's words.
+//! process with an error, and a request without a step gets an error reply. Five methods are
+//! answered without a step. Two of them no recording has: `mcpServerStatus/list`, which names no
+//! server; and `thread/settings/update`, which gives a thread started here the sandbox that is asked
+//! for and reports all of its rights, in the real one's words. Three are answered as in
+//! `background-terminals`: `thread/unsubscribe`; `thread/backgroundTerminals/list`, with the terminals
+//! that were named so far and have not ended; and `thread/backgroundTerminals/terminate`, which says
+//! `terminated: true` only for one of those. The end that the real one tells after it comes only from
+//! a step.
 
 use clerse_daemon::eprintln;
 use serde_json::{Value, json};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Write};
 use std::process::exit;
 use std::time::Duration;
+
+#[path = "fake/damage.rs"]
+mod damage;
 
 struct Step {
     sent: Value,
@@ -63,9 +69,9 @@ fn main() {
     let silent = std::env::var("FAKE_CODEX_SILENT").unwrap_or_default();
     let exit_on = std::env::var("FAKE_CODEX_EXIT_ON").unwrap_or_default();
 
-    let terminals = RefCell::new(HashSet::new());
+    let terminals = RefCell::new(BTreeMap::new());
     let mut started: HashMap<String, Value> = HashMap::new();
-    let mut out = std::io::stdout().lock();
+    let mut out = damage::Damaged::new(std::io::stdout().lock());
     let mut write = |message: &Value| {
         note_terminals(message, &mut terminals.borrow_mut());
         if let Some(delay) = delay {
@@ -103,13 +109,26 @@ fn main() {
         }
         let Some(at) = find(&steps, &message) else {
             match method {
-                "thread/unsubscribe" => write(&json!({ "id": id, "result": {} })),
+                "thread/unsubscribe" => {
+                    write(&json!({ "id": id, "result": { "status": "unsubscribed" } }));
+                }
                 "mcpServerStatus/list" => write(&json!({ "id": id, "result": {
                     "data": [], "nextCursor": null } })),
                 "thread/backgroundTerminals/terminate" => {
                     let name = message["params"]["processId"].as_str().unwrap_or_default();
-                    let terminated = terminals.borrow_mut().remove(name);
+                    let terminated = terminals.borrow_mut().remove(name).is_some();
                     write(&json!({ "id": id, "result": { "terminated": terminated } }));
+                }
+                "thread/backgroundTerminals/list" => {
+                    let thread = &message["params"]["threadId"];
+                    let mut here: Vec<Value> = (terminals.borrow().values())
+                        .filter(|t| t["threadId"] == *thread)
+                        .cloned()
+                        .collect();
+                    for terminal in &mut here {
+                        terminal.as_object_mut().unwrap().remove("threadId");
+                    }
+                    write(&json!({ "id": id, "result": { "data": here, "nextCursor": null } }));
                 }
                 "thread/settings/update" => {
                     write(&json!({ "id": id, "result": {} }));
@@ -162,18 +181,34 @@ fn settings(start: &Value, update: &Value) -> Value {
     } })
 }
 
-/// Keeps the names of the terminals that run, from what the client is told.
-fn note_terminals(message: &Value, running: &mut HashSet<String>) {
+/// Keeps the terminals that run, by name, from what the client is told.
+fn note_terminals(message: &Value, running: &mut BTreeMap<String, Value>) {
     let name = |v: &Value| v["processId"].as_str().map(str::to_owned);
-    let item = name(&message["params"]["item"]);
-    match message["method"].as_str() {
-        Some("item/started") => running.extend(item),
-        Some("item/completed") => {
-            item.map(|name| running.remove(&name));
+    let item = &message["params"]["item"];
+    match (message["method"].as_str(), name(item)) {
+        (Some("item/started"), Some(name)) => {
+            let entry = json!({
+                "threadId": message["params"]["threadId"],
+                "itemId": item["id"],
+                "processId": name,
+                "command": item["command"],
+                "cwd": item["cwd"],
+                "osPid": null,
+                "cpuPercent": null,
+                "rssKb": null,
+            });
+            running.insert(name, entry);
         }
-        _ => {
-            let listed = message["result"]["data"].as_array();
-            running.extend(listed.into_iter().flatten().filter_map(name));
+        (Some("item/completed"), Some(name)) => {
+            running.remove(&name);
+        }
+        (Some(_), _) => {}
+        (None, _) => {
+            for listed in message["result"]["data"].as_array().into_iter().flatten() {
+                if let Some(name) = name(listed) {
+                    running.entry(name).or_insert_with(|| listed.clone());
+                }
+            }
         }
     }
 }

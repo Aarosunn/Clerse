@@ -647,6 +647,7 @@ mod tests {
                 name: "f".into(),
                 media_type: None,
                 size: 3,
+                view_id: None,
             },
             data: "abc".into(),
         };
@@ -656,6 +657,11 @@ mod tests {
             json!({"id": 1, "kind": "file", "name": "f", "size": 3, "data": "abc"})
         );
         assert_eq!(serde_json::from_value::<Attachment>(v).unwrap(), a);
+        let mut linked = a.attachment;
+        linked.view_id = Some(4);
+        let v = serde_json::to_value(&linked).unwrap();
+        assert_eq!(v["view_id"], 4);
+        assert_eq!(serde_json::from_value::<AttachmentRef>(v).unwrap(), linked);
     }
 
     #[test]
@@ -1300,6 +1306,56 @@ mod tests {
         assert_eq!(
             serde_json::to_value([ErrorCode::InboxLocked, ErrorCode::AlreadyExists]).unwrap(),
             json!(["inbox_locked", "already_exists"])
+        );
+    }
+
+    #[test]
+    fn folder_calls_the_record_and_the_event_round_trip() {
+        let calls = [
+            (
+                json!({"id": 1, "method": "folder.get", "params": {"project_id": 2}}),
+                Call::FolderGet { project_id: 2 },
+            ),
+            (
+                json!({"id": 1, "method": "folder.answer",
+                    "params": {"project_id": 2, "claude": "no"}}),
+                Call::FolderAnswer {
+                    project_id: 2,
+                    claude: FolderChoice::No,
+                },
+            ),
+            (
+                json!({"id": 1, "method": "folder.list", "params": {}}),
+                Call::FolderList {},
+            ),
+        ];
+        for (v, call) in calls {
+            let r = parse(v.clone());
+            assert_eq!(r.call, call);
+            assert_eq!(serde_json::to_value(&r).unwrap(), v);
+        }
+        let v = json!({"project_id": 2, "claude": "yes", "files": [".mcp.json"],
+            "found": [{"kind": "server", "file": ".mcp.json", "name": "db", "text": "npx db"}],
+            "problems": []});
+        let record: FolderSettings = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(record.claude, Some(FolderChoice::Yes));
+        assert_eq!(serde_json::to_value(&record).unwrap(), v);
+        let newer = json!({"kind": "gadget", "file": "f", "name": "", "text": ""});
+        let newer: FolderItem = serde_json::from_value(newer).unwrap();
+        assert_eq!(newer.kind, FolderItemKind::Other);
+        let ev = Event::FolderAnswered(FolderAnswered {
+            project_id: 2,
+            claude: FolderChoice::No,
+        });
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(
+            v,
+            json!({"event": "folder_answered", "project_id": 2, "claude": "no"})
+        );
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+        assert_eq!(
+            serde_json::to_value(ErrorCode::FolderQuestion).unwrap(),
+            json!("folder_question")
         );
     }
 

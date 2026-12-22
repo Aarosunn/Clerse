@@ -25,6 +25,7 @@ impl Model {
                 key: MENU_SETTINGS[0].into(),
             });
             calls.push(Call::AllowRuleList {});
+            calls.push(Call::FolderList {});
             calls.push(Call::SettingsGet {
                 scope: "global".into(),
                 key: ON_TIMEOUT.into(),
@@ -81,6 +82,7 @@ impl Model {
         self.menu.adding.clear();
         self.undo.drop_in_flight();
         self.turns_out.clear();
+        self.drop_folder_asks();
         // A prompt waiting for its root node must not auto-send after reconnect.
         if let Some(p) = self.queued_prompt.take() {
             self.restore_prompt(&p);
@@ -185,6 +187,8 @@ impl Model {
                     self.restore_prompt(&p);
                 }
             }
+            Call::FolderGet { project_id } => self.drop_folder_ask(*project_id),
+            Call::FolderAnswer { project_id, .. } => self.folder_answer_failed(*project_id),
             // Asked again once the daemon is back.
             Call::AttachmentGet { id } => self.fetched.push((*id, Fetched::Lost)),
             // The Hub's New that never got an answer: nothing to wait for.
@@ -355,6 +359,13 @@ impl Model {
             Err(e) if matches!(call, Call::ChatClear { .. }) && e.code == ErrorCode::Busy => {
                 self.clear_busy = true;
                 return vec![];
+            }
+            // Not refused for good: it waits for the user's answer about the folder.
+            Err(e)
+                if e.code == ErrorCode::FolderQuestion
+                    && let Some(calls) = self.keep_for_folder(call) =>
+            {
+                return calls;
             }
             Err(e) => {
                 // The Hub's New: taken before `on_send_failed` drops it.
@@ -534,7 +545,7 @@ impl Model {
             Call::AsideAsk { .. } => {
                 if let Some(a) = parse::<Aside>(value) {
                     self.upsert_aside(a);
-                    self.status = "side question asked".into();
+                    self.status.clear();
                 }
                 vec![]
             }
@@ -557,7 +568,7 @@ impl Model {
                 {
                     if let Some(id) = a.branch_node_id {
                         self.select(Some(id));
-                        self.status = "btw turned into a branch".into();
+                        self.status.clear();
                     }
                     self.upsert_aside(a);
                 }
@@ -643,12 +654,18 @@ impl Model {
                     return vec![]; // the workspace changed meanwhile
                 }
                 let id = node.id;
-                let is_branch = node.is_branch();
+                // Before the prompt: the daemon sets it before it starts the turn. Only for the
+                // project's first chat; one that appeared meanwhile leaves this one in Auto.
+                let mode = self.first_mode();
+                self.first_mode = None;
+                let first = self.nodes.iter().all(|n| n.id == id);
+                let mode = (first && mode != Default::default())
+                    .then_some(Call::ChatSetMode { node_id: id, mode });
                 let beside = message_id.and_then(|m| self.index_of(m));
                 let text = beside.map(|i| self.nodes[i].content.text.clone());
                 self.upsert(node);
                 self.select(Some(id));
-                let mut calls = vec![];
+                let mut calls = Vec::from_iter(mode);
                 if let Some(prompt) = self.queued_prompt.take() {
                     calls.push(Call::TurnSend {
                         node_id: id,
@@ -663,9 +680,7 @@ impl Model {
                     self.scope_status(id);
                 } else {
                     self.focus_composer_over_card();
-                    let what = if is_branch { "branch" } else { "chat" };
-                    self.status = format!("new {what} #{id} — type a prompt, Enter sends");
-                    self.scope_status(id);
+                    self.status.clear();
                 }
                 calls
             }
@@ -820,6 +835,25 @@ impl Model {
                     "model" => self.model_name = value.as_str().map(str::to_string),
                     ON_TIMEOUT => self.on_timeout = value.as_str().map(str::to_string),
                     _ => {}
+                }
+                vec![]
+            }
+            Call::FolderGet { project_id } => match parse(value) {
+                Some(record) => self.folder_read(&record),
+                None => {
+                    self.notice("folder.get: the answer did not read".into());
+                    self.drop_folder_ask(*project_id);
+                    vec![]
+                }
+            },
+            Call::FolderAnswer { project_id, claude } => self.folder_answered(FolderAnswered {
+                project_id: *project_id,
+                claude: *claude,
+            }),
+            Call::FolderList {} => {
+                match parse(value) {
+                    Some(list) => self.folders = list,
+                    None => self.notice("folder.list: the answer did not read".into()),
                 }
                 vec![]
             }
@@ -989,11 +1023,11 @@ impl Model {
                 if outcome == Some(PermissionOutcome::TimedOut) {
                     crate::hub::live::timed_out(&mut self.menu, &req, self.home.as_deref());
                 }
+                // The tool's line shows the answer; only a reason has nowhere else to stand.
                 let verdict = if allowed { "allowed" } else { "denied" };
-                self.status = if reason.is_empty() {
-                    format!("{} {verdict}", req.tool_name)
-                } else {
-                    format!("{} {verdict}: {reason}", req.tool_name)
+                self.status = match reason.is_empty() {
+                    true => String::new(),
+                    false => format!("{} {verdict}: {reason}", req.tool_name),
                 };
             }
             Event::Result {
@@ -1024,13 +1058,10 @@ impl Model {
                     } else {
                         format!("turn failed: {why}")
                     });
+                    self.scope_status(node_id);
                 } else {
-                    self.status = match cost_usd {
-                        Some(c) => format!("turn done · ${c:.4}"),
-                        None => "turn done".into(),
-                    };
+                    self.status.clear();
                 }
-                self.scope_status(node_id);
             }
             // The breakdown is fetched by the view layer (`chat/live.rs`) with `context.usage`.
             Event::ContextUsage { .. } => {}
@@ -1062,13 +1093,25 @@ impl Model {
             }
             Event::CollectionsUpdated { collections } => self.collections = collections,
             Event::AllowRulesUpdated { rules } => self.allow_rules = rules,
+            // It also lets go what waited for it, which has calls to send: `Live::on_incoming`.
+            Event::FolderAnswered(_) => {}
             Event::UsageUpdated { usage } => {
                 match (self.usage.iter_mut()).find(|u| u.account_id == usage.account_id) {
                     Some(u) => *u = usage,
                     None => self.usage.push(usage),
                 }
             }
-            Event::AccountsUpdated { accounts } => self.set_accounts(accounts),
+            Event::AccountsUpdated { accounts } => {
+                // Another folder is another login: what the old one used says nothing about it.
+                self.usage.retain(|u| {
+                    let folder = |all: &[Account]| {
+                        let a = all.iter().find(|a| a.id == u.account_id)?;
+                        Some(a.config_dir.clone())
+                    };
+                    folder(&self.accounts).is_none_or(|old| folder(&accounts) == Some(old))
+                });
+                self.set_accounts(accounts);
+            }
             Event::ProjectActivity {
                 project_id,
                 running_since,
@@ -1125,7 +1168,7 @@ impl Model {
                     n.content.end = reason.or(n.content.end);
                 }
                 if reason == Some(EndReason::Cancelled) {
-                    self.status = "turn cancelled".into();
+                    self.status.clear(); // the reply says "stopped"
                 } else {
                     self.set_error(message);
                 }
@@ -1135,7 +1178,7 @@ impl Model {
 }
 
 /// The node a turn call goes from (`turn.send` continues it, `turn.resend` asks it again).
-fn turn_from(call: &Call) -> Option<NodeId> {
+pub(super) fn turn_from(call: &Call) -> Option<NodeId> {
     match call {
         Call::TurnSend { node_id, .. } | Call::TurnResend { node_id, .. } => Some(*node_id),
         _ => None,

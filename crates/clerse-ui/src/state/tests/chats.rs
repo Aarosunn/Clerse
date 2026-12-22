@@ -566,6 +566,48 @@ fn opening_an_archived_workspace_or_chat_from_the_hub_does_not_restore_it() {
     );
 }
 
+/// UX page `closeChat`, `reopenChat`: the chat before it, never a branch of that chat; the first
+/// one's place is taken by the next. What `u` brings back is selected, and `ctrl-r` gives it away
+/// again.
+#[test]
+fn closing_a_chat_selects_the_one_before_it_and_undo_the_one_that_came_back() {
+    let mut m = model();
+    // Chat 1 ends at 4; its branch 3 has the newest message, 40. Then chats 20 and 30.
+    branch_3_made(&mut m);
+    m.upsert(node(40, Some(3), Role::Assistant));
+    for (root, reply) in [(20, 21), (30, 31)] {
+        m.upsert(node(root, None, Role::User));
+        m.upsert(node(reply, Some(root), Role::Assistant));
+    }
+    let off = |m: &mut Model, id: NodeId, off: bool| {
+        let mut root = node(id, None, Role::User);
+        root.content.off_canvas = off;
+        m.apply(Event::NodeUpdated { node: root });
+    };
+    m.select(Some(21));
+    m.close_chat(20);
+    assert_eq!(
+        (m.selected, m.left),
+        (Some(4), Some(20)),
+        "chat 1's own end"
+    );
+    off(&mut m, 20, true);
+    m.undo();
+    assert_eq!(m.selected, Some(21));
+    off(&mut m, 20, false);
+    m.redo();
+    assert_eq!(m.selected, Some(4));
+    off(&mut m, 20, true);
+    // The first one closes: the next one on the canvas.
+    m.close_chat(1);
+    assert_eq!(m.selected, Some(31));
+    // One that is not selected closes: nothing moves.
+    off(&mut m, 20, false);
+    m.left = None;
+    m.close_chat(20);
+    assert_eq!((m.selected, m.left), (Some(31), None));
+}
+
 /// The chat with root 1 answered as closed (`chat.canvas {off_canvas: true}`).
 fn close_chat_1(m: &mut Model) {
     let mut root = node(1, None, Role::User);
@@ -1207,4 +1249,28 @@ fn a_canvas_step_whose_target_is_gone_says_so() {
     assert_eq!(m.status, "cannot undo \"close chat a\": it is gone");
     m.undo();
     assert_eq!(m.status, "nothing to undo");
+}
+
+/// The way up is looked for from each message backwards first; the order the nodes are in must not
+/// matter (a retried first message can stand before the one it asks again).
+#[test]
+fn a_messages_chat_is_found_in_any_order() {
+    let mut retry = node(9, None, Role::User);
+    retry.content.resend_of = Some(1);
+    let mut nodes = vec![
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        node(3, Some(2), Role::User),
+        retry,
+        node(10, Some(9), Role::Assistant),
+        node(20, Some(19), Role::User), // its parent is not loaded
+    ];
+    for _ in 0..2 {
+        for id in [1, 2, 3, 9, 10] {
+            assert_eq!(chat_root(&nodes, id), Some(1), "message {id}");
+        }
+        assert_eq!(chat_root(&nodes, 20), None);
+        assert_eq!(chat_root(&nodes, 99), None);
+        nodes.reverse();
+    }
 }

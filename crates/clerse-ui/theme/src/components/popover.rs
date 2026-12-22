@@ -8,7 +8,7 @@
 //!                         pub selected: bool, pub disabled: bool }
 //! pub fn popover_row(label: impl Into<SharedString>) -> PopoverRow;   // + .right(s) .selected(b) .disabled(b)
 //! pub fn popover(id: impl Into<ElementId>, anchor: impl IntoElement,
-//!                rows: Vec<PopoverRow>, cursor: usize) -> Popover;
+//!                rows: Vec<PopoverRow>, cursor: impl Into<Option<usize>>) -> Popover;
 //! impl Popover {
 //!     pub fn open(self, open: bool) -> Self;      // closed: renders only the anchor (default open)
 //!     pub fn below(self) -> Self;                 // default opens upward, left edges aligned
@@ -70,7 +70,7 @@ pub(super) fn close_fade(
     let state = window.use_keyed_state(ElementId::from((id.clone(), "closing")), cx, |_, _| {
         Closing::default()
     });
-    let now = Instant::now();
+    let now = crate::motion::now();
     let ms = state.update(cx, |s, _| {
         if open {
             s.was_open = true;
@@ -143,7 +143,7 @@ pub struct Popover {
     id: ElementId,
     anchor: AnyElement,
     rows: Vec<PopoverRow>,
-    cursor: usize,
+    cursor: Option<usize>,
     open: bool,
     below: bool,
     width: f32,
@@ -156,13 +156,13 @@ pub fn popover(
     id: impl Into<ElementId>,
     anchor: impl IntoElement,
     rows: Vec<PopoverRow>,
-    cursor: usize,
+    cursor: impl Into<Option<usize>>,
 ) -> Popover {
     Popover {
         id: id.into(),
         anchor: anchor.into_any_element(),
         rows,
-        cursor,
+        cursor: cursor.into(),
         open: true,
         below: false,
         width: 200.,
@@ -332,7 +332,7 @@ impl RenderOnce for Popover {
             let mut row = Self::list_row(i, r, gutter);
             // The cursor row is a grey step, not the accent: the selected window's tab already
             // holds the screen's one solid orange.
-            if i == cursor {
+            if Some(i) == cursor {
                 row = row.bg(color(CONTROL_FILL));
             }
             if !disabled {

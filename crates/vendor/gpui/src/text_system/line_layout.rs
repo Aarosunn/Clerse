@@ -151,7 +151,6 @@ impl LineLayout {
         max_lines: Option<usize>,
     ) -> SmallVec<[WrapBoundary; 1]> {
         let mut boundaries = SmallVec::new();
-        let mut first_non_whitespace_ix = None;
         let mut last_candidate_ix = None;
         let mut last_candidate_x = px(0.);
         let mut last_boundary = WrapBoundary {
@@ -181,28 +180,18 @@ impl LineLayout {
                 continue;
             }
 
-            // Here is very similar to `LineWrapper::wrap_line` to determine text wrapping,
-            // but there are some differences, so we have to duplicate the code here.
-            if LineWrapper::is_word_char(ch) {
-                if prev_ch == ' ' && ch != ' ' && first_non_whitespace_ix.is_some() {
-                    last_candidate_ix = Some(boundary);
-                    last_candidate_x = x;
-                }
-            } else {
-                if ch != ' ' && first_non_whitespace_ix.is_some() {
-                    last_candidate_ix = Some(boundary);
-                    last_candidate_x = x;
-                }
-            }
-
-            if ch != ' ' && first_non_whitespace_ix.is_none() {
-                first_non_whitespace_ix = Some(boundary);
+            if breaks_before(prev_ch, ch) {
+                last_candidate_ix = Some(boundary);
+                last_candidate_x = x;
             }
 
             let next_x = glyphs.peek().map_or(self.width, |(_, _, x)| *x);
             let width = next_x - last_boundary_x;
 
-            if width > wrap_width && boundary > last_boundary {
+            // The space after a word hangs over the edge: the word itself has room.
+            let hangs = ch == ' ' && prev_ch != ' ';
+
+            if width > wrap_width && boundary > last_boundary && !hangs {
                 // When used line_clamp, we should limit the number of lines.
                 if let Some(max_lines) = max_lines
                     && boundaries.len() >= max_lines - 1
@@ -223,6 +212,19 @@ impl LineLayout {
         }
 
         boundaries
+    }
+}
+
+/// A line may break before `ch`, which follows `prev` (`'\0'`: it is the first): as in a browser
+/// after a space, the indent of a line too, and after a slash in a path; before what no space
+/// separates (`你`); not before the ASCII signs inside a word (`f(x)`, `a>b`).
+pub fn breaks_before(prev: char, ch: char) -> bool {
+    match prev {
+        '\0' => false,
+        _ if ch == ' ' => false,
+        ' ' => true,
+        '/' if ch.is_alphabetic() => true,
+        _ => !ch.is_ascii() && !LineWrapper::is_word_char(ch),
     }
 }
 
@@ -754,7 +756,10 @@ mod tests {
         platform.add_fonts(vec![font.as_slice().into()]).unwrap();
         let font_id = platform.font_id(&crate::font("Geist")).unwrap();
         let text = SharedString::from("Token batch 792 updates, AVA fi ffi.");
-        let runs = [FontRun { len: text.len(), font_id }];
+        let runs = [FontRun {
+            len: text.len(),
+            font_id,
+        }];
         let cache = LineLayoutCache::new(platform.clone());
         let wrap = Some(px(90.));
 
@@ -794,5 +799,52 @@ mod tests {
         // At a size it does not have, it is scaled.
         cache.layout_line(&other, px(15.), &[], None);
         assert_eq!(cache.lines_shaped(), 3);
+    }
+
+    /// A line put together from words shaped before is the line a new text system shapes, also
+    /// after so much text that words were dropped in between.
+    #[test]
+    fn a_line_of_known_words_is_as_if_shaped_anew() {
+        let new_system = || {
+            let system = CosmicTextSystem::new();
+            let fonts = [
+                &include_bytes!("../../../../clerse-ui/theme/assets/fonts/Geist-Regular.ttf")[..],
+                &include_bytes!("../../../../clerse-ui/theme/assets/fonts/GeistMono-Regular.ttf")[..],
+            ];
+            system.add_fonts(fonts.map(|f| f.into()).to_vec()).unwrap();
+            let sans = system.font_id(&crate::font("Geist")).unwrap();
+            let mono = system.font_id(&crate::font("Geist Mono")).unwrap();
+            assert_ne!(sans, mono);
+            (system, sans, mono)
+        };
+        let (known, sans, mono) = new_system();
+        let size = px(13.);
+        // The same words in other places, in the other font, and beside other words.
+        let lines = [
+            ("To office, AV. caf\u{e9} \u{2014} office", 10),
+            ("office AV. To, \u{201c}office\u{201d} caf\u{e9}", 6),
+            ("AV. To office", 0),
+            ("AV. To office", 13),
+        ];
+        for round in 0..3 {
+            for (text, in_mono) in lines {
+                let runs: Vec<FontRun> = [(in_mono, mono), (text.len() - in_mono, sans)]
+                    .into_iter()
+                    .filter(|(len, _)| *len > 0)
+                    .map(|(len, font_id)| FontRun { len, font_id })
+                    .collect();
+                let line = known.layout_line(text, size, &runs);
+                let anew = new_system().0.layout_line(text, size, &runs);
+                assert_eq!(format!("{line:?}"), format!("{anew:?}"), "round {round}");
+            }
+            let other = format!("word{round} ").repeat(40_000 / 6);
+            let run = FontRun {
+                len: other.len(),
+                font_id: sans,
+            };
+            for _ in 0..2 {
+                known.layout_line(&other, size, &[run]);
+            }
+        }
     }
 }

@@ -453,6 +453,31 @@ impl Client {
     }
 }
 
+/// From now on every CLI that the script `cli` starts has a command running as `claude` runs its own: in
+/// a session of its own, so not in the CLI's process group.
+pub fn give_command(cli: &Path) {
+    let script = std::fs::read_to_string(cli).unwrap();
+    let run =
+        "#!/bin/sh\nsetsid sleep 600 >/dev/null 2>&1 </dev/null &\necho $! >> \"$0.commands\"\n";
+    std::fs::write(cli, script.replacen("#!/bin/sh\n", run, 1)).unwrap();
+}
+
+/// Waits until the one command of [`give_command`] has ended.
+pub async fn command_gone(cli: &Path, when: &str) {
+    let pids = std::fs::read_to_string(format!("{}.commands", cli.display())).unwrap();
+    let [pid] = pids.lines().collect::<Vec<_>>()[..] else {
+        panic!("{when}: not one: {pids}")
+    };
+    for _ in 0..500 {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        if stat.is_empty() || stat.contains(") Z ") {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("{when}: the command {pid} lives on");
+}
+
 pub async fn setting(c: &mut Client, key: &str, value: Value) {
     c.call(
         "settings.set",
@@ -463,4 +488,27 @@ pub async fn setting(c: &mut Client, key: &str, value: Value) {
 
 pub fn spawns(env: &Env) -> usize {
     env.log().matches("argv ").count()
+}
+
+/// Waits until this test has no child process that runs: every CLI of its daemon is gone.
+pub async fn no_children() {
+    let ours = |stat: &str| {
+        // After the name in brackets: the state and the parent.
+        let mut fields = stat.rsplit(") ").next().unwrap_or_default().split(' ');
+        fields.next() != Some("Z") && fields.next() == Some(&std::process::id().to_string())
+    };
+    let any = || {
+        (std::fs::read_dir("/proc").unwrap().flatten())
+            .filter_map(|p| std::fs::read_to_string(p.path().join("stat")).ok())
+            .any(|stat| ours(&stat))
+    };
+    let gone = async {
+        while any() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let limit = Duration::from_secs(30);
+    tokio::time::timeout(limit, gone)
+        .await
+        .expect("every CLI ends");
 }

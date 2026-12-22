@@ -62,6 +62,7 @@ pub struct SectionFrame {
     size: (f32, f32),
     gutters: Vec<GutterSpec>,
     dim: bool,
+    plain: bool,
     on_down: Option<SectionHandler>,
     field: Option<(NameField, f32)>,
 }
@@ -77,6 +78,7 @@ pub fn section_frame(
         size,
         gutters: vec![],
         dim: false,
+        plain: false,
         on_down: None,
         field: None,
     }
@@ -92,6 +94,13 @@ impl SectionFrame {
     /// clay's ink at medium weight and the box takes a little more fill.
     pub fn dim(mut self, on: bool) -> Self {
         self.dim = on;
+        self
+    }
+
+    /// A chat alone in it: a plain rounded box in fainter colours, the title standing free above it
+    /// (UX page `.psection` without `.spd`). It does not turn brick while something waits.
+    pub fn plain(mut self, on: bool) -> Self {
+        self.plain = on;
         self
     }
 
@@ -228,18 +237,45 @@ impl RenderOnce for SectionFrame {
             },
         )
         .absolute()
-        .size_full();
-        let dot = div()
+        .size_full()
+        .into_any_element();
+        let shape = if self.plain {
+            let (fill, line) = match self.dim {
+                true => (SECTION_ALONE_DIM_A, FRAME),
+                false => (SECTION_ALONE_A, SECTION_ALONE_LINE),
+            };
+            // One quad: a div paints its fill and each side of its border apart.
+            let paint = move |b, (), window: &mut Window, _: &mut App| {
+                let k = f32::from(window.rem_size()) / 16.;
+                window.paint_quad(gpui::quad(
+                    b,
+                    px(SECTION_RADIUS * k),
+                    color_a(fill),
+                    shapes::hairline(px(SECTION_LINE_WIDTH * k)),
+                    color(line),
+                    Default::default(),
+                ));
+            };
+            canvas(|_, _, _| {}, paint)
+                .absolute()
+                .size_full()
+                .into_any_element()
+        } else {
+            shape
+        };
+        let fill = color(self.state.dot());
+        let dot = if self.state == SectionState::Working {
+            motion::pulse_live(motion::BREATH, move |b, t, window, _| {
+                let fill = fill.opacity(1. - 0.65 * motion::breath(t));
+                motion::paint_dot(window, b, b.size.width, fill);
+            })
             .flex_none()
             .size(u(DOT))
-            .rounded_full()
-            .bg(color(self.state.dot()));
-        let dot = if self.state == SectionState::Working {
-            motion::pulse(dot, "section-live", motion::BREATH, |d, t| {
-                d.opacity(1. - 0.65 * motion::breath(t))
-            })
+            .into_any_element()
         } else {
-            dot.into_any_element()
+            (div().flex_none().size(u(DOT)).rounded_full())
+                .bg(fill)
+                .into_any_element()
         };
         let mut head = if self.dim {
             text_w(TYPE_SECTION, CLAY_INK, WEIGHT_MEDIUM)

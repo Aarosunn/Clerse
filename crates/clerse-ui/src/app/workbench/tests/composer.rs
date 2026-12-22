@@ -89,11 +89,19 @@ fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppCon
         wb.read_with(cx, |t, _| t.controls.open),
         Some((Menu::Attach, 1))
     );
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.controls.cursor),
+        None,
+        "no row lit"
+    );
     click(cx, point(px(355.), px(700.)));
     assert_eq!(
         wb.read_with(cx, |t, _| (t.controls.open, t.camera)),
         (None, before.1)
     );
+    // By key it opens on its first row.
+    cx.simulate_keystrokes("ctrl-u");
+    assert_eq!(wb.read_with(cx, |t, _| t.controls.cursor), Some(0));
 }
 
 /// `5fc18a02`: a branch's model picker hangs over the Views window beside it, whole and on top: the
@@ -203,12 +211,66 @@ fn the_context_panel_opens_where_a_pan_left_the_chat(cx: &mut TestAppContext) {
     assert!((after.1 - before.1).abs() < px(6.), "{before:?} {after:?}");
 }
 
+/// A row with more inside than there is room for: the panel grows down to its chat's foot and
+/// scrolls from there, so that the last line can be reached.
+#[gpui::test]
+fn the_context_panel_ends_at_its_chats_foot_and_scrolls(cx: &mut TestAppContext) {
+    let mut scene = fixtures::load("canvas-1").unwrap();
+    for w in &mut scene.windows {
+        if let Body::Thread {
+            composer: Composer::Full { context, .. },
+            ..
+        } = &mut w.body
+        {
+            let skills = context.rows.iter_mut().find(|r| r.name == "Skills");
+            let one = ("a-skill".to_string(), "1k".to_string());
+            skills.expect("the sample has skills").items = vec![one; 60];
+        }
+    }
+    let (_, cx) = open(scene, cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-g");
+    advance_chats(cx, 0.5);
+    let shut = cx.debug_bounds("ctx-panel").expect("the panel");
+    let free = cx.debug_bounds("ctx-dim").unwrap();
+    assert!(
+        shut.contains(&free.center()),
+        "it all fits: {shut:?} {free:?}"
+    );
+    click_on(cx, "ctx-row-2");
+    advance_chats(cx, 0.5);
+    let grown = cx.debug_bounds("ctx-panel").unwrap();
+    let foot = cx.debug_bounds("composer-box").unwrap().bottom();
+    assert_eq!(grown.top(), shut.top(), "its top stays");
+    assert!(
+        grown.bottom() > foot && grown.bottom() <= foot + px(16.5),
+        "{grown:?} {foot:?}"
+    );
+    assert!(cx.debug_bounds("ctx-dim").unwrap().top() > grown.bottom());
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: grown.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+        modifiers: Modifiers::default(),
+        touch_phase: TouchPhase::Moved,
+    });
+    cx.run_until_parked();
+    let free = cx.debug_bounds("ctx-dim").unwrap();
+    assert!(
+        free.bottom() <= grown.bottom(),
+        "reached: {free:?} {grown:?}"
+    );
+    assert!(
+        cx.debug_bounds("ctx-close").unwrap().top() > grown.top(),
+        "the head stays"
+    );
+}
+
 #[gpui::test]
 fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    cx.run_until_parked();
-    sent(&wb, cx);
+    camera_saved(&wb, cx);
     click_on(cx, "composer-model");
     click_on(cx, "picker-model-0");
     click_on(cx, "composer-attach");
@@ -900,10 +962,9 @@ fn the_send_button_runs_a_typed_slash_command_as_enter_does(cx: &mut TestAppCont
     ));
 }
 
-#[gpui::test]
-fn clear_on_an_empty_projects_new_chat_says_to_send_first(cx: &mut TestAppContext) {
+/// The live workbench on a project without a chat.
+fn open_empty(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
-    // An empty project's "New chat" placeholder has no daemon window: nothing to clear.
     let mut m = Model::new("/w");
     m.on_connected();
     let p = Project {
@@ -925,6 +986,13 @@ fn clear_on_an_empty_projects_new_chat_says_to_send_first(cx: &mut TestAppContex
         wb.read_with(vcx, |t, _| t.composer_win),
         Some(crate::derive::EMPTY_WIN)
     );
+    (wb, vcx)
+}
+
+#[gpui::test]
+fn clear_on_an_empty_projects_new_chat_says_to_send_first(cx: &mut TestAppContext) {
+    // An empty project's "New chat" placeholder has no daemon window: nothing to clear.
+    let (wb, vcx) = open_empty(cx);
     sent(&wb, vcx);
     // R-C6: it says why.
     let said = |vcx: &mut VisualTestContext| {
@@ -1336,4 +1404,54 @@ fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes
     cx.simulate_keystrokes("escape");
     assert_eq!((list(cx), text(cx)), (None, "see @crates/a.rs @d".into()));
     assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+}
+
+/// An empty project's window has the pill too (the page: "a window starts in auto"). The mode
+/// picked there is the first chat's: it is set before the prompt goes.
+#[gpui::test]
+fn the_mode_picked_in_an_empty_project_is_its_first_chats(cx: &mut TestAppContext) {
+    use clerse_protocol::PermissionMode as P;
+    let (wb, cx) = open_empty(cx);
+    let first = sent_all(&wb, cx);
+    let of_node_0 = |c: &Call| {
+        matches!(
+            c,
+            Call::ChatGetMode { .. } | Call::AgentList { .. } | Call::ShellList { .. }
+        )
+    };
+    assert!(!first.iter().any(of_node_0), "{first:?}");
+    let mode = |cx: &mut VisualTestContext| {
+        draw(cx);
+        wb.read_with(cx, |t, _| t.scene.windows[0].mode.map(|m| m.0))
+    };
+    assert_eq!(mode(cx), Some(P::Auto));
+    click_on(cx, "win-mode-frame-0");
+    assert_eq!(mode(cx), Some(P::Bypass));
+    assert_eq!(sent(&wb, cx), vec![], "no chat to set it on yet");
+    cx.update(|w, _| w.activate_window());
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("hi");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    let [create @ Call::BranchCreate { .. }] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    let mut made = node(5, None, Role::User);
+    made.status = clerse_protocol::NodeStatus::Draft;
+    let next = wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.on_response(create, Ok(json!(made)))
+    });
+    assert!(
+        matches!(
+            &next[..],
+            [
+                Call::ChatSetMode { node_id: 5, mode: P::Bypass },
+                Call::TurnSend { node_id: 5, prompt, .. },
+            ] if prompt == "hi"
+        ),
+        "{next:?}"
+    );
+    let first_mode = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.first_mode());
+    assert_eq!(first_mode, P::Auto, "only the first chat's");
 }

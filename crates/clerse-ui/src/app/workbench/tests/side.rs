@@ -129,7 +129,8 @@ fn the_chip_opens_the_list_and_a_row_a_tab(cx: &mut TestAppContext) {
     settle(&wb, cx);
     assert!(cx.debug_bounds("side-panel").is_some());
     assert_eq!(tabs(&wb, cx, CHAT), None, "nothing opens by itself");
-    std::thread::sleep(std::time::Duration::from_millis(320));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(320));
     draw(cx);
     click_on(cx, "side-row-0");
     settle(&wb, cx);
@@ -147,6 +148,24 @@ fn the_chip_opens_the_list_and_a_row_a_tab(cx: &mut TestAppContext) {
         "what is typed goes to the chat"
     );
     assert!(cx.debug_bounds("side-panel").is_some(), "the list stays");
+    // Every one with a tab is filled there (page `.ag-r.on`), the shown one or not.
+    let filled = |cx: &mut VisualTestContext, row: &'static str| {
+        let b = cx.debug_bounds(row).expect(row);
+        let k = cx.update(|w, _| w.scale_factor());
+        let n = |v: Pixels| (f32::from(v) * k * 100.).round() / 100.;
+        let (x, y, w, h) = (n(b.left()), n(b.top()), n(b.size.width), n(b.size.height));
+        let at = format!("{x} {y} {w}x{h} seen");
+        let fill = format!(
+            "{:?}",
+            gpui::Background::from(clerse_theme::tokens::color(
+                clerse_theme::tokens::SIDE_ROW_ON
+            ))
+        );
+        cx.scene()
+            .iter()
+            .any(|l| l.starts_with(&at) && l.contains(&fill))
+    };
+    assert!(filled(cx, "side-row-0") && filled(cx, "side-row-1"));
     click_on(cx, "agent-tab-10");
     settle(&wb, cx);
     assert_eq!(tabs(&wb, cx, CHAT), Some((vec![10, 11], 10)));
@@ -284,9 +303,10 @@ fn one_answer_clears_both_cards(cx: &mut TestAppContext) {
     assert_eq!(both.len(), 2);
     let mine = both[1];
     assert_eq!(mine.0, side_win(SideKind::Agents, 10));
-    std::thread::sleep(std::time::Duration::from_millis(
-        crate::state::MODAL_GRACE_MS + 50,
-    ));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(
+            crate::state::MODAL_GRACE_MS + 50,
+        ));
     let allow: &'static str = Box::leak(format!("decide-{}-{}-y", mine.0, mine.1).into_boxed_str());
     click_on(cx, allow);
     assert_eq!(
@@ -338,7 +358,8 @@ fn an_agents_window_is_moved_by_its_head(cx: &mut TestAppContext) {
     }
     cx.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::default());
     settle(&wb, cx);
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
     settle(&wb, cx);
     let (agents, branch) = (mid(win, cx), mid(3, cx));
     assert!(
@@ -412,7 +433,8 @@ fn the_row_keeps_its_scroll_when_another_tab_shows(cx: &mut TestAppContext) {
     for tab in [17, 14] {
         wb.update(cx, |t, cx| t.open_side(CHAT, tab, cx));
         settle(&wb, cx);
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
         settle(&wb, cx);
     }
     let tab = cx.debug_bounds("agent-tab-14").unwrap().left();
@@ -789,4 +811,63 @@ fn the_agents_fixture_opens_with_its_list_in_sight(cx: &mut TestAppContext) {
     let canvas = wb.read_with(cx, |t, _| t.last_canvas).unwrap();
     let left: f32 = row.left().into();
     assert!(left >= canvas.x, "{row:?} in {canvas:?}");
+}
+
+/// UX page `winDrag` on `.bw-head`: a tab holds the whole window, the shown one and a hidden one.
+/// The release of the drag shows no other tab.
+#[gpui::test]
+fn an_agents_window_is_moved_by_any_of_its_tabs(cx: &mut TestAppContext) {
+    let agents = vec![agent(10, 2, "Reader"), agent(11, 2, "Writer")];
+    let (wb, cx) = open_with(agents, cx);
+    wb.update(cx, |t, cx| t.open_all_sides(CHAT, cx));
+    settle(&wb, cx);
+    let shown = tabs(&wb, cx, CHAT).unwrap().1;
+    let win = side_win(SideKind::Agents, shown);
+    let x = |id: WinId, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            t.scene.windows.iter().find(|w| w.id == id).unwrap().rect.x
+        })
+    };
+    let (m, left) = (Modifiers::default(), MouseButton::Left);
+    for (tab, right) in [("agent-tab-10", true), ("agent-tab-11", false)] {
+        // Onto the far side of the branch, then of what is left of it.
+        let to = wb.read_with(cx, |t, _| {
+            let r = t.scene.windows.iter().find(|w| w.id == 3).unwrap().rect;
+            let (c, k) = (t.camera, if right { 0.85 } else { 0.15 });
+            point(
+                px(c.pan.x + (r.x + r.w * k) * c.zoom),
+                px(c.pan.y + (r.y + r.h / 2.) * c.zoom),
+            )
+        });
+        let from = cx.debug_bounds(tab).unwrap().center();
+        cx.simulate_mouse_down(from, left, m);
+        cx.simulate_mouse_move(from + point(px(3.), px(0.)), left, m);
+        assert!(!wb.read_with(cx, |t, _| t.in_hand()), "3 px are a click");
+        for k in 1..=6 {
+            cx.simulate_mouse_move(from + (to - from) * (k as f32 / 6.), left, m);
+            draw(cx);
+        }
+        assert!(wb.read_with(cx, |t, _| t.in_hand()), "{tab}");
+        cx.simulate_mouse_up(to, left, m);
+        settle(&wb, cx);
+        assert_eq!(x(win, cx) > x(3, cx), right, "{tab}");
+        assert_eq!(tabs(&wb, cx, CHAT).unwrap().1, shown);
+        wb.update(cx, |t, _| t.carrying = None);
+    }
+}
+
+/// UX page `syncBr`: the crumb's last word is the window with the colour.
+#[gpui::test]
+fn the_crumb_names_the_selected_agent(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
+    let last = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.scene.crumb.last().unwrap().text.clone())
+    };
+    assert_eq!(last(cx), "main");
+    wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+    settle(&wb, cx);
+    assert_eq!(last(cx), "Reader");
+    wb.update(cx, |t, cx| t.click_window(1, None, cx));
+    settle(&wb, cx);
+    assert_eq!(last(cx), "main");
 }

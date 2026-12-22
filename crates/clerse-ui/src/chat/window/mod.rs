@@ -132,7 +132,7 @@ pub enum WinEvent {
     Select(WinId),
     /// Mouse down on message `item`: the message cursor goes there (j / k).
     Message(WinId, usize),
-    /// The `–` control, or a click on a parked tab: park / unpark (p).
+    /// The `–` control, or the square it is on a folded chat: fold / unfold (p).
     Park(WinId),
     /// The maximise control of a branch or View, or a double click on the tab: focus stage (z).
     Focus(WinId),
@@ -152,6 +152,8 @@ pub enum WinEvent {
     Decide(WinId, usize, &'static str),
     /// Show all of the change on the request card at (window, item).
     AskMore(WinId, usize),
+    /// An answer on the card about the folder's own settings; None: not now.
+    Folder(WinId, Option<clerse_protocol::FolderChoice>),
     /// Answer `k` of the question message `item` shows: the chat's next message.
     Answer(WinId, usize, usize),
     /// The copy button under the user's message `item`.
@@ -312,12 +314,21 @@ pub struct ThreadWindow {
     pub expanded: Option<crate::canvas::scene::Rect>,
     /// Tiled in its chat's section (`WinView::tile`).
     pub tile: bool,
+    /// See `WinView::quiet`.
+    pub quiet: bool,
     /// The canvas is in the focus stage (`WinView::staged`).
     pub staged: bool,
     /// Its opacity on the way into or out of the focus stage (`draw`).
     stage: clerse_theme::motion::Tween,
-    /// How it last came onto the canvas or unfolded: (folded, entry, when).
-    entered: Option<(bool, clerse_theme::motion::Entry, f64)>,
+    /// How it last came onto the canvas or, a pinned file, unfolded: (folded, entry, when).
+    pub(crate) entered: Option<(bool, clerse_theme::motion::Entry, f64)>,
+    /// When a View card's body last came in again (`light`).
+    swapped: Option<f64>,
+    /// How strongly a chat's content shows on the way into its fold and back (`draw`).
+    unfold: clerse_theme::motion::Tween,
+    /// The window's height (design px) when it last stood open: its content keeps that while it
+    /// fades into the fold.
+    open_h: f32,
     /// Status line on the full composer's mode row (live mode): text, is-error.
     pub status: Option<(String, bool)>,
     /// UI-only composer state (model label, open popover); full composer only.
@@ -332,7 +343,7 @@ pub struct ThreadWindow {
     pill: bar::PillBar,
     pill_h: bar::PillBar,
     /// Whether the floating top-right plan pill dropdown is expanded (M41).
-    plan_open: bool,
+    pub(crate) plan_open: bool,
     anchors: Anchors,
     /// Streaming windows stick to the bottom until the user scrolls them.
     pub follow_tail: bool,
@@ -408,8 +419,10 @@ pub struct ThreadWindow {
     pub perm_reply: Option<Entity<TextInput>>,
     /// Per-item reply metadata (hidden / edited / showing original) parallel to `items` (M25, M26).
     pub reply_meta: Vec<ReplyMeta>,
-    /// Whether this root chat can show its close button (M7: only when 2+ root chats are open).
+    /// Whether this root chat can show its close button (M7: only when 2+ are open).
     pub can_close_chat: bool,
+    /// The tool line whose panel is open.
+    pub(crate) lit_line: Option<usize>,
     /// Where the pictures of its sent messages are made and kept.
     pub(crate) pictures: Option<Entity<crate::chat::pictures::SentPictures>>,
     /// The account it runs on has a Bypass mode for its pill to go to.
@@ -435,13 +448,6 @@ pub struct ThreadWindow {
     revealed: HashMap<RowId, crate::chat::reveal::Shown>,
     /// The reveal's and the mark's clock.
     born: std::time::Instant,
-    /// Tests move this window's clock on by hand (seconds), so a reveal does not depend on how
-    /// fast the run is.
-    #[cfg(test)]
-    pub(crate) clock_skew: f64,
-    /// ... or hold it still at this second, so real time does not move it at all.
-    #[cfg(test)]
-    pub(crate) clock_held: Option<f64>,
     /// The mark at the thread's end (`chat::work`), and the clock's reading this frame.
     work: crate::chat::work::Work,
     now: f64,
@@ -514,8 +520,8 @@ impl ThreadWindow {
             self.staged = v.staged;
             changed = true;
         }
-        if self.tile != v.tile {
-            self.tile = v.tile;
+        if (self.tile, self.quiet) != (v.tile, v.quiet) {
+            (self.tile, self.quiet) = (v.tile, v.quiet);
             changed = true;
         }
         if (self.selected, self.cursor) != (selected, cursor) {
@@ -635,9 +641,13 @@ impl ThreadWindow {
             pictures: None,
             expanded: None,
             tile: false,
+            quiet: false,
             staged: false,
             stage: clerse_theme::motion::Tween::at_rest(1.),
             entered: None,
+            swapped: None,
+            unfold: clerse_theme::motion::Tween::at_rest(1.),
+            open_h: 0.,
             status: None,
             composer_ui: None,
             turn_times: vec![],
@@ -679,6 +689,7 @@ impl ThreadWindow {
             perm_reply: None,
             reply_meta: vec![],
             can_close_chat: false,
+            lit_line: None,
             has_bypass: true,
             branch_from: None,
             pulled: None,
@@ -688,11 +699,7 @@ impl ThreadWindow {
             lit: None,
             reveals: Default::default(),
             revealed: HashMap::new(),
-            born: std::time::Instant::now(),
-            #[cfg(test)]
-            clock_skew: 0.,
-            #[cfg(test)]
-            clock_held: None,
+            born: clerse_theme::motion::now(),
             work: crate::chat::work::Work::Still,
             now: 0.,
         }
@@ -726,10 +733,7 @@ impl ThreadWindow {
 
     /// Seconds on this window's clock (the reveal's and the mark's).
     fn clock(&self) -> f64 {
-        let secs = self.born.elapsed().as_secs_f64();
-        #[cfg(test)]
-        let secs = self.clock_held.unwrap_or(secs) + self.clock_skew;
-        secs
+        clerse_theme::motion::since(self.born).as_secs_f64()
     }
 
     /// Step the reveal of this window's streamed replies to now; true while one is still coming
@@ -769,7 +773,7 @@ impl ThreadWindow {
         use crate::chat::work::Work;
         self.now = self.clock();
         let marked = self.look().is_some_and(|l| l.rows == Rows::Messages);
-        let busy = self.win.status.live() || matches!(self.win.status, TabStatus::Waiting);
+        let busy = turn_runs(&self.win);
         self.work = if marked && !clerse_theme::motion::disabled() {
             self.work.step(busy, self.now)
         } else {
@@ -827,9 +831,9 @@ impl ThreadWindow {
                     this.update(cx, |_, cx| cx.notify()).ok();
                 })
                 .detach();
-                std::time::Instant::now()
+                clerse_theme::motion::now()
             });
-            if at.elapsed() >= wait {
+            if clerse_theme::motion::since(at) >= wait {
                 self.suggest_ghost = None;
             } else {
                 view.suggest = Some(s.clone());
@@ -890,8 +894,18 @@ fn sent(old: &Body, new: &Body) -> bool {
     }
 }
 
+/// Its turn runs or waits for the user, so it can be stopped. What waits for the question about the
+/// folder's settings is not a turn yet.
+pub(crate) fn turn_runs(win: &Win) -> bool {
+    let asks = |b: &Body| matches!(b, Body::Thread { items, .. } if items.iter().any(|i| matches!(i, Item::Folder(_))));
+    win.status.live() || win.status == TabStatus::Waiting && !asks(&win.body)
+}
+
 fn is_card(i: &Item) -> bool {
-    matches!(i, Item::Permission(_) | Item::Question { .. })
+    matches!(
+        i,
+        Item::Permission(_) | Item::Question { .. } | Item::Folder(_)
+    )
 }
 
 /// What the cards ask that wait for the user in the thread (they sit at its end).
@@ -902,6 +916,7 @@ fn asked(b: &Body) -> Vec<(&str, &str, &[String])> {
     let texts = items.iter().filter_map(|i| match i {
         Item::Permission(p) => Some((&p.title[..], &p.command[..], &p.details[..])),
         Item::Question { question, .. } => Some((&question[..], "", &[][..])),
+        Item::Folder(f) => Some((&f.question[..], "", &[][..])),
         _ => None,
     });
     texts.collect()
@@ -1007,13 +1022,26 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         Item::Tool(_)
         | Item::ToolGroup(_)
         | Item::ToolsFolded(_)
+        | Item::Plan(_)
         | Item::PlanNote { .. }
         | Item::Stopped(_)
         | Item::Failed(_)
-        | Item::ShellEnded { .. } => 1,
-        Item::Plan(p) => p.len() + 2,
+        | Item::ShellEnded { .. }
+        | Item::ShellRights { .. } => 1,
         Item::Permission(_) => 4,
         Item::Question { options, .. } => options.len() + 2,
+        Item::Folder(f) => {
+            let rows = |t: &gpui::SharedString| {
+                t.lines()
+                    .map(|l| l.chars().count() / chars_per_line + 1)
+                    .sum()
+            };
+            f.parts
+                .iter()
+                .map(|p| 1 + p.text.as_ref().map_or(0, rows))
+                .sum::<usize>()
+                + 6
+        }
         Item::Output { line, .. } => line.chars().count() / chars_per_line + 1,
     }
 }

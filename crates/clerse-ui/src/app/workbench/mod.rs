@@ -54,13 +54,13 @@ pub(crate) fn glide_ms(ms: u64) -> f64 {
     }
 }
 
-/// The dot stream (the canvas's cursor effect) plays unless motion is off (`CLERSE_NO_MOTION=1`:
-/// shots stay still) or it is switched off with `CLERSE_CURSOR=off`. Read once.
+/// The dot stream (the canvas's cursor effect) plays unless motion is off or it is switched off
+/// with `CLERSE_CURSOR=off`. Only the variable is read once: the desktop's word on motion comes
+/// after the start, and can change.
 pub(crate) fn stream_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !motion::disabled() && !std::env::var("CLERSE_CURSOR").is_ok_and(|v| v == "off")
-    })
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    !motion::disabled()
+        && !*OFF.get_or_init(|| std::env::var("CLERSE_CURSOR").is_ok_and(|v| v == "off"))
 }
 
 /// Where the scene comes from.
@@ -569,7 +569,7 @@ impl Workbench {
             keep_camera: false,
             motion: Default::default(),
             stream: Stream::default(),
-            clock: std::time::Instant::now(),
+            clock: clerse_theme::motion::now(),
             #[cfg(test)]
             frozen_ms: None,
             splash: None,
@@ -640,8 +640,6 @@ impl Workbench {
 pub(crate) enum Toggle {
     Minimap,
     Focus,
-    /// The given window, else the selected one.
-    Park(Option<WinId>),
 }
 
 use crate::canvas::scene::Win;
@@ -847,7 +845,7 @@ impl Render for Workbench {
             .on_action(cx.listener(|t, _: &ZoomReset, w, cx| t.zoom_step(0., w, cx)))
             .on_action(cx.listener(|t, _: &ToggleMinimap, _, cx| t.toggle(Toggle::Minimap, cx)))
             .on_action(cx.listener(|t, _: &ToggleFocus, _, cx| t.toggle(Toggle::Focus, cx)))
-            .on_action(cx.listener(|t, _: &Park, _, cx| t.toggle(Toggle::Park(None), cx)))
+            .on_action(cx.listener(|t, _: &Park, w, cx| t.fold(None, w, cx)))
             .on_action(cx.listener(|t, _: &OpenModelPicker, w, cx| t.open_menu(Menu::Model, w, cx)))
             .on_action(cx.listener(|t, _: &OpenAttachMenu, w, cx| t.open_menu(Menu::Attach, w, cx)))
             .on_action(
@@ -963,45 +961,9 @@ impl Render for Workbench {
                 }),
             )
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, w, cx| {
-                t.stream_move(e.position, w, cx);
-                if t.may_carry() {
-                    if e.pressed_button == Some(MouseButton::Left) && t.on_canvas() {
-                        return t.carry_moved(e.position, cx);
-                    }
-                    // The release got lost.
-                    t.carry_home(cx);
-                }
-                t.radial_move(e.position, e.pressed_button.is_some(), cx);
-                if let Some(proj) = t.map_drag
-                    && e.dragging()
-                {
-                    return t.minimap_to(e.position, proj, w, cx);
-                }
-                if t.win_drag.is_some() && e.pressed_button == Some(MouseButton::Left) {
-                    return t.drag_window(e.position, cx);
-                }
-                if t.win_hold.is_some() {
-                    if !t.on_canvas() {
-                        t.cancel_hold();
-                        cx.notify();
-                    } else if e.pressed_button == Some(MouseButton::Left) {
-                        return t.hold_moved(e.position, w, cx);
-                    } else if t.end_hold() != HoldEnd::None {
-                        cx.notify();
-                    }
-                }
-                // Each drag follows its own button, so a release gpui never saw (outside the
-                // window) cannot turn a later drag with the other button into a pan.
-                let last = match e.pressed_button {
-                    Some(MouseButton::Left) => &mut t.drag,
-                    Some(MouseButton::Middle) => &mut t.mid_drag,
-                    _ => return,
-                };
-                if let Some(from) = *last {
-                    *last = Some(e.position);
-                    let d = e.position - from;
-                    t.grabbed = true;
-                    t.pan_by(d.x.into(), d.y.into(), cx);
+                // What is held moves wherever the pointer is: `release::anywhere`.
+                if !t.pointer_holds() {
+                    t.pointer_moved(e, w, cx);
                 }
             }))
             .child(content)
@@ -1012,7 +974,7 @@ impl Render for Workbench {
             .children(splash)
             .children(fade)
             .children(hold_cursor)
-            .child(release::outside(cx));
+            .child(release::anywhere(cx));
         if let Some(t) = started {
             let counts = super::stats::Counts::read(window);
             if let Some(l) = self.live_mut() {

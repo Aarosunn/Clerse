@@ -18,26 +18,27 @@ use clerse_protocol::{
 };
 use serde_json::Value;
 
-use clerse_theme::tokens::{FOLD_TAB, MIN_VIEW_W};
+use clerse_theme::tokens::{FOLD_STRIP, FOLD_TAB, MIN_VIEW_W, TAB_SELECTED, TILE_TAB};
 
-use crate::canvas::branches::Spawn;
 use crate::canvas::scene::*;
 use crate::canvas::section::{self, Drawn, Home, Open};
-use crate::canvas::{layout, placement, views_window};
+use crate::canvas::{layout, views_window};
 use crate::chat::pane;
 use crate::chat::side::side_win;
 use crate::markdown;
 use crate::state::{Left, Mode, Model, is_question, is_task_tool, leaves_question, questions};
 use crate::viewer;
 
-/// One canvas row: the chat's root, its root thread, and (branch thread, parent branch index) pairs.
-type ChatRow = (NodeId, Option<usize>, Vec<(usize, Option<usize>)>);
+/// One chat on the canvas: its root, its root thread (`None`: the empty workspace's "New chat"),
+/// and its open branches' threads.
+type ChatRow = (NodeId, Option<usize>, Vec<usize>);
 
 /// UI-only state that shapes the scene but is not in the daemon.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UiState {
-    /// Thread heads folded to their tab.
-    pub parked: BTreeSet<NodeId>,
+    /// Chats (root nodes) folded in place to their head and a strip. In memory only: after a
+    /// restart all are open, as on the page.
+    pub folded_chats: BTreeSet<NodeId>,
     /// Local files pinned as read-only viewer windows (`shift-p`): path and its lines as read.
     pub pinned_files: Vec<PinnedFile>,
     pub minimap: bool,
@@ -52,9 +53,8 @@ pub struct UiState {
     pub plan_hidden: BTreeSet<NodeId>,
     /// Edit requests whose card shows all of the change, by request id.
     pub asks_open: BTreeSet<String>,
-    /// Free windows dragged now (pinned files, a parked chat's branches): top-left in canvas px, by
-    /// window id. In memory only (a branch's spot is saved, a pinned file stays here); a zoom reset
-    /// clears it.
+    /// Pinned files the user dragged: top-left in canvas px, by window id. In memory only; a zoom
+    /// reset clears it.
     pub win_pos: HashMap<WinId, (f32, f32)>,
     /// The size of a View held by a resize handle, by window id.
     pub win_size: HashMap<WinId, (f32, f32)>,
@@ -195,7 +195,7 @@ impl UiState {
         self.homes.retain(|id, _| live.contains(id));
         self.laid.retain(|id, _| live.contains(id));
         self.context_tokens.retain(|id, _| live.contains(id));
-        self.parked.retain(|id| live.contains(id));
+        self.folded_chats.retain(|id| live.contains(id));
         self.plan_hidden.retain(|id| live.contains(id));
         self.dock_pick.retain(|id, _| live.contains(id));
         self.unsent.retain(|id, _| live.contains(id));
@@ -453,67 +453,49 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     }
     d.docks = docks.clone();
 
-    // Which windows go where: one row per chat with a section of its own (its root thread), what
-    // stands in that section under it: its branches, and those `/clear` cut loose from it.
+    // Which windows go where: one row per chat with a section of its own (its root thread), and
+    // what stands in that section with it: its branches, and those `/clear` cut loose from it.
     let section_of = |chat: NodeId| section_of(model, &index, chat);
-    let mut parked = vec![];
-    // Per chat: (root thread, branch threads with the branch index of their parent window).
     let mut chats: Vec<ChatRow> = vec![];
     for (ti, t) in threads.iter().enumerate() {
-        let chat = section_of(chat_of[&t.head]);
-        if t.head == chat {
-            chats.push((chat, None, vec![]));
-        }
         if owner_of.contains_key(&t.head) {
             continue;
         }
-        if ui.parked.contains(&t.head) {
-            parked.push(ti);
-            continue;
-        }
-        let Some(c) = chats.iter_mut().find(|c| c.0 == chat) else {
-            continue;
-        };
+        let chat = section_of(chat_of[&t.head]);
         if t.head == chat {
-            c.1 = Some(ti);
-            continue;
+            chats.push((chat, Some(ti), vec![]));
+        } else if let Some(c) = chats.iter_mut().find(|c| c.0 == chat) {
+            c.2.push(ti);
         }
-        // The parent window: a branch of this chat already placed, else the chat window.
-        let parent_win = t.from.and_then(|p| d.win_of_node.get(&p).copied());
-        let parent =
-            c.2.iter()
-                .position(|&(bt, _)| Some(threads[bt].head as WinId) == parent_win);
-        c.2.push((ti, parent));
     }
-    // Where a View's card stands (the chat of that section), and the window its message is in when
-    // that is a window of the same section. The section whose stored layout has the card says it: a
-    // card may stand in another chat's, is hidden while that chat is closed, and goes back to its
-    // owner's when it is deleted. Any other card stands with the window its message is in; one
-    // whose message was deleted stays in its chat's section, with no window of its own.
+    // Where a View's card stands: the chat of that section. The section whose stored layout has the
+    // card says it: a card may stand in another chat's, is hidden while that chat is closed, and
+    // goes back to its owner's when it is deleted. Any other card stands with the window its message
+    // is in; one whose message was deleted stays in its chat's section, with no window of its own.
     let stored = cards_stored(model.layout.as_ref());
     let node_at = |id: NodeId| index.get(&id).map(|&i| &model.nodes[i]);
-    let owner = |v: &clerse_protocol::View| -> Option<(NodeId, Option<WinId>)> {
+    let owner = |v: &clerse_protocol::View| -> Option<NodeId> {
         let node = v.node_id?;
         let own = chat_of.get(&node).copied();
         let kept = (stored.get(&v.id).copied()).filter(|c| index.contains_key(c));
         let abroad =
             kept.filter(|&c| own.is_none_or(|o| clerse_protocol::section_chat(node_at, o) != c));
-        let (chat, win) = match (abroad, own) {
-            (Some(c), _) => (section_of(c), None),
-            (None, Some(o)) => (section_of(o), Some(*d.win_of_node.get(&node)?)),
+        let chat = match (abroad, own) {
+            (Some(c), _) => section_of(c),
+            (None, Some(o)) => {
+                d.win_of_node.get(&node)?;
+                section_of(o)
+            }
             (None, None) if index.contains_key(&node) => return None,
-            (None, None) => (section_of(ui.view_owners.get(&v.id)?.chat), None),
+            (None, None) => section_of(ui.view_owners.get(&v.id)?.chat),
         };
-        chats.iter().any(|c| c.0 == chat).then_some((chat, win))
+        chats.iter().any(|c| c.0 == chat).then_some(chat)
     };
-    // Daemon Views with a window, each in the row of its chat; none while its window is parked.
+    // Daemon Views with a window, each in the row of its chat.
     let views: Vec<(&clerse_protocol::View, usize)> = (model.views.iter())
         .filter(|v| viewer::drawn(v))
         .filter_map(|v| {
-            let (chat, win) = owner(v)?;
-            if win.is_some_and(|w| ui.parked.contains(&(w as NodeId))) {
-                return None;
-            }
+            let chat = owner(v)?;
             Some((v, chats.iter().position(|c| c.0 == chat)?))
         })
         .collect();
@@ -521,7 +503,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     // Their minimised and hidden cards: a Views window lives on with them.
     let mut resting: HashMap<NodeId, Vec<clerse_protocol::ViewId>> = HashMap::new();
     for v in model.views.iter().filter(|v| viewer::resting(v)) {
-        if let Some((chat, _)) = owner(v) {
+        if let Some(chat) = owner(v) {
             resting.entry(chat).or_default().push(v.id);
         }
     }
@@ -530,7 +512,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     let selected_win = model
         .selected
         .and_then(|s| d.win_of_node.get(&s).copied())
-        .filter(|w| !ui.parked.contains(&(*w as NodeId)))
         .or(empty.then_some(EMPTY_WIN));
     d.scene.selected = selected_win;
     let ctx = Ctx {
@@ -549,44 +530,24 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     if empty {
         chats.push((NO_CHAT, None, vec![]));
     }
-    let parked_w: Vec<Win> = parked
-        .iter()
-        .map(|ti| {
-            let t = &threads[*ti];
-            let mut w = thread_win(&ctx, &mut d, Some(t.head), ZERO);
-            w.folded = true;
-            w.body = Body::Empty;
-            w.section = Some(layout::PARKED);
-            w
-        })
-        .collect();
-    // Parked windows show no items.
-    d.node_of_item
-        .retain(|(w, _), _| !ui.parked.contains(&(*w as NodeId)));
-    d.request_of_item
-        .retain(|(w, _), _| !ui.parked.contains(&(*w as NodeId)));
-    // Per chat: its window (none while parked) and its branch windows.
-    let mut chat_w: Vec<(Option<Win>, Vec<Win>)> = chats
+    // Per chat: its window and its branch windows.
+    let mut chat_w: Vec<(Win, Vec<Win>)> = chats
         .iter()
         .enumerate()
         .map(|(ci, (_, main, branches))| {
-            let mut win = |ti: usize| {
-                let t = &threads[ti];
-                let mut w = thread_win(&ctx, &mut d, Some(t.head), ZERO);
-                w.section = Some(layout::chat_section(ci));
+            let mut win = |ti: Option<usize>| {
+                let mut w = thread_win(&ctx, &mut d, ti.map(|ti| threads[ti].head), ZERO);
+                w.section = ti.map(|_| layout::chat_section(ci));
                 w
             };
-            let mut m = main.map(&mut win);
-            let b = branches.iter().map(|&(ti, _)| win(ti)).collect();
-            if empty {
-                m = Some(thread_win(&ctx, &mut d, None, ZERO));
-            }
-            (m, b)
+            let mut m = win(*main);
+            m.folded = ui.folded_chats.contains(&(m.id as NodeId));
+            (m, branches.iter().map(|&ti| win(Some(ti))).collect())
         })
         .collect();
 
     d.sides = sides::lists(&ctx, &d, chats.iter().map(|c| c.0));
-    for w in (chat_w.iter_mut()).flat_map(|(m, b)| m.iter_mut().chain(b)) {
+    for w in (chat_w.iter_mut()).flat_map(|(m, b)| std::iter::once(m).chain(b)) {
         w.side.chips = sides::chips(&ctx, &d.sides, w.id);
     }
     // The open agents and shells windows, each with the chat it is in.
@@ -599,7 +560,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         .filter(|t| owner_of.contains_key(&t.head))
         .map(|t| (t.head as WinId, folded_branch(&ctx, t)));
     let branch_name_of: HashMap<WinId, String> = (chat_w.iter().flat_map(|(_, b)| b))
-        .chain(&parked_w)
         .filter_map(|w| Some((w.id, w.branch.clone()?)))
         .chain(folded_names)
         .map(|(id, word)| {
@@ -610,7 +570,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     // The chat or branch a message is in, folded or not.
     let made_in = |d: &Derived, n: &NodeId| d.folded.get(n).or(d.win_of_node.get(n)).copied();
     let titles: HashMap<WinId, String> = (chat_w.iter())
-        .flat_map(|(main, branches)| main.iter().chain(branches))
+        .flat_map(|(main, branches)| std::iter::once(main).chain(branches))
         .map(|w| (w.id, w.title.clone()))
         .collect();
     let chat_name = |chat: NodeId| {
@@ -648,26 +608,13 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         w.rect = r;
         w
     };
-    if let Some(c) = layout::parked(parked.len()) {
-        d.scene.sections.push(c.section);
-        let wins = parked_w.into_iter().zip(c.rects);
-        d.scene.windows.extend(wins.map(|(w, r)| placed(w, r)));
-    }
-    // A diff is side by side only when its card is wide enough.
-    let free_w = |v: &clerse_protocol::View| {
-        if v.item.kind == clerse_protocol::ViewKind::Diff {
-            clerse_theme::tokens::DIFF_WIN_W
-        } else {
-            layout::VIEW_W
-        }
-    };
     // View rects by index into `views`; `None`: not drawn (under a card that fills its Views window).
     let mut view_rect: Vec<Option<(Rect, Option<SectionId>)>> = vec![None; views.len()];
     let mut top = layout::FLOW_Y;
     let mut widest = 0f32;
     let chat_of: HashMap<WinId, NodeId> = (chats.iter().zip(&chat_w))
         .flat_map(|((root, ..), (main, branches))| {
-            (main.iter().chain(branches)).map(|w| (w.id, *root))
+            (std::iter::once(main).chain(branches)).map(|w| (w.id, *root))
         })
         .chain((views.iter()).map(|(v, ci)| (viewer::view_win(v.id), chats[*ci].0)))
         .chain((open_sides.iter()).map(|(chat, (k, w))| (side_win(k.kind, w.shown), *chat)))
@@ -675,42 +622,11 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     for (ci, ((root, _, branches), (main, bw))) in chats.iter().zip(chat_w).enumerate() {
         let own: Vec<usize> = (0..views.len()).filter(|&i| views[i].1 == ci).collect();
         let flow = (layout::FLOW_X, top);
-        let Some(main) = main else {
-            // The chat is parked: its branches and Views stand free.
-            let (w, h) = ui.new_chat_size();
-            let chat = Rect {
-                x: flow.0 + section::PAD as f32,
-                y: flow.1 + section::HEAD as f32,
-                w,
-                h,
-            };
-            let spawns: Vec<Spawn> = (branches.iter())
-                .map(|&(_, parent)| Spawn {
-                    parent,
-                    size: (w, h),
-                })
-                .collect();
-            let widths: Vec<f32> = own.iter().map(|&i| free_w(views[i].0)).collect();
-            let tree = layout::free_tree(chat, &spawns, &widths);
-            for r in tree.branches.iter().chain(&tree.views) {
-                top = top.max(layout::next_top(layout::bottom(r)));
-                widest = widest.max(layout::right(r));
-            }
-            for (w, r) in bw.into_iter().zip(&tree.branches) {
-                let w = Win { section: None, ..w };
-                d.scene.windows.push(placed(w, *r));
-            }
-            for (i, r) in own.into_iter().zip(tree.views) {
-                view_rect[i] = Some((r, None));
-            }
-            continue;
-        };
         let id = layout::chat_section(ci);
         // A loose View (`View::place`) stands free; the others are cards in the Views window.
         let (free, tiled): (Vec<usize>, Vec<usize>) =
             (own.iter()).partition(|&&i| views[i].0.place.is_some());
-        let mut open_branches: Vec<NodeId> =
-            branches.iter().map(|&(ti, _)| threads[ti].head).collect();
+        let mut open_branches: Vec<NodeId> = branches.iter().map(|&ti| threads[ti].head).collect();
         open_branches.sort_unstable();
         let ids: Vec<clerse_protocol::ViewId> = tiled.iter().map(|&i| views[i].0.id).collect();
         let open = Open {
@@ -779,7 +695,21 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             d.title_key
                 .insert(views_window::window_id(*root, w.id), key);
         }
-        top = layout::next_top(top + solved.frame.h);
+        let mut chat = solved.chat;
+        let mut frame = solved.frame;
+        let alone = section::alone(&drawn.layout);
+        // Folded, it keeps its tile: only the window in it is its head and a strip. Alone, its
+        // section closes round that.
+        if main.folded {
+            let head = if alone { TAB_SELECTED } else { TILE_TAB };
+            chat.h = head + FOLD_STRIP;
+            if alone {
+                frame = section::around(chat);
+            }
+        }
+        let foot = section::footprint(&drawn.layout);
+        let below = foot.y + foot.h - drawn.layout.y as f32;
+        top = section::top_under(top + below) as f32;
         widest = widest.max(layout::right(&solved.frame));
         d.scene.sections.push(Section {
             id,
@@ -788,9 +718,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             detail: None,
             dot: Dot::None,
             label_inset: 0.,
-            rect: solved.frame,
+            rect: frame,
             tiled: Some(Tiled {
                 chat: *root,
+                alone: alone.then_some(chat),
                 state: section_state(&main, &bw),
                 gutters: solved.gutters.clone(),
                 views: views_wins,
@@ -821,7 +752,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         }
         d.scene.views_lit |=
             (side_wins.iter()).any(|w| w.side.head.as_ref().is_some_and(|h| h.lit));
-        d.scene.windows.push(placed(main, solved.chat));
+        d.scene.windows.push(placed(main, chat));
         d.scene.windows.extend(side_wins);
         for w in bw {
             let r = solved.tile(SectionTile::Branch(w.id as NodeId));
@@ -979,10 +910,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         });
     }
 
-    // The saved places of windows that stand free (canvas.get), then what the pointer holds.
-    if let Some(saved) = &model.layout {
-        placement::apply(saved, &mut d.scene.windows);
-    }
+    // What the pointer holds, or put somewhere.
     for w in &mut d.scene.windows {
         if let Some(&(x, y)) = ui.win_pos.get(&w.id) {
             (w.rect.x, w.rect.y) = (x, y);
@@ -1005,13 +933,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let Some(parent) = t.from else {
             continue;
         };
-        // A thread in a folded section has no window to leave from.
+        // A thread of a closed chat has no window to leave from.
         let Some(&from_win) = d.win_of_node.get(&parent) else {
             continue;
         };
-        if ui.parked.contains(&t.head) || ui.parked.contains(&(from_win as NodeId)) {
-            continue;
-        }
         let from_item = d
             .node_of_item
             .iter()
@@ -1071,10 +996,13 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let chat = (d.scene.windows.iter())
             .find(|c| w.kind == WinKind::Thread && c.kind == WinKind::Thread && c.id == root)
             .unwrap_or(w);
-        d.scene.crumb.push(crumb(&chat.title, false, true));
-        d.scene
-            .crumb
-            .push(crumb(w.branch.as_deref().unwrap_or_default(), true, false));
+        // An agent's or shell's window with the colour is what is selected: its name stands there.
+        let side = (d.scene.windows.iter())
+            .find(|w| w.side.head.as_ref().is_some_and(|h| h.lit))
+            .map(|w| w.title.as_str());
+        let last = side.or(w.branch.as_deref()).unwrap_or_default();
+        let named = [crumb(&chat.title, false, true), crumb(last, true, false)];
+        d.scene.crumb.extend(named);
     } else if let Some(s) = model.selected {
         // Folded sections hide their windows, but the selected chat's breadcrumb stays visible
         // (UX `canvas-tiles-folded`: `clerse / <chat title> / main`).
@@ -1215,6 +1143,7 @@ mod attachment;
 mod attempts;
 mod context;
 mod docked;
+mod folder;
 mod format;
 mod items;
 mod parse_cache;
@@ -1230,6 +1159,7 @@ pub use context::{LINKED_ROW, context_data};
 pub(crate) use docked::Stretch;
 pub(crate) use docked::branch_name;
 pub use docked::{Dock, can_dock, pull_out};
+pub(crate) use folder::folder_card;
 pub use format::*;
 pub(crate) use items::*;
 pub use items::{CUT_TIP, branch_point};

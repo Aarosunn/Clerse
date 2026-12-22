@@ -46,9 +46,16 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/key_dispatch.rs`: `reuse_subtree` leaves out nodes that hold nothing.
 - `src/text_system.rs`, `src/text_system/line_layout.rs`: each layer keeps the line layouts of its
   last render (`LineLayouts`), so other frames need not carry them along.
+- `src/text_system/line_layout.rs` (`breaks_before`): a line breaks where a browser breaks it: after
+  its indent too, not before each ASCII sign (`Context<Self>` | `) {`), and one space hangs over.
+  Public: the theme's `long_rows` counts by it the lines a text wraps to, without laying it out.
 - `src/text_system/line_layout.rs`, `src/platform.rs` (`scales_with_font_size`): a line that is
   missing only at this font size is the last frame's line, scaled. A zoom changes the size of all
   text each frame, and shaping it again was most of such a frame.
+- `Cargo.toml`, `src/platform/linux/text_system.rs`: cosmic-text's `shape-run-cache` is on, and
+  trimmed by the amount of text shaped (`TRIM_WORDS_AFTER`). Without it every word and space of a
+  line made its own shaping plan each time the line changed: a paragraph being written cost more
+  with each word it had.
 - `src/window.rs` (`with_glyph_zoom`), `src/layer.rs`: while a zoom moves, glyphs are drawn from
   pictures of one size, scaled, instead of new ones for every frame.
   `src/platform/blade/shaders.wgsl` (`tile_sample_range`): a scaled sprite samples only its own
@@ -76,15 +83,16 @@ by `dev/scripts/tools/perf-gate.sh`):
   the canvas's grid is one quad (macOS and Windows not compiled here).
 - `src/scene.rs`, `Path::moved`: a path cut into triangles once is painted at another place without lyon
   (the theme's `shapes::kept`).
-- `src/text_system/line_wrapper.rs`: `LineWrapper::is_word_char` is public, so that the theme's `long_rows` counts the
-  lines a text wraps to as gpui does, without laying it out.
 - `src/taffy.rs`, `src/window.rs`: `Window::layout_fraction`, how far an element stands between two device pixels.
   `long_rows` lays out only the rows that show, in a tree of their own, and needs it to round them as the whole
   column would be.
 - `src/draw_counters.rs` (new), `Window::draw_counters`: how many views were rendered or reused,
   elements laid out, lines shaped and primitives painted since the window opened.
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text) and
-  `next_frame`.
+  `next_frame` (a sixtieth of a second passes) and `frame_now` (none does).
+- `src/motion_clock.rs` (new), `motion_now`: the time animations run on (`src/elements/animation.rs` and all of
+  the app's own). `Instant::now()` in the app; in a `#[gpui::test]` the test dispatcher's time (`src/test.rs`
+  sets it), so motion and timers move together, by `advance_clock` only.
 
 These have no upstream counterpart to wait for (Zed's gpui, looked at 2026-12-21, still keys a
 cached view on its position). gpui is not a member of the workspace, so its own tests do not run

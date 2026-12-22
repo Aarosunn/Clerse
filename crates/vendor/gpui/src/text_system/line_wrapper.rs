@@ -165,7 +165,7 @@ impl LineWrapper {
 
     /// Any character in this list should be treated as a word character,
     /// meaning it can be part of a word that should not be wrapped.
-    pub fn is_word_char(c: char) -> bool {
+    pub(crate) fn is_word_char(c: char) -> bool {
         // ASCII alphanumeric characters, for English, numbers: `Hello123`, etc.
         c.is_ascii_alphanumeric() ||
         // Latin script in Unicode for French, German, Spanish, etc.

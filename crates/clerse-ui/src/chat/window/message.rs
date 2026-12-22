@@ -62,7 +62,7 @@ impl ThreadWindow {
     }
 
     /// Every row is in its place from the next draw on, as in a window just opened: a row that
-    /// arrives plays on the wall clock, so a test that presses one lands it first.
+    /// arrives rises first, so a test that presses one lands it first.
     #[cfg(test)]
     pub(crate) fn land_rows(&mut self) {
         self.settled = None;
@@ -244,6 +244,11 @@ impl ThreadWindow {
                         on(WinEvent::ReplyUnhide(id, i), w, cx)
                     })
                     .when_some(column, |d, c| d.w(u(c)))
+                    // Its time keeps the room it has under a reply that shows.
+                    .when(self.turn_times.iter().any(|t| t.item == i), |d| {
+                        let [_, below] = ui::hidden_reply_margins(after_bubble);
+                        d.mb(u(below + turn_time_room(big).0))
+                    })
                     .into_any_element();
                 }
                 if let Some(ed) = self.msg_editor(i, size) {
@@ -267,7 +272,8 @@ impl ThreadWindow {
             | Item::PlanNote { .. }
             | Item::Stopped(_)
             | Item::Failed(_)
-            | Item::ShellEnded { .. } => {
+            | Item::ShellEnded { .. }
+            | Item::ShellRights { .. } => {
                 let on = self.on_event.clone();
                 let handler: ToolHandler =
                     Rc::new(move |c, w, cx| on(WinEvent::Tool(id, i, c), w, cx));
@@ -277,6 +283,7 @@ impl ThreadWindow {
                     &format!("{id}-{i}"),
                     Some(handler),
                     true,
+                    self.lit_line == Some(i),
                 )
             }
             Item::Output { line, .. } => ui::output_row(&syntax_runs(
@@ -304,6 +311,23 @@ impl ThreadWindow {
                     })
                     .collect();
                 ui::question_card(question, "", false, rows).into_any_element()
+            }
+            Item::Folder(f) => {
+                use clerse_protocol::FolderChoice::{No, Yes};
+                let answers = [
+                    ("Yes, use them", "yes", Some(Yes)),
+                    ("No, leave them out", "no", Some(No)),
+                    ("Not now", "later", None),
+                ];
+                let buttons = answers.map(|(label, name, choice)| {
+                    ui::perm_button(label, choice == Some(Yes))
+                        .id(("folder", name.len()))
+                        .debug_selector(move || format!("folder-{name}-{id}"))
+                        .on_click(self.emit_click(WinEvent::Folder(id, choice)))
+                        .into_any_element()
+                });
+                let parts = f.parts.iter().map(|p| (p.label.clone(), p.text.clone()));
+                ui::folder_card(parts, f.question.clone(), buttons).into_any_element()
             }
             Item::Permission(p) if p.is_question() => {
                 // Claude asks (UX page `.tq`): the answers stacked, a click is the answer's key.
@@ -486,6 +510,13 @@ impl ThreadWindow {
                         Item::Tool(_) | Item::ToolGroup(_) | Item::ToolsFolded(_)
                     ),
                 |d| d.pt(u(TOOL_AFTER_REPLY_ROOM)),
+            )
+            // A request stands right under the tool line it stops.
+            .when(
+                matches!(it, Item::Permission(_))
+                    && i > 0
+                    && matches!(items[i - 1], Item::Tool(_) | Item::ToolGroup(_)),
+                |d| d.mt(u(PERM_UNDER_TOOL - item_gap(big))),
             )
             // A finished turn's time keeps its room under the reply.
             .when(self.turn_times.iter().any(|t| t.item == i), |d| {

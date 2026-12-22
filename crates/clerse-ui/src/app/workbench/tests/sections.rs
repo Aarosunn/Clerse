@@ -40,13 +40,19 @@ fn stored(calls: &[Call]) -> Vec<Vec<SectionLayout>> {
         .collect()
 }
 
+/// The first chat's section as its layout has it: the box round its tiles.
 fn frame(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> crate::canvas::scene::Rect {
-    wb.read_with(cx, |t, _| {
-        (t.scene.sections.iter())
-            .find(|s| s.tiled.is_some())
-            .expect("a chat section")
-            .rect
-    })
+    let s = laid(wb, cx, 0);
+    crate::canvas::scene::Rect {
+        x: s.x as f32,
+        y: s.y as f32,
+        w: s.w as f32,
+        h: s.h as f32,
+    }
+}
+
+fn laid(wb: &Entity<Workbench>, cx: &mut VisualTestContext, i: usize) -> SectionLayout {
+    wb.read_with(cx, |t, _| t.live_ref().unwrap().sections[i].layout.clone())
 }
 
 /// Press at `at`, move by `by` with the button held, release (screen px).
@@ -126,17 +132,62 @@ fn a_dragged_chat_is_moved_and_no_window_is_drawn_again(cx: &mut TestAppContext)
     let title = bounds(cx, "section-title").center();
     cx.simulate_mouse_move(title, None, m);
     cx.simulate_mouse_down(title, left, m);
-    cx.simulate_mouse_move(title + point(px(40.), px(30.)), left, m);
+    // To the left: a pointer that runs ahead of the chat, over its head, lights what it is on.
+    cx.simulate_mouse_move(title + point(px(-40.), px(30.)), left, m);
     let state = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         let drawn = cx.update(|w, _| w.draw_counters());
         (rect_of(wb, cx, 1), drawn.draws, drawn.views)
     };
     let (rect, draws, views) = state(&wb, cx);
-    cx.simulate_mouse_move(title + point(px(80.), px(60.)), left, m);
+    cx.simulate_mouse_move(title + point(px(-80.), px(60.)), left, m);
     let after = state(&wb, cx);
-    assert_eq!((after.0.x - rect.x, after.0.y - rect.y), (100., 75.));
+    assert_eq!((after.0.x - rect.x, after.0.y - rect.y), (-100., 75.));
     assert!(after.1 > draws, "the canvas is drawn");
     assert_eq!(after.2, views, "its windows are not");
+}
+
+/// What is held follows the pointer over the bars too: a chat by its title, and the canvas.
+#[gpui::test]
+fn a_drag_goes_on_over_every_bar(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    let m = Modifiers::default();
+    let over = ["crumb-thread", "bar-ZoomIn", "rail-Keys", "minimap-open"].map(|bar| {
+        let at = cx.debug_bounds(bar);
+        (bar, at.unwrap_or_else(|| panic!("{bar} is drawn")).center())
+    });
+    // 40 %: a screen px is 2.5 canvas px.
+    let near = |a: f32, b: f32| (a - b).abs() < 0.1;
+
+    let title = bounds(cx, "section-title").center();
+    cx.simulate_mouse_move(title, None, m);
+    cx.simulate_mouse_down(title, MouseButton::Left, m);
+    let from = title + point(px(40.), px(30.));
+    cx.simulate_mouse_move(from, MouseButton::Left, m);
+    let start = rect_of(&wb, cx, 1);
+    for (bar, at) in over {
+        cx.simulate_mouse_move(at, MouseButton::Left, m);
+        let (now, by) = (rect_of(&wb, cx, 1), at - from);
+        assert!(
+            near(now.x - start.x, f32::from(by.x) * 2.5)
+                && near(now.y - start.y, f32::from(by.y) * 2.5),
+            "over {bar}: {start:?} {now:?}, moved by {by:?}"
+        );
+    }
+    cx.simulate_mouse_move(from, MouseButton::Left, m);
+    cx.simulate_mouse_up(from, MouseButton::Left, m);
+
+    let empty = point(px(1200.), px(700.));
+    cx.simulate_mouse_move(empty, None, m);
+    cx.simulate_mouse_down(empty, MouseButton::Middle, m);
+    let start = wb.read_with(cx, |t, _| t.camera.pan);
+    for (bar, at) in over {
+        cx.simulate_mouse_move(at, MouseButton::Middle, m);
+        let (now, by) = (wb.read_with(cx, |t, _| t.camera.pan), at - empty);
+        assert!(
+            near(now.x - start.x, by.x.into()) && near(now.y - start.y, by.y.into()),
+            "over {bar}: {start:?} {now:?}, moved by {by:?}"
+        );
+    }
 }
 
 /// C30: the title drags the whole section, saved once, one undo step; `u` puts it back.
@@ -200,6 +251,7 @@ fn a_derived_chats_title_drags_its_section_and_saves_it(cx: &mut TestAppContext)
         (of(1), of(3))
     });
     assert!(second.y > first.y + first.h, "chat 2 stands below chat 1");
+    let was = laid(&wb, cx, 1);
     // The tab's text: 30 canvas px in from the section's corner, half a tab above it.
     let grab = screen(&wb, cx, (second.x + 30., second.y - 16.));
     drag(cx, grab, point(px(40.), px(30.)));
@@ -210,7 +262,7 @@ fn a_derived_chats_title_drags_its_section_and_saves_it(cx: &mut TestAppContext)
         .expect("chat 2 saved");
     assert_eq!(
         (moved.x, moved.y),
-        (f64::from(second.x) + 100., f64::from(second.y) + 75.),
+        (was.x + 100., was.y + 75.),
         "40 x 30 screen px at 40%"
     );
 }
@@ -522,7 +574,7 @@ fn a_dropped_tile_is_drawn_in_full_from_its_first_frame_at_rest(cx: &mut TestApp
     let chat = rect_of(&wb, cx, 1);
     let m = Modifiers::default();
     let on_chat = screen(&wb, cx, (chat.x + 30., chat.y + chat.h / 2.));
-    // The windows have come: one that still fades in on the wall clock has other colours.
+    // The windows have come: one that still fades in has other colours.
     wb.update(cx, |t, cx| {
         for w in t.windows.values() {
             w.update(cx, |w, _| w.stand());
@@ -804,12 +856,12 @@ fn the_views_tab_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppCon
     });
 }
 
-/// C15, C8: a new chat's section is stored 120 under the others, and the camera shows it without
+/// C15, C8: a new chat stands 120 under the others, its section is stored, and the camera shows it without
 /// changing a zoom of 0.7 or more.
 #[gpui::test]
 fn a_new_chat_is_placed_under_the_others_once_and_shown_at_the_held_zoom(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
-    let first = frame(&wb, cx);
+    let (first, chat) = (frame(&wb, cx), rect_of(&wb, cx, 1));
     wb.update(cx, |t, _| {
         t.glide = None;
         t.camera.zoom = 0.8;
@@ -831,7 +883,8 @@ fn a_new_chat_is_placed_under_the_others_once_and_shown_at_the_held_zoom(cx: &mu
     let new = new.expect("the new chat's place is stored");
     assert_eq!(
         (new.x as f32, new.y as f32),
-        (first.x, first.y + first.h + 120.)
+        (first.x, chat.y + chat.h + 120. - section::HEAD as f32),
+        "from chat to chat"
     );
     assert_eq!(wb.read_with(cx, |t, _| t.target_camera().zoom), 0.8);
 }
@@ -842,7 +895,7 @@ fn a_new_chat_is_placed_under_the_others_once_and_shown_at_the_held_zoom(cx: &mu
 #[gpui::test]
 fn the_only_chat_closed_and_reopened_stores_no_place_and_is_shown(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
-    let chat = frame(&wb, cx);
+    let chat = rect_of(&wb, cx, 1);
     let set_canvas = |cx: &mut VisualTestContext, off: bool| {
         wb.update(cx, |t, _| {
             let l = t.live_mut().unwrap();
@@ -879,7 +932,10 @@ fn the_only_chat_closed_and_reopened_stores_no_place_and_is_shown(cx: &mut TestA
         let vp = t.last_canvas.unwrap();
         (
             t.target_camera(),
-            camera::cam_fit(camera::chat_fit_box(chat), vp),
+            camera::cam_fit(
+                camera::chat_fit_box(crate::canvas::section::fitted_alone(chat)),
+                vp,
+            ),
         )
     });
     let ((x, y), zoom) = want;
@@ -889,6 +945,113 @@ fn the_only_chat_closed_and_reopened_stores_no_place_and_is_shown(cx: &mut TestA
             && (got.zoom - zoom).abs() < 1e-4,
         "the reopened chat's section is fitted: {got:?} vs {want:?}"
     );
+}
+
+/// UX page `closeChat`, `reopenChat`: the camera goes to the chat the selection went to, and to
+/// the one `u` brings back; closing a chat that is not selected leaves it where it is.
+#[gpui::test]
+fn the_camera_goes_to_the_chat_a_close_or_its_undo_selects(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    let tell = |cx: &mut VisualTestContext, off: bool| {
+        let mut root = node(3, None, Role::User);
+        root.content.off_canvas = off;
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.apply(Event::NodeUpdated { node: root });
+            l.dirty = true;
+        });
+        draw(cx);
+    };
+    // Somewhere else, under the zoom a close keeps.
+    let away = |cx: &mut VisualTestContext| {
+        wb.update(cx, |t, _| {
+            t.glide = None;
+            t.camera.zoom = 0.5;
+            t.camera.pan = point(-3000., -3000.);
+        })
+    };
+    tell(cx, false);
+    wb.update_in(cx, |t, w, cx| {
+        t.live_mut().unwrap().model.select(Some(3));
+        t.close_window(3, w, cx);
+    });
+    away(cx);
+    tell(cx, true);
+    fits_section(&wb, cx, 1);
+    away(cx);
+    cx.simulate_keystrokes("u");
+    tell(cx, false);
+    wb.read_with(cx, |t, _| assert_eq!(t.scene.selected, Some(3)));
+    fits_section(&wb, cx, 3);
+
+    wb.update_in(cx, |t, w, cx| {
+        t.live_mut().unwrap().model.select(Some(2));
+        t.close_window(3, w, cx);
+    });
+    draw(cx);
+    away(cx);
+    tell(cx, true);
+    let zoom = wb.read_with(cx, |t, _| t.target_camera().zoom);
+    assert_eq!(zoom, 0.5, "chat 3 was not the selected one");
+}
+
+/// UX page `CHS.select(C); fitCur()`: a chat picked in the crumb's list is shown whole; a zoom of
+/// 70 % and more stays.
+#[gpui::test]
+fn a_chat_picked_in_the_list_is_shown_whole(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for n in [node(3, None, Role::User), node(4, Some(3), Role::Assistant)] {
+            l.model.apply(Event::NodeCreated { node: n });
+        }
+        l.model.select(Some(2));
+        l.dirty = true;
+    });
+    draw(cx);
+    let mut pick = |zoom: f32, key: &str| {
+        wb.update(cx, |t, _| {
+            t.glide = None;
+            t.camera.zoom = zoom;
+            t.camera.pan = point(0., 0.);
+        });
+        click_on(cx, "crumb-thread");
+        cx.simulate_keystrokes(key);
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        wb.read_with(cx, |t, _| (t.scene.selected, t.target_camera().zoom))
+    };
+    let (selected, zoom) = pick(0.9, "down");
+    assert_eq!((selected, zoom), (Some(3), 0.9));
+    assert_eq!(pick(0.26, "up").0, Some(1));
+    fits_section(&wb, cx, 1);
+}
+
+/// UX page `closeChat`: the text box of the closed chat had the keyboard; the chat that is
+/// selected then does not get it. Closing another chat leaves the box alone.
+#[gpui::test]
+fn typing_ends_with_the_chat_it_was_in(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for n in [node(3, None, Role::User), node(5, None, Role::User)] {
+            l.model.apply(Event::NodeCreated { node: n });
+        }
+        l.model.select(Some(3));
+        l.dirty = true;
+    });
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    let types = |cx: &mut VisualTestContext| {
+        cx.update(|w, cx| wb.read(cx).input.read(cx).focus.is_focused(w))
+    };
+    assert!(types(cx));
+    wb.update_in(cx, |t, w, cx| t.close_window(5, w, cx));
+    draw(cx);
+    assert!(types(cx), "it types in chat 3");
+    wb.update_in(cx, |t, w, cx| t.close_window(3, w, cx));
+    draw(cx);
+    assert!(!types(cx));
 }
 
 /// A live, empty workspace with its saved canvas loaded: only the "New chat" window.
@@ -945,4 +1108,18 @@ fn the_new_chat_window_moves_resizes_and_hands_its_box_to_the_first_chat(cx: &mu
     assert_eq!(frame(&wb, cx), wide, "the chat stands where New chat did");
     let saved = stored(&sent(&wb, cx));
     assert_eq!(saved.last().map(|s| s[0].root), Some(1));
+}
+
+/// UX page: `.cwin-head` keeps 12 between the tab and the controls, those 8 before their pill.
+#[gpui::test]
+fn the_tab_of_a_tile_ends_before_the_mode_pill(cx: &mut TestAppContext) {
+    let (wb, cx) = super::views_windows::open_with_branch_card(cx);
+    draw(cx);
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let (tab, pill) = (
+        bounds(cx, "win-tab-frame-1"),
+        bounds(cx, "win-mode-frame-1"),
+    );
+    let gap = f32::from(pill.left() - tab.right()) / zoom;
+    assert!((gap - 20.).abs() < 1.5, "{gap}");
 }

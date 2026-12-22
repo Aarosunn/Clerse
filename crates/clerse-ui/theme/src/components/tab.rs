@@ -38,6 +38,7 @@ pub struct FolderTab {
     viewer: bool,
     picked: bool,
     tile: bool,
+    window: bool,
     clay: bool,
     card: bool,
     own: bool,
@@ -57,6 +58,7 @@ pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
         viewer: false,
         picked: false,
         tile: false,
+        window: false,
         clay: false,
         card: false,
         own: false,
@@ -98,6 +100,11 @@ impl FolderTab {
         self.tile = on;
         self
     }
+    /// The high tab of a chat or branch that is no tile (`shapes::window_tab_outline`).
+    pub fn window(mut self, on: bool) -> Self {
+        self.window = on;
+        self
+    }
     /// The tab of a window of a chat that is not the selected one: clay, no outline.
     pub fn clay(mut self, on: bool) -> Self {
         self.clay = on;
@@ -135,9 +142,10 @@ impl ParentElement for FolderTab {
 }
 
 impl RenderOnce for FolderTab {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let (picked, clay, card, own) = (self.picked, self.clay, self.card, self.own);
         let tile = self.tile || card;
+        let high = self.window;
         let (selected, plain, two_sided, waiting, viewer, h) = (
             self.selected,
             self.plain,
@@ -147,72 +155,73 @@ impl RenderOnce for FolderTab {
             self.height,
         );
         let slant = TabGeom::for_height(px(h)).slant_width(px(h));
-        let tab_shape = move |wait: gpui::Hsla| {
-            canvas(
-                |_, _, _| {},
-                move |bounds: Bounds<Pixels>, _, window, _| {
-                    let k = k(window);
-                    let mut style = tab_style(selected, k);
-                    if plain {
-                        style = TabStyle {
-                            fill: color(PILL),
-                            outline: None,
-                            outline_width: px(1.),
-                        };
-                    }
-                    if card {
-                        let (w, h) = (bounds.size.width / px(k), bounds.size.height / px(k));
-                        let o = shapes::card_tab_outline(w, h);
-                        let fill = color(if own {
-                            VIEW_CARD_OWN_TAB
-                        } else {
-                            VIEW_CARD_TAB
-                        });
-                        shapes::paint_curves(window, bounds, &o, k, fill, None);
-                        return;
-                    }
-                    let mut g = TabGeom::for_height(bounds.size.height);
-                    // Cover the body's border under the tab: it zooms (WINDOW_BORDER design px);
-                    // at least 1 px for the 1 px strips of a stack.
-                    g.cover = px((WINDOW_BORDER * k).max(1.));
-                    g.two_sided = two_sided;
-                    if viewer {
-                        style.fill = color(if picked { VIEW_TAB_PICKED } else { VIEW_TAB });
-                        style.outline = None;
-                    }
-                    if clay {
-                        style.fill = color(FRAME);
-                        style.outline = None;
-                    }
-                    if waiting {
-                        style.outline = Some(wait);
-                    }
-                    if tile {
-                        let (w, h) = (bounds.size.width / px(k), bounds.size.height / px(k));
-                        let o = shapes::tile_tab_outline(w, h, WINDOW_BORDER);
-                        let line = style.outline.map(|c| (1., c));
-                        shapes::paint_curves(window, bounds, &o, k, style.fill, line);
-                        return;
-                    }
-                    shapes::paint_tab(window, bounds, &g, &style);
-                    if !plain {
-                        shapes::paint_tab_shade(window, bounds, &g, k);
-                    }
-                },
-            )
+        let paint = move |bounds: Bounds<Pixels>, wait: gpui::Hsla, window: &mut Window| {
+            let k = k(window);
+            let mut style = tab_style(selected, k);
+            if plain {
+                style = TabStyle {
+                    fill: color(PILL),
+                    shade: None,
+                    outline: None,
+                    outline_width: px(1.),
+                };
+            }
+            if card {
+                let (w, h) = (bounds.size.width / px(k), bounds.size.height / px(k));
+                let o = shapes::card_tab_outline(w, h);
+                let fill = color(if own {
+                    VIEW_CARD_OWN_TAB
+                } else {
+                    VIEW_CARD_TAB
+                });
+                shapes::paint_curves(window, bounds, &o, k, fill, None);
+                return;
+            }
+            let mut g = TabGeom::for_height(bounds.size.height);
+            // Cover the body's border under the tab: it zooms (WINDOW_BORDER design px);
+            // at least 1 px for the 1 px strips of a stack.
+            g.cover = px((WINDOW_BORDER * k).max(1.));
+            g.two_sided = two_sided;
+            if viewer {
+                style.fill = color(if picked { VIEW_TAB_PICKED } else { VIEW_TAB });
+                style.outline = None;
+            }
+            if clay {
+                style.fill = color(FRAME);
+                style.outline = None;
+            }
+            if waiting {
+                style.outline = Some(wait);
+            }
+            if tile {
+                let (w, h) = (bounds.size.width / px(k), bounds.size.height / px(k));
+                let o = shapes::tile_tab_outline(w, h, WINDOW_BORDER);
+                let line = style.outline.map(|c| (1., c));
+                shapes::paint_curves(window, bounds, &o, k, style.fill, line);
+                return;
+            }
+            style.shade = (!plain).then_some(k);
+            if high {
+                let (w, h) = (bounds.size.width / px(k), bounds.size.height / px(k));
+                let o = shapes::window_tab_outline(w, h, WINDOW_BORDER);
+                let fill = style.background(bounds.size.height, px(WINDOW_BORDER * k));
+                let line = style.outline.map(|c| (1., c));
+                shapes::paint_curves(window, bounds, &o, k, fill, line);
+                return;
+            }
+            shapes::paint_tab(window, bounds, &g, &style);
         };
         let shape = if waiting {
-            motion::pulse(div(), "wait-tab", motion::WAIT_PULSE, move |_, t| {
-                div()
-                    .absolute()
-                    .size_full()
-                    .child(tab_shape(wait_border(t)).size_full())
-            })
+            let rem = window.rem_size();
+            let pulsing = motion::pulse_live(motion::WAIT_PULSE, move |b, t, window, _| {
+                window.with_rem_size(Some(rem), |window| paint(b, wait_border(t), window))
+            });
+            pulsing.absolute().size_full().into_any_element()
         } else {
-            tab_shape(color(WAITING))
-                .absolute()
-                .size_full()
-                .into_any_element()
+            let still =
+                move |b, (), window: &mut Window, _: &mut App| paint(b, color(WAITING), window);
+            let still = canvas(|_, _, _| {}, still);
+            still.absolute().size_full().into_any_element()
         };
         // The shape covers the whole box; padding lives on an inner box so it never shifts the shape.
         div()
@@ -251,11 +260,64 @@ fn wait_border(t: f32) -> gpui::Hsla {
     color(ch(16) | ch(8) | ch(0))
 }
 
-/// A waiting window's frame: its border pulses (see [`wait_border`]).
-pub(super) fn waiting_frame(frame: Div, id: &'static str) -> AnyElement {
-    motion::pulse(frame, id, motion::WAIT_PULSE, |f, t| {
-        f.border_color(wait_border(t))
-    })
+/// A waiting window's frame: its border pulses (see [`wait_border`]). Only the border is painted
+/// for it, over the frame: a chat can wait for hours. Give the frame its border and corners first.
+pub(super) fn waiting_frame(mut frame: Div) -> AnyElement {
+    let style = frame.style();
+    let (widths, radii) = (&style.border_widths, &style.corner_radii);
+    let zero = || gpui::AbsoluteLength::Pixels(px(0.));
+    let border = WaitingBorder {
+        widths: [widths.top, widths.right, widths.bottom, widths.left]
+            .map(|w| w.unwrap_or_else(zero)),
+        radii: [
+            radii.top_left,
+            radii.top_right,
+            radii.bottom_right,
+            radii.bottom_left,
+        ]
+        .map(|r| r.unwrap_or_else(zero)),
+    };
+    (frame.border_color(gpui::transparent_black()))
+        .child(border)
+        .into_any_element()
+}
+
+/// Top, right, bottom, left; and from the top left corner clockwise.
+#[derive(IntoElement)]
+struct WaitingBorder {
+    widths: [gpui::AbsoluteLength; 4],
+    radii: [gpui::AbsoluteLength; 4],
+}
+
+impl RenderOnce for WaitingBorder {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let rem = window.rem_size();
+        let [top, right, bottom, left] = self.widths.map(|w| w.to_pixels(rem));
+        let [top_left, top_right, bottom_right, bottom_left] = self.radii.map(|r| r.to_pixels(rem));
+        let widths = gpui::Edges {
+            top,
+            right,
+            bottom,
+            left,
+        };
+        let radii = gpui::Corners {
+            top_left,
+            top_right,
+            bottom_right,
+            bottom_left,
+        };
+        motion::pulse_live(motion::WAIT_PULSE, move |b, t, window, _| {
+            let clear = gpui::transparent_black();
+            let line = gpui::quad(b, radii, clear, widths, wait_border(t), Default::default());
+            window.paint_quad(line.corner_radii(radii.clamp_radii_for_quad_size(b.size)));
+        })
+        // An absolute element stands inside its parent's border.
+        .absolute()
+        .top(-top)
+        .right(-right)
+        .bottom(-bottom)
+        .left(-left)
+    }
 }
 
 /// What sits before a tab title.
@@ -327,32 +389,36 @@ pub(super) fn status_pill(pill: Pill, word: &str, size: PillSize) -> Div {
         .flex()
         .items_center()
         .justify_center();
-    let dot = move |scale: f32| div().flex_none().size(u(d * scale)).bg(color(mark));
+    let dot = div().flex_none().size(u(d)).bg(color(mark));
     let mark: AnyElement = match pill {
         // Halfway through a breath the dot is at 35% opacity and 70% size.
-        Pill::Live => motion::pulse(slot, "pill-breath", motion::BREATH, move |slot, t| {
-            let b = motion::breath(t);
-            slot.child(dot(1. - 0.3 * b).rounded_full().opacity(1. - 0.65 * b))
-        }),
+        Pill::Live => (slot.child(
+            motion::pulse_live(motion::BREATH, move |bounds, t, window, _| {
+                let b = motion::breath(t);
+                let fill = color(mark).opacity(1. - 0.65 * b);
+                motion::paint_dot(window, bounds, bounds.size.width * (1. - 0.3 * b), fill);
+            })
+            .size_full(),
+        ))
+        .into_any_element(),
         // On the cursor row's accent the dot does not ping (preview `.cm-tr.cur .cm-pill.ask>i`).
-        Pill::Waiting if on_cursor => slot.child(dot(1.).rounded_full()).into_any_element(),
+        Pill::Waiting if on_cursor => slot.child(dot.rounded_full()).into_any_element(),
         // A ring grows 5 px out of the dot and fades, done by 70% of the period.
-        Pill::Waiting => motion::pulse(slot, "pill-ping", motion::PING, move |slot, t| {
-            let p = (t / 0.7).min(1.);
-            slot.child(
-                div()
-                    .absolute()
-                    .top(u(-5. * p))
-                    .left(u(-5. * p))
-                    .size(u(d + 10. * p))
-                    .rounded_full()
-                    .bg(color_a(PILL_WAITING_RING_A))
-                    .opacity(1. - p),
-            )
-            .child(dot(1.).rounded_full())
-        }),
-        Pill::Failed => slot.child(dot(1.).rounded_full()).into_any_element(),
-        Pill::Stopped => slot.child(dot(1.).rounded(u(1.5))).into_any_element(),
+        Pill::Waiting => (slot.child(
+            motion::pulse_live(motion::PING, move |bounds, t, window, _| {
+                let p = (t / 0.7).min(1.);
+                let k = bounds.size.width / (d + 10.);
+                let ring = color_a(PILL_WAITING_RING_A);
+                let faded = ring.opacity(1. - p);
+                motion::paint_dot(window, bounds, k * (d + 10. * p), faded);
+                motion::paint_dot(window, bounds, k * d, color(mark));
+            })
+            .absolute()
+            .inset(u(-5.)),
+        ))
+        .into_any_element(),
+        Pill::Failed => slot.child(dot.rounded_full()).into_any_element(),
+        Pill::Stopped => slot.child(dot.rounded(u(1.5))).into_any_element(),
     };
     div()
         .flex_none()
@@ -400,15 +466,22 @@ pub(super) fn tab_label(
     tab_label_at(selected, tsize, lead, title, meta, pill)
 }
 
-/// A running turn's time so far, after the status on a tab: quiet mono, no pill.
+/// A running turn's time so far, after the status on a tab: mono, on the high tab in a chip of its
+/// own (UX page `.play .ctab span`).
 pub(super) fn tab_time(selected: bool, time: &str) -> Div {
     let (size, c) = if selected {
-        (TYPE_TAB_PILL, TAB_META_ON_ACCENT)
+        (TYPE_TAB_PILL, TAB_TIME_ON_ACCENT)
     } else {
         (TYPE_TAB_PILL_SMALL, TEXT_HINT)
     };
     mono(size, c)
         .flex_none()
+        .when(selected, |d| {
+            d.px(u(8.))
+                .py(u(3.))
+                .rounded(u(6.))
+                .bg(color_a(PILL_DARK_A))
+        })
         .child(SharedString::from(time.to_string()))
 }
 

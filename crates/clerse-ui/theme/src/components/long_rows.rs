@@ -10,8 +10,8 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, LineLayout, LineWrapper, Pixels, Style, TextRun,
-    Window, black, font, px, size,
+    InspectorElementId, IntoElement, LayoutId, LineLayout, Pixels, Style, TextRun, Window, black,
+    breaks_before, font, px, size,
 };
 
 use crate::tokens::mono_font;
@@ -146,18 +146,17 @@ impl Widths {
 fn wrapped(glyphs: impl Iterator<Item = Placed>, end: f32, width: f32) -> usize {
     let mut glyphs = glyphs.enumerate().peekable();
     let (mut lines, mut line_start, mut line_x) = (1, 0, 0.);
-    // Where the line may break: after a space, or before a sign that is no part of a word.
+    // The last place in the line where it may break.
     let mut candidate = None;
-    let (mut started, mut before) = (false, '\0');
+    let mut before = '\0';
     while let Some((i, (c, x))) = glyphs.next() {
-        if c != ' ' {
-            if started && (before == ' ' || !LineWrapper::is_word_char(c)) {
-                candidate = Some((i, x));
-            }
-            started = true;
+        if breaks_before(before, c) {
+            candidate = Some((i, x));
         }
         let next = glyphs.peek().map_or(end, |(_, (_, x))| *x);
-        if next - line_x > width && i > line_start {
+        // The space after a word hangs over the edge.
+        let hangs = c == ' ' && before != ' ';
+        if next - line_x > width && i > line_start && !hangs {
             (line_start, line_x) = candidate.take().unwrap_or((i, x));
             lines += 1;
         }

@@ -49,6 +49,10 @@ pub(super) fn tool_row(
         },
         time: if t.result.is_none() && n.status != NodeStatus::Streaming {
             Some("not run".into())
+        } else if waits && t.result.is_none() {
+            Some("waiting".into())
+        } else if rejected(t) {
+            None
         } else {
             tool_time(t, running, now_ms)
         },
