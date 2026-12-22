@@ -206,7 +206,8 @@ pub(crate) fn leave_out_own_settings(cmd: &mut Command, cwd: &Path) {
 
 /// Holds the folder's own settings and skills as they are when the CLI starts (ADR 0032): else it reads them again
 /// whenever they change, and runs a hook that a chat has just written, in a reply that runs. The CLI
-/// asks this hook of ours before it does so; exit code 2 is the no.
+/// asks this hook of ours before it does so; exit code 2 is the no. Not with [`question_command`],
+/// where no hook runs and which has the one `--settings` that the CLI takes.
 pub(crate) fn keep_own_settings(cmd: &mut Command) {
     let no = json!({"type": "command", "command": "exit 2"});
     let hook = json!({"matcher": "project_settings|local_settings|skills", "hooks": [no]});
@@ -288,7 +289,9 @@ pub(crate) fn describe_command(
 }
 
 /// Only answers questions about itself (ADR 0033): as a side question, which nothing is allowed, and
-/// no transcript. A chat's tools, model and effort, because they fill its context window too.
+/// no transcript. A chat's tools, model and effort, because they fill its context window too. No hook
+/// starts, the user's own neither: a look at a number is no session. (Those of managed settings do,
+/// says the CLI.)
 pub(crate) fn question_command(
     cli: &Cli,
     cwd: &Path,
@@ -297,7 +300,7 @@ pub(crate) fn question_command(
     resume: Option<&str>,
     resume_at: Option<&str>,
 ) -> Command {
-    build_aside_command(AsideCommandSpec {
+    let mut cmd = build_aside_command(AsideCommandSpec {
         cli,
         cwd,
         tools: TOOLS,
@@ -306,7 +309,10 @@ pub(crate) fn question_command(
         effort,
         resume,
         resume_at,
-    })
+    });
+    let settings = json!({"disableAllHooks": true});
+    cmd.args(["--settings", &settings.to_string()]);
+    cmd
 }
 
 struct AsideCommandSpec<'a> {
@@ -438,13 +444,14 @@ mod tests {
             .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
     }
 
-    /// The finished command of a turn, a btw and a description.
-    fn every_command(cli: &Cli) -> [Command; 3] {
+    /// The finished command of a turn, a btw, a description and a question.
+    fn every_command(cli: &Cli) -> [Command; 4] {
         let p = Path::new("/");
         [
             command(cli, p, None, None, PermissionMode::Auto, None, None),
             aside_command(cli, p, None, None, None, None),
             describe_command(cli, p, None, None, None),
+            question_command(cli, p, None, None, None, None),
         ]
     }
 
