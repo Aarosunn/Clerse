@@ -288,6 +288,7 @@ async fn a_chat_without_a_process_is_asked_by_resuming_it_unless_that_is_off() {
         "--fork-session",
         "--no-session-persistence",
         "--tools Task,",
+        r#"--settings {"disableAllHooks":true}"#,
     ] {
         assert!(argv.contains(flag), "{argv}");
     }
@@ -300,6 +301,55 @@ async fn a_chat_without_a_process_is_asked_by_resuming_it_unless_that_is_off() {
     while process(&env, 1).exists() {
         pause(&env, since, "end of the process").await;
     }
+}
+
+/// Makes what is known of the context of `id` look as if from long ago; it is not young any more then.
+async fn long_ago(c: &mut Client, id: i64) -> Value {
+    let mut at = json!({"scope": format!("node:{id}"), "key": "context_usage"});
+    let mut value = c.call("settings.get", at.clone()).await;
+    value["captured_at"] = json!(5);
+    at["value"] = value;
+    c.call("settings.set", at).await;
+    c.call("context.usage", json!({"node_id": id})).await
+}
+
+/// Nothing changes what fills the window of a chat without a process, so one answer holds until there
+/// is another reply, or another model would read it.
+#[tokio::test]
+async fn a_chat_without_a_process_is_asked_once_for_each_reply() {
+    let mut env = env().await;
+    let (mut c, id, old) = left_chat(&mut env).await;
+    says_context(&env);
+    let told = |id: i64| move |e: &Event| matches!(e, Event::ContextUsage { node_id, .. } if *node_id == id);
+    look_until(&env, &mut c, id, &old, 2).await;
+    c.wait_event(told(id)).await;
+    for _ in 0..3 {
+        let kept = long_ago(&mut c, id).await;
+        assert_eq!(kept["total_tokens"], 19_538);
+        let seen = c.call("context.refresh", json!({"node_id": id})).await;
+        assert_eq!(seen, kept);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(spawns(&env), 2, "asked again:\n{}", env.log());
+    }
+
+    let next = c.turn(id, "two").await;
+    c.wait_event(told(next)).await;
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": 1})).await;
+    assert_eq!(spawns(&env), 3);
+    let kept = long_ago(&mut c, next).await;
+    look_until(&env, &mut c, next, &kept, 4).await;
+    c.wait_event(told(next)).await;
+    let kept = long_ago(&mut c, next).await;
+    c.call("context.refresh", json!({"node_id": next})).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(spawns(&env), 4);
+
+    setting(&mut c, "model", json!("haiku")).await;
+    look_until(&env, &mut c, next, &kept, 5).await;
+    assert!(env.argv(4).contains("--model haiku"), "{}", env.argv(4));
 }
 
 /// Nobody has ever set it.

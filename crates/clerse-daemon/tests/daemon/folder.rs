@@ -201,6 +201,10 @@ async fn a_look_at_the_context_uses_the_folders_settings_only_after_a_yes() {
         }
         let argv = &processes(&env)[before + 1];
         assert!(argv.contains("--resume ") && argv.contains("--no-session-persistence"));
+        // Of two the CLI would take one: the switch is the only one.
+        let given: Vec<_> = argv.split("--settings ").skip(1).collect();
+        assert!(given.len() == 1, "{argv}");
+        assert!(given[0].starts_with(r#"{"disableAllHooks":true}"#));
         assert_eq!(argv.contains(NO_FLAGS), left_out, "{claude:?}: {argv}");
     }
 }
