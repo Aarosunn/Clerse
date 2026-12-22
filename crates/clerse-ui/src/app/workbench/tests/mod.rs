@@ -30,6 +30,7 @@ mod rail;
 mod rename;
 mod requests;
 mod sections;
+mod shells;
 mod side;
 mod stream;
 mod tab_row;
@@ -200,7 +201,12 @@ fn sent_all(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
 /// `agent.list` reads a window makes when it first shows (they have their own tests).
 fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     let mut calls = sent_all(wb, cx);
-    calls.retain(|c| !matches!(c, Call::ChatGetMode { .. } | Call::AgentList { .. }));
+    calls.retain(|c| {
+        !matches!(
+            c,
+            Call::ChatGetMode { .. } | Call::AgentList { .. } | Call::ShellList { .. }
+        )
+    });
     calls
 }
 

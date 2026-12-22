@@ -221,10 +221,15 @@ pub(super) fn seen_of(model: &Model, index: &HashMap<NodeId, usize>, t: &Thread)
     t.nodes.iter().copied().filter(seen).collect()
 }
 
+/// A user node that is somebody's message.
+pub(crate) fn written(n: &Node) -> bool {
+    n.role == Role::User && n.content.shell_id.is_none()
+}
+
 /// The first message among `visible`, cut to a title.
 fn first_message(visible: &[&Node]) -> Option<String> {
     (visible.iter())
-        .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
+        .find(|n| written(n) && !n.content.text.trim().is_empty())
         .map(|n| title_of(&n.content.text))
 }
 
@@ -320,6 +325,9 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         starts.extend(s.instead_of.map(|on| (at, on)));
         at += s.nodes.len();
     }
+    let mut news = shells::news(model, &visible_nodes);
+    news.sort_by_key(|(at, _)| *at);
+    let mut news = news.into_iter().peekable();
     // Where the last stretch begins: what is above it waits for nothing.
     let live_from = at - line.last().map_or(0, |s| s.nodes.len());
     for (i, &n) in visible_nodes.iter().enumerate() {
@@ -332,6 +340,8 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             items.push(it);
         };
         match n.role {
+            // Nobody wrote it: a shell's end was told (its quiet line says so).
+            Role::User if !written(n) => {}
             Role::User => {
                 let unsent = n.content.text.is_empty() && !instead.is_empty();
                 if !n.content.text.is_empty() || unsent {
@@ -373,6 +383,9 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             Role::Unknown => {}
         }
         if let Some(it) = ended_row(n) {
+            push(&mut items, it);
+        }
+        while let Some((_, it)) = news.next_if(|(at, _)| *at == i) {
             push(&mut items, it);
         }
     }
@@ -527,6 +540,10 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         .iter()
         .filter(|r| Some(r.project_id) == model.project && r.node_id == n.id)
         .collect();
+    let root = model.root_of(n.id);
+    let shells: Vec<_> = (root.map_or(&[][..], |r| model.shells_of(r)).iter())
+        .filter(|s| s.parent_node_id == n.id)
+        .collect();
     let pinned = plan.is_some() && viewer::plan_pinned(model, n.id);
     reply_items(
         n,
@@ -537,6 +554,7 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         &mine,
         &model.question_answers,
         left,
+        &shells,
         ctx.now_ms,
     )
 }

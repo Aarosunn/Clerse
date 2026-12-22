@@ -13,6 +13,7 @@ pub mod note_editor;
 pub mod pane;
 pub mod queue;
 pub mod reveal;
+pub mod shells;
 pub mod side;
 pub mod slash;
 pub mod splash;

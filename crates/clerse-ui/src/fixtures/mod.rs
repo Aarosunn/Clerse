@@ -125,6 +125,10 @@ pub const DEV: &[&str] = &[
     // the same in full screen, its list inside the chat.
     "canvas-agent-tabs",
     "canvas-agent-tabs-full",
+    // P6: a chat with commands left running in the background, their list and window open.
+    "canvas-shell-tabs",
+    // The question before a branch where commands still run is deleted.
+    "canvas-shell-ask",
     // C19u: canvas-1 whose chats show the description row: the main chat's empty and being
     // written (main.rs opens its field), one chat has the owner's text, one Claude's.
     "canvas-description",
@@ -373,7 +377,8 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-views-stack" => views::views_window(views::Look::Stack),
         "canvas-views-lit" => views::views_window(views::Look::Lit),
         "canvas-views-loose" => views::views_window(views::Look::Loose),
-        "canvas-agent-tabs" | "canvas-agent-tabs-full" => sides::scene(),
+        "canvas-agent-tabs" | "canvas-agent-tabs-full" => sides::scene(&sides::model()),
+        "canvas-shell-tabs" | "canvas-shell-ask" => sides::scene(&shells::model()),
         "canvas-tiles" => canvas_tiles(Tiles::Plain).0,
         "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting).0,
         "canvas-codex-ask" => canvas_tiles(Tiles::Ask).0,
@@ -602,6 +607,7 @@ fn canvas_l3b() -> Scene {
                 index: 0,
                 opens: false,
                 also: None,
+                shell: None,
             }),
             Item::Tool(ToolRow {
                 verb: "You chose:".into(),
@@ -612,6 +618,7 @@ fn canvas_l3b() -> Scene {
                 index: 1,
                 opens: false,
                 also: None,
+                shell: None,
             }),
             Item::Permission(PermissionCard {
                 title: "Claude wants to run".into(),
@@ -710,6 +717,7 @@ fn canvas_look() -> Scene {
             index,
             opens: false,
             also: None,
+            shell: None,
         })
     };
     use crate::canvas::scene::ToolState as T;
@@ -776,6 +784,7 @@ fn canvas_look_full() -> Scene {
         index,
         opens: true,
         also: None,
+        shell: None,
     };
     let reads = Item::ToolGroup(ToolGroup {
         lead: "Read 3 files".into(),
@@ -946,6 +955,7 @@ fn canvas_turns() -> Scene {
                     index: 2,
                     opens: false,
                     also: None,
+                    shell: None,
                 }),
                 edit_card(),
             ];
@@ -1189,6 +1199,7 @@ pub(crate) use parts::*;
 mod perf;
 pub mod sections;
 use sections::*;
+pub mod shells;
 pub mod sides;
 mod views;
 

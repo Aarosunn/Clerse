@@ -495,7 +495,7 @@ fn model_row(m: &TextSetting, tx: &Tx) -> Div {
 /// The Daemon page's card: label at the left, the value in mono at the right, 68 high each
 /// (`.cm-scard` with `.srow`s, menu.js 738-740).
 fn daemon(rows: &[(String, String)]) -> Div {
-    settings_card()
+    let card = settings_card()
         .border_color(color(SHEET_CARD_BORDER))
         .mt(u(22.))
         .children(rows.iter().enumerate().map(|(i, (label, value))| {
@@ -522,7 +522,61 @@ fn daemon(rows: &[(String, String)]) -> Div {
             } else {
                 row
             }
-        }))
+        }));
+    column().child(card)
+}
+
+/// Under that card: every command that runs in the background, each with a Stop. The only place
+/// that has the ones whose chat or branch is gone.
+fn shells(of: &[RunningShell], tx: &Tx) -> Div {
+    let head = text_w(TYPE_LABEL, TEXT_SECONDARY, WEIGHT_MEDIUM)
+        .mt(u(22.))
+        .mb(u(8.))
+        .child("Running in the background");
+    let one_line = |d: Div| d.overflow_hidden().text_ellipsis();
+    let n = of.len();
+    let rows = of.iter().enumerate().map(|(i, s)| {
+        let id = s.id;
+        let what = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(u(3.))
+            .child(one_line(mono(TYPE_MONO_CODE, TEXT)).child(sh(&s.command)))
+            .child(one_line(text(TYPE_SETTING_DESC, TEXT_HINT)).child(sh(&s.place)));
+        let row = div()
+            .w_full()
+            .h(u(RULE_ROW_H))
+            .px(u(18.))
+            .flex()
+            .items_center()
+            .gap(u(14.))
+            .debug_selector(move || format!("settings-shell-{id}"))
+            .child(what)
+            .child(
+                text(TYPE_SETTING_DESC, TEXT_HINT)
+                    .flex_none()
+                    .child(sh(&s.time)),
+            )
+            .child(
+                quiet_button(format!("settings-shell-stop-{id}"), "Stop", TEXT_SECONDARY)
+                    .mr(u(-8.))
+                    .on_click(tx.on(Click::StopShell(id))),
+            );
+        match i + 1 < n {
+            true => row.border_b_1().border_color(color(ROW_DIVIDER)),
+            false => row,
+        }
+    });
+    let none = (n == 0).then(|| {
+        (div().px(u(18.)).py(u(16.))).child(text(TYPE_LABEL, TEXT_HINT).child("None right now."))
+    });
+    let card = settings_card()
+        .border_color(color(SHEET_CARD_BORDER))
+        .children(none)
+        .children(rows);
+    column().child(head).child(card)
 }
 
 /// The Usage page (menu.js 739-746, menu.css 416-437): a block per account, each a header that
@@ -735,7 +789,7 @@ fn column() -> Div {
 /// scrolls its body.
 fn right(s: &Settings, tx: &Tx, local: &SheetUi) -> Div {
     let body = match &s.page {
-        Page::Daemon(rows) => daemon(rows),
+        Page::Daemon(d) => daemon(&d.rows).child(shells(&d.shells, tx)),
         Page::Permissions(p) => permissions(p, tx, local),
         Page::Usage(accounts) => usage(accounts, tx),
         Page::Cost(c) => cost::cost(c, tx, local),

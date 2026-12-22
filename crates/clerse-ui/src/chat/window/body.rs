@@ -268,6 +268,8 @@ impl ThreadWindow {
                     .min_h_0()
                     .child(self.thread_list(items, big, column).size_full())
                     .when(messages, |d| d.child(ui::list_fade(fill)))
+                    .when(!messages, |d| d.bg(color(SHELL_SURFACE)))
+                    .children(self.to_end())
                     .children(full.then(|| self.plan_overlay(items)).flatten()),
             )
             .children(foot)

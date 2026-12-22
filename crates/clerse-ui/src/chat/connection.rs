@@ -148,6 +148,7 @@ pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
                         cx.notify();
                     }
                 }
+                v.tick_shells(cx);
             });
             if ok.is_err() {
                 return;

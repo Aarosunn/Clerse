@@ -143,6 +143,7 @@ impl ThreadWindow {
         if self.follow_tail {
             self.scroll.scroll_to_bottom();
         }
+        self.read_output();
         if !cx.has_active_drag() && self.dropping {
             self.dropping = false;
         }
@@ -178,7 +179,7 @@ impl ThreadWindow {
             // already scrolled (bubble phase), so back at the bottom re-arms follow-tail.
             .on_scroll_wheel(cx.listener(|t, _, _, cx| {
                 let max = t.scroll.max_offset().height;
-                t.follow_tail = near_end(t.scroll.offset().y, max, px(FOLLOW_SLACK));
+                t.follow_tail = near_end(t.scroll.offset().y, max, t.follow_slack());
                 cx.stop_propagation();
             }))
             .on_mouse_down(MouseButton::Left, self.emit_down(WinEvent::Select(id)));

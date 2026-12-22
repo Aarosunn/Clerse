@@ -1215,6 +1215,7 @@ mod docked;
 mod format;
 mod items;
 mod parse_cache;
+mod shells;
 mod sides;
 mod tool_rows;
 mod windows;
@@ -1229,9 +1230,12 @@ pub use format::*;
 pub(crate) use items::*;
 pub use items::{CUT_TIP, branch_point};
 use parse_cache::{parsed, sweep_parsed};
+pub use shells::command_line;
+pub(crate) use shells::{run_time, shell_ran, shell_word};
 pub(crate) use sides::agent_text;
 pub use sides::{SideSel, Sides};
 pub(crate) use tool_rows::*;
+pub(crate) use windows::written;
 pub(crate) use windows::*;
 
 #[cfg(test)]

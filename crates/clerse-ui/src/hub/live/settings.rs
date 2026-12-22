@@ -192,7 +192,7 @@ pub(super) fn settings(cx: &Ctx) -> Settings {
     let (live, st) = (cx.live, cx.s);
     let section = st.sheet.section;
     let (subtitle, page) = match section {
-        Section::Daemon => (String::new(), Page::Daemon(daemon_rows(cx))),
+        Section::Daemon => (String::new(), Page::Daemon(daemon_page(cx))),
         Section::Permissions => (
             s("How long Claude waits, and what it can do without asking."),
             Page::Permissions(Box::new(permissions(live, st))),
@@ -226,10 +226,19 @@ pub(super) fn settings(cx: &Ctx) -> Settings {
     }
 }
 
-/// The Daemon page's card (menu.js 738-740): what the sidebar's daemon card sums up, in full.
-fn daemon_rows(cx: &Ctx) -> Vec<(String, String)> {
+/// The Daemon page: what the sidebar's daemon card sums up, in full (menu.js 738-740), and every
+/// command that runs in the background.
+fn daemon_page(cx: &Ctx) -> Daemon {
     let live = cx.live;
-    [
+    let shells = (live.shells.iter())
+        .map(|s| RunningShell {
+            id: s.id,
+            command: crate::derive::command_line(s),
+            place: shell_place(live, s),
+            time: crate::derive::run_time((live.now_ms - s.started_at) / 1000),
+        })
+        .collect();
+    let rows = [
         (
             "Status",
             s(if live.connected { "Running" } else { "Stopped" }),
@@ -239,7 +248,25 @@ fn daemon_rows(cx: &Ctx) -> Vec<(String, String)> {
         ("Data", live.data_dir.clone()),
     ]
     .map(|(l, v)| (s(l), v))
-    .into()
+    .into();
+    Daemon { rows, shells }
+}
+
+/// The canvas and chat of a running shell; a chat or branch can be gone while it runs on.
+fn shell_place(live: &Live, shell: &clerse_protocol::Shell) -> String {
+    let project = live.projects.iter().find(|p| p.id == shell.project_id);
+    let canvas = project.map_or("a deleted canvas", |p| p.name.as_str());
+    let Some(nodes) = live.nodes.get(&shell.project_id) else {
+        return canvas.into();
+    };
+    let has = |id| nodes.iter().find(|n| n.id == id);
+    let chat = match (has(shell.chat_id), has(shell.parent_node_id)) {
+        (Some(chat), Some(_)) => (chat.content.title.clone())
+            .unwrap_or_else(|| crate::derive::title_of(&chat.content.text)),
+        (Some(_), None) => "its branch was deleted".into(),
+        (None, _) => "its chat was deleted".into(),
+    };
+    format!("{canvas} \u{b7} {chat}")
 }
 
 /// The Permissions page (menu.js `makePerms`): the timeout, what a timeout does and the model,

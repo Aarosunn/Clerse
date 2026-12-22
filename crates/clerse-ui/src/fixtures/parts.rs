@@ -30,6 +30,7 @@ pub(crate) fn edit_group(running: bool, open: bool) -> Item {
         index,
         opens: false,
         also: None,
+        shell: None,
     };
     let last = if running {
         ToolState::Running
@@ -382,6 +383,7 @@ pub(crate) fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {
         index: 0,
         opens: false,
         also: None,
+        shell: None,
     })
 }
 
@@ -396,6 +398,7 @@ pub(crate) fn tool_group() -> Item {
         index,
         opens: false,
         also: None,
+        shell: None,
     };
     Item::ToolGroup(crate::canvas::scene::ToolGroup {
         lead: "Read 2 files".into(),

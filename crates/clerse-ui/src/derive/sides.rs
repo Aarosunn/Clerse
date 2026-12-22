@@ -1,15 +1,17 @@
 //! The agents (and background shells) of each chat and branch, and the windows that show them
-//! (`chat::side`). An agent is listed in the window that shows the reply that started it: one of a
+//! (`chat::side`). An agent or shell is listed in the window that shows the reply that started it: one of a
 //! replaced or cleared turn is not listed. Its window shows its own conversation when the daemon
 //! keeps it, else what its record tells: what it was asked, its last tool calls, what it answered.
 
-use clerse_protocol::{Agent, AgentStatus, ToolCall};
+use clerse_protocol::{Agent, AgentStatus, Shell, ToolCall};
 use clerse_theme::components::SideMark;
 
 use super::*;
 use crate::canvas::scene::{ToolRow, ToolState};
 use crate::chat::pane::WindowKind;
-use crate::chat::side::{self, Entry, Facts, Head, Side, Tab, side_win};
+use crate::chat::side::{
+    self, AgentFacts, Entry, Facts, Head, ShellFacts, ShellTime, Side, Tab, side_win,
+};
 use crate::state::side_windows::{SideId, SideKey, SideKind, SideTabs};
 
 /// Every list, by whose it is.
@@ -28,29 +30,35 @@ pub(super) fn lists(ctx: &Ctx, d: &Derived, roots: impl Iterator<Item = NodeId>)
     let mut out = Sides::new();
     let mut shown: Option<HashMap<NodeId, WinId>> = None;
     for root in roots {
-        for a in ctx.model.agents_of(root) {
-            // Built for the first agent: most projects have none.
+        let mut list = |kind, reply: NodeId, entry: &dyn Fn() -> Entry| {
+            // Built for the first one: most projects have none.
             let shown = shown
                 .get_or_insert_with(|| (d.node_of_item.iter()).map(|(k, n)| (*n, k.0)).collect());
-            let Some(&win) = shown.get(&a.parent_node_id) else {
-                continue;
-            };
-            let key = SideKey {
-                kind: SideKind::Agents,
-                owner: win as NodeId,
-            };
-            out.entry(key).or_default().push(agent_entry(ctx, a));
+            if let Some(&win) = shown.get(&reply) {
+                let owner = win as NodeId;
+                out.entry(SideKey { kind, owner })
+                    .or_default()
+                    .push(entry());
+            }
+        };
+        for a in ctx.model.agents_of(root) {
+            list(SideKind::Agents, a.parent_node_id, &|| agent_entry(ctx, a));
+        }
+        for s in ctx.model.shells_of(root) {
+            list(SideKind::Shells, s.parent_node_id, &|| shell_entry(ctx, s));
         }
     }
-    for list in out.values_mut() {
-        list.sort_by_key(|e| rank(e.mark));
+    for (key, list) in &mut out {
+        list.sort_by_key(|e| rank(key.kind, e.mark));
     }
     out
 }
 
 /// What wants the user first, then what runs, then what is over.
-fn rank(m: SideMark) -> u8 {
+fn rank(kind: SideKind, m: SideMark) -> u8 {
     match m {
+        SideMark::Failed if kind == SideKind::Shells => 0,
+        SideMark::Stopped if kind == SideKind::Shells => 4,
         SideMark::Asks => 0,
         SideMark::Stuck => 1,
         SideMark::Running => 2,
@@ -61,7 +69,7 @@ fn rank(m: SideMark) -> u8 {
 /// The chips of window `owner`.
 pub(super) fn chips(ctx: &Ctx, sides: &Sides, owner: WinId) -> Vec<side::Chip> {
     let owner = owner as NodeId;
-    (side::LISTED.into_iter())
+    (side::CHIPS.into_iter())
         .filter_map(|kind| {
             let key = SideKey { kind, owner };
             side::chip(kind, sides.get(&key)?, ctx.model.side_list() == Some(key))
@@ -99,14 +107,22 @@ pub(super) fn window(
             let a = agent(ctx.model, open.shown)?;
             agent_body(ctx, d, id, a, shown, via)
         }
-        // No list has one: nothing lists shells.
-        SideKind::Shells => return None,
+        SideKind::Shells => shell_body(ctx.model, ctx.model.shell(open.shown)?, shown),
     };
     let tab = |t: &SideId| {
         let e = list.iter().find(|e| e.id == *t)?;
         Some(Tab {
             id: e.id,
-            name: e.name.clone(),
+            name: match key.kind {
+                SideKind::Agents => e.name.clone(),
+                SideKind::Shells => shells::tab_name(&e.name),
+            },
+            tip: match key.kind {
+                SideKind::Agents => {
+                    format!("{}: {}", e.name, side::state_word(e.mark).to_lowercase())
+                }
+                SideKind::Shells => format!("{}: {}", e.name, e.now),
+            },
             mark: e.mark,
         })
     };
@@ -117,7 +133,9 @@ pub(super) fn window(
         kind: WinKind::Thread,
         title: shown.name.clone(),
         meta: None,
+        // What runs in the background is no turn.
         status: match shown.mark {
+            _ if key.kind == SideKind::Shells => TabStatus::None,
             SideMark::Running => TabStatus::Running,
             SideMark::Asks => TabStatus::Waiting,
             _ => TabStatus::None,
@@ -254,6 +272,8 @@ fn agent_entry(ctx: &Ctx, a: &Agent) -> Entry {
         now,
         nums,
         mins,
+        since: None,
+        unseen: false,
     }
 }
 
@@ -301,6 +321,7 @@ fn record(model: &Model, a: &Agent, mark: SideMark) -> Vec<Item> {
             index: 0,
             opens: false,
             also: None,
+            shell: None,
         }));
     }
     if let Some(answer) = answer_of(model, a) {
@@ -342,14 +363,14 @@ fn agent_body(
         nums = format!("{nums} \u{b7} {m}");
     }
     let composer = off_box(via, going, label.unwrap_or_else(|| "Model".into()));
-    let facts = Facts {
+    let facts = AgentFacts {
         task: first_line(asked_of(model, a)),
         mark: e.mark,
         steps: plan_steps(&a.steps),
         nums,
         why: (e.mark.hot() && !e.now.is_empty()).then(|| e.now.clone()),
     };
-    (Body::Thread { items, composer }, facts)
+    (Body::Thread { items, composer }, Facts::Agent(facts))
 }
 
 /// The text box nobody types in.
@@ -366,4 +387,46 @@ fn off_box(via: String, going: bool, model: String) -> Composer {
         context: Box::new(context_data(None, None, 0, CONTEXT_MAX as u64, &model)),
         model,
     }
+}
+
+// ---------------------------------------------------------------- shells
+
+fn shell_entry(ctx: &Ctx, s: &Shell) -> Entry {
+    let word = shell_word(s);
+    let ran = shell_ran(s);
+    let key = |t: &SideTabs| t.shown == s.id;
+    Entry {
+        id: s.id,
+        name: command_line(s),
+        mark: shells::shell_mark(s),
+        whose: None,
+        now: match &ran {
+            Some(ran) => format!("{word} \u{b7} {ran}"),
+            None => word,
+        },
+        nums: String::new(),
+        mins: 0,
+        since: ran.is_none().then_some(s.started_at),
+        // Its tab shows now: that is looking at it.
+        unseen: ctx.model.shell_unseen(s)
+            && !(ctx.ui.sides.iter()).any(|(k, t)| k.kind == SideKind::Shells && key(t)),
+    }
+}
+
+/// What shell `s` wrote, and its facts.
+fn shell_body(model: &Model, s: &Shell, e: &Entry) -> (Body, Facts) {
+    let lines = (model.shell_output(s.id).into_iter()).flat_map(|o| o.lines());
+    let items = lines.map(|(n, line)| Item::Output { n, line }).collect();
+    let mut state = shell_word(s);
+    if let Some(first) = state.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    let facts = ShellFacts {
+        command: format!("$ {}", e.name),
+        mark: e.mark,
+        state,
+        time: shell_ran(s).map_or(ShellTime::Since(s.started_at), ShellTime::Ran),
+    };
+    let composer = Composer::Absent;
+    (Body::Thread { items, composer }, Facts::Shell(facts))
 }

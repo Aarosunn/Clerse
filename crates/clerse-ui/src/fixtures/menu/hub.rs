@@ -624,6 +624,29 @@ fn data() -> Live {
         rule(2, "clerse", "Edit", 3 * HOUR),
         rule(1, "dotfiles", "WebFetch", 48 * HOUR),
     ];
+    // Two commands run in the background: a chat's, and one whose branch was deleted.
+    let project_id = id_of("clerse");
+    if let Some(chat) = l.nodes.get(&project_id).and_then(|n| n.first()) {
+        let shell = |id, command: &str, parent_node_id, ago| clerse_protocol::Shell {
+            id,
+            project_id,
+            chat_id: chat.id,
+            parent_node_id,
+            tool_call_id: format!("t{id}"),
+            command: command.into(),
+            title: String::new(),
+            status: clerse_protocol::ShellStatus::Running,
+            exit_code: None,
+            started_at: NOW - ago,
+            ended_at: None,
+            waited: false,
+            told: false,
+        };
+        l.shells = vec![
+            shell(1, "npm run dev", chat.id, 12 * MIN),
+            shell(2, "npx vitest --watch", 0, 3 * HOUR),
+        ];
+    }
     // Claude Code plan usage (menu.js USAGE[0], two CLI windows: five_hour 34%, seven_day 21%).
     l.accounts = vec![crate::fixtures::account(1, "Claude Code")];
     l.usage = vec![AccountUsage {

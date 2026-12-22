@@ -247,6 +247,8 @@ pub enum SideHit {
     Owner,
     /// The arrows: the camera shows this window whole.
     Fit,
+    /// The shell whose tab shows is ended.
+    Stop,
 }
 
 /// An image tab's bytes and the gpui image made from them.
@@ -332,6 +334,8 @@ pub struct ThreadWindow {
     anchors: Anchors,
     /// Streaming windows stick to the bottom until the user scrolls them.
     pub follow_tail: bool,
+    /// The newest line of output (its number) when the window last followed it.
+    read_to: Option<u64>,
     /// The scale (screen px per design px) and the app window's height at this draw.
     laid_out_zoom: f32,
     window_h: f32,
@@ -614,6 +618,7 @@ impl ThreadWindow {
             plan_open: false,
             anchors,
             follow_tail,
+            read_to: None,
             laid_out_zoom: 0.,
             window_h: 0.,
             list: Default::default(),
@@ -965,11 +970,12 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::ToolsFolded(_)
         | Item::PlanNote { .. }
         | Item::Stopped(_)
-        | Item::Failed(_) => 1,
+        | Item::Failed(_)
+        | Item::ShellEnded { .. } => 1,
         Item::Plan(p) => p.len() + 2,
         Item::Permission(_) => 4,
         Item::Question { options, .. } => options.len() + 2,
-        Item::Output(l) => l.chars().count() / chars_per_line + 1,
+        Item::Output { line, .. } => line.chars().count() / chars_per_line + 1,
     }
 }
 

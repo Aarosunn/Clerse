@@ -626,8 +626,15 @@ pub enum Item {
         question: String,
         options: Vec<String>,
     },
-    /// One line of a background command's output.
-    Output(String),
+    /// A background command ended by itself: a quiet line, with a button that has the model told
+    /// until it was (`told`).
+    ShellEnded {
+        shell: clerse_protocol::ShellId,
+        text: String,
+        told: bool,
+    },
+    /// Line `n` of a background command's output, counted from its start.
+    Output { n: u64, line: std::sync::Arc<str> },
 }
 
 /// What a reply's text carries after its last word (UX page: inline after a `.prose`'s words):
@@ -742,6 +749,16 @@ pub struct ToolRow {
     pub opens: bool,
     /// Another window of the project also edited this file (M55): a warning, never a block.
     pub also: Option<AlsoEdited>,
+    /// The command was left running in the background: the line says how that stands, and a click
+    /// opens its output.
+    pub shell: Option<clerse_protocol::ShellId>,
+}
+
+impl ToolRow {
+    /// The turn is done with it: it can be minimised. What runs in the background holds nothing up.
+    pub fn over(&self) -> bool {
+        self.shell.is_some() || !self.state.busy()
+    }
 }
 
 /// The window that also edited a file, named on the edit row ("also edited in Per-tool timeouts").

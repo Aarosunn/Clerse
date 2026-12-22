@@ -1,5 +1,6 @@
 //! Clicks: rail, drawer, crumb, windows, attachments and the buttons under items.
 
+use crate::state::side_windows::{SideKey, SideKind};
 use clerse_theme::motion::FLASH_TOOL_MS;
 
 use super::*;
@@ -585,6 +586,9 @@ impl Workbench {
         if let ToolClick::Window(w) = c {
             return self.go_to_window(w, cx);
         }
+        if let ToolClick::TellShell(id) = c {
+            return self.tell_shell(id, cx);
+        }
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -644,6 +648,12 @@ impl Workbench {
         if let ToolClick::Open(t) = c
             && canvas
         {
+            let call = (l.model.message(node)).and_then(|n| n.content.tools.get(t));
+            let shell = call.and_then(|c| l.model.shell_of_call(node, &c.id));
+            if let Some(id) = shell.map(|s| s.id) {
+                let (kind, owner) = (SideKind::Shells, win as NodeId);
+                return self.open_side(SideKey { kind, owner }, id, cx);
+            }
             self.open_tool(node, t, cx);
             return self.flash_window(FlashAt::Tool(node, t), FLASH_TOOL_MS, cx);
         }

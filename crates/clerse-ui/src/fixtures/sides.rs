@@ -10,7 +10,7 @@ use crate::state::Model;
 
 const NODES_AT: i64 = 1_764_200_000_000;
 
-fn node(id: i64, parent_id: Option<i64>, role: Role, text: &str) -> Node {
+pub(super) fn node(id: i64, parent_id: Option<i64>, role: Role, text: &str) -> Node {
     Node {
         id,
         project_id: 1,
@@ -115,6 +115,15 @@ pub fn model() -> Model {
         agent(4, "d", "Read the notes", AgentStatus::Failed, 1),
         agent(5, "e", "Design one timer", AgentStatus::Running, 2),
     ];
+    loaded(
+        nodes,
+        Call::AgentList { node_id: 1 },
+        serde_json::json!(agents),
+    )
+}
+
+/// A connected model of `nodes`, with `answer` to `call`; reply 2 selected.
+pub(super) fn loaded(nodes: Vec<Node>, call: Call, answer: serde_json::Value) -> Model {
     let mut m = Model::new("/w");
     m.on_connected();
     let project = Project {
@@ -131,7 +140,7 @@ pub fn model() -> Model {
             Call::CanvasGet { project_id: 1 },
             serde_json::json!(clerse_protocol::CanvasLayout::default()),
         ),
-        (Call::AgentList { node_id: 1 }, serde_json::json!(agents)),
+        (call, answer),
     ];
     for (call, answer) in answers {
         m.on_response(&call, Ok(answer));
@@ -140,10 +149,10 @@ pub fn model() -> Model {
     m
 }
 
-pub fn scene() -> Scene {
+pub fn scene(model: &Model) -> Scene {
     let ui = crate::derive::UiState {
         zoom_percent: 100,
         ..Default::default()
     };
-    crate::derive::derive(&model(), &ui, crate::chat::live::unix_ms()).scene
+    crate::derive::derive(model, &ui, crate::chat::live::unix_ms()).scene
 }

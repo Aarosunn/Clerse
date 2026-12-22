@@ -40,6 +40,7 @@ use crate::chat::splash::{Splash, SplashPhase};
 use crate::chat::stream::Stream;
 use crate::chat::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
+use crate::state::shells::ShellAnswer;
 use crate::state::{Mode, Model, View};
 pub(crate) use about::{AboutEdit, AboutEnd};
 
@@ -987,6 +988,7 @@ impl Render for Workbench {
             .children(menu)
             .children(adding.then(|| self.add_project_overlay(win_h)))
             .children(help.then(|| self.help_overlay(cx)))
+            .children(self.shell_ask_overlay(win_h, cx))
             .children(splash)
             .children(fade)
             .children(hold_cursor)

@@ -37,6 +37,15 @@ fn open_with(
     agents: Vec<Agent>,
     cx: &mut TestAppContext,
 ) -> (Entity<Workbench>, &mut VisualTestContext) {
+    open_answered(Call::AgentList { node_id: 1 }, json!(agents), cx)
+}
+
+/// That chat, once the daemon has answered `call`.
+pub(super) fn open_answered(
+    call: Call,
+    answer: serde_json::Value,
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(2400.), px(1100.)));
     wb.update(cx, |t, _| {
@@ -50,8 +59,7 @@ fn open_with(
         l.model
             .on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
         l.model.select(Some(2));
-        l.model
-            .on_response(&Call::AgentList { node_id: 1 }, Ok(json!(agents)));
+        l.model.on_response(&call, Ok(answer));
         l.dirty = true;
     });
     settle(&wb, cx);
@@ -60,7 +68,7 @@ fn open_with(
 }
 
 /// Two frames, and every glide where it goes.
-fn settle(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+pub(super) fn settle(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     for _ in 0..3 {
         draw(cx);
         wb.update(cx, |t, _| {
@@ -75,7 +83,7 @@ fn settle(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
 }
 
 /// The tabs of window `key` and the shown one, as drawn.
-fn tabs(
+pub(super) fn tabs(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
     key: SideKey,
