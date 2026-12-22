@@ -337,6 +337,10 @@ async fn an_agent_in_the_background_keeps_its_process_and_is_stopped_with_it() {
     assert_eq!(agent.status, AgentStatus::Running);
     // It is not idle: no limit ends it.
     setting(&mut c, "max_live_processes", json!(0)).await;
+    // Its turn is over, but an update must not end it unasked.
+    let v = c.call("daemon.version", json!({})).await;
+    let counts = ["turns", "shells", "agents"].map(|k| v[k].as_u64());
+    assert_eq!(counts, [Some(0), Some(0), Some(1)]);
     let refused = c.try_call("daemon.stop", json!({})).await;
     assert_eq!(refused.unwrap_err().0, "busy");
     let agent = agents(&mut c, reply).await.remove(0);
@@ -354,6 +358,7 @@ async fn an_agent_in_the_background_keeps_its_process_and_is_stopped_with_it() {
     assert_eq!(agent.status, AgentStatus::Stopped);
     let [_, run] = chat_of(&mut c, &agent).await;
     assert_eq!(run.content.end, Some(EndReason::Cancelled));
+    c.call("daemon.stop", json!({})).await;
 }
 
 /// The CLI's id of the agent in `agent_background`.

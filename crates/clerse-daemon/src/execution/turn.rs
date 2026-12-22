@@ -152,6 +152,8 @@ enum Left {
     Free,
     /// The turn is over, and its session must not go on.
     Spent,
+    /// The reply cannot be saved: going on would only lose more of it.
+    Unsaved,
     /// The CLI could not be asked to stop, or did not in time: the turn ends with its process.
     Stopped,
     /// The session ended in the turn.
@@ -253,6 +255,9 @@ impl Turn {
         // Set once the CLI was told of a Stop: when it must have ended the turn.
         let mut stop_by: Option<Instant> = None;
         let left = loop {
+            if !finished && self.app.store.unsaved(self.node.id).is_some() {
+                break Left::Unsaved;
+            }
             tokio::select! {
                 biased;
                 // The first Stop is enough: more of them do not make the CLI faster.
@@ -332,6 +337,10 @@ impl Turn {
             session.kill();
             session.ended().await; // the slot is free only once its process is dead
             self.fail(EndReason::Cancelled, "cancelled".into());
+        } else if left == Left::Unsaved {
+            session.kill();
+            session.ended().await;
+            self.fail_unsaved();
         } else if left == Left::Gone {
             let gone = session.ended().await;
             self.fail(gone.reason, gone.message);
@@ -533,6 +542,9 @@ impl Turn {
         };
         self.stamp_finished();
         self.save();
+        if !is_error && self.fail_unsaved() {
+            return Then::Leave;
+        }
         match reason {
             EndReason::Completed => self.agents.turn_over(&self.app, AgentStatus::Done),
             EndReason::Cancelled => self.agents.turn_over(&self.app, AgentStatus::Stopped),
@@ -621,6 +633,17 @@ impl Turn {
             Ok(_) => {}
             Err(e) => eprintln!("clerse-daemon: could not save node {user}: {e}"),
         }
+    }
+
+    /// Ends the turn as failed if its last save did not work. The client has what was said; the
+    /// store writes it once it can.
+    fn fail_unsaved(&mut self) -> bool {
+        let why = self.app.store.unsaved(self.node.id);
+        let failed = why.is_some();
+        if let Some(why) = why {
+            self.fail(EndReason::NotSaved, why);
+        }
+        failed
     }
 
     fn fail(&mut self, reason: EndReason, msg: String) {
@@ -1029,6 +1052,51 @@ mod tests {
         assert_eq!(node.content.end, Some(EndReason::Crashed));
         assert_eq!(node.content.error.as_deref(), Some("the script is over"));
         assert_eq!(node.content.text, "half", "what it said is kept");
+    }
+
+    /// The disk is full: the reply ends with the reason, in the middle or with its last word, and
+    /// is written once there is room.
+    #[tokio::test]
+    async fn a_reply_that_cannot_be_saved_ends_with_the_reason() {
+        for at_the_end in [false, true] {
+            let (dir, app, mut turn) = new_turn();
+            let mut events = app.events.subscribe();
+            let (session, script) = script::session(1);
+            let long = "x".repeat(20_000);
+            script.says.send(DriverEvent::Text(long.clone())).unwrap();
+            let next = if at_the_end {
+                completed(true)
+            } else {
+                DriverEvent::BlockEnd
+            };
+            script.says.send(next).unwrap();
+            app.store.fill_disk(true);
+            let (idle, prompt) = (Some(parked(&turn, session)), prompt());
+            turn.run_once(idle, &Origin::New, &prompt).await;
+
+            assert!(!script.open(), "its process does not go on");
+            let id = turn.node.id;
+            let node = app.store.get_node(id).unwrap().unwrap();
+            assert_eq!(node.status, NodeStatus::Error);
+            assert_eq!(node.content.end, Some(EndReason::NotSaved));
+            assert_eq!(node.content.text, long);
+            let why = node.content.error.unwrap();
+            assert!(why.contains("is full"), "{why}");
+            assert!(why.contains(&*dir.path().to_string_lossy()), "{why}");
+            assert_eq!(app.store.running_since(turn.project_id).unwrap(), None);
+            let told = std::iter::from_fn(|| events.try_recv().ok())
+                .any(|(_, e)| matches!(&*e, Event::Error { message, .. } if *message == why));
+            assert!(told);
+
+            // Any later save takes it along.
+            app.store.fill_disk(false);
+            let other = app.store.get_node(turn.chat_root).unwrap().unwrap();
+            app.store.save_node(&other).unwrap();
+            assert_eq!(app.store.unsaved(id), None);
+            let node = app.store.get_node(id).unwrap().unwrap();
+            assert_eq!(node.status, NodeStatus::Error);
+            assert_eq!(node.content.text, long);
+        }
     }
 
     /// Runs a turn in `session` that is stopped once the CLI has said "half", and then goes on as

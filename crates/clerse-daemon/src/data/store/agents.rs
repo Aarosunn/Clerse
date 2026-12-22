@@ -144,6 +144,12 @@ impl Store {
         stmt.query_map([chat_id], from_row)?.collect()
     }
 
+    /// How many agents run, in every chat: in a turn, or on in the background.
+    pub fn running_agents(&self) -> DbResult<u32> {
+        let count = "SELECT COUNT(*) FROM agents WHERE status = 'running'";
+        self.db().query_row(count, [], |r| r.get(0))
+    }
+
     /// Ends the agents that still run, of the reply `node` (and those they started) or, at start-up
     /// (their processes died with the last daemon), of all; returns them.
     pub fn end_agents(

@@ -4,7 +4,25 @@
 //! Module map: `data` (SQLite store) · `control` (permission bridge) · `execution` (starting and running a turn, pool of
 //! persistent processes) · `communication` (socket server, request dispatch) · `drivers` (`claude`, `codex`: command,
 //! process, lines in and out) · `features` (btw side questions, chat, plan, context snapshots,
-//! background shells, Views) · `errors` (a request's refusals).
+//! background shells, Views) · `errors` (a request's refusals) ·
+//! `lock` (one daemon per socket and per database).
+
+/// The standard `eprintln!`, but for one thing: it panics when it cannot write, and this one goes on.
+/// The daemon's messages go to a file on the disk its data is on (`daemon.log`), so on a full disk
+/// the line that says a save failed would end the turn's task before it says so to the user.
+///
+/// Defined before the modules, it is the `eprintln!` of all of them, those of the crate's binaries
+/// that import it included.
+#[macro_export]
+macro_rules! eprintln {
+    ($($line:tt)*) => {{
+        let line = ::std::format_args!($($line)*);
+        let _ = ::std::io::Write::write_fmt(
+            &mut ::std::io::stderr(),
+            ::std::format_args!("{line}\n"),
+        );
+    }};
+}
 
 mod communication;
 mod control;
@@ -13,8 +31,9 @@ mod drivers;
 mod errors;
 mod execution;
 mod features;
+mod lock;
 
-use clerse_protocol::{AgentStatus, ErrorCode, Event, NodeId, ProjectId, RpcError};
+use clerse_protocol::{AgentStatus, ErrorCode, Event, NodeId, ProjectId, RpcError, Work};
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -56,6 +75,9 @@ pub(crate) const NO_PROJECT: ProjectId = 0;
 /// State shared by every connection and turn.
 pub(crate) struct App {
     pub store: data::store::Store,
+    /// The lock beside the database ([`lock::claim_data`]). After `store`: fields are dropped in
+    /// order, so the database is closed when another daemon gets it. `None` in tests.
+    _data_lock: Option<std::fs::File>,
     pub perms: control::permissions::Permissions,
     /// Every emitted event, tagged with its project (or [`NO_PROJECT`]); each connection filters
     /// by subscription. Shared, not copied, into each: the channel's slots are all allocated up
@@ -302,19 +324,20 @@ impl App {
         self.turns().iter().any(|t| t.window_head == Some(head))
     }
 
-    pub(crate) fn running_turns(&self) -> u32 {
-        self.turns().len() as u32
-    }
-
-    /// True while a turn, a side question, a description or something in the background runs.
-    pub(crate) fn is_busy(&self) -> bool {
-        fn any<T>(m: &Mutex<T>, empty: impl Fn(&T) -> bool) -> bool {
-            !empty(&m.lock().unwrap_or_else(|e| e.into_inner()))
+    /// All that runs now. The one place that says what counts as busy: an update stops the daemon
+    /// only when this is nothing.
+    pub(crate) fn work(&self) -> data::store::DbResult<Work> {
+        fn count<T>(m: &Mutex<T>, len: impl Fn(&T) -> usize) -> u32 {
+            len(&m.lock().unwrap_or_else(|e| e.into_inner())) as u32
         }
-        any(&self.turns, |t| t.is_empty())
-            || any(&self.asides, |a| a.is_empty())
-            || any(&self.describing, |d| d.is_empty())
-            || self.live.any_busy()
+        Ok(Work {
+            turns: count(&self.turns, |t| t.len()),
+            asides: count(&self.asides, |a| a.len()),
+            descriptions: count(&self.describing, |d| d.len()),
+            shells: self.shells.count(),
+            // From the store, wherever their session is: in a turn, in one that settles, parked.
+            agents: self.store.running_agents()?,
+        })
     }
 
     /// Stop the turn of window `head`, or every running turn when `None`. Returns `true` if at
@@ -381,6 +404,7 @@ impl App {
     pub(crate) fn for_test(store: data::store::Store) -> Arc<Self> {
         Arc::new(Self {
             store,
+            _data_lock: None,
             perms: control::permissions::Permissions::default(),
             events: broadcast::channel(64).0,
             workspace_changes: Mutex::new(()),
@@ -437,7 +461,7 @@ impl Handle {
     }
 }
 
-/// Claim the socket, open the DB, recover from a crash, and start serving in the background.
+/// Claim the socket and the DB, open it, recover from a crash, and start serving in the background.
 pub async fn start(config: Config) -> io::Result<Handle> {
     // Claimed first: a second daemon must fail here, before it can touch (and "recover") the DB
     // of a running one. Listening last: a client that connects has a daemon with its data open,
@@ -451,10 +475,13 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         );
     }
     let data_dir = (config.db_path.parent()).map_or_else(PathBuf::new, PathBuf::from);
+    create_private_dir(&data_dir, 0o700)?;
+    let data_lock = lock::claim_data(&config.db_path, &config.socket).await?;
     let store = open_store(&config)?;
     let listener = communication::socket::listen(&config.socket)?;
     let app = Arc::new(App {
         store,
+        _data_lock: Some(data_lock),
         perms: control::permissions::Permissions::default(),
         events: broadcast::channel(4096).0,
         workspace_changes: Mutex::new(()),
@@ -492,9 +519,6 @@ pub async fn start(config: Config) -> io::Result<Handle> {
 }
 
 fn open_store(config: &Config) -> io::Result<data::store::Store> {
-    if let Some(dir) = config.db_path.parent() {
-        create_private_dir(dir, 0o700)?;
-    }
     // Create the file ourselves so it is never world-readable, even briefly.
     #[cfg(unix)]
     {

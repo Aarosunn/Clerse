@@ -185,8 +185,11 @@ fn list(name: &str) -> Option<MenuScene> {
                 .into(),
         )),
         "hub-list-old-daemon" => without_daemon(NoDaemon::Old {
-            turns: 2,
-            shells: 0,
+            work: clerse_protocol::Work {
+                turns: 1,
+                agents: 2,
+                ..Default::default()
+            },
             restarting: false,
         }),
         _ => list_data(),

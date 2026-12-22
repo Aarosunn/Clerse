@@ -176,7 +176,8 @@ impl Pool {
     }
 
     /// Something runs in the background of a process without a turn.
-    pub(crate) fn any_busy(&self) -> bool {
+    #[cfg(test)]
+    fn any_busy(&self) -> bool {
         self.idle().iter().any(|p| p.busy.is())
     }
 }
