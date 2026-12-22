@@ -233,3 +233,23 @@ fn a_send_kept_for_the_folder_question_waits_for_the_pick_too() {
     let calls = m.on_response(&set(2, P::Bypass), told(1, P::Bypass));
     assert!(is_turn(&calls, 2, "go"), "{calls:?}");
 }
+
+/// REV2 D11: the pick named another node than the turn that waits for it, and the answer comes when
+/// another workspace is open: nothing says any more that both are of one window.
+#[test]
+fn a_turn_that_waits_for_a_pick_goes_out_with_another_workspace_open() {
+    let mut m = model();
+    m.select(Some(2));
+    m.pick_mode(2, P::Bypass);
+    assert_eq!(m.retry(1), [], "waits for the pick");
+    m.open_project(2);
+    let retry = Call::TurnResend {
+        node_id: 1,
+        prompt: None,
+    };
+    assert_eq!(
+        m.on_response(&set(2, P::Bypass), told(1, P::Bypass)),
+        [retry]
+    );
+    assert!(!m.turn_waits(1));
+}
