@@ -469,6 +469,10 @@ fn also_edited_by(
 /// The chip's tooltip on a branch window's tab (UX `.bw-turn` title).
 pub const BRANCH_POINT_TIP: &str = "Show the message this branch forks";
 
+/// The tooltip of the label that stands there once that message was cleared (UX `detachBranches`).
+pub const CUT_TIP: &str =
+    "The message this branch forked from was cleared. The branch keeps its own session.";
+
 /// The message a branch window forks, by the branch line drawn to it: (window, item) and the
 /// chip's tooltip. `None` for a window nothing branches from.
 pub fn branch_point(windows: &[Win], links: &[Link], win: WinId) -> Option<(WinId, usize, String)> {

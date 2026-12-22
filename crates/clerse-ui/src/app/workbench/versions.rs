@@ -28,7 +28,11 @@ impl Workbench {
         }
         let n = l.model.nodes.iter().find(|n| n.id == head);
         let name = n.map(branch_name).unwrap_or_default();
-        if running {
+        if n.is_some_and(|n| n.is_chat()) {
+            l.model.status = format!(
+                "the message {name} forks was cleared, so there is nowhere to minimise it to"
+            );
+        } else if running {
             l.model.status = "minimise the branch once this answer finishes".into();
         } else if !can_dock(&l.model.nodes, head) {
             l.model.status = format!(
