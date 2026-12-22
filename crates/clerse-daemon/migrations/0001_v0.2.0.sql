@@ -71,8 +71,6 @@ CREATE TABLE nodes (
 );
 CREATE INDEX nodes_by_project ON nodes(project_id);
 CREATE INDEX nodes_by_parent ON nodes(parent_id);
--- The few that run: asked for after each change of a node.
-CREATE INDEX nodes_running ON nodes(project_id, created_at) WHERE status = 'streaming';
 CREATE INDEX nodes_by_session ON nodes(claude_session_id);
 CREATE INDEX nodes_by_agent ON nodes(agent_id) WHERE agent_id IS NOT NULL;
 CREATE INDEX nodes_by_first_attempt ON nodes(COALESCE(resend_of, id));

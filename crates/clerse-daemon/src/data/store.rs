@@ -1823,8 +1823,8 @@ fn account_of(db: &Connection, id: NodeId) -> DbResult<AccountId> {
     Ok(a.unwrap_or(FIRST_ACCOUNT))
 }
 
-/// The replies of project `?1` that run, oldest first. Asked after each change of a node: not one that
-/// ended may be looked at.
+/// The replies of project `?1` that run, oldest first. They are few: whether one is deleted is looked up
+/// from it, not by a walk down from every deleted message.
 const RUNNING: &str = "SELECT id, created_at FROM nodes
      WHERE project_id = ?1 AND status = 'streaming' ORDER BY created_at";
 
@@ -2352,7 +2352,6 @@ mod tests {
             (attempts::ATTEMPTS, &1, "nodes_by_first_attempt"),
             (attempts::STANDING, &1, "nodes_standing"),
             (SESSION_COST_BASE, &"s", "nodes_by_session"),
-            (RUNNING, &1, "nodes_running"),
         ] {
             let plan = query_plan(&db, sql, arg);
             assert!(
