@@ -19,6 +19,7 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | F4 one window engine | build | L4, claude2 | |
 | F5 render base and counters | build | L5, session xhigh | |
 | F6 motion base | build | L6, claude2 | |
+| CAP recordings for the drivers | done | session, Sonnet | `.runs/tmp/CAP/FINDINGS.md` + recordings; F2, D1, D2, P6 read it, it wins over DRIVERS.md |
 | P1-P11 | todo | | split below |
 | D1-D6 | todo | | split below |
 | S, V, H, C, E | todo | | phases 3-6 |
@@ -28,12 +29,13 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   c) `thinking_delta` and stored thinking; d) optional cost and context categories; e) usage per account with named windows;
   f) two modes, old `ask`/`plan` read as Auto; g) driver on permission request and allow rule, stored deny reason;
   h) child chats (`parent_node_id`, `tool_call_id`) and agents table; i) shells: record, list, event, stop, tell;
-  j) canvas layout: column under the chat, many Views windows, stacks, minimised, own widths; k) `version` call and stop request;
+  j) retry and edit replace, undo restores (ADR 0024); k) `version` call and stop request;
   l) fresh schema, versioned from v0.2.0.
 - **F2**: a) trait, commands, events, capabilities; b) Claude behind it, fixtures unchanged; c) permission lines in the driver;
   d) pool counts connections; e) scrub list per driver.
 - **F3**: a) column under the chat; b) own widths and fit; c) opening never widens a section with room; d) an edge or gutter moves
-  only its neighbours; e) landing box = drop, same function; f) many Views windows and stacks in the tree; g) minimise and back.
+  only its neighbours; e) landing box = drop, same function; f) many Views windows and stacks in the tree; g) minimise and back;
+  h) the canvas layout records (protocol) are F3's, so that they have one writer.
 - **F4**: a) one window model for chat, branch, agent, shell; b) one item list and one body; c) per-kind differences are data.
 - **F5**: a) pan and drag reuse a finished window's paint; b) counters for redraws, layouts, allocations; c) gate script + baseline.
 - **F6**: a) every duration and curve of the artifact as a named token; b) reduced motion in the one place; c) callers moved.
@@ -56,5 +58,14 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   semicolons; amounts unchanged. The $0.62 spent before the run still counts in the sum (the run has $49.38).
 - 2026-12-21: `docs/status/overnight-run-state.md` keeps its old name, because the watchdog reads that path.
 
+- 2026-12-21: `codex app-server` adds every folder it opens to the trusted projects in the owner's Codex config. The recording left one
+  entry there, `.runs/tmp/CAP/repo`. Not removed (it is the owner's file): **for the owner's report**. D1 must look for a way to avoid it.
+- 2026-12-21: Gemini weekly quota on agy is at 0.6%, so D3's three prompts may not be possible; D3 is proven on the fake agent then.
+
+## Facts that later rows need
+- Claude CLI: when a background shell ends, the CLI starts a paid turn by itself. The artifact waits for "Tell Claude" (P6, F2 must hold it).
+- Claude CLI: interrupt, mode and model work in a live process. Thinking text needs `--thinking-display summarized`.
+- Codex: interrupt leaves the running command alive as a background terminal; it must be cleaned up explicitly (D1).
+
 ## Real spend
-See `docs/status/cost-ledger.csv`. Codex runs: 0. Antigravity prompts: 0 of 3.
+See `docs/status/cost-ledger.csv`. Codex: 14 short turns (CAP). Antigravity prompts: 0 of 3.
