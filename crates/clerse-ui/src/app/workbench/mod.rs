@@ -26,6 +26,7 @@ use super::chrome;
 use super::rename::Rename;
 use super::ui_state::{Controls, Menu};
 use super::*;
+use crate::args::Start;
 use crate::canvas::camera::{Glide, Target};
 use crate::canvas::drag::HoldEnd;
 use crate::canvas::fit;
@@ -350,14 +351,17 @@ impl Workbench {
         this
     }
 
-    /// Live mode against the daemon on `socket_path()` (spawned if nobody answers).
-    pub fn live(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// Live mode against the daemon on `socket_path()` (spawned if nobody answers). The splash
+    /// plays over what the app was started for.
+    pub fn live(start: Start, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let cwd = std::env::current_dir()
             .map(|p| p.display().to_string())
             .unwrap_or_default();
         let mut model = Model::new(&cwd);
-        // Launch → Home → a project: the splash plays over the menu's Home.
-        model.start_in_menu();
+        match start {
+            Start::Home => model.start_in_menu(),
+            Start::Folder(folder) => model.start_in_folder(folder),
+        }
         model.load_prefs(super::prefs::path());
         // The Hub's days and clock times are the user's own (fixtures and tests stay on UTC),
         // read again each time the Hub opens.

@@ -376,3 +376,15 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 **Which process.** An idle one of that account, also the one whose reply has just ended; else one started for the question and killed with the answer (10 s at most). It is started in our data folder with `--setting-sources user`, so no folder's settings are used and nothing has to be asked first (ADR 0032); with the flags of a side question, `--no-session-persistence`, and no message, so it can run nothing. It is never parked and does not count as a live process.
 
 **Context.** Asked at the end of a stopped or failed turn too, if its process lives; the next message waits for that at most 1 s (3 s after a complete reply). Later: only the process that idles at that reply. A chat without a process keeps its last snapshot. Resuming its session only for the question is built (`global/context_by_resume`, off): it is turned on once a check shows that it costs nothing and leaves the session as it is.
+||||||| ae4652d2
+
+## ADR 0034: `clerse` opens the folder it is started in
+2026-12-22 · accepted (v0.2.0 run; owner: "it shouldnt choose folder for v0.2.0 we just spawn it in this directory"). Replaces "launch always starts on the Hub" (2026-12-11).
+
+- **What:** a start in a folder shows that folder's canvas when the splash ends. The app sends `project.add`, which opens a known workspace, brings an archived one back and makes a new one: the same call as "Add workspace", no new protocol. A canvas without a chat has the keys in its text box. `clerse <folder>` does it for that folder.
+- **The folder as it is:** no jump up to the repository's root. A folder inside a workspace is a workspace of its own.
+- **No folder anybody chose:** started in the home folder itself or in `/` (the desktop entry), or in a folder that is gone, the app opens the Hub as before. Named (`clerse ~`), these two open like any folder. `--home` opens the Hub anywhere; dev scripts use it. So does `--replay`: a tape knows only its own folders.
+- **The splash covers it all:** it leaves once the workspace's chats and its canvas are there, so neither the Hub nor an empty canvas shows on the way. The daemon is asked beside the first frame, as before.
+- **When it fails:** without a daemon the empty canvas shows the Hub's words and button, and the folder opens once there is one. A folder removed after the start leads to the Hub, which says so.
+- **The command line:** `--help` and `--version` print and end; an unknown option, a second folder or a path that is no folder is one line on stderr and exit 2. None of them opens a window, starts a daemon or writes a file. `clerse-daemon` does the same.
+- Rejected: the repository's root (surprising in a monorepo, and the owner wants "this directory"); a new `project.open` call (`project.add` already does it).

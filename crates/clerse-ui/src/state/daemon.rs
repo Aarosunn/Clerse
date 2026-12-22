@@ -18,6 +18,7 @@ impl Model {
             },
             Call::AccountList {},
         ];
+        calls.extend(self.start_call());
         if self.view == View::Menu {
             calls.push(Call::CollectionList {});
             calls.push(Call::SettingsGet {
@@ -276,12 +277,12 @@ impl Model {
 
     /// Load the nodes of every project but `cur` for the menu; forget snapshots of projects that
     /// are gone.
-    pub(super) fn load_others(&mut self, cur: ProjectId) -> Vec<Call> {
+    pub(super) fn load_others(&mut self, cur: Option<ProjectId>) -> Vec<Call> {
         let ids: Vec<ProjectId> = self.projects.iter().map(|p| p.id).collect();
         self.menu_nodes.retain(|id, _| ids.contains(id));
         self.menu_agents.retain(|id, _| ids.contains(id));
         ids.into_iter()
-            .filter(|&id| id != cur)
+            .filter(|&id| Some(id) != cur)
             .map(|id| Call::NodeList { project_id: id })
             .collect()
     }
@@ -389,6 +390,13 @@ impl Model {
                 return calls;
             }
             Err(e) => {
+                if let Call::CanvasGet { project_id } = call {
+                    self.start_loaded(*project_id);
+                }
+                let start = self.start_call().as_ref() == Some(call);
+                if start {
+                    self.start_refused();
+                }
                 // The Hub's New: taken before `on_send_failed` drops it.
                 let hub = matches!(call, Call::ProjectAdd { .. }) && self.hub_add(call).is_some();
                 // On the Hub the canvas status is not drawn: the error is its toast too, in
@@ -411,6 +419,7 @@ impl Model {
                     }
                     // The Hub's New: the toast says why; no path field opens behind the Hub.
                     Call::ProjectAdd { .. } if hub => {}
+                    Call::ProjectAdd { .. } if start => return self.menu_refresh(),
                     Call::ProjectAdd { path, .. } => {
                         self.path_input.set(path);
                         self.enter_mode(Mode::AddProject);
@@ -430,9 +439,14 @@ impl Model {
                     .project
                     .filter(|id| self.projects.iter().any(|p| p.id == *id));
                 let for_menu = std::mem::take(&mut self.menu_list_pending);
+                if self.start_call().is_some() {
+                    // Its answer comes next, and says which one to open.
+                    let menu = for_menu || self.view == View::Menu;
+                    return if menu { self.load_others(None) } else { vec![] };
+                }
                 if for_menu && let Some(cur) = keep {
                     // The menu opened: the current project is live already; load the others.
-                    return self.load_others(cur);
+                    return self.load_others(Some(cur));
                 }
                 // Launch prefers a workspace not archived (old trashed ones are archived since
                 // migration 0017); an all-archived list still opens its first.
@@ -448,14 +462,14 @@ impl Model {
                         let mut calls = self.open_project(id);
                         if for_menu || self.view == View::Menu {
                             // (Re)connected on the menu: it shows every project, not just this one.
-                            calls.extend(self.load_others(id));
+                            calls.extend(self.load_others(Some(id)));
                         }
                         calls
                     }
                     None => {
                         self.status = "no projects yet — ctrl-n to add one".into();
-                        // Launch always starts on the Hub (owner, 2026-12-11), empty or not: its
-                        // New button is the mouse way to add the first workspace.
+                        // Started on the Hub: its New button is the mouse way to add the first
+                        // workspace.
                         vec![]
                     }
                 }
@@ -531,6 +545,9 @@ impl Model {
                     let live = self.menu_live(0);
                     menu_live::added(&mut self.menu, &live, &project, before);
                     return vec![];
+                }
+                if self.start_call().as_ref() == Some(call) {
+                    return self.start_opened(project);
                 }
                 let status = format!("project {} — Enter to write a prompt", project.name);
                 let id = project.id;
@@ -645,6 +662,7 @@ impl Model {
             }
             Call::CanvasGet { project_id } if Some(*project_id) == self.project => {
                 self.layout = Some(parse(value).unwrap_or_default());
+                self.start_loaded(*project_id);
                 vec![]
             }
             Call::InboxList { .. } => {

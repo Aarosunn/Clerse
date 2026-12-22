@@ -36,6 +36,7 @@ mod requests;
 mod sections;
 mod shells;
 mod side;
+mod start;
 mod stream;
 mod tab_row;
 mod tips;
