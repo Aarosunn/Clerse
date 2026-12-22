@@ -79,19 +79,6 @@ impl Env {
         Env::build(dir, path.to_str().unwrap(), "").await
     }
 
-    /// Same, on a database `seed` writes first (before the daemon opens it). `seed` gets the
-    /// env's directory: the database is `data/clerse.db` in it and the project dir `proj`.
-    pub async fn with_db(fixture: &str, seed: impl FnOnce(&Path)) -> Env {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("data")).unwrap();
-        seed(dir.path());
-        let path = format!(
-            "{}/../../dev/fixtures/claude/{fixture}.ndjson",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        Env::build(dir, &path, "").await
-    }
-
     pub async fn build(dir: tempfile::TempDir, fixture: &str, extra_env: &str) -> Env {
         let script = dir.path().join("claude.sh");
         std::fs::write(

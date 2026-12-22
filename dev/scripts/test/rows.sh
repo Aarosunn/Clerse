@@ -104,8 +104,8 @@ na() { want "$1" || return 0; done_rows+="$1 "; record "$1" NOT-AUTOMATED "$2" "
 # ---------------------------------------------------------------- prompts
 # The fake replays one fixed reply (a Write card, then "denied"), so any text makes a card. The real claude answers
 # what it is asked: with --real the prompts that need a card name the tool, the others ask for one word and no tool,
-# and /plan is typed whole (the real CLI lists skills such as /plugin-authoring above /plan, so "/pl" lights one).
-p_hello=hello p_second=second p_third=third p_stop="stop by square" p_model="model check" slash_plan=pl pick_model=k
+# and /model is typed whole (the real CLI may list skills that start with "mo" above it).
+p_hello=hello p_second=second p_third=third p_stop="stop by square" p_model="model check" slash_model=mo pick_model=k
 if [ -n "$real" ]; then
   p_hello="Use the Write tool to create note.txt containing the word hello, then say done."
   p_second="Use the Write tool to create second.txt containing the word two, then say done."
@@ -113,7 +113,7 @@ if [ -n "$real" ]; then
   p_stop="Use the Write tool to create stop.txt containing the word stop, then say done."
   p_model="Reply with the single word ok and use no tools."
   pick_model="jjj" # the list opens on its first row (Fable); j twice more is Haiku: j alone is Opus, a turn that costs 40 times more
-  slash_plan=plan
+  slash_model=model
 fi
 
 # ---------------------------------------------------------------- helpers
@@ -317,14 +317,13 @@ s_M66() { # @ lists project files; Enter picks, the message holds the path
   until_ok 10 user_has "@hello.txt" || { fail "no stored message with @hello.txt: $(users)"; return 1; }
   turn_done || return 1
 }
-s_M64() { # / + pl + Enter runs /plan: the mode is stored, nothing goes out as a turn
-  local n=$(user_count) c=$(chat)
-  keys -k Return -s 300 / -s 800 "$slash_plan" -s 400
+s_M64() { # / + mo + Enter runs /model: its picker opens, nothing goes out as a turn
+  local n=$(user_count)
+  keys -k Return -s 300 / -s 800 "$slash_model" -s 400
   keys -k Return
-  until_ok "$ui_wait" mode_is "$c" plan || { fail "/$slash_plan Enter did not store plan"; return 1; }
-  keys / -s 300 plan -s 300
-  keys -k Return
-  until_ok "$ui_wait" mode_is "$c" ask || { fail "/plan again did not return to ask"; return 1; }
+  sleep 1
+  live_shot rows/M64-model.png
+  keys -k Escape -s 300 -k Escape -s 300
   [ "$(user_count)" = "$n" ] || { fail "a / command went out as a turn"; return 1; }
 }
 s_M65() { # terminal-only command: said not supported, never sent
@@ -337,14 +336,14 @@ s_M65() { # terminal-only command: said not supported, never sent
   live_shot rows/M65-note.png
   keys -k Escape -s 200 -M ctrl a -m ctrl -k BackSpace -s 200 # leave the composer empty
 }
-s_M56() { # the mode pill cycles ask, auto, plan, bypass; the daemon stores each (P16)
+s_M56() { # the mode pill switches auto and bypass; the daemon stores each (P16)
   local c=$(chat) m
   pointer_start
-  for m in auto plan bypass ask; do
+  for m in bypass auto; do
     gesture_until mode_is "$c" "$m" -- pcw 1111 141 0.8 || { fail "pill click did not store $m"; return 1; }
     sleep 0.5
   done
-  row_msg="ask -> auto -> plan -> bypass -> ask stored by the daemon"
+  row_msg="auto -> bypass -> auto stored by the daemon"
 }
 s_P16() { s_M56; }
 s_M62() { # ctrl+m opens the model picker; j and Enter pick; the next turn uses it
@@ -493,11 +492,11 @@ s_M19() { # b opens a branch draft; the prompt makes a branch node under the rep
   turn_done || return 1
   row_msg="branch node $BR"
 }
-s_M50() { # a branch starts in ask whatever the parent's mode (fork isolation)
+s_M50() { # a branch's mode is its own: the chat's later change does not reach it
   local c=$(chat)
   q chat.set_mode "{\"node_id\":$c,\"mode\":\"bypass\"}" >/dev/null
-  mode_is "$BR" ask || { fail "branch mode is $(q chat.get_mode "{\"node_id\":$BR}")"; return 1; }
-  q chat.set_mode "{\"node_id\":$c,\"mode\":\"ask\"}" >/dev/null
+  mode_is "$BR" auto || { fail "branch mode is $(q chat.get_mode "{\"node_id\":$BR}")"; return 1; }
+  q chat.set_mode "{\"node_id\":$c,\"mode\":\"auto\"}" >/dev/null
 }
 s_C21() { # the chat and its branch are one section: saving it after one gutter drag
   local sec

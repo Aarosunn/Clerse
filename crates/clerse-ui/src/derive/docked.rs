@@ -1,6 +1,6 @@
 //! Docked branches (M52, M20; UX `dockB`, `attEnter`): a branch folded onto the version switcher
 //! of the message it forks. The branch has no tile; its message counts it as one more version
-//! after its attempts. Shown in place, the window keeps its own chain up to the node the branch
+//! after the chat's own line. Shown in place, the window keeps its own chain up to the node the branch
 //! forks and carries on with the branch's messages, read only: sending still goes to the chat's
 //! own line.
 
@@ -107,25 +107,17 @@ pub(crate) fn docks_on(docks: &[Dock], on: NodeId) -> Vec<&Dock> {
     docks.iter().filter(|d| d.on == on).collect()
 }
 
-/// The pill of message `i` (its shown attempt): its attempts, then its docked branches. `pick`
-/// is the branch shown in place, if any. `None`: one version only.
-pub(crate) fn pill(
-    groups: &AttemptGroups,
-    nodes: &[Node],
-    i: usize,
-    ran_tools: bool,
-    on: &[&Dock],
-    pick: Option<NodeId>,
-) -> Option<Attempts> {
-    let own = groups.pill(nodes, i, ran_tools);
+/// The pill of the message the branches `on` are docked on: the chat's own line, then those
+/// (ADR 0024: a retry is no version). `pick` is the branch shown in place, if any; `ran_tools`:
+/// the reply on the chat's own line used a tool. `None`: one version only.
+pub(crate) fn pill(ran_tools: bool, on: &[&Dock], pick: Option<NodeId>) -> Option<Attempts> {
     if on.is_empty() {
-        return own;
+        return None;
     }
-    let (attempts, at) = own.map_or((1, 0), |p| (p.count, p.index));
     let docked = pick.and_then(|h| on.iter().position(|d| d.head == h));
     Some(Attempts {
-        index: docked.map_or(at, |p| attempts + p),
-        count: attempts + on.len(),
+        index: docked.map_or(0, |p| p + 1),
+        count: on.len() + 1,
         ran_tools: ran_tools && docked.is_none(),
         branch: docked.is_some(),
     })
@@ -136,9 +128,7 @@ pub(crate) fn pill(
 pub enum Pull {
     /// The version shown is a docked branch: open it as a tile again.
     Undock { head: NodeId, on: NodeId },
-    /// The version shown is an attempt of a message with others: it becomes a branch of its own.
-    Promote(NodeId),
-    /// The message has one version: it stays in the chat.
+    /// The version shown is the chat's own line: it stays in the chat.
     OnlyVersion,
 }
 
@@ -146,14 +136,12 @@ pub enum Pull {
 /// in place.
 pub fn pull_out(
     nodes: &[Node],
-    fork_heads: &BTreeSet<NodeId>,
     docks: &[Dock],
     picks: &HashMap<NodeId, DockPick>,
     user: NodeId,
 ) -> Pull {
     let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
-    let groups = AttemptGroups::new(nodes, &index, fork_heads);
-    let on = groups.origin(user);
+    let on = AttemptGroups::new(nodes, &index).origin(user);
     if let Some(p) = picks.get(&on)
         && docks
             .iter()
@@ -161,11 +149,7 @@ pub fn pull_out(
     {
         return Pull::Undock { head: p.head, on };
     }
-    if groups.members(on).len() >= 2 {
-        Pull::Promote(user)
-    } else {
-        Pull::OnlyVersion
-    }
+    Pull::OnlyVersion
 }
 
 /// The picks that still hold: owner window to what its window shows.
@@ -210,6 +194,7 @@ mod tests {
                 docked,
                 ..Default::default()
             },
+            account_id: 1,
             claude_session_id: None,
             x: 0.,
             y: 0.,
@@ -234,7 +219,7 @@ mod tests {
     fn map(nodes: &[Node]) -> (Threads, HashMap<NodeId, usize>) {
         let forks: BTreeSet<NodeId> = [5, 7].into();
         let index = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
-        (thread_map(nodes, &forks, &HashMap::new()), index)
+        (thread_map(nodes, &forks), index)
     }
 
     #[test]
@@ -266,17 +251,19 @@ mod tests {
     }
 
     #[test]
-    fn the_pill_counts_docked_branches_after_the_attempts() {
+    fn the_pill_counts_the_chats_line_then_its_docked_branches() {
         let n = nodes(true);
         let (t, index) = map(&n);
         let d = docks(&n, &index, &t.list, &t.groups, &t.stand_in);
         let on = docks_on(&d, 3);
         assert_eq!(on.len(), 2);
-        let none = pill(&t.groups, &n, 2, false, &on, None).unwrap();
+        let none = pill(true, &on, None).unwrap();
         assert_eq!((none.index, none.count, none.branch), (0, 3, false));
-        let seven = pill(&t.groups, &n, 2, false, &on, Some(7)).unwrap();
+        assert!(none.ran_tools);
+        let seven = pill(true, &on, Some(7)).unwrap();
         assert_eq!((seven.index, seven.count, seven.branch), (2, 3, true));
-        assert!(pill(&t.groups, &n, 0, false, &docks_on(&d, 1), None).is_none());
+        assert!(!seven.ran_tools);
+        assert!(pill(false, &docks_on(&d, 1), None).is_none());
     }
 
     #[test]
@@ -284,27 +271,10 @@ mod tests {
         let n = nodes(true);
         let (t, index) = map(&n);
         let d = docks(&n, &index, &t.list, &t.groups, &t.stand_in);
-        let forks: BTreeSet<NodeId> = [5, 7].into();
         let mut picks = HashMap::new();
-        assert_eq!(pull_out(&n, &forks, &d, &picks, 3), Pull::OnlyVersion);
+        assert_eq!(pull_out(&n, &d, &picks, 3), Pull::OnlyVersion);
         picks.insert(3, DockPick { head: 5, tip: 4 });
-        assert_eq!(
-            pull_out(&n, &forks, &d, &picks, 3),
-            Pull::Undock { head: 5, on: 3 }
-        );
-    }
-
-    #[test]
-    fn pulling_out_an_attempt_of_a_retried_message_promotes_it() {
-        let mut n = nodes(false);
-        let mut retry = node(9, Some(2), Role::User, false);
-        retry.content.resend_of = Some(3);
-        n.push(retry);
-        let forks: BTreeSet<NodeId> = [5, 7].into();
-        assert_eq!(
-            pull_out(&n, &forks, &[], &HashMap::new(), 9),
-            Pull::Promote(9)
-        );
+        assert_eq!(pull_out(&n, &d, &picks, 3), Pull::Undock { head: 5, on: 3 });
     }
 
     /// Project 1 holding `nodes`, both branches (5, 7) window heads.
@@ -349,7 +319,7 @@ mod tests {
             .map(|w| w.id)
             .collect();
         assert_eq!(threads, [1], "no tile for a docked branch");
-        // Ask 3 is the third item of the chat: 1 attempt + 2 docked branches.
+        // Ask 3 is the third item of the chat: its own line + 2 docked branches.
         let Item::User { attempts, .. } = &thread_items(&d, 1)[2] else {
             panic!("ask 3")
         };

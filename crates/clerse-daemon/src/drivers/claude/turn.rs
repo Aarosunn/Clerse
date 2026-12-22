@@ -2,18 +2,18 @@
 //!
 //! Wire format verified against claude 2.1.332; see `dev/fixtures/claude/` and ADR 0001.
 
-use super::command::{claude_bin, command, spawn_error, warn_unlisted};
+use super::command::{command, spawn_error, warn_unlisted};
 use super::parser::{CliEvent, is_resume_miss, parse_line};
 use crate::App;
 use crate::control::permissions::{self, Ask, PermUpdate};
 use crate::data::store::{cancel_pending, now_ms};
 use crate::execution::pool::{self, Key, Live};
 use crate::features::plan::PlanNote;
-use crate::features::{clear, context, mode};
+use crate::features::{accounts, clear, context, mode};
 use clerse_protocol::{
-    AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, EndReason, ErrorCode, Event,
-    Node, NodeContent, NodeId, NodeStatus, PermissionMode, PermissionOutcome, ProjectId, Role,
-    RpcError, ToolCall, ToolPermission, TurnOptions, TurnStarted,
+    AccountId, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Driver, EndReason,
+    ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, ProjectId, Role,
+    RpcError, Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -75,10 +75,15 @@ impl<T> Drop for AbortOnDrop<T> {
 /// What this turn cost. `reported` is the CLI's own figure for it (`turn_cost_usd`). A `result`
 /// without one only has `total_cost_usd`, which is cumulative for the session: the turn then cost
 /// `total - base`, `base` being the total last seen for the session we resumed (0 for a fresh
-/// one), never negative. The subtraction alone is wrong where a resumed process starts its total
-/// again (CLI 2.1.353; a btw forked from a live chat).
-pub(crate) fn per_turn_cost(reported: Option<f64>, total: Option<f64>, base: f64) -> Option<f64> {
-    reported.or_else(|| total.map(|t| (t - base).max(0.0)))
+/// one). `None` = unknown, never 0: no figure at all, a session whose total we never saw, or a
+/// total below its base (the resumed process started its total again: CLI 2.1.353, a btw forked
+/// from a live chat).
+pub(crate) fn per_turn_cost(
+    reported: Option<f64>,
+    total: Option<f64>,
+    base: Option<f64>,
+) -> Option<f64> {
+    reported.or_else(|| Some(total? - base?).filter(|c| *c >= 0.0))
 }
 
 /// A stop was asked for and not seen yet (`App::cancel_turns` stores a `notify_one` permit when
@@ -134,26 +139,14 @@ impl Drop for Busy {
 }
 
 /// The chat a node belongs to, as ONE key for the turn slot (`begin_turn`) and `turn.cancel`: the
-/// node's top ancestor, and while that root is itself a re-ask of another root (`resend_of`, ADR
-/// 0005: a resend of a chat's first message makes a new root), the chat of the root it re-asks.
-/// So the original and every attempt share a slot, and Stop by any node's id finds it.
+/// node's top ancestor, by the first attempt at that message (a retry of a chat's first message is
+/// a root too), so Stop by any node's id finds it.
 pub(crate) fn root_of(app: &App, id: NodeId) -> Result<NodeId, RpcError> {
-    let mut id = id;
-    // `resend_of` always names an older node, so this ends; the bound is only a seatbelt.
-    for _ in 0..10_000 {
-        let node = app
-            .store
-            .get_node(id)
-            .map_err(internal)?
-            .ok_or_else(|| not_found(format!("no node {id}")))?;
-        let ancestors = app.store.ancestors(node.id).map_err(internal)?;
-        let root = ancestors.first().unwrap_or(&node);
-        match root.content.resend_of {
-            Some(orig) => id = orig,
-            None => return Ok(root.id),
-        }
-    }
-    Err(internal("resend chain too long"))
+    let node = (app.store.get_node(id).map_err(internal)?)
+        .ok_or_else(|| not_found(format!("no node {id}")))?;
+    let ancestors = app.store.ancestors(id).map_err(internal)?;
+    let root = ancestors.first().unwrap_or(&node);
+    Ok(root.content.resend_of.unwrap_or(root.id))
 }
 
 /// `not_found` for a node in a deleted branch: nothing grows there until it is restored.
@@ -325,14 +318,6 @@ pub fn start_turn(
     if let Some(m) = &options.model {
         check_model(m)?;
     }
-    if matches!(
-        options.permission_mode,
-        Some(PermissionMode::Auto | PermissionMode::Bypass)
-    ) {
-        return Err(bad_request(
-            "auto and bypass permission modes must be set on the window with chat.set_mode",
-        ));
-    }
     let sizes = check_attachments(&attachments)?;
     begin_turn(
         app,
@@ -346,23 +331,35 @@ pub fn start_turn(
 }
 
 /// Start a turn as a brand-new branch window under `parent_id` (used by `aside.branch`'s re-ask
-/// fallback, ADR 0013): the new branch always starts in `Ask` whatever its parent window's mode.
+/// fallback).
 pub(crate) fn start_branch_turn(
     app: &Arc<App>,
     parent_id: NodeId,
     prompt: String,
-    mut options: TurnOptions,
+    options: TurnOptions,
 ) -> Result<TurnStarted, RpcError> {
     check_prompt(&prompt)?;
     if let Some(m) = &options.model {
         check_model(m)?;
     }
-    options.permission_mode = None;
     begin_turn(app, parent_id, Some(prompt), false, true, options, vec![])
 }
 
-/// `turn.resend`: ask the sent user node `node_id` again as a new sibling turn (ADR 0005).
-/// Starts in `Ask` whatever the original turn's or parent window's mode was (ADR 0013).
+/// `effort` as `--effort` takes it: one word (the CLI itself knows which ones a model has).
+fn check_effort(effort: &str) -> Result<(), RpcError> {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if effort.is_empty()
+        || effort.len() > 32
+        || effort.starts_with('-')
+        || !effort.chars().all(word)
+    {
+        return Err(bad_request(format!("not an effort level: {effort:?}")));
+    }
+    Ok(())
+}
+
+/// `turn.resend`: ask the sent user node `node_id` again as a new sibling turn, which stands in
+/// its place in its window (ADR 0024).
 pub fn resend_turn(
     app: &Arc<App>,
     node_id: NodeId,
@@ -377,11 +374,41 @@ pub fn resend_turn(
         node_id,
         prompt,
         true,
-        true,
+        false,
         TurnOptions::default(),
         vec![],
     )
 }
+
+/// `turn.restore`: put attempt `node_id` back in its message's place (ADR 0024). Nothing runs.
+pub fn restore_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, RpcError> {
+    let node = (app.store.get_node(node_id).map_err(internal)?)
+        .ok_or_else(|| not_found(format!("no node {node_id}")))?;
+    not_hidden(app, node_id)?;
+    if node.role != Role::User || node.status == NodeStatus::Draft {
+        return Err(bad_request("turn.restore takes a sent user message"));
+    }
+    // No turn starts in the window, and nothing clears it, between the checks and the change.
+    let _order = app.clear_changes();
+    let head = mode::window_head(&app.store, node_id)?;
+    if app.is_window_busy(head) {
+        return Err(RpcError::new(
+            ErrorCode::Busy,
+            "wait for this window's turn to finish",
+        ));
+    }
+    if node.content.session_epoch != app.store.window_epoch(head).map_err(internal)? {
+        return Err(bad_request(BEFORE_CLEAR));
+    }
+    for n in app.store.stand(node_id).map_err(internal)? {
+        app.emit(n.project_id, Event::NodeUpdated { node: n });
+    }
+    (app.store.get_node(node_id).map_err(internal)?).ok_or_else(|| internal("node vanished"))
+}
+
+/// Why a cleared message is neither re-asked nor restored: Claude's session no longer has it, and
+/// the window's line starts after it.
+const BEFORE_CLEAR: &str = "that message is from before /clear: make a branch from it instead";
 
 /// Why `target` is not a node to send (or, `resend`, re-send) from; None when it is.
 fn wrong_target(target: &Node, resend: bool) -> Option<RpcError> {
@@ -428,9 +455,8 @@ fn begin_turn(
     let mut chain = app.store.ancestors(target.id).map_err(internal)?;
     let root = root_of(app, target.id)?;
     let is_draft_prelim = target.role == Role::User && target.status == NodeStatus::Draft;
-    let creates_new_window = resend
-        || force_new_window
-        || (!is_draft_prelim && mode::has_continuation(&app.store, target.id)?);
+    let creates_new_window = force_new_window
+        || (!resend && !is_draft_prelim && mode::has_continuation(&app.store, target.id)?);
     let existing_head = if creates_new_window {
         None
     } else {
@@ -453,6 +479,25 @@ fn begin_turn(
     if let Some(e) = wrong {
         return Err(e);
     }
+    if existing_head.is_some() {
+        // The turn goes on its window's line. (Read after the claim: `turn.restore` cannot move
+        // the line now.) A replaced attempt itself can be asked again.
+        let on_line = if resend {
+            target.parent_id
+        } else {
+            Some(target.id)
+        };
+        let path = on_line.map(|id| app.store.window_path(id)).transpose();
+        let path = path.map_err(internal)?.flatten();
+        if path.is_some_and(|p| Some(p.head) == existing_head && !p.stands()) {
+            return Err(bad_request(
+                "a retry or an edit replaced that part of the chat: turn.restore it first",
+            ));
+        }
+    }
+    if resend && target.content.session_epoch != epoch {
+        return Err(bad_request(BEFORE_CLEAR));
+    }
     // Read before any node is inserted (an error after that would leave one `streaming`).
     let task_list = task_list_id(app, root, epoch)?;
 
@@ -462,10 +507,9 @@ fn begin_turn(
         let prompt = prompt.unwrap_or_else(|| target.content.text.clone());
         check_prompt(&prompt)?;
         options = TurnOptions {
+            account_id: Some(target.account_id),
             model: target.content.model.clone(),
-            effort: target.content.effort,
-            // ADR 0013: a retry/edit sibling starts in Ask, never inheriting Bypass/Auto/Plan.
-            permission_mode: None,
+            effort: target.content.effort.clone(),
         };
         (prompt, target.parent_id, Some(target.id), false)
     } else {
@@ -480,28 +524,16 @@ fn begin_turn(
         let prompt = prompt.expect("send always has a prompt");
         (prompt, Some(target.id), None, is_draft)
     };
-    // Permission mode resolution (ADR 0013):
-    // - A brand-new branch, direct fork (sending on a node that already has a continuation), or
-    //   retry/edit sibling always starts in `Ask`, never inheriting its parent window's mode.
-    // - Otherwise, the turn uses its window's stored mode (`chat.set_mode`; default `Ask`).
-    // - Legacy `TurnOptions.permission_mode` may only select `Ask` or `Plan` (never `Auto` or
-    //   `Bypass`, already rejected above and double-checked here).
-    let window_mode = match existing_head {
-        Some(head) => mode::get_for_head(&app.store, head)?,
-        None => PermissionMode::Ask,
-    };
-    let effective_mode = match options.permission_mode {
-        Some(m @ (PermissionMode::Ask | PermissionMode::Plan)) => m,
-        Some(PermissionMode::Auto | PermissionMode::Bypass) => {
-            return Err(bad_request(
-                "auto and bypass permission modes must be set on the window with chat.set_mode",
-            ));
-        }
-        None => window_mode,
-    };
-    let recorded_mode = (effective_mode != PermissionMode::Ask)
-        .then_some(effective_mode)
-        .or(options.permission_mode);
+    // The window's mode; a branch made by this turn keeps the mode of the window it leaves.
+    let mode = mode::of_window(&app.store, target.id)?;
+
+    if let Some(e) = &options.effort {
+        check_effort(e)?;
+    }
+    // Who runs it: this turn's choice, else the account the chat last used. (Read before any node
+    // exists, like the plan below.)
+    let account = options.account_id.unwrap_or(target.account_id);
+    let cli = accounts::cli(app, account)?;
 
     // Plan before touching the DB, so a failure here can't leave a node stuck `streaming`.
     if !resend && !is_draft {
@@ -523,16 +555,17 @@ fn begin_turn(
     // `epoch_chain` is empty so the next turn starts fresh with no `--resume` and no replayed
     // pre-clear messages.
     let epoch_chain = clear::epoch_suffix(&chain, epoch);
-    let (resume, prompt_to_send) = plan_resume(&epoch_chain, &prompt);
+    let (resume, prompt_to_send) = plan_resume(&epoch_chain, account, &prompt);
     // Where in that session the parent's turn ended (None for rows from before ADR 0009).
     let resume_at = match (&resume, epoch_chain.last()) {
         (Some(_), Some(p)) => app.store.resume_point(p.id).map_err(internal)?,
         _ => None,
     };
-    // The resumed session's cumulative total (rows from before the fix kept it in `cost_usd`).
-    let cost_base = resume
-        .as_deref()
-        .map_or(0.0, |sid| app.store.session_cost_base(sid).unwrap_or(0.0));
+    // The resumed session's cumulative total.
+    let cost_base = match resume.as_deref() {
+        Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
+        None => Some(0.0),
+    };
 
     // Linked Views missing from this epoch's context or changed since it last got them
     // (found before anything is stored): with the client's own attachments they
@@ -541,8 +574,10 @@ fn begin_turn(
     let linked = if resend {
         vec![]
     } else {
-        let mut windows: Vec<NodeId> = chain.iter().map(|n| n.id).collect();
-        windows.push(target.id);
+        // By first attempts: what is linked to a message stays linked to its retry.
+        let first = |n: &Node| n.content.resend_of.unwrap_or(n.id);
+        let mut windows: Vec<NodeId> = chain.iter().map(first).collect();
+        windows.push(first(&target));
         crate::features::views::linked_context(app, project.id, &windows, &epoch_chain)?
     };
     if !linked.is_empty() {
@@ -643,7 +678,7 @@ fn begin_turn(
         // Sent, it would rank by its id: an unmarked draft that is not its parent's continuation
         // stays a window of its own.
         if existing_head == Some(target.id) && target.parent_id.is_some() {
-            mode::ensure_window_head(&app.store, target.id)?;
+            mode::ensure_window_head(&app.store, target.id, mode)?;
         }
         // Under the store lock, on the row as it is now: a `chat.update` that landed since
         // `target` was read keeps its fields.
@@ -653,8 +688,9 @@ fn begin_turn(
                 n.content.text = prompt.clone();
                 n.content.attachments = refs;
                 n.content.model = options.model.clone();
-                n.content.effort = options.effort;
-                n.content.permission_mode = recorded_mode;
+                n.content.effort = options.effort.clone();
+                n.account_id = account;
+                n.content.permission_mode = Some(mode);
                 n.status = NodeStatus::Done;
                 crate::features::chat::apply_initial_auto_meta(n, &prompt);
                 Ok::<(), RpcError>(())
@@ -669,22 +705,13 @@ fn begin_turn(
             resend_of,
             attachments: refs,
             model: options.model.clone(),
-            effort: options.effort,
-            permission_mode: recorded_mode,
+            effort: options.effort.clone(),
+            permission_mode: Some(mode),
             session_epoch: epoch,
             ..Default::default()
         };
-        // A re-asked first message makes a new root: the chat keeps its name, collection and
-        // state (the old root keeps them too; it is the same chat).
-        if resend && target.parent_id.is_none() {
-            let t = &target.content;
-            content.title = t.title.clone();
-            content.title_by = t.title_by;
-            content.description = t.description.clone();
-            content.described_by = t.described_by;
-            content.collection = t.collection.clone();
-            content.state = t.state;
-            content.off_canvas = t.off_canvas;
+        if creates_new_window && let Some(p) = parent {
+            content.branch_of = crate::features::chat::next_message(app, p)?;
         }
         // A direct fork / branch turn gets its auto-title (<= 32) and auto-description (<= 200)
         // from its first message (P12, P13).
@@ -698,13 +725,25 @@ fn begin_turn(
                 content.described_by = Some(clerse_protocol::Author::Agent);
             }
         }
+        let replaced = if resend {
+            Some(app.store.standing(target.id).map_err(internal)?)
+        } else {
+            None
+        };
         let n = app
             .store
-            .insert_node(project.id, parent, Role::User, NodeStatus::Done, content)
+            .insert_node_as(
+                Some(account),
+                project.id,
+                parent,
+                Role::User,
+                NodeStatus::Done,
+                content,
+            )
             .map_err(internal)?;
         if creates_new_window {
             if n.parent_id.is_some() {
-                mode::mark_window_head(&app.store, n.id)?;
+                mode::mark_window_head(&app.store, n.id, mode)?;
             }
             app.set_turn_window(root, n.id);
         } else if !resend
@@ -729,7 +768,16 @@ fn begin_turn(
                 app.emit(project.id, Event::NodeUpdated { node: updated_head });
             }
         }
+        // The attempt that left first, so a client never sees two in one place.
+        if let Some(id) = replaced
+            && let Some(old) = app.store.get_node(id).map_err(internal)?
+        {
+            app.emit(project.id, Event::NodeUpdated { node: old });
+        }
         app.emit(project.id, Event::NodeCreated { node: n.clone() });
+        if creates_new_window {
+            mode::announce(app, &n, mode);
+        }
         n
     };
     if let Some(reply) = deny_from {
@@ -756,13 +804,11 @@ fn begin_turn(
         },
     );
 
-    let bin = claude_bin(app);
-    let mode = effective_mode;
     let key = Key {
-        bin: bin.clone(),
+        cli: cli.clone(),
         cwd: PathBuf::from(&project.path),
         model: model.clone(),
-        effort: options.effort,
+        effort: options.effort.clone(),
         mode,
     };
     // The process that produced the parent, if still idle with the same settings, is written to
@@ -774,10 +820,10 @@ fn begin_turn(
         _ => None,
     };
     let mut cmd = command(
-        &bin,
+        &cli,
         Path::new(&project.path),
         model.as_deref(),
-        options.effort,
+        options.effort.as_deref(),
         mode,
         resume.as_deref(),
         resume_at.as_deref(),
@@ -785,10 +831,10 @@ fn begin_turn(
     cmd.env(TASK_LIST_ENV, &task_list);
     let retry = resume.is_some().then(|| {
         let mut cmd = command(
-            &bin,
+            &cli,
             Path::new(&project.path),
             model.as_deref(),
-            options.effort,
+            options.effort.as_deref(),
             mode,
             None,
             None,
@@ -827,7 +873,7 @@ fn begin_turn(
         busy: Some(busy),
         cancel,
     };
-    let run = AbortOnDrop(tokio::spawn(turn.run(cmd, bin, content)));
+    let run = AbortOnDrop(tokio::spawn(turn.run(cmd, cli.bin, content)));
     app.spawn(supervise(app.clone(), project.id, root, assistant.id, run));
     Ok(TurnStarted {
         user_node: user,
@@ -881,12 +927,14 @@ pub(crate) fn setting_str(app: &App, key: &str) -> Option<String> {
 
 /// Resume the parent assistant's session if we can; otherwise start fresh, replaying the
 /// ancestor chain as plain text when there is history the new process would not know about.
-/// `chain` = the new user node's ancestors, root first.
-fn plan_resume(chain: &[Node], prompt: &str) -> (Option<String>, String) {
+/// `chain` = the new user node's ancestors, root first. A session belongs to the account that made
+/// it: another account starts fresh.
+fn plan_resume(chain: &[Node], account: AccountId, prompt: &str) -> (Option<String>, String) {
     let prompt = prompt.to_owned();
     if let Some(parent) = chain.last()
         && parent.role == Role::Assistant
         && parent.status == NodeStatus::Done
+        && parent.account_id == account
         && let Some(sid) = &parent.claude_session_id
     {
         return (Some(sid.clone()), prompt);
@@ -937,7 +985,7 @@ pub(crate) fn replay_text(chain: &[Node], prompt: &str) -> String {
 
 struct Turn {
     /// Cumulative session total the resumed session started from; see `per_turn_cost`.
-    cost_base: f64,
+    cost_base: Option<f64>,
     /// The plan note this turn's message carries, and its attachment: given back if the CLI
     /// never starts the turn ([`Turn::return_plan_note`]).
     plan_note: Option<(AttachmentId, PlanNote)>,
@@ -1023,7 +1071,7 @@ impl Turn {
                 self.fail(EndReason::Cancelled, "cancelled".into());
                 return;
             }
-            self.cost_base = 0.0;
+            self.cost_base = Some(0.0);
             self.node.content.resume_fallback = true;
             self.save();
             self.emit(Event::NodeUpdated {
@@ -1165,7 +1213,21 @@ impl Turn {
                 self.reply_model_seen = true;
                 self.node.content.model = Some(m);
             }
+            CliEvent::ThinkingStart => {
+                self.end_thinking();
+            }
+            CliEvent::ThinkingDelta(t) => self.push_thinking(t),
+            CliEvent::AssistantThinking(t) => {
+                let last = self.node.content.thinking.last();
+                if last.is_none_or(|s| s.text != t) {
+                    self.push_thinking(t); // it did not come as deltas
+                }
+                self.end_thinking();
+                // Block end: save the block's text.
+                self.save();
+            }
             CliEvent::TextStart => {
+                self.end_thinking();
                 // Separate text blocks (e.g. before and after a tool call), in the stream too.
                 if !self.node.content.text.is_empty() {
                     self.push_text("\n\n".into());
@@ -1192,8 +1254,10 @@ impl Turn {
             CliEvent::ToolUse {
                 id: tid,
                 name,
+                kind,
                 input,
             } => {
+                self.end_thinking();
                 let started_at = Some(now_ms());
                 // A request that came before this tool_use: record it (and its answer) now.
                 let permission =
@@ -1204,13 +1268,14 @@ impl Turn {
                                 .as_ref()
                                 .map_or(PermissionOutcome::Pending, |u| u.outcome),
                             requested_at,
-                            resolved_at: answer.map(|u| u.resolved_at.max(requested_at)),
+                            resolved_at: answer.as_ref().map(|u| u.resolved_at.max(requested_at)),
+                            message: answer.and_then(|u| u.message),
                         });
-                let is_spawn = matches!(name.as_str(), "Agent" | "Task");
                 let text_offset = u32::try_from(self.node.content.text.len()).ok();
                 self.node.content.tools.push(ToolCall {
                     id: tid.clone(),
                     name: name.clone(),
+                    kind,
                     input: input.clone(),
                     started_at,
                     permission,
@@ -1222,11 +1287,12 @@ impl Turn {
                     node_id: id,
                     id: tid.clone(),
                     name,
+                    kind,
                     input: input.clone(),
                     started_at,
                     text_offset,
                 });
-                if is_spawn {
+                if kind == ToolKind::Agent {
                     crate::features::subagents::on_spawn(
                         &self.app,
                         self.project_id,
@@ -1241,9 +1307,9 @@ impl Turn {
                 tool_use_id,
                 content,
                 is_error,
-                patch,
+                files,
             } => {
-                let patch = if is_error { vec![] } else { patch };
+                let files = if is_error { vec![] } else { files };
                 let now = now_ms();
                 let mut finished_at = Some(now);
                 let mut task_tool = None;
@@ -1259,7 +1325,7 @@ impl Turn {
                     finished_at = Some(done);
                     t.result = Some(content.clone());
                     t.is_error = is_error;
-                    t.patch = patch.clone();
+                    t.files = files.clone();
                     t.finished_at = finished_at;
                     task_tool = t.name.starts_with("Task").then(|| t.clone());
                 }
@@ -1270,7 +1336,7 @@ impl Turn {
                     content,
                     is_error,
                     finished_at,
-                    patch,
+                    files,
                 });
                 crate::features::subagents::on_spawn_tool_result(
                     &self.app,
@@ -1285,9 +1351,11 @@ impl Turn {
             }
             CliEvent::CanUseTool(a) => {
                 let ask = Ask {
+                    driver: Driver::Claude,
                     request_id: a.request_id,
                     tool_use_id: a.tool_use_id.clone(),
                     tool_name: a.tool_name,
+                    kind: a.kind,
                     input: a.input,
                     description: a.description,
                     decision_reason: a.decision_reason,
@@ -1304,6 +1372,7 @@ impl Turn {
                         outcome: PermissionOutcome::Pending,
                         requested_at: now_ms(),
                         resolved_at: None,
+                        message: None,
                     });
                     self.save();
                 } else if let Some(tid) = a.tool_use_id.clone()
@@ -1336,7 +1405,7 @@ impl Turn {
                 let _ = stdin.send(permissions::unsupported_line(&request_id));
             }
             CliEvent::RateLimit(windows) => {
-                crate::features::usage::record(&self.app, windows);
+                crate::features::usage::record(&self.app, self.key.cli.account, windows);
             }
             CliEvent::SubagentToolUse(line) => {
                 self.subagent_tools.insert(line.tool_use_id.clone());
@@ -1566,6 +1635,41 @@ impl Turn {
         }
     }
 
+    /// More thinking: onto the open stretch, else a new one where the reply stands now.
+    fn push_thinking(&mut self, t: String) {
+        let id = self.node.id;
+        let c = &mut self.node.content;
+        let new = c.thinking.last().is_none_or(|s| s.finished_at.is_some());
+        if new {
+            c.thinking.push(Thinking {
+                text_offset: u32::try_from(c.text.len()).unwrap_or(u32::MAX),
+                tools_before: u32::try_from(c.tools.len()).unwrap_or(u32::MAX),
+                started_at: now_ms(),
+                ..Default::default()
+            });
+        }
+        let index = c.thinking.len() - 1;
+        let open = &mut c.thinking[index];
+        open.text.push_str(&t);
+        let started_at = new.then_some(open.started_at);
+        self.app.store.append_live_thinking(id, index, &t, open);
+        self.emit(Event::ThinkingDelta {
+            node_id: id,
+            index: u32::try_from(index).unwrap_or(u32::MAX),
+            text: t,
+            started_at,
+        });
+    }
+
+    /// The reply went on, or ended: the open stretch of thinking is over.
+    fn end_thinking(&mut self) {
+        if let Some(open) = self.node.content.thinking.last_mut()
+            && open.finished_at.is_none()
+        {
+            open.finished_at = Some(now_ms().max(open.started_at));
+        }
+    }
+
     fn fail(&mut self, reason: EndReason, msg: String) {
         eprintln!(
             "clerse-daemon: turn for node {} failed: {msg}",
@@ -1609,6 +1713,7 @@ impl Turn {
         {
             p.outcome = u.outcome;
             p.resolved_at = Some(u.resolved_at.max(p.requested_at));
+            p.message = u.message;
             self.save();
         } else if let Some(e) = self.early.get_mut(&u.tool_use_id) {
             e.1 = Some(u);
@@ -1627,6 +1732,7 @@ impl Turn {
 
     /// Daemon clock, clamped so `finished_at >= created_at` even if the wall clock stepped back.
     fn stamp_finished(&mut self) {
+        self.end_thinking();
         self.settle_permissions();
         self.node.content.finished_at = Some(now_ms().max(self.node.created_at));
     }
@@ -1795,14 +1901,18 @@ mod tests {
         let (perm_tx, perm_rx) = mpsc::unbounded_channel();
         let (stdin_tx, _stdin_rx) = mpsc::unbounded_channel();
         let mut turn = Turn {
-            cost_base: 0.0,
+            cost_base: Some(0.0),
             plan_note: None,
             key: Key {
                 cwd: PathBuf::from(&proj.path),
-                bin: PathBuf::from("claude"),
+                cli: accounts::Cli {
+                    account: 1,
+                    bin: PathBuf::from("claude"),
+                    config_dir: None,
+                },
                 model: None,
                 effort: None,
-                mode: PermissionMode::Ask,
+                mode: Default::default(),
             },
             reuse_tip: None,
             settling: None,
@@ -1847,6 +1957,7 @@ mod tests {
                 request_id: "req_sub_1".into(),
                 tool_use_id: Some("toolu_sub_1".into()),
                 tool_name: "Bash".into(),
+                kind: ToolKind::Command,
                 input: serde_json::json!({"command": "ls"}),
                 description: None,
                 decision_reason: None,
@@ -1873,6 +1984,7 @@ mod tests {
                 request_id: "req_sub_2".into(),
                 tool_use_id: Some("toolu_sub_2".into()),
                 tool_name: "Bash".into(),
+                kind: ToolKind::Command,
                 input: serde_json::json!({"command": "pwd"}),
                 description: None,
                 decision_reason: None,

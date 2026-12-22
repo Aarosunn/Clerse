@@ -145,8 +145,8 @@ fn per_turn_cost_subtracts_the_source_sessions_total() {
     // multiturn.ndjson: two turns in ONE live session, so the totals are cumulative.
     let totals = costs(&fixture("multiturn"));
     assert_eq!(totals.len(), 2);
-    let first = per_turn_cost(None, Some(totals[0]), 0.0).unwrap();
-    let second = per_turn_cost(None, Some(totals[1]), totals[0]).unwrap();
+    let first = per_turn_cost(None, Some(totals[0]), Some(0.0)).unwrap();
+    let second = per_turn_cost(None, Some(totals[1]), Some(totals[0])).unwrap();
     assert_eq!(first, totals[0]);
     assert!((second - (totals[1] - totals[0])).abs() < 1e-12 && second > 0.0 && second < first);
     assert!(
@@ -158,15 +158,20 @@ fn per_turn_cost_subtracts_the_source_sessions_total() {
     // here is invented (the fixture does not record its source): the fix is just the subtraction.
     let resumed = costs(&fixture("resume"))[0];
     let base = 0.005;
-    let turn = per_turn_cost(None, Some(resumed), base).unwrap();
+    let turn = per_turn_cost(None, Some(resumed), Some(base)).unwrap();
     assert!(turn > 0.0 && turn < resumed);
     assert!((turn + base - resumed).abs() < 1e-12);
 
-    assert_eq!(per_turn_cost(None, None, 1.0), None);
+    assert_eq!(per_turn_cost(None, None, Some(1.0)), None);
     assert_eq!(
-        per_turn_cost(None, Some(1.0), 2.0),
-        Some(0.0),
-        "never negative"
+        per_turn_cost(None, Some(1.0), None),
+        None,
+        "a session whose total we never saw"
+    );
+    assert_eq!(
+        per_turn_cost(None, Some(1.0), Some(2.0)),
+        None,
+        "a total that started again: unknown, not free"
     );
 }
 
@@ -179,7 +184,7 @@ fn turn_costs(events: &[CliEvent]) -> Vec<Option<f64>> {
                 cost_usd,
                 turn_cost_usd,
                 ..
-            } => Some(per_turn_cost(*turn_cost_usd, *cost_usd, f64::MAX)),
+            } => Some(per_turn_cost(*turn_cost_usd, *cost_usd, Some(f64::MAX))),
             _ => None,
         })
         .collect()
@@ -483,7 +488,7 @@ fn a_resumed_fork_remembers_and_a_fresh_session_does_not() {
     let total = costs(&resumed)[0];
     assert_eq!((micros(source), micros(total)), (4390, 5206));
     assert_eq!(
-        micros(per_turn_cost(None, Some(total), source).unwrap()),
+        micros(per_turn_cost(None, Some(total), Some(source)).unwrap()),
         816
     );
     // A btw forked from a live chat (its process parked, ADR 0009) does not: tasks_btw's total
@@ -508,7 +513,7 @@ fn task_tools_are_never_asked_under_the_daemons_flags() {
 
 #[test]
 fn recorded_rate_limit_events_parse_every_unified_window() {
-    let windows = |name: &str| -> Vec<(String, clerse_protocol::UsageWindow)> {
+    let windows = |name: &str| -> Vec<clerse_protocol::UsageWindow> {
         fixture(name)
             .into_iter()
             .filter_map(|e| match e {
@@ -522,27 +527,25 @@ fn recorded_rate_limit_events_parse_every_unified_window() {
     assert_eq!(
         deny,
         vec![
-            (
-                "five_hour".into(),
-                clerse_protocol::UsageWindow {
-                    utilization: 0.95,
-                    resets_at: 1_800_000_000_000,
-                    status: "allowed_warning".into(),
-                }
-            ),
-            (
-                "seven_day".into(),
-                clerse_protocol::UsageWindow {
-                    utilization: 0.5,
-                    resets_at: 1_800_604_800_000,
-                    status: "allowed".into(),
-                }
-            ),
+            clerse_protocol::UsageWindow {
+                id: "five_hour".into(),
+                label: "Current session".into(),
+                group: None,
+                used: 0.95,
+                resets_at: Some(1_800_000_000_000),
+            },
+            clerse_protocol::UsageWindow {
+                id: "seven_day".into(),
+                label: "This week".into(),
+                group: None,
+                used: 0.5,
+                resets_at: Some(1_800_604_800_000),
+            },
         ]
     );
     let fable = windows("model_fable_turn");
     assert_eq!(
-        fable.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+        fable.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
         ["five_hour", "seven_day", "seven_day_overage_included"]
     );
 }

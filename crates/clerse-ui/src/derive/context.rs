@@ -62,7 +62,8 @@ pub fn context_data(
 ) -> ContextData {
     let window = snapshot.map_or(window, |u| u.max_tokens).max(1);
     let window_text = format_window(window);
-    let Some(u) = snapshot else {
+    let Some((u, categories)) = snapshot.and_then(|u| Some((u, u.categories.as_ref()?))) else {
+        let tokens = snapshot.map(|u| u.total_tokens).or(tokens);
         let used = tokens.unwrap_or(0) + linked;
         let pct = (used as f64 / window as f64).clamp(0., 1.);
         let mut bar = vec![];
@@ -110,8 +111,7 @@ pub fn context_data(
     };
     let used_total = u.total_tokens + linked;
     let pct = used_total as f64 / window as f64;
-    let mut used: Vec<(&ContextCategory, u64)> = u
-        .categories
+    let mut used: Vec<(&ContextCategory, u64)> = categories
         .iter()
         .filter(|c| c.kind == ContextKind::Used || c.kind == ContextKind::Other)
         .map(|c| (c, c.tokens))
@@ -150,7 +150,7 @@ pub fn context_data(
         r.share = *t as f32 / biggest as f32;
     }
     let of_kind = |k: ContextKind| {
-        u.categories
+        categories
             .iter()
             .filter(move |c| c.kind == k)
             .map(|c| (c.name.clone(), c.tokens))
@@ -254,12 +254,24 @@ mod tests {
             total_tokens: total,
             max_tokens: max,
             auto_compact_threshold: None,
-            categories,
+            categories: Some(categories),
         }
     }
 
     fn names(d: &ContextData) -> Vec<&str> {
         d.rows.iter().map(|r| r.name.as_str()).collect()
+    }
+
+    /// A CLI that gives totals only: its window and its tokens, and no made-up rows.
+    #[test]
+    fn a_snapshot_without_categories_is_its_totals_and_says_so() {
+        let mut s = snap(20_000, 100_000, vec![]);
+        s.categories = None;
+        let d = context_data(Some(&s), Some(5), 0, 200_000, "m");
+        assert_eq!((d.used.as_str(), d.window.as_str()), ("20k", "100k"));
+        assert_eq!(d.verdict, "20% used");
+        assert!(d.rows.is_empty() && d.dim.is_empty());
+        assert_eq!(d.note.as_deref(), Some("The breakdown is not available."));
     }
 
     #[test]

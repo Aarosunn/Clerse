@@ -7,12 +7,14 @@ use crate::control::permissions;
 use crate::data::store::now_ms;
 use crate::drivers::claude::{
     AbortOnDrop, CliEvent, KillGroup, STDERR_TAIL_BYTES, TASK_LIST_ENV, aside_command, bad_request,
-    check_model, check_prompt, classify, claude_bin, internal, not_found, parse_line,
-    per_turn_cost, replay_text, setting_str, spawn_error, task_list_id,
+    check_model, check_prompt, classify, internal, not_found, parse_line, per_turn_cost,
+    replay_text, setting_str, spawn_error, task_list_id,
 };
+use crate::features::accounts::{self, Cli};
+use crate::features::mode;
 use clerse_protocol::{
-    Aside, AsideId, Effort, EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus,
-    Role, RpcError, ToolCall, TurnOptions,
+    AccountId, Aside, AsideId, EndReason, ErrorCode, Event, FIRST_ACCOUNT, Node, NodeContent,
+    NodeId, NodeStatus, Role, RpcError, ToolCall, ToolKind, TurnOptions,
 };
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -57,6 +59,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     }
     let (text, fallback) = compose_prompt(&epoch_chain, fork.fork_idx, &ask_prompt);
 
+    let cli = accounts::cli(app, fork.account)?;
     // The parent chat's task list: a btw's TaskUpdate changes the real plan (ADR 0010). Before
     // the row and the slot: an error here must not leave a `streaming` btw holding a slot.
     let task_list = task_list_id(app, node_id, epoch)?;
@@ -88,13 +91,12 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         },
     );
 
-    let bin = claude_bin(app);
     let cmd_for = |resume: Option<&str>, at: Option<&str>| {
         let mut cmd = aside_command(
-            &bin,
+            &cli,
             Path::new(&project.path),
             fork.model.as_deref(),
-            fork.effort,
+            fork.effort.as_deref(),
             resume,
             at,
         );
@@ -114,7 +116,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         cancel,
         retry,
     };
-    app.spawn(run.run(cmd, bin, text));
+    app.spawn(run.run(cmd, cli.bin, text));
     Ok(aside)
 }
 
@@ -213,10 +215,9 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
         .checked_sub(1)
         .map(|i| &chain[i].content)
         .map(|u| TurnOptions {
+            account_id: None, // the reply's
             model: u.model.clone(),
-            effort: u.effort,
-            // ADR 0013: a btw-branch always starts in Ask, never inheriting the parent's mode.
-            permission_mode: None,
+            effort: u.effort.clone(),
         })
         .unwrap_or_default();
     let session = match a.status {
@@ -225,6 +226,7 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     };
     let user = match session {
         Some(sid) => {
+            let kept = mode::of_window(&app.store, chain[fork].id)?;
             let user = app
                 .store
                 .insert_node(
@@ -236,8 +238,8 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                         text: a.question.clone(),
                         model: options.model,
                         effort: options.effort,
-                        permission_mode: None,
                         session_epoch: fork_epoch,
+                        branch_of: crate::features::chat::next_message(app, chain[fork].id)?,
                         title: crate::features::chat::auto_branch_title(&a.question),
                         title_by: crate::features::chat::auto_branch_title(&a.question)
                             .map(|_| clerse_protocol::Author::Agent),
@@ -248,16 +250,16 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                     },
                 )
                 .map_err(internal)?;
-            crate::features::mode::mark_window_head(&app.store, user.id)?;
+            mode::mark_window_head(&app.store, user.id, kept)?;
             app.emit(a.project_id, Event::NodeCreated { node: user.clone() });
-            // The btw's answer, tools and session. Its cost was the btw's: not counted twice.
-            // No `session_cost_usd` either: the btw's process is killed right after its result,
-            // so a resume of its transcript starts from its own total, not the btw's (P2 real
-            // smoke: next turn's total 0.00085 < the btw's 0.00716). As a base it would hide
-            // the branch's first turn cost (`session_cost_base`, `per_turn_cost` clamps at 0).
+            mode::announce(app, &user, kept);
+            // The btw's answer, tools and session. Its cost was the btw's: this copy cost nothing.
+            // Its session starts its total again: the btw's process is killed right after its
+            // result, so a resume of its transcript counts from 0 (P2 real smoke: next turn's
+            // total 0.00085 < the btw's 0.00716).
             let content = NodeContent {
-                cost_usd: None,
-                session_cost_usd: None,
+                cost_usd: Some(0.0),
+                session_cost_usd: Some(0.0),
                 session_epoch: fork_epoch,
                 ..a.content.clone()
             };
@@ -313,26 +315,21 @@ pub(crate) fn fork_point(chain: &[Node]) -> Option<usize> {
 /// (shared by `aside.ask` and `chat.describe`).
 pub(crate) struct ForkContext {
     pub fork_idx: Option<usize>,
+    /// The account of the forked session, else of the newest message.
+    pub account: AccountId,
     pub resume: Option<String>,
     pub resume_node: Option<NodeId>,
     pub resume_at: Option<String>,
     pub model: Option<String>,
-    pub effort: Option<Effort>,
-    pub cost_base: f64,
+    pub effort: Option<String>,
+    pub cost_base: Option<f64>,
 }
 
 pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Node]) -> Result<ForkContext, RpcError> {
     let fork_idx = fork_point(chain);
-    let (resume, resume_node, mut cost_base) = match fork_idx {
-        Some(i) => {
-            let base = &chain[i].content;
-            (
-                chain[i].claude_session_id.clone(),
-                Some(chain[i].id),
-                base.session_cost_usd.or(base.cost_usd).unwrap_or(0.0),
-            )
-        }
-        None => (None, None, 0.0),
+    let (resume, resume_node) = match fork_idx {
+        Some(i) => (chain[i].claude_session_id.clone(), Some(chain[i].id)),
+        None => (None, None),
     };
     // The model and effort of the turn whose session is forked (the user node above that reply),
     // then the setting: another model than the session's would miss its prompt cache. With
@@ -356,18 +353,23 @@ pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Node]) -> Result<ForkContext
     if let Some(m) = &model {
         check_model(m)?;
     }
-    let effort = asked.iter().find_map(|n| n.content.effort);
+    let effort = asked.iter().find_map(|n| n.content.effort.clone());
     // A session a live process kept appending to holds later turns too: cut the fork at the node
     // it resumes (ADR 0009), and subtract the whole session's total (the fork inherits it).
     let resume_at = match resume_node {
         Some(n) => app.store.resume_point(n).map_err(internal)?,
         None => None,
     };
-    if let Some(sid) = &resume {
-        cost_base = cost_base.max(app.store.session_cost_base(sid).unwrap_or(0.0));
-    }
+    let cost_base = match &resume {
+        Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
+        None => Some(0.0),
+    };
+    let account = (fork_idx.map(|i| &chain[i]))
+        .or(chain.last())
+        .map_or(FIRST_ACCOUNT, |n| n.account_id);
     Ok(ForkContext {
         fork_idx,
+        account,
         resume,
         resume_node,
         resume_at,
@@ -430,11 +432,11 @@ pub(crate) struct OneShotResult {
 /// without writing a visible `asides` row or emitting `aside_*` events.
 pub(crate) async fn run_one_shot(
     app: &Arc<App>,
-    bin: &Path,
+    cli: &Cli,
     cmd: tokio::process::Command,
     text: String,
     mut retry: Option<(tokio::process::Command, String)>,
-    mut cost_base: f64,
+    mut cost_base: Option<f64>,
 ) -> OneShotResult {
     let mut sink = OneShotSink::default();
     let started = now_ms();
@@ -442,7 +444,8 @@ pub(crate) async fn run_one_shot(
         AsideAttempt {
             app,
             cmd,
-            bin,
+            account: cli.account,
+            bin: &cli.bin,
             text,
             cost_base,
             cancel: None,
@@ -455,12 +458,13 @@ pub(crate) async fn run_one_shot(
         && let Some((retry_cmd, retry_text)) = retry.take()
     {
         sink = OneShotSink::default();
-        cost_base = 0.0;
+        cost_base = Some(0.0);
         outcome = run_aside_attempt(
             AsideAttempt {
                 app,
                 cmd: retry_cmd,
-                bin,
+                account: cli.account,
+                bin: &cli.bin,
                 text: retry_text,
                 cost_base,
                 cancel: None,
@@ -507,7 +511,7 @@ trait AsideSink: Send {
     fn on_delta(&mut self, text: String);
     /// A text block ended (the CLI's `assistant` line for it).
     fn on_block_end(&mut self);
-    fn on_tool_use(&mut self, id: String, name: String, input: serde_json::Value);
+    fn on_tool_use(&mut self, id: String, name: String, kind: ToolKind, input: serde_json::Value);
     fn on_tool_result(&mut self, tool_use_id: &str, content: String, is_error: bool);
     fn has_tools(&self) -> bool;
     /// How many tool calls the CLI denied in the finished run.
@@ -528,7 +532,7 @@ impl AsideSink for OneShotSink {
     }
     fn on_delta(&mut self, _text: String) {}
     fn on_block_end(&mut self) {}
-    fn on_tool_use(&mut self, _id: String, _name: String, _input: serde_json::Value) {}
+    fn on_tool_use(&mut self, _id: String, _name: String, _: ToolKind, _input: serde_json::Value) {}
     fn on_tool_result(&mut self, _tool_use_id: &str, _content: String, _is_error: bool) {}
     fn has_tools(&self) -> bool {
         false
@@ -562,9 +566,10 @@ async fn wait_cancel(cancel: Option<&Notify>) {
 struct AsideAttempt<'a> {
     app: &'a Arc<App>,
     cmd: tokio::process::Command,
+    account: AccountId,
     bin: &'a Path,
     text: String,
-    cost_base: f64,
+    cost_base: Option<f64>,
     cancel: Option<&'a Notify>,
     can_retry: bool,
 }
@@ -673,12 +678,12 @@ async fn run_aside_attempt(
                             streamed.push_str(&t);
                             sink.on_delta(t);
                         }
-                        CliEvent::ToolUse { id, name, input } => sink.on_tool_use(id, name, input),
+                        CliEvent::ToolUse { id, name, kind, input } => sink.on_tool_use(id, name, kind, input),
                         CliEvent::ToolResult {
                             tool_use_id,
                             content,
                             is_error,
-                            patch: _,
+                            files: _, // a btw edits nothing
                         } => sink.on_tool_result(&tool_use_id, content, is_error),
                         // No approval is ever given to an aside: nothing reaches the bridge.
                         CliEvent::CanUseTool(a) => {
@@ -692,14 +697,18 @@ async fn run_aside_attempt(
                             let _ = tx.send(permissions::unsupported_line(&request_id));
                         }
                         CliEvent::RateLimit(windows) => {
-                            crate::features::usage::record(app, windows);
+                            crate::features::usage::record(app, attempt.account, windows);
                         }
                         CliEvent::AssistantModel(m) => {
                             reply_model_seen = true;
                             sink.on_model(m);
                         }
                         CliEvent::AssistantText(_) => sink.on_block_end(),
-                        CliEvent::MessageUuid(_)
+                        // A btw shows its answer only.
+                        CliEvent::ThinkingStart
+                        | CliEvent::ThinkingDelta(_)
+                        | CliEvent::AssistantThinking(_)
+                        | CliEvent::MessageUuid(_)
                         | CliEvent::CommandsChanged(_)
                         | CliEvent::SubagentToolUse(_)
                         | CliEvent::SubagentToolResult(_)
@@ -816,7 +825,7 @@ impl Drop for Slot {
 struct Run {
     app: Arc<App>,
     aside: Aside,
-    cost_base: f64,
+    cost_base: Option<f64>,
     cancel: Arc<Notify>,
     /// The command and text for one rerun without `--resume`; taken when the session is gone.
     retry: Option<(tokio::process::Command, String)>,
@@ -895,10 +904,11 @@ impl AsideSink for BtwSink<'_> {
         self.save();
     }
 
-    fn on_tool_use(&mut self, id: String, name: String, input: serde_json::Value) {
+    fn on_tool_use(&mut self, id: String, name: String, kind: ToolKind, input: serde_json::Value) {
         self.aside.content.tools.push(ToolCall {
             id,
             name,
+            kind,
             input,
             started_at: Some(now_ms()),
             // The answer kept is the CLI's final one, written after every call.
@@ -937,7 +947,7 @@ impl Run {
             && let Some((cmd, text)) = self.retry.take()
         {
             self.aside.content = Default::default();
-            self.cost_base = 0.0;
+            self.cost_base = Some(0.0);
             self.attempt(cmd, &bin, text).await;
         }
     }
@@ -946,6 +956,7 @@ impl Run {
     /// the caller reruns; nothing was finished.
     async fn attempt(&mut self, cmd: tokio::process::Command, bin: &Path, text: String) -> bool {
         let can_retry = self.retry.is_some();
+        let account = self.aside.account_id;
         let outcome = {
             let mut sink = BtwSink {
                 app: &self.app,
@@ -955,6 +966,7 @@ impl Run {
                 AsideAttempt {
                     app: &self.app,
                     cmd,
+                    account,
                     bin,
                     text,
                     cost_base: self.cost_base,

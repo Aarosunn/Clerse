@@ -115,6 +115,21 @@ impl Store {
         }
         let total_usd: f64 = day_buckets.iter().map(|d| d.usd).sum();
 
+        // Turns that ran and never told what they cost. One that is still running, or that never
+        // started, owes nothing.
+        let turns_without_cost = db.query_row(
+            "SELECT COUNT(*) FROM (
+               SELECT content_json, status, created_at FROM nodes WHERE role = 'assistant'
+               UNION ALL
+               SELECT content_json, status, created_at FROM asides)
+             WHERE created_at >= ?1 AND created_at < ?2
+               AND status <> 'streaming'
+               AND json_extract(content_json, '$.cost_usd') IS NULL
+               AND COALESCE(json_extract(content_json, '$.end'), '') <> 'spawn_failed'",
+            params![start_ms, end_ms],
+            |r| r.get(0),
+        )?;
+
         // 2. Token totals and conservative prompt-cache savings estimate over turns with usage.
         // Pricing ratios: input = 1x, 1h cache write = 2x (conservative vs 1.25x 5m), cache read =
         // 0.1x (saves 0.9x), output = 5x.
@@ -192,37 +207,17 @@ impl Store {
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
 
-        // 4. By chat (canonical root_id via `resend_of`, ADR 0005) and rolled up by canvas
+        // 4. By chat (its first message's first attempt, ADR 0024) and rolled up by canvas
         // (project_id). Anchored `btw` asides join their anchor chat's canonical root with the
         // aside's own `project_id`; unanchored asides (`node_id IS NULL`) still roll into their
         // canvas below.
         let by_chat = {
             let mut stmt = db.prepare(
-                "WITH RECURSIVE root_map(id, canon_id) AS (
-                   SELECT n.id, n.id
-                   FROM nodes n
-                   WHERE n.parent_id IS NULL
-                     AND (
-                       json_type(n.content_json, '$.resend_of') != 'integer'
-                       OR NOT EXISTS (
-                         SELECT 1 FROM nodes o
-                         WHERE o.id = CAST(json_extract(n.content_json, '$.resend_of') AS INTEGER)
-                           AND o.parent_id IS NULL
-                       )
-                     )
-                   UNION
-                   SELECT n.id, rm.canon_id
-                   FROM nodes n
-                   JOIN root_map rm ON n.parent_id IS NULL
-                     AND json_type(n.content_json, '$.resend_of') = 'integer'
-                     AND CAST(json_extract(n.content_json, '$.resend_of') AS INTEGER) = rm.id
-                 ),
-                 tree(id, project_id, root_id, parent_id, deleted_at) AS (
-                   SELECT n.id, n.project_id, rm.canon_id, n.parent_id, n.deleted_at
-                   FROM nodes n
-                   JOIN root_map rm ON rm.id = n.id
+                "WITH RECURSIVE tree(id, project_id, root_id, parent_id, resend_of, deleted_at) AS (
+                   SELECT id, project_id, COALESCE(resend_of, id), parent_id, resend_of, deleted_at
+                   FROM nodes WHERE parent_id IS NULL
                    UNION ALL
-                   SELECT n.id, n.project_id, t.root_id, n.parent_id,
+                   SELECT n.id, n.project_id, t.root_id, n.parent_id, n.resend_of,
                           COALESCE(n.deleted_at, t.deleted_at)
                    FROM nodes n JOIN tree t ON n.parent_id = t.id
                  ),
@@ -262,7 +257,7 @@ impl Store {
                    FROM (
                      SELECT root_id, parent_id, COUNT(*) AS child_cnt
                      FROM tree
-                     WHERE parent_id IS NOT NULL AND deleted_at IS NULL
+                     WHERE parent_id IS NOT NULL AND deleted_at IS NULL AND resend_of IS NULL
                      GROUP BY root_id, parent_id
                      HAVING COUNT(*) > 1
                    )
@@ -377,6 +372,7 @@ impl Store {
 
         Ok(CostReport {
             total_usd,
+            turns_without_cost,
             days: day_buckets,
             tokens,
             by_canvas,
@@ -389,7 +385,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clerse_protocol::{ItemState, NodeContent, NodeStatus, Role, TurnUsage};
+    use clerse_protocol::{EndReason, ItemState, NodeContent, NodeStatus, Role, TurnUsage};
 
     fn open_store() -> (tempfile::TempDir, Store) {
         let dir = tempfile::tempdir().unwrap();
@@ -472,6 +468,48 @@ mod tests {
         assert!(r.by_canvas.is_empty());
         assert!(r.by_chat.is_empty());
         assert!(r.by_model.is_empty());
+    }
+
+    #[test]
+    fn turns_whose_cost_is_unknown_are_counted_and_never_priced() {
+        let (_dir, store) = open_store();
+        let p = store.add_project("/p/c", "c").unwrap().id;
+        let now = 20_795 * DAY_MS;
+        for cost_usd in [Some(1.0), Some(0.0), None, None] {
+            insert_turn(
+                &store,
+                p,
+                TurnSpec {
+                    parent: None,
+                    prompt: "q",
+                    title: None,
+                    cost_usd,
+                    session_cost_usd: None,
+                    model: None,
+                    usage: None,
+                    created_at: now,
+                },
+            );
+        }
+        // One that never ran, and one that still does.
+        let odd = |status, end| {
+            let c = NodeContent {
+                end,
+                ..Default::default()
+            };
+            let n = (store.insert_node(p, None, Role::Assistant, status, c)).unwrap();
+            store
+                .db()
+                .execute(
+                    "UPDATE nodes SET created_at = ?2 WHERE id = ?1",
+                    params![n.id, now],
+                )
+                .unwrap();
+        };
+        odd(NodeStatus::Error, Some(EndReason::SpawnFailed));
+        odd(NodeStatus::Streaming, None);
+        let r = store.cost_report(1, 0, now).unwrap();
+        assert_eq!((r.turns_without_cost, r.total_usd), (2, 1.0));
     }
 
     /// Aggregates per-turn `cost_usd` (never `session_cost_usd`), respects local-day timezone
