@@ -6,6 +6,7 @@ use super::*;
 use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
     StatefulInteractiveElement, Styled, Window, anchored, deferred, div, prelude::FluentBuilder,
+    relative,
 };
 use std::rc::Rc;
 
@@ -87,6 +88,7 @@ impl RenderOnce for ChatSwitcher {
                 )
                 .child(
                     text_w(TYPE_BODY, ink, weight)
+                        .line_height(u(SWITCHER_LINE))
                         .flex_1()
                         .min_w_0()
                         .overflow_hidden()
@@ -125,6 +127,7 @@ impl RenderOnce for ChatSwitcher {
             }])
             .child(
                 text_w(11., TEXT_HINT, WEIGHT_MEDIUM)
+                    .line_height(relative(1.))
                     .px(u(10.))
                     .pt(u(6.))
                     .pb(u(5.))

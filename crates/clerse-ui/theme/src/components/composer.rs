@@ -117,10 +117,7 @@ pub struct FullComposer {
     /// Input mode ("normal", "insert", "request", "add-project"): drawn as one letter, see
     /// [`mode_tag`].
     pub mode: SharedString,
-    /// Context meter: filled bars (of 10).
-    pub context_filled: usize,
-    /// Context meter text ("11.8k").
-    pub context_label: SharedString,
+    pub context: ContextMeter,
     /// Model picker label.
     pub model: SharedString,
     /// The effort level shown dim beside the model name ("High", UX `.ceff`); empty: none.
@@ -657,8 +654,7 @@ fn head(shows: &Head, _: &mut Window, _: &mut App) -> AnyElement {
 /// long as the box is there, so they are not compared.
 struct Controls {
     mode: SharedString,
-    context_filled: usize,
-    context_label: SharedString,
+    context: ContextMeter,
     model: SharedString,
     effort: SharedString,
     busy: bool,
@@ -673,11 +669,11 @@ impl PartialEq for Controls {
     fn eq(&self, other: &Self) -> bool {
         let all = |c: &Self| {
             let (busy, quiet, off) = (c.busy, c.quiet, c.off);
-            (c.context_filled, c.agents, busy, quiet, off, c.on.is_some())
+            (c.agents, busy, quiet, off, c.on.is_some())
         };
         all(self) == all(other)
             && self.mode == other.mode
-            && self.context_label == other.context_label
+            && self.context == other.context
             && self.model == other.model
             && self.effort == other.effort
     }
@@ -744,12 +740,12 @@ fn controls(
         &on,
         |s| s.bg(color(hover_fill(PILL))),
     );
-    let ctx_tip = if st.context_label.is_empty() {
+    let ctx_tip = if st.context.label.is_empty() {
         "Context: how much of the model's window this chat has used".to_string()
     } else {
         format!(
             "Context: how much of the model's window this chat has used ({} tokens)",
-            st.context_label
+            st.context.label
         )
     };
     let meter = clickable(
@@ -757,12 +753,12 @@ fn controls(
             .flex_none()
             .p(u(3.))
             .m(u(-3.))
-            .rounded(u(5.))
-            .child(context_meter(st.context_filled, &st.context_label)),
+            .group(METER_GROUP)
+            .child(st.context.clone()),
         "composer-context",
         ComposerHit::Context,
         &on,
-        |s| s.bg(color(hover_fill(PILL))),
+        |s| s,
     );
     let meter = div()
         .id("composer-context-tip")
@@ -906,8 +902,10 @@ impl RenderOnce for Composer {
         };
         let shows = Controls {
             mode: st.mode,
-            context_filled: st.context_filled,
-            context_label: st.context_label,
+            context: ContextMeter {
+                open: ctx_open,
+                ..st.context
+            },
             model: st.model,
             effort: st.effort,
             busy: st.busy,

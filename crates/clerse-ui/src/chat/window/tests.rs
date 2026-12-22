@@ -184,8 +184,37 @@ fn sending_a_message_refollows() {
     };
     let (old, new) = (thread(vec![]), thread(vec![Item::user(vec![])]));
     assert!(sent(&old, &new));
+    let reply = Item::reply(Vec::<crate::canvas::scene::Block>::new(), vec![], false);
+    let answered = thread(vec![Item::user(vec![]), reply]);
+    assert!(sent(&old, &answered), "its reply came with it");
+    assert!(!sent(&new, &answered), "only its reply came");
     assert!(!sent(&new, &new), "nothing new");
     assert!(!sent(&new, &old));
+}
+
+/// The first message brings the composer down from the middle; each one after it is answered by
+/// the small push, also in a chat that began empty.
+#[test]
+fn each_send_after_the_first_pushes_the_composer() {
+    let thread = |items| Body::Thread {
+        items,
+        composer: Composer::Compact {
+            placeholder: String::new(),
+        },
+    };
+    let base = crate::fixtures::load("canvas-1").unwrap().windows[0].clone();
+    let win = |n: usize| Win {
+        body: thread(vec![Item::user(vec![]); n]),
+        pane: Some(crate::chat::pane::WindowKind::Chat),
+        ..base.clone()
+    };
+    let mut t = ThreadWindow::new(win(0), Default::default(), Rc::new(|_, _, _| {}));
+    assert_eq!(t.sends, (0, None));
+    t.swap_win(&win(1));
+    assert_eq!(t.sends, (1, Some(SendMove::Glide)));
+    t.win = Rc::new(win(1));
+    t.swap_win(&win(2));
+    assert_eq!(t.sends, (2, Some(SendMove::Recoil)));
 }
 
 #[test]

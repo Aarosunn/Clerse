@@ -66,9 +66,11 @@ pub const RISE: f32 = 4.;
 pub const BUMP_RISE: f32 = 12.;
 /// How far a reply's first words rise, in ems (`wordup`: `top: .4em`).
 pub const WORD_UP_EM: f32 = 0.4;
-/// How low the composer starts when it settles after a send. The page also scales it to .994; a
-/// box this size shows no difference.
-pub const SEND_RECOIL_DROP: f32 = 3.;
+/// How far down a send pushes the composer, and when in [`SEND_RECOIL`] it is there (`sent`:
+/// `40% { translateY(3px) }`). The page also scales it to .994; a box this size shows no
+/// difference.
+const SEND_RECOIL_DROP: f32 = 3.;
+const SEND_RECOIL_LOW: f32 = 0.4;
 pub const QUEUE_IN_RISE: f32 = 4.;
 pub const QUEUE_MORE_RISE: f32 = 3.;
 /// A branch window's slide from the left (`bwIn`), and a View card's rise (`tfIn`).
@@ -239,6 +241,19 @@ pub fn clear_label(ms: f32) -> (bool, f32) {
 }
 
 // ---- playing them ----
+
+/// How far down the composer is `ms` after a send (design px). Each half has the curve to itself,
+/// as in CSS.
+pub fn send_recoil(ms: f32) -> f32 {
+    let (k, ease) = (ms / SEND_RECOIL.ms as f32, SEND_RECOIL.ease);
+    let low = SEND_RECOIL_LOW;
+    SEND_RECOIL_DROP
+        * if k < low {
+            ease((k / low).max(0.))
+        } else {
+            1. - ease(((k - low) / (1. - low)).min(1.))
+        }
+}
 
 /// Play `f(element, progress)` once as `m` says, keyed by `id` (a new id plays it again):
 /// progress is eased, 0 through the wait, and past 1 where the curve is. With motion off the
