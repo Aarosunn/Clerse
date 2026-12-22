@@ -3,6 +3,7 @@
 //! make. Whoever adds a way to make a line here answers for that.
 
 use crate::control::permissions::{Say, Verdict};
+use crate::features::attachments::text_block;
 use clerse_protocol::{AttachmentInput, AttachmentKind};
 use serde_json::{Value, json};
 
@@ -38,11 +39,7 @@ pub(crate) fn user_content(prompt: &str, atts: &[AttachmentInput]) -> Value {
             "media_type": a.media_type, "data": a.data}}));
     }
     for a in atts.iter().filter(|a| a.kind != AttachmentKind::Image) {
-        let kind = serde_json::to_value(a.kind).unwrap_or_default();
-        // ponytail: a file containing `</attachment>` can close its own wrapper; harmless here.
-        blocks.push(json!({"type": "text", "text": format!(
-            "<attachment kind=\"{}\" name=\"{}\">\n{}\n</attachment>",
-            kind.as_str().unwrap_or("file"), a.name.replace('"', "'"), a.data)}));
+        blocks.push(json!({"type": "text", "text": text_block(a)}));
     }
     blocks.push(json!({"type": "text", "text": prompt}));
     Value::Array(blocks)

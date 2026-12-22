@@ -1,6 +1,5 @@
 //! DRIVERS: how the daemon talks to a coding agent. One conversation with one CLI is a [`Session`];
-//! the daemon holds it as [`AnySession`] and knows no CLI beyond that. The app uses the `claude`
-//! CLI; `codex` is not connected to it yet.
+//! the daemon holds it as [`AnySession`] and knows no CLI beyond that.
 //!
 //! # Who does what
 //!
@@ -56,7 +55,8 @@ pub(crate) fn capabilities(driver: Driver) -> Capabilities {
     }
 }
 
-/// The models a picker offers for it; empty: we know none by name.
+/// The models a picker offers for it; empty: we know none by name (Codex says which ones each
+/// account has, `codex::shared`).
 pub(crate) fn models(driver: Driver) -> Vec<Model> {
     match driver {
         Driver::Claude => claude::models(),
@@ -162,7 +162,8 @@ pub(crate) struct Gone {
 pub(crate) fn fits(was: &Setup, wanted: &Setup) -> bool {
     match was.cli.driver {
         Driver::Claude => claude::ClaudeSession::fits(was, wanted),
-        Driver::Codex | Driver::Unknown => false,
+        Driver::Codex => codex::CodexSession::fits(was, wanted),
+        Driver::Unknown => false,
     }
 }
 
@@ -173,6 +174,7 @@ pub(crate) struct NotSent;
 /// A session of any CLI.
 pub(crate) enum AnySession {
     Claude(Box<claude::ClaudeSession>),
+    Codex(Box<codex::CodexSession>),
     #[cfg(test)]
     Script(script::ScriptSession),
 }
@@ -182,6 +184,7 @@ macro_rules! each {
     ($any:expr, $s:ident => $call:expr) => {
         match $any {
             AnySession::Claude($s) => $call,
+            AnySession::Codex($s) => $call,
             #[cfg(test)]
             AnySession::Script($s) => $call,
         }
@@ -191,7 +194,7 @@ macro_rules! each {
 impl AnySession {
     /// May wait for the CLI; dropping it ends whatever it had started.
     pub(crate) async fn open(
-        _app: &Arc<App>,
+        app: &Arc<App>,
         setup: &Setup,
         origin: &Origin,
     ) -> Result<AnySession, Gone> {
@@ -199,8 +202,10 @@ impl AnySession {
             Driver::Claude => {
                 claude::ClaudeSession::open(setup, origin).map(|s| AnySession::Claude(Box::new(s)))
             }
-            // `accounts::cli` gives no `Cli` for these.
-            Driver::Codex | Driver::Unknown => Err(Gone {
+            Driver::Codex => (codex::CodexSession::open(app, setup, origin).await)
+                .map(|s| AnySession::Codex(Box::new(s))),
+            // `accounts::cli` gives no `Cli` for it.
+            Driver::Unknown => Err(Gone {
                 reason: EndReason::SpawnFailed,
                 message: "this account's CLI cannot run a turn yet".into(),
             }),

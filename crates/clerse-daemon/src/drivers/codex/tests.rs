@@ -99,14 +99,16 @@ fn show(events: &[Event]) -> Vec<String> {
             Event::Ask(_) => "ask".into(),
             Event::AskGone(_) => "ask gone".into(),
             Event::Child { event, .. } => match &**event {
-                Event::Text(_) | Event::Context { .. } | Event::ResumeAt(_) => continue,
+                Event::Text(_) | Event::BlockEnd | Event::Context { .. } | Event::ResumeAt(_) => {
+                    continue;
+                }
                 event => format!("  {}", show(std::slice::from_ref(event))[0]),
             },
             Event::TurnEnd { end, .. } => match end {
                 TurnEnd::Failed(f) => format!("failed {:?}", f.kind),
                 end => format!("{end:?}"),
             },
-            Event::Context { .. } | Event::ResumeAt(_) => continue,
+            Event::BlockEnd | Event::Context { .. } | Event::ResumeAt(_) => continue,
             other => format!("{other:?}"),
         };
         lines.push(line);
@@ -464,13 +466,14 @@ fn thinking_output_plan_and_retries() {
             ),
         ],
     );
-    let thought: String = (events.iter())
+    let thoughts: String = (events.iter())
         .filter_map(|e| match e {
             Event::Thinking(t) => Some(t.as_str()),
+            Event::BlockEnd => Some("|"),
             _ => None,
         })
         .collect();
-    assert_eq!(thought, "a\n\nb\n\nc");
+    assert_eq!(thoughts, "a\n\nb|c|", "each thought ends once");
     let rest = &events[events.len() - 5..];
     assert!(
         matches!(&rest[1], Event::ToolOutput { text, .. } if text == "n"),
@@ -480,6 +483,35 @@ fn thinking_output_plan_and_retries() {
         if t.outcome == ToolOutcome::Failed && t.exit_code == Some(2) && t.output == "no"));
     assert!(matches!(&rest[3], Event::Plan(p) if p[0].status == Status::InProgress));
     assert!(matches!(&rest[4], Event::Retrying(f) if f.kind == FailureKind::Connection));
+}
+
+#[test]
+fn a_message_ends_once_whether_or_not_it_was_streamed() {
+    let message = |id: &str, text: &str| {
+        let item = json!({ "type": "agentMessage", "id": id, "text": text });
+        ("item/completed", json!({ "item": item }))
+    };
+    let delta = json!({ "itemId": "a", "delta": "one" });
+    let events = feed(
+        &mut Translator::new("t"),
+        &[
+            ("item/agentMessage/delta", delta),
+            message("a", "one"),
+            message("b", "two"),
+            message("c", ""),
+        ],
+    );
+    let text = |t: &str| Event::Text(t.into());
+    let (start, end) = (Event::TextStart, Event::BlockEnd);
+    let expected = [
+        start.clone(),
+        text("one"),
+        end.clone(),
+        start,
+        text("two"),
+        end,
+    ];
+    assert_eq!(events, expected);
 }
 
 #[test]
@@ -1241,6 +1273,7 @@ fn requests_match_the_pinned_schema() {
         ("ThreadResumeParams", resume.request(&options).1),
         ("ThreadForkParams", fork.request(&options).1),
         ("TurnStartParams", turn.params()),
+        ("ConfigReadParams", json!({ "cwd": "/p" })),
     ] {
         let path = fixtures().join(format!("schema/{schema}.json"));
         let schema: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();

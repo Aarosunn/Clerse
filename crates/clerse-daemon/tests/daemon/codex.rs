@@ -281,6 +281,44 @@ async fn other_rights_than_asked_for_open_no_chat() {
     assert!(!fake.log().contains("turn/start"));
 }
 
+/// `thread/start` must not make the folder a trusted one in the user's Codex config. One that they
+/// trust already is their choice.
+#[tokio::test]
+async fn a_chat_that_marks_its_folder_as_trusted_is_given_up() {
+    let trust = |folders: &[&str]| {
+        let projects: serde_json::Map<_, _> = (folders.iter())
+            .map(|f| (f.to_string(), json!({ "trust_level": "trusted" })))
+            .collect();
+        json!({ "config": { "projects": projects } })
+    };
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let path = path.join("../../dev/fixtures/codex/approvals-edit.jsonl");
+    let recording = std::fs::read_to_string(path).unwrap();
+    for (before, after) in [(&["/a"][..], &["/a", "/tmp"][..]), (&["/tmp"], &["/tmp"])] {
+        let mut script: Vec<Value> = (recording.lines())
+            .map(|l| serde_json::from_str(l).unwrap())
+            .take_while(|e: &Value| e["msg"]["method"] != "turn/start")
+            .collect();
+        for (id, folders) in [(90, before), (91, after)] {
+            let ask = json!({ "id": id, "method": "config/read" });
+            script.push(json!({ "dir": "send", "msg": ask }));
+            let reply = json!({ "id": id, "result": trust(folders) });
+            script.push(json!({ "dir": "recv", "msg": reply }));
+        }
+        let fake = Fake::script(&script);
+        let connection = fake.open(Limits::default()).await;
+        let opened = Session::open(&connection, &NEW, &options()).await;
+        if before == after {
+            assert!(opened.is_ok());
+            continue;
+        }
+        let why = vec!["it now trusts /tmp in your Codex settings".to_owned()];
+        assert_eq!(opened.err(), Some(Error::OtherRights(why)));
+        fake.logged("thread/unsubscribe").await;
+        assert!(!fake.log().contains("turn/start"));
+    }
+}
+
 #[tokio::test]
 async fn two_threads_share_a_process_and_a_child_goes_to_its_parent() {
     let fake = Fake::new("subagent-question", &[]);
