@@ -49,7 +49,7 @@ b_click_hub_row() {
   local i
   for i in $(seq 20); do
     b_wiggle; sleep 0.2
-    if hub_up; then pointer_click 340 262; sleep 1.2; return 0; fi
+    if hub_up; then click_on ws-row-0; sleep 1.2; return 0; fi
     if c_canvas_up; then return 0; fi
     sleep 0.3
   done
@@ -493,7 +493,7 @@ row_S19() { # the four empty states
 # b_launch_splash: the app started WITHOUT the key that skips the splash (live_launch_ui sends it).
 b_launch_splash() {
   live_stop_ui
-  live_resident_keyboard || return 1
+  pointer_start || return 1
   : >"$live_work/ui.pid"
   cat >"$live_work/launch-splash.sh" <<EOS
 #!/usr/bin/env bash

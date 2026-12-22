@@ -7,7 +7,7 @@
 #      SHOT_W / SHOT_H window size in px (1600 x 1000, the mockups' size),
 #      SHOT_BIN ($CARGO_TARGET_DIR or .target, /debug/clerse), SHOT_ARGS (replaces "--fixture <fixture>"),
 #      SHOT_KEYS (wtype arguments run after the window is up, e.g. "-M ctrl n -m ctrl -s 300 hello -k Return";
-#        the run waits until wtype has finished, at most 10 s + the -s pauses + 0.1 s per character,
+#        the run waits until all is typed, at most 10 s + the -s pauses + 0.1 s per character,
 #        then fails rather than shoot a half-typed state),
 #      SHOT_POINTER (pointer steps run after SHOT_KEYS, see below),
 #      SHOT_AFTER seconds between the last input and the capture (2),
@@ -28,8 +28,8 @@
 # shot held and released in one go:
 #   SHOT_POINTER="hover 700 400; down; glide 900 500; shot mid.png; up" dev/scripts/tools/shot.sh canvas-1 after.png
 # A bad step (unknown verb, bad coordinate or button) stops the run with exit 1 and no <out.png>.
-# The pointer is a virtual device added to the headless seat only when SHOT_POINTER is set
-# (dev/scripts/lib/virtual-pointer.py); grim leaves the cursor out of the shots.
+# The pointer and the keyboard are virtual devices, added to the headless seat only when SHOT_POINTER or SHOT_KEYS is
+# set (dev/scripts/lib/virtual-input.py); grim leaves the cursor out of the shots.
 set -euo pipefail
 fixture=${1:?usage: shot.sh <fixture> <out.png>}
 out=${2:?usage: shot.sh <fixture> <out.png>}
