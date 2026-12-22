@@ -95,6 +95,8 @@ struct Under {
     /// Where that place will be.
     to: P,
     drawing: Option<Drawing>,
+    /// Somewhere in a panel.
+    panel: bool,
     /// Straight under the node with the `play`.
     first: bool,
     /// A chart's dot that is already there: its line comes out of it. Place and speed.
@@ -385,6 +387,7 @@ impl Motion {
             at: (up.at.0 + l.x.at, up.at.1 + l.y.at),
             to,
             drawing,
+            panel: up.panel || n.clip,
             first: n.play.is_some(),
             dot: None,
         };
@@ -448,7 +451,8 @@ impl Motion {
         let far = |i: &usize| (self.holds[*i].0.y - up.at.1 - n.y).abs();
         let near = (0..self.holds.len()).min_by(|a, b| far(a).total_cmp(&far(b)));
         let i = if matches!(n.kind, Kind::Outline) {
-            near
+            // In a panel that took the outline over there is nothing to grow out of.
+            near.filter(|_| !up.panel)
         } else if n.clip {
             let own = id_of(up.id, HOLD);
             // Its own, or that of the row it is one of.
@@ -457,12 +461,17 @@ impl Motion {
         } else {
             None
         }?;
+        let near = far(&i) < 12.;
         let (d, taken) = &mut self.holds[i];
-        let show = if std::mem::replace(taken, true) {
-            d.alpha * 0.5
-        } else {
-            d.alpha
-        };
+        let again = std::mem::replace(taken, true);
+        let full = self.live.get(&d.id).map_or(d.w, |l| l.w.to).max(1.);
+        if near && n.w < full * 0.9 {
+            // One of a row: its share of the outline as wide as that is by now.
+            let k = d.w / full;
+            let x = d.x + (up.at.0 + n.x - d.x) * k;
+            return Some([x - up.at.0, d.y - up.at.1, n.w * k, d.h, d.alpha]);
+        }
+        let show = if again { d.alpha * 0.5 } else { d.alpha };
         Some([d.x - up.at.0, d.y - up.at.1, d.w, d.h, show])
     }
 
