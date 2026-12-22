@@ -902,6 +902,8 @@ dependencies = [
 name = "clerse-theme"
 version = "0.1.0"
 dependencies = [
+ "ashpd 0.11.1",
+ "futures",
  "gpui",
 ]
 

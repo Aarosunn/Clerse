@@ -9,8 +9,8 @@
 //! for its close animation. A fan that opens while another is still open closes that one, which
 //! plays its own close (artifact: each ring hides on its own), so several may be closing.
 
+use clerse_theme::motion::{FAN_LINGER_MS, FAN_OPEN_DELAY_MS, FAN_REMOVE_MS};
 use clerse_theme::shapes::Side;
-use clerse_theme::tokens::{FAN_LINGER_MS, FAN_OPEN_DELAY_MS, FAN_REMOVE_MS};
 
 use crate::canvas::scene::WinId;
 

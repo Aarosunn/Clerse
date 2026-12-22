@@ -23,7 +23,7 @@ pub(super) fn progress_mark(mark: PlanMark, spin_key: usize) -> AnyElement {
         PlanMark::Doing => crate::motion::pulse(
             icon(Icon::LoaderCircle, u(12.), color(ACCENT_TEXT)),
             ("prog-spin", spin_key),
-            750,
+            crate::motion::SPINNER,
             |i, t| i.with_transformation(gpui::Transformation::rotate(gpui::percentage(t))),
         ),
         PlanMark::Todo => div()
@@ -147,7 +147,6 @@ pub fn progress_list(
 }
 
 /// The plan card dropping in (UX page `cpIn`).
-const PLAN_PILL_IN_MS: u64 = 300;
 const PLAN_PILL_DROP: f32 = 6.;
 
 /// What the floating plan card shows and does (UX page `.cprog`).
@@ -315,13 +314,9 @@ pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
         .children(body)
         // It drops in when the plan first stands (UX page `cpIn`).
         .map(|d| {
-            crate::motion::animate_eased(
-                d,
-                entry,
-                crate::motion::dur(PLAN_PILL_IN_MS),
-                crate::motion::ease_lift,
-                |d, t| d.top(u(-PLAN_PILL_DROP * (1. - t))).opacity(t),
-            )
+            crate::motion::play(d, entry, crate::motion::PLAN_IN, |d, t| {
+                d.top(u(-PLAN_PILL_DROP * (1. - t))).opacity(t)
+            })
         })
 }
 

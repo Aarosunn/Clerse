@@ -62,10 +62,6 @@ pub fn chat_fit_box(section: Rect) -> Rect {
     }
 }
 
-/// How long the camera glides to a [`cam_fit`] (artifact `camFit`: 320 ms, [`Ease::Glide`]).
-pub const CAM_FIT_MS: u64 = 320;
-/// How long a zoom button or key glides (artifact `zoomTo`: 220 ms, [`Ease::Glide`]).
-pub const ZOOM_GLIDE_MS: u64 = 220;
 /// Lowest zoom at which [`cam_fit_keep`] keeps the user's current zoom instead of refitting
 /// (`docs/artifact/ux.html` `camFit`: `keepZoom && zoom >= 0.7`).
 pub const CAM_FIT_KEEP_MIN: f32 = 0.7;
@@ -370,8 +366,8 @@ impl Ease {
     pub fn at(self, t: f32) -> f32 {
         match self {
             Ease::Standard => clerse_theme::motion::ease(t),
-            Ease::Cubic => 1. - (1. - t.clamp(0., 1.)).powi(3),
-            Ease::Glide => 0.5 - 0.5 * (std::f32::consts::PI * t.clamp(0., 1.)).cos(),
+            Ease::Cubic => clerse_theme::motion::ease_out_cubic(t),
+            Ease::Glide => clerse_theme::motion::ease_glide(t),
         }
     }
 }
@@ -968,7 +964,7 @@ mod tests {
             from: ((0., 0.), 0.9),
             to: ((0., 0.), 1.),
             start_ms: 0.,
-            dur_ms: ZOOM_GLIDE_MS as f64,
+            dur_ms: clerse_theme::motion::CAM_ZOOM.ms as f64,
             ease: Ease::Glide,
         };
         let frames: Vec<f32> = (0..=14)

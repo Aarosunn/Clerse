@@ -2,7 +2,7 @@
 status: RUNNING
 until: 2026-12-24 08:00
 plan: docs/plans/v020-run.md (rules: docs/plans/autonomous-runs.md). Tag before the run: `pre-v020-run`.
-Orchestrator session: ebcf39de-dfff-4250-915f-595a58066d23. Lanes: `.runs/wt-L1`..`wt-L6`, target `.runs/target-L<n>`.
+Orchestrator session: ebcf39de-dfff-4250-915f-595a58066d23. Lanes: `.runs/wt-L1`..`wt-L7`, target `.runs/target-L<n>`.
 Briefs: `.runs/briefs/V-<row>.md` (common part `.runs/briefs/V-COMMON.md`). Gate: `.runs/run3/gate L<n> "<msg>"`.
 
 ## Now
@@ -18,9 +18,12 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 | F3 section layout, pure | build | L3, claude2 | |
 | F4 one window engine | build | L4, claude2 | |
 | F5 render base and counters | build | L5, session xhigh | |
-| F6 motion base | build | L6, claude2 | |
+| F6 motion base | merged | L6, claude2 | not watched in motion yet: phase V. `app/` and `chat/window/` still use `motion/old.rs` |
 | CAP recordings for the drivers | done | session, Sonnet | `.runs/tmp/CAP/FINDINGS.md` + recordings; F2, D1, D2, P6 read it, it wins over DRIVERS.md |
 | RES speed research | done | session, Sonnet | `.runs/tmp/RES/speed.md`; input for F5 and phase 4. gpui 0.3.0 exists: backport pieces, no upgrade in this run |
+| P11a fixes without protocol | build | L2, session | find `claude`, six bugs, logo (P10) |
+| D1a Codex below the trait | build | L7, session | wire, connection, translate, fake server; new files only |
+| REF artifact recordings | build | session, Sonnet | `.runs/tmp/REF/INDEX.md`; for P1-P9 and V |
 | P1-P11 | todo | | split below |
 | D1-D6 | todo | | split below |
 | S, V, H, C, E | todo | | phases 3-6 |
@@ -45,10 +48,13 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - **P3**: many windows; symbol; stack tabs; reorder; card across sections; two-way light; no auto-open; no fold.
 - **P4**: branch turns at the same time as the chat; explicit branch; retry and edit replace with undo; counter; inherits; pull out.
 - **P5**: chip; list; tabbed window; open all; minimise one; close with undo; red states.
+- **P5 also** (owner, 2026-12-21): remove the right radial completely, code, tests and gallery picture; no window shows it since M46.
+- **P7 also**: the gallery's `ask` and `plan` pills go with the modes. **C**: every gallery picture is checked against the artifact.
 - **P6**: fan button; list; window; Tell Claude; survives the CLI's own end of turn.
 - **P7**: account column; efforts by model; Auto and Bypass; thumbnails; picker over everything.
 - **P8**: rename in header; own tab; full screen; edited files unfold; Waiting selection; glide back.
 - **P9**: /clear keeps places. **P10**: marks; usage per account; logo.
+- **S also**: compare Intel and NVIDIA frame times under load (`CLERSE_GPU`); the default stays the owner's call.
 - **P11**: find claude; backup; newer data; old daemon; idle budget; bugs 1-6; repo settings question.
 - **D1**: schema pinned; version check; fake server; text; tools; diffs; stop; resume; fork. **D2**: permissions; questions; plan;
   limits; models; rules per driver. **D3**: fake ACP agent; text, tools, permissions; agy; no Bypass. **D4**: second account; its usage;
@@ -62,6 +68,14 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - 2026-12-21: `codex app-server` adds every folder it opens to the trusted projects in the owner's Codex config. The recording left one
   entry there, `.runs/tmp/CAP/repo`. Not removed (it is the owner's file): **for the owner's report**. D1 must look for a way to avoid it.
 - 2026-12-21: Gemini weekly quota on agy is at 0.6%, so D3's three prompts may not be possible; D3 is proven on the fake agent then.
+
+- 2026-12-21 22:20, owner: "pick up the speed by 1.5x if possible". Claude2's 5-hour window and the three compile slots were the limits, not
+  ideas or memory. Done: smaller debug info (cap-build, cap-run); work that hardly compiles starts before F1 is merged (P11a, D1a, REF), so
+  7 build folders and 7 builders instead of 6; when claude2 hits its limit this session takes the row at once: `touch
+  .runs/logs/<row>.superseded`, stop `<row>.retry.pid`, continue in the same worktree. Still at most 3 compiles.
+
+- 2026-12-21: headless shots were torn because sway ran on the NVIDIA GPU and the app on Intel. `dev/scripts/lib/sway.sh` now takes the app's
+  GPU. Perf numbers from before this are not comparable: phase 3 measures v0.1.0 again with the new script.
 
 ## Facts that later rows need
 - Claude CLI: when a background shell ends, the CLI starts a paid turn by itself. The artifact waits for "Tell Claude" (P6, F2 must hold it).

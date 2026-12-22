@@ -65,7 +65,12 @@ impl Workbench {
         };
         if let Some((pan, zoom)) = camera::opened_camera(saved, section, c) {
             self.camera_auto = false;
-            self.glide_eased(pan, zoom, camera::CAM_FIT_MS, camera::Ease::Glide);
+            self.glide_eased(
+                pan,
+                zoom,
+                clerse_theme::motion::CAM_FIT.ms,
+                camera::Ease::Glide,
+            );
         }
     }
 

@@ -258,9 +258,6 @@ pub fn crumb(workspace: &str, thread: &str, branch: &str) -> Crumb {
     }
 }
 
-/// The caret's half turn as the chat list opens (`.pcrumb .car svg` `transition: .15s`).
-const CARET_TURN_MS: u64 = 150;
-
 /// A chrome click handler.
 pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -357,11 +354,10 @@ impl RenderOnce for Crumb {
         } else {
             self.thread
         };
-        let turn = motion::transition(
+        let turn = motion::glide(
             "crumb-caret-turn",
             if self.open { 0.5 } else { 0. },
-            motion::dur(CARET_TURN_MS),
-            motion::ease_css,
+            motion::CARET_TURN,
             window,
             cx,
         );
