@@ -5,7 +5,7 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion;
-use crate::shapes::{self, Side};
+use crate::shapes;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
@@ -117,8 +117,8 @@ pub fn btw_loader() -> Div {
         .child(motion::pulse(
             div().size_full(),
             "btw-eye",
-            BTW_EYE_MS,
-            move |slot, t| slot.child(turning(motion::ease_eye(t))),
+            motion::EYE_TURN,
+            move |slot, t| slot.child(turning((motion::EYE_TURN.ease)(t))),
         ))
 }
 
@@ -127,8 +127,7 @@ pub fn btw_loader() -> Div {
 // ---------------------------------------------------------------------------------------------
 
 /// One round button on a fan (`.rbtn`): no label (its title is the hover tooltip), a lit state
-/// while what it toggles is open, an optional count badge (`true` = hot: brick, something needs
-/// you).
+/// while what it toggles is open, an optional count badge.
 #[derive(Clone)]
 pub struct RoundButton {
     /// Element id (unique on screen).
@@ -137,7 +136,7 @@ pub struct RoundButton {
     pub tip: SharedString,
     pub icon: Icon,
     pub lit: bool,
-    pub badge: Option<(usize, bool)>,
+    pub badge: Option<usize>,
     pub on_click: RingHandler,
 }
 
@@ -151,18 +150,14 @@ fn fan_angle(i: usize, n: usize) -> f32 {
     }
 }
 
-/// Centres of `n` fan buttons around `anchor` (the middle of the window's outer edge on
-/// `side`), on an arc of `FAN_RADIUS`, design px.
-pub fn fan_item_centres(side: Side, anchor: Point<f32>, n: usize) -> Vec<Point<f32>> {
-    let dir = match side {
-        Side::Right => 1.,
-        Side::Left => -1.,
-    };
+/// Centres of `n` fan buttons around `anchor` (the middle of the window's left
+/// edge), on an arc of `FAN_RADIUS`, design px.
+pub fn fan_item_centres(anchor: Point<f32>, n: usize) -> Vec<Point<f32>> {
     (0..n)
         .map(|i| {
             let a = fan_angle(i, n).to_radians();
             point(
-                anchor.x + a.cos() * FAN_RADIUS * dir,
+                anchor.x - a.cos() * FAN_RADIUS,
                 anchor.y + a.sin() * FAN_RADIUS,
             )
         })
@@ -171,11 +166,8 @@ pub fn fan_item_centres(side: Side, anchor: Point<f32>, n: usize) -> Vec<Point<f
 
 /// Whether `p` is on the fan's hover area (`.rhit`): the half disc of `FAN_HIT_R` outside the
 /// window edge at `anchor`. The fan stays open while the pointer is on it.
-pub fn fan_hit(side: Side, anchor: Point<f32>, p: Point<f32>) -> bool {
-    let dx = match side {
-        Side::Right => p.x - anchor.x,
-        Side::Left => anchor.x - p.x,
-    };
+pub fn fan_hit(anchor: Point<f32>, p: Point<f32>) -> bool {
+    let dx = anchor.x - p.x;
     let dy = p.y - anchor.y;
     dx >= 0. && dx * dx + dy * dy <= FAN_HIT_R * FAN_HIT_R
 }
@@ -184,35 +176,35 @@ pub fn fan_hit(side: Side, anchor: Point<f32>, p: Point<f32>) -> bool {
 pub fn fan_duration_ms(n: usize, closing: bool) -> u64 {
     let last = n.saturating_sub(1) as u64;
     if closing {
-        (FAN_HUB_CLOSE_DELAY_MS + FAN_CLOSE_MS).max(last * FAN_ITEM_STAGGER_MS + FAN_CLOSE_MS)
+        motion::FAN_HUB_OUT
+            .total_ms()
+            .max(last * motion::FAN_BUTTON_STAGGER_MS + motion::FAN_BUTTON_OUT.ms)
     } else {
-        FAN_HUB_MS.max(FAN_ITEM_DELAY_MS + last * FAN_ITEM_STAGGER_MS + FAN_ITEM_MS)
+        motion::FAN_HUB_IN.ms.max(
+            motion::FAN_BUTTON_DELAY_MS
+                + last * motion::FAN_BUTTON_STAGGER_MS
+                + motion::FAN_BUTTON_IN.ms,
+        )
     }
 }
 
 /// How far out the bump and each of `n` buttons are (0 shut .. 1 open, eased) `ms` into the
 /// open motion, or into the closing one (`closing`). Opening: the bump grows over
-/// `FAN_HUB_MS`; button `i` flies out over `FAN_ITEM_MS` after 50 + 40 i ms. Closing: the
-/// buttons go first (their delay 50 ms shorter), the bump sinks after `FAN_HUB_CLOSE_DELAY_MS`.
+/// `FAN_HUB_IN`; button `i` flies out over `FAN_BUTTON_IN` after 50 + 40 i ms. Closing: the
+/// buttons go first (their delay 50 ms shorter), the bump sinks after them (`FAN_HUB_OUT`).
 pub fn fan_progress(ms: f32, n: usize, closing: bool) -> (f32, Vec<f32>) {
-    let part = |delay: f32, dur: f32| ((ms - delay) / dur).clamp(0., 1.);
+    let stagger = |i: usize| (i as u64 * motion::FAN_BUTTON_STAGGER_MS) as f32;
     if closing {
-        let ease_in = motion::ease_drawer_out;
-        let hub = 1. - ease_in(part(FAN_HUB_CLOSE_DELAY_MS as f32, FAN_CLOSE_MS as f32));
+        let hub = 1. - motion::FAN_HUB_OUT.at(ms);
         let items = (0..n)
-            .map(|i| {
-                let delay = (i as u64 * FAN_ITEM_STAGGER_MS) as f32;
-                1. - ease_in(part(delay, FAN_CLOSE_MS as f32))
-            })
+            .map(|i| 1. - motion::FAN_BUTTON_OUT.at(ms - stagger(i)))
             .collect();
         (hub, items)
     } else {
-        let hub = motion::ease_lift(part(0., FAN_HUB_MS as f32));
+        let hub = motion::FAN_HUB_IN.at(ms);
+        let first = motion::FAN_BUTTON_DELAY_MS as f32;
         let items = (0..n)
-            .map(|i| {
-                let delay = (FAN_ITEM_DELAY_MS + i as u64 * FAN_ITEM_STAGGER_MS) as f32;
-                motion::ease_spring(part(delay, FAN_ITEM_MS as f32))
-            })
+            .map(|i| motion::FAN_BUTTON_IN.at(ms - first - stagger(i)))
             .collect();
         (hub, items)
     }
@@ -229,8 +221,8 @@ pub fn fan_button_live(p: f32, closing: bool) -> Option<bool> {
 /// its full size. `live`: it takes clicks (a closing fan's buttons don't).
 pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Stateful<Div> {
     let s = FAN_BUTTON * scale;
-    let badge = b.badge.map(|(count, hot)| {
-        mono(9.5, if hot { CREAM } else { RADIAL_BADGE_TEXT })
+    let badge = b.badge.map(|count| {
+        mono(9.5, RADIAL_BADGE_TEXT)
             .font_weight(gpui::FontWeight::BOLD)
             .absolute()
             .top(u(-4.))
@@ -241,7 +233,7 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
             .rounded(u(8.))
             .border(u(2.))
             .border_color(color(FAN_BADGE_LINE))
-            .bg(color(if hot { BRICK } else { RADIAL_BADGE }))
+            .bg(color(RADIAL_BADGE))
             .flex()
             .items_center()
             .justify_center()
@@ -286,13 +278,12 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
         .children(badge)
 }
 
-/// The arc fan on `side`: a zero-size element the caller puts at the anchor (the middle of the
-/// window's outer edge). Draws the bump over the window's border in `POPOUT_BG` with its edge
+/// The arc fan: a zero-size element the caller puts at the anchor (the middle of the window's
+/// left edge). Draws the bump over the window's border in `POPOUT_BG` with its edge
 /// in `edge_line` (the window's border colour: selected, waiting), and the buttons fanned out.
 /// `motion` keys the open (or, with `closing`, the closing) motion; the caller drops a closing
 /// fan after [`fan_duration_ms`]. Hover is the caller's: [`fan_hit`].
 pub fn arc_fan(
-    side: Side,
     buttons: Vec<RoundButton>,
     edge_line: u32,
     closing: bool,
@@ -302,39 +293,33 @@ pub fn arc_fan(
     let n = buttons.len();
     let total = fan_duration_ms(n, closing);
     let base = div().absolute().left_0().top_0().size_0();
-    motion::animate_eased(
-        base,
-        key,
-        motion::dur(total),
-        |t| t,
-        move |d, t| {
-            let (hub, items) = fan_progress(t * total as f32, n, closing);
-            let d = d.child(fan_hub(side, edge_line, hub));
-            let centres = fan_item_centres(side, point(0., 0.), n);
-            d.children(
-                buttons
-                    .iter()
-                    .zip(centres)
-                    .zip(items)
-                    .filter_map(|((b, c), p)| {
-                        let live = fan_button_live(p, closing)?;
-                        let scale = 0.3 + 0.7 * p;
-                        let half = FAN_BUTTON * scale / 2.;
-                        Some(
-                            round_button(b.clone(), scale, live, k)
-                                .absolute()
-                                .left(u(c.x * p - half))
-                                .top(u(c.y * p - half))
-                                .opacity(p.min(1.)),
-                        )
-                    }),
-            )
-        },
-    )
+    motion::timeline(base, key, total, move |d, ms| {
+        let (hub, items) = fan_progress(ms, n, closing);
+        let d = d.child(fan_hub(edge_line, hub));
+        let centres = fan_item_centres(point(0., 0.), n);
+        d.children(
+            buttons
+                .iter()
+                .zip(centres)
+                .zip(items)
+                .filter_map(|((b, c), p)| {
+                    let live = fan_button_live(p, closing)?;
+                    let scale = 0.3 + 0.7 * p;
+                    let half = FAN_BUTTON * scale / 2.;
+                    Some(
+                        round_button(b.clone(), scale, live, k)
+                            .absolute()
+                            .left(u(c.x * p - half))
+                            .top(u(c.y * p - half))
+                            .opacity(p.min(1.)),
+                    )
+                }),
+        )
+    })
 }
 
 /// The bump, revealed from the window edge outward to `reveal` (0..1).
-fn fan_hub(side: Side, edge_line: u32, reveal: f32) -> Div {
+fn fan_hub(edge_line: u32, reveal: f32) -> Div {
     // The artifact's hub box: 3 px inside the edge to 32 px out, the bump's height.
     let (inside, out) = (3., 32.);
     let half_h = shapes::arc_bump_half_h(1.);
@@ -343,16 +328,12 @@ fn fan_hub(side: Side, edge_line: u32, reveal: f32) -> Div {
         move |b, _, window, _| {
             let k = f32::from(window.rem_size()) / 16.;
             let a = point(f32::from(b.origin.x), f32::from(b.origin.y));
-            let o = shapes::arc_bump(a, side, k);
+            let o = shapes::arc_bump(a, k);
             // Fill over the window's border between the joins, so the bump reads as one shape.
             let cover_h = shapes::arc_bump_half_h(k) - 6.5 * k;
-            let cover_x = match side {
-                Side::Right => a.x - 3. * k,
-                Side::Left => a.x,
-            };
             window.paint_quad(gpui::fill(
                 Bounds::new(
-                    point(px(cover_x), px(a.y - cover_h)),
+                    point(px(a.x), px(a.y - cover_h)),
                     size(px(3. * k), px(2. * cover_h)),
                 ),
                 color(POPOUT_BG),
@@ -368,24 +349,18 @@ fn fan_hub(side: Side, edge_line: u32, reveal: f32) -> Div {
     )
     .absolute()
     .top(u(half_h + 2.))
+    .right(u(inside))
     .size_0();
-    let shape = match side {
-        Side::Right => shape.left(u(inside)),
-        Side::Left => shape.right(u(inside)),
-    };
     // A little past the cap so the stroke is never clipped (`inset(-2px -4px -2px 0)`).
     let w = (inside + out + 4.) * reveal;
-    let clip = div()
+    div()
         .absolute()
         .top(u(-half_h - 2.))
+        .right(u(-inside))
         .h(u(2. * half_h + 4.))
         .w(u(w))
         .overflow_hidden()
-        .child(shape);
-    match side {
-        Side::Right => clip.left(u(-inside)),
-        Side::Left => clip.right(u(-inside)),
-    }
+        .child(shape)
 }
 
 #[cfg(test)]
@@ -410,33 +385,22 @@ mod tests {
     #[test]
     fn two_buttons_fan_on_a_74_px_arc_at_plus_minus_42_degrees() {
         // The artifact's --x / --y: cos(42) * 74 = 55.0, sin(42) * 74 = 49.5.
-        let c = fan_item_centres(Side::Right, point(100., 200.), 2);
-        assert!(near(c[0], 155.0, 150.5), "{:?}", c[0]);
-        assert!(near(c[1], 155.0, 249.5), "{:?}", c[1]);
-    }
-
-    #[test]
-    fn the_left_fan_mirrors_and_one_button_sits_level() {
-        let c = fan_item_centres(Side::Left, point(100., 200.), 2);
+        let c = fan_item_centres(point(100., 200.), 2);
         assert!(near(c[0], 45.0, 150.5), "{:?}", c[0]);
-        let one = fan_item_centres(Side::Right, point(0., 0.), 1);
-        assert!(near(one[0], 74., 0.));
+        assert!(near(c[1], 45.0, 249.5), "{:?}", c[1]);
+        let one = fan_item_centres(point(0., 0.), 1);
+        assert!(near(one[0], -74., 0.), "one button sits level");
     }
 
     #[test]
     fn the_hover_area_is_the_108_half_disc_outside_the_edge() {
         let a = point(100., 200.);
-        assert!(fan_hit(Side::Right, a, point(100., 200.)));
-        assert!(fan_hit(Side::Right, a, point(207.9, 200.)));
-        assert!(!fan_hit(Side::Right, a, point(208.1, 200.)));
+        assert!(fan_hit(a, point(100., 200.)));
+        assert!(fan_hit(a, point(-7.9, 200.)));
+        assert!(!fan_hit(a, point(-8.1, 200.)));
         // The half disc, not its box: a corner of the 108 x 216 box is out.
-        assert!(!fan_hit(Side::Right, a, point(200., 110.)));
-        assert!(
-            !fan_hit(Side::Right, a, point(99., 200.)),
-            "inside the window"
-        );
-        assert!(fan_hit(Side::Left, a, point(0., 200.)));
-        assert!(!fan_hit(Side::Left, a, point(101., 200.)));
+        assert!(!fan_hit(a, point(0., 110.)));
+        assert!(!fan_hit(a, point(101., 200.)), "inside the window");
     }
 
     #[test]

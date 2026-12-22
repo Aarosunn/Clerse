@@ -4,6 +4,9 @@ use super::*;
 use crate::canvas::section;
 use clerse_protocol::SectionLayout;
 
+/// The undo label of Add > View. Its undo closes the cards the window got since, too.
+pub(crate) const ADD_VIEWS_WINDOW: &str = "add a Views window";
+
 impl Model {
     /// The surface `u` / `ctrl-r` act on: the Hub while it shows, else this workspace's canvas.
     pub fn surface(&self) -> Option<Surface> {
@@ -35,6 +38,40 @@ impl Model {
         }
     }
 
+    /// Name chat `root` (the one name its section, the crumb and the chat list show) in one undo
+    /// step `label`, `tab` being what the Chat tab shows from then on. Returns the calls to send:
+    /// none offline, and then nothing changed.
+    pub fn name_chat(
+        &mut self,
+        label: &str,
+        root: NodeId,
+        name: String,
+        tab: crate::undo::Local,
+    ) -> Vec<Call> {
+        if !self.connected {
+            self.status = "not connected".into();
+            return vec![];
+        }
+        let title = |t: String| {
+            vec![Call::ChatUpdate {
+                node_id: root,
+                title: Some(t),
+                description: None,
+                by: clerse_protocol::Author::Owner,
+                collection: None,
+                state: None,
+            }]
+        };
+        // A chat never named goes back to that: an empty title clears it.
+        let old = (self.index_of(root)).and_then(|i| self.nodes[i].content.title.clone());
+        let redo = title(name);
+        if let Some(s) = self.surface() {
+            let entry = Entry::new(label, title(old.unwrap_or_default()), redo.clone());
+            self.undo.push(s, entry.and_local(tab));
+        }
+        redo
+    }
+
     /// `u`: take back the focused surface's newest action.
     pub fn undo(&mut self) -> Vec<Call> {
         self.undo_step(true)
@@ -51,7 +88,7 @@ impl Model {
         };
         if let Some(next) = self.undo.next(s, back) {
             // A step the UI alone does needs no daemon; anything else does.
-            let ui_only = next.local.is_some() && next.placements.is_none();
+            let ui_only = next.local.is_some() && next.placements.is_none() && next.undo.is_empty();
             if !self.connected && !ui_only {
                 self.status = "not connected".into();
                 return vec![];
@@ -89,8 +126,22 @@ impl Model {
                 .push(if back { l.reversed() } else { l.clone() });
         }
         let (word, calls) = if let Some(p) = &e.placements {
-            let word = if back { "undid" } else { "redid" };
-            (word, self.placements_step(p, back))
+            let mut calls = self.placements_step(p, back);
+            let (word, mut views) = if back {
+                ("undid", e.undo.clone())
+            } else {
+                ("redid", e.redo.clone())
+            };
+            if back && e.label == ADD_VIEWS_WINDOW {
+                let (open, close) = self.cards_left_out(&calls);
+                views.extend(close);
+                self.closed_with.insert(e.id(), open);
+            } else if !back {
+                views.extend(self.closed_with.remove(&e.id()).unwrap_or_default());
+            }
+            self.show_view_states(&views);
+            calls.extend(views);
+            (word, calls)
         } else if back {
             ("undid", self.undo_into_live_collections(e.undo.clone()))
         } else {
@@ -379,6 +430,96 @@ impl Model {
         self.set_layout(after, label)
     }
 
+    /// [`Model::arrange`] with a change of View states (`undo` / `redo`: `view.update`s) in the
+    /// same step. The states show at once, not as the daemon answers each: the section would be
+    /// laid out anew for every card on its way.
+    pub fn arrange_views(
+        &mut self,
+        drawn: &[SectionLayout],
+        new: &[SectionLayout],
+        label: &str,
+        undo: Vec<Call>,
+        redo: Vec<Call>,
+    ) -> Vec<Call> {
+        if !self.connected {
+            self.status = "not connected".into();
+            return vec![];
+        }
+        let (Some(project_id), Some(before)) = (self.project, self.layout.clone()) else {
+            return vec![];
+        };
+        let set = self.arrange(drawn, new, None);
+        let after = self.layout.clone().unwrap_or_default();
+        // As `arrange`: the undo puts a section that was never stored back as it was drawn.
+        let unsaved: Vec<SectionLayout> = (drawn.iter())
+            .filter(|d| before.sections.iter().all(|s| s.root != d.root))
+            .filter(|d| after.sections.iter().any(|s| s.root == d.root))
+            .cloned()
+            .collect();
+        let before = section::store(&before, &unsaved);
+        self.show_view_states(&redo);
+        let calls: Vec<Call> = set.into_iter().chain(redo.iter().cloned()).collect();
+        if let Some(s) = self.surface() {
+            let moved = Placements::between(project_id, &before, &after);
+            let mut entry = Entry::placements(label, moved);
+            (entry.undo, entry.redo) = (undo, redo);
+            self.undo.push_doing(s, entry, &calls);
+        }
+        calls
+    }
+
+    /// The cards of the Views windows that layout `next` (a `canvas.set`) no longer has: the calls
+    /// that open them again, and the ones that close them.
+    fn cards_left_out(&self, next: &[Call]) -> (Vec<Call>, Vec<Call>) {
+        let (Some(now), Some(Call::CanvasSet { layout, .. })) = (&self.layout, next.first()) else {
+            return (vec![], vec![]);
+        };
+        let stays = |root, id| {
+            (layout.sections.iter()).any(|s| s.root == root && s.windows.iter().any(|w| w.id == id))
+        };
+        (now.sections.iter())
+            .flat_map(|s| s.windows.iter().map(move |w| (s.root, w)))
+            .filter(|(root, w)| !stays(*root, w.id))
+            .flat_map(|(_, w)| &w.cards)
+            .filter_map(|v| crate::viewer::state_step(self, *v, clerse_protocol::ViewState::Closed))
+            .unzip()
+    }
+
+    /// What `calls` (`view.update`s) make of the Views' states and links, before the answers.
+    fn show_view_states(&mut self, calls: &[Call]) {
+        for c in calls {
+            let Call::ViewUpdate {
+                view_id,
+                state: Some(state),
+                linked_id,
+                unlink,
+                ..
+            } = c
+            else {
+                continue;
+            };
+            if let Some(v) = self.views.iter_mut().find(|v| v.id == *view_id) {
+                v.state = *state;
+                v.linked_id = match unlink {
+                    true => None,
+                    false => linked_id.or(v.linked_id),
+                };
+                self.views_rev += 1;
+            }
+        }
+    }
+
+    /// Those of sections `new` that are stored already are stored as they are now, with no undo
+    /// step: what is open in them changed.
+    pub fn restore_sections(&mut self, new: Vec<SectionLayout>) -> Vec<Call> {
+        let stored: Vec<SectionLayout> = (new.into_iter())
+            .filter(|n| {
+                (self.layout.as_ref()).is_some_and(|l| l.sections.iter().any(|s| s.root == n.root))
+            })
+            .collect();
+        self.arrange(&[], &stored, None)
+    }
+
     /// [`Model::act`] for a canvas move: `p` is what it changed, `set` its `canvas.set`.
     fn act_placements(&mut self, label: &str, p: Placements, set: Vec<Call>) -> Vec<Call> {
         if !self.connected {
@@ -640,7 +781,7 @@ impl Model {
     }
 
     /// The root of the chat `id` belongs to (see [`chat_root`]).
-    pub(super) fn root_of(&self, id: NodeId) -> Option<NodeId> {
+    pub(crate) fn root_of(&self, id: NodeId) -> Option<NodeId> {
         chat_root(&self.nodes, id)
     }
 

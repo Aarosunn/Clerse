@@ -3,7 +3,7 @@
 
 use crate::App;
 use crate::data::store::AccountRow;
-use crate::drivers::claude::{self, bad_request, internal, not_found, setting_str};
+use crate::drivers::claude::{self, bad_request, internal, not_found};
 use clerse_protocol::{Account, AccountId, Driver, ErrorCode, Event, RpcError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,7 +21,7 @@ pub(crate) struct Cli {
 }
 
 /// How to start account `id`: its own `bin`, else the `global/claude_bin` setting, else the one
-/// the daemon was started with.
+/// the daemon was started with, else the installed one ([`claude::claude_bin`]).
 pub(crate) fn cli(app: &App, id: AccountId) -> Result<Cli, RpcError> {
     let a = row(app, id)?;
     match a.driver {
@@ -35,8 +35,7 @@ pub(crate) fn cli(app: &App, id: AccountId) -> Result<Cli, RpcError> {
     }
     Ok(Cli {
         account: id,
-        bin: (a.bin.or_else(|| setting_str(app, "claude_bin")))
-            .map_or_else(|| app.claude_bin.clone(), PathBuf::from),
+        bin: a.bin.map_or_else(|| claude::claude_bin(app), PathBuf::from),
         config_dir: a.config_dir.map(PathBuf::from),
     })
 }

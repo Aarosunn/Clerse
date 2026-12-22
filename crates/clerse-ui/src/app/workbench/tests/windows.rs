@@ -1178,6 +1178,7 @@ fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
             !t.live_ref().unwrap().ui.focus,
             "tab drag must not toggle Focus"
         );
+        assert!(t.renaming.is_none(), "tab drag must not open rename");
     });
 
     // (b) Double-click on win-title with 2x1 px hand jitter: opens rename, saves NO move.
@@ -1204,7 +1205,8 @@ fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
 
-    // (b2) Double-click on win-tab with 2x1 px jitter: toggles Focus, saves NO move.
+    // (b2) Double-click on win-tab with 2x1 px jitter: opens rename too (a tile's whole tab is
+    // its name, artifact `3064c138`), saves NO move.
     let tb = cx.debug_bounds("win-title").unwrap();
     let tab = point(tb.right() + px(12.), tb.center().y);
     cx.simulate_mouse_move(tab, None, m);
@@ -1217,13 +1219,10 @@ fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
     up(cx, jitter, 2);
     cx.run_until_parked();
     wb.read_with(cx, |t, _| {
-        assert!(
-            t.live_ref().unwrap().ui.focus,
-            "tab double-click toggles Focus"
-        );
+        assert!(t.renaming.is_some(), "tab double-click opens rename");
     });
     assert!(sections(&sent(&wb, cx)).is_empty());
-    wb.update(cx, |t, _| t.live_mut().unwrap().ui.focus = false);
+    cx.simulate_keystrokes("escape");
     cx.run_until_parked();
 
     // (c) R-A5: click, press again and drag 10 px on win-title, Esc (the window snaps back),

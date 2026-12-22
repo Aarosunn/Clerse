@@ -202,9 +202,8 @@ pub enum Call {
     CanvasGet { project_id: ProjectId },
     /// → `null`. Replaces the project's canvas layout. `not_found` for an unknown project;
     /// `bad_request` for a non-finite number, a zoom <= 0, a negative window size, an `unknown`
-    /// kind, more than 4096 windows or sections, duplicate section roots, non-positive section
-    /// size, duplicate tiles, shares outside (0, 1), more than 256 tiles, or an invalid
-    /// `views_name`.
+    /// kind, more than 4096 windows or sections, duplicate section roots, or a section that is
+    /// not well formed (ADR 0028; every check: PROTOCOL.md).
     #[serde(rename = "canvas.set")]
     CanvasSet {
         project_id: ProjectId,

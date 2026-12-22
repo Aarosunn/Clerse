@@ -42,6 +42,18 @@ pub(crate) fn mark_window_head(
         .map_err(internal)
 }
 
+/// Marks a node as the head of its own window, in `mode`, unless it is marked already.
+pub(crate) fn ensure_window_head(
+    store: &Store,
+    head: NodeId,
+    mode: PermissionMode,
+) -> Result<(), RpcError> {
+    if !store.is_marked_window_head(head).map_err(internal)? {
+        mark_window_head(store, head, mode)?;
+    }
+    Ok(())
+}
+
 /// Tells clients of a new branch that is not in the default mode, so none shows `Auto` for it
 /// until it asks. After the branch's `node_created`.
 pub(crate) fn announce(app: &App, head: &Node, mode: PermissionMode) {

@@ -1003,6 +1003,28 @@ fn hiding_children_offline_is_undone_and_redone() {
     assert_eq!(m.undo().len(), 1, "the close is still there to undo");
 }
 
+/// A chat's name is the daemon's: offline neither the rename nor its undo does half of it.
+#[test]
+fn a_chat_is_named_and_unnamed_only_with_the_daemon() {
+    let mut m = model();
+    let tab = crate::undo::Local::ChatTab {
+        root: 1,
+        from: None,
+        to: Some(0),
+    };
+    let named = m.name_chat("rename", 1, "A".into(), tab.clone());
+    let t = m.batch_tokens(&named);
+    m.on_sent(1, t[0]);
+    m.on_answer(1, &named[0], Ok(json!(null)));
+    m.on_disconnected("gone");
+    assert_eq!(m.name_chat("rename", 1, "B".into(), tab.clone()), vec![]);
+    assert_eq!(m.undo(), vec![]);
+    assert_eq!(m.local_steps, vec![], "the tab keeps the name");
+    m.on_connected();
+    assert_eq!(m.undo().len(), 1);
+    assert_eq!(m.local_steps, vec![tab.reversed()]);
+}
+
 /// R-A9: `u` on a canvas move before the reopened workspace's layout has loaded changes
 /// nothing (nothing could be sent); once it loads, the move is undone.
 #[test]

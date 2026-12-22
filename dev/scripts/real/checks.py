@@ -815,13 +815,12 @@ def scenario_21_canvas_layout_roundtrip(h: DaemonHarness) -> str:
                 "w": 900.0,
                 "h": 600.0,
                 "chat_w": 420.0,
-                "tree": {"leaf": "views"},
-                "away": [],
-                "flipped": True,
-                "folded": False,
-                "views_open": True,
-                "views_folded": False,
-                "views_name": "Notes & Files",
+                "col": {"leaf": "chat"},
+                "tree": {"leaf": {"views": 1}},
+                "widths": [{"tile": {"views": 1}, "w": 480.0}],
+                "windows": [
+                    {"id": 1, "number": 1, "name": "Notes & Files", "empty": True, "minimised": False, "used": 1}
+                ],
             }
         ],
     }
@@ -833,8 +832,7 @@ def scenario_21_canvas_layout_roundtrip(h: DaemonHarness) -> str:
     assert got.get("camera") == layout["camera"], f"camera mismatch: {got}"
     secs = got.get("sections", [])
     assert len(secs) == 1 and secs[0]["root"] == root, f"sections mismatch: {got}"
-    assert secs[0]["views_name"] == "Notes & Files" and secs[0]["flipped"] is True
-    assert secs[0]["tree"] == {"leaf": "views"}
+    assert secs[0] == layout["sections"][0], f"section mismatch: {secs[0]}"
     return f"project={pid} root={root} sections=1 camera={got['camera']} persisted_across_restart=True"
 
 

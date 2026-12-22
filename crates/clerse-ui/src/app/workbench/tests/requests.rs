@@ -242,3 +242,55 @@ fn a_dropped_esc_leaves_the_focus_in_the_composer(cx: &mut TestAppContext) {
     let input = wb.read_with(cx, |t, _| t.input.clone());
     assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
 }
+
+/// `eb612550`: you type in chat 3 while chat 1 waits. Opening its Waiting entry, by Enter or by
+/// the row's button, selects chat 1 and it stays selected; the draft stays with chat 3. The click on Waiting itself
+/// counts though leaving the composer has just given the request's card the keys.
+#[gpui::test]
+fn a_waiting_entry_stays_selected_when_you_were_typing_in_another_chat(cx: &mut TestAppContext) {
+    use crate::hub::live::{Click, KeyBtn};
+    use clerse_theme::components::RailAction;
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for n in [node(3, None, Role::User), node(4, Some(3), Role::Assistant)] {
+            l.model.apply(Event::NodeCreated { node: n });
+        }
+        l.dirty = true;
+    });
+    incoming(&wb, cx, request("r1", 1));
+    let draw = |cx: &mut VisualTestContext| {
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+    };
+    for by_key in [true, false] {
+        // A click into chat 3's composer, and typing there.
+        wb.update_in(cx, |t, w, cx| {
+            t.click_window(3, None, cx);
+            w.focus(&t.input.read(cx).focus.clone());
+        });
+        draw(cx);
+        wb.update(cx, |t, cx| {
+            t.input.update(cx, |i, _| i.fill("half a thought".into()))
+        });
+        assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(3));
+        wb.update_in(cx, |t, w, cx| t.rail(RailAction::Inbox, w, cx));
+        draw(cx);
+        assert!(!wb.read_with(cx, |t, _| t.on_canvas()), "Waiting is up");
+        if by_key {
+            wb.update_in(cx, |t, w, cx| t.model_key("enter", false, w, cx));
+        } else {
+            wb.update_in(cx, |t, w, cx| {
+                t.menu_click(Click::Key(KeyBtn::Enter), w, cx)
+            });
+        }
+        draw(cx);
+        draw(cx);
+        wb.read_with(cx, |t, cx| {
+            assert!(t.on_canvas());
+            assert_eq!(t.scene.selected, Some(1), "by key: {by_key}");
+            assert_eq!(t.input.read(cx).text(), "", "the draft is chat 3's");
+            assert_eq!(t.drafts.get(&3).map(String::as_str), Some("half a thought"));
+        });
+    }
+}

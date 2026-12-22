@@ -25,13 +25,17 @@ impl Workbench {
         };
         let calls = viewer::open_tool(&l.model, node, t);
         l.send_all(calls);
+        if let Some(v) = viewer::find_tool(&l.model, node, t) {
+            window::reveal(l, v);
+        }
         l.dirty = true;
         cx.notify();
     }
 
-    /// `o` on a reply: each of its tools opens as a View; when every one of them is already
-    /// open, those Views close instead (undoable). A margin icon (`icon`, counted over the
-    /// tools that have one) does the same for its own tool alone.
+    /// `o` on a reply: each of its tools opens as a View, brought back when its window is
+    /// minimised or behind another tab; when every one of them is already there to see, those
+    /// Views close instead (undoable). A margin icon (`icon`, counted over the tools that have
+    /// one) does the same for its own tool alone.
     pub(crate) fn toggle_message_views(
         &mut self,
         node: NodeId,
@@ -60,6 +64,7 @@ impl Workbench {
                 .views
                 .iter()
                 .any(|x| x.id == v && x.state == ViewState::Open)
+                && window::unseen(l, v).is_none()
         };
         if !held.is_empty() && held.iter().all(|h| h.is_some_and(open)) {
             let mut ids: Vec<ViewId> = held.into_iter().flatten().collect();
@@ -75,19 +80,30 @@ impl Workbench {
                 .flat_map(|&t| viewer::open_tool(&l.model, node, t));
             let calls: Vec<Call> = calls.collect();
             l.send_all(calls);
+            for v in held.into_iter().flatten() {
+                window::reveal(l, v);
+            }
         }
         l.dirty = true;
         cx.notify();
     }
 
-    /// A press on a window: a View becomes the selected View (its tab lighter).
-    pub(crate) fn pick_view(&mut self, id: WinId) {
-        if let Some(l) = self.live_mut()
-            && let Some(v) = viewer::view_of_win(id)
-            && l.ui.view_sel != Some(v)
-        {
+    /// A press on a window: a View becomes the selected View (its tab lighter), and the Views
+    /// window it is tiled in takes the colour.
+    pub(crate) fn pick_view(&mut self, id: WinId, cx: &mut Context<Self>) {
+        let Some(v) = viewer::view_of_win(id) else {
+            return;
+        };
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        if l.ui.view_sel != Some(v) {
             l.ui.view_sel = Some(v);
             l.dirty = true;
+        }
+        let tiled = (l.model.views.iter()).any(|x| x.id == v && x.place.is_none());
+        if let Some(key) = window::window_of(l, v).filter(|_| tiled) {
+            self.select_views(key, cx);
         }
     }
 

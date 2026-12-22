@@ -348,14 +348,14 @@ shot view
 # Drag the Views window by its tab (the View lives in the section's Views window, one card in it): held
 # with the pointer past the 6 px slop, dropped on the left edge of the branch tile, it takes the place left
 # of the branch. The drop is one canvas.set (one undo step): the section's tree is a row of the Views window
-# and the branch, the Views window holds the View (`views_tree`). The pointer spots are fixed px from the
+# and the branch, the Views window holds the View. The pointer spots are fixed px from the
 # `view` shot (the camera fitted the three tiles at 60 %): the Views tab at 1250,237, the branch's left edge
 # at 590,450. `u` puts the section back as it was.
 view_id=$(q view.list '{"project_id":1}' | jq '.[0].id')
 views_left_of_branch() {
   section_now | jq -e --argjson b "$branch0" --argjson v "$view_id" \
-    '. != null and .tree == {"split": {"dir": "row", "share": 0.5, "a": {"leaf": "views"}, "b": {"leaf": {"branch": $b}}}}
-      and .views_tree == {"leaf": $v}' >/dev/null
+    '. != null and .tree.split.dir == "row" and .tree.split.a == {"leaf": {"views": 1}} and .tree.split.b == {"leaf": {"branch": $b}}
+      and .windows[0].tree == {"leaf": $v}' >/dev/null
 }
 pointer_hover 1250 237                            # the Views window's tab, right end of the section in the view shot
 pointer_down
@@ -487,7 +487,7 @@ gesture_until() {
 leaves() { section_now | jq -c '[.tree | .. | .leaf? // empty]'; }
 inner_share() { section_now | jq '.tree.split.a.split.share'; }
 section_is() { [ "$(section_now)" = "$1" ]; }
-tile_row="[{\"branch\":$branch0},{\"branch\":$aside_branch},\"views\"]"
+tile_row="[{\"branch\":$branch0},{\"branch\":$aside_branch},{\"views\":1}]"
 section_0=$(section_now)
 
 # Gutter between two branch tiles (C23 `gutV`): each drag saves the section with the new split; the
@@ -539,25 +539,11 @@ tile_drag() { # "why"'s free head to the left edge of "second"
   sleep 0.8; [ "$1" = 1 ] && shot tile-held     # "why" dims in place, a see-through box where it would land
   pointer_up; settle
 }
-tile_row_moved() { [ "$(leaves)" = "[{\"branch\":$aside_branch},{\"branch\":$branch0},\"views\"]" ]; }
+tile_row_moved() { [ "$(leaves)" = "[{\"branch\":$aside_branch},{\"branch\":$branch0},{\"views\":1}]" ]; }
 gesture_until tile_row_moved tile_drag ||
   fail "tile drag: \"why\" was not saved left of \"second\" (head no longer at 1100,296?); layout: $(section_now)"
 shot tile-dropped
 undo_until section_is "$section_1" || fail "tile drag undo: u did not put the tiles back; was $section_1, now $(section_now)"
-settle
-
-# The main chat by its tab to the other end of the row (C35): dropped past the section's middle it flips.
-chat_drag() { # the chat's tab (its name, not the free head), past the section's middle
-  grab 130 296; drag_to 600 400; drag_to 1100 450
-  sleep 0.8; [ "$1" = 1 ] && shot chat-held     # the chat dims in place, the box at the right end
-  pointer_up; settle
-}
-flipped_is() { [ "$(section_now | jq .flipped)" = "$1" ]; }
-chat_flipped() { flipped_is true; }
-gesture_until chat_flipped chat_drag ||
-  fail "chat drag: the chat was not flipped to the right end (tab no longer at 130,296?); layout: $(section_now)"
-shot chat-flipped
-undo_until section_is "$section_1" || fail "chat drag undo: u did not put the chat back; was $section_1, now $(section_now)"
 settle
 
 # The whole section by its title (C21): the saved x / y move by the pointer's move over the zoom, one undo step.
@@ -578,22 +564,6 @@ gesture_until section_dragged section_drag ||
 shot section-dropped
 undo_until section_is "$section_1" || fail "section drag undo: u did not put the section back; was $section_1, now $(section_now)"
 settle
-
-# Fold (C23 `foldSect`): the section's `-` folds the box to its tab, saved (`folded`); the tab's `+` opens it
-# again; neither sends anything but one canvas.set each, and the layout is otherwise untouched.
-folded_is() { [ "$(section_now | jq .folded)" = "$1" ]; }
-fold_click() { click_spot 1529 277; settle; }  # the section's `-`, right end of its tab row; the same spot opens it
-is_folded() { folded_is true; }
-is_open() { folded_is false; }
-gesture_until is_folded fold_click || fail "fold: the section's - did not fold it (button no longer at 1529,277?); layout: $(section_now)"
-settle
-shot section-folded                               # only the tab
-[ "$(section_now | jq 'del(.folded)')" = "$(jq 'del(.folded)' <<<"$section_1")" ] ||
-  fail "fold: folding changed more than the flag; was $section_1, now $(section_now)"
-gesture_until is_open fold_click || fail "fold: the button did not open the folded section again; layout: $(section_now)"
-section_is "$section_1" || fail "fold: opening the section did not bring it back as it was; was $section_1, now $(section_now)"
-settle
-shot section-unfolded                             # the four tiles again
 
 # Dock (M52): the `-` of the branch "second" folds it onto its message's version switcher (`branch.dock`,
 # the head's `content.docked`) instead of closing it, and `u` opens it as a tile again. The switcher's look
@@ -948,7 +918,7 @@ settle
 fi
 # The rail's Add drawer (V7, UX `C.addView`): + opens it with Chat and View. Chat makes a third root chat
 # (`branch.create`, the same call as over the socket) and selects it; View then opens an empty Views window
-# in the selected chat's section, saved (`views_open`). (Chats 1 and 2 already have Views, so a View row
+# in the selected chat's section, saved. (Chats 1 and 2 already have Views, so a View row
 # on them only lights the window; the gpui tests cover that.) The drawer's rows sit level with the rail's +
 # (Chat at 122,156, View at 122,191).
 root_count_is 2 || fail "drawer: there are not two root chats before the drawer's Chat row"
@@ -956,7 +926,7 @@ drawer_chat() { pointer_click 32 160; sleep 0.8; pointer_move 34 162; sleep 0.4;
 three_roots() { root_count_is 3; }
 gesture_until three_roots drawer_chat || fail "drawer: the Chat row (122,156) did not make a third root chat; nodes: $(nodes)"
 chat3_id=$(q node.list '{"project_id":1}' | jq '[.[] | select(.parent_id == null) | .id] | max')
-chat3_views_open() { q canvas.get '{"project_id":1}' | jq -e --argjson c "$chat3_id" '[.sections[] | select(.root == $c)][0].views_open == true' >/dev/null; }
+chat3_views_open() { q canvas.get '{"project_id":1}' | jq -e --argjson c "$chat3_id" '[.sections[] | select(.root == $c)][0].windows[0].empty == true' >/dev/null; }
 ! chat3_views_open || fail "drawer: chat 3's Views window is open before View was picked"
 sleep 2; settle                                   # the new chat is drawn (its section known to the UI) before the next pick
 drawer_view() { pointer_click 32 160; sleep 1; pointer_move 34 162; sleep 0.5; pointer_move 122 191; sleep 0.5; pointer_click 122 191; sleep 1; settle; }

@@ -1,10 +1,60 @@
 //! Building the `claude -p` command: argv, the `--tools` allowlist, env scrubbing, process-group kill.
 
+use super::turn::setting_str;
+use crate::App;
 use crate::features::accounts::Cli;
 use clerse_protocol::PermissionMode;
-use std::path::Path;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::process::Command;
+
+/// The CLI's bare name: what `Config::claude_bin` holds when nothing names a path.
+const CLAUDE: &str = "claude";
+/// Where the CLI's installers put it, under the home folder and outside it.
+const HOME_FOLDERS: [&str; 4] = [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin"];
+const SYSTEM_FOLDERS: [&str; 2] = ["/usr/local/bin", "/opt/homebrew/bin"];
+const NOT_INSTALLED: &str = "Claude Code was not found on PATH or in the usual folders \
+(~/.local/bin, /usr/local/bin). Install it with `curl -fsSL https://claude.ai/install.sh | bash`, \
+run `claude` once to log in, then send again.";
+
+/// The `claude` of an account that names none: the `global/claude_bin` setting, else the daemon's own
+/// (`CLERSE_CLAUDE_BIN`), else the installed one. Looked up for each process, so installing it
+/// needs no restart of the daemon.
+pub(crate) fn claude_bin(app: &App) -> PathBuf {
+    if let Some(bin) = setting_str(app, "claude_bin") {
+        return bin.into();
+    }
+    if app.claude_bin != Path::new(CLAUDE) {
+        return app.claude_bin.clone();
+    }
+    let home = directories::BaseDirs::new().map(|d| d.home_dir().to_owned());
+    let folders = (home.iter())
+        .flat_map(|h| HOME_FOLDERS.map(|f| h.join(f)))
+        .chain(SYSTEM_FOLDERS.map(PathBuf::from));
+    find_claude(std::env::var_os("PATH").as_deref(), folders)
+}
+
+/// The first `claude` file on `path`, else in `folders` (a launch from the app menu often has a
+/// `PATH` without `~/.local/bin`). None: the bare name, which [`spawn_error`] explains.
+fn find_claude(path: Option<&OsStr>, folders: impl IntoIterator<Item = PathBuf>) -> PathBuf {
+    path.into_iter()
+        .flat_map(std::env::split_paths)
+        // A relative entry would be read against another folder when spawned.
+        .filter(|dir| dir.is_absolute())
+        .chain(folders)
+        .map(|dir| dir.join(CLAUDE))
+        .find(|file| file.is_file())
+        .unwrap_or_else(|| CLAUDE.into())
+}
+
+/// Why `bin` did not start, for the chat.
+pub(crate) fn spawn_error(bin: &Path, e: &std::io::Error) -> String {
+    if bin == Path::new(CLAUDE) && e.kind() == std::io::ErrorKind::NotFound {
+        return NOT_INSTALLED.into();
+    }
+    format!("failed to start {}: {e}", bin.display())
+}
 
 /// Credentials `claude` must find on its own (keychain / its config), never inherited from us.
 const SCRUBBED_ENV: &[&str] = &[
@@ -288,6 +338,32 @@ impl Drop for KillGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Launched from the app menu, `PATH` may lack the folder `claude` is in.
+    #[tokio::test]
+    async fn claude_off_path_is_found_in_a_usual_folder_or_the_install_is_explained() {
+        let dir = tempfile::tempdir().unwrap();
+        let (on_path, usual) = (dir.path().join("bin"), dir.path().join(".local/bin"));
+        std::fs::create_dir_all(&on_path).unwrap();
+        std::fs::create_dir_all(&usual).unwrap();
+        let find = || find_claude(Some(on_path.as_os_str()), [usual.clone()]);
+
+        // None anywhere: spawning the bare name fails, and the chat says how to install it.
+        let bin = find();
+        assert_eq!(bin, Path::new("claude"));
+        let e = Command::new(&bin)
+            .env("PATH", &on_path)
+            .spawn()
+            .unwrap_err();
+        assert!(spawn_error(&bin, &e).contains("claude.ai/install.sh"));
+        // A path the user named is reported as it is.
+        assert!(spawn_error(Path::new("/x/claude"), &e).starts_with("failed to start /x/claude"));
+
+        std::fs::write(usual.join("claude"), "").unwrap();
+        assert_eq!(find(), usual.join("claude"));
+        std::fs::write(on_path.join("claude"), "").unwrap();
+        assert_eq!(find(), on_path.join("claude"), "PATH wins");
+    }
 
     /// The first account's CLI.
     fn claude() -> Cli {

@@ -90,6 +90,7 @@ fn perf_long_chat() -> Scene {
         stack: None,
         dimmed: false,
         clay: false,
+        own: false,
         scroll_end: true,
         picked: false,
         linked: false,
@@ -97,7 +98,7 @@ fn perf_long_chat() -> Scene {
         agents: None,
         scale: 1.0,
         branch: Some("main".into()),
-        chat: true,
+        pane: Some(crate::chat::pane::WindowKind::Chat),
         rect,
         body: thread(items, main_composer()),
     };
@@ -208,6 +209,7 @@ fn perf_tiles_20() -> Scene {
             stack: None,
             dimmed: false,
             clay: false,
+            own: false,
             scroll_end: true,
             picked: false,
             linked: false,
@@ -215,7 +217,7 @@ fn perf_tiles_20() -> Scene {
             agents: None,
             scale: 1.0,
             branch: (idx == 0).then(|| "main".into()),
-            chat: true,
+            pane: Some(crate::chat::pane::WindowKind::Chat),
             rect: chat_rect,
             body: thread(items, composer),
         });
@@ -274,6 +276,7 @@ fn perf_drag() -> Scene {
         stack: None,
         dimmed: false,
         clay: false,
+        own: false,
         scroll_end: true,
         picked: false,
         linked: false,
@@ -281,7 +284,7 @@ fn perf_drag() -> Scene {
         agents: None,
         scale: 1.0,
         branch: Some("main".into()),
-        chat: true,
+        pane: Some(crate::chat::pane::WindowKind::Chat),
         rect: chat_rect,
         body: thread(
             vec![
@@ -403,6 +406,7 @@ fn make_view(id: WinId, section: SectionId, idx: usize, rect: Rect) -> Win {
         stack: None,
         dimmed: false,
         clay: false,
+        own: false,
         scroll_end: false,
         picked: false,
         linked: true,
@@ -410,7 +414,7 @@ fn make_view(id: WinId, section: SectionId, idx: usize, rect: Rect) -> Win {
         agents: None,
         scale: 1.0,
         branch: None,
-        chat: false,
+        pane: None,
         rect,
         body,
     }
@@ -461,8 +465,12 @@ mod tests {
     #[test]
     fn perf_tiles_20_has_20_chats_and_open_views() {
         let sc = crate::fixtures::load("perf-tiles-20").unwrap();
-        let chats = sc.windows.iter().filter(|w| w.chat).count();
-        let views = sc.windows.iter().filter(|w| !w.chat && !w.folded).count();
+        let chats = sc.windows.iter().filter(|w| w.is_chat()).count();
+        let views = sc
+            .windows
+            .iter()
+            .filter(|w| !w.is_chat() && !w.folded)
+            .count();
         assert_eq!(chats, 20);
         assert_eq!(views, 10);
         assert_eq!(sc.links.len(), 10);

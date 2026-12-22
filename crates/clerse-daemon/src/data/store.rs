@@ -38,7 +38,7 @@ const APPLICATION_ID: i64 = 0x436C_7273;
 ///
 /// The SELECT reads `settings`, the table it inserts into: SQLite evaluates it in full before the
 /// first insert, so every fork is classified as the data stands now (marking one fork cannot turn
-/// a later sibling into a continuation).
+/// a later sibling into a continuation). An unsent draft ranks after every sent sibling.
 const MARK_FORKED_OFF_HEADS: &str = r#"INSERT OR IGNORE INTO settings (scope, key, value_json)
     SELECT 'window:' || n.id, 'permission_mode', '"auto"'
     FROM nodes n
@@ -49,13 +49,14 @@ const MARK_FORKED_OFF_HEADS: &str = r#"INSERT OR IGNORE INTO settings (scope, ke
           -- An older candidate sibling that still existed when `n` was made.
           SELECT 1 FROM nodes s
           WHERE s.parent_id = n.parent_id
-            AND s.id < n.id
             AND s.resend_of IS NULL
             AND NOT EXISTS (
                 SELECT 1 FROM settings m
                 WHERE m.scope = 'window:' || s.id AND m.key = 'permission_mode'
             )
-            AND (s.deleted_seq IS NULL OR s.deleted_seq >= n.id)
+            AND CASE WHEN s.deleted_seq IS NULL
+                THEN (s.status = 'draft', s.id) < (n.status = 'draft', n.id)
+                ELSE s.status != 'draft' AND s.id < n.id AND s.deleted_seq >= n.id END
       )"#;
 
 /// Btw `a` owes the turn continuing from reply `?1` the deny note: `?1` hangs off `a`'s branch,
@@ -174,14 +175,24 @@ impl Store {
         Ok(plan_at(&self.db(), node)?.map(|(_, tasks, note)| (tasks, note)))
     }
 
-    /// The note of the plan at `node` (nearest ancestor-or-self row), cleared as it is read.
-    pub fn take_plan_note(&self, node: NodeId) -> DbResult<Option<String>> {
+    /// The note of the plan at `node` (nearest ancestor-or-self row) and the node that row is of;
+    /// cleared as it is read.
+    pub fn take_plan_note(&self, node: NodeId) -> DbResult<Option<(NodeId, String)>> {
         let db = self.db();
         let Some((owner, _, Some(note))) = plan_at(&db, node)? else {
             return Ok(None);
         };
         db.execute("UPDATE plans SET note = NULL WHERE node_id = ?1", [owner])?;
-        Ok(Some(note))
+        Ok(Some((owner, note)))
+    }
+
+    /// Undoes [`Store::take_plan_note`]: `lines` go before any noted since.
+    pub fn return_plan_note(&self, owner: NodeId, lines: &str) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE plans SET note = ?2 || COALESCE(note, '') WHERE node_id = ?1",
+            params![owner, lines],
+        )?;
+        Ok(())
     }
 
     /// Under one lock: read the plan at `node`, let `f` change it, and when `f` says it did,

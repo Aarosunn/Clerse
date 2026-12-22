@@ -13,7 +13,8 @@ mod tests;
 mod turn;
 
 pub(crate) use command::{
-    KillGroup, aside_command, describe_command, scrub_inherited_env, warn_unlisted,
+    KillGroup, aside_command, claude_bin, describe_command, scrub_inherited_env, spawn_error,
+    warn_unlisted,
 };
 pub(crate) use parser::{
     CliEvent, CommandMeta, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,

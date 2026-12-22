@@ -87,8 +87,7 @@ pub(super) fn menu_page() -> impl IntoElement {
                 13.,
                 TEXT_HINT,
                 0.,
-                crate::motion::CHEVRON_MS,
-                crate::motion::ease_css,
+                crate::motion::CHOICE_CHEVRON,
             ))
             .child(thin_scroll(
                 "gallery-thumb",

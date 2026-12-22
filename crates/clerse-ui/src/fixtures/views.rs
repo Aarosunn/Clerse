@@ -1,5 +1,5 @@
 //! Views window fixtures: a chat drawn by `derive` as the app draws it, with its
-//! Views window holding three cards, folded, or with one card loose on the canvas.
+//! Views window holding three cards, two windows, or with one card loose on the canvas.
 
 use clerse_protocol::{
     Call, Event, Node, NodeContent, NodeStatus, Project, Role, View, ViewItem, ViewKind, ViewPlace,
@@ -13,10 +13,21 @@ use crate::canvas::scene::Scene;
 pub enum Look {
     /// Three cards tiled inside it.
     Three,
-    /// Folded to its tab.
-    Folded,
+    /// Two cards in one window, the third in a second one.
+    Two,
     /// Two cards inside, the third loose beside the section.
     Loose,
+    /// Two windows in one place, a tab each, and a third minimised to its symbol; the branch is
+    /// open and two cards were opened from it. The chat is selected.
+    Stack,
+    /// [`Look::Stack`] with the shown Views window selected.
+    Lit,
+}
+
+impl Look {
+    fn stacked(self) -> bool {
+        matches!(self, Look::Stack | Look::Lit)
+    }
 }
 
 pub fn views_window(look: Look) -> Scene {
@@ -37,7 +48,7 @@ pub fn views_window(look: Look) -> Scene {
         y: 0.,
         created_at: NOW - 4 * 60_000,
     };
-    let nodes = vec![
+    let mut nodes = vec![
         node(
             1,
             None,
@@ -51,6 +62,19 @@ pub fn views_window(look: Look) -> Scene {
             "A timeout field in PermissionSettings, clamped to a sane range.",
         ),
     ];
+    if look.stacked() {
+        nodes.extend([
+            node(3, Some(2), Role::User, "Go on, and cover it with a test."),
+            node(4, Some(3), Role::Assistant, "Two tests, both green."),
+            node(5, Some(2), Role::User, "Read it from the environment"),
+            node(
+                6,
+                Some(5),
+                Role::Assistant,
+                "CLERSE_TIMEOUT wins over the file.",
+            ),
+        ]);
+    }
     let mut m = crate::state::Model::new("/w");
     m.on_connected();
     let project = Project {
@@ -67,7 +91,33 @@ pub fn views_window(look: Look) -> Scene {
     );
     let size = (440., 520.);
     let mut section = crate::canvas::section::Home::new(size, true).layout(1, (60., 100.));
-    section.views_folded = look == Look::Folded;
+    if look == Look::Two {
+        section.windows = [(1, vec![1, 2]), (2, vec![3])]
+            .map(|(id, cards)| clerse_protocol::ViewsWindow {
+                id,
+                cards,
+                ..Default::default()
+            })
+            .to_vec();
+    }
+    if look.stacked() {
+        section.windows = [
+            (1, vec![1, 2], false),
+            (2, vec![3], false),
+            (3, vec![4], true),
+        ]
+        .map(|(id, cards, minimised)| clerse_protocol::ViewsWindow {
+            id,
+            cards,
+            minimised,
+            ..Default::default()
+        })
+        .to_vec();
+        section.stacks = vec![clerse_protocol::ViewsStack {
+            tabs: vec![1, 2],
+            shown: 1,
+        }];
+    }
     let saved = clerse_protocol::CanvasLayout {
         sections: vec![section],
         ..Default::default()
@@ -85,8 +135,10 @@ pub fn views_window(look: Look) -> Scene {
             "Open questions",
             "Who owns the timer?\nWhat if the socket drops?",
         ),
+        (4, "Names", "CLERSE_TIMEOUT"),
     ];
-    for (id, title, text) in cards {
+    let shown = if look.stacked() { 4 } else { 3 };
+    for (id, title, text) in cards.into_iter().take(shown) {
         let place = (look == Look::Loose && id == 3).then_some(ViewPlace {
             x: 1120.,
             y: 140.,
@@ -97,7 +149,7 @@ pub fn views_window(look: Look) -> Scene {
             view: View {
                 id,
                 project_id: 1,
-                node_id: Some(2),
+                node_id: Some(if look.stacked() && id % 2 == 0 { 6 } else { 2 }),
                 linked_id: place.is_none().then_some(1),
                 state: ViewState::Open,
                 item: ViewItem {
@@ -119,6 +171,11 @@ pub fn views_window(look: Look) -> Scene {
     let ui = crate::derive::UiState {
         new_chat_size: Some(size),
         zoom_percent: 100,
+        views_sel: (look == Look::Lit).then_some(crate::canvas::views_window::Selected {
+            chat: 1,
+            id: 1,
+            over: Some(1),
+        }),
         ..Default::default()
     };
     crate::derive::derive(&m, &ui, NOW).scene

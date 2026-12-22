@@ -480,7 +480,7 @@ pub fn full_composer(
     state.model = v.model.clone().into();
     state.effort = v.effort.clone().unwrap_or_default().into();
     let mut c = ui::Composer::full(slot, state)
-        .chips(v.chips.iter().map(|c| c.clone().into()).collect())
+        .chips(v.chips.clone())
         .cue(v.cue.as_ref().map(|s| SharedString::from(s.clone())))
         .on_hit(move |h, w, cx| hit(h, w, cx));
     if let Some(s) = &v.suggest {
@@ -589,7 +589,7 @@ pub enum TurnHover {
 
 /// A finished turn's time fading in as the pointer comes to its reply and out as it leaves
 /// (page `.tdur { transition: opacity .3s }`).
-pub const TURN_FADE_MS: u64 = 300;
+pub const TURN_FADE_MS: u64 = clerse_theme::motion::TURN_TIME.ms;
 
 /// The time's opacity at eased progress `e` of a fade: in when the pointer is on the reply, out
 /// when it just left, never there at rest.
@@ -643,18 +643,14 @@ pub fn turn_time(t: &TurnTime, big: bool, hover: TurnHover) -> AnyElement {
             )
             .into(),
         );
-        return motion::animate_eased(
-            label,
-            id,
-            motion::dur(TURN_FADE_MS),
-            motion::ease_css,
-            move |l, e| l.opacity(turn_time_opacity(hover, e)),
-        );
+        return motion::play(label, id, motion::TURN_TIME, move |l, e| {
+            l.opacity(turn_time_opacity(hover, e))
+        });
     }
     let label = label.opacity(0.);
     // Only a turn that has just ended plays the linger; an older one (a window opened later, a
     // re-render) stays hidden until hovered.
-    if crate::chat::live::unix_ms() - t.ended_ms < motion::LINGER_MS as i64 {
+    if crate::chat::live::unix_ms() - t.ended_ms < motion::TURN_LINGER.ms as i64 {
         motion::linger(label, ("turn-time", t.node as usize), |l, o| l.opacity(o))
     } else {
         label.into_any_element()

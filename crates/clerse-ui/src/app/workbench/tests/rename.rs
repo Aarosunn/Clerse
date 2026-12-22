@@ -271,3 +271,140 @@ fn a_daemon_message_does_not_steal_focus_from_the_field_in_insert(cx: &mut TestA
     let in_composer = wb.update_in(cx, |t, w, cx| t.input.read(cx).focus.is_focused(w));
     assert!(in_composer, "focus returns to the composer in Insert");
 }
+
+/// The `ChatUpdate` titles sent since the last call; each comes back as the
+/// daemon would send it.
+fn names_sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(i64, String)> {
+    let names: Vec<_> = (sent(wb, cx).into_iter())
+        .filter_map(|c| match c {
+            Call::ChatUpdate { node_id, title, .. } => Some((node_id, title?)),
+            _ => None,
+        })
+        .collect();
+    for (id, t) in &names {
+        let mut n = node(*id, None, Role::User);
+        n.content.title = Some(t.clone()).filter(|t| !t.is_empty());
+        let e = Event::NodeUpdated { node: n };
+        incoming(wb, cx, Incoming::msg(ServerMsg::event(e)));
+    }
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    names
+}
+
+/// Whether chat 1's own tab shows its name (else "Chat").
+fn tab_named(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
+    wb.read_with(cx, |t, cx| t.windows[&1].read(cx).named)
+}
+
+/// Where the field is open, once it is drawn there.
+fn field_at(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<FieldAt> {
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let at = wb.read_with(cx, |t, _| t.renaming.as_ref().map(|f| f.at))?;
+    let tag = match at {
+        FieldAt::Window => "rename-1",
+        FieldAt::Section(_) => "section-rename",
+        FieldAt::Crumb => "crumb-rename",
+    };
+    assert!(cx.debug_bounds(tag).is_some(), "{tag} is drawn");
+    Some(at)
+}
+
+/// `3064c138`: the field opens in the Chat tab; from then on the tab shows the name and follows
+/// it, and undo brings "Chat" back.
+#[gpui::test]
+fn the_chat_tab_says_chat_until_it_is_named_there(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(!tab_named(&wb, cx));
+    let tab = cx.debug_bounds("win-title").expect("the tab's name");
+    double_click(cx, tab.center());
+    assert_eq!(field_at(&wb, cx), Some(FieldAt::Window));
+    // As long as a name gets, it ends before the tab's slope and the window's buttons.
+    cx.simulate_input(&"long ".repeat(40));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let field = cx.debug_bounds("rename-1").unwrap();
+    let buttons = cx.debug_bounds("win-max-frame-1").unwrap();
+    assert!(field.right() < buttons.left(), "{field:?} {buttons:?}");
+    cx.simulate_keystrokes("escape");
+    assert!(names_sent(&wb, cx).is_empty() && !tab_named(&wb, cx));
+
+    double_click(cx, tab.center());
+    cx.simulate_input("Planner");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(names_sent(&wb, cx), [(1, "Planner".to_string())]);
+    assert!(tab_named(&wb, cx));
+    // Named elsewhere it follows.
+    let section = cx.debug_bounds("section-title").unwrap().center();
+    double_click(cx, section);
+    assert_eq!(field_at(&wb, cx), Some(FieldAt::Section(1)));
+    cx.simulate_input("Parser");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(names_sent(&wb, cx), [(1, "Parser".to_string())]);
+    assert!(tab_named(&wb, cx));
+    cx.simulate_keystrokes("u");
+    assert_eq!(names_sent(&wb, cx), [(1, "Planner".to_string())]);
+    assert!(tab_named(&wb, cx));
+    cx.simulate_keystrokes("u");
+    assert_eq!(names_sent(&wb, cx), [(1, String::new())], "as before");
+    assert!(!tab_named(&wb, cx), "Chat again");
+    cx.simulate_keystrokes("ctrl-r");
+    assert_eq!(names_sent(&wb, cx), [(1, "Planner".to_string())]);
+    assert!(tab_named(&wb, cx));
+    // A cleared chat starts over.
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes[0].content.window_session_epoch = Some(1);
+        l.dirty = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(!tab_named(&wb, cx), "cleared");
+}
+
+/// `3064c138`: the crumb edits the chat's name in place, also while a branch is selected.
+#[gpui::test]
+fn the_crumb_renames_the_chat_in_the_crumb(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for n in [node(3, Some(2), Role::User), node(5, Some(2), Role::User)] {
+            l.model.apply(Event::NodeCreated { node: n });
+        }
+        l.model.select(Some(5));
+        l.dirty = true;
+        t.frozen_ms = Some(0.);
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(5));
+    let at = cx.debug_bounds("crumb-title").unwrap().center();
+    double_click(cx, at);
+    assert_eq!(field_at(&wb, cx), Some(FieldAt::Crumb));
+    // A press in it places the caret; one beside it saves.
+    cx.simulate_input("Whole chat");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let inside = cx.debug_bounds("crumb-rename").unwrap().center();
+    click(cx, inside);
+    assert_eq!(field_at(&wb, cx), Some(FieldAt::Crumb));
+    click(cx, point(px(5.), px(700.)));
+    assert_eq!(names_sent(&wb, cx), [(1, "Whole chat".to_string())]);
+    assert!(!tab_named(&wb, cx), "the Chat tab was not named");
+}
+
+#[gpui::test]
+fn a_name_kept_in_the_ui_is_undone(cx: &mut TestAppContext) {
+    let (wb, cx, id, _) = open_field(cx);
+    let old = title_of(&wb, cx, id);
+    cx.simulate_input("Notes");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(title_of(&wb, cx, id), "Notes");
+    cx.simulate_keystrokes("u");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(title_of(&wb, cx, id), old);
+}

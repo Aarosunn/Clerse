@@ -9,13 +9,12 @@
 //! for its close animation. A fan that opens while another is still open closes that one, which
 //! plays its own close (artifact: each ring hides on its own), so several may be closing.
 
-use clerse_theme::shapes::Side;
-use clerse_theme::tokens::{FAN_LINGER_MS, FAN_OPEN_DELAY_MS, FAN_REMOVE_MS};
+use clerse_theme::motion::{FAN_LINGER_MS, FAN_OPEN_DELAY_MS, FAN_REMOVE_MS};
 
 use crate::canvas::scene::WinId;
 
-/// A fan's place: the window it hangs from and the side.
-pub(crate) type Target = (WinId, Side);
+/// A fan's place: the window it hangs from.
+pub(crate) type Target = WinId;
 
 /// Which timer fired.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +151,7 @@ impl Fan {
     }
 
     /// Keep only what `allowed` still lets show: a pending open is dropped, an open fan starts
-    /// closing (a Views list opened where the left fan was, a window folded, full screen).
+    /// closing (a Views list opened where the fan was, a window folded, full screen).
     pub(crate) fn retain(&mut self, allowed: impl Fn(Target) -> bool) -> Vec<Sched> {
         if self.pending.is_some_and(|t| !allowed(t)) {
             self.pending = None;
@@ -195,8 +194,8 @@ impl Fan {
 mod tests {
     use super::*;
 
-    const R: Target = (1, Side::Right);
-    const L: Target = (1, Side::Left);
+    const R: Target = 1;
+    const L: Target = 2;
 
     /// Rest on `zone` and let the open delay run out.
     fn open(f: &mut Fan, zone: Target) {
@@ -242,7 +241,11 @@ mod tests {
         assert_eq!((f.shown(), f.closing()), (None, vec![R]));
         assert_eq!((next[0].timer, next[0].ms), (Timer::Removed, 230));
         f.fire(next[0]);
-        assert_eq!(f.closing(), [], "gone once the animation ran");
+        assert_eq!(
+            f.closing(),
+            Vec::<Target>::new(),
+            "gone once the animation ran"
+        );
     }
 
     #[test]
@@ -285,7 +288,7 @@ mod tests {
         let (k0, k1) = (f.drawn()[0].2, f.drawn()[1].2);
         assert_ne!(k0, k1, "each has its own animation");
         f.fire(removed[0]);
-        assert_eq!(f.closing(), []);
+        assert_eq!(f.closing(), Vec::<Target>::new());
     }
 
     #[test]
@@ -300,7 +303,7 @@ mod tests {
         f.fire(first[0]);
         assert_eq!(f.closing(), [L], "the first removal takes only its own fan");
         f.fire(second[0]);
-        assert_eq!(f.closing(), []);
+        assert_eq!(f.closing(), Vec::<Target>::new());
     }
 
     #[test]

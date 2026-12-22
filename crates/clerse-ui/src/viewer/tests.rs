@@ -124,25 +124,31 @@ fn the_views_list_shows_the_views_made_in_the_window_in_any_state() {
         v.node_id = Some(1);
         m.apply(Event::ViewUpdated { view: v });
     }
-    let rows = collection(&m, &windows(), 1);
+    let rows = collection(&m, &windows(), &[], 1);
     let got: Vec<_> = rows
         .iter()
-        .map(|r| (r.view, r.name.as_str(), state_word(r.state)))
+        .map(|r| (r.view, r.name.as_str(), r.says()))
         .collect();
     assert_eq!(
         got,
         [
-            (5, "a.rs", "open"),
-            (6, "ls", "minimised"),
-            (7, "a.rs", "hidden")
+            (5, "a.rs", "open".into()),
+            (6, "ls", "minimised".into()),
+            (7, "a.rs", "hidden".into())
         ]
     );
-    assert!(collection(&m, &windows(), 99).is_empty(), "another window");
+    assert!(
+        collection(&m, &windows(), &[], 99).is_empty(),
+        "another window"
+    );
 }
 
 #[test]
 fn the_views_list_follows_where_a_view_was_made_not_its_link() {
     let mut m = model();
+    let mut branch = m.nodes[0].clone();
+    (branch.id, branch.parent_id) = (3, Some(2));
+    m.apply(Event::NodeCreated { node: branch });
     let a = item_for_tool(&m.nodes[1], 0).unwrap();
     let mut put = |id, state, node, linked| {
         let mut v = view(id, state, a.clone());
@@ -159,12 +165,13 @@ fn the_views_list_follows_where_a_view_was_made_not_its_link() {
     put(5, ViewState::Closed, Some(3), None);
     put(6, ViewState::Open, None, None);
     let ids = |owner| -> Vec<_> {
-        collection(&m, &windows(), owner)
+        collection(&m, &windows(), &[], owner)
             .iter()
             .map(|r| r.view)
             .collect()
     };
-    assert_eq!(ids(1), [1, 2, 3]);
+    // The chat's list has all of its section, the branch's cards too.
+    assert_eq!(ids(1), [1, 2, 3, 4, 5]);
     assert_eq!(ids(3), [4, 5]);
 }
 

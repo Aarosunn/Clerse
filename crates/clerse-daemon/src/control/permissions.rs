@@ -22,6 +22,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 
+/// How often a pending request's timer reads the wall clock.
+const CLOCK_CHECK: Duration = Duration::from_secs(1);
+
 /// What the bridge tells the turn that owns the node, so the turn writes it onto the `ToolCall`
 /// itself (the turn rewrites all of `content_json` on every save; the bridge must not write it).
 #[derive(Debug, PartialEq)]
@@ -223,6 +226,7 @@ pub fn on_request(
             .flatten(),
     );
     let asked = now_ms();
+    let deadline_ms = asked + (secs * 1000.0) as i64;
     let req = PermissionRequest {
         request_id: public_id.clone(),
         project_id,
@@ -237,7 +241,7 @@ pub fn on_request(
         description: ask.description,
         decision_reason: ask.decision_reason,
         requested_at: Some(asked),
-        deadline_ms: asked + (secs * 1000.0) as i64,
+        deadline_ms,
         mode: ask.mode,
     };
     app.perms.lock().pending.insert(
@@ -253,9 +257,29 @@ pub fn on_request(
 
     let timer_app = app.clone();
     app.spawn(async move {
-        tokio::time::sleep(Duration::from_secs_f64(secs)).await;
-        on_timeout_expired(&timer_app, node_id, &public_id);
+        let open = || timer_app.perms.lock().pending.contains_key(&public_id);
+        if wait_for_deadline(deadline_ms, now_ms, open).await {
+            on_timeout_expired(&timer_app, node_id, &public_id);
+        }
     });
+}
+
+/// Waits until `now` (the wall clock the deadline was set and is shown by) reaches `deadline_ms`;
+/// false when the request is no longer `open` first. One long sleep would be late: tokio's clock
+/// stands still while the computer sleeps, so the wall clock is read every [`CLOCK_CHECK`].
+async fn wait_for_deadline(
+    deadline_ms: i64,
+    now: impl Fn() -> i64,
+    open: impl Fn() -> bool,
+) -> bool {
+    while open() {
+        let left = deadline_ms - now();
+        if left <= 0 {
+            return true;
+        }
+        tokio::time::sleep(CLOCK_CHECK.min(Duration::from_millis(left as u64))).await;
+    }
+    false
 }
 
 fn on_timeout_expired(app: &Arc<App>, node_id: NodeId, public_id: &str) {
@@ -635,6 +659,18 @@ mod tests {
             )
             .unwrap();
         (dir, App::for_test(store), proj.id, root.id, asst.id)
+    }
+
+    /// The computer slept through the deadline: the wall clock is past it, tokio's is not.
+    #[tokio::test]
+    async fn a_deadline_passed_while_the_computer_slept_ends_the_wait() {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        const HOUR: i64 = 3_600_000;
+        let reads = AtomicI64::new(0);
+        let clock = || reads.fetch_add(1, Ordering::Relaxed) * HOUR; // asleep after the first read
+        let wait = wait_for_deadline(HOUR, clock, || true);
+        assert!(tokio::time::timeout(CLOCK_CHECK * 5, wait).await.unwrap());
+        assert!(!wait_for_deadline(HOUR, || 0, || false).await, "answered");
     }
 
     fn bash_ask(request_id: &str, mode: PermissionMode) -> Ask {

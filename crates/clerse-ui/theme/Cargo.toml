@@ -6,3 +6,8 @@ license.workspace = true
 
 [dependencies]
 gpui.workspace = true
+futures = "0.3"
+
+# The desktop's reduced-motion setting. The version gpui itself is built with.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+ashpd = { version = "0.11", default-features = false, features = ["async-std"] }

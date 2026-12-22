@@ -1,0 +1,392 @@
+//! Tool rows and their one-line groups: what a row says, how it stands, how long it ran.
+
+use super::*;
+
+pub(super) fn tool_row(
+    n: &Node,
+    index: usize,
+    t: &ToolCall,
+    pending: &[&PermissionRequest],
+    now_ms: i64,
+) -> ToolRow {
+    // It waits while an approval card names this tool use, or the node says it is still asking.
+    let waits = pending
+        .iter()
+        .any(|r| r.tool_use_id.as_deref() == Some(t.id.as_str()))
+        || t.permission
+            .as_ref()
+            .is_some_and(|p| p.outcome == PermissionOutcome::Pending);
+    let running = t.result.is_none() && n.status == NodeStatus::Streaming && !waits;
+    let (verb, target) = match t.kind {
+        // One line only: a heredoc would make the row several lines tall.
+        ToolKind::Command => (
+            "$".to_string(),
+            str_of(&t.input, "command")
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_string(),
+        ),
+        ToolKind::Edit if writes_whole_file(t) => ("Write".to_string(), edit_target(t)),
+        ToolKind::Edit => ("Edit".to_string(), edit_target(t)),
+        ToolKind::Read => ("Read".to_string(), target(&t.input)),
+        ToolKind::Search => ("Search".to_string(), str_of(&t.input, "pattern")),
+        _ => (t.name.clone(), target(&t.input)),
+    };
+    ToolRow {
+        verb,
+        target,
+        // A denied, deferred, timed-out, or replied-denied tool says so where its counts were (M37).
+        stat: if let Some(why) = rejection_stat(t) {
+            Some(why)
+        } else if failed_edit(t) {
+            Some(format!("did not apply \u{b7} {}", reason(t)))
+        } else if t.kind == ToolKind::Command && t.is_error {
+            let r = reason(t);
+            (!r.is_empty()).then_some(r)
+        } else {
+            stat(t)
+        },
+        time: if t.result.is_none() && n.status != NodeStatus::Streaming {
+            Some("not run".into())
+        } else {
+            tool_time(t, running, now_ms)
+        },
+        state: match (&t.result, t.is_error) {
+            (_, true) => ToolState::Failed,
+            (Some(_), _) => ToolState::Done,
+            (None, _) if n.status == NodeStatus::Streaming && waits => ToolState::Waiting,
+            (None, _) if n.status == NodeStatus::Streaming => ToolState::Running,
+            (None, _) => ToolState::Stopped,
+        },
+        index,
+        opens: attach_kind(t.kind).is_some(),
+        also: None,
+    }
+}
+
+/// The user denied the tool or put it off, or the approval timed out (the daemon's typed outcome).
+pub(crate) fn rejected(t: &ToolCall) -> bool {
+    rejection_label(t).is_some()
+}
+
+/// Quiet label for a denied, deferred or timed-out tool call (M37).
+pub(super) fn rejection_label(t: &ToolCall) -> Option<&'static str> {
+    match t.permission.as_ref().map(|p| p.outcome) {
+        Some(PermissionOutcome::Denied) => Some("denied"),
+        Some(PermissionOutcome::Deferred) => Some("deferred"),
+        Some(PermissionOutcome::TimedOut) => Some("timed out"),
+        _ => None,
+    }
+}
+
+/// The rejection label, and what the user wrote with a deny on a line below it (M37).
+pub(crate) fn rejection_stat(t: &ToolCall) -> Option<String> {
+    let label = rejection_label(t)?;
+    let wrote = t.permission.as_ref().and_then(|p| p.message.as_deref());
+    Some(match wrote {
+        Some(m) => format!("{label} with a reply\nyou: \u{201c}{m}\u{201d}"),
+        None => label.into(),
+    })
+}
+
+/// An edit tool that errored for a reason other than the user's denial: it changed nothing.
+pub(super) fn failed_edit(t: &ToolCall) -> bool {
+    t.kind == ToolKind::Edit && t.is_error && !rejected(t)
+}
+
+/// The first line of a failed tool's result, cut to fit a row.
+pub(super) fn reason(t: &ToolCall) -> String {
+    let line = t
+        .result
+        .as_deref()
+        .and_then(|r| r.lines().next())
+        .unwrap_or("");
+    match line.char_indices().nth(40) {
+        Some((i, _)) => format!("{}\u{2026}", &line[..i]),
+        None => line.to_string(),
+    }
+}
+
+/// A tool's time as its row shows it: "1.2s" once it ended, "running 12s" while it runs. Run time
+/// starts when the owner answered the approval (waiting is not running), else at `tool_use`.
+pub(super) fn tool_time(t: &ToolCall, running: bool, now_ms: i64) -> Option<String> {
+    let start = t
+        .permission
+        .as_ref()
+        .and_then(|p| p.resolved_at)
+        .or(t.started_at)?;
+    match t.finished_at {
+        Some(end) => Some(format!("{:.1}s", (end - start).max(0) as f64 / 1000.)),
+        // UNVERIFIED against the real CLI: the system:task_started / task_notification lines that
+        // might report subagent progress are in no recorded fixture; this is the daemon's own clock.
+        None if running => Some(format!("running {}", format_duration(now_ms - start))),
+        None => None,
+    }
+}
+
+pub(super) fn tool_group(rows: Vec<ToolRow>, tools: &[&ToolCall]) -> ToolGroup {
+    let plural =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let running = rows.iter().find(|r| r.state.busy());
+    let editing = rows[0].verb != "Read" && rows[0].verb != "Search";
+    let (lead, rest, stat) = if editing {
+        // Repeat edits of one file are one file.
+        let files: BTreeSet<&str> = rows.iter().map(|r| r.target.as_str()).collect();
+        let (add, del) = tools.iter().fold((0, 0), |(a, d), t| {
+            let (x, y) = line_counts(t);
+            (a + x, d + y)
+        });
+        let stat = Some(format!("+{add} \u{2212}{del}"));
+        match running {
+            Some(r) => ("Editing".to_string(), file_name(&r.target), stat),
+            None => (
+                format!("Edited {}", plural(files.len(), "file", "files")),
+                String::new(),
+                stat,
+            ),
+        }
+    } else {
+        let files = rows.iter().filter(|r| r.verb == "Read").count();
+        let searches = rows.len() - files;
+        let (lead, rest) = match running {
+            Some(r) if r.verb == "Read" => ("Reading".to_string(), file_name(&r.target)),
+            Some(r) => ("Searching".to_string(), r.target.clone()),
+            None if files == 0 => (plural(searches, "search", "searches"), String::new()),
+            None if searches == 0 => (
+                format!("Read {}", plural(files, "file", "files")),
+                String::new(),
+            ),
+            None => (
+                format!("Read {}", plural(files, "file", "files")),
+                format!("\u{b7} {}", plural(searches, "search", "searches")),
+            ),
+        };
+        (lead, rest, None)
+    };
+    let has = |s: ToolState| rows.iter().any(|r| r.state == s);
+    let state = if let Some(r) = running {
+        r.state
+    } else if has(ToolState::Failed) {
+        ToolState::Failed
+    } else if has(ToolState::Stopped) {
+        ToolState::Stopped
+    } else {
+        ToolState::Done
+    };
+    ToolGroup {
+        lead,
+        rest,
+        stat,
+        state,
+        rows,
+        open: false,
+        warn: None,
+    }
+}
+
+pub(crate) fn target(input: &Value) -> String {
+    [
+        "file_path",
+        "notebook_path",
+        "command",
+        "path",
+        "pattern",
+        "url",
+    ]
+    .iter()
+    .map(|k| str_of(input, k))
+    .find(|s| !s.is_empty())
+    .unwrap_or_default()
+}
+
+/// Lines an edit adds and removes.
+pub(crate) fn line_counts(t: &ToolCall) -> (usize, usize) {
+    let (old, new) = edit_strings(t);
+    if old.is_empty() && new.is_empty() {
+        let lines = || (t.files.iter()).flat_map(|f| f.hunks.iter().flat_map(|h| &h.lines));
+        let of = |sign: char| lines().filter(|l| l.starts_with(sign)).count();
+        return (of('+'), of('-'));
+    }
+    (new.lines().count(), old.lines().count())
+}
+
+/// "+3 \u{2212}2" for an edit tool. Failure is the row's state, not a stat.
+pub(super) fn stat(t: &ToolCall) -> Option<String> {
+    if t.kind != ToolKind::Edit {
+        return None;
+    }
+    let (a, r) = line_counts(t);
+    Some(if r == 0 {
+        format!("+{a}")
+    } else {
+        format!("+{a} \u{2212}{r}")
+    })
+}
+
+pub(crate) fn file_name(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .map_or_else(|| path.to_string(), |f| f.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clerse_protocol::ToolPermission;
+
+    #[test]
+    fn rejection_label_names_denied_and_timed_out() {
+        let make = |outcome| ToolCall {
+            files: vec![],
+            id: "t".into(),
+            name: "Bash".into(),
+            kind: crate::fixtures::kind_of("Bash"),
+            input: serde_json::json!({}),
+            result: None,
+            is_error: false,
+            started_at: None,
+            finished_at: None,
+            permission: Some(ToolPermission {
+                outcome,
+                requested_at: 0,
+                resolved_at: None,
+                message: None,
+            }),
+            text_offset: None,
+        };
+        assert_eq!(
+            rejection_label(&make(PermissionOutcome::Denied)),
+            Some("denied")
+        );
+        assert_eq!(
+            rejection_label(&make(PermissionOutcome::TimedOut)),
+            Some("timed out")
+        );
+        assert_eq!(rejection_label(&make(PermissionOutcome::Allowed)), None);
+    }
+
+    fn reply(status: NodeStatus, end: EndReason) -> Node {
+        Node {
+            id: 2,
+            project_id: 1,
+            parent_id: Some(1),
+            role: Role::Assistant,
+            status,
+            content: clerse_protocol::NodeContent {
+                end: Some(end),
+                ..Default::default()
+            },
+            account_id: 1,
+            claude_session_id: None,
+            x: 0.,
+            y: 0.,
+            created_at: 0,
+        }
+    }
+
+    #[test]
+    fn stopped_tool_without_result_says_not_run() {
+        let n = reply(NodeStatus::Error, EndReason::Cancelled);
+        let t = ToolCall {
+            files: vec![],
+            id: "t1".into(),
+            name: "Bash".into(),
+            kind: crate::fixtures::kind_of("Bash"),
+            input: serde_json::json!({"command": "sleep 5"}),
+            result: None,
+            is_error: false,
+            started_at: Some(100),
+            finished_at: None,
+            permission: None,
+            text_offset: None,
+        };
+        let row = tool_row(&n, 0, &t, &[], 500);
+        assert_eq!(row.state, ToolState::Stopped);
+        assert_eq!(row.time.as_deref(), Some("not run"));
+    }
+
+    /// An edit is read by its kind and its files, whatever the CLI calls the tool: one patch of
+    /// two files is one row, and its window has both.
+    #[test]
+    fn one_edit_of_several_files_is_one_row_and_one_diff() {
+        let file = |path: &str, change, lines: &[&str]| clerse_protocol::FilePatch {
+            path: path.into(),
+            change,
+            hunks: vec![clerse_protocol::PatchHunk {
+                old_start: 1,
+                new_start: 1,
+                lines: lines.iter().map(|l| l.to_string()).collect(),
+            }],
+        };
+        let t = ToolCall {
+            id: "t".into(),
+            name: "apply_patch".into(),
+            kind: ToolKind::Edit,
+            input: serde_json::json!({}),
+            result: Some("ok".into()),
+            files: vec![
+                file("src/a.rs", FileChange::Edited, &["-a", "+b", "+c"]),
+                file("src/new.rs", FileChange::Added, &["+x"]),
+            ],
+            ..Default::default()
+        };
+        let n = reply(NodeStatus::Done, EndReason::Completed);
+        let row = tool_row(&n, 0, &t, &[], 0);
+        assert_eq!(
+            (row.verb.as_str(), row.target.as_str(), row.stat.as_deref()),
+            ("Edit", "src/a.rs +1", Some("+3 \u{2212}1"))
+        );
+        assert!(row.opens);
+        let at = Rect {
+            x: 0.,
+            y: 0.,
+            w: 0.,
+            h: 0.,
+        };
+        let w = attachment_window(1, &t, at);
+        assert!(w.title.contains("a.rs +1"), "{}", w.title);
+        let Body::Unified { rows, new_file, .. } = &w.body else {
+            panic!("not a diff");
+        };
+        assert_eq!((rows.len(), *new_file), (4, false));
+    }
+
+    #[test]
+    fn rejection_stat_distinguishes_denied_deferred_timed_out_and_replied() {
+        let mk = |outcome, message: Option<&str>| ToolCall {
+            files: vec![],
+            id: "t1".into(),
+            name: "Bash".into(),
+            kind: crate::fixtures::kind_of("Bash"),
+            input: serde_json::json!({"command": "rm -rf /tmp/x"}),
+            result: Some("denied".into()),
+            is_error: true,
+            started_at: None,
+            finished_at: None,
+            permission: Some(clerse_protocol::ToolPermission {
+                outcome,
+                requested_at: 0,
+                resolved_at: Some(10),
+                message: message.map(Into::into),
+            }),
+            text_offset: None,
+        };
+        assert_eq!(
+            rejection_stat(&mk(PermissionOutcome::Denied, None)).as_deref(),
+            Some("denied")
+        );
+        assert_eq!(
+            rejection_stat(&mk(PermissionOutcome::TimedOut, None)).as_deref(),
+            Some("timed out")
+        );
+        assert_eq!(
+            rejection_stat(&mk(PermissionOutcome::Deferred, None)).as_deref(),
+            Some("deferred")
+        );
+        assert_eq!(
+            rejection_stat(&mk(PermissionOutcome::Denied, Some("use rg instead"))).as_deref(),
+            Some("denied with a reply\nyou: \u{201c}use rg instead\u{201d}")
+        );
+    }
+}

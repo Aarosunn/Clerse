@@ -2,17 +2,18 @@
 //!
 //! Wire format verified against claude 2.1.332; see `dev/fixtures/claude/` and ADR 0001.
 
-use super::command::{command, warn_unlisted};
+use super::command::{command, spawn_error, warn_unlisted};
 use super::parser::{CliEvent, is_resume_miss, parse_line};
 use crate::App;
 use crate::control::permissions::{self, Ask, PermUpdate};
 use crate::data::store::{cancel_pending, now_ms};
 use crate::execution::pool::{self, Key, Live};
 use crate::features::agents::{self, TurnAgents};
+use crate::features::plan::PlanNote;
 use crate::features::{accounts, clear, context, mode};
 use clerse_protocol::{
-    AccountId, AgentStatus, Allow, AttachmentInput, AttachmentKind, AttachmentRef, Driver,
-    EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome,
+    AccountId, AgentStatus, Allow, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef,
+    Driver, EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome,
     ProjectId, Role, RpcError, Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions,
     TurnStarted,
 };
@@ -628,28 +629,39 @@ fn begin_turn(
     };
     // `deny_from`: the reply whose owed deny note this turn carries; taken once the user node
     // exists, so a turn that fails before then leaves it owed.
-    let (notes, deny_from) = match epoch_chain.last() {
+    let (plan_note, deny_from) = match epoch_chain.last() {
         Some(p) => {
-            let (notes, deny) =
+            let (plan, deny) =
                 one_time_notes(app, p.id, !resend && !is_draft && !creates_new_window)?;
-            (notes, deny.then_some(p.id))
+            (plan, deny.then_some(p.id))
         }
-        None => (vec![], None),
+        None => (None, None),
     };
-    for (name, note) in notes {
+    let mut attach_note = |name: &str, data: String| -> Result<AttachmentId, RpcError> {
         let a = AttachmentInput {
             kind: AttachmentKind::Note,
             name: name.into(),
             media_type: None,
-            data: note,
+            data,
         };
         let size = a.data.len() as u64;
-        refs.push(
-            app.store
-                .insert_attachment(project.id, &a, size, None)
-                .map_err(internal)?,
-        );
+        let r = (app.store)
+            .insert_attachment(project.id, &a, size, None)
+            .map_err(internal)?;
+        let id = r.id;
+        refs.push(r);
         atts.push(a);
+        Ok(id)
+    };
+    let plan_note = match plan_note {
+        Some(n) => Some((
+            attach_note("Plan changes from a side question", n.text())?,
+            n,
+        )),
+        None => None,
+    };
+    if deny_from.is_some() {
+        attach_note("Side-question denials", DENY_NOTE.to_owned())?;
     }
     for (view_id, a) in linked {
         let size = match a.kind {
@@ -665,6 +677,11 @@ fn begin_turn(
     }
     let content = user_content(&prompt_to_send, &atts);
     let user = if is_draft {
+        // Sent, it would rank by its id: an unmarked draft that is not its parent's continuation
+        // stays a window of its own.
+        if existing_head == Some(target.id) && target.parent_id.is_some() {
+            mode::ensure_window_head(&app.store, target.id, mode)?;
+        }
         // Under the store lock, on the row as it is now: a `chat.update` that landed since
         // `target` was read keeps its fields.
         let n = app
@@ -834,6 +851,7 @@ fn begin_turn(
     let (perm_tx, perm_rx) = mpsc::unbounded_channel();
     let turn = Turn {
         cost_base,
+        plan_note,
         key,
         reuse_tip,
         settling: None,
@@ -964,6 +982,9 @@ pub(crate) fn replay_text(chain: &[Node], prompt: &str) -> String {
 struct Turn {
     /// Cumulative session total the resumed session started from; see `per_turn_cost`.
     cost_base: Option<f64>,
+    /// The plan note this turn's message carries, and its attachment: given back if the CLI
+    /// never starts the turn ([`Turn::return_plan_note`]).
+    plan_note: Option<(AttachmentId, PlanNote)>,
     /// What the process was started with; a finished turn parks it in the pool under this.
     key: Key,
     /// The idle process that produced the parent node, to continue in if it is still there.
@@ -1064,10 +1085,7 @@ impl Turn {
             None => match Live::spawn(&mut cmd) {
                 Ok(l) => l,
                 Err(e) => {
-                    return self.fail(
-                        EndReason::SpawnFailed,
-                        format!("failed to start {}: {e}", bin.display()),
-                    );
+                    return self.fail(EndReason::SpawnFailed, spawn_error(bin, &e));
                 }
             },
         };
@@ -1551,6 +1569,29 @@ impl Turn {
         });
     }
 
+    /// A turn that ends before the CLI reported a session never told Claude anything: the plan
+    /// note goes back to the plan for the next turn, and off the message, so a retry (which
+    /// sends the message's own attachments again) carries it once.
+    fn return_plan_note(&mut self) {
+        if self.node.claude_session_id.is_some() {
+            return;
+        }
+        let (Some((attachment, note)), Some(user)) = (self.plan_note.take(), self.node.parent_id)
+        else {
+            return;
+        };
+        crate::features::plan::return_note(&self.app, &note);
+        let patched = self.app.store.patch_node(user, |n| {
+            n.content.attachments.retain(|a| a.id != attachment);
+            Ok::<(), RpcError>(())
+        });
+        match patched {
+            Ok(Some(Ok(node))) => self.emit(Event::NodeUpdated { node }),
+            Ok(_) => {}
+            Err(e) => eprintln!("clerse-daemon: could not save node {user}: {e}"),
+        }
+    }
+
     /// More thinking: onto the open stretch, else a new one where the reply stands now.
     fn push_thinking(&mut self, t: String) {
         let id = self.node.id;
@@ -1601,6 +1642,7 @@ impl Turn {
             _ => AgentStatus::Failed,
         };
         self.agents.settle(&self.app, agents);
+        self.return_plan_note();
         // Before the events: a client reacting to `error` must not be told `busy`.
         self.busy = None;
         self.emit(Event::Error {
@@ -1661,31 +1703,22 @@ impl Turn {
     }
 }
 
-/// Named notes a turn carries as attachments: (name, text).
-type Notes = Vec<(&'static str, String)>;
-
 /// One-time notes for a turn continuing from `parent` (never across a `/clear` boundary: the
 /// caller passes the last node of this epoch), shown on the bubble too: a btw changed this
 /// branch's plan since Claude last spoke, and/or this is the first turn on a
 /// branch made from a btw whose tools the CLI denied (its resumed transcript shows the denials).
 /// The deny note belongs to the btw branch's own window: only a turn that `continues_window`
 /// carries it; a plain branch, fork, retry or edit off the btw's reply leaves it pending. It is
-/// only read here (true when carried): the caller takes it with the user node that carries it
+/// only read here (true when owed): the caller takes it with the user node that carries it
 /// (`Store::take_deny_note`).
 fn one_time_notes(
     app: &App,
     parent: NodeId,
     continues_window: bool,
-) -> Result<(Notes, bool), RpcError> {
-    let mut notes = vec![];
-    if let Some(note) = crate::features::plan::take_note(app, parent) {
-        notes.push(("Plan changes from a side question", note));
-    }
+) -> Result<(Option<PlanNote>, bool), RpcError> {
+    let plan = crate::features::plan::take_note(app, parent);
     let deny = continues_window && app.store.deny_note_owed(parent).map_err(internal)?;
-    if deny {
-        notes.push(("Side-question denials", DENY_NOTE.to_owned()));
-    }
-    Ok((notes, deny))
+    Ok((plan, deny))
 }
 
 #[cfg(test)]
@@ -1724,37 +1757,27 @@ mod tests {
                 .unwrap();
         };
         plan_note(&app);
-        let names = |(notes, _): (Notes, bool)| -> Vec<&'static str> {
-            notes.into_iter().map(|(n, _)| n).collect()
+        // (plan note carried, deny note owed)
+        let notes = |continues| {
+            let (plan, deny) = one_time_notes(&app, btw_reply, continues).unwrap();
+            (plan.is_some(), deny)
         };
         // A turn that starts a window of its own (branch, fork, retry) gets the plan note only.
-        assert_eq!(
-            names(one_time_notes(&app, btw_reply, false).unwrap()),
-            ["Plan changes from a side question"]
-        );
+        assert_eq!(notes(false), (true, false));
         plan_note(&app);
         // The btw branch's own first turn: both notes in one turn...
-        assert_eq!(
-            names(one_time_notes(&app, btw_reply, true).unwrap()),
-            ["Plan changes from a side question", "Side-question denials"]
-        );
+        assert_eq!(notes(true), (true, true));
         // ...the plan note taken as it is read; the deny note only by the user node that
         // carries it (R-F2d: a turn that fails before its node exists leaves it owed).
-        assert_eq!(
-            names(one_time_notes(&app, btw_reply, true).unwrap()),
-            ["Side-question denials"]
-        );
+        assert_eq!(notes(true), (false, true));
         let first = node(Some(btw_reply), Role::User);
         assert!(app.store.take_deny_note(btw_reply, first).unwrap());
         // Each sent once.
-        assert!(one_time_notes(&app, btw_reply, true).unwrap().0.is_empty());
+        assert_eq!(notes(true), (false, false));
         // R-F2d: the turn that took it is deleted: the next one on the reply resumes the same
         // transcript, denials included, so it owes the note again.
         app.store.soft_delete_node(first).unwrap();
-        assert_eq!(
-            names(one_time_notes(&app, btw_reply, true).unwrap()),
-            ["Side-question denials"]
-        );
+        assert_eq!(notes(true), (false, true));
     }
 
     #[test]
@@ -1834,6 +1857,7 @@ mod tests {
         let (stdin_tx, _stdin_rx) = mpsc::unbounded_channel();
         let mut turn = Turn {
             cost_base: Some(0.0),
+            plan_note: None,
             key: Key {
                 cwd: PathBuf::from(&proj.path),
                 cli: accounts::Cli {

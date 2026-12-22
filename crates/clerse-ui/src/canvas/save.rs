@@ -65,7 +65,12 @@ impl Workbench {
         };
         if let Some((pan, zoom)) = camera::opened_camera(saved, section, c) {
             self.camera_auto = false;
-            self.glide_eased(pan, zoom, camera::CAM_FIT_MS, camera::Ease::Glide);
+            self.glide_eased(
+                pan,
+                zoom,
+                clerse_theme::motion::CAM_FIT.ms,
+                camera::Ease::Glide,
+            );
         }
     }
 
@@ -86,7 +91,10 @@ impl Workbench {
         }
         let (pan, zoom) = ((self.camera.pan.x, self.camera.pan.y), self.camera.zoom);
         // An open subagent panel moved the camera for itself: the one worth keeping is before it.
-        if self.agents_pans.holding((pan.0, pan.1, zoom)) {
+        // So did a left popup that slid the view.
+        if self.agents_pans.holding((pan.0, pan.1, zoom))
+            || (self.left_slide).is_some_and(|s| s.back((pan, zoom)).is_some())
+        {
             self.cam_pending = None;
             return;
         }

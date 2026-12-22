@@ -45,9 +45,8 @@ impl RailAction {
 /// The logo's mark, and what is left of it while pressed.
 const LOGO_SIZE: f32 = 24.;
 const LOGO_PRESSED: f32 = 0.84;
-/// The turn after the menu closes: from this angle and scale to rest, over this long.
+/// The turn after the menu closes: from this angle and scale to rest.
 const LOGO_TURN_FROM: (f32, f32) = (-90., 0.8);
-const LOGO_TURN_MS: u64 = 420;
 
 type RailHandler = Rc<dyn Fn(RailAction, &mut Window, &mut App)>;
 
@@ -262,25 +261,23 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
     let panel = if leaving { panel } else { panel.occlude() };
     // It extends from the rail edge (UX `rlExt`, a clip opening left to right): a box as tall
     // as the panel and its flares, as wide as the motion has got, clips the full-width panel.
-    let (ms, ease): (u64, fn(f32) -> f32) = if leaving {
-        (motion::DRAWER_OUT_MS, motion::ease_drawer_out)
-    } else {
-        (motion::DRAWER_IN_MS, motion::ease_drawer_in)
-    };
     let clip = div()
         .flex_none()
         .overflow_hidden()
         .py(u(DRAWER_RADIUS))
         .child(panel);
-    let clip = motion::animate_eased(
+    let clip = motion::play(
         clip,
         if leaving {
             "add-drawer-out-clip"
         } else {
             "add-drawer-clip"
         },
-        motion::dur(ms),
-        ease,
+        if leaving {
+            motion::DRAWER_OUT
+        } else {
+            motion::DRAWER_IN
+        },
         move |el, t| {
             let open = if leaving { 1. - t } else { t };
             el.w(u(DRAWER_W * open))
@@ -384,15 +381,12 @@ fn turned_mark(turn: u64, size: f32, c: u32) -> AnyElement {
     if turn == 0 {
         return plain.into_any_element();
     }
-    motion::animate_eased(
+    motion::play(
         plain,
         ("logo-turn", turn as usize),
-        motion::dur(LOGO_TURN_MS),
-        // gpui only takes 0..1 from an easing: the overshoot is applied here, on linear time.
-        |t| t,
+        motion::LOGO_TURN,
         |m, t| {
             let (deg, k) = LOGO_TURN_FROM;
-            let t = motion::ease_overshoot(t);
             m.pose(Some(MarkPose::turned(deg * (1. - t), k + (1. - k) * t)))
         },
     )
@@ -408,9 +402,6 @@ fn rail_group(buttons: Vec<AnyElement>) -> Div {
         .bg(color(RAIL_GROUP))
         .children(buttons)
 }
-
-/// The mark under a press: how small it gets, and how long it takes (`.cm-brand:active`).
-const PRESS_MS: u64 = 120;
 
 /// The Hub's brand mark (`.cm-brand .mk`): `turn` (linear 0..1) into the Hub it turns into
 /// place from a quarter round and smaller (`cmTurn`), and a press shrinks it.
@@ -441,7 +432,7 @@ impl BrandMark {
 
 impl RenderOnce for BrandMark {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = motion::ease_overshoot(self.turn);
+        let t = (motion::HUB_TURN.ease)(self.turn);
         let (deg, from) = (-LOGO_TURN_FROM.0, LOGO_TURN_FROM.1);
         let pose =
             (self.turn < 1.).then(|| MarkPose::turned(deg * (1. - t), from + (1. - from) * t));
@@ -473,11 +464,10 @@ impl RenderOnce for BrandMark {
 /// element that hears the press.
 fn press_scale(window: &mut Window, cx: &mut App) -> (f32, Stateful<Div>) {
     let pressed = window.use_keyed_state("logo-pressed", cx, |_, _| false);
-    let k = motion::tween(
+    let k = motion::glide(
         "logo-press",
         if *pressed.read(cx) { LOGO_PRESSED } else { 1. },
-        PRESS_MS,
-        motion::ease_hub_out,
+        motion::LOGO_PRESS,
         window,
         cx,
     );

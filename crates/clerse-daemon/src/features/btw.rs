@@ -8,7 +8,7 @@ use crate::data::store::now_ms;
 use crate::drivers::claude::{
     AbortOnDrop, CliEvent, KillGroup, STDERR_TAIL_BYTES, TASK_LIST_ENV, aside_command, bad_request,
     check_model, check_prompt, classify, internal, not_found, parse_line, per_turn_cost,
-    replay_text, setting_str, task_list_id,
+    replay_text, setting_str, spawn_error, task_list_id,
 };
 use crate::features::accounts::{self, Cli};
 use crate::features::mode;
@@ -599,7 +599,7 @@ async fn run_aside_attempt(
                 usage: None,
                 api_status: None,
                 end: EndReason::SpawnFailed,
-                error: Some(format!("failed to start {}: {e}", bin.display())),
+                error: Some(spawn_error(bin, &e)),
             });
         }
     };

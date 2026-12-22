@@ -32,6 +32,7 @@ impl Workbench {
                 window.request_animation_frame();
             }
         }
+        self.pin_expanded(c, cx);
         self.save_camera_later(cx);
         // The dot stream advances once per frame and asks for the next frame only while a dot is
         // lit or its nozzle is still catching up: at rest it costs nothing.
@@ -60,7 +61,7 @@ impl Workbench {
                 1.
             },
         );
-        let fade = motion::dur(motion::STAGE_FADE_MS);
+        let fade = motion::STAGE_FADE.dur();
         self.stage_fade.head_for(stage, now, fade, motion::ease_css);
         if self.stage_fade.running(now) {
             window.request_animation_frame();
@@ -74,9 +75,10 @@ impl Workbench {
         };
         let views = self.views_parts(cx);
         let cam = self.drawn_camera();
+        let scene = self.world_scene();
         let world = canvas(
             World {
-                scene: &self.scene,
+                scene: &scene,
                 windows: &self.windows,
                 anchors: &self.anchors,
                 last: &self.last,
@@ -84,6 +86,7 @@ impl Workbench {
                 rects: &rects,
                 look: &shown.look,
                 frames: &shown.frames,
+                flying: &shown.flying,
                 screen: c,
                 stream: lit,
                 stage: self.stage_fade.value(self.now_ms()),
@@ -196,6 +199,9 @@ impl Workbench {
                     })
                 },
                 (self.switcher_handler(cx), self.switcher.is_some()),
+                (self.renaming.as_ref())
+                    .filter(|f| f.at == FieldAt::Crumb)
+                    .map(|f| f.field("crumb-rename", cx)),
             ))
             .overlay(self.switcher_overlay(c, cx))
             .overlay(chrome::bottom_bar(
@@ -392,7 +398,7 @@ impl Workbench {
     /// already leaving, [`Splash::skip`]). Every press and key while it shows is its own, so none
     /// reaches the canvas or Hub under it.
     ///
-    /// [`Splash::skip`]: crate::chat::live::Splash::skip
+    /// [`Splash::skip`]: crate::chat::splash::Splash::skip
     pub(crate) fn skip_splash(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.splash.as_mut() else {
             return;

@@ -63,6 +63,7 @@ pub(crate) fn name_branches(windows: &mut [Win]) {
         };
         w.branch = match composer {
             Composer::Full { branch, .. } => Some(branch.clone()),
+            Composer::Absent => None,
             Composer::Compact { placeholder } => {
                 placeholder.strip_prefix("Reply on ").map(str::to_owned)
             }
@@ -152,12 +153,13 @@ pub(crate) fn folded(
         stack: None,
         dimmed: false,
         clay: false,
+        own: false,
         scroll_end: false,
         picked: false,
         linked: false,
         scale: 1.0,
         branch: None,
-        chat: false,
+        pane: (kind == WinKind::Thread).then_some(crate::chat::pane::WindowKind::Branch),
         rect,
         body: Body::Empty,
     }
@@ -351,12 +353,13 @@ pub(crate) fn win(
         stack: None,
         dimmed: false,
         clay: false,
+        own: false,
         scroll_end: false,
         picked: false,
         linked: false,
         scale: 1.0,
         branch: None,
-        chat: false,
+        pane: (kind == WinKind::Thread).then_some(crate::chat::pane::WindowKind::Branch),
         rect,
         body,
     }
@@ -532,6 +535,7 @@ pub(crate) fn scene(
         windows,
         links,
         selected: Some(1),
+        views_lit: false,
         zoom_percent: 72,
         inbox: 1,
         minimap: true,

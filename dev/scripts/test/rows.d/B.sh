@@ -123,12 +123,12 @@ b_register P1 P2 P3 P4 P5 P6 P7 P8 P9 P10 P11 P12 P13 P14 P15 P17 P18 P19 P20 P2
 row_P1() { # a section layout is stored and returned whole
   b_pw || return 1
   local lay got
-  lay='{"camera":{"x":-50,"y":-20,"zoom":0.7},"windows":[],"sections":[{"root":'$B_ROOT',"x":120,"y":80,"w":950,"h":700,"chat_w":420,"tree":{"split":{"dir":"column","share":0.4,"a":{"leaf":"views"},"b":{"leaf":{"branch":99}}}},"flipped":true,"folded":true,"views_open":true,"views_folded":true,"views_name":"Notes","views_tree":{"leaf":7}}]}'
+  lay='{"camera":{"x":-50,"y":-20,"zoom":0.7},"windows":[],"sections":[{"root":'$B_ROOT',"x":120,"y":80,"w":1250,"h":900,"chat_w":420,"col":{"split":{"dir":"column","share":0.4,"a":{"leaf":"chat"},"b":{"leaf":{"branch":99}}}},"tree":{"leaf":{"views":2}},"widths":[{"tile":"chat","w":420},{"tile":{"views":2},"w":620}],"windows":[{"id":1,"number":1,"name":"Notes","empty":false,"minimised":true,"used":1,"cards":[7],"tree":{"leaf":7}},{"id":2,"number":2,"name":"","empty":true,"minimised":false,"used":2}],"stacks":[{"tabs":[1,2],"shown":2}]}]}'
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
   got=$(q canvas.get '{"project_id":1}')
   local norm='walk(if type == "number" then . + 0 else . end)'
   b_eq "canvas.get of what canvas.set stored" "$(jq -S -c "$norm" <<<"$got")" "$(jq -S -c "$norm" <<<"$lay")" || return 1
-  row_msg="all section fields (size, chat_w, split tree, flipped, folded, views_open/folded/name/tree) came back; socket contract, no window gesture"
+  row_msg="all section fields (size, chat_w, both trees, own widths, Views windows, stacks) came back; socket contract, no window gesture"
 }
 row_P2() { # a View holds one item; the same kind+title is one View; a newer diff replaces the older
   b_pw || return 1
@@ -159,9 +159,9 @@ row_P3() { # a View records where it sits: in its chat's window or loose with x,
 }
 row_P4() { # an empty Views window persists
   b_pw || return 1
-  q canvas.set '{"project_id":1,"layout":{"windows":[],"sections":[{"root":'$B_ROOT',"x":0,"y":0,"w":900,"h":700,"chat_w":450,"views_open":true}]}}' >/dev/null
+  q canvas.set '{"project_id":1,"layout":{"windows":[],"sections":[{"root":'$B_ROOT',"x":0,"y":0,"w":900,"h":700,"chat_w":450,"windows":[{"id":1,"empty":true}]}]}}' >/dev/null
   b_restart_daemon
-  q canvas.get '{"project_id":1}' | jq -e '.sections[0].views_open == true' >/dev/null || { fail "views_open lost over a restart: $(q canvas.get '{"project_id":1}')"; return 1; }
+  q canvas.get '{"project_id":1}' | jq -e '.sections[0].windows[0].empty == true' >/dev/null || { fail "the empty window was lost over a restart: $(q canvas.get '{"project_id":1}')"; return 1; }
   row_msg="an open, empty Views window persisted over a daemon restart; socket contract"
 }
 row_P5() { # closed and minimised Views stay listed with their state; reopening restores one
@@ -864,15 +864,13 @@ row_C20() { # expand fills the screen; the same button restores
   [ "$(ae "$a" "$c")" -lt 3000 ] || { fail "the arrows did not restore the canvas ($(ae "$a" "$c") px differ)"; return 1; }
   row_msg="expand changed $(ae "$a" "$b" || true) px, the same button put it back ($(ae "$a" "$c" || true) px apart)"
 }
-row_C32() { # the section's - folds it to its tab (saved); again opens it
+row_C32() { # a section has no fold: a press where its - was changes nothing
   b_sw || return 1
-  local i
-  for i in 1 2 3; do pc 1167 106 1.2; [ "$(cvs | jq '[.sections[]?][0].folded')" = true ] && break; done
-  [ "$(cvs | jq '[.sections[]?][0].folded')" = true ] || { fail "the section was not stored folded: $(cvs | jq -c '.sections')"; return 1; }
+  local before
+  before=$(cvs | jq -c '.sections')
   pc 1167 106 1.2
-  [ "$(cvs | jq '[.sections[]?][0].folded')" != true ] || { pc 1167 106 1.2; }
-  [ "$(cvs | jq '[.sections[]?][0].folded')" != true ] || { fail "the section stayed folded"; return 1; }
-  row_msg="- stored the section folded, a second press opened it"
+  b_eq "the sections after the press" "$(cvs | jq -c '.sections')" "$before" || return 1
+  row_msg="no fold button on the section"
 }
 
 # ---------------------------------------------------------------- Waiting and Settings rows (world hw)

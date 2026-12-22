@@ -249,3 +249,13 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - The database is `canvas.db` in the data dir, with one migration (`migrations/0001_v0.2.0.sql`) instead of the 28 of v0.1.0. v0.1.0's `clerse.db` is neither opened nor deleted: a v0.1.0 daemon still finds its data.
 - The file is marked (`application_id` = "Clrs"). A database that has tables but not the mark (someone pointed the daemon at a v0.1.0 file, or at another program's) is refused with a message and left as it is.
 - `migrate` (`data/store.rs`) is the one place that sees the old version before anything changes: backup-before-migrate and refuse-newer go there (row P11). Until then a database from a newer Clerse is opened as it is, without a check.
+
+## ADR 0028: A section is two split trees with own widths; many Views windows, stacks, no fold
+
+2026-12-21, v0.2.0 run (row F3). Amends ADR 0018. Follows the owner's decisions of 2026-12-21 in the artifact (`docs/artifact/versions/ux/`).
+
+- **Two trees.** `col` is the left column, with the chat always its top tile and other tiles only below it; `tree` holds everything right of it. Nothing goes above or left of the chat, so `flipped` is gone.
+- **Own widths.** Each tile's own width is stored in `widths`, apart from the trees. What is drawn is computed from those and the section's width by one rule (`canvas::section::fit`): opening something never widens a section that has room, tiles right of the chat give before the chat does, and the section grows only by what the minimums lack. A tile that leaves and returns finds every width as it was. The artifact keeps the width on the tile itself; a table keeps it while the tile is away too.
+- **Views windows** are a list (`windows`), each with its cards, name and minimised flag; `stacks` groups several in one place, and only the shown one is a tile.
+- **No fold.** A section does not fold, and a Views window minimises instead. `folded`, `views_folded` and the other `views_*` fields are gone; data from v0.1.0 is not migrated.
+- **The client settles.** The daemon checks only that a layout is well formed (the chat on top of `col`, no tile twice, limits); ids it does not know are accepted, and the client drops what is not open. A change of what is open is stored without an undo step.

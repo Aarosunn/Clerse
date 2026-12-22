@@ -93,6 +93,11 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-draft"));
+    // `--fixture canvas-chips`: a file and pictures attached in the composer.
+    let chips = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-chips"));
     // `--fixture canvas-plus`: the composer's `+` menu open.
     let plus = args
         .iter()
@@ -158,6 +163,7 @@ fn main() {
         .with_assets(clerse_theme::Assets)
         .run(move |cx: &mut App| {
             clerse_theme::init(cx);
+            clerse_theme::motion::follow_desktop(cx);
             // Opens at the mockups' 1600 x 1000; every screen fits any size down to the minimum
             // (`canvas::fit::{MIN_W, MIN_H}`).
             let (w, h) = (
@@ -234,6 +240,9 @@ fn main() {
                             }
                             if draft {
                                 wb.show_draft(window, cx);
+                            }
+                            if chips {
+                                wb.show_chips(cx);
                             }
                             if l3b {
                                 wb.show_l3b_states(window, cx);

@@ -244,14 +244,14 @@ fn ctrl_dragging_your_message_opens_the_docked_branch_it_shows(cx: &mut TestAppC
     let ask = docked_in_place(&wb, cx);
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    let row = cx
-        .debug_bounds(sel(format!("msg-1-{ask}")))
-        .unwrap()
-        .center();
+    let row = cx.debug_bounds(sel(format!("msg-1-{ask}"))).unwrap();
+    // On the bubble, at the row's right end: the switcher stands in the middle, left of it.
+    let row = point(row.right() - px(20.), row.center().y);
+    let out = point(px(700.), px(300.));
     // Without ctrl the drag does nothing.
-    drag(cx, row, point(px(700.), px(300.)), Modifiers::default());
+    drag(cx, row, out, Modifiers::default());
     assert!(sent(&wb, cx).is_empty());
-    drag(cx, row, point(px(700.), px(300.)), Modifiers::control());
+    drag(cx, row, out, Modifiers::control());
     assert_eq!(dock_calls(&sent(&wb, cx)), [(5, false)]);
 }
 

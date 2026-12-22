@@ -20,6 +20,8 @@ pub(crate) struct Child {
     pub candidate: bool,
     /// A user message (rule 3 applies to those only).
     pub user: bool,
+    /// An unsent draft: it ranks after every sent message, as in the UI (`derive/windows.rs`).
+    pub draft: bool,
 }
 
 /// Rule 3 (see [`is_window_boundary`]): the candidate child `id` forked off its parent's window
@@ -28,17 +30,25 @@ pub(crate) struct Child {
 /// mark) stays a window of its own after the continuation it forked beside is deleted, while a
 /// message sent after that deletion continues the window. Creation and deletion are ordered by
 /// node id (`deleted_seq`), never by the wall clock, so a clock step or a shared millisecond
-/// cannot reorder them.
+/// cannot reorder them. An unsent draft ranks after every sent message: it makes none of them
+/// a fork, and is one itself beside any visible sent candidate, older or newer.
 pub(crate) fn forked_off(siblings: &[Child], id: NodeId) -> bool {
-    (siblings.iter()).any(|s| s.candidate && s.id < id && s.deleted_seq.is_none_or(|seq| seq >= id))
+    let draft = siblings.iter().any(|s| s.id == id && s.draft);
+    (siblings.iter())
+        .filter(|s| s.candidate)
+        .any(|s| match s.deleted_seq {
+            None => (s.draft, s.id) < (draft, id),
+            Some(seq) => !s.draft && s.id < id && seq >= id,
+        })
 }
 
-/// The child that continues its parent's window: the lowest-id visible candidate, unless it is a
-/// user message that forked off itself (rule 3), in which case the window ends at the parent.
+/// The child that continues its parent's window: the lowest-id visible candidate (a draft only
+/// when nothing sent is there), unless it is a user message that forked off itself (rule 3), in
+/// which case the window ends at the parent.
 pub(crate) fn continuation(children: &[Child]) -> Option<NodeId> {
     let first = (children.iter())
         .filter(|c| c.candidate && c.deleted_seq.is_none())
-        .min_by_key(|c| c.id)?;
+        .min_by_key(|c| (c.draft, c.id))?;
     let forked = first.user && forked_off(children, first.id);
     (!forked).then_some(first.id)
 }
@@ -83,7 +93,7 @@ pub struct ReplacedSession {
 /// [`Store::window_children`]'s query: every child of `?1` by its first attempt, deleted ones
 /// included, by id. Each window walk runs it once per node, so it must use the
 /// `nodes(parent_id)` index.
-pub(super) const WINDOW_CHILDREN: &str = "SELECT id, deleted_seq, role = 'user'
+pub(super) const WINDOW_CHILDREN: &str = "SELECT id, deleted_seq, role = 'user', status = 'draft'
     FROM nodes WHERE parent_id = ?1 AND resend_of IS NULL ORDER BY id";
 
 /// The nodes of one window from its head down to one of them.
@@ -113,19 +123,22 @@ impl Store {
     /// Every child of `parent_id`, deleted ones included, ordered by id, as the window rule
     /// sees them.
     fn window_children(&self, parent_id: NodeId) -> DbResult<Vec<Child>> {
-        let rows: Vec<(NodeId, Option<NodeId>, bool)> = {
+        let rows: Vec<(NodeId, Option<NodeId>, bool, bool)> = {
             let db = self.db();
             let mut stmt = db.prepare(WINDOW_CHILDREN)?;
-            stmt.query_map([parent_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-                .collect::<DbResult<_>>()?
+            stmt.query_map([parent_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?
+            .collect::<DbResult<_>>()?
         };
         rows.into_iter()
-            .map(|(id, deleted_seq, user)| {
+            .map(|(id, deleted_seq, user, draft)| {
                 Ok(Child {
                     id,
                     deleted_seq,
                     candidate: !self.is_marked_window_head(id)?,
                     user,
+                    draft,
                 })
             })
             .collect()
@@ -138,11 +151,11 @@ impl Store {
     }
 
     /// True when a new unmarked child of `parent_id` would fork off its window instead of
-    /// continuing it: a visible candidate child already continues it, or forked off beside a
+    /// continuing it: a visible, sent candidate child already continues it, or forked off beside a
     /// continuation since deleted (`turn.send` then marks the new child a window head).
     pub fn child_left(&self, parent_id: NodeId) -> DbResult<bool> {
         Ok((self.window_children(parent_id)?.iter())
-            .any(|c| c.candidate && c.deleted_seq.is_none()))
+            .any(|c| c.candidate && !c.draft && c.deleted_seq.is_none()))
     }
 
     /// The way from the head of `node_id`'s window down to it, or `None` when there is no such
@@ -421,13 +434,22 @@ impl Store {
             })?
             .collect::<DbResult<_>>()?;
         // Directly deleted nodes, for the window rule's view of their (visible) parents' children.
-        let deleted: Vec<(NodeId, NodeId, NodeId, bool)> = {
+        let deleted: Vec<(NodeId, Child)> = {
             let mut stmt = db.prepare(
-                "SELECT id, parent_id, deleted_seq, role = 'user' FROM nodes
+                "SELECT id, parent_id, deleted_seq, role = 'user', status = 'draft' FROM nodes
                  WHERE deleted_at IS NOT NULL AND parent_id IS NOT NULL AND resend_of IS NULL",
             )?;
-            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-                .collect::<DbResult<_>>()?
+            stmt.query_map([], |r| {
+                let child = Child {
+                    id: r.get(0)?,
+                    deleted_seq: Some(r.get(2)?),
+                    candidate: false, // set below, once the marks are read
+                    user: r.get(3)?,
+                    draft: r.get(4)?,
+                };
+                Ok((r.get(1)?, child))
+            })?
+            .collect::<DbResult<_>>()?
         };
 
         // Explicitly marked window heads (`window:<id>/permission_mode`, ADR 0013).
@@ -469,15 +491,14 @@ impl Store {
                     deleted_seq: None,
                     candidate: !marked_heads.contains(&n.id),
                     user: n.role == Role::User,
+                    draft: n.status == NodeStatus::Draft,
                 });
             }
         }
-        for &(id, pid, deleted_seq, user) in &deleted {
+        for (pid, child) in deleted {
             children.entry(pid).or_default().push(Child {
-                id,
-                deleted_seq: Some(deleted_seq),
-                candidate: !marked_heads.contains(&id),
-                user,
+                candidate: !marked_heads.contains(&child.id),
+                ..child
             });
         }
         for kids in children.values_mut() {
@@ -701,7 +722,7 @@ mod tests {
         assert_eq!(line, [r, a1]);
     }
 
-    /// Migration 0025 marks the user children rule 3 classifies as forked off today, all at once,
+    /// A purge marks the user children rule 3 classifies as forked off today, all at once,
     /// and nothing else; a mode already picked is kept.
     #[test]
     fn a_purge_marks_the_forks_it_would_unfork_as_window_heads() {
@@ -718,7 +739,10 @@ mod tests {
                  (7, 1, 2, 'user', 'done', '{}', 7, 7, NULL, NULL),         -- the user set Bypass
                  (8, 1, 1, 'assistant', 'done', '{}', 8, 8, NULL, NULL),    -- not a user node
                  (9, 1, 8, 'user', 'done', '{}', 9, 9, 10, 9),
-                 (11, 1, 8, 'user', 'done', '{}', 11, 11, NULL, NULL);      -- sent after 9's deletion
+                 (11, 1, 8, 'user', 'done', '{}', 11, 11, NULL, NULL),      -- sent after 9's deletion
+                 (12, 1, 4, 'assistant', 'done', '{}', 12, 12, NULL, NULL),
+                 (13, 1, 12, 'user', 'draft', '{}', 13, 13, NULL, NULL),    -- ranks after 14
+                 (14, 1, 12, 'user', 'done', '{}', 14, 14, NULL, NULL);
              INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at, updated_at, resend_of, replaced)
                  VALUES (6, 1, 2, 'user', 'done', '{}', 6, 6, 5, 1);                      -- a retry of 5
              INSERT INTO settings (scope, key, value_json) VALUES
@@ -729,12 +753,12 @@ mod tests {
         store.purge_deleted(100).unwrap();
         let mode =
             |id: NodeId| (store.get_setting(&format!("window:{id}"), "permission_mode")).unwrap();
-        for id in [4, 5] {
+        for id in [4, 5, 13] {
             assert_eq!(mode(id), Some(json!("auto")), "node {id}");
         }
         assert_eq!(mode(7), Some(json!("bypass")), "a picked mode is kept");
         assert_eq!(mode(1), Some(json!("bypass")), "the root keeps its own");
-        for id in [6, 8, 11] {
+        for id in [6, 8, 11, 14] {
             assert_eq!(mode(id), None, "node {id} did not fork off");
         }
         assert_eq!(store.window_head(11).unwrap(), Some(1));
@@ -1047,6 +1071,35 @@ mod tests {
             "no trial reached a line split off after a clear"
         );
         assert!(retries > 20, "only {retries} retries under a reply");
+    }
+
+    /// A draft whose window mark is missing takes the chat's next slot only while nothing sent
+    /// is there, as in the UI (`thread_map`).
+    #[test]
+    fn an_unmarked_draft_ranks_after_every_sent_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let proj = store.add_project("/tmp/draft", "demo").unwrap().id;
+        let r = at(&store, proj, None, Role::User, 0, None);
+        let a1 = at(&store, proj, Some(r), Role::Assistant, 0, Some("s0"));
+        let (user, status) = (Role::User, NodeStatus::Draft);
+        let draft = at_status(&store, proj, Some(a1), user, status, 0, None);
+        let next = |s: &Store| s.window_continuation(a1).unwrap();
+        assert_eq!((next(&store), mode_of(&store, draft).0), (Some(draft), r));
+        assert!(!store.child_left(a1).unwrap(), "the next send continues r");
+
+        let u2 = at(&store, proj, Some(a1), Role::User, 0, None);
+        let a2 = at(&store, proj, Some(u2), Role::Assistant, 0, Some("s1"));
+        assert_eq!(next(&store), Some(u2));
+        assert_eq!(mode_of(&store, a2).0, r, "the sent message is r's own");
+        assert_eq!(mode_of(&store, draft).0, draft, "the draft is a branch");
+        assert!(store.child_left(a1).unwrap());
+        assert_eq!(store.line_tip(a1).unwrap(), Some(a2));
+        // The draft waits to resume s0; r is at s1.
+        assert_eq!(sessions(&store), set(&["s0", "s1"]));
+        // Nor does a draft deleted later turn u2 into a fork.
+        assert!(store.soft_delete_node(draft).unwrap());
+        assert_eq!((next(&store), mode_of(&store, a2).0), (Some(u2), r));
     }
 
     // ---------- FIX2: a restore after `/clear` (BR1 / BR5, ADR 0015 amendment) ----------

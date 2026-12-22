@@ -1,5 +1,6 @@
 use super::*;
 use crate::chat::slash::SuggestBody;
+use clerse_theme::components::{ChipMark, FileChip};
 
 #[gpui::test]
 fn clicking_a_margin_icon_moves_the_cursor_and_toggles_its_attachment(cx: &mut TestAppContext) {
@@ -82,6 +83,42 @@ fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppCon
         wb.read_with(cx, |t, _| (t.controls.open, t.camera)),
         (None, before.1)
     );
+}
+
+/// `5fc18a02`: a branch's model picker hangs over the Views window beside it, whole and on top: the
+/// part past the branch's edge takes the press, not the View card under it.
+#[gpui::test]
+fn a_branchs_model_picker_hangs_over_the_views_beside_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("canvas-tiles").unwrap(), cx);
+    // The last branch, just left of the Views window; both on screen.
+    let (branch, right) = wb.update(cx, |t, cx| {
+        let chats = t.scene.windows.iter().filter(|w| w.is_chat());
+        let w = chats.max_by(|a, b| a.rect.x.total_cmp(&b.rect.x)).unwrap();
+        let (id, r) = (w.id, w.rect);
+        t.camera.zoom = 0.7;
+        t.camera.pan = point(500. - r.x * 0.7, 200. - r.y * 0.7);
+        cx.notify();
+        (id, px(500. + r.w * 0.7))
+    });
+    click(cx, point(right - px(150.), px(260.)));
+    cx.simulate_keystrokes("ctrl-m");
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.controls.open),
+        Some((Menu::Model, branch))
+    );
+    let before = wb.read_with(cx, |t, _| t.scene.selected);
+    // Row 6: Medium, in the right column.
+    click_on(cx, "popover-row-6");
+    let row = cx.debug_bounds("popover-row-6").unwrap();
+    assert!(row.center().x > right, "past the branch's edge: {row:?}");
+    wb.read_with(cx, |t, _| {
+        assert_eq!(t.controls.open, None, "picked");
+        assert_eq!(
+            t.controls.composer(branch, "").effort.as_deref(),
+            Some("Medium")
+        );
+        assert_eq!(t.scene.selected, before, "the card under it got nothing");
+    });
 }
 
 /// The context meter opens the page's panel above the composer box, its right edge 40 px past the
@@ -201,6 +238,63 @@ fn the_first_click_on_an_unselected_branch_bin_deletes_it(cx: &mut TestAppContex
     );
 }
 
+/// The chips the composer on screen draws.
+fn chips(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<FileChip> {
+    cx.run_until_parked();
+    wb.read_with(cx, |t, cx| {
+        let win = t.composer_win.unwrap();
+        t.windows[&win].read(cx).composer_ui.clone().unwrap().chips
+    })
+}
+
+fn chip_names(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
+    let chips = chips(wb, cx);
+    chips.iter().map(|c| c.name.to_string()).collect()
+}
+
+/// A picture's chip gets a thumbnail, made once (another chip leaves it alone) and let go with
+/// the chip; a broken one keeps the icon, a text file has none.
+#[gpui::test]
+fn a_picture_chip_has_a_thumbnail_made_once_and_freed_with_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let mut png = std::io::Cursor::new(vec![]);
+    image::RgbImage::new(64, 40)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let add = |cx: &mut VisualTestContext, name: &str, bytes: &[u8]| {
+        let a = crate::chat::attach::image_input(name, "image/png", bytes).unwrap();
+        wb.update_in(cx, |t, w, cx| t.with_live(w, cx, |l| l.model.attach(a)));
+    };
+    add(cx, "a.png", png.get_ref());
+    let ChipMark::Picture(Some(made)) = chips(&wb, cx)[0].mark.clone() else {
+        panic!("a thumbnail")
+    };
+    add(cx, "broken.png", b"no picture");
+    let marks: Vec<_> = chips(&wb, cx).into_iter().map(|c| c.mark).collect();
+    assert_eq!(
+        marks,
+        [
+            ChipMark::Picture(Some(made.clone())),
+            ChipMark::Picture(None)
+        ],
+        "the first is not made again"
+    );
+    let freed = std::sync::Arc::downgrade(&made);
+    drop((made, marks));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("composer-chip-thumb-0").is_some());
+    click_on(cx, "composer-chip-x-0");
+    // Two frames: gpui holds the last drawn one.
+    for _ in 0..2 {
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+    }
+    assert_eq!(chip_names(&wb, cx), ["broken.png"]);
+    assert_eq!(wb.read_with(cx, |t, _| t.thumbs.len()), 1);
+    assert!(freed.upgrade().is_none(), "nothing holds the picture");
+}
+
 #[gpui::test]
 fn picked_files_show_as_chips_that_can_be_removed_and_ride_the_send(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -219,11 +313,7 @@ fn picked_files_show_as_chips_that_can_be_removed_and_ride_the_send(cx: &mut Tes
     click_on(cx, "composer-chip-x-0");
     cx.run_until_parked();
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    let shown = |t: &Workbench, cx: &App| {
-        let win = t.composer_win.unwrap();
-        t.windows[&win].read(cx).composer_ui.clone().unwrap().chips
-    };
-    assert_eq!(wb.read_with(cx, shown), ["b.txt"], "one left");
+    assert_eq!(chip_names(&wb, cx), ["b.txt"], "one left");
     cx.simulate_keystrokes("enter");
     cx.simulate_input("look");
     click_on(cx, "composer-send");
@@ -316,25 +406,18 @@ fn an_attached_file_twice_is_one_chip_and_add_an_image_takes_only_images(cx: &mu
     std::fs::write(&a, "one").unwrap();
     std::fs::write(&b, "two").unwrap();
     std::fs::write(&png, [0x89, b'P', b'N', b'G']).unwrap();
-    let chips = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
-        cx.run_until_parked();
-        wb.read_with(cx, |t, cx| {
-            let win = t.composer_win.unwrap();
-            t.windows[&win].read(cx).composer_ui.clone().unwrap().chips
-        })
-    };
     wb.update_in(cx, |t, w, cx| {
         t.attach_paths(std::slice::from_ref(&a), false, w, cx)
     });
     wb.update_in(cx, |t, w, cx| {
         t.attach_paths(std::slice::from_ref(&a), false, w, cx)
     });
-    assert_eq!(chips(&wb, cx), ["a.txt"], "no second chip");
+    assert_eq!(chip_names(&wb, cx), ["a.txt"], "no second chip");
     // Add an image: a text file not attached yet (so no copy check hides it) is refused; it
     // comes last so the status line still says why.
     wb.update_in(cx, |t, w, cx| t.attach_paths(&[png, b], true, w, cx));
     assert_eq!(
-        chips(&wb, cx),
+        chip_names(&wb, cx),
         ["a.txt", "p.png"],
         "the text file was refused"
     );
@@ -748,8 +831,8 @@ fn the_slash_list_owns_the_composer_keys_runs_model_and_sends_unknown_commands_a
     assert_eq!(first, "/clear");
     // The chat's commands are asked for once, by its root.
     assert_eq!(sent(&wb, cx), vec![Call::ChatCommands { node_id: 1 }]);
-    cx.simulate_input("mo");
-    assert_eq!(lit(cx), Some(("/model".into(), 1..3, 1)));
+    cx.simulate_input("mod");
+    assert_eq!(lit(cx), Some(("/model".into(), 1..4, 1)));
     assert!(all > 1);
     // Enter runs /model: its picker opens, nothing goes out as a turn.
     cx.simulate_keystrokes("enter");

@@ -820,25 +820,32 @@ mod tests {
     fn a_section_layout_round_trips_as_documented() {
         let full = json!({
             "root": 1, "x": -4.0, "y": 8.5, "w": 1800.0, "h": 900.0, "chat_w": 777.0,
+            "col": {"split": {"dir": "column", "share": 0.7,
+                "a": {"leaf": "chat"}, "b": {"leaf": {"shells": 1}}}},
             "tree": {"split": {"dir": "row", "share": 0.6,
                 "a": {"split": {"dir": "column", "share": 0.5,
-                    "a": {"leaf": {"branch": 5}}, "b": {"leaf": {"branch": 9}}}},
-                "b": {"leaf": "views"}}},
-            "away": [{"tile": {"branch": 12}, "beside": [{"branch": 5}, "views"],
-                "side": "left", "share": 0.25, "w": 440.0}],
-            "flipped": true, "folded": true, "views_open": true, "views_folded": true,
-            "views_name": "Notes",
-            "views_tree": {"split": {"dir": "row", "share": 0.5,
-                "a": {"leaf": 3}, "b": {"leaf": 4}}},
-            "views_away": [{"tile": 6, "beside": [3], "side": "bottom", "share": 0.5, "w": 170.0}],
+                    "a": {"leaf": {"branch": 5}}, "b": {"leaf": {"agents": 5}}}},
+                "b": {"leaf": {"views": 2}}}},
+            "widths": [{"tile": "chat", "w": 777.0}, {"tile": {"branch": 5}, "w": 440.5}],
+            "away": [{"tile": {"branch": 12}, "beside": [{"branch": 5}, {"views": 2}],
+                "side": "left", "share": 0.25},
+                {"tile": {"branch": 13}, "beside": [], "side": "right", "share": 0.5,
+                "section": {"w": 1700.0, "chat_w": 860.0}}],
+            "windows": [
+                {"id": 1, "number": 1, "name": "Notes", "empty": false, "minimised": true, "used": 3,
+                 "cards": [3, 4, 6],
+                 "tree": {"split": {"dir": "row", "share": 0.5, "a": {"leaf": 3}, "b": {"leaf": 4}}},
+                 "away": [{"tile": 6, "beside": [3], "side": "bottom", "share": 0.5}]},
+                {"id": 2, "number": 2, "name": "", "empty": true, "minimised": false, "used": 4}],
+            "stacks": [{"tabs": [1, 2], "shown": 2}],
         });
         let s: SectionLayout = serde_json::from_value(full.clone()).unwrap();
         assert_eq!(
             s.tree.as_ref().unwrap().leaves(),
             [
                 &SectionTile::Branch(5),
-                &SectionTile::Branch(9),
-                &SectionTile::Views
+                &SectionTile::Agents(5),
+                &SectionTile::Views(2)
             ]
         );
         assert_eq!(s.tree.as_ref().unwrap().shares(), [0.5, 0.6]);
@@ -848,7 +855,8 @@ mod tests {
             json!({"root": 1, "x": 0, "y": 0, "w": 500, "h": 400, "chat_w": 472}),
         )
         .unwrap();
-        assert!(bare.tree.is_none() && bare.away.is_empty() && !bare.flipped && !bare.views_open);
+        assert_eq!(bare.col, TileTree::Leaf(SectionTile::Chat));
+        assert!(bare.tree.is_none() && bare.away.is_empty() && bare.windows.is_empty());
     }
 
     #[test]

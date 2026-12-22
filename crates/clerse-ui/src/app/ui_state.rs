@@ -9,6 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use clerse_protocol::TurnOptions;
+use clerse_theme::components::FileChip;
 
 use crate::canvas::scene::WinId;
 
@@ -100,8 +101,8 @@ pub struct ComposerView {
     pub effort: Option<String>,
     /// The popover open on it: which one, its rows, the cursor row.
     pub menu: Option<(Menu, Vec<Row>, usize)>,
-    /// Names of the attachments the next message carries (mirrors `Model::attachments`).
-    pub chips: Vec<String>,
+    /// The attachments the next message carries (mirrors `Model::attachments`).
+    pub chips: Vec<FileChip>,
     /// Cache-reset cue shown after a model/effort change until the next send (M63).
     pub cue: Option<String>,
     /// The `/` list over it (the workbench's `SlashMenu`), if open or showing a message.
@@ -130,8 +131,8 @@ pub struct Controls {
     effort: HashMap<WinId, usize>,
     /// Windows showing the cache-reset cue until their next send (M63).
     cache_reset: HashSet<WinId>,
-    /// Attachment chip names, set by the workbench from the model before it draws.
-    pub chips: Vec<String>,
+    /// The attachment chips, set by the workbench from the model before it draws.
+    pub chips: Vec<FileChip>,
 }
 
 fn len(m: Menu) -> usize {

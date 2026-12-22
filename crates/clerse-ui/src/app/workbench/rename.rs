@@ -1,6 +1,21 @@
 //! Renaming a window title in place.
 
 use super::*;
+use crate::derive::TitleKey;
+use crate::undo::Local;
+
+/// The longest name kept (the page's `maxLength`; the daemon refuses longer chat titles).
+const NAME_MAX: usize = 80;
+
+impl RenameField {
+    /// The field as a header draws it, its input found in tests by `tag`.
+    pub(crate) fn field(&self, tag: &'static str, cx: &App) -> ui::NameField {
+        let input = div()
+            .debug_selector(move || tag.to_string())
+            .child(self.input.clone());
+        ui::name_field(self.input.read(cx).content.clone(), input)
+    }
+}
 
 impl Workbench {
     /// Double click on a branch or Viewer title: its text becomes a selected field. Enter saves,
@@ -33,25 +48,39 @@ impl Workbench {
         self.open_rename(r, key, title.unwrap_or_default(), window, cx);
     }
 
-    /// A double click on chat `root`'s section tab: the chat's one name, edited in that tab.
-    pub(crate) fn start_section_rename(
+    /// A double click on chat `root`'s name in its section's tab or the crumb: the chat's one
+    /// name, edited there. The chat's own window may be hidden (a folded section).
+    pub(crate) fn start_chat_rename(
         &mut self,
-        root: clerse_protocol::NodeId,
+        root: NodeId,
+        at: FieldAt,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.start_rename(root as WinId, window, cx);
+        self.finish_rename(None, window, cx);
+        self.win_drag = None;
+        self.cancel_hold();
+        let key = TitleKey::Chat(root);
+        let known = (self.live_ref()).is_some_and(|l| l.title_key.values().any(|k| *k == key));
+        let name = (self.scene.sections.iter())
+            .find(|s| s.tiled.as_ref().is_some_and(|t| t.chat == root))
+            .map(|s| s.label.clone());
+        let Some(name) = name.filter(|_| known) else {
+            return;
+        };
+        let r = Rename::named(root as WinId, &name);
+        self.open_rename(r, key, name, window, cx);
         if let Some(f) = &mut self.renaming {
-            f.section = Some(root);
-            self.sync(cx);
+            f.at = at;
         }
+        self.sync(cx);
     }
 
     /// Open the rename field `r` for `key`, holding `title` selected; it takes the keyboard.
     pub(crate) fn open_rename(
         &mut self,
         r: Rename,
-        key: crate::derive::TitleKey,
+        key: TitleKey,
         title: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -71,7 +100,7 @@ impl Workbench {
         window.focus(&focus);
         self.renaming = Some(RenameField {
             r,
-            section: None,
+            at: FieldAt::Window,
             key,
             input,
             _subs: subs,
@@ -80,14 +109,16 @@ impl Workbench {
     }
 
     /// `at` is on the rename field's box: its text line plus the field's side and vertical padding
-    /// (about 8 design px, at the canvas zoom).
+    /// (about 8 design px, at the canvas zoom; the crumb does not zoom).
     pub(crate) fn in_rename_box(
         &self,
         input: &Entity<TextInput>,
         at: Point<Pixels>,
         cx: &App,
     ) -> bool {
-        let pad = px(8. * self.drawn_camera().zoom);
+        let crumb = (self.renaming.as_ref()).is_some_and(|f| f.at == FieldAt::Crumb);
+        let zoom = if crumb { 1. } else { self.drawn_camera().zoom };
+        let pad = px(8. * zoom);
         input.read(cx).bounds.dilate(pad).contains(&at)
     }
 
@@ -117,32 +148,20 @@ impl Workbench {
             && l.title_key.values().any(|k| *k == key)
         {
             match key {
-                // A chat's title is the daemon's (`chat.update`); it comes back as `node_updated`.
                 // A progress tab's field adds an item; it names nothing.
-                crate::derive::TitleKey::Step(v) => {
+                TitleKey::Step(v) => {
                     let calls = crate::viewer::add_item(&l.model, v, &t);
                     l.send_all(calls);
                 }
-                crate::derive::TitleKey::ViewsWindow(root) => {
-                    crate::views::window::rename(l, root, t);
+                TitleKey::ViewsWindow(root, window) => {
+                    crate::views::window::rename(l, root, window, t)
                 }
-                crate::derive::TitleKey::Card(v) => {
+                TitleKey::Card(v) => {
                     let calls = crate::viewer::place::rename(&mut l.model, v, &t);
                     l.send_all(calls);
                 }
-                crate::derive::TitleKey::Chat(root) => {
-                    l.send_all(vec![clerse_protocol::Call::ChatUpdate {
-                        node_id: root,
-                        title: Some(t),
-                        description: None,
-                        by: clerse_protocol::Author::Owner,
-                        collection: None,
-                        state: None,
-                    }]);
-                }
-                _ => {
-                    l.ui.titles.insert(key, t);
-                }
+                TitleKey::Chat(root) => name_chat(l, root, f.at, clean(&t)),
+                TitleKey::Branch(_) | TitleKey::File(_) => name_window(l, key, clean(&t)),
             }
             l.dirty = true;
         }
@@ -162,4 +181,46 @@ impl Workbench {
             self.focus.clone()
         });
     }
+}
+
+fn clean(name: &str) -> String {
+    (name.chars().filter(|c| !c.is_control()))
+        .take(NAME_MAX)
+        .collect()
+}
+
+/// Chat `root` is `name` from now on: its section, the crumb and the chat list show it (the title
+/// is the daemon's and comes back as `node_updated`). Named in its Chat tab (`at`), the tab
+/// stops saying "Chat" and follows. One undo step for both.
+fn name_chat(l: &mut Live, root: NodeId, at: FieldAt, name: String) {
+    let from = l.ui.named_tabs.get(&root).copied();
+    let (what, to) = match at {
+        FieldAt::Window => ("chat", Some(l.epoch(root as WinId))),
+        FieldAt::Section(_) | FieldAt::Crumb => ("section", from),
+    };
+    let tab = Local::ChatTab { root, from, to };
+    let label = format!("rename {what} to {name}");
+    let said = format!("renamed to {name}: the section and its chat share the name (u undoes)");
+    let calls = (l.model).name_chat(&label, root, name, tab.clone());
+    if !calls.is_empty() {
+        l.ui.apply_name(tab);
+        l.model.status = said;
+        l.send_all(calls);
+    }
+}
+
+/// A branch or a pinned file is `name` from now on: the UI's own, in one undo step.
+fn name_window(l: &mut Live, key: TitleKey, name: String) {
+    let what = match key {
+        TitleKey::Branch(_) => "branch",
+        _ => "file",
+    };
+    let step = Local::Title {
+        from: l.ui.titles.get(&key).cloned(),
+        to: Some(name.clone()),
+        key,
+    };
+    (l.model).act_local(&format!("rename {what} to {name}"), step.clone());
+    l.ui.apply_name(step);
+    l.model.status = format!("{what} renamed to {name} (u undoes)");
 }
