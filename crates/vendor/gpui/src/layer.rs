@@ -39,6 +39,10 @@
 //! then, that frame is the last one with only the painters run again ([`Window::draw_live`]):
 //! nothing is rendered or laid out, and hitboxes, listeners and focus stay as they are.
 //!
+//! **Layers in layers.** A layer holds others the way a frame does. When a view changes, those around
+//! it are rendered again too, and place the unchanged ones in them again. [`crate::kept`] makes
+//! such an inner layer of any element: of the finished paragraphs of a reply that still grows.
+//!
 //! **Not kept.** A view with an open popup (`deferred`) is rendered in every frame: the popup is
 //! placed against the window's edges. One with a tooltip is rendered again when it moves.
 
@@ -117,21 +121,49 @@ pub(crate) struct CachedView {
     /// Where the layer was rendered, and how far from there it stood in the last frame.
     origin: Point<Pixels>,
     offset: Point<Pixels>,
-    /// Its nodes in the dispatch tree of the last frame.
-    nodes: Range<usize>,
     accessed_entities: FxHashSet<EntityId>,
     /// Index in [`Frame::layers`] of the frame being drawn.
     placed: usize,
 }
 
 /// What the content of a view depends on, besides the view itself.
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct LayerKey {
     size: Size<Pixels>,
     scale_factor: f32,
     rem_size: Pixels,
     glyph_zoom: f32,
     text_style: TextStyle,
+    fit: Option<Fit>,
+}
+
+/// How a layer as large as its content lies in the layout around it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Fit {
+    /// How far past a device pixel it stood before that layout was rounded: its content is rounded
+    /// by it.
+    pub fraction: Point<Pixels>,
+    /// Its size before it was rounded.
+    pub size: Size<Pixels>,
+    pub within: Pixels,
+}
+
+impl PartialEq for Fit {
+    /// The same up to what adding up the same lengths from another start can change.
+    fn eq(&self, other: &Self) -> bool {
+        let same = |a: Pixels, b: Pixels| (a - b).abs() < px(0.002);
+        same(self.fraction.x, other.fraction.x)
+            && same(self.fraction.y, other.fraction.y)
+            && same(self.size.width, other.size.width)
+            && same(self.size.height, other.size.height)
+            && self.within == other.within
+    }
+}
+
+/// A layer as large as its content, as it was last laid out.
+pub(crate) struct Laid {
+    layer: Rc<Layer>,
+    key: LayerKey,
 }
 
 impl CachedView {
@@ -141,7 +173,9 @@ impl CachedView {
     }
 
     fn can_stand_at(&self, origin: Point<Pixels>) -> bool {
+        // One that was laid out but did not show has nothing to place.
         !self.layer.has_popups
+            && self.layer.scene.get().is_some()
             && (origin == self.origin || self.layer.frame.borrow().tooltip_requests.is_empty())
     }
 }
@@ -157,36 +191,77 @@ impl Window {
         cx: &mut App,
         render: impl FnOnce(&mut Window, &mut App) -> AnyElement,
     ) -> Option<AnyElement> {
-        let key = LayerKey {
-            size: bounds.size,
+        self.prepaint_layer(id, view, bounds, None, false, cx, |origin, window, cx| {
+            window.counters.views += 1;
+            let mut element = render(window, cx);
+            element.layout_as_root(bounds.size.into(), window, cx);
+            element.prepaint_at(origin, window, cx);
+            element
+        })
+    }
+
+    /// The same for a layer as large as its content, which lies as `fit` says. `prepaint` makes the
+    /// content and prepaints it at the place it is given.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepaint_fitting(
+        &mut self,
+        id: &GlobalElementId,
+        view: EntityId,
+        bounds: Bounds<Pixels>,
+        fit: Fit,
+        changed: bool,
+        cx: &mut App,
+        prepaint: impl FnOnce(Point<Pixels>, &mut Window, &mut App) -> AnyElement,
+    ) -> Option<AnyElement> {
+        self.prepaint_layer(id, view, bounds, Some(fit), changed, cx, prepaint)
+    }
+
+    fn layer_key(&self, size: Size<Pixels>, fit: Option<Fit>) -> LayerKey {
+        LayerKey {
+            size,
             scale_factor: self.scale_factor(),
             rem_size: self.rem_size(),
             glyph_zoom: self.glyph_zoom(),
             text_style: self.text_style(),
-        };
+            fit,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepaint_layer(
+        &mut self,
+        id: &GlobalElementId,
+        view: EntityId,
+        bounds: Bounds<Pixels>,
+        fit: Option<Fit>,
+        changed: bool,
+        cx: &mut App,
+        prepaint: impl FnOnce(Point<Pixels>, &mut Window, &mut App) -> AnyElement,
+    ) -> Option<AnyElement> {
+        let key = self.layer_key(bounds.size, fit);
         let origin = bounds
             .origin
             .map(|v| px((v.0 * key.scale_factor).round() / key.scale_factor));
         // A view around it can change it in this very draw.
         let notified = self.invalidator.take_view(view);
-        let changed = notified || self.refreshing || self.dirty_views.contains(&view);
+        let changed =
+            changed || notified || self.refreshing || self.dirty_views.contains(&view);
 
         self.with_element_state::<CachedView, _>(id, |cached, window| {
-            let start = window.next_frame.dispatch_tree.len();
             let mut text = LineLayouts::default();
             if let Some(mut cached) = cached {
                 if !changed && cached.key == key && cached.can_stand_at(origin) {
                     window.counters.reused_views += 1;
                     cx.entities.extend_accessed(&cached.accessed_entities);
+                    let nodes = window.rendered_frame.dispatch_tree.nodes_in_view(view);
                     let has_focus = window.next_frame.dispatch_tree.reuse_subtree(
-                        cached.nodes,
+                        nodes,
                         &mut window.rendered_frame.dispatch_tree,
                         window.focus,
                     );
                     if has_focus {
                         window.next_frame.focus = window.focus;
                     }
-                    cached.nodes = start..window.next_frame.dispatch_tree.len();
                     let offset = origin - cached.origin;
                     window.layers_moved |= offset != cached.offset;
                     cached.offset = offset;
@@ -199,7 +274,6 @@ impl Window {
                     .append(&mut cached.take_accessed_states());
             }
 
-            window.counters.views += 1;
             let mut layer = Layer {
                 frame: RefCell::new(Frame::new(DispatchTree::new(
                     cx.keymap.clone(),
@@ -210,12 +284,7 @@ impl Window {
                 has_popups: false,
             };
             let (element, accessed_entities) = window.within_layer(&layer, |window| {
-                cx.detect_accessed_entities(|cx| {
-                    let mut element = render(window, cx);
-                    element.layout_as_root(bounds.size.into(), window, cx);
-                    element.prepaint_at(origin, window, cx);
-                    element
-                })
+                cx.detect_accessed_entities(|cx| prepaint(origin, window, cx))
             });
             let frame = layer.frame.get_mut();
             if frame.focus.is_some() {
@@ -233,7 +302,6 @@ impl Window {
                 key,
                 origin,
                 offset: Point::default(),
-                nodes: start..window.next_frame.dispatch_tree.len(),
                 accessed_entities,
                 placed,
             };
@@ -300,6 +368,62 @@ impl Window {
         })
     }
 
+    /// [`Self::paint_cached_view`] for a layer as large as its content.
+    pub(crate) fn paint_fitting(
+        &mut self,
+        id: &GlobalElementId,
+        element: Option<&mut AnyElement>,
+        cx: &mut App,
+    ) {
+        if element.is_none() {
+            return self.paint_cached_view(id, None, cx);
+        }
+        self.text_system().note_lines();
+        self.paint_cached_view(id, element, cx);
+        self.with_element_state::<CachedView, _>(id, |cached, window| {
+            let cached = cached.expect("it was just painted");
+            (window.text_system()).copy_noted_lines(&mut cached.layer.text.borrow_mut());
+            ((), cached)
+        });
+    }
+
+    /// The layer with this id as it was just prepainted.
+    pub(crate) fn laid(&mut self, id: &GlobalElementId) -> Laid {
+        self.with_element_state::<CachedView, _>(id, |cached, _| {
+            let cached = cached.expect("it was just prepainted");
+            let laid = Laid {
+                layer: cached.layer.clone(),
+                key: cached.key.clone(),
+            };
+            (laid, cached)
+        })
+    }
+
+    /// How large `laid` is, if it can be placed again without a look at its content.
+    pub(crate) fn size_of_laid(
+        &self,
+        laid: &Laid,
+        view: EntityId,
+        within: Pixels,
+    ) -> Option<Size<Pixels>> {
+        let changed = self.refreshing
+            || self.invalidator.has_view(view)
+            || self.dirty_views.contains(&view);
+        let fit = laid.key.fit.filter(|fit| fit.within == within)?;
+        let stands = !changed
+            && !laid.layer.has_popups
+            && laid.layer.scene.get().is_some()
+            && laid.key == self.layer_key(laid.key.size, Some(fit));
+        stands.then_some(fit.size)
+    }
+
+    /// `laid` is to be laid out along with what is around it: its lines are looked for there.
+    pub(crate) fn give_back_lines(&self, laid: &mut Option<Laid>) {
+        if let Some(laid) = laid.take() {
+            (self.text_system()).take_lines_from(&mut laid.layer.text.borrow_mut());
+        }
+    }
+
     /// Passes on the named elements of a layer that shows, from where it stands now.
     fn place_marks(&mut self, cached: &CachedView, opacity: f32) {
         let painted = cached.layer.frame.borrow();
@@ -352,6 +476,10 @@ impl Window {
         painter.bounds.origin += offset;
         painter.clip.bounds.origin += offset;
         painter.clip = painter.clip.intersect(&self.content_mask());
+        // Out of sight it rests: it would ask for frames in which nothing changes.
+        if (painter.clip.bounds.intersect(&painter.bounds)).is_empty() {
+            return;
+        }
         painter.order += lifted;
         painter.opacity *= opacity;
         self.next_frame.live.push(painter);
@@ -405,11 +533,7 @@ impl Window {
     /// much now.
     pub fn cached_view_offset(&self, view: EntityId) -> Point<Pixels> {
         let path = self.rendered_frame.dispatch_tree.view_path(view);
-        self.rendered_frame
-            .layers
-            .iter()
-            .find(|placed| path.contains(&placed.view))
-            .map_or(Point::default(), |placed| placed.offset)
+        self.rendered_frame.offset_along(&path)
     }
 
     /// Runs `f` with everything it adds to the frame going to `layer`.
@@ -417,14 +541,11 @@ impl Window {
         self.swap_frame(layer);
         self.content_mask_stack.push(UNCLIPPED);
         let opacity = mem::replace(&mut self.element_opacity, 1.);
-        // A cached view inside this one is rendered with it.
-        let refreshing = mem::replace(&mut self.refreshing, true);
         let in_layer = mem::replace(&mut self.in_layer, true);
         let mark_depth = mem::take(&mut self.mark_depth);
         let result = f(self);
         self.mark_depth = mark_depth;
         self.in_layer = in_layer;
-        self.refreshing = refreshing;
         self.element_opacity = opacity;
         self.content_mask_stack.pop();
         self.swap_frame(layer);
@@ -728,14 +849,25 @@ impl Frame {
         own(0..end, hits, hover_count)
     }
 
-    /// The view of the topmost layer at `position`, if that layer has moved since it was rendered.
+    /// The innermost view at `position` that has moved since it was rendered, or has a view around
+    /// it that has.
     fn moved_view_at(&self, position: Point<Pixels>) -> Option<EntityId> {
         let placed = self.layers.iter().rev().find(|placed| {
             let frame = placed.layer.frame.borrow();
             placed.clip.contains(&position)
                 && !frame.hit_test(position - placed.offset).ids.is_empty()
         })?;
-        (placed.offset != Point::default()).then_some(placed.view)
+        let inside = placed.layer.frame.borrow();
+        (inside.moved_view_at(position - placed.offset))
+            .or_else(|| (placed.offset != Point::default()).then_some(placed.view))
+    }
+
+    /// How far the layers of the views in `path` stand from where they were rendered, together.
+    fn offset_along(&self, path: &[EntityId]) -> Point<Pixels> {
+        let Some(placed) = self.layers.iter().find(|placed| path.contains(&placed.view)) else {
+            return Point::default();
+        };
+        placed.offset + placed.layer.frame.borrow().offset_along(path)
     }
 
     /// The style of the cursor: one set for the whole window, else that of the frontmost hitbox

@@ -53,6 +53,14 @@ by `dev/scripts/tools/perf-gate.sh`):
   When only such elements ask for the next frame, that frame is the last one with only them painted
   again (`Window::draw_live`; the frame keeps the rest of its scene apart, `Frame::still`). A chat
   that works or waits has moving marks all the time, and each step of one rendered the root view.
+- `src/elements/kept.rs` (new): `kept(id, within, shows, draw)`, an element as large as its content
+  that is laid out once and then only placed again, in a cached view that is rendered again too
+  (`AnyView::cached` needs a size known beforehand). Its layer's key (`LayerKey`, `Fit`): what it
+  `shows`, text style, rem size, scale, glyph zoom, its exact width and height, and its place
+  between two device pixels, by which taffy rounds what is in it. For this, layers inside a layer
+  are taken over as well (they were rendered with it), `DispatchTree::nodes_in_view` finds their
+  nodes, and a kept part takes its lines of text along (`LineLayouts`, `TakenLines`).
+  A reply that grows laid out all of its paragraphs again for each word, a scroll all that show.
 - `src/bounds_tree.rs`: `insert_span` gives a layer as many draw orders as it has.
 - `src/window.rs`: element states live in the window, not in the frame, and go when a frame that
   could have used them did not; hit tests, mouse listeners and cursor styles go through
@@ -109,6 +117,13 @@ by `dev/scripts/tools/perf-gate.sh`):
   the canvas's grid is one quad (macOS and Windows not compiled here).
 - `src/scene.rs`, `Path::moved`, `Path::resized`: a path cut into triangles once is painted at another place or size without lyon
   (the theme's `shapes::kept`).
+- `src/taffy.rs`: `layout_bounds` rounds each edge by where it stands in the whole tree. taffy 0.9 rounds a size so,
+  but a place only within its parent; so two boxes that touch overlapped by a pixel, or left one between them, where
+  their parent stands between two pixels (seen as lines between the tinted rows of a diff). taffy 0.15 does the same as
+  we do: with it this can go. taffy's own rounding is off.
+- `src/elements/div.rs`: what scrolls is drawn scrolled by whole device pixels (the offset itself keeps its fraction).
+  Else text and kept layers, which snap to pixels, move against boxes, which do not.
+  `ScrollHandle::exact_height_of_item`: an item's height with its margins, not rounded, for a blank in its place.
 - `src/taffy.rs`, `src/window.rs`: `Window::layout_fraction`, how far an element stands between two device pixels.
   `long_rows` lays out only the rows that show, in a tree of their own, and needs it to round them as the whole
   column would be.
@@ -117,7 +132,7 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/draw_counters.rs` (new), `Window::draw_counters`: how many views were rendered or reused,
   elements laid out, lines shaped and primitives painted since the window opened.
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text) and
-  `next_frame` (a sixtieth of a second passes) and `frame_now` (none does).
+  `next_frame` (a sixtieth of a second passes) and `frame_now` (none does), `simulate_scale` (the desktop's scale).
 - `src/motion_clock.rs` (new), `motion_now`: the time animations run on (`src/elements/animation.rs` and all of
   the app's own). `Instant::now()` in the app; in a `#[gpui::test]` the test dispatcher's time (`src/test.rs`
   sets it), so motion and timers move together, by `advance_clock` only.
