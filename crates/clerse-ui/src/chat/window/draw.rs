@@ -330,6 +330,7 @@ impl ThreadWindow {
             .folded(w.folded)
             .expanded(self.expanded.is_some())
             .tile(self.tile)
+            .small_title(self.quiet)
             .clay(w.clay)
             .fixed(id == crate::derive::EMPTY_WIN || look.is_some_and(|l| !l.minimises))
             .on_minimize(self.emit_click(WinEvent::Park(id)))
