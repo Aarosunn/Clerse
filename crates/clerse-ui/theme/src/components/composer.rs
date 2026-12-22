@@ -5,10 +5,10 @@ use crate::icons::{Icon, icon};
 use crate::motion;
 use gpui::{
     AnyElement, App, Bounds, Div, HighlightStyle, InteractiveElement, IntoElement, ParentElement,
-    Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled, StyledText,
-    Window, anchored, deferred, div, prelude::FluentBuilder,
+    Pixels, Point, RenderImage, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
+    StyledText, Window, anchored, deferred, div, prelude::FluentBuilder,
 };
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 /// The status line's text: what happened, after a red "error" when it is one.
 pub fn status_words(status: &str, error: bool) -> StyledText {
@@ -85,6 +85,23 @@ pub enum ComposerMenu {
     Context,
 }
 
+/// What an attachment chip shows before its name.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChipMark {
+    /// The file icon.
+    File,
+    /// The picture's thumbnail (square); the image icon while it is not there (still being made,
+    /// or a picture that cannot be drawn).
+    Picture(Option<Arc<RenderImage>>),
+}
+
+/// One attachment chip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileChip {
+    pub name: SharedString,
+    pub mark: ChipMark,
+}
+
 pub type HitHandler = Rc<dyn Fn(ComposerHit, &mut Window, &mut App)>;
 
 /// Everything the full composer shows besides its text area. All fields are required: no sample
@@ -122,7 +139,7 @@ pub struct Composer {
     menu: Option<(ComposerMenu, Vec<PopoverRow>, usize)>,
     context: Option<ContextData>,
     queue: Vec<SharedString>,
-    chips: Vec<SharedString>,
+    chips: Vec<FileChip>,
     cue: Option<SharedString>,
     suggest: Option<(AnyElement, Point<f32>)>,
     empty: bool,
@@ -194,8 +211,8 @@ impl Composer {
         self
     }
     /// Chips above the text box (full only): what the next message carries, each with an x.
-    pub fn chips(mut self, names: Vec<SharedString>) -> Self {
-        self.chips = names;
+    pub fn chips(mut self, chips: Vec<FileChip>) -> Self {
+        self.chips = chips;
         self
     }
     /// An open popover under `at` (full only): its rows and cursor row.
@@ -322,71 +339,87 @@ fn send_button_full(busy: bool, quiet: bool) -> Div {
         .child(mark)
 }
 
-/// Whether a chip's name is an image (its icon differs).
-fn is_image_name(name: &str) -> bool {
-    let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
-    ["png", "jpg", "jpeg", "gif", "webp"]
-        .iter()
-        .any(|i| ext.eq_ignore_ascii_case(i))
-}
-
-/// The attachment chips (UX page `.cchip`): a file or image icon, the name in mono, an x; wrapping.
-fn chip_row(names: Vec<SharedString>, on: &Option<HitHandler>) -> Div {
+/// The attachment chips (UX page `.cchip`): a file icon or the picture's thumbnail, the name in
+/// mono, an x; wrapping.
+fn chip_row(chips: Vec<FileChip>, on: &Option<HitHandler>) -> Div {
     div()
         .flex()
         .flex_wrap()
         .gap(u(6.))
-        .children(names.into_iter().enumerate().map(|(i, name)| {
-            let group = SharedString::from(format!("composer-chip-{i}"));
-            let x = div()
-                .flex_none()
-                .size(u(18.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(u(4.))
-                .child(
-                    icon(Icon::X, u(11.), color(TEXT_PLACEHOLDER))
-                        .group_hover(group.clone(), |s| s.text_color(color(TEXT))),
-                );
-            let x = match on {
-                Some(h) => {
-                    let h = h.clone();
-                    x.id(("composer-chip-x", i))
-                        .debug_selector(move || format!("composer-chip-x-{i}"))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(color(RAISED_BUTTON_FILL)))
-                        .on_click(move |_, w, cx| h(ComposerHit::Chip(i), w, cx))
-                        .into_any_element()
-                }
-                None => x.into_any_element(),
-            };
-            let kind = if is_image_name(&name) {
-                Icon::Image
-            } else {
-                Icon::File
-            };
-            div()
-                .id(("composer-chip", i))
-                .group(group)
-                .h(u(24.))
-                .flex()
-                .items_center()
-                .gap(u(6.))
-                .pl(u(8.))
-                .pr(u(4.))
-                .rounded(u(6.))
-                .bg(color(CONTROL_FILL))
-                .child(icon(kind, u(11.), color(TEXT_PLACEHOLDER)))
-                .child(
-                    mono(TYPE_META, TEXT)
-                        .max_w(u(180.))
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .child(name),
-                )
-                .child(x)
-        }))
+        .children(
+            chips
+                .into_iter()
+                .enumerate()
+                .map(|(i, FileChip { name, mark })| {
+                    let group = SharedString::from(format!("composer-chip-{i}"));
+                    let x = div()
+                        .flex_none()
+                        .size(u(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(u(4.))
+                        .child(
+                            icon(Icon::X, u(11.), color(TEXT_PLACEHOLDER))
+                                .group_hover(group.clone(), |s| s.text_color(color(TEXT))),
+                        );
+                    let x = match on {
+                        Some(h) => {
+                            let h = h.clone();
+                            x.id(("composer-chip-x", i))
+                                .debug_selector(move || format!("composer-chip-x-{i}"))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(color(RAISED_BUTTON_FILL)))
+                                .on_click(move |_, w, cx| h(ComposerHit::Chip(i), w, cx))
+                                .into_any_element()
+                        }
+                        None => x.into_any_element(),
+                    };
+                    let glyph = |i| icon(i, u(11.), color(TEXT_PLACEHOLDER));
+                    // The picture's square is there from the start: its thumbnail moves nothing.
+                    let (pad_left, mark) = match mark {
+                        ChipMark::File => (8., glyph(Icon::File).into_any_element()),
+                        ChipMark::Picture(thumb) => {
+                            let square = div()
+                                .debug_selector(move || format!("composer-chip-thumb-{i}"))
+                                .flex_none()
+                                .size(u(CHIP_THUMB))
+                                .flex()
+                                .items_center()
+                                .justify_center();
+                            let square = match thumb {
+                                Some(p) => square.child(
+                                    gpui::img(p)
+                                        .size(u(CHIP_THUMB))
+                                        .rounded(u(CHIP_THUMB_RADIUS)),
+                                ),
+                                None => square.child(glyph(Icon::Image)),
+                            };
+                            (3., square.into_any_element())
+                        }
+                    };
+                    div()
+                        .id(("composer-chip", i))
+                        .group(group)
+                        .h(u(24.))
+                        .flex()
+                        .items_center()
+                        .gap(u(6.))
+                        .pl(u(pad_left))
+                        .pr(u(4.))
+                        .rounded(u(6.))
+                        .bg(color(CONTROL_FILL))
+                        .child(mark)
+                        .child(
+                            mono(TYPE_META, TEXT)
+                                .max_w(u(180.))
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .child(name),
+                        )
+                        .child(x)
+                }),
+        )
 }
 
 /// The queue tray's buttons' tooltips (UX `.cq-edit`, `.cq-x`).

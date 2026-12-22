@@ -234,6 +234,8 @@ pub struct Workbench {
     /// Edited note text on its way to the daemon (`views`), and the timer that sends it.
     pub(crate) note_saves: crate::viewer::NoteSaves,
     pub(crate) note_timer: Option<Task<()>>,
+    /// The thumbnails of the composer's picture chips (`chat::thumbs`).
+    pub(crate) thumbs: Vec<crate::chat::thumbs::Thumb>,
     /// The pending `@word` files ask (`ask_files_soon`): one at a time, replaced per change.
     pub(crate) files_timer: Option<Task<()>>,
     /// The window of a new empty note: its editor takes the keyboard when it appears.
@@ -517,6 +519,7 @@ impl Workbench {
             _tasks: vec![],
             note_saves: Default::default(),
             note_timer: None,
+            thumbs: vec![],
             files_timer: None,
             focus_note: None,
             btw: Default::default(),

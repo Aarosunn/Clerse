@@ -919,6 +919,7 @@ dependencies = [
  "directories",
  "futures",
  "gpui",
+ "image",
  "jiff",
  "proptest",
  "pulldown-cmark",
