@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, CursorStyle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    RenderOnce, SharedString, Styled, Window, canvas, div, px,
+    AnyElement, App, CursorStyle, ElementId, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, RenderOnce, SharedString, Styled, Window, canvas, div, px,
 };
 
 use super::name_field::{NAME_FIELD_PAD, text_width};
@@ -57,6 +57,13 @@ pub type GutterSpec = ((f32, f32, f32, f32), bool);
 /// A section filling its parent, which is `w` x `h` design px. The folder tab stands above it.
 #[derive(IntoElement)]
 pub struct SectionFrame {
+    shows: Shows,
+    id: Option<ElementId>,
+    field: Option<(NameField, f32)>,
+}
+
+/// All that a section is drawn from, but a field in its title.
+struct Shows {
     title: SharedString,
     state: SectionState,
     size: (f32, f32),
@@ -64,7 +71,15 @@ pub struct SectionFrame {
     dim: bool,
     plain: bool,
     on_down: Option<SectionHandler>,
-    field: Option<(NameField, f32)>,
+}
+
+impl PartialEq for Shows {
+    /// The handler does the same for as long as the section has its id, so only that there is one
+    /// counts.
+    fn eq(&self, other: &Self) -> bool {
+        let all = |s: &Self| (s.state, s.size, s.dim, s.plain, s.on_down.is_some());
+        all(self) == all(other) && self.title == other.title && self.gutters == other.gutters
+    }
 }
 
 pub fn section_frame(
@@ -73,34 +88,44 @@ pub fn section_frame(
     size: (f32, f32),
 ) -> SectionFrame {
     SectionFrame {
-        title: title.into(),
-        state,
-        size,
-        gutters: vec![],
-        dim: false,
-        plain: false,
-        on_down: None,
+        shows: Shows {
+            title: title.into(),
+            state,
+            size,
+            gutters: vec![],
+            dim: false,
+            plain: false,
+            on_down: None,
+        },
+        id: None,
         field: None,
     }
 }
 
 impl SectionFrame {
+    /// Keep what is painted for as long as it shows the same: a section that only moves is not laid
+    /// out again. What [`Self::on_down`] does may hang on nothing but `id`.
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
     pub fn gutters(mut self, g: Vec<GutterSpec>) -> Self {
-        self.gutters = g;
+        self.shows.gutters = g;
         self
     }
 
     /// Another chat is the selected one (UX page `.psection.dim`): the title recedes to the
     /// clay's ink at medium weight and the box takes a little more fill.
     pub fn dim(mut self, on: bool) -> Self {
-        self.dim = on;
+        self.shows.dim = on;
         self
     }
 
     /// A chat alone in it: a plain rounded box in fainter colours, the title standing free above it
     /// (UX page `.psection` without `.spd`). It does not turn brick while something waits.
     pub fn plain(mut self, on: bool) -> Self {
-        self.plain = on;
+        self.shows.plain = on;
         self
     }
 
@@ -117,7 +142,7 @@ impl SectionFrame {
         mut self,
         f: impl Fn(SectionHit, &MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_down = Some(Rc::new(f));
+        self.shows.on_down = Some(Rc::new(f));
         self
     }
 }
@@ -200,9 +225,31 @@ fn gutter(i: usize, (r, beside): GutterSpec, on: &SectionHandler) -> impl IntoEl
 
 impl RenderOnce for SectionFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (shows, field) = (self.shows, self.field);
+        let Some(id) = self.id else {
+            return shows.draw(field, window, cx);
+        };
+        let within = px(shows.size.0);
+        // A field takes keys, which nothing kept can.
+        let edited = (field.is_some()).then(|| shows.draw(field, window, cx));
+        let section = gpui::kept(id, within, shows, |shows, w, cx| shows.draw(None, w, cx));
+        match edited {
+            Some(edited) => section.instead(edited).into_any_element(),
+            None => section.into_any_element(),
+        }
+    }
+}
+
+impl Shows {
+    fn draw(
+        &self,
+        field: Option<(NameField, f32)>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let (w, h) = self.size;
         let (title, title_w) = fit_title(&self.title, w, self.dim, window, cx);
-        let (title, title_w) = match self.field {
+        let (title, title_w) = match field {
             Some((field, room)) => {
                 let weight = if self.dim {
                     WEIGHT_MEDIUM
@@ -292,8 +339,8 @@ impl RenderOnce for SectionFrame {
         .debug_selector(|| "section-title".into())
         .child(dot)
         .child(title);
-        let mut out = div().relative().size_full().child(shape);
-        if let Some(on) = self.on_down {
+        let mut out = div().relative().w(u(w)).h(u(h)).child(shape);
+        if let Some(on) = &self.on_down {
             let press = on.clone();
             head = head.cursor(HitZone::Head.cursor()).on_mouse_down(
                 MouseButton::Left,
@@ -311,9 +358,9 @@ impl RenderOnce for SectionFrame {
                     (edges.into_iter())
                         .map(|(z, e)| e.debug_selector(move || format!("section-{z:?}"))),
                 )
-                .children((self.gutters.into_iter().enumerate()).map(|(i, g)| gutter(i, g, &on)));
+                .children((self.gutters.iter().enumerate()).map(|(i, g)| gutter(i, *g, on)));
         }
-        out.child(head)
+        out.child(head).into_any_element()
     }
 }
 
