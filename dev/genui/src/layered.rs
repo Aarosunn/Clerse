@@ -57,6 +57,8 @@ struct Link {
     oa: f32,
     ob: f32,
     pin: Option<f32>,
+    /// Feedback into a pin: the caller draws it another way, so it takes no port.
+    unseen: bool,
     /// Links that leave a node together share this.
     net: usize,
 }
@@ -136,6 +138,7 @@ pub fn layout(sizes: &[P], edges: &[Edge], opt: &Options) -> Layout {
                     oa: 0.,
                     ob: 0.,
                     pin,
+                    unseen: back[i] && e.pin.is_some(),
                     net,
                 });
                 prev = v;
@@ -337,7 +340,7 @@ fn ports(vs: &[Vertex], links: &mut [Link], pos: &[f32]) {
         for out in [true, false] {
             let mut sides: Vec<(f32, usize, Vec<usize>)> = Vec::new();
             for (i, l) in links.iter().enumerate() {
-                if (if out { l.a } else { l.b }) != v || (!out && l.pin.is_some()) {
+                if (if out { l.a } else { l.b }) != v || l.unseen || (!out && l.pin.is_some()) {
                     continue;
                 }
                 let far = if out { pos[l.b] } else { pos[l.a] };
