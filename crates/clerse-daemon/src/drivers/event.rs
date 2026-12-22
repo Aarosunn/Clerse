@@ -33,6 +33,13 @@ pub(crate) enum DriverEvent {
     Ask(Ask),
     /// The CLI takes no answer to this ask any more. Not said of an ask that was answered.
     AskGone(AskId),
+    /// The bridge said yes to this ask, and the CLI never heard it.
+    YesNotSaid {
+        ask: AskId,
+        /// It was told no instead. Else it took the ask back, or asks something else by now.
+        told_no: bool,
+        why: String,
+    },
     /// Something about an agent the reply started.
     Agent(AgentLine),
     Commands(CommandsLine),
@@ -72,7 +79,8 @@ pub(crate) struct ToolEnd {
 
 /// Names one ask in this run of the daemon. Ours, because each CLI process numbers its own from the
 /// start: two chats could ask under the same id. The driver alone knows which of the CLI's it is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// A later ask is greater.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct AskId(u64);
 
 impl AskId {

@@ -851,6 +851,7 @@ fn launch(app: &Arc<App>, place: Place, plan: Plan, stored: Stored, slot: TurnSl
         retry: plan.retry,
         resume_miss: false,
         early: HashMap::new(),
+        asked: HashMap::new(),
         agents: TurnAgents::new(project, assistant.id),
         app: app.clone(),
         project_id: project,

@@ -19,7 +19,7 @@ use clerse_protocol::{
     RpcError, ToolKind,
 };
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
@@ -72,6 +72,10 @@ pub(crate) enum No {
 impl Verdict {
     pub(crate) fn ask(&self) -> AskId {
         self.ask
+    }
+
+    pub(crate) fn is_yes(&self) -> bool {
+        matches!(self.say, Say::Allow { .. })
     }
 
     pub(crate) fn into_say(self) -> Say {
@@ -145,12 +149,17 @@ pub fn inbox(app: &App, since: i64) -> Result<Inbox, RpcError> {
         .store
         .resolved_permissions(since, 200)
         .map_err(internal)?;
+    // Newest first: of two answers to one request the later one holds ([`yes_not_said`]).
+    let mut seen = HashSet::new();
     let decided = rows
         .into_iter()
         .filter_map(|(q, r)| {
             let Ok(Event::ControlRequest(request)) = serde_json::from_str(&q) else {
                 return None;
             };
+            if !seen.insert(request.request_id.clone()) {
+                return None;
+            }
             let Ok(Event::PermissionResolved {
                 reason,
                 outcome: Some(outcome),
@@ -509,16 +518,8 @@ fn resolve(
     } else {
         (None, Some(verdict))
     };
-    // Err: the turn is over; its end-of-turn sweep already marked the tool cancelled, and there is
-    // nobody left to tell.
-    let _ = p.turn.send(Decided { update, verdict });
-    let out = match withheld {
-        None => Resolved::Sent,
-        Some(verdict) => Resolved::Withheld {
-            turn: p.turn,
-            verdict,
-        },
-    };
+    // Before the turn hears it: if the CLI cannot be told, that is said after this
+    // ([`yes_not_said`]), and the last one holds.
     app.emit(
         p.req.project_id,
         Event::PermissionResolved {
@@ -531,7 +532,16 @@ fn resolve(
             message,
         },
     );
-    out
+    // Err: the turn is over; its end-of-turn sweep already marked the tool cancelled, and there is
+    // nobody left to tell.
+    let _ = p.turn.send(Decided { update, verdict });
+    match withheld {
+        None => Resolved::Sent,
+        Some(verdict) => Resolved::Withheld {
+            turn: p.turn,
+            verdict,
+        },
+    }
 }
 
 /// Store "allow always" for what `req` asked and tell every client, unless a rule already
@@ -635,6 +645,41 @@ pub(crate) fn withdraw(app: &App, node_id: NodeId, ask: AskId) {
         verdict: None,
     });
     tell_cancelled(app, p.req, "no longer asked");
+}
+
+/// The CLI never heard the yes to `ask`, which was told as allowed: says to the clients, and to the
+/// list of what was decided, what came of it instead (`told_no`, or nothing). Returns the same for
+/// the call `tool_use_id`, the one that the ask was about.
+pub(crate) fn yes_not_said(
+    app: &App,
+    (project_id, node_id): (ProjectId, NodeId),
+    ask: AskId,
+    tool_use_id: Option<String>,
+    told_no: bool,
+    why: String,
+) -> Option<PermUpdate> {
+    let (now, outcome) = match told_no {
+        true => (now_ms(), PermissionOutcome::Denied),
+        false => (now_ms(), PermissionOutcome::Cancelled),
+    };
+    app.emit(
+        project_id,
+        Event::PermissionResolved {
+            request_id: public_id(node_id, ask),
+            allowed: false,
+            reason: why,
+            tool_use_id: tool_use_id.clone(),
+            outcome: Some(outcome),
+            resolved_at: Some(now),
+            message: None,
+        },
+    );
+    tool_use_id.map(|tool_use_id| PermUpdate {
+        tool_use_id,
+        outcome,
+        resolved_at: now,
+        message: None,
+    })
 }
 
 fn tell_cancelled(app: &App, req: PermissionRequest, reason: &str) {

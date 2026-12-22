@@ -517,6 +517,69 @@ async fn an_ask_that_hides_something_cannot_be_allowed() {
     assert_eq!(chat.decisions(), ["decline"]);
 }
 
+/// Codex changes an edit while its card is open: that card goes, a new one shows the change, and
+/// only the answer to that one counts. No recording has this; the asks are made to the schema.
+#[tokio::test]
+async fn an_edit_that_changes_gets_a_new_card() {
+    let mut all = script(&[START, EDITS_A_FILE]);
+    let edits = |e: &Value| e["msg"]["params"]["item"]["type"] == "fileChange";
+    let at = all.iter().position(edits).unwrap();
+    let of = &all[at]["msg"]["params"];
+    let (thread, turn, item) = (&of["threadId"], &of["turnId"], &of["item"]["id"]);
+    let mut changes = of["item"]["changes"].clone();
+    changes[0]["diff"] = json!("@@ -1 +1 @@\n-alpha\n+OTHER\n");
+    let about = json!({ "threadId": thread, "turnId": turn, "itemId": item, "startedAtMs": 1 });
+    let mut changed = about.clone();
+    changed["changes"] = changes;
+    let says = |method: &str, params: Value| json!({ "dir": "recv", "msg": { "method": method, "params": params } });
+    let mut ask = says("item/fileChange/requestApproval", about);
+    ask["msg"]["id"] = json!(900);
+    let changed = says("item/fileChange/patchUpdated", changed);
+    let yes = json!({ "id": 900, "result": { "decision": "accept" } });
+    let yes = json!({ "dir": "send", "msg": yes });
+    all.splice(at + 1..at + 1, [ask, changed, yes]);
+    let mut chat = chat(&all).await;
+    let reply = chat.start().await;
+    let old = chat.c.control_request().await;
+    let new = chat.c.control_request().await;
+    let line = |r: &clerse_protocol::PermissionRequest| r.files[0].hunks[0].lines[1].clone();
+    assert_eq!((&line(&old)[..], &line(&new)[..]), ("-beta", "+OTHER"));
+    let late = json!({ "request_id": old.request_id, "decision": "allow" });
+    let refused = chat.c.try_call("permission.respond", late).await;
+    assert_eq!(refused.unwrap_err().0, "not_found");
+    assert!(chat.decisions().is_empty(), "Codex still waits");
+    chat.answer(new.request_id.clone(), "allow").await;
+    chat.c.finished(reply).await;
+    assert_eq!(chat.decisions(), ["accept"]);
+    let tool = &chat.node(reply).await.content.tools[0];
+    let outcome = tool.permission.as_ref().unwrap().outcome;
+    assert_eq!(outcome, PermissionOutcome::Allowed);
+    let inbox = chat.c.call("inbox.list", json!({})).await;
+    let decided = inbox["decided"].as_array().unwrap();
+    assert_eq!(decided.len(), 1, "{inbox}");
+    assert_eq!(decided[0]["request"]["request_id"], new.request_id);
+}
+
+/// A client says yes to something else than was asked. Codex is told no, and so is everybody.
+#[tokio::test]
+async fn a_yes_that_codex_was_not_told_is_stored_as_a_no() {
+    let mut chat = chat(&script(&[START, ASKS_AND_IS_DENIED])).await;
+    let reply = chat.start().await;
+    let asked = chat.c.control_request().await;
+    let other = json!({ "request_id": asked.request_id, "decision": "allow",
+        "updated_input": { "command": "pwd" } });
+    chat.c.call("permission.respond", other).await;
+    chat.c.finished(reply).await;
+    assert_eq!(chat.decisions(), ["decline"]);
+    let tool = &chat.node(reply).await.content.tools[0];
+    let outcome = tool.permission.as_ref().unwrap().outcome;
+    assert_eq!(outcome, PermissionOutcome::Denied);
+    let inbox = chat.c.call("inbox.list", json!({})).await;
+    let decided = inbox["decided"].as_array().unwrap();
+    assert_eq!(decided.len(), 1, "{inbox}");
+    assert_eq!(decided[0]["outcome"], "denied");
+}
+
 /// The recorded side question: a fork of the first turn that is not saved and can only read.
 fn aside() -> Vec<Value> {
     recorded("fork", 3..=33)
