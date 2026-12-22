@@ -49,29 +49,37 @@ impl Model {
         name: String,
         tab: Option<bool>,
     ) -> Vec<Call> {
+        use clerse_protocol::Author::{Agent, Owner};
         if !self.connected {
             self.status = "not connected".into();
             return vec![];
         }
-        let title = |t: String, tab_named| {
-            vec![Call::ChatUpdate {
-                node_id: head,
-                title: Some(t),
-                tab_named,
-                description: None,
-                by: clerse_protocol::Author::Owner,
-                collection: None,
-                state: None,
-            }]
+        let title = |t: String, tab_named, by| Call::ChatUpdate {
+            node_id: head,
+            title: Some(t),
+            tab_named,
+            description: None,
+            by,
+            collection: None,
+            state: None,
         };
         // One never named goes back to that: an empty title clears it.
         let was = (self.index_of(head)).map(|i| &self.nodes[i].content);
         let old = was.and_then(|c| c.title.clone()).unwrap_or_default();
         let old_tab = tab.map(|_| was.is_some_and(|c| c.tab_named));
-        let redo = title(name, tab);
+        // An automatic one is given back as such, or the daemon would never better it: cleared
+        // first, since an agent's never replaces the owner's.
+        let undo = if was.is_some_and(|c| c.title_by == Some(Agent)) && !old.is_empty() {
+            vec![
+                title(String::new(), old_tab, Owner),
+                title(old, None, Agent),
+            ]
+        } else {
+            vec![title(old, old_tab, Owner)]
+        };
+        let redo = vec![title(name, tab, Owner)];
         if let Some(s) = self.surface() {
-            self.undo
-                .push(s, Entry::new(label, title(old, old_tab), redo.clone()));
+            self.undo.push(s, Entry::new(label, undo, redo.clone()));
         }
         redo
     }

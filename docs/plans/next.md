@@ -9,6 +9,11 @@ Redo every image in `docs/media/`, and the parts of `README.md` around them, com
 screenshot still shows the removed Section and Tidy buttons, the Parked and Context columns and Read mode. Then the
 version number, tag, push.
 
+In the commit that is tagged, freeze the schema: in `crates/clerse-daemon/src/data/store/shape.rs` set `RELEASED` from
+`[None]` to `[Some(0)]`, run `cargo test -p clerse-daemon a_released_migration`, and put in the number it names. From then
+on `0001_v0.2.0.sql` is never edited, a change of the schema is a new migration; each later release does the same for its
+new ones.
+
 Cuts: C1 (left hover radial) and C6 (btw history with turn-into-branch and pin) stay, owner 2026-12-05 and 2026-12-07.
 C7 (a btw's tick on the chat's task list) stays too, owner 2026-12-05; what the Plan card does with a btw's other task
 changes is open in `docs/status/UNSETTLED.md`. A cut goes out of code, protocol and
