@@ -139,6 +139,50 @@ fn a_dragged_chat_is_moved_and_no_window_is_drawn_again(cx: &mut TestAppContext)
     assert_eq!(after.2, views, "its windows are not");
 }
 
+/// What is held follows the pointer over the bars too: a chat by its title, and the canvas.
+#[gpui::test]
+fn a_drag_goes_on_over_every_bar(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    let m = Modifiers::default();
+    let over = ["crumb-thread", "bar-ZoomIn", "rail-Keys", "minimap-open"].map(|bar| {
+        let at = cx.debug_bounds(bar);
+        (bar, at.unwrap_or_else(|| panic!("{bar} is drawn")).center())
+    });
+    // 40 %: a screen px is 2.5 canvas px.
+    let near = |a: f32, b: f32| (a - b).abs() < 0.1;
+
+    let title = bounds(cx, "section-title").center();
+    cx.simulate_mouse_move(title, None, m);
+    cx.simulate_mouse_down(title, MouseButton::Left, m);
+    let from = title + point(px(40.), px(30.));
+    cx.simulate_mouse_move(from, MouseButton::Left, m);
+    let start = rect_of(&wb, cx, 1);
+    for (bar, at) in over {
+        cx.simulate_mouse_move(at, MouseButton::Left, m);
+        let (now, by) = (rect_of(&wb, cx, 1), at - from);
+        assert!(
+            near(now.x - start.x, f32::from(by.x) * 2.5)
+                && near(now.y - start.y, f32::from(by.y) * 2.5),
+            "over {bar}: {start:?} {now:?}, moved by {by:?}"
+        );
+    }
+    cx.simulate_mouse_move(from, MouseButton::Left, m);
+    cx.simulate_mouse_up(from, MouseButton::Left, m);
+
+    let empty = point(px(1200.), px(700.));
+    cx.simulate_mouse_move(empty, None, m);
+    cx.simulate_mouse_down(empty, MouseButton::Middle, m);
+    let start = wb.read_with(cx, |t, _| t.camera.pan);
+    for (bar, at) in over {
+        cx.simulate_mouse_move(at, MouseButton::Middle, m);
+        let (now, by) = (wb.read_with(cx, |t, _| t.camera.pan), at - empty);
+        assert!(
+            near(now.x - start.x, by.x.into()) && near(now.y - start.y, by.y.into()),
+            "over {bar}: {start:?} {now:?}, moved by {by:?}"
+        );
+    }
+}
+
 /// C30: the title drags the whole section, saved once, one undo step; `u` puts it back.
 #[gpui::test]
 fn a_title_drag_moves_the_section_in_one_save_and_undo_step(cx: &mut TestAppContext) {

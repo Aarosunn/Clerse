@@ -365,19 +365,28 @@ async fn a_cli_that_ignores_the_interrupt_is_killed() {
     assert!(is_dead(fake_pids(&env)[0]), "before the turn is over");
 }
 
-/// What an interrupt does to an open permission request was never recorded, and a stop must not
-/// let the CLI act on one.
+/// The CLI takes an open permission request back when it is interrupted (`interrupt_ask`): it gets no
+/// answer, also not from a user who is late, and goes on in the same process.
 #[tokio::test]
-async fn a_stop_with_an_open_request_writes_nothing_to_the_cli() {
+async fn a_stop_with_an_open_request_gives_no_answer_and_keeps_the_process() {
     let env = Env::new("deny").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let started = c.start(root, "write").await.unwrap();
     let id = started["assistant_node"]["id"].as_i64().unwrap();
+    let ask = c.control_request().await;
+    let node = stopped(&mut c, pid, id).await;
+    let outcome = node.content.tools[0].permission.as_ref().unwrap().outcome;
+    assert_eq!(outcome, PermissionOutcome::Cancelled);
+    let yes = json!({"request_id": ask.request_id, "decision": "allow"});
+    assert!(c.try_call("permission.respond", yes).await.is_err());
+    let log = env.log();
+    assert_eq!(log.matches(r#""subtype":"interrupt""#).count(), 1, "{log}");
+    assert!(!log.contains(r#""behavior""#), "{log}");
+
+    c.start(id, "go on").await.unwrap();
     c.control_request().await;
-    stopped(&mut c, pid, id).await;
-    assert!(is_dead(fake_pids(&env)[0]));
-    assert_eq!(env.log().matches("stdin ").count(), 1, "only the message");
+    assert_eq!(spawns(&env), 1, "{}", env.log());
 }
 
 /// `claude` runs its commands in sessions of their own: no signal to its group reaches them.

@@ -312,6 +312,23 @@ impl ThreadWindow {
                     .collect();
                 ui::question_card(question, "", false, rows).into_any_element()
             }
+            Item::Folder(f) => {
+                use clerse_protocol::FolderChoice::{No, Yes};
+                let answers = [
+                    ("Yes, use them", "yes", Some(Yes)),
+                    ("No, leave them out", "no", Some(No)),
+                    ("Not now", "later", None),
+                ];
+                let buttons = answers.map(|(label, name, choice)| {
+                    ui::perm_button(label, choice == Some(Yes))
+                        .id(("folder", name.len()))
+                        .debug_selector(move || format!("folder-{name}-{id}"))
+                        .on_click(self.emit_click(WinEvent::Folder(id, choice)))
+                        .into_any_element()
+                });
+                let parts = f.parts.iter().map(|p| (p.label.clone(), p.text.clone()));
+                ui::folder_card(parts, f.question.clone(), buttons).into_any_element()
+            }
             Item::Permission(p) if p.is_question() => {
                 // Claude asks (UX page `.tq`): the answers stacked, a click is the answer's key.
                 let rows = p

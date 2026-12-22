@@ -148,6 +148,24 @@ fn the_chip_opens_the_list_and_a_row_a_tab(cx: &mut TestAppContext) {
         "what is typed goes to the chat"
     );
     assert!(cx.debug_bounds("side-panel").is_some(), "the list stays");
+    // Every one with a tab is filled there (page `.ag-r.on`), the shown one or not.
+    let filled = |cx: &mut VisualTestContext, row: &'static str| {
+        let b = cx.debug_bounds(row).expect(row);
+        let k = cx.update(|w, _| w.scale_factor());
+        let n = |v: Pixels| (f32::from(v) * k * 100.).round() / 100.;
+        let (x, y, w, h) = (n(b.left()), n(b.top()), n(b.size.width), n(b.size.height));
+        let at = format!("{x} {y} {w}x{h} seen");
+        let fill = format!(
+            "{:?}",
+            gpui::Background::from(clerse_theme::tokens::color(
+                clerse_theme::tokens::SIDE_ROW_ON
+            ))
+        );
+        cx.scene()
+            .iter()
+            .any(|l| l.starts_with(&at) && l.contains(&fill))
+    };
+    assert!(filled(cx, "side-row-0") && filled(cx, "side-row-1"));
     click_on(cx, "agent-tab-10");
     settle(&wb, cx);
     assert_eq!(tabs(&wb, cx, CHAT), Some((vec![10, 11], 10)));

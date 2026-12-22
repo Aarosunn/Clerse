@@ -1189,6 +1189,35 @@ fn the_permissions_page_without_rules_says_nothing_yet(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("settings-rule-3").is_none());
 }
 
+/// The last rule removed: its row folds shut, then the card says how one is added.
+#[gpui::test]
+fn the_card_of_the_last_removed_rule_says_nothing_yet(cx: &mut TestAppContext) {
+    let mut scene = menu_fixtures::load("hub-settings-permissions").unwrap();
+    let Some(crate::hub::model::Overlay::Settings(sheet)) = &mut scene.overlay else {
+        panic!("the settings are open");
+    };
+    let crate::hub::model::Page::Permissions(p) = &mut sheet.page else {
+        panic!("on Permissions");
+    };
+    p.rules.truncate(1);
+    p.rules[0].leaving = true;
+    let row: &'static str = format!("settings-rule-{}", p.rules[0].id).leak();
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    if !clerse_theme::motion::disabled() {
+        assert!(cx.debug_bounds("settings-rules-empty").is_none());
+        assert!(cx.debug_bounds(row).expect("folding").size.height > px(0.));
+    }
+    for _ in 0..30 {
+        cx.next_frame();
+    }
+    let says = cx.debug_bounds("settings-rules-empty").expect("the words");
+    let card = cx.debug_bounds("settings-rules").expect("the card");
+    assert_eq!(cx.debug_bounds(row).unwrap().size.height, px(0.));
+    assert_eq!(card.size.height, says.size.height + px(2.));
+}
+
 /// P10 (menu.css 241-246): the other agents' pill is on the cursor row alone, right of the name:
 /// one 13 px mark padded 8 and 3.
 #[gpui::test]

@@ -1,11 +1,13 @@
 //! A conversation with `claude`: one process, whose lines are read as [`DriverEvent`]s.
 
 use super::command::{
-    TASK_LIST_ENV, aside_command, command, describe_command, give_agent_tools, spawn_error,
+    TASK_LIST_ENV, aside_command, command, describe_command, give_agent_tools,
+    leave_out_own_settings, spawn_error,
 };
 use super::lines;
 use super::process::{Live, Printed};
 use super::talk::Talk;
+use super::translate::NO_LONGER_ASKED;
 use crate::control::permissions::Verdict;
 use crate::drivers::event::{AskId, BackgroundLine, DriverEvent};
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop};
@@ -64,6 +66,9 @@ impl ClaudeSession {
         };
         if setup.purpose != Purpose::Describe {
             cmd.env(TASK_LIST_ENV, &setup.chat_key);
+        }
+        if !setup.own_settings {
+            leave_out_own_settings(&mut cmd, cwd);
         }
         if let Some(given) = &agent_tools {
             give_agent_tools(&mut cmd, given);
@@ -233,9 +238,9 @@ impl Session for ClaudeSession {
 
     fn answer(&mut self, verdict: Verdict) {
         let (id, yes) = (verdict.ask(), verdict.is_yes());
-        let Some(ask) = self.talk.close_ask(id) else {
+        let Some(ask) = self.talk.close_ask(id, yes) else {
             if yes {
-                let event = yes_not_said(id, "Claude no longer asked this");
+                let event = yes_not_said(id, NO_LONGER_ASKED);
                 self.talk.events.push_back(event);
             }
             return;
@@ -248,7 +253,7 @@ impl Session for ClaudeSession {
     }
 
     fn refuse(&mut self, ask: AskId, why: &str) {
-        if let Some(ask) = self.talk.close_ask(ask) {
+        if let Some(ask) = self.talk.close_ask(ask, false) {
             self.live.write(lines::deny_line(&ask.request_id, why));
         }
     }
@@ -312,6 +317,7 @@ mod tests {
             purpose: Purpose::Aside,
             chat_key: String::new(),
             agent_tools: false,
+            own_settings: true,
         };
         let mut session = ClaudeSession::open(&setup, &Origin::New, None).unwrap();
         let prompt = Prompt {

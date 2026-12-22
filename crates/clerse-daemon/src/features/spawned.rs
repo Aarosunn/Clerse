@@ -492,6 +492,7 @@ mod tests {
             },
             chat_key: String::new(),
             agent_tools: true,
+            own_settings: true,
         }
     }
 

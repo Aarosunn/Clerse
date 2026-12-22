@@ -142,8 +142,8 @@ impl Talk {
     }
 
     /// See [`Translator::close_ask`].
-    pub(super) fn close_ask(&mut self, ask: AskId) -> Option<OpenAsk> {
-        self.translator.close_ask(ask)
+    pub(super) fn close_ask(&mut self, ask: AskId, yes: bool) -> Option<OpenAsk> {
+        self.translator.close_ask(ask, yes)
     }
 }
 
@@ -460,9 +460,131 @@ mod tests {
         let in_turn = asks(&mut c);
         c.says(result(None));
         for ask in [idle, in_own_turn, in_turn] {
-            let open = c.talk.close_ask(ask).expect("still open");
+            let open = c.talk.close_ask(ask, false).expect("still open");
             assert_eq!(open.request_id, "q");
         }
+    }
+
+    /// The lines of the recording `name`.
+    fn recorded(name: &str) -> Vec<Value> {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../dev/fixtures/claude");
+        let text = std::fs::read_to_string(format!("{dir}/{name}.ndjson")).unwrap();
+        (text.lines())
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    /// A new process with its first message.
+    fn asked_once() -> Chat {
+        let now = Instant::now();
+        let mut chat = Chat {
+            talk: Talk::new(false, now),
+            now,
+        };
+        chat.send("one");
+        assert_eq!(chat.wrote(), ["user"]);
+        chat
+    }
+
+    /// Stopped while a call of the reply waits for an answer, or one of an agent in the background
+    /// (which ends with it): the CLI takes the request back, and a yes is not said, also one that
+    /// crosses with that. The process takes the next message.
+    #[test]
+    fn a_stop_takes_back_what_is_asked() {
+        for (name, by_agent) in [("interrupt_ask", false), ("interrupt_agent_ask", true)] {
+            for crossing in [false, true] {
+                let mut c = asked_once();
+                let mut lines = recorded(name).into_iter();
+                let ask = loop {
+                    c.says(lines.next().expect("it asks"));
+                    let asks = |e| match e {
+                        DriverEvent::Ask(ask) => Some(ask.id),
+                        _ => None,
+                    };
+                    if let Some(ask) = c.told().into_iter().find_map(asks) {
+                        break ask;
+                    }
+                };
+                if by_agent {
+                    c.send("two");
+                    c.says(lines.next().unwrap()); // its init
+                    c.told();
+                    assert_eq!(c.wrote(), ["user"]);
+                }
+                assert!(matches!(c.talk.interrupt(), Stop::Asked(_)));
+                assert_eq!(c.wrote(), ["interrupt"]);
+                if crossing {
+                    assert!(c.talk.close_ask(ask, true).is_some());
+                }
+                for line in lines.by_ref() {
+                    let over = line["type"] == "result";
+                    c.says(line);
+                    if over {
+                        break;
+                    }
+                }
+                assert!(c.talk.close_ask(ask, true).is_none());
+                let told = c.told();
+                let of_ask = told.iter().filter(|e| match e {
+                    DriverEvent::AskGone(of) => *of == ask && !crossing,
+                    DriverEvent::YesNotSaid { ask: of, .. } => *of == ask && crossing,
+                    _ => false,
+                });
+                assert_eq!(of_ask.count(), 1, "{name}: {told:?}");
+                let Some(DriverEvent::TurnEnd(end)) = told.last() else {
+                    panic!("{name}: {told:?}");
+                };
+                assert_eq!(end.end, End::Interrupted);
+                let ends = |e: &&DriverEvent| {
+                    matches!(e, DriverEvent::Background(BackgroundLine::Ended { .. }))
+                };
+                assert_eq!(told.iter().filter(ends).count(), usize::from(by_agent));
+                c.send("go on");
+                assert_eq!(
+                    c.wrote(),
+                    ["user"],
+                    "{name}: no turn of the CLI's own is due"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_recorded_turn_of_the_clis_own_is_interrupted_and_the_next_message_answered() {
+        let mut c = asked_once();
+        for line in recorded("own_turn_interrupted") {
+            let own = line["origin"].is_object();
+            c.says(line);
+            if own {
+                assert_eq!(c.wrote(), ["interrupt"], "once, as it was recorded");
+                assert_eq!(own_turns(&c.told()), 1);
+                c.send("what did it say?");
+                assert_eq!(c.wrote(), ["user"], "at once");
+            }
+        }
+        let told = c.told();
+        assert_eq!(texts(&told).concat(), "The agent answered **42**.");
+        assert_eq!(own_turns(&told), 0);
+    }
+
+    /// The message was written just before the CLI said that the shell has ended.
+    #[test]
+    fn a_recorded_message_that_crosses_with_the_clis_own_turn_gets_its_own_answer() {
+        let mut c = asked_once();
+        for line in recorded("own_turn_first") {
+            if line["subtype"] == "task_updated" {
+                c.told();
+                c.send("Say hi.");
+                assert_eq!(c.wrote(), ["user"]);
+            }
+            c.says(line);
+        }
+        let told = c.told();
+        assert_eq!(texts(&told).concat(), "Hi.");
+        assert_eq!(own_turns(&told), 1);
+        let ends = |e: &&DriverEvent| matches!(e, DriverEvent::TurnEnd(_));
+        assert_eq!(told.iter().filter(ends).count(), 1);
+        assert!(c.wrote().is_empty(), "nothing to interrupt");
     }
 
     #[test]

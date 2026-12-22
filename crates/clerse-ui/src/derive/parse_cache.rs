@@ -2,8 +2,10 @@
 
 use super::*;
 
-/// Maximum number of parsed Markdown pieces kept in [`PARSED`].
-const PARSED_MAX_ENTRIES: usize = 512;
+/// Maximum number of parsed Markdown pieces kept in [`PARSED`]. More than the chats on screen have:
+/// each derive asks for every piece in turn, so with one too many the oldest entry is always the
+/// next one asked for, and all are parsed again each time (it was 512: a chat of 260 turns).
+const PARSED_MAX_ENTRIES: usize = 16 * 1024;
 /// Maximum total source bytes cached in [`PARSED`] (evicts LRU entries past this budget).
 const PARSED_MAX_BYTES: usize = 8 * 1024 * 1024;
 
@@ -188,5 +190,18 @@ mod tests {
         assert!(by_bytes.total_bytes <= 120);
         assert_eq!(by_bytes.entries.len(), 2);
         assert!(by_bytes.entries.contains_key(&(4, 0)));
+    }
+
+    #[test]
+    fn a_long_chat_is_not_parsed_again_on_each_derive() {
+        let derive = || -> Vec<Blocks> {
+            let all = (1..=2000).map(|id| parsed(id, 0, "a *reply*", false));
+            let all = all.collect();
+            sweep_parsed();
+            all
+        };
+        let (first, second) = (derive(), derive());
+        let kept = |(a, b): (&Blocks, &Blocks)| std::sync::Arc::ptr_eq(&a.0, &b.0);
+        assert!(first.iter().zip(&second).all(kept));
     }
 }

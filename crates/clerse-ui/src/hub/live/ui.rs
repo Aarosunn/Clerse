@@ -119,6 +119,8 @@ pub enum Click {
     RemoveRule(i64),
     /// Stop on a command that runs in the background.
     StopShell(clerse_protocol::ShellId),
+    /// The answer about a folder's own Claude settings: turn it round.
+    Folder(ProjectId),
     /// Row `i` of the Permissions page (the card's rows, then the rules): the keys go there.
     PageRow(usize),
     /// Click outside the sheet (or outside Waiting's keys sheet: that one closes).
@@ -301,6 +303,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             st.row = FIRST_RULE + i;
             remove_rule(st, live, i)
         }
+        Click::Folder(id) => on_permissions(st).then(|| turn_folder(live, id)).flatten(),
         Click::PageRow(i) => {
             // menu.js: a click on the page hands it the keys, on that row, and closes an open
             // choice.

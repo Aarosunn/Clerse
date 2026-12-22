@@ -2,9 +2,9 @@
 
 use crate::accounts::{Account, AccountUsage};
 use crate::records::{
-    Agent, AllowRule, Aside, AsideId, Collection, EndReason, FilePatch, Node, NodeId,
-    PermissionMode, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Shell,
-    SlashCommand, ToolKind, View, ViewId,
+    Agent, AllowRule, Aside, AsideId, Collection, EndReason, FilePatch, FolderAnswered, Node,
+    NodeId, PermissionMode, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId,
+    Shell, SlashCommand, ToolKind, View, ViewId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -134,6 +134,9 @@ pub enum Event {
     AllowRulesUpdated {
         rules: Vec<AllowRule>,
     },
+    /// The user said whether Claude uses a folder's own settings, or changed the answer
+    /// (`folder.answer`). Sent to every connection, like `allow_rules_updated`.
+    FolderAnswered(FolderAnswered),
     /// An account was added or changed: every account, by id, as `account.list` answers. Sent to
     /// every connection, like `allow_rules_updated`.
     AccountsUpdated {

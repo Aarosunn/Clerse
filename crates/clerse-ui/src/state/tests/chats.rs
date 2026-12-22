@@ -1250,3 +1250,27 @@ fn a_canvas_step_whose_target_is_gone_says_so() {
     m.undo();
     assert_eq!(m.status, "nothing to undo");
 }
+
+/// The way up is looked for from each message backwards first; the order the nodes are in must not
+/// matter (a retried first message can stand before the one it asks again).
+#[test]
+fn a_messages_chat_is_found_in_any_order() {
+    let mut retry = node(9, None, Role::User);
+    retry.content.resend_of = Some(1);
+    let mut nodes = vec![
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        node(3, Some(2), Role::User),
+        retry,
+        node(10, Some(9), Role::Assistant),
+        node(20, Some(19), Role::User), // its parent is not loaded
+    ];
+    for _ in 0..2 {
+        for id in [1, 2, 3, 9, 10] {
+            assert_eq!(chat_root(&nodes, id), Some(1), "message {id}");
+        }
+        assert_eq!(chat_root(&nodes, 20), None);
+        assert_eq!(chat_root(&nodes, 99), None);
+        nodes.reverse();
+    }
+}

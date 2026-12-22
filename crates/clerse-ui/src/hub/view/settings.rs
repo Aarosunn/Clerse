@@ -239,6 +239,71 @@ fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
                 .line_height(relative(1.5))
                 .child("Covers the whole tool in that canvas."),
         )
+        .children((!p.folders.is_empty()).then(|| folders(&p.folders, tx)))
+}
+
+/// The folders' own Claude settings, in the look of the rows above: used or left out, a click on
+/// the answer turns it round.
+fn folders(rows: &[FolderRow], tx: &Tx) -> Div {
+    let row = |(i, r): (usize, &FolderRow)| {
+        let (tx, id) = (tx.clone(), r.project_id);
+        let answer = div()
+            .id(("settings-folder-answer", id as usize))
+            .debug_selector(move || format!("settings-folder-answer-{id}"))
+            .px(u(10.))
+            .py(u(4.))
+            .rounded(u(6.))
+            .cursor_pointer()
+            .hover(|s| s.bg(color_a(CHOICE_HOVER_A)))
+            .on_click(move |_, w, cx| tx.send(Click::Folder(id), w, cx))
+            .child(text(TYPE_MONO_CODE, TEXT).child(if r.used { "used" } else { "left out" }));
+        let el = div()
+            .w_full()
+            .h(u(RULE_ROW_H))
+            .flex_none()
+            .pl(u(18.))
+            .pr(u(8.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .debug_selector(move || format!("settings-folder-{id}"))
+            .child(
+                mono(TYPE_RULE_TOOL, TEXT)
+                    .font_weight(WEIGHT_MEDIUM)
+                    .child(sh(&r.project)),
+            )
+            .child(answer);
+        page_row(el, false, i + 1 == rows.len())
+    };
+    div()
+        .flex()
+        .flex_col()
+        .debug_selector(|| "settings-folders".into())
+        .child(
+            div()
+                .mt(u(20.))
+                .mb(u(10.))
+                .flex()
+                .items_baseline()
+                .gap(u(8.))
+                .child(text(TYPE_LABEL, TEXT_SECONDARY).child("Folders' own Claude settings"))
+                .child(mono(TYPE_META, TEXT_FAINT).child(sh(&rows.len().to_string()))),
+        )
+        .child(
+            settings_card()
+                .border_color(color(SHEET_CARD_BORDER))
+                .children(rows.iter().enumerate().map(row)),
+        )
+        .child(
+            text(TYPE_META, TEXT_FAINT)
+                .mt(u(12.))
+                .line_height(relative(1.5))
+                .whitespace_normal()
+                .child(
+                    "Hooks, MCP servers and allow rules a folder brings along. Counts from the \
+                     next message on.",
+                ),
+        )
 }
 
 /// "When the timeout passes": the choice's button and, open, its menu. A click on the button
@@ -296,30 +361,17 @@ impl RenderOnce for RulesCard {
             .max_h(u(RULES_MAX_H))
             .overflow_y_scroll();
         if self.rows.is_empty() {
-            // `.empty`: "Nothing yet. [a] in Waiting adds one."
-            return card
-                .child(
-                    div()
-                        .px(u(18.))
-                        .py(u(20.))
-                        .flex()
-                        .items_center()
-                        .gap(u(5.))
-                        .debug_selector(|| "settings-rules-empty".into())
-                        .child(
-                            text(TYPE_LABEL, TEXT_HINT)
-                                .line_height(relative(1.5))
-                                .child("Nothing yet."),
-                        )
-                        .child(kbd("a"))
-                        .child(
-                            text(TYPE_LABEL, TEXT_HINT)
-                                .line_height(relative(1.5))
-                                .child("in Waiting adds one."),
-                        ),
-                )
-                .into_any_element();
+            return card.child(no_rules()).into_any_element();
         }
+        // The last rule just went: once it has folded shut the card says so (menu.js 676: `draw`
+        // after 320 ms). The row stays in the list until the next key.
+        let emptied = (self.rows.iter().all(|r| r.leaving)).then(|| {
+            let fold = motion::RULE_FOLD.total_ms();
+            let id = ("settings-rules-emptied", self.rows[0].id as usize);
+            motion::timeline(div().overflow_hidden(), id, fold, move |d, ms| {
+                d.when(ms >= fold as f32, |d| d.child(no_rules()))
+            })
+        });
         let n = self.rows.len();
         let mut live = 0;
         let rows: Vec<AnyElement> = self
@@ -338,10 +390,29 @@ impl RenderOnce for RulesCard {
             "settings-rules-thumb",
             handle,
             div().flex().flex_col(),
-            card.children(rows),
+            card.children(rows).children(emptied),
         )
         .into_any_element()
     }
+}
+
+/// What the card says without rules (`.empty`): "Nothing yet. [a] in Waiting adds one."
+fn no_rules() -> Div {
+    let words = |s| {
+        text(TYPE_LABEL, TEXT_HINT)
+            .line_height(relative(1.5))
+            .child(s)
+    };
+    div()
+        .px(u(18.))
+        .py(u(20.))
+        .flex()
+        .items_center()
+        .gap(u(5.))
+        .debug_selector(|| "settings-rules-empty".into())
+        .child(words("Nothing yet."))
+        .child(kbd("a"))
+        .child(words("in Waiting adds one."))
 }
 
 /// One always-allowed tool (`.pm .rule`): its icon, the tool in mono and "in {canvas}" at the

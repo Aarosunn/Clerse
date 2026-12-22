@@ -108,20 +108,19 @@ const REPLACE_SESSION: &str =
 pub(super) const WINDOW_CHILDREN: &str = "SELECT id, deleted_seq, role = 'user', status = 'draft'
     FROM nodes WHERE parent_id = ?1 AND resend_of IS NULL ORDER BY id";
 
-/// The nodes of one window from its head down to one of them.
+/// The way from a window's head down to one of its nodes.
 pub struct WindowPath {
     /// The window: its head's first attempt.
     pub head: NodeId,
-    /// Head first, the node asked about last.
-    pub nodes: Vec<Node>,
+    /// The node is on the window's line: no message on the way was replaced.
+    pub stands: bool,
 }
 
-impl WindowPath {
-    /// The last node is on the window's line: no message on the way was replaced.
-    pub fn stands(&self) -> bool {
-        self.nodes.iter().all(|n| !n.content.replaced)
-    }
-}
+/// What the window rule asks of message `?1`: its parent, whether the user wrote it, its first
+/// attempt when it is another one, and whether it was replaced. Never the content: a turn walks its
+/// chat several times, and reading every message whole each time made a send slower with each turn.
+const WINDOW_STEP: &str =
+    "SELECT parent_id, role = 'user', resend_of, replaced FROM nodes WHERE id = ?1";
 
 impl Store {
     /// True when `id` is explicitly marked as a branch/fork window head via
@@ -137,7 +136,7 @@ impl Store {
     fn window_children(&self, parent_id: NodeId) -> DbResult<Vec<Child>> {
         let rows: Vec<(NodeId, Option<NodeId>, bool, bool)> = {
             let db = self.db();
-            let mut stmt = db.prepare(WINDOW_CHILDREN)?;
+            let mut stmt = db.prepare_cached(WINDOW_CHILDREN)?;
             stmt.query_map([parent_id], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })?
@@ -174,32 +173,30 @@ impl Store {
     /// node: walks up to the nearest [`is_window_boundary`]. A retry or an edit is in the window
     /// of the message it asks again (ADR 0024).
     pub fn window_path(&self, node_id: NodeId) -> DbResult<Option<WindowPath>> {
-        let Some(mut cur) = self.get_node(node_id)? else {
-            return Ok(None);
-        };
-        let mut nodes = Vec::new();
-        let head = loop {
-            let id = cur.content.resend_of.unwrap_or(cur.id);
-            let parent = cur.parent_id;
+        let mut path: Option<WindowPath> = None;
+        let mut next = Some(node_id);
+        while let Some(at) = next {
+            let step: Option<(Option<NodeId>, bool, Option<NodeId>, bool)> = (self.db())
+                .prepare_cached(WINDOW_STEP)?
+                .query_row([at], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .optional()?;
+            // Only `node_id` can be missing (a parent is a foreign key).
+            let Some((parent, user, resend_of, replaced)) = step else {
+                break;
+            };
+            let id = resend_of.unwrap_or(at);
             let marked = self.is_marked_window_head(id)?;
             let forked = match parent {
-                Some(p) if !marked && cur.role == Role::User => {
-                    forked_off(&self.window_children(p)?, id)
-                }
+                Some(p) if !marked && user => forked_off(&self.window_children(p)?, id),
                 _ => false,
             };
-            nodes.push(cur);
-            if is_window_boundary(parent, marked, forked) {
-                break id;
-            }
-            // A missing parent cannot happen (a foreign key); the window would start here.
-            match parent.map(|p| self.get_node(p)).transpose()?.flatten() {
-                Some(p) => cur = p,
-                None => break id,
-            }
-        };
-        nodes.reverse();
-        Ok(Some(WindowPath { head, nodes }))
+            path = Some(WindowPath {
+                head: id,
+                stands: !replaced && path.is_none_or(|p| p.stands),
+            });
+            next = parent.filter(|_| !is_window_boundary(parent, marked, forked));
+        }
+        Ok(path)
     }
 
     /// Head node of the chat or branch window `node_id` belongs to (its first attempt), or `None`
@@ -211,13 +208,18 @@ impl Store {
     /// Walk down window `head`'s own line: the standing attempt at its head's message, then at
     /// each message that continues it ([`Store::window_continuation`]).
     pub fn window_line(&self, head: NodeId) -> DbResult<Vec<Node>> {
+        (self.window_line_ids(head)?.into_iter())
+            .filter_map(|id| self.get_node(id).transpose())
+            .collect()
+    }
+
+    /// [`Store::window_line`] by id, for who needs a few of its nodes: no message is read.
+    pub fn window_line_ids(&self, head: NodeId) -> DbResult<Vec<NodeId>> {
         let mut line = Vec::new();
         let mut next = Some(head);
         while let Some(first) = next {
-            let Some(cur) = self.get_node(self.standing(first)?)? else {
-                break;
-            };
-            next = self.window_continuation(cur.id)?;
+            let cur = self.standing(first)?;
+            next = self.window_continuation(cur)?;
             line.push(cur);
         }
         Ok(line)
@@ -239,8 +241,11 @@ impl Store {
     /// Current `session_epoch` for window `head` ([`line_epoch`]): walks `head`'s
     /// [`Store::window_line`] for its last node, so it costs one line walk.
     pub fn window_epoch(&self, head: NodeId) -> DbResult<u32> {
-        let line = self.window_line(head)?;
-        let epoch_of = |n: Option<&Node>| n.map_or(0, |n| n.content.session_epoch);
+        let line = self.window_line_ids(head)?;
+        let epoch_of = |id: Option<&NodeId>| -> DbResult<u32> {
+            let node = id.map(|id| self.get_node(*id)).transpose()?.flatten();
+            Ok(node.map_or(0, |n| n.content.session_epoch))
+        };
         let cleared: Option<u32> = (self.db())
             .query_row(
                 "SELECT session_epoch FROM window_epochs WHERE window_head = ?1",
@@ -251,8 +256,8 @@ impl Store {
             .map(|e| e as u32);
         Ok(line_epoch(
             cleared,
-            epoch_of(line.first()),
-            epoch_of(line.last()),
+            epoch_of(line.first())?,
+            epoch_of(line.last())?,
         ))
     }
 
@@ -1012,7 +1017,7 @@ mod tests {
                 // On the line exactly when nothing on the way to it was replaced.
                 assert_eq!(
                     line.iter().any(|x| x.id == n.id),
-                    store.window_path(n.id).unwrap().unwrap().stands(),
+                    store.window_path(n.id).unwrap().unwrap().stands,
                     "trial {trial}: node {} and the line of {h}",
                     n.id
                 );
@@ -1048,8 +1053,10 @@ mod tests {
                 let sids: Vec<String> = (all.iter())
                     .filter(|x| store.window_continuation(x.id).unwrap().is_none())
                     .filter_map(|end| {
-                        let path = store.window_path(end.id).unwrap().unwrap().nodes;
+                        let mut path = store.ancestors(end.id).unwrap();
+                        path.push((*end).clone());
                         (path.into_iter())
+                            .filter(|x| store.window_head(x.id).unwrap() == Some(h))
                             .filter(|x| x.content.session_epoch == cur_epoch)
                             .filter_map(|x| x.claude_session_id)
                             .next_back()

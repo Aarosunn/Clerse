@@ -42,10 +42,7 @@ pub const FRAME_A: u32 = 0x2F221E80;
 pub const CANVAS: u32 = 0x161211;
 /// Faint dots on the canvas (24 px grid).
 pub const CANVAS_DOT: u32 = 0x24201F;
-/// Dot stream (the cursor effect on the canvas dots; owner's preview): a freshly lit dot. It
-/// ages to `ACCENT`, the tab's dark brick.
-pub const STREAM_FRESH: u32 = 0xD7754F;
-/// Opacity of a fresh dot on the stroke's centre line; weaker and older dots are fainter.
+/// Opacity of a fresh dot of the stream (the cursor effect on the canvas dots, in `BRICK`) on the stroke's centre line; weaker and older dots are fainter.
 pub const STREAM_ALPHA: f32 = 0.9;
 /// Diameter of a lit dot (design px): a faded one is the size of a grid dot, a fresh one on the
 /// centre line is the largest (the preview's radii 1.3 and 3.5).
@@ -688,6 +685,7 @@ pub const VIEWS_DOT_OPEN: u32 = 0xACA69F;
 pub const VIEWS_DOT_IDLE: u32 = 0x5A5450;
 pub const VIEWS_ROW_TEXT: f32 = 13.5;
 /// A left popup's close button on hover (`.cside-x:hover`).
+pub const TYPE_CLOSE_X: f32 = 15.;
 pub const LEFT_POPUP_X_HOVER: u32 = 0x2E2927;
 /// A left popup's head tag (`.cside-tag`: 700 15px).
 pub const TYPE_LEFT_POPUP_TAG: f32 = 15.;

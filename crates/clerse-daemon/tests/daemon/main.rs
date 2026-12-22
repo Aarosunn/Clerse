@@ -11,6 +11,7 @@ mod btw;
 mod chats;
 mod clear;
 mod codex_chats;
+mod folder;
 mod harness;
 mod permissions;
 mod plan;
