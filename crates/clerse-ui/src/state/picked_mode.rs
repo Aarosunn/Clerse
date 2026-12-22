@@ -3,7 +3,8 @@
 //! text box instead of running in the mode the chat had.
 
 use clerse_protocol::{
-    AttachmentInput, Call, Node, NodeId, NodeStatus, PermissionMode, ProjectId, TurnOptions,
+    AccountId, AttachmentInput, Call, Node, NodeId, NodeStatus, PermissionMode, ProjectId,
+    TurnOptions,
 };
 
 use super::{Model, daemon::turn_from};
@@ -17,14 +18,17 @@ pub(super) struct FirstMessage {
     pub attachments: Vec<AttachmentInput>,
 }
 
+/// A mode, and the account whose CLI it was picked for (`chat.set_mode`).
+type Pick = (PermissionMode, Option<AccountId>);
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct Picked {
     /// Picked in an empty project's window: for the chat its first message makes (`branch.create`
     /// has no field for one).
-    first: Option<(ProjectId, PermissionMode)>,
+    first: Option<(ProjectId, Pick)>,
     /// Picked for a new chat (its root) and not set in the daemon yet: what its pill shows, and
     /// what is set before its next turn.
-    due: std::collections::HashMap<NodeId, PermissionMode>,
+    due: std::collections::HashMap<NodeId, Pick>,
     /// The nodes named by each `chat.set_mode` on its way.
     asked: Vec<NodeId>,
     /// The turns that wait for one of those, at most one of a window, each with the node it was
@@ -36,22 +40,28 @@ impl Model {
     /// The mode the first chat of this (empty) project will get.
     pub fn first_mode(&self) -> PermissionMode {
         let of = (self.picked_mode.first).filter(|(p, _)| Some(*p) == self.project);
-        of.map(|(_, mode)| mode).unwrap_or_default()
+        of.map(|(_, (mode, _))| mode).unwrap_or_default()
     }
 
-    pub fn set_first_mode(&mut self, mode: PermissionMode) {
-        self.picked_mode.first = self.project.map(|p| (p, mode));
+    pub fn set_first_mode(&mut self, mode: PermissionMode, account: Option<AccountId>) {
+        self.picked_mode.first = self.project.map(|p| (p, (mode, account)));
     }
 
     /// The mode of window `head`: the one picked for it that is still to be set, else the stored
     /// one (`auto` until the daemon says otherwise).
     pub fn permission_mode(&self, head: NodeId) -> PermissionMode {
-        let due = self.picked_mode.due.get(&head).copied();
+        let due = self.picked_mode.due.get(&head).map(|&(mode, _)| mode);
         due.or_else(|| self.known_mode(head)).unwrap_or_default()
     }
 
-    /// The user picked `mode` for the window of `node`. Its next turn waits for the answer.
-    pub fn pick_mode(&mut self, node_id: NodeId, mode: PermissionMode) -> Vec<Call> {
+    /// The user picked `mode` for the window of `node`, for the CLI of `account_id` (absent: of its
+    /// last message). Its next turn waits for the answer.
+    pub fn pick_mode(
+        &mut self,
+        node_id: NodeId,
+        mode: PermissionMode,
+        account_id: Option<AccountId>,
+    ) -> Vec<Call> {
         self.picked_mode.asked.push(node_id);
         // A turn that waits for an older pick of this window waits for this one.
         let mut held = std::mem::take(&mut self.picked_mode.held);
@@ -61,16 +71,20 @@ impl Model {
             }
         }
         self.picked_mode.held = held;
-        vec![Call::ChatSetMode { node_id, mode }]
+        vec![Call::ChatSetMode {
+            node_id,
+            mode,
+            account_id,
+        }]
     }
 
     /// Chat `id` is made for the first message of `project`, whatever else appeared there: the
     /// mode picked for that message is this chat's.
     pub(super) fn first_mode_to(&mut self, project: ProjectId, id: NodeId) {
-        if let Some((_, mode)) = self.picked_mode.first.take_if(|(p, _)| *p == project)
-            && mode != PermissionMode::default()
+        if let Some((_, pick)) = self.picked_mode.first.take_if(|(p, _)| *p == project)
+            && pick.0 != PermissionMode::default()
         {
-            self.picked_mode.due.insert(id, mode);
+            self.picked_mode.due.insert(id, pick);
         }
     }
 
@@ -93,7 +107,7 @@ impl Model {
     /// The mode still to be set for the new chat `id`, on its way now.
     pub(super) fn set_due_mode(&mut self, id: NodeId) -> Vec<Call> {
         match self.picked_mode.due.get(&id) {
-            Some(&mode) => self.pick_mode(id, mode),
+            Some(&(mode, account)) => self.pick_mode(id, mode, account),
             None => vec![],
         }
     }
@@ -123,11 +137,11 @@ impl Model {
             return vec![];
         }
         let due = (self.picked_mode.due.iter()).find(|(h, _)| self.one_window(**h, node));
-        let Some((_, &mode)) = due else {
+        let Some((_, &(mode, account))) = due else {
             return vec![call];
         };
         self.picked_mode.held.push((node, call));
-        self.pick_mode(node, mode)
+        self.pick_mode(node, mode, account)
     }
 
     /// A turn of `node`'s window waits for its mode.

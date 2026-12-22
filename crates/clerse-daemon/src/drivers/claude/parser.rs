@@ -233,7 +233,7 @@ pub(crate) fn classify(is_error: bool, api_status: Option<u16>, text: &str) -> E
         (false, _) => EndReason::Completed,
         (true, Some(529)) => EndReason::Overloaded,
         (true, Some(429)) => EndReason::RateLimited,
-        (true, Some(401 | 403)) => EndReason::Auth,
+        (true, Some(401)) => EndReason::Auth,
         (true, Some(_)) => EndReason::ApiError,
         (true, None) if text.starts_with(NOT_LOGGED_IN) => EndReason::Auth,
         (true, None) => EndReason::CliError,
