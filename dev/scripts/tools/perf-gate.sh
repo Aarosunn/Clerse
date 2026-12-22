@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# Fails when drawing costs more work than before. Runs the five scenarios of perf.sh for a fixed
-# number of frames in the debug test build (crates/clerse-ui/src/app/workbench/tests/work.rs) and
-# compares counts (views rendered, element layouts, text shapes, primitives, allocations), not
-# times: a loaded machine gives the same answer as an idle one.
+# Fails when drawing costs more work than before. Runs the five scenarios of perf.sh, and one with
+# motion on, for a fixed number of frames in the debug test build
+# (crates/clerse-ui/src/app/workbench/tests/work.rs) and compares counts (views rendered, element
+# layouts, text shapes, primitives, allocations), not times: a loaded machine gives the same answer
+# as an idle one.
 #
 # Usage:
-#   dev/scripts/tools/perf-gate.sh            compare with the baseline; exit 1 if a count rose >2%
+#   dev/scripts/tools/perf-gate.sh            compare with the baseline
 #   dev/scripts/tools/perf-gate.sh --update   write the counts of this tree as the new baseline
+#
+# Exit 1 if a count rose by more than 2%, or if a scenario drew another number of frames than in
+# the baseline, more or fewer: fewer can mean that it no longer does what it is there to count.
 #
 # Baseline: dev/scripts/lib/perf-gate.json, totals over all frames of a scenario. Update it in the
 # commit that changes the counts, and say in its message why they rose.
@@ -31,13 +35,20 @@ cap_build=${PERF_CAP_BUILD-$(wrapper cap-build)}
 cap_run=${PERF_CAP_RUN-$(wrapper cap-run)}
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-export CLERSE_WORK_COUNTS=$work CLERSE_NO_MOTION=1
+trap 'rm -f "$work"/*; rmdir "$work"' EXIT
+export CLERSE_WORK_COUNTS=$work
 
 cd "$root"
-tests=(cargo nextest run -p clerse-ui --run-ignored only app::workbench::tests::work::)
-$cap_build "${tests[@]}" --no-run -j 6 >"$work/log" 2>&1 || { cat "$work/log"; exit 1; }
-${cap_run:+$cap_run "perf-gate-$$" 120} "${tests[@]}" >"$work/log" 2>&1 || { cat "$work/log"; exit 1; }
+tests=(cargo nextest run -p clerse-ui --run-ignored only)
+in_work='test(/^app::workbench::tests::work::/)'
+moving='test(/::working$/)'
+$cap_build "${tests[@]}" -E "$in_work" --no-run -j 6 >"$work/log" 2>&1 || { cat "$work/log"; exit 1; }
+count() { # motion on (0) or off (1), then which tests
+  ${cap_run:+$cap_run "perf-gate-$$" 120} env CLERSE_NO_MOTION="$1" "${tests[@]}" -E "$2" \
+    >"$work/log" 2>&1 || { cat "$work/log"; exit 1; }
+}
+count 1 "$in_work - $moving"
+count 0 "$in_work & $moving"
 
 python3 - "$work" "$baseline" "$update" <<'PY'
 import json, sys
@@ -45,14 +56,16 @@ from pathlib import Path
 
 work, baseline, update = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 now = {f.stem: json.loads(f.read_text()) for f in sorted(work.glob("*.json"))}
-if len(now) != 5:
-    sys.exit(f"PERF counted {len(now)} scenarios instead of 5: {', '.join(now)}")
+if len(now) != 6:
+    sys.exit(f"PERF counted {len(now)} scenarios instead of 6: {', '.join(now)}")
 if update:
     baseline.write_text(json.dumps(now, indent=2) + "\n")
     print(f"PERF baseline written: {baseline}")
     sys.exit()
 
 before = json.loads(baseline.read_text())
+if missing := now.keys() - before.keys():
+    sys.exit(f"PERF no baseline for {', '.join(missing)}: run perf-gate.sh --update")
 worse = better = 0
 for scenario, counts in now.items():
     for name, count in counts.items():
@@ -60,7 +73,11 @@ for scenario, counts in now.items():
         if name == "reused_views":
             continue
         was = before[scenario][name]
-        if count > was * 1.02:
+        if name == "draws":
+            if count != was:
+                worse += 1
+                print(f"PERF WORSE {scenario} draws: {was} -> {count} frames for the same input")
+        elif count > was * 1.02:
             worse += 1
             print(f"PERF WORSE {scenario} {name}: {was} -> {count}")
         elif count < was * 0.98:
@@ -69,6 +86,6 @@ for scenario, counts in now.items():
 if better:
     print("PERF run perf-gate.sh --update to keep what got better")
 if worse:
-    sys.exit(f"PERF {worse} counts rose by more than 2%")
+    sys.exit(f"PERF {worse} counts are not what they were (draws: exactly; others: at most +2%)")
 print("PERF ok")
 PY
