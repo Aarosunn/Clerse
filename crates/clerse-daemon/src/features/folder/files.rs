@@ -107,7 +107,7 @@ pub(super) fn settings_prints(known: &Known, folder: &Path) -> Prints {
 
 /// The same with what the settings files hold, read now.
 pub(super) fn look(folder: &Path) -> Look {
-    look_with(folder, |path, settings| read(path, settings))
+    look_with(folder, read)
 }
 
 /// A file as it was read: what is known of it, and its content if that is to be shown.

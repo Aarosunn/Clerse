@@ -370,12 +370,14 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **Settings (Permissions)** turns an answer round. No file shows there, so a yes counts for the files the user saw last; if they changed since, the next start asks.
 - **Not for Codex:** its threads start read-only, so its config is not touched (ADR 0029).
 - **What stays open** (known, 2026-12-22):
-  - *What a script does further down.* A script that a hook's script calls, a package it loads, a program found by `PATH`, `npm run x` and its `package.json`, a path put together when it runs, a script reached after a `cd`: a change there is not seen.
+  - *What a script does further down.* A script that a hook's script calls, a package it loads, a program found by `PATH`, `npm run x` and its `package.json`, a folder of scripts (`run-parts hooks.d`), a path put together when it runs, a script reached after a `cd`: a change there is not seen.
   - *Data files that say what to run:* a server's own `servers.json`, or `sh run.txt`.
   - *The moment in which the CLI starts.* It reads its settings a little after our look. The daemon looks at the settings files once more when the CLI says that it is open; if they changed, it ends the process and the reply fails with the reason. A server or a `SessionStart` hook of that file may have run by then.
   - *A script changed while a process runs* is run as it is then. Only the settings are held.
   - *With `disableAllHooks`* in the user's or the folder's settings our `ConfigChange` hook does not run either, so a change that turns hooks on again would be read.
   - *Skills, commands and agent files* (`.claude/skills`, `commands`, `agents`). The CLI's documentation says that a project's skill can bring hooks and allowed tools of its own, also under `-p` in a folder nobody trusted, and that new ones are read while it runs. "No" leaves them out; but a folder with nothing else is not asked about, and a change in them does not ask again.
+  - *A process that talks to the daemon's socket* can give the answer itself, as it can give any other (ADR 0003 accepts this for every process of the user).
+  - *A workspace that is the home folder:* its `.claude/settings.json` is the user's own, which "no" does not leave out.
 - Rejected: `--append-system-prompt-file CLAUDE.md` for "no" (does not follow `@import`s); comparing times only (`touch -r` hides a change); showing the content of every named script (a card nobody reads).
 
 ## ADR 0033: Usage limits and context are asked for when somebody looks at them
