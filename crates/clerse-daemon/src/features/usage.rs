@@ -3,6 +3,7 @@
 
 use crate::App;
 use crate::data::store::now_ms;
+use crate::features::accounts::Cli;
 use clerse_protocol::{AccountId, AccountUsage, Event, UsageWindow};
 
 /// Merge `windows`, reported at `at_ms`, into `prev`: a window it names replaces the one with the
@@ -31,14 +32,22 @@ fn merge(
     (prev.as_ref() != Some(&next)).then_some(next)
 }
 
-/// Record the windows of one report of `account`'s CLI and tell every client.
-pub(crate) fn record(app: &App, account: AccountId, windows: Vec<UsageWindow>) {
+/// Record the windows of one report of `cli` and tell every client. A process started before its
+/// account got another folder still speaks of the old login: that is not kept.
+pub(crate) fn record(app: &App, cli: &Cli, windows: Vec<UsageWindow>) {
     if windows.is_empty() {
         return;
     }
+    let account = cli.account;
     let _guard = app.account_changes();
-    let prev = match app.store.usage_limits() {
-        Ok(all) => all.into_iter().find(|u| u.account_id == account),
+    let known = (app.store.account(account)).and_then(|now| Ok((now, app.store.usage_limits()?)));
+    let prev = match known {
+        Ok((now, all)) => {
+            if now.is_none_or(|a| a.config_dir.map(Into::into) != cli.config_dir) {
+                return;
+            }
+            all.into_iter().find(|u| u.account_id == account)
+        }
         Err(e) => {
             eprintln!("clerse-daemon: could not read the usage limits: {e}");
             return;
