@@ -1358,8 +1358,8 @@ mod tests {
         );
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
         assert_eq!(
-            serde_json::to_value(ErrorCode::FolderQuestion).unwrap(),
-            json!("folder_question")
+            serde_json::to_value([ErrorCode::FolderQuestion, ErrorCode::Conflict]).unwrap(),
+            json!(["folder_question", "conflict"])
         );
     }
 

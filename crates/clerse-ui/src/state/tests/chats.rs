@@ -341,6 +341,53 @@ fn no_layout_is_saved_before_the_stored_one_is_in() {
     );
 }
 
+/// Two windows on one workspace: this one's change came after the other's. It is put on top of
+/// that, with all that was on its way, and its undo step stays.
+#[test]
+fn a_change_refused_after_another_windows_goes_on_top_of_it() {
+    let place = |id, x| clerse_protocol::WindowPlacement {
+        kind: clerse_protocol::WindowKind::Chat,
+        id,
+        x,
+        y: 0.,
+        w: 100.,
+        h: 100.,
+    };
+    let canvas = |windows: &[_], x| CanvasLayout {
+        camera: Some(clerse_protocol::Camera { x, y: 0., zoom: 1. }),
+        windows: windows.to_vec(),
+        ..Default::default()
+    };
+    let get = Call::CanvasGet { project_id: 1 };
+    let conflict = || Err(RpcError::new(ErrorCode::Conflict, ""));
+    let mut m = model();
+    m.on_response(&get, Ok(json!(canvas(&[place(1, 0.), place(2, 0.)], 0.))));
+    let moved = m.set_layout(canvas(&[place(1, 50.), place(2, 0.)], 0.), Some("move"));
+    let panned = m.set_layout(canvas(&[place(1, 50.), place(2, 0.)], 9.), None);
+    let status = m.status.clone();
+    assert_eq!(m.on_response(&moved[0], conflict()), vec![get.clone()]);
+    assert_eq!(m.on_response(&panned[0], conflict()), vec![], "asked once");
+    assert_eq!(m.status, status, "nothing to tell the user");
+
+    // The other window moved 2 and added 3.
+    let theirs = canvas(&[place(1, 0.), place(2, 70.), place(3, 0.)], 4.);
+    let both = canvas(&[place(1, 50.), place(2, 70.), place(3, 0.)], 9.);
+    let again = m.on_response(&get, Ok(json!(theirs)));
+    let set = |layout: &CanvasLayout| Call::CanvasSet {
+        project_id: 1,
+        layout: layout.clone(),
+    };
+    assert_eq!(again, vec![set(&both)]);
+    assert_eq!(m.layout, Some(both.clone()));
+    assert!(m.layout_came);
+    m.on_response(&again[0], Ok(json!(null)));
+    let back = canvas(&[place(1, 0.), place(2, 70.), place(3, 0.)], 9.);
+    assert_eq!(m.undo(), vec![set(&back)], "only this window's move");
+    // Read again without a change of its own: what is there, and nothing to save.
+    assert_eq!(m.on_response(&get, Ok(json!(theirs))), vec![]);
+    assert_eq!(m.layout, Some(theirs));
+}
+
 #[test]
 fn a_labelled_layout_save_offline_changes_nothing() {
     let mut m = model();

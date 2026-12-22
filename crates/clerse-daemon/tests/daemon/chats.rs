@@ -1355,6 +1355,16 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         c.call("canvas.get", json!({"project_id": pid2})).await,
         empty
     );
+    // It is not lost when the next one is stored: it is kept beside.
+    let kept: String = rusqlite::Connection::open(env.dir.path().join("data/clerse.db"))
+        .unwrap()
+        .query_row(
+            "SELECT value_json FROM settings WHERE scope = ?1 AND key LIKE 'canvas_layout_unread:%'",
+            [format!("project:{pid2}")],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(kept.contains(r#""zoom":0.0"#), "{kept}");
     // One stored before a View in two sections was refused is read with it in the first.
     c.call(
         "settings.set",
@@ -1745,4 +1755,33 @@ async fn a_delete_is_told_even_when_a_view_cannot_be_read() {
     c.call("node.delete", json!({"node_id": branch})).await;
     c.wait_event(|e| matches!(e, Event::NodeDeleted { node_id } if *node_id == branch))
         .await;
+}
+
+/// Two windows on one workspace: the second one's copy of the layout is older than what the first
+/// one stored, so it cannot be written over that.
+#[tokio::test]
+async fn a_canvas_made_from_an_older_one_is_refused() {
+    let env = Env::new("allow").await;
+    let (mut a, mut b) = (env.client().await, env.client().await);
+    let (pid, root) = a.setup(&env.proj()).await;
+    let get = json!({"project_id": pid});
+    a.call("canvas.get", get.clone()).await;
+    let mut old = b.call("canvas.get", get.clone()).await;
+    let section = json!({"windows": [], "sections": [{"root": root, "x": 5.0, "y": 0.0,
+        "w": 900.0, "h": 700.0, "chat_w": 900.0}]});
+    let set = |layout: &Value| json!({"project_id": pid, "layout": layout});
+    a.call("canvas.set", set(&section)).await;
+    old["camera"] = json!({"x": 1.0, "y": 2.0, "zoom": 1.0});
+    // Also the next one that is on its way already.
+    for _ in 0..2 {
+        let e = b.try_call("canvas.set", set(&old)).await.unwrap_err();
+        assert_eq!(e.0, wire_code(ErrorCode::Conflict));
+    }
+    let mut now = b.call("canvas.get", get.clone()).await;
+    assert_eq!(now["sections"][0]["x"], 5.0, "{now}");
+    now["camera"] = old["camera"].clone();
+    b.call("canvas.set", set(&now)).await;
+    b.call("canvas.set", set(&now)).await;
+    assert!(a.try_call("canvas.set", set(&section)).await.is_err());
+    assert_eq!(a.call("canvas.get", get).await, now);
 }

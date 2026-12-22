@@ -192,6 +192,8 @@ Handled rows (deleted or already gone) are removed; a missing key directory (a n
 
 `CanvasLayout.sections` (`project:<id>/canvas_layout` in `settings`, no migration) holds one `SectionLayout` per chat (by `root`): the chat column, a tile tree of open branches and one Views window, where folded/closed tiles return, and flags. `canvas.set` stores the whole layout and sends no event. The daemon checks structure only (finite numbers, positive sizes, `views_name` at most 80 characters, shares in `(0, 1)`, at most 4096 sections/windows and 256 tiles per tree, no duplicate tile), not that roots, branches or Views exist; clients drop gone tiles on load. `windows` is still accepted for older data.
 
+**Amendment 2026-12-22: two windows on one workspace.** Each kept a copy of the whole layout, so a pan in one took back what the other had arranged. The daemon now counts how often a canvas was stored and remembers per connection what it has seen: `canvas.set` from an older copy is `conflict`, and the client reads the canvas again and puts its own change (sections and places, as an undo step has them) on top. A window without changes shows the other's only at its next save or load. Rejected: an event with the layout (two saves that cross still lose one); a revision in the call (a client has several on their way and cannot know the next number).
+
 ## ADR 0019: Display-only reply edits and hidden replies
 2026-12-19 · accepted (overnight run 3). Extends SPEC §4.2 and ADR 0005.
 

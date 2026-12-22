@@ -1391,6 +1391,16 @@ impl Store {
         Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
     }
 
+    /// Puts what `scope` has as `key` out of the way, as `<key>_unread:<at>`: it does not read, and
+    /// the next one stored would be written over it. False: there is none.
+    pub fn set_setting_aside(&self, scope: &str, key: &str, at: i64) -> DbResult<bool> {
+        let moved = self.db().execute(
+            "UPDATE settings SET key = key || '_unread:' || ?3 WHERE scope = ?1 AND key = ?2",
+            params![scope, key, at],
+        )?;
+        Ok(moved > 0)
+    }
+
     /// `key` in every scope that has it: `(scope, value)`.
     pub fn settings_named(&self, key: &str) -> DbResult<Vec<(String, Value)>> {
         let db = self.db();
