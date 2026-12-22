@@ -12,11 +12,14 @@
 //! interrupt, steer).
 //!
 //! It never invents an outcome: an answer to an ask that differs from the recorded one ends the
-//! process with an error, and a request without a step gets an error reply. Two methods have a
-//! fixed reply because no recording has them: `thread/unsubscribe` and
-//! `thread/backgroundTerminals/terminate`.
+//! process with an error, and a request without a step gets an error reply. Two methods are
+//! answered without a step because no recording has them: `thread/unsubscribe`, and
+//! `thread/backgroundTerminals/terminate`, which says `terminated: true` only for a terminal that
+//! was named so far and has not ended.
 
 use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use std::process::exit;
 use std::time::Duration;
@@ -57,8 +60,10 @@ fn main() {
     let silent = std::env::var("FAKE_CODEX_SILENT").unwrap_or_default();
     let exit_on = std::env::var("FAKE_CODEX_EXIT_ON").unwrap_or_default();
 
+    let terminals = RefCell::new(HashSet::new());
     let mut out = std::io::stdout().lock();
     let mut write = |message: &Value| {
+        note_terminals(message, &mut terminals.borrow_mut());
         if let Some(delay) = delay {
             std::thread::sleep(delay);
         }
@@ -96,7 +101,9 @@ fn main() {
             match method {
                 "thread/unsubscribe" => write(&json!({ "id": id, "result": {} })),
                 "thread/backgroundTerminals/terminate" => {
-                    write(&json!({ "id": id, "result": { "terminated": true } }));
+                    let name = message["params"]["processId"].as_str().unwrap_or_default();
+                    let terminated = terminals.borrow_mut().remove(name);
+                    write(&json!({ "id": id, "result": { "terminated": terminated } }));
                 }
                 _ if id.is_null() => {}
                 _ => write(&json!({ "id": id, "error": {
@@ -118,6 +125,22 @@ fn main() {
         }
     }
     log("exit"); // stdin closed: the daemon is done with this process
+}
+
+/// Keeps the names of the terminals that run, from what the client is told.
+fn note_terminals(message: &Value, running: &mut HashSet<String>) {
+    let name = |v: &Value| v["processId"].as_str().map(str::to_owned);
+    let item = name(&message["params"]["item"]);
+    match message["method"].as_str() {
+        Some("item/started") => running.extend(item),
+        Some("item/completed") => {
+            item.map(|name| running.remove(&name));
+        }
+        _ => {
+            let listed = message["result"]["data"].as_array();
+            running.extend(listed.into_iter().flatten().filter_map(name));
+        }
+    }
 }
 
 fn steps(recording: &str) -> Vec<Step> {
