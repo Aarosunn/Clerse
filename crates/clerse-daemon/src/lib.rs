@@ -3,7 +3,8 @@
 //!
 //! Module map: `data` (SQLite store) · `control` (permission bridge) · `execution` (starting and running a turn, pool of
 //! persistent processes) · `communication` (socket server, request dispatch) · `drivers` (`claude`, `codex`: command,
-//! process, lines in and out) · `features` (btw side questions, chat, plan, context snapshots, Views) · `errors` (a request's refusals).
+//! process, lines in and out) · `features` (btw side questions, chat, plan, context snapshots, Views) · `errors` (a request's refusals) ·
+//! `lock` (one daemon per socket and per database).
 
 mod communication;
 mod control;
@@ -12,6 +13,7 @@ mod drivers;
 mod errors;
 mod execution;
 mod features;
+mod lock;
 
 use clerse_protocol::{AgentStatus, ErrorCode, Event, NodeId, ProjectId, RpcError};
 use std::io;
@@ -55,6 +57,9 @@ pub(crate) const NO_PROJECT: ProjectId = 0;
 /// State shared by every connection and turn.
 pub(crate) struct App {
     pub store: data::store::Store,
+    /// The lock beside the database ([`lock::claim_data`]). After `store`: fields are dropped in
+    /// order, so the database is closed when another daemon gets it. `None` in tests.
+    _data_lock: Option<std::fs::File>,
     pub perms: control::permissions::Permissions,
     /// Every emitted event, tagged with its project (or [`NO_PROJECT`]); each connection filters
     /// by subscription. Shared, not copied, into each: the channel's slots are all allocated up
@@ -376,6 +381,7 @@ impl App {
     pub(crate) fn for_test(store: data::store::Store) -> Arc<Self> {
         Arc::new(Self {
             store,
+            _data_lock: None,
             perms: control::permissions::Permissions::default(),
             events: broadcast::channel(64).0,
             workspace_changes: Mutex::new(()),
@@ -431,7 +437,7 @@ impl Handle {
     }
 }
 
-/// Claim the socket, open the DB, recover from a crash, and start serving in the background.
+/// Claim the socket and the DB, open it, recover from a crash, and start serving in the background.
 pub async fn start(config: Config) -> io::Result<Handle> {
     // Claimed first: a second daemon must fail here, before it can touch (and "recover") the DB
     // of a running one. Listening last: a client that connects has a daemon with its data open,
@@ -445,10 +451,13 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         );
     }
     let data_dir = (config.db_path.parent()).map_or_else(PathBuf::new, PathBuf::from);
+    create_private_dir(&data_dir, 0o700)?;
+    let data_lock = lock::claim_data(&config.db_path, &config.socket).await?;
     let store = open_store(&config)?;
     let listener = communication::socket::listen(&config.socket)?;
     let app = Arc::new(App {
         store,
+        _data_lock: Some(data_lock),
         perms: control::permissions::Permissions::default(),
         events: broadcast::channel(4096).0,
         workspace_changes: Mutex::new(()),
@@ -485,9 +494,6 @@ pub async fn start(config: Config) -> io::Result<Handle> {
 }
 
 fn open_store(config: &Config) -> io::Result<data::store::Store> {
-    if let Some(dir) = config.db_path.parent() {
-        create_private_dir(dir, 0o700)?;
-    }
     // Create the file ourselves so it is never world-readable, even briefly.
     #[cfg(unix)]
     {

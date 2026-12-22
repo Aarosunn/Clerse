@@ -193,6 +193,40 @@ async fn second_daemon_on_same_db_leaves_live_turn_streaming() {
     assert_eq!(c.nodes(pid).await[1].status, NodeStatus::Streaming);
 }
 
+/// With its own socket a second daemon would pass the first lock: the database has one too.
+#[tokio::test]
+async fn a_daemon_on_another_socket_is_refused_the_same_database() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    c.control_request().await;
+
+    let d = env.dir.path();
+    std::os::unix::fs::symlink(d.join("data/clerse.db"), d.join("link.db")).unwrap();
+    for db in ["data/clerse.db", "link.db"] {
+        let config = Config {
+            socket: d.join("other.sock"),
+            db_path: d.join(db),
+            claude_bin: "x".into(),
+            codex_bin: None,
+            transcripts_dir: d.join("transcripts"),
+        };
+        let err = start(config).await.err().expect("must refuse").to_string();
+        let socket = d.join("run/clerse.sock");
+        let holder = format!(
+            "process {}, socket {}",
+            std::process::id(),
+            socket.display()
+        );
+        assert!(err.contains(&holder), "{err}");
+        assert!(err.contains("stop it first"), "{err}");
+    }
+    assert!(!d.join("other.sock").exists());
+    assert_eq!(c.nodes(pid).await[1].status, NodeStatus::Streaming);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn racing_daemons_on_the_same_paths_elect_exactly_one() {
     let dir = tempfile::tempdir().unwrap();
@@ -217,26 +251,33 @@ async fn racing_daemons_on_the_same_paths_elect_exactly_one() {
         .unwrap();
 }
 
-/// A stopping daemon's socket is gone before its lock is (it closes the database in between): the
-/// one an updated app starts then waits for it instead of giving up.
-#[tokio::test]
+/// A stopping daemon's socket is gone before its locks are (it closes the database in between):
+/// the one an updated app starts then waits for it instead of giving up.
+#[tokio::test(start_paused = true)]
 async fn a_daemon_waits_for_one_that_is_stopping() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = Config {
-        socket: dir.path().join("clerse.sock"),
-        db_path: dir.path().join("clerse.db"),
-        claude_bin: "x".into(),
-        codex_bin: None,
-        transcripts_dir: dir.path().join("transcripts"),
-    };
-    let stopping = std::fs::File::create(dir.path().join("clerse.sock.lock")).unwrap();
-    stopping.lock().unwrap();
-    let start = tokio::spawn(start(config));
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(!start.is_finished(), "it neither gave up nor went ahead");
-    drop(stopping);
-    let daemon = timeout(Duration::from_secs(5), start).await.unwrap();
-    daemon.unwrap().unwrap().shutdown().await;
+    for held in ["clerse.sock.lock", "clerse.db.lock"] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = || Config {
+            socket: dir.path().join("clerse.sock"),
+            db_path: dir.path().join("clerse.db"),
+            claude_bin: "x".into(),
+            codex_bin: None,
+            transcripts_dir: dir.path().join("transcripts"),
+        };
+        let stopping = std::fs::File::create(dir.path().join(held)).unwrap();
+        stopping.lock().unwrap();
+        let waits = tokio::spawn(start(config()));
+        tokio::time::sleep(Duration::from_secs(9)).await;
+        assert!(!waits.is_finished(), "it neither gave up nor went ahead");
+        drop(stopping);
+        waits.await.unwrap().unwrap().shutdown().await;
+
+        // One that never ends is not waited for forever.
+        let stuck = std::fs::File::create(dir.path().join(held)).unwrap();
+        stuck.lock().unwrap();
+        let err = start(config()).await.err().expect("must refuse");
+        assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse, "{err}");
+    }
 }
 
 #[tokio::test]
