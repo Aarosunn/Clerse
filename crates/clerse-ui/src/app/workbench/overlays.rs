@@ -77,7 +77,7 @@ impl Workbench {
         let cam = self.drawn_camera();
         let scene = self.world_scene();
         let moving = self.glide.is_some() || shown.moving || self.stage_fade.running(now);
-        super::super::ui_map::scene(&scene, &self.view(), cam.zoom, moving);
+        super::super::ui_map::scene(&self.scene, &self.view(), cam.zoom, moving);
         let world = canvas(
             World {
                 scene: &scene,

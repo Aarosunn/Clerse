@@ -8,7 +8,9 @@ use std::rc::Rc;
 use clerse_protocol::{NodeId, SectionLayout, ViewId, ViewState, ViewsWindowId};
 use clerse_theme::components::{self as ui, ViewsTone, ViewsWinHit};
 use clerse_theme::tokens::u;
-use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window, div};
+use gpui::{
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+};
 
 use crate::app::rename::Rename;
 use crate::app::workbench::{FieldAt, Workbench};

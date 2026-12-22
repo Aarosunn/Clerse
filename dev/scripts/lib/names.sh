@@ -91,10 +91,25 @@ at() {
   awk -v fx="${2:-0.5}" -v fy="${3:-0.5}" '{ printf "%d %d\n", $1 + $3 * fx, $2 + $4 * fy }' <<<"$box"
 }
 
+# wait_rest NAME [seconds (10)]: until it shows, no glide or fade runs and it has kept its place for 0.2 s.
+wait_rest() {
+  local i was='' now same=0
+  wait_for "${1:?wait_rest NAME [seconds]}" || return
+  for i in $(seq $((${2:-10} * 10))); do
+    now=$(ui_is '.moving | not' && ui_box "$1")
+    if [ -n "$now" ] && [ "$now" = "$was" ]; then same=$((same + 1)); else same=0; fi
+    [ "$same" -lt 2 ] || return 0
+    was=$now
+    sleep 0.1
+  done
+  echo "drive: \"$1\" did not come to rest in ${2:-10} s" >&2
+  return 1
+}
+
 # hover_on NAME [FX FY]: wait until it shows and stands still, then put the pointer on it.
 hover_on() {
   local xy
-  wait_for "${1:?hover_on NAME [FX FY]}" && wait_still && xy=$(at "$@") || return
+  wait_rest "${1:?hover_on NAME [FX FY]}" && xy=$(at "$@") || return
   # shellcheck disable=SC2086 # $xy is the two arguments X Y
   pointer_hover $xy
 }

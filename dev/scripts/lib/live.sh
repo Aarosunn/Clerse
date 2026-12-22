@@ -103,11 +103,13 @@ live_stop_daemon() {
   live_daemon_pid=
 }
 
-# live_start: sway, daemon, app, sampler. The app's window is up and the splash is skipped on return.
+# live_start [seed...]: sway, daemon, app, sampler. The app's window is up and the splash is skipped on return.
+# The command <seed...> runs once the daemon answers, before the app starts (chats made over the socket).
 live_start() {
   sway_start "$live_work" "${LIVE_W:-1600}" "${LIVE_H:-1000}" 1 live || return
   live_sway_pid=$sway_pid
   live_start_daemon || return
+  [ $# = 0 ] || "$@" || { echo "live: the seed failed: $*" >&2; return 1; }
   live_launch_ui || return
   live_started_at=$(date +%s)
   pointer_start || return
@@ -214,11 +216,11 @@ views_n_gt() { [ "$(q view.list '{"project_id":1}' | jq length)" -gt "$1" ]; }
 users_gt() { [ "$(user_count)" -gt "$1" ]; }
 streaming_count() { q node.list '{"project_id":1}' | jq '[.[] | select(.status == "streaming")] | length'; }
 
-# until_ok <seconds> <command...>: retry a check (twice a second) until it passes or time runs out.
+# until_ok <seconds> <command...>: retry a check until it passes or time runs out (the last try is not silenced).
 until_ok() {
-  local t=$1 i
+  local end=$((SECONDS + $1))
   shift
-  for i in $(seq $((t * 2))); do "$@" 2>/dev/null && return 0; sleep 0.5; done
+  while [ "$SECONDS" -le "$end" ]; do "$@" 2>/dev/null && return 0; sleep 0.1; done
   "$@"
 }
 
