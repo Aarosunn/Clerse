@@ -458,19 +458,23 @@ fn a_frame_for_a_live_painter_renders_nothing(cx: &mut TestAppContext) {
     assert_eq!(tiles[0].read_with(cx, |t, _| t.presses.len()), 1);
 }
 
-/// Out of sight it does not run, so it asks for no frames either.
+/// Out of sight it does not run, so it asks for no frames either; also when the rest of its view
+/// still shows.
 #[gpui::test]
 fn a_live_painter_rests_while_its_view_is_out_of_sight(cx: &mut TestAppContext) {
     let (board, tiles, cx) = open(cx);
     let dial = tiles[0].read_with(cx, |t, _| t.dial.clone());
     dial.spins.set(true);
-    pan(&board, point(px(2000.), px(0.)), cx);
-    cx.next_frame();
-    let paints = dial.paints.get();
-    cx.next_frame();
-    assert_eq!(dial.paints.get(), paints);
-    pan(&board, point(px(-2000.), px(0.)), cx);
-    assert_eq!(dial.paints.get(), paints + 1);
+    // The board is 600 px wide, and the dial stands 80 px from its tile's left edge.
+    for away in [2000., 540.] {
+        pan(&board, point(px(away), px(0.)), cx);
+        cx.next_frame();
+        let paints = dial.paints.get();
+        cx.next_frame();
+        assert_eq!(dial.paints.get(), paints, "{away} px away");
+        pan(&board, point(px(-away), px(0.)), cx);
+        assert_eq!(dial.paints.get(), paints + 1);
+    }
 }
 
 #[gpui::test]

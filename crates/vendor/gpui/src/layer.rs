@@ -476,6 +476,10 @@ impl Window {
         painter.bounds.origin += offset;
         painter.clip.bounds.origin += offset;
         painter.clip = painter.clip.intersect(&self.content_mask());
+        // Out of sight it rests: it would ask for frames in which nothing changes.
+        if (painter.clip.bounds.intersect(&painter.bounds)).is_empty() {
+            return;
+        }
         painter.order += lifted;
         painter.opacity *= opacity;
         self.next_frame.live.push(painter);
