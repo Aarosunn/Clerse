@@ -971,6 +971,33 @@ fn a_chat_picked_in_the_list_is_shown_whole(cx: &mut TestAppContext) {
     fits_section(&wb, cx, 1);
 }
 
+/// UX page `closeChat`: the text box of the closed chat had the keyboard; the chat that is
+/// selected then does not get it. Closing another chat leaves the box alone.
+#[gpui::test]
+fn typing_ends_with_the_chat_it_was_in(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for n in [node(3, None, Role::User), node(5, None, Role::User)] {
+            l.model.apply(Event::NodeCreated { node: n });
+        }
+        l.model.select(Some(3));
+        l.dirty = true;
+    });
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    let types = |cx: &mut VisualTestContext| {
+        cx.update(|w, cx| wb.read(cx).input.read(cx).focus.is_focused(w))
+    };
+    assert!(types(cx));
+    wb.update_in(cx, |t, w, cx| t.close_window(5, w, cx));
+    draw(cx);
+    assert!(types(cx), "it types in chat 3");
+    wb.update_in(cx, |t, w, cx| t.close_window(3, w, cx));
+    draw(cx);
+    assert!(!types(cx));
+}
+
 /// A live, empty workspace with its saved canvas loaded: only the "New chat" window.
 fn open_new_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_small(cx);
