@@ -52,6 +52,17 @@ impl Session {
         connection.answer(self.thread_id(), ask, answer).await
     }
 
+    /// Says that a turn of ours comes now (a message, or a compaction): any other is
+    /// [`Event::SelfTurn`]. Before the request, because the turn can start before its reply.
+    pub fn sent(&mut self) {
+        self.translator.sent(true);
+    }
+
+    /// Codex refused what [`Self::sent`] announced.
+    pub fn not_sent(&mut self) {
+        self.translator.sent(false);
+    }
+
     /// The next event; after the last one, why there are no more. Cancel safe.
     pub async fn next(&mut self) -> Result<Event, ThreadEnd> {
         loop {
