@@ -1834,6 +1834,7 @@ mod tests {
             effort: None,
             status: AgentStatus::Running,
             stuck: None,
+            asks_folder: false,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],

@@ -59,6 +59,7 @@ impl Model {
 
     pub fn on_disconnected(&mut self, why: &str) {
         self.connected = false;
+        self.layout_old = self.layout.is_some();
         self.status = format!("daemon disconnected ({why}); reconnecting…");
         // Requests in flight died with the socket; the daemon re-sends pending
         // permissions on the next events.subscribe.
@@ -261,6 +262,7 @@ impl Model {
         // A pending menu Open for another project is void once a different one opens.
         self.select_after_load = None;
         self.project = Some(id);
+        self.layout_old = self.layout.is_some();
         // A request already pending for this project takes the keys now that its card shows.
         if self.front().is_some() {
             self.enter_modal();
@@ -731,7 +733,7 @@ impl Model {
                 vec![]
             }
             Call::CanvasGet { project_id } if Some(*project_id) == self.project => {
-                self.layout = Some(parse(value).unwrap_or_default());
+                self.layout_answered(value);
                 self.start_loaded(*project_id);
                 vec![]
             }
@@ -980,10 +982,18 @@ impl Model {
                     vec![]
                 }
             },
-            Call::FolderAnswer { project_id, claude } => self.folder_answered(FolderAnswered {
-                project_id: *project_id,
-                claude: *claude,
-            }),
+            Call::FolderAnswer {
+                project_id, claude, ..
+            } => match parse(value) {
+                // The files changed while the card showed, and it was a yes: now to what they hold.
+                Some(record @ clerse_protocol::FolderSettings { claude: None, .. }) => {
+                    self.folder_read(&record)
+                }
+                _ => self.folder_answered(FolderAnswered {
+                    project_id: *project_id,
+                    claude: *claude,
+                }),
+            },
             Call::FolderList {} => {
                 match parse(value) {
                     Some(list) => self.folders = list,

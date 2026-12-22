@@ -351,6 +351,12 @@ pub struct Model {
     /// The open project's saved canvas (`canvas.get`); `None` until it answers. `set_layout`
     /// changes it here at once and saves it.
     pub layout: Option<CanvasLayout>,
+    /// `layout` is from before the last `canvas.get`, whose answer is still to come: it shows,
+    /// and nothing is saved over what the daemon has ([`Model::saved_layout`]).
+    pub(super) layout_old: bool,
+    /// `canvas.get` brought another layout than the one shown: a drag that began on that one
+    /// ends unsaved (taken by the workbench's refresh).
+    pub layout_came: bool,
     /// Requests this client answered whose `permission_resolved` has not arrived yet.
     answered: Vec<PermissionRequest>,
     /// The popup out of the selected chat's left edge, if one is open (canvas). One at a time:
@@ -537,6 +543,8 @@ impl Model {
             closed_with: HashMap::new(),
             plans: HashMap::new(),
             layout: None,
+            layout_old: false,
+            layout_came: false,
             answered: vec![],
             left_popup: None,
             undo: Undo::default(),

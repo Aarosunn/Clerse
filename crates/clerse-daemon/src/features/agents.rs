@@ -434,6 +434,7 @@ impl TurnAgents {
                     effort: None,
                     status: AgentStatus::Running,
                     stuck: None,
+                    asks_folder: false,
                     tool_call_count: 0,
                     recent_tools: Vec::new(),
                     steps: Vec::new(),

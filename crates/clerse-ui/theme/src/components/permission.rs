@@ -447,10 +447,10 @@ pub fn folder_card(
             .child(line(
                 PERM_MUTED,
                 TYPE_PERM_KEY,
-                "Your message waits for the answer. No keeps CLAUDE.md, and leaves out the \
-                 folder's hooks, MCP servers, allow rules, skills and commands, CLAUDE.local.md \
-                 and the CLAUDE.md of folders above. Asked once: later changes to the files are \
-                 not shown again. The answer can be changed in Settings."
+                "What you sent, or the agent, waits for the answer. No keeps CLAUDE.md, and leaves \
+                 out the folder's hooks, MCP servers, allow rules, skills and commands, \
+                 CLAUDE.local.md and the CLAUDE.md of folders above. Asked again only when one of \
+                 these files is new or changed. The answer can be changed in Settings."
                     .into(),
             )),
     )

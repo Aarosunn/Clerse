@@ -811,9 +811,11 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::UsageLimits {} => to_value(app.store.usage_limits().map_err(internal)?),
         Call::UsageRefresh { account_id } => to_value(usage::refresh(app, account_id)?),
         Call::FolderGet { project_id } => to_value(folder::get(app, project_id)?),
-        Call::FolderAnswer { project_id, claude } => {
-            to_value(folder::answer(app, project_id, claude)?)
-        }
+        Call::FolderAnswer {
+            project_id,
+            claude,
+            seen,
+        } => to_value(folder::answer(app, project_id, claude, seen.as_deref())?),
         Call::FolderList {} => to_value(folder::list(app)?),
         Call::AllowRuleList {} => to_value(permissions::allow_rules(app)?),
         Call::AllowRuleDelete { rule_id } => {

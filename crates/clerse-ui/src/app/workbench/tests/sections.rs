@@ -322,6 +322,112 @@ fn a_gutter_drag_shares_the_room_and_a_double_click_resets(cx: &mut TestAppConte
     assert_eq!((rect_of(&wb, cx, 1), rect_of(&wb, cx, 3)), (chat, branch));
 }
 
+/// One click on the Hub's chosen row opens its canvas, so the second click of a double click lands
+/// on what came up under the pointer. On a gutter it put the stored section back at its first
+/// layout, and saved that.
+#[gpui::test]
+fn a_double_click_on_a_hub_row_does_nothing_to_the_canvas_it_opens(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::NodeCreated {
+            node: node(3, Some(1), Role::User),
+        })),
+    );
+    draw(cx);
+    wb.update(cx, |t, _| t.glide = None);
+    draw(cx);
+    let gutter = bounds(cx, "gutter-0").center();
+    drag(cx, gutter, point(px(-30.), px(0.)));
+    draw(cx);
+    let (arranged, gutter) = (laid(&wb, cx, 0), bounds(cx, "gutter-0").center());
+    assert_eq!(stored(&sent(&wb, cx)).len(), 1);
+
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.view = View::Menu;
+        l.dirty = true;
+    });
+    draw(cx);
+    draw(cx);
+    let row = cx.debug_bounds("ws-row-0").expect("the row").center();
+    // The gutter comes up where the row is.
+    wb.update(cx, |t, _| t.camera.pan += (row - gutter).map(f32::from));
+    let press = |cx: &mut VisualTestContext, click_count| {
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        cx.simulate_event(gpui::MouseDownEvent {
+            button,
+            position: row,
+            modifiers,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            button,
+            position: row,
+            modifiers,
+            click_count,
+        });
+        cx.run_until_parked();
+    };
+    cx.simulate_mouse_move(row, None, Modifiers::default());
+    press(cx, 1);
+    if wb.read_with(cx, |t, _| t.view()) == View::Menu {
+        press(cx, 1); // the first only chose the row
+    }
+    assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Canvas);
+    draw(cx);
+    wb.update(cx, |t, _| t.glide = None);
+    draw(cx);
+    let under = bounds(cx, "gutter-0");
+    let by = row - under.center();
+    wb.update(cx, |t, _| t.camera.pan += by.map(f32::from));
+    draw(cx);
+    assert!(bounds(cx, "gutter-0").contains(&row));
+    press(cx, 2);
+    draw(cx);
+    assert_eq!(laid(&wb, cx, 0), arranged);
+    assert_eq!(stored(&sent(&wb, cx)), Vec::<Vec<SectionLayout>>::new());
+    // A double click of its own still does it.
+    double_click(cx, row);
+    assert_ne!(laid(&wb, cx, 0), arranged);
+}
+
+/// A section held while the stored canvas comes in is let go: what was held stood on another one.
+#[gpui::test]
+fn a_drag_begun_before_the_stored_canvas_came_is_not_saved_over_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    let mut there = laid(&wb, cx, 0);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.layout = None;
+        l.dirty = true;
+    });
+    draw(cx);
+    let (at, m) = (bounds(cx, "section-title").center(), Modifiers::default());
+    cx.simulate_mouse_down(at, MouseButton::Left, m);
+    cx.simulate_mouse_move(at + point(px(40.), px(0.)), MouseButton::Left, m);
+    (there.x, there.w) = (there.x + 900., there.w + 100.);
+    let canvas = CanvasLayout {
+        sections: vec![there.clone()],
+        ..Default::default()
+    };
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let get = Call::CanvasGet { project_id: 1 };
+            l.model.on_response(&get, Ok(json!(canvas)));
+            l.dirty = true;
+        })
+    });
+    draw(cx);
+    cx.simulate_mouse_move(at + point(px(80.), px(0.)), MouseButton::Left, m);
+    cx.simulate_mouse_up(at + point(px(80.), px(0.)), MouseButton::Left, m);
+    draw(cx);
+    assert_eq!(stored(&sent(&wb, cx)), Vec::<Vec<SectionLayout>>::new());
+    assert_eq!(laid(&wb, cx, 0).x, there.x);
+}
+
 /// A fit lands on any zoom (45.2 %) and the canvas is drawn at the nearest whole percent (45 %): a
 /// held gutter still moves exactly as far as the pointer, so the next press where it was let go
 /// grabs it.

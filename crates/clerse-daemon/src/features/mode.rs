@@ -307,6 +307,7 @@ mod tests {
                 effort: None,
                 status: clerse_protocol::AgentStatus::Running,
                 stuck: None,
+                asks_folder: false,
                 tool_call_count: 0,
                 recent_tools: vec![],
                 steps: vec![],

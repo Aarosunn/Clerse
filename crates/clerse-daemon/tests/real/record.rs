@@ -84,6 +84,9 @@ pub fn write_fixture(name: &str, raw: &str, project: &Path) -> Result<String, St
     Ok(text)
 }
 
+/// What keeps the CLI from reading a folder's settings again while it runs (ADR 0032).
+const HELD_SETTINGS: &str = r#"{"hooks":{"ConfigChange":[{"matcher":"project_settings|local_settings","hooks":[{"type":"command","command":"exit 2"}]}]}}"#;
+
 /// The daemon's argv for a chat process (`drivers/claude/command.rs` `command`, fresh, with a
 /// model and no effort), with `mode` as `--permission-mode`: what [`Direct`] runs, also for a
 /// mode the daemon never passes. `the_recorders_argv_is_the_daemons` (free tier) compares it with
@@ -108,6 +111,8 @@ pub fn chat_args(mode: &str, model: &str) -> Vec<String> {
         mode,
         "--model",
         model,
+        "--settings",
+        HELD_SETTINGS,
     ]
     .map(str::to_owned)
     .to_vec()

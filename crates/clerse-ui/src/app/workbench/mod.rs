@@ -191,6 +191,8 @@ pub struct Workbench {
     /// head's click handlers (rename, Focus) do not also fire on that release. The first of
     /// them to see it takes it; else the release's bubbling mouse-up or the next press clears it.
     pub(crate) suppress_head_click: bool,
+    /// The Hub was up since the canvas was last pressed.
+    from_hub: bool,
     /// The camera waiting to be saved to the workspace's layout (`canvas::save`).
     pub(crate) cam_pending: Option<(f32, f32, f32)>,
     /// The crumb's chat switcher is open, its cursor on this row (`canvas::chats`).
@@ -544,6 +546,7 @@ impl Workbench {
             win_drag: None,
             win_hold: None,
             suppress_head_click: false,
+            from_hub: false,
             cam_pending: None,
             switcher: None,
             switcher_at: 0.,
@@ -913,6 +916,11 @@ impl Render for Workbench {
             // A press outside the rename field's box saves it (the press itself goes on). First,
             // so a shift-press below cannot stop the event before it.
             .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {
+                // The first click of a double click was on a row of the Hub, which opened: the
+                // second is no double click on what came up under the pointer.
+                if std::mem::take(&mut t.from_hub) && e.click_count > 1 {
+                    cx.stop_propagation();
+                }
                 // A hold the canvas left (the Hub opened mid-drag) ends unsaved.
                 if !t.on_canvas() {
                     t.cancel_hold();

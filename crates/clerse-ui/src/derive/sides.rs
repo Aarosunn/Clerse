@@ -268,6 +268,7 @@ fn agent_mark(model: &Model, a: &Agent) -> SideMark {
         AgentStatus::Stopped => SideMark::Stopped,
         AgentStatus::Done | AgentStatus::Unknown => SideMark::Done,
         AgentStatus::Running if agent_requests(model, a).next().is_some() => SideMark::Asks,
+        AgentStatus::Running if a.asks_folder => SideMark::Asks,
         AgentStatus::Running if a.stuck.is_some() => SideMark::Stuck,
         AgentStatus::Running => SideMark::Running,
     }
@@ -325,6 +326,7 @@ fn agent_entry(ctx: &Ctx, a: &Agent, look: AgentLook, depth: usize) -> Entry {
     let now = match mark {
         SideMark::Asks => (agent_requests(model, a).next())
             .map(|r| first_line(r.description.as_ref().unwrap_or(&r.tool_name)))
+            .or_else(|| a.stuck.clone()) // the folder's question
             .unwrap_or_default(),
         SideMark::Stuck => a.stuck.clone().unwrap_or_default(),
         SideMark::Running => (a.recent_tools.first().cloned()).unwrap_or_else(|| "Starting".into()),

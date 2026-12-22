@@ -14,10 +14,10 @@ use crate::features::agents::TurnAgents;
 use crate::features::plan::{self, PlanNote};
 use crate::features::shells::Running;
 use crate::features::spawned::{self, Calls, Spawned};
-use crate::features::{agent_tools, commands, context, usage};
+use crate::features::{agent_tools, commands, context, folder, usage};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
-    AgentStatus, AttachmentId, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
+    AgentStatus, AttachmentId, Driver, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
     PermissionOutcome, ProjectId, RpcError, ToolKind, ToolPermission, TurnUsage,
 };
 use std::collections::HashMap;
@@ -157,8 +157,50 @@ enum Left {
 }
 
 impl Turn {
+    /// An agent's turn waits until the user has answered about the folder's own settings (ADR 0032):
+    /// nothing else does. False: it is over instead.
+    async fn folder_answered(&mut self) -> bool {
+        let (app, cancel) = (self.app.clone(), self.cancel.clone());
+        loop {
+            let mut answered = std::pin::pin!(app.folder_answered.notified());
+            answered.as_mut().enable(); // before the look: an answer in between is not missed
+            let project = app.store.get_project(self.project_id).ok().flatten();
+            let own = project.map(|p| folder::for_agent(&app, &p, self.setup.cli.driver));
+            match own {
+                Some(Ok(Some(own))) => {
+                    self.setup.own_settings = own;
+                    if let Some(agent) = &mut self.spawned {
+                        agent.folder_answered(&app);
+                    }
+                    return true;
+                }
+                Some(Ok(None)) => {}
+                Some(Err(e)) => {
+                    self.fail(EndReason::Internal, e.message);
+                    return false;
+                }
+                None => {
+                    self.fail(EndReason::Internal, "the workspace is gone".into());
+                    return false;
+                }
+            }
+            tokio::select! {
+                biased;
+                _ = cancel.notified() => {
+                    self.fail(EndReason::Cancelled, "cancelled".into());
+                    return false;
+                }
+                _ = answered => {}
+            }
+        }
+    }
+
     /// Goes on in the idle session of `reuse_tip` if there is one; otherwise opens one at `origin`.
     pub(super) async fn run(mut self, origin: Origin, mut prompt: Prompt) {
+        let waits = self.spawned.as_ref().is_some_and(Spawned::asks_folder);
+        if waits && !self.folder_answered().await {
+            return;
+        }
         let reuse = self.reuse.take();
         let idle = match reuse.as_ref().map(|r| r.tip) {
             // A Stop during the wait (up to 3 s for the previous turn's context answer) ends the
@@ -397,8 +439,11 @@ impl Turn {
             // It stays up for the next message from this node (idle timer, LRU cap), and for what it
             // runs in the background; after an error only for that: nobody stopped its agents.
             let failed = self.node.status == NodeStatus::Error && !stopped;
+            // It started with the folder's files as they were before an answer about them.
+            let old_files = self.setup.cli.driver == Driver::Claude
+                && folder::answered_since(&self.app, self.project_id, self.node.created_at);
             let id = self.park(session, woken);
-            if !still_current_epoch || failed {
+            if !still_current_epoch || failed || old_files {
                 self.app.live.expire(id);
             }
         } else {
@@ -907,7 +952,7 @@ mod tests {
     use crate::drivers::script;
     use crate::execution::start::{own_place, start_own_turn};
     use crate::features::accounts::Cli;
-    use clerse_protocol::{Allow, Decision, Driver, NodeContent, Role, ShellStatus};
+    use clerse_protocol::{Allow, Decision, NodeContent, Role, ShellStatus};
     use std::path::PathBuf;
     use std::time::Duration;
 

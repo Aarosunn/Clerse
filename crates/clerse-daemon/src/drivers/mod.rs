@@ -36,8 +36,8 @@
 use crate::App;
 use crate::control::permissions::Verdict;
 use crate::features::accounts::Cli;
-use crate::features::agent_tools;
 use crate::features::spawned::Calls;
+use crate::features::{agent_tools, folder};
 use clerse_protocol::{
     AttachmentInput, Capabilities, Driver, EndReason, Model, PermissionMode, UsageWindow,
 };
@@ -283,7 +283,18 @@ impl AnySession {
         match setup.cli.driver {
             Driver::Claude => {
                 let tools = agent_tools::give(app, setup);
-                claude::ClaudeSession::open(setup, origin, tools)
+                let mut now = setup.clone();
+                // Before the look at all that counts: a change after this one is seen by either.
+                let held = folder::settings_held(app, &now.cwd);
+                if now.own_settings && !folder::still_used(app, &now.cwd) {
+                    eprintln!(
+                        "clerse-daemon: warn: {}: its Claude settings changed before this start: left out",
+                        now.cwd.display()
+                    );
+                    now.own_settings = false;
+                }
+                let held = now.own_settings.then(|| Box::new(held) as claude::Held);
+                claude::ClaudeSession::open(&now, origin, tools, held)
                     .map(|s| AnySession::Claude(Box::new(s)))
             }
             Driver::Codex => (codex::CodexSession::open(app, setup, origin).await)

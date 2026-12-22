@@ -310,6 +310,40 @@ fn a_labelled_layout_save_is_undoable_and_shows_at_once() {
     assert_eq!(m.layout, Some(at(50.)));
 }
 
+/// Nothing goes over the stored canvas before the daemon has said what it is: not on a first
+/// open, not after a reconnect, not from an answer that does not read.
+#[test]
+fn no_layout_is_saved_before_the_stored_one_is_in() {
+    let get = Call::CanvasGet { project_id: 1 };
+    let at = |x| CanvasLayout {
+        camera: Some(clerse_protocol::Camera { x, y: 0., zoom: 1. }),
+        ..Default::default()
+    };
+    let mut m = model();
+    m.layout = None; // just opened
+    assert_eq!(m.set_layout(at(1.), None), vec![]);
+    assert_eq!(m.layout, None);
+    m.on_response(&get, Ok(json!(at(2.))));
+    assert!(m.layout_came);
+    assert_eq!(m.set_layout(at(3.), None).len(), 1);
+
+    m.on_disconnected("test");
+    m.on_connected();
+    assert_eq!(m.set_layout(at(4.), None), vec![], "asked, not answered");
+    assert_eq!(m.layout, Some(at(3.)), "the known one shows meanwhile");
+    // Another window moved it meanwhile.
+    m.on_response(&get, Ok(json!(at(5.))));
+    assert_eq!(m.layout, Some(at(5.)));
+    assert_eq!(m.set_layout(at(6.), None).len(), 1);
+
+    m.on_response(&get, Ok(json!({"sections": 7})));
+    assert_eq!(
+        m.set_layout(at(7.), None),
+        vec![],
+        "unreadable is not empty"
+    );
+}
+
 #[test]
 fn a_labelled_layout_save_offline_changes_nothing() {
     let mut m = model();
