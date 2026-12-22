@@ -129,6 +129,11 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-note"));
+    // `--fixture canvas-agent-tabs`, `-full`: a live model without a daemon, its agents open.
+    let sides = (args.iter().position(|a| a == "--fixture"))
+        .and_then(|i| args.get(i + 1))
+        .filter(|n| n.starts_with("canvas-agent-tabs"))
+        .map(|n| n.ends_with("-full"));
     // `--fixture canvas-tiles-drag`, `canvas-tiles-views`: a tile in the hand.
     let carried = (args.iter().position(|a| a == "--fixture"))
         .and_then(|i| clerse_ui::fixtures::carried(args.get(i + 1)?));
@@ -210,6 +215,18 @@ fn main() {
                     let page = gallery_page.unwrap_or(0);
                     cx.open_window(options, |_, cx| {
                         cx.new(|_| clerse_theme::gallery::Gallery::new(page))
+                    })
+                    .map(|_| ())
+                }
+                _ if sides.is_some() => {
+                    clerse_ui::app::bind_keys(cx);
+                    cx.open_window(options, |window, cx| {
+                        cx.new(|cx| {
+                            let model = clerse_ui::fixtures::sides::model();
+                            let mut wb = clerse_ui::app::Workbench::with_model(model, window, cx);
+                            wb.show_sides(sides == Some(true), cx);
+                            wb
+                        })
                     })
                     .map(|_| ())
                 }

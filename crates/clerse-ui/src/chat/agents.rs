@@ -239,6 +239,17 @@ impl Book {
         Some(Call::AgentList { node_id: root })
     }
 
+    /// The agents of chat `root`, oldest first.
+    pub fn of(&self, root: NodeId) -> &[Agent] {
+        self.chats.get(&root).map_or(&[], |c| &c.list)
+    }
+
+    pub fn find(&self, id: AgentId) -> Option<&Agent> {
+        (self.chats.values())
+            .flat_map(|c| &c.list)
+            .find(|a| a.id == id)
+    }
+
     /// A lost socket: every shown chat is read again.
     pub fn forget_asked(&mut self) {
         self.asked.clear();

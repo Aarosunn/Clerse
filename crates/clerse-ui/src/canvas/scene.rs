@@ -194,6 +194,8 @@ pub struct Win {
     /// The subagent strip above a chat's head (artifact `.cagents`); `None`: the chat has none
     /// shown, or this is no chat.
     pub agents: Option<crate::chat::agents::Agents>,
+    /// Its agents and shells: the chips of a chat or branch, the head of a window that shows them.
+    pub side: crate::chat::side::Side,
 }
 
 impl Win {
@@ -225,6 +227,7 @@ impl Win {
             body,
             about,
             agents,
+            side,
         } = self;
         *id == other.id
             && *section == other.section
@@ -249,6 +252,7 @@ impl Win {
             && *body == other.body
             && *about == other.about
             && *agents == other.agents
+            && *side == other.side
     }
 
     /// A chat's own window (its main chain, or the empty project's "New chat"), not a branch or

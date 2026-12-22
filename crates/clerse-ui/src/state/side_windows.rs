@@ -48,7 +48,7 @@ impl SideKey {
 }
 
 /// The tabs of an open window: never empty, and `shown` is one of them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SideTabs {
     pub tabs: Vec<SideId>,
     pub shown: SideId,
@@ -79,7 +79,7 @@ pub enum Opened {
     Already,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Change {
     CloseTab(SideId),
     MinimiseTab(SideId),
@@ -88,7 +88,7 @@ enum Change {
 }
 
 /// One undo step: a tab or a whole window that went, and the tabs from before.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Step {
     pub key: SideKey,
     change: Change,
@@ -102,6 +102,11 @@ impl Step {
             Change::CloseTab(t) | Change::MinimiseTab(t) => Some(t),
             Change::Close | Change::Fold => None,
         }
+    }
+
+    /// The dash did it, not an x.
+    pub fn minimises(&self) -> bool {
+        matches!(self.change, Change::MinimiseTab(_) | Change::Fold)
     }
 
     /// The window was minimised: it comes back where it stood. A closed one opens at its default
@@ -131,6 +136,12 @@ pub struct SideWindows {
 }
 
 impl SideWindows {
+    /// The windows of chats and branches that are gone are forgotten.
+    pub fn retain_owners(&mut self, live: impl Fn(NodeId) -> bool) {
+        self.open.retain(|k, _| live(k.owner));
+        self.folded.retain(|k, _| live(k.owner));
+    }
+
     /// The tabs of window `key`, while it is open.
     pub fn get(&self, key: SideKey) -> Option<&SideTabs> {
         self.open.get(&key)
