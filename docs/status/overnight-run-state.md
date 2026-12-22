@@ -333,6 +333,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 18:46: **the owner (18:41): use as much of Codex as possible; the real Claude tests are approved from 20:00 on** ($50 cap stays). `.runs/bin/real-codex` now allows 3000 turns, 1500 processes, 2 hours each (was 40 / 60 / 10 min); signing in or out and the account's one free limit reset stay refused. Codex at 18:41: 0 % of 5 h (reset 23:41) and of the week (28 Dec), no paid credits. Running: two code reviews by Codex (`.runs/tmp/CX/review/{1,2}.md`, read-only, without the owner's config) and long real Codex sessions through the daemon (`.runs/tmp/CX/FINDINGS.md`, until 01:40). From 20:00: long real Claude sessions (claude2, once its window is back at ~21:10) + REV2/A F4 and F7.
 
+- 18:55: the first two Codex reviews reported 16 possible reliability bugs from reading (`.runs/tmp/CX/review/{1,2}.md`; not verified yet, one looks real: a side question made into a branch can get Bypass for the wrong CLI). Builders CX1 (daemon, L5, `v020-CX1`) and CX2 (app, L4, `v020-CX2`) prove each with a failing test, then fix; first parts due 20:10. Third Codex review (its driver, approvals, folders) runs. Codex 5-hour window 46 % used, resets 23:41; week 7 %.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
