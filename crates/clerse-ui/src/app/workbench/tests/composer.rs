@@ -84,6 +84,42 @@ fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppCon
     );
 }
 
+/// `5fc18a02`: a branch's model picker hangs over the Views window beside it, whole and on top: the
+/// part past the branch's edge takes the press, not the View card under it.
+#[gpui::test]
+fn a_branchs_model_picker_hangs_over_the_views_beside_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("canvas-tiles").unwrap(), cx);
+    // The last branch, just left of the Views window; both on screen.
+    let (branch, right) = wb.update(cx, |t, cx| {
+        let chats = t.scene.windows.iter().filter(|w| w.is_chat());
+        let w = chats.max_by(|a, b| a.rect.x.total_cmp(&b.rect.x)).unwrap();
+        let (id, r) = (w.id, w.rect);
+        t.camera.zoom = 0.7;
+        t.camera.pan = point(500. - r.x * 0.7, 200. - r.y * 0.7);
+        cx.notify();
+        (id, px(500. + r.w * 0.7))
+    });
+    click(cx, point(right - px(150.), px(260.)));
+    cx.simulate_keystrokes("ctrl-m");
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.controls.open),
+        Some((Menu::Model, branch))
+    );
+    let before = wb.read_with(cx, |t, _| t.scene.selected);
+    // Row 6: Medium, in the right column.
+    click_on(cx, "popover-row-6");
+    let row = cx.debug_bounds("popover-row-6").unwrap();
+    assert!(row.center().x > right, "past the branch's edge: {row:?}");
+    wb.read_with(cx, |t, _| {
+        assert_eq!(t.controls.open, None, "picked");
+        assert_eq!(
+            t.controls.composer(branch, "").effort.as_deref(),
+            Some("Medium")
+        );
+        assert_eq!(t.scene.selected, before, "the card under it got nothing");
+    });
+}
+
 /// The context meter opens the page's panel above the composer box, its right edge 40 px past the
 /// meter's; the close button, and a press anywhere outside, shut it.
 #[gpui::test]
