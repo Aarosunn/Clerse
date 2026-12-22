@@ -1204,8 +1204,8 @@ pub const FLASH_CARD: u32 = 0xB4473A1F;
 /// What the pointer carries (`winDrag`: `DSMALL`, `.held`): its size and opacity in the hand.
 pub const HELD_SCALE: f32 = 0.55;
 pub const HELD_OPACITY: f32 = 0.9;
-/// A miniature's opacity as it leaves the message it grows out of (`grow`), and that message's
-/// meanwhile (`.cdrag`).
+/// A miniature's opacity as it leaves the message it grows out of (`grow`); that message's, or a
+/// held tab's, meanwhile (`.cdrag`).
 pub const PULL_OPACITY: f32 = 0.25;
 pub const PULLED_OPACITY: f32 = 0.45;
 /// Where a miniature is held, from its corner: by its tab (`o.grab`); a Views window's too.

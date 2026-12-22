@@ -104,6 +104,16 @@ impl Camera {
             (f32::from(p.y) - self.pan.y) / self.zoom,
         )
     }
+    /// The canvas rect drawn at window rect `b`.
+    pub fn world_rect(&self, b: Bounds<Pixels>) -> Rect {
+        let (x, y) = self.world(b.origin);
+        Rect {
+            x,
+            y,
+            w: f32::from(b.size.width) / self.zoom,
+            h: f32::from(b.size.height) / self.zoom,
+        }
+    }
     /// The world rect visible in `screen` (window px).
     pub fn visible(&self, screen: Rect) -> Rect {
         Rect {

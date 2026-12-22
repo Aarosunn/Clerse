@@ -52,8 +52,16 @@ pub struct Pose {
 struct Landing {
     t: f64,
     from: Pose,
-    /// A miniature that goes back into what it grew out of.
-    back: bool,
+    end: End,
+}
+
+/// What becomes of the held thing in its box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum End {
+    /// It stands there, at full size.
+    Stands,
+    /// A miniature goes into what it is of (its message, its tab), as wide as that.
+    Back,
 }
 
 /// Something in the hand, or on its way out of it.
@@ -190,20 +198,21 @@ impl Carry {
         self.home
     }
 
-    /// Let go over a place: it is on its way there, not home.
+    /// Let go over a place where it will stand: it is on its way there, not home.
     pub fn goes_in(&self) -> bool {
-        self.landing.is_some() && self.goal.0 != Place::Home
+        (self.landing).is_some_and(|l| l.end == End::Stands) && self.goal.0 != Place::Home
     }
 
     /// Let go into `place`, whose box is `rect`; [`Place::Home`]: it goes back.
     pub fn let_go(&mut self, place: Place, rect: Rect, now: f64) {
         let from = self.pose(now);
         self.head_for((place, rect), now);
-        self.landing = Some(Landing {
-            t: now,
-            from,
-            back: self.mini && place == Place::Home,
-        });
+        let end = match place {
+            Place::In(_, Target::Row(_)) => End::Back,
+            Place::Home if self.mini => End::Back,
+            _ => End::Stands,
+        };
+        self.landing = Some(Landing { t: now, from, end });
     }
 
     /// The box it lands in is at `rect` now.
@@ -216,7 +225,7 @@ impl Carry {
     pub fn becomes(&mut self, wide: f32) {
         if let Some(l) = &mut self.landing {
             l.from.scale *= self.wide / wide.max(1.);
-            l.back = false;
+            l.end = End::Stands;
         }
         (self.mini, self.wide) = (false, wide);
     }
@@ -225,19 +234,20 @@ impl Carry {
         if let Some(l) = self.landing {
             let e = self.k(motion::HELD_LAND, l.t, now);
             let goal = self.goal.1;
-            let to = if l.back { goal.w / self.wide } else { 1. };
+            let to = match l.end {
+                End::Stands => 1.,
+                End::Back => goal.w / self.wide,
+            };
             return Pose {
                 corner: mix_pt(l.from.corner, (goal.x, goal.y), e),
                 scale: mix(l.from.scale, to, e),
-                opacity: if l.back {
-                    let k = ((now - l.t) as f32 / motion::HELD_LAND.ms as f32).min(1.);
-                    if self.still {
-                        0.
-                    } else {
+                opacity: match l.end {
+                    End::Stands => HELD_OPACITY,
+                    End::Back if self.still => 0.,
+                    End::Back => {
+                        let k = ((now - l.t) as f32 / motion::HELD_LAND.ms as f32).min(1.);
                         l.from.opacity.min(2. - 2. * k)
                     }
-                } else {
-                    HELD_OPACITY
                 },
             };
         }
@@ -422,6 +432,19 @@ mod tests {
             (end.corner, end.scale, end.opacity),
             ((900., 400.), 0.5, 0.)
         );
+    }
+
+    /// A tab put down in its own row: its miniature goes into the tab, as wide as that.
+    #[test]
+    fn let_go_in_its_row_a_tab_goes_back_into_it() {
+        let mut c = Carry::new(r(900., 100., 120., 23.), 600., (70., 14.), true, false, 0.);
+        let to = r(1100., 100., 120., 23.);
+        let row = Place::In(1, Target::Row(2));
+        c.let_go(row, to, 300.);
+        assert!(!c.goes_in());
+        let end = c.pose(560.);
+        assert_eq!((end.corner, end.opacity), ((1100., 100.), 0.));
+        assert!((end.scale - 0.2).abs() < 1e-5);
     }
 
     #[test]

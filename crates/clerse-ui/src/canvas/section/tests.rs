@@ -120,7 +120,7 @@ fn the_section_is_laid_out_as_on_the_page() {
                     open: o.clone(),
                     views: vec![],
                 };
-                landing::preview(&d, held, target).map_or(s.clone(), |(s, _)| s)
+                landing::preview(&d, held, target, &[]).map_or(s.clone(), |(s, _)| s)
             };
             match step["op"].as_str().unwrap() {
                 "toggle" => match tile("tile") {
@@ -264,8 +264,13 @@ fn a_tile_without_its_neighbour_joins_the_row() {
 fn tiles_that_leave_the_chat_alone_come_back_as_they_stood() {
     let o = open(&[2, 3], &[]);
     let d = with(&o);
-    let (s, _) = landing::preview(&d, Dragged::Tile(B3), Target::Beside(B2, TileSide::Bottom))
-        .expect("under branch 2");
+    let (s, _) = landing::preview(
+        &d,
+        Dragged::Tile(B3),
+        Target::Beside(B2, TileSide::Bottom),
+        &[],
+    )
+    .expect("under branch 2");
     let was = rects(&s, &o);
     let gone = settle(&s, &home(), &open(&[], &[]));
     assert_eq!(gone.tree, None);
@@ -283,14 +288,20 @@ fn a_tile_comes_back_beside_what_still_stands_there() {
         (s.tree.iter()).flat_map(|t| t.leaves()).copied().collect()
     };
     // Branch 2 left of the two others: that is where it stood.
-    let (s, _) = landing::preview(&d, Dragged::Tile(B2), Target::Beside(CHAT, TileSide::Right))
-        .expect("first beside the chat");
+    let (s, _) = landing::preview(
+        &d,
+        Dragged::Tile(B2),
+        Target::Beside(CHAT, TileSide::Right),
+        &[],
+    )
+    .expect("first beside the chat");
     assert_eq!(order(&s), [B2, B3, W1]);
     let d = drawn(&s, &open(&[3], &[7]));
     let (s, _) = landing::preview(
         &d,
         Dragged::Tile(W1),
         Target::Beside(CHAT, TileSide::Bottom),
+        &[],
     )
     .expect("under the chat");
     assert_eq!(order(&settle(&s, &home(), &o)), [B2, B3]);

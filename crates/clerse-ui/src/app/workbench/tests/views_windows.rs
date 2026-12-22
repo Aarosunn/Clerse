@@ -479,3 +479,49 @@ fn a_card_outlives_its_branch_and_a_restart(cx: &mut TestAppContext) {
     let owner = Some("Branch (deleted)".to_string());
     assert_eq!(owner_of_card(&wb, cx), Some((owner, false)));
 }
+
+/// The label of the next undo step, and the status line.
+fn said(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Option<String>, String) {
+    wb.read_with(cx, |t, _| {
+        let m = &t.live_ref().unwrap().model;
+        let next = m.undo.next(m.surface().unwrap(), true);
+        (next.map(|e| e.label.clone()), m.status.clone())
+    })
+}
+
+/// `tabRow`: a hidden tab dragged past the shown one takes its place in the row. The box shows
+/// that place, no window moves, the same tab shows, and `u` puts the row back.
+#[gpui::test]
+fn a_tab_dragged_along_its_row_takes_another_place(cx: &mut TestAppContext) {
+    use super::sections::settle;
+    let (wb, cx) = open_stacked(cx);
+    let before = shown(&wb, cx).0;
+    let at = |cx: &mut VisualTestContext, tab| {
+        draw(cx);
+        cx.debug_bounds(tab).expect("drawn")
+    };
+    let (one, two) = (at(cx, "views-tab-1"), at(cx, "views-tab-2"));
+    let (m, left) = (Modifiers::default(), Some(MouseButton::Left));
+    let to = two.center() + point(px(4.), px(0.));
+    cx.simulate_mouse_move(one.center(), None, m);
+    cx.simulate_mouse_down(one.center(), MouseButton::Left, m);
+    cx.simulate_mouse_move(to, left, m);
+    settle(&wb, cx);
+    let mark = at(cx, "landing-box");
+    assert!((mark.size.width - one.size.width).abs() < px(1.5));
+    assert!(mark.left() > one.right(), "{mark:?} after {one:?}");
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    settle(&wb, cx);
+    let (label, status) = said(&wb, cx);
+    assert_eq!(label.as_deref(), Some("move a tab"));
+    assert_eq!(status, "Views moved in the row (u undoes)");
+    let order = |s: &SectionLayout| (s.stacks[0].tabs.clone(), s.stacks[0].shown);
+    assert_eq!(order(&layout(&wb, cx)), (vec![2, 1], 2));
+    let after = shown(&wb, cx).0;
+    assert_eq!((after[0].id, after[0].frame), (2, before[0].frame));
+    let saves = sent(&wb, cx);
+    let saves = saves.iter().filter(|c| matches!(c, Call::CanvasSet { .. }));
+    assert_eq!(saves.count(), 1);
+    cx.simulate_keystrokes("escape u");
+    assert_eq!(order(&layout(&wb, cx)), (vec![1, 2], 2));
+}

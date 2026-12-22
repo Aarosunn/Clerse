@@ -44,25 +44,42 @@ pub enum Target {
     Stack(ViewsWindowId),
     /// A card: beside another one in this window.
     CardBeside(ViewsWindowId, ViewId, TileSide),
-    /// A card: the only one in this window; or into a minimised one, which stays minimised.
+    /// A card: the only one in this window.
     Window(ViewsWindowId),
     /// A card: a Views window of its own.
     NewWindow,
+    /// A tab: this place in its own row, counted without itself.
+    Row(usize),
 }
 
+/// A tab as its row laid it out (canvas px): its box, and the room from there to the next tab.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TabAt {
+    pub rect: Rect,
+    pub room: f32,
+}
+
+/// The row of tabs a held tab stands in, in order, as drawn; empty for anything else.
+pub type Row<'a> = &'a [(ViewsWindowId, TabAt)];
+
 /// The place in section `d`, drawn as `now`, that `held` means at canvas point `at`; `None`: none,
-/// or its own.
-pub fn target(d: &Drawn, now: &Solved, held: Held, at: (f32, f32)) -> Option<Target> {
+/// or its own. `row`: a held tab's.
+pub fn target(d: &Drawn, now: &Solved, held: Held, row: Row, at: (f32, f32)) -> Option<Target> {
     match held {
         Held::Tile(t) => tile_target(d, now, t, at),
-        Held::Tab(w) => tab_target(d, now, w, at),
+        Held::Tab(w) => tab_target(d, now, w, row, at),
         Held::Card(v) => card_target(d, now, v, at),
     }
 }
 
-/// The section when `held` is put down at `target`, and the box it takes there (canvas px;
-/// `None`: it went into a minimised window). `None`: that changes nothing.
-pub fn preview(d: &Drawn, held: Held, target: Target) -> Option<(SectionLayout, Option<Rect>)> {
+/// The section when `held` is put down at `target`, and the box it takes there (canvas px).
+/// `None`: that changes nothing. `row`: a held tab's.
+pub fn preview(
+    d: &Drawn,
+    held: Held,
+    target: Target,
+    row: Row,
+) -> Option<(SectionLayout, Option<Rect>)> {
     let mut s = d.layout.clone();
     let mut open = d.open.clone();
     match (held, target) {
@@ -100,6 +117,10 @@ pub fn preview(d: &Drawn, held: Held, target: Target) -> Option<(SectionLayout, 
             section::set_own(&mut s, t, d.home.views_w);
             place(&mut s, t, k, side)?;
         }
+        // Only the row changes: the tile it stands over stays as it is.
+        (Held::Tab(w), Target::Row(to)) => {
+            return windows::reorder(&mut s, &open, w, to).then(|| (s, row_box(row, w, to)));
+        }
         (Held::Card(v), _) => {
             if !open.views.contains(&v) {
                 open.resting.retain(|o| *o != v);
@@ -123,10 +144,11 @@ pub fn preview(d: &Drawn, held: Held, target: Target) -> Option<(SectionLayout, 
     Some((s, rect))
 }
 
-/// [`target`] and [`preview`] at once: what letting go of `held` at `at` does.
+/// [`target`] and [`preview`] at once: what letting go of `held` at `at` does. Not for a tab over
+/// its own row, which has to be measured.
 pub fn drop_at(d: &Drawn, held: Held, at: (f32, f32)) -> Option<(SectionLayout, Option<Rect>)> {
     let now = solve(&d.layout, &d.open);
-    preview(d, held, target(d, &now, held, at)?)
+    preview(d, held, target(d, &now, held, &[], at)?, &[])
 }
 
 /// The same tiles and cards in the same places.
@@ -192,7 +214,30 @@ fn tile_target(d: &Drawn, now: &Solved, t: SectionTile, at: (f32, f32)) -> Optio
     drop_side(now.all().filter(|(k, _)| *k != t), at, near).map(beside)
 }
 
-fn tab_target(d: &Drawn, now: &Solved, w: ViewsWindowId, at: (f32, f32)) -> Option<Target> {
+/// The place of tab `held` in its row with the pointer at `x`: as many tabs before it as have their
+/// middle left of the pointer (`tabRow`). `None`: its own.
+fn row_index(row: Row, held: ViewsWindowId, x: f32) -> Option<usize> {
+    let own = row.iter().position(|(id, _)| *id == held)?;
+    let left = |(id, t): &&(ViewsWindowId, TabAt)| *id != held && t.rect.x + t.rect.w / 2. < x;
+    let to = row.iter().filter(left).count();
+    (to != own).then_some(to)
+}
+
+/// The box of tab `held` as tab `to` of its row: its own size, after the tabs before it.
+fn row_box(row: Row, held: ViewsWindowId, to: usize) -> Option<Rect> {
+    let own = row.iter().find(|(id, _)| *id == held)?.1.rect;
+    let before = row.iter().filter(|(id, _)| *id != held).take(to);
+    let x = row.first()?.1.rect.x + before.map(|(_, t)| t.rect.w + t.room).sum::<f32>();
+    Some(Rect { x, ..own })
+}
+
+fn tab_target(
+    d: &Drawn,
+    now: &Solved,
+    w: ViewsWindowId,
+    tabs: Row,
+    at: (f32, f32),
+) -> Option<Target> {
     let top = windows::top(&d.layout, &d.open, w);
     let own = now.tile(SectionTile::Views(top))?;
     let row = Rect {
@@ -201,7 +246,7 @@ fn tab_target(d: &Drawn, now: &Solved, w: ViewsWindowId, at: (f32, f32)) -> Opti
         ..own
     };
     if row.contains(at) {
-        return None; // its place in the row: `views_window::reorder`
+        return row_index(tabs, w, at.0).map(Target::Row);
     }
     if let Some(on) = stack_under(now, at) {
         return (on != top).then_some(Target::Stack(on));
@@ -311,7 +356,7 @@ fn place_card(s: &mut SectionLayout, open: &Open, v: ViewId, target: Target) -> 
     let id = match target {
         Target::CardBeside(id, ..) | Target::Window(id) => id,
         Target::NewWindow => windows::make(s),
-        Target::Beside(..) | Target::Stack(_) => return None,
+        Target::Beside(..) | Target::Stack(_) | Target::Row(_) => return None,
     };
     for w in &mut s.windows {
         w.tree = (w.tree.take()).and_then(|n| split_tree::remove(n, v).0);
