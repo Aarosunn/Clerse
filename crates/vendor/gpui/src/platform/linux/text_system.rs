@@ -8,6 +8,7 @@ use collections::HashMap;
 use cosmic_text::{
     Attrs, AttrsList, CacheKey, Family, Font as CosmicTextFont, FontFeatures as CosmicFontFeatures,
     FontSystem, ShapeBuffer, ShapeLine, SwashCache,
+    fontdb::{Database, ID},
 };
 
 use itertools::Itertools;
@@ -17,7 +18,7 @@ use pathfinder_geometry::{
     vector::{Vector2F, Vector2I},
 };
 use smallvec::SmallVec;
-use std::{borrow::Cow, sync::Arc};
+use std::{borrow::Cow, sync::Arc, thread::JoinHandle};
 
 pub(crate) struct CosmicTextSystem(RwLock<CosmicTextSystemState>);
 
@@ -36,6 +37,8 @@ impl FontKey {
 struct CosmicTextSystemState {
     swash_cache: SwashCache,
     font_system: FontSystem,
+    /// Reads the fonts installed in the system; `None` once `font_system` has them.
+    system_fonts: Option<JoinHandle<(String, Database)>>,
     scratch: ShapeBuffer,
     /// Bytes of text shaped since the words cached by `font_system` were last trimmed.
     shaped_since_trim: usize,
@@ -57,17 +60,27 @@ struct LoadedFont {
 
 impl CosmicTextSystem {
     pub(crate) fn new() -> Self {
-        // todo(linux) make font loading non-blocking
-        let mut font_system = FontSystem::new();
+        // Reading what the system has installed takes longer than a first frame may, which needs
+        // none of it: see `take_system_fonts`.
+        let system_fonts = std::thread::Builder::new()
+            .name("fonts".into())
+            .spawn(|| FontSystem::new().into_locale_and_db())
+            .expect("a thread for the fonts");
 
         Self(RwLock::new(CosmicTextSystemState {
-            font_system,
+            font_system: FontSystem::new_with_locale_and_db(String::new(), Database::new()),
+            system_fonts: Some(system_fonts),
             swash_cache: SwashCache::new(),
             scratch: ShapeBuffer::default(),
             shaped_since_trim: 0,
             loaded_fonts: Vec::new(),
             font_ids_by_family_cache: HashMap::default(),
         }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_system_fonts(&self) -> bool {
+        self.0.read().system_fonts.is_none()
     }
 }
 
@@ -83,9 +96,9 @@ impl PlatformTextSystem for CosmicTextSystem {
     }
 
     fn all_font_names(&self) -> Vec<String> {
-        let mut result = self
-            .0
-            .read()
+        let mut state = self.0.write();
+        state.take_system_fonts();
+        let mut result = state
             .font_system
             .db()
             .faces()
@@ -217,6 +230,39 @@ impl CosmicTextSystemState {
         Ok(())
     }
 
+    /// The fonts installed in the system join those the app added; false: they are here already.
+    /// Until then text is set with the app's own, and this is called by whatever they cannot do: a
+    /// family that is not theirs, a character they do not have. So nothing looks different later.
+    /// Waits for the thread that reads them, if it is not done.
+    fn take_system_fonts(&mut self) -> bool {
+        let Some(reading) = self.system_fonts.take() else {
+            return false;
+        };
+        let Some((locale, system)) = reading.join().ok() else {
+            log::error!("the system's fonts could not be read");
+            return false;
+        };
+        let empty = FontSystem::new_with_locale_and_db(String::new(), Database::new());
+        // The app's fonts keep their ids, which loaded fonts and pictures of glyphs go by.
+        let (_, mut all) = std::mem::replace(&mut self.font_system, empty).into_locale_and_db();
+        for face in system.faces() {
+            all.push_face_info(face.clone());
+        }
+        // As `FontSystem::new` sets them.
+        all.set_monospace_family("Noto Sans Mono");
+        all.set_sans_serif_family("Open Sans");
+        all.set_serif_family("DejaVu Serif");
+        self.font_system = FontSystem::new_with_locale_and_db(locale, all);
+        true
+    }
+
+    fn faces_of(&self, name: &str) -> SmallVec<[(ID, String); 4]> {
+        (self.font_system.db().faces())
+            .filter(|face| face.families.iter().any(|family| *name == family.0))
+            .map(|face| (face.id, face.post_script_name.clone()))
+            .collect()
+    }
+
     #[profiling::function]
     fn load_family(
         &mut self,
@@ -226,13 +272,10 @@ impl CosmicTextSystemState {
         // TODO: Determine the proper system UI font.
         let name = crate::text_system::font_name_with_fallbacks(name, "IBM Plex Sans");
 
-        let families = self
-            .font_system
-            .db()
-            .faces()
-            .filter(|face| face.families.iter().any(|family| *name == family.0))
-            .map(|face| (face.id, face.post_script_name.clone()))
-            .collect::<SmallVec<[_; 4]>>();
+        let mut families = self.faces_of(name);
+        if families.is_empty() && self.take_system_fonts() {
+            families = self.faces_of(name);
+        }
 
         let mut loaded_font_ids = SmallVec::new();
         for (font_id, postscript_name) in families {
@@ -427,6 +470,14 @@ impl CosmicTextSystemState {
             None,
         );
         let layout = layout_lines.first().unwrap();
+        if self.system_fonts.is_some() {
+            let asked_for = |g: &cosmic_text::LayoutGlyph| {
+                g.glyph_id != 0 && self.loaded_font(FontId(g.metadata)).font.id() == g.font_id
+            };
+            if !layout.glyphs.iter().all(asked_for) && self.take_system_fonts() {
+                return self.layout_line(text, font_size, font_runs);
+            }
+        }
 
         let mut runs: Vec<ShapedRun> = Vec::new();
         for glyph in &layout.glyphs {
