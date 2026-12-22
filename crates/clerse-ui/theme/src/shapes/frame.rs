@@ -1,9 +1,7 @@
 //! The canvas frame with its notches, the rail drawer and the side popouts.
 
-use super::kept::Kept;
 use super::*;
 use gpui::{Bounds, Hsla, PathBuilder, Pixels, Window, point, size};
-use std::cell::RefCell;
 
 // ---------------------------------------------------------------------------------------------
 // Canvas frame with popouts.

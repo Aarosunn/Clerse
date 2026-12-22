@@ -93,7 +93,7 @@ by `dev/scripts/tools/perf-gate.sh`):
   that scene may name the texture. Cached views are kept: whoever drops an image a view shows notifies the view.
 - `src/color.rs` and the three shader files: `pattern_dots`, a background of round dots, so that
   the canvas's grid is one quad (macOS and Windows not compiled here).
-- `src/scene.rs`, `Path::moved`: a path cut into triangles once is painted at another place without lyon
+- `src/scene.rs`, `Path::moved`, `Path::resized`: a path cut into triangles once is painted at another place or size without lyon
   (the theme's `shapes::kept`).
 - `src/taffy.rs`, `src/window.rs`: `Window::layout_fraction`, how far an element stands between two device pixels.
   `long_rows` lays out only the rows that show, in a tree of their own, and needs it to round them as the whole

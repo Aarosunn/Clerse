@@ -2,11 +2,9 @@
 //! folder tab as one line, and the stretched tab of a tile. Both end their tab in the same long
 //! tail. Pure geometry in design px from the shape's top-left corner; painting scales it.
 
-use super::kept::Kept;
 use super::*;
 use crate::tokens::{SECTION_RADIUS, SECTION_TAB};
 use gpui::{Bounds, Hsla, PathBuilder, Pixels, Point, Window, point, px};
-use std::cell::RefCell;
 
 /// One piece of a [`CurvePath`]; the last point is where it ends.
 #[derive(Clone, Copy, Debug, PartialEq)]

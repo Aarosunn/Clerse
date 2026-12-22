@@ -820,6 +820,19 @@ impl Path<Pixels> {
         path
     }
 
+    /// Clerse: the same path `factor` times as large about (0, 0), for a shape of straight lines
+    /// that is cut once and painted in many sizes. A curve would show the corners of its cut.
+    pub fn resized(&self, factor: f32) -> Self {
+        let mut path = self.clone();
+        path.bounds = path.bounds.map(|v| v * factor);
+        path.start = path.start * factor;
+        path.current = path.current * factor;
+        for vertex in &mut path.vertices {
+            vertex.xy_position = vertex.xy_position * factor;
+        }
+        path
+    }
+
     /// Scale this path by the given factor.
     pub fn scale(&self, factor: f32) -> Path<ScaledPixels> {
         Path {

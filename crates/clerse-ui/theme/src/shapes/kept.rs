@@ -3,6 +3,8 @@
 //! Tessellating is most of what a still shape costs. A shape is kept at (0, 0) under all that its
 //! triangles depend on (outline, size, pen) and moved to where it is painted; colours are no part
 //! of it. A zoom makes a new size each frame, so the list is short and starts over when full.
+//! (Not scaled: a curve is cut for its size, and a tab's width is rounded to device pixels, so it is
+//! another shape at each step. The mark has no curves, and is.)
 
 use gpui::{Path, Pixels};
 
@@ -15,6 +17,11 @@ pub(crate) struct Kept<K> {
 impl<K> Kept<K> {
     pub(crate) const fn new() -> Self {
         Kept { made: Vec::new() }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.made.len()
     }
 
     /// The path that `is` finds by its key, else the one `make` gives, kept under its key.

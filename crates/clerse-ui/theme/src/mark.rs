@@ -750,9 +750,22 @@ impl RenderOnce for Mark {
 }
 
 thread_local! {
-    /// The resting mark's outlines about (0, 0), `true`: the body, and half its size. The mark
-    /// stands in several places on every screen.
-    static RESTING: RefCell<Kept<(bool, f32)>> = const { RefCell::new(Kept::new()) };
+    /// The resting mark's outlines about (0, 0), `true`: the body. The mark stands in several
+    /// places on every screen, and grows with the zoom.
+    static RESTING: RefCell<Kept<bool>> = const { RefCell::new(Kept::new()) };
+}
+
+/// Half the size [`RESTING`] is cut at. Its outlines are straight lines, so any size is as sharp.
+const CUT_AT: f32 = 64.;
+
+/// The resting body, or its pane, `k` px per unit about `c`.
+fn resting(body: bool, k: f32, c: Point<Pixels>) -> Option<Path<Pixels>> {
+    let outline: &[Pt] = if body { &BODY } else { &PANE };
+    RESTING.with_borrow_mut(|kept| {
+        let cut = || Some((body, filled(outline, CUT_AT, Point::default())?));
+        let path = kept.path(|of| *of == body, cut)?;
+        Some(path.resized(k / CUT_AT).moved(c))
+    })
 }
 
 /// `outline` as a filled path, `k` px per unit about `c`.
@@ -830,12 +843,7 @@ impl Mark {
             }
             None => {
                 for (body, col) in [(true, self.body), (false, self.pane)] {
-                    let path = RESTING.with_borrow_mut(|kept| {
-                        let outline: &[Pt] = if body { &BODY } else { &PANE };
-                        let cut = || Some(((body, k), filled(outline, k, Point::default())?));
-                        kept.path(|key| *key == (body, k), cut).map(|p| p.moved(c))
-                    });
-                    if let Some(path) = path {
+                    if let Some(path) = resting(body, k, c) {
                         window.paint_path(path, col);
                     }
                 }
@@ -854,6 +862,34 @@ mod tests {
             .zip(b)
             .map(|(p, q)| (p[0] - q[0]).hypot(p[1] - q[1]))
             .fold(0., f32::max)
+    }
+
+    #[test]
+    fn the_resting_mark_is_cut_once_for_all_sizes() {
+        // Its corners, as text: gpui shows them no other way.
+        let corners = |p: Path<Pixels>| -> Vec<f32> {
+            let text = format!("{p:?}");
+            let points = text.split("xy_position: Point { x: ").skip(1);
+            points
+                .flat_map(|p| {
+                    let (x, rest) = p.split_once("px, y: ").unwrap();
+                    [
+                        x.parse().unwrap(),
+                        rest.split_once("px").unwrap().0.parse().unwrap(),
+                    ]
+                })
+                .collect()
+        };
+        let c = point(px(310.5), px(42.));
+        for k in [5.5, 14., 90.] {
+            let kept = corners(resting(true, k, c).unwrap());
+            let new = corners(filled(&BODY, k, c).unwrap());
+            assert!(!new.is_empty() && kept.len() == new.len());
+            for (a, b) in kept.iter().zip(&new) {
+                assert!((a - b).abs() < 0.01, "at {k}: {a} {b}");
+            }
+        }
+        assert_eq!(RESTING.with_borrow(Kept::len), 1);
     }
 
     #[test]
