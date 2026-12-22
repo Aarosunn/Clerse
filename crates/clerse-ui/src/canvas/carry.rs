@@ -109,6 +109,12 @@ impl Carry {
         }
     }
 
+    /// It moves in time, in a test that looks at the way there.
+    #[cfg(test)]
+    pub fn play(&mut self) {
+        self.still = false;
+    }
+
     /// Progress of `m`, which started at `since`.
     fn k(&self, m: motion::Motion, since: f64, now: f64) -> f32 {
         if self.still {

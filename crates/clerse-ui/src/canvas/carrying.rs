@@ -395,6 +395,13 @@ impl Workbench {
         (self.carrying.as_ref()).is_some_and(|c| c.on.as_ref().is_none_or(Carry::held))
     }
 
+    /// What is held moves in time from here, as in the app (motion is off in tests).
+    #[cfg(test)]
+    pub(crate) fn play_held(&mut self) {
+        let on = self.carrying.as_mut().and_then(|c| c.on.as_mut());
+        on.expect("something is held").play();
+    }
+
     /// The held pointer moved to `to`.
     pub(crate) fn carry_moved(&mut self, to: Point<Pixels>, cx: &mut Context<Self>) {
         let now = self.now_ms();

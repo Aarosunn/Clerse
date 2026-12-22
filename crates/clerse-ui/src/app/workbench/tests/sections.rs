@@ -525,6 +525,7 @@ fn a_dropped_tile_is_drawn_in_full_from_its_first_frame_at_rest(cx: &mut TestApp
         cx.simulate_mouse_move(grab, None, m);
         cx.simulate_mouse_down(grab, MouseButton::Left, m);
         cx.simulate_mouse_move(on_chat, Some(MouseButton::Left), m);
+        wb.update(cx, |t, _| t.play_held());
         settle(&wb, cx);
         assert!(!all_in(look_of(cx, "win-4")), "{how}: held at 90%");
         if how == "esc" {
