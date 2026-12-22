@@ -35,14 +35,6 @@ pub fn splash_out(t: f32) -> f32 {
     1. - SPLASH_OUT.at(t * SPLASH_OUT_MS as f32)
 }
 
-pub fn hub_fade_out() -> Duration {
-    HUB_OUT.dur()
-}
-
-pub fn ease_hub_out(t: f32) -> f32 {
-    ease_out(t)
-}
-
 /// [`play`] with the app's own ease-out over `d`.
 pub fn animate<E: IntoElement + 'static>(
     el: E,

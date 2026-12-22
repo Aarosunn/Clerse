@@ -267,6 +267,7 @@ pub(crate) fn main_composer() -> Composer {
         context_tokens: "11.8k".into(),
         agents: 0,
         context_fill: 0.1,
+        context_base: None,
         context: Box::new(sample_context()),
         model: "Opus 5.5".into(),
     }

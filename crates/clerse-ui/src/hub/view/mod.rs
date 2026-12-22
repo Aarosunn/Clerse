@@ -495,6 +495,11 @@ impl MenuView {
         self.wait_leaving = None;
     }
 
+    /// A sheet alone over the canvas (no list behind it): it leaves the canvas showing.
+    pub fn bare(&self) -> bool {
+        self.scene.screen.is_none() && self.scene.backdrop == Backdrop::Live
+    }
+
     pub fn set_scene(&mut self, scene: MenuScene, cx: &mut Context<Self>) {
         if self.scene != scene {
             let timeout = |s: &MenuScene| match &s.overlay {
@@ -846,8 +851,7 @@ impl Render for MenuView {
             _ => None,
         };
         let overlay = self.scene.overlay.as_ref();
-        // A sheet alone over the canvas (no list behind it) leaves the canvas showing.
-        let bare = self.scene.screen.is_none() && self.scene.backdrop == Backdrop::Live;
+        let bare = self.bare();
         // Over a live screen the scrim takes the clicks aimed at the screen behind it; a click on
         // it closes the sheet.
         let scrim = overlay.map(|_| {

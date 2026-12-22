@@ -254,6 +254,52 @@ impl Workbench {
         Some(middle.into_any_element())
     }
 
+    /// The Hub or a sheet over the canvas, fading in and out over it (menu.js `open`, `close`): the
+    /// canvas is drawn under it all the while. `None` once it is gone.
+    pub(crate) fn menu_layer(
+        &mut self,
+        shown: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let now = self.now_ms();
+        let fresh = shown.then(|| self.menu(window, cx));
+        let view = self.menu_view.clone();
+        // A sheet with no list behind it fades in by itself, its dim apart from its panel.
+        if shown && view.as_ref().is_some_and(|v| v.read(cx).bare()) {
+            self.menu_fade = motion::Tween::at_rest(1.);
+        } else if shown {
+            self.menu_fade.go(1., now, motion::HUB_IN);
+        } else {
+            self.menu_fade.go(0., now, motion::HUB_OUT);
+        }
+        let moving = self.menu_fade.running(now);
+        if moving {
+            window.request_animation_frame();
+        }
+        if !shown && !moving {
+            if let Some(v) = view {
+                v.update(cx, |m, _| m.leave());
+            }
+            return None;
+        }
+        // On its way out it is what it was; `menu_click` drops its clicks.
+        let layer = match fresh {
+            Some(menu) => menu,
+            None => div().size_full().child(view?).into_any_element(),
+        };
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .opacity(self.menu_fade.value(now))
+                .child(layer)
+                .into_any_element(),
+        )
+    }
+
     /// The menu (`tab`), drawn over the canvas, which stays as it was. The scene is
     /// rebuilt from the model on every frame the workbench renders (keys, events, the ticker's
     /// countdown); `set_scene` only notifies when it changed.
@@ -282,9 +328,6 @@ impl Workbench {
             }
         };
         div()
-            .absolute()
-            .top_0()
-            .left_0()
             .size_full()
             // Clicks and the wheel stop here, not on the canvas windows underneath.
             .occlude()
@@ -427,7 +470,7 @@ impl Workbench {
             .top_0()
             .left_0()
             .size_full()
-            .bg(color(CANVAS))
+            .bg(color(SPLASH_BG))
             .occlude()
             // A press skips it (a key too: `Workbench::show_splash`).
             .on_mouse_down(

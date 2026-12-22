@@ -845,6 +845,7 @@ pub(super) fn canvas_panes() -> Scene {
                         context_tokens: "9.2k".into(),
                         agents: 0,
                         context_fill: 0.1,
+                        context_base: None,
                         context: Box::new(sample_context()),
                         model: "Haiku 5.5".into(),
                     },

@@ -271,6 +271,15 @@ pub struct ReplyMeta {
     pub showing_original: bool,
 }
 
+/// What the composer does when a message is sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SendMove {
+    /// The chat was empty: it glides from the middle to the foot (M9, 420 ms).
+    Glide,
+    /// It gives 3 px and comes back (UX `sent`).
+    Recoil,
+}
+
 pub struct ThreadWindow {
     /// Shared, replaced only when the scene's window actually changed (no clone per frame). Only
     /// the size of its rect counts: its place may be an old one.
@@ -381,8 +390,6 @@ pub struct ThreadWindow {
     settled: Option<HashSet<RowId>>,
     /// External files currently dragged over this chat window (M60).
     pub(super) dropping: bool,
-    /// Incremented when this chat transitions from empty to non-empty (M9: 420 ms composer glide).
-    pub(super) first_send_glide: u64,
     /// When the empty chat took a cleared thread's place (`now`'s clock): its box glides to the
     /// middle and its question comes in from then on (`hold`).
     pub(super) cleared: Option<f64>,
@@ -398,8 +405,8 @@ pub struct ThreadWindow {
     pub(super) suggest_ghost: Option<(crate::chat::slash::SuggestView, Option<std::time::Instant>)>,
     /// `composer_ui` as drawn this frame (with a closing `/` list kept in).
     pub(super) composer_drawn: Option<ComposerView>,
-    /// Incremented when a message is sent: the composer settles from 3 px low (UX `sent`).
-    pub(super) send_recoil: u64,
+    /// How the composer answers the last send, and how many there were.
+    pub(super) sends: (u64, Option<SendMove>),
     /// A change the page plays out before showing it (`hold`), and how many there were.
     hold: Option<hold::Hold>,
     /// Set while `hold` is on: the window's own clicks that name an item index are dropped then
@@ -673,12 +680,11 @@ impl ThreadWindow {
             note: None,
             step_input: None,
             dropping: false,
-            first_send_glide: 0,
             cleared: None,
             body_at: Default::default(),
             lines_left: Default::default(),
             cut: None,
-            send_recoil: 0,
+            sends: (0, None),
             suggest_ghost: None,
             composer_drawn: None,
             queue_slide: 0,
@@ -886,14 +892,20 @@ fn near_end(offset: Pixels, max: Pixels, slack: Pixels) -> bool {
     offset <= -max + slack
 }
 
-/// `new` ends in a user message that `old` did not have: the user just sent something.
+/// A message was sent: one more of the user's than before. Its reply can come in the same update,
+/// so it need not be the last item.
 fn sent(old: &Body, new: &Body) -> bool {
-    match (old, new) {
-        (Body::Thread { items: a, .. }, Body::Thread { items: b, .. }) => {
-            b.len() > a.len() && matches!(b.last(), Some(Item::User { .. }))
-        }
-        _ => false,
-    }
+    let own = |b: &Body| match b {
+        Body::Thread { items, .. } => Some(
+            (items.iter())
+                .filter(|i| matches!(i, Item::User { .. }))
+                .count(),
+        ),
+        _ => None,
+    };
+    own(old)
+        .zip(own(new))
+        .is_some_and(|(old, new)| new == old + 1)
 }
 
 /// Its turn runs or waits for the user, so it can be stopped. What waits for the question about the
