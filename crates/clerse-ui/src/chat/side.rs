@@ -67,6 +67,9 @@ pub struct Facts {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub id: SideId,
+    /// How many agents stand between it and the chat: 0 is the chat's own, 1 one that such an
+    /// agent started. The list sets it in by as many steps.
+    pub depth: usize,
     pub name: String,
     pub mark: SideMark,
     /// Its CLI's icon, and its model for the tooltip.
@@ -219,6 +222,7 @@ mod tests {
     fn entry(id: SideId, mark: SideMark, mins: i64) -> Entry {
         Entry {
             id,
+            depth: 0,
             name: format!("a{id}"),
             mark,
             whose: None,

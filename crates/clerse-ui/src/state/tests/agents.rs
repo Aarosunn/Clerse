@@ -9,6 +9,7 @@ fn agent(id: &str, status: AgentStatus) -> Agent {
         project_id: 1,
         chat_id: 1,
         parent_node_id: 2,
+        parent_agent_id: None,
         tool_call_id: id.into(),
         child_node_id: None,
         description: format!("task {id}"),
@@ -19,6 +20,7 @@ fn agent(id: &str, status: AgentStatus) -> Agent {
         tool_call_count: 0,
         recent_tools: vec![],
         steps: vec![],
+        answer: None,
         started_at: 1,
         ended_at: None,
     }
