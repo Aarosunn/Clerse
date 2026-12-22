@@ -29,8 +29,8 @@ use gpui::{
 
 const COLUMN: f32 = 760.;
 const HEAD: f32 = 52.;
-/// Waiting for the owner's look: played first, under a notice. Empty this once approved.
-const REVIEW: [&str; 3] = ["6a-bst", "7a-adder", "7b-lowpass"];
+/// Samples waiting for the owner's look, by name: played first, under a notice. Empty: none waiting.
+const REVIEW: &[&str] = &[];
 const NOTICE: f32 = 40.;
 
 struct Sample {
