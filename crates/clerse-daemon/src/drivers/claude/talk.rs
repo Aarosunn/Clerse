@@ -451,6 +451,39 @@ mod tests {
         }
     }
 
+    /// A kill would end every other background shell with it.
+    #[test]
+    fn a_stop_while_nobody_knows_whose_turn_began_interrupts_and_does_not_kill() {
+        for own_first in [true, false] {
+            let mut c = Chat::new(&["a", "b"]);
+            c.send("two");
+            assert!(matches!(c.talk.interrupt(), Stop::MustKill), "not begun");
+            c.ends("a");
+            c.says(init());
+            assert!(matches!(c.talk.interrupt(), Stop::Asked(_)));
+            assert_eq!(c.wrote(), ["user", "interrupt"]);
+            if own_first {
+                c.says(own_result("a"));
+                c.says(init());
+                assert_eq!(
+                    c.wrote(),
+                    ["interrupt"],
+                    "the first one ended the CLI's turn"
+                );
+            }
+            c.told();
+            c.says(
+                json!({"type": "result", "subtype": "error_during_execution",
+                "is_error": true, "terminal_reason": "aborted_streaming", "session_id": "s"}),
+            );
+            let told = c.told();
+            assert!(
+                matches!(told.last(), Some(DriverEvent::TurnEnd(t)) if t.end == End::Interrupted),
+                "{own_first}: {told:?}"
+            );
+        }
+    }
+
     #[test]
     fn what_ended_before_the_next_question_to_the_model_was_told_in_that_turn() {
         let mut c = Chat::new(&["a", "b"]);
