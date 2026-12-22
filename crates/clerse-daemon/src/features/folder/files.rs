@@ -22,6 +22,13 @@ pub(super) const MAX_SHOWN: u64 = 256 * 1024;
 const MAX_HASHED: u64 = 16 * 1024 * 1024;
 /// A file changed less than this ago can change again without a new time on it: read each time.
 const SETTLED: Duration = Duration::from_secs(2);
+/// Endings of files that hold data, often written by the very hook or server that names them: a log
+/// or a server's memory must not ask again after each reply. They count only if they may be executed.
+/// So `sh run.txt`, and a `servers.json` that itself names commands, are not seen (ADR 0032).
+const DATA: [&str; 24] = [
+    "log", "txt", "md", "json", "jsonl", "ndjson", "csv", "tsv", "xml", "html", "db", "sqlite",
+    "sqlite3", "lock", "pid", "out", "tmp", "svg", "png", "jpg", "jpeg", "gif", "pdf", "gz",
+];
 /// How deep a command inside a command is looked into (`sh -c "sh -c '…'"`).
 const MAX_NESTED: usize = 4;
 
@@ -88,6 +95,14 @@ impl Stamp {
 /// The prints of all that counts in `folder` now. Reads only what changed since the last look.
 pub(super) fn prints(known: &Known, folder: &Path) -> Prints {
     look_with(folder, |path, settings| known.read(path, settings)).prints
+}
+
+/// Of those, the settings files alone.
+pub(super) fn settings_prints(known: &Known, folder: &Path) -> Prints {
+    let mut look = look_with(folder, |path, settings| known.read(path, settings));
+    let settings: HashSet<_> = look.settings.into_iter().map(|f| f.name).collect();
+    look.prints.retain(|name, _| settings.contains(name));
+    look.prints
 }
 
 /// The same with what the settings files hold, read now.
@@ -314,7 +329,8 @@ fn strings(v: &Value) -> Vec<String> {
 }
 
 /// The files that `text`, a command line or a part of one, names: by a path that is there, seen
-/// `from` one of these folders. Too many rather than too few: `cat notes.md` names `notes.md`.
+/// `from` one of these folders. Too many rather than too few: an argument counts like the command.
+/// Left out: [`DATA`], and what the command writes (`>> hooks/last`).
 /// Not found: what a script calls itself, a program found by PATH, a path put together when it runs.
 fn named(text: &str, from: &[&Path]) -> Vec<PathBuf> {
     let mut words = vec![text.to_owned()];
@@ -335,9 +351,14 @@ fn named(text: &str, from: &[&Path]) -> Vec<PathBuf> {
     files
 }
 
-/// The real path of `path` if it is a file that somebody but root can change.
+/// The real path of `path` if it is a file that can be run and that somebody but root can change.
 fn script(path: &Path) -> Option<PathBuf> {
     let meta = std::fs::metadata(path).ok().filter(Metadata::is_file)?;
+    let ending = path.extension().and_then(|e| e.to_str());
+    let is_data = ending.is_some_and(|e| DATA.contains(&e.to_ascii_lowercase().as_str()));
+    if is_data && meta.mode() & 0o111 == 0 {
+        return None;
+    }
     // SAFETY: no arguments, cannot fail.
     let root = unsafe { libc::geteuid() } == 0;
     let of_the_system = meta.uid() == 0 && meta.mode() & 0o022 == 0;
@@ -348,10 +369,16 @@ fn script(path: &Path) -> Option<PathBuf> {
 /// quotes as a whole, and its own words too.
 fn split(text: &str, depth: usize, words: &mut Vec<String>) {
     let (mut word, mut quote, mut spaced) = (String::new(), None, false);
+    // The next word is a file the command writes.
+    let mut written = false;
     let mut chars = text.chars();
-    let mut end = |word: &mut String, spaced: &mut bool| {
+    let mut end = |word: &mut String, spaced: &mut bool, written: &mut bool| {
         let word = std::mem::take(word);
-        if std::mem::take(spaced) && depth > 0 {
+        let spaced = std::mem::take(spaced);
+        if !word.is_empty() && std::mem::take(written) {
+            return;
+        }
+        if spaced && depth > 0 {
             split(&word, depth - 1, words);
         }
         if !word.is_empty() {
@@ -367,11 +394,15 @@ fn split(text: &str, depth: usize, words: &mut Vec<String>) {
                 spaced |= c.is_whitespace() || ";&|()<>`".contains(c);
                 word.push(c);
             }
-            (None, c) if c.is_whitespace() || ";&|()<>`".contains(c) => end(&mut word, &mut spaced),
+            (None, c) if c.is_whitespace() || ";&|()<>`".contains(c) => {
+                end(&mut word, &mut spaced, &mut written);
+                // `> >(./x.sh)` runs what it writes to.
+                written = c == '>' || written && c != '(';
+            }
             (None, c) => word.push(c),
         }
     }
-    end(&mut word, &mut spaced);
+    end(&mut word, &mut spaced, &mut written);
 }
 
 /// What in `word` can be a path: all of it, the parts of `NAME=path`, `Bash(path:*)` and a list, and
@@ -443,6 +474,7 @@ mod tests {
             ("../my hooks/b.sh", &b),
             (a.to_str().unwrap(), &a),
             ("a.sh", &a),
+            ("echo hi > >(tools/d.sh)", &t),
         ] {
             let found = named(text, &[&folder, &d]);
             assert!(found.contains(want), "{text}: {found:?}");
@@ -454,6 +486,26 @@ mod tests {
         assert_eq!(
             named("/bin/sh -c true", &[&folder]),
             [""; 0].map(PathBuf::from)
+        );
+    }
+
+    /// Else each reply would ask again.
+    #[test]
+    fn what_a_hook_writes_does_not_count() {
+        let (_dir, d) = dir();
+        for file in ["last", "a.log", "state.json", "test.db", "x.sh"] {
+            write(&d, file, "x");
+        }
+        let hook = "date >> last; ./x.sh 2>&1 | tee -a a.log >'last' && jq . state.json";
+        let got: HashSet<_> = named(hook, &[&d]).into_iter().collect();
+        assert_eq!(got, HashSet::from([d.join("x.sh")]));
+        assert!(named("./test.db", &[&d]).is_empty());
+        let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(d.join("test.db"), runs).unwrap();
+        assert_eq!(named("./test.db", &[&d])[0], d.join("test.db"));
+        assert!(
+            named("date > last; sh last", &[&d]).contains(&d.join("last")),
+            "it runs"
         );
     }
 

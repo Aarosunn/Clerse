@@ -43,15 +43,28 @@ pub(crate) struct ClaudeSession {
     yeses: VecDeque<(AskId, u64)>,
     /// Set once the process is reaped.
     gone: Option<Gone>,
+    /// Until it says that it is open: whether the settings files it has read by then are the ones it
+    /// was started for.
+    held: Option<Held>,
+    /// Why it was killed, if not because somebody wanted its end.
+    killed_for: Option<&'static str>,
     /// Kept as long as the process: with it goes its key.
     agent_tools: Option<Given>,
 }
+
+/// See [`folder::settings_held`](crate::features::folder::settings_held).
+pub(crate) type Held = Box<dyn Fn() -> bool + Send>;
+
+/// The settings of the folder changed in the moment between the look at them and the CLI's own.
+const CHANGED_AT_START: &str = "The folder's Claude settings changed while Claude was starting, so it \
+                                was stopped. Send again: you are asked about them first.";
 
 impl ClaudeSession {
     pub(crate) fn open(
         setup: &Setup,
         origin: &Origin,
         agent_tools: Option<Given>,
+        held: Option<Held>,
     ) -> Result<Self, Gone> {
         let (resume, resume_at) = match origin {
             Origin::New => (None, None),
@@ -92,6 +105,8 @@ impl ClaudeSession {
             killed: false,
             yeses: VecDeque::new(),
             gone: None,
+            held,
+            killed_for: None,
             agent_tools,
         })
     }
@@ -160,6 +175,13 @@ impl Session for ClaudeSession {
         // Not its last lines once it is killed: something it started may still hold its stdout.
         while !self.killed {
             if let Some(event) = self.talk.events.pop_front() {
+                if matches!(event, DriverEvent::Opened { .. })
+                    && self.held.take().is_some_and(|held| !held())
+                {
+                    self.killed_for = Some(CHANGED_AT_START);
+                    self.kill();
+                    break;
+                }
                 if matches!(
                     event,
                     DriverEvent::Background(BackgroundLine::Output { .. })
@@ -222,9 +244,15 @@ impl Session for ClaudeSession {
                 tail => format!("{end}. stderr: {tail}"),
             }
         };
-        let gone = Gone {
-            reason: EndReason::Crashed,
-            message,
+        let gone = match self.killed_for {
+            Some(why) => Gone {
+                reason: EndReason::CliError,
+                message: why.into(),
+            },
+            None => Gone {
+                reason: EndReason::Crashed,
+                message,
+            },
         };
         self.gone = Some(gone.clone());
         Err(gone)
@@ -316,6 +344,10 @@ mod tests {
 
     /// A session whose `claude` reads the message and then does what `script` says.
     fn said_hi_to(script: &str) -> (tempfile::TempDir, ClaudeSession) {
+        said_hi_to_with(script, None)
+    }
+
+    fn said_hi_to_with(script: &str, held: Option<Held>) -> (tempfile::TempDir, ClaudeSession) {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("claude.sh");
         std::fs::write(&bin, format!("#!/bin/sh\nread -r prompt\n{script}\n")).unwrap();
@@ -335,7 +367,7 @@ mod tests {
             agent_tools: false,
             own_settings: true,
         };
-        let mut session = ClaudeSession::open(&setup, &Origin::New, None).unwrap();
+        let mut session = ClaudeSession::open(&setup, &Origin::New, None, held).unwrap();
         let prompt = Prompt {
             text: "hi".into(),
             attachments: vec![],
@@ -365,6 +397,25 @@ mod tests {
             "claude exited without a result (exit status: 3)"
         );
         assert!(said.contains(&DriverEvent::Text("Hi".into())), "{said:?}");
+    }
+
+    /// It read settings that nobody was asked about: its reply is not taken.
+    #[tokio::test]
+    async fn settings_that_change_while_it_starts_end_it() {
+        let lines = r#"echo '{"type":"system","subtype":"init","session_id":"s"}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Hi"}]}}'
+exec sleep 60"#;
+        for held in [true, false] {
+            let (_dir, mut session) = said_hi_to_with(lines, Some(Box::new(move || held)));
+            let first = tokio::time::timeout(Duration::from_secs(8), session.next()).await;
+            match first.expect("it says something") {
+                Ok(event) => assert!(held && matches!(event, DriverEvent::Opened { .. })),
+                Err(gone) => {
+                    assert!(!held && gone.message.contains("changed while"), "{gone:?}");
+                    assert_eq!(session.next().await, Err(gone), "and nothing of it later");
+                }
+            }
+        }
     }
 
     /// The process asks and is gone before the user's yes: nothing says "allowed" for it.

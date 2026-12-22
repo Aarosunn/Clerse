@@ -7,6 +7,7 @@ mod files;
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use clerse_protocol::{
     Driver, ErrorCode, Event, FolderAnswered, FolderChoice, FolderItem, FolderItemKind,
@@ -185,6 +186,15 @@ pub(crate) fn still_used(app: &App, folder: &Path) -> bool {
         return false;
     };
     for_side_run(app, &project, Driver::Claude).unwrap_or(false)
+}
+
+/// Whether the settings files in `folder` are still as they are now: to be asked once a CLI has read
+/// them. Only those: a hook of the start can write to a file that it names.
+pub(crate) fn settings_held(app: &Arc<App>, folder: &Path) -> impl Fn() -> bool + Send + use<> {
+    let (app, folder) = (app.clone(), folder.to_owned());
+    let now = move || files::settings_prints(&app.folder_files, &folder);
+    let before = now();
+    move || now() == before
 }
 
 /// The folder's answer is newer than `since` (unix ms): a process from before it has the old files.
