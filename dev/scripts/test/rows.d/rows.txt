@@ -89,7 +89,7 @@ M26	Edit on a reply changes only what is shown (Enter save, Esc); a mark after t
 M27	Attached files are listed above your bubble.
 M28	Running tool rows show a spinner and ticking seconds.
 M29	Reads and searches fold to "Read N files · M search"; edits to "Edited N files +a -d", one entry per file.
-M30	A command has its own $ row; a failed one opens its output by itself.
+M30	A command has its own $ row; a failed one opens nothing by itself.
 M31	Minimise tools (global, remembered): finished tools become a wrench after the previous sentence with summed time and a check or cross; 220/240 ms.
 M32	A multi-item group opens a 300 px panel on the chat's left edge, Esc closes; edit groups open their diffs instead.
 M33	Permission card "Claude wants to run/edit/create X" with keys y, a, n, d.
