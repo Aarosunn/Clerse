@@ -805,8 +805,10 @@ pub fn minimap_marks(marks: Vec<MapMark>, view: (f32, f32, f32, f32)) -> impl In
                 }
             }
             let b = at(view);
-            let line = gpui::outline(b, color(MINIMAP_VIEWPORT), Default::default());
-            window.paint_quad(line.corner_radii(rounded(b, 4.)));
+            let line = color(MINIMAP_VIEWPORT);
+            // Its own colour inside, unseen: another one would show in the corners' soft edges.
+            let outline = gpui::outline(b, line, Default::default()).background(line.opacity(0.));
+            window.paint_quad(outline.corner_radii(rounded(b, 4.)));
         },
     )
     .size_full()
