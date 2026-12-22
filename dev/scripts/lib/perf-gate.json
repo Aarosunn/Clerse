@@ -53,10 +53,10 @@
     "draws": 120,
     "views": 120,
     "reused_views": 0,
-    "layouts": 33854,
-    "shapes": 27,
-    "glyphs": 8,
-    "primitives": 5570,
+    "layouts": 34694,
+    "shapes": 29,
+    "glyphs": 11,
+    "primitives": 5930,
     "allocs": 518911
   },
   "tiles-20": {
@@ -91,7 +91,7 @@
     "reused_views": 0,
     "layouts": 30484,
     "shapes": 120,
-    "glyphs": 46,
+    "glyphs": 55,
     "primitives": 4357,
     "allocs": 502360
   }

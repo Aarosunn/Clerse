@@ -333,7 +333,6 @@ impl ThreadWindow {
             .folded(w.folded)
             .expanded(self.expanded.is_some())
             .tile(self.tile)
-            .small_title(self.quiet)
             .clay(w.clay)
             .fixed(id == crate::derive::EMPTY_WIN || look.is_some_and(|l| !l.minimises))
             .on_minimize(self.emit_click(WinEvent::Park(id)))
@@ -429,9 +428,7 @@ impl ThreadWindow {
         if let Some(tip) = &self.branch_from {
             frame = frame.branch_point(tip.clone(), self.emit_click(WinEvent::BranchPoint(id)));
         }
-        let works = pill(&w.status) == Some(Pill::Live);
-        let says = tile.is_none() && !(self.quiet && works);
-        if let Some(m) = tab_meta(w).filter(|_| says) {
+        if let Some(m) = tab_meta(w).filter(|_| tile.is_none()) {
             frame = frame.meta(m);
         }
         let cut = self.cut_label().filter(|_| tile.is_some());
@@ -449,14 +446,10 @@ impl ThreadWindow {
         }
         match pill(&w.status) {
             Some(Pill::Waiting) if tile.is_some() => frame = frame.waiting(true),
-            Some(p) if says => frame = frame.pill(p),
+            Some(p) if tile.is_none() => frame = frame.pill(p),
             _ => {}
         }
-        if let Some(t) = w
-            .turn_time
-            .as_ref()
-            .filter(|_| tile.is_none() && !self.quiet)
-        {
+        if let Some(t) = w.turn_time.as_ref().filter(|_| tile.is_none()) {
             frame = frame.time(t.clone());
         }
         if let Some(l) = look {
