@@ -1768,6 +1768,14 @@ impl Image {
         ImageSource::Image(self).remove_asset(cx);
     }
 
+    /// Forgets the decoded image: its memory, and its place on the GPU in every window. Nothing may
+    /// show it any more, or it is decoded again.
+    pub fn free(self: Arc<Self>, cx: &mut App) {
+        if let Some(Ok(image)) = ImageSource::Image(self).take_asset(cx) {
+            cx.drop_image(image, None);
+        }
+    }
+
     /// Convert the clipboard image to an `ImageData` object.
     pub fn to_image_data(&self, svg_renderer: SvgRenderer) -> Result<Arc<RenderImage>> {
         fn frames_for_image(
