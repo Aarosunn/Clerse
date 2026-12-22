@@ -1,7 +1,7 @@
-P1	Per chat section layout is stored and returned: width, height, main column width, split tree, Views tree, Views folded, section folded, Views window name, flipped. New `WindowKind::Section{root}` payload in `CanvasLayout`, sent by `canvas.get/set`.
+P1	Per chat section layout is stored and returned: size, main column width, both split trees, own widths, places of tiles that left, Views windows (name, cards, tree, minimised) and stacks. Sent by `canvas.get/set`.
 P2	A View holds exactly one item: `view.create` with the same kind+title in a chat returns the existing one; a newer edit of the same file replaces its diff; Views never merge. Stored tabbed Views are split one per tab by migration.
 P3	A View records where it sits: inside the chat's Views window or loose on the canvas (x,y,w,h).
-P4	A chat can have an empty Views window (opened, no View in it) that persists; one per chat.
+P4	A chat can have an empty Views window (opened, no View in it) that persists.
 P5	Closed and minimised Views stay listed per window with their state; reopening restores one.
 P6	An image or file View can be created empty and filled later (`view.update` sets media/data/path).
 P7	A reply carries a `hidden` flag, set and cleared by a new call; history sent to Claude is unchanged.
@@ -53,10 +53,10 @@ C28	Section right, bottom and corner edges resize the section.
 C29	Double-click a gutter or edge restores the default layout; undo "default section layout".
 C30	Dragging the section title moves the whole section; undo "move section".
 C31	Sections push each other as whole boxes (gap 80).
-C32	Fold a section to a 56 px bar; undoable and persisted.
+C32	A section has no fold (removed in v0.2.0, ADR 0024).
 C33	Section size, main width, tree, folds, Views name and flip come back after restart.
 C34	Dragging a branch tile by its header (6 px, 2+ tiles) shows a see-through brick landing box on the nearest edge; onto the chat means first to its right; drop glides 0.26 s; undo "move a tile".
-C35	Dragging the main chat's tab past the section middle moves it to the other end; box preview, chat dims to 0.55; undo "move the chat".
+C35	The main chat stays top left: dragging its tab moves the whole section.
 C36	Outside a section, a branch opens at its parent's bottom-right corner (24/22 offsets) and nudges off siblings.
 C37	A chat window folds to a 32 px strip; an expanded one cannot.
 C38	Scrollbars are floating pills outside the window's right and bottom edge, shown on scroll, fade after 1.1 s, draggable, track click pages.
@@ -136,7 +136,7 @@ V1	Each View is its own card holding one item; same kind+title reuses; a newer e
 V2	One Views window per chat, a section column, header "name · n" with + and fold.
 V3	Cards tile inside the Views window (min 170x120, gap 8; a new card splits the largest along its longer side, side by side if w >= h*1.15).
 V4	Views window + menu: Note, Image, File.
-V5	Fold the Views window (undoable, persisted).
+V5	Minimise the Views window (undoable, persisted).
 V6	Views window and card names rename by double-click.
 V7	Add lives on the rail: a drawer (0.28 s in, 0.18 s out) with Chat and View only; View opens an empty Views window, or flashes the existing one; Chat makes a new section.
 V8	Dragging a card by its header (5 px+) inside the window shows a landing box and reorders the tree.
