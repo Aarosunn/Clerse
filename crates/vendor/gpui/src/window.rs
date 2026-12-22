@@ -1880,7 +1880,8 @@ impl Window {
         result
     }
 
-    pub(crate) fn glyph_zoom(&self) -> f32 {
+    /// See [`Self::with_glyph_zoom`]; 1 outside of it.
+    pub fn glyph_zoom(&self) -> f32 {
         self.glyph_zoom
     }
 
@@ -3150,6 +3151,9 @@ impl Window {
 
             self.sprite_atlas.remove(&params.clone().into());
         }
+        // The last scene may name the texture that is gone: draw a new one before the next present.
+        // Cached views stay; one that shows the image has to be notified by its owner.
+        self.invalidator.set_dirty(true);
 
         Ok(())
     }

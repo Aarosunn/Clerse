@@ -40,10 +40,43 @@ pub(crate) fn ask_details(req: &PermissionRequest) -> Vec<String> {
         (Driver::Claude, ToolKind::Question) => beside_question(&req.input),
         _ => vec![],
     };
+    let looks_like = named(req).into_iter().filter_map(|text| {
+        let word = plain_line(look_alike(&text)?);
+        Some(format!(
+            "\u{201c}{word}\u{201d} mixes Latin letters with others that can look the same"
+        ))
+    });
+    lines.splice(..0, looks_like);
     let why = (req.decision_reason.as_deref()).filter(|why| !why.trim().is_empty());
     lines.extend(why.map(|why| plain_line(&format!("asks because: {why}"))));
     let said = req.details.iter().map(|d| plain_line(d));
     said.chain(lines).collect()
+}
+
+/// The texts of `req` that say what an answer opens: its command, address or paths, and the lines
+/// the daemon adds.
+fn named(req: &PermissionRequest) -> Vec<String> {
+    let mut texts = match req.kind {
+        ToolKind::Command => vec![str_of(&req.input, "command")],
+        ToolKind::Web => vec![target(&req.input)],
+        ToolKind::Edit => kept(req).0.iter().map(|f| f.path.clone()).collect(),
+        _ => vec![],
+    };
+    texts.extend(req.details.iter().cloned());
+    texts
+}
+
+/// The first word of `text` that has Latin letters and ones of a script with letters that look the
+/// same (Greek, Cyrillic, Armenian, Cherokee, and the wide and mathematical forms).
+fn look_alike(text: &str) -> Option<&str> {
+    let latin = |c: char| c.is_ascii_alphabetic() || matches!(c, '\u{c0}'..='\u{24f}');
+    let other = |c: char| {
+        matches!(c, '\u{370}'..='\u{58f}' | '\u{13a0}'..='\u{13ff}' | '\u{1c80}'..='\u{1c8f}'
+            | '\u{1f00}'..='\u{1fff}' | '\u{a640}'..='\u{a69f}' | '\u{ab70}'..='\u{abbf}'
+            | '\u{ff21}'..='\u{ff5a}' | '\u{1d400}'..='\u{1d7ff}')
+    };
+    text.split(|c: char| !c.is_alphabetic())
+        .find(|word| word.contains(latin) && word.contains(other))
 }
 
 /// What the `input` of Claude's Bash says beside its command: first what changes how that runs.
@@ -56,6 +89,12 @@ fn beside_command(input: &Value) -> Vec<String> {
         let value = (input.get(key)).filter(|v| !matches!(v, Value::Null | Value::Bool(false)))?;
         Some(match (key, value) {
             ("dangerouslyDisableSandbox", Value::Bool(true)) => "runs outside the sandbox".into(),
+            ("wantsUnfiltered", Value::Bool(true)) => "runs without the network filter".into(),
+            ("wantsLocalPorts", Value::Bool(true)) => "may use local ports and sockets".into(),
+            ("allowed_domains", Value::Array(hosts)) if hosts.iter().all(Value::is_string) => {
+                let hosts: Vec<_> = hosts.iter().filter_map(Value::as_str).collect();
+                format!("may reach: {}", hosts.join(", "))
+            }
             ("run_in_background", Value::Bool(true)) => {
                 "runs in the background, and can go on after the reply".into()
             }
@@ -66,7 +105,15 @@ fn beside_command(input: &Value) -> Vec<String> {
             _ => format!("{key} = {value}"),
         })
     };
-    let how = ["dangerouslyDisableSandbox", "run_in_background", "timeout"];
+    // The names and what they do: from the tool's description in Claude Code 2.1.355.
+    let how = [
+        "dangerouslyDisableSandbox",
+        "wantsUnfiltered",
+        "wantsLocalPorts",
+        "allowed_domains",
+        "run_in_background",
+        "timeout",
+    ];
     let mut lines: Vec<_> = how.into_iter().filter_map(said).collect();
     let mut shown = [&["command"], &how[..]].concat();
     if text("description") {
@@ -122,11 +169,11 @@ fn kept(req: &PermissionRequest) -> (Arc<[AskFile]>, Arc<[String]>) {
         if let Some(k) = kept.iter().find(|k| same(k)) {
             return (k.files.clone(), k.beside.clone());
         }
-        let files: Arc<[AskFile]> = read(req).into();
-        let beside: Arc<[String]> = match req.files.is_empty() && req.driver == Driver::Claude {
-            true => beside(&req.input, files.is_empty()).into(),
-            false => Arc::new([]),
-        };
+        let (files, mut lines) = read(req);
+        if req.files.is_empty() && req.driver == Driver::Claude {
+            lines.extend(beside(&req.input, files.is_empty()));
+        }
+        let (files, beside) = (Arc::<[_]>::from(files), Arc::<[_]>::from(lines));
         kept.retain(|k| k.request_id != req.request_id);
         if kept.len() == KEPT {
             kept.remove(0);
@@ -153,7 +200,10 @@ pub(crate) fn rows_shown(files: &[AskFile], open: bool) -> impl Iterator<Item = 
     })
 }
 
-fn read(req: &PermissionRequest) -> Vec<AskFile> {
+/// The files of an edit, and a line for each whose rows would look the same before and after: that
+/// one has no rows then.
+fn read(req: &PermissionRequest) -> (Vec<AskFile>, Vec<String>) {
+    let mut lines = vec![];
     if !req.files.is_empty() {
         let file = |f: &FilePatch| {
             let change = match f.change {
@@ -161,16 +211,69 @@ fn read(req: &PermissionRequest) -> Vec<AskFile> {
                 FileChange::Deleted => Some("deleted"),
                 FileChange::Edited | FileChange::Unknown => None,
             };
-            ask_file(&f.path, change, patch_rows(&f.hunks, &mut Some(1)))
+            let rows = patch_rows(&f.hunks, &mut Some(1));
+            let changed = |r: &DiffLine| matches!(r.kind, DiffKind::Added | DiffKind::Removed);
+            let places = rows
+                .split(|r| !changed(r))
+                .filter(|place| !place.is_empty());
+            let unseen = unseen(places);
+            let mut file = ask_file(&f.path, change, rows);
+            if let Some(what) = unseen {
+                let of = match req.files.len() {
+                    1 => String::new(),
+                    _ => format!("{}: ", file.path),
+                };
+                lines.push(format!("{of}{}", only(what, &file)));
+                file.rows.clear();
+            }
+            file
         };
-        return req.files.iter().map(file).collect();
+        return (req.files.iter().map(file).collect(), lines);
     }
-    let pairs = edit_pairs(&req.input).0.into_iter();
-    let rows: Vec<_> = pairs.flat_map(|(old, new)| unified(old, new)).collect();
-    if rows.is_empty() {
-        return vec![];
+    let pairs = edit_pairs(&req.input).0;
+    let same = !pairs.is_empty() && pairs.iter().all(|(old, new)| old == new);
+    let places: Vec<_> = (pairs.into_iter())
+        .map(|(old, new)| unified(old, new))
+        .filter(|rows| !rows.is_empty())
+        .collect();
+    if places.is_empty() {
+        return (vec![], lines);
     }
-    vec![ask_file(&target(&req.input), None, rows)]
+    let unseen = unseen(places.iter().map(Vec::as_slice));
+    let mut file = ask_file(&target(&req.input), None, places.concat());
+    if let Some(what) = unseen {
+        lines.push(match same {
+            true => "changes nothing: the new text is the old one".into(),
+            false => only(what, &file),
+        });
+        file.rows.clear();
+    }
+    (vec![file], lines)
+}
+
+/// What an edit changes if each of its `places` looks the same before and after.
+fn unseen<'a>(places: impl Iterator<Item = &'a [DiffLine]> + Clone) -> Option<&'static str> {
+    let same = |as_seen: fn(&str) -> String| {
+        let side = |place: &[DiffLine], kind| {
+            let rows = place.iter().filter(|r| r.kind == kind);
+            rows.map(|r| as_seen(&r.text)).collect::<Vec<_>>()
+        };
+        places.clone().next().is_some()
+            && (places.clone()).all(|p| side(p, DiffKind::Removed) == side(p, DiffKind::Added))
+    };
+    if same(|line| line.trim_end_matches('\r').to_owned()) {
+        Some("line endings")
+    } else if same(|line| plain_text(line.trim_end())) {
+        Some("white space that does not show (at the ends of lines, or tabs)")
+    } else {
+        None
+    }
+}
+
+fn only(what: &str, file: &AskFile) -> String {
+    let n = file.added.max(file.removed);
+    let s = if n == 1 { "" } else { "s" };
+    format!("changes only {what}, in {n} line{s}")
 }
 
 /// What Claude's edit `input` says that neither its rows nor its path do; `empty`: it has no rows.
@@ -287,6 +390,69 @@ mod tests {
         assert_eq!(shown(true), [7, 5, 0, 3]);
     }
 
+    /// Equal rows with a minus and a plus would say that something changes, and not what.
+    #[test]
+    fn a_change_that_does_not_show_is_said_in_words() {
+        let of = |old: &str, new: &str| {
+            let input = json!({ "file_path": "/x", "old_string": old, "new_string": new });
+            let ask = edit("w", input);
+            (ask_files(&ask)[0].rows.len(), ask_details(&ask))
+        };
+        let ends = "changes only line endings, in 2 lines";
+        assert_eq!(of("a\r\nb\r\n", "a\nb\n"), (0, vec![ends.to_owned()]));
+        let space = "changes only white space that does not show (at the ends of lines, or tabs), \
+                     in 1 line";
+        assert_eq!(of("\ta", "    a  "), (0, vec![space.to_owned()]));
+        let nothing = "changes nothing: the new text is the old one";
+        assert_eq!(of("a", "a"), (0, vec![nothing.to_owned()]));
+        // How far a line is indented shows, and can change what it does.
+        assert_eq!(of("a", "  a"), (2, vec![]));
+        assert_eq!(of("a \nb", "a\nc").0, 4);
+
+        let patch = |path: &str, lines: &[&str]| FilePatch {
+            path: path.into(),
+            hunks: vec![clerse_protocol::PatchHunk {
+                old_start: 1,
+                new_start: 1,
+                lines: lines.iter().map(|l| (*l).to_owned()).collect(),
+            }],
+            ..Default::default()
+        };
+        let ask = PermissionRequest {
+            driver: Driver::Codex,
+            files: vec![
+                patch("/a", &["-x\r", "+x", " y", "-z\r", "+z"]),
+                // The line moves: it goes at one place and comes at another.
+                patch("/b", &["-x", " y", "+x"]),
+            ],
+            ..edit("m", Value::Null)
+        };
+        let rows: Vec<_> = ask_files(&ask).iter().map(|f| f.rows.len()).collect();
+        assert_eq!(rows, [0, 3]);
+        assert_eq!(ask_details(&ask), [format!("/a: {ends}")]);
+    }
+
+    #[test]
+    fn letters_that_look_like_others_are_named() {
+        for (text, word) in [
+            ("/home/p\u{430}ypal/x", Some("p\u{430}ypal")),
+            ("cat \u{3bf}ne", Some("\u{3bf}ne")),
+            ("https://g\u{ff4f}od.example", Some("g\u{ff4f}od")),
+            // A name in one script is what it seems.
+            ("/home/\u{434}\u{43e}\u{43c}/file.rs", None),
+            ("/home/caf\u{e9}/\u{65e5}\u{672c}", None),
+            ("ls", None),
+        ] {
+            assert_eq!(look_alike(text), word, "{text}");
+        }
+        let write =
+            |path: &str| ask_details(&edit("l", json!({ "file_path": path, "content": "a" })));
+        let says =
+            "\u{201c}\u{440}ath\u{201d} mixes Latin letters with others that can look the same";
+        assert_eq!(write("/\u{440}ath"), [says]);
+        assert_eq!(write("/path"), [""; 0]);
+    }
+
     #[test]
     fn every_edit_tool_says_what_it_writes() {
         let rows = |input| ask_files(&edit("t", input))[0].rows.clone();
@@ -310,11 +476,15 @@ mod tests {
             })
         };
         let all = json!({ "command": "ls", "description": "List", "later": "x\u{202e}", "timeout": 1500,
-            "run_in_background": true, "dangerouslyDisableSandbox": true });
+            "run_in_background": true, "allowed_domains": ["a.example", "b.example"],
+            "wantsLocalPorts": true, "wantsUnfiltered": true, "dangerouslyDisableSandbox": true });
         assert_eq!(
             lines(all),
             [
                 "runs outside the sandbox",
+                "runs without the network filter",
+                "may use local ports and sockets",
+                "may reach: a.example, b.example",
                 "runs in the background, and can go on after the reply",
                 "time limit: 1.5 s",
                 "later = \"x\u{fffd}\"",

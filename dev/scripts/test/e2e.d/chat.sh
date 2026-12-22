@@ -46,10 +46,10 @@ wait_for suggest-row-0 || fail "slash: / did not open the list"
 shot slash                                         # the / list over the chat's composer, /clear first
 keys "$slash_model" -s 300 -k Return
 wait_gone suggest-row-0 || fail "slash: the list is still open after Enter"
-wait_for popover-row-0 || fail "slash: /mo + Enter did not open the model picker"
+wait_for picker-model-0 || fail "slash: /mo + Enter did not open the model picker"
 shot slash-model                                   # the model picker, opened by /model
 keys -k Escape -s 300 -k Escape -s 300
-wait_gone popover-row-0 || fail "slash: Esc did not close the model picker"
+wait_gone picker-model-0 || fail "slash: Esc did not close the model picker"
 nodes_ok '[.[] | select(.role == "user")] | length == 1' || fail "slash: a / command went out as a turn"
 
 # Left of the chat the fan with btw history and Views opens under the pointer; right of it nothing does (the page hides

@@ -988,7 +988,12 @@ fn a_part_of_an_ask_that_is_not_known_is_shown_and_allowed_once() {
         let item = json!({ "type": "fileChange", "id": "e", "changes": [file] });
         let sent = [("item/started", json!({ "item": item })), (method, params)];
         let events = feed(&mut Translator::new("t"), &sent);
-        let shown = present(AskId::next(), asks(&events)[0].clone(), None, "/p");
+        let mut shown = present(AskId::next(), asks(&events)[0].clone(), None, "/p");
+        // How far an "always" reaches stands on the card that offers one.
+        let reach = |line: &String| line.starts_with("\"always\" covers");
+        let offered = shown.allow == clerse_protocol::Allow::Always;
+        assert_eq!(shown.details.iter().any(reach), offered);
+        shown.details.retain(|line| !reach(line));
         (shown.allow, shown.details)
     };
     let not_known = |part: &str| vec![format!("Clerse does not know this part: {part}")];

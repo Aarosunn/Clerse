@@ -2,7 +2,7 @@
 
 use crate::canvas::scene::*;
 use crate::markdown::{self, paragraph};
-use clerse_protocol::{Account, AccountId, Driver, ToolKind};
+use clerse_protocol::{Account, AccountId, Capabilities, Driver, PermissionMode, ToolKind};
 
 pub fn names() -> &'static [&'static str] {
     &["canvas-1", "canvas-2", "canvas-3", "canvas-4", "canvas-5"]
@@ -22,8 +22,15 @@ pub fn kind_of(name: &str) -> ToolKind {
     }
 }
 
-/// A Claude account with no models and no abilities given, for scenes and tests.
+/// A Claude account with the daemon's four models and both permission modes, no other ability
+/// given, for scenes and tests.
 pub fn account(id: AccountId, name: &str) -> Account {
+    let claude = [
+        ("fable", "Fable 5.2"),
+        ("opus", "Opus 5.5"),
+        ("sonnet", "Sonnet 5.5"),
+        ("haiku", "Haiku 5.5"),
+    ];
     Account {
         id,
         driver: Driver::Claude,
@@ -31,9 +38,50 @@ pub fn account(id: AccountId, name: &str) -> Account {
         bin: None,
         config_dir: None,
         cli_version: None,
-        capabilities: Default::default(),
-        models: vec![],
+        capabilities: Capabilities {
+            modes: vec![PermissionMode::Auto, PermissionMode::Bypass],
+            ..Default::default()
+        },
+        models: models(&claude, &["low", "medium", "high", "xhigh", "max"]),
     }
+}
+
+fn models(list: &[(&str, &str)], efforts: &[&str]) -> Vec<clerse_protocol::Model> {
+    (list.iter())
+        .map(|(id, name)| clerse_protocol::Model {
+            id: (*id).into(),
+            name: (*name).into(),
+            efforts: efforts.iter().map(|e| (*e).into()).collect(),
+        })
+        .collect()
+}
+
+/// The UX page's four accounts (index.html `ACCTS`), whose picker the scene fixtures show. This app
+/// does not know Antigravity's CLI yet.
+pub fn accounts() -> Vec<Account> {
+    let four = ["low", "medium", "high", "xhigh"];
+    let gemini = [
+        ("gemini-4-neon", "Gemini 4 Neon"),
+        ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+    ];
+    let gpt = [
+        ("gpt-5.6-sol", "GPT-5.6 Sol"),
+        ("gpt-5.6-terra", "GPT-5.6 Terra"),
+    ];
+    vec![
+        account(1, "Claude"),
+        account(2, "Claude 2"),
+        Account {
+            driver: Driver::Unknown,
+            models: models(&gemini, &four),
+            ..account(3, "Antigravity")
+        },
+        Account {
+            driver: Driver::Codex,
+            models: models(&gpt, &four),
+            ..account(4, "Codex")
+        },
+    ]
 }
 
 /// Every valid `--fixture` name: scenes plus the theme gallery pages.
@@ -131,6 +179,10 @@ pub const DEV: &[&str] = &[
     // the chat in full screen, where a click on its chip opens the list inside it.
     "canvas-agent-tabs",
     "canvas-agent-tabs-full",
+    // P6: a chat with commands left running in the background, their list and window open.
+    "canvas-shell-tabs",
+    // The question before a branch where commands still run is deleted.
+    "canvas-shell-ask",
     // C19u: canvas-1 whose chats show the description row: the main chat's empty and being
     // written (main.rs opens its field), one chat has the owner's text, one Claude's.
     "canvas-description",
@@ -145,6 +197,10 @@ pub const DEV: &[&str] = &[
     "canvas-draft",
     // P7a: canvas-1 with a file and pictures attached (main.rs attaches them).
     "canvas-chips",
+    // P7b: canvas-1 with the model picker open on its second account (main.rs opens it).
+    "picker-accounts",
+    // P7b: a message sent with pictures and a file (main.rs gives the pictures' bytes).
+    "sent-files",
     // The window engine's other two kinds (`chat::pane`): a subagent's and a shell's window.
     "canvas-panes",
 ];
@@ -355,7 +411,7 @@ pub fn load(name: &str) -> Option<Scene> {
             };
             let main = s.selected;
             for w in s.windows.iter_mut().filter(|w| Some(w.id) == main) {
-                w.mode = Some(clerse_protocol::PermissionMode::Auto);
+                w.mode = Some((clerse_protocol::PermissionMode::Auto, Driver::Claude));
                 w.status = TabStatus::Idle(String::new());
             }
             s
@@ -369,6 +425,8 @@ pub fn load(name: &str) -> Option<Scene> {
         // main.rs puts a three-line draft in the composer; the scene is the plain canvas.
         "canvas-draft" => canvas_1(),
         "canvas-chips" => canvas_1(),
+        "picker-accounts" => canvas_1(),
+        "sent-files" => sent_files(),
         "canvas-description" => canvas_description(),
         "canvas-attempts" => canvas_attempts(false),
         "canvas-docked" => canvas_attempts(true),
@@ -387,7 +445,8 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-views-stack" => views::views_window(views::Look::Stack),
         "canvas-views-lit" => views::views_window(views::Look::Lit),
         "canvas-views-loose" => views::views_window(views::Look::Loose),
-        "canvas-agent-tabs" | "canvas-agent-tabs-full" => sides::scene(),
+        "canvas-agent-tabs" | "canvas-agent-tabs-full" => sides::scene(&sides::model()),
+        "canvas-shell-tabs" | "canvas-shell-ask" => sides::scene(&shells::model()),
         "canvas-tiles" => canvas_tiles(Tiles::Plain).0,
         "canvas-tiles-waiting" => canvas_tiles(Tiles::Waiting).0,
         "canvas-codex-ask" => canvas_tiles(Tiles::Ask).0,
@@ -569,6 +628,55 @@ fn canvas_cleared() -> Scene {
     crate::derive::derive(&m, &ui, NOW).scene
 }
 
+/// A `w` x `h` picture (a PNG's base64): red grows to the right, green to the bottom.
+pub fn picture(w: u32, h: u32) -> String {
+    use base64::Engine;
+    let px = |x, y| image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, 120]);
+    let mut png = std::io::Cursor::new(vec![]);
+    image::RgbImage::from_fn(w, h, px)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .expect("a PNG in memory");
+    base64::engine::general_purpose::STANDARD.encode(png.into_inner())
+}
+
+/// The bytes of [`sent_files`]' pictures, by attachment id; the last cannot be read.
+pub fn sent_pictures() -> [(clerse_protocol::AttachmentId, String); 3] {
+    [
+        (1, picture(640, 360)),
+        (2, picture(200, 900)),
+        (3, "no picture".into()),
+    ]
+}
+
+/// canvas-1 whose first message went out with two pictures, one that cannot be read, and a file.
+fn sent_files() -> Scene {
+    use clerse_protocol::{AttachmentKind, AttachmentRef};
+    let file = |id, kind, name: &str| AttachmentRef {
+        id,
+        kind,
+        name: name.into(),
+        media_type: None,
+        size: 0,
+    };
+    let mut s = canvas_1();
+    let main = s.selected;
+    for w in s.windows.iter_mut().filter(|w| Some(w.id) == main) {
+        if let Body::Thread { items, .. } = &mut w.body
+            && let Some(Item::User { files, .. }) = items.first_mut()
+        {
+            *files = vec![
+                file(1, AttachmentKind::Image, "a.png"),
+                file(2, AttachmentKind::Image, "tall.png"),
+                file(3, AttachmentKind::Image, "broken.png"),
+                file(4, AttachmentKind::File, "notes.md"),
+            ];
+            // The view stands at the chat's end: the message is all there is.
+            items.truncate(1);
+        }
+    }
+    s
+}
+
 /// L3b fixture: hidden reply (item 1), edited reply (item 3), denied-with-reply tool row (item 4),
 /// answered question row (item 5), and a Bash permission card (item 6) with the reason box open.
 fn canvas_l3b() -> Scene {
@@ -585,6 +693,7 @@ fn canvas_l3b() -> Scene {
                     false,
                 )
                 .into(),
+                files: vec![],
                 attempts: vec![],
                 unsent: false,
             },
@@ -597,6 +706,7 @@ fn canvas_l3b() -> Scene {
             },
             Item::User {
                 blocks: crate::markdown::parse("Summarize the fix in one sentence.", false).into(),
+                files: vec![],
                 attempts: vec![],
                 unsent: false,
             },
@@ -619,6 +729,7 @@ fn canvas_l3b() -> Scene {
                 index: 0,
                 opens: false,
                 also: None,
+                shell: None,
             }),
             Item::Tool(ToolRow {
                 verb: "You chose:".into(),
@@ -629,6 +740,7 @@ fn canvas_l3b() -> Scene {
                 index: 1,
                 opens: false,
                 also: None,
+                shell: None,
             }),
             Item::Permission(PermissionCard {
                 title: "Claude wants to run".into(),
@@ -689,6 +801,7 @@ fn canvas_attempts(docked: bool) -> Scene {
                 Item::User {
                     blocks: paragraph(vec![s("Should Bash get a different timeout from Edit?")])
                         .into(),
+                    files: vec![],
                     attempts: counters.clone(),
                     unsent: !docked,
                 },
@@ -726,6 +839,7 @@ fn canvas_look() -> Scene {
             index,
             opens: false,
             also: None,
+            shell: None,
         })
     };
     use crate::canvas::scene::ToolState as T;
@@ -791,6 +905,7 @@ fn canvas_look_full() -> Scene {
         index,
         opens: true,
         also: None,
+        shell: None,
     };
     let reads = Item::ToolGroup(ToolGroup {
         lead: "Read 3 files".into(),
@@ -879,7 +994,7 @@ fn canvas_look_full() -> Scene {
     let main = scene.selected;
     for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
         w.scroll_end = false;
-        w.mode = Some(clerse_protocol::PermissionMode::Auto);
+        w.mode = Some((clerse_protocol::PermissionMode::Auto, Driver::Claude));
         w.status = TabStatus::Idle(String::new());
         if let Body::Thread { items, .. } = &mut w.body {
             *items = vec![
@@ -961,6 +1076,7 @@ fn canvas_turns() -> Scene {
                     index: 2,
                     opens: false,
                     also: None,
+                    shell: None,
                 }),
                 edit_card(),
             ];
@@ -1204,6 +1320,7 @@ pub(crate) use parts::*;
 mod perf;
 pub mod sections;
 use sections::*;
+pub mod shells;
 pub mod sides;
 mod views;
 

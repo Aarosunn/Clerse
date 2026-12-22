@@ -91,13 +91,6 @@ pub struct Hint {
     pub label: String,
 }
 
-/// An open dropdown: its rows `(label, chosen)` and the cursor row.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DropMenu {
-    pub rows: Vec<(String, bool)>,
-    pub cursor: usize,
-}
-
 /// A section label with an optional count and unit: "All canvases 13".
 #[derive(Debug, Clone, PartialEq)]
 pub struct Head {
@@ -501,20 +494,6 @@ pub struct DropdownSetting {
     pub open: Option<usize>,
 }
 
-/// A free-text setting edited in place (live `global/model`). `value` is the typed text while
-/// `editing`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextSetting {
-    pub label: String,
-    pub description: String,
-    pub value: String,
-    pub editing: bool,
-    /// Keyboard focus: the row's highlight, like `SliderSetting::focused`.
-    pub focused: bool,
-    /// The model dropdown, when open (UI-only).
-    pub menu: Option<DropMenu>,
-}
-
 /// One always-allowed tool on the Permissions page (menu.js `.pm .rule`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AllowedRow {
@@ -550,14 +529,12 @@ impl Section {
     ];
 }
 
-/// The Permissions page of the settings sheet (menu.js `makePerms`): one card with the timeout,
-/// what a timeout does and (live only) the model, then the always-allowed tools.
+/// The Permissions page of the settings sheet (menu.js `makePerms`): one card with the timeout
+/// and what a timeout does, then the always-allowed tools.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Permissions {
     pub timeout: SliderSetting,
     pub when_passes: DropdownSetting,
-    /// Live only: the `global/model` row, last in the card.
-    pub model: Option<TextSetting>,
     /// Newest first; empty: "Nothing yet".
     pub rules: Vec<AllowedRow>,
 }
@@ -675,11 +652,29 @@ pub struct Cost {
     pub rows: Vec<CostRow>,
 }
 
+/// The Daemon page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Daemon {
+    /// `(label, mono value)` rows of its first card.
+    pub rows: Vec<(String, String)>,
+    /// The commands that run in the background, those too whose chat or branch is gone.
+    pub shells: Vec<RunningShell>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunningShell {
+    pub id: clerse_protocol::ShellId,
+    pub command: String,
+    /// Its canvas and chat.
+    pub place: String,
+    /// How long it has run.
+    pub time: String,
+}
+
 /// What the sheet's body shows: one page per section.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Page {
-    /// `(label, mono value)` rows of the one card.
-    Daemon(Vec<(String, String)>),
+    Daemon(Daemon),
     Permissions(Box<Permissions>),
     /// A block per account.
     Usage(Vec<Usage>),

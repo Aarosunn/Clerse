@@ -174,7 +174,8 @@ pub(crate) struct AskLine {
 }
 
 /// The parts of a `can_use_tool` that [`AskLine`] has or that say nothing about what is asked: the
-/// tool's name once more, and what Claude would remember for an "always" (Clerse has its own rules).
+/// tool's name once more, what Claude would remember for an "always" (Clerse has its own rules), of
+/// which sort its reason is, and that it offers the Auto mode.
 const ASK_PARTS: &[&str] = &[
     "subtype",
     "tool_use_id",
@@ -183,7 +184,9 @@ const ASK_PARTS: &[&str] = &[
     "input",
     "description",
     "decision_reason",
+    "decision_reason_type",
     "permission_suggestions",
+    "auto_mode_offered",
     "requires_user_interaction",
     "agent_id",
 ];
@@ -1244,9 +1247,11 @@ mod tests {
             Some(CliEvent::CanUseTool(a)) => a.unknown,
             other => panic!("{other:?}"),
         };
-        let more = r#","blocked_path":"/etc/x","permission_suggestions":[],"later":null"#;
+        let more = r#","blocked_path":"/etc/x","permission_suggestions":[],"later":null,
+            "decision_reason_type":"subcommandResults","auto_mode_offered":true"#
+            .replace('\n', "");
         assert_eq!(
-            unknown(l(more)),
+            unknown(l(&more)),
             [("blocked_path".to_owned(), "/etc/x".into())]
         );
         for recorded in ["ask", "deny"] {

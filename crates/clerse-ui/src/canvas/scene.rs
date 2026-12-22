@@ -159,8 +159,9 @@ pub struct Win {
     pub status: TabStatus,
     /// How long a chat's running turn has taken so far ("12s", "1m 4s"), drawn after the status.
     pub turn_time: Option<String>,
-    /// A chat's stored permission mode (the pill in its head); `None` on every other window.
-    pub mode: Option<clerse_protocol::PermissionMode>,
+    /// A chat's stored permission mode (the pill in its head) and the CLI it holds for; `None` on
+    /// every other window.
+    pub mode: Option<(clerse_protocol::PermissionMode, clerse_protocol::Driver)>,
     /// Only the tab shows (parked and context items).
     pub folded: bool,
     /// Member of a stack of same-kind windows (experiment folders). Stack order is back to
@@ -586,9 +587,11 @@ impl From<std::sync::Arc<[Block]>> for Blocks {
 pub enum Item {
     /// A message from the user. `attempts`: the `‹ n/N ›` counters beside it when branches are
     /// docked on it (ADR 0024; this is the version shown), outer first. `unsent`: the text of a
-    /// branch that has no message yet, shown in place.
+    /// branch that has no message yet, shown in place. `files`: what was attached to it, over its
+    /// text.
     User {
         blocks: Blocks,
+        files: Vec<clerse_protocol::AttachmentRef>,
         attempts: Vec<clerse_theme::components::Attempts>,
         unsent: bool,
     },
@@ -626,8 +629,15 @@ pub enum Item {
         question: String,
         options: Vec<String>,
     },
-    /// One line of a background command's output.
-    Output(String),
+    /// A background command ended by itself: a quiet line, with a button that has the model told
+    /// until it was (`told`).
+    ShellEnded {
+        shell: clerse_protocol::ShellId,
+        text: String,
+        told: bool,
+    },
+    /// Line `n` of a background command's output, counted from its start.
+    Output { n: u64, line: std::sync::Arc<str> },
 }
 
 /// What a reply's text carries after its last word (UX page: inline after a `.prose`'s words):
@@ -675,6 +685,7 @@ impl Item {
     pub fn user(blocks: impl Into<Blocks>) -> Item {
         Item::User {
             blocks: blocks.into(),
+            files: vec![],
             attempts: vec![],
             unsent: false,
         }
@@ -738,10 +749,21 @@ pub struct ToolRow {
     pub state: ToolState,
     /// Position among its reply's tool uses (`NodeContent::tools`): which attachment it is.
     pub index: usize,
-    /// A click opens its attachment window (an edit, a command, a read; live threads only).
+    /// A click opens its attachment window (an edit, a command, a read; live threads only), or the
+    /// window of the agent it started.
     pub opens: bool,
     /// Another window of the project also edited this file (M55): a warning, never a block.
     pub also: Option<AlsoEdited>,
+    /// The command was left running in the background: the line says how that stands, and a click
+    /// opens its output.
+    pub shell: Option<clerse_protocol::ShellId>,
+}
+
+impl ToolRow {
+    /// The turn is done with it: it can be minimised. What runs in the background holds nothing up.
+    pub fn over(&self) -> bool {
+        self.shell.is_some() || !self.state.busy()
+    }
 }
 
 /// The window that also edited a file, named on the edit row ("also edited in Per-tool timeouts").

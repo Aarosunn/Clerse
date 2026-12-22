@@ -66,6 +66,7 @@ fn no_message(no: &No) -> &str {
         No::Because(words) => words,
         No::PutOff => "The user put this off: go on without it for now",
         No::TimedOut => "Timed out waiting for approval in Clerse",
+        No::TooMany => "Too many requests of this chat already wait for the user in Clerse",
     }
 }
 

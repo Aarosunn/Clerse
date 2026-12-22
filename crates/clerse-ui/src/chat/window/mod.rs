@@ -249,6 +249,8 @@ pub enum SideHit {
     Owner,
     /// The arrows: the camera shows this window whole.
     Fit,
+    /// The shell whose tab shows is ended.
+    Stop,
 }
 
 /// An image tab's bytes and the gpui image made from them.
@@ -334,8 +336,15 @@ pub struct ThreadWindow {
     anchors: Anchors,
     /// Streaming windows stick to the bottom until the user scrolls them.
     pub follow_tail: bool,
+    /// While it follows its tail: a request that waits is shown from its start, even if its end is
+    /// out of view then. What is asked has to be seen before it is answered. Until the user scrolls.
+    card_first: bool,
+    /// The newest line of output (its number) when the window last followed it.
+    read_to: Option<u64>,
     /// The scale (screen px per design px) and the app window's height at this draw.
     laid_out_zoom: f32,
+    /// No zoom is under way in this frame.
+    zoom_rests: bool,
     window_h: f32,
     /// What the thread's scroll list keeps between frames (`list`).
     list: RefCell<list::ThreadList>,
@@ -397,6 +406,10 @@ pub struct ThreadWindow {
     pub reply_meta: Vec<ReplyMeta>,
     /// Whether this root chat can show its close button (M7: only when 2+ root chats are open).
     pub can_close_chat: bool,
+    /// Where the pictures of its sent messages are made and kept.
+    pub(crate) pictures: Option<Entity<crate::chat::pictures::SentPictures>>,
+    /// The account it runs on has a Bypass mode for its pill to go to.
+    pub has_bypass: bool,
     /// A branch's chip tooltip ("Show the message this branch forks"): the chip shows when it is set (M51).
     pub branch_from: Option<String>,
     /// The message being pulled out of the window: drawn faint meanwhile.
@@ -538,6 +551,20 @@ impl ThreadWindow {
             on(ev.clone(), w, cx)
         }
     }
+    /// The user has scrolled to offset `y`: near the end the window follows its tail from now on.
+    pub(super) fn user_scrolled(&mut self, y: gpui::Pixels) {
+        let max = self.scroll.max_offset().height;
+        self.follow_tail = near_end(y, max, self.follow_slack());
+        self.card_first = false;
+    }
+    /// The item whose start the window keeps in view instead of its tail, see `card_first`.
+    pub(crate) fn first_card(&self) -> Option<usize> {
+        let Body::Thread { items, .. } = &self.win.body else {
+            return None;
+        };
+        let shown = self.follow_tail && self.card_first;
+        shown.then(|| items.iter().position(is_card)).flatten()
+    }
     /// Scroll item `i` into view; the window stops following its tail.
     pub fn scroll_to_item(&mut self, i: usize) {
         self.follow_tail = false;
@@ -600,6 +627,7 @@ impl ThreadWindow {
             anchored: vec![],
             stack_back: vec![],
             closed: vec![],
+            pictures: None,
             expanded: None,
             tile: false,
             staged: false,
@@ -616,7 +644,10 @@ impl ThreadWindow {
             plan_open: false,
             anchors,
             follow_tail,
+            card_first: true,
+            read_to: None,
             laid_out_zoom: 0.,
+            zoom_rests: true,
             window_h: 0.,
             list: Default::default(),
             scroll_to: Cell::new(None),
@@ -641,6 +672,7 @@ impl ThreadWindow {
             perm_reply: None,
             reply_meta: vec![],
             can_close_chat: false,
+            has_bypass: true,
             branch_from: None,
             pulled: None,
             drawn_at: Default::default(),
@@ -848,15 +880,21 @@ fn sent(old: &Body, new: &Body) -> bool {
     }
 }
 
-/// How many cards wait for the user in the thread (they sit at its end).
-fn cards(b: &Body) -> usize {
-    match b {
-        Body::Thread { items, .. } => items
-            .iter()
-            .filter(|i| matches!(i, Item::Permission(_) | Item::Question { .. }))
-            .count(),
-        _ => 0,
-    }
+fn is_card(i: &Item) -> bool {
+    matches!(i, Item::Permission(_) | Item::Question { .. })
+}
+
+/// What the cards ask that wait for the user in the thread (they sit at its end).
+fn asked(b: &Body) -> Vec<(&str, &str, &[String])> {
+    let Body::Thread { items, .. } = b else {
+        return vec![];
+    };
+    let texts = items.iter().filter_map(|i| match i {
+        Item::Permission(p) => Some((&p.title[..], &p.command[..], &p.details[..])),
+        Item::Question { question, .. } => Some((&question[..], "", &[][..])),
+        _ => None,
+    });
+    texts.collect()
 }
 
 /// A reply in the thread is still being written (the mockup's Per-tool window starts mid-scroll
@@ -960,19 +998,21 @@ fn diff_lines(v: &[crate::canvas::scene::DiffLine]) -> Vec<ui::DiffLine> {
 /// Rough text lines of an item: the height guess of a message not laid out yet.
 fn text_rows(it: &Item, chars_per_line: usize) -> usize {
     match it {
-        Item::User { blocks, .. } | Item::Assistant { blocks, .. } => {
-            text_len(blocks) / chars_per_line + 1
+        Item::User { blocks, files, .. } => {
+            text_len(blocks) / chars_per_line + 1 + usize::from(!files.is_empty())
         }
+        Item::Assistant { blocks, .. } => text_len(blocks) / chars_per_line + 1,
         Item::Tool(_)
         | Item::ToolGroup(_)
         | Item::ToolsFolded(_)
         | Item::PlanNote { .. }
         | Item::Stopped(_)
-        | Item::Failed(_) => 1,
+        | Item::Failed(_)
+        | Item::ShellEnded { .. } => 1,
         Item::Plan(p) => p.len() + 2,
         Item::Permission(_) => 4,
         Item::Question { options, .. } => options.len() + 2,
-        Item::Output(l) => l.chars().count() / chars_per_line + 1,
+        Item::Output { line, .. } => line.chars().count() / chars_per_line + 1,
     }
 }
 

@@ -9,12 +9,13 @@ Clerse is a canvas for Claude Code (full keyboard control is planned but deferre
   - Code comments that say `menu.js` / `menu.css` mean `versions/v0/` (named `ux-menu.*`: `versions/ux/`); `index.html` = `versions/v0/index.html`, `ux.html` = `versions/ux/index.html`.
 - `docs/status/live-progress.md` — side-chat queue, open items only: remove an item when it is done.
 - `crates/clerse-protocol` — records, messages, events, socket/data paths + `preorder` (`records.rs`, `messages.rs`, `events.rs`, `paths.rs`; `lib.rs` re-exports). No I/O.
-- `crates/clerse-daemon` — by core area: `data/store` (SQLite), `control/permissions`, `execution/pool`, `communication/socket`, `drivers/claude/{command,parser,turn}` (driver + stream-json parser), `features/{btw,chat,clear,collections,commands,context,files,mode,plan,subagents,usage,views}`. Bins: `clerse-daemon`, `clerse-fake-claude` (replay CLI for tests/dev).
+- `crates/clerse-daemon` — by core area: `data/store` (SQLite), `control/permissions`, `execution/pool`, `communication/socket`, `drivers/claude` (driver + stream-json parser), `drivers/codex` (`codex app-server`; ADR 0029), `features/{btw,chat,clear,collections,commands,context,files,mode,plan,subagents,usage,views}`. Bins: `clerse-daemon`, `clerse-fake-claude` and `clerse-fake-codex` (replay CLIs for tests/dev).
 - `crates/clerse-ui` — GPUI client, bin `clerse`. Feature folders: `app` (+ `workbench` core), `canvas`, `chat`, `views`, `btw`, `popups`, `hub` (`model`, `live`, `view`, `picker`), `fixtures`, `state`, `derive`, `markdown`, `viewer`. Pure state/keymap logic separate from rendering so it is unit-testable.
 - `dev/clerse-tape` — record/replay of the daemon socket (dev tool + lib, a workspace member; replay is a fake daemon, so the UI still only talks the protocol). The app only links it with `--features replay` (`just replay <tape>`).
 - `crates/clerse-ui/theme` — UI tokens, bundled Geist fonts, components, shape painters (gpui). Design rules (accent, type, avoid): `crates/clerse-ui/theme/src/lib.rs` doc.
 - `crates/vendor/gpui` — gpui 0.2.2 with our patches (list and reasons: its `CLERSE.md`), used through `[patch.crates-io]`.
 - `dev/fixtures/claude/` — sanitized real `claude` stream-json captures (2.1.332–2.1.339; what each is and how it was recorded: its `README.md`). Never hand-edit; re-record (recorder + sanitizer in `crates/clerse-daemon/tests/real/`).
+- `dev/fixtures/codex/` — recordings of the real `codex app-server` and its pinned schema (its `README.md`). Never hand-edit; re-record.
 - `dev/fixtures/tapes/` — recorded daemon socket sessions for `clerse-tape` (its `README.md`). Never hand-edit; re-record.
 - `dev/scripts/` — each header says how to run it. `test/` (free): `e2e.sh`, `ux-check.js` (checks `docs/artifact/versions/ux/index.html`), `rows.sh` (+ `rows.d/`) and `break.sh` (fake by default; `--real` spends quota). `tools/` (free): `shot.sh`, `measure.sh`, `perf.sh`, `observe.sh`. `real/` (real quota): `e2e.sh`, `checks.py`, `cost.py`; all go through `claude-capped.sh`. `runs/watchdog.sh`: overnight-run watchdog. `lib/`: shared helpers.
 - `dev/packaging/` — Arch package: `PKGBUILD`, desktop entry, install notes, icon.
@@ -35,7 +36,7 @@ I'm building this to get productive with AI while understanding everything we bu
 - Daemon: `cargo run -p clerse-daemon` · UI: `cargo build && .target/debug/clerse` (starts the daemon beside it if no socket answers; `cargo run -p clerse-ui` alone doesn't build the daemon)
 - Dev without quota: `CLERSE_CLAUDE_BIN=.target/debug/clerse-fake-claude cargo run -p clerse-daemon`
 - Poke the socket: `socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/clerse/clerse.sock` then `{"id":1,"method":"project.list","params":{}}`
-- Env overrides: `CLERSE_SOCKET`, `CLERSE_DATA_DIR`, `CLERSE_CLAUDE_BIN`, `CLERSE_TRANSCRIPTS_DIR`.
+- Env overrides: `CLERSE_SOCKET`, `CLERSE_DATA_DIR`, `CLERSE_CLAUDE_BIN`, `CLERSE_CODEX_BIN` (`none` = no Codex), `CLERSE_TRANSCRIPTS_DIR`.
 - Shortcuts: the root `justfile` names these (`just` lists them): `just check` (the four checks), `test`, `build`, `run`, `daemon`, `fake`, `e2e`, `shot`, `measure`, `perf`, `observe`, `rows`, `replay`; `e2e-real` spends real quota (Hard rules apply).
 
 ## Architecture guardrails (reasoning: SPEC §2, §5)
@@ -47,9 +48,9 @@ I'm building this to get productive with AI while understanding everything we bu
 - Parse CLI output defensively: unknown message types are ignored, never fatal.
 
 ## Hard rules (reasoning: SPEC §10)
-- Never read, copy, log, or reuse provider auth tokens or credential files. Always spawn the official `claude` binary.
-- Scrub child env: remove ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_* so the user's own login is used.
-- Every tool approval goes through the permission bridge. The only exceptions are permission modes the user picks for a chat in the UI: Auto (the CLI's own classifier approves safe actions) and Bypass (`--permission-mode bypassPermissions`, no prompts). Never pass those modes, `--dangerously-skip-permissions`, or auto-allow tools otherwise.
+- Never read, copy, log, or reuse provider auth tokens or credential files. Always spawn the official `claude` or `codex` binary.
+- Scrub child env: remove ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_*, and for Codex OPENAI_* and CODEX_* (except CODEX_HOME, which the account sets, CODEX_SQLITE_HOME and CODEX_CA_CERTIFICATE), so the user's own login is used.
+- Every tool approval goes through the permission bridge. The only exceptions are permission modes the user picks for a chat in the UI: Auto (the CLI's own classifier approves safe actions) and Bypass (`--permission-mode bypassPermissions`, no prompts; with Codex the sandbox `danger-full-access` and approval `never`). Never pass those modes, `--dangerously-skip-permissions`, or auto-allow tools otherwise.
 - Do not change a decision in SPEC §4 without adding an entry in `docs/spec/DECISIONS.md` and saying so.
 - Real `claude` usage is allowed (owner, 2026-12-07), capped at $50 from the start of the v0.2.0 run (owner, 2026-12-21; marker row in the ledger). Two test tiers:
   - Free tier, on every commit: unit + proptest on pure state, `clerse-fake-claude` fixture replay, tape-driven UI, `dev/scripts/test/e2e.sh` headless screenshots.

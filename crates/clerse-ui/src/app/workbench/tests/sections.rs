@@ -522,6 +522,12 @@ fn a_dropped_tile_is_drawn_in_full_from_its_first_frame_at_rest(cx: &mut TestApp
     let chat = rect_of(&wb, cx, 1);
     let m = Modifiers::default();
     let on_chat = screen(&wb, cx, (chat.x + 30., chat.y + chat.h / 2.));
+    // The windows have come: one that still fades in on the wall clock has other colours.
+    wb.update(cx, |t, cx| {
+        for w in t.windows.values() {
+            w.update(cx, |w, _| w.stand());
+        }
+    });
     // Selected, like a tile that was dragged, and the pointer elsewhere.
     click_on(cx, "win-4");
     cx.simulate_mouse_move(on_chat, None, m);

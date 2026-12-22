@@ -14,7 +14,7 @@
 use clerse_theme::Icon;
 use clerse_theme::components::{MessageMark, MsgAction, ReplyAction};
 use clerse_theme::motion::Entry;
-use clerse_theme::tokens::{BRANCH_WINDOW, VIEWER_SURFACE, WINDOW};
+use clerse_theme::tokens::{BRANCH_WINDOW, WINDOW};
 
 /// Which window of the engine it is. (`clerse_protocol::WindowKind` is another thing: whose
 /// place the daemon stores.)
@@ -167,7 +167,7 @@ static AGENT: Look = Look {
 /// Artifact `shMake`: an agent's frame with a command's output where the messages stand.
 static SHELL: Look = Look {
     tile_name: "Shell",
-    fill: VIEWER_SURFACE,
+    fill: BRANCH_WINDOW,
     rows: Rows::Output,
     text_box: TextBox::Absent,
     message_actions: &[],

@@ -169,6 +169,21 @@ async fn stop_sends_stop_task_and_gives_no_quiet_row() {
 }
 
 #[tokio::test]
+async fn a_shell_of_a_deleted_branch_is_still_listed_and_can_be_stopped() {
+    let env = env(&["b1"], "resume", "").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start one").await;
+    let id = shells(&mut c, a1).await[0].id;
+    c.call("node.delete", json!({"node_id": a1})).await;
+    let running = c.call("shell.running", json!({})).await;
+    assert_eq!((&running[0]["id"], &running[1]), (&json!(id), &Value::Null));
+    c.call("shell.stop", json!({"shell_id": id})).await;
+    becomes(&mut c, id, ShellStatus::Stopped).await;
+    assert_eq!(c.call("shell.running", json!({})).await, json!([]));
+}
+
+#[tokio::test]
 async fn tell_waits_for_the_running_turn_and_works_once() {
     // Later turns ask to write a file: they run until the test answers.
     let env = env(&["b1"], "deny", "").await;

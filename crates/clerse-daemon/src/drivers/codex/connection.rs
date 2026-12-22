@@ -49,6 +49,11 @@ const NAME: &str = "codex";
 /// A model list longer than this many pages is cut.
 const MAX_PAGES: usize = 20;
 
+/// What the status of an MCP server says when it is off. No recording has one that is, so these are
+/// words that can mean nothing else. Not `notStarted`: Codex can start a server at its first use.
+/// Any other refuses the side question and names itself in the error.
+const STOPPED: [&str; 2] = ["disabled", "stopped"];
+
 /// A message of one thread, or of a subagent it started (then `thread_id` is the subagent's).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Routed {
@@ -372,11 +377,11 @@ impl Connection {
         };
         let mut asked = options.clone();
         if options.access == Access::Aside {
-            self.turn_servers_off(&mut asked).await?;
+            self.turn_tools_off(&mut asked).await?;
         }
         let (method, params) = open.request(&asked);
         let limits = &self.shared.link.limits;
-        let (slot, messages) = inbox(limits.queue);
+        let (slot, messages) = inbox(limits);
         let mut events = ThreadEvents {
             thread_id: String::new(),
             messages,
@@ -432,9 +437,10 @@ impl Connection {
         Ok(take(&mut reply, "config"))
     }
 
-    /// Asks for a thread without the tools of MCP servers, the user's own and those of apps and
-    /// plugins. Whether that worked, [`Self::servers_on`] says.
-    async fn turn_servers_off(&self, options: &mut ThreadOptions) -> Result<(), Error> {
+    /// Asks for a thread without the tools that the sandbox does not hold: those of MCP servers (the
+    /// user's own and those of apps and plugins), the web search and the making of images. Whether
+    /// that worked, [`Self::servers_on`] says for the servers; for the other two nothing does.
+    async fn turn_tools_off(&self, options: &mut ThreadOptions) -> Result<(), Error> {
         let config = match self.config(options).await {
             Ok(config) => config,
             Err(e) if e.not_served() => Value::Null,
@@ -444,9 +450,17 @@ impl Connection {
         let off: Map<_, _> = servers
             .map(|(name, _)| (name.clone(), json!({ "enabled": false })))
             .collect();
-        let more = json!({ "apps": false, "plugins": false });
+        let features = json!({
+            "apps": false,
+            "plugins": false,
+            "image_generation": false,
+            "standalone_web_search": false,
+        });
         options.config.insert("mcp_servers".into(), off.into());
-        options.config.insert("features".into(), more);
+        options.config.insert("features".into(), features);
+        options
+            .config
+            .insert("web_search".into(), "disabled".into());
         Ok(())
     }
 
@@ -460,13 +474,20 @@ impl Connection {
             }
             Err(e) => return Err(e),
         };
-        // With an error instead of tools it may be starting.
+        // Without tools it may be starting: with an error instead of them, or by its status. A Codex
+        // that does not know the status leaves it out.
         let off = |s: &Value| {
-            s["tools"].as_object().is_some_and(Map::is_empty) && s["toolsError"].is_null()
+            s["tools"].as_object().is_some_and(Map::is_empty)
+                && s["toolsError"].is_null()
+                && (s["runtimeStatus"].is_null()
+                    || (s["runtimeStatus"].as_str()).is_some_and(|now| STOPPED.contains(&now)))
         };
         let on = servers.iter().filter(|s| !off(s));
         Ok(on
-            .map(|s| format!("the MCP server {} is on", s["name"]))
+            .map(|s| match &s["runtimeStatus"] {
+                Value::Null => format!("the MCP server {} is on", s["name"]),
+                now => format!("the MCP server {} is not off but {now}", s["name"]),
+            })
             .collect())
     }
 
@@ -538,6 +559,8 @@ impl Connection {
     /// Answers an ask that came to the opened thread `thread`. After an error other than
     /// [`Error::AskGone`] and [`Error::Closed`] the ask is still open. Cancel safe.
     ///
+    /// The place in the queue can take long: after a Stop meanwhile only a no goes out.
+    ///
     /// It cannot tell whether a card could show all that `Allow` allows: call `Session::answer`.
     /// That it is still the same, `ask` says by itself ([`State::ask_again`]).
     pub(super) async fn answer(
@@ -554,6 +577,9 @@ impl Connection {
             let mut state = self.shared.state();
             let State { asks, turns, .. } = &mut *state;
             let open = (asks.get_mut(&ask)).filter(|o| o.root == thread && !o.answered);
+            let stopped = |of: &str| turns.get(of).is_some_and(|turn| turn.stopped);
+            let late = |o: &OpenAsk| stopped(&o.from) || stopped(&o.root);
+            let open = open.filter(|o| *answer == Answer::Deny || !late(o));
             if let Some(open) = open {
                 let over = |item| edit(turns, &open.from, item).is_none();
                 if *answer == Answer::Allow && open.edit().is_some_and(over) {
@@ -636,6 +662,7 @@ impl Peer for Shared {
     }
 
     async fn receive(self: &Arc<Self>, line: &[u8]) {
+        self.link.reads(line.len());
         self.take_in(parse_line(line)).await;
     }
 
@@ -860,6 +887,9 @@ impl Shared {
     }
 
     async fn asked(self: &Arc<Self>, id: RequestId, from: String, request: ServerRequest) {
+        if self.asked_twice(&id).await {
+            return;
+        }
         let ask = AskNumber::next();
         let slot = {
             let mut state = self.state();
@@ -977,6 +1007,33 @@ impl Shared {
                 (self.deliver(slot.clone(), thread_id.clone(), message)).await;
             }
         }
+    }
+
+    /// Codex uses the id of an ask that waits for its answer for another one: a yes to one could be
+    /// taken for the other, so both are refused and the first card goes. An answered id is free.
+    async fn asked_twice(self: &Arc<Self>, id: &RequestId) -> bool {
+        let (first, unanswered) = {
+            let mut state = self.state();
+            let mut asks = state.asks.iter();
+            let Some((&number, open)) = asks.find(|(_, open)| open.id == *id && !open.answered)
+            else {
+                return false;
+            };
+            let slot = state.threads.get(&open.root).cloned();
+            let first = slot.map(|slot| (slot, open.from.clone(), Message::AskGone(number)));
+            (
+                first,
+                state.take_asks(|open| open.id == *id && !open.answered),
+            )
+        };
+        eprintln!("clerse-daemon: warn: codex: two asks with one id; both refused");
+        for id in unanswered.into_iter().chain([id.clone()]) {
+            (self.link).refuse(id, REFUSED, "this id is in use for another request");
+        }
+        if let Some((slot, from, gone)) = first {
+            self.deliver(slot, from, gone).await;
+        }
+        true
     }
 
     /// Puts a message in the queue of its thread's owner.
@@ -1720,6 +1777,30 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn what_a_chat_leaves_unread_is_limited_in_bytes() {
+        let limits = Limits {
+            stall: Duration::from_millis(20),
+            queue_bytes: 1000,
+            ..Limits::default()
+        };
+        let codex = play(limits.clone(), 8);
+        let (slot, mut inbox) = inbox(&limits);
+        let link = &codex.connection.shared.link;
+        // One longer than all of the room gets in alone.
+        for bytes in [400, 600, 5000] {
+            link.reads(bytes);
+            assert!(slot.deliver(bytes, link).await);
+            if bytes != 400 {
+                link.reads(1);
+                assert!(!slot.deliver(0, link).await, "{bytes} and one more");
+                while timeout(Duration::ZERO, inbox.next()).await.is_ok() {}
+            }
+        }
+        drop(inbox);
+        assert!(!slot.deliver(0, link).await);
+    }
+
+    #[tokio::test]
     async fn a_turn_that_starts_after_its_chat_closed_is_interrupted() {
         let limits = Limits {
             request: Duration::from_millis(50),
@@ -1873,6 +1954,80 @@ pub(super) mod tests {
         codex.asks(5, "t").await;
         drop(events);
         assert_eq!(codex.refusals(), [json!(5)]);
+    }
+
+    #[tokio::test]
+    async fn a_yes_that_waited_for_its_place_does_not_follow_a_stop() {
+        let mut codex = play(Limits::default(), 1);
+        let mut events = codex.opens("t").await;
+        let started = activity("c", "started");
+        codex.tells("item/started", "t", started).await;
+        let start = |id: &str| turn(id, "inProgress");
+        codex.tells("turn/started", "t", start("x")).await;
+        for (id, from) in [(1, "t"), (2, "c")] {
+            codex.asks(id, from).await;
+            let ask = ask_of(&mut events).await;
+            let connection = codex.connection.clone();
+            let full = json!({ "id": "full" });
+            connection.shared.link.send(full).await.unwrap();
+            let mut yes = Box::pin(connection.answer("t", ask, &Answer::Allow));
+            let waits = timeout(Duration::from_millis(20), &mut yes).await;
+            assert!(waits.is_err(), "no place yet");
+            let stop = |state: &mut State| state.turns.get_mut("t").unwrap().stopped = true;
+            stop(&mut connection.shared.state());
+            assert_eq!(codex.sent().await["id"], "full");
+            let late = timeout(SOON, yes).await.unwrap();
+            assert_eq!(late, Err(Error::AskGone), "from {from}");
+            codex.is_quiet().await;
+            // A no does no harm.
+            let no = connection.answer("t", ask, &Answer::Deny).await;
+            assert_eq!(no, Ok(()));
+            assert_eq!(codex.sent().await["id"], id);
+        }
+    }
+
+    #[tokio::test]
+    async fn two_asks_with_one_id_are_both_refused() {
+        let mut codex = play(Limits::default(), 8);
+        let mut events = codex.opens("t").await;
+        codex.asks(5, "t").await;
+        let first = ask_of(&mut events).await;
+        codex.asks(5, "t").await;
+        assert_eq!(codex.refusals(), [json!(5), json!(5)]);
+        let gone = timeout(SOON, events.next()).await.unwrap().unwrap();
+        assert_eq!(gone.message, Message::AskGone(first));
+        let late = codex.connection.answer("t", first, &Answer::Allow).await;
+        assert_eq!(late, Err(Error::AskGone));
+        // The id is free again, and so is that of an answered one.
+        codex.asks(5, "t").await;
+        let next = ask_of(&mut events).await;
+        let no = codex.connection.answer("t", next, &Answer::Deny).await;
+        assert_eq!(no, Ok(()));
+        assert_eq!(codex.sent().await["id"], 5);
+        codex.asks(5, "t").await;
+        ask_of(&mut events).await;
+        assert!(codex.refusals().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_server_that_may_still_start_is_not_off() {
+        let mut codex = play(Limits::default(), 8);
+        for (server, off) in [
+            (json!({ "tools": {} }), true),
+            (json!({ "tools": {}, "runtimeStatus": "disabled" }), true),
+            (json!({ "tools": {}, "runtimeStatus": "starting" }), false),
+            (json!({ "tools": {}, "runtimeStatus": "notStarted" }), false),
+            (json!({ "tools": {}, "runtimeStatus": { "new": 1 } }), false),
+            (json!({ "tools": {}, "toolsError": "x" }), false),
+            (json!({ "tools": { "a": {} } }), false),
+            (json!({}), false),
+        ] {
+            let connection = codex.connection.clone();
+            let on = connection.servers_on("t");
+            let reply = json!({ "result": { "data": [server], "nextCursor": null } });
+            let (on, _) = tokio::join!(on, codex.serves("mcpServerStatus/list", reply));
+            assert_eq!(on.unwrap().is_empty(), off, "{server}");
+        }
     }
 
     #[tokio::test]

@@ -79,6 +79,12 @@ fn flash(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> Opti
 #[gpui::test]
 fn a_lit_branch_gets_its_rings_and_loses_them(cx: &mut TestAppContext) {
     let (wb, cx) = open_branch(cx);
+    // The windows have come: while one fades in its colours are not yet the ones looked for.
+    wb.update(cx, |t, cx| {
+        for w in t.windows.values() {
+            w.update(cx, |w, _| w.stand());
+        }
+    });
     land_rows(&wb, cx);
     // A frame asked for while the chats opened.
     cx.next_frame();

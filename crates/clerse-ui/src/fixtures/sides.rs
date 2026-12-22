@@ -1,4 +1,4 @@
-//! `canvas-agent-tabs`: a chat with four agents and a branch with one, live but without a daemon
+//! `canvas-agent-tabs`: a chat with four agents, one of which started another, and a branch with one, live but without a daemon
 //! (`Workbench::with_model`), its list and its agents window open (`Workbench::show_sides`).
 
 use clerse_protocol::{
@@ -10,7 +10,7 @@ use crate::state::Model;
 
 const NODES_AT: i64 = 1_764_200_000_000;
 
-fn node(id: i64, parent_id: Option<i64>, role: Role, text: &str) -> Node {
+pub(super) fn node(id: i64, parent_id: Option<i64>, role: Role, text: &str) -> Node {
     Node {
         id,
         project_id: 1,
@@ -85,6 +85,7 @@ pub fn model() -> Model {
         project_id: 1,
         chat_id: 1,
         parent_node_id: if id == 5 { 4 } else { 2 },
+        parent_agent_id: None,
         tool_call_id: call.into(),
         child_node_id: None,
         description: name.into(),
@@ -103,18 +104,34 @@ pub fn model() -> Model {
             task("Add a fake clock", TaskStatus::InProgress),
             task("Run the suite", TaskStatus::Pending),
         ],
+        answer: None,
         started_at: now - minutes * 60_000,
         ended_at: (status != AgentStatus::Running).then_some(now),
     };
     let mut stuck = agent(3, "c", "Trace the restart path", AgentStatus::Running, 12);
     stuck.stuck = Some("No answer for 5 minutes".into());
+    let nested = Agent {
+        parent_node_id: 90,
+        parent_agent_id: Some(2),
+        ..agent(6, "f", "Count the sleeps", AgentStatus::Running, 1)
+    };
     let agents = vec![
         agent(1, "a", "Survey permission call sites", AgentStatus::Done, 4),
         agent(2, "b", "Draft timeout tests", AgentStatus::Running, 3),
         stuck,
         agent(4, "d", "Read the notes", AgentStatus::Failed, 1),
         agent(5, "e", "Design one timer", AgentStatus::Running, 2),
+        nested,
     ];
+    loaded(
+        nodes,
+        Call::AgentList { node_id: 1 },
+        serde_json::json!(agents),
+    )
+}
+
+/// A connected model of `nodes`, with `answer` to `call`; reply 2 selected.
+pub(super) fn loaded(nodes: Vec<Node>, call: Call, answer: serde_json::Value) -> Model {
     let mut m = Model::new("/w");
     m.on_connected();
     let project = Project {
@@ -131,7 +148,7 @@ pub fn model() -> Model {
             Call::CanvasGet { project_id: 1 },
             serde_json::json!(clerse_protocol::CanvasLayout::default()),
         ),
-        (Call::AgentList { node_id: 1 }, serde_json::json!(agents)),
+        (call, answer),
     ];
     for (call, answer) in answers {
         m.on_response(&call, Ok(answer));
@@ -140,10 +157,10 @@ pub fn model() -> Model {
     m
 }
 
-pub fn scene() -> Scene {
+pub fn scene(model: &Model) -> Scene {
     let ui = crate::derive::UiState {
         zoom_percent: 100,
         ..Default::default()
     };
-    crate::derive::derive(&model(), &ui, crate::chat::live::unix_ms()).scene
+    crate::derive::derive(model, &ui, crate::chat::live::unix_ms()).scene
 }

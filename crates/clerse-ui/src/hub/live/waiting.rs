@@ -280,6 +280,7 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
 /// input is here.
 fn details(r: &PermissionRequest) -> Vec<String> {
     let mut lines = ask_details(r);
+    lines.splice(..0, r.agent_id.map(|_| by_agent(None)));
     match kind(r) {
         Kind::Url if r.driver == Driver::Claude => lines.extend(input_beside(&r.input, &["url"])),
         Kind::Search if r.driver == Driver::Claude => {
@@ -339,7 +340,10 @@ fn diff_line(row: &DiffLine, lang: CodeLang) -> Vec<Tok> {
         highlight::Tok::Type | highlight::Tok::Macro | highlight::Tok::Attr => Tone::Flag,
         highlight::Tok::Number => Tone::Var,
         highlight::Tok::Heading => Tone::Command,
-        highlight::Tok::Plain | highlight::Tok::Prompt | highlight::Tok::Ok => Tone::Plain,
+        highlight::Tok::Plain
+        | highlight::Tok::Prompt
+        | highlight::Tok::Ok
+        | highlight::Tok::Bad => Tone::Plain,
     };
     let text = highlight(&row.text, lang).into_iter();
     std::iter::once(sign)

@@ -1,15 +1,17 @@
 //! The agents (and background shells) of each chat and branch, and the windows that show them
-//! (`chat::side`). An agent is listed in the window that shows the reply that started it: one of a
-//! replaced or cleared turn is not listed. Its window shows its own conversation when the daemon
+//! (`chat::side`). An agent or shell is listed in the window that shows the reply that started it:
+//! one of a replaced or cleared turn is not listed. An agent's window shows its own conversation when the daemon
 //! keeps it, else what its record tells: what it was asked, its last tool calls, what it answered.
 
-use clerse_protocol::{Agent, AgentStatus, ToolCall};
-use clerse_theme::components::SideMark;
+use clerse_protocol::{Agent, AgentStatus, Shell, ToolCall};
+use clerse_theme::components::{AgentLook, SideMark};
 
 use super::*;
 use crate::canvas::scene::{ToolRow, ToolState};
 use crate::chat::pane::WindowKind;
-use crate::chat::side::{self, Entry, Facts, Head, Side, Tab, side_win};
+use crate::chat::side::{
+    self, AgentFacts, Entry, Facts, Head, ShellFacts, ShellTime, Side, Tab, side_win,
+};
 use crate::state::side_windows::{SideId, SideKey, SideKind, SideTabs};
 
 /// Every list, by whose it is.
@@ -23,34 +25,67 @@ pub struct SideSel {
     pub over: Option<WinId>,
 }
 
-/// The lists of chats `roots`, each in the order it is shown. `d` has the windows' items already.
+/// The lists of chats `roots`, each in the order it is shown: what wants the user first, and right
+/// under each agent those it started. `d` has the windows' items already.
 pub(super) fn lists(ctx: &Ctx, d: &Derived, roots: impl Iterator<Item = NodeId>) -> Sides {
-    let mut out = Sides::new();
+    let mut out: HashMap<SideKey, Vec<Started>> = HashMap::new();
     let mut shown: Option<HashMap<NodeId, WinId>> = None;
     for root in roots {
-        for a in ctx.model.agents_of(root) {
-            // Built for the first agent: most projects have none.
+        let all = ctx.model.agents_of(root);
+        let mut window_of = |reply: NodeId| {
+            // Built for the first one: most projects have none.
             let shown = shown
                 .get_or_insert_with(|| (d.node_of_item.iter()).map(|(k, n)| (*n, k.0)).collect());
-            let Some(&win) = shown.get(&a.parent_node_id) else {
+            shown.get(&reply).map(|&win| win as NodeId)
+        };
+        for a in all.iter().filter(|a| a.parent_agent_id.is_none()) {
+            let Some(owner) = window_of(a.parent_node_id) else {
                 continue;
             };
-            let key = SideKey {
-                kind: SideKind::Agents,
-                owner: win as NodeId,
+            let kind = SideKind::Agents;
+            let look = agent_look(ctx.model.driver_of(a.parent_node_id));
+            (out.entry(SideKey { kind, owner }).or_default()).push(started(ctx, all, a, look, 0));
+        }
+        for s in ctx.model.shells_of(root) {
+            let Some(owner) = window_of(s.parent_node_id) else {
+                continue;
             };
-            out.entry(key).or_default().push(agent_entry(ctx, a));
+            let kind = SideKind::Shells;
+            let entry = shell_entry(ctx, s);
+            (out.entry(SideKey { kind, owner }).or_default())
+                .push((rank(kind, entry.mark), vec![entry]));
         }
     }
-    for list in out.values_mut() {
-        list.sort_by_key(|e| rank(e.mark));
-    }
-    out
+    (out.into_iter())
+        .map(|(key, list)| (key, in_order(list).collect()))
+        .collect()
+}
+
+/// A shell, or an agent and, under it, those it started: how much the most urgent of them wants the
+/// user, and their rows.
+type Started = (u8, Vec<Entry>);
+
+/// Agent `a` of the chat whose agents are `all`, `depth` agents under one the chat started. `look`:
+/// the CLI that runs them.
+fn started(ctx: &Ctx, all: &[Agent], a: &Agent, look: AgentLook, depth: usize) -> Started {
+    let own = agent_entry(ctx, a, look, depth);
+    let under: Vec<Started> = (all.iter().filter(|c| c.parent_agent_id == Some(a.id)))
+        .map(|c| started(ctx, all, c, look, depth + 1))
+        .collect();
+    let first = (under.iter().map(|(r, _)| *r)).fold(rank(SideKind::Agents, own.mark), u8::min);
+    (first, std::iter::once(own).chain(in_order(under)).collect())
+}
+
+fn in_order(mut list: Vec<Started>) -> impl Iterator<Item = Entry> {
+    list.sort_by_key(|(first, _)| *first);
+    list.into_iter().flat_map(|(_, rows)| rows)
 }
 
 /// What wants the user first, then what runs, then what is over.
-fn rank(m: SideMark) -> u8 {
+fn rank(kind: SideKind, m: SideMark) -> u8 {
     match m {
+        SideMark::Failed if kind == SideKind::Shells => 0,
+        SideMark::Stopped if kind == SideKind::Shells => 4,
         SideMark::Asks => 0,
         SideMark::Stuck => 1,
         SideMark::Running => 2,
@@ -61,7 +96,7 @@ fn rank(m: SideMark) -> u8 {
 /// The chips of window `owner`.
 pub(super) fn chips(ctx: &Ctx, sides: &Sides, owner: WinId) -> Vec<side::Chip> {
     let owner = owner as NodeId;
-    (side::LISTED.into_iter())
+    (side::CHIPS.into_iter())
         .filter_map(|kind| {
             let key = SideKey { kind, owner };
             side::chip(kind, sides.get(&key)?, ctx.model.side_list() == Some(key))
@@ -99,14 +134,22 @@ pub(super) fn window(
             let a = agent(ctx.model, open.shown)?;
             agent_body(ctx, d, id, a, shown, via)
         }
-        // No list has one: nothing lists shells.
-        SideKind::Shells => return None,
+        SideKind::Shells => shell_body(ctx.model, ctx.model.shell(open.shown)?, shown),
     };
     let tab = |t: &SideId| {
         let e = list.iter().find(|e| e.id == *t)?;
         Some(Tab {
             id: e.id,
-            name: e.name.clone(),
+            name: match key.kind {
+                SideKind::Agents => e.name.clone(),
+                SideKind::Shells => shells::tab_name(&e.name),
+            },
+            tip: match key.kind {
+                SideKind::Agents => {
+                    format!("{}: {}", e.name, side::state_word(e.mark).to_lowercase())
+                }
+                SideKind::Shells => format!("{}: {}", e.name, e.now),
+            },
             mark: e.mark,
         })
     };
@@ -117,7 +160,9 @@ pub(super) fn window(
         kind: WinKind::Thread,
         title: shown.name.clone(),
         meta: None,
+        // What runs in the background is no turn.
         status: match shown.mark {
+            _ if key.kind == SideKind::Shells => TabStatus::None,
             SideMark::Running => TabStatus::Running,
             SideMark::Asks => TabStatus::Waiting,
             _ => TabStatus::None,
@@ -162,15 +207,19 @@ fn agent(model: &Model, id: SideId) -> Option<&Agent> {
 
 /// The call that started `a`, in the reply it belongs to.
 fn call_of<'a>(model: &'a Model, a: &Agent) -> Option<&'a ToolCall> {
-    let n = &model.nodes[model.index_of(a.parent_node_id)?];
+    let n = model.message(a.parent_node_id)?;
     n.content.tools.iter().find(|t| t.id == a.tool_call_id)
 }
 
-/// What agent `a` was asked: the whole prompt when its call has it, else its few words.
+/// What agent `a` was asked: the whole prompt when its call has it, or its own chat (the call of an
+/// agent's agent is read only with the starter's window), else its few words.
 fn asked_of<'a>(model: &'a Model, a: &'a Agent) -> &'a str {
+    let task = || Some(model.agent_chat(a.id).first()?.content.text.as_str());
+    let told = |s: &&str| !s.trim().is_empty();
     (call_of(model, a))
         .and_then(|t| t.input.get("prompt")?.as_str())
-        .filter(|p| !p.trim().is_empty())
+        .filter(told)
+        .or_else(|| task().filter(told))
         .unwrap_or(&a.description)
 }
 
@@ -227,14 +276,21 @@ fn tools(n: u32) -> String {
     format!("{n} tool{}", if n == 1 { "" } else { "s" })
 }
 
-fn agent_entry(ctx: &Ctx, a: &Agent) -> Entry {
+fn agent_entry(ctx: &Ctx, a: &Agent, look: AgentLook, depth: usize) -> Entry {
     let model = ctx.model;
     let mark = agent_mark(model, a);
     let name = [Some(&a.description), a.agent_type.as_ref()];
     let name = (name.into_iter().flatten().map(|s| first_line(s)))
         .find(|s| !s.is_empty())
         .unwrap_or_else(|| "Agent".into());
-    let answer = || answer_of(model, a).map(first_line);
+    // The daemon says it in the record: its chat is read only once its window shows. An older one
+    // does not.
+    let answer = || {
+        let said = a.answer.as_deref().filter(|_| mark == SideMark::Done);
+        said.or_else(|| answer_of(model, a))
+            .or(a.answer.as_deref())
+            .map(first_line)
+    };
     let now = match mark {
         SideMark::Asks => (agent_requests(model, a).next())
             .map(|r| first_line(r.description.as_ref().unwrap_or(&r.tool_name)))
@@ -251,10 +307,13 @@ fn agent_entry(ctx: &Ctx, a: &Agent) -> Entry {
         true => format!("{} \u{b7} {mins}m", tools(a.tool_call_count)),
         false => format!("{mins}m"),
     };
-    let look = agent_look(model.driver_of(a.parent_node_id));
-    let whose = a.model.as_deref().map(model_display);
+    let whose = a
+        .model
+        .as_deref()
+        .map(|m| model_display(&model.accounts, m));
     Entry {
         id: a.id,
+        depth,
         name,
         mark,
         whose: Some((
@@ -264,6 +323,8 @@ fn agent_entry(ctx: &Ctx, a: &Agent) -> Entry {
         now,
         nums,
         mins,
+        since: None,
+        unseen: false,
     }
 }
 
@@ -311,6 +372,7 @@ fn record(model: &Model, a: &Agent, mark: SideMark) -> Vec<Item> {
             index: 0,
             opens: false,
             also: None,
+            shell: None,
         }));
     }
     if let Some(answer) = answer_of(model, a) {
@@ -352,20 +414,23 @@ fn agent_body(
             ctx.now_ms,
         )));
     }
-    let label = a.model.as_deref().map(model_display);
+    let label = a
+        .model
+        .as_deref()
+        .map(|m| model_display(&model.accounts, m));
     let mut nums = format!("{} \u{b7} {}m", tools(a.tool_call_count), e.mins);
     if let Some(m) = &label {
         nums = format!("{nums} \u{b7} {m}");
     }
     let composer = off_box(via, going, label.unwrap_or_else(|| "Model".into()));
-    let facts = Facts {
+    let facts = AgentFacts {
         task: first_line(asked_of(model, a)),
         mark: e.mark,
         steps: plan_steps(&a.steps),
         nums,
         why: (e.mark.hot() && !e.now.is_empty()).then(|| e.now.clone()),
     };
-    (Body::Thread { items, composer }, facts)
+    (Body::Thread { items, composer }, Facts::Agent(facts))
 }
 
 /// The text box nobody types in.
@@ -382,4 +447,47 @@ fn off_box(via: String, going: bool, model: String) -> Composer {
         context: Box::new(context_data(None, None, 0, CONTEXT_MAX as u64, &model)),
         model,
     }
+}
+
+// ---------------------------------------------------------------- shells
+
+fn shell_entry(ctx: &Ctx, s: &Shell) -> Entry {
+    let word = shell_word(s);
+    let ran = shell_ran(s);
+    let key = |t: &SideTabs| t.shown == s.id;
+    Entry {
+        id: s.id,
+        depth: 0,
+        name: command_line(s),
+        mark: shells::shell_mark(s),
+        whose: None,
+        now: match &ran {
+            Some(ran) => format!("{word} \u{b7} {ran}"),
+            None => word,
+        },
+        nums: String::new(),
+        mins: 0,
+        since: ran.is_none().then_some(s.started_at),
+        // Its tab shows now: that is looking at it.
+        unseen: ctx.model.shell_unseen(s)
+            && !(ctx.ui.sides.iter()).any(|(k, t)| k.kind == SideKind::Shells && key(t)),
+    }
+}
+
+/// What shell `s` wrote, and its facts.
+fn shell_body(model: &Model, s: &Shell, e: &Entry) -> (Body, Facts) {
+    let lines = (model.shell_output(s.id).into_iter()).flat_map(|o| o.lines());
+    let items = lines.map(|(n, line)| Item::Output { n, line }).collect();
+    let mut state = shell_word(s);
+    if let Some(first) = state.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    let facts = ShellFacts {
+        command: format!("$ {}", e.name),
+        mark: e.mark,
+        state,
+        time: shell_ran(s).map_or(ShellTime::Since(s.started_at), ShellTime::Ran),
+    };
+    let composer = Composer::Absent;
+    (Body::Thread { items, composer }, Facts::Shell(facts))
 }

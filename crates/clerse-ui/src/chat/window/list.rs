@@ -6,7 +6,7 @@ use super::blocks::{BlockHeights, MIN_BLOCKS, block_hash};
 use super::heights::{Basis, Frame, Goal, Heights, OVERDRAW, Part, Plan};
 use super::rows::RowList;
 use super::*;
-use clerse_theme::components::{BlockSeen, BlockSpan, MD_BLOCK_GAP};
+use clerse_theme::components::{Block, BlockSeen, BlockSpan, MD_BLOCK_GAP};
 
 /// The list's padding in design px.
 struct Pads {
@@ -23,9 +23,18 @@ struct Pads {
 /// Heights measured beside the list, for the next draw to take.
 type Found = Rc<RefCell<Vec<(Basis, RowId, f32)>>>;
 
+/// Where a long reply's block was laid out: in the reply, or beside it (`BlockSpan::beside`)
+/// while a blank stood for it above the view or below.
+#[derive(Clone, Copy, PartialEq)]
+enum Laid {
+    Inside,
+    Above,
+    Below,
+}
+
 /// Block heights a long reply's blocks reported as they were laid out: (basis, reply, block,
-/// hash of the block, height).
-type BlocksFound = Rc<RefCell<Vec<(Basis, RowId, usize, u64, f32)>>>;
+/// hash of the block, height, where).
+type BlocksFound = Rc<RefCell<Vec<(Basis, RowId, usize, u64, f32, Laid)>>>;
 
 /// Which blocks of a long reply to build, and where they report their heights.
 pub(super) struct MdSpan {
@@ -53,6 +62,10 @@ pub(super) struct ThreadList {
     /// The blocks of long replies (`blocks`).
     blocks: BlockHeights,
     blocks_found: BlocksFound,
+    /// How much taller the blanks above the view in a long reply are than in the last frame.
+    blocks_moved: f32,
+    /// The long reply whose blocks had their turn in the last frame ([`ThreadList::rest`]).
+    turn: Option<RowId>,
 }
 
 impl ThreadList {
@@ -68,37 +81,76 @@ impl ThreadList {
         for (basis, key, h) in self.found.borrow_mut().drain(..) {
             self.heights.laid(basis, key, h, false);
         }
-        for (basis, key, i, hash, h) in self.blocks_found.borrow_mut().drain(..) {
-            self.blocks.laid(basis, key, i, hash, h);
+        // It shows none of its blocks (hidden, or being edited): waiting for them has no end.
+        if let Some(key) = self.turn.take()
+            && !self.blocks_found.borrow().iter().any(|b| b.1 == key)
+        {
+            self.blocks.forget(key);
+        }
+        for (basis, key, i, hash, h, at) in self.blocks_found.borrow_mut().drain(..) {
+            let by = self.blocks.laid(basis, key, i, hash, h).unwrap_or(0.);
+            if at != Laid::Inside {
+                self.heights.grow(basis, key, by);
+            }
+            if at == Laid::Above {
+                self.blocks_moved += by;
+            }
+        }
+    }
+
+    /// The zoom rests: messages with a height of another zoom are measured again. Long replies
+    /// only once a scroll up may show them next, and then block by block: all of one is much to
+    /// lay out, and what is further off or below does not move what shows.
+    fn rest(&mut self, basis: Basis, frame: Frame, offset: f32, items: &[Item], block_gap: f32) {
+        let (tops, margin) = (self.heights.tops(frame, offset), frame.view * OVERDRAW);
+        let next = |heights: &Heights, i: usize| {
+            let h = heights.px_of(self.of.0[i]).unwrap_or(0.);
+            tops[i] < -margin && tops[i] + h > -margin - frame.view
+        };
+        let up_next: Vec<usize> = (0..items.len())
+            .filter(|i| long_reply(&items[*i]).is_some() && next(&self.heights, *i))
+            .collect();
+        (self.heights).rest(|i| long_reply(&items[i]).is_none() || up_next.contains(&i));
+        for i in up_next.into_iter().rev() {
+            let key = self.of.0[i];
+            let near = (-margin - tops[i], frame.view + margin - tops[i]);
+            let md = self.md_span(basis, key, &items[i], block_gap, near, frame.view);
+            if md.is_some_and(|m| m.span.is_some_and(|s| !s.beside.is_empty())) {
+                self.heights.in_parts(i);
+                self.turn = Some(key);
+                return;
+            }
         }
     }
 
     /// The blocks of reply `key` to build when the view runs from `lo` to `hi` px below its top,
-    /// if it is long enough to build only some.
+    /// if it is long enough to build only some; and to lay out beside it, up to `reach` px above
+    /// those ([`BlockHeights::beside`]; negative: none).
     fn md_span(
         &self,
         basis: Basis,
         key: RowId,
         it: &Item,
         gap: f32,
-        lo: f32,
-        hi: f32,
+        (lo, hi): (f32, f32),
+        reach: f32,
     ) -> Option<MdSpan> {
-        let Item::Assistant { blocks, .. } = it else {
-            return None;
-        };
-        if blocks.len() < MIN_BLOCKS {
-            return None;
+        let hashes: Rc<[u64]> = long_reply(it)?.iter().map(block_hash).collect();
+        let mut span = self.blocks.span(basis, key, &hashes, gap, lo, hi);
+        if let Some(s) = &mut span {
+            s.beside = (self.blocks).beside(basis, key, &hashes, gap, &s.shown, reach);
         }
-        let hashes: Rc<[u64]> = blocks.iter().map(block_hash).collect();
-        let span = self.blocks.span(basis, key, &hashes, gap, lo, hi);
         let found = self.blocks_found.clone();
+        let shown = span.as_ref().map(|s| s.shown.clone());
         Some(MdSpan {
             span,
             seen: Rc::new(move |i, h| {
-                found
-                    .borrow_mut()
-                    .push((basis, key, i, hashes[i], h.into()));
+                let at = match &shown {
+                    Some(s) if i < s.start => Laid::Above,
+                    Some(s) if i >= s.end => Laid::Below,
+                    _ => Laid::Inside,
+                };
+                (found.borrow_mut()).push((basis, key, i, hashes[i], h.into(), at));
             }),
         })
     }
@@ -123,8 +175,9 @@ impl ThreadList {
             .map(|part| match part {
                 Part::Item(i) => {
                     let top = tops.get(*i).copied().unwrap_or(0.);
-                    let (lo, hi) = (-margin - top, view + margin - top);
-                    let md = self.md_span(basis, keys[*i], &items[*i], block_gap, lo, hi);
+                    let near = (-margin - top, view + margin - top);
+                    let reach = if plan.in_parts == Some(*i) { view } else { -1. };
+                    let md = self.md_span(basis, keys[*i], &items[*i], block_gap, near, reach);
                     blanks |= md.as_ref().is_some_and(|m| m.span.is_some());
                     Row::Item(*i, md)
                 }
@@ -149,6 +202,14 @@ impl ThreadList {
         let changed = |i: usize| was.get(&ids[i]) != Some(&versions[i]);
         self.heights.update(basis, ids, changed, guess);
         self.of = (ids.to_vec(), versions.to_vec());
+    }
+}
+
+/// The blocks of a reply long enough to build only some.
+fn long_reply(it: &Item) -> Option<&[Block]> {
+    match it {
+        Item::Assistant { blocks, .. } if blocks.len() >= MIN_BLOCKS => Some(blocks),
+        _ => None,
     }
 }
 
@@ -321,29 +382,38 @@ impl ThreadWindow {
             },
         };
         let mut from = self.scroll.offset();
-        let moved = list.heights.shift(frame, from.y.into());
+        let moved =
+            list.heights.shift(frame, from.y.into()) + std::mem::take(&mut list.blocks_moved);
         if moved != 0. && !self.follow_tail {
             from.y -= px(moved);
             self.scroll.set_offset(from);
         }
+        let card = self.first_card();
         let show = self.scroll_to.take();
         let at = list.heights.offset(
             frame,
-            match show {
+            match (card, show) {
+                (Some(i), _) => Goal::Start(i),
                 _ if self.follow_tail => Goal::Tail,
-                Some(i) => Goal::Show(i, from.y.into()),
-                None => Goal::Stay(from.y.into()),
+                (_, Some(i)) => Goal::Show(i, from.y.into()),
+                (_, None) => Goal::Stay(from.y.into()),
             },
         );
-        let plan = list.heights.plan(frame, at, show, |i| match &items[i] {
-            Item::User { blocks, .. } | Item::Assistant { blocks, .. } => blocks.len().max(1),
-            _ => 1,
-        });
+        let block_gap = size * MD_BLOCK_GAP * k;
+        if self.zoom_rests {
+            list.rest(basis, frame, at, items, block_gap);
+        }
+        let plan = list
+            .heights
+            .plan(frame, at, card.or(show), |i| match &items[i] {
+                Item::User { blocks, .. } | Item::Assistant { blocks, .. } => blocks.len().max(1),
+                _ => 1,
+            });
         let tops = list.heights.tops(frame, at);
         let margin = frame.view * OVERDRAW;
-        let block_gap = size * MD_BLOCK_GAP * k;
 
-        let draw = |i: usize, md: Option<MdSpan>| self.item(items, i, big, column, md);
+        let draw =
+            |i: usize, md: Option<MdSpan>, drawn: bool| self.item(items, i, big, column, md, drawn);
         let (planned, blanks) = list.rows(
             (basis, frame),
             &plan,
@@ -352,23 +422,35 @@ impl ThreadWindow {
             self.rows.ids(),
             block_gap,
         );
-        let mut rows: Vec<AnyElement> = (planned.into_iter().enumerate())
-            .map(|(child, row)| match row {
+        let mut rows: Vec<AnyElement> = vec![];
+        for row in planned {
+            let el = match row {
                 Row::Item(i, md) => {
-                    list.built.push((child, self.rows.ids()[i]));
-                    if show == Some(i) {
-                        self.scroll.scroll_to_item(child);
+                    if card == Some(i) {
+                        // The list goes to this mark, not to the card: that would be under the fade
+                        // at the list's top. It takes no room: as far up as the first message
+                        // stands from the top, and as far down again.
+                        self.scroll.scroll_to_top_of_item(rows.len());
+                        let mark = div()
+                            .flex_none()
+                            .mt(u(-pads.top))
+                            .mb(u(pads.top - pads.gap));
+                        rows.push(mark.into_any_element());
+                    } else if show == Some(i) {
+                        self.scroll.scroll_to_item(rows.len());
                     }
+                    list.built.push((rows.len(), self.rows.ids()[i]));
                     self.held_row(
                         i,
                         &items[i],
                         big,
-                        self.arriving(i, &items[i], big, draw(i, md)),
+                        self.arriving(i, &items[i], big, draw(i, md, true)),
                     )
                 }
                 Row::Blank(h) => div().flex_none().h(px(h)).into_any_element(),
-            })
-            .collect();
+            };
+            rows.push(el);
+        }
         // The mark at the end, left-aligned under the last message.
         rows.push(
             div()
@@ -385,14 +467,27 @@ impl ThreadWindow {
         list.basis = Some(basis);
         let beside = (!plan.measure.is_empty()).then(|| {
             let batch = (plan.measure.iter())
-                .map(|&i| (self.rows.ids()[i], draw(i, None)))
+                .map(|&i| {
+                    let key = self.rows.ids()[i];
+                    // Nothing of it is near: blocks with a known height stand in as a blank.
+                    let nowhere = (f32::INFINITY, f32::INFINITY);
+                    let md = list.md_span(basis, key, &items[i], block_gap, nowhere, -1.);
+                    (key, draw(i, md, false))
+                })
                 .collect();
             let pad_x = px((pads.left + pads.right) * k);
             measure_beside(batch, basis, pad_x, list.found.clone())
         });
+        // The blocks of the next frame's turn, or what was waiting for these.
+        let more = plan.in_parts.is_some().then(|| {
+            canvas(|_, window, cx| redraw(window, cx), |_, _, _, _| {})
+                .absolute()
+                .size_0()
+        });
         let recheck = blanks.then(|| redraw_after_jump(self.scroll.clone(), px(at), px(margin)));
         self.scroll_area(rows, big)
             .children(beside)
+            .children(more)
             .children(recheck)
     }
 }
@@ -400,7 +495,6 @@ impl ThreadWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clerse_theme::components::Block;
 
     const BASIS: Basis = Basis {
         scale: 1.,

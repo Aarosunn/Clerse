@@ -2,6 +2,7 @@
 //! cards, minimised tool lines, shared-edit marks and titles.
 
 use super::*;
+use clerse_protocol::Shell;
 
 /// The daemon's plan (`PlanTask`s, built from Claude's Task tools) as card rows.
 pub(crate) fn plan_steps(tasks: &[PlanTask]) -> Vec<PlanStep> {
@@ -57,15 +58,15 @@ pub(crate) fn agent_name(driver: Driver) -> &'static str {
 }
 
 /// Text of a request that a model or a server wrote, for a line the user decides by: characters
-/// that draw nothing or turn the line around (control, bidi, zero-width and tag ones, fillers) are
-/// made visible.
+/// that draw nothing, turn the line around or look like a plain space and are none (control, bidi,
+/// zero-width and tag ones, fillers, variation selectors, the other spaces) are made visible.
 pub(crate) fn plain_line(s: &str) -> String {
     let hidden = |c: char| {
         c.is_control()
-            || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}'
-                | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
-                | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+            || matches!(c, '\u{a0}' | '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}'
+                | '\u{1680}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}'
+                | '\u{2000}'..='\u{200f}' | '\u{2028}'..='\u{202f}' | '\u{205f}'..='\u{206f}'
+                | '\u{2800}' | '\u{3000}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
     };
     s.chars()
         .map(|c| if hidden(c) { '\u{fffd}' } else { c })
@@ -79,6 +80,14 @@ pub(crate) fn plain_text(s: &str) -> String {
         .map(|l| plain_line(&l.replace('\t', "    ")))
         .collect();
     lines.join("\n")
+}
+
+/// Who asks when it is not the chat itself but one of its agents, by its `name` if that is known.
+pub(crate) fn by_agent(name: Option<&str>) -> String {
+    match name {
+        Some(name) => plain_line(&format!("asked by its agent \u{201c}{name}\u{201d}")),
+        None => "asked by an agent it started".into(),
+    }
 }
 
 /// All of a request that has no layout of its own: what asks, and the input as it came.
@@ -119,6 +128,11 @@ pub(super) fn card(
         known => agent_name(known),
     };
     let mut details = ask_details(req);
+    let asker = req.agent_id.map(|id| {
+        let agent = model.agent(id).map(|a| a.description.trim());
+        by_agent(agent.filter(|name| !name.is_empty()))
+    });
+    details.splice(..0, asker);
     if (req.driver, req.kind) == (Driver::Claude, ToolKind::Command) {
         let words = str_of(&req.input, "description");
         details.extend((!words.is_empty()).then(|| plain_line(&format!("{who} says: {words}"))));
@@ -193,10 +207,11 @@ pub(super) fn card(
     let command = plain_text(&command);
     // The page's lower-case wording (UX page `.tperm-keys`): an edit is "always allow edits"
     // and "reject", a command "always allow Bash", "deny" and "deny and tell Claude why".
-    // Another CLI's rule is named by what it covers, edits too.
+    // Another CLI's rule is named by what it covers, edits too, and says where.
     let always = match (req.driver, req.kind) {
         (Driver::Claude, ToolKind::Edit) => "always allow edits".into(),
-        _ => format!("always allow {}", plain_line(&req.tool_name)),
+        (Driver::Claude, _) => format!("always allow {}", plain_line(&req.tool_name)),
+        _ => format!("always, in this project: {}", plain_line(&req.tool_name)),
     };
     let deny_why = format!("deny and tell {who} why");
     let mut options = match req.kind {
@@ -288,7 +303,9 @@ pub(super) fn reply_items(
     plan_pinned: bool,
     pending: &[&PermissionRequest],
     question_answers: &HashMap<String, String>,
+    started: impl Fn(&ToolCall) -> bool,
     left: &Left,
+    shells: &[&Shell],
     now_ms: i64,
 ) -> Vec<Item> {
     // 1: reads and searches, 2: file edits.
@@ -327,6 +344,7 @@ pub(super) fn reply_items(
             index: i,
             opens: false,
             also: None,
+            shell: None,
         })
     };
     let first_left = n.content.tools.iter().position(leaves_question);
@@ -377,7 +395,11 @@ pub(super) fn reply_items(
                 continue;
             }
         }
-        let row = tool_row(n, i, t, pending, now_ms);
+        let mut row = tool_row(n, i, t, pending, now_ms);
+        row.opens |= started(t);
+        if let Some(s) = shells.iter().find(|s| s.tool_call_id == t.id) {
+            shells::show_on(&mut row, s);
+        }
         let c = class(t.kind);
         if c == 0 || run.first().is_some_and(|(_, f)| class(f.kind) != c) {
             flush(&mut run, &mut items);
@@ -414,7 +436,7 @@ fn plan_note(items: &mut Vec<Item>, (done, total): (usize, usize)) {
 /// still runs stays a line.
 pub(crate) fn minimise(items: Vec<Item>) -> Vec<Item> {
     let finished = |it: &Item| match it {
-        Item::Tool(r) => !r.state.busy() && r.verb != "You chose:",
+        Item::Tool(r) => r.over() && r.verb != "You chose:",
         Item::ToolGroup(g) => !g.state.busy(),
         _ => false,
     };
@@ -601,6 +623,7 @@ mod tests {
                 index: 0,
                 opens: true,
                 also: None,
+                shell: None,
             })
         };
         let words = || {
@@ -680,6 +703,21 @@ mod tests {
             let card = card(&Model::new("/p"), &ask(driver, kind, input), true, false, 0);
             (card.title, card.command, card.whole)
         };
+        for hides in [
+            '\u{a0}',
+            '\u{1680}',
+            '\u{2000}',
+            '\u{200a}',
+            '\u{202f}',
+            '\u{205f}',
+            '\u{3000}',
+            '\u{fe00}',
+            '\u{fe0f}',
+            '\u{e0100}',
+        ] {
+            let line = plain_line(&format!("rm{hides}x"));
+            assert_eq!(line, "rm\u{fffd}x", "{hides:?}");
+        }
         let hides = "ls\n\trm \u{202e}fr-\u{061c}\u{3164}";
         let command = serde_json::json!({ "command": hides, "cwd": "/p" });
         assert_eq!(
@@ -747,6 +785,16 @@ mod tests {
             ..ask(Driver::Codex, ToolKind::Edit, Value::Null)
         };
         assert_eq!(ask_files(&edit)[0].rows[0].text, "    x \u{fffd}y");
+
+        // Another CLI's rule says how far it reaches; one of an agent says whose it is.
+        let by_agent = PermissionRequest {
+            agent_id: Some(7),
+            ..edit
+        };
+        let card = card(&Model::new("/p"), &by_agent, true, false, 0);
+        assert_eq!(card.details[0], "asked by an agent it started");
+        let always = card.options.iter().find(|o| o.key == "a").unwrap();
+        assert_eq!(always.label, "always, in this project: mail\u{fffd}");
     }
 
     fn bare_thread(id: WinId, title: &str, items: Vec<Item>) -> Win {
@@ -786,6 +834,7 @@ mod tests {
     fn a_branch_points_at_the_message_it_forks_and_says_which_turn() {
         let user = || Item::User {
             blocks: Blocks::default(),
+            files: vec![],
             attempts: vec![],
             unsent: false,
         };
@@ -822,6 +871,7 @@ mod tests {
             index,
             opens: true,
             also: None,
+            shell: None,
         };
         let group = |rows: Vec<ToolRow>| {
             Item::ToolGroup(ToolGroup {
@@ -954,7 +1004,9 @@ mod tests {
             false,
             &[],
             &answers,
+            |_| false,
             &Left::Nothing,
+            &[],
             0,
         );
         assert_eq!(items.len(), 1);

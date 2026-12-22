@@ -241,20 +241,17 @@ impl Workbench {
         // A window's stored mode (its pill) and its head are the daemon's: read them when a
         // window's chain first shows with that tip (a new message, or a retry shown, may be
         // another daemon window).
-        let asks: Vec<clerse_protocol::Call> = (scene.windows.iter())
+        let mut asks: Vec<clerse_protocol::Call> = (scene.windows.iter())
             .filter(|w| w.mode.is_some())
             .filter_map(|w| l.daemon_window.get(&w.id))
             .filter_map(|dw| l.model.mode_request(dw.tip))
             .collect();
-        // So are a chat's subagents (its windows share the one read).
-        let asks: Vec<clerse_protocol::Call> = asks
-            .into_iter()
-            .chain(
-                (scene.windows.iter())
-                    .filter(|w| w.mode.is_some())
-                    .filter_map(|w| l.model.agents_request(w.id as NodeId)),
-            )
-            .collect();
+        // So are a chat's subagents and background shells (its windows share the one read).
+        for w in scene.windows.iter().filter(|w| w.mode.is_some()) {
+            let win = w.id as NodeId;
+            asks.extend(l.model.agents_request(win));
+            asks.extend(l.model.shells_request(win));
+        }
         // An agent whose tab shows has its own chat read; one with an open tab keeps it.
         let tabs: Vec<_> = (l.ui.sides.iter())
             .filter(|(k, _)| k.kind == SideKind::Agents)
@@ -265,7 +262,18 @@ impl Workbench {
             .filter_map(|w| w.side.head.as_ref())
             .filter(|h| h.key.kind == SideKind::Agents)
             .filter_map(|h| l.model.agent_chat_open(h.shown));
-        let asks: Vec<_> = asks.into_iter().chain(chats).collect();
+        asks.extend(chats);
+        // A shell whose tab shows was looked at, and its output is read.
+        let open: Vec<_> = (l.ui.sides.iter())
+            .filter(|(k, _)| k.kind == SideKind::Shells)
+            .flat_map(|(_, w)| w.tabs.iter().copied())
+            .collect();
+        let shown: Vec<_> = (scene.windows.iter())
+            .filter_map(|w| w.side.head.as_ref())
+            .filter(|h| h.key.kind == SideKind::Shells)
+            .map(|h| h.shown)
+            .collect();
+        asks.extend(l.model.shells_shown(&open, &shown));
         // (`send_all` marks the model dirty: with nothing to send that would re-derive forever.)
         if !asks.is_empty() {
             l.send_all(asks);
@@ -491,6 +499,10 @@ impl Workbench {
         };
         let shown = self.cursor_shown;
         self.sync_chips(cx);
+        self.sync_pictures(cx);
+        if let Source::Live(l) = &self.source {
+            self.controls.set_accounts(&l.model.accounts);
+        }
         let this = cx.entity().downgrade();
         let on_event: EventHandler = Rc::new(move |ev, w, cx| {
             this.update(cx, |t, cx| t.win_event(ev, w, cx)).ok();
@@ -560,15 +572,16 @@ impl Workbench {
                     composer: Composer::Full { model, .. },
                     ..
                 } if full => {
-                    if let Source::Live(l) = &self.source {
-                        self.controls.seed(
-                            line,
-                            &l.model.inherited_options(line as clerse_protocol::NodeId),
-                        );
+                    if let Source::Live(l) = &self.source
+                        && !self.controls.chosen(line)
+                    {
+                        // From its last message: a chat may have changed its model on the way.
+                        let tip = l.daemon_window.get(&id).map_or(line as NodeId, |w| w.tip);
+                        self.controls.seed(line, l.model.inherited_options(tip));
                     }
                     Some(ComposerView {
                         suggest: self.slash.view(),
-                        ..self.controls.composer(line, model)
+                        ..self.controls.composer(line, self.own(id, model))
                     })
                 }
                 _ => None,
@@ -578,6 +591,7 @@ impl Workbench {
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
             let anchors = self.anchors.clone();
             let on = on_event.clone();
+            let pictures = self.pictures.clone();
             // Another tab of its agents window was there: this one does not come in.
             let stood =
                 (v.win.side.key().filter(|_| !self.windows.contains_key(&id))).is_some_and(|k| {
@@ -592,6 +606,7 @@ impl Workbench {
                 .or_insert_with(|| {
                     cx.new(|_| {
                         let mut t = ThreadWindow::new(v.win.clone(), anchors, on);
+                        t.pictures = Some(pictures);
                         t.tab_row = tab_row;
                         if stood {
                             t.stand();
@@ -636,6 +651,7 @@ impl Workbench {
                     ),
                     _ => None,
                 };
+            let has_bypass = v.win.mode.is_none() || self.has_bypass(id);
             let branch_from =
                 crate::derive::branch_point(&self.scene.windows, &self.scene.links, id)
                     .map(|b| b.2);
@@ -706,6 +722,10 @@ impl Workbench {
                 }
                 if t.branch_from != branch_from {
                     t.branch_from = branch_from;
+                    changed = true;
+                }
+                if t.has_bypass != has_bypass {
+                    t.has_bypass = has_bypass;
                     changed = true;
                 }
                 if t.can_close_chat != can_close_chat {

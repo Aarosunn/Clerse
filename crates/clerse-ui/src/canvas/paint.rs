@@ -168,12 +168,19 @@ pub fn section_reach(s: &crate::canvas::scene::Section, rect: Rect) -> Rect {
 
 /// While the zoom moves the text is drawn from glyph pictures of one size, scaled, instead of new
 /// ones each percent: this is that size over the `drawn` zoom's. A glide takes the larger of its
-/// ends, `(from, to)`: those of its start are there already, those of its end stay. Under the
-/// fingers (`by_hand`) no end is known: the next 10%. At rest it is 1, the exact size.
+/// ends, `(from, to)`: those of its start are there already, those of its end stay. Halved while
+/// that is no less than what is drawn: a picture scaled to under half loses parts of its strokes.
+/// Under the fingers (`by_hand`) no end is known: the next 10%. At rest it is 1, the exact size.
 pub(crate) fn picture_zoom(drawn: f32, glide: Option<(f32, f32)>, by_hand: bool) -> f32 {
     let pictures = match glide {
-        Some((from, to)) => quantize_zoom(from).max(quantize_zoom(to)),
-        None if by_hand => (drawn * 10. - 0.001).ceil() / 10.,
+        Some((from, to)) => {
+            let mut size = quantize_zoom(from).max(quantize_zoom(to));
+            while size / 2. > drawn - 0.001 {
+                size /= 2.;
+            }
+            size
+        }
+        None if by_hand => ((drawn * 10. + 0.001).floor() + 1.) / 10.,
         None => drawn,
     };
     if (pictures - drawn).abs() < 0.001 {
@@ -208,10 +215,15 @@ impl ZoomScope {
     }
 
     fn with_glyphs(&self, window: &mut Window, f: impl FnOnce(&mut Window)) {
-        match self.glyphs {
-            Some(zoom) => window.with_glyph_zoom(zoom, f),
-            None => f(window),
-        }
+        let zoom = self.glyphs.unwrap_or_else(|| {
+            let (around, outer) = (scale_of(window), window.glyph_zoom());
+            if outer == 1. {
+                return 1.;
+            }
+            // By the whole percents of both sizes, or each step had a size of picture of its own.
+            nested_zoom(around * outer * self.scale) / nested_zoom(around * self.scale)
+        });
+        window.with_glyph_zoom(zoom, f);
     }
 }
 
@@ -1075,9 +1087,19 @@ mod tests {
             assert_eq!(picture_zoom(2., Some(ends), false), 1.);
         }
         assert_eq!(picture_zoom(0.83, Some((0.83, 0.83)), false), 1., "a pan");
-        // Under the fingers from the next 10%.
+        // From no more than twice the size, over a long way too.
+        for pct in 20..=100 {
+            let drawn = pct as f32 / 100.;
+            for ends in [(0.2, 1.), (1., 0.2)] {
+                let by = picture_zoom(drawn, Some(ends), false);
+                assert!((0.999..2.01).contains(&by), "{pct}%: {by}");
+                let halvings = (drawn * by).log2();
+                near(halvings, halvings.round());
+            }
+        }
+        // Under the fingers from the next 10%, never the exact size: that is for rest.
         near(0.83 * picture_zoom(0.83, None, true), 0.9);
-        assert_eq!(picture_zoom(0.9, None, true), 1.);
+        near(0.9 * picture_zoom(0.9, None, true), 1.);
         assert_eq!(picture_zoom(0.83, None, false), 1., "at rest");
     }
 

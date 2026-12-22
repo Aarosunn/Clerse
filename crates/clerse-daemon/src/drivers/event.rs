@@ -138,6 +138,8 @@ pub(crate) struct Ask {
     pub input: Value,
     /// What an edit would change, when `input` does not say it.
     pub files: Vec<FilePatch>,
+    /// Where an edit moves files to, which `files` has no place for.
+    pub moves_to: Vec<String>,
     /// What else an allow covers, one line each: the user sees every one of them.
     pub details: Vec<String>,
     pub description: Option<String>,

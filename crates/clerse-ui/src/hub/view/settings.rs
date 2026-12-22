@@ -7,7 +7,7 @@ use super::Tx;
 use super::sh;
 use super::shell::icon_of;
 use crate::derive::agent_look;
-use crate::hub::live::{Click, SheetAction, SheetUi, UiAction, slider_value, track_fraction};
+use crate::hub::live::{Click, SheetAction, SheetUi, slider_value, track_fraction};
 use crate::hub::model::*;
 use clerse_protocol::AccountId;
 use clerse_theme::components::*;
@@ -165,38 +165,6 @@ fn slider_control(t: &SliderSetting, dragging: bool, tx: &Tx) -> AnyElement {
         .into_any_element()
 }
 
-/// What a dropdown lists, where its cursor is, and whether it is open.
-struct DropList {
-    rows: Vec<PopoverRow>,
-    cursor: usize,
-    open: bool,
-}
-
-/// A dropdown button (the model, the timeout action): its value and a chevron; open, the options
-/// list under it. `open` is as drawn now: a click on the open button closes it (the outside-click
-/// dismiss runs first and would be followed by a reopen).
-fn dropdown(
-    id: &'static str,
-    value: &str,
-    list: DropList,
-    toggle: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-    pick: impl Fn(usize, &mut gpui::Window, &mut gpui::App) + 'static,
-    dismiss: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
-) -> AnyElement {
-    popover(
-        id,
-        chip(sh(value)).dropdown().on_click(id, toggle),
-        list.rows,
-        list.cursor,
-    )
-    .open(list.open)
-    .below()
-    .width(200.)
-    .on_pick(pick)
-    .on_dismiss(dismiss)
-    .into_any_element()
-}
-
 /// A press on page row `i` hands the page the keys, on that row (menu.js: a click on `.pm`).
 /// A press, not a click: the controls in the row (the choice's button, the slider, a rule's `x`)
 /// take their own click after it.
@@ -208,12 +176,11 @@ fn row_press(
     move |_, w, cx| tx.send(Click::PageRow(i), w, cx)
 }
 
-/// The body of the Permissions page (menu.js `makePerms`): one card with the timeout, what a
-/// timeout does and (live) the model; the always-allowed tools with their count; the note.
+/// The body of the Permissions page (menu.js `makePerms`): one card with the timeout and what a
+/// timeout does; the always-allowed tools with their count; the note.
 fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
     let t = &p.timeout;
     let w = &p.when_passes;
-    let when_last = p.model.is_none();
     let count = p.rules.iter().filter(|r| !r.leaving).count();
     div()
         .mt(u(22.))
@@ -241,17 +208,12 @@ fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
                         w.options.get(w.selected).map_or("", |o| o.1.as_str()),
                         when_choice(w, tx),
                         w.focused,
-                        when_last,
+                        true,
                     )
                     .cursor_pointer()
                     .debug_selector(|| "settings-row-when".into())
                     .on_mouse_down(MouseButton::Left, row_press(tx, 1)),
-                )
-                .children(p.model.as_ref().map(|m| {
-                    model_row(m, tx)
-                        .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, row_press(tx, 2))
-                })),
+                ),
         )
         // `.lb`: "Always allowed", its count, and the right-aligned lifetime note.
         .child(
@@ -269,7 +231,7 @@ fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
         .child(RulesCard {
             rows: p.rules.clone(),
             tx: tx.clone(),
-            first_row: if p.model.is_some() { 3 } else { 2 },
+            first_row: 2,
         })
         .child(
             text(TYPE_META, TEXT_FAINT)
@@ -456,46 +418,10 @@ fn rule_row(r: AllowedRow, row: usize, last: bool, tx: &Tx) -> AnyElement {
     )
 }
 
-/// The model row: a text field while editing, else the dropdown of presets.
-fn model_row(m: &TextSetting, tx: &Tx) -> Div {
-    let control = if m.editing {
-        any(mono(TYPE_LABEL, TEXT).child(sh(&format!("{}\u{258F}", m.value))))
-    } else {
-        // UI-only: the list shows a pick, nothing is sent (`global/model` is written by the text
-        // edit, ↵ on this row).
-        let open = m.menu.is_some();
-        let rows = m.menu.as_ref().map_or(vec![], |d| {
-            d.rows
-                .iter()
-                .map(|(l, on)| popover_row(sh(l)).selected(*on))
-                .collect()
-        });
-        let (a, b, c) = (tx.clone(), tx.clone(), tx.clone());
-        dropdown(
-            "settings-model",
-            &m.value,
-            DropList {
-                rows,
-                cursor: m.menu.as_ref().map_or(0, |d| d.cursor),
-                open,
-            },
-            a.on(Click::Ui(if open {
-                UiAction::Close
-            } else {
-                UiAction::Open
-            })),
-            move |i, w, cx| b.send(Click::Ui(UiAction::Pick(i)), w, cx),
-            move |w, cx| c.send(Click::Dismiss, w, cx),
-        )
-    };
-    // Last in the card (H7b: under the timeout's choice).
-    setting_row(&m.label, &m.description, control, m.focused, true)
-}
-
 /// The Daemon page's card: label at the left, the value in mono at the right, 68 high each
 /// (`.cm-scard` with `.srow`s, menu.js 738-740).
 fn daemon(rows: &[(String, String)]) -> Div {
-    settings_card()
+    let card = settings_card()
         .border_color(color(SHEET_CARD_BORDER))
         .mt(u(22.))
         .children(rows.iter().enumerate().map(|(i, (label, value))| {
@@ -522,7 +448,61 @@ fn daemon(rows: &[(String, String)]) -> Div {
             } else {
                 row
             }
-        }))
+        }));
+    column().child(card)
+}
+
+/// Under that card: every command that runs in the background, each with a Stop. The only place
+/// that has the ones whose chat or branch is gone.
+fn shells(of: &[RunningShell], tx: &Tx) -> Div {
+    let head = text_w(TYPE_LABEL, TEXT_SECONDARY, WEIGHT_MEDIUM)
+        .mt(u(22.))
+        .mb(u(8.))
+        .child("Running in the background");
+    let one_line = |d: Div| d.overflow_hidden().text_ellipsis();
+    let n = of.len();
+    let rows = of.iter().enumerate().map(|(i, s)| {
+        let id = s.id;
+        let what = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(u(3.))
+            .child(one_line(mono(TYPE_MONO_CODE, TEXT)).child(sh(&s.command)))
+            .child(one_line(text(TYPE_SETTING_DESC, TEXT_HINT)).child(sh(&s.place)));
+        let row = div()
+            .w_full()
+            .h(u(RULE_ROW_H))
+            .px(u(18.))
+            .flex()
+            .items_center()
+            .gap(u(14.))
+            .debug_selector(move || format!("settings-shell-{id}"))
+            .child(what)
+            .child(
+                text(TYPE_SETTING_DESC, TEXT_HINT)
+                    .flex_none()
+                    .child(sh(&s.time)),
+            )
+            .child(
+                quiet_button(format!("settings-shell-stop-{id}"), "Stop", TEXT_SECONDARY)
+                    .mr(u(-8.))
+                    .on_click(tx.on(Click::StopShell(id))),
+            );
+        match i + 1 < n {
+            true => row.border_b_1().border_color(color(ROW_DIVIDER)),
+            false => row,
+        }
+    });
+    let none = (n == 0).then(|| {
+        (div().px(u(18.)).py(u(16.))).child(text(TYPE_LABEL, TEXT_HINT).child("None right now."))
+    });
+    let card = settings_card()
+        .border_color(color(SHEET_CARD_BORDER))
+        .children(none)
+        .children(rows);
+    column().child(head).child(card)
 }
 
 /// The Usage page (menu.js 739-746, menu.css 416-437): a block per account, each a header that
@@ -735,7 +715,7 @@ fn column() -> Div {
 /// scrolls its body.
 fn right(s: &Settings, tx: &Tx, local: &SheetUi) -> Div {
     let body = match &s.page {
-        Page::Daemon(rows) => daemon(rows),
+        Page::Daemon(d) => daemon(&d.rows).child(shells(&d.shells, tx)),
         Page::Permissions(p) => permissions(p, tx, local),
         Page::Usage(accounts) => usage(accounts, tx),
         Page::Cost(c) => cost::cost(c, tx, local),

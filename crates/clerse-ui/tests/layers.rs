@@ -904,3 +904,18 @@ fn kept_layers_always_look_like_fresh_ones(cx: &mut TestAppContext) {
         checked_scene(cx);
     }
 }
+
+/// A dropped image may be in the last scene, which a window at rest presents again: the window
+/// draws a new one, and its cached views are kept for it.
+#[gpui::test]
+fn dropping_an_image_draws_the_window_again_from_its_layers(cx: &mut TestAppContext) {
+    let (_, _, cx) = open(cx);
+    let before = cx.update(|w, _| w.draw_counters());
+    let pixel = image::Frame::new(image::RgbaImage::new(1, 1));
+    let picture = std::sync::Arc::new(gpui::RenderImage::new(vec![pixel]));
+    cx.cx.update(|cx| cx.drop_image(picture, None));
+    let after = cx.update(|w, _| w.draw_counters());
+    assert_eq!(after.draws, before.draws + 1);
+    assert_eq!(after.views, before.views);
+    assert_eq!(after.reused_views, before.reused_views + 2);
+}

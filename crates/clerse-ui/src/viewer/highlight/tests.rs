@@ -96,3 +96,28 @@ fn output_marks_the_command_line_and_passing_results() {
     assert_eq!(output("boom"), [(Plain, "boom")]);
     assert_eq!(output(""), [(Plain, "")]);
 }
+
+#[test]
+fn output_marks_its_first_tick_and_its_first_error() {
+    assert_eq!(
+        shell_output(" \u{2713} a \u{2713}"),
+        [
+            (Tok::Plain, " "),
+            (Tok::Ok, "\u{2713}"),
+            (Tok::Plain, " a \u{2713}")
+        ]
+    );
+    assert_eq!(
+        shell_output("x error ~~~~ error"),
+        [
+            (Tok::Plain, "x "),
+            (Tok::Bad, "error"),
+            (Tok::Plain, " ~~~~ error")
+        ]
+    );
+    assert_eq!(
+        shell_output("  ~~~~"),
+        [(Tok::Plain, "  "), (Tok::Bad, "~~~~")]
+    );
+    assert_eq!(shell_output(""), [(Tok::Plain, "")]);
+}

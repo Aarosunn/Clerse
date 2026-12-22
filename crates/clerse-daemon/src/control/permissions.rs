@@ -9,19 +9,17 @@
 //! When the deadline passes the request is denied; with `global/permission_on_timeout = stop`
 //! the turn is also stopped, through the same path as `turn.cancel`.
 
-use super::paths;
 use crate::App;
 use crate::data::store::now_ms;
 use crate::drivers::event::AskId;
 use crate::errors::{bad_request, internal};
 use clerse_protocol::{
     AgentId, Allow, AllowRule, AllowRuleId, DecidedPermission, Decision, Driver, ErrorCode, Event,
-    FileChange, FilePatch, Inbox, NodeId, PermissionMode, PermissionOutcome, PermissionRequest,
-    ProjectId, RpcError, ToolKind,
+    FilePatch, Inbox, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId,
+    RpcError, ToolKind,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc::error::SendError;
@@ -29,6 +27,10 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// How often a pending request's timer reads the wall clock.
 const CLOCK_CHECK: Duration = Duration::from_secs(1);
+
+/// Requests of one session that may wait for the user at once: each is a card and a timer. More than
+/// a user can read, and more than many agents at work have together.
+const MAX_OPEN: usize = 100;
 
 /// What the bridge tells the turn that owns the node, so the turn writes it onto the `ToolCall`
 /// itself (the turn rewrites all of `content_json` on every save; the bridge must not write it).
@@ -70,6 +72,8 @@ pub(crate) enum No {
     PutOff,
     /// Nobody answered before the deadline.
     TimedOut,
+    /// Not asked: [`MAX_OPEN`] others wait.
+    TooMany,
 }
 
 impl Verdict {
@@ -333,17 +337,13 @@ pub(crate) struct Ask {
 }
 
 impl Ask {
-    /// `agent`: whose tool it is, and whether that one works on after the turn. `folder`: where the
-    /// chat works.
+    /// `agent`: whose tool it is, and whether that one works on after the turn.
     pub(crate) fn new(
         a: crate::drivers::event::Ask,
         driver: Driver,
         mode: PermissionMode,
         agent: Option<(AgentId, bool)>,
-        folder: &Path,
     ) -> Self {
-        let mut details = on_disk(&a, folder);
-        details.extend(a.details);
         Self {
             id: a.id,
             driver,
@@ -353,7 +353,7 @@ impl Ask {
             kind: a.kind,
             input: a.input,
             files: a.files,
-            details,
+            details: a.details,
             description: a.description,
             decision_reason: a.reason,
             allow: a.allow,
@@ -361,32 +361,6 @@ impl Ask {
             outlives: agent.is_some_and(|(_, works_on)| works_on),
         }
     }
-}
-
-/// What the paths of an edit do not say by themselves, see [`paths::facts`].
-fn on_disk(a: &crate::drivers::event::Ask, folder: &Path) -> Vec<String> {
-    if a.kind != ToolKind::Edit {
-        return vec![];
-    }
-    if a.files.is_empty() {
-        let text = |key: &str| a.input.get(key).and_then(Value::as_str);
-        let path = ["file_path", "notebook_path"].into_iter().find_map(text);
-        // With `content` it is a tool that writes the whole file.
-        let change = match text("content") {
-            Some(_) => FileChange::Added,
-            None => FileChange::Edited,
-        };
-        return path.map_or(vec![], |path| paths::facts(path, folder, change));
-    }
-    let facts = |f: &FilePatch| {
-        let facts = paths::facts(&f.path, folder, f.change).into_iter();
-        let named = |fact| match a.files.len() {
-            1 => fact,
-            _ => format!("{}: {fact}", f.path),
-        };
-        facts.map(named).collect::<Vec<_>>()
-    };
-    a.files.iter().flat_map(facts).collect()
 }
 
 const MAX_TIMEOUT_SECS: f64 = 86_400.0;
@@ -474,6 +448,11 @@ pub(crate) fn on_request(
         return;
     }
 
+    let of_this = |p: &&Pending| p.turn.same_channel(&turn);
+    if app.perms.lock().pending.values().filter(of_this).count() >= MAX_OPEN {
+        return refuse(app, project_id, public_id, &turn, ask);
+    }
+
     let secs = timeout_secs(
         app.store
             .get_setting("global", "permission_timeout_secs")
@@ -518,6 +497,45 @@ pub(crate) fn on_request(
         if wait_for_deadline(deadline_ms, now_ms, open).await {
             on_timeout_expired(&timer_app, node_id, &public_id);
         }
+    });
+}
+
+/// No to a request that gets no card: too many of its session wait.
+fn refuse(
+    app: &App,
+    project_id: ProjectId,
+    request_id: String,
+    turn: &UnboundedSender<Decided>,
+    ask: Ask,
+) {
+    let now = now_ms();
+    let outcome = PermissionOutcome::Denied;
+    let update = (ask.tool_use_id.clone()).map(|tool_use_id| PermUpdate {
+        tool_use_id,
+        outcome,
+        resolved_at: now,
+        message: None,
+    });
+    app.emit(
+        project_id,
+        Event::PermissionResolved {
+            request_id,
+            allowed: false,
+            reason: format!("{MAX_OPEN} requests of this chat already wait"),
+            tool_use_id: ask.tool_use_id,
+            outcome: Some(outcome),
+            resolved_at: Some(now),
+            message: None,
+        },
+    );
+    let verdict = Verdict {
+        ask: ask.id,
+        say: Say::Deny(No::TooMany),
+    };
+    let _ = turn.send(Decided {
+        update,
+        verdict: Some(verdict),
+        outlives: ask.outlives,
     });
 }
 
@@ -899,51 +917,6 @@ mod tests {
         assert_eq!(on_timeout(Some(json!(true))), OnTimeout::Continue);
     }
 
-    /// The CLI names a path; what is there now only the daemon can see.
-    #[test]
-    fn an_edits_request_says_what_is_on_disk() {
-        let folder = tempfile::tempdir().unwrap();
-        std::fs::write(folder.path().join("a"), "12345").unwrap();
-        let details = |kind, input, files| {
-            let ask = crate::drivers::event::Ask {
-                id: AskId::next(),
-                tool_id: None,
-                agent: None,
-                tool: "X".into(),
-                kind,
-                input,
-                files,
-                details: vec!["last".into()],
-                description: None,
-                reason: None,
-                allow: Allow::Always,
-            };
-            Ask::new(ask, Driver::Claude, Default::default(), None, folder.path()).details
-        };
-        let whole = "replaces the whole file: 5 bytes are in it now";
-        let write = json!({ "file_path": folder.path().join("a"), "content": "x" });
-        assert_eq!(
-            details(ToolKind::Edit, write.clone(), vec![]),
-            [whole, "last"]
-        );
-        // No edit, so its path is not one that is written.
-        assert_eq!(details(ToolKind::Other, write, vec![]), ["last"]);
-        let edit = json!({ "file_path": "a", "old_string": "1", "new_string": "2" });
-        assert_eq!(details(ToolKind::Edit, edit, vec![]), ["last"]);
-        assert_eq!(details(ToolKind::Edit, json!({}), vec![]), ["last"]);
-        let file = |path: &str| FilePatch {
-            path: path.into(),
-            change: FileChange::Added,
-            hunks: vec![],
-        };
-        let two = vec![file("b"), file("a")];
-        let named = format!("a: {whole}");
-        assert_eq!(
-            details(ToolKind::Edit, json!({}), two),
-            [named.as_str(), "last"]
-        );
-    }
-
     fn test_app() -> (tempfile::TempDir, Arc<App>, ProjectId, NodeId, NodeId) {
         use clerse_protocol::{NodeContent, NodeStatus, Role};
         let dir = tempfile::tempdir().unwrap();
@@ -1068,6 +1041,34 @@ mod tests {
             line.contains("Timed out waiting for approval in Clerse"),
             "{line}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_flood_of_requests_is_refused_past_a_limit() {
+        let (_dir, app, pid, _root, asst) = test_app();
+        let (tx, mut turn) = unbounded_channel();
+        let ask = |n: usize| bash_ask(&n.to_string(), PermissionMode::Auto);
+        for n in 0..10_000 {
+            on_request(&app, pid, asst, tx.clone(), ask(n));
+        }
+        assert_eq!(app.perms.pending().len(), MAX_OPEN);
+        let mut refused = 0;
+        while let Ok(decided) = turn.try_recv() {
+            assert_eq!(decided.update.unwrap().outcome, PermissionOutcome::Denied);
+            let say = decided.verdict.unwrap().into_say();
+            assert_eq!(say, Say::Deny(No::TooMany));
+            refused += 1;
+        }
+        assert_eq!(refused, 10_000 - MAX_OPEN);
+
+        // Another chat is not held up, and a place that is free again is used.
+        let first = app.perms.pending()[0].request_id.clone();
+        let (other, _turn) = unbounded_channel();
+        on_request(&app, pid, asst, other, ask(10_000));
+        assert_eq!(app.perms.pending().len(), MAX_OPEN + 1);
+        respond(&app, &first, Decision::Deny, None, None).unwrap();
+        on_request(&app, pid, asst, tx, ask(10_001));
+        assert_eq!(app.perms.pending().len(), MAX_OPEN + 1);
     }
 
     /// In either mode a `control_request` the CLI sends goes through the permission bridge, never

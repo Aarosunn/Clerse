@@ -14,6 +14,7 @@ impl Workbench {
         let c = chrome::canvas_rect(w, h);
         self.fit_camera(c, cx);
         self.expand_opened(c, cx);
+        self.sides_opened(cx);
         if self.on_canvas() {
             self.follow(c);
             self.fit_section(c, cx);
@@ -306,6 +307,49 @@ impl Workbench {
                 .child(ui::palette_footer(&[("↵", "add"), ("esc", "cancel")])),
             140.,
         )
+    }
+
+    /// A step deletes a branch where shells still run: they go on unless the user says so.
+    pub(crate) fn shell_ask_overlay(&self, h: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let n = self.live_ref()?.model.shell_ask.as_ref()?.shells.len();
+        let (runs, them) = match n {
+            1 => ("1 command still runs".to_string(), "it"),
+            n => (format!("{n} commands still run"), "them"),
+        };
+        let question = format!(
+            "{runs} in the background of this branch. Deleting the branch does not stop {them}; \
+             Settings, Daemon lists every running command."
+        );
+        let answer = |id, label: String, a: ShellAnswer| {
+            let click = cx.listener(move |t, _: &gpui::ClickEvent, _, cx| t.answer_shells(a, cx));
+            (ui::question_answer(id, label).on_click(click)).into_any_element()
+        };
+        let stop = format!("Stop {them} and delete the branch");
+        let leave = format!("Delete the branch, leave {them} running");
+        let answers = vec![
+            answer("shells-stop", stop, ShellAnswer::Stop),
+            answer("shells-leave", leave, ShellAnswer::Leave),
+            answer(
+                "shells-cancel",
+                "Keep the branch".into(),
+                ShellAnswer::Cancel,
+            ),
+        ];
+        let sheet = centred(h, ui::question_sheet(question, answers), 140.);
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .child(sheet)
+                .into_any_element(),
+        )
+    }
+
+    pub(crate) fn answer_shells(&mut self, a: ShellAnswer, cx: &mut Context<Self>) {
+        self.with_shells(cx, |m| m.answer_shells(a));
     }
 
     /// `?`: the canvas's keys on the Hub's keys sheet (menu.js `canvasKeys`). A press on the dim

@@ -1,16 +1,86 @@
 //! What is on disk where an edit would write. The CLI only names a path: that can lead somewhere
 //! else, or to a file whose text would be lost.
 
-use clerse_protocol::FileChange;
+use crate::drivers::event::Ask;
+use clerse_protocol::{FileChange, ToolKind};
+use serde_json::Value;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Links and missing names we follow in one path: as many links as Linux does.
 const MAX_STEPS: usize = 40;
 
+/// How long a request waits for the disk: a folder of the network can hang.
+const LIMIT: Duration = Duration::from_secs(1);
+
+const UNSEEN: &str = "Clerse could not see where this path leads";
+
+/// Puts what the paths of an edit do not say before the other details of `ask`. `folder`: where the
+/// chat works. Its turn waits for this, so that what the CLI says stays in order.
+pub(crate) async fn look(ask: &mut Ask, folder: &Path) {
+    let paths = edited(ask);
+    let Some((first, _)) = paths.first() else {
+        return;
+    };
+    let one = paths.len() == 1;
+    let named = move |path: &str, fact: String| match one {
+        true => fact,
+        false => format!("{path}: {fact}"),
+    };
+    let unseen = match one {
+        true => UNSEEN.to_owned(),
+        false => format!("Clerse could not see where {first} and the other paths lead"),
+    };
+    let folder = folder.to_owned();
+    let said = within(LIMIT, move || {
+        let facts = |(path, change): &(String, FileChange)| {
+            let facts = facts(path, &folder, *change).into_iter();
+            facts.map(|fact| named(path, fact)).collect::<Vec<_>>()
+        };
+        paths.iter().flat_map(facts).collect()
+    });
+    let said = said.await.unwrap_or_else(|| vec![unseen]);
+    ask.details.splice(0..0, said);
+}
+
+/// What `work` returns, or `None` once it takes longer than `limit`. It has a thread of its own: one
+/// of the runtime's would keep the daemon from ending as long as it hangs.
+async fn within<T: Send + 'static>(
+    limit: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (done, result) = tokio::sync::oneshot::channel();
+    let worker = std::thread::Builder::new().name("paths".into());
+    let _worker = worker.spawn(move || done.send(work()).ok()).ok()?;
+    tokio::time::timeout(limit, result).await.ok()?.ok()
+}
+
+/// The paths an edit writes to, and what it does there.
+fn edited(ask: &Ask) -> Vec<(String, FileChange)> {
+    if ask.kind != ToolKind::Edit {
+        return vec![];
+    }
+    let to = (ask.moves_to.iter()).map(|to| (to.clone(), FileChange::Added));
+    if !ask.files.is_empty() {
+        let files = ask.files.iter().map(|f| (f.path.clone(), f.change));
+        return files.chain(to).collect();
+    }
+    let text = |key: &str| ask.input.get(key).and_then(Value::as_str);
+    let path = ["file_path", "notebook_path"].into_iter().find_map(text);
+    // With `content` it is a tool that writes the whole file.
+    let change = match text("content") {
+        Some(_) => FileChange::Added,
+        None => FileChange::Edited,
+    };
+    path.map(|path| (path.to_owned(), change))
+        .into_iter()
+        .collect()
+}
+
 /// What a user who allows `change` at `path` has to know beside the path, a line each; as it is now.
 /// `folder`: where the chat works. `Added`: the file is written whole, there or not.
-pub(crate) fn facts(path: &str, folder: &Path, change: FileChange) -> Vec<String> {
+fn facts(path: &str, folder: &Path, change: FileChange) -> Vec<String> {
     let named = folder.join(path);
     let real = match (change, named.parent(), named.file_name()) {
         // A CLI may read this as the home folder, or not.
@@ -20,7 +90,7 @@ pub(crate) fn facts(path: &str, folder: &Path, change: FileChange) -> Vec<String
         _ => real(&named),
     };
     let Some(real) = real else {
-        return vec!["Clerse could not see where this path leads".into()];
+        return vec![UNSEEN.into()];
     };
     let mut facts = vec![];
     // That the chat's folder itself is behind a link is no news.
@@ -67,6 +137,8 @@ fn real(path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clerse_protocol::FilePatch;
+    use serde_json::json;
     use std::os::unix::fs::symlink;
 
     #[test]
@@ -97,9 +169,8 @@ mod tests {
         assert_eq!(said("dir/keys", FileChange::Deleted), really("out/keys"));
 
         assert_eq!(said("src/new", FileChange::Added), [""; 0]);
-        let unseen = ["Clerse could not see where this path leads"];
         for path in ["loop", "no/../x", "~/x", "notes.txt/x"] {
-            assert_eq!(said(path, edited), unseen, "{path}");
+            assert_eq!(said(path, edited), [UNSEEN], "{path}");
         }
         // The folder of the chat behind a link: its own files are where they seem.
         symlink(&folder, root.join("link")).unwrap();
@@ -119,5 +190,67 @@ mod tests {
         );
         assert_eq!(said("a", FileChange::Edited), [""; 0]);
         assert_eq!(said("b", FileChange::Added), [""; 0]);
+    }
+
+    #[tokio::test]
+    async fn an_edits_request_says_what_is_on_disk() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("a"), "12345").unwrap();
+        let file = |path: &str| FilePatch {
+            path: path.into(),
+            change: FileChange::Added,
+            hunks: vec![],
+        };
+        let whole = "replaces the whole file: 5 bytes are in it now";
+        let write = json!({ "file_path": folder.path().join("a"), "content": "x" });
+        let edit = json!({ "file_path": "a", "old_string": "1", "new_string": "2" });
+        let named = format!("a: {whole}");
+        for (kind, input, files, moves_to, said) in [
+            (ToolKind::Edit, write.clone(), vec![], vec![], Some(whole)),
+            // No edit, so its path is not one that is written.
+            (ToolKind::Other, write, vec![], vec![], None),
+            (ToolKind::Edit, edit, vec![], vec![], None),
+            (ToolKind::Edit, json!({}), vec![], vec![], None),
+            (
+                ToolKind::Edit,
+                json!({}),
+                vec![file("b"), file("a")],
+                vec![],
+                Some(&named),
+            ),
+            (
+                ToolKind::Edit,
+                json!({}),
+                vec![file("b")],
+                vec!["a".to_owned()],
+                Some(&named),
+            ),
+        ] {
+            let mut ask = Ask {
+                id: crate::drivers::event::AskId::next(),
+                tool_id: None,
+                agent: None,
+                tool: "X".into(),
+                kind,
+                input,
+                files,
+                moves_to,
+                details: vec!["last".into()],
+                description: None,
+                reason: None,
+                allow: clerse_protocol::Allow::Always,
+            };
+            look(&mut ask, folder.path()).await;
+            let want: Vec<_> = said.into_iter().chain(["last"]).collect();
+            assert_eq!(ask.details, want);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_disk_that_hangs_is_not_waited_for() {
+        let (_hold, held) = std::sync::mpsc::channel::<()>();
+        let hangs = move || held.recv().is_ok();
+        assert_eq!(within(Duration::from_millis(20), hangs).await, None);
+        assert_eq!(within(LIMIT, || 1).await, Some(1));
     }
 }

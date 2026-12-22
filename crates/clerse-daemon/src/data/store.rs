@@ -1764,6 +1764,7 @@ mod tests {
             project_id: p,
             chat_id: 0,
             parent_node_id: reply.id,
+            parent_agent_id: None,
             tool_call_id: "a".into(),
             child_node_id: None,
             description: "x".into(),
@@ -1774,6 +1775,7 @@ mod tests {
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],
+            answer: None,
             started_at: 1,
             ended_at: None,
         };
@@ -1790,7 +1792,14 @@ mod tests {
         btw.content.text = "because".into();
         assert!(s.save_aside(&btw).is_err());
         (agent.status, agent.ended_at) = (AgentStatus::Done, Some(2));
-        s.save_agent(&agent, None).unwrap();
+        agent.answer = Some("because".into());
+        // A turn's own copy does not know where the store filed it.
+        let copy = Agent {
+            chat_id: 0,
+            parent_agent_id: Some(99),
+            ..agent.clone()
+        };
+        assert_eq!(s.save_agent(&copy, None).unwrap(), agent);
         assert_eq!(s.get_aside(btw.id).unwrap().unwrap(), btw);
         assert_eq!(s.list_asides(p).unwrap(), [btw.clone()]);
         assert_eq!(s.agents(reply.id).unwrap(), [agent.clone()]);

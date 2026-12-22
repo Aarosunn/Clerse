@@ -73,6 +73,8 @@ impl Model {
         self.commands_asked.clear();
         // And their agents.
         self.agents.forget_asked();
+        self.shells.forget_asked();
+        self.shell_ask = None;
         self.agent_chats.forget_asked();
         // The Hub's adds in flight died with the socket too, and so did any undo or redo step
         // no connection drained (`on_lost` gives up the drained ones first).
@@ -183,6 +185,8 @@ impl Model {
                     self.restore_prompt(&p);
                 }
             }
+            // Asked again once the daemon is back.
+            Call::AttachmentGet { id } => self.fetched.push((*id, Fetched::Lost)),
             // The Hub's New that never got an answer: nothing to wait for.
             Call::ProjectAdd { .. } => {
                 menu_live::add_answered(&mut self.menu, call);
@@ -230,6 +234,8 @@ impl Model {
             self.followed = None;
             // Its chats' subagents are read again on return (events stopped meanwhile).
             self.agents.clear();
+            self.shells.clear();
+            self.shell_ask = None;
             self.agent_chats = Default::default();
             // So are their modes: `chat_mode_updated` only comes for the subscribed project.
             self.modes_asked.clear();
@@ -325,9 +331,23 @@ impl Model {
             {
                 return vec![];
             }
+            // What is shown of it stays; it is not asked for again.
+            Err(_) if matches!(call, Call::ShellOutput { .. }) => {
+                if let Call::ShellOutput { shell_id, .. } = call {
+                    self.shells.output_answer(*shell_id, None);
+                }
+                return vec![];
+            }
             Err(e) if matches!(call, Call::ChatDescribe { .. }) => {
                 if let Call::ChatDescribe { node_id } = call {
                     self.describe_refused(*node_id, &e);
+                }
+                return vec![];
+            }
+            // The message keeps the file's name.
+            Err(_) if matches!(call, Call::AttachmentGet { .. }) => {
+                if let Call::AttachmentGet { id } = call {
+                    self.fetched.push((*id, Fetched::Refused));
                 }
                 return vec![];
             }
@@ -402,6 +422,12 @@ impl Model {
                         vec![]
                     }
                 }
+            }
+            Call::AttachmentGet { id } => {
+                let got = parse::<clerse_protocol::Attachment>(value)
+                    .map_or(Fetched::Refused, |a| Fetched::Data(a.data));
+                self.fetched.push((*id, got));
+                vec![]
             }
             // `d d`'s answer: the workspaces the daemon moved to the Inbox (PROTOCOL.md). The
             // undo restores exactly those (the reducer's were this client's view), and the toast
@@ -721,6 +747,22 @@ impl Model {
                 if let Some(list) = parse::<Vec<clerse_protocol::Agent>>(value) {
                     self.agents.replace(*node_id, list);
                 }
+                vec![]
+            }
+            Call::ShellList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
+                if let Some(list) = parse(value) {
+                    self.shells.replace(*node_id, list);
+                }
+                vec![]
+            }
+            Call::ShellOutput { shell_id, .. } => {
+                match self.shells.output_answer(*shell_id, parse(value)) {
+                    true => self.shells_read(&[*shell_id]),
+                    false => vec![],
+                }
+            }
+            Call::ShellRunning {} => {
+                self.running_shells = parse(value).unwrap_or_default();
                 vec![]
             }
             Call::AgentNodes { agent_id } => {
@@ -1047,8 +1089,14 @@ impl Model {
                     self.agents.update(agent);
                 }
             }
-            // Nothing shows background shells yet.
-            Event::ShellUpdated { .. } => {}
+            Event::ShellUpdated { shell } => {
+                if shell.status != clerse_protocol::ShellStatus::Running {
+                    self.running_shells.retain(|s| s.id != shell.id);
+                }
+                if self.nodes.iter().any(|n| n.id == shell.chat_id) {
+                    self.shells.update(shell);
+                }
+            }
             // Both name a window head, which is its own window's head.
             Event::ChatModeUpdated { node_id, mode } => {
                 self.remember_window(node_id, node_id);

@@ -980,7 +980,20 @@ fn the_model_button_names_the_model_in_use() {
     assert_eq!(label(&m), "Opus 4.1");
     // What the next turn is sent with beats any reply.
     m.model_name = Some("haiku".into());
+    m.accounts = clerse_ui::fixtures::accounts();
     assert_eq!(label(&m), "Haiku 5.5");
+    // The setting is Claude's: on the second Claude account it counts too, and the account is named.
+    let on = |m: &mut Model, account| {
+        let of_thread = m.nodes.iter_mut().filter(|n| n.id >= 5);
+        of_thread.for_each(|n| n.account_id = account);
+    };
+    on(&mut m, 2);
+    assert_eq!(label(&m), "Haiku 5.5 \u{b7} Claude 2");
+    // A Codex chat takes neither it nor another account's replies.
+    on(&mut m, 4);
+    assert_eq!(label(&m), "Codex");
+    m.nodes.last_mut().unwrap().content.model = Some("gpt-5.6-sol".into());
+    assert_eq!(label(&m), "GPT-5.6 Sol");
 }
 
 #[test]
@@ -1618,7 +1631,7 @@ fn the_daemon_plan_is_a_card_where_the_thread_last_used_a_task_tool() {
 }
 
 #[test]
-fn a_user_bubble_lists_what_was_attached() {
+fn a_message_carries_what_was_attached_apart_from_its_text() {
     let mut nodes = chain();
     nodes[0].content.attachments = vec![clerse_protocol::AttachmentRef {
         id: 1,
@@ -1627,14 +1640,16 @@ fn a_user_bubble_lists_what_was_attached() {
         media_type: Some("image/png".into()),
         size: 8,
     }];
-    let d = run(&model(nodes), &UiState::default());
-    let Item::User { blocks: u, .. } = &items(&d, 1)[0] else {
+    let sent = nodes[0].content.attachments.clone();
+    let bare = run(&model(chain()), &UiState::default());
+    let Item::User { blocks: text, .. } = &items(&bare, 1)[0] else {
         panic!()
     };
-    assert_eq!(
-        u.first(),
-        Some(&Block::Paragraph(vec![Span::plain("Attached: shot.png")]))
-    );
+    let d = run(&model(nodes), &UiState::default());
+    let Item::User { blocks, files, .. } = &items(&d, 1)[0] else {
+        panic!()
+    };
+    assert_eq!((files, blocks), (&sent, text));
 }
 
 #[test]
@@ -2063,7 +2078,10 @@ fn a_retry_keeps_its_windows_mode_and_clear_epoch() {
         let d = run(&m, &UiState::default());
         assert_eq!(threads(&d), [1]);
         assert_eq!(d.daemon_window.get(&1).map(|w| w.head), Some(1));
-        assert_eq!(win(&d, 1).mode, Some(P::Bypass));
+        assert_eq!(
+            win(&d, 1).mode,
+            Some((P::Bypass, clerse_protocol::Driver::Claude))
+        );
         // Cleared (M72): the chat is empty whichever attempt stands.
         assert!(!items(&d, 1).is_empty());
         m.apply(Event::ChatCleared {
@@ -2334,6 +2352,7 @@ fn a_chats_agents_take_no_room_until_their_window_opens() {
             project_id: 1,
             chat_id: 1,
             parent_node_id: 2,
+            parent_agent_id: None,
             tool_call_id: "t".into(),
             child_node_id: None,
             description: "scan".into(),
@@ -2344,6 +2363,7 @@ fn a_chats_agents_take_no_room_until_their_window_opens() {
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],
+            answer: None,
             started_at: NOW,
             ended_at: None,
         },
@@ -2652,7 +2672,10 @@ fn every_file_of_an_edit_ask_is_named() {
     );
     // The rule is named by what it covers, never "edits".
     let always = card.options.iter().find(|o| o.key == "a").unwrap();
-    assert_eq!(always.label, "always allow edits outside this folder");
+    assert_eq!(
+        always.label,
+        "always, in this project: edits outside this folder"
+    );
 }
 
 /// Claude's input says what its card shows, and what it says beside the change is a line of its own.
