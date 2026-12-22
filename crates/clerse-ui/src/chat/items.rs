@@ -201,6 +201,12 @@ pub fn tool_view(
         }
         // "stopped · 12s", small and right-aligned like a turn's time (UX page `.tdur.stopped`).
         Item::Stopped(t) => ui::stopped_row(size, t.as_deref()).into_any_element(),
+        Item::Quiet(text) => {
+            let k = size / TOOL_ROW_TYPE;
+            ui::shell_news(k, text.clone(), div())
+                .debug_selector(|| "reply-quiet".to_string())
+                .into_any_element()
+        }
         Item::Failed(why) => {
             let retry = on.map(|on| {
                 ui::failed_retry(size)

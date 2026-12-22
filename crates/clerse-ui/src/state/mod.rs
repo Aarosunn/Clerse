@@ -319,6 +319,7 @@ pub struct Model {
     /// Bumped whenever `commands` changes (answer, event, or project switch), so the composer's
     /// `/` list only rebuilds and re-filters when the commands actually changed.
     commands_rev: u64,
+    heard: heard::Heard,
     /// Each chat's subagents (`agent.list`, then `agent_updated`) and its strip's state.
     agents: crate::chat::agents::Book,
     /// Each chat's background shells, and the output of those whose tab is open.
@@ -513,6 +514,7 @@ impl Model {
             context: Default::default(),
             modes: HashMap::new(),
             modes_asked: BTreeSet::new(),
+            heard: Default::default(),
             daemon_windows: HashMap::new(),
             commands: HashMap::new(),
             commands_asked: BTreeSet::new(),
@@ -898,6 +900,7 @@ pub use about::{DESCRIPTION_MAX, edited};
 mod chats;
 pub(crate) use chats::{ADD_VIEWS_WINDOW, chat_root};
 mod daemon;
+mod heard;
 mod keys;
 mod nav;
 pub mod no_daemon;

@@ -1017,6 +1017,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::Plan(_)
         | Item::PlanNote { .. }
         | Item::Stopped(_)
+        | Item::Quiet(_)
         | Item::Failed(_)
         | Item::ShellEnded { .. }
         | Item::ShellRights { .. } => 1,

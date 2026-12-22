@@ -76,6 +76,7 @@ impl Model {
         self.shells.forget_asked();
         self.shell_ask = None;
         self.agent_chats.forget_asked();
+        self.heard.clear();
         // The Hub's adds in flight died with the socket too, and so did any undo or redo step
         // no connection drained (`on_lost` gives up the drained ones first).
         self.menu.adding.clear();
@@ -237,6 +238,7 @@ impl Model {
             self.shells.clear();
             self.shell_ask = None;
             self.agent_chats = Default::default();
+            self.heard.clear();
             // So are their modes: `chat_mode_updated` only comes for the subscribed project.
             self.modes_asked.clear();
         }

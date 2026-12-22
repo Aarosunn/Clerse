@@ -271,6 +271,7 @@ impl ThreadWindow {
             | Item::Plan(_)
             | Item::PlanNote { .. }
             | Item::Stopped(_)
+            | Item::Quiet(_)
             | Item::Failed(_)
             | Item::ShellEnded { .. }
             | Item::ShellRights { .. } => {

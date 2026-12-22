@@ -1136,6 +1136,7 @@ mod docked;
 mod format;
 mod items;
 mod parse_cache;
+mod quiet;
 mod shells;
 mod sides;
 mod tool_rows;

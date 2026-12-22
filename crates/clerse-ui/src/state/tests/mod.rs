@@ -34,7 +34,7 @@ pub(crate) fn heads_branch(mut n: Node) -> Node {
     n
 }
 
-fn project(id: ProjectId, name: &str) -> Project {
+pub(crate) fn project(id: ProjectId, name: &str) -> Project {
     Project {
         id,
         path: format!("/tmp/{name}"),
@@ -101,7 +101,7 @@ fn press(m: &mut Model, keys: &[&str]) -> Vec<Call> {
     keys.iter().flat_map(|k| m.key(k)).collect()
 }
 
-fn permission(id: &str, tool: &str, input: Value) -> PermissionRequest {
+pub(crate) fn permission(id: &str, tool: &str, input: Value) -> PermissionRequest {
     PermissionRequest {
         driver: clerse_protocol::Driver::Claude,
         request_id: id.into(),

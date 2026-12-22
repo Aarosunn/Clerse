@@ -401,6 +401,9 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
                     let (question, options) = (plain_line(&q.question), options.collect());
                     push(&mut items, Item::Question { question, options });
                 }
+                if let Some(text) = quiet::line(model, n, ctx.now_ms) {
+                    push(&mut items, Item::Quiet(text));
+                }
             }
             Role::Unknown => {}
         }

@@ -167,7 +167,8 @@ pub fn to_end_button(label: impl Into<SharedString>) -> Stateful<Div> {
 }
 
 /// A chat's quiet line about a shell. One that ended by itself: `end` is the button that has the model
-/// told, or [`shell_told`]. One that runs with rights the chat no longer has: `end` is its Stop.
+/// told, or [`shell_told`]. One that runs with rights the chat no longer has: `end` is its Stop. A
+/// running reply from which nothing comes says so in the same way, with an empty `end`.
 pub fn shell_news(k: f32, words: impl Into<SharedString>, end: impl IntoElement) -> Div {
     text(TYPE_LABEL * k, SHELL_NEWS)
         .w_full()
