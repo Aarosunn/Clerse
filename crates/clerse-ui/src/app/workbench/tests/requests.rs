@@ -219,6 +219,52 @@ fn a_click_on_the_rows_left_out_shows_them(cx: &mut TestAppContext) {
     assert!(responses(&sent(&wb, cx)).is_empty(), "no answer");
 }
 
+/// A card taller than its chat: what it asks is in view when it comes, and its answers are once the
+/// user has scrolled there, which nothing takes back but another request.
+#[gpui::test]
+fn a_tall_card_opens_at_what_it_asks(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let mut ask = permission("r1", 1);
+    ask.details = (0..60).map(|i| format!("line {i}")).collect();
+    let arrives = |ask: &PermissionRequest| {
+        Incoming::msg(ServerMsg::event(Event::ControlRequest(ask.clone())))
+    };
+    let view = |cx: &mut VisualTestContext| {
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.bounds())
+    };
+    let opened = |cx: &mut VisualTestContext| {
+        let (view, card) = (view(cx), cx.debug_bounds("perm-card").expect("the card"));
+        assert!(card.size.height > view.size.height, "{card:?} in {view:?}");
+        let down = card.top() - view.top();
+        assert!(down >= px(14.) && down < px(60.), "{card:?} in {view:?}");
+    };
+    incoming(&wb, cx, arrives(&ask));
+    opened(cx);
+    opened(cx); // and stays there
+    let yes = decision_of(&wb, cx, "r1", "y");
+    let at = view(cx).center();
+    let wheel = |cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-9000.))),
+            ..Default::default()
+        });
+    };
+    wheel(cx);
+    for _ in 0..2 {
+        let (view, yes) = (view(cx), cx.debug_bounds(yes).expect("the button"));
+        assert!(yes.bottom() < view.bottom(), "{yes:?} in {view:?}");
+    }
+    // Another request behind it: the keys still answer the first, so that is what shows.
+    let mut other = ask.clone();
+    other.request_id = "r2".into();
+    incoming(&wb, cx, arrives(&other));
+    let first = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).first_card());
+    assert!(first.is_some());
+}
+
 /// The button says what a rule would allow from then on, so none of it is cut.
 #[gpui::test]
 fn the_button_of_an_always_names_all_it_covers(cx: &mut TestAppContext) {

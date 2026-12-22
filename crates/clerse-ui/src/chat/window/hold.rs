@@ -164,12 +164,13 @@ impl ThreadWindow {
     fn swap_win(&mut self, new: &Win) {
         // A turn that starts in an existing window follows its tail like a new one.
         // Sending re-follows too: a new user message at the end, even before the reply starts.
-        // So does a new permission card, so its Allow / Deny are not left under the composer.
-        if (streaming(&new.body) && !streaming(&self.win.body))
-            || sent(&self.win.body, &new.body)
-            || cards(&new.body) > cards(&self.win.body)
-        {
+        if (streaming(&new.body) && !streaming(&self.win.body)) || sent(&self.win.body, &new.body) {
             self.follow_tail = true;
+        }
+        // So does a card that comes, or that is the next one to answer: it shows from its start.
+        let asks = asked(&new.body);
+        if !asks.is_empty() && asks != asked(&self.win.body) {
+            (self.follow_tail, self.card_first) = (true, true);
         }
         if sent(&self.win.body, &new.body) {
             self.send_recoil += 1;

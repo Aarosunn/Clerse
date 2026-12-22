@@ -76,6 +76,8 @@ pub(super) enum Goal {
     /// It stays at this offset (0 at the top, negative below).
     Stay(f32),
     Tail,
+    /// Message `i` stands where the first one does at the top; at the tail if that comes first.
+    Start(usize),
     /// Message `i` comes into view by the shortest way from this offset.
     Show(usize, f32),
 }
@@ -192,12 +194,19 @@ impl Heights {
     /// The offset the list will have once `goal` is reached.
     pub fn offset(&self, f: Frame, goal: Goal) -> f32 {
         let end = (f.view - self.content(f)).min(0.);
+        let above = |i| {
+            self.rows
+                .iter()
+                .take(i)
+                .map(|r| r.px() + f.gap)
+                .sum::<f32>()
+        };
         match goal {
             Goal::Stay(at) => at.clamp(end, 0.),
             Goal::Tail => end,
+            Goal::Start(i) => (-above(i)).max(end),
             Goal::Show(i, from) => {
-                let before = self.rows.iter().take(i);
-                let top = f.pad_top + before.map(|r| r.px() + f.gap).sum::<f32>();
+                let top = f.pad_top + above(i);
                 let h = self.rows.get(i).map_or(0., |r| r.px());
                 let at = if top + from < 0. {
                     -top

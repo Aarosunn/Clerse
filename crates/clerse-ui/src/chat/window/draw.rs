@@ -140,7 +140,8 @@ impl ThreadWindow {
         }
 
         // Follow the tail: applied during this frame's layout, so no frame lags behind.
-        if self.follow_tail {
+        // To a card's start the list scrolls itself (`thread_list`).
+        if self.follow_tail && self.first_card().is_none() {
             self.scroll.scroll_to_bottom();
         }
         if !cx.has_active_drag() && self.dropping {
@@ -177,8 +178,7 @@ impl ThreadWindow {
             // propagation (gpui div.rs:2417), so stop it here, above the body. The body has
             // already scrolled (bubble phase), so back at the bottom re-arms follow-tail.
             .on_scroll_wheel(cx.listener(|t, _, _, cx| {
-                let max = t.scroll.max_offset().height;
-                t.follow_tail = near_end(t.scroll.offset().y, max, px(FOLLOW_SLACK));
+                t.user_scrolled(t.scroll.offset().y);
                 cx.stop_propagation();
             }))
             .on_mouse_down(MouseButton::Left, self.emit_down(WinEvent::Select(id)));

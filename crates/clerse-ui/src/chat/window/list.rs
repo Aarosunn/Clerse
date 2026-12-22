@@ -326,19 +326,23 @@ impl ThreadWindow {
             from.y -= px(moved);
             self.scroll.set_offset(from);
         }
+        let card = self.first_card();
         let show = self.scroll_to.take();
         let at = list.heights.offset(
             frame,
-            match show {
+            match (card, show) {
+                (Some(i), _) => Goal::Start(i),
                 _ if self.follow_tail => Goal::Tail,
-                Some(i) => Goal::Show(i, from.y.into()),
-                None => Goal::Stay(from.y.into()),
+                (_, Some(i)) => Goal::Show(i, from.y.into()),
+                (_, None) => Goal::Stay(from.y.into()),
             },
         );
-        let plan = list.heights.plan(frame, at, show, |i| match &items[i] {
-            Item::User { blocks, .. } | Item::Assistant { blocks, .. } => blocks.len().max(1),
-            _ => 1,
-        });
+        let plan = list
+            .heights
+            .plan(frame, at, card.or(show), |i| match &items[i] {
+                Item::User { blocks, .. } | Item::Assistant { blocks, .. } => blocks.len().max(1),
+                _ => 1,
+            });
         let tops = list.heights.tops(frame, at);
         let margin = frame.view * OVERDRAW;
         let block_gap = size * MD_BLOCK_GAP * k;
@@ -352,13 +356,24 @@ impl ThreadWindow {
             self.rows.ids(),
             block_gap,
         );
-        let mut rows: Vec<AnyElement> = (planned.into_iter().enumerate())
-            .map(|(child, row)| match row {
+        let mut rows: Vec<AnyElement> = vec![];
+        for row in planned {
+            let el = match row {
                 Row::Item(i, md) => {
-                    list.built.push((child, self.rows.ids()[i]));
-                    if show == Some(i) {
-                        self.scroll.scroll_to_item(child);
+                    if card == Some(i) {
+                        // The list goes to this mark, not to the card: that would be under the fade
+                        // at the list's top. It takes no room: as far up as the first message
+                        // stands from the top, and as far down again.
+                        self.scroll.scroll_to_top_of_item(rows.len());
+                        let mark = div()
+                            .flex_none()
+                            .mt(u(-pads.top))
+                            .mb(u(pads.top - pads.gap));
+                        rows.push(mark.into_any_element());
+                    } else if show == Some(i) {
+                        self.scroll.scroll_to_item(rows.len());
                     }
+                    list.built.push((rows.len(), self.rows.ids()[i]));
                     self.held_row(
                         i,
                         &items[i],
@@ -367,8 +382,9 @@ impl ThreadWindow {
                     )
                 }
                 Row::Blank(h) => div().flex_none().h(px(h)).into_any_element(),
-            })
-            .collect();
+            };
+            rows.push(el);
+        }
         // The mark at the end, left-aligned under the last message.
         rows.push(
             div()
