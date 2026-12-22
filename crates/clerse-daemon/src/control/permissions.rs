@@ -15,8 +15,8 @@ use crate::drivers::event::AskId;
 use crate::errors::{bad_request, internal};
 use clerse_protocol::{
     AgentId, Allow, AllowRule, AllowRuleId, DecidedPermission, Decision, Driver, ErrorCode, Event,
-    Inbox, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId, RpcError,
-    ToolKind,
+    FilePatch, Inbox, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId,
+    RpcError, ToolKind,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -61,6 +61,11 @@ impl Verdict {
 
     pub(crate) fn into_say(self) -> Say {
         self.say
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(ask: AskId, say: Say) -> Self {
+        Self { ask, say }
     }
 }
 
@@ -166,6 +171,9 @@ pub(crate) struct Ask {
     pub tool_name: String,
     pub kind: ToolKind,
     pub input: Value,
+    /// As in [`PermissionRequest`].
+    pub files: Vec<FilePatch>,
+    pub details: Vec<String>,
     pub description: Option<String>,
     pub decision_reason: Option<String>,
     /// What the CLI takes for an answer. Less than `Always`: an answer here is the user's input,
@@ -280,8 +288,8 @@ pub(crate) fn on_request(
         tool_use_id: ask.tool_use_id,
         description: ask.description,
         decision_reason: ask.decision_reason,
-        files: vec![],
-        details: vec![],
+        files: ask.files,
+        details: ask.details,
         requested_at: Some(asked),
         deadline_ms,
         mode: ask.mode,
@@ -718,6 +726,8 @@ mod tests {
             tool_name: "Bash".into(),
             kind: ToolKind::Command,
             input: json!({"command": "ls"}),
+            files: vec![],
+            details: vec![],
             description: None,
             decision_reason: None,
             allow: Allow::Always,

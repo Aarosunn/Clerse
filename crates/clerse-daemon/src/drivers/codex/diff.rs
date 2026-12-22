@@ -7,17 +7,23 @@ use clerse_protocol::{self as protocol, FilePatch, PatchHunk};
 /// The files an edit has changed. Without hunks where we have none to show.
 pub(super) fn file_patches(changes: &[FileChange]) -> Vec<FilePatch> {
     (patches_within(MAX_PATCH_BYTES, changes).into_iter())
-        .map(|patch| FilePatch {
-            path: patch.path,
-            change: match patch.kind {
-                ChangeKind::Add => protocol::FileChange::Added,
-                ChangeKind::Delete => protocol::FileChange::Deleted,
-                ChangeKind::Update { .. } => protocol::FileChange::Edited,
-                ChangeKind::Unknown => protocol::FileChange::Unknown,
-            },
-            hunks: patch.hunks.unwrap_or_default(),
-        })
+        .map(file_patch)
         .collect()
+}
+
+/// `patch` for a client. It has no place for where a file is moved to, nor for "we cannot show the
+/// change": whoever asks the user about it says both beside it.
+pub(super) fn file_patch(patch: AskedPatch) -> FilePatch {
+    FilePatch {
+        path: patch.path,
+        change: match patch.kind {
+            ChangeKind::Add => protocol::FileChange::Added,
+            ChangeKind::Delete => protocol::FileChange::Deleted,
+            ChangeKind::Update { .. } => protocol::FileChange::Edited,
+            ChangeKind::Unknown => protocol::FileChange::Unknown,
+        },
+        hunks: patch.hunks.unwrap_or_default(),
+    }
 }
 
 /// Whatever their size: the user decides on them.

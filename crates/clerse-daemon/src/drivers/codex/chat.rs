@@ -10,14 +10,14 @@
 //! What a thread may do comes from [`access`] and nowhere else.
 
 use super::asks;
-use super::command::Launch;
+use super::command::{Launch, path_text};
 use super::connection::{AskNumber, Connection, Error, Limits, ThreadEnd};
 use super::images::Images;
 use super::session::Session as Thread;
 use super::translate::{self, Event, Failure, FailureKind, usage};
 use super::wire::{Access, Answer, Input, Open, ThreadOptions, TurnStart};
 use crate::App;
-use crate::control::permissions::Verdict;
+use crate::control::permissions::{Say, Verdict};
 use crate::drivers::event::{
     AgentLine, AskId, ContextNow, DriverEvent, End, SubagentToolUseLine, TaskStartedLine, ToolEnd,
     ToolStart, TurnEnd,
@@ -73,7 +73,8 @@ enum Done {
         n: u64,
         reply: Result<String, Error>,
     },
-    Denied(Result<(), Error>),
+    /// With what did not go as the user said.
+    Answered(Option<String>),
     Interrupted(Result<(), Error>),
     Asked,
 }
@@ -85,6 +86,8 @@ pub(crate) struct CodexSession {
     /// its asks.
     thread: Option<Thread>,
     thread_id: String,
+    /// Where it works.
+    folder: String,
     /// The model that answers, as far as we were told.
     model: Option<String>,
     phase: Phase,
@@ -92,9 +95,12 @@ pub(crate) struct CodexSession {
     sent: u64,
     /// The user stopped a turn whose id is not known yet: it is stopped once it is.
     stop_wanted: bool,
+    /// The user stopped the turn: no answer goes out before its end, and nobody is asked any more.
+    /// Codex could act on an answer before it hears of the Stop.
+    stopping: bool,
     /// Codex did not answer a Stop in time.
     deaf: bool,
-    /// The asks nobody has answered.
+    /// The asks without an answer.
     asks: HashMap<AskId, AskNumber>,
     /// The last message of the turn so far.
     said: String,
@@ -136,14 +142,14 @@ impl CodexSession {
         if let Origin::Fork { at: None, .. } = origin {
             // The whole thread could hold turns that came after the one this chat goes on from.
             let why = "it is not known where in the Codex conversation this chat goes on";
-            return Ok(Self::lost(app, cli, connection, why.into()));
+            return Ok(Self::lost(app, setup, connection, why.into()));
         }
         let (opened, thread) = match Thread::open(&connection, &open, &options).await {
             Ok(open) => open,
             // E.g. "no rollout found for thread id ...". Whatever the reason, the history is ours.
             Err(e) if refused_fork(&e) => {
                 let why = app.codex.explain(&cli.bin, &e);
-                return Ok(Self::lost(app, cli, connection, why));
+                return Ok(Self::lost(app, setup, connection, why));
             }
             Err(e) => return Err(failed(e)),
         };
@@ -154,7 +160,7 @@ impl CodexSession {
                 "they are not known".into(),
             ])));
         }
-        let mut session = Self::new(app, cli, connection, Some(thread), opened.model);
+        let mut session = Self::new(app, setup, connection, Some(thread), opened.model);
         let (app, connection) = (app.clone(), session.connection.clone());
         session.work.spawn(async move {
             app.codex.learn_models(&launch, &connection).await;
@@ -165,8 +171,8 @@ impl CodexSession {
 
     /// A session that is over before it began, and says that the old conversation cannot go on: the
     /// turn runner then sends the history as text to a new one, once.
-    fn lost(app: &Arc<App>, cli: &Cli, connection: Arc<Connection>, why: String) -> Self {
-        let mut session = Self::new(app, cli, connection, None, None);
+    fn lost(app: &Arc<App>, setup: &Setup, connection: Arc<Connection>, why: String) -> Self {
+        let mut session = Self::new(app, setup, connection, None, None);
         session.finish(End::SessionGone, why.clone());
         session.end(Gone {
             reason: EndReason::CliError,
@@ -177,7 +183,7 @@ impl CodexSession {
 
     fn new(
         app: &Arc<App>,
-        cli: &Cli,
+        setup: &Setup,
         connection: Arc<Connection>,
         thread: Option<Thread>,
         model: Option<String>,
@@ -185,13 +191,15 @@ impl CodexSession {
         let thread_id = thread.as_ref().map(Thread::thread_id).unwrap_or_default();
         Self {
             app: app.clone(),
-            cli: cli.clone(),
+            cli: setup.cli.clone(),
             thread_id: thread_id.to_owned(),
+            folder: path_text(&setup.cwd),
             thread,
             model,
             phase: Phase::Idle,
             sent: 0,
             stop_wanted: false,
+            stopping: false,
             deaf: false,
             asks: HashMap::new(),
             said: String::new(),
@@ -227,14 +235,15 @@ impl CodexSession {
     fn done(&mut self, done: Done) {
         match done {
             Done::Started { n, reply } if n == self.sent => self.replied(reply),
-            Done::Denied(Err(e)) if !matches!(e, Error::AskGone | Error::Closed(_)) => {
-                self.warn(format!("Codex could not take a no: {e}"));
-            }
+            Done::Answered(Some(warning)) => self.warn(warning),
             Done::Interrupted(Err(e)) => {
                 self.deaf |= matches!(e, Error::TimedOut { .. });
                 self.warn(format!("Codex did not take a Stop: {e}"));
             }
-            Done::Started { .. } | Done::Denied(_) | Done::Interrupted(Ok(())) | Done::Asked => {}
+            Done::Started { .. }
+            | Done::Answered(None)
+            | Done::Interrupted(Ok(()))
+            | Done::Asked => {}
         }
     }
 
@@ -373,11 +382,7 @@ impl CodexSession {
     fn tell(&mut self, event: Event, child: Option<&str>) {
         let event = match event {
             Event::Child { child_id, event } => return self.tell(*event, Some(&child_id)),
-            Event::Ask(ask) => {
-                let id = AskId::next();
-                self.asks.insert(id, ask.id);
-                DriverEvent::Ask(asks::present(id, ask, child.map(str::to_owned)))
-            }
+            Event::Ask(ask) => return self.ask(ask, child),
             Event::AskGone(number) => {
                 let open = self.asks.iter().find(|(_, n)| **n == number);
                 let Some((&id, _)) = open else {
@@ -457,6 +462,22 @@ impl CodexSession {
         self.ready.push_back(event);
     }
 
+    fn ask(&mut self, ask: translate::Ask, child: Option<&str>) {
+        let id = AskId::next();
+        self.asks.insert(id, ask.id);
+        if !matches!(self.phase, Phase::Starting | Phase::Running { .. }) {
+            // Of a subagent that has not heard yet that its parent's turn is over, or of a turn
+            // nobody sent for: there is no reply that could show it.
+            return self.reply(id, Answer::Deny);
+        }
+        if self.stopping {
+            return; // refused at the turn's end
+        }
+        let agent = child.map(str::to_owned);
+        let ask = asks::present(id, ask, agent, &self.folder);
+        self.ready.push_back(DriverEvent::Ask(ask));
+    }
+
     fn tool_start(&mut self, tool: translate::ToolStart) {
         // The agent's own id, by which its asks name it, is that of its call.
         let agent = (tool.kind == ToolKind::Agent).then(|| TaskStartedLine {
@@ -482,6 +503,10 @@ impl CodexSession {
         }
         self.phase = Phase::Idle;
         self.images = Images::default();
+        // Codex takes back its own. These are of its subagents, which are over with it.
+        for ask in self.asks.keys().copied().collect::<Vec<_>>() {
+            self.reply(ask, Answer::Deny);
+        }
         let mut text = std::mem::take(&mut self.said);
         let end = match end {
             translate::TurnEnd::Completed => End::Completed,
@@ -507,14 +532,34 @@ impl CodexSession {
         }));
     }
 
-    /// The only answer there is so far.
-    fn deny(&mut self, ask: AskId) {
-        let Some(number) = self.asks.remove(&ask) else {
+    /// Tells Codex the answer to an ask. Nothing is sent for one that was answered or that Codex
+    /// took back.
+    ///
+    /// Codex waits until it hears something. So if it cannot take a yes, or may not get it, it is
+    /// told no: a yes is said once and never tried again.
+    fn reply(&mut self, ask: AskId, answer: Answer) {
+        let (Some(number), Some(thread)) = (self.asks.remove(&ask), &self.thread) else {
             return;
         };
-        let (connection, thread) = (self.connection.clone(), self.thread_id.clone());
+        let say = |answer| thread.answer(&self.connection, number, answer);
+        let no = (answer != Answer::Deny).then(|| say(Answer::Deny));
+        let said = say(answer);
         self.work.spawn(async move {
-            Done::Denied(connection.answer(&thread, number, &Answer::Deny).await)
+            // After any other error the ask is still open.
+            let open = |said: Result<(), Error>| {
+                (said.err()).filter(|e| !matches!(e, Error::AskGone | Error::Closed(_)))
+            };
+            let Some(mut e) = open(said.await) else {
+                return Done::Answered(None);
+            };
+            if let Some(no) = no {
+                let Some(again) = open(no.await) else {
+                    let why = "Codex could not take the answer; it was told no";
+                    return Done::Answered(Some(format!("{why}: {e}")));
+                };
+                e = again;
+            }
+            Done::Answered(Some(format!("Codex could not take a no: {e}")))
         });
     }
 }
@@ -538,7 +583,7 @@ impl Session for CodexSession {
         }
         self.ready.clear(); // about the turn before
         self.said.clear();
-        (self.stop_wanted, self.deaf) = (false, false);
+        (self.stop_wanted, self.stopping, self.deaf) = (false, false, false);
         match Images::write(&self.app.data_dir, &prompt.attachments) {
             Ok(images) => self.images = images,
             Err(e) => {
@@ -572,17 +617,32 @@ impl Session for CodexSession {
         Ok(())
     }
 
-    /// Always a no: every ask went out as one that can only be denied (`asks::present`), and
-    /// should the bridge ever say yes to one, Codex does not hear it.
+    /// A yes goes out only if the user could see all it allows ([`Thread::answer`]), and only for
+    /// what Codex asked: it cannot be told to do something else instead.
     fn answer(&mut self, verdict: Verdict) {
-        self.deny(verdict.ask());
+        if self.stopping {
+            return;
+        }
+        let ask = verdict.ask();
+        let answer = match verdict.into_say() {
+            Say::Allow { input: None } => Answer::Allow,
+            Say::Allow { input: Some(_) } => {
+                self.warn("Codex cannot take a changed request; it was told no".into());
+                Answer::Deny
+            }
+            Say::Deny { .. } => Answer::Deny,
+        };
+        self.reply(ask, answer);
     }
 
     fn refuse(&mut self, ask: AskId, _why: &str) {
-        self.deny(ask); // Codex has no field for a reason
+        if !self.stopping {
+            self.reply(ask, Answer::Deny); // Codex has no field for a reason
+        }
     }
 
     fn interrupt(&mut self) -> Stop {
+        self.stopping = true;
         self.stop();
         Stop::Asked(STOP_LIMIT)
     }
@@ -706,7 +766,7 @@ mod tests {
         let setup = setup(PermissionMode::Auto);
         let connection = codex.connection.clone();
         let model = Some("m".into());
-        let session = CodexSession::new(&app, &setup.cli, connection, Some(thread), model);
+        let session = CodexSession::new(&app, &setup, connection, Some(thread), model);
         Chat {
             _dir: dir,
             codex,
@@ -740,12 +800,28 @@ mod tests {
             assert_eq!(self.next().await, DriverEvent::Model("m".into()));
         }
 
+        async fn ask(&mut self) -> crate::drivers::event::Ask {
+            match self.next().await {
+                DriverEvent::Ask(ask) => ask,
+                other => panic!("{other:?}"),
+            }
+        }
+
+        fn allow(&mut self, ask: AskId) {
+            let say = Say::Allow { input: None };
+            self.session.answer(Verdict::for_test(ask, say));
+        }
+
         async fn ends(&mut self) -> TurnEnd {
             match self.next().await {
                 DriverEvent::TurnEnd(end) => end,
                 other => panic!("{other:?}"),
             }
         }
+    }
+
+    fn decision(id: i64, says: &str) -> Value {
+        json!({ "id": id, "result": { "decision": says } })
     }
 
     fn failed_because(end: &TurnEnd) -> &str {
@@ -821,25 +897,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_ask_can_only_be_denied_and_only_once() {
+    async fn an_ask_is_answered_once_and_only_while_it_is_open() {
         let mut chat = chat(Limits::default()).await;
         chat.runs("x").await;
         chat.codex.asks(5, "t").await;
-        let DriverEvent::Ask(ask) = chat.next().await else {
-            panic!("an ask");
-        };
+        let ask = chat.ask().await;
         assert_eq!(
             (ask.allow, &ask.input["command"]),
-            (Allow::No, &json!("ls"))
+            (Allow::Always, &json!("ls"))
         );
-        chat.session.refuse(ask.id, "no");
+        chat.allow(ask.id);
+        chat.allow(ask.id);
         chat.session.refuse(ask.id, "no");
         let end = turn("x", "completed");
-        let sent = chat.codex.sent().await;
-        assert_eq!(
-            sent,
-            json!({ "id": 5, "result": { "decision": "decline" } })
-        );
+        assert_eq!(chat.codex.sent().await, decision(5, "accept"));
         // Codex confirms it: the card is gone already.
         let resolved = json!({ "requestId": 5 });
         chat.codex
@@ -851,14 +922,81 @@ mod tests {
         chat.codex
             .tells("serverRequest/resolved", "t", resolved)
             .await;
-        chat.codex.tells("turn/completed", "t", end).await;
-        let DriverEvent::Ask(ask) = chat.next().await else {
-            panic!("another ask");
-        };
+        let ask = chat.ask().await;
         assert_eq!(chat.next().await, DriverEvent::AskGone(ask.id));
+        chat.allow(ask.id); // a late click
+        chat.codex.tells("turn/completed", "t", end).await;
         assert_eq!(chat.next().await, DriverEvent::ResumeAt("x".into()));
         assert_eq!(chat.ends().await.end, End::Completed);
         chat.codex.is_quiet().await;
+        // Nobody sent for what asks now, so there is nobody to show it to.
+        chat.codex.asks(7, "t").await;
+        chat.codex
+            .tells("warning", "t", json!({ "message": "m" }))
+            .await;
+        assert!(matches!(chat.next().await, DriverEvent::Warning(_)));
+        assert_eq!(chat.codex.sent().await, decision(7, "decline"));
+    }
+
+    /// Whatever the bridge says: the client could be another one, or have an old card.
+    #[tokio::test]
+    async fn an_edit_that_no_card_showed_in_full_is_told_no() {
+        let mut chat = chat(Limits::default()).await;
+        chat.runs("x").await;
+        let method = "item/fileChange/requestApproval";
+        let params = json!({ "threadId": "t", "itemId": "unknown", "grantRoot": "/q" });
+        let ask = json!({ "id": 5, "method": method, "params": params });
+        chat.codex.says(ask).await;
+        let ask = chat.ask().await;
+        assert_eq!((ask.kind, ask.allow), (ToolKind::Edit, Allow::No));
+        chat.allow(ask.id);
+        assert_eq!(chat.codex.sent().await, decision(5, "decline"));
+        let DriverEvent::Warning(said) = chat.next().await else {
+            panic!("a warning");
+        };
+        assert!(said.contains("it was told no"), "{said}");
+        chat.codex.is_quiet().await;
+    }
+
+    #[tokio::test]
+    async fn codex_is_not_told_to_do_something_else_than_it_asked() {
+        let mut chat = chat(Limits::default()).await;
+        chat.runs("x").await;
+        chat.codex.asks(5, "t").await;
+        let ask = chat.ask().await.id;
+        let input = Some(json!({ "command": "pwd" }));
+        chat.session
+            .answer(Verdict::for_test(ask, Say::Allow { input }));
+        assert_eq!(chat.codex.sent().await, decision(5, "decline"));
+        assert!(matches!(chat.next().await, DriverEvent::Warning(_)));
+    }
+
+    /// Codex could act on the answer before it hears of the Stop.
+    #[tokio::test]
+    async fn stop_with_an_open_ask_sends_no_answer() {
+        let mut chat = chat(Limits::default()).await;
+        chat.runs("x").await;
+        chat.codex.asks(5, "t").await;
+        let ask = chat.ask().await.id;
+        chat.session.interrupt();
+        chat.allow(ask);
+        chat.session.refuse(ask, "stopped");
+        chat.codex.asks(6, "t").await;
+        chat.codex.serves("turn/interrupt", done()).await;
+        chat.codex.is_quiet().await;
+        let end = turn("x", "interrupted");
+        chat.codex.tells("turn/completed", "t", end).await;
+        assert_eq!(chat.next().await, DriverEvent::AskGone(ask));
+        while !matches!(chat.next().await, DriverEvent::TurnEnd(_)) {}
+        let mut refused = chat.codex.refusals();
+        refused.sort_by_key(Value::as_i64);
+        assert_eq!(refused, [5, 6]);
+        // The next turn asks as ever.
+        chat.runs("y").await;
+        chat.codex.asks(7, "t").await;
+        let ask = chat.ask().await.id;
+        chat.allow(ask);
+        assert_eq!(chat.codex.sent().await, decision(7, "accept"));
     }
 
     #[tokio::test]

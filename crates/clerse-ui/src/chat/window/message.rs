@@ -325,6 +325,7 @@ impl ThreadWindow {
                 .into_any_element()
             }
             Item::Permission(p) => {
+                let command = if p.whole { "" } else { &p.command };
                 // A click on a decision is its key (`WinEvent::Decide`): the workbench sends it
                 // through the same grace period and "card on screen" rule as the keyboard.
                 let buttons = p
@@ -345,6 +346,7 @@ impl ThreadWindow {
                         };
                         div()
                             .debug_selector(move || format!("decide-{id}-{i}-{key}"))
+                            .max_w_full()
                             .child(ui::perm_key_button(
                                 ("decide", k),
                                 o.key.clone(),
@@ -362,7 +364,7 @@ impl ThreadWindow {
                     let on_send = self.on_event.clone();
                     ui::permission_card_reply(
                         &p.title,
-                        &p.command,
+                        command,
                         &ui::perm_timeout_label(p.seconds_left),
                         ui::perm_timeout_soon(p.seconds_left),
                         perm_preview(p),
@@ -374,7 +376,7 @@ impl ThreadWindow {
                 } else {
                     ui::permission_card_with_soon(
                         &p.title,
-                        &p.command,
+                        command,
                         &ui::perm_timeout_label(p.seconds_left),
                         ui::perm_timeout_soon(p.seconds_left),
                         buttons,

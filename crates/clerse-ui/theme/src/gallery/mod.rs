@@ -132,6 +132,21 @@ fn selected_body() -> Div {
             perm_options(),
             None,
         ))
+        // A command that is shown in full, however long it is.
+        .child(permission_card(
+            "Codex wants to run",
+            "",
+            "41 s left",
+            perm_options(),
+            Some(
+                perm_facts(
+                    Some("/usr/bin/zsh -lc 'cargo build --release && cp target/release/clerse ~/bin/'".into()),
+                    vec!["in the folder /srv/data".into()],
+                    vec![],
+                )
+                .into_any_element(),
+            ),
+        ))
         // An edit of several files that covers more than its files.
         .child(permission_card(
             "Codex wants to edit",
@@ -140,6 +155,7 @@ fn selected_body() -> Div {
             perm_options(),
             Some(
                 perm_facts(
+                    None,
                     vec!["also opens /srv/data for writing".into()],
                     vec![
                         perm_file("src/settings.rs", None, Some((2, 1)), None),
