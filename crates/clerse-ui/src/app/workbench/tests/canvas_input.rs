@@ -598,6 +598,36 @@ fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
     );
 }
 
+/// The splash waits for the project list, but not once there is no daemon to send one: it would
+/// cover the reason.
+#[gpui::test]
+fn the_splash_leaves_when_there_is_no_daemon(cx: &mut TestAppContext) {
+    use crate::chat::splash::SplashPhase;
+    let (wb, cx) = open_live(cx);
+    let phase = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        wb.update(cx, |t, cx| {
+            let now = cx.background_executor().now();
+            (t.splash.as_mut()).map(|s| s.phase(now, false))
+        })
+    };
+    wb.update(cx, |t, cx| {
+        t.live_mut().unwrap().model.loaded = false;
+        t.show_splash(cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(10));
+    assert_eq!(phase(cx), Some(SplashPhase::Waiting));
+    wb.update(cx, |t, cx| {
+        let why = crate::state::NoDaemon::Down("newer data".into());
+        t.live_mut().unwrap().model.on_unreachable(why);
+        cx.notify();
+    });
+    assert!(matches!(phase(cx), None | Some(SplashPhase::Leaving)));
+}
+
 /// C4: Space + left-drag pans the canvas even over a window, and releasing Space stops it.
 #[gpui::test]
 fn space_left_drag_pans_over_windows(cx: &mut TestAppContext) {

@@ -12,7 +12,7 @@ use crate::drivers::event::{
 };
 use clerse_protocol::{Allow, ToolKind};
 use serde_json::Value;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// What one line leads to.
 #[derive(Default)]
@@ -47,6 +47,9 @@ pub(crate) struct Translator {
     asks: HashMap<AskId, OpenAsk>,
     /// How many times we asked, and the open one's id.
     asked_context: u64,
+    /// The calls agents made. An agent can work on after the turn, and the CLI tells of the end of
+    /// its commands as of the reply's own.
+    agent_calls: HashSet<String>,
     context_request: Option<String>,
 }
 
@@ -73,6 +76,7 @@ impl Translator {
             tools_checked: self.tools_checked,
             ask_context: self.ask_context,
             asked_context: self.asked_context,
+            agent_calls: std::mem::take(&mut self.agent_calls),
             ..Default::default()
         };
     }
@@ -89,7 +93,7 @@ impl Translator {
     }
 
     pub(crate) fn push(&mut self, ev: CliEvent, out: &mut Out) {
-        if !self.in_turn && starts_a_turn(&ev) {
+        if !self.in_turn && starts_a_turn(&ev) && !self.is_of_an_agent(&ev) {
             out.events.push_back(DriverEvent::SelfTurn);
             return;
         }
@@ -230,8 +234,12 @@ impl Translator {
                 }
             }
             CliEvent::RateLimit(windows) => out.events.push_back(DriverEvent::Limits(windows)),
-            CliEvent::SubagentToolUse(l) => agent(AgentLine::ToolUse(l), out),
+            CliEvent::SubagentToolUse(l) => {
+                self.agent_calls.insert(l.tool_use_id.clone());
+                agent(AgentLine::ToolUse(l), out);
+            }
             CliEvent::SubagentToolResult(l) => agent(AgentLine::ToolResult(l), out),
+            CliEvent::SubagentSaid { call, said } => agent(AgentLine::Said { call, said }, out),
             CliEvent::TaskStarted(l) => agent(AgentLine::Started(l), out),
             CliEvent::TaskProgress(l) => agent(AgentLine::Progress(l), out),
             CliEvent::TaskUpdated {
@@ -295,6 +303,12 @@ impl Translator {
         }
     }
 
+    /// The end of a command (or an agent) that an agent started: the CLI stays asleep.
+    fn is_of_an_agent(&self, ev: &CliEvent) -> bool {
+        matches!(ev, CliEvent::TaskNotification(l)
+            if (l.tool_use_id.as_ref()).is_some_and(|id| self.agent_calls.contains(id)))
+    }
+
     fn model(&mut self, m: Option<String>, out: &mut Out) {
         if m.is_some() && self.model != m {
             self.model.clone_from(&m);
@@ -347,6 +361,7 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
         | CliEvent::RateLimit(_)
         | CliEvent::SubagentToolUse(_)
         | CliEvent::SubagentToolResult(_)
+        | CliEvent::SubagentSaid { .. }
         | CliEvent::TaskStarted(_)
         | CliEvent::TaskProgress(_)
         | CliEvent::TaskUpdated { .. }

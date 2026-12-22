@@ -140,8 +140,6 @@ pub enum WinEvent {
     AboutEdit(WinId),
     /// The field's "Let Claude write it": ask the daemon for a description.
     AboutHand(WinId),
-    /// A click on a chat's subagent strip: its bar, a tab, or "clear finished" (read only).
-    Agents(WinId, crate::chat::agents::AgentHit),
     /// A press on a chip in this window's head, or on the head of this agents or shells window.
     Side(WinId, SideHit),
     /// A chat's arrows control: full screen, or back from it (C12, artifact `#win-max`).
@@ -389,6 +387,9 @@ pub struct ThreadWindow {
     /// Incremented when a queued message hands off at turn end (M70: 380 ms slide).
     pub queue_slide: u64,
     /// Inline deny-reason input open inside a Bash permission card (M36).
+    /// Of an agents or shells window: its row of tabs, which it shares with the windows of its
+    /// other tabs.
+    pub(crate) tab_row: ui::TabRowPlace,
     pub perm_reply: Option<Entity<TextInput>>,
     /// Per-item reply metadata (hidden / edited / showing original) parallel to `items` (M25, M26).
     pub reply_meta: Vec<ReplyMeta>,
@@ -634,6 +635,7 @@ impl ThreadWindow {
             held,
             hold_serial: 0,
             unfolded: None,
+            tab_row: Default::default(),
             perm_reply: None,
             reply_meta: vec![],
             can_close_chat: false,
@@ -992,7 +994,6 @@ mod message;
 mod note;
 mod rows;
 mod side;
-mod strip;
 use rows::RowId;
 
 pub use about::{ABOUT_CONTEXT, about_field};

@@ -57,7 +57,7 @@ A workspace is a daemon project (a folder; the Hub calls it a canvas). A chat is
 
 **Side questions (btw).** From `+` or the left radial: a panel left of the chat. The question runs in a separate short `claude` forking the chat's last finished session, with no approvals (ADR 0007), at most 2 at once; nothing enters the chat. History per chat: pin as note, turn into branch (resumes the btw's session), delete with undo.
 
-**Plan and subagents.** The Plan card is built from `TaskCreate`/`TaskUpdate` (in the `--tools` allowlist; subagent tasks skipped; one plan per branch, ADR 0010) and pins to a progress View. A subagent strip on the chat's top edge opens one read-only tab per agent; there is no message box (`SendMessage` is not in `--tools`; a finished agent cannot be resumed, the driver always forks).
+**Plan and subagents.** The Plan card is built from `TaskCreate`/`TaskUpdate` (in the `--tools` allowlist; subagent tasks skipped; one plan per branch, ADR 0010) and pins to a progress View. A chip in the head of a chat or branch lists the agents its replies started; a row opens the agent as a tab of one agents window, a tile beside its chat or branch. It is read only: its text box is off (`SendMessage` is not in `--tools`; a finished agent cannot be resumed, the driver always forks).
 
 **Permissions.** A request is a card in its chat window: `y` allow once, `a` always allow this tool in this workspace, `n` deny, `d` defer (= deny), `r` deny with a reason (Bash), `1-9` answer a question. Timeout 60 s by default (Settings: 10-120), then deny and continue, or deny and stop (ADR 0012). "Always" is a stored rule, never for questions. Each window has a mode, Auto (default) or Bypass: a click on the pill switches, only the user sets it, a new branch keeps its chat's (ADR 0023). Waiting lists pending requests of every workspace.
 
@@ -103,4 +103,4 @@ Not allowed:
 - Background shells die with their parked process; the task list is per chat, not per branch.
 - A crash loses streaming text since the last save; soft-deleted branches and btws are never purged.
 - A multi-select question takes one answer; Usage and Cost are Claude only.
-- Unix socket: Linux and macOS only. After an update an old daemon runs until stopped.
+- Unix socket: Linux and macOS only. After an update the app stops an older daemon once it is idle, or when the user says so (ADR 0027).

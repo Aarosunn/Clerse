@@ -1,0 +1,346 @@
+//! An agent's own chat (ADR 0026) end to end: what it was told and does is stored and announced as
+//! ordinary nodes, beside the reply that started it. The lines are shaped as in the recordings of
+//! `--forward-subagent-text` (CLI 2.1.354); an agent of an agent is in no recording.
+
+use crate::harness::*;
+use clerse_protocol::{
+    Agent, AgentStatus, EndReason, ErrorCode, Event, Node, NodeStatus, Role, ToolKind,
+};
+use serde_json::{Value, json};
+
+fn assistant(parent: Option<&str>, block: Value) -> String {
+    json!({"type": "assistant", "parent_tool_use_id": parent,
+        "message": {"model": "claude-haiku-5-5", "content": [block]}})
+    .to_string()
+}
+
+fn user(parent: Option<&str>, block: Value) -> String {
+    json!({"type": "user", "parent_tool_use_id": parent, "message": {"content": [block]}})
+        .to_string()
+}
+
+fn call(id: &str, name: &str, input: Value) -> Value {
+    json!({"type": "tool_use", "id": id, "name": name, "input": input})
+}
+
+fn result(id: &str, text: &str) -> Value {
+    json!({"type": "tool_result", "tool_use_id": id, "content": text})
+}
+
+fn text(t: &str) -> Value {
+    json!({"type": "text", "text": t})
+}
+
+fn agent_input(description: &str, prompt: &str) -> Value {
+    json!({"description": description, "prompt": prompt, "model": "haiku"})
+}
+
+/// A reply that starts agent "a", as far as the agent's first words.
+fn started() -> Vec<String> {
+    let task = "Think about and answer: what is 12*13?";
+    vec![
+        init_line(),
+        assistant(None, call("a", "Agent", agent_input("Compute 12*13", task))),
+        json!({"type": "system", "subtype": "task_started", "task_id": "t-a", "tool_use_id": "a",
+            "description": "Compute 12*13", "task_type": "local_agent"})
+        .to_string(),
+        user(Some("a"), text(task)),
+        assistant(Some("a"), text("Let me see.")),
+    ]
+}
+
+/// The rest: a command, an agent of its own, its answer; then the reply's.
+fn finished() -> Vec<String> {
+    let inner = agent_input("Check it", "Is 12*13 156?");
+    [
+        assistant(Some("a"), call("a-bash", "Bash", json!({"command": "bc"}))),
+        user(Some("a"), result("a-bash", "156")),
+        assistant(Some("a"), call("b", "Agent", inner)),
+        assistant(Some("b"), text("Yes.")),
+        user(Some("a"), result("b", "Yes.")),
+        assistant(Some("a"), text("156")),
+        json!({"type": "system", "subtype": "task_updated", "task_id": "t-a",
+            "patch": {"status": "completed"}})
+        .to_string(),
+        user(None, result("a", "156")),
+        assistant_text_line("It is 156."),
+        json!({"type": "result", "is_error": false, "result": "It is 156.", "session_id": "s",
+            "total_cost_usd": 0.5,
+            "model_usage_since_last_result": {"claude-haiku-5-5": {"costUSD": 0.5}}})
+        .to_string(),
+    ]
+    .into()
+}
+
+async fn agents(c: &mut Client, node: i64) -> Vec<Agent> {
+    serde_json::from_value(c.call("agent.list", json!({"node_id": node})).await).unwrap()
+}
+
+async fn chat_of(c: &mut Client, agent: &Agent) -> [Node; 2] {
+    let nodes = c.call("agent.nodes", json!({"agent_id": agent.id})).await;
+    let nodes: Vec<Node> = serde_json::from_value(nodes).unwrap();
+    nodes.try_into().expect("a task and a reply")
+}
+
+#[tokio::test]
+async fn an_agents_run_is_a_chat_of_its_own_beside_the_reply() {
+    let env = Env::synthetic(&[started(), finished()].concat()).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let sent = json!({"node_id": root, "prompt": "go"});
+    let sent = c.call("turn.send", sent).await;
+    let reply = sent["assistant_node"]["id"].as_i64().unwrap();
+
+    // Live, as for any reply.
+    let (mut made, mut words) = (vec![], String::new());
+    loop {
+        match c.wait_event(|_| true).await {
+            Event::NodeCreated { node } if node.content.agent_id.is_some() => made.push(node.id),
+            Event::AssistantDelta { node_id, text } if made.get(1) == Some(&node_id) => {
+                words.push_str(&text);
+            }
+            Event::Result { .. } => break,
+            _ => {}
+        }
+    }
+    assert!(env.argv(0).contains("--forward-subagent-text"));
+    let wrote = "Let me see.\n\n156";
+    assert_eq!(words, wrote);
+
+    let list = agents(&mut c, reply).await;
+    let [a, b] = &list[..] else {
+        panic!("{list:?}")
+    };
+    let [task, run] = chat_of(&mut c, a).await;
+    assert_eq!([task.id, run.id], made[..2]);
+    assert_eq!((a.child_node_id, a.parent_node_id), (Some(task.id), reply));
+    assert_eq!((task.role, task.parent_id), (Role::User, None));
+    assert_eq!(task.content.text, "Think about and answer: what is 12*13?");
+    assert_eq!((run.role, run.status), (Role::Assistant, NodeStatus::Done));
+    assert_eq!(run.content.text, wrote);
+    assert_eq!(run.content.end, Some(EndReason::Completed));
+    assert_eq!(run.content.model.as_deref(), Some("claude-haiku-5-5"));
+    let tools: Vec<_> = (run.content.tools.iter())
+        .map(|t| (t.kind, t.result.as_deref()))
+        .collect();
+    let want = [
+        (ToolKind::Command, Some("156")),
+        (ToolKind::Agent, Some("Yes.")),
+    ];
+    assert_eq!(tools, want);
+
+    // The agent's agent: found from the outer chat and from the first one's own.
+    assert_eq!((b.parent_node_id, b.chat_id), (run.id, root));
+    assert_eq!(b.status, AgentStatus::Done);
+    assert_eq!(agents(&mut c, run.id).await, list);
+    let [task, run] = chat_of(&mut c, b).await;
+    assert_eq!(task.content.text, "Is 12*13 156?");
+    assert_eq!(run.content.text, "Yes.");
+
+    // The reply and the project know nothing of it, and its cost is counted once.
+    let nodes = c.nodes(pid).await;
+    assert_eq!(
+        nodes.iter().map(|n| n.id).collect::<Vec<_>>(),
+        [root, reply]
+    );
+    let c1 = &nodes[1].content;
+    assert_eq!((c1.text.as_str(), c1.tools.len()), ("It is 156.", 1));
+    assert_eq!((c1.cost_usd, run.content.cost_usd), (Some(0.5), None));
+    let days = json!({"days": 1, "tz_offset_min": 0});
+    let cost = c.call("usage.cost", days).await;
+    assert_eq!(cost["by_chat"][0]["usd"], 0.5);
+    assert_eq!(cost["turns_without_cost"], 0);
+
+    let missing = c.try_call("agent.nodes", json!({"agent_id": 999})).await;
+    assert_eq!(missing.unwrap_err().0, wire_code(ErrorCode::NotFound));
+}
+
+#[tokio::test]
+async fn a_retry_starts_agents_of_its_own_and_the_replaced_ones_keep_their_chats() {
+    let env = Env::synthetic(&[started(), finished()].concat()).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "go").await;
+    let first = agents(&mut c, reply).await.remove(0);
+    let before = chat_of(&mut c, &first).await;
+
+    let again = c.call("turn.resend", json!({"node_id": root})).await;
+    let again = again["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == again))
+        .await;
+    let list = agents(&mut c, again).await;
+    assert_eq!(list.len(), 4, "both attempts' and those they started");
+    assert_eq!(list[0].id, first.id);
+    assert_eq!(chat_of(&mut c, &first).await, before);
+    let second = chat_of(&mut c, &list[2]).await;
+    assert_ne!(second[0].id, before[0].id);
+    assert_eq!(second[1].content.text, before[1].content.text);
+}
+
+#[tokio::test]
+async fn a_cleared_chats_agents_keep_their_chats() {
+    let env = Env::synthetic(&[started(), finished()].concat()).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "go").await;
+    let list = agents(&mut c, reply).await;
+    let (a, b) = (
+        chat_of(&mut c, &list[0]).await,
+        chat_of(&mut c, &list[1]).await,
+    );
+    c.call("chat.clear", json!({"node_id": reply})).await;
+    assert_eq!(agents(&mut c, reply).await, list);
+    assert_eq!(chat_of(&mut c, &list[0]).await, a);
+    assert_eq!(chat_of(&mut c, &list[1]).await, b);
+}
+
+/// A daemon whose agent has said its first words and goes on for ever.
+async fn running() -> (Env, Client, i64) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.ndjson");
+    std::fs::write(&path, started().join("\n")).unwrap();
+    let env = Env::build(dir, path.to_str().unwrap(), "FAKE_CLAUDE_HOLD=1").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let sent = c.start(root, "go").await.unwrap();
+    let reply = sent["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::AssistantDelta { text, .. } if text == "Let me see."))
+        .await;
+    (env, c, reply)
+}
+
+#[tokio::test]
+async fn a_stopped_turn_stops_its_agents_and_keeps_what_they_said() {
+    let (_env, mut c, reply) = running().await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    let [_, run] = chat_of(&mut c, &agent).await;
+    assert_eq!(run.status, NodeStatus::Streaming);
+
+    c.call("turn.cancel", json!({"node_id": reply})).await;
+    // Told before the turn's own end.
+    let ended = c
+        .wait_event(|e| match e {
+            Event::NodeUpdated { node } => node.status == NodeStatus::Error,
+            _ => false,
+        })
+        .await;
+    let [_, run] = chat_of(&mut c, &agent).await;
+    assert_eq!(ended, Event::NodeUpdated { node: run.clone() });
+    assert_eq!(run.content.end, Some(EndReason::Cancelled));
+    assert_eq!(run.content.text, "Let me see.");
+    let agent = agents(&mut c, reply).await.remove(0);
+    assert_eq!(agent.status, AgentStatus::Stopped);
+}
+
+#[tokio::test]
+async fn a_daemon_restart_ends_a_running_agents_chat_and_keeps_it() {
+    let (mut env, c, reply) = running().await;
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    assert_eq!(agent.status, AgentStatus::Stopped);
+    let [_, run] = chat_of(&mut c, &agent).await;
+    assert_eq!(run.status, NodeStatus::Error);
+    assert_eq!(run.content.end, Some(EndReason::DaemonRestarted));
+    assert_eq!(run.content.text, "Let me see.");
+    assert!(run.content.error.is_some());
+}
+
+/// The recording `name` of `dev/fixtures/claude`, by lines.
+fn recorded(name: &str) -> Vec<String> {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../dev/fixtures/claude");
+    let text = std::fs::read_to_string(format!("{dir}/{name}.ndjson")).unwrap();
+    text.lines().map(str::to_owned).collect()
+}
+
+#[tokio::test]
+async fn a_recorded_agent_of_an_agent_has_its_own_chat() {
+    let env = Env::new("agent_nested").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "go").await;
+    let list = agents(&mut c, reply).await;
+    let [outer, inner] = &list[..] else {
+        panic!("{list:?}")
+    };
+    assert_eq!([outer.status, inner.status], [AgentStatus::Done; 2]);
+    let [_, run] = chat_of(&mut c, outer).await;
+    assert_eq!((inner.parent_node_id, inner.chat_id), (run.id, root));
+    // What it handed back is what it says, and no tool call.
+    let report = "156\n\nAnswered by the haiku subagent";
+    assert!(run.content.text.starts_with(report), "{run:?}");
+    let tools: Vec<_> = run.content.tools.iter().map(|t| t.kind).collect();
+    assert_eq!(tools, [ToolKind::Agent]);
+    assert_eq!(run.content.thinking.len(), 2);
+    let [task, run] = chat_of(&mut c, inner).await;
+    assert_eq!(task.content.text, "What is 12*13? Answer with the number.");
+    assert_eq!(
+        (run.content.text.as_str(), run.status),
+        ("156", NodeStatus::Done)
+    );
+    assert!(run.content.tools.is_empty());
+}
+
+/// A daemon that plays the turn of `agent_background`, and then `after` in the idle process.
+async fn in_background(after: &[String]) -> (Env, Client, i64) {
+    let lines = recorded("agent_background");
+    let over = lines.iter().position(|l| l.contains(r#""type":"result""#));
+    let dir = tempfile::tempdir().unwrap();
+    let (turn, idle) = (
+        dir.path().join("turn.ndjson"),
+        dir.path().join("idle.ndjson"),
+    );
+    std::fs::write(&turn, lines[..=over.unwrap()].join("\n")).unwrap();
+    std::fs::write(&idle, after.join("\n")).unwrap();
+    let extra = format!("FAKE_CLAUDE_IDLE_FIXTURE='{}'", idle.display());
+    let env = Env::build(dir, turn.to_str().unwrap(), &extra).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "go").await;
+    (env, c, reply)
+}
+
+#[tokio::test]
+async fn an_agent_in_the_background_goes_on_after_its_turn_and_ends_with_its_answer() {
+    let lines = recorded("agent_background");
+    let over = lines.iter().position(|l| l.contains(r#""type":"result""#));
+    let (_env, mut c, reply) = in_background(&lines[over.unwrap() + 1..]).await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    assert_eq!((agent.status, agent.ended_at), (AgentStatus::Running, None));
+    let [_, run] = chat_of(&mut c, &agent).await;
+    assert_eq!(run.status, NodeStatus::Streaming);
+
+    c.wait_event(|e| matches!(e, Event::AgentUpdated { agent } if agent.ended_at.is_some()))
+        .await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    assert_eq!(agent.status, AgentStatus::Done);
+    let [_, run] = chat_of(&mut c, &agent).await;
+    assert_eq!(
+        (run.content.text.as_str(), run.status),
+        ("DONE", NodeStatus::Done)
+    );
+    let [tool] = &run.content.tools[..] else {
+        panic!("{run:?}")
+    };
+    let slept = Some("(Bash completed with no output)");
+    assert_eq!(
+        (tool.name.as_str(), tool.result.as_deref()),
+        ("Bash", slept)
+    );
+}
+
+#[tokio::test]
+async fn an_agent_in_the_background_is_stopped_with_its_process() {
+    let (_env, mut c, reply) = in_background(&[]).await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    assert_eq!(agent.status, AgentStatus::Running);
+    let none = json!({"scope": "global", "key": "max_live_processes", "value": 0});
+    c.call("settings.set", none).await;
+    c.wait_event(|e| matches!(e, Event::AgentUpdated { agent } if agent.ended_at.is_some()))
+        .await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    assert_eq!(agent.status, AgentStatus::Stopped);
+    let [_, run] = chat_of(&mut c, &agent).await;
+    assert_eq!(run.content.end, Some(EndReason::Cancelled));
+}

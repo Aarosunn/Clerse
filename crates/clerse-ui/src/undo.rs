@@ -306,6 +306,9 @@ impl Placements {
             merge_window,
         );
         apply_changes(sections, &self.sections, back, |s| s.root, merge_section);
+        // A card that went to another section since, with no step of its own, is in one of them.
+        let changed: Vec<_> = self.sections.iter().map(|c| c.key).collect();
+        out.one_place(&changed);
         out
     }
 }
@@ -402,6 +405,17 @@ impl Undo {
         let made = done.and_then(|d| d.iter_mut().rev().find(|e| e.undo.contains(undo)));
         if let Some(e) = made {
             e.placements = Some(p);
+        }
+    }
+
+    /// The UI did `was` again as `now`: the undo of it takes that back.
+    pub fn redone(&mut self, was: &Local, now: Local) {
+        let mut done = self
+            .stacks
+            .values_mut()
+            .flat_map(|st| st.done.iter_mut().rev());
+        if let Some(e) = done.find(|e| e.local.as_ref() == Some(was)) {
+            e.local = Some(now);
         }
     }
 

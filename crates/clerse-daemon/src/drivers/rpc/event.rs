@@ -48,17 +48,15 @@ pub enum Event {
     },
     /// The conversation was compacted.
     Compacted,
-    /// The agent answers with this model from now on, although nobody asked for it.
+    /// The agent answers with this model from now on. Mostly nobody asked for it.
     Model(String),
     /// The agent runs in this mode from now on, in its own word. It can allow more than the mode
     /// that was asked for.
-    #[allow(dead_code)] // The ACP driver uses it.
     Mode(String),
     /// The agent may do something else from now on than was asked for; in words, what. The chat must
     /// not go on.
     OtherRights(Vec<String>),
     /// Always the whole list.
-    #[allow(dead_code)] // The ACP driver uses it.
     Commands(Vec<SlashCommand>),
     /// The agent works although nobody sent a message, e.g. because a background task ended. In place
     /// of a [`Event::TurnStart`], once until the next turn. What it does and says then is reported
@@ -197,7 +195,6 @@ pub enum AskKind {
         meta: Value,
     },
     /// Use a tool that is none of the above.
-    #[allow(dead_code)] // The ACP driver uses it.
     Tool {
         kind: ToolKind,
         name: String,
@@ -283,6 +280,8 @@ pub enum ChangeKind {
 #[serde(rename_all = "camelCase")]
 pub enum Status {
     Pending,
+    /// ACP writes it with an underscore.
+    #[serde(alias = "in_progress")]
     InProgress,
     Completed,
     Failed,

@@ -451,6 +451,5 @@ impl ThreadWindow {
         outer
             .child(scaled(frame.child(body).into_any_element()))
             .children(handles.into_iter().flatten())
-            .children(self.agents())
     }
 }

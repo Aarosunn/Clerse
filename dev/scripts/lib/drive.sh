@@ -1,8 +1,8 @@
 # Drive clerse inside a private headless sway (lib/sway.sh: tools/shot.sh, test/e2e.sh, lib/live.sh,
 # lib/perf-run.sh): capture the screen, type keys, move and press the pointer. Sourced (bash), not run.
 #   source "$root/dev/scripts/lib/drive.sh"; drive_init <scratch-dir>   (after sway_start has exported SWAYSOCK)
-# grim and wtype need that sway's Wayland socket, so they run inside it (`swaymsg exec`) and a
-# marker file in the scratch dir says when they have finished. The pointer is a coprocess of the
+# grim needs that sway's Wayland socket, so it runs inside it (`swaymsg exec`) and a marker file in
+# the scratch dir says when it has finished. The keyboard and the pointer are one coprocess of the
 # script (python3 3.10+, given sway's WAYLAND_DISPLAY) that answers each command; it needs jq too.
 # Every helper returns non-zero with a message on stderr when it fails, with or without `set -e`.
 # To point at things by name, not by pixel (at, click_on, drag_to, wait_for ...): names.sh.
@@ -30,34 +30,24 @@ capture() {
   mv "$drive_dir/shot.png" "$out"
 }
 
-# keys <wtype args>: type into the focused window; returns when wtype has finished. Each wtype
-# run brings a new virtual keyboard and keymap, and the first key or two after it are dropped
-# while the client switches keymaps (seen in the UI log: the Shift and the next key never
-# arrive), so two bare Shifts go first; a last pause keeps the keyboard until the client has the
-# final key (the key before wtype exits and its keyboard goes was now and then lost). Not while a
-# pointer button is held: the keyboard coming and going changes the seat, gpui gets a fresh pointer and forgets the held button.
-# The wait is capped at 10 s plus the args' `-s` pauses plus 0.1 s per character of the args
-# (wtype itself takes 30 ms a key), so a long sequence gets the time it needs; past the cap the
-# helper fails rather than shoot a half-typed state.
+# keys <wtype args>: type into the focused window (words, -k NAME, -M / -m MOD, -s MS, -d MS; quotes inside an argument
+# keep its spaces, as a shell would); returns once sway has handled the last key: the app may not have drawn it yet.
+# The wait is 10 s plus the `-s` pauses plus 0.1 s per character.
 keys() {
-  local words w prev='' pause_ms=0 all="$*" tries
+  local words w prev='' pause_ms=0 all="$*"
   read -ra words <<<"$all"
   for w in "${words[@]}"; do
     if [ "$prev" = -s ] && [[ $w =~ ^[0-9]+$ ]]; then pause_ms=$((pause_ms + 10#$w)); fi
     prev=$w
   done
-  tries=$((100 + pause_ms / 100 + ${#all}))
-  rm -f "$drive_dir/keys.done" || return
-  swaymsg -q exec "wtype -d 30 -k Shift_L -s 300 -k Shift_L -s 300 $all -s 300 && touch $drive_dir/keys.done" || return
-  drive_wait "$drive_dir/keys.done" "$tries" ||
-    { echo "drive: wtype did not finish in $((tries / 10)) s: $all" >&2; return 1; }
+  pointer_start && pointer_wait=$((10 + pause_ms / 1000 + ${#all} / 10)) pointer_send keys "$all"
 }
 
 # ---- pointer
 # A headless sway has no input devices, so its seat has no pointer and clients never bind one.
-# pointer_start runs virtual-pointer.py (beside this file) as a coprocess: it adds a virtual
-# pointer device to seat0 and turns each `move X Y` / `down B` / `up B` line into pointer events,
-# answering `ok` once sway has handled them (the events are then on their way to the client, which
+# pointer_start runs virtual-input.py (beside this file) as a coprocess: it adds a virtual pointer
+# and a virtual keyboard to seat0, for as long as the script runs, and turns each `move X Y` /
+# `down B` / `up B` / `keys ...` line into their events, answering `ok` once sway has handled them (the events are then on their way to the client, which
 # may not have drawn the result yet: wait or `sleep` before a shot). Not `swaymsg seat seat0 cursor
 # set|press|release`: `cursor set` warps without a motion event, so while a button is held the
 # window gets no motion and a drag never moves (seen in gpui's WAYLAND_DEBUG log).
@@ -67,9 +57,10 @@ keys() {
 pointer_x=0
 pointer_y=0
 pointer_live= # 1 while the coprocess answers; cleared for good once it does not
+pointer_wait=5 # seconds a command may take
 
-# pointer_start: start the device on this sway (once: a second call does nothing), then give the
-# client time to bind its wl_pointer. It does so when it reads seat0's new capabilities, which
+# pointer_start: start the devices on this sway (once: a second call does nothing), then give a
+# client that already runs time to bind them. It does so when it reads seat0's new capabilities, which
 # nothing outside the client can see, so this waits 0.5 s; a press sent before the bind is lost.
 pointer_start() {
   [ -z "$pointer_live" ] || return 0
@@ -81,7 +72,7 @@ pointer_start() {
   size=$(swaymsg -t get_tree | jq -r '.rect | "\(.width) \(.height)"') || return
   # shellcheck disable=SC2086 # $size is the two arguments WIDTH HEIGHT
   coproc POINTER {
-    WAYLAND_DISPLAY=$(<"$display") exec python3 "$drive_lib/virtual-pointer.py" $size 2>"$drive_dir/pointer.log"
+    WAYLAND_DISPLAY=$(<"$display") exec python3 "$drive_lib/virtual-input.py" $size 2>"$drive_dir/pointer.log"
   }
   # bash unsets POINTER as soon as the coprocess has exited, hence `:-` wherever it is read.
   from=${POINTER[0]:-}
@@ -102,7 +93,7 @@ pointer_send() {
   else
     sent=
   fi
-  if [ -z "$sent" ] || ! read -r -t 5 -u "$from" reply; then
+  if [ -z "$sent" ] || ! read -r -t "$pointer_wait" -u "$from" reply; then
     # Stop it for good: an answer arriving late must never be taken for the next command's.
     echo "drive: the virtual pointer did not answer ($*)" >&2
     cat "$drive_dir/pointer.log" >&2

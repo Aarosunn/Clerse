@@ -1592,6 +1592,9 @@ mod tests {
         let req = parse(json!({"id": 1, "method": "agent.list", "params": {"node_id": 10}}));
         assert_eq!(req.call, Call::AgentList { node_id: 10 });
         assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+        let req = parse(json!({"id": 2, "method": "agent.nodes", "params": {"agent_id": 3}}));
+        assert_eq!(req.call, Call::AgentNodes { agent_id: 3 });
+        assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
 
         let running = Agent {
             id: 3,
