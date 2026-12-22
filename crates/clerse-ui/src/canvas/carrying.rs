@@ -97,6 +97,8 @@ pub(crate) struct Carrying {
     left: Rect,
     /// The scale its windows were drawn at last: their scroll offsets are screen px.
     drawn: f32,
+    /// The opacity it was drawn at last frame.
+    opacity: f32,
     /// Esc comes here first while it is held.
     _keys: Option<gpui::Subscription>,
 }
@@ -110,6 +112,8 @@ pub struct InHand {
     pub views: Option<ViewsWin>,
     /// A miniature window.
     pub mini: Option<Entity<ThreadWindow>>,
+    /// As opaque as in the last frame.
+    pub steady: bool,
     /// It is a miniature: what it is of still stands at its place.
     pub small: bool,
 }
@@ -286,6 +290,7 @@ impl Workbench {
             last: None,
             left: home,
             drawn: 1.,
+            opacity: 1.,
             _keys: None,
         });
     }
@@ -655,6 +660,7 @@ impl Workbench {
         }
         let pose = on.pose(now);
         let was = std::mem::replace(&mut c.drawn, pose.scale);
+        let steady = std::mem::replace(&mut c.opacity, pose.opacity) == pose.opacity;
         if let Some(s) = &c.small {
             return Some(InHand {
                 pose,
@@ -668,6 +674,7 @@ impl Workbench {
                     Mini::Window(w) => Some(w.clone()),
                     Mini::Views(_) => None,
                 },
+                steady,
                 small: true,
             });
         }
@@ -710,6 +717,7 @@ impl Workbench {
             windows,
             views,
             mini: None,
+            steady,
             small: false,
         })
     }

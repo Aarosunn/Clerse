@@ -492,6 +492,19 @@ fn at(r: Rect) -> gpui::Div {
         .h(u(r.h))
 }
 
+/// A window's view. `kept`: when nobody notified it and it stands at the same bounds, last
+/// frame's layout and paint are used again. That paint holds the opacity it was drawn at and
+/// gpui does not compare it, so a view that fades must not be kept.
+fn window_view<V: gpui::Render>(e: &Entity<V>, kept: bool) -> AnyElement {
+    if kept {
+        AnyView::from(e.clone())
+            .cached(StyleRefinement::default().size_full())
+            .into_any_element()
+    } else {
+        div().size_full().child(e.clone()).into_any_element()
+    }
+}
+
 /// A window's view at `r` (world px) drawn as `look` has it: faded, and cut off below `look.clip`
 /// (its tab above it and its shadow at the sides still show). A lifted chat scales its outer box
 /// `r` (`Motion::show`) without overriding `rem_size`, so lifting never invalidates `ThreadWindow`
@@ -550,10 +563,7 @@ fn in_hand(
         };
         crate::views::window::element(&v, whole, true, views)
     });
-    let view = |e: &Entity<ThreadWindow>, r: Rect| {
-        let view = AnyView::from(e.clone()).cached(StyleRefinement::default().size_full());
-        at(sized(r)).child(view)
-    };
+    let view = |e: &Entity<ThreadWindow>, r: Rect| at(sized(r)).child(window_view(e, h.steady));
     let wins: Vec<_> = (h.windows.iter())
         .filter_map(|(id, r)| Some(view(windows.get(id)?, *r)))
         .chain(h.mini.iter().map(|e| view(e, whole)))
@@ -683,12 +693,8 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         // its lines use the offsets measured when it last rendered (`LastOffsets`).
         .filter_map(|(id, r)| {
             windows.get(id).map(|e| {
-                let view = AnyView::from(e.clone()).cached(StyleRefinement::default().size_full());
-                drawn_window(
-                    *r,
-                    look.get(id).copied().unwrap_or_default(),
-                    view.into_any_element(),
-                )
+                let look = look.get(id).copied().unwrap_or_default();
+                drawn_window(*r, look, window_view(e, look.opacity >= 1.))
             })
         });
 
@@ -999,5 +1005,50 @@ mod tests {
             ((cx - cam.pan.x) / cam.zoom - (cx - snapped.pan.x) / snapped.zoom).abs() < 1e-3
                 && ((cy - cam.pan.y) / cam.zoom - (cy - snapped.pan.y) / snapped.zoom).abs() < 1e-3
         );
+    }
+
+    /// A view that fades at one place, painted by [`window_view`], and how often it was built.
+    struct Faded {
+        inner: Entity<Counted>,
+        opacity: f32,
+    }
+    struct Counted(std::rc::Rc<std::cell::Cell<usize>>);
+    impl gpui::Render for Counted {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            self.0.set(self.0.get() + 1);
+            div().size_full()
+        }
+    }
+    impl gpui::Render for Faded {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let look = crate::canvas::motion::Look {
+                opacity: self.opacity,
+                ..Default::default()
+            };
+            let view = window_view(&self.inner, look.opacity >= 1.);
+            drawn_window(rect(0., 0., 10., 10.), look, view)
+        }
+    }
+
+    /// A card fading in where it stands is painted anew each step and once more at full opacity
+    /// (it stayed nearly invisible); at rest it is not.
+    #[gpui::test]
+    fn a_fading_window_is_not_replayed(cx: &mut gpui::TestAppContext) {
+        let built = std::rc::Rc::new(std::cell::Cell::new(0));
+        let n = built.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| Faded {
+            inner: cx.new(|_| Counted(n)),
+            opacity: 0.1,
+        });
+        let mut step = |opacity: f32| {
+            let before = built.get();
+            view.update(cx, |v, cx| {
+                v.opacity = opacity;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            built.get() - before
+        };
+        assert_eq!([step(0.5), step(1.), step(1.)], [1, 1, 0]);
     }
 }
