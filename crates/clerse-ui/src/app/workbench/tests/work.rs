@@ -45,8 +45,10 @@ fn count(
         }
     }
     let after = cx.update(|w, _| Counts::read(w));
-    let by_the_clock =
-        |name: &str| !clerse_theme::motion::disabled() && ["primitives", "allocs"].contains(&name);
+    let by_the_clock = |name: &str| {
+        let painted = ["primitives", "batches", "path_batches", "allocs"];
+        !clerse_theme::motion::disabled() && painted.contains(&name)
+    };
     let counts: Map<String, Value> = (before.named().iter().zip(after.named()))
         .filter(|((name, _), _)| !by_the_clock(name))
         .map(|((name, before), (_, after))| (name.to_string(), json!(after - before)))

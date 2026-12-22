@@ -2,6 +2,7 @@
 //! cards, minimised tool lines, shared-edit marks and titles.
 
 use super::*;
+use crate::state::sentence;
 use clerse_protocol::Shell;
 
 /// The daemon's plan (`PlanTask`s, built from Claude's Task tools) as card rows.
@@ -45,6 +46,10 @@ pub(super) fn failure_text(n: &Node) -> String {
         // cli_error, unknown, completed, cancelled and rows with no reason: the text alone.
         _ => return detail.to_string(),
     };
+    // "daemon restarted mid-turn" says it all.
+    if detail.to_lowercase().starts_with(&label.to_lowercase()) {
+        return sentence(detail);
+    }
     format!("{label} \u{b7} {detail}")
 }
 
@@ -612,6 +617,22 @@ pub(super) const SLUG_MAX: usize = 24;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_reply_says_its_reason_once() {
+        let text = |end: &str, error: &str| {
+            let n = serde_json::json!({
+                "id": 2, "project_id": 1, "parent_id": 1, "role": "assistant", "status": "error",
+                "content": {"text": "", "end": end, "error": error}, "account_id": 1,
+                "claude_session_id": null, "x": 0.0, "y": 0.0, "created_at": 0
+            });
+            failure_text(&serde_json::from_value(n).unwrap())
+        };
+        let restarted = text("daemon_restarted", "daemon restarted mid-turn");
+        assert_eq!(restarted, "Daemon restarted mid-turn");
+        let overloaded = text("overloaded", "try again later");
+        assert_eq!(overloaded, "Overloaded \u{b7} try again later");
+    }
 
     #[test]
     fn minimised_lines_join_the_sentence_before_them_or_a_line_of_their_own() {
