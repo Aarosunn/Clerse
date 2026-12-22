@@ -1,5 +1,5 @@
 //! Views window fixtures: a chat drawn by `derive` as the app draws it, with its
-//! Views window holding three cards, folded, or with one card loose on the canvas.
+//! Views window holding three cards, two windows, or with one card loose on the canvas.
 
 use clerse_protocol::{
     Call, Event, Node, NodeContent, NodeStatus, Project, Role, View, ViewItem, ViewKind, ViewPlace,
@@ -13,8 +13,8 @@ use crate::canvas::scene::Scene;
 pub enum Look {
     /// Three cards tiled inside it.
     Three,
-    /// Folded to its tab.
-    Folded,
+    /// Two cards in one window, the third in a second one.
+    Two,
     /// Two cards inside, the third loose beside the section.
     Loose,
 }
@@ -66,7 +66,15 @@ pub fn views_window(look: Look) -> Scene {
     );
     let size = (440., 520.);
     let mut section = crate::canvas::section::Home::new(size, true).layout(1, (60., 100.));
-    section.views_folded = look == Look::Folded;
+    if look == Look::Two {
+        section.windows = [(1, vec![1, 2]), (2, vec![3])]
+            .map(|(id, cards)| clerse_protocol::ViewsWindow {
+                id,
+                cards,
+                ..Default::default()
+            })
+            .to_vec();
+    }
     let saved = clerse_protocol::CanvasLayout {
         sections: vec![section],
         ..Default::default()

@@ -1,0 +1,163 @@
+use clerse_protocol::SectionTile;
+
+use super::*;
+use crate::canvas::section::tests::{B2, B3, CHAT, W1, column, drawn, leaf, open, row, with};
+use crate::canvas::section::{TAB, solve};
+
+fn rect(d: &Drawn, t: SectionTile) -> Rect {
+    solve(&d.layout, &d.open).tile(t).unwrap()
+}
+/// The point this far (0..1) across tile `t`.
+fn on(d: &Drawn, t: SectionTile, (x, y): (f32, f32)) -> (f32, f32) {
+    let r = rect(d, t);
+    (r.x + x * r.w, r.y + y * r.h)
+}
+/// Tile `held` put down there: the tree right of the chat, and the left column.
+fn dropped(d: &Drawn, held: SectionTile, at: (f32, f32)) -> Option<SectionLayout> {
+    drop_at(d, Held::Tile(held), at).map(|(s, _)| s)
+}
+fn shape<T: Copy>(n: &TileTree<T>) -> TileTree<T> {
+    match n {
+        TileTree::Leaf(t) => leaf(*t),
+        TileTree::Split(s) => split(s.dir, 0.5, shape(&s.a), shape(&s.b)),
+    }
+}
+
+/// `dropSide`: the box under the pointer, then its nearest edge; a point on none counts for the
+/// nearest only for something new.
+#[test]
+fn the_nearest_edge_of_the_tile_under_the_pointer_takes_the_drop() {
+    let r = |x: f32| Rect {
+        x,
+        y: 0.,
+        w: 100.,
+        h: 200.,
+    };
+    let side = |at, near| drop_side([(1, r(0.)), (2, r(200.))], at, near);
+    assert_eq!(side((10., 100.), false), Some((1, TileSide::Left)));
+    assert_eq!(side((290., 100.), false), Some((2, TileSide::Right)));
+    assert_eq!(side((250., 5.), false), Some((2, TileSide::Top)));
+    assert_eq!(side((250., 195.), false), Some((2, TileSide::Bottom)));
+    assert_eq!(side((330., 100.), false), None);
+    assert_eq!(side((330., 100.), true), Some((2, TileSide::Right)));
+}
+
+/// Nothing goes above the chat or left of it: its lower edge is the place under it, every other
+/// one the first place right of its column.
+#[test]
+fn the_chat_has_two_places() {
+    let d = with(&open(&[2, 3], &[]));
+    for at in [(0.02, 0.5), (0.5, 0.01), (0.98, 0.5)] {
+        let s = dropped(&d, B3, on(&d, CHAT, at)).unwrap();
+        assert_eq!(s.col, leaf(CHAT));
+        assert_eq!(s.tree.as_ref().map(shape), Some(row(leaf(B3), leaf(B2))));
+    }
+    let s = dropped(&d, B3, on(&d, CHAT, (0.5, 0.98))).unwrap();
+    assert_eq!(shape(&s.col), column(leaf(CHAT), leaf(B3)));
+    assert_eq!(s.tree, Some(leaf(B2)));
+    assert_eq!(
+        preview(&d, Held::Tile(CHAT), Target::Beside(B2, TileSide::Left)),
+        None
+    );
+}
+
+/// On its own place, and where it stands already, a tile does not move; outside the tiles neither.
+#[test]
+fn a_drop_that_changes_nothing_is_none() {
+    let d = with(&open(&[2, 3], &[]));
+    assert_eq!(dropped(&d, B3, on(&d, B3, (0.5, 0.5))), None);
+    assert_eq!(dropped(&d, B3, on(&d, B2, (0.98, 0.5))), None);
+    let f = d.frame();
+    assert_eq!(dropped(&d, B3, (f.x + f.w + 50., f.y + 50.)), None);
+}
+
+/// The box shown is the place and size the tile has after the drop, and the section fits again.
+#[test]
+fn a_moved_tile_keeps_its_width_and_the_section_its_own() {
+    let d = with(&open(&[2, 3], &[]));
+    let (s, mark) = drop_at(&d, Held::Tile(B3), on(&d, B2, (0.5, 0.98))).unwrap();
+    assert_eq!(s.w, d.layout.w);
+    assert_eq!(shape(s.tree.as_ref().unwrap()), column(leaf(B2), leaf(B3)));
+    let after = drawn(&s, &d.open);
+    assert_eq!(mark, Some(rect(&after, B3)));
+    assert_eq!(after.layout.widths, d.layout.widths);
+}
+
+/// A branch pulled out of the chat is new: near the section's edge counts too.
+#[test]
+fn a_new_branch_has_a_place_beside_a_lone_chat() {
+    let d = with(&open(&[], &[]));
+    let f = d.frame();
+    let (s, mark) = drop_at(&d, Held::Tile(B2), (f.x + f.w + 60., f.y + 400.)).unwrap();
+    assert_eq!(s.tree, Some(leaf(B2)));
+    assert_eq!(mark.map(|r| r.w), Some(860.));
+    assert_eq!(drop_at(&d, Held::Tile(B2), (f.x + f.w + 600., f.y)), None);
+}
+
+/// Two Views windows, the second with card 8.
+fn two_windows() -> Drawn {
+    let one = with(&open(&[], &[7]));
+    let mut s = one.layout.clone();
+    let id = windows::make(&mut s);
+    s.windows[1].cards.push(8);
+    let d = drawn(&s, &open(&[], &[7, 8]));
+    assert_eq!((id, solve(&d.layout, &d.open).tiles.len()), (2, 2));
+    d
+}
+
+/// The head row or the middle of another Views window makes the held one a tab there; pulled out
+/// again by its tab, it stands beside its own stack.
+#[test]
+fn a_window_stacks_on_another_and_leaves_by_its_tab() {
+    let d = two_windows();
+    let w2 = SectionTile::Views(2);
+    let r = rect(&d, W1);
+    for at in [on(&d, W1, (0.5, 0.5)), (r.x + 4., r.y + TAB as f32 / 2.)] {
+        assert_eq!(target(&d, Held::Tile(w2), at), Some(Target::Stack(1)));
+    }
+    let (s, mark) = preview(&d, Held::Tile(w2), Target::Stack(1)).unwrap();
+    let d = drawn(&s, &d.open);
+    assert_eq!(windows::tabs(&d.layout, &d.open, 1), [1, 2]);
+    assert_eq!(
+        d.layout.tree,
+        Some(leaf(w2)),
+        "the stack is one tile: the window it shows"
+    );
+    assert_eq!(mark, Some(rect(&d, w2)));
+    let at = on(&d, w2, (0.98, 0.5));
+    let (s, mark) = drop_at(&d, Held::Tab(2), at).unwrap();
+    assert!(s.stacks.is_empty());
+    assert_eq!(s.tree.as_ref().map(shape), Some(row(leaf(W1), leaf(w2))));
+    assert_eq!(mark, solve(&s, &d.open).tile(w2));
+}
+
+/// A card lands beside another in its own window or in another one; the window it left stays only
+/// while it has cards. On its own place, and off the windows, it goes nowhere.
+#[test]
+fn a_card_moves_within_and_between_windows() {
+    let d = with(&open(&[], &[7, 8]));
+    let card = |d: &Drawn, v| solve(&d.layout, &d.open).card(v).unwrap();
+    let (r7, r8) = (card(&d, 7), card(&d, 8));
+    let into = |d: &Drawn, v, at| drop_at(d, Held::Card(v), at);
+    assert_eq!(into(&d, 8, (r8.x + r8.w / 2., r8.y + r8.h / 2.)), None);
+    let (s, mark) = into(&d, 8, (r7.x + 3., r7.y + r7.h / 2.)).unwrap();
+    assert_eq!(s.windows[0].tree, Some(row(leaf(8), leaf(7))));
+    assert_eq!(mark, solve(&s, &d.open).card(8));
+
+    let d = two_windows();
+    let r7 = card(&d, 7);
+    let (s, mark) = into(&d, 8, (r7.x + r7.w / 2., r7.y + r7.h - 3.)).unwrap();
+    assert_eq!(s.windows[0].tree, Some(column(leaf(7), leaf(8))));
+    assert_eq!(s.tree, Some(leaf(W1)));
+    assert_eq!(mark, solve(&s, &d.open).card(8));
+}
+
+/// A loose card over a section without a Views window gets one.
+#[test]
+fn a_loose_card_makes_a_window_where_there_is_none() {
+    let d = with(&open(&[2], &[]));
+    let (s, mark) = drop_at(&d, Held::Card(7), on(&d, B2, (0.5, 0.5))).unwrap();
+    assert_eq!(s.windows[0].cards, [7]);
+    let after = drawn(&s, &open(&[2], &[7]));
+    assert_eq!(mark, solve(&after.layout, &after.open).card(7));
+}

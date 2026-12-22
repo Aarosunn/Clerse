@@ -562,26 +562,16 @@ pub(super) fn parts_page() -> impl IntoElement {
         )))
         .child(at((40., 640., 300., 16.)).child(caption("section: tab, tile, handles")))
         .child(section_demo((40., 704., 300., 170.)))
-        .child(at((1430., 730., 160., 16.)).child(caption("Views window, folded")))
+        .child(at((1430., 730., 160., 16.)).child(caption("Views window")))
         .child(at((1430., 756., 160., 130.)).child(views_window(
             "Views \u{b7} 2",
             (160., 130.),
-            false,
             (false, false, true),
             None,
             None,
             std::rc::Rc::new(|_, _, _| {}),
         )))
         .child(at((1446., 800., 60., 70.)).child(landing_box()))
-        .child(at((1430., 900., 160., 48.)).child(views_window(
-            "Views \u{b7} 2",
-            (160., 48.),
-            true,
-            (false, false, true),
-            None,
-            None,
-            std::rc::Rc::new(|_, _, _| {}),
-        )))
         .child(at((1100., 950., 200., 16.)).child(caption("minimap folded: Map")))
         .child(at((1300., 947., 76., 22.)).child(minimap_header(true).w_full()))
         .child(at((1100., 730., 440., 16.)).child(caption("image view (.tv-img checkerboard + .tv-bar)")))

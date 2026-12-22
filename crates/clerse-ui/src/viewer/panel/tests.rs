@@ -32,7 +32,7 @@ fn one_card_fills_the_window_and_two_wide_cards_sit_side_by_side() {
     assert_eq!(
         l.gutters,
         [Gutter {
-            across: true,
+            dir: SplitDir::Row,
             rect: rect(306., 20., GAP, 400.)
         }]
     );
@@ -59,7 +59,7 @@ fn the_side_by_side_threshold_is_one_point_one_five() {
     let first_two = |w: f32, h: f32| {
         let mut t = CardTree::default();
         t.rects(&[1], rect(0., 0., w, h));
-        t.rects(&[1, 2], rect(0., 0., w, h)).gutters[0].across
+        t.rects(&[1, 2], rect(0., 0., w, h)).gutters[0].dir == SplitDir::Row
     };
     assert!(first_two(460., 400.), "w == h * 1.15");
     assert!(!first_two(459., 400.), "just under");
@@ -119,63 +119,18 @@ fn no_open_cards_is_an_empty_layout() {
     );
 }
 
+/// The cards at a gutter give and take, the next one only when the first is at its minimum.
 #[test]
-fn a_card_moved_beside_another_takes_that_side_and_keeps_the_rest() {
+fn a_card_gutter_moves_the_cards_that_touch_it() {
     let mut t = CardTree::default();
     t.rects(&[1, 2, 3], WIN);
-    // 1 | 2 side by side, 3 under 1. Card 2 dropped under card 3: 1 above 3 above 2.
-    let m = t.moved(2, 3, TileSide::Bottom).expect("a new order");
-    let l = m.lay(WIN);
-    assert!(at(&l, 1).y < at(&l, 3).y && at(&l, 3).y < at(&l, 2).y);
-    assert_eq!(at(&l, 2).x, at(&l, 3).x);
-    // Card 2 left of card 1: same column, so the row splits again.
-    let m = t.moved(2, 1, TileSide::Left).unwrap();
-    let l = m.lay(WIN);
-    assert!(at(&l, 2).x < at(&l, 1).x);
-    assert_eq!(at(&l, 2).y, at(&l, 1).y);
-}
-
-#[test]
-fn a_move_onto_itself_an_unknown_card_or_its_own_place_changes_nothing() {
-    let mut t = CardTree::default();
-    t.rects(&[1, 2], WIN);
-    assert_eq!(t.moved(1, 1, TileSide::Left), None);
-    assert_eq!(t.moved(1, 9, TileSide::Left), None);
-    assert_eq!(
-        t.moved(1, 2, TileSide::Left),
-        None,
-        "1 already stands left of 2"
-    );
-    assert_eq!(CardTree::default().moved(1, 2, TileSide::Left), None);
-}
-
-#[test]
-fn the_drop_side_is_the_nearest_cards_closest_edge() {
-    let a = rect(0., 0., 100., 100.);
-    let b = rect(120., 0., 100., 100.);
-    let others = [(1, a), (2, b)];
-    assert_eq!(
-        drop_side(&others, None, (10., 50.)),
-        Some((1, TileSide::Left))
-    );
-    assert_eq!(
-        drop_side(&others, None, (50., 95.)),
-        Some((1, TileSide::Bottom))
-    );
-    assert_eq!(
-        drop_side(&others, None, (215., 50.)),
-        Some((2, TileSide::Right))
-    );
-    assert_eq!(
-        drop_side(&others, None, (170., 5.)),
-        Some((2, TileSide::Top))
-    );
-    // Outside every card: the nearest one.
-    assert_eq!(
-        drop_side(&others, None, (300., 50.)),
-        Some((2, TileSide::Right))
-    );
-    // Over the held card's own place: it goes back there.
-    let own = rect(0., 120., 220., 100.);
-    assert_eq!(drop_side(&others, Some(own), (50., 150.)), None);
+    let start = t.clone();
+    // Between card 1 and card 3 under it: stacked, 196 each.
+    t.move_gutter(0, (0., 40.), WIN);
+    let l = t.lay(WIN);
+    assert_eq!((at(&l, 1).h, at(&l, 3).h), (236., 156.));
+    assert_eq!(at(&l, 2), rect(314., 20., 296., 400.));
+    let mut t = start;
+    t.move_gutter(0, (0., 900.), WIN);
+    assert_eq!(at(&t.lay(WIN), 3).h, MIN_H);
 }

@@ -430,16 +430,11 @@ impl Workbench {
         {
             return cx.notify();
         }
-        // The empty workspace's "New chat" is no thread to park: it folds where it stands.
+        // The empty workspace's "New chat" is no thread to park.
         if let Toggle::Park(win) = &what
             && (*win).or(selected) == Some(crate::derive::EMPTY_WIN)
-            && let Some(s) = self.live_ref().and_then(|l| {
-                (l.sections.iter())
-                    .find(|s| s.layout.root == crate::derive::NO_CHAT)
-                    .cloned()
-            })
         {
-            return self.fold_section(s, cx);
+            return;
         }
         // In a section a branch folds onto its message's version switcher (M52).
         if let Toggle::Park(win) = &what
@@ -513,7 +508,9 @@ impl Workbench {
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
             WinEvent::Grab(id, at, n) => self.grab_card(id, at, n),
             WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at),
-            WinEvent::TabHold(id, at) => self.start_tab_hold(id, at),
+            WinEvent::TabHold(id, at) => {
+                self.start_hold(id, clerse_theme::components::HitZone::Head, at)
+            }
             WinEvent::ResetSize(id) => self.reset_size(id, cx),
             WinEvent::Minimise(id) => self.minimise(id, cx),
             WinEvent::Rename(id) => {

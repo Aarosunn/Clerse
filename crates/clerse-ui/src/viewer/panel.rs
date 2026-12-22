@@ -1,6 +1,6 @@
-//! The cards inside a chat's Views window (UX page `cardRects`, `dropSide`, `tMove`): a split
-//! tree of the open Views, stored with the chat's section (`SectionLayout::views_tree` and
-//! `views_away`), so a reload, a fold and a minimise all keep it. Pure: no gpui, no daemon. The
+//! The cards inside a Views window (UX page `cardRects`, `addCard`): a split
+//! tree of the open Views, stored with the window (`ViewsWindow::tree` and `away`), so a reload and
+//! a minimise both keep it. Pure: no gpui, no daemon. The
 //! tree functions are the section's own (`canvas::split_tree`), with the cards' minimums
 //! ([`CARDS`]).
 //!
@@ -9,7 +9,7 @@
 //! pulled out) notes what it sat beside, on which side and with what share, and takes that place
 //! again when it comes back, as long as its neighbours are still together.
 
-use clerse_protocol::{AwayTile, SectionLayout, SplitDir, TileSide, TileSplit, TileTree, ViewId};
+use clerse_protocol::{AwayTile, SplitDir, TileSide, TileTree, ViewId, ViewsWindow};
 
 use crate::canvas::scene::Rect;
 use crate::canvas::split_tree::{self, Area, Mins};
@@ -33,8 +33,8 @@ const SIDE_BY_SIDE: f64 = 1.15;
 /// The gap between two cards, where a drag changes the split.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Gutter {
-    /// The cards on either side are side by side (a vertical gutter), not stacked.
-    pub across: bool,
+    /// How the cards on either side of it stand.
+    pub dir: SplitDir,
     pub rect: Rect,
 }
 
@@ -60,18 +60,18 @@ pub struct CardTree {
 }
 
 impl CardTree {
-    /// The cards stored with section `s`.
-    pub fn of(s: &SectionLayout) -> CardTree {
+    /// The cards stored with window `w`.
+    pub fn of(w: &ViewsWindow) -> CardTree {
         CardTree {
-            tree: s.views_tree.clone(),
-            away: s.views_away.clone(),
+            tree: w.tree.clone(),
+            away: w.away.clone(),
         }
     }
 
-    /// Put the cards in section `s`.
-    pub fn store(self, s: &mut SectionLayout) {
-        s.views_tree = self.tree;
-        s.views_away = self.away;
+    /// Put the cards in window `w`.
+    pub fn store(self, w: &mut ViewsWindow) {
+        w.tree = self.tree;
+        w.away = self.away;
     }
 
     /// Fit the tree to the `open` cards (oldest first) and lay it out in `window` (the cards'
@@ -97,7 +97,7 @@ impl CardTree {
                 .collect(),
             gutters: (laid.splits.iter())
                 .map(|s| Gutter {
-                    across: s.dir == SplitDir::Row,
+                    dir: s.dir,
                     rect: s.area.into(),
                 })
                 .collect(),
@@ -111,11 +111,10 @@ impl CardTree {
             .collect()
     }
 
-    fn settle(&mut self, open: &[ViewId], window: Rect) {
-        let sizes = self.lay(window);
+    /// [`CardTree::rects`] without the rects.
+    pub fn settle(&mut self, open: &[ViewId], window: Rect) {
         for id in self.ids().into_iter().filter(|id| !open.contains(id)) {
-            let w = sizes.rect(id).map_or(0., |r| f64::from(r.w));
-            self.forget(id, w);
+            self.forget(id);
         }
         for &id in open {
             if self.ids().contains(&id) {
@@ -128,11 +127,11 @@ impl CardTree {
     }
 
     /// Card `id` leaves for a while: its place is noted, its neighbour takes the room.
-    fn forget(&mut self, id: ViewId, w: f64) {
+    fn forget(&mut self, id: ViewId) {
         let Some(t) = self.tree.take() else {
             return;
         };
-        let (rest, away) = split_tree::remove(t, id, w);
+        let (rest, away) = split_tree::remove(t, id);
         self.tree = rest;
         self.away.retain(|a| a.tile != id);
         self.away.extend(away);
@@ -152,68 +151,37 @@ impl CardTree {
 
     /// A new card splits the largest one along its longer side; the first fills the window.
     fn join(&mut self, id: ViewId, window: Rect) {
-        let Some(t) = &mut self.tree else {
+        let Some(t) = self.tree.take() else {
             self.tree = Some(TileTree::Leaf(id));
             return;
         };
-        let laid = split_tree::lay(t, area(window), &CARDS);
+        let laid = split_tree::lay(&t, area(window), &CARDS);
         let mut best: Option<(ViewId, Area)> = None;
         for &(k, a) in &laid.tiles {
             if best.is_none_or(|(_, b)| a.w * a.h > b.w * b.h + 1.) {
                 best = Some((k, a));
             }
         }
-        let Some((at, a)) = best else {
-            return;
-        };
-        let side = if a.w >= a.h * SIDE_BY_SIDE {
-            TileSide::Right
-        } else {
-            TileSide::Bottom
-        };
-        insert(t, at, id, side);
+        self.tree = Some(match best {
+            Some((at, a)) => {
+                let side = if a.w >= a.h * SIDE_BY_SIDE {
+                    TileSide::Right
+                } else {
+                    TileSide::Bottom
+                };
+                split_tree::insert_at(t, at, id, side)
+            }
+            None => t,
+        });
     }
 
-    /// The tree after card `id` is dropped at `side` of card `on` (`tMove`); `None` when that
-    /// changes nothing.
-    pub fn moved(&self, id: ViewId, on: ViewId, side: TileSide) -> Option<CardTree> {
-        let t = self.tree.clone()?;
-        if id == on || !t.leaves().contains(&&on) {
-            return None;
+    /// The gutter of split `i` ([`CardLayout::gutters`]) moves by `by` px in `window` (the cards'
+    /// room), as a section's do.
+    pub fn move_gutter(&mut self, i: usize, by: (f64, f64), window: Rect) {
+        if let Some(t) = &mut self.tree {
+            let (start, r) = (t.clone(), area(window));
+            split_tree::move_gutter(t, &start, (r.w, r.h), i, by, &CARDS, &mut |_, _| 0.);
         }
-        let (rest, _) = split_tree::remove(t, id, 0.);
-        let mut rest = rest?;
-        insert(&mut rest, on, id, side);
-        let out = CardTree {
-            tree: Some(rest),
-            away: self.away.clone(),
-        };
-        (out.tree != self.tree).then_some(out)
-    }
-}
-
-/// Leaf `at` of `t` split so `new` stands at `side` of it, half each (`tInsert`).
-fn insert(t: &mut TileTree<ViewId>, at: ViewId, new: ViewId, side: TileSide) -> bool {
-    match t {
-        TileTree::Leaf(k) if *k == at => {
-            let (old, new) = (TileTree::Leaf(at), TileTree::Leaf(new));
-            let (dir, first) = match side {
-                TileSide::Left => (SplitDir::Row, true),
-                TileSide::Right => (SplitDir::Row, false),
-                TileSide::Top => (SplitDir::Column, true),
-                TileSide::Bottom => (SplitDir::Column, false),
-            };
-            let (a, b) = if first { (new, old) } else { (old, new) };
-            *t = TileTree::Split(Box::new(TileSplit {
-                dir,
-                share: 0.5,
-                a,
-                b,
-            }));
-            true
-        }
-        TileTree::Leaf(_) => false,
-        TileTree::Split(s) => insert(&mut s.a, at, new, side) || insert(&mut s.b, at, new, side),
     }
 }
 
@@ -234,45 +202,6 @@ pub fn room(frame: Rect) -> Rect {
         w: (frame.w - 2. * INSET).max(0.),
         h: (frame.h - 2. * INSET).max(0.),
     }
-}
-
-/// Where a card dragged to point (`x`, `y`) would land (`dropSide`): the side of the nearest
-/// other card that the point is closest to. `None` over the card's own rect `own`, or with no
-/// other card.
-pub fn drop_side(
-    others: &[(ViewId, Rect)],
-    own: Option<Rect>,
-    (x, y): (f32, f32),
-) -> Option<(ViewId, TileSide)> {
-    if own.is_some_and(|r| r.contains((x, y))) {
-        return None;
-    }
-    let mut best: Option<(f32, ViewId, TileSide)> = None;
-    for &(k, r) in others {
-        if r.w <= 0. || r.h <= 0. {
-            continue;
-        }
-        let dx = (r.x - x).max(0.).max(x - (r.x + r.w));
-        let dy = (r.y - y).max(0.).max(y - (r.y + r.h));
-        let d = dx * dx + dy * dy;
-        if best.is_some_and(|(bd, ..)| d >= bd) {
-            continue;
-        }
-        let nx = ((x - r.x) / r.w).clamp(0., 1.);
-        let ny = ((y - r.y) / r.h).clamp(0., 1.);
-        let m = nx.min(1. - nx).min(ny).min(1. - ny);
-        let side = if m == nx {
-            TileSide::Left
-        } else if m == 1. - nx {
-            TileSide::Right
-        } else if m == ny {
-            TileSide::Top
-        } else {
-            TileSide::Bottom
-        };
-        best = Some((d, k, side));
-    }
-    best.map(|(_, k, s)| (k, s))
 }
 
 #[cfg(test)]

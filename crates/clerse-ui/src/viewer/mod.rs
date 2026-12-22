@@ -39,6 +39,11 @@ pub fn drawn(v: &View) -> bool {
     v.state == ViewState::Open
 }
 
+/// Whether a View is a card that rests in its Views window: minimised or hidden, not loose.
+pub fn resting(v: &View) -> bool {
+    matches!(v.state, ViewState::Minimised | ViewState::Hidden) && v.place.is_none()
+}
+
 /// About how many tokens View `v` adds to its linked chat's next turn (UX `vwTokens`): its text
 /// over 4 plus 12 for the header; an image about 400; an empty note nothing.
 pub fn view_tokens(model: &Model, v: &View) -> u64 {

@@ -420,8 +420,7 @@ mod tests {
                 chat: 1,
                 state: SectionState::Idle,
                 gutters: vec![],
-                views: None,
-                folded: false,
+                views: vec![],
                 mark: None,
             }),
         }];

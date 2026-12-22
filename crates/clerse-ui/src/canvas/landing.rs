@@ -1,0 +1,334 @@
+//! Picking up a tile, a tab or a card and putting it down in a section (UX page `dropSide`,
+//! `tPlace`, `winPlace`, `tabPlace`, `cardPlace`).
+//!
+//! [`target`] says which place the pointer means. [`preview`] says what that place is: the
+//! section's layout with the held thing there, and the box it takes. The box shown while dragging
+//! and the drop are the same call, so they cannot differ. Pure.
+
+use clerse_protocol::{
+    SectionLayout, SectionTile, SplitDir, TileSide, TileTree, ViewId, ViewsWindowId,
+};
+
+use crate::canvas::scene::Rect;
+use crate::canvas::section::{self, Drawn, Open, Solved, chat_own, settle_from, solve};
+use crate::canvas::split_tree::{self, drop_side, insert_at, same, split};
+use crate::canvas::views_window as windows;
+
+/// How far outside a section its nearest tile still counts for something new (canvas px).
+const NEAR: f32 = 160.;
+/// The middle of a Views window means its stack: this part of its sides does not (`stZone`).
+const RIM: f32 = 0.2;
+
+/// What is dragged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    /// A tile: a branch, an agents window, a Views window with its whole stack. One that is not
+    /// in the section yet is new there (a message pulled out as a branch).
+    Tile(SectionTile),
+    /// One tab of a stack.
+    Tab(ViewsWindowId),
+    /// A View: a card of the section, or one that comes from outside it.
+    Card(ViewId),
+}
+
+/// A place in a section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// Beside, above or under a tile. The chat takes `Bottom` (the left column under it) and
+    /// `Right` (first right of that column).
+    Beside(SectionTile, TileSide),
+    /// A tab in the place of this Views window.
+    Stack(ViewsWindowId),
+    /// A card: beside another one in this window.
+    CardBeside(ViewsWindowId, ViewId, TileSide),
+    /// A card: the only one in this window; or into a minimised one, which stays minimised.
+    Window(ViewsWindowId),
+    /// A card: a Views window of its own.
+    NewWindow,
+}
+
+/// The place in section `d` that `held` means at canvas point `at`; `None`: none, or its own.
+pub fn target(d: &Drawn, held: Held, at: (f32, f32)) -> Option<Target> {
+    let now = solve(&d.layout, &d.open);
+    match held {
+        Held::Tile(t) => tile_target(d, &now, t, at),
+        Held::Tab(w) => tab_target(d, &now, w, at),
+        Held::Card(v) => card_target(d, &now, v, at),
+    }
+}
+
+/// The section when `held` is put down at `target`, and the box it takes there (canvas px;
+/// `None`: it went into a minimised window). `None`: that changes nothing.
+pub fn preview(d: &Drawn, held: Held, target: Target) -> Option<(SectionLayout, Option<Rect>)> {
+    let mut s = d.layout.clone();
+    let mut open = d.open.clone();
+    match (held, target) {
+        (Held::Tile(SectionTile::Views(w)), Target::Stack(on)) => {
+            let all =
+                (s.stacks.iter().find(|k| k.tabs.contains(&w))).map_or(vec![w], |k| k.tabs.clone());
+            if all.contains(&on) {
+                return None;
+            }
+            let top = windows::top(&s, &open, w);
+            take_tile(&mut s, SectionTile::Views(top));
+            stack_on(&mut s, &open, &all, on, w);
+        }
+        (Held::Tab(w), Target::Stack(on)) => {
+            if windows::tabs(&s, &open, w).contains(&on) {
+                return None;
+            }
+            leave_stack(&mut s, &open, w);
+            stack_on(&mut s, &open, &[w], on, w);
+        }
+        (Held::Tile(t), Target::Beside(k, side)) => {
+            join_open(&mut open, t);
+            place(&mut s, t, k, side)?;
+        }
+        (Held::Tab(w), Target::Beside(k, side)) => {
+            let t = SectionTile::Views(w);
+            let next = windows::next_tab(&s, &open, w)?;
+            leave_stack(&mut s, &open, w);
+            // Beside its own stack: beside the tab that shows there without it.
+            let k = if k == t { SectionTile::Views(next) } else { k };
+            // It has a new window's width.
+            section::set_own(&mut s, t, d.home.views_w);
+            place(&mut s, t, k, side)?;
+        }
+        (Held::Card(v), _) => {
+            if !open.views.contains(&v) {
+                open.resting.retain(|o| *o != v);
+                open.views.push(v);
+            }
+            place_card(&mut s, &open, v, target)?;
+        }
+        _ => return None,
+    }
+    let had = d.layout.tree.is_some();
+    let s = settle_from(s, had, &d.home, &open);
+    if unchanged(&d.layout, &s) {
+        return None;
+    }
+    let now = solve(&s, &open);
+    let rect = match held {
+        Held::Tile(t) => now.tile(t),
+        Held::Tab(w) => now.tile(SectionTile::Views(w)),
+        Held::Card(v) => now.card(v),
+    };
+    Some((s, rect))
+}
+
+/// [`target`] and [`preview`] at once: what letting go of `held` at `at` does.
+pub fn drop_at(d: &Drawn, held: Held, at: (f32, f32)) -> Option<(SectionLayout, Option<Rect>)> {
+    preview(d, held, target(d, held, at)?)
+}
+
+/// The same tiles and cards in the same places.
+fn unchanged(a: &SectionLayout, b: &SectionLayout) -> bool {
+    fn both<T: PartialEq>(a: &Option<TileTree<T>>, b: &Option<TileTree<T>>) -> bool {
+        match (a, b) {
+            (Some(a), Some(b)) => same(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        }
+    }
+    same(&a.col, &b.col)
+        && both(&a.tree, &b.tree)
+        && a.stacks == b.stacks
+        && a.windows.len() == b.windows.len()
+        && (a.windows.iter().zip(&b.windows))
+            .all(|(a, b)| a.id == b.id && a.cards == b.cards && both(&a.tree, &b.tree))
+}
+
+// ---------------------------------------------------------------- where the pointer is
+
+/// The Views window at `at` whose header row or middle that is: its stack.
+fn stack_under(now: &Solved, at: (f32, f32)) -> Option<ViewsWindowId> {
+    let (id, r) = now.tiles.iter().find_map(|&(t, r)| match t {
+        SectionTile::Views(id) if r.contains(at) => Some((id, r)),
+        _ => None,
+    })?;
+    let tab = section::TAB as f32;
+    let (x, y) = ((at.0 - r.x) / r.w, (at.1 - r.y - tab) / (r.h - tab));
+    let middle = |v: f32| v > RIM && v < 1. - RIM;
+    (y < 0. || middle(x) && middle(y)).then_some(id)
+}
+
+/// On the chat there are two places only: below it, and first right of its column.
+fn beside(hit: (SectionTile, TileSide)) -> Target {
+    match hit {
+        (SectionTile::Chat, TileSide::Bottom) => Target::Beside(hit.0, TileSide::Bottom),
+        (SectionTile::Chat, _) => Target::Beside(hit.0, TileSide::Right),
+        (t, side) => Target::Beside(t, side),
+    }
+}
+
+fn near(r: Rect, at: (f32, f32)) -> bool {
+    let wide = Rect {
+        x: r.x - NEAR,
+        y: r.y - NEAR,
+        w: r.w + 2. * NEAR,
+        h: r.h + 2. * NEAR,
+    };
+    wide.contains(at)
+}
+
+fn tile_target(d: &Drawn, now: &Solved, t: SectionTile, at: (f32, f32)) -> Option<Target> {
+    if let SectionTile::Views(w) = t
+        && let Some(on) = stack_under(now, at)
+        && on != w
+    {
+        return Some(Target::Stack(on));
+    }
+    // Just outside the tiles the nearest one counts for something new, so a chat that is alone in
+    // its section has a place beside and under it.
+    let new = !section::has(&d.layout, t);
+    let near = new && !now.all().any(|(_, r)| r.contains(at)) && near(now.frame, at);
+    drop_side(now.all().filter(|(k, _)| *k != t), at, near).map(beside)
+}
+
+fn tab_target(d: &Drawn, now: &Solved, w: ViewsWindowId, at: (f32, f32)) -> Option<Target> {
+    let top = windows::top(&d.layout, &d.open, w);
+    let own = now.tile(SectionTile::Views(top))?;
+    let row = Rect {
+        y: own.y - 10.,
+        h: section::TAB as f32 + 18.,
+        ..own
+    };
+    if row.contains(at) {
+        return None; // its place in the row: `views_window::reorder`
+    }
+    if let Some(on) = stack_under(now, at) {
+        return (on != top).then_some(Target::Stack(on));
+    }
+    drop_side(now.all(), at, false).map(beside)
+}
+
+fn card_target(d: &Drawn, now: &Solved, v: ViewId, at: (f32, f32)) -> Option<Target> {
+    let over = now
+        .cards
+        .iter()
+        .find(|(id, _)| (now.tile(SectionTile::Views(*id))).is_some_and(|r| r.contains(at)));
+    let Some((id, cards)) = over else {
+        return (now.cards.is_empty() && now.frame.contains(at)).then_some(Target::NewWindow);
+    };
+    let own = cards.rect(v).is_some();
+    let others = || cards.cards.iter().copied().filter(|(k, _)| *k != v);
+    if others().next().is_none() {
+        return (!own).then_some(Target::Window(*id));
+    }
+    let (k, side) = drop_side(others(), at, !own)?;
+    debug_assert!(d.open.views.contains(&k));
+    Some(Target::CardBeside(*id, k, side))
+}
+
+// ---------------------------------------------------------------- putting it there
+
+/// A tile that is not open yet will be.
+fn join_open(open: &mut Open, t: SectionTile) {
+    match t {
+        SectionTile::Branch(n) if !open.branches.contains(&n) => open.branches.push(n),
+        SectionTile::Agents(_) | SectionTile::Shells(_) if !open.agents.contains(&t) => {
+            open.agents.push(t);
+        }
+        _ => {}
+    }
+}
+
+/// Tile `t` out of the trees, without a memory of its place.
+fn take_tile(s: &mut SectionLayout, t: SectionTile) {
+    if t == SectionTile::Chat {
+        return;
+    }
+    let col = split_tree::remove(s.col.clone(), t).0;
+    s.col = col.unwrap_or(TileTree::Leaf(SectionTile::Chat));
+    s.tree = (s.tree.take()).and_then(|n| split_tree::remove(n, t).0);
+}
+
+/// Tile `t` to `side` of tile `on`, half its room, with its own width (`tPlace`); a new one has
+/// the chat's.
+fn place(s: &mut SectionLayout, t: SectionTile, on: SectionTile, side: TileSide) -> Option<()> {
+    if t == SectionTile::Chat || t == on {
+        return None;
+    }
+    take_tile(s, t);
+    if !section::has(s, on) {
+        return None;
+    }
+    s.away.retain(|a| a.tile != t);
+    if s.widths.iter().all(|w| w.tile != t) {
+        let w = chat_own(s);
+        section::set_own(s, t, w);
+    }
+    if on == SectionTile::Chat && side != TileSide::Bottom {
+        let new = TileTree::Leaf(t);
+        s.tree = Some(match s.tree.take() {
+            Some(rest) => split(SplitDir::Row, 0.5, new, rest),
+            None => new,
+        });
+    } else if s.col.leaves().contains(&&on) {
+        s.col = insert_at(s.col.clone(), on, t, side);
+    } else {
+        s.tree = (s.tree.take()).map(|n| insert_at(n, on, t, side));
+    }
+    Some(())
+}
+
+/// Window `w` leaves its stack; the stack's tile shows the next tab.
+fn leave_stack(s: &mut SectionLayout, open: &Open, w: ViewsWindowId) {
+    if section::has(s, SectionTile::Views(w))
+        && let Some(next) = windows::next_tab(s, open, w)
+    {
+        windows::hand_over(s, w, next);
+    }
+    windows::unstack(s, open, w);
+}
+
+/// Windows `all` become tabs in the place of `on`, which shows `w`.
+fn stack_on(
+    s: &mut SectionLayout,
+    open: &Open,
+    all: &[ViewsWindowId],
+    on: ViewsWindowId,
+    w: ViewsWindowId,
+) {
+    windows::stack(s, open, all, on);
+    windows::show(s, w);
+    windows::touch(s, w);
+}
+
+/// Card `v` to `target` (`cardPlace`).
+fn place_card(s: &mut SectionLayout, open: &Open, v: ViewId, target: Target) -> Option<()> {
+    let id = match target {
+        Target::CardBeside(id, ..) | Target::Window(id) => id,
+        Target::NewWindow => windows::make(s),
+        Target::Beside(..) | Target::Stack(_) => return None,
+    };
+    for w in &mut s.windows {
+        w.tree = (w.tree.take()).and_then(|n| split_tree::remove(n, v).0);
+        w.away.retain(|a| a.tile != v);
+        if w.id != id {
+            w.cards.retain(|c| *c != v);
+        }
+    }
+    let w = s.windows.iter_mut().find(|w| w.id == id)?;
+    match target {
+        Target::CardBeside(_, on, side) => {
+            let tree = w.tree.take().filter(|n| n.leaves().contains(&&on))?;
+            w.tree = Some(insert_at(tree, on, v, side));
+        }
+        _ if !w.minimised && windows::open_cards(w, open).iter().all(|c| *c == v) => {
+            w.tree = Some(TileTree::Leaf(v));
+        }
+        _ => {}
+    }
+    if !w.cards.contains(&v) {
+        w.cards.push(v);
+    }
+    if !w.minimised {
+        windows::touch(s, id);
+        windows::show(s, id);
+    }
+    Some(())
+}
+
+#[cfg(test)]
+mod tests;

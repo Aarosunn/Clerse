@@ -1204,16 +1204,22 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
     );
     let layout = json!({"camera": {"x": -5.0, "y": 3.0, "zoom": 0.5},
         "windows": [{"kind": "view", "id": 1, "x": 10.0, "y": 20.0, "w": 640.0, "h": 480.0}],
-        // P1, P4: every field of a section, an open Views window with no View in it included.
+        // Every field of a section, with ids that name nothing: the client drops those.
         "sections": [{"root": 1, "x": -4.0, "y": 8.5, "w": 1800.0, "h": 900.0, "chat_w": 777.0,
+            "col": {"split": {"dir": "column", "share": 0.7,
+                "a": {"leaf": "chat"}, "b": {"leaf": {"shells": 1}}}},
             "tree": {"split": {"dir": "row", "share": 0.6,
-                "a": {"leaf": {"branch": 5}}, "b": {"leaf": "views"}}},
-            "away": [{"tile": {"branch": 12}, "beside": ["views"], "side": "left",
-                "share": 0.25, "w": 440.0}],
-            "flipped": true, "folded": true, "views_open": true, "views_folded": true,
-            "views_name": "Notes", "views_tree": {"leaf": 3},
-            "views_away": [{"tile": 6, "beside": [3], "side": "bottom", "share": 0.5,
-                "w": 170.0}]}]});
+                "a": {"leaf": {"branch": 5}}, "b": {"leaf": {"views": 2}}}},
+            "widths": [{"tile": "chat", "w": 777.0}, {"tile": {"views": 2}, "w": 620.5}],
+            "away": [{"tile": {"branch": 12}, "beside": [{"views": 2}], "side": "left",
+                "share": 0.25},
+                {"tile": {"agents": 1}, "beside": [], "side": "right", "share": 0.5,
+                "section": {"w": 1500.0, "chat_w": 860.0}}],
+            "windows": [{"id": 1, "number": 1, "name": "Notes", "empty": false,
+                "minimised": true, "used": 3, "cards": [3, 6], "tree": {"leaf": 3},
+                "away": [{"tile": 6, "beside": [3], "side": "bottom", "share": 0.5}]},
+                {"id": 2, "number": 2, "name": "", "empty": true, "minimised": false, "used": 4}],
+            "stacks": [{"tabs": [1, 2], "shown": 2}]}]});
     let r = c
         .call("canvas.set", json!({"project_id": pid, "layout": layout}))
         .await;
@@ -1235,11 +1241,40 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         (sections(2, json!({})), "bad_request"),
         (sections(1, json!({"w": 0.0})), "bad_request"),
         (
-            sections(1, json!({"views_name": "n".repeat(81)})),
+            sections(1, json!({"windows": [{"id": 1, "name": "n".repeat(81)}]})),
             "bad_request",
         ),
         (sections(1, split(1.0, 6)), "bad_request"),
         (sections(1, split(0.5, 5)), "bad_request"),
+        // The chat is the left column's top tile, and nowhere else.
+        (
+            sections(1, json!({"col": {"leaf": {"branch": 5}}})),
+            "bad_request",
+        ),
+        (
+            sections(1, json!({"tree": {"leaf": "chat"}})),
+            "bad_request",
+        ),
+        // A window, a View and a tab are there once; a stack shows one of its tabs.
+        (
+            sections(1, json!({"windows": [{"id": 1}, {"id": 1}]})),
+            "bad_request",
+        ),
+        (
+            sections(
+                1,
+                json!({"windows": [{"id": 1, "cards": [3]}, {"id": 2, "cards": [3]}]}),
+            ),
+            "bad_request",
+        ),
+        (
+            sections(1, json!({"stacks": [{"tabs": [1, 2], "shown": 3}]})),
+            "bad_request",
+        ),
+        (
+            sections(1, json!({"widths": [{"tile": "chat", "w": 0.0}]})),
+            "bad_request",
+        ),
         (json!({"project_id": 999, "layout": {}}), "not_found"),
         (
             json!({"project_id": pid, "layout": {"camera": {"x": 0.0, "y": 0.0, "zoom": 0.0}}}),

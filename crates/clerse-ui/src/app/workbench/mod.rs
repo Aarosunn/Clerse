@@ -116,8 +116,8 @@ pub struct Workbench {
     pub(crate) add_open: bool,
     /// The Add drawer just closed and is sliding back into the rail (UX `.rl-drawer.out`).
     pub(crate) add_leaving: bool,
-    /// The chat whose Views window has its + menu open.
-    pub(crate) views_menu: Option<NodeId>,
+    /// The Views window whose + menu is open.
+    pub(crate) views_menu: Option<crate::views::window::WinKey>,
     /// The `canvas-keys` dev fixture: the keys sheet is up with no model behind it.
     keys_fixture: bool,
     /// The Hub showed on the last frame, and how many times it has closed: the rail's logo turns
