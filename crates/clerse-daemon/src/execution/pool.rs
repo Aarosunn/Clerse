@@ -10,10 +10,16 @@
 //! node asks the task for it back. That task goes on reading: a CLI can say things while idle, or
 //! end, or start a turn of its own. Dropping a session kills its process (Claude: the whole
 //! group), so eviction, idle timeout and daemon shutdown all just drop it.
+//!
+//! A process that runs something in the background ([`Running::busy`], the one place that says so) is
+//! not idle, though no turn runs in it: it is neither evicted nor counted, its idle time starts when
+//! the last of it ends, and only its own end, "Stop" on a shell or the daemon's end stops that.
 
 use crate::App;
 use crate::drivers::event::DriverEvent;
 use crate::drivers::{self, AnySession, Purpose, Setup};
+use crate::execution::turn::add_own_turn;
+use crate::features::shells::{Busy, Running};
 use crate::features::{commands, usage};
 use clerse_protocol::{NodeId, ProjectId};
 use std::collections::HashSet;
@@ -27,6 +33,13 @@ const DEFAULT_MAX_LIVE: usize = 3;
 /// `global/live_idle_secs`: an idle process is killed after this (1-86400, default 10 minutes).
 const DEFAULT_IDLE_SECS: u64 = 600;
 
+/// A session and what it runs in the background. In this order: the process dies before its shells
+/// are said to be over.
+pub(crate) struct Working {
+    pub session: AnySession,
+    pub running: Running,
+}
+
 /// A parked session, as its [`watch`] task knows it.
 struct Idle {
     id: u64,
@@ -35,8 +48,11 @@ struct Idle {
     setup: Setup,
     /// Its process; sessions can share one.
     pid: Option<u32>,
+    busy: Busy,
+    /// No turn goes on in it: it ends once nothing runs in it any more.
+    retired: bool,
     /// Asks the task for the session. Dropped unasked, the session is dropped too.
-    give_back: oneshot::Sender<oneshot::Sender<AnySession>>,
+    give_back: oneshot::Sender<oneshot::Sender<Working>>,
 }
 
 /// Idle sessions, least recently used first.
@@ -79,7 +95,7 @@ impl Pool {
     }
 
     /// [`Self::take`], first waiting for a turn that is just finishing with that session.
-    pub(crate) async fn take_wait(&self, tip: NodeId, wanted: &Setup) -> Option<AnySession> {
+    pub(crate) async fn take_wait(&self, tip: NodeId, wanted: &Setup) -> Option<Working> {
         loop {
             let changed = self.changed.notified();
             tokio::pin!(changed);
@@ -90,8 +106,8 @@ impl Pool {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .contains(&tip);
-            if let Some(s) = self.take(tip, wanted).await {
-                return Some(s);
+            if let Some(w) = self.take(tip, wanted).await {
+                return Some(w);
             }
             if !settling {
                 return None;
@@ -101,10 +117,11 @@ impl Pool {
     }
 
     /// The idle session that last produced `tip`, if it can run a turn as `wanted` and still lives.
-    async fn take(&self, tip: NodeId, wanted: &Setup) -> Option<AnySession> {
+    async fn take(&self, tip: NodeId, wanted: &Setup) -> Option<Working> {
         let entry = {
             let mut idle = self.idle();
-            let i = (idle.iter()).position(|p| p.tip == tip && drivers::fits(&p.setup, wanted))?;
+            let i = (idle.iter())
+                .position(|p| p.tip == tip && !p.retired && drivers::fits(&p.setup, wanted))?;
             idle.remove(i)
         };
         let (tx, rx) = oneshot::channel();
@@ -128,24 +145,50 @@ impl Pool {
             .collect()
     }
 
-    /// End session `id` if it is still idle.
+    /// End session `id` if it is still here: at once, or when nothing runs in it any more.
     pub(crate) fn expire(&self, id: u64) {
         let gone = {
             let mut idle = self.idle();
-            idle.iter().position(|p| p.id == id).map(|i| idle.remove(i))
+            let at = idle.iter().position(|p| p.id == id);
+            match at {
+                Some(i) if idle[i].busy.is() => {
+                    idle[i].retired = true;
+                    None
+                }
+                Some(i) => Some(idle.remove(i)),
+                None => None,
+            }
         };
         drop(gone);
     }
+
+    /// Session `id` is over.
+    fn remove(&self, id: u64) {
+        self.idle().retain(|p| p.id != id);
+    }
+
+    fn is_retired(&self, id: u64) -> bool {
+        self.idle().iter().any(|p| p.id == id && p.retired)
+    }
+
+    /// Something runs in the background of a process without a turn.
+    pub(crate) fn any_busy(&self) -> bool {
+        self.idle().iter().any(|p| p.busy.is())
+    }
 }
 
-/// Takes the least recently used out until those left have at most `cap` processes.
+/// Takes the least recently used out until those left have at most `cap` idle processes.
 fn over(idle: &mut Vec<Idle>, cap: usize) -> Vec<Idle> {
-    let processes = |of: &[Idle]| of.iter().map(|p| p.pid).collect::<HashSet<_>>().len();
-    let mut cut = 0;
-    while processes(&idle[cut..]) > cap {
-        cut += 1;
+    let mut cut = vec![];
+    loop {
+        let rests = |p: &&Idle| !p.busy.is();
+        let processes: HashSet<_> = idle.iter().filter(rests).map(|p| p.pid).collect();
+        let oldest = idle.iter().position(|p| !p.busy.is());
+        match oldest {
+            Some(i) if processes.len() > cap => cut.push(idle.remove(i)),
+            _ => return cut,
+        }
     }
-    idle.drain(..cut).collect()
 }
 
 fn setting_u64(app: &App, key: &str) -> Option<u64> {
@@ -176,8 +219,8 @@ pub(crate) struct Parked {
 }
 
 /// Keep a finished turn's session for the next turn from its node; ends the least recently used
-/// beyond the cap.
-pub(crate) fn park(app: &Arc<App>, whose: Parked, session: AnySession) {
+/// beyond the cap. Returns its id here.
+pub(crate) fn park(app: &Arc<App>, whose: Parked, working: Working) -> u64 {
     // Read before the pool is locked: its lock and the store's are never nested.
     let (cap, limit) = (max_live(app), idle_for(app));
     let id = app.live.next_id.fetch_add(1, Ordering::Relaxed);
@@ -188,14 +231,17 @@ pub(crate) fn park(app: &Arc<App>, whose: Parked, session: AnySession) {
             id,
             tip: whose.tip,
             setup: whose.setup.clone(),
-            pid: session.pid(),
+            pid: working.session.pid(),
+            busy: working.running.busy().clone(),
+            retired: false,
             give_back,
         });
         // Under the lock: a session that ends at once has to find its entry, to remove it.
-        app.spawn(watch(app.clone(), id, whose, session, asked, limit));
+        app.spawn(watch(app.clone(), id, whose, working, asked, limit));
         over(&mut idle, cap)
     };
     drop(evicted);
+    id
 }
 
 /// Owns a parked session until it is asked for, evicted, idle for `limit`, or over.
@@ -203,27 +249,46 @@ async fn watch(
     app: Arc<App>,
     id: u64,
     whose: Parked,
-    mut session: AnySession,
-    mut asked: oneshot::Receiver<oneshot::Sender<AnySession>>,
+    mut working: Working,
+    mut asked: oneshot::Receiver<oneshot::Sender<Working>>,
     limit: Duration,
 ) {
     let timer = tokio::time::sleep(limit);
     tokio::pin!(timer);
+    let busy = working.running.busy().clone();
     loop {
+        let Working { session, running } = &mut working;
         tokio::select! {
             biased;
             back = &mut asked => {
-                // Err: evicted. Then, and if the turn that asked is gone, the session ends here.
-                if let Ok(back) = back {
-                    let _ = back.send(session);
+                // Err: evicted, so the session ends here.
+                if let Ok(back) = back
+                    && let Err(working) = back.send(working)
+                {
+                    // The turn that asked was stopped meanwhile: it stays for the next one.
+                    park(&app, whose, working);
                 }
                 return;
             }
-            _ = &mut timer => break,
+            _ = &mut timer, if !busy.is() => break,
+            Some(task) = running.stop_asked() => session.stop_task(&task),
             said = session.next() => match said {
                 Ok(DriverEvent::SelfTurn) => {
-                    self_turn(&mut session);
+                    self_turn(session);
                     break;
+                }
+                Ok(DriverEvent::OwnTurn { cost }) => add_own_turn(&app, whose.tip, cost),
+                Ok(DriverEvent::Background(line)) => {
+                    let was = busy.is();
+                    running.on_line(line, whose.tip, &[], false);
+                    if was && !busy.is() {
+                        if app.live.is_retired(id) {
+                            break;
+                        }
+                        // Idle from now on.
+                        timer.as_mut().reset(tokio::time::Instant::now() + limit);
+                        app.live.trim(max_live(&app));
+                    }
                 }
                 Ok(DriverEvent::Limits(windows)) => {
                     usage::record(&app, whose.setup.cli.account, windows);
@@ -236,13 +301,13 @@ async fn watch(
             }
         }
     }
-    drop(session);
-    app.live.expire(id);
+    drop(working);
+    app.live.remove(id);
 }
 
-/// What happens when a CLI starts a turn nobody sent for (a background shell ended), in the pool or
-/// while its last turn settles. Decided here and nowhere else: the session ends, so that it cannot
-/// go on unseen, and with it every other shell it runs; the next message forks.
+/// What happens when a CLI starts a turn nobody sent for and its driver could not hold it
+/// ([`DriverEvent::OwnTurn`] says that one did). Decided here and nowhere else: the session ends, so
+/// that it cannot go on unseen; the next message forks.
 pub(crate) fn self_turn(session: &mut AnySession) {
     eprintln!(
         "clerse-daemon: process {:?} started a turn on its own; killed",
@@ -255,9 +320,10 @@ pub(crate) fn self_turn(session: &mut AnySession) {
 mod tests {
     use super::*;
     use crate::data::store::Store;
+    use crate::drivers::event::BackgroundLine;
     use crate::drivers::script::{self, Script};
     use crate::features::accounts::Cli;
-    use clerse_protocol::{PermissionMode, UsageWindow};
+    use clerse_protocol::{PermissionMode, ShellStatus, UsageWindow};
 
     fn setup(mode: PermissionMode) -> Setup {
         Setup {
@@ -293,7 +359,11 @@ mod tests {
             chat_root: 1,
             setup: setup(PermissionMode::Auto),
         };
-        park(app, whose, AnySession::Script(session));
+        let working = Working {
+            session: AnySession::Script(session),
+            running: Running::new(app, 1),
+        };
+        park(app, whose, working);
         script
     }
 
@@ -321,10 +391,10 @@ mod tests {
         assert!(app.live.take(7, &bypass).await.is_none());
         assert_eq!(tips(&app), [7], "asking for something else leaves it there");
 
-        let session = app.live.take(7, &auto).await.expect("it is there");
+        let working = app.live.take(7, &auto).await.expect("it is there");
         assert!(tips(&app).is_empty() && script.open());
         assert!(app.live.take(7, &auto).await.is_none(), "only once");
-        drop(session);
+        drop(working);
         assert!(!script.open());
     }
 
@@ -411,5 +481,95 @@ mod tests {
         };
         drop(settling);
         assert!(waits.await.unwrap());
+    }
+
+    fn started(task: &str) -> DriverEvent {
+        // An agent: it keeps its process as a shell does, and has no record of its own here.
+        DriverEvent::Background(BackgroundLine::Started {
+            task: task.into(),
+            shell: None,
+        })
+    }
+
+    fn over(task: &str) -> DriverEvent {
+        DriverEvent::Background(BackgroundLine::Ended {
+            task: task.into(),
+            status: ShellStatus::Done,
+            exit_code: Some(0),
+            output: None,
+        })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_process_with_something_running_is_neither_idle_nor_evicted() {
+        let (_dir, app) = app(&[("max_live_processes", 1), ("live_idle_secs", 60)]);
+        let busy = parked(&app, 1, 10);
+        busy.says.send(started("a")).unwrap();
+        busy.says.send(started("b")).unwrap();
+        until(|| app.live.any_busy()).await;
+
+        let idle = parked(&app, 2, 20);
+        assert_eq!(tips(&app), [1, 2], "it takes no idle process's place");
+        app.live.trim(0);
+        assert_eq!(tips(&app), [1]);
+        until(|| !idle.open()).await;
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        assert!(busy.open(), "nor does its time pass");
+
+        busy.says.send(over("a")).unwrap();
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        assert!(busy.open(), "one is still running");
+        busy.says.send(over("b")).unwrap();
+        until(|| !app.live.any_busy()).await;
+        tokio::time::sleep(Duration::from_secs(50)).await;
+        assert!(
+            busy.open(),
+            "idle since its last task ended, not since it was parked"
+        );
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        assert!(!busy.open() && tips(&app).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_cap_applies_when_the_last_task_ends() {
+        let (_dir, app) = app(&[("max_live_processes", 0)]);
+        // Parked while it runs something, as after a turn that left it.
+        let (session, script) = script::session(1);
+        let mut running = Running::new(&app, 1);
+        for ev in [started("a"), started("b")] {
+            let DriverEvent::Background(line) = ev else {
+                unreachable!()
+            };
+            running.on_line(line, 1, &[], true);
+        }
+        let whose = Parked {
+            tip: 1,
+            project_id: 1,
+            chat_root: 1,
+            setup: setup(PermissionMode::Auto),
+        };
+        let session = AnySession::Script(session);
+        park(&app, whose, Working { session, running });
+        script.says.send(over("a")).unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(script.open());
+        script.says.send(over("b")).unwrap();
+        until(|| !script.open()).await;
+        assert!(tips(&app).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_retired_session_takes_no_turn_and_ends_with_its_last_task() {
+        let (_dir, app) = app(&[]);
+        let script = parked(&app, 1, 1);
+        script.says.send(started("a")).unwrap();
+        until(|| app.live.any_busy()).await;
+        let (id, ..) = app.live.list()[0];
+        app.live.expire(id);
+        let auto = setup(PermissionMode::Auto);
+        assert!(app.live.take(1, &auto).await.is_none());
+        assert!(script.open(), "its task goes on");
+        script.says.send(over("a")).unwrap();
+        until(|| !script.open() && tips(&app).is_empty()).await;
     }
 }

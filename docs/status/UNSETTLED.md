@@ -20,7 +20,6 @@ the item there; "Copy my answers" gives the same ids back. An answered item: act
 - A btw can tick (kept, owner 2026-12-05), create, rename or delete tasks on the chat's real list; only ticks reach the Plan card. Mirror the rest, or leave? `crates/clerse-daemon/src/features/plan.rs:94` (tour: btw-tasks)
 - Any program running as you can set `global/claude_bin` over the socket. Accept or lock? `crates/clerse-daemon/src/communication/socket.rs:775` (tour: claude-switch)
 - Hub answers wait 5 s so `u` can undo; quitting inside it drops them. Keep, or send at once? `crates/clerse-ui/src/hub/live/mod.rs:376` (tour: hub-undo)
-- Background shells die when their parked `claude` is killed or idles out. Wanted? ADR 0009 (tour: bg-shells)
 - App-only texts, about 60 in the chat and 100 in Hub, Settings, btw and Views: which stay? `git show 8864c540:docs/status/app-only-text.md`, `app-only-text-hub.md` (tour: status-text)
 - `/co` + Enter picks a `code...` skill before `/context`: skills are listed first. Change? `crates/clerse-ui/src/chat/slash.rs:224` (tour: slash-match)
 - The logo does not show in the dev app (owner, 2026-12-21; the artifact is fine). Not reproduced: the rail, Hub, splash, empty-chat and working marks all draw headless on the same build (2026-12-21 01:57), Intel GPU, scale 1.5, motion on. While Claude works only the cream eye shows, as designed. Needed: which logo, on which screen. (tour: logo-app)
