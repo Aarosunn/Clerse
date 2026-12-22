@@ -221,6 +221,9 @@ pub fn tool_view(
         Item::Woken(text) => {
             ui::shell_news(size / TOOL_ROW_TYPE, text.clone(), div()).into_any_element()
         }
+        Item::NowOn(text) => ui::account_line(size / TOOL_ROW_TYPE, text.clone())
+            .debug_selector(|| "now-on".to_string())
+            .into_any_element(),
         Item::ShellRights { shell, text } => {
             let shell = *shell;
             let stop = on.map(|on| {

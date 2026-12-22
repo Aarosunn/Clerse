@@ -1142,6 +1142,8 @@ mod docked;
 mod folder;
 mod format;
 mod items;
+#[cfg(test)]
+mod moved_tests;
 mod parse_cache;
 mod quiet;
 mod shells;
