@@ -11,9 +11,9 @@ use crate::execution::pool::{self, Key, Live};
 use crate::features::agents::{self, TurnAgents};
 use crate::features::{accounts, clear, context, mode};
 use clerse_protocol::{
-    AccountId, AttachmentInput, AttachmentKind, AttachmentRef, Driver, EndReason, ErrorCode, Event,
-    Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, ProjectId, Role, RpcError, Thinking,
-    ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted,
+    AccountId, AgentStatus, AttachmentInput, AttachmentKind, AttachmentRef, Driver, EndReason,
+    ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, ProjectId, Role,
+    RpcError, Thinking, ToolCall, ToolKind, ToolPermission, TurnOptions, TurnStarted,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -870,7 +870,7 @@ async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut ru
     let Err(e) = (&mut run.0).await else { return };
     eprintln!("clerse-daemon: turn task for node {node_id} died: {e}");
     permissions::cancel_node(&app, node_id, "turn ended");
-    agents::settle(&app, node_id, true);
+    agents::settle(&app, node_id, AgentStatus::Failed);
     let Ok(Some(mut n)) = app.store.get_node(node_id) else {
         return;
     };
@@ -1463,7 +1463,12 @@ impl Turn {
                 };
                 self.stamp_finished();
                 self.save();
-                self.agents.settle(&self.app, is_error);
+                let agents = if is_error {
+                    AgentStatus::Failed
+                } else {
+                    AgentStatus::Done
+                };
+                self.agents.settle(&self.app, agents);
                 // Before `busy` is released: the next turn from this node reads it.
                 if !is_error
                     && let Some(u) = &self.last_uuid
@@ -1586,7 +1591,11 @@ impl Turn {
         self.node.content.end = Some(reason);
         self.stamp_finished();
         self.save();
-        self.agents.settle(&self.app, true);
+        let agents = match reason {
+            EndReason::Cancelled => AgentStatus::Stopped,
+            _ => AgentStatus::Failed,
+        };
+        self.agents.settle(&self.app, agents);
         // Before the events: a client reacting to `error` must not be told `busy`.
         self.busy = None;
         self.emit(Event::Error {

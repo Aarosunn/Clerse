@@ -1478,6 +1478,7 @@ mod tests {
             agent_type: None,
             model: None,
             status: AgentStatus::Running,
+            stuck: None,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],
@@ -1492,8 +1493,16 @@ mod tests {
                    "tool_call_count": 0, "started_at": 1000})
         );
         assert_eq!(serde_json::from_value::<Agent>(rv).unwrap(), running);
-        let future: AgentStatus = serde_json::from_value(json!("paused")).unwrap();
-        assert_eq!(future, AgentStatus::Unknown);
+        let status = |s: &str| serde_json::from_value::<AgentStatus>(json!(s)).unwrap();
+        assert_eq!(status("stopped"), AgentStatus::Stopped);
+        assert_eq!(status("paused"), AgentStatus::Unknown);
+        let stuck = Agent {
+            stuck: Some("asked twice, no answer".into()),
+            ..running.clone()
+        };
+        let v = serde_json::to_value(&stuck).unwrap();
+        assert_eq!(v["stuck"], "asked twice, no answer");
+        assert_eq!(serde_json::from_value::<Agent>(v).unwrap(), stuck);
 
         let ev = Event::AgentUpdated {
             agent: Agent {

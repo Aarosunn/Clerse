@@ -16,6 +16,7 @@ fn agent(id: &str, status: AgentStatus, started_at: i64) -> Agent {
         agent_type: None,
         model: Some("claude-haiku".into()),
         status,
+        stuck: None,
         tool_call_count: 3,
         recent_tools: vec!["Read a.txt".into()],
         steps: vec![],

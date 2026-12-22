@@ -32,6 +32,7 @@ pub enum AgentState {
     Running,
     Done,
     Failed,
+    Stopped,
 }
 
 impl AgentState {
@@ -39,6 +40,7 @@ impl AgentState {
         match s {
             AgentStatus::Running => Self::Running,
             AgentStatus::Failed => Self::Failed,
+            AgentStatus::Stopped => Self::Stopped,
             AgentStatus::Done | AgentStatus::Unknown => Self::Done,
         }
     }
@@ -48,6 +50,7 @@ impl AgentState {
             Self::Running => "running",
             Self::Done => "done",
             Self::Failed => "failed",
+            Self::Stopped => "stopped",
         }
     }
 }
@@ -428,6 +431,7 @@ mod tests {
             agent_type: None,
             model: Some("claude-haiku".into()),
             status,
+            stuck: None,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],

@@ -286,6 +286,18 @@ impl Store {
              WHERE id = ?1",
             [id],
         )?;
+        // What its replies started goes with it: `chat_id` names the chat it is in now.
+        for table in ["agents", "shells"] {
+            tx.execute(
+                &format!(
+                    "WITH RECURSIVE sub(id) AS (
+                         SELECT id FROM nodes WHERE COALESCE(resend_of, id) = ?1
+                         UNION SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id)
+                     UPDATE {table} SET chat_id = ?1 WHERE parent_node_id IN sub"
+                ),
+                [id],
+            )?;
+        }
         tx.commit()?;
         drop(db);
         (attempts.into_iter())

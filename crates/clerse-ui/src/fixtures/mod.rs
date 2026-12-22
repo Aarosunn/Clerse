@@ -356,6 +356,7 @@ fn canvas_agents() -> Scene {
         agent_type: None,
         model: Some("claude-sonnet-5-5".into()),
         status,
+        stuck: None,
         tool_call_count: calls,
         recent_tools: vec![],
         steps: vec![],

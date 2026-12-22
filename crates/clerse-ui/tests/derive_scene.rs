@@ -2171,6 +2171,7 @@ fn a_chats_subagent_strip_takes_room_inside_its_section() {
             agent_type: None,
             model: None,
             status: AgentStatus::Running,
+            stuck: None,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],

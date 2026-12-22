@@ -214,6 +214,10 @@ pub struct NodeContent {
     /// a message is not replaced.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replaced: bool,
+    /// On every node of an agent's own chat: that agent. Such a chat is no chat of the project:
+    /// `node.list` leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<AgentId>,
     /// Head of a branch only: the message (its first attempt) it was made at, so that is one more
     /// version of it. Absent on a branch made at the end of a chat, before anything followed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1185,8 +1189,9 @@ pub struct SlashCommand {
 pub enum AgentStatus {
     Running,
     Done,
-    /// It failed, was stopped, or its turn or the daemon ended first.
     Failed,
+    /// Ended from outside: by the user, with a stopped turn, or with the daemon.
+    Stopped,
     /// A value this build does not know (a newer daemon).
     #[serde(other)]
     Unknown,
@@ -1202,8 +1207,8 @@ pub struct Agent {
     /// The reply that started it, by its tool call `tool_call_id` (kind `agent`).
     pub parent_node_id: NodeId,
     pub tool_call_id: String,
-    /// First message of the agent's own chat, when the daemon has its whole conversation. An agent
-    /// the CLI runs inside its own turn has none: this record is all there is.
+    /// First message of the agent's own chat (its nodes carry `content.agent_id`), when the daemon
+    /// keeps its conversation; absent, this record is all there is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub child_node_id: Option<NodeId>,
     /// Its task in a few words; empty until known.
@@ -1216,6 +1221,9 @@ pub struct Agent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     pub status: AgentStatus,
+    /// Why it cannot go on by itself, while it runs; absent when it can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuck: Option<String>,
     #[serde(default)]
     pub tool_call_count: u32,
     /// Up to the last 3 tool calls, newest first, each a short line (`"Read a.txt"`).

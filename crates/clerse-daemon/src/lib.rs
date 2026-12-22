@@ -428,7 +428,7 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
         eprintln!("clerse-daemon: marked {failed} interrupted turn(s) as error");
     }
     let now = data::store::now_ms();
-    (store.end_agents(None, AgentStatus::Failed, now)).map_err(io::Error::other)?;
+    (store.end_agents(None, AgentStatus::Stopped, now)).map_err(io::Error::other)?;
     let failed = store.fail_streaming_asides().map_err(io::Error::other)?;
     if failed > 0 {
         eprintln!("clerse-daemon: marked {failed} interrupted side question(s) as error");

@@ -235,8 +235,9 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 ## ADR 0026: Agents and background shells are stored records
 2026-12-22 · accepted (v0.2.0 run). Both were known only while a process lived: agents in daemon memory, shells not at all.
 
-- **An agent is a child chat** (table `agents`, `agent.list`, `agent_updated`), named by the reply and the tool call that started it, whatever the CLI. Three kinds fit one record: an agent the CLI runs inside its own turn (Claude: we get a summary, so there is no chat of its own), one whose whole conversation reaches us (a Codex thread), and one the daemon will run itself (`spawn_agent`, D6). The last two have `child_node_id`; nothing sets it yet.
-- Every change is stored before it is announced. At a turn's end its running agents are over; at the daemon's start all of them are (`failed`).
+- **An agent is a child chat** (table `agents`, `agent.list`, `agent_updated`), named by the reply and the tool call that started it, whatever the CLI. Three kinds fit one record: an agent the CLI runs inside its own turn (Claude), one that is a thread of the same process (Codex), and one the daemon will run itself (`spawn_agent`, D6). `child_node_id` names the agent's own chat. Claude's agents have none yet: today we keep only a summary; `--forward-subagent-text` gives the rest (row P5).
+- **An agent's own chat is made of ordinary nodes**, marked with `agent_id` on each. The mark keeps it out of `node.list`, so no client takes it for a chat of the project; what it cost counts to the chat that started it, and it is purged with the reply that started it. A call that reads such a chat comes with its first writer (P5).
+- Every change is stored before it is announced. An agent still running when its turn ends is over with it: `done`, `failed`, or `stopped` when the user stopped the turn. At the daemon's start all of them are `stopped`. `stuck` is there for a driver that can tell; none does yet.
 - **A permission request says which agent asks** (`agent_id`): by the tool call, which Claude reports under the agent, or by the agent's id when the CLI puts one on the request (declared by the Agent SDK, in no recording yet).
 
 ## ADR 0027: One fresh v0.2.0 schema in a new file

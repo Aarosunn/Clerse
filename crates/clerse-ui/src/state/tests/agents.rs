@@ -16,6 +16,7 @@ fn agent(id: &str, status: AgentStatus) -> Agent {
         agent_type: None,
         model: None,
         status,
+        stuck: None,
         tool_call_count: 0,
         recent_tools: vec![],
         steps: vec![],

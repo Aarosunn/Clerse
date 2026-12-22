@@ -53,9 +53,8 @@ fn is_agent_task(line: &TaskStartedLine) -> bool {
 fn parse_status(s: &str) -> Option<AgentStatus> {
     match s.to_ascii_lowercase().as_str() {
         "completed" | "done" | "success" => Some(AgentStatus::Done),
-        "failed" | "error" | "killed" | "cancelled" | "canceled" | "stopped" => {
-            Some(AgentStatus::Failed)
-        }
+        "failed" | "error" => Some(AgentStatus::Failed),
+        "killed" | "cancelled" | "canceled" | "stopped" => Some(AgentStatus::Stopped),
         "running" | "in_progress" | "pending" => Some(AgentStatus::Running),
         _ => None,
     }
@@ -64,7 +63,7 @@ fn parse_status(s: &str) -> Option<AgentStatus> {
 fn finish_entry(entry: &mut Entry, status: AgentStatus, at_ms: i64) -> bool {
     let before = (entry.agent.status, entry.agent.ended_at);
     entry.agent.status = status;
-    if matches!(status, AgentStatus::Done | AgentStatus::Failed) && entry.agent.ended_at.is_none() {
+    if status != AgentStatus::Running && entry.agent.ended_at.is_none() {
         entry.agent.ended_at = Some(at_ms.max(entry.agent.started_at));
     }
     (entry.agent.status, entry.agent.ended_at) != before
@@ -215,6 +214,7 @@ impl TurnAgents {
                     agent_type: None,
                     model: None,
                     status: AgentStatus::Running,
+                    stuck: None,
                     tool_call_count: 0,
                     recent_tools: Vec::new(),
                     steps: Vec::new(),
@@ -536,19 +536,14 @@ impl TurnAgents {
     }
 
     /// The turn ended: an agent it left running is over with it.
-    pub(crate) fn settle(&mut self, app: &App, failed: bool) {
+    pub(crate) fn settle(&mut self, app: &App, status: AgentStatus) {
         self.settled = true;
-        settle(app, self.node_id, failed);
+        settle(app, self.node_id, status);
     }
 }
 
 /// Ends the agents of `node_id`'s turn that still run, and says so.
-pub(crate) fn settle(app: &App, node_id: NodeId, failed: bool) {
-    let status = if failed {
-        AgentStatus::Failed
-    } else {
-        AgentStatus::Done
-    };
+pub(crate) fn settle(app: &App, node_id: NodeId, status: AgentStatus) {
     match app.store.end_agents(Some(node_id), status, now_ms()) {
         Ok(ended) => {
             for agent in ended {
@@ -775,7 +770,7 @@ mod tests {
         let done = b.on_spawn_tool_result("b", false, 1500);
         b.publish(&app, done);
 
-        a.settle(&app, true);
+        a.settle(&app, AgentStatus::Failed);
         let late = a.on_spawn_tool_result("a", false, 1600);
         a.publish(&app, late);
         let _running = spawn(two, "c");
@@ -803,8 +798,8 @@ mod tests {
 
         // The next daemon: what still ran died with this one.
         let next = Store::open(&db).unwrap();
-        next.end_agents(None, AgentStatus::Failed, 2000).unwrap();
-        (want[2].2, want[2].3) = (AgentStatus::Failed, true);
+        next.end_agents(None, AgentStatus::Stopped, 2000).unwrap();
+        (want[2].2, want[2].3) = (AgentStatus::Stopped, true);
         assert_eq!(got(next.agents(chat).unwrap()), want);
     }
 
