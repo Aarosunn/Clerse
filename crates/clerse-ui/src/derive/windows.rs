@@ -705,6 +705,7 @@ fn about(
         Some(About {
             text: (unwritten.then(|| working_on(&said)).flatten()).unwrap_or(stored),
             agent: model.agent_of(root.id).into(),
+            describes: model.lacks(root.id, Lack::Asides).is_none(),
             by_agent,
             rewriting: model.rewriting(root.id),
         })
@@ -712,6 +713,7 @@ fn about(
         working_on(&said).map(|text| About {
             text,
             agent: nodes.first().map_or("", |n| model.agent_of(n.id)).into(),
+            describes: true,
             by_agent: false,
             rewriting: false,
         })

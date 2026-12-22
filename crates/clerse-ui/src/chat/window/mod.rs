@@ -423,8 +423,9 @@ pub struct ThreadWindow {
     pub(crate) lit_line: Option<usize>,
     /// Where the pictures of its sent messages are made and kept.
     pub(crate) pictures: Option<Entity<crate::chat::pictures::SentPictures>>,
-    /// The account it runs on has a Bypass mode for its pill to go to.
-    pub has_bypass: bool,
+    /// What the account of its next turn makes of the modes, for its pill. `None`: a scene without a
+    /// daemon, whose window names only the CLI.
+    pub modes: Option<crate::chat::mode::Modes>,
     /// A branch's chip tooltip ("Show the message this branch forks"): the chip shows when it is set (M51).
     pub branch_from: Option<String>,
     /// The message being pulled out of the window: drawn faint meanwhile.
@@ -689,7 +690,7 @@ impl ThreadWindow {
             reply_meta: vec![],
             can_close_chat: false,
             lit_line: None,
-            has_bypass: true,
+            modes: None,
             branch_from: None,
             pulled: None,
             drawn_at: Default::default(),

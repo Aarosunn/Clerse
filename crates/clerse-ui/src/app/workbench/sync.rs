@@ -724,7 +724,7 @@ impl Workbench {
                     ),
                     _ => None,
                 };
-            let has_bypass = v.win.mode.is_none() || self.has_bypass(id);
+            let modes = v.win.mode.and_then(|_| self.modes(id));
             let branch_from =
                 crate::derive::branch_point(&self.scene.windows, &self.scene.links, id)
                     .map(|b| b.2);
@@ -797,8 +797,8 @@ impl Workbench {
                     t.branch_from = branch_from;
                     changed = true;
                 }
-                if t.has_bypass != has_bypass {
-                    t.has_bypass = has_bypass;
+                if t.modes != modes {
+                    t.modes = modes;
                     changed = true;
                 }
                 if t.lit_line != lit_line {

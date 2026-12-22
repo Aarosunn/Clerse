@@ -22,8 +22,8 @@ pub fn kind_of(name: &str) -> ToolKind {
     }
 }
 
-/// A Claude account with the daemon's four models and both permission modes, no other ability
-/// given, for scenes and tests.
+/// A Claude account with the daemon's four models and both permission modes, that takes images, side
+/// questions and agents; no other ability is given. For scenes and tests.
 pub fn account(id: AccountId, name: &str) -> Account {
     let claude = [
         ("fable", "Fable 5.2"),
@@ -40,6 +40,9 @@ pub fn account(id: AccountId, name: &str) -> Account {
         cli_version: None,
         capabilities: Capabilities {
             modes: vec![PermissionMode::Auto, PermissionMode::Bypass],
+            images: true,
+            asides: true,
+            agents: true,
             ..Default::default()
         },
         auto_asks: false,
@@ -57,8 +60,7 @@ fn models(list: &[(&str, &str)], efforts: &[&str]) -> Vec<clerse_protocol::Model
         .collect()
 }
 
-/// The UX page's four accounts (index.html `ACCTS`), whose picker the scene fixtures show. This app
-/// does not know Antigravity's CLI yet.
+/// The UX page's four accounts (index.html `ACCTS`), whose picker the scene fixtures show.
 pub fn accounts() -> Vec<Account> {
     let four = ["low", "medium", "high", "xhigh"];
     let gemini = [
@@ -73,7 +75,11 @@ pub fn accounts() -> Vec<Account> {
         account(1, "Claude"),
         account(2, "Claude 2"),
         Account {
-            driver: Driver::Unknown,
+            driver: Driver::Antigravity,
+            capabilities: Capabilities {
+                modes: vec![PermissionMode::Auto],
+                ..Default::default()
+            },
             models: models(&gemini, &four),
             ..account(3, "Antigravity")
         },
@@ -482,6 +488,7 @@ fn canvas_description() -> Scene {
     use crate::canvas::scene::About;
     let mut scene = canvas_1();
     let about = |text: &str, by_agent| About {
+        describes: true,
         text: text.into(),
         agent: "Claude".into(),
         by_agent,

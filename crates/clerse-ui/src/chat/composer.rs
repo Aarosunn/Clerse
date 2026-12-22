@@ -2,15 +2,17 @@
 
 use std::time::Duration;
 
-use clerse_protocol::{Call, NodeId};
+use clerse_protocol::{AccountId, Call, NodeId};
 use clerse_theme::components::ComposerHit;
 use gpui::{Context, KeyDownEvent, Window};
 
+use super::mode::Modes;
 use super::slash::{self, Native, Outcome};
 use crate::app::picker::Own;
 use crate::app::ui_state::{AttachRow, Hit, Menu, UiAction, popover_key};
 use crate::app::workbench::Workbench;
 use crate::canvas::scene::{Body, Composer, WinId};
+use crate::derive::{Lack, lacks};
 use crate::state::{Mode, View};
 
 /// Shown in the composer after a model change until the next send (M63, artifact `#demo-cue`).
@@ -451,14 +453,27 @@ impl Workbench {
         }
     }
 
-    /// The permission modes of the account that window `win`'s next turn runs on.
-    pub(crate) fn has_bypass(&self, win: WinId) -> bool {
-        let Some(l) = self.live_ref() else {
-            return true;
-        };
-        let account = (self.controls.options(l.line_in(win)).account_id)
-            .unwrap_or_else(|| self.own(win, "").account);
-        super::mode::has_bypass(&l.model.accounts, account)
+    /// The account that window `win`'s next turn runs on.
+    fn next_account(&self, win: WinId) -> Option<AccountId> {
+        let picked = (self.controls.options(self.live_ref()?.line_in(win))).account_id;
+        Some(picked.unwrap_or_else(|| self.own(win, "").account))
+    }
+
+    /// The permission modes of that account; `None` without a daemon.
+    pub(crate) fn modes(&self, win: WinId) -> Option<Modes> {
+        let accounts = &self.live_ref()?.model.accounts;
+        Some(Modes::of(accounts, self.next_account(win)?))
+    }
+
+    fn has_bypass(&self, win: WinId) -> bool {
+        self.modes(win).is_none_or(|m| m.bypass)
+    }
+
+    /// Why the next message of the composer on screen takes no image. `None`: it does.
+    fn no_images(&self) -> Option<String> {
+        let l = self.live_ref()?;
+        let account = self.next_account(l.win_of_line(self.composer_win?))?;
+        lacks(&l.model.accounts, account, Lack::Images)
     }
 
     /// Ask the daemon (`chat.set_mode`, named by the shown chain's tip: the daemon resolves the
@@ -554,6 +569,7 @@ impl Workbench {
         let pick = self.controls.attach_pick(&a);
         let a = if pick.is_some() { UiAction::Close } else { a };
         let was_open = self.controls.open.is_some();
+        let was_picker = self.controls.picker().is_some();
         if !was_open {
             if matches!(a, UiAction::Toggle(..) | UiAction::TogglePicker { .. })
                 && !self.can_open_popover()
@@ -575,6 +591,12 @@ impl Workbench {
             }
         }
         let open = self.controls.open.is_some();
+        if self.controls.picker().is_some() && !was_picker {
+            self.with_live(window, cx, |l| {
+                let asks = l.model.ask_models();
+                l.send_all(asks);
+            });
+        }
         if open && !was_open {
             window.focus(&self.focus);
         } else if !open && was_open && self.refocus_input {
@@ -595,7 +617,10 @@ impl Workbench {
     ) {
         match row {
             AttachRow::File => self.pick_attachments(false, window, cx),
-            AttachRow::Image => self.pick_attachments(true, window, cx),
+            AttachRow::Image => match self.no_images() {
+                Some(why) => self.attach_note(why, window, cx),
+                None => self.pick_attachments(true, window, cx),
+            },
             // artifact `plus-note`: a new empty note View linked to this chat.
             AttachRow::Note => {
                 // Linked to the window it was made in (its head node), as a View's chain links.
@@ -646,15 +671,22 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let no_images = self.no_images();
         self.with_live(window, cx, |l| {
             for p in paths {
-                l.model.attach_path(p, images_only);
+                match &no_images {
+                    Some(why) if crate::chat::attach::is_image(p) => l.model.set_error(why.clone()),
+                    _ => l.model.attach_path(p, images_only),
+                }
             }
         });
     }
 
     /// ctrl-v: an image on the clipboard becomes a chip. (Text paste is not built.)
     pub(crate) fn paste_attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(why) = self.no_images() {
+            return self.attach_note(why, window, cx);
+        }
         let img = cx.read_from_clipboard().and_then(|c| {
             c.entries().iter().find_map(|e| match e {
                 gpui::ClipboardEntry::Image(i) => Some(i.clone()),

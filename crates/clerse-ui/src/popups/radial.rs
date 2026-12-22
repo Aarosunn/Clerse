@@ -437,8 +437,18 @@ impl Workbench {
             badge: badges[0].and_then(Badge::count),
             on_click: act(|t, w, win, cx| t.ring_collection(w, win, cx)),
         }];
-        let kinds = (crate::chat::side::FAN.into_iter())
-            .filter(|k| *k == SideKind::Agents || l.model.has_shells(id as NodeId));
+        let kinds = (crate::chat::side::FAN.into_iter()).filter(|k| match k {
+            // Those of before a change of CLI stay in reach.
+            SideKind::Agents => {
+                let key = SideKey {
+                    kind: *k,
+                    owner: id as NodeId,
+                };
+                l.model.has_agents(id as NodeId)
+                    || l.sides.get(&key).is_some_and(|of| !of.is_empty())
+            }
+            SideKind::Shells => l.model.has_shells(id as NodeId),
+        });
         out.extend(kinds.map(|kind| {
             let this = this.clone();
             let key = SideKey {

@@ -4,7 +4,7 @@ use crate::chat::slash::SuggestBody;
 use clerse_theme::components::{ChipMark, FileChip, PickAt};
 
 /// The model label of `win`, which runs on `label` while nothing was picked.
-fn model_label(t: &Workbench, win: WinId, label: &str) -> String {
+pub(super) fn model_label(t: &Workbench, win: WinId, label: &str) -> String {
     t.controls.model_label(win, Own::first(label))
 }
 
@@ -376,7 +376,7 @@ fn a_bypass_chat_goes_to_auto_with_an_account_that_has_no_bypass(cx: &mut TestAp
         mode: P::Auto,
     };
     incoming(&wb, cx, Incoming::msg(ServerMsg::event(now_auto)));
-    assert!(!wb.read_with(cx, |t, cx| t.windows[&1].read(cx).has_bypass));
+    assert!(!wb.read_with(cx, |t, cx| t.windows[&1].read(cx).modes.unwrap().bypass));
     click_on(cx, "win-mode-frame-1");
     assert_eq!(sent(&wb, cx), vec![]);
 }
@@ -446,7 +446,7 @@ fn chips(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<FileChip> {
     })
 }
 
-fn chip_names(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
+pub(super) fn chip_names(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
     let chips = chips(wb, cx);
     chips.iter().map(|c| c.name.to_string()).collect()
 }

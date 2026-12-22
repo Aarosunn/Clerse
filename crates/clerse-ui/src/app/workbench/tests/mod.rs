@@ -12,6 +12,7 @@ use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext
 use serde_json::json;
 
 mod abroad;
+mod antigravity;
 mod attempts;
 mod canvas_input;
 mod clear;

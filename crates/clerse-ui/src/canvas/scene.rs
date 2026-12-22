@@ -306,6 +306,8 @@ pub struct About {
     pub text: String,
     /// Who writes one when asked: "Claude".
     pub agent: String,
+    /// It can be asked to.
+    pub describes: bool,
     /// Claude wrote it (the owner pressed "Let Claude write it").
     pub by_agent: bool,
     /// A `chat.describe` is out: nothing shown changes until it answers.
@@ -1125,6 +1127,7 @@ mod tests {
         let about = |text: &str, by_agent, rewriting| About {
             text: text.into(),
             agent: "Claude".into(),
+            describes: true,
             by_agent,
             rewriting,
         };

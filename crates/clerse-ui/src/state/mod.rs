@@ -20,6 +20,7 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
 
 use crate::chat::queue::Message;
+use crate::derive::{Lack, lacks};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Placements, Surface, Token, Undo};
 
@@ -801,6 +802,27 @@ impl Model {
         let n = self.index_of(node).map(|i| &self.nodes[i]).or_else(own);
         let id = n?.account_id;
         self.accounts.iter().find(|a| a.id == id)
+    }
+
+    /// Why the chat of `node` has no `what`; `None`: it has.
+    pub fn lacks(&self, node: NodeId, what: Lack) -> Option<String> {
+        lacks(&self.accounts, self.account_of(node)?.id, what)
+    }
+
+    /// The CLI of `node`'s chat starts agents. True until the accounts are known.
+    pub fn has_agents(&self, node: NodeId) -> bool {
+        self.account_of(node).is_none_or(|a| a.capabilities.agents)
+    }
+
+    /// The model picker opened: the accounts whose CLI says its models only when asked, and has not.
+    /// `accounts_updated` brings them.
+    pub fn ask_models(&self) -> Vec<Call> {
+        let asked = |a: &&Account| a.driver == Driver::Antigravity && a.models.is_empty();
+        let ask = |a: &Account| Call::AccountModels { account_id: a.id };
+        match self.connected {
+            true => self.accounts.iter().filter(asked).map(ask).collect(),
+            false => vec![],
+        }
     }
 
     /// Revision of `commands`: unchanged while no chat's command list changed.
