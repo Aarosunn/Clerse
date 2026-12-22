@@ -464,6 +464,7 @@ async fn daemon_startup_sweep_deletes_expired_replaced_transcript() {
         claude_bin: "x".into(),
         codex_bin: None,
         transcripts_dir: root.clone(),
+        agent_tools: None,
     };
     let h1 = start(cfg()).await.unwrap();
     h1.shutdown().await;

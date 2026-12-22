@@ -75,7 +75,12 @@ pub fn listen(path: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
-pub async fn accept_loop(app: Arc<App>, listener: UnixListener) {
+/// Serves each connection to `listener` with `serve`, for as long as the daemon runs.
+pub async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
+    app: Arc<App>,
+    listener: UnixListener,
+    serve: fn(Arc<App>, UnixStream) -> F,
+) {
     let mut said = None;
     loop {
         match listener.accept().await {
@@ -100,7 +105,7 @@ pub async fn accept_loop(app: Arc<App>, listener: UnixListener) {
 /// events it caused, before anything about its next request. Long-running or blocking async RPCs
 /// (`chat.describe`, `project.files`) run on spawned tasks and deliver their responses through
 /// `resp_tx` so events and other RPCs on the same connection never block.
-async fn serve(app: Arc<App>, stream: UnixStream) {
+pub async fn serve(app: Arc<App>, stream: UnixStream) {
     let (rd, mut wr) = stream.into_split();
     let mut rd = BufReader::new(rd);
     let mut buf = Vec::new();
@@ -118,7 +123,7 @@ async fn serve(app: Arc<App>, stream: UnixStream) {
                 None => { sub.rx = None; continue } // channel closed; don't spin on it
             },
             Some(resp) = resp_rx.recv() => resp,
-            line = read_line(&mut rd, &mut buf) => match line {
+            line = read_line(&mut rd, &mut buf, MAX_LINE) => match line {
                 Line::Got(line) if line.trim().is_empty() => continue,
                 Line::Got(line) => match handle_line(&app, &line, &mut sub, &resp_tx) {
                     Some(resp) => encode(&resp),
@@ -159,15 +164,19 @@ async fn serve(app: Arc<App>, stream: UnixStream) {
 /// Longest request line: 20 MB of images as base64 plus slack (review-5 #7).
 const MAX_LINE: usize = 32 * 1024 * 1024;
 
-enum Line {
+pub(super) enum Line {
     Got(String),
     TooLong,
     Eof,
 }
 
-/// One `\n`-terminated line, never buffering more than `MAX_LINE`. `buf` keeps a partial line
+/// One `\n`-terminated line, never buffering more than `max` bytes. `buf` keeps a partial line
 /// between calls, so a `select!` that drops this future loses nothing.
-async fn read_line(rd: &mut BufReader<tokio::net::unix::OwnedReadHalf>, buf: &mut Vec<u8>) -> Line {
+pub(super) async fn read_line(
+    rd: &mut BufReader<tokio::net::unix::OwnedReadHalf>,
+    buf: &mut Vec<u8>,
+    max: usize,
+) -> Line {
     loop {
         let chunk = match rd.fill_buf().await {
             Ok(c) if !c.is_empty() => c,
@@ -177,7 +186,7 @@ async fn read_line(rd: &mut BufReader<tokio::net::unix::OwnedReadHalf>, buf: &mu
             Some(i) => (i + 1, true),
             None => (chunk.len(), false),
         };
-        if buf.len() + take > MAX_LINE {
+        if buf.len() + take > max {
             return Line::TooLong;
         }
         buf.extend_from_slice(&chunk[..take]);

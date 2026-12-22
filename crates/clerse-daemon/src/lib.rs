@@ -48,6 +48,9 @@ pub fn scrub_claude_env(cmd: &mut tokio::process::Command) {
     drivers::process::scrub_inherited_env(cmd);
 }
 
+/// `clerse-daemon agent-tools`, instead of a daemon.
+pub use communication::agent_socket::relay as relay_agent_tools;
+
 /// The `codex` on this computer, for [`Config::codex_bin`].
 pub fn find_codex() -> Option<PathBuf> {
     drivers::codex::command::found()
@@ -65,6 +68,9 @@ pub struct Config {
     /// Root directory of Claude Code CLI session transcripts (`$CLERSE_TRANSCRIPTS_DIR`, else
     /// `<home>/.claude/projects`). Used by the 7-day `/clear` retention sweep (ADR 0015).
     pub transcripts_dir: PathBuf,
+    /// This program: a CLI starts it with `agent-tools` ([`relay_agent_tools`]) to let its chat
+    /// start agents (ADR 0031). `None`: chats cannot.
+    pub agent_tools: Option<PathBuf>,
 }
 
 /// The tag of an event about no one workspace ([`App::emit_to_all`]): every connection gets it.
@@ -115,6 +121,8 @@ pub(crate) struct App {
     /// How many agents run, in the same processes. Counted there and not in the store: what could
     /// not be written must neither end an agent nor keep one.
     pub(crate) agents_running: Arc<AtomicU32>,
+    /// The keys of the CLI sessions that have the agent tools.
+    pub(crate) agent_keys: Arc<communication::agent_socket::Keys>,
     pub claude_bin: PathBuf,
     /// See [`Config::codex_bin`].
     pub codex_bin: Option<PathBuf>,
@@ -459,6 +467,7 @@ impl App {
             live: Default::default(),
             shells: Default::default(),
             agents_running: Default::default(),
+            agent_keys: Default::default(),
             claude_bin: PathBuf::new(),
             codex_bin: None,
             codex: Default::default(),
@@ -472,8 +481,9 @@ impl App {
 /// A running daemon. Dropping it does not stop it; call [`Handle::shutdown`].
 pub struct Handle {
     app: Arc<App>,
-    accept: tokio::task::JoinHandle<()>,
-    socket: PathBuf,
+    /// One per socket.
+    accept: Vec<tokio::task::JoinHandle<()>>,
+    sockets: Vec<PathBuf>,
     /// Exclusive lock on `<socket>.lock`, held for the daemon's lifetime (released on drop).
     _lock: std::fs::File,
 }
@@ -487,8 +497,10 @@ impl Handle {
     /// Stop accepting, drop every connection, turn and parked session (which kills their processes),
     /// remove the socket.
     pub async fn shutdown(self) {
-        self.accept.abort();
-        let _ = self.accept.await;
+        for accept in self.accept {
+            accept.abort();
+            let _ = accept.await;
+        }
         let mut tasks =
             std::mem::take(&mut *self.app.tasks.lock().unwrap_or_else(|e| e.into_inner()));
         tasks.shutdown().await;
@@ -496,7 +508,9 @@ impl Handle {
         if let Err(e) = self.app.store.flush_live_text() {
             eprintln!("clerse-daemon: could not save streamed text: {e}");
         }
-        let _ = std::fs::remove_file(&self.socket);
+        for socket in &self.sockets {
+            let _ = std::fs::remove_file(socket);
+        }
     }
 }
 
@@ -517,6 +531,11 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     create_private_dir(&data_dir, 0o700)?;
     let data_lock = lock::claim_data(&config.db_path, &config.socket).await?;
     let store = open_store(&config)?;
+    let agents = config.agent_tools.and_then(|program| {
+        communication::agent_socket::open(&program, &config.socket)
+            .inspect_err(|e| eprintln!("clerse-daemon: chats cannot start agents: {e}"))
+            .ok()
+    });
     let listener = communication::socket::listen(&config.socket)?;
     let app = Arc::new(App {
         store,
@@ -538,6 +557,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         live: Default::default(),
         shells: Default::default(),
         agents_running: Default::default(),
+        agent_keys: Default::default(),
         claude_bin: config.claude_bin,
         codex_bin: config.codex_bin,
         codex: Default::default(),
@@ -550,11 +570,26 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     drivers::codex::remove_old_images(&app);
     features::accounts::add_found_codex(&app);
     features::accounts::tell_codex(&app);
-    let accept = tokio::spawn(communication::socket::accept_loop(app.clone(), listener));
+    use communication::{agent_socket, socket};
+    let mut sockets = vec![config.socket];
+    let mut accept = vec![tokio::spawn(socket::accept_loop(
+        app.clone(),
+        listener,
+        socket::serve,
+    ))];
+    if let Some((server, listener)) = agents {
+        sockets.push(server.socket.into());
+        let serve = agent_socket::serve;
+        accept.push(tokio::spawn(socket::accept_loop(
+            app.clone(),
+            listener,
+            serve,
+        )));
+    }
     Ok(Handle {
         app,
         accept,
-        socket: config.socket,
+        sockets,
         _lock: lock,
     })
 }

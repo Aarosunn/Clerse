@@ -1,0 +1,344 @@
+//! The two tools the daemon gives the CLI of a chat (ADR 0031): `spawn_agent` starts an agent on any
+//! account, `agent_result` waits for its answer. They are an MCP server: JSON-RPC, one message per
+//! line. This file is what is said on that line; who may say it is `communication/agent_socket.rs`.
+
+use crate::App;
+use crate::drivers;
+use crate::execution::start::MAX_AGENTS;
+use crate::features::accounts;
+use clerse_protocol::{Account, Driver, Model, PermissionMode};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+pub(crate) const SPAWN: &str = "spawn_agent";
+pub(crate) const RESULT: &str = "agent_result";
+
+/// The longest wait of [`RESULT`]. Claude moves a call that takes over 2 minutes to the background.
+const MAX_WAIT_SECS: u64 = 100;
+/// The longest name of an agent, in characters.
+const MAX_NAME: usize = 40;
+
+/// The versions of MCP whose messages are the ones below. The last is for a CLI that asks for another.
+const VERSIONS: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-11-25", "2025-06-18"];
+
+const NO_SUCH_METHOD: i64 = -32601;
+const BAD_PARAMS: i64 = -32602;
+
+/// Who does what the tools say.
+pub(crate) trait Tools {
+    /// The tools, as `tools/list` has them.
+    fn list(&self) -> Value;
+    /// Err: why not, in one sentence for the model.
+    fn call(&self, tool: &str, input: &Value)
+    -> impl Future<Output = Result<Value, String>> + Send;
+}
+
+/// The answer to one line of the CLI, with its newline. `None`: it takes none (a notification), or
+/// cannot be read.
+pub(crate) async fn answer(line: &str, tools: &impl Tools) -> Option<String> {
+    let message: Value = serde_json::from_str(line).ok()?;
+    let method = message["method"].as_str()?;
+    let id = message
+        .get("id")
+        .filter(|id| id.is_string() || id.is_number())?;
+    let params = &message["params"];
+    let said = match method {
+        "initialize" => Ok(hello(params)),
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({"tools": tools.list()})),
+        "tools/call" => call(params, tools).await,
+        _ => Err((NO_SUCH_METHOD, format!("no method {method}"))),
+    };
+    let answer = match said {
+        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+        Err((code, message)) => {
+            json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+        }
+    };
+    Some(format!("{answer}\n"))
+}
+
+fn hello(params: &Value) -> Value {
+    let asked = params["protocolVersion"].as_str().unwrap_or_default();
+    let version = (VERSIONS.iter())
+        .find(|v| **v == asked)
+        .unwrap_or(&VERSIONS[VERSIONS.len() - 1]);
+    json!({
+        "protocolVersion": version,
+        "capabilities": {"tools": {}},
+        "serverInfo": {"name": "clerse", "version": env!("CARGO_PKG_VERSION")},
+    })
+}
+
+async fn call(params: &Value, tools: &impl Tools) -> Result<Value, (i64, String)> {
+    let name = params["name"].as_str().unwrap_or_default();
+    if ![SPAWN, RESULT].contains(&name) {
+        return Err((BAD_PARAMS, format!("no tool {name:?}")));
+    }
+    let text = |text: String| json!([{"type": "text", "text": text}]);
+    Ok(match tools.call(name, &params["arguments"]).await {
+        Ok(result) => json!({"content": text(result.to_string())}),
+        Err(why) => json!({"content": text(why), "isError": true}),
+    })
+}
+
+/// Whom a key was made for.
+pub(crate) enum Caller {
+    /// It has the tools only so that its CLI sees the same list as its chat's (another list loses
+    /// the prompt cache, ADR 0007). Whatever it calls is refused with these words.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "no CLI is offered the tools yet (ADR 0031)")
+    )]
+    Refused(&'static str),
+}
+
+/// The tools as one [`Caller`] has them.
+pub(crate) struct Offer {
+    pub app: Arc<App>,
+    pub caller: Arc<Caller>,
+}
+
+impl Tools for Offer {
+    fn list(&self) -> Value {
+        let accounts = accounts::list(&self.app).unwrap_or_else(|e| {
+            eprintln!(
+                "clerse-daemon: no accounts for the agent tools: {}",
+                e.message
+            );
+            vec![]
+        });
+        offered(&accounts)
+    }
+
+    async fn call(&self, _tool: &str, _input: &Value) -> Result<Value, String> {
+        match &*self.caller {
+            Caller::Refused(why) => Err((*why).to_owned()),
+        }
+    }
+}
+
+fn offered(accounts: &[Account]) -> Value {
+    let spawn = format!(
+        "Starts an agent: a second chat that does one task in this folder and gives one answer. \
+         Returns at once; collect the answer with {RESULT}. At most {MAX_AGENTS} run at once, over \
+         all chats. All of them end when your turn ends, so collect what you need before that. An \
+         agent knows nothing of this conversation: the task must say all it needs. It cannot ask \
+         you anything and cannot start agents. It can run on another account or model than you; it \
+         then uses that account's quota.\n\nAccounts:\n{}",
+        accounts
+            .iter()
+            .filter(|a| can_run_agents(a))
+            .map(account_line)
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    let result = format!(
+        "Waits until one of the agents you started with {SPAWN} has ended, or until wait_secs are \
+         over, and says how each stands: its answer if it is done, what it does if it still runs. \
+         Call it again for those that still run."
+    );
+    json!([
+        {
+            "name": SPAWN,
+            "description": spawn,
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string", "minLength": 1, "maxLength": MAX_NAME,
+                        "description": "The task in a few words, for the user's list of agents.",
+                    },
+                    "task": {
+                        "type": "string", "minLength": 1,
+                        "description": "What it has to do, and what its answer has to say.",
+                    },
+                    "account": {
+                        "type": "integer",
+                        "description": "The number of an account above. Left out: yours.",
+                    },
+                    "model": {
+                        "type": "string",
+                        "description": "A model of that account. Left out: yours, or on another \
+                                        account its default.",
+                    },
+                    "effort": {
+                        "type": "string",
+                        "description": "An effort level of that model. Left out: the CLI's default.",
+                    },
+                },
+                "required": ["name", "task"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": RESULT,
+            "description": result,
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agents": {
+                        "type": "array", "items": {"type": "integer"},
+                        "description": format!("The numbers {SPAWN} gave. Left out: all whose \
+                                                answer you do not have yet."),
+                    },
+                    "wait_secs": {
+                        "type": "integer", "minimum": 0, "maximum": MAX_WAIT_SECS,
+                        "description": format!("Left out: {MAX_WAIT_SECS}. 0: only look."),
+                    },
+                },
+                "additionalProperties": false,
+            },
+        },
+    ])
+}
+
+/// An agent runs in Auto and in nothing else (ADR 0031).
+fn can_run_agents(a: &Account) -> bool {
+    drivers::capabilities(a.driver)
+        .modes
+        .contains(&PermissionMode::Auto)
+}
+
+fn account_line(a: &Account) -> String {
+    let cli = match a.driver {
+        Driver::Claude => "Claude Code",
+        Driver::Codex => "Codex",
+        Driver::Unknown => "unknown",
+    };
+    let model = |m: &Model| match m.efforts.join(", ") {
+        efforts if efforts.is_empty() => m.id.clone(),
+        efforts => format!("{} (effort: {efforts})", m.id),
+    };
+    let models = match &a.models[..] {
+        [] => "not known yet, so leave model and effort out".to_owned(),
+        models => models.iter().map(model).collect::<Vec<_>>().join("; "),
+    };
+    format!("{}: {}, {cli}. Models: {models}", a.id, a.name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fake;
+
+    impl Tools for Fake {
+        fn list(&self) -> Value {
+            json!([{"name": SPAWN}])
+        }
+
+        async fn call(&self, tool: &str, input: &Value) -> Result<Value, String> {
+            match input["task"].as_str() {
+                Some(task) => Ok(json!({"tool": tool, "task": task})),
+                None => Err("what is its task?".into()),
+            }
+        }
+    }
+
+    async fn said(line: &str) -> Option<Value> {
+        let answer = answer(line, &Fake).await?;
+        assert_eq!(answer.matches('\n').count(), 1, "one line: {answer}");
+        Some(serde_json::from_str(&answer).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_line_gets_its_answer_or_none() {
+        let result =
+            |id: Value, result: Value| json!({"jsonrpc": "2.0", "id": id, "result": result});
+        let text = |t: &str| json!([{"type": "text", "text": t}]);
+        let version = |asked: &str, got: &str| {
+            let hello = json!({
+                "protocolVersion": got,
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "clerse", "version": env!("CARGO_PKG_VERSION")},
+            });
+            let ask =
+                json!({"id": 0, "method": "initialize", "params": {"protocolVersion": asked}});
+            (ask, result(json!(0), hello))
+        };
+        for (ask, want) in [
+            version("2025-03-26", "2025-03-26"),
+            version("2099-01-01", "2025-06-18"),
+            (
+                json!({"id": "a", "method": "ping"}),
+                result(json!("a"), json!({})),
+            ),
+            (
+                json!({"id": 1, "method": "tools/list", "params": {}}),
+                result(json!(1), json!({"tools": [{"name": SPAWN}]})),
+            ),
+            (
+                json!({"id": 2, "method": "tools/call",
+                    "params": {"name": SPAWN, "arguments": {"task": "a\nb"}}}),
+                result(
+                    json!(2),
+                    json!({"content": text(r#"{"task":"a\nb","tool":"spawn_agent"}"#)}),
+                ),
+            ),
+            (
+                json!({"id": 3, "method": "tools/call", "params": {"name": RESULT}}),
+                result(
+                    json!(3),
+                    json!({"content": text("what is its task?"), "isError": true}),
+                ),
+            ),
+            (
+                json!({"id": 4, "method": "tools/call", "params": {"name": "Bash"}}),
+                json!({"jsonrpc": "2.0", "id": 4,
+                    "error": {"code": BAD_PARAMS, "message": "no tool \"Bash\""}}),
+            ),
+            (
+                json!({"id": 5, "method": "resources/list"}),
+                json!({"jsonrpc": "2.0", "id": 5,
+                    "error": {"code": NO_SUCH_METHOD, "message": "no method resources/list"}}),
+            ),
+        ] {
+            assert_eq!(said(&ask.to_string()).await, Some(want), "{ask}");
+        }
+        for silent in [
+            r#"{"method": "notifications/initialized"}"#,
+            r#"{"id": null, "method": "ping"}"#,
+            r#"{"id": 1, "result": {}}"#,
+            r#"[{"id": 1, "method": "ping"}]"#,
+            r#"{"id": 1, "method": "ping""#,
+            "",
+        ] {
+            assert_eq!(said(silent).await, None, "{silent}");
+        }
+    }
+
+    /// The model chooses from what stands there, so it must be what the accounts have.
+    #[test]
+    fn the_description_lists_accounts_models_and_levels() {
+        let account = |id, driver, name: &str, models| Account {
+            id,
+            driver,
+            name: name.into(),
+            bin: Some("/secret/bin".into()),
+            config_dir: Some("/secret/folder".into()),
+            cli_version: None,
+            capabilities: drivers::capabilities(driver),
+            models,
+        };
+        let model = |id: &str, efforts: &[&str]| Model {
+            id: id.into(),
+            name: id.to_uppercase(),
+            efforts: efforts.iter().map(|e| (*e).into()).collect(),
+        };
+        let two = vec![model("opus", &["low", "high"]), model("haiku", &[])];
+        let tools = offered(&[
+            account(1, Driver::Claude, "Claude", two),
+            account(2, Driver::Codex, "Codex", vec![]),
+            account(3, Driver::Unknown, "New", vec![]),
+        ]);
+        let said = tools[0]["description"].as_str().unwrap();
+        let (_, list) = said.split_once("Accounts:\n").unwrap();
+        assert_eq!(
+            list,
+            "1: Claude, Claude Code. Models: opus (effort: low, high); haiku\n\
+             2: Codex, Codex. Models: not known yet, so leave model and effort out"
+        );
+        assert!(!tools.to_string().contains("secret"));
+    }
+}

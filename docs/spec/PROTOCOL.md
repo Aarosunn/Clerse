@@ -7,6 +7,7 @@ Source of truth: `crates/clerse-protocol/src/` (`records.rs`, `accounts.rs`, `me
 
 - Unix domain socket, NDJSON: one UTF-8 message per line, `\n` terminated (newlines inside strings are escaped). Blank lines are ignored.
 - Socket path: `$CLERSE_SOCKET`, else `clerse.sock` in the per-user runtime dir (`directories` crate, app `dev.clerse.clerse`), else the local data dir. SQLite data dir: `$CLERSE_DATA_DIR`, else the OS data dir. Linux and macOS only.
+- The socket beside it, `clerse-agents.sock`, is not for clients: the CLIs that the daemon starts reach their agent tools there (ADR 0031), each with a key of its own.
 - One connection carries both directions: send requests any time, match responses by `id`; events arrive interleaved. A connection receives events from the moment it connects (see Events for which). The events a request caused follow its response, before anything about the next request, except `chat.describe` and `project.files`, which answer when done without blocking the connection.
 - Request line limit 32 MB: longer gets `bad_request` (`id` 0) and the connection is closed.
 - A client that falls far behind silently misses events: re-run `node.list` if you suspect a gap.
