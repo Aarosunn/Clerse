@@ -36,6 +36,9 @@ pub enum LeftPopup {
     Views,
     /// The btw panel (`+` > btw, `B`, the left radial's clock): one panel, two modes.
     Btw(BtwMode),
+    /// The agents or shells of one chat or branch, which stays its own when the selection moves
+    /// (the chip in a head, the left radial).
+    Side(side_windows::SideKey),
     /// The tool panel of a finished group of reads or searches (a click on its line).
     Tools,
 }

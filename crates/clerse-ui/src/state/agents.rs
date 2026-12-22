@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::chat::agents::{AgentHit, Agents};
-use clerse_protocol::AgentId;
+use clerse_protocol::{Agent, AgentId};
 
 /// The own chats of the agents whose windows are open: nothing is kept of any other agent.
 #[derive(Default)]
@@ -64,6 +64,15 @@ impl Model {
     /// The own chat of agent `id`, its task first; empty until it is read.
     pub fn agent_chat(&self, id: AgentId) -> &[Node] {
         self.agent_chats.0.get(&id).map_or(&[], |c| &c.nodes)
+    }
+
+    /// The agents started in chat `root`, oldest first.
+    pub fn agents_of(&self, root: NodeId) -> &[Agent] {
+        self.agents.of(root)
+    }
+
+    pub fn agent(&self, id: AgentId) -> Option<&Agent> {
+        self.agents.find(id)
     }
 
     /// The read of the subagents of the chat window `win` belongs to, once per chat and

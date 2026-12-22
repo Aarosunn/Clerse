@@ -440,6 +440,7 @@ impl CodexSession {
                 raw: json!({ "totalTokens": used, "maxTokens": max }),
             })),
             Event::Model(model) => DriverEvent::Model(model),
+            Event::OtherRights(differs) => return self.other_rights(&differs),
             Event::Warning(text) => DriverEvent::Warning(text),
             Event::Retrying(failure) => {
                 DriverEvent::Warning(format!("Codex tries again: {}", failure.message))
@@ -502,6 +503,22 @@ impl CodexSession {
         };
         let line = AgentLine::Said { call, said };
         self.ready.push_back(DriverEvent::Agent(line));
+    }
+
+    /// Codex may do something else from now on than the user picked. The chat never shows that as a
+    /// mode of its own: its turn ends here, and the next message opens another thread.
+    fn other_rights(&mut self, differs: &[String]) {
+        let message = format!("Codex changed this chat's rights: {}", differs.join("; "));
+        if matches!(self.phase, Phase::Starting | Phase::Running { .. }) {
+            self.fail(EndReason::CliError, message.clone());
+        }
+        // Without its thread the turn is stopped, also one that has not started yet, and its asks
+        // are refused.
+        self.end(Gone {
+            reason: EndReason::CliError,
+            message,
+        });
+        self.phase = Phase::Lost;
     }
 
     fn ask(&mut self, ask: translate::Ask, child: Option<&str>) {
@@ -838,7 +855,8 @@ fn input(prompt: &Prompt, images: &Images) -> Vec<Input> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::connection::tests::{Played, SOON, done, play, turn};
+    use super::super::connection::tests::{Played, SOON, done, play, settings_of, turn};
+    use super::super::wire::Granted;
     use super::*;
     use crate::control::permissions::No;
     use crate::data::store::Store;
@@ -878,7 +896,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = App::for_test(Store::open(&dir.path().join("c.db")).unwrap());
         let mut codex = play(limits, queue);
-        let thread = Thread::new(codex.opens("t").await);
+        let granted = Granted {
+            access: Access::Auto,
+            cwd: json!("/p"),
+        };
+        let thread = Thread::new(codex.opens("t").await, granted);
         let setup = setup(PermissionMode::Auto);
         let connection = codex.connection.clone();
         let model = Some("m".into());
@@ -925,6 +947,21 @@ mod tests {
 
         fn deny(&mut self, ask: AskId, no: No) {
             self.session.answer(Verdict::for_test(ask, Say::Deny(no)));
+        }
+
+        /// Codex names the rights of `thread` anew.
+        async fn now_has(&self, thread: &str, settings: Value) {
+            let params = json!({ "threadSettings": settings });
+            let method = "thread/settings/updated";
+            self.codex.tells(method, thread, params).await;
+        }
+
+        /// The chat is over, and nobody can send in it.
+        async fn is_given_up(&mut self) {
+            let gone = timeout(SOON, self.session.next()).await.expect("an end");
+            let gone = gone.unwrap_err();
+            assert!(gone.message.contains("rights"), "{gone:?}");
+            assert!(self.send("more").is_err());
         }
 
         /// Codex asks two questions with the same text.
@@ -1333,6 +1370,116 @@ mod tests {
         let empty = json!({ "turnId": "x", "plan": [] });
         chat.codex.tells("turn/plan/updated", "t", empty).await;
         assert_eq!(chat.next().await, DriverEvent::Plan(vec![]));
+    }
+
+    #[tokio::test]
+    async fn changed_rights_stop_the_turn() {
+        let with = |key: &str, value: Value| {
+            let mut settings = settings_of(Access::Auto);
+            settings[key] = value;
+            settings
+        };
+        for (settings, says) in [
+            (settings_of(Access::Bypass), "dangerFullAccess"),
+            // Less is something else too: the chat does not show it.
+            (settings_of(Access::Aside), "readOnly"),
+            (with("cwd", json!("/")), r#"it works in "/""#),
+            (Value::Null, "its sandbox is null"),
+            (json!("workspaceWrite"), "its sandbox is null"),
+        ] {
+            let mut chat = chat(Limits::default()).await;
+            chat.runs("x").await;
+            chat.codex.asks(5, "t").await;
+            let ask = chat.ask().await.id;
+            chat.now_has("t", settings).await;
+            let end = chat.ends().await;
+            let why = failed_because(&end);
+            assert!(
+                why.starts_with("Codex changed this chat's rights: "),
+                "{why}"
+            );
+            assert!(why.contains(says), "{why}");
+            chat.allow(ask);
+            let stop = chat.codex.serves("turn/interrupt", done()).await;
+            assert_eq!(
+                (&stop["threadId"], &stop["turnId"]),
+                (&json!("t"), &json!("x"))
+            );
+            assert_eq!(chat.codex.refusals(), [5]);
+            chat.is_given_up().await;
+        }
+    }
+
+    /// Codex has the message but did not name its turn yet: that turn is stopped once it has a name.
+    #[tokio::test]
+    async fn changed_rights_stop_a_turn_that_only_starts() {
+        let mut chat = chat(Limits::default()).await;
+        chat.send("hi").unwrap();
+        assert_eq!(chat.codex.sent().await["method"], "turn/start");
+        chat.now_has("t", settings_of(Access::Bypass)).await;
+        assert!(failed_because(&chat.ends().await).contains("rights"));
+        chat.codex.tells("turn/started", "t", turn("x", "")).await;
+        let stop = chat.codex.serves("turn/interrupt", done()).await;
+        assert_eq!(stop["turnId"], "x");
+        chat.is_given_up().await;
+    }
+
+    #[tokio::test]
+    async fn after_changed_rights_nothing_is_sent() {
+        let mut chat = chat(Limits::default()).await;
+        chat.now_has("t", settings_of(Access::Bypass)).await;
+        assert!(chat.send("hi").is_err());
+        chat.is_given_up().await;
+    }
+
+    #[tokio::test]
+    async fn a_reviewer_that_is_not_the_user_stops_the_turn() {
+        let mut chat = chat(Limits::default()).await;
+        chat.runs("x").await;
+        let mut settings = settings_of(Access::Auto);
+        settings["approvalsReviewer"] = json!("auto_review");
+        chat.now_has("t", settings).await;
+        let end = chat.ends().await;
+        let why = failed_because(&end);
+        assert!(why.contains("the user does not decide its asks"), "{why}");
+    }
+
+    /// As Codex sent them: when a chat was put in plan mode, and when it was given another model.
+    #[tokio::test]
+    async fn the_same_rights_do_nothing() {
+        let mut chat = chat(Limits::default()).await;
+        chat.runs("x").await;
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../dev/fixtures/codex/");
+        for recording in ["subagent-question", "resume-badmodel"] {
+            let all = std::fs::read_to_string(format!("{folder}{recording}.jsonl")).unwrap();
+            let line = (all.lines()).find(|l| l.contains("thread/settings/updated"));
+            let line = line.unwrap().replace("/tmp/clerse-fixture/repo", "/p");
+            let mut line: Value = serde_json::from_str(&line).unwrap();
+            let settings = line["msg"]["params"]["threadSettings"].take();
+            assert!(settings.is_object(), "{recording}");
+            chat.now_has("t", settings).await;
+        }
+        let end = turn("x", "completed");
+        chat.codex.tells("turn/completed", "t", end).await;
+        while !matches!(chat.next().await, DriverEvent::TurnEnd(e) if e.end == End::Completed) {}
+        chat.runs("y").await;
+    }
+
+    /// A subagent may read only, but not do more than its chat.
+    #[tokio::test]
+    async fn a_subagents_rights_are_watched_too() {
+        let mut chat = chat(Limits::default()).await;
+        chat.runs("x").await;
+        let child = json!({ "item": { "type": "subAgentActivity", "id": "a",
+            "agentThreadId": "c", "kind": "started" } });
+        chat.codex.tells("item/started", "t", child).await;
+        for less in [Access::Auto, Access::Aside] {
+            chat.now_has("c", settings_of(less)).await;
+        }
+        let quiet = async { while !matches!(chat.next().await, DriverEvent::TurnEnd(_)) {} };
+        assert!(timeout(Duration::from_millis(50), quiet).await.is_err());
+        chat.now_has("c", settings_of(Access::Bypass)).await;
+        assert!(failed_because(&chat.ends().await).contains("dangerFullAccess"));
     }
 
     /// Codex could act on the answer before it hears of the Stop.

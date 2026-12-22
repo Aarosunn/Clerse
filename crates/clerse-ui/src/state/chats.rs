@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::canvas::section;
+use crate::state::side_windows::SideKey;
 use clerse_protocol::SectionLayout;
 
 /// The undo label of Add > View. Its undo closes the cards the window got since, too.
@@ -155,6 +156,12 @@ impl Model {
         if calls.is_empty() {
             self.local_steps.extend(local);
         } else {
+            let at_once = local.as_ref().is_some_and(crate::undo::Local::at_once);
+            let (now, local) = match at_once {
+                true => (local, None),
+                false => (None, local),
+            };
+            self.local_steps.extend(now);
             // A refusal of what goes out now drops the entry, and with it `local` (`respond`).
             self.undo.sent(e.id(), local, &calls);
         }
@@ -416,6 +423,33 @@ impl Model {
         self.set_layout(after, label)
     }
 
+    /// [`Model::arrange`] in one undo step with what the UI did itself, `local`: the step is that
+    /// alone when no section changes, or none can be stored (offline).
+    pub fn arrange_local(
+        &mut self,
+        drawn: &[SectionLayout],
+        new: &[SectionLayout],
+        label: &str,
+        local: crate::undo::Local,
+    ) -> Vec<Call> {
+        let arranged = self.arranged(drawn, new).filter(|_| self.connected);
+        let (Some(project_id), Some((before, after))) = (self.project, arranged) else {
+            self.act_local(label, local);
+            return vec![];
+        };
+        let entry =
+            Entry::local(label, local).moving(Placements::between(project_id, &before, &after));
+        self.layout = Some(after.clone());
+        let set = vec![Call::CanvasSet {
+            project_id,
+            layout: after,
+        }];
+        if let Some(s) = self.surface() {
+            self.undo.push_doing(s, entry, &set);
+        }
+        set
+    }
+
     /// The daemon is away: the status says so.
     fn offline(&mut self) -> bool {
         if !self.connected {
@@ -673,6 +707,19 @@ impl Model {
         if let Some(LeftPopup::Btw(BtwMode::History { open })) = &mut self.left_popup {
             *open = (*open != Some(id)).then_some(id);
         }
+    }
+
+    /// The list of a window's agents or shells is the open left popup: whose, and which.
+    pub fn side_list(&self) -> Option<SideKey> {
+        match self.left_popup {
+            Some(LeftPopup::Side(key)) => Some(key),
+            _ => None,
+        }
+    }
+
+    /// Open list `key` (the other left popups give way), or close it when it is the open one.
+    pub fn toggle_side_list(&mut self, key: SideKey) {
+        self.left_popup = (self.side_list() != Some(key)).then_some(LeftPopup::Side(key));
     }
 
     /// The tool panel is the open left popup.

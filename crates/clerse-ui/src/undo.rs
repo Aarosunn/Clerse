@@ -101,9 +101,20 @@ pub enum Local {
         from: Option<String>,
         to: Option<String>,
     },
+    /// Tabs of an agents or shells window closed or minimised, or (`back`) put back.
+    Side {
+        step: crate::state::side_windows::Step,
+        back: bool,
+    },
 }
 
 impl Local {
+    /// It is done with the canvas move it goes with, not once the daemon has answered: the tile and
+    /// its tabs come and go together.
+    pub fn at_once(&self) -> bool {
+        matches!(self, Local::Side { .. })
+    }
+
     /// The step that takes this one back.
     pub fn reversed(&self) -> Local {
         match self {
@@ -116,6 +127,10 @@ impl Local {
                 key: key.clone(),
                 from: to.clone(),
                 to: from.clone(),
+            },
+            Local::Side { step, back } => Local::Side {
+                step: step.clone(),
+                back: !back,
             },
         }
     }
@@ -370,7 +385,8 @@ impl Undo {
     pub fn push_doing(&mut self, s: Surface, mut e: Entry, action: &[Call]) {
         self.ids += 1;
         e.id = self.ids;
-        self.hand_out(e.id, Kind::Action, e.local.clone(), action);
+        let later = e.local.clone().filter(|l| !l.at_once());
+        self.hand_out(e.id, Kind::Action, later, action);
         let st = self.stacks.entry(s).or_default();
         st.undone.clear();
         st.done.push(e);
