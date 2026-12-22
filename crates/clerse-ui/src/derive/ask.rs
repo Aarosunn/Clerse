@@ -56,6 +56,12 @@ fn beside_command(input: &Value) -> Vec<String> {
         let value = (input.get(key)).filter(|v| !matches!(v, Value::Null | Value::Bool(false)))?;
         Some(match (key, value) {
             ("dangerouslyDisableSandbox", Value::Bool(true)) => "runs outside the sandbox".into(),
+            ("wantsUnfiltered", Value::Bool(true)) => "runs without the network filter".into(),
+            ("wantsLocalPorts", Value::Bool(true)) => "may use local ports and sockets".into(),
+            ("allowed_domains", Value::Array(hosts)) if hosts.iter().all(Value::is_string) => {
+                let hosts: Vec<_> = hosts.iter().filter_map(Value::as_str).collect();
+                format!("may reach: {}", hosts.join(", "))
+            }
             ("run_in_background", Value::Bool(true)) => {
                 "runs in the background, and can go on after the reply".into()
             }
@@ -66,7 +72,15 @@ fn beside_command(input: &Value) -> Vec<String> {
             _ => format!("{key} = {value}"),
         })
     };
-    let how = ["dangerouslyDisableSandbox", "run_in_background", "timeout"];
+    // The names and what they do: from the tool's description in Claude Code 2.1.355.
+    let how = [
+        "dangerouslyDisableSandbox",
+        "wantsUnfiltered",
+        "wantsLocalPorts",
+        "allowed_domains",
+        "run_in_background",
+        "timeout",
+    ];
     let mut lines: Vec<_> = how.into_iter().filter_map(said).collect();
     let mut shown = [&["command"], &how[..]].concat();
     if text("description") {
@@ -310,11 +324,15 @@ mod tests {
             })
         };
         let all = json!({ "command": "ls", "description": "List", "later": "x\u{202e}", "timeout": 1500,
-            "run_in_background": true, "dangerouslyDisableSandbox": true });
+            "run_in_background": true, "allowed_domains": ["a.example", "b.example"],
+            "wantsLocalPorts": true, "wantsUnfiltered": true, "dangerouslyDisableSandbox": true });
         assert_eq!(
             lines(all),
             [
                 "runs outside the sandbox",
+                "runs without the network filter",
+                "may use local ports and sockets",
+                "may reach: a.example, b.example",
                 "runs in the background, and can go on after the reply",
                 "time limit: 1.5 s",
                 "later = \"x\u{fffd}\"",
