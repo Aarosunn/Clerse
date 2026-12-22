@@ -8,8 +8,9 @@ use futures::StreamExt;
 use gpui::{Context, Task, Window};
 
 use super::live::unix_ms;
-use crate::app::client::{self, Incoming};
+use crate::app::client::{Finder, Incoming};
 use crate::app::workbench::Workbench;
+use crate::state::NoDaemon;
 
 /// Deltas applied in one go at most (a long backlog still lets frames through).
 const MAX_BATCH: usize = 256;
@@ -20,31 +21,32 @@ fn is_delta(m: &Incoming) -> bool {
         if matches!(**ev, Event::AssistantDelta { .. } | Event::AsideDelta { .. })))
 }
 
-/// Connects (spawning the daemon on first try), pumps messages into the model, and reconnects
-/// every second after the daemon goes away. On reconnect the model reloads the tree. Until then
-/// the first failure stays on screen: why the daemon did not start says more than the "can't
-/// reach" of each later try.
+/// Connects (starting the daemon if none runs, replacing an older one: [`Finder`]), pumps messages
+/// into the model, and tries again every second after the daemon goes away. On reconnect the model
+/// reloads the tree. Until then the first failure stays on screen: why the daemon did not start
+/// says more than the "can't reach" of each later try.
 pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
     cx.spawn_in(window, async move |this, cx| {
         let socket = socket_path();
-        let mut first = true;
+        let mut finder = Finder::default();
         let mut failure: Option<String> = None;
         loop {
             let path = socket.clone();
-            let spawn_ok = first;
-            let result = cx
+            let restart = this.update(cx, |v, _| {
+                v.live_mut()
+                    .is_some_and(|l| std::mem::take(&mut l.model.restart_daemon))
+            });
+            let Ok(restart) = restart else {
+                return; // window closed
+            };
+            let (back, result) = cx
                 .background_executor()
                 .spawn(async move {
-                    if spawn_ok {
-                        client::connect_or_spawn(&path)
-                    } else {
-                        client::connect(&path).map_err(|e| {
-                            format!("can't reach clerse-daemon at {}: {e}", path.display())
-                        })
-                    }
+                    let result = finder.find(&path, restart);
+                    (finder, result)
                 })
                 .await;
-            first = false;
+            finder = back;
             match result {
                 Ok((conn, mut rx)) => {
                     failure = None;
@@ -98,10 +100,16 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                         }
                     }
                 }
-                Err(e) => {
-                    let why = failure.get_or_insert(e).clone();
+                Err(no) => {
+                    let no = match no {
+                        NoDaemon::Down(why) => NoDaemon::Down(failure.get_or_insert(why).clone()),
+                        other => {
+                            failure = None;
+                            other
+                        }
+                    };
                     let ok = this.update_in(cx, |v, window, cx| {
-                        v.with_live(window, cx, |l| l.model.on_unreachable(why));
+                        v.with_live(window, cx, |l| l.model.on_unreachable(no));
                     });
                     if ok.is_err() {
                         return;

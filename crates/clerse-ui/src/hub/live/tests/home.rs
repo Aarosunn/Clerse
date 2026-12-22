@@ -237,7 +237,7 @@ fn each_location_heads_its_list_and_a_collection_drops_its_column() {
 #[test]
 fn an_empty_list_without_a_daemon_gives_the_reason() {
     let mut l = live(vec![]);
-    l.unreachable = Some("clerse-daemon: newer data".into());
+    l.unreachable = Some(NoDaemon::Down("clerse-daemon: newer data".into()));
     for home_view in HomeView::NAV {
         let st = MenuState {
             home_view,
@@ -246,8 +246,19 @@ fn an_empty_list_without_a_daemon_gives_the_reason() {
         let e = home_of(&l, &st).empty.unwrap();
         assert_eq!(e.message, "Your canvases can't be opened");
         assert_eq!(e.sub.as_deref(), Some("clerse-daemon: newer data"));
-        assert_eq!(e.new_canvas, None);
+        assert_eq!((e.new_canvas, e.restart), (None, None));
     }
+    // An old daemon that still works can be ended.
+    l.unreachable = Some(NoDaemon::Old {
+        turns: 2,
+        restarting: false,
+    });
+    let e = home_of(&l, &MenuState::default()).empty.unwrap();
+    assert_eq!(e.restart.as_deref(), Some("Restart now"));
+    assert_eq!(
+        click(&mut MenuState::default(), &l, Click::RestartDaemon),
+        Some(Action::RestartDaemon)
+    );
 }
 
 /// An empty list (menu.js `homeScreen`) says why, the first that applies: a

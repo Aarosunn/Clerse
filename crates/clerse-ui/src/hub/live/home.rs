@@ -180,17 +180,21 @@ pub(super) fn home(cx: &Ctx, cur: bool) -> Home {
     }
 }
 
-/// Why the list is empty: no daemon to list the canvases, else (menu.js `homeScreen`, first match) a collection with no canvas in
-/// it; no canvas at all (with the button that starts one); a filter that matches none; an empty
+/// Why the list is empty: no daemon to list the canvases; else (menu.js `homeScreen`, first match)
+/// a collection with no canvas in it; no canvas at all (with the button that starts one); a filter that matches none; an empty
 /// Recent or Archive.
 fn empty(cx: &Ctx, collection: Option<&Collection>) -> Empty {
     let says = |message: String, sub: Option<&str>| Empty {
         message,
         sub: sub.map(s),
         new_canvas: None,
+        restart: None,
     };
-    if let Some(why) = &cx.live.unreachable {
-        return says(s("Your canvases can't be opened"), Some(why));
+    if let Some(no) = &cx.live.unreachable {
+        return Empty {
+            restart: no.can_restart().then(|| s("Restart now")),
+            ..says(s(no.title()), Some(&no.why()))
+        };
     }
     let filtering = cx.s.filter.as_deref().is_some_and(|f| !f.is_empty());
     if let Some(c) = collection

@@ -15,8 +15,9 @@
 //! - `hub-list-collection`: the Clerse collection (folder title, no Collection column).
 //! - `hub-list-archive`: Archive.
 //! - `hub-list-empty`: no canvas at all ("No canvases yet" and its New canvas button).
-//! - `hub-list-refused`: no daemon answers, with the longest reason one gives (data of a newer
+//! - `hub-list-no-daemon`: no daemon answers, with the longest reason one gives (data of a newer
 //!   Clerse).
+//! - `hub-list-old-daemon`: the daemon of the version before an update still works; "Restart now".
 //! - `hub-list-filter`: `/ee` typed, the field still has the keys.
 //! - `hub-list-filter-open`: `/` alone: the "Filter" placeholder, the list without its groups.
 //! - `hub-list-narrow`: the sidebar opened in a narrow window: shoot at 760 wide, where Chats
@@ -78,6 +79,7 @@
 
 use crate::hub::live::{self, Action, Click, Live, MenuState};
 use crate::hub::model::MenuScene;
+use crate::state::NoDaemon;
 use clerse_protocol::{
     Account, AccountUsage, AllowRule, Call, Collection, CollectionId, CostCanvas, CostChat,
     CostDay, CostModel, CostReport, CostTokens, Driver, INBOX, ItemState, Node, NodeContent,
@@ -177,7 +179,15 @@ pub fn load(name: &str) -> Option<MenuScene> {
 fn list(name: &str) -> Option<MenuScene> {
     let mut l = match name {
         "hub-list-empty" => empty(),
-        "hub-list-refused" => refused(),
+        "hub-list-no-daemon" => without_daemon(NoDaemon::Down(
+            "clerse-daemon: this data was upgraded by a newer Clerse (schema 2, this version \
+             knows 1); install that version or restore your copy"
+                .into(),
+        )),
+        "hub-list-old-daemon" => without_daemon(NoDaemon::Old {
+            turns: 2,
+            restarting: false,
+        }),
         _ => list_data(),
     };
     let mut st = MenuState::default();
@@ -185,7 +195,7 @@ fn list(name: &str) -> Option<MenuScene> {
         ks.iter().filter_map(|k| live::key(st, l, k)).collect()
     };
     match name {
-        "hub-list" | "hub-list-empty" | "hub-list-refused" => {}
+        "hub-list" | "hub-list-empty" | "hub-list-no-daemon" | "hub-list-old-daemon" => {}
         // P10: the cursor row's workspace and the next one used a second agent; the third's main
         // agent is not Claude.
         "hub-list-agents" => {
@@ -502,15 +512,11 @@ const ARCHIVED: [(&str, u32); 4] = [
     ("sketches", 1),
 ];
 
-/// The daemon refused to start: nothing was ever listed.
-fn refused() -> Live {
+/// No daemon to work with: nothing was ever listed.
+fn without_daemon(no: NoDaemon) -> Live {
     Live {
         now_ms: LIST_NOW,
-        unreachable: Some(
-            "clerse-daemon: this data was upgraded by a newer Clerse (schema 2, this version \
-             knows 1); install that version or restore your copy"
-                .into(),
-        ),
+        unreachable: Some(no),
         ..Live::default()
     }
 }
@@ -1140,7 +1146,8 @@ mod tests {
             "hub-list-collection",
             "hub-list-archive",
             "hub-list-empty",
-            "hub-list-refused",
+            "hub-list-no-daemon",
+            "hub-list-old-daemon",
             "hub-list-filter",
             "hub-list-narrow",
             "hub-list-marks",

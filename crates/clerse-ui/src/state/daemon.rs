@@ -8,6 +8,7 @@ impl Model {
     pub fn on_connected(&mut self) -> Vec<Call> {
         self.connected = true;
         self.unreachable = None;
+        self.restart_daemon = false;
         self.status = "connected".into();
         let mut calls = vec![
             Call::ProjectList {},
@@ -37,12 +38,16 @@ impl Model {
         calls
     }
 
-    /// The daemon can't be reached, or did not start: `why`, told again at each try.
-    pub fn on_unreachable(&mut self, why: String) {
-        if self.status != why {
-            self.set_error(why.clone());
+    /// There is no daemon to work with, told again at each try.
+    pub fn on_unreachable(&mut self, mut no: NoDaemon) {
+        if let NoDaemon::Old { restarting, .. } = &mut no {
+            *restarting = self.restart_daemon; // pressed while this try was under way
         }
-        self.unreachable = Some(why);
+        let why = no.why();
+        if self.status != why {
+            self.set_error(why);
+        }
+        self.unreachable = Some(no);
     }
 
     pub fn on_disconnected(&mut self, why: &str) {

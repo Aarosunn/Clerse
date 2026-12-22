@@ -96,7 +96,7 @@ Checks: `cargo test --workspace` · `cargo clippy --workspace --all-targets -- -
 paru -U dev/packaging/clerse-0.1.0-1-x86_64.pkg.tar.zst    # install or update
 ```
 
-- **After an update** the old daemon still runs the old code. Close every Clerse window, run `pkill -x clerse-daemon` (it saves and exits), then start Clerse again.
+- **After an update** start Clerse again: it replaces the old daemon by itself, and while that one still writes replies it waits for them or restarts it when you press "Restart now". Only v0.1.0's daemon has to be stopped by hand: close every Clerse window and run `pkill -x clerse-daemon` (it saves and exits).
 - **Copy your data before an update.** Everything lives in `~/.local/share/clerse/` (`canvas.db` plus its `-wal` and `-shm` files; a `clerse.db` there is v0.1.0's, which v0.2.0 neither reads nor removes). A newer Clerse that upgrades the database first copies it to `canvas.db.v<n>.bak` in the same folder (`<n>` is the old schema number) and never deletes that copy; an older Clerse refuses the upgraded one and leaves it as it is. For a copy of everything, stop the daemon, then `cp -a ~/.local/share/clerse ~/clerse-data-backup`.
 - **Go back to an older version:** stop the daemon, install the older package file with `paru -U`, move the newer data folder aside and copy the backup back to `~/.local/share/clerse`. With only a `canvas.db.v<n>.bak`: move `canvas.db`, `canvas.db-wal` and `canvas.db-shm` aside, all three (a leftover `-wal` would be read into the older file), then copy the `.bak` to `canvas.db`.
 - **Remove:** `paru -R clerse`. Your data stays until you delete it yourself.

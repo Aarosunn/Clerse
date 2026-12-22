@@ -379,7 +379,9 @@ pub struct Model {
     /// The status text that is an error, if the current status is one.
     error_status: Option<String>,
     /// Why no daemon answers ([`Self::on_unreachable`]); None once connected.
-    unreachable: Option<String>,
+    unreachable: Option<NoDaemon>,
+    /// "Restart now" was pressed: the connection loop takes this before its next try.
+    pub restart_daemon: bool,
     /// The status text that belongs to one node's window (a turn's "streaming…"), with it.
     status_node: Option<(NodeId, String)>,
     /// The menu's cursor, screen and text fields (`hub::live`).
@@ -516,6 +518,7 @@ impl Model {
             daemon_paths,
             error_status: None,
             unreachable: None,
+            restart_daemon: false,
             status_node: None,
             in_place: HashMap::new(),
             turns_out: Vec::new(),
@@ -804,6 +807,7 @@ struct TurnOut {
 }
 
 pub use answer::{Left, leaves_question};
+pub use no_daemon::NoDaemon;
 
 /// Claude's plan tools: the daemon builds the plan from them; the plan card stands
 /// in for their tool lines.
@@ -843,6 +847,7 @@ pub(crate) use chats::{ADD_VIEWS_WINDOW, chat_root};
 mod daemon;
 mod keys;
 mod nav;
+pub mod no_daemon;
 mod send;
 pub mod side_windows;
 
