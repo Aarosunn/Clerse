@@ -84,6 +84,77 @@ async fn real_capture_subagent() {
     assert!(!sub.is_empty(), "no line has a parent_tool_use_id");
 }
 
+/// The lines of `text` that belong to a subagent, as `type parent_tool_use_id`, in order.
+fn of_agents(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|v| {
+            let parent = v["parent_tool_use_id"].as_str()?;
+            Some(format!("{} {parent}", v["type"].as_str()?))
+        })
+        .collect()
+}
+
+/// An agent in the background: it goes on after the turn that started it has its `result`. What
+/// comes then: the agent's own lines, how it ends, and the turn the CLI starts by itself.
+#[tokio::test]
+#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
+async fn real_capture_background_agent() {
+    let Some(run) = RealRun::start("real_capture_background_agent", 1) else {
+        return;
+    };
+    let proj = record::project(&run);
+    let mut chat = Direct::spawn(&run, &proj, &chat_args("auto", run.model()));
+    chat.send(
+        "Start one general-purpose agent on haiku with run_in_background true; it runs `sleep 20`, \
+         then answers DONE. Reply STARTED at once, without waiting.",
+    )
+    .await;
+    let first = chat.turn(TURN).await;
+    let by_itself = chat.turn(PROBE).await;
+    chat.close().await;
+    let saved = record::save(&run, 1, "agent_background");
+    run.record();
+
+    let text = saved.unwrap_or_else(|e| panic!("{e}"));
+    fact("first result", first.result.map(|r| r["result"].clone()));
+    fact("asked", (&first.asked, &by_itself.asked));
+    fact(
+        "a turn of its own",
+        by_itself.result.map(|r| r["origin"].clone()),
+    );
+    fact("agents' lines", of_agents(&text));
+    assert!(first.ended, "the turn did not end");
+    assert!(!of_agents(&text).is_empty(), "no line of an agent");
+}
+
+/// An agent that starts an agent: whose `parent_tool_use_id` the inner one's lines carry.
+#[tokio::test]
+#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
+async fn real_capture_agent_of_an_agent() {
+    let Some(run) = RealRun::start("real_capture_agent_of_an_agent", 1) else {
+        return;
+    };
+    let proj = record::project(&run);
+    let mut chat = Direct::spawn(&run, &proj, &chat_args("auto", run.model()));
+    chat.send(
+        "Start one general-purpose agent on haiku; tell it to start its own general-purpose agent \
+         on haiku that answers what 12*13 is, and to repeat that answer.",
+    )
+    .await;
+    let turn = chat.turn(LONG_TURN).await;
+    chat.close().await;
+    let saved = record::save(&run, 1, "agent_nested");
+    run.record();
+
+    let text = saved.unwrap_or_else(|e| panic!("{e}"));
+    fact("result", turn.result.map(|r| r["result"].clone()));
+    fact("asked", &turn.asked);
+    fact("agents' lines", of_agents(&text));
+    assert!(turn.ended, "the turn did not end");
+    assert!(!of_agents(&text).is_empty(), "no line of an agent");
+}
+
 /// (b) `--permission-mode auto` with the daemon's own argv: the init's `permissionMode`, and whether a Write and a Bash into the scratch
 /// project still reach the permission bridge (denied if they do).
 #[tokio::test]
