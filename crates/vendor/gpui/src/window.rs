@@ -705,9 +705,9 @@ pub(crate) struct Frame {
     pub(crate) tab_stops: TabStopMap,
 }
 
-type ElementStateKey = (GlobalElementId, TypeId);
+pub(crate) type ElementStateKey = (GlobalElementId, TypeId);
 
-/// The number of no frame, for an element state that is not in use.
+/// The number of no list, for an element state that is to be noted again.
 const NEVER: u64 = u64::MAX;
 
 /// How much a frame held before a part of the prepaint that may have to be undone.
@@ -823,7 +823,10 @@ pub struct Window {
     pub(crate) image_cache_stack: Vec<AnyImageCache>,
     pub(crate) rendered_frame: Frame,
     pub(crate) next_frame: Frame,
-    element_states: FxHashMap<ElementStateKey, ElementStateBox>,
+    pub(crate) element_states: FxHashMap<ElementStateKey, ElementStateBox>,
+    /// The number of the list that notes the element states used now: the frame's or a layer's.
+    pub(crate) states_list: u64,
+    states_lists: u64,
     /// The states used by what is drawn anew in this frame, as of its last render: those not used
     /// again go when the frame is done.
     pub(crate) released_element_states: Vec<ElementStateKey>,
@@ -900,8 +903,10 @@ struct PendingInput {
 pub(crate) struct ElementStateBox {
     /// `None` at first, and while the state is in use.
     pub(crate) inner: Option<Box<dyn Any>>,
-    /// The number of the frame that last used it.
-    last_used: u64,
+    /// The list ([`Window::states_list`]) that noted its last use.
+    noted_in: u64,
+    /// How often it stands in the lists of frames and layers. It goes when it is in none.
+    pub(crate) held: u32,
 }
 
 fn default_bounds(display_id: Option<DisplayId>, cx: &mut App) -> Bounds<Pixels> {
@@ -1230,6 +1235,8 @@ impl Window {
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             element_states: FxHashMap::default(),
+            states_list: 0,
+            states_lists: 0,
             released_element_states: Vec::new(),
             awaited_assets: FxHashSet::default(),
             layers_moved: false,
@@ -1982,6 +1989,12 @@ impl Window {
         }
     }
 
+    /// How many element states the window holds.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn element_states(&self) -> usize {
+        self.element_states.len()
+    }
+
     fn complete_frame(&self) {
         self.platform_window.completed_frame();
     }
@@ -1997,6 +2010,7 @@ impl Window {
         self.requested_autoscroll = None;
 
         self.take_back_input_handler();
+        self.states_list = self.new_states_list();
         self.draw_roots(cx);
         self.dirty_views.clear();
         self.next_frame.window_active = self.active.get();
@@ -2058,16 +2072,25 @@ impl Window {
         ArenaClearNeeded
     }
 
+    pub(crate) fn new_states_list(&mut self) -> u64 {
+        self.states_lists += 1;
+        self.states_lists
+    }
+
     /// Drops the element states that this frame drew without. Those of a cached view that was not
-    /// rendered are not looked at: only what is drawn anew can stop using a state.
+    /// rendered still stand in its list: only what is drawn anew can stop using a state.
     fn drop_released_element_states(&mut self) {
         let mut released = mem::take(&mut self.released_element_states);
         released.append(&mut self.rendered_frame.accessed_element_states);
         while let Some(key) = released.pop() {
+            // One that is in another list too stays: what is kept in a layer was perhaps laid out
+            // in the frame around it.
             let is_view = key.1 == TypeId::of::<CachedView>();
-            if let hash_map::Entry::Occupied(entry) = self.element_states.entry(key)
-                && entry.get().last_used != self.counters.draws
-            {
+            if let hash_map::Entry::Occupied(mut entry) = self.element_states.entry(key) {
+                entry.get_mut().held -= 1;
+                if entry.get().held > 0 {
+                    continue;
+                }
                 let state = entry.remove().inner;
                 if is_view
                     && let Some(state) = state
@@ -2485,7 +2508,7 @@ impl Window {
             let undone = &mut self.next_frame.accessed_element_states;
             for key in undone.drain(index.accessed_element_states_index..) {
                 if let Some(state) = self.element_states.get_mut(&key) {
-                    state.last_used = NEVER;
+                    state.noted_in = NEVER;
                 }
                 self.released_element_states.push(key);
             }
@@ -2653,18 +2676,19 @@ impl Window {
     {
         self.invalidator.debug_assert_paint_or_prepaint();
 
-        // Frames are counted when they are done, so this is the number of the one being drawn.
-        let frame = self.counters.draws;
+        let list = self.states_list;
         let key = (global_id.clone(), TypeId::of::<S>());
         let slot = self
             .element_states
             .entry(key.clone())
             .or_insert_with(|| ElementStateBox {
                 inner: None,
-                last_used: NEVER,
+                noted_in: NEVER,
+                held: 0,
             });
-        if slot.last_used != frame {
-            slot.last_used = frame;
+        if slot.noted_in != list {
+            slot.noted_in = list;
+            slot.held += 1;
             self.next_frame.accessed_element_states.push(key.clone());
         }
         // The box holds an option so that it can be used again for the new state.

@@ -256,16 +256,11 @@ fn classify_covers_every_result_shape() {
     }
 }
 
-/// Written by hand, not recorded: `real_capture_not_logged_in` records the real one.
+/// Recorded with an empty config folder.
 #[test]
 fn a_login_that_is_not_there_is_an_auth_end() {
     let said = "Not logged in \u{b7} Please run /login";
-    let line = json!({"type": "result", "subtype": "success", "is_error": true, "result": said,
-        "session_id": "s", "total_cost_usd": 0});
-    let mut t = chat();
-    t.begin();
-    let out = told(&mut t, parse_line(&line.to_string()));
-    let events: Vec<_> = out.events.into();
+    let events = told_all("not_logged_in");
     let End::Failed {
         reason: EndReason::Auth,
         api_status: None,
@@ -828,7 +823,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
 
 /// Every recording, with what it has to say. The right side was read off the recordings, not
 /// printed by the code under test.
-const TOLD: [(&str, &str); 42] = [
+const TOLD: [(&str, &str); 43] = [
     (
         "agent_background",
         "opened model thinking end Agent agent background done agent start text end completed agent \
@@ -913,6 +908,7 @@ const TOLD: [(&str, &str); 42] = [
         "multiturn",
         "opened model start text end completed opened model start text end completed",
     ),
+    ("not_logged_in", "opened model error"),
     (
         "own_turn_first",
         "opened model Bash agent background done background start text end completed agent \
