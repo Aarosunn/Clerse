@@ -276,12 +276,13 @@ impl ThreadWindow {
             Some(l) => l.tile_name.into(),
             None => w.title.clone().into(),
         };
-        let mut frame = ui::window_frame(self.selected, title)
+        let mut frame = ui::window_frame(self.selected && !self.muted, title)
             .lit(self.lit_strength(clerse_theme::components::now_ms()))
             .id(("frame", id as usize))
             .expanded(self.expanded.is_some())
             .tile(self.tile)
             .clay(w.clay)
+            .fixed(id == crate::derive::EMPTY_WIN)
             .on_minimize(self.emit_click(WinEvent::Park(id)))
             .on_maximize(self.emit_click(arrows))
             // A double click on the tab = z (the first click already selected the window).
@@ -317,6 +318,7 @@ impl ThreadWindow {
             frame = frame
                 .viewer()
                 .picked(w.picked)
+                .own(w.own)
                 .chain(w.linked)
                 .loose(!tiled)
                 .tiled_view(tiled)

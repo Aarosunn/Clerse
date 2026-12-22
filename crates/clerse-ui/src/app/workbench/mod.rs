@@ -379,6 +379,7 @@ impl Workbench {
             windows: vec![],
             links: vec![],
             selected: None,
+            views_lit: false,
             zoom_percent: 100,
             inbox: 0,
             minimap: false,

@@ -625,8 +625,8 @@ fn open_new_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTest
     (wb, cx)
 }
 
-/// The "New chat" window moves by its head, resizes by its section's edge and folds by its `-`,
-/// like any chat (UX page). No node exists to store it under, so nothing is sent; the first
+/// The "New chat" window moves by its head, resizes by its section's edge, like any chat
+/// (UX page); there is nothing to minimise, so it has no `-`. No node exists to store it under, so nothing is sent; the first
 /// chat takes the box over.
 #[gpui::test]
 fn the_new_chat_window_moves_resizes_and_hands_its_box_to_the_first_chat(cx: &mut TestAppContext) {
@@ -641,9 +641,8 @@ fn the_new_chat_window_moves_resizes_and_hands_its_box_to_the_first_chat(cx: &mu
     let wide = frame(&wb, cx);
     // The right edge leaves the height as it was.
     assert_eq!((wide.w, wide.h), (moved.w + 50., moved.h));
-    let minus = bounds(cx, "win-min-frame-0").center();
-    drag(cx, minus, point(px(0.), px(0.)));
-    assert_eq!(frame(&wb, cx), wide, "no chat yet: nothing to minimise");
+    assert!(cx.debug_bounds("win-min-frame-0").is_none(), "no dead -");
+    assert!(cx.debug_bounds("win-max-frame-0").is_some());
     let calls = sent(&wb, cx);
     assert!(stored(&calls).is_empty(), "nothing to store: {calls:?}");
 

@@ -52,6 +52,10 @@ impl CardLayout {
     }
 }
 
+/// Cards that left a window whose place it remembers; the oldest are forgotten (the daemon
+/// refuses a layout with more than 256).
+const AWAY_KEPT: usize = 64;
+
 /// One Views window's cards: the tree and what the cards that left remember.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct CardTree {
@@ -124,6 +128,8 @@ impl CardTree {
                 self.join(id, window);
             }
         }
+        let old = self.away.len().saturating_sub(AWAY_KEPT);
+        self.away.drain(..old);
     }
 
     /// Card `id` leaves for a while: its place is noted, its neighbour takes the room.

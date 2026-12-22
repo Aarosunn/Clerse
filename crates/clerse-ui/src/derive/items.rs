@@ -550,6 +550,7 @@ mod tests {
             stack: None,
             dimmed: false,
             clay: false,
+            own: false,
             scroll_end: false,
             picked: false,
             linked: false,

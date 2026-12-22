@@ -9,7 +9,7 @@
 //! not drawn. One window per thread, keyed by its head id (a message's first attempt), so window
 //! ids survive re-derivation.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use clerse_protocol::{
     Author, EndReason, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask,
@@ -88,9 +88,11 @@ pub struct UiState {
     pub reply_show_orig: BTreeSet<NodeId>,
     /// The reply whose display text is being edited: drawn whole, under one editor.
     pub reply_editing: Option<NodeId>,
-    /// The chat (root node) whose Views window is lit until the time given (unix ms): Add > View
-    /// found it there already.
-    pub views_flash: Option<(NodeId, i64)>,
+    /// The Views window with the colour.
+    pub views_sel: Option<views_window::Selected>,
+    /// Whose each View is, as last known: the message it was made at may be deleted while the
+    /// View stands.
+    pub view_owners: HashMap<clerse_protocol::ViewId, ViewOwner>,
     /// The card the pointer holds by its header; where it is now is its `win_pos`.
     pub card_grab: Option<views_window::CardGrab>,
     /// The tiled card that fills its Views window (its siblings are not drawn meanwhile).
@@ -98,6 +100,14 @@ pub struct UiState {
     /// The docked branch each message shows in place (M20), by the message's first attempt. In
     /// memory only; it holds while the chat's tip stays where it was.
     pub dock_pick: HashMap<NodeId, DockPick>,
+}
+
+/// Whose a View is: the chat (root node) and, when it was made in a branch of it, that
+/// branch's name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewOwner {
+    pub chat: NodeId,
+    pub branch: Option<String>,
 }
 
 impl UiState {
@@ -228,6 +238,8 @@ pub struct Derived {
     pub sections: Vec<Drawn>,
     /// What releasing the held card would do (`UiState::card_grab`).
     pub card_drop: Option<views_window::CardDrop>,
+    /// Whose each View is whose message is there (`UiState::view_owners`).
+    pub view_owners: HashMap<clerse_protocol::ViewId, ViewOwner>,
     /// The branches folded onto a message's version switcher (M52); none has a tile.
     pub docks: Vec<Dock>,
     /// The message a version pill flips, where that is not the node its item shows (a branch
@@ -261,6 +273,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             windows: vec![],
             links: vec![],
             selected: None,
+            views_lit: false,
             zoom_percent: ui.zoom_percent,
             inbox: model.permissions.len() as u32,
             minimap: ui.minimap,
@@ -279,6 +292,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         hidden: Default::default(),
         sections: vec![],
         card_drop: None,
+        view_owners: HashMap::new(),
         docks: vec![],
         attempt_node: HashMap::new(),
     };
@@ -379,28 +393,38 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 .position(|&(bt, _)| Some(threads[bt].head as WinId) == parent_win);
         c.2.push((ti, parent));
     }
-    // Daemon Views with a window, each in the row of its chat (the root of the node it was made
-    // at); none while that chat is parked or its node is gone.
-    let views: Vec<(&clerse_protocol::View, usize)> = model
-        .views
-        .iter()
+    // Whose View it is: the window its message is in and that window's chat; `None` for a View of
+    // no window of this canvas. One whose message was deleted stays in its chat's section, with
+    // no window of its own.
+    let owner = |v: &clerse_protocol::View| -> Option<(NodeId, Option<WinId>)> {
+        let node = v.node_id?;
+        if let Some(win) = d.win_of_node.get(&node) {
+            return Some((*chat_of.get(&node)?, Some(*win)));
+        }
+        if index.contains_key(&node) {
+            return None;
+        }
+        let known = ui.view_owners.get(&v.id).map(|o| o.chat);
+        let chat = known.or_else(|| kept_in(model.layout.as_ref(), v.id))?;
+        chats.iter().any(|c| c.0 == chat).then_some((chat, None))
+    };
+    // Daemon Views with a window, each in the row of its chat; none while its window is parked.
+    let views: Vec<(&clerse_protocol::View, usize)> = (model.views.iter())
         .filter(|v| viewer::drawn(v))
         .filter_map(|v| {
-            let node = v.node_id?;
-            let win = d.win_of_node.get(&node)?;
-            if ui.parked.contains(&(*win as NodeId)) {
+            let (chat, win) = owner(v)?;
+            if win.is_some_and(|w| ui.parked.contains(&(w as NodeId))) {
                 return None;
             }
-            let chat = chat_of.get(&node)?;
-            Some((v, chats.iter().position(|c| c.0 == *chat)?))
+            Some((v, chats.iter().position(|c| c.0 == chat)?))
         })
         .collect();
 
     // Their minimised and hidden cards: a Views window lives on with them.
     let mut resting: HashMap<NodeId, Vec<clerse_protocol::ViewId>> = HashMap::new();
     for v in model.views.iter().filter(|v| viewer::resting(v)) {
-        if let Some(chat) = v.node_id.and_then(|n| chat_of.get(&n)) {
-            resting.entry(*chat).or_default().push(v.id);
+        if let Some((chat, _)) = owner(v) {
+            resting.entry(chat).or_default().push(v.id);
         }
     }
 
@@ -461,6 +485,25 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             (m, b)
         })
         .collect();
+
+    // The branches' names, for the cards opened from them.
+    let branch_name: HashMap<WinId, String> = (chat_w.iter().flat_map(|(_, b)| b))
+        .chain(&parked_w)
+        .filter_map(|w| {
+            let named = ui.titles.get(&TitleKey::Branch(w.id));
+            Some((w.id, named.or(w.branch.as_ref())?.clone()))
+        })
+        .collect();
+    for v in &model.views {
+        if let Some(win) = v.node_id.and_then(|n| d.win_of_node.get(&n))
+            && let Some(&chat) = v.node_id.and_then(|n| chat_of.get(&n))
+        {
+            let branch = (*win != chat as WinId)
+                .then(|| branch_name.get(win).cloned())
+                .flatten();
+            d.view_owners.insert(v.id, ViewOwner { chat, branch });
+        }
+    }
 
     let placed = |mut w: Win, r: Rect| {
         w.rect = r;
@@ -561,14 +604,14 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 .collect(),
         };
         let solved = section::solve(&drawn.layout, &drawn.open);
-        let mut views_wins = views_window::drawn(&drawn.layout, &solved);
-        if let Some((_, until)) = ui.views_flash.filter(|f| f.0 == *root)
-            && now_ms < until
-        {
-            let lit = views_window::last_used(&drawn.layout, &drawn.open);
-            for w in views_wins.iter_mut().filter(|w| Some(w.id) == lit) {
-                w.flash = true;
-            }
+        let mut views_wins = views_window::drawn(&drawn.layout, &drawn.open, &solved);
+        // The window with the colour; in a stack the tab that shows has it.
+        let sel = (ui.views_sel)
+            .filter(|s| s.chat == *root && s.over == selected_win)
+            .map(|s| views_window::top(&drawn.layout, &drawn.open, s.id));
+        for w in views_wins.iter_mut().filter(|w| Some(w.id) == sel) {
+            w.sel = true;
+            d.scene.views_lit = true;
         }
         // A card that fills its window covers its siblings: only it is drawn.
         let max = (ui.card_max).and_then(|m| {
@@ -620,6 +663,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 state: section_state(&main, &bw),
                 gutters: solved.gutters.clone(),
                 views: views_wins,
+                symbols: views_window::symbols(&drawn.layout, &drawn.open),
                 mark,
             }),
         });
@@ -659,6 +703,32 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     let pinned_rects = pinned.as_ref().map_or(vec![], |c| c.rects.clone());
     d.scene.sections.extend(pinned.map(|c| c.section));
 
+    // The cards of the selected window, wherever they are: none while a Views window has the
+    // colour.
+    let own: HashSet<clerse_protocol::ViewId> = (model.views.iter())
+        .filter(|v| !d.scene.views_lit && (viewer::drawn(v) || viewer::resting(v)))
+        .filter(|v| {
+            let win = v.node_id.and_then(|n| d.win_of_node.get(&n));
+            win.is_some() && win == selected_win.as_ref()
+        })
+        .map(|v| v.id)
+        .collect();
+    for (s, drawn) in (d.scene.sections.iter_mut())
+        .filter_map(|s| Some((s.tiled.as_mut()?, s.id)))
+        .filter_map(|(t, id)| Some((t, d.sections.iter().find(|x| x.id == id)?)))
+    {
+        let holds = |id| {
+            let w = views_window::find(&drawn.layout, id);
+            w.is_some_and(|w| w.cards.iter().any(|c| own.contains(c)))
+        };
+        for tab in s.views.iter_mut().flat_map(|v| &mut v.tabs) {
+            tab.own = holds(tab.id);
+        }
+        for m in &mut s.symbols {
+            m.own = holds(m.id);
+        }
+    }
+
     // View windows and their lines; mark the margin icons of their tools open.
     for ((v, _), at) in views.iter().zip(&view_rect) {
         let Some((rect, section)) = *at else {
@@ -667,6 +737,12 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let id = viewer::view_win(v.id);
         let mut w = view_window(model, ui, v, rect);
         w.section = section;
+        w.own = own.contains(&v.id);
+        w.meta = match (d.view_owners.get(&v.id), ui.view_owners.get(&v.id)) {
+            (Some(o), _) => o.branch.clone(),
+            (None, Some(o)) => o.branch.as_ref().map(|b| format!("{b} (deleted)")),
+            (None, None) => Some("Branch (deleted)".into()),
+        };
         // A progress or list card takes new items through the rename field (`TitleKey::Step`).
         if matches!(w.body, Body::Progress { .. }) {
             d.title_key.insert(id, TitleKey::Step(v.id));
@@ -740,6 +816,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             stack: None,
             dimmed: false,
             clay: false,
+            own: false,
             scroll_end: false,
             picked: false,
             linked: false,
@@ -874,6 +951,15 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         d.scene.crumb[0].current = true;
     }
     d
+}
+
+/// The chat whose stored section has card `view` in one of its Views windows.
+fn kept_in(
+    saved: Option<&clerse_protocol::CanvasLayout>,
+    view: clerse_protocol::ViewId,
+) -> Option<NodeId> {
+    let has = |s: &&SectionLayout| views_window::of_card(s, view).is_some();
+    saved?.sections.iter().find(has).map(|s| s.root)
 }
 
 /// The layout chat `root`'s section starts from: the one the pointer holds, else the stored one,

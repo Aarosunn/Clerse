@@ -53,7 +53,7 @@ A workspace is a daemon project (a folder; the Hub calls it a canvas). A chat is
 
 **Branches.** Branching from a message (`b`) makes a draft under it, tiled in the chat's section. A branch is a full chat window; folding docks it onto its message's switcher, and an attempt can be promoted to a branch (ADR 0020). Branch and btw deletes are soft and undoable. Every new window starts in Ask.
 
-**Views.** A View is one card with one item: diff, file, output, note, image, progress or list (ADR 0017). Clicking a tool row opens its View; nothing opens by itself. Cards tile in the chat's Views window or stand loose; closed ones stay in the Views list. The daemon stores them (ADR 0011). The chain button is inert, but the daemon still appends linked Views to a message when new or changed.
+**Views.** A View is one card with one item: diff, file, output, note, image, progress or list (ADR 0017). Clicking a tool row opens its View; nothing opens by itself. Cards tile in the chat's Views windows or stand loose; closed ones stay in the Views list. Windows that share a place are tabs; a minimised one is a round symbol at its section's top right. One thing has the colour: the selected chat or branch (its cards then have a brick header) or the Views window of the card pressed last. The daemon stores them (ADR 0011). The chain button is inert, but the daemon still appends linked Views to a message when new or changed.
 
 **Side questions (btw).** From `+` or the left radial: a panel left of the chat. The question runs in a separate short `claude` forking the chat's last finished session, with no approvals (ADR 0007), at most 2 at once; nothing enters the chat. History per chat: pin as note, turn into branch (resumes the btw's session), delete with undo.
 
