@@ -114,7 +114,7 @@ fn the_streaming_window_is_brought_into_view(cx: &mut TestAppContext) {
     let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(Model::new("/w"), w, cx));
     cx.run_until_parked();
     // Mid-stream: the turn runs in the last of nine branch windows, below the viewport.
-    play_tape_to(&wb, cx, "long-stream.ndjson", 200);
+    play_tape_drawn(&wb, cx, "long-stream.ndjson", 0..200, 10);
     // The tape's turn starts in a new window beside the selected one, which does not take the
     // selection: the user goes there.
     wb.update_in(cx, |t, w, cx| {

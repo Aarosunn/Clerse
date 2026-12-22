@@ -1,7 +1,7 @@
 //! The folder tab: geometry, outline, fill, stroke and painters.
 
 use super::*;
-use gpui::{Bounds, Corners, Edges, Hsla, Pixels, Point, Window, point, px, quad, size};
+use gpui::{Bounds, Hsla, Pixels, Window, point, px};
 
 // ---------------------------------------------------------------------------------------------
 // Folder tab.
@@ -91,7 +91,8 @@ fn tab_polygon(b: Bounds<f32>, g: &TabGeom, low: f32) -> (Vec<P>, Vec<f32>) {
 
 /// The tab's outer contour, open: up the left side, across the top, down the slant, along the
 /// foot to the box's right edge. Its extent is exactly `bounds`.
-pub fn tab_outline(bounds: Bounds<Pixels>, g: &TabGeom) -> Option<Outline> {
+#[cfg(test)]
+pub(super) fn tab_outline(bounds: Bounds<Pixels>, g: &TabGeom) -> Option<Outline> {
     let b = bf(bounds);
     let (pts, rs) = tab_polygon(b, g, b.origin.y + b.size.height);
     round_corners(&pts, &rs, false)
@@ -163,9 +164,8 @@ impl TabStyle {
     }
 }
 
-/// Paint a folder tab in `bounds` (tab top to body top). The folded shapes below paint it after
-/// their body strip, so its fill covers the strip's top border; an open window's frame paints
-/// its tab before the body instead (UX page order: the body's shadow falls over the tab's foot).
+/// Paint a folder tab in `bounds` (tab top to body top). A window's frame paints it before
+/// the body (UX page order: the body's shadow falls over the tab's foot).
 pub fn paint_tab(window: &mut Window, bounds: Bounds<Pixels>, g: &TabGeom, s: &TabStyle) {
     let fill = s.background(bounds.size.height, g.cover);
     paint_outline(window, tab_fill(bounds, g), None, fill);
@@ -217,117 +217,6 @@ fn shaded(fill: Hsla, h: Pixels, cover: Pixels, k: f32) -> gpui::Background {
         gpui::linear_color_stop(fill, (h - SHADE_REACH * k).max(0.) / whole),
         gpui::linear_color_stop(fill.blend(dark), h / whole),
     )
-}
-
-/// A body strip: rounded rect with a hairline border, the visible part of a folded or stacked
-/// folder's body. Corner radii in clockwise order from top-left.
-pub fn paint_body(
-    window: &mut Window,
-    bounds: Bounds<Pixels>,
-    radii: Corners<Pixels>,
-    fill: Hsla,
-    border: Hsla,
-    border_width: Pixels,
-) {
-    window.paint_quad(quad(
-        bounds,
-        radii,
-        fill,
-        Edges::all(border_width),
-        border,
-        Default::default(),
-    ));
-}
-
-/// Folded form (parked and context items): tab over a thin sliver of body.
-/// `bounds` covers both; the tab is `tab_width` x `tab_height`, the sliver is the rest.
-#[allow(clippy::too_many_arguments)]
-pub fn paint_folded(
-    window: &mut Window,
-    bounds: Bounds<Pixels>,
-    tab_width: Pixels,
-    tab_height: Pixels,
-    radius: Pixels,
-    style: &TabStyle,
-    body: Hsla,
-    border: Hsla,
-) {
-    let body_b = Bounds::new(
-        point(bounds.origin.x, bounds.origin.y + tab_height),
-        size(bounds.size.width, bounds.size.height - tab_height),
-    );
-    let r = radius.min(body_b.size.height / 2.);
-    paint_body(
-        window,
-        body_b,
-        Corners {
-            top_left: px(0.),
-            top_right: r,
-            bottom_right: r,
-            bottom_left: r,
-        },
-        body,
-        border,
-        style.outline_width,
-    );
-    let tab = Bounds::new(bounds.origin, size(tab_width, tab_height));
-    paint_tab(window, tab, &TabGeom::for_height(tab_height), style);
-}
-
-/// Stacked form (several windows of one kind): folders back to front, each tab further right and
-/// one `step` lower, each body strip hidden behind the next folder. `tabs` are (left offset, width)
-/// of each tab from `origin`; the last is the front folder, whose body the caller draws below
-/// `origin.y + (n-1) * step + tab_height`. Inner tabs slant on both sides.
-#[allow(clippy::too_many_arguments)]
-pub fn paint_tab_stack(
-    window: &mut Window,
-    origin: Point<Pixels>,
-    width: Pixels,
-    tabs: &[(Pixels, Pixels)],
-    tab_height: Pixels,
-    step: Pixels,
-    radius: Pixels,
-    styles: &[TabStyle],
-    body: Hsla,
-    border: Hsla,
-) {
-    for (i, &(x, w)) in tabs.iter().enumerate() {
-        let top = origin.y + step * i as f32;
-        let Some(style) = styles.get(i).or(styles.last()) else {
-            return;
-        };
-        let body_top = top + tab_height;
-        if i + 1 < tabs.len() {
-            // Strip down to where the next folder's body starts (its rounded corners show on top).
-            let strip = Bounds::new(point(origin.x, body_top), size(width, step + radius));
-            let tl = if i == 0 && x == px(0.) {
-                px(0.)
-            } else {
-                radius
-            };
-            paint_body(
-                window,
-                strip,
-                Corners {
-                    top_left: tl,
-                    top_right: radius,
-                    bottom_right: px(0.),
-                    bottom_left: px(0.),
-                },
-                body,
-                border,
-                style.outline_width,
-            );
-        }
-        let mut g = TabGeom::for_height(tab_height);
-        g.two_sided = x > px(0.);
-        paint_tab(
-            window,
-            Bounds::new(point(origin.x + x, top), size(w, tab_height)),
-            &g,
-            style,
-        );
-    }
 }
 
 #[cfg(test)]

@@ -244,15 +244,6 @@ impl Model {
         )
     }
 
-    /// Delete a View (a note is one). `u` restores.
-    pub fn delete_view(&mut self, view_id: ViewId) -> Vec<Call> {
-        self.act(
-            "delete view",
-            vec![Call::ViewRestore { view_id }],
-            vec![Call::ViewDelete { view_id }],
-        )
-    }
-
     /// Number of open (non-archived, on-canvas) root chats in the current project.
     pub fn open_root_chat_count(&self) -> usize {
         self.nodes
@@ -1013,27 +1004,6 @@ impl Model {
         self.prompt.set(&current);
         self.desc_armed = Some(root);
         self.status = "description: Enter saves, Esc cancels".into();
-    }
-
-    /// The side questions asked from the selected message or anything above it, oldest first.
-    pub fn thread_asides(&self) -> Vec<&Aside> {
-        let mut chain = BTreeSet::new();
-        let mut cur = self.selected;
-        while let Some(id) = cur {
-            chain.insert(id);
-            cur = self
-                .nodes
-                .iter()
-                .find(|n| n.id == id)
-                .and_then(|n| n.parent_id);
-        }
-        let mut v: Vec<&Aside> = self
-            .asides
-            .iter()
-            .filter(|a| a.node_id.is_some_and(|n| chain.contains(&n)))
-            .collect();
-        v.sort_by_key(|a| a.id);
-        v
     }
 }
 

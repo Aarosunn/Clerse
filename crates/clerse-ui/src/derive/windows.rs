@@ -18,33 +18,19 @@ pub(super) fn view_window(
         body = viewer::progress_body(model, v);
     }
     Win {
-        about: None,
-        side: Default::default(),
-        id: viewer::view_win(v.id),
-        section: None,
-        kind,
-        title: if checklist {
-            viewer::progress_title(model, v)
-        } else {
-            v.item.title.clone()
-        },
-        meta: None,
-        status: TabStatus::None,
-        turn_time: None,
-        mode: None,
-        folded: false,
-        stack: None,
-        dimmed: false,
-        clay: false,
-        own: false,
-        scroll_end: false,
         picked: ui.view_sel == Some(v.id),
         linked: v.linked_id.is_some(),
-        scale: 1.0,
-        branch: None,
-        pane: None,
-        rect,
-        body,
+        ..Win::new(
+            viewer::view_win(v.id),
+            kind,
+            if checklist {
+                viewer::progress_title(model, v)
+            } else {
+                v.item.title.clone()
+            },
+            rect,
+            body,
+        )
     }
 }
 
@@ -509,10 +495,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         items.is_empty() && kind.look().asks_first,
     );
     Win {
-        id,
         section: Some(layout::MAIN),
-        kind: WinKind::Thread,
-        title,
         meta: (chat_root.and_then(|n| n.content.detached_from)).map(|from| {
             let of_branch =
                 (ctx.index.get(&from)).is_some_and(|&i| model.nodes[i].content.branch_head);
@@ -530,22 +513,18 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
             || (model.first_mode(), Driver::Claude),
             |h| (model.permission_mode(h), model.driver_of(h)),
         )),
-        folded: false,
-        stack: None,
-        dimmed: false,
-        clay: false,
-        own: false,
         // Live threads grow at the bottom: show the newest part.
         scroll_end: true,
-        picked: false,
-        linked: false,
-        scale: 1.0,
         branch: Some(branch),
         pane: Some(kind),
-        rect,
         about: about(model, kind, chat_root, &visible_nodes, items.is_empty()),
-        side: Default::default(),
-        body: Body::Thread { items, composer },
+        ..Win::new(
+            id,
+            WinKind::Thread,
+            title,
+            rect,
+            Body::Thread { items, composer },
+        )
     }
 }
 

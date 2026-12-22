@@ -330,6 +330,7 @@ impl MenuState {
         self.toasts
     }
 
+    #[cfg(test)]
     pub fn toast_text(&self) -> Option<&str> {
         self.toast.as_ref().map(|t| t.text.as_str())
     }

@@ -29,7 +29,7 @@ serde.workspace = true
 serde_json.workspace = true
 directories.workspace = true
 gpui.workspace = true
-futures = "0.3"
+futures.workspace = true
 pulldown-cmark.workspace = true
 base64 = "0.22"
 # The composer's thumbnails: decoded and scaled down here, off the UI thread (gpui only decodes whole
@@ -47,5 +47,5 @@ gpui = { workspace = true, features = ["test-support"] }
 # C33's restart test runs a real daemon as its server (`tests/section_restart.rs`); the UI side
 # talks to it only over the socket.
 clerse-daemon = { path = "../clerse-daemon" }
-tempfile = "3"
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }

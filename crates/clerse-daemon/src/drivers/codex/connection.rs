@@ -728,7 +728,7 @@ impl Connection {
     }
 
     /// The account's usage windows, kept up to date by Codex during turns. Empty: not known yet.
-    #[allow(dead_code)] // Until Codex's usage is shown.
+    #[cfg(test)]
     pub fn limits(&self) -> watch::Receiver<Vec<LimitWindow>> {
         self.shared.windows.subscribe()
     }

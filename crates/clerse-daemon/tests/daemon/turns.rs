@@ -679,7 +679,7 @@ async fn a_missing_resume_session_reruns_once_with_the_history_as_text() {
 #[tokio::test]
 async fn a_missing_resume_message_uuid_reruns_once_with_the_history_as_text() {
     // `gone_uuid.ndjson`: NOT recorded. `gone` with the text the 2.1.332 binary prints for a
-    // `--resume-session-at` uuid that is not in the session (taken from its strings, review-7 #1).
+    // `--resume-session-at` uuid that is not in the session (taken from its strings).
     let env = Env::with_resumed("allow", "gone_uuid").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;

@@ -129,6 +129,12 @@ fn opened(cx: &mut VisualTestContext) {
     draw(cx);
 }
 
+/// Puts `text` in the focused field in one edit (typing draws the window once per key).
+fn paste(cx: &mut VisualTestContext, text: &str) {
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
+    cx.simulate_keystrokes("ctrl-v");
+}
+
 /// Click the centre of the element with debug selector `sel`, once what opens stands.
 fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
     opened(cx);
@@ -333,6 +339,17 @@ fn play_tape_lines(
     name: &str,
     range: std::ops::Range<usize>,
 ) {
+    play_tape_drawn(wb, cx, name, range, 1);
+}
+
+/// [`play_tape_lines`], the window drawn after every `every` lines instead of after each.
+fn play_tape_drawn(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    name: &str,
+    range: std::ops::Range<usize>,
+    every: usize,
+) {
     let path = format!(
         "{}/../../dev/fixtures/tapes/{name}",
         env!("CARGO_MANIFEST_DIR")
@@ -347,20 +364,17 @@ fn play_tape_lines(
         let r: clerse_protocol::Request = serde_json::from_value(v["msg"].clone()).unwrap();
         calls.insert(r.id, r.call);
     }
-    for v in tape.iter().skip(range.start).take(range.len()) {
-        if v["dir"] == "c2d" {
-            let r: clerse_protocol::Request = serde_json::from_value(v["msg"].clone()).unwrap();
-            // The recording client sent its prompt from its selection: be there too.
-            if let Call::TurnSend { node_id, .. } = &r.call {
-                let id = *node_id;
-                wb.update_in(cx, |t, w, cx| {
-                    t.with_live(w, cx, |l| l.model.select(Some(id)))
-                });
+    let play =
+        |t: &mut Workbench, v: &serde_json::Value, w: &mut Window, cx: &mut Context<Workbench>| {
+            if v["dir"] == "c2d" {
+                let r: clerse_protocol::Request = serde_json::from_value(v["msg"].clone()).unwrap();
+                // The recording client sent its prompt from its selection: be there too.
+                if let Call::TurnSend { node_id, .. } = r.call {
+                    t.with_live(w, cx, |l| l.model.select(Some(node_id)));
+                }
+                return;
             }
-            continue;
-        }
-        let msg: ServerMsg = serde_json::from_value(v["msg"].clone()).unwrap();
-        wb.update_in(cx, |t, w, cx| {
+            let msg: ServerMsg = serde_json::from_value(v["msg"].clone()).unwrap();
             t.with_live(w, cx, |l| match msg {
                 ServerMsg::Event(e) => l.model.apply(*e),
                 ServerMsg::Response(r) => {
@@ -371,6 +385,13 @@ fn play_tape_lines(
                     l.model.on_response(&calls[&r.id], res);
                 }
             })
+        };
+    let lines = &tape[range.start.min(tape.len())..range.end.min(tape.len())];
+    for together in lines.chunks(every) {
+        wb.update_in(cx, |t, w, cx| {
+            for v in together {
+                play(t, v, w, cx);
+            }
         });
         cx.run_until_parked();
     }

@@ -103,18 +103,19 @@ preflight_tools() {
 
 run_sampler() {
   local out_dir=$1 ui_pid=$2 daemon_pid=$3 started_at=$4
-  python3 - "$out_dir" "$ui_pid" "$daemon_pid" "$started_at" <<'PY'
+  PYTHONPATH="$repo_root/dev/scripts/lib" python3 - "$out_dir" "$ui_pid" "$daemon_pid" "$started_at" <<'PY'
 import json
 import os
 import sys
 import time
+
+from proc_cpu import CLK, cpu_ticks
 
 out_dir = sys.argv[1]
 ui_pid = int(sys.argv[2])
 fixed_daemon_pid = int(sys.argv[3]) if sys.argv[3] else None
 started_at = float(sys.argv[4])
 
-CLK = os.sysconf("SC_CLK_TCK")
 MY_UID = os.getuid()
 INTERVAL = 2.0
 
@@ -138,15 +139,6 @@ def proc_rss_kb(pid):
                 return None
             return rss
     except OSError:
-        return None
-
-
-def proc_cpu_ticks(pid):
-    try:
-        with open(f"/proc/{pid}/stat") as f:
-            rest = f.read().rsplit(")", 1)[1].split()
-        return int(rest[11]) + int(rest[12])
-    except (OSError, IndexError, ValueError):
         return None
 
 
@@ -193,7 +185,7 @@ while not os.path.exists(stop_path):
     app_rss = proc_rss_kb(ui_pid)
     app_cpu = ""
     if app_rss is not None:
-        ticks = proc_cpu_ticks(ui_pid)
+        ticks = cpu_ticks(ui_pid)
         prev = prev_cpu.get(("app", ui_pid))
         if ticks is not None and prev is not None and now > prev[1]:
             app_cpu = f"{(ticks - prev[0]) / CLK / (now - prev[1]) * 100.0:.1f}"
@@ -206,7 +198,7 @@ while not os.path.exists(stop_path):
     daemon_rss = proc_rss_kb(dpid) if dpid is not None else None
     daemon_cpu = ""
     if dpid is not None and daemon_rss is not None:
-        ticks = proc_cpu_ticks(dpid)
+        ticks = cpu_ticks(dpid)
         prev = prev_cpu.get(("daemon", dpid))
         if ticks is not None and prev is not None and now > prev[1]:
             daemon_cpu = f"{(ticks - prev[0]) / CLK / (now - prev[1]) * 100.0:.1f}"
@@ -904,9 +896,7 @@ cmd_run() {
   _obs_ui_pid=$!
 
   cat >"$out_dir/.session.env" <<EOF
-OUT_DIR='$out_dir'
 UI_PID='$_obs_ui_pid'
-DAEMON_PID='$_obs_daemon_pid'
 STARTED_AT='$started_at'
 MODE='$mode'
 COMPOSITOR='$comp'

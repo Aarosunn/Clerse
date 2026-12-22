@@ -2,9 +2,8 @@
 //! The Clerse mark's outlines. Units: the SVG view box mapped to [-1, 1] about (0, 0);
 //! x right, y down. Each outline is walked once and closes back to its first point.
 
-/// Centre of the stem's circle (the pivot for motion) and the counter's radius.
+/// Centre of the stem's circle (the pivot for motion).
 pub const RING: [f32; 2] = [0.1920, -0.0195];
-pub const COUNTER_R: f32 = 0.4881;
 
 /// The stem with its buds and tail.
 pub const BODY: [[f32; 2]; 486] = [

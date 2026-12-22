@@ -580,15 +580,6 @@ fn thinking_joins_the_reply_where_it_stands() {
 }
 
 #[test]
-fn branch_label_names_the_fork_point() {
-    let mut m = model();
-    press(&mut m, &["g", "g", "j", "j"]); // 3: first child of 2
-    assert_eq!(m.branch_label(), "main");
-    press(&mut m, &["j"]); // 4: second child of 2
-    assert_eq!(m.branch_label(), "fork of #2");
-}
-
-#[test]
 fn add_project_flow_prefills_cwd_and_opens_it() {
     let mut m = Model::new("/home/me/code");
     m.on_response(&Call::ProjectList {}, Ok(json!([])));

@@ -812,34 +812,19 @@ mod tests {
 
     fn bare_thread(id: WinId, title: &str, items: Vec<Item>) -> Win {
         Win {
-            about: None,
-            side: Default::default(),
-            id,
-            section: None,
-            kind: WinKind::Thread,
-            title: title.into(),
-            meta: None,
-            status: TabStatus::None,
-            turn_time: None,
-            mode: None,
-            folded: false,
-            stack: None,
-            dimmed: false,
-            clay: false,
-            own: false,
-            scroll_end: false,
-            picked: false,
-            linked: false,
-            scale: 1.0,
-            branch: None,
             pane: Some(pane::WindowKind::Branch),
-            rect: ZERO,
-            body: Body::Thread {
-                items,
-                composer: Composer::Compact {
-                    placeholder: String::new(),
+            ..Win::new(
+                id,
+                WinKind::Thread,
+                title,
+                ZERO,
+                Body::Thread {
+                    items,
+                    composer: Composer::Compact {
+                        placeholder: String::new(),
+                    },
                 },
-            },
+            )
         }
     }
 

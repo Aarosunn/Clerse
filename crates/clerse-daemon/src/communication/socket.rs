@@ -11,7 +11,7 @@ use crate::features::{
 use crate::{App, NO_PROJECT, execution, lock};
 use clerse_protocol::{
     AwayTile, Call, CanvasLayout, DaemonVersion, Event, Outcome, PROTOCOL, ProjectId, Request,
-    Response, RpcError, SectionLayout, SectionTile, SplitDir, TileTree, encode, preorder,
+    Response, RpcError, SectionLayout, SectionTile, TileTree, encode, preorder,
 };
 use serde_json::{Value, json};
 use std::fs::File;
@@ -162,7 +162,7 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
     }
 }
 
-/// Longest request line: 20 MB of images as base64 plus slack (review-5 #7).
+/// Longest request line: 20 MB of images as base64 plus slack.
 const MAX_LINE: usize = 32 * 1024 * 1024;
 
 pub(super) enum Line {
@@ -478,7 +478,7 @@ fn check_section(s: &SectionLayout) -> Result<(), &'static str> {
     if ![s.x, s.y].iter().all(|n| n.is_finite()) || ![s.w, s.h, s.chat_w].into_iter().all(width) {
         return Err("section needs finite x, y and a size > 0");
     }
-    if !chat_on_top(&s.col) {
+    if !s.col.chat_on_top() {
         return Err("the chat must be the top tile of col");
     }
     let tiles: Vec<&SectionTile> = (s.col.leaves().into_iter())
@@ -536,14 +536,6 @@ fn check_section(s: &SectionLayout) -> Result<(), &'static str> {
         check_tiles(w.tree.as_ref(), &w.away)?;
     }
     Ok(())
-}
-
-/// The chat is the top tile of column `n`, full width.
-fn chat_on_top(n: &TileTree<SectionTile>) -> bool {
-    match n {
-        TileTree::Leaf(t) => *t == SectionTile::Chat,
-        TileTree::Split(s) => s.dir == SplitDir::Column && chat_on_top(&s.a),
-    }
 }
 
 fn distinct<T: Eq + std::hash::Hash>(all: &[T]) -> bool {

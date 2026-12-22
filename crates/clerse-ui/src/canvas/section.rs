@@ -385,14 +385,8 @@ fn join(tree: Option<TileTree<SectionTile>>, t: SectionTile) -> TileTree<Section
 /// A layout whose trees cannot be drawn (the chat not on top of its column, a tile twice) starts
 /// from the chat alone.
 fn sound(s: &mut SectionLayout) {
-    fn chat_on_top(n: &TileTree<SectionTile>) -> bool {
-        match n {
-            TileTree::Leaf(t) => *t == SectionTile::Chat,
-            TileTree::Split(s) => s.dir == SplitDir::Column && chat_on_top(&s.a),
-        }
-    }
     let all = leaves(s);
-    if !chat_on_top(&s.col) || all.iter().collect::<HashSet<_>>().len() != all.len() {
+    if !s.col.chat_on_top() || all.iter().collect::<HashSet<_>>().len() != all.len() {
         s.col = TileTree::Leaf(SectionTile::Chat);
         s.tree = None;
     }

@@ -133,17 +133,6 @@ pub fn intersects(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
-/// The smallest rect holding both.
-fn union(a: Rect, b: Rect) -> Rect {
-    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-    Rect {
-        x,
-        y,
-        w: (a.x + a.w).max(b.x + b.w) - x,
-        h: (a.y + a.h).max(b.y + b.h) - y,
-    }
-}
-
 /// Everything a section at `rect` draws (world px): its box with its label or folder tab above
 /// and its shadow at the sides, and the Views window beside it. Off screen, none of it is built.
 pub fn section_reach(s: &crate::canvas::scene::Section, rect: Rect) -> Rect {
@@ -156,14 +145,14 @@ pub fn section_reach(s: &crate::canvas::scene::Section, rect: Rect) -> Rect {
     };
     // Placed from the section's own rect: they move with a glide.
     let views = s.tiled.iter().flat_map(|t| &t.views).map(|v| {
-        let r = union(v.frame, v.tab());
+        let r = super::select::union(v.frame, v.tab());
         pad(Rect {
             x: r.x + rect.x - s.rect.x,
             y: r.y + rect.y - s.rect.y,
             ..r
         })
     });
-    views.fold(pad(rect), union)
+    views.fold(pad(rect), super::select::union)
 }
 
 /// While the zoom moves the text is drawn from glyph pictures of one size, scaled, instead of new
@@ -1040,10 +1029,15 @@ mod tests {
         opacity: f32,
     }
     struct Counted(std::rc::Rc<std::cell::Cell<usize>>);
+    fn ink() -> gpui::Hsla {
+        clerse_theme::tokens::color(clerse_theme::tokens::TEXT)
+    }
     impl gpui::Render for Counted {
         fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
             self.0.set(self.0.get() + 1);
-            div().size_full().bg(gpui::black())
+            div()
+                .size_full()
+                .bg(clerse_theme::tokens::color(clerse_theme::tokens::TEXT))
         }
     }
     impl gpui::Render for Faded {
@@ -1098,10 +1092,7 @@ mod tests {
                 cx.notify();
             });
             cx.run_until_parked();
-            let faded = format!(
-                "{:?}",
-                gpui::Background::from(gpui::black().opacity(opacity))
-            );
+            let faded = format!("{:?}", gpui::Background::from(ink().opacity(opacity)));
             let scene = cx.scene();
             assert!(
                 scene.len() == 1 && scene[0].contains(&faded),

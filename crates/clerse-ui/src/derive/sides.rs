@@ -158,11 +158,7 @@ pub(super) fn window(
     };
     let lit = (ctx.ui.side_sel).is_some_and(|s| s.key == key && s.over == ctx.selected_win);
     Some(Win {
-        id,
         section: owner.section,
-        kind: WinKind::Thread,
-        title: shown.name.clone(),
-        meta: None,
         // What runs in the background is no turn.
         status: match shown.mark {
             _ if key.kind == SideKind::Shells => TabStatus::None,
@@ -170,25 +166,11 @@ pub(super) fn window(
             SideMark::Asks => TabStatus::Waiting,
             _ => TabStatus::None,
         },
-        turn_time: None,
-        mode: None,
-        folded: false,
-        stack: None,
-        dimmed: false,
-        clay: false,
-        own: false,
         scroll_end: true,
-        picked: false,
-        linked: false,
-        scale: 1.0,
-        branch: None,
         pane: Some(match key.kind {
             SideKind::Agents => WindowKind::Agent,
             SideKind::Shells => WindowKind::Shell,
         }),
-        rect,
-        body,
-        about: None,
         side: Side {
             chips: vec![],
             head: Some(Box::new(Head {
@@ -199,6 +181,7 @@ pub(super) fn window(
                 facts,
             })),
         },
+        ..Win::new(id, WinKind::Thread, shown.name.clone(), rect, body)
     })
 }
 

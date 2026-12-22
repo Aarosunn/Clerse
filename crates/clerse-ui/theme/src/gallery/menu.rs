@@ -152,44 +152,20 @@ pub(super) fn menu_page() -> impl IntoElement {
                 .child(chip("4 live").dot(DotState::Running).tall())
                 .child(chip("waiting on you").dot(DotState::Waiting)),
         );
-    let seg_icons = |sel| {
-        segmented(
-            vec![
-                SegItem::Icon(Icon::List),
-                SegItem::Icon(Icon::LayoutGrid),
-                SegItem::Icon(Icon::Columns3),
-            ],
-            sel,
-            true,
-        )
-    };
-    let segs = spaced("segmented toggles and search field", 420., 10.)
-        .child(
-            row()
-                .gap(u(16.))
-                .child(segmented(
-                    vec![seg_text("First"), seg_text("Second")],
-                    0,
-                    false,
-                ))
-                .child(segmented(
-                    vec![seg_text("First"), seg_text("Second")],
-                    1,
-                    false,
-                )),
-        )
-        .child(row().gap(u(16.)).child(seg_icons(0)).child(seg_icons(2)))
-        .child(search_field("Search Recent", Some("/"), 400.));
+    let search = spaced("search field", 420., 10.).child(search_field_sized(
+        "Search Recent",
+        Some("/"),
+        400.,
+        TYPE_BODY,
+    ));
     let atoms = spaced(
-        "checkbox, toggle, slider, dropdown, meter, badge, dots, keycaps",
+        "toggle, slider, dropdown, meter, badge, dots, keycaps",
         300.,
         10.,
     )
     .child(
         row()
             .gap(u(14.))
-            .child(checkbox(false))
-            .child(checkbox(true))
             .child(toggle(true))
             .child(toggle(false))
             .child(badge(1))
@@ -219,113 +195,9 @@ pub(super) fn menu_page() -> impl IntoElement {
             .child(kbd("j"))
             .child(kbd("k"))
             .child(kbd("space"))
-            .child(kbd("ctrl r"))
-            .child(kbd_icon(Icon::CornerDownLeft)),
+            .child(kbd("ctrl r")),
     );
 
-    let sidebar = group("sidebar rows, section header, daemon footer", 232.)
-        .child(side_row(Icon::Clock, "Recent", None, false, true))
-        .child(side_row(Icon::Archive, "Archive", Some(4), false, false))
-        .child(side_row(
-            Icon::CircleAlert,
-            "Waiting on you",
-            Some(1),
-            true,
-            false,
-        ))
-        .child(sidebar_header("Collections", true))
-        .child(side_row(Icon::Folder, "Clerse", Some(3), false, false))
-        .child(daemon_footer("Daemon running", "13 workspaces, 81 chats"));
-    let details = group("countdown bar", 300.)
-        .child(
-            text_w(TYPE_BODY, TEXT, WEIGHT_SEMIBOLD)
-                .mb(u(8.))
-                .child("Allow Claude to run this command?"),
-        )
-        .child(countdown_bar(0.68));
-
-    let cols = [
-        column("Name").strong(),
-        column("Collection").width(100.),
-        column("Chats").width(64.),
-        column("Last active").width(100.),
-        column("Status").width(106.),
-    ];
-    let row_cells = |name: &str, coll: &str, n: &str, when: &str, st: Cell| {
-        vec![
-            cell_text(name.to_string()),
-            cell_text(coll.to_string()),
-            cell_mono(n.to_string()),
-            cell_mono(when.to_string()),
-            st,
-        ]
-    };
-    let table = group(
-        "table header, group header, rows: plain, cursor (the one accent), marked, status, two-line, indented child",
-        700.,
-    )
-    .child(table_header(&cols, true, Some(3)))
-    .child(group_header("Today", 6))
-    .child(table_row(
-        RowKind::Cursor,
-        Some(false),
-        Some(Icon::Folder),
-        &cols,
-        row_cells(
-            "clerse",
-            "Clerse",
-            "16",
-            "4 min ago",
-            cell_status(DotState::Waiting, "waiting on you"),
-        ),
-    ))
-    .child(table_row(
-        RowKind::Plain,
-        Some(false),
-        Some(Icon::Folder),
-        &cols,
-        row_cells(
-            "quickshell-bar",
-            "Desktop",
-            "5",
-            "12 min ago",
-            cell_status(DotState::Running, "running"),
-        ),
-    ))
-    .child(table_row(
-        RowKind::Marked,
-        Some(true),
-        Some(Icon::Folder),
-        &cols,
-        row_cells("eecs482-p4-fs", "Unsorted", "2", "today 9:12", Cell::Empty),
-    ))
-    .child(
-        table_row(
-            RowKind::Plain,
-            Some(false),
-            Some(Icon::SquareTerminal),
-            &cols,
-            vec![
-                cell_two_line(
-                    "cargo clippy -p clerse-daemon",
-                    "clerse / Permission timeouts, Claude Code",
-                ),
-                cell_text("Command"),
-                Cell::Empty,
-                cell_mono("0:41"),
-                Cell::Empty,
-            ],
-        )
-        .height(66.),
-    )
-    .child(
-        list_row(RowKind::Plain)
-            .indent(2)
-            .child(any(dot(DotState::Idle)))
-            .child(any(text(TYPE_LABEL, TEXT).child("Survive a daemon restart")))
-            .child(any(div().flex_1()))
-            .child(any(mono(TYPE_META, TEXT_HINT).child("1 h"))),
-    );
     let settings = group(
         "sheet with one settings card: focused row (outline), plain row",
         700.,
@@ -373,7 +245,7 @@ pub(super) fn menu_page() -> impl IntoElement {
         .gap(u(26.))
         .child(buttons)
         .child(chips)
-        .child(segs)
+        .child(search)
         .child(agents);
     let panel = group("context panel: used rows, hatched reserve, free", 340.)
         .child(context_panel("gallery-context-panel", context_sample()));
@@ -382,15 +254,12 @@ pub(super) fn menu_page() -> impl IntoElement {
         .flex_col()
         .gap(u(26.))
         .child(atoms)
-        .child(sidebar)
-        .child(details)
         .child(panel);
     let right = div()
         .flex()
         .flex_col()
         .gap(u(12.))
         .child(page_title("Home"))
-        .child(table)
         .child(settings);
 
     div().size_full().bg(color(MENU_APP)).p(u(24.)).child(
@@ -411,12 +280,6 @@ pub(super) fn menu_page() -> impl IntoElement {
                     .child(left)
                     .child(mid)
                     .child(right.child(moving)),
-            )
-            .child(status_line(
-                "Waiting on you",
-                "1 of 4",
-                "Sorted by time left",
-                &[("j k", "move"), ("y a n", "decide"), ("↵", "open")],
-            )),
+            ),
     )
 }

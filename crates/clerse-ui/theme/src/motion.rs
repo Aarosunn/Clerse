@@ -42,7 +42,7 @@ mod tween;
 
 pub use curves::*;
 pub use old::*;
-pub use reduced::{desktop_asks, disabled, dur, follow_desktop};
+pub use reduced::{desktop_asks, disabled, dur, follow_desktop, force_on};
 pub use table::*;
 pub use tween::{Mix, Tween};
 
@@ -191,7 +191,6 @@ pub struct ClearSchedule {
     pub item_delays_ms: Vec<u64>,
     pub fade_ms: u64,
     pub lines_ms: u64,
-    pub composer_ms: u64,
 }
 
 impl ClearSchedule {
@@ -201,7 +200,6 @@ impl ClearSchedule {
                 item_delays_ms: vec![0; item_count],
                 fade_ms: 0,
                 lines_ms: 0,
-                composer_ms: 0,
             };
         }
         let item_delays_ms = (0..item_count)
@@ -211,7 +209,6 @@ impl ClearSchedule {
             item_delays_ms,
             fade_ms: CLEAR_OUT.ms,
             lines_ms: CLEAR_LINE.ms,
-            composer_ms: CLEAR_COMPOSER.ms,
         }
     }
 

@@ -203,6 +203,35 @@ pub struct Win {
 }
 
 impl Win {
+    /// A window with nothing special about it: in no section, open, at rest, at the canvas's scale.
+    pub fn new(id: WinId, kind: WinKind, title: impl Into<String>, rect: Rect, body: Body) -> Self {
+        Win {
+            id,
+            section: None,
+            kind,
+            title: title.into(),
+            meta: None,
+            status: TabStatus::None,
+            turn_time: None,
+            mode: None,
+            folded: false,
+            stack: None,
+            dimmed: false,
+            clay: false,
+            own: false,
+            scroll_end: false,
+            picked: false,
+            linked: false,
+            scale: 1.0,
+            branch: None,
+            pane: None,
+            rect,
+            body,
+            about: None,
+            side: Default::default(),
+        }
+    }
+
     /// Whether the window looks the same as `other`, wherever on the canvas either stands: one
     /// that is only moved need not be drawn again.
     pub fn looks_like(&self, other: &Win) -> bool {

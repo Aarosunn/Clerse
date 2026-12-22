@@ -34,22 +34,6 @@ fn text_of(bs: &[Block]) -> String {
 }
 
 #[test]
-fn excerpt_is_inline_only_and_cut() {
-    let e = excerpt(
-        "# Title\n\nSome **bold** and `code`.\n\n- one\n- two\n\n```\nskip\n```",
-        100,
-    );
-    let text: String = e.iter().map(|i| i.text.as_str()).collect();
-    assert_eq!(text, "Title Some bold and code. one two");
-    assert!(e.iter().any(|i| i.bold && i.text == "bold"));
-    assert!(e.iter().any(|i| i.code && i.text == "code"));
-    let cut = excerpt("a **very long bold run of words here**", 12);
-    let text: String = cut.iter().map(|i| i.text.as_str()).collect();
-    assert!(text.ends_with('…') && text.chars().count() <= 12, "{text}");
-    assert!(excerpt("", 10).is_empty());
-}
-
-#[test]
 fn text_len_counts_visible_text() {
     assert_eq!(text_len(&parse("**ab** cd\n\n- e", false)), "ab cd e".len());
 }

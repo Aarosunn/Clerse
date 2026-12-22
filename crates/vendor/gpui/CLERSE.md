@@ -105,6 +105,8 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/taffy.rs`, `src/window.rs`: `Window::layout_fraction`, how far an element stands between two device pixels.
   `long_rows` lays out only the rows that show, in a tree of their own, and needs it to round them as the whole
   column would be.
+- `Cargo.toml`: `image` is built with the six picture formats `ImageFormat` names, not with its default list (AVIF,
+  EXR and more; 35 crates fewer). `crates/clerse-ui/tests/picture_formats.rs` loads one of each.
 - `src/draw_counters.rs` (new), `Window::draw_counters`: how many views were rendered or reused,
   elements laid out, lines shaped and primitives painted since the window opened.
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text) and

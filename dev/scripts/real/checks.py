@@ -37,7 +37,7 @@ from daemon_client import (  # noqa: E402
     DaemonHarness,
     RpcError,
     UsageLimitError,
-    check_usage_limit_text,
+    raise_on_usage_limit,
     find_binaries,
 )
 from realrun import ensure_guarded, micros, process_cost, runs_dir  # noqa: E402
@@ -1066,13 +1066,7 @@ def scenario_26_crash_recovery_mid_stream(h: DaemonHarness) -> str:
         elif etype == "node_updated":
             node = ev.get("node", {})
             if node.get("id") == asst_id and node.get("status") != "streaming":
-                content = node.get("content", {})
-                if node.get("status") == "error" and (
-                    content.get("end") == "rate_limited"
-                    or content.get("api_status") == 429
-                    or check_usage_limit_text(content.get("error"))
-                ):
-                    raise UsageLimitError(f"Rate/usage limit hit: {content.get('error')}")
+                raise_on_usage_limit(node)
                 raise AssertionError(f"turn finished before we could kill daemon mid-stream: {node}")
 
     assert saw_tool_result and post_tool_deltas >= 1, (

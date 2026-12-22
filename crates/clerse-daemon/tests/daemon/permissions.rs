@@ -689,7 +689,7 @@ async fn a_message_says_the_mode_its_turn_ran_in() {
 
 #[tokio::test]
 async fn a_tool_the_cli_ran_without_asking_has_no_permission() {
-    // Real recording `plan.ndjson` (review-4 #1): the CLI wrote ~/.claude/plans/... with no
+    // Real recording `plan.ndjson`: the CLI wrote ~/.claude/plans/... with no
     // `can_use_tool`. The daemon must record that as it happened: a Write with no permission,
     // no card, a done turn.
     let env = Env::new("plan").await;

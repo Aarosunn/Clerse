@@ -84,29 +84,18 @@ fn perf_long_chat() -> Scene {
 
     let rect = r(440.0, 100.0, 720.0, 800.0);
     let main = Win {
-        id: 1,
         section: Some(1),
-        kind: WinKind::Thread,
-        title: "Long conversation benchmark".into(),
-        meta: None,
         status: TabStatus::Idle("just now".into()),
-        turn_time: None,
-        mode: None,
-        folded: false,
-        stack: None,
-        dimmed: false,
-        clay: false,
-        own: false,
         scroll_end: true,
-        picked: false,
-        linked: false,
-        about: None,
-        side: Default::default(),
-        scale: 1.0,
         branch: Some("main".into()),
         pane: Some(crate::chat::pane::WindowKind::Chat),
-        rect,
-        body: thread(items, main_composer()),
+        ..Win::new(
+            1,
+            WinKind::Thread,
+            "Long conversation benchmark",
+            rect,
+            thread(items, main_composer()),
+        )
     };
 
     let mut sc = scene(
@@ -203,29 +192,18 @@ fn perf_tiles_20() -> Scene {
         };
 
         windows.push(Win {
-            id: win_id,
             section: Some(sec_id),
-            kind: WinKind::Thread,
-            title: format!("Tile {}", idx + 1),
-            meta: None,
             status: TabStatus::Idle(format!("{} m ago", idx + 1)),
-            turn_time: None,
-            mode: None,
-            folded: false,
-            stack: None,
-            dimmed: false,
-            clay: false,
-            own: false,
             scroll_end: true,
-            picked: false,
-            linked: false,
-            about: None,
-            side: Default::default(),
-            scale: 1.0,
             branch: (idx == 0).then(|| "main".into()),
             pane: Some(crate::chat::pane::WindowKind::Chat),
-            rect: chat_rect,
-            body: thread(items, composer),
+            ..Win::new(
+                win_id,
+                WinKind::Thread,
+                format!("Tile {}", idx + 1),
+                chat_rect,
+                thread(items, composer),
+            )
         });
 
         let sec_rect = if has_view {
@@ -448,29 +426,10 @@ fn make_view(id: WinId, section: SectionId, idx: usize, rect: Rect) -> Win {
         ),
     };
     Win {
-        id,
         section: Some(section),
-        kind,
-        title,
         meta,
-        status: TabStatus::None,
-        turn_time: None,
-        mode: None,
-        folded: false,
-        stack: None,
-        dimmed: false,
-        clay: false,
-        own: false,
-        scroll_end: false,
-        picked: false,
         linked: true,
-        about: None,
-        side: Default::default(),
-        scale: 1.0,
-        branch: None,
-        pane: None,
-        rect,
-        body,
+        ..Win::new(id, kind, title, rect, body)
     }
 }
 

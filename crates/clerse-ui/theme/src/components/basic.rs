@@ -126,21 +126,6 @@ impl RenderOnce for Kbd {
     }
 }
 
-/// A keycap holding an icon (the return key).
-pub fn kbd_icon(i: Icon) -> Div {
-    div()
-        .h(u(18.))
-        .min_w(u(18.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(u(4.5))
-        .border_1()
-        .border_color(color(KEYCAP_BORDER))
-        .flex_none()
-        .child(icon(i, u(11.), color(TEXT_HINT)))
-}
-
 /// State of a thread: the small dot beside its title.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DotState {
@@ -207,23 +192,6 @@ pub fn badge(n: u32) -> Div {
         .items_center()
         .justify_center()
         .child(SharedString::from(n.to_string()))
-}
-
-/// 16 px checkbox: empty outline, or filled with a check.
-pub fn checkbox(checked: bool) -> Div {
-    let b = div()
-        .size(u(16.))
-        .flex_none()
-        .rounded(u(4.))
-        .flex()
-        .items_center()
-        .justify_center();
-    if checked {
-        b.bg(color(CHECKBOX_FILL))
-            .child(icon(Icon::Check, u(12.), color(MENU_CARD)))
-    } else {
-        b.border_1().border_color(color(CHECKBOX_BORDER))
-    }
 }
 
 /// 36 x 21 toggle. On: light track, dark knob at the right. Off: dark track, grey knob at the left.
