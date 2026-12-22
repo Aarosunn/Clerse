@@ -62,6 +62,46 @@ fn has_card(wb: &Entity<Workbench>, cx: &mut VisualTestContext, view: i64) -> bo
     })
 }
 
+/// A tab's miniature is small, its window's cards are not: they stay scrolled where they were,
+/// whether the tab goes home or becomes a window of its own.
+#[gpui::test]
+fn a_tab_drag_keeps_its_cards_scrolled_where_they_were(cx: &mut TestAppContext) {
+    use super::sections::{screen, settle};
+    let (wb, cx) = open_stacked(cx);
+    let item = clerse_protocol::ViewItem {
+        kind: clerse_protocol::ViewKind::Note,
+        text: Some("a line\n\n".repeat(300)),
+        ..tool_item(&wb, cx, 1)
+    };
+    view_answer(&wb, cx, a_view(2, item));
+    let scroll = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        draw(cx);
+        wb.read_with(cx, |t, cx| t.windows[&view_win(2)].read(cx).scroll.clone())
+    };
+    let y =
+        |wb: &Entity<Workbench>, cx: &mut VisualTestContext| f32::from(scroll(wb, cx).offset().y);
+    scroll(&wb, cx).set_offset(point(px(0.), px(-200.)));
+    assert_eq!(y(&wb, cx), -200., "the card is longer than its tile");
+    let tab = cx.debug_bounds("views-tab-2").unwrap().center();
+    let chat = rect_of(&wb, cx, 1);
+    let out = screen(&wb, cx, (chat.x + 30., chat.y + chat.h / 2.));
+    let (m, left) = (Modifiers::default(), Some(MouseButton::Left));
+    for (to, esc) in [(tab + point(px(6.), px(0.)), true), (out, false)] {
+        cx.simulate_mouse_move(tab, None, m);
+        cx.simulate_mouse_down(tab, MouseButton::Left, m);
+        cx.simulate_mouse_move(to, left, m);
+        settle(&wb, cx);
+        assert!(wb.read_with(cx, |t, _| t.in_hand()));
+        if esc {
+            cx.simulate_keystrokes("escape");
+        }
+        cx.simulate_mouse_up(to, MouseButton::Left, m);
+        settle(&wb, cx);
+        assert_eq!(y(&wb, cx), -200., "esc: {esc}");
+    }
+    assert_eq!(shown(&wb, cx).0.len(), 2, "the drop made it a window");
+}
+
 /// A click on a tab shows its window in the same place, without an undo step.
 #[gpui::test]
 fn a_click_on_a_tab_shows_its_window_and_moves_nothing(cx: &mut TestAppContext) {

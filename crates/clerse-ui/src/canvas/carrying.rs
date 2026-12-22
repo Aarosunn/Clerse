@@ -93,7 +93,8 @@ pub(crate) struct Carrying {
     last: Option<(Target, Option<(SectionLayout, Rect)>)>,
     /// Where the thing stood when it was let go.
     left: Rect,
-    /// The scale its windows were drawn at last: their scroll offsets are screen px.
+    /// The scale it was drawn at last: its windows' scroll offsets are screen px. While it is a
+    /// miniature its windows are not in the hand, and this is not theirs.
     drawn: f32,
     /// The opacity it was drawn at last frame.
     opacity: f32,
@@ -551,8 +552,10 @@ impl Workbench {
             return;
         };
         self.box_fade = Some((on.box_at(now), now));
-        let wins = standing(&self.scene, c.chat, c.real()).map_or(vec![], |(_, w)| w);
-        self.rescale_held(&wins, c.drawn, 1., cx);
+        if c.small.is_none() {
+            let wins = standing(&self.scene, c.chat, c.real()).map_or(vec![], |(_, w)| w);
+            self.rescale_held(&wins, c.drawn, 1., cx);
+        }
     }
 
     /// Windows `wins`, drawn at `from` of their size, are drawn at `to` from now on.
@@ -614,7 +617,8 @@ impl Workbench {
             && let Some((r, _)) = &home
         {
             c.on.as_mut()?.becomes(r.w);
-            (c.small, c.left) = (None, *r);
+            // What it was a miniature of stood at full size all along.
+            (c.small, c.left, c.drawn) = (None, *r, 1.);
         }
         if c.small.is_none() && home.is_none() {
             // It is gone (closed, deleted elsewhere).

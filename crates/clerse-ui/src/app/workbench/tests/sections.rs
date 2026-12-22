@@ -369,7 +369,11 @@ fn with_branches(
 }
 
 /// The screen point of canvas point `(x, y)`.
-fn screen(wb: &Entity<Workbench>, cx: &mut VisualTestContext, (x, y): (f32, f32)) -> Point<Pixels> {
+pub(super) fn screen(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    (x, y): (f32, f32),
+) -> Point<Pixels> {
     wb.read_with(cx, |t, _| {
         let c = t.camera;
         point(px(c.pan.x + x * c.zoom), px(c.pan.y + y * c.zoom))
@@ -377,7 +381,7 @@ fn screen(wb: &Entity<Workbench>, cx: &mut VisualTestContext, (x, y): (f32, f32)
 }
 
 /// Long enough on a frozen clock for the box to follow the pointer, and for a drop to land.
-fn settle(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+pub(super) fn settle(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     for _ in 0..3 {
         wb.update(cx, |t, cx| {
             t.frozen_ms = Some(t.now_ms() + 400.);
