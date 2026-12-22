@@ -833,3 +833,19 @@ fn an_agents_window_is_moved_by_any_of_its_tabs(cx: &mut TestAppContext) {
         wb.update(cx, |t, _| t.carrying = None);
     }
 }
+
+/// UX page `syncBr`: the crumb's last word is the window with the colour.
+#[gpui::test]
+fn the_crumb_names_the_selected_agent(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
+    let last = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.scene.crumb.last().unwrap().text.clone())
+    };
+    assert_eq!(last(cx), "main");
+    wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+    settle(&wb, cx);
+    assert_eq!(last(cx), "Reader");
+    wb.update(cx, |t, cx| t.click_window(1, None, cx));
+    settle(&wb, cx);
+    assert_eq!(last(cx), "main");
+}
