@@ -657,6 +657,7 @@ fn sent_files() -> Scene {
         name: name.into(),
         media_type: None,
         size: 0,
+        view_id: None,
     };
     let mut s = canvas_1();
     let main = s.selected;
@@ -1004,6 +1005,7 @@ fn canvas_look_full() -> Scene {
                 with(
                     say("Yes. I'll look at how the daemon holds a pending request first."),
                     After {
+                        card: None,
                         plan: None,
                         tools: vec![reads.clone()],
                     },
@@ -1019,6 +1021,7 @@ fn canvas_look_full() -> Scene {
                         "Two changes: a timeout field in PermissionSettings, clamped to a sane range, and the daemon denies the request when the timer fires.",
                     ),
                     After {
+                        card: None,
                         plan: Some((1, 3)),
                         tools: vec![edits.clone()],
                     },
