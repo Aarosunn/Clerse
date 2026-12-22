@@ -44,10 +44,6 @@ None open.
 - Nine older previews: remove the ones already built? `docs/artifact/preview/previews.html` (tour: old-previews)
 - `ux-check.js` 104/107 at 1600x1000: Views tab tail gap 42 px (wanted about 16); message actions and version switcher time out, maybe a stale check. (tour: ux-checks)
 
-## Known bugs
-Before or after v0.1.0? (tour: bugs)
-- gpui can panic at start if modifier keys arrive before the keymap (seen twice, headless without a keyboard). `crates/vendor/gpui/src/platform/linux/wayland/client.rs:1338`
-
 ## To build
 Not questions, so not in the Tour.
 - Merge the theme gallery and menu fixture screens (you kept both). `crates/clerse-ui/theme/src/gallery`, `crates/clerse-ui/src/fixtures/menu`
