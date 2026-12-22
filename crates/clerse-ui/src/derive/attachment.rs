@@ -161,29 +161,8 @@ pub(crate) fn attachment_window(id: WinId, uses: &[&ToolCall], rect: Rect) -> Wi
         }
     };
     Win {
-        id,
-        section: None,
-        kind,
-        title,
         meta: stat(uses),
-        status: TabStatus::None,
-        turn_time: None,
-        mode: None,
-        folded: false,
-        stack: None,
-        dimmed: false,
-        clay: false,
-        own: false,
-        scroll_end: false,
-        picked: false,
-        linked: false,
-        about: None,
-        side: Default::default(),
-        scale: 1.0,
-        branch: None,
-        pane: None,
-        rect,
-        body,
+        ..Win::new(id, kind, title, rect, body)
     }
 }
 

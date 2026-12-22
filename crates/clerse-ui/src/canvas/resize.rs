@@ -207,34 +207,21 @@ mod tests {
 
     fn win(id: WinId, kind: WinKind, folded: bool) -> Win {
         Win {
-            id,
-            section: None,
-            kind,
-            title: "w".into(),
-            meta: None,
             status: crate::canvas::scene::TabStatus::None,
-            turn_time: None,
-            mode: None,
             folded,
-            stack: None,
-            dimmed: false,
-            clay: false,
-            own: false,
-            scroll_end: false,
-            picked: false,
-            linked: false,
-            about: None,
-            side: Default::default(),
-            scale: 1.,
-            branch: None,
             pane: (kind == WinKind::Thread).then_some(crate::chat::pane::WindowKind::Branch),
-            rect: Rect {
-                x: 0.,
-                y: 0.,
-                w: 600.,
-                h: 500.,
-            },
-            body: crate::canvas::scene::Body::Empty,
+            ..Win::new(
+                id,
+                kind,
+                "w",
+                Rect {
+                    x: 0.,
+                    y: 0.,
+                    w: 600.,
+                    h: 500.,
+                },
+                crate::canvas::scene::Body::Empty,
+            )
         }
     }
 

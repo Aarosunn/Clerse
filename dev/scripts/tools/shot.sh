@@ -45,20 +45,16 @@ rm -f "$out" # a failed run leaves no stale shot behind
 
 work=$(mktemp -d)
 sway_pid=
+source "$root/dev/scripts/lib/sway.sh"
 cleanup() {
   [ -z "$sway_pid" ] || kill "$sway_pid" 2>/dev/null || true
   [ -z "$sway_pid" ] || wait "$sway_pid" 2>/dev/null || true
   # The UI starts a detached daemon when none answers; stop the one bound to our private socket.
-  for pid in $(pgrep -u "$(id -u)" -x clerse-daemon || true); do
-    if { tr '\0' '\n' <"/proc/$pid/environ"; } 2>/dev/null | grep -qx "CLERSE_SOCKET=$work/clerse.sock"; then
-      kill "$pid" 2>/dev/null || true
-    fi
-  done
+  stop_daemon_at "$work/clerse.sock"
   rm -rf "$work"
 }
 trap cleanup EXIT
 
-source "$root/dev/scripts/lib/sway.sh"
 sway_start "$work" $((win_w * scale)) $((win_h * scale)) "$scale" shot.sh || exit 1
 source "$root/dev/scripts/lib/drive.sh" # capture, keys, the pointer verbs (shared with test/e2e.sh)
 drive_init "$work"

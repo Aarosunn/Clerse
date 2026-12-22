@@ -26,7 +26,7 @@ use crate::state::Model;
 
 /// Window ids of Views carry this bit (thread windows are node ids; pinned files use bit 61).
 const VIEW_TAG: u64 = 1 << 60;
-const LOW: u64 = 0xFFFF_FFFF;
+const LOW: u64 = u32::MAX as u64;
 
 /// The window of View `id`.
 pub fn view_win(id: ViewId) -> WinId {

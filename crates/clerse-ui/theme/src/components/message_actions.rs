@@ -103,11 +103,14 @@ impl ReplyAction {
     }
 }
 
+/// Hears a button click.
+type ActionHandler<A> = Rc<dyn Fn(A, &mut Window, &mut App)>;
+
 /// Hears a button click under a user message.
-pub type MsgActionHandler = Rc<dyn Fn(MsgAction, &mut Window, &mut App)>;
+pub type MsgActionHandler = ActionHandler<MsgAction>;
 
 /// Hears a button click under an assistant reply.
-pub type ReplyActionHandler = Rc<dyn Fn(ReplyAction, &mut Window, &mut App)>;
+pub type ReplyActionHandler = ActionHandler<ReplyAction>;
 
 /// Retry, edit, copy. `id` makes the buttons' ids and selectors unique (one row per message);
 /// `copied`: the copy button shows the tick (the artifact's 1.2 s `done`).
@@ -123,39 +126,12 @@ pub fn message_actions_of(
     actions: &[MsgAction],
     on: MsgActionHandler,
 ) -> Div {
-    let id: SharedString = id.into();
-    let button = |a: MsgAction| {
-        let on = on.clone();
-        let el = format!("{}-{id}", a.stem());
-        let sel = el.clone();
-        let group: SharedString = el.clone().into();
-        div()
-            .id(ElementId::Name(el.into()))
-            .debug_selector(move || sel.clone())
-            .group(group.clone())
-            .size(u(MSG_ACTION))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(u(6.))
-            .cursor_pointer()
-            .hover(|s| s.bg(color(MSG_ACTION_HOVER)))
-            .tooltip(text_tip(a.tip()))
-            .child(
-                icon(a.glyph(copied), u(MSG_ACTION_ICON), color(MSG_ACTION_TEXT))
-                    .group_hover(group, |s| s.text_color(color(TEXT))),
-            )
-            // Keeps its press: the message under it would move the cursor or select on it.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_: &ClickEvent, w, cx| {
-                cx.stop_propagation();
-                on(a, w, cx)
-            })
-    };
-    div()
-        .flex()
-        .gap(u(MSG_ACTION_GAP))
-        .children(actions.iter().map(|&a| button(a)))
+    action_row(
+        id.into(),
+        actions,
+        |a| (a.stem(), a.tip(), a.glyph(copied)),
+        on,
+    )
 }
 
 /// Copy, hide, edit under an assistant reply (no branch button).
@@ -165,10 +141,26 @@ pub fn reply_actions(
     actions: &[ReplyAction],
     on: ReplyActionHandler,
 ) -> Div {
-    let id: SharedString = id.into();
-    let button = |a: ReplyAction| {
+    action_row(
+        id.into(),
+        actions,
+        |a| (a.stem(), a.tip(), a.glyph(copied)),
+        on,
+    )
+}
+
+/// A row of small icon buttons under the message `id`, one per action. `of`: its selector's stem,
+/// its tooltip and its icon.
+fn action_row<A: Copy + 'static>(
+    id: SharedString,
+    actions: &[A],
+    of: impl Fn(A) -> (&'static str, &'static str, Icon),
+    on: ActionHandler<A>,
+) -> Div {
+    let button = |a: A| {
         let on = on.clone();
-        let el = format!("{}-{id}", a.stem());
+        let (stem, tip, glyph) = of(a);
+        let el = format!("{stem}-{id}");
         let sel = el.clone();
         let group: SharedString = el.clone().into();
         div()
@@ -182,11 +174,12 @@ pub fn reply_actions(
             .rounded(u(6.))
             .cursor_pointer()
             .hover(|s| s.bg(color(MSG_ACTION_HOVER)))
-            .tooltip(text_tip(a.tip()))
+            .tooltip(text_tip(tip))
             .child(
-                icon(a.glyph(copied), u(MSG_ACTION_ICON), color(MSG_ACTION_TEXT))
+                icon(glyph, u(MSG_ACTION_ICON), color(MSG_ACTION_TEXT))
                     .group_hover(group, |s| s.text_color(color(TEXT))),
             )
+            // Keeps its press: the message under it would move the cursor or select on it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_: &ClickEvent, w, cx| {
                 cx.stop_propagation();

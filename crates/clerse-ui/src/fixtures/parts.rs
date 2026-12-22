@@ -145,29 +145,12 @@ pub(crate) fn folded(
 ) -> Win {
     let (meta, status) = tab(kind, Some(meta), dot);
     Win {
-        about: None,
-        side: Default::default(),
-        id,
         section: Some(section),
-        kind,
-        title: title.into(),
         meta,
         status,
-        turn_time: None,
-        mode: None,
         folded: true,
-        stack: None,
-        dimmed: false,
-        clay: false,
-        own: false,
-        scroll_end: false,
-        picked: false,
-        linked: false,
-        scale: 1.0,
-        branch: None,
         pane: (kind == WinKind::Thread).then_some(crate::chat::pane::WindowKind::Branch),
-        rect,
-        body: Body::Empty,
+        ..Win::new(id, kind, title, rect, Body::Empty)
     }
 }
 
@@ -351,29 +334,11 @@ pub(crate) fn win(
 ) -> Win {
     let (meta, status) = tab(kind, meta, dot);
     Win {
-        about: None,
-        side: Default::default(),
-        id,
         section: Some(section),
-        kind,
-        title: title.into(),
         meta,
         status,
-        turn_time: None,
-        mode: None,
-        folded: false,
-        stack: None,
-        dimmed: false,
-        clay: false,
-        own: false,
-        scroll_end: false,
-        picked: false,
-        linked: false,
-        scale: 1.0,
-        branch: None,
         pane: (kind == WinKind::Thread).then_some(crate::chat::pane::WindowKind::Branch),
-        rect,
-        body,
+        ..Win::new(id, kind, title, rect, body)
     }
 }
 

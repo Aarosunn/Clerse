@@ -1451,33 +1451,47 @@ mod tests {
             "let c = tokens::INK; // #8A4A3B, black()",
             r##"let url = "http://x"; // "#fff""##,
             "let off = off_white();",
+            "let n = 3; // #123 is fine",
         ] {
             assert!(!colour_literal(fine), "{fine}");
         }
     }
 
-    /// Every colour of the theme is a token: no colour literal ([`colour_literal`]) in any other
-    /// file of this crate, its examples included (`clerse-ui`'s `no_colour_literals` guards the
-    /// app the same way).
+    /// Every colour is a token: no colour literal ([`colour_literal`]) in any other file of this
+    /// crate or of the app (`clerse-ui/src`, where `hsla(` is refused on variables too).
     #[test]
     fn no_colour_literals_outside_tokens() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut dirs = vec![root.join("src")];
+        // What only reads like a colour: the end of its file's path, and the code.
+        const NO_COLOURS: [(&str, &str); 2] = [
+            ("src/chat/stream.rs", ".wrapping_mul(0x"), // a hash's multipliers
+            (
+                "src/chat/window/tests.rs",
+                "CodeRun::new(text.clone(), 0xffffff)",
+            ),
+        ];
+        let theme = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let app = theme.parent().unwrap().join("src");
+        let mut dirs = vec![theme.join("src"), app.clone()];
         let mut bad = vec![];
         while let Some(d) = dirs.pop() {
-            let Ok(entries) = std::fs::read_dir(&d) else {
-                continue;
-            };
-            for entry in entries {
+            for entry in std::fs::read_dir(&d).unwrap() {
                 let path = entry.unwrap().path();
                 if path.is_dir() {
                     dirs.push(path);
                 } else if path.extension().is_some_and(|e| e == "rs")
-                    && path.file_name().is_some_and(|n| n != "tokens.rs")
+                    && path != theme.join("src/tokens.rs")
                 {
                     let text = std::fs::read_to_string(&path).unwrap();
+                    let in_app = path.starts_with(&app);
+                    let known = |line: &str| {
+                        (NO_COLOURS.iter())
+                            .any(|(f, code)| path.ends_with(f) && line.contains(code))
+                    };
                     for (i, line) in text.lines().enumerate() {
-                        if !line.trim_start().starts_with("//") && colour_literal(line) {
+                        if !line.trim_start().starts_with("//")
+                            && !known(line)
+                            && (colour_literal(line) || in_app && line.contains("hsla("))
+                        {
                             bad.push(format!("{}:{}: {}", path.display(), i + 1, line.trim()));
                         }
                     }

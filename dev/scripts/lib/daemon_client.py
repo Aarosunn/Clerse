@@ -65,6 +65,17 @@ def check_usage_limit_text(text: str | None) -> bool:
     return any(n in low for n in needles)
 
 
+def raise_on_usage_limit(node: dict[str, Any]) -> None:
+    """Raises UsageLimitError when `node` ended because the account's limit is reached."""
+    content = node.get("content", {})
+    if node.get("status") == "error" and (
+        content.get("end") == "rate_limited"
+        or content.get("api_status") == 429
+        or check_usage_limit_text(content.get("error"))
+    ):
+        raise UsageLimitError(f"Rate/usage limit hit: {content.get('error')}")
+
+
 class DaemonClient:
     def __init__(self, sock_path: Path):
         self.sock_path = sock_path
@@ -191,13 +202,7 @@ class DaemonClient:
             elif etype == "node_updated":
                 node = ev.get("node", {})
                 if node.get("id") == assistant_node_id and node.get("status") != "streaming":
-                    content = node.get("content", {})
-                    if node.get("status") == "error" and (
-                        content.get("end") == "rate_limited"
-                        or content.get("api_status") == 429
-                        or check_usage_limit_text(content.get("error"))
-                    ):
-                        raise UsageLimitError(f"Rate/usage limit hit: {content.get('error')}")
+                    raise_on_usage_limit(node)
                     return node, seen
 
     def wait_aside(

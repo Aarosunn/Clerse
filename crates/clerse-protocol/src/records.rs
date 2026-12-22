@@ -725,6 +725,16 @@ pub enum TileSide {
     Bottom,
 }
 
+impl TileTree<SectionTile> {
+    /// Of a chat's own column: the chat is its top tile, full width.
+    pub fn chat_on_top(&self) -> bool {
+        match self {
+            TileTree::Leaf(t) => *t == SectionTile::Chat,
+            TileTree::Split(s) => s.dir == SplitDir::Column && s.a.chat_on_top(),
+        }
+    }
+}
+
 impl<T> TileTree<T> {
     /// Its tiles, left to right and top to bottom.
     pub fn leaves(&self) -> Vec<&T> {
