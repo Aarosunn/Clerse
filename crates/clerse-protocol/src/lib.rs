@@ -1490,7 +1490,36 @@ mod tests {
     }
 
     #[test]
-    fn shell_event_and_record_round_trip() {
+    fn shell_calls_event_and_record_round_trip() {
+        for (method, params, call) in [
+            (
+                "shell.list",
+                json!({"node_id": 10}),
+                Call::ShellList { node_id: 10 },
+            ),
+            (
+                "shell.output",
+                json!({"shell_id": 3, "from": 7}),
+                Call::ShellOutput {
+                    shell_id: 3,
+                    from: 7,
+                },
+            ),
+            (
+                "shell.stop",
+                json!({"shell_id": 3}),
+                Call::ShellStop { shell_id: 3 },
+            ),
+            (
+                "shell.tell",
+                json!({"shell_id": 3}),
+                Call::ShellTell { shell_id: 3 },
+            ),
+        ] {
+            let req = parse(json!({"id": 1, "method": method, "params": params}));
+            assert_eq!(req.call, call);
+            assert_eq!(serde_json::to_value(&req).unwrap()["params"], params);
+        }
         let running = Shell {
             id: 5,
             project_id: 1,
