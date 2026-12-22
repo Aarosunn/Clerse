@@ -260,6 +260,7 @@ row_P11() { # editing as a new version with empty text keeps the current one and
   after=$(nj '[.[] | select(.role == "user")] | length')
   [ "$after" -gt "$before" ] || { fail "no attempt was added ($before -> $after)"; return 1; }
   b_eq "the attempt has the original text" "$(nj ".[] | select(.id == $new) | .content.text")" "$(nj ".[] | select(.id == $B_USER) | .content.text")" || return 1
+  q turn.restore "{\"node_id\":$B_USER}" >/dev/null # the next rows send under the first attempt's reply; a replaced one refuses that
   row_msg="an empty prompt is refused ($r); a resend without prompt adds an attempt $new with the same text; socket contract"
 }
 row_P12() { # titles: a chat takes its first message, a user rename always wins
@@ -562,12 +563,14 @@ row_S12() { # ctrl h / ctrl l: the sidebar and the list take the keys
 row_S17() { # click selects, click again opens the canvas
   b_hw || return 1
   local a b
+  click_on ws-row-1; sleep 1 # the first row may be the selected one already: then one click opens it
+  hub_up || { fail "a click on the second row left the Hub"; return 1; }
   a=$(snap s17-a)
-  pc 340 $H_FIRST_ROW_Y 1
+  click_on ws-row-0; sleep 1
   b=$(snap s17-b)
   [ "$(ae "$a" "$b")" -gt 200 ] || { fail "the first click changed nothing ($(ae "$a" "$b") px)"; return 1; }
   hub_up || { fail "the first click already left the Hub"; return 1; }
-  pc 340 $H_FIRST_ROW_Y 1.5
+  click_on ws-row-0; sleep 1.5
   live_still
   hub_up && { fail "the second click left the Hub up"; return 1; }
   screen_has "canvas-" "500x50+573+12" || { fail "no canvas crumb after the second click: $(screen_text 500x50+573+12)"; return 1; }
@@ -856,11 +859,14 @@ row_C19() { # the corner handle resizes the chat
 }
 row_C20() { # expand fills the screen; the same button restores
   b_sw || return 1
-  local a b c i
+  local a b c
+  local arrows=win-$B_ROOT/win-max-frame-$B_ROOT
   a=$(snap c20-a)
-  for i in 1 2 3; do pc 1168 140 1.5; live_still; b=$(snap c20-b); [ "$(ae "$a" "$b")" -gt 3000 ] && break; done
-  [ "$(ae "$a" "$b")" -gt 3000 ] || { fail "three presses on the expand arrows changed $(ae "$a" "$b") px"; return 1; }
-  for i in 1 2 3; do pc 1558 69 1.5; live_still; c=$(snap c20-c); [ "$(ae "$a" "$c")" -lt 3000 ] && break; done
+  click_on "$arrows" && wait_ui "any(.windows[]; .id == $B_ROOT and .expanded)" || { fail "the expand arrows did not expand the chat"; return 1; }
+  live_still; b=$(snap c20-b)
+  [ "$(ae "$a" "$b")" -gt 3000 ] || { fail "expanding changed $(ae "$a" "$b") px"; return 1; }
+  click_on "$arrows" && wait_ui 'all(.windows[]; .expanded | not)' || { fail "the arrows did not put the chat back"; return 1; }
+  live_still; c=$(snap c20-c)
   [ "$(ae "$a" "$c")" -lt 3000 ] || { fail "the arrows did not restore the canvas ($(ae "$a" "$c") px differ)"; return 1; }
   row_msg="expand changed $(ae "$a" "$b" || true) px, the same button put it back ($(ae "$a" "$c" || true) px apart)"
 }

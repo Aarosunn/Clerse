@@ -420,7 +420,7 @@ row_C23() { # Split-tree tiling: main chat left, branches in order, Views last
   c_sec_reset || return 1
   local leaves
   leaves=$(c_sec_leaves "$C_CHAT")
-  b_eq "4-tile section leaf order" "$leaves" "[{\"branch\":$C_BR1},{\"branch\":$C_BR2},\"views\"]" || return 1
+  b_eq "4-tile section leaf order" "$leaves" "[{\"branch\":$C_BR1},{\"branch\":$C_BR2},{\"views\":1}]" || return 1 # {"views": <window id>}: PROTOCOL SectionLayout
   # Verify chat_w >= 390 and total width covers chat + branches + views
   local cw
   cw=$(c_sec_now "$C_CHAT" | jq '.chat_w')
@@ -574,12 +574,13 @@ row_C24() { # Adding or removing a tile grows/shrinks section and refits camera
   live_stop_ui; live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
   sleep 1.5; c_settle
-  local z0 z1
-  z0=$(cvs | jq '.camera.zoom')
+  local z0 z1 # as drawn: the app does not save a camera nobody moved
+  z0=$(ui_jq .zoom)
   # Undock branch 2 -> section grows by a branch tile, camera refits (zoom decreases to fit wider section)
   q branch.dock "{\"node_id\":$C_BR2,\"docked\":false}" >/dev/null
-  sleep 2; c_settle
-  z1=$(cvs | jq '.camera.zoom')
+  wait_for "win-$C_BR2" || { fail "the undocked branch is not drawn"; return 1; }
+  wait_still
+  z1=$(ui_jq .zoom)
   awk -v a="$z0" -v b="$z1" 'BEGIN { exit !(b < a - 0.02) }' || { fail "adding branch tile did not shrink camera zoom to fit wider section ($z0 -> $z1)"; return 1; }
   row_msg="adding branch tile grew section and refitted camera zoom $z0 -> $z1"
 }
@@ -1262,7 +1263,7 @@ row_V24() { # Note card: editable, name = first line, saved
   until_ok 8 views_n_gt 0 || { fail "ctrl+u New note did not create a note View"; return 1; }
   sleep 0.6
   # Type into the focused note editor and wait for debounced save
-  keys "First line title" -k Return "second body line"
+  keys "'First line title'" -k Return "'second body line'"
   sleep 2.2
   q view.list '{"project_id":1}' | jq -e 'any(.[]; .item.kind == "note" and (.item.text | contains("First line title")) and (.item.title | contains("First line title")))' >/dev/null || {
     fail "note edit was not saved with first-line title: $(q view.list '{"project_id":1}' | jq -c '[.[] | {kind:.item.kind, title:.item.title, text:.item.text}]')"

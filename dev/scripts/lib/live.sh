@@ -265,19 +265,27 @@ live_shot() {
 }
 
 # ui_responsive [seconds]: the app draws a frame in answer to input within the time (default 10). The pointer
-# leaves a dot stream on bare canvas (C7, left of the chat window); a wiggle changes the screen if a frame is drawn. Compares a shot
+# leaves a dot stream on bare canvas (C7); a wiggle there changes the screen if a frame is drawn. Compares a shot
 # at rest with shots after a wiggle until they differ; on the canvas only (Hub/Settings may not react).
 ui_responsive() {
-  local t=${1:-10} end a=$live_work/resp-a.png b=$live_work/resp-b.png x
+  local t=${1:-10} end a=$live_work/resp-a.png b=$live_work/resp-b.png x x0 y
+  read -r x0 y < <(live_bare_canvas) || { x0=150 y=500; }
   end=$(($(date +%s) + t))
   pointer_start >/dev/null 2>&1 || true
   capture "$a" || return 1
   while [ "$(date +%s)" -lt "$end" ]; do
-    for x in 150 190 230 270; do pointer_move "$x" 500 || true; done
+    for x in 0 40 80 120; do pointer_move $((x0 + x)) "$y" || true; done
     capture "$b" || return 1
     [ "$(sha256sum <"$a")" != "$(sha256sum <"$b")" ] && return 0
   done
   return 1
+}
+
+# live_bare_canvas: X Y of a strip of 120 px to the right that nothing named covers (what spans the window aside).
+live_bare_canvas() {
+  ui_jq -r '.size as [$w, $h] | [.marks[] | select(.w > 0 and .h > 0 and .w < $w * 0.9)] as $m
+    | first((150, range(90; $w - 140; 40)) as $x | (500, range(100; $h - 80; 100)) as $y
+      | select(all($m[]; .x > $x + 130 or .x + .w < $x - 10 or .y > $y + 10 or .y + .h < $y - 10)) | "\($x) \($y)")' | grep .
 }
 
 # live_still [seconds]: waits (default 8) until the window stands still: two shots in a row are equal. Screens
@@ -322,7 +330,8 @@ live_typing='.typing != null and .typing == ([.windows[] | select(.selected) | .
 
 # live_answer_card <key> [window]: answer the permission card that waits, by its key. For 0.6 s after a request appears
 # the app drops keys on purpose (state::MODAL_GRACE_MS: nobody answers a card they have not seen).
-live_answer_card() { wait_for "${2:+$2/}perm-card" && sleep 0.7 && keys "$1"; }
+live_answer_card() { live_card_takes_keys "${2:-}" && keys "$1"; }
+live_card_takes_keys() { wait_for "${1:+$1/}perm-card" && sleep 0.7; }
 
 # live_park: the pointer to the page margin where nothing hovers.
 live_park() { pointer_move 4 500; }

@@ -5,7 +5,7 @@
 #   dev/scripts/test/rows.sh <out-dir> [--real] [row-id ...]
 #
 # One long session (dev/scripts/lib/live.sh: private sway, daemon, app, 10 s sampler). Every row with a step is
-# driven through the REAL WINDOW (wtype keys and the virtual pointer of dev/scripts/lib/drive.sh), then asserted
+# driven through the REAL WINDOW (the virtual keyboard and pointer of dev/scripts/lib/drive.sh), then asserted
 # on daemon state over the socket (node.list, canvas.get, chat.get_mode, view.list, allow_rule.list, ...)
 # or, where the outcome is purely visual and has a stable look, on the screen: "this click changed the
 # screen, Esc brought it back pixel for pixel" (`opens_and_closes`). Each row writes <out>/rows/<id>.png and a
@@ -182,8 +182,10 @@ allows() {
 users() { q node.list '{"project_id":1}' | jq -c '[.[] | select(.role == "user" and .status != "draft") | .content.text]'; }
 user_is() { q node.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; .role == "user" and .content.text == $t)' >/dev/null; }
 user_has() { q node.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; .role == "user" and (.content.text | contains($t)))' >/dev/null; }
+# compose: the composer has the keyboard, or the row fails (its text would run as canvas keys)
+compose() { live_focus_composer || { fail "the composer did not take the keys"; return 1; }; }
 # answer the pending card with a key; waits for it to be gone
-answer() { keys "$1"; until_ok 10 pending_is 0 || { fail "the card was still pending after $1"; return 1; }; }
+answer() { live_answer_card "$1"; until_ok 10 pending_is 0 || { fail "the card was still pending after $1"; return 1; }; }
 # turn_done: no turn is streaming and no card waits. In fake mode a turn waits on its card: y answers it.
 turn_done() {
   local i n=40
@@ -211,31 +213,11 @@ retitle_first() {
   q chat.update "{\"node_id\":$(chat),\"title\":\"hello\",\"by\":\"owner\"}" >/dev/null
 }
 
-# locate: the chat window's offset from where a fresh chat stands at 83 % on 1600x1000 (head strip at
-# 466,130). Typed letters that miss the composer pan the canvas (h j k l), so fixed coordinates drift; the
-# head strip's brick colour (exact token value) says where the window is now. OX/OY = 0 when not found.
-OX=0 OY=0
-locate() {
-  capture "$live_work/loc.png" || return 0
-  read -r OX OY < <(python3 -I - "$live_work/loc.png" <<'PY'
-import sys
-from PIL import Image
-im = Image.open(sys.argv[1]).convert("RGB")
-brick = (138, 74, 59)
-x0 = next((x for x in range(1600) if im.getpixel((x, 140)) == brick), None)
-if x0 is None:
-    print(0, 0)
-else:
-    y0 = next((y for y in range(60, 260) if im.getpixel((min(x0 + 200, 1599), y)) == brick), 130)
-    print(x0 - 466, y0 - 130)
-PY
-  )
-}
-# pcw X Y [settle]: click a spot given for the fresh layout, moved to where the window is now.
-pcw() { locate; [ -z "${CLERSE_LIVE_DEBUG:-}" ] || echo "pcw $1 $2 -> $(($1 + OX)) $(($2 + OY)) (offset $OX $OY)" >&2; pc $(($1 + OX)) $(($2 + OY)) "${3:-0.7}"; }
-# dragw X1 Y1 X2 Y2 [button]: the same for a drag.
-dragw() { locate; pointer_drag $(($1 + OX)) $(($2 + OY)) $(($3 + OX)) $(($4 + OY)) ${5:-}; }
-hoverw() { locate; pointer_hover $(($1 + OX)) $(($2 + OY)); }
+# cw / csec: the first chat's window and its section, by name.
+cw() { echo "win-$(chat)"; }
+csec() { echo "chat-section-$(chat)"; }
+# hover_msg: the pointer on the first message, its buttons shown (retry-, edit-, copy-, branch-<chat>-0).
+hover_msg() { hover_on "$(cw)/msg-$(chat)-0" 0.98 0.5 && wait_for "$(cw)/retry-$(chat)-0"; }
 
 # ================================================================ steps
 # ---- session start: add project, first prompt, permission card (M33-M35, P18 path)
@@ -260,15 +242,15 @@ s_M34() { # the card carries its deadline (60 s default) that the countdown coun
   row_msg="deadline window $left s"
 }
 s_M69() { # Esc never stops; ctrl+c stops a turn that waits on a card, and so does the stop square
-  pcw 700 785 0.5 # focus the composer: ctrl+c and Esc are keys of the text box
+  compose || return 1 # ctrl+c and Esc are keys of the text box
   keys -k Escape -s 400
   [ "$(streaming_count)" -ge 1 ] || { fail "Esc stopped the turn"; return 1; }
-  pcw 700 785 0.5
+  compose || return 1
   keys -M ctrl c -m ctrl
   stopped "ctrl+c" || return 1
   prompt "$p_stop" || return 1
   until_ok 15 pending_is 1 || { fail "no card for the second turn"; return 1; }
-  pcw 1090 823 0.5 # the stop square
+  click_on "$(cw)/composer-stop" || { fail "no stop square while a turn runs"; return 1; }
   stopped "the stop square" || return 1
   row_msg="Esc left the waiting turn running; ctrl+c stopped it, the stop square stopped the next one"
 }
@@ -280,8 +262,8 @@ stopped() { # <what was used>: no turn streams; else cancel it so the next rows 
 }
 s_M70() { # Enter while busy queues; the queued text goes out when the turn ends
   prompt "$p_third" || return 1
-  until_ok 15 pending_is 1 || { fail "no card"; return 1; }
-  keys -k Return -s 300 queued-one -k Return
+  until_ok 15 pending_is 1 && live_card_takes_keys || { fail "no card"; return 1; } # until then Enter would be dropped too
+  compose || return 1; keys queued-one -k Return
   sleep 1
   user_is queued-one && { fail "the queued text was sent while the turn ran"; return 1; }
   pending_is 1 || { fail "typing the queued text answered the card"; return 1; }
@@ -293,7 +275,7 @@ s_M70() { # Enter while busy queues; the queued text goes out when the turn ends
   row_msg="queued while busy, sent at turn end"
 }
 s_M67() { # Shift+Enter is a newline, Enter sends
-  keys -k Return -s 300 aaa -M shift -k Return -m shift bbb -k Return
+  compose || return 1; keys aaa -M shift -k Return -m shift bbb -k Return
   until_ok 10 user_has bbb || { fail "message not stored; users: $(users)"; return 1; }
   q node.list '{"project_id":1}' | jq -e 'any(.[]; .role == "user" and (.content.text == "aaa\nbbb"))' >/dev/null || { fail "text is not \"aaa\\nbbb\": $(users)"; return 1; }
   turn_done || return 1
@@ -301,7 +283,7 @@ s_M67() { # Shift+Enter is a newline, Enter sends
 s_M68() { # Up walks the sent messages; Enter sends the recalled one again
   local n last
   n=$(user_count)
-  keys -k Return -s 300 -k Up -s 300 -k Up
+  compose || return 1; keys -k Up -s 300 -k Up
   sleep 0.5
   keys -k Return
   until_ok 10 users_gt "$n" ||
@@ -313,13 +295,13 @@ s_M68() { # Up walks the sent messages; Enter sends the recalled one again
   row_msg="Up Up Enter sent an earlier message again: $last"
 }
 s_M66() { # @ lists project files; Enter picks, the message holds the path
-  keys -k Return -s 300 "@hel" -s 1500 -k Return -s 300 " look" -k Return
+  compose || return 1; keys "@hel" -s 1500 -k Return -s 300 " look" -k Return
   until_ok 10 user_has "@hello.txt" || { fail "no stored message with @hello.txt: $(users)"; return 1; }
   turn_done || return 1
 }
 s_M64() { # / + mo + Enter runs /model: its picker opens, nothing goes out as a turn
   local n=$(user_count)
-  keys -k Return -s 300 / -s 800 "$slash_model" -s 400
+  compose || return 1; keys / -s 800 "$slash_model" -s 400
   keys -k Return
   sleep 1
   live_shot rows/M64-model.png
@@ -328,7 +310,7 @@ s_M64() { # / + mo + Enter runs /model: its picker opens, nothing goes out as a 
 }
 s_M65() { # terminal-only command: said not supported, never sent
   local n=$(user_count)
-  keys -k Return -s 300 /vim -s 500
+  compose || return 1; keys /vim -s 500
   keys -k Return
   sleep 1
   [ -z "$real" ] || wait_text "$ui_wait" "supported in" 460x50+720+765 || { fail "no \"not supported\" note after /vim on screen"; return 1; }
@@ -340,14 +322,14 @@ s_M56() { # the mode pill switches auto and bypass; the daemon stores each (P16)
   local c=$(chat) m
   pointer_start
   for m in bypass auto; do
-    gesture_until mode_is "$c" "$m" -- pcw 1111 141 0.8 || { fail "pill click did not store $m"; return 1; }
+    click_on "win-$c/win-mode-frame-$c" && until_ok "$ui_wait" mode_is "$c" "$m" || { fail "pill click did not store $m"; return 1; }
     sleep 0.5
   done
   row_msg="auto -> bypass -> auto stored by the daemon"
 }
 s_P16() { s_M56; }
 s_M62() { # ctrl+m opens the model picker; j and Enter pick; the next turn uses it
-  keys -k Return -s 300; sleep 0.3
+  live_focus_composer
   opens_and_closes keys -M ctrl m -m ctrl || return 1
   keys -M ctrl m -m ctrl -s 800 "$pick_model" -s 300 -k Return
   sleep 0.8
@@ -356,11 +338,11 @@ s_M62() { # ctrl+m opens the model picker; j and Enter pick; the next turn uses 
   turn_done || return 1
   [ -z "$real" ] || q settings.set '{"scope":"global","key":"model","value":"haiku"}' >/dev/null # the picker may have moved off haiku
 }
-s_M61() { OC_MIN=150; opens_and_closes pcw 950 822; local rc=$?; OC_MIN=300; return $rc; }
+s_M61() { OC_MIN=150; opens_and_closes click_on "$(cw)/composer-context"; local rc=$?; OC_MIN=300; return $rc; }
 s_M58() { # + menu: New note makes a note View
   local n
   n=$(q view.list '{"project_id":1}' | jq length)
-  pcw 578 823 0.8
+  click_on "$(cw)/composer-attach" && wait_for popover-row-3 || { fail "+ opened no menu"; return 1; }
   keys -k j -k j -k Return
   until_ok 8 views_n_gt "$n" ||
     { fail "New note made no View"; return 1; }
@@ -371,14 +353,14 @@ s_M58() { # + menu: New note makes a note View
 s_M14() { # hover shows retry / edit / copy / branch
   local a b
   pointer_move 700 600; sleep 0.8; a=$(snap h-a)
-  hoverw 1130 203; sleep 0.5; pointer_move $((1135 + OX)) $((206 + OY)); sleep 1; b=$(snap h-b)
+  hover_msg || { fail "hovering the first message showed no buttons"; return 1; }
+  sleep 0.5; b=$(snap h-b)
   [ "$(ae "$a" "$b")" -gt 10 ] || { fail "hovering the first message showed no action row"; return 1; }
 }
-retry_click() { hoverw 1130 203; sleep 0.8; pcw 1073 236 1; }
 s_M17() { # retry keeps both attempts: a new user node with the same text under the same parent
   local before after
   before=$(q node.list '{"project_id":1}' | jq length)
-  gesture_until nodes_n_gt "$before" -- retry_click
+  hover_msg && click_on "$(cw)/retry-$(chat)-0" || { fail "no retry button under the message"; return 1; }
   until_ok 10 nodes_n_gt "$before" ||
     { fail "retry made no new node"; return 1; }
   q node.list '{"project_id":1}' | jq -e '[.[] | select(.content.resend_of != null)] | length >= 1' >/dev/null || { fail "no node carries resend_of"; return 1; }
@@ -387,8 +369,8 @@ s_M17() { # retry keeps both attempts: a new user node with the same text under 
 }
 s_M15() { # copy puts the message text on the clipboard
   command -v wl-paste >/dev/null || { fail "wl-paste missing"; return 1; }
-  hoverw 1130 203; sleep 0.8
-  pcw 1123 236 1
+  hover_msg && click_on "$(cw)/copy-$(chat)-0" || { fail "no copy button under the message"; return 1; }
+  sleep 1
   local got
   got=$(swaymsg -t get_tree >/dev/null; WAYLAND_DISPLAY=$(<"$live_work/wayland-display") wl-paste 2>/dev/null)
   [ "$got" = "hello" ] || { fail "clipboard holds \"$got\", not the message"; return 1; }
@@ -397,17 +379,20 @@ s_M15() { # copy puts the message text on the clipboard
 # ---- canvas: zoom, pan, map, drag, resize, expand
 zoom_near() { local z; z=$(cvs | jq '.camera.zoom'); awk -v z="$z" -v w="$1" 'BEGIN { exit !(z > w - 0.06 && z < w + 0.06) }'; }
 s_C2() { # + - and % change the saved zoom; % goes back to 100 % (the row's text)
-  gesture_until zoom_near 1.0 -- pc 935 961 0.8 || { fail "+ did not take the zoom to ~1.0 (now $(cvs | jq .camera.zoom))"; return 1; }
-  gesture_until zoom_near 0.9 -- pc 848 961 0.8 || { fail "- did not take the zoom to ~0.9 (now $(cvs | jq .camera.zoom))"; return 1; }
-  gesture_until zoom_near 1.2 -- pc 935 961 0.8 || true
-  gesture_until zoom_near 1.3 -- pc 935 961 0.8 || true
+  # the fitted view stands at 83 %: the first press goes to 90 %, the next to 100 %
+  { press_zoom bar-ZoomIn zoom_near 0.9 && press_zoom bar-ZoomIn zoom_near 1.0; } || { fail "+ did not take the zoom to ~1.0 (now $(cvs | jq .camera.zoom))"; return 1; }
+  press_zoom bar-ZoomOut zoom_near 0.9 || { fail "- did not take the zoom to ~0.9 (now $(cvs | jq .camera.zoom))"; return 1; }
+  press_zoom bar-ZoomIn zoom_near 1.0 && press_zoom bar-ZoomIn zoom_near 1.1 || true
+  press_zoom bar-ZoomIn zoom_near 1.25 || true
   local before after
   before=$(cvs | jq '.camera.zoom')
-  gesture_until zoom_not "$before" -- pc 891 961 0.8 || { fail "the % button did not change the zoom ($before)"; return 1; }
+  press_zoom bar-ZoomReset zoom_not "$before" || { fail "the % button did not change the zoom ($before)"; return 1; }
   after=$(cvs | jq '.camera.zoom')
   zoom_near 1.0 || { fail "the % button took the zoom from $before to $after; the row says 100 %"; return 1; }
   row_msg="+ / - moved the saved zoom; % took $before back to $after"
 }
+# press_zoom <button> <check...>: one press, then the saved zoom holds the check (it is saved once the camera rests).
+press_zoom() { click_on "$1" && until_ok "$ui_wait" "${@:2}"; }
 zoom_not() { local z; z=$(cvs | jq '.camera.zoom'); [ "$z" != "$1" ]; }
 cam_zoom_wait() { sleep 1.5; cvs | jq '.camera.zoom'; }
 s_C5() { # Shift+L pans a quarter screen
@@ -430,8 +415,8 @@ s_C4() { # middle-button drag pans
   row_msg="camera $x0 -> $x1"
 }
 s_C12() { # Map tab opens the map; its `-` folds it
-  OC_CLOSE="pc 1555 861"
-  opens_and_closes pc 1543 965
+  OC_CLOSE="click_on minimap-hide"
+  opens_and_closes click_on minimap-open
   local rc=$?
   OC_CLOSE="keys -k Escape -s 300"
   return $rc
@@ -440,7 +425,7 @@ sec_saved() { [ "$(cvs | jq '[.sections[]?] | length')" -ge 1 ]; }
 s_C18() { # drag the chat's tab row: the section is saved at the new place; u undoes it (C11)
   local a b
   a=$(cvs | jq -c '[.sections[]? | [.x,.y]]')
-  gesture_until sec_saved -- dragw 700 97 600 157
+  drag_to "$(csec)/section-title" -100,60; until_ok "$ui_wait" sec_saved
   sleep 1
   b=$(cvs | jq -c '[.sections[]? | [.x,.y]]')
   [ "$b" != "[]" ] && [ "$a" != "$b" ] || { fail "no moved section saved (was $a, now $b)"; return 1; }
@@ -466,7 +451,7 @@ s_C14() { # a new chat is min(860, W-140) x min(900, H-200) at home zoom
 s_C19() { # the corner handle resizes the chat; a double click restores the default size
   local a b
   a=$(cvs | jq -c '[.sections[]?][0] | [.w,.h]')
-  dragw 1222 931 1300 960; sleep 1.5
+  drag_to "$(csec)/section-Corner" 78,29; sleep 1.5
   b=$(cvs | jq -c '[.sections[]?][0] | [.w,.h]')
   [ "$a" != "$b" ] || { fail "size stayed $a after the corner drag"; return 1; }
   row_msg="size $a -> $b"
@@ -475,16 +460,18 @@ s_C19() { # the corner handle resizes the chat; a double click restores the defa
 s_C20() { # expand: the window fills the screen; the same button restores
   local z0 z1 a
   z0=$(cvs | jq '.camera.zoom')
-  pcw 1197 133 1.5
-  a=$(snap exp-a); sleep 1
-  pcw 1197 133 1.5
+  click_on "$(cw)/win-max-frame-$(chat)" && wait_ui "any(.windows[]; .id == $(chat) and .expanded)" || { fail "the arrows did not expand the chat"; return 1; }
+  wait_still
+  a=$(snap exp-a)
+  click_on "$(cw)/win-max-frame-$(chat)" && wait_ui 'all(.windows[]; .expanded | not)' || { fail "the arrows did not put the chat back"; return 1; }
+  wait_still
   [ "$(ae "$a" "$(snap exp-b)")" -gt 300 ] || { fail "expanding changed nothing"; return 1; }
 }
 
 # ---- branch, section
 s_M19() { # b opens a branch draft; the prompt makes a branch node under the reply
   keys -k Escape -s 300 b; sleep 1
-  keys -k Return -s 400 "branch one" -k Return
+  compose || return 1; keys "'branch one'" -k Return
   until_ok 10 user_is "branch one" || { fail "no branch node: $(nodes)"; return 1; }
   q node.list '{"project_id":1}' | jq -e '. as $n | any($n[]; .content.text == "branch one" and (.parent_id as $p | any($n[]; .id == $p and .role == "assistant")))' >/dev/null ||
     { fail "\"branch one\" is not under an assistant reply"; return 1; }
@@ -492,23 +479,22 @@ s_M19() { # b opens a branch draft; the prompt makes a branch node under the rep
   turn_done || return 1
   row_msg="branch node $BR"
 }
+BR=
 s_M50() { # a branch's mode is its own: the chat's later change does not reach it
   local c=$(chat)
+  [ -n "$BR" ] || { fail "no branch to look at (M19)"; return 1; }
   q chat.set_mode "{\"node_id\":$c,\"mode\":\"bypass\"}" >/dev/null
   mode_is "$BR" auto || { fail "branch mode is $(q chat.get_mode "{\"node_id\":$BR}")"; return 1; }
   q chat.set_mode "{\"node_id\":$c,\"mode\":\"auto\"}" >/dev/null
 }
 s_C21() { # the chat and its branch are one section: saving it after one gutter drag
   local sec
-  until_ok 10 canvas_still_now || true
-  pointer_hover 823 500; sleep 0.3
-  pointer_down; pointer_glide 773 500; pointer_glide 723 500; pointer_up
+  drag_to "$(csec)/gutter-0" -100,0 || { fail "no gutter between the chat and its branch"; return 1; }
   pointer_move 4 500; sleep 1.5
   sec=$(cvs | jq -c '[.sections[]?][0] | {root, chat_w, tree}')
   [ "$(cvs | jq '[.sections[]?] | length')" -ge 1 ] || { fail "no section saved after the gutter drag"; return 1; }
   row_msg="section saved: $sec"
 }
-canvas_still_now() { local a b; a=$(snap st-a); sleep 0.4; b=$(snap st-b); [ "$(ae "$a" "$b")" -lt 20 ]; }
 s_C27() { # u takes the gutter drag back
   local w0 w1
   w0=$(cvs | jq '[.sections[]?][0].chat_w')
@@ -521,7 +507,7 @@ s_C27() { # u takes the gutter drag back
 s_C32() { # a section has no fold: a press where its `-` was changes nothing
   local before
   before=$(cvs | jq -c '.sections')
-  pcw 1198 97 1.2
+  pointer_click $(at "$(csec)" 1 0 -20 -10); sleep 1.2 # above the section's right end, beside its title
   [ "$(cvs | jq -c '.sections')" = "$before" ] || { fail "a press right of the section's tab changed it"; return 1; }
 }
 
@@ -530,7 +516,7 @@ s_V13() { # o on the cursor's reply opens its tool row as a View
   local n
   # the cursor is on the last reply; the fake's replies all carry a Write row, a real reply only when asked for one
   if [ -n "$real" ]; then
-    pc 370 705 0.6 # the chat's composer in the layout the branch rows leave (Return alone opened the title editor)
+    click_on "$(cw)/composer-box" 0.5 0.3 # the chat's composer (Return alone opened the title editor)
     prompt "Use the Write tool to create v13.txt containing the word view, then say done." || return 1
     until_ok 20 pending_is 1 || { fail "no card for the turn that makes the tool row"; return 1; }
     turn_done || return 1
@@ -542,7 +528,7 @@ s_V13() { # o on the cursor's reply opens its tool row as a View
 }
 s_V7() { # the rail's Add drawer opens; Esc closes it
   OC_MIN=120
-  opens_and_closes pc 32 160
+  opens_and_closes click_on rail-New
   local rc=$?
   OC_MIN=300
   return $rc
@@ -569,14 +555,14 @@ s_C33() { s_RESTART; }
 
 # ---- Hub, Settings
 s_S17() { # logo opens the Hub; click a row selects, click again opens the canvas
-  pc 32 40 1.5
+  click_on rail-Home && wait_ui '.view == "Menu"' || { fail "the logo did not open the Hub"; return 1; }
+  wait_rest ws-row-0
   live_shot rows/S17-hub.png
-  pc 340 260 0.8
-  pc 340 260 1.5
-  live_canvas_ready || { fail "the second click did not open the canvas"; return 1; }
+  click_on ws-row-0 # the only canvas is the selected one: this click opens it
+  until_ok "$ui_wait" live_canvas_ready || { fail "the click on the selected row did not open the canvas"; return 1; }
 }
 s_S4() { opens_and_closes keys '?'; }
-s_S31() { opens_and_closes pc 32 958; }
+s_S31() { opens_and_closes click_on rail-Settings; }
 
 # reset_view: the canvas as a fresh project shows it (saved camera and layout put back, the app relaunched,
 # the canvas opened from the Hub). Keys that miss the composer pan the canvas and earlier rows move windows;
@@ -586,8 +572,7 @@ reset_view() {
   q canvas.set '{"project_id":1,"layout":{"camera":{"x":-102.4444580078125,"y":-11.333333015441896,"zoom":0.8999999761581421},"windows":[]}}' >/dev/null
   live_stop_ui
   live_launch_ui || return 1
-  sleep 1
-  b_click_hub_row; b_click_hub_row # the app starts on the Hub: select the canvas row, open it
+  click_on ws-row-0 # the app starts on the Hub, its only canvas selected: a click opens it
   until_ok 10 live_canvas_ready || echo "rows: the canvas did not come back after reset_view" >&2
   sleep 1
 }
