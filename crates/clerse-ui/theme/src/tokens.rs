@@ -82,6 +82,9 @@ pub const BRANCH_WINDOW: u32 = 0x221D1C;
 pub const MENU_APP: u32 = 0x151110;
 /// Menu main pane and side pane.
 pub const MENU_CARD: u32 = 0x1D1918;
+/// [`MENU_CARD`] as a veil over [`MENU_APP`]: at rest the same to 1 of 255, and while the Hub fades it
+/// does not hide the canvas a second time.
+pub const MENU_CARD_OVER_APP_A: u32 = 0xFFFFFF09;
 
 // ---- Brand (the brand boards; the mark only) ----
 /// Brick: the mark's body on the splash (in the app the mark is grey).
