@@ -13,8 +13,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 | Row | Status | Lane / runs on | Notes |
 |---|---|---|---|
-| F1 protocol and schema | gate (all of it) | L1, session xhigh | RF1's 8 findings fixed. Open: `cost.rs` `by_chat` counts a first-message branch as its own chat; the 9 tapes are not re-recorded (`.runs/tmp/F1/tapes.py`, never run). Dev databases older than `e4788b4e` must be deleted |
-| F2 driver trait | steps 2, 3 ready (`13248def`), gate after F1; step 4 in work | L16, session xhigh, folder target-L2 until 06:00, then target-L1 | review on claude2; also decides the limit of 8 turns at once. Turn code is now `execution/turn.rs` and `start.rs`, allow/deny lines `drivers/claude/lines.rs` |
+| F1 protocol and schema | merged 02:53 | L1, session xhigh | RF1's 8 findings fixed. Open: `cost.rs` `by_chat` counts a first-message branch as its own chat; the 9 tapes are not re-recorded (`.runs/tmp/F1/tapes.py`, never run). Dev databases older than `e4788b4e` must be deleted |
+| F2 driver trait | steps 2 to 4 in the gate (`fec588d8`); step 5 in work | L16, session xhigh, folder target-L2 until 06:00, then target-L1 | review on claude2; also decides the limit of 8 turns at once. Turn code is now `execution/turn.rs` and `start.rs`, allow/deny lines `drivers/claude/lines.rs` |
 | F3 section layout, pure | merged, reviewed | L3, claude2; review here | 11 findings (`.runs/briefs/RF3.findings.md`): 2, 4, 5, 8, 11 go into P1, the rest into P3a. 123,000 random layouts agree with the page but for finding 5. ADR 0028. `e2e.sh` needs its pointer spots after the `view` shot measured again (**before phase 1 ends**) |
 | P1 + P2 drags, box, stacking; P5a tab row | merged 02:32 | L7 (contained L4) | RP1's 6 findings in work in L4. For V: dragging a tab, zoom while dragging, lost pointer and focus, loose card back in. P3b (tab ordering) and P5b are free to start: `on_hold_tab` gives the tab's box; the row does not report all boxes yet |
 | P3a Views windows, symbols, tabs, light | merged | L7, session | no dragging |
