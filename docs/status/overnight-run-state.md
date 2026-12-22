@@ -241,6 +241,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - For the final report: P6's builder read its own transcript under `~/.claude/projects` once (against its brief), H1's undid its own edit with `git checkout-index -f`, P5b's ran `git reset -q` once; nothing lost.
 - Reviews waiting for claude2 (11:12), one at a time: P6's daemon half (pool, talk.rs), H1, P7b's gpui change, F2, P4a/P4b.
 
+- 09:38: main `eb56acca`: agents of agents and answers in the list are in (2358 tests, PERF ok; the 09:09 check brought P7b, 2355 tests). Owner approved the Codex hard rules (`58abb06c`). CPU limit is now 45 W / 64 W (was 15 / 25; resets on restart), profile balanced: 2.55 GHz average instead of 0.80, 72-75 C. Benchmark: check the limit is the same for both versions, note it. Security fixes part 1 (`192a9b20`) in the check.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
