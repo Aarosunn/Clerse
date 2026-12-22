@@ -439,7 +439,7 @@ fn tool_item(
     })
 }
 
-/// The camera's target fits the section of window `id` (`camera::cam_fit` on its frame), as a
+/// The camera's target fits the section of window `id` (`camera::cam_fit` on what it takes), as a
 /// section that grew (a new tile) refits it (UX page `refit`).
 fn fits_section(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) {
     cx.update(|w, _| w.refresh());
@@ -453,7 +453,13 @@ fn fits_section(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) {
         let vp = t.last_canvas.unwrap();
         (
             t.target_camera(),
-            camera::cam_fit(camera::chat_fit_box(s.rect), vp),
+            camera::cam_fit(
+                camera::chat_fit_box(
+                    (s.tiled.as_ref().and_then(|t| t.alone))
+                        .map_or(s.rect, crate::canvas::section::fitted_alone),
+                ),
+                vp,
+            ),
         )
     });
     let ((x, y), zoom) = want;

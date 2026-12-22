@@ -18,7 +18,7 @@ use clerse_protocol::{
 };
 use serde_json::Value;
 
-use clerse_theme::tokens::{FOLD_STRIP, FOLD_TAB, MIN_VIEW_W};
+use clerse_theme::tokens::{FOLD_STRIP, FOLD_TAB, MIN_VIEW_W, TAB_SELECTED, TILE_TAB};
 
 use crate::canvas::scene::*;
 use crate::canvas::section::{self, Drawn, Home, Open};
@@ -695,7 +695,21 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             d.title_key
                 .insert(views_window::window_id(*root, w.id), key);
         }
-        top = layout::next_top(top + solved.frame.h);
+        let mut chat = solved.chat;
+        let mut frame = solved.frame;
+        let alone = section::alone(&drawn.layout);
+        // Folded, it keeps its tile: only the window in it is its head and a strip. Alone, its
+        // section closes round that.
+        if main.folded {
+            let head = if alone { TAB_SELECTED } else { TILE_TAB };
+            chat.h = head + FOLD_STRIP;
+            if alone {
+                frame = section::around(chat);
+            }
+        }
+        let foot = section::footprint(&drawn.layout);
+        let below = foot.y + foot.h - drawn.layout.y as f32;
+        top = section::top_under(top + below) as f32;
         widest = widest.max(layout::right(&solved.frame));
         d.scene.sections.push(Section {
             id,
@@ -704,9 +718,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             detail: None,
             dot: Dot::None,
             label_inset: 0.,
-            rect: solved.frame,
+            rect: frame,
             tiled: Some(Tiled {
                 chat: *root,
+                alone: alone.then_some(chat),
                 state: section_state(&main, &bw),
                 gutters: solved.gutters.clone(),
                 views: views_wins,
@@ -737,11 +752,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         }
         d.scene.views_lit |=
             (side_wins.iter()).any(|w| w.side.head.as_ref().is_some_and(|h| h.lit));
-        // Folded, it keeps its tile: only the window in it is its head and a strip.
-        let mut chat = solved.chat;
-        if main.folded {
-            chat.h = section::TAB as f32 + FOLD_STRIP;
-        }
         d.scene.windows.push(placed(main, chat));
         d.scene.windows.extend(side_wins);
         for w in bw {
