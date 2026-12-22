@@ -4,10 +4,11 @@ What is left to build or decide beside the v0.2.0 run (`v020-run.md`), checked a
 and are not repeated here. Remove a line when it is done.
 
 ## Before the v0.2.0 tag
-Redo every image in `docs/media/`, and the parts of `README.md` around them, completely before any major release (owner,
-2026-12-20; confirmed 2026-12-21: before the tag, not now). All six date from 2026-12-04, before the redesign: the
-screenshot still shows the removed Section and Tidy buttons, the Parked and Context columns and Read mode. Then the
-version number, tag, push.
+Redo every image in `docs/media/` completely before any major release (owner, 2026-12-20; confirmed 2026-12-21: before the
+tag, not now). All six date from 2026-12-04, before the redesign: the screenshot still shows the removed Section and Tidy
+buttons, the Parked and Context columns and Read mode; only `problem.gif` is still right. With new ones, the captions in
+`README.md` that call them old change too, and its `____` get the measured numbers. Then the version number
+(`version` in the root `Cargo.toml`, still 0.1.0, and `Cargo.lock`; the package takes it from there), tag, push.
 
 In the commit that is tagged, freeze the schema: in `crates/clerse-daemon/src/data/store/shape.rs` set `RELEASED` from
 `[None]` to `[Some(0)]`, run `cargo test -p clerse-daemon a_released_migration`, and put in the number it names. From then
@@ -24,10 +25,9 @@ Not checked: that Auto, the default mode (ADR 0023), works on every account and 
 The message box to an agent needs its own research first: how a message reaches a running agent is open.
 
 Open items:
-- Idle `claude -p` processes: the owner chose 1 hour unused and a 4 GB budget (2026-12-05), row P11c of the run; until it is
-  merged the code has 10 minutes and at most 3 (`DEFAULT_IDLE_SECS`, `DEFAULT_MAX_LIVE` in
-  `crates/clerse-daemon/src/execution/pool.rs`). The cache after a fork: unchecked.
-- Idea, untested (owner, 2026-12-21): keep one bare `claude -p` per model and effort (system prompt, tools, CLAUDE.md, nothing else) and fork each new agent or branch from it with `--resume --fork-session`, so it starts on a cache read (0.1x) instead of writing about 25k tokens (1.25x). It needs an identical start of prompt (same model, effort, tools list, folder; ADR 0010) and a live cache: 5 minutes by default, refreshed on each use, or the 1-hour option at 2x write cost. Test (real tier, Haiku, ledger row): fork twice from one base, compare `cache_read` and `cache_creation` on the second. Also answers "the cache after a fork: unchecked" above.
+- The idle budget (4 GB, 1 hour) can only be changed over the socket (`global/live_memory_mb`, `global/live_idle_secs`); Settings has no row for it.
+- The daemon sends and keeps the agent's thinking; the app does not show it.
+- Idea, untested (owner, 2026-12-21): keep one bare `claude -p` per model and effort (system prompt, tools, CLAUDE.md, nothing else) and fork each new agent or branch from it with `--resume --fork-session`, so it starts on a cache read (0.1x) instead of writing about 25k tokens (1.25x). It needs an identical start of prompt (same model, effort, tools list, folder; ADR 0010) and a live cache: 5 minutes by default, refreshed on each use, or the 1-hour option at 2x write cost. Test (real tier, Haiku, ledger row): fork twice from one base, compare `cache_read` and `cache_creation` on the second. Also answers whether the cache survives a fork: unchecked.
 - `/compact` goes to Claude as text (Codex has a call for it). No fixture has a `compact_boundary`; record one first (real run, ledger row).
 - The cache cue ("Next message re-reads the chat") shows after a model or effort pick. Does an effort change really
   lose the cache? Untested.

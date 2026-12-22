@@ -365,6 +365,12 @@ fn a_bypass_chat_goes_to_auto_with_an_account_that_has_no_bypass(cx: &mut TestAp
     sent(&wb, cx);
     pick_model(&wb, cx, 3, PickAt::Model(0));
     assert_eq!(sent(&wb, cx), vec![], "Codex has it too");
+    let next = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).next_cli);
+    assert_eq!(
+        next,
+        Some(clerse_protocol::Driver::Codex),
+        "its pill says what auto is there"
+    );
     pick_model(&wb, cx, 1, PickAt::Model(0));
     let auto = Call::ChatSetMode {
         node_id: 2,
@@ -1547,9 +1553,9 @@ fn the_mode_picked_in_an_empty_project_is_its_first_chats(cx: &mut TestAppContex
     assert_eq!(first_mode, P::Auto, "only the first chat's");
 }
 
-/// An open context panel says how old its numbers are and has them asked for: as it opens, and every
-/// five minutes while the window is in front. Shut, or with the window behind others, nothing is
-/// asked.
+/// An open context panel has its numbers asked for: as it opens, and every five minutes while the
+/// window is in front. Shut, or with the window behind others, nothing is asked. It says how old they
+/// are only once something came after them.
 #[gpui::test]
 fn an_open_context_panel_keeps_its_numbers_new(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -1601,6 +1607,27 @@ fn an_open_context_panel_keeps_its_numbers_new(cx: &mut TestAppContext) {
         t.with_live(w, cx, |l| {
             l.model.on_response(&refresh, Ok(json!(answer)));
             l.dirty = true;
+        })
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("ctx-age").is_none(),
+        "nothing came after it"
+    );
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let mut next = l
+                .model
+                .nodes
+                .iter()
+                .find(|n| n.id == reply)
+                .unwrap()
+                .clone();
+            (next.id, next.parent_id) = (reply + 1_000, Some(reply));
+            next.role = Role::User;
+            l.on_incoming(Incoming::msg(ServerMsg::event(Event::NodeCreated {
+                node: next,
+            })));
         })
     });
     draw(cx);

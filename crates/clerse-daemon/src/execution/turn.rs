@@ -8,7 +8,7 @@ use crate::drivers::event::{
     AgentLine, Ask, AskId, DriverEvent, End, ToolEnd, ToolStart, TurnEnd, Woke,
 };
 use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup, Stop};
-use crate::execution::history::Retry;
+use crate::execution::history::{Retry, Told};
 use crate::execution::pool::{self, Live, Parked};
 use crate::execution::reply;
 use crate::features::agents::{CallOver, TurnAgents};
@@ -229,8 +229,17 @@ impl Turn {
         if idle.is_some()
             && let Some((text, cost_base)) = reuse.and_then(|r| r.stopped)
         {
-            self.retry = Some(Retry::Text(std::mem::replace(&mut prompt.text, text)));
+            // It has the chat: nothing goes along, unless it turns out to be gone.
+            let replayed = self.node.content.replayed.take();
+            let text = std::mem::replace(&mut prompt.text, text);
+            self.retry = Some(Retry::Text(Told { text, replayed }));
             self.cost_base = cost_base;
+            if replayed.is_some() {
+                self.save();
+                self.emit(Event::NodeUpdated {
+                    node: self.node.clone(),
+                });
+            }
         }
         self.run_once(idle, &origin, &prompt).await;
         // The parent's session is gone from the CLI's cache (our database is the source of truth):
@@ -249,7 +258,7 @@ impl Turn {
                 Retry::Text(_) => vec![],
                 Retry::History { .. } => self.link_again(&mut prompt),
             };
-            let Some(text) = retry.text(&self.app, along) else {
+            let Some(told) = retry.told(&self.app, along) else {
                 self.fail(
                     EndReason::CliError,
                     "the CLI no longer has this chat's session, and the chat could not be read"
@@ -259,11 +268,12 @@ impl Turn {
             };
             self.cost_base = Some(0.0);
             self.node.content.resume_fallback = true;
+            self.node.content.replayed = told.replayed;
             self.save();
             self.emit(Event::NodeUpdated {
                 node: self.node.clone(),
             });
-            prompt.text = text;
+            prompt.text = told.text;
             self.run_once(None, &Origin::New, &prompt).await;
         }
     }
@@ -633,7 +643,7 @@ impl Turn {
             }
             DriverEvent::Context(now) => {
                 if let Some(now) = now {
-                    context::keep(&self.app, self.project_id, self.node.id, now);
+                    context::keep(&self.app, self.project_id, self.node.id, now, None);
                 }
                 if self.ctx_deadline.take().is_some() {
                     return Then::Leave;
@@ -1649,6 +1659,8 @@ mod tests {
             stopped: Some(("go on".into(), Some(0.5))),
         });
         let id = turn.node.id;
+        let replayed = Some(clerse_protocol::Replayed { left_out: 2 });
+        turn.node.content.replayed = replayed;
         let prompt = Prompt {
             text: "all that was said, and: go on".into(),
             attachments: vec![],
@@ -1659,6 +1671,7 @@ mod tests {
         let node = app.store.get_node(id).unwrap().unwrap();
         assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
         assert!(node.content.resume_fallback, "and the reply says so");
+        assert_eq!(node.content.replayed, replayed);
     }
 
     /// The disk is full: the reply ends with the reason, in the middle or with its last word, and
@@ -1824,7 +1837,10 @@ mod tests {
             (End::Completed, EndReason::Completed),
         ] {
             let (_dir, _app, mut turn) = new_turn();
-            turn.retry = Some(Retry::Text("again".into()));
+            turn.retry = Some(Retry::Text(Told {
+                text: "again".into(),
+                replayed: None,
+            }));
             let (session, script) = script::session(1);
             stopped(&mut turn, session, script, async |cli| {
                 cli.says.send(ended(end)).unwrap();

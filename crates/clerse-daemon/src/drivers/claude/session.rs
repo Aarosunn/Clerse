@@ -85,9 +85,10 @@ impl ClaudeSession {
         if !matches!(setup.purpose, Purpose::Describe | Purpose::Question) {
             cmd.env(TASK_LIST_ENV, &setup.chat_key);
         }
-        match setup.own_settings {
-            true => keep_own_settings(&mut cmd),
-            false => leave_out_own_settings(&mut cmd, cwd),
+        match (setup.own_settings, &setup.purpose) {
+            (false, _) => leave_out_own_settings(&mut cmd, cwd),
+            (true, Purpose::Question) => {} // no hook of ours runs there either
+            (true, _) => keep_own_settings(&mut cmd),
         }
         if let Some(given) = &agent_tools {
             give_agent_tools(&mut cmd, given);

@@ -59,7 +59,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     let own_settings = folder::for_side_run(app, &project, cli.driver)?;
     let mut ask_prompt = format!("{FRAMING}\n\n{prompt}");
     // The hint names Claude's tool for it.
-    if cli.driver == Driver::Claude && crate::features::plan::has_plan(app, node_id) {
+    if cli.driver == Driver::Claude && crate::features::plan::has_plan(app, node_id, fork.account) {
         ask_prompt.push_str(crate::features::plan::BTW_HINT);
     }
     let (text, fallback) = {
@@ -69,7 +69,9 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
 
     // The parent chat's task list: a btw's TaskUpdate changes the real plan (ADR 0010). Before
     // the row and the slot: an error here must not leave a `streaming` btw holding a slot.
-    let task_list = task_list_id(app, node_id, epoch)?;
+    // That of the forked session: another agent may have gone on since.
+    let forked = fork.resume_node.unwrap_or(node_id);
+    let task_list = task_list_id(app, forked, epoch, fork.account)?;
 
     // Take a slot (a mutex, not `busy`: a btw never waits for a turn).
     let cancel = Arc::new(Notify::new());
@@ -117,6 +119,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         aside: aside.clone(),
         setup,
         cost_base: fork.cost_base,
+        forked: fork.resume_node,
         cancel,
         // A forked session the CLI no longer has: run once more without it, history as text.
         retry: fallback,
@@ -408,7 +411,7 @@ pub(crate) fn compose_prompt(
 ) -> Result<(String, Option<Retry>), RpcError> {
     Ok(match fork_idx {
         Some(i) => (history.since(i + 1, prompt)?, history.again(prompt)),
-        None => (history.before(prompt)?, None),
+        None => (history.before(prompt)?.text, None),
     })
 }
 
@@ -443,14 +446,14 @@ pub(crate) async fn run_one_shot(
     };
     let mut outcome = first.run(&mut sink).await;
     if matches!(outcome, AttemptOutcome::ResumeMiss)
-        && let Some(text) = retry.and_then(|r| r.text(app, vec![]))
+        && let Some(told) = retry.and_then(|r| r.told(app, vec![]))
     {
         sink = OneShotSink::default();
         let again = Attempt {
             app,
             setup,
             origin: Origin::New,
-            text,
+            text: told.text,
             cost_base: Some(0.0),
             cancel: None,
             can_retry: false,
@@ -705,6 +708,8 @@ struct Run {
     aside: Aside,
     setup: Setup,
     cost_base: Option<f64>,
+    /// The reply whose session it forks.
+    forked: Option<NodeId>,
     cancel: Arc<Notify>,
     /// For one more try without the session it forks; taken when that is gone.
     retry: Option<Retry>,
@@ -723,6 +728,7 @@ impl Drop for Run {
 struct BtwSink<'a> {
     app: &'a Arc<App>,
     aside: &'a mut Aside,
+    forked: Option<NodeId>,
 }
 
 impl BtwSink<'_> {
@@ -814,7 +820,8 @@ impl AsideSink for BtwSink<'_> {
             t.stopped = tool.stopped;
             t.finished_at = Some(now_ms());
             if let Some(node) = self.aside.node_id {
-                crate::features::plan::on_btw_result(self.app, self.aside.project_id, node, t);
+                let project = self.aside.project_id;
+                crate::features::plan::on_btw_result(self.app, project, node, self.forked, t);
             }
         }
     }
@@ -826,7 +833,7 @@ impl Run {
         if self.attempt(origin, text).await
             && let Some(retry) = self.retry.take()
         {
-            let Some(text) = retry.text(&self.app, vec![]) else {
+            let Some(told) = retry.told(&self.app, vec![]) else {
                 let why =
                     "the CLI no longer has this chat's session, and the chat could not be read";
                 self.finish(EndReason::CliError, Some(why.into()));
@@ -834,7 +841,7 @@ impl Run {
             };
             self.aside.content = Default::default();
             self.cost_base = Some(0.0);
-            self.attempt(Origin::New, text).await;
+            self.attempt(Origin::New, told.text).await;
         }
     }
 
@@ -854,6 +861,7 @@ impl Run {
             .run(&mut BtwSink {
                 app: &self.app,
                 aside: &mut self.aside,
+                forked: self.forked,
             })
             .await;
         match outcome {
@@ -899,6 +907,38 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both turns failed, so there is no session to fork: the newest message says who is asked.
+    #[tokio::test]
+    async fn a_side_question_takes_no_model_of_another_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("btw.db")).unwrap();
+        let app = App::for_test(store);
+        let codex = accounts::add(&app, Driver::Codex, "Codex".into(), None, None);
+        let codex = codex.unwrap().id;
+        let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;
+        let mut last = None;
+        for (account, model) in [(1, Some("opus")), (codex, None)] {
+            for (role, status) in [
+                (Role::User, NodeStatus::Done),
+                (Role::Assistant, NodeStatus::Error),
+            ] {
+                let model = model.filter(|_| role == Role::User).map(str::to_owned);
+                let content = NodeContent {
+                    effort: model.is_some().then(|| "high".into()),
+                    model,
+                    ..Default::default()
+                };
+                let n = (app.store).insert_node_as(Some(account), p, last, role, status, content);
+                last = Some(n.unwrap().id);
+            }
+        }
+        let chain = app.store.context(last.unwrap()).unwrap();
+        let fork = resolve_fork(&app, &chain).unwrap();
+        assert_eq!((fork.account, fork.model, fork.effort), (codex, None, None));
+        let fork = resolve_fork(&app, &chain[..2]).unwrap();
+        assert_eq!((fork.account, fork.model.as_deref()), (1, Some("opus")));
+    }
 
     /// Else a message without its answer stands in the chat, and the next press makes another one.
     #[tokio::test]

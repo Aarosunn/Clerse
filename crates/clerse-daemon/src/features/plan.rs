@@ -5,7 +5,8 @@
 
 use crate::App;
 use crate::drivers::event::PlanStep;
-use clerse_protocol::{Event, NodeId, PlanTask, ProjectId, TaskStatus, ToolCall};
+use crate::execution::history::other_agents_last;
+use clerse_protocol::{AccountId, Event, NodeId, PlanTask, ProjectId, TaskStatus, ToolCall};
 use serde_json::{Value, json};
 
 /// Added to a btw's question when its chat has a plan (the old `PLAN_HINT`, new tool shape).
@@ -149,11 +150,25 @@ fn btw_tick(tool: &ToolCall) -> Option<ToolCall> {
 /// (newest reply on that line, looked up now: the tip may have moved while the btw ran), and is
 /// remembered there for the next turn from it.
 /// ponytail: the tip only. Ceiling: a next turn sent from an older reply gets no note.
-pub(crate) fn on_btw_result(app: &App, project_id: ProjectId, node: NodeId, tool: &ToolCall) {
+///
+/// `forked`: the reply whose session answers. When another agent went on after it, the tip's plan is
+/// that agent's, with tasks of the same numbers: the tick stays at `forked`.
+pub(crate) fn on_btw_result(
+    app: &App,
+    project_id: ProjectId,
+    node: NodeId,
+    forked: Option<NodeId>,
+    tool: &ToolCall,
+) {
     let Some(status_only) = btw_tick(tool) else {
         return;
     };
-    let tip = app.store.line_tip(node).ok().flatten().unwrap_or(node);
+    let mut tip = app.store.line_tip(node).ok().flatten().unwrap_or(node);
+    if let Some(forked) = forked
+        && another_went_on(app, forked, tip)
+    {
+        tip = forked;
+    }
     save(app, project_id, tip, |tasks, note| {
         let before = tasks.clone();
         if !apply(tasks, &status_only) {
@@ -171,6 +186,15 @@ pub(crate) fn on_btw_result(app: &App, project_id: ProjectId, node: NodeId, tool
         }
         true
     });
+}
+
+/// A reply after `from`, up to `tip`, is by another account than `from`.
+fn another_went_on(app: &App, from: NodeId, tip: NodeId) -> bool {
+    let path = app.store.context(tip).unwrap_or_default();
+    let Some(at) = path.iter().position(|s| s.id == from) else {
+        return false;
+    };
+    other_agents_last(&path[at..], path[at].account_id).is_some()
 }
 
 /// A note taken off a plan for one turn.
@@ -197,9 +221,10 @@ pub(crate) fn return_note(app: &App, note: &PlanNote) {
     }
 }
 
-/// Takes the note (if any) the next turn from `node` must carry; it is sent once.
-pub(crate) fn take_note(app: &App, node: NodeId) -> Option<PlanNote> {
-    match app.store.take_plan_note(node) {
+/// Takes the note (if any) the next turn from `node`, on `account`, must carry; it is sent once. It
+/// is about that account's task list: another agent hears the plan with the history.
+pub(crate) fn take_note(app: &App, node: NodeId, account: AccountId) -> Option<PlanNote> {
+    match app.store.take_plan_note(node, account) {
         Ok(n) => n.map(|(owner, lines)| PlanNote { owner, lines }),
         Err(e) => {
             eprintln!("clerse-daemon: could not read the plan note at node {node}: {e}");
@@ -208,10 +233,10 @@ pub(crate) fn take_note(app: &App, node: NodeId) -> Option<PlanNote> {
     }
 }
 
-/// True when the branch has a plan at `node` (a btw then gets [`BTW_HINT`]).
-pub(crate) fn has_plan(app: &App, node: NodeId) -> bool {
+/// True when `account` has a plan of its own at `node` (a btw then gets [`BTW_HINT`]).
+pub(crate) fn has_plan(app: &App, node: NodeId, account: AccountId) -> bool {
     app.store
-        .plan_at(node)
+        .own_plan_at(node, account)
         .is_ok_and(|p| p.is_some_and(|(tasks, _)| !tasks.is_empty()))
 }
 
@@ -296,7 +321,65 @@ mod tests {
         assert_eq!(told(), 0, "nothing new");
         replace(&app, project, second, vec![]);
         assert_eq!((told(), plan(second).len()), (1, 0));
-        assert!(!has_plan(&app, second) && has_plan(&app, first));
+        assert!(!has_plan(&app, second, 1) && has_plan(&app, first, 1));
+    }
+
+    /// Claude answers a side question from its own session while Codex has gone on in the chat: the
+    /// tick is of Claude's task 1, not of Codex's.
+    #[tokio::test]
+    async fn a_tick_of_the_old_agent_stays_off_the_new_ones_plan() {
+        use clerse_protocol::{Driver, NodeContent, NodeStatus, Role};
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("p.db")).unwrap();
+        let app = App::for_test(store);
+        let codex = "Codex".to_owned();
+        let codex = crate::features::accounts::add(&app, Driver::Codex, codex, None, None);
+        let codex = codex.unwrap().id;
+        let project = app.store.add_project("/p/demo", "demo").unwrap().id;
+        let turn = |after, account| {
+            let mut last = after;
+            for role in [Role::User, Role::Assistant] {
+                let (done, content) = (NodeStatus::Done, NodeContent::default());
+                let n =
+                    (app.store).insert_node_as(Some(account), project, last, role, done, content);
+                last = Some(n.unwrap().id);
+            }
+            last.unwrap()
+        };
+        let plan = |node, text: &str| {
+            let step = PlanStep {
+                text: text.into(),
+                status: TaskStatus::Pending,
+            };
+            replace(&app, project, node, vec![step]);
+        };
+        let status = |node| app.store.plan_at(node).unwrap().unwrap().0[0].status;
+        let tick = call(
+            "TaskUpdate",
+            json!({"taskId": "1", "status": "completed"}),
+            "Updated task #1 status",
+        );
+        let (old, same) = {
+            let first = turn(None, 1);
+            plan(first, "of Claude");
+            (first, turn(Some(first), 1))
+        };
+        // Nobody else went on: the plan at the tip.
+        on_btw_result(&app, project, old, Some(old), &tick);
+        assert_eq!(status(same), TaskStatus::Completed);
+        assert_eq!(status(old), TaskStatus::Pending);
+
+        let new = turn(Some(same), codex);
+        plan(new, "of Codex");
+        plan(same, "of Claude again");
+        on_btw_result(&app, project, new, Some(same), &tick);
+        assert_eq!(status(new), TaskStatus::Pending);
+        assert_eq!(status(same), TaskStatus::Completed);
+        // The note is for Claude, and the hint for a side question too.
+        assert!(take_note(&app, new, codex).is_none());
+        assert!(take_note(&app, same, codex).is_none());
+        assert!(has_plan(&app, same, 1) && !has_plan(&app, same, codex));
+        assert!(take_note(&app, same, 1).is_some());
     }
 
     #[test]

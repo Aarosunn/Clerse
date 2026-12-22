@@ -165,6 +165,54 @@ async fn a_side_question_never_asks_and_runs_as_no() {
     }
 }
 
+/// Somebody looks at the context of a chat without a process: its session is resumed for that
+/// (ADR 0033), which is a start in the folder like any other.
+#[tokio::test]
+async fn a_look_at_the_context_uses_the_folders_settings_only_after_a_yes() {
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "go").await;
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    add_hook(&env.proj());
+    let changed = r#"{"hooks": {}, "model": "x"}"#;
+    for (claude, left_out) in [
+        ("", true),
+        ("yes", false),
+        ("changed since", true),
+        ("no", true),
+    ] {
+        match claude {
+            "" => {}
+            "changed since" => {
+                std::fs::write(env.proj().join(".claude/settings.json"), changed).unwrap()
+            }
+            claude => drop(say(&mut c, pid, claude).await),
+        }
+        // This CLI never says it. That is remembered, so it is forgotten here for the next look.
+        let mut failed = json!({"scope": format!("node:{reply}"), "key": "context_failed"});
+        failed["value"] = Value::Null;
+        c.call("settings.set", failed.clone()).await;
+        let before = processes(&env).len();
+        let since = std::time::Instant::now();
+        while c.call("settings.get", failed.clone()).await.is_null() {
+            c.call("context.refresh", json!({"node_id": reply})).await;
+            assert!(since.elapsed().as_secs() < 8, "{}", env.log());
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert_eq!(processes(&env).len(), before + 1);
+        let argv = &processes(&env)[before];
+        assert!(argv.contains("--resume ") && argv.contains("--no-session-persistence"));
+        // Of two the CLI would take one: the switch is the only one.
+        let given: Vec<_> = argv.split("--settings ").skip(1).collect();
+        assert!(given.len() == 1, "{argv}");
+        assert!(given[0].starts_with(r#"{"disableAllHooks":true}"#));
+        assert_eq!(argv.contains(NO_FLAGS), left_out, "{claude:?}: {argv}");
+    }
+}
+
 /// A yes is for the content that was shown: of the settings, and of the script they name.
 #[tokio::test]
 async fn a_change_after_the_yes_is_asked_about_and_the_file_is_named() {

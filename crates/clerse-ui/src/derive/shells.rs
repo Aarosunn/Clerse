@@ -114,12 +114,16 @@ pub(super) fn news(model: &Model, nodes: &[&Node]) -> Vec<(usize, Item)> {
             let end = s.ended_at.unwrap_or(s.started_at);
             let later = |n: &&Node| n.role == Role::Assistant && n.created_at <= end;
             let at = (nodes[from..].iter().rposition(later)).map_or(from, |k| from + k);
+            // It is told to whoever answers next, or was to who answered then.
+            let teller = nodes.iter().rfind(|n| n.content.shell_id == Some(s.id));
+            let last = || nodes.iter().rfind(|n| n.role == Role::Assistant);
+            let hears = teller.or_else(last).map_or(s.parent_node_id, |n| n.id);
             (nodes[at].status != NodeStatus::Streaming).then(|| {
                 let it = Item::ShellEnded {
                     shell: s.id,
                     text: format!("{} {}", command_line(s), shell_word(s)),
                     told,
-                    agent: model.agent_of(s.parent_node_id).to_owned(),
+                    agent: model.agent_of(hears).to_owned(),
                 };
                 (at, it)
             })
@@ -252,6 +256,29 @@ mod tests {
         m.nodes[0].content.permission_mode = Some(PermissionMode::Bypass);
         m.nodes[1].account_id = 1;
         assert_eq!(lines(&m, 0), []);
+    }
+
+    #[test]
+    fn a_shells_end_is_told_to_the_agent_that_answers_next() {
+        let mut m = chat(vec![shell(3, ShellStatus::Done)]);
+        let accounts = json!(crate::fixtures::accounts());
+        m.on_response(&Call::AccountList {}, Ok(accounts));
+        let hears = |m: &Model| {
+            let nodes: Vec<&Node> = m.nodes.iter().collect();
+            match news(m, &nodes).remove(0).1 {
+                Item::ShellEnded { agent, .. } => agent,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(hears(&m), "Claude");
+        for n in &mut m.nodes[2..] {
+            n.account_id = 4;
+        }
+        assert_eq!(hears(&m), "Codex");
+        // Told to Claude, and Codex went on after that.
+        m.nodes[2].account_id = 1;
+        m.nodes[2].content.shell_id = Some(3);
+        assert_eq!(hears(&m), "Claude");
     }
 
     #[test]

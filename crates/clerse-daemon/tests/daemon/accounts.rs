@@ -1,7 +1,7 @@
 //! Accounts (ADR 0025): list, add, update, and a turn that runs on another account's CLI.
 
 use crate::harness::*;
-use clerse_protocol::{Account, EndReason, Event};
+use clerse_protocol::{Account, EndReason, Event, PermissionMode, Replayed};
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 
@@ -321,4 +321,78 @@ async fn a_side_question_after_a_switch_runs_on_the_new_account() {
     assert_eq!(question.content.model.as_deref(), Some("haiku"));
     let answer = (nodes.iter().find(|n| n.parent_id == Some(question.id))).unwrap();
     assert_eq!((question.account_id, answer.account_id), (second, second));
+}
+
+/// The new agent hears what was done, not only what was said; the chat keeps its mode, and neither
+/// the model nor the effort of the old agent goes along.
+#[tokio::test]
+async fn a_moved_chat_tells_what_was_done_and_takes_no_model_along() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (second, _) = second_account(&env, &mut c).await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let bypass = json!({"node_id": root, "mode": "bypass"});
+    c.call("chat.set_mode", bypass).await;
+    let with = json!({"model": "opus", "effort": "high"});
+    let (_, a1) = c.turn_with(root, "one", with).await;
+    let (u2, a2) = c.turn_with(a1, "two", json!({"account_id": second})).await;
+    let told = last_stdin(&env);
+    assert!(told.contains("Earlier conversation"), "{told}");
+    assert!(told.contains("[tool] ran: echo clerse-ok"), "{told}");
+    assert!(!told.contains("could not be resumed"), "{told}");
+    let argv = env.argv(1);
+    assert!(
+        !argv.contains("opus") && !argv.contains("--effort"),
+        "{argv}"
+    );
+    assert!(argv.contains("bypassPermissions"), "{argv}");
+    let nodes = c.nodes(pid).await;
+    let content = |id: i64| &nodes.iter().find(|n| n.id == id).unwrap().content;
+    assert_eq!(content(a1).replayed, None);
+    assert_eq!(content(a2).replayed, Some(Replayed { left_out: 0 }));
+    assert!(!content(a2).resume_fallback, "nothing was lost");
+    assert_eq!(content(u2).permission_mode, Some(PermissionMode::Bypass));
+    let a3 = c.turn(a2, "three").await;
+    let nodes = c.nodes(pid).await;
+    let third = nodes.iter().find(|n| n.id == a3).unwrap();
+    assert_eq!(third.content.replayed, None, "it has the chat now");
+}
+
+/// Each agent has a list of its own, whose first task is number 1: going on in the old one, it would
+/// write over the tasks of the agent before. Moving back is a move too.
+#[tokio::test]
+async fn a_new_agents_first_task_does_not_replace_the_old_plan() {
+    let env = Env::new("plan_tasks").await;
+    let mut c = env.client().await;
+    let (second, _) = second_account(&env, &mut c).await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "plan it").await;
+    let old = c.call("plan.get", json!({"node_id": a1})).await;
+    let send = json!({"node_id": a1, "prompt": "go on", "account_id": second});
+    let a2 = c.call("turn.send", send).await["assistant_node"]["id"]
+        .as_i64()
+        .unwrap();
+    let first = c
+        .wait_event(|e| matches!(e, Event::PlanUpdated { node_id, .. } if *node_id == a2))
+        .await;
+    let Event::PlanUpdated { tasks, .. } = first else {
+        unreachable!()
+    };
+    assert_eq!(tasks.len(), 1, "its own plan begins empty: {tasks:?}");
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a2))
+        .await;
+    assert!(last_stdin(&env).contains("[Plan so far, all of it done]"));
+    assert_eq!(c.call("plan.get", json!({"node_id": a1})).await, old);
+
+    let (_, a3) = c.turn_with(a2, "back", json!({"account_id": 1})).await;
+    assert!(!env.argv(2).contains("--resume"), "{}", env.argv(2));
+    assert!(last_stdin(&env).contains("Assistant (Second):"));
+    let list = env.task_list(0);
+    assert_eq!(env.task_list(1), format!("{list}-m{a1}"));
+    assert_eq!(env.task_list(2), format!("{list}-m{a2}"));
+    // A side question to the agent that is there uses that agent's list.
+    let ask = json!({"node_id": a3, "prompt": "why?"});
+    let aside = c.call("aside.ask", ask).await["id"].as_i64().unwrap();
+    c.aside_done(aside).await;
+    assert_eq!(env.task_list(3), env.task_list(2));
 }
