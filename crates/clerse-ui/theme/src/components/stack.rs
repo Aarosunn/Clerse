@@ -194,6 +194,10 @@ impl RenderOnce for TabStack {
         }
         let id = (self.on_min.is_some() || self.on_max.is_some())
             .then(|| ElementId::from("stack-controls"));
+        let act = |on: &Option<ClickHandler>| {
+            let on = on.clone()?;
+            Some(move |e: &ClickEvent, w: &mut Window, cx: &mut App| on(e, w, cx))
+        };
         // The buttons' ids ("win-min", "win-max") live in the caller's id scope.
         root.child(
             controls(
@@ -201,8 +205,8 @@ impl RenderOnce for TabStack {
                 h,
                 HeadLook::of(false, false),
                 &id,
-                &self.on_min,
-                &self.on_max,
+                act(&self.on_min),
+                act(&self.on_max),
                 HeadButtons {
                     fold: true,
                     arrows: true,

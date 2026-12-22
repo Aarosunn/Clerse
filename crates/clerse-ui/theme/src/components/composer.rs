@@ -151,6 +151,15 @@ pub struct Composer {
     off: bool,
 }
 
+/// What the box says about the next message, above its text (page `.ccue`: 12 px, 1.4, wraps).
+pub fn composer_cue(words: impl Into<SharedString>) -> Div {
+    text(TYPE_META, TEXT_SECONDARY)
+        .line_height(gpui::relative(1.4))
+        .whitespace_normal()
+        .debug_selector(|| "composer-cache-cue".into())
+        .child(words.into())
+}
+
 impl Composer {
     /// Branch tab, text area, then mode tag, `+`, context meter, model picker, send.
     pub fn full(text_area: impl IntoElement, state: FullComposer) -> Self {
@@ -547,6 +556,8 @@ const EMPTY_PAD_X: f32 = 20.;
 const EMPTY_PAD_TOP: f32 = 18.;
 const EMPTY_PAD_BOTTOM: f32 = 15.;
 const EMPTY_RADIUS: f32 = 18.;
+/// From that box down to what went wrong.
+const EMPTY_STATUS_GAP: f32 = 12.;
 /// How much its padding adds to the box's height ([`Composer::empty`]).
 pub const EMPTY_COMPOSER_GROWTH: f32 =
     EMPTY_PAD_TOP + EMPTY_PAD_BOTTOM - COMPOSER_PAD_TOP - COMPOSER_PAD_BOTTOM;
@@ -934,6 +945,13 @@ impl RenderOnce for Composer {
             branch: st.branch,
             status: st.status.filter(|_| !suggesting),
         };
+        // An empty chat's box has no row over it. What went wrong stands under it, out of the flow.
+        let wrong = (head_shows.status.clone()).filter(|(_, error)| empty && *error);
+        let wrong = wrong.map(|(s, _)| {
+            let line = div().absolute().top(gpui::relative(1.)).left_0().right_0();
+            let line = line.pt(u(EMPTY_STATUS_GAP)).flex();
+            line.child(composer_status(status_words(&s, true)))
+        });
         div()
             .w_full()
             .flex()
@@ -972,14 +990,10 @@ impl RenderOnce for Composer {
                     .debug_selector(|| "composer-box".into())
                     .relative()
                     .child(probe(geo.boxed.clone()))
+                    .children(wrong)
                     .children((!self.queue.is_empty()).then(|| queue_tray(self.queue, &on)))
                     .children((!self.chips.is_empty()).then(|| chip_row(self.chips, &on)))
-                    .children(self.cue.map(|cue| {
-                        text(TYPE_META, TEXT_SECONDARY)
-                            .line_height(gpui::relative(1.4))
-                            .debug_selector(|| "composer-cache-cue".into())
-                            .child(cue)
-                    }))
+                    .children(self.cue.map(composer_cue))
                     .child(
                         div()
                             // Not shrinkable: where the layout sums this box from estimates (a
