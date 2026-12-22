@@ -111,10 +111,13 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<EndReason>,
     },
-    /// A streamed piece of an aside's answer (not persisted into the aside until it finishes).
+    /// A streamed piece of an aside's answer: append to `content.text`.
     AsideDelta {
         aside_id: AsideId,
         text: String,
+        /// As in [`Event::AssistantDelta`]: an `aside.list` read meanwhile may have the piece.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<u32>,
     },
     /// An aside was created, finished or failed (`status`).
     AsideUpdated {

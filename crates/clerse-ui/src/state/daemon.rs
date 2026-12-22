@@ -1170,7 +1170,7 @@ impl Model {
                     n.status = NodeStatus::Streaming;
                     let c = &mut n.content;
                     let index = index as usize;
-                    if index == c.thinking.len() {
+                    if index == c.thinking.len() && offset.unwrap_or(0) == 0 {
                         c.thinking.push(Thinking {
                             text_offset: c.text.len() as u32,
                             tools_before: c.tools.len() as u32,
@@ -1401,9 +1401,13 @@ impl Model {
                 self.remember_window(node_id, node_id);
                 self.on_cleared(node_id, session_epoch);
             }
-            Event::AsideDelta { aside_id, text } => {
+            Event::AsideDelta {
+                aside_id,
+                text,
+                offset,
+            } => {
                 if let Some(a) = self.asides.iter_mut().find(|a| a.id == aside_id) {
-                    a.content.text.push_str(&text);
+                    push_new(&mut a.content.text, &text, offset);
                 }
             }
             Event::Error {
@@ -1447,8 +1451,12 @@ fn readable(call: &Call, result: Result<Value, RpcError>) -> Result<Value, RpcEr
 
 /// Appends a streamed `piece` that starts at byte `offset` of the whole text, without what `have`
 /// has of it already (`node.list` was read after the daemon wrote it). No offset: all of it is new.
-fn push_new(have: &mut String, piece: &str, offset: Option<u32>) {
-    let had = offset.map_or(0, |o| have.len().saturating_sub(o as usize));
+/// One that does not follow on `have` came after a gap: the list that is on its way has it.
+pub(super) fn push_new(have: &mut String, piece: &str, offset: Option<u32>) {
+    let offset = offset.map_or(have.len(), |o| o as usize);
+    let Some(had) = have.len().checked_sub(offset) else {
+        return;
+    };
     have.push_str(piece.get(had..).unwrap_or_default());
 }
 

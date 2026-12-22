@@ -847,6 +847,7 @@ mod tests {
         );
         app.emit(1, Event::NodeDeleted { node_id: 7 });
         for _ in 0..3 {
+                offset: None,
             assert!(events.try_recv().is_ok(), "every event is fanned out");
         }
         let kinds: Vec<String> = rusqlite::Connection::open(&db)

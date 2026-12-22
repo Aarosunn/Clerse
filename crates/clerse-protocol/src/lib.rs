@@ -737,6 +737,7 @@ mod tests {
             Event::AsideDelta {
                 aside_id: 4,
                 text: "x".into(),
+                offset: Some(2),
             },
             Event::AsideUpdated { aside },
             Event::AsideDeleted { aside_id: 4 },

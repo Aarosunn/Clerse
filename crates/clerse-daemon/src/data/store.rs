@@ -11,6 +11,7 @@ use rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -88,6 +89,8 @@ pub struct Store {
     /// drops it. Only touched while `conn` is held by
     /// readers and `save_node`, so a read never sees a row older than a dropped entry.
     live_text: Mutex<HashMap<NodeId, LiveText>>,
+    /// As `live_text`, the text of a running btw since its last save; `save_aside` drops it.
+    live_asides: Mutex<HashMap<AsideId, String>>,
     late: Mutex<Late>,
     /// See [`Store::put_aside`].
     put_aside: Mutex<Option<PathBuf>>,
@@ -176,6 +179,7 @@ impl Store {
         Ok(Store {
             conn: Mutex::new(conn),
             live_text: Mutex::default(),
+            live_asides: Mutex::default(),
             late: Mutex::default(),
             put_aside: Mutex::default(),
         })
@@ -196,6 +200,10 @@ impl Store {
 
     fn live(&self) -> MutexGuard<'_, HashMap<NodeId, LiveText>> {
         self.live_text.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn live_asides(&self) -> MutexGuard<'_, HashMap<AsideId, String>> {
+        self.live_asides.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn late(&self) -> MutexGuard<'_, Late> {
@@ -235,6 +243,16 @@ impl Store {
         match &mut self.live().entry(id).or_default().thinking {
             Some((i, open)) if *i == index => open.text.push_str(delta),
             other => *other = Some((index, whole.clone())),
+        }
+    }
+
+    /// [`Self::append_live_text`] for running btw `id`.
+    pub fn append_live_aside(&self, id: AsideId, delta: &str, whole: &str) {
+        match self.live_asides().entry(id) {
+            Entry::Occupied(mut text) => text.get_mut().push_str(delta),
+            Entry::Vacant(none) => {
+                none.insert(whole.to_owned());
+            }
         }
     }
 
@@ -1224,6 +1242,7 @@ impl Store {
     pub fn save_aside(&self, a: &Aside) -> DbResult<()> {
         let db = self.db();
         let saved = save_aside_on(&db, a);
+        self.live_asides().remove(&a.id);
         if saved.is_ok() {
             self.late().asides.remove(&a.id);
             self.save_late(&db);
@@ -1233,11 +1252,14 @@ impl Store {
         saved
     }
 
-    /// `a` as it should have been saved last. Call with `conn` held.
+    /// `a` as it should have been saved last, with the text since. Call with `conn` held.
     fn overlay_aside(&self, mut a: Aside) -> Aside {
         if let Some(late) = self.late().asides.get(&a.id) {
             a.status = late.status;
             a.content.clone_from(&late.content);
+        }
+        if let Some(text) = self.live_asides().get(&a.id) {
+            a.content.text.clone_from(text);
         }
         a
     }

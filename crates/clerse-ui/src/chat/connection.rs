@@ -215,3 +215,4 @@ mod tests {
         assert_eq!(together(&many), BEHIND + 1);
     }
 }
+            offset: None,
