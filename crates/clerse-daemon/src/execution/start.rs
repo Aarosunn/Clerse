@@ -2,12 +2,12 @@
 //! window's slot, plan what the CLI is told, store the nodes, and launch the [`Turn`].
 
 use crate::control::permissions::Asks;
-use crate::data::store::{cancel_pending, end_thinking, now_ms};
+use crate::data::store::{Step, cancel_pending, end_thinking, now_ms};
 use crate::drivers::event::Woke;
 use crate::drivers::process::AbortOnDrop;
 use crate::drivers::{self, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
-use crate::execution::history::Replay;
+use crate::execution::history::{Replay, Retry};
 use crate::execution::pool::{Live, Parked};
 use crate::execution::reply;
 use crate::execution::turn::{Reuse, Turn, has_begun};
@@ -347,7 +347,7 @@ struct Place {
     /// Root of its chat.
     root: NodeId,
     /// The messages before the new one, from the root.
-    chain: Vec<Node>,
+    chain: Vec<Step>,
     /// The window it goes on in, by its head; `None`: it starts one.
     head: Option<NodeId>,
     /// The new message takes `target`'s place.
@@ -390,9 +390,9 @@ fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), Rp
         crate::features::chat::restore_on_send(app, &project)?;
     }
     let is_draft = !resend && target.role == Role::User && target.status == NodeStatus::Draft;
-    let mut chain = app.store.ancestors(target.id).map_err(internal)?;
-    if !resend && !is_draft {
-        chain.push(target.clone());
+    let mut chain = app.store.path(target.id).map_err(internal)?;
+    if resend || is_draft {
+        chain.pop();
     }
     let root = root_of(app, target.id)?;
     let starts_window = asked.new_window.is_some()
@@ -479,8 +479,8 @@ struct Plan {
     origin: Origin,
     /// `prompt`, with the history as text when there is no session to go on from.
     text: String,
-    /// The same with the history, for when that session is gone.
-    retry: Option<String>,
+    /// For when that session is gone.
+    retry: Option<Retry>,
     /// The resumed session's total so far.
     cost_base: Option<f64>,
     /// See [`Turn`].
@@ -548,9 +548,12 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
     // pre-clear messages.
     let epoch_chain = clear::epoch_suffix(&place.chain, epoch);
     let last = epoch_chain.last().map(|n| n.id);
-    let history = Replay::load(app, Path::new(&project.path), &epoch_chain, account)?;
-    let (resume, text) = history.plan_resume(&prompt);
-    let retry = resume.is_some().then(|| history.before(&prompt));
+    let history = Replay::load(app, Path::new(&project.path), epoch_chain, account)?;
+    let tip = (last.map(|id| app.store.get_node(id)).transpose())
+        .map_err(internal)?
+        .flatten();
+    let (resume, text) = history.plan_resume(tip.as_ref(), &prompt)?;
+    let retry = resume.is_some().then(|| history.again(&prompt)).flatten();
     // Where in that session the parent's turn ended (None for rows from before ADR 0009).
     let resume_at = match (&resume, last) {
         (Some(_), Some(id)) => app.store.resume_point(id).map_err(internal)?,
@@ -567,7 +570,7 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
     // After a reply that was stopped, that process has it, but no session to fork from is known to:
     // without the process, the history goes as text. A reply that said nothing yet may never have
     // reached the CLI.
-    let stopped = epoch_chain.last().filter(|n| {
+    let stopped = tip.as_ref().filter(|n| {
         n.account_id == account && n.content.end == Some(EndReason::Cancelled) && has_begun(n)
     });
     let reuse = match (last, stopped) {
@@ -592,10 +595,9 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         vec![]
     } else {
         // By first attempts: what is linked to a message stays linked to its retry.
-        let first = |n: &Node| n.content.resend_of.unwrap_or(n.id);
-        let mut windows: Vec<NodeId> = place.chain.iter().map(first).collect();
-        windows.push(first(target));
-        crate::features::views::linked_context(app, project.id, &windows, &epoch_chain)?
+        let mut windows: Vec<NodeId> = place.chain.iter().map(|s| s.first).collect();
+        windows.push(target.content.resend_of.unwrap_or(target.id));
+        crate::features::views::linked_context(app, project.id, &windows, epoch_chain)?
     };
     if !linked.is_empty() {
         let own = asked.attachments.iter().map(|(a, _)| a);
@@ -1331,6 +1333,51 @@ mod tests {
             parent.unwrap()
         });
         (dir, App::for_test(store), nodes)
+    }
+
+    /// A turn that goes on in a session needs the last reply, not the chat: v0.1.0 read all of it
+    /// twice for each turn, and the process stayed as large as that.
+    #[tokio::test]
+    async fn a_turn_in_a_long_chat_needs_no_more_memory_than_in_a_short_one() {
+        let need = |replies: usize| {
+            let dir = tempfile::tempdir().unwrap();
+            let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+            let project = store.add_project("/tmp/turns", "demo").unwrap().id;
+            let mut last = None;
+            for role in [Role::User, Role::Assistant].repeat(replies) {
+                let content = NodeContent {
+                    text: "a word ".repeat(500),
+                    ..Default::default()
+                };
+                let n = store.insert_node(project, last, role, NodeStatus::Done, content);
+                let mut n = n.unwrap();
+                n.claude_session_id = (role == Role::Assistant).then(|| "s".into());
+                store.save_node(&n).unwrap();
+                last = Some(n.id);
+            }
+            let app = App::for_test(store);
+            let asked = Request {
+                node_id: last.unwrap(),
+                prompt: Some("go on".into()),
+                resend: false,
+                new_window: None,
+                shell: None,
+                options: TurnOptions::default(),
+                attachments: vec![],
+            };
+            let (plan, peak) = crate::memory::counted::peak(|| {
+                let (place, wrong) = find(&app, &asked).unwrap();
+                let (_slot, epoch) = claim(&app, &place, wrong).unwrap();
+                plan(&app, &place, epoch, &asked).unwrap()
+            });
+            assert!(matches!(plan.origin, Origin::Fork { .. }));
+            // The history is there when that session is gone.
+            let again = plan.retry.unwrap().text(&app).unwrap();
+            assert_eq!(again.matches("Assistant: a word").count(), replies);
+            peak
+        };
+        let (short, long) = (need(3), need(40)); // 300 KB of text
+        assert!(long < short + 20_000, "{short} -> {long} bytes");
     }
 
     fn count(app: &App, node: NodeId) -> usize {

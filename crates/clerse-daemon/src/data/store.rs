@@ -113,6 +113,21 @@ struct Unsaved {
     why: String,
 }
 
+/// One message on the way to another ([`Store::path`]), without what it says: a long chat has
+/// thousands, and a turn asks of most of them only this.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Step {
+    pub id: NodeId,
+    /// The first attempt at the message; `id`, unless this is a retry or an edit.
+    pub first: NodeId,
+    pub role: Role,
+    pub status: NodeStatus,
+    pub account_id: AccountId,
+    pub session_epoch: u32,
+    /// The CLI's session of the turn is known.
+    pub has_session: bool,
+}
+
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -600,18 +615,53 @@ impl Store {
 
     /// The project's nodes minus deleted branches (a stamped node and its whole subtree) and the
     /// chats of its agents.
-    /// Unordered; callers order with `clerse_protocol::preorder`.
+    /// Unordered.
     pub fn list_visible_nodes(&self, project_id: ProjectId) -> DbResult<Vec<Node>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
-            "WITH RECURSIVE gone(id) AS (
-                 SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
-                 UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)
-             {NODE_SELECT} WHERE project_id = ?1 AND agent_id IS NULL AND id NOT IN gone"
+            "{GONE} {NODE_SELECT} WHERE project_id = ?1 AND agent_id IS NULL AND id NOT IN gone"
         ))?;
         stmt.query_map([project_id], node_from_row)?
             .map(|n| n.map(|n| self.overlay(n)))
             .collect()
+    }
+
+    /// [`Self::list_visible_nodes`] one at a time, in tree order: only one is in memory.
+    pub fn each_visible_node(
+        &self,
+        project_id: ProjectId,
+        mut f: impl FnMut(Node),
+    ) -> DbResult<()> {
+        let db = self.db(); // all of it: nothing changes on the way
+        let ids: Vec<(NodeId, Option<NodeId>)> = db
+            .prepare(&format!(
+                "{GONE} SELECT id, parent_id FROM nodes
+                 WHERE project_id = ?1 AND agent_id IS NULL AND id NOT IN gone"
+            ))?
+            .query_map([project_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<DbResult<_>>()?;
+        let mut read = db.prepare_cached(&format!("{NODE_SELECT} WHERE id = ?1"))?;
+        for (i, _) in clerse_protocol::preorder_of(&ids) {
+            f(self.overlay(read.query_row([ids[i].0], node_from_row)?));
+        }
+        Ok(())
+    }
+
+    /// Lets SQLite forget the pages it read. It reads them again from the system's cache.
+    pub fn free_cache(&self) {
+        let _ = self.db().release_memory(); // an error only says there was nothing to free
+    }
+
+    /// What SQLite holds of pages it read.
+    #[cfg(test)]
+    pub(crate) fn cached_bytes(&self) -> usize {
+        let (mut now, mut most) = (0, 0);
+        let used = rusqlite::ffi::SQLITE_DBSTATUS_CACHE_USED;
+        // SAFETY: the handle is open for as long as the lock is held, and both numbers are ours.
+        unsafe {
+            rusqlite::ffi::sqlite3_db_status(self.db().handle(), used, &mut now, &mut most, 0)
+        };
+        now as usize
     }
 
     /// When the project's oldest `streaming` node outside deleted branches was made (what
@@ -746,17 +796,32 @@ impl Store {
         Ok(chat_head(&self.db(), id).optional()?.map(|n| n.id))
     }
 
-    /// Ancestors of `id`, root first, excluding `id` itself.
-    pub fn ancestors(&self, id: NodeId) -> DbResult<Vec<Node>> {
-        let mut chain = Vec::new();
-        let mut cur = self.get_node(id)?.and_then(|n| n.parent_id);
-        while let Some(pid) = cur {
-            let Some(n) = self.get_node(pid)? else { break };
-            cur = n.parent_id;
-            chain.push(n);
+    /// The messages from the root of the tree down to `id`, itself included; none when there is no
+    /// such node. No message is read.
+    pub fn path(&self, id: NodeId) -> DbResult<Vec<Step>> {
+        let db = self.db();
+        let mut stmt = db.prepare_cached(PATH_STEP)?;
+        let mut path = Vec::new();
+        let mut next = Some(id);
+        while let Some(at) = next {
+            let step = stmt
+                .query_row([at], |r| Ok((r.get(0)?, step_from_row(r)?)))
+                .optional()?;
+            let Some((parent, mut step)) = step else {
+                break; // only `id` can be missing: a parent is a foreign key
+            };
+            if let Some(Unsaved { node, .. }) =
+                (self.live().get(&at)).and_then(|l| l.unsaved.as_ref())
+            {
+                step.status = node.status;
+                step.account_id = node.account_id;
+                step.has_session = node.claude_session_id.is_some();
+            }
+            path.push(step);
+            next = parent;
         }
-        chain.reverse();
-        Ok(chain)
+        path.reverse();
+        Ok(path)
     }
 
     /// Startup recovery: a node still `streaming` belongs to a turn whose process died with us.
@@ -1300,6 +1365,11 @@ const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, conte
     (SELECT we.session_epoch FROM window_epochs we WHERE we.window_head = nodes.id), account_id,
     resend_of, replaced, agent_id FROM nodes";
 
+/// The deleted branches of project `?1`, with all under them.
+const GONE: &str = "WITH RECURSIVE gone(id) AS (
+    SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
+    UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)";
+
 const ASIDE_SELECT: &str = "SELECT id, project_id, node_id, status, question, content_json,
     created_at, branch_node_id, account_id FROM asides";
 
@@ -1691,14 +1761,37 @@ fn is_hidden_db(db: &Connection, id: NodeId) -> DbResult<bool> {
     )
 }
 
-fn node_from_row(r: &Row) -> DbResult<Node> {
-    let bad = |i: usize, e: serde_json::Error| {
+/// Column `i`, the wire name of a unit enum ([`enum_str`]).
+fn enum_from_row<T: serde::de::DeserializeOwned>(r: &Row, i: usize) -> DbResult<T> {
+    use serde::de::IntoDeserializer;
+    let name: serde::de::value::StrDeserializer<'_, serde::de::value::Error> =
+        r.get_ref(i)?.as_str()?.into_deserializer();
+    T::deserialize(name).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
-    };
-    let role: String = r.get(3)?;
-    let status: String = r.get(4)?;
-    let content_str: String = r.get(5)?;
-    let mut content: NodeContent = serde_json::from_str(&content_str).map_err(|e| bad(5, e))?;
+    })
+}
+
+/// [`Store::path`]'s query, run once per message.
+const PATH_STEP: &str = "SELECT parent_id, id, COALESCE(resend_of, id), role, status, account_id,
+    session_epoch, claude_session_id IS NOT NULL FROM nodes WHERE id = ?1";
+
+fn step_from_row(r: &Row) -> DbResult<Step> {
+    Ok(Step {
+        id: r.get(1)?,
+        first: r.get(2)?,
+        role: enum_from_row(r, 3)?,
+        status: enum_from_row(r, 4)?,
+        account_id: r.get(5)?,
+        session_epoch: r.get(6)?,
+        has_session: r.get(7)?,
+    })
+}
+
+fn node_from_row(r: &Row) -> DbResult<Node> {
+    // Parsed where SQLite has it: a copy of each message is what reading a chat would cost most.
+    let mut content: NodeContent = serde_json::from_str(r.get_ref(5)?.as_str()?).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
+    })?;
     content.session_epoch = r.get::<_, i64>(10)? as u32;
     content.window_session_epoch = r.get::<_, Option<i64>>(11)?.map(|v| v as u32);
     content.resend_of = r.get(13)?;
@@ -1708,8 +1801,8 @@ fn node_from_row(r: &Row) -> DbResult<Node> {
         id: r.get(0)?,
         project_id: r.get(1)?,
         parent_id: r.get(2)?,
-        role: serde_json::from_value(Value::String(role)).map_err(|e| bad(3, e))?,
-        status: serde_json::from_value(Value::String(status)).map_err(|e| bad(4, e))?,
+        role: enum_from_row(r, 3)?,
+        status: enum_from_row(r, 4)?,
         content,
         account_id: r.get(12)?,
         claude_session_id: r.get(6)?,
@@ -1972,8 +2065,35 @@ mod tests {
         assert_eq!(s.window_line_ids(head).unwrap(), ids);
         assert_eq!(s.window_epoch(head).unwrap(), 0);
         assert_eq!(s.line_tip(head).unwrap(), Some(tip));
+        let path = s.path(tip).unwrap();
+        assert_eq!(path.iter().map(|s| s.id).collect::<Vec<_>>(), ids);
         assert_eq!(s.chat_head(99).unwrap(), None);
         assert_eq!(s.window_head(99).unwrap(), None);
+    }
+
+    #[test]
+    fn nodes_one_at_a_time_are_the_visible_ones_in_tree_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("t.db")).unwrap();
+        let p = s.add_project("/x", "x").unwrap().id;
+        let add = |parent, role| {
+            let content = NodeContent::default();
+            let n = s.insert_node(p, parent, role, NodeStatus::Streaming, content);
+            n.unwrap().id
+        };
+        let first = add(None, Role::User);
+        let other = add(None, Role::User);
+        let reply = add(Some(first), Role::Assistant);
+        let gone = add(Some(reply), Role::User);
+        add(Some(gone), Role::Assistant);
+        assert!(s.soft_delete_node(gone).unwrap());
+        s.append_live_text(reply, "so far", "so far");
+
+        let mut got = vec![];
+        s.each_visible_node(p, |n| got.push(n)).unwrap();
+        let ids: Vec<_> = got.iter().map(|n| n.id).collect();
+        assert_eq!(ids, [first, reply, other]);
+        assert_eq!(got[1].content.text, "so far", "what is not saved yet too");
     }
 
     #[test]
@@ -2010,7 +2130,13 @@ mod tests {
         let a2 = s.get_node(a.id).unwrap().unwrap();
         assert_eq!(a2.status, NodeStatus::Error);
         assert_eq!(a2.content.text, "hi");
-        assert_eq!(s.ancestors(a.id).unwrap(), vec![root]);
+        let path = s.path(a.id).unwrap();
+        assert_eq!(
+            path.iter().map(|s| s.id).collect::<Vec<_>>(),
+            [root.id, a.id]
+        );
+        assert_eq!(path[1].status, NodeStatus::Error);
+        assert!(s.path(99).unwrap().is_empty());
     }
 
     /// H8a fix: a restore (adding the folder again, a send) stamps `restored_at`; an active

@@ -8,6 +8,7 @@ use crate::drivers::event::{
     AgentLine, Ask, AskId, DriverEvent, End, ToolEnd, ToolStart, TurnEnd, Woke,
 };
 use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup, Stop};
+use crate::execution::history::Retry;
 use crate::execution::pool::{self, Live, Parked};
 use crate::execution::reply;
 use crate::features::agents::TurnAgents;
@@ -108,9 +109,9 @@ pub(super) struct Turn {
     /// Set while the turn is over and its process is kept open for the context answer: when to
     /// give up on it ([`context::answer_wait`]).
     pub(super) ctx_deadline: Option<Instant>,
-    /// Set when the turn goes on from a session: its message with the history as text, sent once to
-    /// a new session if that one is gone.
-    pub(super) retry: Option<String>,
+    /// Set when the turn goes on from a session: what is sent once to a new session if that one is
+    /// gone.
+    pub(super) retry: Option<Retry>,
     pub(super) resume_miss: bool,
     /// Requests whose `tool_use` has not arrived yet, by `tool_use_id`: (requested_at, answer).
     /// Attached to the tool when it does (the CLI may ask first; parallel calls are unrecorded).
@@ -178,14 +179,14 @@ impl Turn {
         if idle.is_some()
             && let Some((text, cost_base)) = reuse.and_then(|r| r.stopped)
         {
-            self.retry = Some(std::mem::replace(&mut prompt.text, text));
+            self.retry = Some(Retry::Text(std::mem::replace(&mut prompt.text, text)));
             self.cost_base = cost_base;
         }
         self.run_once(idle, &origin, &prompt).await;
         // The parent's session is gone from the CLI's cache (our database is the source of truth):
         // ask again once with the history as text, and mark the node.
         if self.resume_miss
-            && let Some(text) = self.retry.take()
+            && let Some(retry) = self.retry.take()
         {
             self.resume_miss = false;
             // A stop asked while the first try was ending ("Deny and stop" at a timeout, the
@@ -194,6 +195,14 @@ impl Turn {
                 self.fail(EndReason::Cancelled, "cancelled".into());
                 return;
             }
+            let Some(text) = retry.text(&self.app) else {
+                self.fail(
+                    EndReason::CliError,
+                    "the CLI no longer has this chat's session, and the chat could not be read"
+                        .into(),
+                );
+                return;
+            };
             self.cost_base = Some(0.0);
             self.node.content.resume_fallback = true;
             self.save();
@@ -1651,7 +1660,7 @@ mod tests {
             (End::Completed, EndReason::Completed),
         ] {
             let (_dir, _app, mut turn) = new_turn();
-            turn.retry = Some("again".into());
+            turn.retry = Some(Retry::Text("again".into()));
             let (session, script) = script::session(1);
             stopped(&mut turn, session, script, async |cli| {
                 cli.says.send(ended(end)).unwrap();

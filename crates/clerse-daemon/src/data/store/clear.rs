@@ -1053,13 +1053,11 @@ mod tests {
                 let sids: Vec<String> = (all.iter())
                     .filter(|x| store.window_continuation(x.id).unwrap().is_none())
                     .filter_map(|end| {
-                        let mut path = store.ancestors(end.id).unwrap();
-                        path.push((*end).clone());
-                        (path.into_iter())
+                        (store.path(end.id).unwrap().into_iter())
                             .filter(|x| store.window_head(x.id).unwrap() == Some(h))
-                            .filter(|x| x.content.session_epoch == cur_epoch)
-                            .filter_map(|x| x.claude_session_id)
+                            .filter(|x| x.session_epoch == cur_epoch && x.has_session)
                             .next_back()
+                            .and_then(|x| store.get_node(x.id).unwrap()?.claude_session_id)
                     })
                     .collect();
                 if sids.is_empty()
@@ -1164,8 +1162,7 @@ mod tests {
     fn context_of(store: &Store, tip: NodeId) -> (u32, Vec<NodeId>) {
         let head = store.window_head(tip).unwrap().unwrap();
         let epoch = store.window_epoch(head).unwrap();
-        let mut chain = store.ancestors(tip).unwrap();
-        chain.push(store.get_node(tip).unwrap().unwrap());
+        let chain = store.path(tip).unwrap();
         let tail = crate::features::clear::epoch_suffix(&chain, epoch);
         (epoch, tail.iter().map(|n| n.id).collect())
     }

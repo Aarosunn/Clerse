@@ -221,8 +221,7 @@ async fn ask(app: &Arc<App>, node: &Node) -> Option<ContextNow> {
 /// A process that has the conversation up to `node`, for questions only. `None`: that has no session
 /// of its own to resume.
 fn resumed(app: &Arc<App>, node: &Node) -> Result<Option<(Setup, Origin)>, RpcError> {
-    let mut chain = app.store.ancestors(node.id).map_err(internal)?;
-    chain.push(node.clone());
+    let chain = app.store.path(node.id).map_err(internal)?;
     let fork = btw::resolve_fork(app, &chain)?;
     if fork.resume_node != Some(node.id) {
         return Ok(None);
