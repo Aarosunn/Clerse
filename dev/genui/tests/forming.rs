@@ -76,21 +76,21 @@ fn every_cut_of_every_reply_draws() {
     std::thread::scope(|s| {
         for (name, d) in samples() {
             s.spawn(move || {
+                // Drawn as source text.
+                fn fell_back(n: &Node) -> bool {
+                    n.key.ends_with('!') || n.children.iter().any(fell_back)
+                }
                 let text: String = d.into_iter().map(|d| d.1).collect();
                 for (i, _) in text.char_indices() {
                     for (w, look) in [760., 300.].into_iter().flat_map(|w| LOOKS.map(|l| (w, l))) {
-                        check(
-                            &reply(&split(&text[..i], false), false, &Rough, w, look),
-                            &format!("{name} cut at {i}"),
-                        );
+                        let tree = reply(&split(&text[..i], false), false, &Rough, w, look);
+                        check(&tree, &format!("{name} cut at {i}"));
+                        // Not even for a moment, while what it names is still on its way.
+                        assert!(!fell_back(&tree), "{name} cut at {i}: shows its source");
                     }
                 }
                 let end = split(&text, true);
                 let _ = LOOKS.map(|l| check(&reply(&end, true, &Rough, 760., l), &name));
-                // Nothing fell back to source text.
-                fn fell_back(n: &Node) -> bool {
-                    n.key.ends_with('!') || n.children.iter().any(fell_back)
-                }
                 for look in LOOKS {
                     assert!(
                         !fell_back(&reply(&end, true, &Rough, 760., look)),

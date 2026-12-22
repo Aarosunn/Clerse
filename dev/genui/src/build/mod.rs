@@ -194,7 +194,10 @@ fn named(cx: &Cx, name: &str, w: f32, inside: bool, depth: usize) -> Option<Node
     match cx.doc.get(name) {
         Some(s) => match value(cx, name, &s.value, w, inside, depth) {
             Some(n) => Some(n),
-            None if s.done => Some(text::source(cx.m, name, &s.src, w)),
+            // Nothing draws it, and that is not because a part of it is still to come.
+            None if s.done && (cx.doc.done || whole(cx, &s.value, &mut 1500)) => {
+                Some(text::source(cx.m, name, &s.src, w))
+            }
             None => Some(hold(cx, name, w)),
         },
         None if cx.doc.done => None,
