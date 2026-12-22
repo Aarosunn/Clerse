@@ -2742,7 +2742,7 @@
     { const s = homeSize(); b.h = s.h; el.style.width = s.w + "px"; el.style.height = s.h + "px"; }   /* a branch is a chat: a new chat's size and typeface */
     b.asked = t => {   /* auto-named from its first message */
       if (nameEl.textContent === DEF && !nameEl.dataset.ed) { nameEl.textContent = t.length > 32 ? t.slice(0, 31).trimEnd() + "…" : t; nameEl.classList.remove("fx"); void nameEl.offsetWidth; nameEl.classList.add("fx"); } posBranches(); };
-    bwWire(b, { br: b }); branches.push(b);
+    bwWire(b, { br: b }); b.pane.setPerm((host ? host.pane : main).perm()); branches.push(b);   /* and with its permission mode (owner 2026-12-21) */
     { const bd = { el, titleEl: nameEl, msgs, status: el.querySelector(".bw-meta") }; (window.__bwDesc || (d => (window.__bwQ = window.__bwQ || []).push(d)))(bd); b.meta = bd; }   /* the chat's description row, same code; b.meta: so a seeded name can be marked as set (setMeta), else the first message renames the branch */
     new ResizeObserver(() => { needRelax = true; }).observe(el); /* a branch growing with a reply can cover the one below without changing the section frame, so ask for a nudge on every resize */ adopt(path); b.rings = [mkRing(b, "l"), mkRing(b, "r")];   /* a branch has the same rings as a chat */
     el.querySelector(".bw-head").addEventListener("pointerdown", ev => {   /* a branch moves by its header, like a chat window */
@@ -4615,7 +4615,7 @@
   const destroy = () => { demo.tok++; [...tickers].forEach(f => f()); clearInterval(turnClock.id); if (pendingAsk) { pendingAsk.rej("reset"); pendingAsk = null; } queued = null; own.splice(0).forEach(f => f()); };   /* the queue watcher ends itself once queued is null */
   const P = { SCRIPTS, ags, attached, busy, closePops, ctxMeter, ctxOpen, dBox, dChips, dHello, dInput, demo, demoStep, destroy, dm, docOn, drawChips, el: win, finishTool, front, grow, halt,
     mact, msgTok, msgs: dMsgs, newAsk, newSay, pCard, plan, planEnsure, planFill, planIcon, planOpen, planRender, planSet, planStep, runCmd, runEdits, runGroup, runOneEdit, runReads, runScript, sayLine, scriptWait, send, setMode, setStatus, stopTurn, ticker, toEnd, working, settle,
-    br: W.br, ag: W.ag, answer: (id, a) => { if (pendingAsk && pendingAsk.id === id) pendingAsk.res(a); }, perm: () => permMode, pending: () => !!pendingAsk, asking: () => !!pendingAsk || !!dMsgs.querySelector(":scope > .tq"), waiting: () => win.classList.contains("waiting") };   /* pending: a permission card; asking: that or a question */
+    br: W.br, ag: W.ag, answer: (id, a) => { if (pendingAsk && pendingAsk.id === id) pendingAsk.res(a); }, perm: () => permMode, setPerm, pending: () => !!pendingAsk, asking: () => !!pendingAsk || !!dMsgs.querySelector(":scope > .tq"), waiting: () => win.classList.contains("waiting") };   /* pending: a permission card; asking: that or a question */
   return P;
   };
   const main = mkPane({ el: win, msgs: dMsgs, status: dMeta, br: null });   /* the chat's own window; its parts keep their plain names here */
