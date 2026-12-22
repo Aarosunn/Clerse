@@ -1368,7 +1368,7 @@ row_V31() { # Views list (a): left of chat, lists open/closed Views, Esc closes
   local px w
   read -r px _ w _ < <(ui_box views-panel)
   awk -v r="$(at "win-$CV_CHAT" 0 0.5 | cut -d' ' -f1)" -v x="$px" 'BEGIN { exit !(x < r) }' || { keys -k Escape -s 200; fail "the list is not left of the chat"; return 1; }
-  reads views-panel OpenItem && reads views-panel "ClosedItem.*closed" || { keys -k Escape -s 200; fail "Views list missing OpenItem/ClosedItem: $ui_read"; return 1; }
+  reads views-panel "Open[Il1]tem.*open" && reads views-panel "Closed[Il1]tem.*closed" || { keys -k Escape -s 200; fail "Views list missing OpenItem/ClosedItem: $ui_read"; return 1; }
   keys -k Escape
   wait_gone views-panel || { fail "Esc did not close the Views list"; return 1; }
   row_msg="Views list (a) showed OpenItem & ClosedItem left of chat; Esc closed it"

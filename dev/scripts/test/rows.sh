@@ -243,6 +243,7 @@ s_M34() { # the card carries its deadline (60 s default) that the countdown coun
   row_msg="deadline window $left s"
 }
 s_M69() { # Esc never stops; ctrl+c stops a turn that waits on a card, and so does the stop square
+  pending_is 1 || { first_chat && prompt "$p_second" && until_ok 15 pending_is 1; } || { fail "no turn that waits"; return 1; } # M34 leaves one
   compose || return 1 # ctrl+c and Esc are keys of the text box
   keys -k Escape -s 400
   [ "$(streaming_count)" -ge 1 ] || { fail "Esc stopped the turn"; return 1; }
@@ -279,9 +280,10 @@ s_M73() { # what one types never answers a card: neither right after a send, nor
   row_msg="the card stayed unanswered and \"$text\" stood in the box: after a send, and after an Enter in the card's first moment"
 }
 typed_not_answered() { # <how>: the card still waits and the whole text is in the composer, which is emptied
-  sleep 1
+  local whole=
+  until_ok 10 reads "$(cw)/composer-box" "$text" 2>/dev/null && whole=1 # all keys are through once the text is drawn
   pending_is 1 || { fail "$1: the text answered the card (claude got: $(grep -ao '"behavior":"[a-z]*"' "$FAKE_CLAUDE_LOG" | tail -n 1))"; return 1; }
-  reads "$(cw)/composer-box" "$text" || { fail "$1: the composer reads: ${ui_read:-}"; return 1; }
+  [ -n "$whole" ] || { fail "$1: the composer reads: ${ui_read:-}"; return 1; }
   keys -M ctrl a -m ctrl -k BackSpace
 }
 s_M70() { # Enter while busy queues; the queued text goes out when the turn ends
