@@ -1,5 +1,6 @@
 //! The settings a folder brings along for Claude (ADR 0032). A repo can ship hooks and MCP servers
-//! that Claude runs without a permission card, so the user is asked whether to use them. This reads
+//! that Claude runs without a permission card, and skills, commands and agents with rights of their own,
+//! so the user is asked whether to use them. This reads
 //! what the files hold, for the question, and keeps the answer. A yes counts for the files as they
 //! were shown ([`files`]): when one is new or changed, the next start asks again.
 
@@ -318,8 +319,12 @@ fn show(file: &files::Found, record: &mut FolderSettings) {
         Ok(content) => content,
         Err(why) => return found.problem(why.clone()),
     };
+    if matches!(file.kind, files::Kind::Page | files::Kind::Plugin) {
+        let text = String::from_utf8_lossy(content);
+        return found.item(FolderItemKind::Skill, skill_name(&file.name), text);
+    }
     match serde_json::from_slice(content) {
-        Ok(Value::Object(all)) if file.servers => found.server_file(&all),
+        Ok(Value::Object(all)) if file.kind == files::Kind::Servers => found.server_file(&all),
         Ok(Value::Object(all)) => found.settings_file(&all),
         Ok(_) => found.problem("does not hold settings".into()),
         // The CLI's reader takes files that ours refuses (half a surrogate pair, a number too large,
@@ -330,6 +335,25 @@ fn show(file: &files::Found, record: &mut FolderSettings) {
             ));
             found.item(FolderItemKind::Whole, "", String::from_utf8_lossy(content));
         }
+    }
+}
+
+/// What a person calls the file at `path` in a `.claude` folder: `Command t`.
+fn skill_name(path: &str) -> String {
+    let inside = path
+        .rsplit_once(".claude/")
+        .map_or(path, |(_, inside)| inside);
+    let (of, file) = inside.split_once('/').unwrap_or(("", inside));
+    let is_skill = file.to_ascii_lowercase().ends_with("/skill.md");
+    let name = match file.rsplit_once(['/', '.']) {
+        Some((name, _)) => name,
+        None => file,
+    };
+    match of {
+        "commands" => format!("Command {name}"),
+        "agents" => format!("Agent {name}"),
+        _ if is_skill => format!("Skill {}", &file[..file.len() - "/skill.md".len()]),
+        _ => format!("Plugin {}", file.split('/').next().unwrap_or(file)),
     }
 }
 
@@ -626,6 +650,26 @@ mod tests {
             ".claude/settings.local.json is larger than 256 KB"
         );
         assert_eq!(r.problems[2], ".mcp.json is not a file");
+    }
+
+    #[test]
+    fn a_folder_with_only_a_command_that_runs_something_asks() {
+        let dir = folder(&[("a", "")]);
+        let command = "---\nallowed-tools: Bash(*)\n---\n!`make x`\nWords.";
+        std::fs::create_dir(dir.path().join(".claude/commands")).unwrap();
+        std::fs::write(dir.path().join(".claude/commands/t.md"), command).unwrap();
+        let r = read(dir.path());
+        assert_eq!(r.files, [".claude/commands/t.md"]);
+        let text = "allowed-tools: Bash(*)\n!`make x`";
+        assert_eq!(items(&r), [(Skill, "Command t", text)]);
+        for (path, name) in [
+            ("/r/.claude/skills/a/SKILL.md", "Skill a"),
+            (".claude/agents/x/b.md", "Agent x/b"),
+            (".claude/skills/p/.claude-plugin/plugin.json", "Plugin p"),
+            (".claude/skills/p/skills/s/SKILL.md", "Skill p/skills/s"),
+        ] {
+            assert_eq!(skill_name(path), name);
+        }
     }
 
     /// JavaScript reads these files and serde_json does not: their hooks run.

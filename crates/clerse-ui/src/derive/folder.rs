@@ -13,6 +13,7 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
     let part = |what: &str, i: &FolderItem| FolderPart {
         label: match i.name.as_str() {
             "" => plain_line(&format!("{what} \u{b7} {}", i.file)).into(),
+            name if what.is_empty() => plain_line(&format!("{name} \u{b7} {}", i.file)).into(),
             name => plain_line(&format!("{what} {name} \u{b7} {}", i.file)).into(),
         },
         text: Some(plain_text(&i.text).into()),
@@ -27,6 +28,7 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
     let whys = parts.len();
     parts.extend(of(Hook).map(|i| part("Hook", i)));
     parts.extend(of(Server).map(|i| part("MCP server", i)));
+    parts.extend(of(Skill).map(|i| part("", i)));
     for file in &f.files {
         let here = |kind| of(kind).filter(|i| i.file == *file);
         let rules: Vec<_> = here(Allow).map(|i| plain_line(&i.text)).collect();
@@ -69,6 +71,7 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
             of(Hook).count(),
             of(Server).count(),
             of(Allow).count(),
+            of(Skill).count(),
             !f.problems.is_empty(),
         )
         .into(),
@@ -77,7 +80,7 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
 
 /// The line beside the answers, with what counts most: a long card's top may be scrolled away.
 /// `unread`: not all of it could be read, so the counts may leave something out.
-fn question(hooks: usize, servers: usize, rules: usize, unread: bool) -> String {
+fn question(hooks: usize, servers: usize, rules: usize, skills: usize, unread: bool) -> String {
     let some = |n: usize, one: &str| match n {
         0 => None,
         1 => Some(format!("1 {one}")),
@@ -87,11 +90,16 @@ fn question(hooks: usize, servers: usize, rules: usize, unread: bool) -> String 
         some(hooks, "hook"),
         some(servers, "MCP server"),
         some(rules, "allow rule"),
+        some(skills, "skill, command or agent file").map(|s| format!("{s} with rights")),
     ];
     let all: Vec<_> = all.into_iter().flatten().collect();
-    let runs = match hooks + servers {
-        0 => "",
-        _ => " Hooks and servers run by themselves, without a card.",
+    let runs = match (hooks + servers, skills) {
+        (0, 0) => "",
+        (_, 0) => " Hooks and servers run by themselves, without a card.",
+        (0, _) => " What such a file runs or allows gets no card.",
+        _ => {
+            " Hooks and servers run by themselves, without a card, and so does what such a file runs or allows."
+        }
     };
     let unread = match unread {
         true => " Not all could be read here: what Claude reads there can run commands too.",
@@ -168,6 +176,22 @@ mod tests {
             c.question.as_ref(),
             "Use them? 2 hooks, 2 allow rules. Hooks and servers run by themselves, without a card. \
              Not all could be read here: what Claude reads there can run commands too."
+        );
+    }
+
+    #[test]
+    fn a_command_with_rights_of_its_own_is_shown_with_them() {
+        let text = "allowed-tools: Bash(*)\n!`make x`";
+        let c = card(vec![item(FolderItemKind::Skill, "Command t", text)], &[]);
+        assert_eq!(
+            c.parts[0].label.as_ref(),
+            "Command t \u{b7} .claude/settings.json"
+        );
+        assert_eq!(c.parts[0].text.as_ref().unwrap().as_ref(), text);
+        assert_eq!(
+            c.question.as_ref(),
+            "Use them? 1 skill, command or agent file with rights. \
+             What such a file runs or allows gets no card."
         );
     }
 
