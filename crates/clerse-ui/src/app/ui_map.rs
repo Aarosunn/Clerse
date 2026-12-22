@@ -4,11 +4,14 @@
 //! One JSON object, replaced whole (written beside, then renamed) when a drawn frame differs from it:
 //! - `marks`: every element named with `debug_selector`, in paint order: `name`, `path` (the named
 //!   elements around it, then itself, joined by `/`), and `x`, `y`, `w`, `h`, the part that shows,
-//!   in window px (`w` or `h` 0: scrolled or clipped away). These are the names the gpui tests use.
+//!   in window px (`w` or `h` 0: scrolled or clipped away); `bounds` `[x, y, w, h]`, the whole box,
+//!   and `opacity` as drawn, its parents' included. These are the names the gpui tests use.
 //! - `windows`: each window on the canvas: `id`, `kind`, `title`, its `chat` (none: loose),
 //!   `selected`, `expanded`, and `mark`, its name among the marks.
-//! - `sections`: each chat's section: `chat`, `title`, `mark`; `size`: the window, `zoom`: the
-//!   canvas as drawn; `view`: `Canvas` or `Menu`; `moving`: a glide or fade is still running.
+//! - `sections`: each chat's section: `chat`, `title`, `mark`; `size`: the window; `cam`
+//!   `[x, y]`, where the canvas' origin is in the window, and `zoom`: both as drawn; `view`:
+//!   `Canvas` or `Menu`; `moving`: a glide, an eased pan or a fade still runs; `typing`:
+//!   the window whose composer has the keyboard (none: null).
 //!
 //! Unset, nothing here runs: no name is made ([`gpui::marks_on`]) and nothing is written.
 
@@ -18,7 +21,8 @@ use std::sync::Mutex;
 use gpui::{Bounds, Mark, Pixels, Size};
 use serde_json::{Value, json};
 
-use crate::canvas::scene::Scene;
+use crate::canvas::paint::Camera;
+use crate::canvas::scene::{Scene, WinId};
 
 /// What the workbench knows of the frame it renders ([`scene`]).
 static SCENE: Mutex<Value> = Mutex::new(Value::Null);
@@ -43,14 +47,23 @@ pub fn from_env() {
     });
 }
 
-/// Tell the map what this frame shows, while there is a map. `moving`: it is not at rest yet.
-pub fn scene(scene: &Scene, view: &impl std::fmt::Debug, zoom: f32, moving: bool) {
+/// Tell the map what this frame shows, while there is a map. `moving`: it is not at rest yet;
+/// `typing`: the window whose composer has the keyboard.
+pub fn scene(
+    scene: &Scene,
+    view: &impl std::fmt::Debug,
+    cam: Camera,
+    moving: bool,
+    typing: Option<WinId>,
+) {
     if gpui::marks_on() {
-        *SCENE.lock().unwrap_or_else(|e| e.into_inner()) = facts(scene, view, zoom, moving);
+        let mut now = facts(scene, view, cam, moving);
+        now["typing"] = json!(typing);
+        *SCENE.lock().unwrap_or_else(|e| e.into_inner()) = now;
     }
 }
 
-fn facts(scene: &Scene, view: &impl std::fmt::Debug, zoom: f32, moving: bool) -> Value {
+fn facts(scene: &Scene, view: &impl std::fmt::Debug, cam: Camera, moving: bool) -> Value {
     let chat = |section| {
         let s = scene.sections.iter().find(|s| Some(s.id) == section)?;
         s.tiled.as_ref().map(|t| t.chat)
@@ -76,7 +89,8 @@ fn facts(scene: &Scene, view: &impl std::fmt::Debug, zoom: f32, moving: bool) ->
         .collect();
     json!({
         "view": format!("{view:?}"),
-        "zoom": zoom,
+        "cam": [tenths(cam.pan.x), tenths(cam.pan.y)],
+        "zoom": cam.zoom,
         "moving": moving,
         "windows": windows,
         "sections": sections,
@@ -95,6 +109,7 @@ fn map(scene: &Value, marks: &[Mark], size: Size<Pixels>) -> Value {
             around.truncate(m.depth);
             around.push(&m.name);
             let Bounds { origin, size } = m.visible;
+            let whole = m.bounds;
             json!({
                 "name": m.name,
                 "path": around.join("/"),
@@ -102,6 +117,13 @@ fn map(scene: &Value, marks: &[Mark], size: Size<Pixels>) -> Value {
                 "y": round(origin.y),
                 "w": round(size.width).max(0.),
                 "h": round(size.height).max(0.),
+                "bounds": [
+                    round(whole.origin.x),
+                    round(whole.origin.y),
+                    round(whole.size.width),
+                    round(whole.size.height),
+                ],
+                "opacity": (f64::from(m.opacity) * 1000.).round() / 1000.,
             })
         })
         .collect();
@@ -116,7 +138,11 @@ fn map(scene: &Value, marks: &[Mark], size: Size<Pixels>) -> Value {
 
 /// Tenths of a px: finer differences are not worth a new file.
 fn round(p: Pixels) -> f64 {
-    (f64::from(f32::from(p)) * 10.).round() / 10.
+    tenths(f32::from(p))
+}
+
+fn tenths(v: f32) -> f64 {
+    (f64::from(v) * 10.).round() / 10.
 }
 
 /// Replace the file in one step, so a reader never sees half a map.
@@ -139,6 +165,7 @@ mod tests {
             depth,
             bounds,
             visible: bounds,
+            opacity: 1.,
         }
     }
 
@@ -178,6 +205,26 @@ mod tests {
             (&m["moving"], &m["size"][0]),
             (&json!(false), &json!(1600.))
         );
+    }
+
+    /// A half faded element with its left part scrolled away: what shows, the whole box, the fade.
+    #[test]
+    fn a_mark_tells_its_whole_box_and_its_opacity() {
+        let whole = mark("msg-1", 0, -10.);
+        let shows = Bounds::new(point(px(0.), px(20.)), size(px(20.), px(10.04)));
+        let m = map(
+            &json!({}),
+            &[Mark {
+                visible: shows,
+                opacity: 0.12345,
+                ..whole
+            }],
+            size(px(1600.), px(1000.)),
+        );
+        let m = &m["marks"][0];
+        assert_eq!((&m["x"], &m["w"]), (&json!(0.), &json!(20.)));
+        assert_eq!(m["bounds"], json!([-10., 20., 30., 10.]));
+        assert_eq!(m["opacity"], 0.123);
     }
 
     #[test]
