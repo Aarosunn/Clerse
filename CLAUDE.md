@@ -17,7 +17,7 @@ Clerse is a canvas for Claude Code (full keyboard control is planned but deferre
 - `dev/fixtures/claude/` — sanitized real `claude` stream-json captures (2.1.332–2.1.339; what each is and how it was recorded: its `README.md`). Never hand-edit; re-record (recorder + sanitizer in `crates/clerse-daemon/tests/real/`).
 - `dev/fixtures/codex/` — recordings of the real `codex app-server` and its pinned schema (its `README.md`). Never hand-edit; re-record.
 - `dev/fixtures/tapes/` — recorded daemon socket sessions for `clerse-tape` (its `README.md`). Never hand-edit; re-record.
-- `dev/scripts/` — each header says how to run it. `test/` (free): `e2e.sh`, `ux-check.js` (checks `docs/artifact/versions/ux/index.html`), `rows.sh` (+ `rows.d/`) and `break.sh` (fake by default; `--real` spends quota). `tools/` (free): `shot.sh`, `measure.sh`, `perf.sh`, `observe.sh`. `real/` (real quota): `e2e.sh`, `checks.py`, `cost.py`; all go through `claude-capped.sh`. `runs/watchdog.sh`: overnight-run watchdog. `lib/`: shared helpers.
+- `dev/scripts/` — each header says how to run it. `test/` (free): `e2e.sh`, `ux-check.js` (checks `docs/artifact/versions/ux/index.html`), `rows.sh` (+ `rows.d/`) and `break.sh` (fake by default; `--real` spends quota), `soak.sh` (what grows over hundreds of turns). `tools/` (free): `shot.sh`, `measure.sh`, `perf.sh`, `observe.sh`. `real/` (real quota): `e2e.sh`, `checks.py`, `cost.py`; all go through `claude-capped.sh`. `runs/watchdog.sh`: overnight-run watchdog. `lib/`: shared helpers.
 - `dev/packaging/` — Arch package: `PKGBUILD`, desktop entry, install notes, icon.
 
 ## How to work with me
