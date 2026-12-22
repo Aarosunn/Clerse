@@ -251,6 +251,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 10:45: main `ad01d14d` has D6 complete (agents on any account and model, Claude and Codex chats; fake CLIs only so far) and V2 (chat feel, without B-6: `.runs/tmp/V2/B-6.patch`, S2 applies it when zooming is cheaper). By themselves on claude2: 11:12 P11c, D4 and the security review RSEC2 (agents + first review's fixes); 11:14 P6's probes; from 11:18 the real agents test (`.runs/tmp/D6/real/run.sh`, at most $2). Later: P11c's folder question must also cover `start_agent_turn`; 3 real Codex turns left, one is for D6 as a Codex parent.
 
+- 11:05: main `97db149b` has S1's streaming part 1 (an endless paragraph 77-94 -> 32-36 % CPU, three chats 36-48 -> 30 %, an ordinary reply unchanged at 25 %; the window's root is still drawn each frame: S2) and F9 (commands Codex leaves running are shells with a Stop; proven on the real Codex with 2 turns, 1 turn left). In the check: the UI tests' own clock (P9's builder, lane L1; now finds out why nine tests fail with motion off). The feel comparison is complete (FINDINGS.md, C-1..10, D-1..5, E-1): V3 builds it in lane L7 (branch `v020-L7b`). Decided: fan buttons stay clipped at the rail (C-6), a card dropped on a lone chat opens a Views window (C-7), long context rows scroll (D-1). `cap-build` starts one compile per second with 16 GB free (was 5 s; before: `.runs/tmp/cap-build.before-1050`).
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
