@@ -339,6 +339,8 @@ pub struct ThreadWindow {
     card_first: bool,
     /// The scale (screen px per design px) and the app window's height at this draw.
     laid_out_zoom: f32,
+    /// No zoom is under way in this frame.
+    zoom_rests: bool,
     window_h: f32,
     /// What the thread's scroll list keeps between frames (`list`).
     list: RefCell<list::ThreadList>,
@@ -640,6 +642,7 @@ impl ThreadWindow {
             follow_tail,
             card_first: true,
             laid_out_zoom: 0.,
+            zoom_rests: true,
             window_h: 0.,
             list: Default::default(),
             scroll_to: Cell::new(None),
