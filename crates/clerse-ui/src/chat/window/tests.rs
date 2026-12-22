@@ -156,6 +156,18 @@ fn a_new_permission_card_refollows() {
     t.follow_tail = false;
     apply(&mut t, vec![card.clone(), Item::Stopped(None)]);
     assert!(!t.follow_tail, "no new card");
+    // The next one to answer comes in the place of the last.
+    let Item::Permission(mut next) = card else {
+        unreachable!()
+    };
+    next.seconds_left = 9;
+    apply(&mut t, vec![Item::Permission(next.clone())]);
+    assert!(!t.follow_tail, "the clock ran on");
+    next.command = "ls".into();
+    apply(&mut t, vec![Item::Permission(next)]);
+    assert!(t.follow_tail && t.first_card() == Some(0));
+    t.user_scrolled(px(0.));
+    assert_eq!(t.first_card(), None, "the user scrolls it");
 }
 
 /// Review 5: a reply that runs a tool between two pieces of text is one turn streaming

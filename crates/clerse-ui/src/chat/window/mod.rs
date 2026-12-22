@@ -334,6 +334,9 @@ pub struct ThreadWindow {
     anchors: Anchors,
     /// Streaming windows stick to the bottom until the user scrolls them.
     pub follow_tail: bool,
+    /// While it follows its tail: a request that waits is shown from its start, even if its end is
+    /// out of view then. What is asked has to be seen before it is answered. Until the user scrolls.
+    card_first: bool,
     /// The scale (screen px per design px) and the app window's height at this draw.
     laid_out_zoom: f32,
     window_h: f32,
@@ -542,6 +545,20 @@ impl ThreadWindow {
             on(ev.clone(), w, cx)
         }
     }
+    /// The user has scrolled to offset `y`: near the end the window follows its tail from now on.
+    pub(super) fn user_scrolled(&mut self, y: gpui::Pixels) {
+        let max = self.scroll.max_offset().height;
+        self.follow_tail = near_end(y, max, gpui::px(FOLLOW_SLACK));
+        self.card_first = false;
+    }
+    /// The item whose start the window keeps in view instead of its tail, see `card_first`.
+    pub(crate) fn first_card(&self) -> Option<usize> {
+        let Body::Thread { items, .. } = &self.win.body else {
+            return None;
+        };
+        let shown = self.follow_tail && self.card_first;
+        shown.then(|| items.iter().position(is_card)).flatten()
+    }
     /// Scroll item `i` into view; the window stops following its tail.
     pub fn scroll_to_item(&mut self, i: usize) {
         self.follow_tail = false;
@@ -621,6 +638,7 @@ impl ThreadWindow {
             plan_open: false,
             anchors,
             follow_tail,
+            card_first: true,
             laid_out_zoom: 0.,
             window_h: 0.,
             list: Default::default(),
@@ -854,15 +872,21 @@ fn sent(old: &Body, new: &Body) -> bool {
     }
 }
 
-/// How many cards wait for the user in the thread (they sit at its end).
-fn cards(b: &Body) -> usize {
-    match b {
-        Body::Thread { items, .. } => items
-            .iter()
-            .filter(|i| matches!(i, Item::Permission(_) | Item::Question { .. }))
-            .count(),
-        _ => 0,
-    }
+fn is_card(i: &Item) -> bool {
+    matches!(i, Item::Permission(_) | Item::Question { .. })
+}
+
+/// What the cards ask that wait for the user in the thread (they sit at its end).
+fn asked(b: &Body) -> Vec<(&str, &str, &[String])> {
+    let Body::Thread { items, .. } = b else {
+        return vec![];
+    };
+    let texts = items.iter().filter_map(|i| match i {
+        Item::Permission(p) => Some((&p.title[..], &p.command[..], &p.details[..])),
+        Item::Question { question, .. } => Some((&question[..], "", &[][..])),
+        _ => None,
+    });
+    texts.collect()
 }
 
 /// A reply in the thread is still being written (the mockup's Per-tool window starts mid-scroll

@@ -101,7 +101,7 @@ impl ThreadWindow {
         };
         self.scroll.set_offset(at);
         if axis == ScrollAxis::Vertical {
-            self.follow_tail = near_end(at.y, self.scroll.max_offset().height, px(FOLLOW_SLACK));
+            self.user_scrolled(at.y);
         }
         cx.notify();
     }
