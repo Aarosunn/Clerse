@@ -118,6 +118,10 @@ impl Workbench {
             l.model.turn_options = o;
         }
         let calls = l.model.key(key);
+        let stopped = calls.iter().find_map(|c| match c {
+            clerse_protocol::Call::TurnCancel { node_id } => *node_id,
+            _ => None,
+        });
         l.send_all(calls);
         if !menu && l.model.view == View::Menu {
             // The menu opened: refresh projects and every project's nodes (ADR 0004 "Known limits").
@@ -126,6 +130,9 @@ impl Workbench {
         }
         l.sync_guard();
         let pick = std::mem::take(&mut l.model.pick_folder);
+        if let Some(node) = stopped {
+            self.turn_stopped(node, cx);
+        }
         self.after_model(window, cx);
         // The New button asked for the folder picker (a view action).
         if pick {

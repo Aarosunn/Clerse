@@ -300,6 +300,34 @@ fn a_stopped_turn_returns_the_held_text_unsent(cx: &mut TestAppContext) {
     assert_eq!(box_text(&wb, cx), "held");
 }
 
+/// M69: the stop takes a moment. What was held before it is back in the box at once; what is sent
+/// after it goes out when the turn is over, though that is no normal end.
+#[gpui::test]
+fn a_message_sent_right_after_a_stop_goes_out_when_the_turn_is_over(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    cx.simulate_input("before");
+    cx.simulate_keystrokes("enter ctrl-c");
+    assert_eq!(box_text(&wb, cx), "before");
+    assert!(held(&wb, cx).is_empty());
+    cx.simulate_keystrokes("ctrl-a backspace");
+    cx.simulate_input("after");
+    sent(&wb, cx);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&wb, cx), vec![], "the turn still runs");
+    let over = Event::Error {
+        node_id: Some(2),
+        message: "cancelled".into(),
+        reason: Some(clerse_protocol::EndReason::Cancelled),
+    };
+    turn_ends(&wb, cx, over);
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::TurnSend { node_id: 2, prompt, .. }] if prompt == "after"),
+        "{calls:?}"
+    );
+    assert_eq!(box_text(&wb, cx), "");
+}
+
 #[gpui::test]
 fn the_tray_shows_held_lines_and_its_buttons_edit_and_clear(cx: &mut TestAppContext) {
     let (wb, cx) = busy_live(cx);

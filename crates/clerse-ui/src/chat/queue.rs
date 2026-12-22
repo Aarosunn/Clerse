@@ -1,7 +1,7 @@
 //! Messages held while a window's turn runs (the queue tray). Per window, in memory only: the
 //! daemon takes one turn at a time, so a send during a turn waits here until the turn ends.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use clerse_protocol::{NodeId, NodeStatus, ProjectId};
 
@@ -10,6 +10,9 @@ use crate::canvas::scene::WinId;
 #[derive(Default)]
 pub struct Queue {
     held: HashMap<WinId, Held>,
+    /// Streaming replies the user told to stop. The stop takes a moment, and what is sent
+    /// meanwhile is meant for after it.
+    stopped: HashSet<NodeId>,
 }
 
 /// What one window holds.
@@ -19,6 +22,8 @@ struct Held {
     node: NodeId,
     /// Oldest first.
     paragraphs: Vec<String>,
+    /// Held after the stop: sent however the reply ends.
+    after_stop: bool,
 }
 
 impl Queue {
@@ -29,8 +34,22 @@ impl Queue {
             project,
             node,
             paragraphs: vec![],
+            after_stop: self.stopped.contains(&node),
         });
         held.paragraphs.push(text.trim().to_string());
+    }
+
+    /// The user stopped `node`: what waited for its normal end leaves the queue, `(win, text)`.
+    /// What is held from now on goes out once the turn is over.
+    pub fn stop(&mut self, node: NodeId) -> Vec<(WinId, String)> {
+        self.stopped.insert(node);
+        let wins: Vec<WinId> = (self.held.iter())
+            .filter(|(_, h)| h.node == node)
+            .map(|(w, _)| *w)
+            .collect();
+        (wins.into_iter())
+            .filter_map(|w| self.take(w).map(|t| (w, t)))
+            .collect()
     }
 
     pub fn paragraphs(&self, win: WinId) -> &[String] {
@@ -64,9 +83,9 @@ impl Queue {
         }
     }
 
-    /// Windows whose awaited reply is no longer streaming: `(win, node, text, done)`, taken out
-    /// of the queue. `done` is true only for a reply that finished normally (not stopped, not
-    /// failed, not gone). A reply `status` does not know is gone only if `known` says that its
+    /// Windows whose awaited reply is no longer streaming: `(win, node, text, send)`, taken out
+    /// of the queue. `send` is true for a reply that finished normally, and for one the user had
+    /// stopped before the text was held; not for one that failed or is gone. A reply `status` does not know is gone only if `known` says that its
     /// workspace is loaded; else nothing is known of it, and its text waits.
     pub fn ended(
         &mut self,
@@ -80,11 +99,19 @@ impl Queue {
             })
             .map(|(w, _)| *w)
             .collect();
+        self.stopped
+            .retain(|n| status(*n) == Some(NodeStatus::Streaming));
         wins.into_iter()
             .filter_map(|w| {
-                let node = self.held[&w].node;
-                let done = status(node) == Some(NodeStatus::Done);
-                self.take(w).map(|t| (w, node, t, done))
+                let Held {
+                    node, after_stop, ..
+                } = self.held[&w];
+                let send = match status(node) {
+                    Some(NodeStatus::Done) => true,
+                    Some(_) => after_stop,
+                    None => false,
+                };
+                self.take(w).map(|t| (w, node, t, send))
             })
             .collect()
     }
@@ -149,6 +176,27 @@ mod tests {
         q.hold(1, 1, 7, "a");
         assert!(q.ended(|_| None, |project| project == 2).is_empty());
         assert_eq!(q.paragraphs(1), ["a"]);
+    }
+
+    #[test]
+    fn a_stop_gives_back_what_was_held_before_it_and_sends_what_came_after() {
+        let streams = |_| Some(NodeStatus::Streaming);
+        let failed = |_| Some(NodeStatus::Error);
+        let mut q = Queue::default();
+        q.hold(1, 1, 7, "before");
+        q.hold(2, 1, 8, "other");
+        assert_eq!(q.stop(7), [(1, "before".to_string())]);
+        assert_eq!(q.paragraphs(2), ["other"]);
+        q.take(2);
+        q.hold(1, 1, 7, "after");
+        assert!(q.ended(streams, |_| true).is_empty());
+        assert_eq!(q.ended(failed, |_| true), [(1, 7, "after".into(), true)]);
+        // The stop is over with its turn; a reply that is gone has nothing to send to.
+        q.hold(1, 1, 7, "later");
+        assert_eq!(q.ended(failed, |_| true), [(1, 7, "later".into(), false)]);
+        q.stop(7);
+        q.hold(1, 1, 7, "gone");
+        assert_eq!(q.ended(|_| None, |_| true), [(1, 7, "gone".into(), false)]);
     }
 
     #[test]

@@ -15,9 +15,20 @@ impl Workbench {
             .max()
     }
 
+    /// The user stopped reply `node`: what was held for its end is back in the text box at once
+    /// (artifact `stopTurn`). A message sent from now on waits only for the stop ([`Queue::stop`]).
+    ///
+    /// [`Queue::stop`]: crate::chat::queue::Queue::stop
+    pub(crate) fn turn_stopped(&mut self, node: clerse_protocol::NodeId, cx: &mut Context<Self>) {
+        for (win, text) in self.queue.stop(node) {
+            self.return_to_box(win, text, cx);
+        }
+        self.redraw_queue(cx);
+    }
+
     /// Held messages whose turn ended: a normal finish sends them to that reply (the window's
-    /// tail) through the model; a stop or failure, or a chat closed meanwhile, puts them back in
-    /// the text box, never sent.
+    /// tail) through the model, and so does the stop they were sent after. A failure, a stop from
+    /// elsewhere or a chat closed meanwhile puts them back in the text box, never sent.
     pub(crate) fn pump_queue(&mut self, cx: &mut Context<Self>) {
         let Source::Live(l) = &mut self.source else {
             return;
@@ -29,9 +40,9 @@ impl Workbench {
         );
         let mut back = vec![];
         let mut sent_wins = vec![];
-        for (win, node, text, done) in ended {
+        for (win, node, text, send) in ended {
             // A chat closed meanwhile gets no turn nobody sees: the text waits in its box.
-            if done && !l.model.is_off_canvas(node) {
+            if send && !l.model.is_off_canvas(node) {
                 l.model.turn_options = self.controls.options(win);
                 let calls = l.model.submit_to(node, &text);
                 if !calls.is_empty() || l.model.turn_waits(node) {
