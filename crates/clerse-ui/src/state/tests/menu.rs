@@ -694,6 +694,44 @@ fn the_hub_loads_every_accounts_usage_and_an_update_changes_only_its_own() {
     }
 }
 
+/// D4: what Settings > Usage sends for an account goes out, and the daemon's refusal of a new one
+/// lands in its form, or in the toast once the form is closed. Its block comes with
+/// `accounts_updated`, not with the answer.
+#[test]
+fn an_accounts_calls_go_out_and_a_refusal_goes_to_its_form() {
+    use crate::hub::live::Click;
+    let mut m = Model::new("/");
+    m.connected = true;
+    m.view = View::Menu;
+    m.accounts = vec![crate::fixtures::account(1, "Claude Code")];
+    crate::hub::live::open_settings(&mut m.menu, Some(crate::hub::model::Section::Usage));
+    m.menu_click(Click::AccountName(1));
+    let sent = press(&mut m, &["!", "enter"]);
+    assert!(matches!(
+        &sent[..],
+        [Call::AccountUpdate { account_id: 1, .. }]
+    ));
+
+    m.menu_click(Click::AddAccount);
+    let sent = press(&mut m, &["B", "enter", "/", "b", "enter"]);
+    let [add @ Call::AccountAdd { .. }] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    let no = || Err(RpcError::new(ErrorCode::AlreadyExists, "taken"));
+    m.on_response(add, no());
+    assert!(m.menu.sheet.adding.is_some());
+    assert_eq!(m.menu.toast_text(), None);
+    // The connection went before an answer: it can be sent again.
+    assert_eq!(press(&mut m, &["enter"]), sent);
+    m.on_send_failed(add);
+    assert_eq!(press(&mut m, &["enter"]), sent);
+    m.on_response(add, Ok(Value::Null));
+    assert!(m.menu.sheet.adding.is_none());
+    assert_eq!(m.accounts.len(), 1);
+    m.on_response(add, no());
+    assert_eq!(m.menu.toast_text(), Some("account.add: taken"));
+}
+
 /// H7d: Settings > Cost requests `usage.cost` with the model's local UTC offset when the Hub
 /// opens (or connects on it) and exposes the returned `CostReport` to `hub::live`.
 #[test]

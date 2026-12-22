@@ -102,6 +102,14 @@ written to its stdin besides the first message.
 | `own_turn_interrupted` | 0.007346 | sent: an interrupt at the init of the turn the CLI starts for an agent's end, 5 s later a message. The turn ends with its `origin`; the message is answered, and the agent's answer is known |
 | `own_turn_first` | 0.005454 | sent: a message as a background `sleep` ended. The CLI's own turn comes first, with its `origin`, then ours without one |
 
+The two below were recorded at 16:15 by probes of the review (daemon-like argv; the second one's log
+had both directions, with `<redacted>` for the signatures of thoughts: only the lines received are here).
+
+| fixture | cost | shows |
+|---|---|---|
+| `moved_to_background` | 0.002283 | nothing sent. A foreground `sleep 20` with a timeout of 3 s. When it is up, `background_tasks_changed` and its one `task_started`, with `is_backgrounded: true`; then the call's result ("was moved to the background", `backgroundTaskId`) and the turn's end. No `task_updated` says that it moved. Its end and the CLI's own turn for it come as for a command that began there |
+| `agent_nested_ask` | 0.014514 | sent: a yes, 3 s after the request. An agent in the background starts one of its own in the foreground, after the turn's `result`; that one asks for a Bash call. The request has the inner agent's `agent_id`; the yes is heard, the call runs, both agents end, the CLI's own turn follows |
+
 ### CLI 2.1.354 (2026-12-22, Haiku)
 
 Recorded by the v0.2.0 run's own probe, not by the recorder above: `claude` in stream-json mode,

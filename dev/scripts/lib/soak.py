@@ -147,7 +147,7 @@ class Soak:
         output = self.work / "tasks/b.output"
         output.write_text("said by b\n")
         self.write("shells", shell_fixture(str(output)))
-        self.plays("text", 3)
+        self.plays("text", True)
         self.first = self.last
         self.c.turn(self.first, "the first chat")
 
@@ -155,20 +155,20 @@ class Soak:
         (self.work / f"{name}.ndjson").write_text("".join(json.dumps(line) + "\n" for line in lines))
 
     def plays(self, fixture, keep):
-        """From now on new processes play `fixture`; `keep` of them stay after their turn."""
+        """From now on new processes play `fixture`; `keep`: they stay after their turn."""
         path = self.work / f"{fixture}.ndjson"
         if not path.exists():
             path = FIXTURES / f"{fixture}.ndjson"
         (self.work / "play.sh").write_text(
             f"export FAKE_CLAUDE_FIXTURE='{path}' FAKE_CLAUDE_SHELLS='{self.work}/tasks'\n")
-        for n in (0, keep):
-            self.c.call("settings.set", scope="global", key="max_live_processes", value=n)
+        for mb in (0, None if keep else 0):
+            self.c.call("settings.set", scope="global", key="live_memory_mb", value=mb)
         self.last = self.c.call("branch.create", project_id=1)["id"]
 
     # ---- one round of each phase
     def text(self, n):
         if n == 0:
-            self.plays("text", 3)
+            self.plays("text", True)
         self.last = self.c.turn(self.last, f"say something, {n}")
 
     def deaf(self, n):
@@ -179,24 +179,24 @@ class Soak:
 
     def asks(self, n):
         if n == 0:
-            self.plays("deny", 3)
+            self.plays("deny", True)
         self.last = self.c.turn(self.last, f"write something, {n}")
 
     def shells(self, n):
         if n == 0:
-            self.plays("shells", 0)
+            self.plays("shells", False)
         self.last = self.c.turn(self.last, f"start something, {n}")
         for shell in self.c.call("shell.running"):
             self.c.call("shell.stop", shell_id=shell["id"])
 
     def agents(self, n):
         if n == 0:
-            self.plays("agent_background", 0)
+            self.plays("agent_background", False)
         self.last = self.c.turn(self.last, f"ask somebody, {n}")
 
     def views(self, n):
         if n == 0:
-            self.plays("text", 3)
+            self.plays("text", True)
             self.last = self.c.turn(self.last, "something to look at")
         note = {"kind": "note", "title": f"note {n}", "text": "a line\n" * 20}
         view = self.c.call("view.create", project_id=1, node_id=self.last, item=note)["id"]
@@ -207,7 +207,7 @@ class Soak:
 
     def branches(self, n):
         if n == 0:
-            self.plays("text", 3)
+            self.plays("text", True)
             self.last = self.c.turn(self.last, "something to branch from")
         branch = self.c.call("branch.create", project_id=1, parent_id=self.last)["id"]
         self.c.turn(branch, f"instead, {n}")
@@ -216,7 +216,7 @@ class Soak:
 
     def clears(self, n):
         if n == 0:
-            self.plays("text", 3)
+            self.plays("text", True)
         self.last = self.c.turn(self.last, f"say something, {n}")
         self.c.call("chat.clear", node_id=self.last)
 

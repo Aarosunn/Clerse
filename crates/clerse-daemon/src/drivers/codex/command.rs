@@ -15,9 +15,10 @@ pub use crate::drivers::rpc::command::Tested;
 /// daemon left behind). `CLERSE_*` and Claude's keys go too, see `scrub_inherited_env`.
 const ENV: EnvRules = EnvRules {
     prefixes: &["OPENAI_", "CODEX_"],
-    keep: &[HOME_ENV, "CODEX_SQLITE_HOME", "CODEX_CA_CERTIFICATE"],
+    keep: &["CODEX_SQLITE_HOME", "CODEX_CA_CERTIFICATE"],
 };
-const HOME_ENV: &str = "CODEX_HOME";
+/// Codex's config folder, which is its login. Set from the account, never inherited.
+pub(crate) const HOME_ENV: &str = "CODEX_HOME";
 
 /// Names the Codex of accounts that name none.
 const BIN_ENV: &str = "CLERSE_CODEX_BIN";
@@ -42,8 +43,8 @@ pub(crate) fn found() -> Option<PathBuf> {
 #[derive(Debug, Clone)]
 pub struct Launch {
     pub bin: PathBuf,
-    /// The account's config folder (`CODEX_HOME`); `None`: the CLI's default. We only pass the
-    /// path on and never open the folder.
+    /// The account's config folder (`CODEX_HOME`); `None`: the CLI's default, whatever we
+    /// inherited. We only pass the path on and never open the folder.
     pub home: Option<PathBuf>,
     /// Where the process starts. Never a project: Codex reads the settings of this folder, and one
     /// process serves the chats of many.
@@ -73,9 +74,10 @@ impl Launch {
     fn command(&self) -> Command {
         let mut cmd = agent(self.bin.as_os_str(), &ENV);
         cmd.current_dir(&self.folder);
-        if let Some(home) = &self.home {
-            cmd.env(HOME_ENV, home);
-        }
+        match &self.home {
+            Some(home) => cmd.env(HOME_ENV, home),
+            None => cmd.env_remove(HOME_ENV),
+        };
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
         cmd
     }
@@ -163,8 +165,9 @@ mod tests {
             "CODEX_ACCESS_TOKEN",
             "CODEX_API_KEY",
             "CODEX_THREAD_ID",
+            "CODEX_HOME",
         ];
-        let kept = ["CODEX_HOME", "CODEX_CA_CERTIFICATE", "PATH", "HOME"];
+        let kept = ["CODEX_SQLITE_HOME", "CODEX_CA_CERTIFICATE", "PATH", "HOME"];
         ENV.apply(&mut cmd, gone.iter().chain(&kept).map(Into::into));
         let removed = removed(&cmd);
         for k in gone.iter().chain(&["ANTHROPIC_API_KEY"]) {
@@ -176,8 +179,10 @@ mod tests {
     }
 
     #[test]
-    fn the_accounts_folder_is_passed_on() {
+    fn the_accounts_folder_is_passed_on_and_no_other() {
         let mut launch = Launch::new("codex", "/neutral");
+        // Also when the daemon was started from a shell with another one.
+        assert!(removed(&launch.app_server()).contains(&HOME_ENV.to_owned()));
         launch.home = Some("/tmp/second-account".into());
         let cmd = launch.app_server();
         let home = (cmd.as_std().get_envs()).find(|(k, _)| *k == HOME_ENV);

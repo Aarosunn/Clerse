@@ -252,8 +252,29 @@ fn classify_covers_every_result_shape() {
         (true, Some(500), ApiError),
         (true, None, CliError),
     ] {
-        assert_eq!(classify(err, st), want, "{err} {st:?}");
+        assert_eq!(classify(err, st, "Some words"), want, "{err} {st:?}");
     }
+}
+
+/// Written by hand, not recorded: `real_capture_not_logged_in` records the real one.
+#[test]
+fn a_login_that_is_not_there_is_an_auth_end() {
+    let said = "Not logged in \u{b7} Please run /login";
+    let line = json!({"type": "result", "subtype": "success", "is_error": true, "result": said,
+        "session_id": "s", "total_cost_usd": 0});
+    let mut t = chat();
+    t.begin();
+    let out = told(&mut t, parse_line(&line.to_string()));
+    let events: Vec<_> = out.events.into();
+    let End::Failed {
+        reason: EndReason::Auth,
+        api_status: None,
+        message,
+    } = &turn_ends(&events)[0].end
+    else {
+        panic!("{events:?}")
+    };
+    assert_eq!(message, said, "its own text is kept");
 }
 
 #[test]
@@ -273,7 +294,7 @@ fn api_error_fixture_maps_to_the_api_error_end() {
         );
     };
     assert!(text.contains("no-such-model"));
-    assert_eq!(classify(true, Some(404)), EndReason::ApiError);
+    assert_eq!(classify(true, Some(404), text), EndReason::ApiError);
     // The synthetic assistant line carries the same text: it is not reply text.
     assert!(
         !evs.iter()
@@ -690,7 +711,7 @@ fn told(t: &mut Translator, evs: Vec<CliEvent>) -> Out {
 
 /// The recording `name` as events. A message was sent before its first line and before each later
 /// init, except where the CLI woke up by itself: in `bg_idle`, after the first result of
-/// `agent_background`, and in the turns of `own_turn_…` whose result has an origin.
+/// `agent_background`, `agent_nested_ask` and `moved_to_background`, and in the turns of `own_turn_…` whose result has an origin.
 fn told_all(name: &str) -> Vec<DriverEvent> {
     // The one recorded context answer is from its process's second turn; here it is the first.
     let text = fixture_text(name).replace("clerse-ctx-2", "clerse-ctx-1");
@@ -709,10 +730,20 @@ fn told_all(name: &str) -> Vec<DriverEvent> {
             }
         );
         t.push(ev, &mut out);
+        // The yes that was sent.
+        if name == "agent_nested_ask"
+            && let Some(DriverEvent::Ask(ask)) = out.events.back()
+        {
+            t.close_ask(ask.id, true);
+        }
         // The line after a result starts the next turn, unless it answers our own question.
         sent = !over
             || match name {
-                "tasks_chat" | "agent_background" | "interrupt_agents" => true,
+                "tasks_chat"
+                | "agent_background"
+                | "agent_nested_ask"
+                | "interrupt_agents"
+                | "moved_to_background" => true,
                 "own_turn_interrupted" => !own,
                 "own_turn_first" => own, // the message was sent before it
                 _ => false,
@@ -797,7 +828,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
 
 /// Every recording, with what it has to say. The right side was read off the recordings, not
 /// printed by the code under test.
-const TOLD: [(&str, &str); 40] = [
+const TOLD: [(&str, &str); 42] = [
     (
         "agent_background",
         "opened model thinking end Agent agent background done agent start text end completed agent \
@@ -806,6 +837,11 @@ const TOLD: [(&str, &str); 40] = [
     (
         "agent_nested",
         "opened model thinking end Agent agent done agent thinking end start text end completed",
+    ),
+    (
+        "agent_nested_ask",
+        "opened model Agent agent background done agent start text end completed agent ask agent \
+         background own turn",
     ),
     ("allow", "opened model Bash done start text end completed"),
     ("api_error", "opened model error"),
@@ -868,6 +904,11 @@ const TOLD: [(&str, &str); 40] = [
     ("model_haiku", "opened model start text end completed"),
     ("model_opus", "opened model start text end completed"),
     ("model_sonnet", "opened model start text end completed"),
+    (
+        "moved_to_background",
+        "opened model Bash agent background done background thinking end start text end completed \
+         agent background own turn",
+    ),
     (
         "multiturn",
         "opened model start text end completed opened model start text end completed",
@@ -955,7 +996,13 @@ fn a_told_turn_has_its_text_once_its_last_uuid_and_the_model_that_answered() {
         }
         // The recorded whole blocks of the last turn: nothing twice, nothing missing.
         let mut lines = raw(name);
-        if *name == "agent_background" {
+        if [
+            "agent_background",
+            "agent_nested_ask",
+            "moved_to_background",
+        ]
+        .contains(name)
+        {
             let over = lines.iter().position(|v| v["type"] == "result").unwrap();
             lines.truncate(over); // then the CLI wakes up by itself
         }
@@ -1282,6 +1329,7 @@ fn what_only_a_turn_prints_is_a_turn_of_its_own_once_ours_is_over() {
                     task_id: "b1".into(),
                     status: Some("completed".into()),
                     end_time: None,
+                    background: false,
                 },
             ],
         )
