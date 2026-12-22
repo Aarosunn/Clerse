@@ -543,7 +543,8 @@ impl WindowFrame {
         self
     }
     /// Attach an interactive vertical floating pill scrollbar outside the window's right edge
-    /// (C38): a [`FloatingScrollbar`], or what puts one there. It is drawn after the content.
+    /// (C38): a [`FloatingScrollbar`], or an element over the whole window that puts the pills of
+    /// both edges there. It is drawn after the content.
     pub fn floating_scroll_v(mut self, bar: impl IntoElement) -> Self {
         self.floating_scroll_v = Some(bar.into_any_element());
         self

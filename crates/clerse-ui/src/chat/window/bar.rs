@@ -113,45 +113,59 @@ impl ThreadWindow {
         }
     }
 
-    /// The floating pill beside the window's right (or below its bottom) edge, `span` design px
-    /// long, at `k` screen px per design px (C38). It has to be drawn after the list: the pill is
-    /// built once the list is laid out and scrolled for this frame, so it stands right at once.
-    pub(super) fn pill_bar(
+    /// The floating pills beside the right edge and below the bottom edge of a window of `size`
+    /// design px, at `k` screen px per design px (C38). They have to be drawn after the list: they
+    /// are built once it is laid out and scrolled for this frame, so they stand right at once.
+    pub(super) fn pill_bars(
         &mut self,
-        axis: ScrollAxis,
-        span: f32,
+        size: (f32, f32),
         k: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        if let Some((at, running)) = self.pill_slot(axis).step_glide() {
-            self.pill_scroll_to(axis, at, k, cx);
-            if running {
-                window.request_animation_frame();
+        for axis in [ScrollAxis::Vertical, ScrollAxis::Horizontal] {
+            if let Some((at, running)) = self.pill_slot(axis).step_glide() {
+                self.pill_scroll_to(axis, at, k, cx);
+                if running {
+                    window.request_animation_frame();
+                }
             }
         }
         let (view, dragged) = (cx.entity().downgrade(), cx.entity().downgrade());
         gpui::canvas(
             move |bounds, window, cx| {
-                let (pill, held) = view
-                    .update(cx, |t, cx| t.pill(axis, span, k, bounds.origin, window, cx))
-                    .ok()
-                    .flatten()?;
-                let mut pill = div()
+                let mut held = None;
+                let mut pill = |axis, span| {
+                    view.update(cx, |t, cx| t.pill(axis, span, k, bounds.origin, window, cx))
+                        .ok()
+                        .flatten()
+                        .map(|(pill, geom)| {
+                            held = held.or(geom.map(|geom| (axis, geom)));
+                            pill
+                        })
+                };
+                let pills = [
+                    pill(ScrollAxis::Vertical, size.1),
+                    pill(ScrollAxis::Horizontal, size.0),
+                ];
+                if pills.iter().all(Option::is_none) {
+                    return None;
+                }
+                let mut pills = div()
                     .w(bounds.size.width)
                     .h(bounds.size.height)
-                    .child(pill)
+                    .children(pills.into_iter().flatten())
                     .into_any_element();
-                pill.layout_as_root(bounds.size.into(), window, cx);
-                pill.prepaint_at(bounds.origin, window, cx);
-                Some((pill, held))
+                pills.layout_as_root(bounds.size.into(), window, cx);
+                pills.prepaint_at(bounds.origin, window, cx);
+                Some((pills, held))
             },
-            move |_, pill: Option<Pill>, window, cx| {
-                let Some((mut pill, held)) = pill else {
+            move |_, pills, window, cx| {
+                let Some((mut pills, held)) = pills else {
                     return;
                 };
-                pill.paint(window, cx);
-                if let Some(geom) = held {
+                pills.paint(window, cx);
+                if let Some((axis, geom)) = held {
                     Self::follow_thumb(dragged, axis, geom, k, window);
                 }
             },

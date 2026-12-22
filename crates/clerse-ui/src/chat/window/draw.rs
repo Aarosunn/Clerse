@@ -422,22 +422,8 @@ impl ThreadWindow {
             .into_iter()
             .map(move |(z, h)| h.debug_selector(move || format!("resize-{id}-{z:?}")))
         });
-        let k = zoom * win_scale;
-        frame = frame
-            .floating_scroll_v(self.pill_bar(
-                ui::ScrollAxis::Vertical,
-                rect.h / win_scale,
-                k,
-                window,
-                cx,
-            ))
-            .floating_scroll_h(self.pill_bar(
-                ui::ScrollAxis::Horizontal,
-                rect.w / win_scale,
-                k,
-                window,
-                cx,
-            ));
+        let size = (rect.w / win_scale, rect.h / win_scale);
+        frame = frame.floating_scroll_v(self.pill_bars(size, zoom * win_scale, window, cx));
         outer
             .child(scaled(frame.child(body).into_any_element()))
             .children(handles.into_iter().flatten())
