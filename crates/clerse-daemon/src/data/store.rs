@@ -1770,6 +1770,8 @@ mod tests {
             description: "x".into(),
             agent_type: None,
             model: None,
+            account_id: None,
+            effort: None,
             status: AgentStatus::Running,
             stuck: None,
             tool_call_count: 0,

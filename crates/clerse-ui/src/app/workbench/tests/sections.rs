@@ -7,7 +7,7 @@ use crate::derive::{EMPTY_WIN, NO_CHAT};
 use clerse_protocol::{CanvasLayout, SectionLayout};
 
 /// Live, small chats, the saved canvas loaded (empty), the camera at 40% so all shows.
-fn open_small(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+pub(super) fn open_small(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     wb.update(cx, |t, _| {
@@ -366,7 +366,7 @@ fn a_section_name_is_edited_inside_its_tab(cx: &mut TestAppContext) {
 
 /// `open_small` with branches `ids` (each a second answer to the chat's first message), and the
 /// camera back at 40% after they refit it, the heads clear of the crumb above them.
-fn with_branches(
+pub(super) fn with_branches(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
     ids: &[clerse_protocol::NodeId],

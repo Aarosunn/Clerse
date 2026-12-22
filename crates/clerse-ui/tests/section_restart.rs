@@ -22,6 +22,7 @@ use crate::state::Model;
 
 fn config(dir: &Path) -> Config {
     Config {
+        agent_tools: None,
         socket: dir.join("run/clerse.sock"),
         db_path: dir.join("data/clerse.db"),
         // No turn is sent: the binary is never started.

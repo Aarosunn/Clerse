@@ -188,6 +188,7 @@ async fn second_daemon_on_live_socket_refuses_to_start() {
         claude_bin: "x".into(),
         codex_bin: None,
         transcripts_dir: d.join("transcripts"),
+        agent_tools: None,
     };
     let err = start(config).await.err().expect("must refuse");
     assert!(err.to_string().contains("already listening"), "{err}");
@@ -215,6 +216,7 @@ async fn second_daemon_on_same_db_leaves_live_turn_streaming() {
         claude_bin: "x".into(),
         codex_bin: None,
         transcripts_dir: d.join("transcripts"),
+        agent_tools: None,
     };
     let err = start(config).await.err().expect("must refuse");
     assert!(err.to_string().contains("already listening"), "{err}");
@@ -340,6 +342,7 @@ async fn a_daemon_on_another_socket_is_refused_the_same_database() {
             claude_bin: "x".into(),
             codex_bin: None,
             transcripts_dir: d.join("transcripts"),
+            agent_tools: None,
         };
         let err = start(config).await.err().expect("must refuse").to_string();
         let socket = d.join("run/clerse.sock");
@@ -364,6 +367,7 @@ async fn racing_daemons_on_the_same_paths_elect_exactly_one() {
         claude_bin: "x".into(),
         codex_bin: None,
         transcripts_dir: dir.path().join("transcripts"),
+        agent_tools: None,
     };
     let tasks: Vec<_> = (0..4).map(|_| tokio::spawn(start(cfg()))).collect();
     let mut winners = Vec::new();
@@ -391,6 +395,7 @@ async fn a_daemon_waits_for_one_that_is_stopping() {
             claude_bin: "x".into(),
             codex_bin: None,
             transcripts_dir: dir.path().join("transcripts"),
+            agent_tools: None,
         };
         let stopping = std::fs::File::create(dir.path().join(held)).unwrap();
         stopping.lock().unwrap();
@@ -419,6 +424,7 @@ async fn non_socket_at_socket_path_is_not_removed() {
         claude_bin: "x".into(),
         codex_bin: None,
         transcripts_dir: dir.path().join("transcripts"),
+        agent_tools: None,
     };
     assert!(start(config).await.is_err());
     assert_eq!(std::fs::read_to_string(&sock).unwrap(), "precious");
@@ -448,6 +454,7 @@ async fn pre_existing_dirs_are_not_chmodded() {
         claude_bin: "x".into(),
         codex_bin: None,
         transcripts_dir: dir.path().join("transcripts"),
+        agent_tools: None,
     };
     let handle = start(config).await.unwrap();
     assert_eq!(

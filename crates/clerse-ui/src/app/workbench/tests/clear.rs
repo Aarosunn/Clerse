@@ -3,7 +3,7 @@
 use super::*;
 use crate::canvas::scene::Rect;
 use crate::canvas::section;
-use clerse_protocol::{CanvasLayout, SectionTile};
+use clerse_protocol::{CanvasLayout, NodeStatus, SectionTile};
 
 fn said(id: NodeId, parent: Option<NodeId>, role: Role) -> clerse_protocol::Node {
     let mut n = node(id, parent, role);
@@ -471,4 +471,140 @@ fn a_branch_cut_loose_keeps_its_line(cx: &mut TestAppContext) {
         tell(&wb, cx, stored("Timeouts by tool", by));
         assert_eq!(line(cx), "Timeouts by tool");
     }
+}
+
+/// How the next message of a chat just cleared reaches the app.
+#[derive(Clone, Copy, PartialEq)]
+enum Arrives {
+    /// Event by event, a frame after each, all before the old thread has gone.
+    InTheHold,
+    /// Event by event, while the empty chat's box is on its way.
+    OnTheWay,
+    /// With `/clear` itself, all before the app draws once.
+    AtOnce,
+    /// While the Hub covers the canvas, so the window is not drawn.
+    NotDrawn,
+}
+
+/// The message after `/clear` shows, however it arrives: sent, answered and done while the motion
+/// plays. Only the app's own frames are drawn here: nothing asks for one but what it notifies.
+#[gpui::test]
+fn the_next_message_shows_when_it_comes_in_the_hold(cx: &mut TestAppContext) {
+    next_message_shows(cx, Arrives::InTheHold);
+}
+
+#[gpui::test]
+fn the_next_message_shows_when_it_comes_as_the_box_moves(cx: &mut TestAppContext) {
+    next_message_shows(cx, Arrives::OnTheWay);
+}
+
+#[gpui::test]
+fn the_next_message_shows_when_all_comes_in_one_batch(cx: &mut TestAppContext) {
+    next_message_shows(cx, Arrives::AtOnce);
+}
+
+#[gpui::test]
+fn the_next_message_shows_when_the_window_was_not_drawn(cx: &mut TestAppContext) {
+    next_message_shows(cx, Arrives::NotDrawn);
+}
+
+fn next_message_shows(cx: &mut TestAppContext, how: Arrives) {
+    let (wb, cx) = open_family(cx);
+    click_on(cx, "win-max-frame-1");
+    draw(cx);
+    hold_time(&wb, cx);
+    let of_epoch_1 = |mut n: clerse_protocol::Node, status| {
+        n.content.session_epoch = 1;
+        n.status = status;
+        n
+    };
+    let ask = of_epoch_1(said(7, Some(2), Role::User), NodeStatus::Done);
+    let mut reply = of_epoch_1(node(8, Some(7), Role::Assistant), NodeStatus::Streaming);
+    let begins = [
+        Event::NodeCreated { node: ask },
+        Event::NodeCreated {
+            node: reply.clone(),
+        },
+        Event::AssistantDelta {
+            node_id: 8,
+            text: "an answer".into(),
+        },
+    ];
+    reply.status = NodeStatus::Done;
+    reply.content.text = "an answer".into();
+    let clear = [cut(3, false, 1), cleared(1)];
+    let turn = (begins.into_iter()).chain([Event::NodeUpdated { node: reply }]);
+    let one_by_one = |cx: &mut VisualTestContext, events: Vec<Event>| {
+        for e in events {
+            incoming(&wb, cx, Incoming::msg(ServerMsg::event(e)));
+            cx.next_frame();
+        }
+    };
+    match how {
+        Arrives::AtOnce => wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                for e in clear.into_iter().chain(turn) {
+                    l.on_incoming(Incoming::msg(ServerMsg::event(e)));
+                }
+            });
+            cx.notify();
+        }),
+        Arrives::InTheHold | Arrives::OnTheWay => {
+            one_by_one(cx, clear.into());
+            let ms = if how == Arrives::InTheHold { 100 } else { 900 };
+            pass(&wb, cx, ms);
+            one_by_one(cx, turn.collect());
+        }
+        Arrives::NotDrawn => {
+            one_by_one(cx, clear.into());
+            show_view(&wb, cx, View::Menu);
+            one_by_one(cx, turn.collect());
+            pass(&wb, cx, 2000);
+            show_view(&wb, cx, View::Canvas);
+        }
+    }
+    cx.next_frame();
+    // The old thread is held at most as long as its branch's line takes.
+    for _ in 0..8 {
+        pass(&wb, cx, 100);
+    }
+    let shown = |cx: &mut VisualTestContext| {
+        (0..2)
+            .map(|i| {
+                let row: &'static str = Box::leak(format!("msg-1-{i}").into_boxed_str());
+                cx.debug_bounds(row).is_some()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(cx), [true, false], "one message of yours");
+    wb.read_with(cx, |t, cx| {
+        let w = t.windows[&1].read(cx);
+        assert!(!w.in_hold());
+        let Body::Thread { items, .. } = &w.win.body else {
+            panic!("a chat is a thread")
+        };
+        assert!(items.len() >= 2, "and its answer: {items:?}");
+    });
+}
+
+/// `ms` later on all three clocks, and the frames the app itself asked for.
+fn pass(wb: &Entity<Workbench>, cx: &mut VisualTestContext, ms: u64) {
+    wb.update(cx, |t, cx| {
+        t.frozen_ms = t.frozen_ms.map(|now| now + ms as f64);
+        for w in t.windows.values() {
+            w.update(cx, |w, _| w.clock_skew += ms as f64 / 1e3);
+        }
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(ms));
+    cx.run_until_parked();
+    cx.next_frame();
+}
+
+fn show_view(wb: &Entity<Workbench>, cx: &mut VisualTestContext, view: View) {
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| l.model.view = view);
+        cx.notify();
+    });
+    cx.next_frame();
 }
