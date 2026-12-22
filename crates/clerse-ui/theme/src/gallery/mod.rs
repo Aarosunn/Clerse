@@ -331,6 +331,10 @@ fn canvas_page() -> impl IntoElement {
 
     let w1 = window_frame(false, "Survive a daemon restart")
         .id("win-restart")
+        .cut_from(
+            "forked from a cleared chat",
+            "The message this branch forked from was cleared",
+        )
         .meta("failed")
         .pill(Pill::Failed)
         .child(branch_body(

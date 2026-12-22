@@ -19,19 +19,25 @@ impl Workbench {
         crate::btw::root_of(&l.model.nodes, win as NodeId) as WinId
     }
 
-    /// The x of chat window `id` (its root node). A branch has none: it is minimised.
+    /// The x of chat window `id` (its root node), one `/clear` cut loose too. A branch has none: it
+    /// is minimised.
     pub(crate) fn close_window(&mut self, id: WinId, window: &mut Window, cx: &mut Context<Self>) {
         self.with_live(window, cx, |l| {
-            let m = &mut l.model;
             let node = id as NodeId;
+            let section = l.section_of(node);
+            let m = &mut l.model;
             if !m.nodes.iter().any(|n| n.id == node && n.is_chat()) {
                 return;
             }
-            // The selection moves to the chat before it, so something stays selected.
+            // The selection moves to the chat whose section it stands in, else to the chat before
+            // it, so something stays selected.
             if m.selected.map(|n| crate::btw::root_of(&m.nodes, n)) == Some(node)
                 && m.chat_roots().len() > 1
             {
-                m.cycle_chat(-1);
+                match section {
+                    s if s != node => m.select(m.chat_newest(s)),
+                    _ => m.cycle_chat(-1),
+                }
             }
             let calls = m.close_chat(node);
             l.send_all(calls);
@@ -82,16 +88,12 @@ impl Workbench {
     /// name stands there.
     fn rename_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.switcher = None;
-        let section = (self.scene.windows.iter())
-            .find(|w| Some(w.id) == self.scene.selected)
-            .and_then(|w| w.section);
-        let tiled = (self.scene.sections.iter())
-            .find(|s| Some(s.id) == section)
-            .and_then(|s| Some(s.tiled.as_ref()?.chat));
-        // A folded section hides its windows.
-        let root = tiled.or_else(|| {
-            let l = self.live_ref()?;
-            Some(crate::btw::root_of(&l.model.nodes, l.model.selected?))
+        let root = self.live_ref().and_then(|l| {
+            let win = (self.scene.selected).map(|w| w as NodeId);
+            Some(crate::btw::root_of(
+                &l.model.nodes,
+                win.or(l.model.selected)?,
+            ))
         });
         if let Some(root) = root {
             self.start_chat_rename(root, FieldAt::Crumb, window, cx);
