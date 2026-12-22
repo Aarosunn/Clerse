@@ -608,6 +608,12 @@ impl Undo {
             .extend(entry.filter(|(_, e)| e.redo.iter().any(is_listed)));
     }
 
+    /// A step of `s` waits for the daemon's lists. Until then no other is taken: it would be an
+    /// older one, not the one the user means.
+    pub fn unsettled(&self, s: Surface) -> bool {
+        self.lost.iter().any(|(of, _)| *of == s)
+    }
+
     /// The daemon listed what there is: entries of steps no answer came for go back to the side
     /// they belong to. `happened`: whether such a call is done as far as the lists tell (`None`:
     /// not listed yet). One that is done in part counts as done, so `u` brings back all of it.

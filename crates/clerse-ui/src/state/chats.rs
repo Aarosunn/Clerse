@@ -87,6 +87,10 @@ impl Model {
     }
 
     fn undo_step(&mut self, back: bool) -> Vec<Call> {
+        if self.connected && self.surface().is_some_and(|s| self.undo.unsettled(s)) {
+            self.status = "still loading".into();
+            return vec![];
+        }
         let next = (self.surface()).and_then(|s| self.undo.next(s, back));
         let calls = next.map(|e| if back { &e.undo } else { &e.redo }.clone());
         if self.connected && self.asks_about_shells(&calls.unwrap_or_default(), back) {

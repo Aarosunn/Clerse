@@ -970,6 +970,13 @@ fn an_undo_without_an_answer_is_settled_by_the_lists_after_the_reconnect() {
         left.retain(|n| n.id != 2);
         let delete = Call::NodeDelete { node_id: 2 };
         let restore = Call::NodeRestore { node_id: 2 };
+        let older = Call::ViewDelete { view_id: 9 };
+        m.act(
+            "older",
+            vec![Call::ViewRestore { view_id: 9 }],
+            vec![older.clone()],
+        );
+        m.on_response(&older, Ok(Value::Null));
         m.act("delete branch", vec![restore.clone()], vec![delete.clone()]);
         m.on_response(&delete, Ok(Value::Null));
         assert_eq!(m.undo(), std::slice::from_ref(&restore));
@@ -978,7 +985,8 @@ fn an_undo_without_an_answer_is_settled_by_the_lists_after_the_reconnect() {
         m.on_connected();
         let s = Surface::Canvas(1);
         m.on_response(&view_list, Ok(json!([])));
-        assert!(m.undo.next(s, true).is_none() && m.undo.next(s, false).is_none());
+        assert!(m.undo.next(s, true).is_some(), "the older one");
+        assert!(m.undo().is_empty() && m.redo().is_empty(), "not that one");
         let listed = if came_back { &nodes } else { &left };
         m.on_response(&node_list, Ok(json!(listed)));
         if came_back {
