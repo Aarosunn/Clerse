@@ -7,6 +7,8 @@ impl Model {
     /// list's answer also loads the other projects (see `on_response`).
     pub fn on_connected(&mut self) -> Vec<Call> {
         self.connected = true;
+        self.unreachable = None;
+        self.restart_daemon = false;
         self.status = "connected".into();
         let mut calls = vec![
             Call::ProjectList {},
@@ -36,6 +38,23 @@ impl Model {
         calls
     }
 
+    /// Why there is no daemon to work with; None before the first try has ended.
+    pub fn unreachable(&self) -> Option<&NoDaemon> {
+        self.unreachable.as_ref()
+    }
+
+    /// There is no daemon to work with, told again at each try.
+    pub fn on_unreachable(&mut self, mut no: NoDaemon) {
+        if let NoDaemon::Old { restarting, .. } = &mut no {
+            *restarting = self.restart_daemon; // pressed while this try was under way
+        }
+        let why = no.why();
+        if self.status != why {
+            self.set_error(why);
+        }
+        self.unreachable = Some(no);
+    }
+
     pub fn on_disconnected(&mut self, why: &str) {
         self.connected = false;
         self.status = format!("daemon disconnected ({why}); reconnecting…");
@@ -54,6 +73,7 @@ impl Model {
         self.commands_asked.clear();
         // And their agents.
         self.agents.forget_asked();
+        self.agent_chats.forget_asked();
         // The Hub's adds in flight died with the socket too, and so did any undo or redo step
         // no connection drained (`on_lost` gives up the drained ones first).
         self.menu.adding.clear();
@@ -210,6 +230,7 @@ impl Model {
             self.followed = None;
             // Its chats' subagents are read again on return (events stopped meanwhile).
             self.agents.clear();
+            self.agent_chats = Default::default();
             // So are their modes: `chat_mode_updated` only comes for the subscribed project.
             self.modes_asked.clear();
         }
@@ -702,6 +723,12 @@ impl Model {
                 }
                 vec![]
             }
+            Call::AgentNodes { agent_id } => {
+                if let Some(nodes) = parse(value) {
+                    self.agent_chats.read(*agent_id, nodes);
+                }
+                vec![]
+            }
             Call::ContextUsage { .. } => {
                 if let Some(u) = parse::<clerse_protocol::ContextUsage>(value) {
                     self.context.insert(u.node_id, u);
@@ -774,6 +801,12 @@ impl Model {
 
     pub fn apply(&mut self, event: Event) {
         match event {
+            // An agent's own chat is no chat of the canvas.
+            Event::NodeCreated { node } | Event::NodeUpdated { node }
+                if node.content.agent_id.is_some() =>
+            {
+                self.agent_chats.upsert(node);
+            }
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {
                 if Some(node.project_id) == self.project {
                     let id = node.id;
@@ -890,6 +923,7 @@ impl Model {
                     && let Some(t) = self
                         .nodes
                         .iter_mut()
+                        .chain(self.agent_chats.nodes_mut())
                         .flat_map(|n| n.content.tools.iter_mut())
                         .find(|t| &t.id == tid)
                 {

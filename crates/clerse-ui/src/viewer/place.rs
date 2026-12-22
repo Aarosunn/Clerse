@@ -1,6 +1,7 @@
 //! Where a card sits (UX page `cardOut`, `cardIn`, `looseDrag`): in its chat's Views
 //! window, or loose on the canvas at the rect its View stores (`View::place`, one source of
-//! truth). A loose card is unlinked; a card that tiles again is linked to its chat. Each move is
+//! truth). A loose card is unlinked; a card that tiles again, or goes into another chat's section
+//! ([`cross`]), is linked to the chat of that section. Each move is
 //! one `view.update` and one undo step. Pure: no gpui.
 
 use clerse_protocol::{Call, NodeId, ViewId, ViewPlace};
@@ -67,6 +68,16 @@ pub fn step(
             vec![update(id, to, new_link)],
         )
     })
+}
+
+/// [`step`] of a card that goes into the section of chat `chat` from another one: it is linked to
+/// that chat from then on, also when it was unlinked (`setLoose(v, false)` on every crossing).
+pub fn cross(model: &Model, id: ViewId, chat: NodeId) -> Option<(Vec<Call>, Vec<Call>)> {
+    let v = model.views.iter().find(|v| v.id == id)?;
+    Some((
+        vec![update(id, v.place, v.linked_id)],
+        vec![update(id, None, Some(chat))],
+    ))
 }
 
 /// [`step`] as undo step `label`.

@@ -87,7 +87,9 @@ impl Workbench {
             camera::cam_fit(around, c)
         };
         let from = self.camera.zoom;
+        let was = crate::popups::cam_of(self.target_camera());
         self.glide_eased(pan, zoom, clerse_theme::motion::CAM_FIT.ms, Ease::Glide);
+        self.hold_side_view(was);
         if self.glide.is_none() {
             self.rescale_scrolls(from, zoom, cx);
         }

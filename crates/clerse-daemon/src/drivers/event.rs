@@ -190,7 +190,28 @@ pub(crate) enum AgentLine {
     Notification(TaskNotificationLine),
     ToolUse(Box<SubagentToolUseLine>),
     ToolResult(SubagentToolResultLine),
+    /// What the agent of the tool call `call` was told, or says itself.
+    Said {
+        call: String,
+        said: Said,
+    },
     Result(SubagentResultLine),
+}
+
+/// An agent's own words. As for a reply, a whole message is a start, its text and an end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Said {
+    /// The task it was given, word for word.
+    Prompt(String),
+    TextStart,
+    Text(String),
+    Thinking(String),
+    BlockEnd,
+    /// A piece of a running call's output.
+    ToolOutput {
+        id: String,
+        text: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -198,6 +219,7 @@ pub(crate) struct SubagentToolUseLine {
     pub parent_tool_use_id: String,
     pub tool_use_id: String,
     pub name: String,
+    pub kind: ToolKind,
     pub input: Value,
     pub model: Option<String>,
     pub agent_id: Option<String>,
@@ -211,6 +233,8 @@ pub(crate) struct SubagentToolResultLine {
     pub tool_use_id: String,
     pub content: String,
     pub is_error: bool,
+    /// As [`ToolEnd::files`].
+    pub files: Vec<FilePatch>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,6 +244,8 @@ pub(crate) struct TaskStartedLine {
     pub description: Option<String>,
     pub subagent_type: Option<String>,
     pub task_type: Option<String>,
+    /// It works on beside the reply, and after it.
+    pub background: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

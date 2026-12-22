@@ -2,20 +2,20 @@
 //! and parks or ends the process.
 
 use crate::control::permissions::{self, Decided, PermUpdate};
-use crate::data::store::{cancel_pending, end_thinking, now_ms};
+use crate::data::store::{cancel_pending, now_ms};
 use crate::drivers::event::{
     AgentLine, Ask, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd,
 };
 use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup, Stop};
-use crate::execution::pool::{self, Parked};
+use crate::execution::pool::{self, Live, Parked};
+use crate::execution::reply;
 use crate::features::agents::TurnAgents;
 use crate::features::plan::{self, PlanNote};
 use crate::features::{commands, context, usage};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
-    PermissionOutcome, ProjectId, RpcError, Thinking, ToolCall, ToolKind, ToolPermission,
-    TurnUsage,
+    PermissionOutcome, ProjectId, RpcError, ToolKind, ToolPermission, TurnUsage,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -93,8 +93,9 @@ pub(super) struct Turn {
     /// Requests whose `tool_use` has not arrived yet, by `tool_use_id`: (requested_at, answer).
     /// Attached to the tool when it does (the CLI may ask first; parallel calls are unrecorded).
     pub(super) early: HashMap<String, (i64, Option<PermUpdate>)>,
-    /// The agents this turn started. A `can_use_tool` for one of their tools never attaches to a
-    /// tool of `self.node`, so it must not stay parked in `early`.
+    /// The agents this turn started or that still work in its session, and their own chats. A
+    /// `can_use_tool` for one of their tools goes on that tool there, so it must not stay parked in
+    /// `early`.
     pub(super) agents: TurnAgents,
 }
 
@@ -166,10 +167,18 @@ impl Turn {
         }
     }
 
-    async fn run_once(&mut self, idle: Option<AnySession>, origin: &Origin, prompt: &Prompt) {
+    async fn run_once(&mut self, idle: Option<Live>, origin: &Origin, prompt: &Prompt) {
         let cancel = self.cancel.clone();
         // An idle one may have ended, or have begun to work by itself, a moment ago.
-        let idle = idle.and_then(|mut s| s.send(prompt, &self.setup).ok().map(|()| s));
+        let idle = idle.and_then(|mut live| {
+            if live.session.send(prompt, &self.setup).is_err() {
+                live.agents.settle(&self.app, AgentStatus::Stopped);
+                return None;
+            }
+            live.agents.go_on(self.node.id);
+            self.agents = live.agents;
+            Some(live.session)
+        });
         let reused = idle.is_some();
         let opened = match idle {
             Some(s) => Ok(s),
@@ -297,13 +306,17 @@ impl Turn {
                     chat_root: self.chat_root,
                     setup: self.setup.clone(),
                 };
-                pool::park(&self.app, whose, session);
+                let none = TurnAgents::new(self.project_id, self.node.id);
+                let agents = std::mem::replace(&mut self.agents, none);
+                pool::park(&self.app, whose, Live { session, agents });
             } else {
                 drop(session);
             }
         } else {
             drop(session); // an error result, a resume miss, a late Stop: its process dies
         }
+        // Not parked: those in the background are over with the process too.
+        self.agents.settle(&self.app, AgentStatus::Stopped);
         self.settling = None; // after the park, so a waiting turn finds the session
     }
 
@@ -311,19 +324,10 @@ impl Turn {
         match ev {
             DriverEvent::Opened { session_id } => self.node.claude_session_id = Some(session_id),
             DriverEvent::Model(m) => self.node.content.model = Some(m),
-            DriverEvent::TextStart => {
-                self.end_thinking();
-                // Separate text blocks (e.g. before and after a tool call), in the stream too.
-                if !self.node.content.text.is_empty() {
-                    self.push_text("\n\n".into());
-                }
-            }
-            DriverEvent::Text(t) => self.push_text(t),
-            DriverEvent::Thinking(t) => self.push_thinking(t),
-            DriverEvent::BlockEnd => {
-                self.end_thinking();
-                self.save();
-            }
+            DriverEvent::TextStart => reply::start_text(&self.app, &mut self.node),
+            DriverEvent::Text(t) => reply::push_text(&self.app, &mut self.node, t),
+            DriverEvent::Thinking(t) => reply::push_thinking(&self.app, &mut self.node, t),
+            DriverEvent::BlockEnd => reply::end_block(&self.app, &mut self.node),
             DriverEvent::ToolStart(tool) => self.tool_start(tool),
             // Not saved: the call's result has what is kept of it.
             DriverEvent::ToolOutput { id, text } => self.emit(Event::ToolOutput {
@@ -335,11 +339,12 @@ impl Turn {
             DriverEvent::Ask(ask) => self.ask(ask),
             DriverEvent::AskGone(ask) => permissions::withdraw(&self.app, self.node.id, ask),
             DriverEvent::Agent(line) => {
-                if let AgentLine::ToolUse(l) = &line {
-                    self.early.remove(&l.tool_use_id);
-                }
-                let changed = self.agents.on_line(&line, &self.setup.cwd, now_ms());
-                self.agents.publish(&self.app, changed);
+                // A request that came before the agent's call belongs to that one.
+                let asked = match &line {
+                    AgentLine::ToolUse(l) => self.early_permission(&l.tool_use_id),
+                    _ => None,
+                };
+                (self.agents).on_event(&self.app, line, &self.setup.cwd, asked);
             }
             DriverEvent::Commands(line) => {
                 commands::record(&self.app, self.project_id, self.chat_root, &line);
@@ -369,96 +374,47 @@ impl Turn {
     }
 
     fn tool_start(&mut self, tool: ToolStart) {
-        self.end_thinking();
-        let started_at = Some(now_ms());
-        // A request that came before this call: record it (and its answer) now.
-        let permission = self
-            .early
-            .remove(&tool.id)
-            .map(|(requested_at, answer)| ToolPermission {
-                outcome: answer
-                    .as_ref()
-                    .map_or(PermissionOutcome::Pending, |u| u.outcome),
-                requested_at,
-                resolved_at: answer.as_ref().map(|u| u.resolved_at.max(requested_at)),
-                message: answer.and_then(|u| u.message),
-            });
-        let text_offset = u32::try_from(self.node.content.text.len()).ok();
-        self.node.content.tools.push(ToolCall {
-            id: tool.id.clone(),
-            name: tool.name.clone(),
-            kind: tool.kind,
-            input: tool.input.clone(),
-            started_at,
-            permission,
-            text_offset,
-            ..Default::default()
-        });
-        self.save();
-        self.emit(Event::ToolUse {
-            node_id: self.node.id,
-            id: tool.id.clone(),
-            name: tool.name,
-            kind: tool.kind,
-            input: tool.input.clone(),
-            started_at,
-            text_offset,
-        });
-        if tool.kind == ToolKind::Agent {
-            let agent = self.agents.on_spawn(&tool.id, &tool.input, now_ms());
+        let permission = self.early_permission(&tool.id);
+        let agent = (tool.kind == ToolKind::Agent).then(|| (tool.id.clone(), tool.input.clone()));
+        reply::start_tool(&self.app, &mut self.node, tool, permission);
+        if let Some((call, input)) = agent {
+            let agent = self.agents.on_spawn(&call, &input, now_ms());
             self.agents.publish(&self.app, agent);
         }
     }
 
+    /// The request (and its answer) that came before the call `tool_id`.
+    fn early_permission(&mut self, tool_id: &str) -> Option<ToolPermission> {
+        let (requested_at, answer) = self.early.remove(tool_id)?;
+        Some(ToolPermission {
+            outcome: answer
+                .as_ref()
+                .map_or(PermissionOutcome::Pending, |u| u.outcome),
+            requested_at,
+            resolved_at: answer.as_ref().map(|u| u.resolved_at.max(requested_at)),
+            message: answer.and_then(|u| u.message),
+        })
+    }
+
     fn tool_end(&mut self, tool: ToolEnd) {
-        let id = self.node.id;
-        let now = now_ms();
-        let mut finished_at = Some(now);
-        let mut task_tool = None;
-        if let Some(t) = (self.node.content.tools.iter_mut()).find(|t| t.id == tool.id) {
-            // now_ms is wall-clock and can step back; never show a negative duration.
-            let done = now.max(t.started_at.unwrap_or(now));
-            finished_at = Some(done);
-            t.result = Some(tool.output.clone());
-            t.is_error = tool.is_error;
-            t.files = tool.files.clone();
-            t.finished_at = finished_at;
-            task_tool = t.name.starts_with("Task").then(|| t.clone());
-        }
-        self.save();
-        self.emit(Event::ToolResult {
-            node_id: id,
-            tool_use_id: tool.id.clone(),
-            content: tool.output,
-            is_error: tool.is_error,
-            finished_at,
-            files: tool.files,
-        });
-        let agent = (self.agents).on_spawn_tool_result(&tool.id, tool.is_error, now_ms());
-        self.agents.publish(&self.app, agent);
+        let (call, why) = (tool.id.clone(), tool.is_error.then(|| tool.output.clone()));
+        reply::end_tool(&self.app, &mut self.node, tool);
+        self.agents.on_result(&self.app, &call, why);
+        let task_tool = (self.node.content.tools.iter())
+            .find(|t| t.id == call && t.name.starts_with("Task"))
+            .cloned();
         if let Some(t) = task_tool {
-            plan::on_result(&self.app, self.project_id, id, &t);
+            plan::on_result(&self.app, self.project_id, self.node.id, &t);
         }
     }
 
     fn ask(&mut self, a: Ask) {
         // Mark the tool pending before the bridge can answer, so updates arrive in order.
-        if let Some(t) = a
-            .tool_id
-            .as_deref()
-            .and_then(|tid| self.node.content.tools.iter_mut().find(|t| t.id == tid))
+        if let Some(tid) = &a.tool_id
+            && !reply::ask_tool(&self.app, &mut self.node, tid)
+            && !self.agents.ask_tool(&self.app, tid)
         {
-            t.permission = Some(ToolPermission {
-                outcome: PermissionOutcome::Pending,
-                requested_at: now_ms(),
-                resolved_at: None,
-                message: None,
-            });
-            self.save();
-        } else if let Some(tid) = a.tool_id.clone()
-            && !self.agents.made(&tid)
-        {
-            self.early.insert(tid, (now_ms(), None));
+            self.early.insert(tid.clone(), (now_ms(), None));
         }
         let ask = permissions::Ask {
             id: a.id,
@@ -525,12 +481,11 @@ impl Turn {
         };
         self.stamp_finished();
         self.save();
-        let agents = match reason {
-            EndReason::Completed => AgentStatus::Done,
-            EndReason::Cancelled => AgentStatus::Stopped,
-            _ => AgentStatus::Failed,
-        };
-        self.agents.settle(&self.app, agents);
+        match reason {
+            EndReason::Completed => self.agents.turn_done(&self.app),
+            EndReason::Cancelled => self.agents.settle(&self.app, AgentStatus::Stopped),
+            _ => self.agents.settle(&self.app, AgentStatus::Failed),
+        }
         if !is_error {
             // Before the slot is free: the next turn from this node reads it.
             if let Some(at) = &self.resume_at
@@ -590,19 +545,6 @@ impl Turn {
         });
     }
 
-    fn push_text(&mut self, t: String) {
-        self.node.content.text.push_str(&t);
-        // Not saved per delta (backend item 11): the store keeps the text in memory for reads and
-        // the row is written at block end, on tools and when the turn ends.
-        self.app
-            .store
-            .append_live_text(self.node.id, &t, &self.node.content.text);
-        self.emit(Event::AssistantDelta {
-            node_id: self.node.id,
-            text: t,
-        });
-    }
-
     /// A turn that ends before the CLI reported a session never told Claude anything: the plan
     /// note goes back to the plan for the next turn, and off the message, so a retry (which
     /// sends the message's own attachments again) carries it once.
@@ -624,37 +566,6 @@ impl Turn {
             Ok(_) => {}
             Err(e) => eprintln!("clerse-daemon: could not save node {user}: {e}"),
         }
-    }
-
-    /// More thinking: onto the open stretch, else a new one where the reply stands now.
-    fn push_thinking(&mut self, t: String) {
-        let id = self.node.id;
-        let c = &mut self.node.content;
-        let new = c.thinking.last().is_none_or(|s| s.finished_at.is_some());
-        if new {
-            c.thinking.push(Thinking {
-                text_offset: u32::try_from(c.text.len()).unwrap_or(u32::MAX),
-                tools_before: u32::try_from(c.tools.len()).unwrap_or(u32::MAX),
-                started_at: now_ms(),
-                ..Default::default()
-            });
-        }
-        let index = c.thinking.len() - 1;
-        let open = &mut c.thinking[index];
-        open.text.push_str(&t);
-        let started_at = new.then_some(open.started_at);
-        self.app.store.append_live_thinking(id, index, &t, open);
-        self.emit(Event::ThinkingDelta {
-            node_id: id,
-            index: u32::try_from(index).unwrap_or(u32::MAX),
-            text: t,
-            started_at,
-        });
-    }
-
-    /// The reply went on, or ended: the open stretch of thinking is over.
-    fn end_thinking(&mut self) {
-        end_thinking(&mut self.node.content, now_ms());
     }
 
     fn fail(&mut self, reason: EndReason, msg: String) {
@@ -694,22 +605,12 @@ impl Turn {
         });
     }
 
-    /// The bridge answered a request for one of this turn's tools. A tool the node does not have
-    /// (a subagent's) is ignored: the request itself still worked as before.
+    /// The bridge answered a request for one of this turn's tools, or for one of its agents'.
     fn apply_permission(&mut self, u: PermUpdate) {
-        if let Some(t) = self
-            .node
-            .content
-            .tools
-            .iter_mut()
-            .find(|t| t.id == u.tool_use_id)
-            && let Some(p) = &mut t.permission
+        if !reply::answer_tool(&self.app, &mut self.node, &u)
+            && !self.agents.answer_tool(&self.app, &u)
+            && let Some(e) = self.early.get_mut(&u.tool_use_id)
         {
-            p.outcome = u.outcome;
-            p.resolved_at = Some(u.resolved_at.max(p.requested_at));
-            p.message = u.message;
-            self.save();
-        } else if let Some(e) = self.early.get_mut(&u.tool_use_id) {
             e.1 = Some(u);
         }
     }
@@ -728,15 +629,13 @@ impl Turn {
 
     /// Daemon clock, clamped so `finished_at >= created_at` even if the wall clock stepped back.
     fn stamp_finished(&mut self) {
-        self.end_thinking();
+        reply::thought_over(&mut self.node);
         self.settle_permissions();
         self.node.content.finished_at = Some(now_ms().max(self.node.created_at));
     }
 
     fn save(&self) {
-        if let Err(e) = self.app.store.save_node(&self.node) {
-            eprintln!("clerse-daemon: could not save node {}: {e}", self.node.id);
-        }
+        reply::save(&self.app, &self.node);
     }
 
     fn emit(&self, ev: Event) {
@@ -857,6 +756,7 @@ mod tests {
                 parent_tool_use_id: "toolu_agent_1".into(),
                 tool_use_id: "toolu_sub_1".into(),
                 name: "Bash".into(),
+                kind: ToolKind::Command,
                 input: serde_json::json!({"command": "ls"}),
                 model: None,
                 agent_id: None,
@@ -908,6 +808,7 @@ mod tests {
                 parent_tool_use_id: "toolu_agent_1".into(),
                 tool_use_id: "toolu_sub_2".into(),
                 name: "Bash".into(),
+                kind: ToolKind::Command,
                 input: serde_json::json!({"command": "pwd"}),
                 model: None,
                 agent_id: None,
@@ -927,6 +828,27 @@ mod tests {
                 .any(|r| r.tool_use_id.as_deref() == Some("toolu_sub_2")),
             "permission bridge must still hold the subagent request after eviction from early"
         );
+
+        // Both calls are in the agent's own chat, with their requests and the answers.
+        let agent = (app.perms.pending().iter())
+            .find_map(|r| r.agent_id)
+            .unwrap();
+        let asked = |app: &App| -> Vec<_> {
+            let run = crate::features::agents::nodes(app, agent)
+                .unwrap()
+                .remove(1);
+            (run.content.tools.iter())
+                .map(|t| t.permission.as_ref().map(|p| p.outcome))
+                .collect()
+        };
+        assert_eq!(asked(&app), [Some(PermissionOutcome::Pending); 2]);
+        turn.apply_permission(PermUpdate {
+            tool_use_id: "toolu_sub_1".into(),
+            outcome: PermissionOutcome::Allowed,
+            resolved_at: now_ms(),
+            message: None,
+        });
+        assert_eq!(asked(&app)[0], Some(PermissionOutcome::Allowed));
 
         // Case 3: Any unmatched early entry is dropped at turn end by `settle_permissions`.
         turn.early.insert("toolu_orphan".into(), (100, None));
@@ -970,8 +892,16 @@ mod tests {
         })
     }
 
+    /// As the pool gives it back.
+    fn parked(session: script::ScriptSession) -> Option<Live> {
+        Some(Live {
+            session: AnySession::Script(session),
+            agents: TurnAgents::new(1, 1),
+        })
+    }
+
     /// A session that calls a tool, asks for it, and then says `last` when told to.
-    fn asking() -> (AnySession, script::Script) {
+    fn asking() -> (Option<Live>, script::Script) {
         let (session, script) = script::session(1);
         let call = ToolStart {
             id: "t1".into(),
@@ -981,7 +911,7 @@ mod tests {
         };
         script.says.send(DriverEvent::ToolStart(call)).unwrap();
         script.says.send(bash_ask()).unwrap();
-        (AnySession::Script(session), script)
+        (parked(session), script)
     }
 
     #[tokio::test]
@@ -1021,7 +951,7 @@ mod tests {
                 script.says.send(completed(false)).unwrap();
             };
             let prompt = prompt();
-            tokio::join!(turn.run_once(Some(session), &Origin::New, &prompt), user);
+            tokio::join!(turn.run_once(session, &Origin::New, &prompt), user);
             assert_eq!(turn.node.status, NodeStatus::Done);
         }
     }
@@ -1032,7 +962,7 @@ mod tests {
         let (session, script) = script::session(1);
         script.says.send(DriverEvent::Text("half".into())).unwrap();
         drop(script.says);
-        let idle = Some(AnySession::Script(session));
+        let idle = parked(session);
         turn.run_once(idle, &Origin::New, &prompt()).await;
         let node = app.store.get_node(turn.node.id).unwrap().unwrap();
         assert_eq!(node.status, NodeStatus::Error);
@@ -1058,7 +988,7 @@ mod tests {
             assert_eq!(script.stdin.recv().await.as_deref(), Some("interrupt"));
             cli(&mut script).await;
         };
-        let (idle, prompt) = (Some(AnySession::Script(session)), prompt());
+        let (idle, prompt) = (parked(session), prompt());
         tokio::join!(turn.run_once(idle, &Origin::New, &prompt), user);
         script
     }
@@ -1162,7 +1092,7 @@ mod tests {
             }
             cancel.notify_one();
         };
-        let idle = Some(AnySession::Script(session));
+        let idle = parked(session);
         let prompt = prompt();
         tokio::join!(turn.run_once(idle, &Origin::New, &prompt), stop);
         assert_eq!(turn.node.content.end, Some(EndReason::Cancelled));
@@ -1183,7 +1113,7 @@ mod tests {
                 DriverEvent::Context(None)
             };
             script.says.send(last).unwrap();
-            let idle = Some(AnySession::Script(session));
+            let idle = parked(session);
             turn.run_once(idle, &Origin::New, &prompt()).await;
             assert_eq!(turn.node.status, NodeStatus::Done, "{woken}");
             assert_eq!(app.live.list().is_empty(), woken);

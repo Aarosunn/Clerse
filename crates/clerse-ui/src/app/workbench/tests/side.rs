@@ -4,7 +4,8 @@ use super::*;
 use crate::chat::side::side_win;
 use crate::chat::window::SideHit;
 use crate::state::side_windows::{SideKey, SideKind};
-use clerse_protocol::{Agent, AgentStatus, SectionTile};
+use clerse_protocol::{Agent, AgentStatus, NodeStatus, SectionTile};
+use clerse_theme::components::SideMark;
 
 const CHAT: SideKey = SideKey {
     kind: SideKind::Agents,
@@ -239,6 +240,17 @@ fn open_leaves_full_screen(cx: &mut TestAppContext) {
     assert_eq!(wb.read_with(cx, |t, _| t.side_list_owner()), None);
 }
 
+/// Agent 10 asks to run a command.
+fn asks() -> Incoming {
+    let ask = json!({
+        "request_id": "r1", "project_id": 1, "node_id": 2, "agent_id": 10, "allow": "always",
+        "tool_name": "Bash", "deadline_ms": 0, "input": {"command": "ls"},
+    });
+    let mut ask: PermissionRequest = serde_json::from_value(ask).unwrap();
+    ask.kind = crate::fixtures::kind_of("Bash");
+    Incoming::msg(ServerMsg::event(Event::ControlRequest(ask)))
+}
+
 /// An agent's question stands in its window and in the chat that started it; the first answer is
 /// for both.
 #[gpui::test]
@@ -246,14 +258,7 @@ fn one_answer_clears_both_cards(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
     wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
     settle(&wb, cx);
-    let ask = json!({
-        "request_id": "r1", "project_id": 1, "node_id": 2, "agent_id": 10, "allow": "always",
-        "tool_name": "Bash", "deadline_ms": 0, "input": {"command": "ls"},
-    });
-    let mut ask: PermissionRequest = serde_json::from_value(ask).unwrap();
-    ask.kind = crate::fixtures::kind_of("Bash");
-    let ask = Event::ControlRequest(ask);
-    incoming(&wb, cx, Incoming::msg(ServerMsg::event(ask)));
+    incoming(&wb, cx, asks());
     settle(&wb, cx);
     let cards = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
@@ -335,4 +340,308 @@ fn an_agents_window_is_moved_by_its_head(cx: &mut TestAppContext) {
         _ => false,
     });
     assert!(kept, "{stored:?}");
+}
+
+/// The no with a reason opens its box on the card that was clicked.
+#[gpui::test]
+fn a_no_with_a_reason_is_typed_where_it_was_clicked(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
+    wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+    incoming(&wb, cx, asks());
+    settle(&wb, cx);
+    let agents = side_win(SideKind::Agents, 10);
+    for (on, want) in [(Some(1), 1), (Some(agents), agents), (None, agents)] {
+        cx.update(|w, cx| {
+            wb.update(cx, |t, cx| {
+                t.cancel_perm_reply(w, cx);
+                t.start_perm_reply(on, w, cx);
+                assert_eq!(t.perm_reply.as_ref().map(|r| r.win), Some(want), "{on:?}");
+            })
+        });
+    }
+}
+
+/// Undo, redo, undo: a tab opened after the first undo is there after the last.
+#[gpui::test]
+fn undoing_a_redone_step_keeps_a_tab_opened_in_between(cx: &mut TestAppContext) {
+    let agents = vec![agent(10, 2, "Reader"), agent(11, 2, "Writer")];
+    let (wb, cx) = open_with(agents, cx);
+    let step = |back: bool, cx: &mut VisualTestContext| {
+        wb.update(cx, |t, cx| {
+            let l = t.live_mut().unwrap();
+            let calls = if back { l.model.undo() } else { l.model.redo() };
+            l.send_all(calls);
+            l.dirty = true;
+            cx.notify();
+        });
+        settle(&wb, cx);
+    };
+    wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+    settle(&wb, cx);
+    dash(&wb, cx);
+    settle(&wb, cx);
+    step(true, cx);
+    wb.update(cx, |t, cx| t.open_side(CHAT, 11, cx));
+    settle(&wb, cx);
+    step(false, cx);
+    assert_eq!(tabs(&wb, cx, CHAT), None);
+    step(true, cx);
+    assert_eq!(tabs(&wb, cx, CHAT), Some((vec![10, 11], 11)));
+}
+
+/// The tabs of one window share their row: another tab's window draws it from where it was scrolled,
+/// so a tab left of what is seen comes in at the left end, not from the row's start.
+#[gpui::test]
+fn the_row_keeps_its_scroll_when_another_tab_shows(cx: &mut TestAppContext) {
+    let agents = (10..18).map(|id| agent(id, 2, "Reads the docs")).collect();
+    let (wb, cx) = open_with(agents, cx);
+    wb.update(cx, |t, cx| t.open_all_sides(CHAT, cx));
+    settle(&wb, cx);
+    for tab in [17, 14] {
+        wb.update(cx, |t, cx| t.open_side(CHAT, tab, cx));
+        settle(&wb, cx);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        settle(&wb, cx);
+    }
+    let tab = cx.debug_bounds("agent-tab-14").unwrap().left();
+    let row = cx.debug_bounds("agent-tab-row").unwrap().left();
+    assert!((tab - row).abs() < px(1.), "{tab:?} at {row:?}");
+}
+
+type View = ((f32, f32), f32);
+
+fn view(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> View {
+    wb.read_with(cx, |t, _| {
+        let c = t.camera;
+        ((c.pan.x, c.pan.y), c.zoom)
+    })
+}
+
+fn near(a: View, b: View) -> bool {
+    (a.0.0 - b.0.0).abs() < 1. && (a.0.1 - b.0.1).abs() < 1. && (a.1 - b.1).abs() < 0.001
+}
+
+/// The view from before the list and the window is there again when both are gone, not sooner; one
+/// the user moved meanwhile stays.
+#[gpui::test]
+fn the_view_comes_back_when_list_and_window_are_gone(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
+    // The chat stands at the left edge, so the list needs room.
+    wb.update(cx, |t, _| t.camera.pan.x -= 380.);
+    for moved in [false, true] {
+        let before = view(&wb, cx);
+        open_list(&wb, cx, CHAT);
+        wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+        settle(&wb, cx);
+        let open = view(&wb, cx);
+        assert!(!near(open, before), "made room: {open:?}");
+        if moved {
+            wb.update(cx, |t, _| t.camera.pan.x += 40.);
+        }
+        dash(&wb, cx);
+        settle(&wb, cx);
+        assert!(!near(view(&wb, cx), before), "the list stands yet");
+        if moved {
+            wb.update(cx, |t, _| t.camera.pan.x += 40.);
+        }
+        open_list(&wb, cx, CHAT);
+        assert_eq!(near(view(&wb, cx), before), !moved, "moved: {moved}");
+    }
+}
+
+/// `/clear` takes the windows of the cleared chat's agents, not a branch's.
+#[gpui::test]
+fn a_clear_closes_the_agents_window(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader"), agent(11, 4, "Writer")], cx);
+    let branch = SideKey { owner: 3, ..CHAT };
+    wb.update(cx, |t, cx| {
+        t.open_side(branch, 11, cx);
+        t.open_side(CHAT, 10, cx);
+    });
+    settle(&wb, cx);
+    let gone = Event::ChatCleared {
+        node_id: 1,
+        session_epoch: 1,
+    };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(gone)));
+    settle(&wb, cx);
+    wb.read_with(cx, |t, _| {
+        let sides = &t.live_ref().unwrap().ui.sides;
+        assert_eq!(sides.get(CHAT), None);
+        assert!(sides.get(branch).is_some());
+    });
+}
+
+/// An agent's own chat is read when its window shows. Then the window is that conversation: each
+/// message is a stored one, so a reply there can be hidden. No chat of the project has them.
+#[gpui::test]
+fn an_agents_window_shows_its_own_messages(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
+    let ask = Call::AgentNodes { agent_id: 10 };
+    assert!(!sent_all(&wb, cx).contains(&ask), "nobody looks");
+    wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+    settle(&wb, cx);
+    let asked = sent_all(&wb, cx);
+    assert_eq!(asked.iter().filter(|c| **c == ask).count(), 1, "once");
+    let said = |id, parent, role| {
+        let mut n = node(id, parent, role);
+        n.content.text = format!("message {id}");
+        n.content.agent_id = Some(10);
+        n
+    };
+    let nodes = [
+        said(50, None, Role::User),
+        said(51, Some(50), Role::Assistant),
+    ];
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.on_response(&ask, Ok(json!(nodes)));
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    let win = side_win(SideKind::Agents, 10);
+    wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        assert_eq!(l.node_of_item.get(&(win, 0)), Some(&50));
+        assert_eq!(l.node_of_item.get(&(win, 1)), Some(&51));
+        assert!(l.model.index_of(50).is_none() && l.model.selected == Some(2));
+    });
+    sent(&wb, cx);
+    wb.update(cx, |t, cx| t.hide_reply(win, 1, cx));
+    let hides = |c: &Call| {
+        matches!(
+            c,
+            Call::ReplyUpdate {
+                node_id: 51,
+                hidden: Some(true),
+                ..
+            }
+        )
+    };
+    assert!(sent(&wb, cx).iter().any(hides));
+    cx.update(|w, cx| {
+        wb.update(cx, |t, cx| {
+            t.edit_reply(win, 1, w, cx);
+            assert_eq!(t.msg_edit.as_ref().map(|e| e.node()), Some(51));
+        })
+    });
+}
+
+/// Esc shuts the list and the view goes back; one pressed in the text box only leaves that.
+#[gpui::test]
+fn esc_closes_the_list_after_the_text_box(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
+    wb.update(cx, |t, _| t.camera.pan.x -= 380.);
+    let before = view(&wb, cx);
+    let list = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.side_list.stands());
+    open_list(&wb, cx, CHAT);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("escape");
+    settle(&wb, cx);
+    assert!(list(cx), "that Esc was the text box's");
+    cx.simulate_keystrokes("escape");
+    settle(&wb, cx);
+    assert!(!list(cx));
+    assert!(near(view(&wb, cx), before));
+    cx.simulate_keystrokes("escape");
+    settle(&wb, cx);
+    assert!(
+        near(view(&wb, cx), before),
+        "shut already: Esc does nothing"
+    );
+}
+
+/// R-F2e: a new branch of a chat with agents joins its section, and the camera fits that.
+#[gpui::test]
+fn a_new_branch_is_shown_with_its_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let agents = json!([agent(10, 2, "Reader")]);
+        (l.model).on_response(&Call::AgentList { node_id: 1 }, Ok(agents));
+        l.dirty = true;
+    });
+    draw(cx);
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.pan = gpui::point(0., -4000.);
+        let l = t.live_mut().unwrap();
+        let made = Call::BranchCreate {
+            project_id: 1,
+            parent_id: Some(2),
+            message_id: None,
+            options: Default::default(),
+        };
+        let branch = heads_branch(node(3, Some(2), Role::User));
+        l.model.on_response(&made, Ok(json!(branch)));
+        l.dirty = true;
+    });
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        let of = |id| t.scene.windows.iter().find(|w| w.id == id).unwrap().section;
+        assert!(of(3).is_some() && of(3) == of(1), "in the chat's section");
+    });
+    fits_section(&wb, cx, 1);
+}
+
+/// An agent in the background outlives its turn: the chip, the list and the open tab say so until
+/// it ends. What its call returned at once ("launched") is never shown as its answer.
+#[gpui::test]
+fn an_agent_in_the_background_runs_on_after_its_turn(cx: &mut TestAppContext) {
+    let reader = Agent {
+        child_node_id: Some(50),
+        ..agent(10, 2, "Reader")
+    };
+    let (wb, cx) = open_with(vec![reader.clone()], cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let reply = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        reply.content.tools = serde_json::from_value(json!([{
+            "id": "t10", "name": "Agent", "input": {}, "result": "Async agent launched",
+        }]))
+        .unwrap();
+        assert_eq!(reply.status, NodeStatus::Done, "the turn is over");
+        l.dirty = true;
+    });
+    wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+    settle(&wb, cx);
+    let shows = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let of = |id| t.scene.windows.iter().find(|w| w.id == id).unwrap();
+            let chip = of(1).side.chips[0].clone();
+            let tab = of(side_win(SideKind::Agents, 10));
+            let row = &t.live_ref().unwrap().sides[&CHAT][0];
+            let mark = tab.side.head.as_ref().unwrap().tabs[0].mark;
+            (chip.text.to_string(), mark, row.mark, row.now.clone())
+        })
+    };
+    let running = SideMark::Running;
+    let is = ("1 agent".into(), running, running, "Read a.txt".into());
+    assert_eq!(shows(cx), is);
+    let ended = Agent {
+        status: AgentStatus::Done,
+        ended_at: Some(60_000),
+        ..reader
+    };
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.apply(Event::AgentUpdated { agent: ended });
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    let done = SideMark::Done;
+    assert_eq!(shows(cx), ("1 done".into(), done, done, "Done".into()));
+    // Its answer is what it said last in its own chat, once that is read.
+    let mut said = node(51, Some(50), Role::Assistant);
+    said.content.text = "Three call sites".into();
+    said.content.agent_id = Some(10);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let ask = Call::AgentNodes { agent_id: 10 };
+        l.model.on_response(&ask, Ok(json!([said])));
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    assert_eq!(shows(cx).3, "Three call sites");
 }

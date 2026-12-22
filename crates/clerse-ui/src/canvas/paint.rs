@@ -474,6 +474,8 @@ pub struct World<'a> {
     pub renamed_in: Option<WinId>,
     /// [`picture_zoom`] of this frame.
     pub glyphs: f32,
+    /// Sections (by their chat) that keep another title for now: `/clear` plays.
+    pub held_titles: HashMap<clerse_protocol::NodeId, gpui::SharedString>,
 }
 
 /// What a press on a chat section's title, edge or gutter does (`ui::SectionHit`).
@@ -657,6 +659,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         mark,
         renamed_in,
         glyphs,
+        held_titles,
     } = world;
     let visible = camera.visible(screen);
     let lifted = |id: WinId| (hand.iter()).any(|h| h.windows.iter().any(|(w, _)| *w == id));
@@ -696,11 +699,13 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                     .iter()
                     .any(|w| w.section == Some(s.id) && !w.clay);
                 let chat = t.chat;
+                let title =
+                    (held_titles.get(&chat).cloned()).unwrap_or_else(|| s.label.clone().into());
                 at(rect)
                     .debug_selector(move || crate::app::ui_map::section_mark(chat))
                     .opacity(stage)
                     .child(
-                        ui::section_frame(s.label.clone(), t.state, (rect.w, rect.h))
+                        ui::section_frame(title, t.state, (rect.w, rect.h))
                             .gutters(gutters)
                             .dim(!accent)
                             .map(|f| {

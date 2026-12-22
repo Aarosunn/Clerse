@@ -71,10 +71,6 @@ impl Workbench {
             self.close_tools_panel(cx);
             return true;
         }
-        // A subagent directory is open: Esc closes it.
-        if key == "escape" && !menu && self.on_canvas() && self.agents_escape(cx) {
-            return true;
-        }
         self.model_step(key, window, cx);
         // The key only brought the card on screen: the pause starts when it is seen.
         if let Some(l) = self.live_mut()
@@ -404,7 +400,7 @@ impl Workbench {
             })
         {
             cx.stop_propagation();
-            self.start_perm_reply(window, cx);
+            self.start_perm_reply(None, window, cx);
             return;
         }
         // Canvas `e`: rename the selected chat or branch (the same field a double click opens).

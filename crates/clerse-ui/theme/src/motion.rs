@@ -210,14 +210,29 @@ impl ClearSchedule {
         }
     }
 
-    pub fn out_total_ms(&self) -> u64 {
+    /// How long the old thread stays: until its last message has faded and, with an open branch
+    /// cut loose (`branches`), until that branch's line has gone too. Between two tiles of a
+    /// section no line is drawn (as in the artifact), but everything after still waits for it.
+    pub fn out_total_ms(&self, branches: bool) -> u64 {
         let items_end = self
             .item_delays_ms
             .last()
             .copied()
             .unwrap_or(0)
             .saturating_add(self.fade_ms);
-        items_end.max(self.lines_ms)
+        items_end.max(if branches { self.lines_ms } else { 0 })
+    }
+}
+
+/// What a cut-loose branch's head shows `ms` after its message was cleared: the label it had goes
+/// out while the line does, then the one that says what was cleared comes in.
+/// (it is the new label, opacity).
+pub fn clear_label(ms: f32) -> (bool, f32) {
+    let out = CLEAR_LINE.ms as f32;
+    if ms < out {
+        (false, 1. - CLEAR_LABEL_OUT.at(ms))
+    } else {
+        (true, CLEAR_LABEL_IN.at(ms - out))
     }
 }
 

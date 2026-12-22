@@ -1,7 +1,7 @@
 //! Parsing `claude`'s stream-json stdout into `CliEvent`s. Defensive: unknown types are ignored.
 
 use crate::drivers::event::{
-    CommandMeta, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
+    CommandMeta, Said, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
     TaskNotificationLine, TaskProgressLine, TaskStartedLine,
 };
 use clerse_protocol::{EndReason, FileChange, FilePatch, PatchHunk, ToolKind, UsageWindow};
@@ -76,8 +76,13 @@ pub(crate) enum CliEvent {
     /// Never turned into a top-level chat `ToolCall`.
     SubagentToolUse(Box<SubagentToolUseLine>),
     /// A subagent's own tool result (`user` line with a non-null `parent_tool_use_id`).
-    /// Used only to track the subagent's own `TaskCreate` / `TaskUpdate` steps.
     SubagentToolResult(SubagentToolResultLine),
+    /// The task of the subagent of the call `call`, or its own words (`--forward-subagent-text`):
+    /// whole messages, never deltas (recorded 2026-12-22, CLI 2.1.354).
+    SubagentSaid {
+        call: String,
+        said: Said,
+    },
     /// Top-level `system:task_started` line (subagents and background tasks).
     TaskStarted(TaskStartedLine),
     /// Top-level `system:task_progress` line.
@@ -133,6 +138,9 @@ pub(crate) struct AskLine {
 pub(crate) fn is_resume_miss(text: &str) -> bool {
     text.contains("No conversation found") || text.contains("No message found with message.uuid")
 }
+
+/// The tool with which an agent sends its report to whoever started it (CLI 2.1.355).
+const HAND_BACK: &str = "SubagentHandback";
 
 /// Why a `result` line ended the turn. Shape verified for a 404 (`api_error.ndjson`); an overload
 /// that arrives some other way is `CliError` and its text is still shown.
@@ -205,41 +213,75 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
     let mut out = Vec::new();
     let ty = v["type"].as_str().unwrap_or("");
     // Subagent internals carry the parent `Agent` call's tool_use id: never emit them as
-    // top-level turn text, tool calls, or resume UUIDs. Only subagent tool calls/results are
-    // extracted into dedicated `Subagent*` events; subagent text and stream events stay ignored.
+    // top-level turn text, tool calls, or resume UUIDs, only as `Subagent*` events. Nor does
+    // the text of an API error count as its words: the call's result says it.
     if matches!(ty, "assistant" | "user" | "stream_event") && !v["parent_tool_use_id"].is_null() {
         let Some(parent) = s(&v["parent_tool_use_id"]).filter(|p| !p.is_empty()) else {
             return out;
         };
+        let say = |said| CliEvent::SubagentSaid {
+            call: parent.clone(),
+            said,
+        };
         match ty {
             "assistant" => {
+                let words = v["is_api_error_message"] != true;
                 let model = s(&v["message"]["model"]);
                 let agent_id = s(&v["agent_id"]);
                 let subagent_type = s(&v["subagent_type"]);
                 let task_description = s(&v["task_description"]);
                 for block in v["message"]["content"].as_array().into_iter().flatten() {
-                    if block["type"] == "tool_use" {
-                        out.push(CliEvent::SubagentToolUse(Box::new(SubagentToolUseLine {
-                            parent_tool_use_id: parent.clone(),
-                            tool_use_id: s(&block["id"]).unwrap_or_default(),
-                            name: s(&block["name"]).unwrap_or_default(),
-                            input: block["input"].clone(),
-                            model: model.clone(),
-                            agent_id: agent_id.clone(),
-                            subagent_type: subagent_type.clone(),
-                            task_description: task_description.clone(),
-                        })));
+                    match block["type"].as_str() {
+                        Some("text") if words => {
+                            if let Some(t) = said(s(&block["text"])) {
+                                out.extend(
+                                    [Said::TextStart, Said::Text(t), Said::BlockEnd].map(say),
+                                );
+                            }
+                        }
+                        Some("thinking") => {
+                            if let Some(t) = said(s(&block["thinking"])) {
+                                out.extend([Said::Thinking(t), Said::BlockEnd].map(say));
+                            }
+                        }
+                        // Its report, which the CLI has it send with a tool (recorded:
+                        // `agent_nested`): there is no other text.
+                        Some("tool_use") if block["name"] == HAND_BACK => {
+                            if let Some(t) = said(s(&block["input"]["message"])) {
+                                out.extend(
+                                    [Said::TextStart, Said::Text(t), Said::BlockEnd].map(say),
+                                );
+                            }
+                        }
+                        Some("tool_use") => {
+                            let name = s(&block["name"]).unwrap_or_default();
+                            out.push(CliEvent::SubagentToolUse(Box::new(SubagentToolUseLine {
+                                parent_tool_use_id: parent.clone(),
+                                tool_use_id: s(&block["id"]).unwrap_or_default(),
+                                kind: tool_kind(&name),
+                                name,
+                                input: block["input"].clone(),
+                                model: model.clone(),
+                                agent_id: agent_id.clone(),
+                                subagent_type: subagent_type.clone(),
+                                task_description: task_description.clone(),
+                            })));
+                        }
+                        _ => {}
                     }
                 }
             }
             "user" => {
                 for block in v["message"]["content"].as_array().into_iter().flatten() {
-                    if block["type"] == "tool_result" {
+                    if block["type"] == "text" {
+                        out.extend(said(s(&block["text"])).map(|t| say(Said::Prompt(t))));
+                    } else if block["type"] == "tool_result" {
                         out.push(CliEvent::SubagentToolResult(SubagentToolResultLine {
                             parent_tool_use_id: parent.clone(),
                             tool_use_id: s(&block["tool_use_id"]).unwrap_or_default(),
                             content: tool_result_text(&block["content"]),
                             is_error: block["is_error"].as_bool().unwrap_or(false),
+                            files: file_patch(&v["tool_use_result"]).into_iter().collect(),
                         }));
                     }
                 }
@@ -290,6 +332,7 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                     description: s(&v["description"]),
                     subagent_type: s(&v["subagent_type"]),
                     task_type: s(&v["task_type"]),
+                    background: v["is_backgrounded"] == true,
                 }));
             }
         }
@@ -890,7 +933,7 @@ mod tests {
     }
 
     #[test]
-    fn subagent_text_and_stream_events_are_ignored_while_subagent_tool_results_stay_scoped() {
+    fn a_subagents_words_and_results_stay_its_own() {
         let sub = |t: &str, body: &str| {
             format!(r#"{{"type":"{t}","parent_tool_use_id":"toolu_1",{body}}}"#)
         };
@@ -902,8 +945,26 @@ mod tests {
             "stream_event",
             r#""event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"inner"}}"#,
         );
-        assert_eq!(parse_line(&text_line), vec![], "{text_line}");
+        let say = |said| CliEvent::SubagentSaid {
+            call: "toolu_1".into(),
+            said,
+        };
+        let inner = [Said::TextStart, Said::Text("inner".into()), Said::BlockEnd];
+        assert_eq!(parse_line(&text_line), inner.map(say), "{text_line}");
         assert_eq!(parse_line(&delta_line), vec![], "{delta_line}");
+        let api_error =
+            text_line.replace(r#""message""#, r#""is_api_error_message":true,"message""#);
+        assert_eq!(parse_line(&api_error), vec![]);
+        let thought = r#""message":{"content":[{"type":"thinking","thinking":"hm"},{"type":"thinking","thinking":""}]}"#;
+        assert_eq!(
+            parse_line(&sub("assistant", thought)),
+            [Said::Thinking("hm".into()), Said::BlockEnd].map(say)
+        );
+        let task = r#""message":{"content":[{"type":"text","text":"what is 12*13?"}]}"#;
+        assert_eq!(
+            parse_line(&sub("user", task)),
+            [say(Said::Prompt("what is 12*13?".into()))]
+        );
 
         // Subagent tool_result produces a scoped SubagentToolResult, never a top-level ToolResult.
         let res_line = sub(
@@ -917,6 +978,7 @@ mod tests {
                 tool_use_id: "t".into(),
                 content: "x".into(),
                 is_error: false,
+                files: vec![],
             })]
         );
 
@@ -939,6 +1001,7 @@ mod tests {
                 description: Some("Read files".into()),
                 subagent_type: Some("general-purpose".into()),
                 task_type: Some("local_agent".into()),
+                background: false,
             })]
         );
 
@@ -962,6 +1025,7 @@ mod tests {
                 parent_tool_use_id: "toolu_1".into(),
                 tool_use_id: "toolu_sub".into(),
                 name: "Read".into(),
+                kind: ToolKind::Read,
                 input: json!({"file_path": "/p/a.txt"}),
                 model: Some("claude-haiku-5-5".into()),
                 agent_id: Some("a9c".into()),

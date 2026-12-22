@@ -43,7 +43,7 @@ use crate::viewer::panel::{self, CardLayout, CardTree};
 /// Between tiles (`TG`), and between the tiles and the section's edges (`TPAD`).
 pub const GAP: f64 = 14.;
 pub const PAD: f64 = 14.;
-/// Above the tiles, under the section's top edge (`THEAD`); a chat's subagent strip adds to it.
+/// Above the tiles, under the section's top edge (`THEAD`).
 pub const HEAD: f64 = 12.;
 /// The folder tab every tile starts with (`T_CTAB`).
 pub const TAB: f64 = clerse_theme::tokens::TILE_TAB as f64;
@@ -140,16 +140,9 @@ pub struct Open {
     pub views: Vec<ViewId>,
     /// Its cards that are minimised or hidden: their window lives on with them.
     pub resting: Vec<ViewId>,
-    /// The room the chat's subagent strip takes above the tiles.
-    pub strip_h: f64,
 }
 
 impl Open {
-    /// The room between the section's top edge and its tiles.
-    fn head(&self) -> f64 {
-        HEAD + self.strip_h
-    }
-
     /// The tiles `s` has besides the chat, in the order new ones join.
     fn tiles(&self, s: &SectionLayout) -> Vec<SectionTile> {
         let views = (s.windows.iter())
@@ -222,13 +215,13 @@ pub(super) fn has(s: &SectionLayout, t: SectionTile) -> bool {
     s.col.leaves().contains(&&t) || s.tree.as_ref().is_some_and(|n| n.leaves().contains(&&t))
 }
 
-/// The left column's box and the other tiles', starting `head` under the section's top.
-fn areas(s: &SectionLayout, head: f64) -> (Area, Area) {
+/// The left column's box and the other tiles', starting [`HEAD`] under the section's top.
+fn areas(s: &SectionLayout) -> (Area, Area) {
     let col = Area {
         x: s.x + PAD,
-        y: s.y + head,
+        y: s.y + HEAD,
         w: s.chat_w,
-        h: s.h - head - PAD,
+        h: s.h - HEAD - PAD,
     };
     let tree = Area {
         x: col.x + s.chat_w + GAP,
@@ -239,8 +232,8 @@ fn areas(s: &SectionLayout, head: f64) -> (Area, Area) {
 }
 
 /// Each tile's box.
-fn boxes(s: &SectionLayout, head: f64) -> Vec<(SectionTile, Area)> {
-    let (col, right) = areas(s, head);
+fn boxes(s: &SectionLayout) -> Vec<(SectionTile, Area)> {
+    let (col, right) = areas(s);
     let mut out = lay(&s.col, col, &TILES).tiles;
     if let Some(t) = &s.tree {
         out.extend(lay(t, right, &TILES).tiles);
@@ -276,8 +269,8 @@ fn fit(s: &mut SectionLayout, had: bool) {
 }
 
 /// Never lower than what its tiles need: the section grows instead.
-fn fit_height(s: &mut SectionLayout, head: f64) {
-    s.h = s.h.max(least_h(s, 0.) + head + PAD);
+fn fit_height(s: &mut SectionLayout) {
+    s.h = s.h.max(least_h(s, 0.) + HEAD + PAD);
 }
 
 /// The least height inside: the tiles' minimums, a chat alone in its column at least `alone`.
@@ -417,12 +410,11 @@ pub(super) fn settle_from(
     home: &Home,
     open: &Open,
 ) -> SectionLayout {
-    let head = open.head();
     sound(&mut s);
     // A tile without a width of its own has the one it is drawn with.
     let bare = |s: &SectionLayout, t| s.widths.iter().all(|w| w.tile != t);
     if leaves(&s).into_iter().any(|t| bare(&s, t)) {
-        for (t, r) in boxes(&s, head) {
+        for (t, r) in boxes(&s) {
             if bare(&s, t) {
                 set_own(&mut s, t, r.w);
             }
@@ -472,7 +464,7 @@ pub(super) fn settle_from(
         s.w = home.chat_w + 2. * PAD;
     }
     fit(&mut s, had);
-    fit_height(&mut s, head);
+    fit_height(&mut s);
     settle_cards(&mut s, open);
     forget_old(&mut s);
     s
@@ -480,7 +472,7 @@ pub(super) fn settle_from(
 
 /// Fit each shown Views window's cards to its open Views.
 fn settle_cards(s: &mut SectionLayout, open: &Open) {
-    for (t, r) in boxes(s, open.head()) {
+    for (t, r) in boxes(s) {
         let SectionTile::Views(id) = t else {
             continue;
         };
@@ -571,8 +563,8 @@ impl Solved {
 }
 
 /// The rects of settled layout `s`.
-pub fn solve(s: &SectionLayout, open: &Open) -> Solved {
-    let (col, right) = areas(s, open.head());
+pub fn solve(s: &SectionLayout) -> Solved {
+    let (col, right) = areas(s);
     let left = lay(&s.col, col, &TILES);
     let rest = s.tree.as_ref().map(|t| lay(t, right, &TILES));
     // Between two columns the gutter starts under their tabs.
@@ -670,8 +662,8 @@ fn col_range(s: &SectionLayout) -> (f64, f64) {
 
 /// A drag that changed a width sets every tile's own to what is drawn; one that changed only
 /// heights leaves them alone.
-fn by_hand(s: &mut SectionLayout, start: &SectionLayout, head: f64) {
-    let (was, now) = (boxes(start, head), boxes(s, head));
+fn by_hand(s: &mut SectionLayout, start: &SectionLayout) {
+    let (was, now) = (boxes(start), boxes(s));
     if was.iter().zip(&now).any(|(a, b)| a.1.w != b.1.w) {
         for (t, r) in now {
             set_own(s, t, r.w);
@@ -682,15 +674,9 @@ fn by_hand(s: &mut SectionLayout, start: &SectionLayout, head: f64) {
 
 /// `start` (as pressed) with gutter `g` moved by `(dx, dy)` canvas px: the tiles on its two sides
 /// change, the next ones only when those are at their minimum.
-pub fn drag_gutter(
-    start: &SectionLayout,
-    open: &Open,
-    g: GutterId,
-    by: (f64, f64),
-) -> SectionLayout {
-    let head = open.head();
+pub fn drag_gutter(start: &SectionLayout, g: GutterId, by: (f64, f64)) -> SectionLayout {
     let mut s = start.clone();
-    let (col, right) = areas(start, head);
+    let (col, right) = areas(start);
     let (lo, hi) = col_range(start);
     let to = |over: f64| (start.chat_w + over).clamp(lo, hi);
     match g {
@@ -734,7 +720,7 @@ pub fn drag_gutter(
             s.tree = Some(n);
         }
         GutterId::Card(id, i) => {
-            let tile = (boxes(start, head).into_iter()).find(|(t, _)| *t == SectionTile::Views(id));
+            let tile = (boxes(start).into_iter()).find(|(t, _)| *t == SectionTile::Views(id));
             let window = s.windows.iter_mut().find(|w| w.id == id);
             if let (Some((_, r)), Some(w)) = (tile, window) {
                 let mut cards = CardTree::of(w);
@@ -744,17 +730,16 @@ pub fn drag_gutter(
             return s;
         }
     }
-    by_hand(&mut s, start, head);
+    by_hand(&mut s, start);
     s
 }
 
 /// `start` (as pressed) with its right edge moved by `dx` and its bottom edge by `dy`, not under
 /// what its tiles need (`tMin`). The tiles at that edge change, the next ones only when those are
 /// at their minimum; for the right edge the chat is the last to give.
-pub fn drag_edges(start: &SectionLayout, open: &Open, (dx, dy): (f64, f64)) -> SectionLayout {
-    let head = open.head();
+pub fn drag_edges(start: &SectionLayout, (dx, dy): (f64, f64)) -> SectionLayout {
     let mut s = start.clone();
-    let (_, right) = areas(start, head);
+    let (_, right) = areas(start);
     if dx != 0. {
         let col = min_w(&start.col, &TILES);
         let rest = start.tree.as_ref().map(|t| min_w(t, &TILES));
@@ -765,15 +750,15 @@ pub fn drag_edges(start: &SectionLayout, open: &Open, (dx, dy): (f64, f64)) -> S
         set_col(&mut s, start, cw, Edge::Last);
     }
     if dy != 0. {
-        s.h = ((start.h + dy).round()).max(least_h(start, INNER_MIN_H) + head + PAD);
-        let size = (right.h, s.h - head - PAD);
+        s.h = ((start.h + dy).round()).max(least_h(start, INNER_MIN_H) + HEAD + PAD);
+        let size = (right.h, s.h - HEAD - PAD);
         let down = SplitDir::Column;
         push(&mut s.col, &start.col, size, Edge::Last, down, &TILES);
         if let (Some(n), Some(o)) = (&mut s.tree, &start.tree) {
             push(n, o, size, Edge::Last, down, &TILES);
         }
     }
-    by_hand(&mut s, start, head);
+    by_hand(&mut s, start);
     s
 }
 
@@ -872,15 +857,15 @@ pub fn frame(s: &SectionLayout) -> Rect {
 }
 
 /// The sections of `all` that must move so no two boxes are closer than `relax::GAP`, at their
-/// new places, when `changed` is how one of them is now. `mover` never yields.
+/// new places, when `changed` is how some of them are now. `mover` never yields.
 pub fn pushed(
     all: &[Drawn],
-    changed: Option<&SectionLayout>,
+    changed: &[SectionLayout],
     mover: Option<Mover>,
 ) -> Vec<SectionLayout> {
-    let now = |d: &Drawn| match changed {
-        Some(c) if c.root == d.layout.root => c.clone(),
-        _ => d.layout.clone(),
+    let now = |d: &Drawn| {
+        let c = changed.iter().find(|c| c.root == d.layout.root);
+        c.unwrap_or(&d.layout).clone()
     };
     let boxes: Vec<ChatSection> = (all.iter())
         .map(|d| ChatSection {
@@ -900,7 +885,8 @@ pub fn pushed(
         .collect()
 }
 
-/// `layout` with sections `new` stored, each in the place of the one its chat had.
+/// `layout` with sections `new` stored, each in the place of the one its chat had. Their cards are
+/// in no other section from then on.
 pub fn store(layout: &CanvasLayout, new: &[SectionLayout]) -> CanvasLayout {
     let mut out = layout.clone();
     for s in new {
@@ -909,6 +895,8 @@ pub fn store(layout: &CanvasLayout, new: &[SectionLayout]) -> CanvasLayout {
             None => out.sections.push(s.clone()),
         }
     }
+    let new: Vec<NodeId> = new.iter().map(|s| s.root).collect();
+    out.one_place(&new);
     out
 }
 

@@ -109,6 +109,8 @@ pub struct Live {
     /// `global/model`; None or empty = claude's default.
     pub model: Option<String>,
     pub connected: bool,
+    /// Why no daemon answers: an empty list says it, as the canvases are not gone.
+    pub unreachable: Option<crate::state::NoDaemon>,
     pub now_ms: i64,
     /// The user's home folder: Waiting writes paths under it as `~/...` (menu.js shows them so).
     pub home: Option<String>,
@@ -452,6 +454,8 @@ pub enum Action {
     /// The folder picker for a new workspace (the view's `ctrl-o`); the Hub stays open, as it
     /// does for `ctrl-o` pressed there.
     PickFolder,
+    /// Stop the old daemon with what it runs, and start this version's.
+    RestartDaemon,
     /// Waiting's `c`: put this text on the clipboard (the request as asked, not as laid out).
     Copy(String),
     /// Leave the menu.

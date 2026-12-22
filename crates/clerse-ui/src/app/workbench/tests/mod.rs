@@ -11,7 +11,7 @@ use clerse_protocol::{Call, Decision, Event, PermissionRequest, Project, Role, S
 use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext};
 use serde_json::json;
 
-mod agents;
+mod abroad;
 mod attempts;
 mod canvas_input;
 mod clear;

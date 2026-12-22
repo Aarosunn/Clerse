@@ -12,7 +12,7 @@
 #   push      a second chat dropped onto the first pushes it, u -> full screen and back
 #   window    in full screen: /clear starts a fresh session -> `@` completes a file -> `+` makes a note -> the description
 #             row, written by the owner and by Claude
-#   attempts  the subagent strip -> retry replaces the turn, turn.restore brings it back -> a reply is hidden, u
+#   attempts  a chat's agents: chip, list, window -> retry replaces the turn, turn.restore brings it back -> a reply is hidden, u
 # Every part (e2e.d/<part>.sh, what they share: e2e.d/common.sh) is a session of its own (lib/live.sh): private sway,
 # daemon, socket and data folder, the user's daemon is never touched. It finds what it clicks by name in the map the app
 # writes (lib/names.sh), never by pixel. Each step is checked against the daemon (over the socket), the fake

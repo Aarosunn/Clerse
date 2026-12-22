@@ -4,9 +4,7 @@ post_install() {
 }
 
 post_upgrade() {
-  echo ">>> Clerse was updated. A daemon started by the old version keeps running the OLD code"
-  echo ">>> (it never stops by itself and has no version check). To switch to the new one:"
-  echo ">>>   1. close every Clerse window"
-  echo ">>>   2. run: pkill -x clerse-daemon   (it saves its state and exits)"
-  echo ">>>   3. start Clerse again; it starts the new daemon"
+  echo ">>> Clerse was updated. Close its windows and start it again: it replaces the old daemon"
+  echo ">>> once that one is idle. Coming from v0.1.0, stop that daemon yourself first:"
+  echo ">>>   pkill -x clerse-daemon   (it saves its state and exits)"
 }

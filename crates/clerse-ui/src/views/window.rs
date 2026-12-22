@@ -237,7 +237,7 @@ pub(crate) fn arrange(
     let calls = match label {
         Some(label) => drag::arrange(&mut l.model, &l.sections, &was, now, mover, label),
         None => {
-            let mut new = section::pushed(&l.sections, Some(&now), Some(mover));
+            let mut new = section::pushed(&l.sections, std::slice::from_ref(&now), Some(mover));
             new.push(now);
             let drawn: Vec<SectionLayout> = l.sections.iter().map(|s| s.layout.clone()).collect();
             l.model.arrange(&drawn, &new, None)
@@ -496,7 +496,7 @@ impl Workbench {
             section: d.id,
             dir: None,
         };
-        let mut new = section::pushed(&l.sections, Some(&now), Some(mover));
+        let mut new = section::pushed(&l.sections, std::slice::from_ref(&now), Some(mover));
         new.push(now);
         let drawn: Vec<SectionLayout> = l.sections.iter().map(|s| s.layout.clone()).collect();
         let label = format!("close {name}");
@@ -587,7 +587,7 @@ impl Workbench {
     }
 
     /// Window `key`, just changed and used last already, takes the colour.
-    fn light_views(&mut self, (chat, id): WinKey) {
+    pub(crate) fn light_views(&mut self, (chat, id): WinKey) {
         if let Some(l) = self.live_mut() {
             let over = (l.model.selected).and_then(|n| l.win_of_node.get(&n).copied());
             l.ui.views_sel = Some(Selected { chat, id, over });

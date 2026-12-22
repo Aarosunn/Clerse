@@ -110,6 +110,69 @@ fn tab_row_demo(few: bool) -> impl IntoElement {
         .child(div())
 }
 
+/// The list of a chat's agents, with one of each state.
+fn side_list_demo() -> Div {
+    let row = |mark, name: &str, now: &str, on| SideRow {
+        mark,
+        name: s(name),
+        icon: Some((Icon::AgentClaude, s("Haiku 5.5"))),
+        now: s(now),
+        nums: s("4 tools \u{b7} 2m"),
+        on,
+    };
+    let rows = vec![
+        row(SideMark::Asks, "Tester", "Run cargo test", false),
+        row(SideMark::Running, "Reviewer", "Read src/clock.rs", true),
+        row(SideMark::Done, "Explorer", "Three call sites", false),
+        row(SideMark::Failed, "Writer", "No such file", false),
+    ];
+    let words = SideWords {
+        title: "Agents",
+        note: s("1 running \u{b7} 12m"),
+        empty: "",
+        all: Some("Open all"),
+    };
+    side_list(words, rows, |_, _, _| {})
+}
+
+/// The chips of a head: at rest, one runs, one wants the user, its list is open.
+fn side_chips_demo() -> Div {
+    let chip = |i: usize, text: &str, hot, running, open| {
+        let c = SideChip {
+            id: format!("gallery-chip-{i}").into(),
+            text: s(text),
+            tip: s("Agents"),
+            hot,
+            running,
+            open,
+        };
+        side_chip(c, std::rc::Rc::new(|_, _| {}))
+    };
+    div()
+        .flex()
+        .gap(u(10.))
+        .child(chip(0, "2 done", false, false, false))
+        .child(chip(1, "3 agents", false, true, false))
+        .child(chip(2, "1 asks", true, false, false))
+        .child(chip(3, "3 agents", false, true, true))
+}
+
+/// What stands under an agent's tab.
+fn side_facts_demo() -> Div {
+    side_facts(SideFacts {
+        task: s("Draft timeout tests"),
+        mark: SideMark::Running,
+        state: s("Running"),
+        steps: vec![
+            (s("Read existing tests"), PlanMark::Done),
+            (s("Add a fake clock"), PlanMark::Doing),
+            (s("Run the suite"), PlanMark::Todo),
+        ],
+        nums: s("4 tools \u{b7} 2m \u{b7} Haiku 5.5"),
+        why: None,
+    })
+}
+
 /// A Views list in the left popup shell on a chat at `chat` (design px).
 fn left_popup_demo(chat: R) -> Div {
     let c = Bounds::new(point(chat.0, chat.1), size(chat.2, chat.3));
@@ -456,70 +519,6 @@ fn about_demo() -> impl IntoElement {
         ))
 }
 
-/// The subagent strip open on a running agent, over a stand-in window top.
-fn agents_demo() -> impl IntoElement {
-    let none: ItemHandler = std::rc::Rc::new(|_, _, _| {});
-    let marks = [
-        PlanMark::Done,
-        PlanMark::Done,
-        PlanMark::Doing,
-        PlanMark::Todo,
-        PlanMark::Done,
-    ];
-    let tab = |label: &str, dot, count: &str| AgentTabView {
-        label: s(label),
-        dot,
-        count: s(count),
-        tip: s(label),
-    };
-    let panel = agent_panel(
-        0,
-        vec![
-            tab(
-                "Survey permission call sites",
-                AgentDot::Done,
-                "done \u{b7} 11",
-            ),
-            tab("Draft timeout tests", AgentDot::Running, "4"),
-            tab("Trace the restart", AgentDot::Failed, "failed \u{b7} 2"),
-        ],
-        1,
-        none,
-        Some(std::rc::Rc::new(|_, _, _| {})),
-        agent_detail(
-            0,
-            "Draft timeout tests",
-            Some("claude-sonnet-5-5"),
-            "running \u{b7} 4 tool calls \u{b7} 12s",
-            vec![
-                ("Read existing tests".into(), PlanMark::Done),
-                ("Add a fake clock".into(), PlanMark::Doing),
-                ("Run the suite".into(), PlanMark::Todo),
-            ],
-            vec![
-                "Read tests/clock.rs".into(),
-                "Grep \"pending\" in crates/".into(),
-            ],
-        )
-        .into_any_element(),
-        false,
-    );
-    let bar = agent_bar("3 agents \u{b7} 1 running", true, true, &marks);
-    div()
-        .flex()
-        .flex_col()
-        .justify_end()
-        .size_full()
-        .child(agent_strip(bar, Some(panel), false))
-        .child(
-            div()
-                .h(u(30.))
-                .bg(color(WINDOW))
-                .border_1()
-                .border_color(color(WINDOW_HAIRLINE)),
-        )
-}
-
 pub(super) fn parts_page() -> impl IntoElement {
     div()
         .relative()
@@ -576,8 +575,6 @@ pub(super) fn parts_page() -> impl IntoElement {
         )
         .child(at((1100., 640., 440., 16.)).child(caption("mode pill; bypass = the approvals-off cue")))
         .child(at((1100., 670., 440., 30.)).child(mode_pills_demo()))
-        .child(at((356., 640., 280., 16.)).child(caption("subagent strip, open (read only)")))
-        .child(at((356., 660., 272., 260.)).child(agents_demo()))
         .child(at((650., 640., 300., 16.)).child(caption("chat switcher (Ctrl+Tab), cursor on row 2")))
         .child(at((650., 660., 330., 190.)).child(chat_switcher(
             [
@@ -628,6 +625,10 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((40., 1336., 400., 16.)).child(caption("agents window: a tab each, in a window's head")))
         .child(at((40., 1362., 640., 100.)).child(tab_row_demo(false)))
         .child(at((700., 1362., 300., 100.)).child(tab_row_demo(true)))
+        .child(at((356., 640., 280., 16.)).child(caption("agents: list, chips, facts")))
+        .child(at((356., 660., 272., 230.)).child(side_list_demo()))
+        .child(at((1030., 1336., 420., 24.)).child(side_chips_demo()))
+        .child(at((1030., 1372., 520., 90.)).child(side_facts_demo()))
         .child(at((480., 1240., 24., 24.)).child(
             views_symbol(1, symbol_tip("Views 4", 3), |_, _| {}).own(true),
         ))

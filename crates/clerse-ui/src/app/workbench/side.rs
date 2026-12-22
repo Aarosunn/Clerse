@@ -22,8 +22,9 @@ impl Workbench {
         self.scene.windows.iter().find(|w| w.id == id)?.side.key()
     }
 
-    /// `--fixture canvas-agent-tabs`: the first chat's agents, a tab each, and their list; `full`:
-    /// the list alone, in the chat in full screen.
+    /// `--fixture canvas-agent-tabs`: the first chat's agents, a tab each, and their list (the
+    /// opening fit comes after it, so the canvas has not made room for it); `full`: the chat in
+    /// full screen, its list one click on the chip away.
     pub fn show_sides(&mut self, full: bool, cx: &mut Context<Self>) {
         let key = SideKey {
             kind: SideKind::Agents,
@@ -82,7 +83,13 @@ impl Workbench {
             }
             SideHit::Dash => self.side_step(key, |s| s.minimise(key), cx),
             SideHit::Close => self.side_step(key, |s| s.close(key), cx),
-            SideHit::Owner => self.go_to_window(key.owner as WinId, cx),
+            SideHit::Owner => {
+                let owner = key.owner as WinId;
+                self.click_window(owner, None, cx);
+                self.reveal_side(owner);
+                let ms = clerse_theme::motion::FLASH_MS;
+                self.flash_window(FlashAt::Window(owner), ms, cx);
+            }
             SideHit::Fit => {
                 self.select_side(key, cx);
                 let at = self.scene.windows.iter().find(|w| w.id == id);
@@ -133,6 +140,7 @@ impl Workbench {
     /// one that is there already is lit. Full screen ends first; the list stays.
     pub(crate) fn open_side(&mut self, key: SideKey, tab: SideId, cx: &mut Context<Self>) {
         self.leave_full_screen(cx);
+        self.opens_side(key);
         let name = self.side_name(key, tab);
         let Some(l) = self.live_mut() else {
             return;
@@ -157,6 +165,7 @@ impl Workbench {
     /// Every row of list `key` has a tab.
     pub(crate) fn open_all_sides(&mut self, key: SideKey, cx: &mut Context<Self>) {
         self.leave_full_screen(cx);
+        self.opens_side(key);
         let Some(l) = self.live_mut() else {
             return;
         };
@@ -170,6 +179,26 @@ impl Workbench {
             words(key.kind).many
         );
         self.select_side(key, cx);
+    }
+
+    /// Before something is done to window `key`: tabs of agents that are gone do not count.
+    fn prune_sides(&mut self, key: SideKey) {
+        if let Some(l) = self.live_mut() {
+            let list = l.sides.get(&key).map_or(&[][..], Vec::as_slice);
+            (l.ui.sides).prune(key, |t| list.iter().any(|e| e.id == t));
+        }
+    }
+
+    /// Window `key` is about to open, if it is not open yet: the camera will show it.
+    fn opens_side(&mut self, key: SideKey) {
+        self.prune_sides(key);
+        if self
+            .live_ref()
+            .is_some_and(|l| l.ui.sides.get(key).is_none())
+        {
+            self.keep_side_view();
+            self.side_opened = Some(key);
+        }
     }
 
     /// Full screen ends, and the open list stands beside its chat again.
@@ -211,12 +240,16 @@ impl Workbench {
         take: impl FnOnce(&mut crate::state::side_windows::SideWindows) -> Option<Step>,
         cx: &mut Context<Self>,
     ) {
+        self.prune_sides(key);
         let Some(l) = self.live_mut() else {
             return;
         };
         let Some(step) = take(&mut l.ui.sides) else {
             return;
         };
+        if step.tab().is_none() {
+            self.keep_side_view();
+        }
         let name = step.tab().map(|t| self.side_name(key, t));
         let label = step.label(name.as_deref().unwrap_or_default());
         let (many, minimised) = (words(key.kind).many, step.minimises());
@@ -250,8 +283,31 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Window `owner` was cleared, and with it all that its agents and shells were started for:
+    /// their windows go, open or minimised, and so do the places they had. No undo step.
+    pub(crate) fn forget_sides(&mut self, owner: NodeId) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        l.ui.sides.retain_owners(|o| o != owner);
+        if l.ui.side_sel.is_some_and(|s| s.key.owner == owner) {
+            l.ui.side_sel = None;
+        }
+        for kind in [SideKind::Agents, SideKind::Shells] {
+            let (_, new) = without(&l.sections, SideKey { kind, owner }, true);
+            let calls = l.model.arrange(&[], &new, None);
+            if !calls.is_empty() {
+                l.send_all(calls);
+            }
+        }
+    }
+
     /// An undo (`back`) or redo of [`Self::side_step`] hands its part back.
     pub(crate) fn apply_side(&mut self, step: &Step, back: bool) {
+        if step.tab().is_none() {
+            self.keep_side_view();
+            self.side_opened = back.then_some(step.key);
+        }
         let Some(l) = self.live_mut() else {
             return;
         };
@@ -262,7 +318,13 @@ impl Workbench {
         if back {
             l.ui.sides.undo(step, known);
         } else {
-            l.ui.sides.redo(step);
+            let was = Local::Side {
+                step: step.clone(),
+                back: false,
+            };
+            if let Some(step) = l.ui.sides.redo(step) {
+                l.model.undo.redone(&was, Local::Side { step, back: false });
+            }
         }
         l.dirty = true;
     }
@@ -278,7 +340,7 @@ fn without(
     let drawn: Vec<SectionLayout> = sections.iter().map(|s| s.layout.clone()).collect();
     let tile = key.tile();
     let new = (sections.iter())
-        .filter(|s| s.open.agents.contains(&tile))
+        .filter(|s| s.open.agents.contains(&tile) || s.layout.away.iter().any(|a| a.tile == tile))
         .map(|s| {
             let mut open = s.open.clone();
             open.agents.retain(|t| *t != tile);

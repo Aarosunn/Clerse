@@ -504,7 +504,7 @@ pub(super) fn canvas_tiles(variant: Tiles) -> (Scene, Option<Posed>) {
     // Held mid-drag: the pointer, and the box where the release would land it.
     let d = crate::derive::derive(&m, &ui, NOW);
     let s = &d.sections[0];
-    let solved = crate::canvas::section::solve(&s.layout, &s.open);
+    let solved = crate::canvas::section::solve(&s.layout);
     use crate::canvas::landing::{self, Target};
     use clerse_protocol::{SectionTile, TileSide};
     let at = (solved.chat.x + 60., solved.chat.y + solved.chat.h / 2.);
@@ -654,4 +654,94 @@ pub(super) fn canvas_codex() -> Scene {
         ..Default::default()
     };
     crate::derive::derive(&m, &ui, NOW).scene
+}
+
+/// P3b: chat 1 with a branch, chat 10, and chat 20, which is closed. The Views window of chat 10
+/// holds its own card 3, card 1 of the branch and card 2 of the closed chat; the branch is
+/// selected.
+pub(crate) fn card_abroad() -> (crate::state::Model, crate::derive::UiState) {
+    use clerse_protocol::{
+        Call, CanvasLayout, Node, NodeContent, NodeStatus, Project, Role, ViewsWindow,
+    };
+    use serde_json::json;
+    let node = |id: i64, parent_id: Option<i64>, text: &str| Node {
+        id,
+        project_id: 1,
+        parent_id,
+        role: match parent_id {
+            Some(p) if p == id - 1 => Role::Assistant,
+            _ => Role::User,
+        },
+        status: NodeStatus::Done,
+        content: NodeContent {
+            text: text.into(),
+            branch_head: id == 3,
+            off_canvas: id == 20,
+            ..Default::default()
+        },
+        account_id: 1,
+        claude_session_id: None,
+        x: 0.,
+        y: 0.,
+        created_at: ABROAD_NOW - 4 * 60_000,
+    };
+    let nodes = [
+        node(1, None, "Fix the retry timeout."),
+        node(2, Some(1), "It is clamped to 60 s now."),
+        node(3, Some(2), "Try a table"),
+        node(4, Some(3), "Bash 30 s, Edit 120 s."),
+        node(10, None, "Write the release notes."),
+        node(11, Some(10), "A first draft is in the note."),
+        node(20, None, "Old plan"),
+        node(21, Some(20), "Three steps."),
+    ];
+    let mut m = crate::state::Model::new("/w");
+    m.on_connected();
+    let project = Project {
+        id: 1,
+        path: "/w".into(),
+        name: "clerse".into(),
+        ..Default::default()
+    };
+    m.on_response(&Call::ProjectList {}, Ok(json!([project])));
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    let views = [
+        (1, 4, "table.md", "Timeouts by tool."),
+        (2, 21, "plan.md", "One, two, three."),
+        (3, 11, "notes.md", "What is new in this release."),
+    ]
+    .map(|(id, node, title, text)| {
+        json!({"id": id, "project_id": 1, "node_id": node, "linked_id": 10, "state": "open",
+            "item": {"kind": "note", "title": title, "text": text},
+            "created_at": 0, "updated_at": 0})
+    });
+    m.on_response(&Call::ViewList { project_id: 1 }, Ok(json!(views)));
+    let size = (440., 420.);
+    let section = |root, y| crate::canvas::section::Home::new(size, true).layout(root, (0., y));
+    let mut to = section(10, 700.);
+    to.windows = vec![ViewsWindow {
+        id: 1,
+        number: 1,
+        cards: vec![1, 2, 3],
+        ..Default::default()
+    }];
+    let saved = CanvasLayout {
+        sections: vec![section(1, 0.), to],
+        ..Default::default()
+    };
+    m.on_response(&Call::CanvasGet { project_id: 1 }, Ok(json!(saved)));
+    m.select(Some(4));
+    let ui = crate::derive::UiState {
+        new_chat_size: Some(size),
+        zoom_percent: 100,
+        ..Default::default()
+    };
+    (m, ui)
+}
+
+pub(crate) const ABROAD_NOW: i64 = 1_764_200_000_000;
+
+pub(super) fn canvas_card_abroad() -> Scene {
+    let (m, ui) = card_abroad();
+    crate::derive::derive(&m, &ui, ABROAD_NOW).scene
 }
