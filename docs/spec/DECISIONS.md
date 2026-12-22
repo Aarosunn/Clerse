@@ -74,10 +74,14 @@ Addendum 2026-11-29: the "waiting" highlight is a solid `tokens::WAITING` frame 
 - Stored in `asides`, not on `nodes`: question and answer are never in the DAG or the main session. `aside.delete` is soft. ADR 0003 applies: any same-user process can call `aside.ask`.
 - **Amendment 2026-11-30: transcripts are kept** (no `--no-session-persistence`), so `aside.branch` ("turn into branch") resumes the btw's own forked session (id on the aside row): no rerun, warm cache. The branch's first turn is made from the btw's question and answer without a model call; a gone transcript reruns once with the chain as text; no session or finished answer: the question is re-asked as a plain turn. Cost: one transcript per btw in the CLI's own store (Clerse never reads it). If the CLI denied calls in the btw, the branch's first turn gets a one-time note (`deny_note`). Unchanged: no approval is ever given to a btw. Unchecked on the real CLI: a btw transcript resuming with `--fork-session`.
 
-## ADR 0008: One turn per chat, several chats at once
-2026-11-30 · accepted. Replaced ADR 0001 #5.
+## ADR 0008: One turn per window, several windows at once
+2026-11-30 · accepted; the unit amended 2026-12-22. Replaced ADR 0001 #5.
 
-The unit is the chat, a root chain (`root_of`; a root that re-asks another via `resend_of` belongs to that one's chat). A second `turn.send`/`turn.resend` into a busy chat gets `busy`, so two branches of one chat never run at once. Across chats at most `global/max_concurrent_turns` run (1-8, default 2, the quota guard), else `busy`; never queued. `turn.cancel {node_id?}` stops that chat's turn, or every turn without a node. Btws have their own cap. The bridge publishes `request_id = "<node_id>:<cli id>"`, since two processes can send the same id. Risks: two processes may edit one directory (as for forks, SPEC §4.3); "allow always" is per (project, tool), so one given in chat A also covers chat B of the workspace.
+The unit is the window: a chat, or a branch of it, by its head (`Store::window_head`; every attempt at a message is in one window, ADR 0024). A second `turn.send`/`turn.resend` into a busy window gets `busy`. In all at most `global/max_concurrent_turns` run (1-8, default 2, the quota guard; a branch counts like a chat, also the one a send is just making), else `busy`; never queued. `turn.cancel {node_id?}`, and "deny and stop" at a permission timeout, stop that window's turn only; without a node, every turn.
+
+**Amendment 2026-12-22.** The unit was the chat, so two branches of one chat never ran at once. A branch is a full chat (owner, v0.2.0), and the CLI can fork a session while another process writes it, as long as the fork names the message it starts at (`--resume-session-at`; probed 3 of 3). What is shared stays per chat (`root_of`): the task list, the slash commands, the agents.
+
+Btws have their own cap. The bridge publishes `request_id = "<node_id>:<cli id>"`, since two processes can send the same id. Risks: two processes may edit one directory (as for forks, SPEC §4.3); "allow always" is per (project, tool), so one given in chat A also covers chat B of the workspace.
 
 ## ADR 0009: Persistent stream-json sessions
 2026-11-30 · accepted. Amended ADR 0001 #2; cost amended 2026-12-19.

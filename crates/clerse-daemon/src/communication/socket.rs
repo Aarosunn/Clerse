@@ -676,8 +676,10 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             }
         }
         Call::TurnCancel { node_id } => {
-            let root = node_id.map(|id| claude::root_of(app, id)).transpose()?;
-            app.cancel_turns(root);
+            let head = node_id
+                .map(|id| mode::window_head(&app.store, id))
+                .transpose()?;
+            app.cancel_turns(head);
             Ok(Value::Null)
         }
         Call::EventsSubscribe { project_id } => {
@@ -766,7 +768,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                     _ => return Err(bad_request("model must be a string or null")),
                 }
             }
-            // How many chats may run a turn at once (ADR 0008): a whole number 1-8, or null for 2.
+            // How many windows may run a turn at once (ADR 0008): a whole number 1-8, or null for 2.
             if scope == "global" && key == "max_concurrent_turns" {
                 match value.as_u64() {
                     Some(1..=8) => {}

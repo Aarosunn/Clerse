@@ -167,8 +167,9 @@ pub enum Call {
     #[serde(rename = "branch.dock")]
     BranchDock { node_id: NodeId, docked: bool },
     /// → [`TurnStarted`]. Fills `node_id` if it is a draft, else adds a user child to it.
-    /// Progress arrives as events on `events.subscribe`. One turn per chat (root), at most
-    /// `global/max_concurrent_turns` (default 2) across chats; otherwise `busy` (ADR 0008).
+    /// Progress arrives as events on `events.subscribe`. One turn per window (a chat, or a branch
+    /// of it), at most `global/max_concurrent_turns` (default 2) in all; otherwise `busy`
+    /// (ADR 0008).
     #[serde(rename = "turn.send")]
     /// `model` / `effort` (all optional, see [`TurnOptions`]) ride beside `prompt`.
     TurnSend {
@@ -295,10 +296,11 @@ pub enum Call {
     /// ancestor-or-self that has one; `[]` when none). `not_found` for an unknown node.
     #[serde(rename = "plan.get")]
     PlanGet { node_id: NodeId },
-    /// → `null`. Stops the running turn of the chat `node_id` belongs to (kills the `claude`
-    /// process group); its assistant node ends as Error "cancelled". Without `node_id`: every
-    /// running turn (the old meaning, for clients that predate several chats). A chat with no
-    /// running turn is a no-op; `not_found` for an unknown node.
+    /// → `null`. Stops the running turn of the window `node_id` belongs to (kills the `claude`
+    /// process group); its assistant node ends as Error "cancelled". The chat's other windows (its
+    /// branches, or the chat of a branch) run on. Without `node_id`: every running turn (the old
+    /// meaning, for clients that predate several chats). A window with no running turn is a no-op;
+    /// `not_found` for an unknown node.
     #[serde(rename = "turn.cancel")]
     TurnCancel {
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -4,12 +4,12 @@
 
 use super::command::{command, spawn_error, warn_unlisted};
 use super::parser::{CliEvent, is_resume_miss, parse_line};
-use crate::App;
 use crate::control::permissions::{self, Ask, PermUpdate};
 use crate::data::store::{cancel_pending, now_ms};
 use crate::execution::pool::{self, Key, Live};
 use crate::features::plan::PlanNote;
 use crate::features::{accounts, clear, context, mode};
+use crate::{App, TurnSlot};
 use clerse_protocol::{
     AccountId, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Driver, EndReason,
     ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, ProjectId, Role,
@@ -125,17 +125,6 @@ pub(crate) fn not_found(msg: impl Into<String>) -> RpcError {
 
 pub fn internal(e: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::Internal, e.to_string())
-}
-
-/// Releases a chat's turn slot when dropped (turn finished, failed, or aborted).
-struct Busy {
-    app: Arc<App>,
-    root: NodeId,
-}
-impl Drop for Busy {
-    fn drop(&mut self) {
-        self.app.release_turn(self.root);
-    }
 }
 
 /// The chat a node belongs to, by its first message's first attempt: what the task list, the slash
@@ -466,32 +455,31 @@ fn begin_turn(
     if wrong.is_none() {
         crate::features::chat::restore_on_send(app, &project)?;
     }
-    // One turn per chat (its root), a few chats at once (ADR 0008).
+    // One turn per window, a few windows at once (ADR 0008).
     // Serialize claim + window_epoch read with `chat.clear` so a concurrent clear either finishes
     // before we read the epoch or observes this window as busy and refuses.
     let mut chain = app.store.ancestors(target.id).map_err(internal)?;
     let root = root_of(app, target.id)?;
     let is_draft_prelim = target.role == Role::User && target.status == NodeStatus::Draft;
     let creates_new_window = force_new_window
-        || (!resend && !is_draft_prelim && mode::has_continuation(&app.store, target.id)?);
+        || (wrong.is_none()
+            && !resend
+            && !is_draft_prelim
+            && mode::has_continuation(&app.store, target.id)?);
     let existing_head = if creates_new_window {
         None
     } else {
         Some(mode::window_head(&app.store, target.id)?)
     };
-    let (cancel, busy, epoch) = {
+    let (slot, epoch) = {
         let _clear_order = app.clear_changes();
-        let cancel = app.claim_turn(root, existing_head, max_turns(app))?;
-        let busy = Busy {
-            app: app.clone(),
-            root,
-        }; // from here, any early return releases the slot
+        let slot = app.claim_turn(existing_head, max_turns(app))?; // any early return frees it
         let epoch = if let Some(head) = existing_head {
             app.store.window_epoch(head).map_err(internal)?
         } else {
             target.content.session_epoch
         };
-        (cancel, busy, epoch)
+        (slot, epoch)
     };
     if let Some(e) = wrong {
         return Err(e);
@@ -763,7 +751,7 @@ fn begin_turn(
             if n.parent_id.is_some() {
                 mode::mark_window_head(&app.store, n.id, mode)?;
             }
-            app.set_turn_window(root, n.id);
+            slot.in_window(n.id);
         } else if !resend
             && let Some(head) = existing_head
             && epoch_chain.is_empty()
@@ -888,8 +876,8 @@ fn begin_turn(
         window_head,
         node: assistant.clone(),
         streamed: String::new(),
-        busy: Some(busy),
-        cancel,
+        cancel: slot.cancel.clone(),
+        slot: Some(slot),
     };
     let run = AbortOnDrop(tokio::spawn(turn.run(cmd, cli.bin, content)));
     app.spawn(supervise(app.clone(), project.id, root, assistant.id, run));
@@ -900,7 +888,7 @@ fn begin_turn(
 }
 
 /// Waits for the turn task. If it panicked, the node must not stay `streaming` forever
-/// (`Turn`'s drop already released `busy` and killed the process group while unwinding).
+/// (`Turn`'s drop already freed its slot and killed the process group while unwinding).
 async fn supervise(
     app: Arc<App>,
     project_id: ProjectId,
@@ -1027,7 +1015,7 @@ struct Turn {
     /// Text received as deltas and not yet matched by a full `assistant` text block.
     streamed: String,
     /// Dropped at `result` (not process exit) so a client reacting to `Result` isn't told `busy`.
-    busy: Option<Busy>,
+    slot: Option<TurnSlot>,
     /// Notified by `turn.cancel`.
     cancel: Arc<Notify>,
     /// Permission outcomes from the bridge (`control/permissions.rs`) for this turn's tools. `perm_tx` is
@@ -1173,7 +1161,7 @@ impl Turn {
             );
         } else if self.node.status == NodeStatus::Done && !killed && !eof {
             // Do not park a process from a superseded `/clear` epoch (a clear may have landed
-            // during the brief context-answer settling window after `result` released `busy`).
+            // during the brief context-answer settling window after `result` freed the slot).
             let still_current_epoch = self.app.store.window_epoch(self.window_head).ok()
                 == Some(self.node.content.session_epoch);
             if still_current_epoch {
@@ -1553,7 +1541,7 @@ impl Turn {
                     id,
                     is_error,
                 );
-                // Before `busy` is released: the next turn from this node reads it.
+                // Before the slot is free: the next turn from this node reads it.
                 if !is_error
                     && let Some(u) = &self.last_uuid
                     && let Err(e) = self.app.store.set_resume_point(id, u)
@@ -1563,7 +1551,7 @@ impl Turn {
                 if !is_error {
                     crate::features::chat::on_turn_completed(&self.app, self.window_head);
                 }
-                self.busy = None;
+                self.slot = None;
                 self.emit(Event::Result {
                     node_id: id,
                     text,
@@ -1707,7 +1695,7 @@ impl Turn {
         );
         self.return_plan_note();
         // Before the events: a client reacting to `error` must not be told `busy`.
-        self.busy = None;
+        self.slot = None;
         self.emit(Event::Error {
             node_id: Some(self.node.id),
             message: msg,
@@ -1846,7 +1834,7 @@ mod tests {
     #[test]
     fn a_stop_that_lands_after_the_result_does_not_turn_a_done_turn_into_cancelled() {
         // After `result` the loop keeps waiting for the context answer, so a
-        // `turn.cancel` that took the Notify just before `Busy` dropped is seen by the cancel arm.
+        // `turn.cancel` that took the Notify just before its slot dropped is seen by the cancel arm.
         assert!(cancel_cancels(false), "a stop before the result cancels");
         assert!(
             !cancel_cancels(true),
@@ -1951,7 +1939,7 @@ mod tests {
             window_head: root.id,
             node: asst,
             streamed: String::new(),
-            busy: None,
+            slot: None,
             cancel: Arc::new(Notify::new()),
         };
 
