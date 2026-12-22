@@ -124,3 +124,47 @@ fn the_tool_panel_stands_beside_the_chat_and_inside_it_in_full_screen(cx: &mut T
         "inside: {panel:?} in {chat:?}"
     );
 }
+
+/// Chat 1 stands so far left that a left popup slides the view: the camera before it.
+fn cut_off(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Camera {
+    let r = rect_of(wb, cx, 1);
+    let rail = chrome::canvas_rect(0., 0.).x;
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.pan.x = rail + 10. - r.x * t.camera.zoom;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| t.camera)
+}
+
+/// `631eef7a`: the slide was only for the popup, so shutting it takes the view back.
+#[gpui::test]
+fn the_view_glides_back_when_the_last_left_popup_shuts(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    ran(&wb, cx, &reads());
+    let before = cut_off(&wb, cx);
+    let camera = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.camera);
+    cx.simulate_keystrokes("a");
+    let slid = camera(cx);
+    assert!(slid.pan.x > before.pan.x, "the view made room");
+    // The btw panel takes the list's place: the view stays for it.
+    wb.update_in(cx, |t, w, cx| t.toggle_btw_history(1, w, cx));
+    cx.run_until_parked();
+    assert_eq!(camera(cx), slid);
+    wb.update_in(cx, |t, w, cx| t.close_btw(w, cx));
+    cx.run_until_parked();
+    assert_eq!(camera(cx), before, "and goes back with the last one");
+}
+
+#[gpui::test]
+fn a_view_the_user_moved_meanwhile_stays(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cut_off(&wb, cx);
+    cx.simulate_keystrokes("a");
+    wb.update(cx, |t, cx| t.pan_by(0., 40., cx));
+    let moved = wb.read_with(cx, |t, _| t.camera);
+    cx.simulate_keystrokes("a");
+    assert!(!wb.read_with(cx, |t, _| t.live_ref().unwrap().model.views_open()));
+    assert_eq!(wb.read_with(cx, |t, _| t.camera), moved);
+}

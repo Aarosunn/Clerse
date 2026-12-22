@@ -13,7 +13,7 @@ use std::rc::Rc;
 use clerse_protocol::{ViewId, ViewState};
 use clerse_theme::components as ui;
 use clerse_theme::motion::FLASH_MS;
-use clerse_theme::tokens::{LEFT_POPUP_OVERLAP, LEFT_POPUP_PAD, LEFT_POPUP_W, u};
+use clerse_theme::tokens::{LEFT_POPUP_PAD, u};
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div};
 
 use crate::app::workbench::{FlashAt, Workbench};
@@ -39,6 +39,11 @@ pub(crate) struct ViewsPopup {
 }
 
 impl ViewsPopup {
+    /// The list is open (not on its way out).
+    pub(crate) fn stands(&self) -> bool {
+        self.shown.is_some_and(|s| !s.closing)
+    }
+
     /// Whether the list is drawn at all (open or still closing).
     #[cfg(test)]
     pub(crate) fn is_drawn(&self) -> bool {
@@ -141,45 +146,7 @@ impl Workbench {
     }
 }
 
-/// Screen px the canvas's left edge keeps clear of a left popup it slides into view
-/// (`panSide`: `view.x + 24`).
-const PAN_SLACK: f32 = 24.;
-
 impl Workbench {
-    /// The window's rect on screen (world rect under the camera).
-    fn screen_rect(&self, win: WinId) -> Option<gpui::Bounds<f32>> {
-        let r = self.scene.windows.iter().find(|w| w.id == win)?.rect;
-        let c = self.drawn_camera();
-        let z = c.zoom;
-        Some(gpui::Bounds::new(
-            gpui::point(c.pan.x + r.x * z, c.pan.y + r.y * z),
-            gpui::size(r.w * z, r.h * z),
-        ))
-    }
-
-    /// `panSide`: a popup whose left edge would be under the rail slides the canvas right.
-    pub(crate) fn pan_for_left_popup(&mut self, win: WinId) {
-        // In full screen the popup stands inside the chat: nothing is cut off.
-        if self.scene.is_expanded() {
-            return;
-        }
-        let Some(chat) = self.screen_rect(win) else {
-            return;
-        };
-        let left = chat.origin.x - LEFT_POPUP_W + LEFT_POPUP_OVERLAP;
-        let under = crate::canvas::fit::canvas_rect(0., 0.).x + PAN_SLACK - left;
-        if under > 0. {
-            let mut to = self.target_camera();
-            to.pan_drawn(under, 0.);
-            self.glide_eased(
-                (to.pan.x, to.pan.y),
-                to.zoom,
-                clerse_theme::motion::CAM_ROOM.ms,
-                crate::canvas::camera::Ease::Cubic,
-            );
-        }
-    }
-
     /// The popup's rows (the model's, or the fixture's) and whether its window is a branch.
     fn views_rows(&self, win: WinId) -> (Vec<CollectionRow>, bool) {
         match self.live_ref() {

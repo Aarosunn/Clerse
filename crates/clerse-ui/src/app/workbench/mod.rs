@@ -259,6 +259,8 @@ pub struct Workbench {
     pub(crate) agents_expanded: Option<WinId>,
     /// How far (screen px) opening subagent panels moved the camera down; closing goes back.
     pub(crate) agents_pans: agents::AgentsPans,
+    /// The slide that made room for the open left popup (`popups::slide`).
+    pub(crate) left_slide: Option<crate::popups::Slide>,
     /// `--fixture canvas-agents`: glide for the open panel on the first canvas frame.
     pub(crate) agents_on_open: bool,
     /// `CLERSE_FRAME_STATS` recording in fixture mode (live mode owns its own on `Live`).
@@ -527,6 +529,7 @@ impl Workbench {
             expanded: None,
             agents_expanded: None,
             agents_pans: Default::default(),
+            left_slide: None,
             agents_on_open: false,
             expand_on_open: false,
             fixture_stats: None,
@@ -610,6 +613,7 @@ impl Render for Workbench {
         self.sync_views_popup(cx);
         self.sync_btw_panel(cx);
         self.sync_tools_panel();
+        self.sync_left_slide();
         self.sync_window_flash(cx);
         self.sync_radial(cx);
         // Painted fields rewrite their bounds below; one not drawn this frame keeps no dead

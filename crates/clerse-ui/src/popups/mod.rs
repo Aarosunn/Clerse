@@ -2,9 +2,11 @@
 
 mod fan;
 pub(crate) mod radial;
+mod slide;
 mod tools_panel;
 mod views_list;
 
+pub(crate) use slide::Slide;
 pub(crate) use tools_panel::ToolsPopup;
 pub(crate) use views_list::ViewsPopup;
 
