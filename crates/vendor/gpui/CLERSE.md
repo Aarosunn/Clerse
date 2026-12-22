@@ -52,7 +52,8 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/window.rs` (`with_glyph_zoom`), `src/layer.rs`: while a zoom moves, glyphs are drawn from
   pictures of one size, scaled, instead of new ones for every frame.
   `src/platform/blade/shaders.wgsl` (`tile_sample_range`): a scaled sprite samples only its own
-  tile; before, slivers of the glyph beside it in the atlas showed. `src/text_system.rs`,
+  tile; before, slivers of the glyph beside it in the atlas showed. Not done in the macOS
+  shader (`src/platform/mac/shaders.metal`), where they would still show. `src/text_system.rs`,
   `src/draw_counters.rs`: counts the pictures made.
 - `src/platform.rs`, `src/interactive.rs`: an input handler and a mouse event can be moved by an
   offset. `src/app/entity_map.rs`, `src/app.rs`: a view that is not rendered still counts as having
