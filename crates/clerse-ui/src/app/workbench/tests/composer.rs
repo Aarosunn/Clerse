@@ -1816,6 +1816,44 @@ fn the_context_meter_shows_the_share_and_what_a_branch_began_with(cx: &mut TestA
     assert!((full - 2. * quarter).abs() < 0.1, "{full} {quarter}");
 }
 
+/// The bars of the context meter are as wide as each other at every zoom, as on the page.
+#[gpui::test]
+fn the_context_meters_bars_are_even(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    let track = clerse_theme::tokens::color(clerse_theme::tokens::METER_TRACK);
+    let track = format!("{:?}", gpui::Hsla::from(track));
+    let track = track.split(" a:").next().unwrap();
+    for zoom in [1., 0.9, 0.7565, 0.556, 0.4] {
+        wb.update(cx, |t, cx| {
+            t.camera.zoom = zoom;
+            cx.notify();
+        });
+        draw(cx);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        draw(cx);
+        let at = cx.debug_bounds("composer-context").unwrap();
+        let scale = cx.update(|w, _| w.scale_factor());
+        // "x y wxh ..." in device pixels.
+        let bars: Vec<(f32, f32)> = (cx.scene().iter())
+            .filter(|l| l.contains("quad") && l.contains(track))
+            .filter_map(|l| {
+                let mut words = l.split([' ', 'x']).map(|v| v.parse::<f32>().ok());
+                let [x, y, w, _] = std::array::from_fn(|_| words.next().flatten());
+                let p = gpui::point(px(x? / scale), px(y? / scale));
+                at.contains(&p).then_some((x?, w?))
+            })
+            .collect();
+        assert!(bars.len() >= 9, "{zoom}: {bars:?}");
+        // The last one ends where the meter does.
+        let whole = &bars[..bars.len() - 1];
+        assert!(whole.iter().all(|b| b.1 == whole[0].1), "{zoom}: {bars:?}");
+        let gaps = whole.windows(2).map(|b| b[1].0 - b[0].0);
+        let (least, most) = gaps.fold((f32::MAX, 0f32), |(a, b), g| (a.min(g), b.max(g)));
+        assert!(most - least <= 1., "{zoom}: {bars:?}");
+    }
+}
+
 /// index.html `textarea.cinput { caret-color: #E0A08C }`.
 #[gpui::test]
 fn the_message_boxs_caret_has_the_accent(cx: &mut TestAppContext) {

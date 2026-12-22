@@ -286,13 +286,17 @@ impl RenderOnce for ContextMeter {
             |_, _, _| {},
             move |b, _, window, _| {
                 let k = b.size.height / METER_H;
+                let dot = f32::from(k) * window.scale_factor();
                 let mut bar = |x: f32, w: f32, c: u32| {
                     let at = b.origin + point(k * x, px(0.));
                     window.paint_quad(fill(Bounds::new(at, size(k * w, b.size.height)), color(c)));
                 };
+                // Whole device pixels, the same for each: rounded on its own, one bar in eight
+                // came out half as wide as the others in a small chat.
+                let wide = (METER_BAR * dot).round().max(1.) / dot;
                 for i in 0..(METER_W / METER_STEP).ceil() as usize {
-                    let x = i as f32 * METER_STEP;
-                    bar(x, METER_BAR.min(METER_W - x), METER_TRACK);
+                    let x = (i as f32 * METER_STEP * dot).round() / dot;
+                    bar(x, wide.min(METER_W - x), METER_TRACK);
                 }
                 if share.is_some() {
                     bar(0., (now * METER_W).max(METER_BAR), lit);
