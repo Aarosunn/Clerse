@@ -12,7 +12,7 @@ use crate::execution::history::Replay;
 use crate::execution::start::{check_model, check_prompt, task_list_id};
 use crate::execution::turn::per_turn_cost;
 use crate::features::agents::refuse_agents_chat;
-use crate::features::{accounts, mode, usage};
+use crate::features::{accounts, agent_tools, mode, usage};
 use clerse_protocol::{
     AccountId, Aside, AsideId, Driver, EndReason, ErrorCode, Event, FIRST_ACCOUNT, Node,
     NodeContent, NodeId, NodeStatus, Role, RpcError, ToolCall, TurnOptions, TurnUsage,
@@ -104,6 +104,8 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         effort: fork.effort,
         purpose: Purpose::Aside,
         chat_key: task_list,
+        // As its chat: another list of tools loses the prompt cache. Its key opens none of them.
+        agent_tools: agent_tools::offered(app),
     };
     let run = Run {
         app: app.clone(),

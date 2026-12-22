@@ -15,5 +15,6 @@ pub mod files;
 pub mod mode;
 pub mod plan;
 pub mod shells;
+pub mod spawned;
 pub mod usage;
 pub mod views;

@@ -4,6 +4,7 @@ use crate::drivers::event::{
     CommandMeta, Said, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
     TaskNotificationLine, TaskProgressLine, TaskStartedLine,
 };
+use crate::features::agent_tools;
 use clerse_protocol::{
     EndReason, FileChange, FilePatch, PatchHunk, ShellStatus, ToolKind, UsageWindow,
 };
@@ -501,11 +502,12 @@ fn parse_tree(line: &str) -> Vec<CliEvent> {
                     }
                     Some("tool_use") => {
                         let name = s(&block["name"]).unwrap_or_default();
+                        let (name, kind, input) = call_row(name, block["input"].clone());
                         out.push(CliEvent::ToolUse {
                             id: s(&block["id"]).unwrap_or_default(),
-                            kind: tool_kind(&name),
+                            kind,
                             name,
-                            input: block["input"].clone(),
+                            input,
                         })
                     }
                     _ => {}
@@ -805,6 +807,24 @@ pub(crate) fn tool_kind(name: &str) -> ToolKind {
         "Agent" | "Task" => ToolKind::Agent,
         "AskUserQuestion" => ToolKind::Question,
         _ => ToolKind::Other,
+    }
+}
+
+/// A reply's call as its row has it: name, kind and input. Those of our own tools (ADR 0031) are the
+/// same for every CLI, and [`agent_tools::SPAWN_ROW`] has beside its input what its kind promises.
+fn call_row(name: String, mut input: Value) -> (String, ToolKind, Value) {
+    match agent_tools::ours(&name) {
+        Some(agent_tools::SPAWN) => {
+            if let Some(input) = input.as_object_mut() {
+                for (from, to) in [("name", "description"), ("task", "prompt")] {
+                    let value = input.get(from).cloned().unwrap_or_default();
+                    input.insert(to.into(), value);
+                }
+            }
+            (agent_tools::SPAWN_ROW.into(), ToolKind::Agent, input)
+        }
+        Some(agent_tools::RESULT) => (agent_tools::RESULT_ROW.into(), ToolKind::Other, input),
+        _ => (name.clone(), tool_kind(&name), input),
     }
 }
 

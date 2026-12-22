@@ -21,6 +21,8 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
+/// The argument that makes this program [`relay`] and no daemon.
+pub const RELAY_ARG: &str = "agent-tools";
 /// What the CLI gives [`relay`]. `CLERSE_*` never reaches a CLI's own environment
 /// (`drivers::process::scrub_inherited_env`), so these are only in its settings for this server.
 pub(crate) const SOCKET_ENV: &str = "CLERSE_AGENT_SOCKET";
@@ -39,7 +41,6 @@ const MAX_CALLS: usize = 16;
 #[derive(Debug, Clone)]
 pub(crate) struct Server {
     /// This program.
-    #[expect(dead_code, reason = "no CLI is offered the tools yet (ADR 0031)")]
     pub program: String,
     pub socket: String,
 }
@@ -98,10 +99,6 @@ pub(crate) struct Key {
 }
 
 impl Keys {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no CLI is offered the tools yet (ADR 0031)")
-    )]
     pub(crate) fn make(self: &Arc<Self>, caller: Caller) -> io::Result<Key> {
         let mut bytes = [0u8; 32];
         std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
@@ -139,10 +136,6 @@ impl Keys {
 }
 
 impl Key {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no CLI is offered the tools yet (ADR 0031)")
-    )]
     pub(crate) fn secret(&self) -> &str {
         &self.secret
     }

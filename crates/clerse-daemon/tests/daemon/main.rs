@@ -16,6 +16,7 @@ mod plan;
 mod resend;
 mod sessions;
 mod shells;
+mod spawned;
 mod startup;
 mod turns;
 mod usage;
