@@ -722,6 +722,8 @@ fn sent_files() -> Scene {
                 file(3, AttachmentKind::Image, "broken.png"),
                 file(4, AttachmentKind::File, "notes.md"),
             ];
+            // The view stands at the chat's end: the message is all there is.
+            items.truncate(1);
         }
     }
     s
