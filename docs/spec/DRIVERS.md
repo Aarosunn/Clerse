@@ -59,7 +59,7 @@ Words used here: a **driver** is the code that talks to one CLI. An **account** 
 | Change mode or model without restart | [U, T3] | yes, per turn | yes |
 | Questions with options | yes | experimental; maybe Plan only [U, T5] | yes, as forms |
 | Plan checklist | TaskCreate / TaskUpdate | full list each time | [U, T7] |
-| Stop, keep the session | we kill the process | yes | yes |
+| Stop, keep the session | stop yes, session not kept yet | yes | yes |
 | Message mid-turn (steer) | CLI queues it; unused | yes | yes |
 | Fork at an older point | yes, message | yes, turn | yes, turn, vendor field |
 | `/compact` | text | method | text |
@@ -127,7 +127,7 @@ struct Capabilities {
 | Open | `--resume`, `--fork-session`, `--resume-session-at` | `thread/start`, `resume`, `fork` | `session/new`, `resume`, `fork` |
 | Send | stdin user line | `turn/start` | `session/prompt` |
 | Steer | user line mid-turn [U, T3] | `turn/steer` | a second `session/prompt` |
-| Interrupt | kill today; control request [U, T3] | `turn/interrupt` | `session/cancel` |
+| Interrupt | control request (ADR 0009) | `turn/interrupt` | `session/cancel` |
 | Answer | `control_response` line | JSON reply to the request | JSON reply to the request |
 | Set | restart with new flags | fields on `turn/start` | `session/set_config_option` |
 | Text | `stream_event` | `item/agentMessage/delta` | `agent_message_chunk` |
@@ -182,7 +182,7 @@ Details that matter:
 
 ### 4.4 During a turn: stop, queue, steer
 
-**Stop.** *Today:* the process group is killed (`KillGroup`, `drivers/claude/command.rs`). *Codex:* `turn/interrupt`; the thread stays usable. *agy:* `session/cancel`, which also stops its subagents and background tasks. *Change:* use the native stop. Kill the process only if it does not answer in a few seconds, and then mark every other chat in that process as interrupted.
+**Stop.** *Today:* the CLI's own interrupt, and after 3 s the process group is killed (`Session::interrupt`, ADR 0009); the session is not kept yet. *Codex:* `turn/interrupt`; the thread stays usable. *agy:* `session/cancel`, which also stops its subagents and background tasks. *Change:* use the native stop. Kill the process only if it does not answer in a few seconds, and then mark every other chat in that process as interrupted.
 
 **Queue.** *Today:* ours. Enter while busy adds to the tray, and it is sent when the turn ends. *Change:* nothing. Codex has its own experimental queue; do not use it, or there would be two sources of truth.
 

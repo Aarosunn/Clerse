@@ -6,8 +6,9 @@
 //! survives both UI reconnects and daemon restarts with no schema migration.
 
 use crate::App;
-use crate::drivers::claude::{internal, root_of};
 use crate::drivers::event::{CommandMeta, CommandsLine};
+use crate::errors::internal;
+use crate::execution::start::root_of;
 use clerse_protocol::{Event, NodeId, ProjectId, RpcError, SlashCommand};
 use std::collections::{HashMap, HashSet};
 

@@ -121,7 +121,8 @@ impl Model {
             return vec![];
         }
         let prompt = self.prompt.take();
-        self.enter_mode(Mode::Normal);
+        // The text box keeps the keys, as in the artifact: what is typed next is text. On the
+        // canvas its letters would be keys, and `y` allows what a request card asks for.
         match target.flatten() {
             Some(node_id) => vec![Call::TurnSend {
                 node_id,

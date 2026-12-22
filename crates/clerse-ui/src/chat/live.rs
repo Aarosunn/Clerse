@@ -121,6 +121,12 @@ impl Live {
         self.guard.sync(self.model.front_request(), now);
     }
 
+    /// The grace period starts again from now.
+    pub fn restart_guard(&mut self) {
+        let now = self.now_ms();
+        self.guard.restart(now);
+    }
+
     pub fn send_all(&mut self, calls: Vec<Call>) {
         // Undo tokens, given back as each call is written or fails. A test's outbox is answered
         // by call (`Model::on_response`), so its handed-out calls stay unsent.

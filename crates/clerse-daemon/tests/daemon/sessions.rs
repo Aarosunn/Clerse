@@ -1,8 +1,8 @@
 //! Persistent sessions (ADR 0009): live `claude` processes, reuse, idle limits; and the slash
 //! commands a process reports.
 
-use crate::harness::{Env, setting, sid_of, spawns, wire_code};
-use clerse_protocol::{ErrorCode, Event, Node, NodeStatus, PermissionOutcome};
+use crate::harness::{Client, Env, setting, sid_of, spawns, wire_code};
+use clerse_protocol::{EndReason, ErrorCode, Event, Node, NodeStatus, PermissionOutcome};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -319,6 +319,79 @@ async fn a_continued_process_still_asks_through_the_permission_bridge() {
     let n = nodes.iter().find(|n| n.id == a2).unwrap();
     let outcome = n.content.tools[0].permission.as_ref().unwrap().outcome;
     assert_eq!(outcome, PermissionOutcome::Denied);
+}
+
+/// The node of the turn `id`, once a Stop has ended it.
+async fn stopped(c: &mut Client, pid: i64, id: i64) -> Node {
+    c.call("turn.cancel", json!({"node_id": id})).await;
+    let ev = c.finished(id).await;
+    let cancelled = Some(EndReason::Cancelled);
+    assert!(
+        matches!(&ev, Event::Error { reason, .. } if *reason == cancelled),
+        "{ev:?}"
+    );
+    let node = c.nodes(pid).await.into_iter().find(|n| n.id == id).unwrap();
+    assert_eq!(node.status, NodeStatus::Error);
+    assert_eq!(node.content.end, cancelled);
+    node
+}
+
+#[tokio::test]
+async fn a_stop_is_the_clis_own_interrupt() {
+    let env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='50'").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let started = c.start(root, "one").await.unwrap();
+    let id = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::ToolUse { .. })).await;
+    let node = stopped(&mut c, pid, id).await;
+    assert_eq!(
+        node.content.cost_usd,
+        Some(0.0031),
+        "a stopped turn says what it cost"
+    );
+    assert_eq!(node.content.tools.len(), 1);
+    let log = env.log();
+    assert_eq!(log.matches(r#""subtype":"interrupt""#).count(), 1, "{log}");
+}
+
+#[tokio::test]
+async fn a_cli_that_ignores_the_interrupt_is_killed() {
+    let extra = "FAKE_CLAUDE_DEAF=1 FAKE_CLAUDE_DELAY_MS='400'";
+    let env = Env::with_aside("allow", "aside_A", extra).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let started = c.start(root, "one").await.unwrap();
+    let id = started["assistant_node"]["id"].as_i64().unwrap();
+    while c
+        .nodes(pid)
+        .await
+        .last()
+        .unwrap()
+        .claude_session_id
+        .is_none()
+    {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let node = stopped(&mut c, pid, id).await;
+    assert_eq!(node.content.cost_usd, None, "nobody said what it cost");
+    assert!(env.log().contains(r#""subtype":"interrupt""#));
+    assert!(is_dead(fake_pids(&env)[0]), "before the turn is over");
+}
+
+/// What an interrupt does to an open permission request was never recorded, and a stop must not
+/// let the CLI act on one.
+#[tokio::test]
+async fn a_stop_with_an_open_request_writes_nothing_to_the_cli() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let started = c.start(root, "write").await.unwrap();
+    let id = started["assistant_node"]["id"].as_i64().unwrap();
+    c.control_request().await;
+    stopped(&mut c, pid, id).await;
+    assert!(is_dead(fake_pids(&env)[0]));
+    assert_eq!(env.log().matches("stdin ").count(), 1, "only the message");
 }
 
 #[tokio::test]
