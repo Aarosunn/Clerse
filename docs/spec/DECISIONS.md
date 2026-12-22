@@ -291,3 +291,12 @@ A window never draws messages as grey placeholder bars; text is real text at eve
   - Codex hears `accept` for one ask at a time. Its own "for this session" and "with this rule" answers are never sent, because the user could not see or take back what they allow.
   - The mode is no answer: should Codex ask in Bypass, there is a card. In a side question the answer is no.
 - **The account appears by itself** when the daemon finds a `codex` at its start and there is no Codex account. Clerse does not look whether it is signed in; a turn says so if not. `CLERSE_CODEX_BIN` names another binary; a path without a file means none.
+
+## ADR 0030: A View keeps its owner and is sent with the chat it stands in
+2026-12-22 · accepted (v0.2.0 run, row P3b; the owner's decision in the artifact, commit `032831b8`).
+
+- **Two answers, both already stored.** The owner is `View.node_id`, the message it was opened from; moving the card never changes it. Where it stands is the section whose stored layout lists it (`CanvasLayout.sections[].windows[].cards`); a card no section lists stands with its owner. No field was added: a second place that says where it stands could disagree with the first.
+- **It is sent with the chat it stands in.** A drop in another chat's section sets `linked_id` to that chat, also when the user had unlinked the card. The daemon already sends the Views linked to a chat, so nothing changed there. A move inside a section leaves the link alone.
+- **A View is in one section.** `canvas.set` refuses it in two. An older layout that has it in two is read with the first one.
+- **What the owner keeps:** the card's grey name ("Chat / Branch", "(closed)", "(deleted)"), its place in the owner's Views list, and its light when the owner is selected. A closed or deleted owner leaves the card where it is.
+- **The chat it stands in** hides it when that chat closes. When that chat is deleted the card goes back to its owner, so nothing is lost; restoring the chat does not take it back.

@@ -309,6 +309,11 @@ fn symbol_rects(d: &Drawn) -> impl Iterator<Item = (ViewsWindowId, Rect)> {
     (all.into_iter().enumerate()).map(move |(i, (id, _))| (id, windows::symbol_rect(frame, i, n)))
 }
 
+/// Canvas point `at` is over section `d`: in its box, or on a symbol above it.
+pub fn over(d: &Drawn, at: (f32, f32)) -> bool {
+    d.frame().contains(at) || symbol_rects(d).any(|(_, r)| r.contains(at))
+}
+
 fn symbol(d: &Drawn, id: ViewsWindowId) -> Option<Rect> {
     symbol_rects(d).find(|(w, _)| *w == id).map(|(_, r)| r)
 }
@@ -417,6 +422,28 @@ fn stack_on(
     windows::touch(s, w);
 }
 
+/// Card `v` out of the trees and out of every Views window but `keep`.
+fn take_card(s: &mut SectionLayout, v: ViewId, keep: Option<ViewsWindowId>) {
+    for w in &mut s.windows {
+        w.tree = (w.tree.take()).and_then(|n| split_tree::remove(n, v).0);
+        w.away.retain(|a| a.tile != v);
+        if Some(w.id) != keep {
+            w.cards.retain(|c| *c != v);
+        }
+    }
+}
+
+/// Section `d`, arranged as `s`, without card `v`, which went to another section: a window it
+/// leaves empty goes too, as after a move inside the section.
+pub fn without(d: &Drawn, s: &SectionLayout, v: ViewId) -> SectionLayout {
+    let (mut s, mut open) = (s.clone(), d.open.clone());
+    let had = s.tree.is_some();
+    open.views.retain(|o| *o != v);
+    open.resting.retain(|o| *o != v);
+    take_card(&mut s, v, None);
+    settle_from(s, had, &d.home, &open)
+}
+
 /// Card `v` to `target` (`cardPlace`).
 fn place_card(s: &mut SectionLayout, open: &Open, v: ViewId, target: Target) -> Option<()> {
     let id = match target {
@@ -424,13 +451,7 @@ fn place_card(s: &mut SectionLayout, open: &Open, v: ViewId, target: Target) -> 
         Target::NewWindow => windows::make(s),
         Target::Beside(..) | Target::Stack(_) | Target::Row(_) => return None,
     };
-    for w in &mut s.windows {
-        w.tree = (w.tree.take()).and_then(|n| split_tree::remove(n, v).0);
-        w.away.retain(|a| a.tile != v);
-        if w.id != id {
-            w.cards.retain(|c| *c != v);
-        }
-    }
+    take_card(s, v, Some(id));
     let w = s.windows.iter_mut().find(|w| w.id == id)?;
     match target {
         Target::CardBeside(_, on, side) => {

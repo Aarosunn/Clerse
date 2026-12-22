@@ -866,15 +866,15 @@ pub fn frame(s: &SectionLayout) -> Rect {
 }
 
 /// The sections of `all` that must move so no two boxes are closer than `relax::GAP`, at their
-/// new places, when `changed` is how one of them is now. `mover` never yields.
+/// new places, when `changed` is how some of them are now. `mover` never yields.
 pub fn pushed(
     all: &[Drawn],
-    changed: Option<&SectionLayout>,
+    changed: &[SectionLayout],
     mover: Option<Mover>,
 ) -> Vec<SectionLayout> {
-    let now = |d: &Drawn| match changed {
-        Some(c) if c.root == d.layout.root => c.clone(),
-        _ => d.layout.clone(),
+    let now = |d: &Drawn| {
+        let c = changed.iter().find(|c| c.root == d.layout.root);
+        c.unwrap_or(&d.layout).clone()
     };
     let boxes: Vec<ChatSection> = (all.iter())
         .map(|d| ChatSection {

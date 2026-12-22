@@ -147,6 +147,9 @@ impl Workbench {
                 self.section_fit = Some((f, false));
             }
         }
+        if self.keep_camera {
+            self.section_fit = None;
+        }
         // The chat a branch was cut from by `/clear` closed: the branch has a section now, which
         // goes under the others as a new chat's does, selected or not.
         if l.canvas_shown {
@@ -312,7 +315,8 @@ impl Workbench {
         let t = follow_target(l, sel, r, section);
         // A window held by the pointer: the camera does not chase it (`Follow::track`). Nor in
         // full screen: the camera stays where the expand put it (artifact `refill`, a no-op).
-        let held = self.win_hold.is_some() || self.in_hand();
+        let still = std::mem::take(&mut self.keep_camera);
+        let held = self.win_hold.is_some() || self.in_hand() || still;
         let Source::Live(l) = &mut self.source else {
             return;
         };

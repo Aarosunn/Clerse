@@ -330,3 +330,34 @@ fn a_hidden_tab_is_found_under_the_pointer() {
     assert_eq!(at(t.x + 150.), Some(1));
     assert_eq!((at(end - 10.), at(end + 10.)), (Some(2), None));
 }
+
+/// `cardOut` / `cardIn`: a card that crosses is in one section after it. The window it leaves empty
+/// goes, one in a stack leaves its place to the other tab, and the new section opens a window for
+/// it.
+#[test]
+fn a_card_that_crosses_is_in_the_other_section_only() {
+    let cards = |s: &SectionLayout| -> Vec<ViewId> {
+        s.windows.iter().flat_map(|w| w.cards.clone()).collect()
+    };
+    let from = with(&open(&[], &[10]));
+    let to = with(&open(&[3], &[]));
+    let at = (to.frame().x + 40., to.frame().y + 40.);
+    let now = solve(&to.layout, &to.open);
+    let t = target(&to, &now, Held::Card(10), &[], at);
+    assert_eq!(t, Some(Target::NewWindow));
+    let (there, rect) = preview(&to, Held::Card(10), Target::NewWindow, &[]).unwrap();
+    assert!(rect.is_some_and(|r| r.w > 0.));
+    let left = without(&from, &from.layout, 10);
+    assert_eq!((cards(&left), cards(&there)), (vec![], vec![10]));
+    assert!(section::has(&from.layout, W1) && !section::has(&left, W1));
+    assert!(left.w < from.layout.w, "only the chat is left");
+
+    let d = stacked();
+    let shown = d.layout.stacks[0].shown;
+    let v = windows::find(&d.layout, shown).unwrap().cards[0];
+    let left = without(&d, &d.layout, v);
+    let mut open = d.open.clone();
+    open.views.retain(|o| *o != v);
+    let next = windows::top(&left, &open, shown);
+    assert!(next != shown && section::has(&left, SectionTile::Views(next)));
+}
