@@ -72,13 +72,13 @@ const SESSION_COST_BASE: &str =
                          json_extract(content_json, '$.cost_usd')))
      FROM nodes WHERE claude_session_id = ?1";
 
-/// [`Store::line_tip`]'s walk down `?1`'s first live non-btw children: one `nodes(parent_id)`
+/// [`Store::line_tip`]'s walk down `?1`'s first live, sent, non-btw children: one `nodes(parent_id)`
 /// index search per step (migration 0027).
 const LINE_TIP: &str = "WITH RECURSIVE line(id) AS (
          SELECT ?1
          UNION ALL
          SELECT (SELECT MIN(c.id) FROM nodes c
-                 WHERE c.parent_id = line.id AND c.deleted_at IS NULL
+                 WHERE c.parent_id = line.id AND c.deleted_at IS NULL AND c.status != 'draft'
                    AND c.id NOT IN (SELECT branch_node_id FROM asides
                                     WHERE branch_node_id IS NOT NULL))
          FROM line WHERE line.id IS NOT NULL)
@@ -521,8 +521,8 @@ impl Store {
     }
 
     /// The newest assistant node on `id`'s own line: from `id` down through each node's
-    /// lowest-id live child that is not a btw's branch (the chain its window draws), deleted
-    /// branches left out. Where a btw's plan tick shows (each branch its own plan, spec 10).
+    /// lowest-id live child that is not a btw's branch (the chain its window draws), drafts and
+    /// deleted branches left out. Where a btw's plan tick shows (each branch its own plan, spec 10).
     /// `None` when there is none.
     /// ponytail: follows the first child; a retry (`resend_of`, drawn in its original's place)
     /// or a `b` fork that happens to be the first child is followed like a continuation.

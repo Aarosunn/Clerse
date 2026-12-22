@@ -640,6 +640,11 @@ fn begin_turn(
                 n.content.permission_mode = recorded_mode;
                 n.status = NodeStatus::Done;
                 crate::features::chat::apply_initial_auto_meta(n, &prompt);
+        // Sent, it would rank by its id: an unmarked draft that is not its parent's continuation
+        // stays a window of its own.
+        if existing_head == Some(target.id) && target.parent_id.is_some() {
+            mode::ensure_window_head(&app.store, target.id)?;
+        }
                 Ok::<(), RpcError>(())
             })
             .map_err(internal)?
