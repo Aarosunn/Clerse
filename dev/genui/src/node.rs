@@ -1,6 +1,8 @@
 //! What a builder produces: a tree of drawable nodes, each placed relative to its parent.
 //! Pure data. `motion` moves between successive trees, `paint` draws the result.
 
+use std::sync::Arc;
+
 pub type P = (f32, f32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -127,6 +129,14 @@ pub struct Cue {
     pub out: bool,
 }
 
+/// How a figure that is drawn by hand is played.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Play {
+    pub secs: f32,
+    /// Where in the cues it is at evenly spaced moments, 0..1.
+    pub clock: Arc<[f32]>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
     pub key: String,
@@ -142,8 +152,8 @@ pub struct Node {
     pub snap: bool,
     /// Its moment, when a node above it has a `play`.
     pub cue: Option<Cue>,
-    /// This figure is drawn stroke by stroke over so many seconds, after the one before it.
-    pub play: Option<f32>,
+    /// This figure is drawn stroke by stroke, after the one before it.
+    pub play: Option<Play>,
     pub children: Vec<Node>,
 }
 

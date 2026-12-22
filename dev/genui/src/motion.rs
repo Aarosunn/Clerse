@@ -10,9 +10,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 
 use crate::build::HOLD;
 use crate::node::{Cue, Enter, Kind, Node, P};
+use crate::score::{EASE, TEMPO};
 
 /// Spring rate (1/s): about 90% there in 300 ms.
 pub const RATE: f32 = 13.;
@@ -24,8 +26,12 @@ const STAGGER_MAX: f32 = 0.22;
 const RISE: f32 = 6.;
 /// Seconds from the last word of a drawn figure to its first stroke.
 const LEAD: f32 = 0.06;
-/// Seconds a drawing starts before the one ahead of it ends.
-const OVERLAP: f32 = 0.35;
+/// Seconds a drawing starts before the one ahead of it ends: one comes to rest while the other
+/// comes up to speed.
+const OVERLAP: f32 = EASE;
+/// Seconds from now all that waits should be drawn in; what does not fit is drawn faster, up to a
+/// limit.
+const PATIENCE: f32 = 3.2 * TEMPO;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Spring {
@@ -68,9 +74,11 @@ struct Live {
     wait: f32,
     /// How fast `show` runs: a long curve takes a little longer to draw.
     pace: f32,
+    /// How fast its width runs: a panel that grows out of a small outline must not cut off its title.
+    widen: f32,
     seen: u64,
-    /// When the figure that starts here begins.
-    begin: Option<f32>,
+    /// When the figure that starts here begins, and how long it takes.
+    begin: Option<(f32, f32)>,
     /// Its moment in the drawing it is part of.
     beat: Option<(Drawing, Cue)>,
     /// Its place on screen when it does not follow its panel: ink stays where it is put while the
@@ -79,14 +87,15 @@ struct Live {
 }
 
 /// A figure being drawn: when it begins and how long it takes, s.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Drawing {
     begin: f32,
     secs: f32,
+    clock: Arc<[f32]>,
 }
 
 /// Where a visited node hangs.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Under {
     id: u64,
     slot: Option<usize>,
@@ -103,19 +112,20 @@ struct Under {
     dot: Option<(P, P)>,
 }
 
-/// 0..1 of a cue at a time. The whole drawing sets off and ends gently; within it a line that goes
-/// on into the next keeps its speed.
-fn progress((d, c): (Drawing, Cue), now: f32) -> f32 {
-    let t = ((now - d.begin) / d.secs).clamp(0., 1.);
-    let t = 0.55 * t + 0.45 * smooth(t);
-    if t >= 0.9999 {
-        1.
-    } else {
-        ((t - c.at) / c.dur.max(1e-4)).clamp(0., 1.)
+/// 0..1 of a cue at a time.
+fn progress((d, c): &(Drawing, Cue), now: f32) -> f32 {
+    let u = ((now - d.begin) / d.secs).clamp(0., 1.);
+    if u >= 1. {
+        return 1.;
     }
+    let clock = &d.clock;
+    let at = u * (clock.len() - 1) as f32;
+    let i = at as usize;
+    let t = clock[i] + (clock[i + 1] - clock[i]) * at.fract();
+    ((t - c.at) / c.dur.max(1e-4)).clamp(0., 1.)
 }
 
-fn smooth(t: f32) -> f32 {
+pub fn smooth(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
@@ -234,7 +244,7 @@ impl Motion {
         // Drawn in place: it does not come along with its neighbours.
         let placed = up.drawing.is_some() || n.play.is_some();
         let flying = if placed { &[] } else { flying };
-        let from = self.start(n, id, up);
+        let from = self.start(n, id, &up);
         let pts: &[P] = match &n.kind {
             Kind::Line { pts, .. } | Kind::Poly { pts, .. } => pts,
             _ => &[],
@@ -321,6 +331,7 @@ impl Motion {
                 },
                 wait: if drawable { wait } else { 0. },
                 pace: if n.enter == Enter::Trace { 0.7 } else { 1. },
+                widen: 1.,
                 seen: 0,
                 begin: None,
                 beat: None,
@@ -330,22 +341,30 @@ impl Motion {
                 (l.x, l.y) = (Spring::rest(x), Spring::rest(y));
                 (l.w, l.h) = (Spring::rest(w), Spring::rest(h));
                 l.show = Spring::rest(show);
+                l.widen = if w < n.w * 0.5 { 2.5 } else { 1. };
             }
             l
         });
         l.seen = round;
-        let drawing = match n.play {
-            Some(secs) => {
-                let begin = *l.begin.get_or_insert_with(|| {
+        let drawing = match &n.play {
+            Some(play) => {
+                let (begin, secs) = *l.begin.get_or_insert_with(|| {
                     let begin = (now + LEAD).max(*busy - OVERLAP);
+                    // With several waiting, the later ones hurry.
+                    let left = (PATIENCE - (begin - now)).max(play.secs * 0.6);
+                    let secs = play.secs.min(left);
                     *busy = begin + secs;
-                    begin
+                    (begin, secs)
                 });
-                Some(Drawing { begin, secs })
+                Some(Drawing {
+                    begin,
+                    secs,
+                    clock: play.clock.clone(),
+                })
             }
-            None => up.drawing,
+            None => up.drawing.clone(),
         };
-        l.beat = drawing.zip(n.cue);
+        l.beat = drawing.clone().zip(n.cue);
         (l.x.to, l.y.to, l.w.to, l.h.to) = (n.x, stands(n), n.w, n.h);
         (l.show.to, l.value.to) = (1., value);
         retarget(&mut l.pts, pts);
@@ -438,13 +457,13 @@ impl Motion {
                     let at = (l.x.at + d.w / 2., l.y.at + d.h / 2.);
                     (at, (l.x.v, l.y.v))
                 });
-            self.visit(c, below, fresh, &flying);
+            self.visit(c, below.clone(), fresh, &flying);
         }
     }
 
     /// Where a new node starts when it comes in for an outline that leaves: a panel takes over the
     /// one that held its place, the parts of a row split it between them. x, y, w, h, opacity.
-    fn start(&mut self, n: &Node, id: u64, up: Under) -> Option<[f32; 5]> {
+    fn start(&mut self, n: &Node, id: u64, up: &Under) -> Option<[f32; 5]> {
         if self.holds.is_empty() || self.still || self.live.contains_key(&id) {
             return None;
         }
@@ -492,9 +511,10 @@ impl Motion {
                 }
                 continue;
             }
-            for s in [&mut l.x, &mut l.y, &mut l.w, &mut l.h, &mut l.value] {
+            for s in [&mut l.x, &mut l.y, &mut l.h, &mut l.value] {
                 moving |= s.step(dt);
             }
+            moving |= l.w.step(dt * l.widen);
             moving |= l.show.step(dt * l.pace);
             for s in l.fixed.iter_mut().flat_map(|f| [&mut f.0, &mut f.1]) {
                 moving |= s.step(dt);
@@ -543,14 +563,14 @@ impl Motion {
                     p.v,
                 )
             });
-            let beat = l.beat.map(|b| (progress(b, self.now), b.1.out));
+            let beat = l.beat.as_ref().map(|b| (progress(b, self.now), b.1.out));
             let come = match beat {
                 Some((t, true)) => l.show.at.clamp(0., 1.) * (1. - t),
                 Some((t, false)) => smooth(t),
                 None => l.show.at.clamp(0., 1.),
             };
             let show = if self.still && beat.is_some() {
-                f32::from(!l.beat.is_some_and(|b| b.1.out))
+                f32::from(!l.beat.as_ref().is_some_and(|b| b.1.out))
             } else {
                 come
             };
@@ -698,6 +718,20 @@ pub fn along(pts: &[P], mut d: f32) -> P {
         d -= l;
     }
     pts.last().copied().unwrap_or_default()
+}
+
+/// The part of a polyline between two distances.
+pub fn cut(pts: &[P], from: f32, till: f32) -> Vec<P> {
+    let mut out = vec![along(pts, from)];
+    let mut d = 0.;
+    for w in pts.windows(2) {
+        d += length(w);
+        if d > from && d < till {
+            out.push(w[1]);
+        }
+    }
+    out.push(along(pts, till));
+    out
 }
 
 #[cfg(test)]

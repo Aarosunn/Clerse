@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use clerse_genui::build::{Look, reply};
 use clerse_genui::lang::split;
-use clerse_genui::motion::Motion;
+use clerse_genui::motion::{Motion, along, length};
 use clerse_genui::node::{Font, Kind, Measure, Node, P};
 use clerse_genui::pace::{LAG, Pace};
 
@@ -413,8 +413,8 @@ fn a_drawing_goes_along_its_lines() {
         let mut all = Vec::new();
         drawings(&tree, &mut all);
         for f in all {
-            let secs = f.play.unwrap();
-            assert!((0.5..=1.5).contains(&secs), "{name}: {secs} s");
+            let secs = f.play.as_ref().unwrap().secs;
+            assert!((1.0..=3.0).contains(&secs), "{name}: {secs} s");
             let whole = Ink::of(f);
             assert!(whole.till <= 1.001, "{name}: ends at {}", whole.till);
             fn uncued(n: &Node) -> bool {
@@ -478,6 +478,10 @@ fn a_drawing_never_moves() {
     // (first place, last place, first seen, whole since)
     type Seen = (P, P, f32, f32);
     for (name, d) in samples() {
+        let text: String = d.iter().map(|d| d.1.as_str()).collect();
+        let tree = reply(&split(&text, true), true, &Rough, 760., Look::Drawn);
+        let mut figures = Vec::new();
+        drawings(&tree, &mut figures);
         let mut parts: HashMap<u64, Seen> = HashMap::new();
         play(&d, Look::Drawn, |m, t| {
             for n in m.frame().iter().filter(|n| n.placed && n.alpha > 0.02) {
@@ -511,12 +515,229 @@ fn a_drawing_never_moves() {
         );
         assert!(last < end + 3000., "{name}: never whole");
         assert!(moved < 1., "{name}: a part moved {moved} px");
-        // The three the drawing was made for; a second figure (7b) counts in.
-        if ["6a-bst", "7a-adder", "7b-lowpass"].contains(&name.as_str()) {
-            let took = last - first;
+        // The three the drawing was made for, as slow as the owner asked for.
+        if !["6a-bst", "7a-adder", "7b-lowpass"].contains(&name.as_str()) {
+            continue;
+        }
+        let took = last - first;
+        let most = if figures.len() == 1 { 2400. } else { 3300. };
+        assert!(
+            (1400. ..=most).contains(&took),
+            "{name}: drawn in {took} ms"
+        );
+    }
+}
+
+/// A stroke of a figure: its points (absolute), and when it grows.
+struct Stroke {
+    pts: Vec<P>,
+    at: f32,
+    dur: f32,
+    arrow: bool,
+    key: String,
+}
+
+impl Stroke {
+    /// Is there ink of it within `near` of `p` at a moment?
+    fn inked(&self, p: P, t: f32, near: f32) -> bool {
+        let total = length(&self.pts);
+        let done = total * ((t - self.at) / self.dur.max(1e-5)).clamp(0., 1.);
+        t >= self.at
+            && (0..=(done / 0.5) as usize)
+                .map(|i| along(&self.pts, i as f32 * 0.5))
+                .any(|q| (p.0 - q.0).hypot(p.1 - q.1) < near)
+    }
+}
+
+/// Strokes, and what is not drawn but fades in (l, t, r, b, from): boxes, and names a wire leaves.
+fn strokes(n: &Node, at: P, out: &mut Vec<Stroke>, boxes: &mut Vec<([f32; 4], f32)>) {
+    let at = (at.0 + n.x, at.1 + n.y);
+    let only = n.children.len() == 1;
+    for c in &n.children {
+        let (x, y) = (at.0 + c.x, at.1 + c.y);
+        match (&c.kind, c.cue) {
+            (Kind::Line { pts, arrow, .. }, Some(q)) => out.push(Stroke {
+                pts: pts.iter().map(|p| (p.0 + x, p.1 + y)).collect(),
+                at: q.at,
+                dur: q.dur,
+                arrow: *arrow,
+                key: c.key.clone(),
+            }),
+            // The filled body of a diode bridges the wires on both sides of it.
+            (Kind::Poly { pts, .. }, Some(q)) => {
+                let by = |f: fn(f32, f32) -> f32, g: fn(&P) -> f32| {
+                    pts.iter().map(g).reduce(f).unwrap_or(0.)
+                };
+                let (l, r) = (by(f32::min, |p| p.0), by(f32::max, |p| p.0));
+                let (t, b) = (by(f32::min, |p| p.1), by(f32::max, |p| p.1));
+                boxes.push(([x + l, y + t, x + r, y + b], q.at));
+            }
+            (Kind::Rect { .. }, Some(q)) => boxes.push(([x, y, x + c.w, y + c.h], q.at)),
+            (Kind::Text { .. }, Some(q)) if only && n.w > 0. => {
+                boxes.push(([at.0, at.1, at.0 + n.w, at.1 + n.h], q.at));
+            }
+            _ => {}
+        }
+        strokes(c, at, out, boxes);
+    }
+}
+
+/// No ink out of nowhere: every stroke sets off from ink that is there at that moment.
+#[test]
+fn every_stroke_grows_out_of_ink() {
+    for (name, d) in samples() {
+        let text: String = d.into_iter().map(|d| d.1).collect();
+        let tree = reply(&split(&text, true), true, &Rough, 760., Look::Drawn);
+        let mut all = Vec::new();
+        drawings(&tree, &mut all);
+        for b in all.into_iter().filter_map(board) {
+            let (mut ink, mut boxes) = (Vec::new(), Vec::new());
+            strokes(b, (-b.x, -b.y), &mut ink, &mut boxes);
+            // Symbols have gaps of their own: a capacitor's plates, a ground sign, a lamp's rays.
+            let near = if b.key == "circuit" { 9. } else { 2.5 };
+            let first = ink.iter().map(|s| s.at).fold(f32::MAX, f32::min);
+            for (i, s) in ink.iter().enumerate() {
+                let p = s.pts[0];
+                let joined = ink.iter().enumerate().any(|(j, o)| {
+                    j != i && (o.at < s.at || j < i) && o.inked(p, s.at + 2e-3, near)
+                }) || boxes.iter().any(|(b, at)| {
+                    *at <= s.at + 1e-4
+                        && p.0 > b[0] - 3.
+                        && p.0 < b[2] + 3.
+                        && p.1 > b[1] - 3.
+                        && p.1 < b[3] + 3.
+                });
+                let begins = b.key == "circuit" && s.at <= first + 1e-4;
+                assert!(
+                    joined || begins || s.arrow && b.key == "circuit",
+                    "{name} {}: {} at {p:?} comes out of nowhere at {:.3}",
+                    b.key,
+                    s.key,
+                    s.at
+                );
+            }
+        }
+    }
+}
+
+/// Logic runs from left to right: no part begins before one that stands left of it, and no wire
+/// waits, finished, for its gate.
+#[test]
+fn logic_is_drawn_from_left_to_right() {
+    for (name, d) in samples() {
+        let text: String = d.into_iter().map(|d| d.1).collect();
+        let tree = reply(&split(&text, true), true, &Rough, 760., Look::Drawn);
+        let mut all = Vec::new();
+        drawings(&tree, &mut all);
+        for b in all.into_iter().filter_map(board) {
+            if b.key != "logic" {
+                continue;
+            }
+            let from = |n: &Node| Ink::of(n).from.unwrap();
+            let is_line = |n: &&Node| matches!(n.kind, Kind::Line { .. });
+            let mut parts: Vec<&Node> = b
+                .children
+                .iter()
+                .filter(|n| matches!(n.kind, Kind::Group))
+                .collect();
+            parts.sort_by(|a, b| (a.x + a.w / 2.).total_cmp(&(b.x + b.w / 2.)));
+            for w in parts.windows(2) {
+                let apart = w[1].x + w[1].w / 2. - w[0].x - w[0].w / 2. > 14.;
+                assert!(
+                    !apart || from(w[1]) >= from(w[0]) - 1e-4,
+                    "{name}: {} begins before {}",
+                    w[1].key,
+                    w[0].key
+                );
+            }
+            for l in b.children.iter().filter(is_line) {
+                let Kind::Line { pts, .. } = &l.kind else {
+                    continue;
+                };
+                let (a, z) = (pts[0], pts[pts.len() - 1]);
+                let to = parts.iter().find(|p| {
+                    (z.0 - p.x).abs() < 3. && z.1 > p.y - 3. && z.1 < p.y + p.h + 3. && a.0 < z.0
+                });
+                if let Some(p) = to {
+                    let idle = from(p) - Ink::of(l).till;
+                    assert!(idle < 0.03, "{name}: {} waits {idle}", l.key);
+                }
+            }
+        }
+    }
+}
+
+/// How much ink is on screen, px of stroke at full contrast: a line as far as it is drawn, the
+/// outline of a box and half the width of a word as far as they have faded in.
+fn ink(m: &Motion) -> f32 {
+    let light = |c: u32| ((c >> 16 & 255) + (c >> 8 & 255) + (c & 255)) as f32;
+    let weight = |c: u32| {
+        let ground = light(clerse_genui::build::PANEL);
+        ((light(c) - ground).abs() / (light(clerse_theme::tokens::TEXT) - ground)).min(1.)
+    };
+    m.frame()
+        .iter()
+        .filter(|n| n.placed && n.alpha > 0.)
+        .map(|n| match &n.kind {
+            Kind::Line { pts, color, .. } => length(pts) * n.show * weight(*color),
+            Kind::Rect {
+                stroke: Some((c, _)),
+                ..
+            }
+            | Kind::Rect { fill: Some(c), .. } => 2. * (n.w + n.h) * n.alpha * weight(*c),
+            Kind::Text { color, .. } => 0.5 * n.w * n.alpha * weight(*color),
+            _ => 0.,
+        })
+        .sum()
+}
+
+/// The ink of a drawing flows: over any 80 ms in its middle (between 15% and 85% of the ink) the
+/// rate stays near the average of that stretch. Neither a burst nor a pause, also not where one
+/// figure hands over to the next.
+#[test]
+fn ink_flows_evenly() {
+    const OVER: usize = 5;
+    for (name, d) in samples() {
+        let text: String = d.into_iter().map(|d| d.1).collect();
+        let tree = reply(&split(&text, true), true, &Rough, 760., Look::Drawn);
+        let mut all = Vec::new();
+        drawings(&tree, &mut all);
+        // Each figure alone, and all of them after each other.
+        let mut runs: Vec<(String, Node)> = all
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (format!("figure {i}"), (*f).clone()))
+            .collect();
+        // From the third on they hurry, so three do not have one rate.
+        if runs.len() == 2 {
+            runs.push(("all".into(), tree.clone()));
+        }
+        for (what, tree) in runs {
+            let mut m = Motion::default();
+            m.aim(&tree);
+            let mut done = vec![0.];
+            while m.step(1. / 60.) {
+                done.push(ink(&m));
+            }
+            let total = done[done.len() - 1];
+            let a = done.partition_point(|x| *x < total * 0.15);
+            let b = done.partition_point(|x| *x < total * 0.85);
+            let mean = (done[b] - done[a]) / (b - a) as f32;
+            let rates: Vec<f32> = (a..b - OVER)
+                .map(|i| (done[i + OVER] - done[i]) / OVER as f32 / mean)
+                .collect();
+            let most = rates.iter().copied().fold(0., f32::max);
+            let least = rates.iter().copied().fold(f32::MAX, f32::min);
+            println!("{name:<18} {what:<9} ink rate {least:.2}..{most:.2} of its average");
+            // Figures of their own length and ink: each keeps its own rate.
+            let (low, high) = if what == "all" {
+                (0.35, 1.9)
+            } else {
+                (0.6, 1.4)
+            };
             assert!(
-                (700. ..=1500.).contains(&took),
-                "{name}: drawn in {took} ms"
+                least > low && most < high,
+                "{name} {what}: ink rate {least:.2}..{most:.2} of its average"
             );
         }
     }

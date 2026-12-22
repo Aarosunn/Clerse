@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use crate::lang::num;
-use crate::motion::{Drawn, along, length};
+use crate::motion::{Drawn, along, cut, length};
 use crate::node::{Font, Kind, Measure, P, Weight};
 
 fn run(len: usize, f: Font, color: Hsla) -> TextRun {
@@ -256,20 +256,6 @@ fn one(d: &Drawn, at: P, pulse: f32, window: &mut Window, cx: &mut App) {
 
 fn to(p: P, at: P) -> Point<Pixels> {
     point(px(p.0 + at.0), px(p.1 + at.1))
-}
-
-/// The part of a polyline between two distances.
-fn cut(pts: &[P], from: f32, till: f32) -> Vec<P> {
-    let mut out = vec![along(pts, from)];
-    let mut d = 0.;
-    for w in pts.windows(2) {
-        d += length(w);
-        if d > from && d < till {
-            out.push(w[1]);
-        }
-    }
-    out.push(along(pts, till));
-    out
 }
 
 fn stroke(pts: &[P], radius: f32, width: f32, at: P, ink: Hsla, window: &mut Window) {
