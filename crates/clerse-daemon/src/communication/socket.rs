@@ -496,6 +496,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::ChatUpdate {
             node_id,
             title,
+            tab_named,
             description,
             by,
             collection,
@@ -505,6 +506,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             node_id,
             chat::ChatPatch {
                 title,
+                tab_named,
                 description,
                 by,
                 collection,
@@ -520,6 +522,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             node_id,
             chat::ChatPatch {
                 title: None,
+                tab_named: None,
                 description: None,
                 by: clerse_protocol::Author::Owner,
                 collection: None,
@@ -576,9 +579,12 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             project_id,
             parent_id,
             message_id,
+            options,
         } => {
             project_exists(project_id)?;
-            to_value(chat::create_branch(app, project_id, parent_id, message_id)?)
+            to_value(chat::create_branch(
+                app, project_id, parent_id, message_id, options,
+            )?)
         }
         Call::BranchDock { node_id, docked } => to_value(chat::dock_branch(app, node_id, docked)?),
         Call::TurnSend {

@@ -132,6 +132,10 @@ impl App {
         {
             item.remove("data");
         }
+        // Nor the tool call of a deleted branch's card: its node has it.
+        if let Some(view) = v.get_mut("view").and_then(|w| w.as_object_mut()) {
+            view.remove("call");
+        }
         let kind = v["event"].as_str().unwrap_or("unknown");
         if let Err(e) = self
             .store

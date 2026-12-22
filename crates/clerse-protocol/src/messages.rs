@@ -82,14 +82,17 @@ pub enum Call {
     /// (`not_found`; `bad_request` when `node_id` is neither a root nor a branch head). `by` says
     /// who writes `title` / `description`: an `agent` write never replaces an `owner` one (it
     /// succeeds and changes nothing); an `owner` write replaces anything; `""` clears (a cleared
-    /// title falls back to the client's derived one). Only the owner may set `collection` (`""`
-    /// clears) or `state`, and both require the chat's root node. Emits `node_updated` when
-    /// something changed.
+    /// title falls back to the client's derived one). Only the owner may set `tab_named`,
+    /// `collection` (`""` clears) or `state`; the last two require the chat's root node. Emits
+    /// `node_updated` when something changed.
     #[serde(rename = "chat.update")]
     ChatUpdate {
         node_id: NodeId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
+        /// The tab shows the title (`content.tab_named`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab_named: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         description: Option<String>,
         by: Author,
@@ -140,9 +143,13 @@ pub enum Call {
     NodeRestore { node_id: NodeId },
     /// → `Node`: a new empty draft user node, the head of a branch window: under the reply
     /// `parent_id`, or beside the sent user message `message_id` (same context as it had; for a
-    /// chat's first message that is none, so the branch is a chat of its own). With neither, a new
-    /// chat. Its `content.branch_of` names the message it stands beside. `bad_request` for both
-    /// ids, or a `message_id` that is not a sent user message.
+    /// chat's first message that is none, so the branch is a root node, but no chat:
+    /// [`Node::is_branch`](crate::Node::is_branch)). With neither, a new chat. Its
+    /// `content.branch_of` names the message it stands beside. The options are kept on the draft
+    /// (`account_id`, `content.model`, `content.effort`) for the client to send its first message
+    /// with; without `account_id` it is on the account of the message or reply. Errors:
+    /// `not_found` (an account too), `bad_request` for both ids, a `message_id` that is not a sent
+    /// user message, or a bad option.
     #[serde(rename = "branch.create")]
     BranchCreate {
         project_id: ProjectId,
@@ -150,6 +157,8 @@ pub enum Call {
         parent_id: Option<NodeId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message_id: Option<NodeId>,
+        #[serde(flatten)]
+        options: TurnOptions,
     },
     /// → the branch head `Node`. Docks (`true`) or undocks (`false`) the branch window `node_id`
     /// belongs to onto its parent message's version switcher. Persisted on the branch head's
@@ -860,7 +869,8 @@ mod tests {
         let req: Request = serde_json::from_value(json!({
             "id": 34,
             "method": "branch.create",
-            "params": {"project_id": 1, "message_id": 15}
+            "params": {"project_id": 1, "message_id": 15, "account_id": 2, "model": "opus",
+                "effort": "high"}
         }))
         .unwrap();
         assert_eq!(
@@ -868,7 +878,12 @@ mod tests {
             Call::BranchCreate {
                 project_id: 1,
                 parent_id: None,
-                message_id: Some(15)
+                message_id: Some(15),
+                options: crate::TurnOptions {
+                    account_id: Some(2),
+                    model: Some("opus".into()),
+                    effort: Some("high".into()),
+                },
             }
         );
         assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);

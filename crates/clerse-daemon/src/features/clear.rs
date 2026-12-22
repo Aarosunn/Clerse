@@ -474,7 +474,8 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
         .map_err(internal)?;
 
     // P15: detach visible branches hanging off this window's cleared messages as their own root
-    // chats labelled `detached_from_clear = true` (sub-branches stay under their branch).
+    // chats labelled `detached_from_clear = true` (sub-branches stay under their branch). One made
+    // at the first message of the chat, or after an earlier `/clear`, has no parent among them.
     let window_ids: HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
     let epoch_ids: HashSet<NodeId> = epoch_nodes.iter().map(|n| n.id).collect();
     let visible = app
@@ -484,7 +485,8 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
     let branch_heads: Vec<NodeId> = visible
         .iter()
         .filter(|n| {
-            n.parent_id.is_some_and(|p| epoch_ids.contains(&p))
+            let made_at = n.content.branch_of.filter(|_| n.is_branch());
+            (n.parent_id.into_iter().chain(made_at)).any(|id| epoch_ids.contains(&id))
                 && !window_ids.contains(&n.id)
                 && n.content.resend_of.is_none()
         })
@@ -505,16 +507,19 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
             let before = (
                 n.content.title.clone(),
                 n.content.title_by,
+                n.content.tab_named,
                 n.content.description.clone(),
                 n.content.described_by,
             );
             n.content.title = None;
             n.content.title_by = None;
+            n.content.tab_named = false;
             n.content.description = None;
             n.content.described_by = None;
             head_meta_changed = (
                 n.content.title.clone(),
                 n.content.title_by,
+                n.content.tab_named,
                 n.content.description.clone(),
                 n.content.described_by,
             ) != before;

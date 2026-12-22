@@ -423,7 +423,7 @@ async fn a_branch_beside_a_message_names_the_message_it_is_a_version_of() {
         (json!({"parent_id": a1}), json!(a1), json!(u2)),
         // Nothing follows a3 yet: a branch there is a version of no message.
         (json!({"parent_id": a3}), json!(a3), json!(null)),
-        // A first message has no context: its branch is a chat of its own.
+        // A first message has no context: its branch is a root, but no chat.
         (json!({"message_id": root}), json!(null), json!(root)),
     ] {
         let mut call = params.clone();
@@ -432,12 +432,14 @@ async fn a_branch_beside_a_message_names_the_message_it_is_a_version_of() {
         assert_eq!(b["parent_id"], parent, "{params}");
         assert_eq!(b["content"]["branch_of"], of, "{params}");
         assert_eq!(b["status"], "draft", "{params}");
+        assert_eq!(b["content"]["branch_head"], true, "{params}");
     }
     // A direct fork from an older reply is a version of what followed it too.
     let (fork, _) = c.turn_with(a1, "instead", json!({})).await;
     let nodes = c.nodes(pid).await;
     let fork = nodes.iter().find(|n| n.id == fork).unwrap();
     assert_eq!(fork.content.branch_of, Some(u2));
+    assert!(fork.is_branch());
 
     let code = |r: Result<Value, (String, String)>| r.unwrap_err().0;
     for (params, want) in [

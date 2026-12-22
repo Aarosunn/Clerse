@@ -41,6 +41,7 @@ fn the_drawers_chat_row_makes_a_root_branch(cx: &mut TestAppContext) {
             project_id: 1,
             parent_id: None,
             message_id: None,
+            options: Default::default(),
         }]
     );
     assert!(!wb.read_with(cx, |t, _| t.add_open), "picking closes it");

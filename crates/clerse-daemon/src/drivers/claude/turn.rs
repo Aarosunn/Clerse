@@ -138,15 +138,18 @@ impl Drop for Busy {
     }
 }
 
-/// The chat a node belongs to, as ONE key for the turn slot (`begin_turn`) and `turn.cancel`: the
-/// node's top ancestor, by the first attempt at that message (a retry of a chat's first message is
-/// a root too), so Stop by any node's id finds it.
+/// The chat a node belongs to, by its first message's first attempt: what the task list, the slash
+/// commands and the subagents go by, all windows of the chat together ([`Node::toward_chat`]).
 pub(crate) fn root_of(app: &App, id: NodeId) -> Result<NodeId, RpcError> {
-    let node = (app.store.get_node(id).map_err(internal)?)
+    let mut node = (app.store.get_node(id).map_err(internal)?)
         .ok_or_else(|| not_found(format!("no node {id}")))?;
-    let ancestors = app.store.ancestors(id).map_err(internal)?;
-    let root = ancestors.first().unwrap_or(&node);
-    Ok(root.content.resend_of.unwrap_or(root.id))
+    while let Some(up) = node.toward_chat() {
+        let Some(n) = app.store.get_node(up).map_err(internal)? else {
+            break;
+        };
+        node = n;
+    }
+    Ok(node.id)
 }
 
 /// `not_found` for a node in a deleted branch: nothing grows there until it is restored.
@@ -354,6 +357,20 @@ fn check_effort(effort: &str) -> Result<(), RpcError> {
         || !effort.chars().all(word)
     {
         return Err(bad_request(format!("not an effort level: {effort:?}")));
+    }
+    Ok(())
+}
+
+/// Options a client gives ahead of a turn: what `turn.send` would refuse is refused here.
+pub(crate) fn check_options(app: &App, o: &TurnOptions) -> Result<(), RpcError> {
+    if let Some(m) = &o.model {
+        check_model(m)?;
+    }
+    if let Some(e) = &o.effort {
+        check_effort(e)?;
+    }
+    if let Some(a) = o.account_id {
+        accounts::cli(app, a)?;
     }
     Ok(())
 }
@@ -711,6 +728,7 @@ fn begin_turn(
             ..Default::default()
         };
         if creates_new_window && let Some(p) = parent {
+            content.branch_head = true;
             content.branch_of = crate::features::chat::next_message(app, p)?;
         }
         // A direct fork / branch turn gets its auto-title (<= 32) and auto-description (<= 200)

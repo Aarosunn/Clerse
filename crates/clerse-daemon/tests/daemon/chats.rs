@@ -1557,3 +1557,95 @@ async fn closing_a_chat_persists_across_daemon_restart_and_restores() {
             .off_canvas
     );
 }
+
+// ---------- branches as chats of their own right (ADR 0024) ----------
+
+/// Nothing stands above a chat's first message, so a branch made there is a root node. It is
+/// still a branch like any other: named like one, docked, deleted, and part of its chat.
+#[tokio::test]
+async fn a_branch_at_the_first_message_docks_and_deletes() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.turn(root, "first").await;
+    let b = c
+        .call(
+            "branch.create",
+            json!({"project_id": pid, "message_id": root}),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    c.turn(
+        b,
+        "Explore a separate timeout strategy for Bash versus Edit",
+    )
+    .await;
+    // One chat, one task list (ADR 0010).
+    assert_eq!(env.task_list(1), env.task_list(0));
+    let node = c.nodes(pid).await.into_iter().find(|n| n.id == b).unwrap();
+    assert!(node.is_branch() && node.parent_id.is_none(), "{node:?}");
+    let title = node.content.title.unwrap();
+    assert!(title.chars().count() <= 32, "a branch's title: {title}");
+    assert!(node.content.description.is_some());
+
+    // What only a chat has is refused.
+    for extra in [json!({"state": "archived"}), json!({"collection": "Work"})] {
+        let err = c.try_call("chat.update", chat(b, extra)).await;
+        assert_eq!(err.unwrap_err().0, "bad_request");
+    }
+    c.call("chat.update", chat(b, json!({"title": "Mine"})))
+        .await;
+    let docked = c
+        .call("branch.dock", json!({"node_id": b, "docked": true}))
+        .await;
+    assert_eq!(docked["content"]["docked"], true);
+
+    c.call("node.delete", json!({"node_id": b})).await;
+    let ids = |ns: Vec<Node>| ns.iter().map(|n| n.id).collect::<Vec<_>>();
+    assert_eq!(ids(c.nodes(pid).await), [root, root + 1]);
+    let back = c.call("node.restore", json!({"node_id": b})).await;
+    assert_eq!(back.as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_branch_keeps_the_given_model_effort_and_account() {
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.turn(root, "first").await;
+    let second = c
+        .call(
+            "account.add",
+            json!({"driver": "claude", "name": "Second", "config_dir": env.dir.path().join("second")}),
+        )
+        .await["id"]
+        .clone();
+    let at = |extra: Value| {
+        let mut p = json!({"project_id": pid, "message_id": root});
+        (p.as_object_mut().unwrap()).extend(extra.as_object().unwrap().clone());
+        p
+    };
+    for (extra, code) in [
+        (json!({"model": "-p"}), "bad_request"),
+        (json!({"effort": "very high"}), "bad_request"),
+        (json!({"account_id": 99}), "not_found"),
+    ] {
+        let err = c.try_call("branch.create", at(extra)).await;
+        assert_eq!(err.unwrap_err().0, code);
+    }
+    assert_eq!(c.nodes(pid).await.len(), 2, "refused before any node");
+    let picks = json!({"account_id": second, "model": "opus", "effort": "high"});
+    let given = c.call("branch.create", at(picks)).await["id"].clone();
+    // None given: the message's account, and no picks of its own.
+    let bare = c.call("branch.create", at(json!({}))).await["id"].clone();
+    drop(c);
+    env.restart().await;
+    let nodes = env.client().await.nodes(pid).await;
+    let picks = |id: &Value| {
+        let n = nodes.iter().find(|n| json!(n.id) == *id).unwrap();
+        json!([n.account_id, n.content.model, n.content.effort])
+    };
+    assert_eq!(picks(&given), json!([second, "opus", "high"]));
+    assert_eq!(picks(&bare), json!([1, null, null]));
+}
