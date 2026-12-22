@@ -128,6 +128,33 @@ async fn real_capture_background_agent() {
     assert!(!of_agents(&text).is_empty(), "no line of an agent");
 }
 
+/// A settings folder without a login: what the CLI says, and that it gives no API status. Costs
+/// nothing: it never gets as far as a request.
+#[tokio::test]
+#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
+async fn real_capture_not_logged_in() {
+    let Some(run) = RealRun::start("real_capture_not_logged_in", 1) else {
+        return;
+    };
+    let proj = record::project(&run);
+    // In the project, so that the sanitizer writes its path like the project's.
+    let folder = proj.join("no-login");
+    std::fs::create_dir(&folder).unwrap();
+    let mut chat = Direct::spawn_in(&run, &proj, &chat_args("auto", run.model()), &folder);
+    chat.send("Reply with OK.").await;
+    let turn = chat.turn(PROBE).await;
+    chat.close().await;
+    let saved = record::save(&run, 1, "not_logged_in");
+    run.record();
+
+    let text = saved.unwrap_or_else(|e| panic!("{e}"));
+    let result = turn.result.unwrap_or_else(|| panic!("no result: {text}"));
+    fact("result", &result["result"]);
+    fact("api_error_status", &result["api_error_status"]);
+    fact("total_cost_usd", &result["total_cost_usd"]);
+    assert_eq!(result["is_error"], true, "it had a login: {result}");
+}
+
 /// An agent that starts an agent: whose `parent_tool_use_id` the inner one's lines carry.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]

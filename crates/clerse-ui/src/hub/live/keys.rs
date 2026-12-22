@@ -344,6 +344,26 @@ pub(super) fn hold(
     }
 }
 
+/// Copied `text` goes into the field that has the keys, as one line. False: none has them.
+pub fn paste_text(st: &mut MenuState, text: &str) -> bool {
+    let line = text.trim().lines().collect::<Vec<_>>().join(" ");
+    let line = line.chars().filter(|c| !c.is_control());
+    match st.editing {
+        Editing::None => return false,
+        field => field_text(st, field).extend(line),
+    }
+    true
+}
+
+/// The text of the open `field`, to change.
+fn field_text(st: &mut MenuState, field: Editing) -> &mut String {
+    match field {
+        Editing::Filter => st.filter.get_or_insert_default(),
+        Editing::NewAccount(f) => st.sheet.adding.get_or_insert_default().typing(f),
+        _ => &mut st.text,
+    }
+}
+
 pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     let field = st.editing;
     match key {
@@ -351,6 +371,7 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
             st.editing = Editing::None;
             match field {
                 Editing::Filter => st.filter = None,
+                Editing::NewAccount(_) => st.sheet.adding = None,
                 _ => st.text.clear(),
             }
             None
@@ -366,17 +387,19 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
                 Editing::Filter => None,
                 Editing::Why => deny_why(st, live),
                 Editing::Collection => add(st, live),
+                Editing::Account(id) => rename_account(st, live, id),
+                // On to the folder; what is typed stays until the daemon has taken it.
+                Editing::NewAccount(on) => {
+                    st.editing = Editing::NewAccount(AccountField::Folder);
+                    (on == AccountField::Folder).then(|| add_account(st))?
+                }
                 Editing::None => None,
             }
         }
+        k if !typed(k) => None,
         k => {
-            let text = if field == Editing::Filter {
-                st.filter.get_or_insert_default()
-            } else {
-                &mut st.text
-            };
+            let text = field_text(st, field);
             match k {
-                _ if !typed(k) => return None,
                 "backspace" => {
                     text.pop();
                 }

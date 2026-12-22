@@ -1,5 +1,6 @@
 use super::*;
 use clerse_protocol::AllowRule;
+use std::path::Path;
 
 // ---- settings -------------------------------------------------------------------------------
 
@@ -84,7 +85,7 @@ fn the_permissions_page_is_the_timeout_its_choice_the_model_and_the_rules() {
     let s = sheet(&l, &st);
     assert_eq!(
         s.subtitle,
-        "How long Claude waits, and what it can do without asking."
+        "How long an agent waits, and what it can do without asking."
     );
     let p = perms(&l, &st);
     let t = &p.timeout;
@@ -103,7 +104,7 @@ fn the_permissions_page_is_the_timeout_its_choice_the_model_and_the_rules() {
         [
             (
                 "Deny and keep going".into(),
-                "Claude carries on without it.".into()
+                "The agent carries on without it.".into()
             ),
             (
                 "Deny and stop".into(),
@@ -661,8 +662,21 @@ fn fixture_scenes_are_untouched() {
 
 fn usage_page(l: &Live, st: &MenuState) -> Vec<Usage> {
     match sheet(l, st).page {
-        Page::Usage(u) => u,
+        Page::Usage(u) => u.accounts,
         p => panic!("{p:?}"),
+    }
+}
+
+fn add_account_row(l: &Live, st: &MenuState) -> AddAccount {
+    match sheet(l, st).page {
+        Page::Usage(u) => u.add,
+        p => panic!("{p:?}"),
+    }
+}
+
+fn type_in(st: &mut MenuState, l: &Live, text: &str) {
+    for c in text.chars() {
+        assert_eq!(key(st, l, &c.to_string()), None);
     }
 }
 
@@ -918,8 +932,10 @@ fn the_usage_headers_fold_by_keys_and_click() {
     for (k, at) in [
         ("k", "Claude Code"),
         ("j", "Work"),
-        ("down", "Work"),
-        ("up", "Claude Code"),
+        ("down", AddAccount::LABEL),
+        ("j", AddAccount::LABEL),
+        ("up", "Work"),
+        ("k", "Claude Code"),
         ("j", "Work"),
     ] {
         key(&mut st, &l, k);
@@ -953,6 +969,125 @@ fn the_usage_headers_fold_by_keys_and_click() {
     // An account this app does not have: nothing.
     click(&mut st, &l, Click::UsageFold(9));
     assert_eq!(st.sheet.zone, SheetZone::Nav);
+}
+
+/// D4: a double click on an account's name edits it in place; Enter and a press elsewhere send the
+/// new name for that account, Esc and an empty or unchanged name send nothing.
+#[test]
+fn an_accounts_name_is_edited_in_its_header() {
+    let l = two_accounts();
+    let name = |id, name: &str| {
+        Some(Action::Send(Call::AccountUpdate {
+            account_id: id,
+            name: Some(name.into()),
+            bin: None,
+            config_dir: None,
+        }))
+    };
+    let renaming = |st: &MenuState| -> Vec<Option<String>> {
+        usage_page(&l, st).into_iter().map(|u| u.renaming).collect()
+    };
+    let mut st = opened(Section::Usage);
+    click(&mut st, &l, Click::AccountName(2));
+    assert_eq!(renaming(&st), [None, Some("Work".into())]);
+    assert_eq!(scene(&l, &st).cursors(), ["Work"]);
+    // Letters that are keys of the page are text here.
+    type_in(&mut st, &l, "jh");
+    assert_eq!(key(&mut st, &l, "enter"), name(2, "Workjh"));
+    assert_eq!(renaming(&st), [None, None]);
+
+    click(&mut st, &l, Click::AccountName(1));
+    type_in(&mut st, &l, "!");
+    assert_eq!(
+        click(&mut st, &l, Click::FieldAway),
+        name(1, "Claude Code!")
+    );
+
+    for keys in [
+        &["x", "escape"][..],
+        &["enter"],
+        &["x", "backspace", "enter"],
+    ] {
+        click(&mut st, &l, Click::AccountName(2));
+        for k in keys {
+            assert_eq!(key(&mut st, &l, k), None, "{keys:?}");
+        }
+        assert_eq!(st.editing, Editing::None);
+    }
+    click(&mut st, &l, Click::AccountName(2));
+    st.text = "  ".into();
+    assert_eq!(key(&mut st, &l, "enter"), None);
+    // Leaving the page takes the field with it, and an account this app does not have has none.
+    click(&mut st, &l, Click::AccountName(2));
+    click(&mut st, &l, Click::Section(Section::Daemon));
+    assert_eq!((st.editing, st.text.as_str()), (Editing::None, ""));
+    let mut st = opened(Section::Usage);
+    click(&mut st, &l, Click::AccountName(9));
+    assert_eq!(st.editing, Editing::None);
+}
+
+/// D4: "Add a Claude account" opens a name and a folder; Enter goes on to the folder, then sends
+/// both once. A refusal is shown and keeps the text; the form closes when the daemon took it, and
+/// the account's block is not the form's to draw.
+#[test]
+fn an_account_is_added_with_a_name_and_a_folder_and_a_refusal_keeps_the_text() {
+    let l = two_accounts();
+    let mut st = opened(Section::Usage);
+    click(&mut st, &l, Click::AddAccount);
+    type_in(&mut st, &l, "Spare");
+    assert_eq!(key(&mut st, &l, "enter"), None);
+    type_in(&mut st, &l, "/home/me/.claude-3");
+    let sent = Some(Action::Send(Call::AccountAdd {
+        driver: Driver::Claude,
+        name: "Spare".into(),
+        bin: None,
+        config_dir: Some("/home/me/.claude-3".into()),
+    }));
+    assert_eq!(key(&mut st, &l, "enter"), sent);
+    assert_eq!(key(&mut st, &l, "enter"), None, "sent once");
+    let Some(Action::Send(call)) = &sent else {
+        unreachable!()
+    };
+
+    assert!(account_answered(&mut st, call, Some("already used".into())));
+    let form = add_account_row(&l, &st).form.expect("open");
+    let shown = AccountForm {
+        name: "Spare".into(),
+        folder: "/home/me/.claude-3".into(),
+        on: Some(AccountField::Folder),
+        refused: Some("already used".into()),
+        is_new: false,
+    };
+    assert_eq!(form, shown);
+    // The next change takes the reason away; it can be sent again.
+    key(&mut st, &l, "backspace");
+    assert_eq!(add_account_row(&l, &st).form.expect("open").refused, None);
+    type_in(&mut st, &l, "3");
+    assert_eq!(key(&mut st, &l, "enter"), sent);
+    assert!(account_answered(&mut st, call, None));
+    assert_eq!(add_account_row(&l, &st).form, None);
+    assert_eq!(st.editing, Editing::None);
+    assert_eq!(usage_page(&l, &st).len(), 2);
+
+    // By the keys: Enter on the row opens it, Esc closes it with its text, and an answer that
+    // comes then has no form to be shown in.
+    assert_eq!(scene(&l, &st).cursors(), [AddAccount::LABEL]);
+    key(&mut st, &l, "enter");
+    click(&mut st, &l, Click::AccountField(AccountField::Folder));
+    type_in(&mut st, &l, "x");
+    let Some(Action::Send(call)) = key(&mut st, &l, "enter") else {
+        panic!("sent");
+    };
+    key(&mut st, &l, "escape");
+    assert_eq!(add_account_row(&l, &st).form, None);
+    assert!(!account_answered(&mut st, &call, Some("no".into())));
+    // A click outside the sheet closes the open form first.
+    click(&mut st, &l, Click::AddAccount);
+    click(&mut st, &l, Click::Dismiss);
+    assert_eq!(
+        (st.layer, st.sheet.adding.is_none()),
+        (Layer::Settings, true)
+    );
 }
 
 fn cost_page(l: &Live, st: &MenuState) -> (String, Cost) {
@@ -1194,4 +1329,57 @@ fn a_folders_answer_is_a_row_and_a_click_turns_it_round() {
     });
     assert_eq!(click(&mut st, &l, Click::Folder(2)), Some(turned));
     assert_eq!(click(&mut st, &l, Click::Folder(1)), None);
+}
+
+/// The first form is closed before its answer; the second one was sent and waits for its own, also
+/// when something was typed in it since.
+#[test]
+fn the_answer_to_a_closed_form_does_not_count_for_the_next_one() {
+    let l = two_accounts();
+    let mut st = opened(Section::Usage);
+    let send = |st: &mut MenuState, name: &str| -> Call {
+        click(st, &l, Click::AddAccount);
+        type_in(st, &l, name);
+        key(st, &l, "enter");
+        type_in(st, &l, &format!("/home/me/{name}"));
+        match key(st, &l, "enter") {
+            Some(Action::Send(call)) => call,
+            other => panic!("{other:?}"),
+        }
+    };
+    let first = send(&mut st, "First");
+    key(&mut st, &l, "escape");
+    let second = send(&mut st, "Second");
+    assert!(!account_answered(&mut st, &first, None)); // the first was added
+    let form = add_account_row(&l, &st).form.expect("still waits");
+    assert_eq!(form.name, "Second");
+    type_in(&mut st, &l, "x");
+    assert!(account_answered(&mut st, &second, None));
+    assert_eq!(add_account_row(&l, &st).form, None);
+}
+
+/// A folder that is not there is said, not refused. It is looked for once per change.
+#[test]
+fn the_form_says_when_its_folder_is_not_there() {
+    let l = two_accounts();
+    let mut st = opened(Section::Usage);
+    click(&mut st, &l, Click::AccountField(AccountField::Folder));
+    let looks = std::cell::Cell::new(0);
+    let is_new = |st: &mut MenuState| {
+        look_for_folder(st, |f| {
+            looks.set(looks.get() + 1);
+            f == Path::new("/home/me/a")
+        });
+        add_account_row(&l, st).form.expect("open").is_new
+    };
+    assert!(!is_new(&mut st), "nothing is typed");
+    assert!(paste_text(&mut st, " /home/me/\n"));
+    assert!(is_new(&mut st));
+    type_in(&mut st, &l, "a");
+    assert!(!is_new(&mut st));
+    assert!(!is_new(&mut st));
+    assert_eq!(looks.get(), 2);
+    type_in(&mut st, &l, "b");
+    assert!(is_new(&mut st));
+    assert!(key(&mut st, &l, "enter").is_some(), "sent all the same");
 }

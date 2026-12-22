@@ -14,12 +14,15 @@
 //! A process that runs something in the background ([`Running::busy`], the one place that says so) is
 //! not idle, though no turn runs in it: it is neither evicted nor counted, its idle time starts when
 //! the last of it ends, and only its own end, "Stop" on a shell or the daemon's end stops that.
+//!
+//! How many stay is a question of memory, not of number: [`keep`] looks at what the idle ones use when
+//! one is parked and every [`LOOK_SECS`], and ends those unused longest until the rest fits.
 
 use crate::App;
 use crate::control::paths;
 use crate::control::permissions::{self, Asks};
 use crate::drivers::event::{DriverEvent, Woke};
-use crate::drivers::{self, AnySession, Purpose, Question, Setup, Stop};
+use crate::drivers::{self, AnySession, Purpose, Question, Setup, Stop, Users, process};
 use crate::execution::reply;
 use crate::execution::start::{NoPlace, own_place, start_own_turn};
 use crate::execution::turn::add_own_turn;
@@ -28,16 +31,19 @@ use crate::features::agents::TurnAgents;
 use crate::features::shells::{Busy, Running};
 use crate::features::{commands, mode, usage};
 use clerse_protocol::{AgentStatus, NodeId, PermissionMode, ProjectId};
-use std::collections::HashSet;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::{Notify, mpsc, oneshot};
 
-/// `global/max_live_processes`: idle processes kept (0-8, default 3, LRU).
-const DEFAULT_MAX_LIVE: usize = 3;
-/// `global/live_idle_secs`: an idle process is killed after this (1-86400, default 10 minutes).
-const DEFAULT_IDLE_SECS: u64 = 600;
+/// `global/live_memory_mb`: what all idle processes together may use; 0 keeps none.
+const DEFAULT_MEMORY_MB: u64 = 4096;
+pub(crate) const MAX_MEMORY_MB: u64 = 1024 * 1024;
+/// `global/live_idle_secs`: an idle process is killed after this (1-86400, default 1 hour).
+const DEFAULT_IDLE_SECS: u64 = 3600;
+/// How often the memory of the idle ones is looked at: it can grow without a turn.
+const LOOK_SECS: u64 = 60;
 /// How long a turn of the CLI's own waits for the turn that runs in its window to take its session.
 const TAKE_WAIT: Duration = Duration::from_secs(1);
 
@@ -60,7 +66,11 @@ struct Idle {
     setup: Setup,
     /// Its process; sessions can share one.
     pid: Option<u32>,
+    /// The sessions of that process, those with a turn too.
+    users: Option<Users>,
     busy: Busy,
+    /// An agent works in it that only its driver knows of.
+    agents: Arc<AtomicBool>,
     /// No turn goes on in it: it ends once nothing runs in it any more.
     retired: bool,
     /// Asks the task for the session. Dropped unasked, the session is dropped too.
@@ -69,15 +79,46 @@ struct Idle {
     questions: mpsc::UnboundedSender<Question>,
 }
 
-/// Idle sessions, least recently used first.
-#[derive(Default)]
+impl Idle {
+    /// Nothing runs in it.
+    fn rests(&self) -> bool {
+        !self.busy.is() && !self.agents.load(Ordering::Relaxed)
+    }
+}
+
+/// What processes use, in bytes; one that cannot be read is missing.
+type Memory = Arc<dyn Fn(&[u32]) -> HashMap<u32, u64> + Send + Sync>;
+
 pub(crate) struct Pool {
+    /// Least recently used first.
     idle: Mutex<Vec<Idle>>,
+    /// [`keep`] runs. Changed only with `idle` locked.
+    kept: AtomicBool,
+    /// Asks [`keep`] to look now.
+    look: Notify,
+    /// How long one may be idle, as [`Pool::trim`] last read it.
+    idle_for: tokio::sync::watch::Sender<Duration>,
+    memory: Memory,
     next_id: AtomicU64,
     /// Tips whose turn has its result but still holds the session (waiting for the context
     /// answer, up to 3 s). A turn from such a tip waits for it instead of forking.
     settling: Mutex<HashSet<NodeId>>,
     changed: Notify,
+}
+
+impl Default for Pool {
+    fn default() -> Self {
+        Self {
+            idle: Default::default(),
+            kept: Default::default(),
+            look: Default::default(),
+            idle_for: tokio::sync::watch::Sender::new(Duration::from_secs(DEFAULT_IDLE_SECS)),
+            memory: Arc::new(process::memory),
+            next_id: Default::default(),
+            settling: Default::default(),
+            changed: Default::default(),
+        }
+    }
 }
 
 /// Marks `tip` as settling until dropped (after the process was parked or killed).
@@ -196,11 +237,27 @@ impl Pool {
         }
     }
 
-    /// Ends the least recently used sessions until at most `cap` processes are idle (the cap was
-    /// lowered).
-    pub(crate) fn trim(&self, cap: usize) {
-        let evicted = over(&mut self.idle(), cap);
-        drop(evicted);
+    /// Something became idle, or a setting changed. With no budget all idle ones end here; else
+    /// [`keep`] looks what they use. Another time limit counts for those that are idle already.
+    pub(crate) fn trim(&self, app: &App) {
+        self.idle_for.send_if_modified(|now| {
+            let set = idle_for(app);
+            std::mem::replace(now, set) != set
+        });
+        if budget(app) == 0 {
+            let evicted = over(&mut self.idle(), 0, &HashMap::new());
+            drop(evicted);
+        }
+        self.look.notify_one();
+    }
+
+    /// Nothing runs in session `id` any more: it was used until now.
+    fn used_until_now(&self, id: u64) {
+        let mut idle = self.idle();
+        if let Some(i) = idle.iter().position(|p| p.id == id) {
+            let entry = idle.remove(i);
+            idle.push(entry);
+        }
     }
 
     /// `(entry_id, tip, purpose)` of every session idle now, so a caller can decide which to evict
@@ -218,7 +275,7 @@ impl Pool {
             let mut idle = self.idle();
             let at = idle.iter().position(|p| p.id == id);
             match at {
-                Some(i) if idle[i].busy.is() => {
+                Some(i) if !idle[i].rests() => {
                     idle[i].retired = true;
                     None
                 }
@@ -253,17 +310,83 @@ impl Pool {
     }
 }
 
-/// Takes the least recently used out until those left have at most `cap` idle processes.
-fn over(idle: &mut Vec<Idle>, cap: usize) -> Vec<Idle> {
-    let mut cut = vec![];
-    loop {
-        let rests = |p: &&Idle| !p.busy.is();
-        let processes: HashSet<_> = idle.iter().filter(rests).map(|p| p.pid).collect();
-        let oldest = idle.iter().position(|p| !p.busy.is());
-        match oldest {
-            Some(i) if processes.len() > cap => cut.push(idle.remove(i)),
-            _ => return cut,
+/// A process with nothing but idle sessions.
+struct IdleProcess {
+    pid: Option<u32>,
+    sessions: Vec<u64>,
+}
+
+/// Longest unused first; one with several sessions was used when the last of them was.
+fn idle_processes(idle: &[Idle]) -> Vec<IdleProcess> {
+    let mut all: Vec<IdleProcess> = vec![];
+    for p in idle.iter().rev() {
+        match all.iter_mut().find(|a| a.pid.is_some() && a.pid == p.pid) {
+            Some(same) => same.sessions.push(p.id),
+            None => all.push(IdleProcess {
+                pid: p.pid,
+                sessions: vec![p.id],
+            }),
         }
+    }
+    all.retain(|a| {
+        let mut parked = idle.iter().filter(|p| a.sessions.contains(&p.id));
+        // A session of it that is not parked has a turn, or is a side question.
+        let all_parked = |u: &Users| u.sessions(a.sessions.len()) <= a.sessions.len();
+        parked.all(|p| p.rests() && p.users.as_ref().is_none_or(all_parked))
+    });
+    all.reverse();
+    all
+}
+
+/// Takes the processes unused longest out, with all their sessions, until those left use at most
+/// `budget`. One of unknown size frees nothing that is known, so it stays, except when none may.
+fn over(idle: &mut Vec<Idle>, budget: u64, used: &HashMap<u32, u64>) -> Vec<Idle> {
+    let of = |p: &IdleProcess| p.pid.and_then(|pid| used.get(&pid)).copied().unwrap_or(0);
+    let processes = idle_processes(idle);
+    let mut sum: u64 = processes.iter().map(of).sum();
+    let mut cut = vec![];
+    for p in &processes {
+        if budget > 0 && (sum <= budget || of(p) == 0) {
+            continue;
+        }
+        sum -= of(p);
+        cut.extend(idle.extract_if(.., |i| p.sessions.contains(&i.id)));
+    }
+    cut
+}
+
+/// Ends idle processes until the others fit the budget, for as long as any session is parked.
+async fn keep(app: Arc<App>) {
+    let mut unread = HashSet::new();
+    loop {
+        // Read before the pool is locked: its lock and the store's are never nested.
+        let budget = budget(&app);
+        let pids: Vec<_> = (idle_processes(&app.live.idle()).iter())
+            .filter_map(|p| p.pid)
+            .collect();
+        let mut used = HashMap::new();
+        if budget > 0 && !pids.is_empty() {
+            let (memory, asked) = (app.live.memory.clone(), pids.clone());
+            let read = tokio::task::spawn_blocking(move || memory(&asked)).await;
+            used = read.unwrap_or_default();
+            for pid in pids {
+                if !used.contains_key(&pid) && unread.insert(pid) {
+                    eprintln!("clerse-daemon: the memory of idle process {pid} is not known");
+                }
+            }
+        }
+        // Meanwhile some may have been taken for a turn, or ended: only what is idle now is counted.
+        let evicted = over(&mut app.live.idle(), budget, &used);
+        drop(evicted);
+        {
+            let idle = app.live.idle();
+            if idle.is_empty() {
+                app.live.kept.store(false, Ordering::Relaxed);
+                return;
+            }
+        }
+        let wait = Duration::from_secs(LOOK_SECS);
+        let _ = tokio::time::timeout(wait, app.live.look.notified()).await;
     }
 }
 
@@ -275,11 +398,16 @@ fn setting_u64(app: &App, key: &str) -> Option<u64> {
         .as_u64()
 }
 
-pub(crate) fn max_live(app: &App) -> usize {
-    setting_u64(app, "max_live_processes").map_or(DEFAULT_MAX_LIVE, |n| n.min(8) as usize)
+/// In bytes.
+fn budget(app: &App) -> u64 {
+    setting_u64(app, "live_memory_mb")
+        .unwrap_or(DEFAULT_MEMORY_MB)
+        .min(MAX_MEMORY_MB)
+        * 1024
+        * 1024
 }
 
-pub(crate) fn idle_for(app: &App) -> Duration {
+fn idle_for(app: &App) -> Duration {
     Duration::from_secs(
         setting_u64(app, "live_idle_secs").map_or(DEFAULT_IDLE_SECS, |n| n.clamp(1, 86_400)),
     )
@@ -304,31 +432,42 @@ impl Parked {
     }
 }
 
-/// Keep a finished turn's session for the next turn from its node; ends the least recently used
-/// beyond the cap. Returns its id here.
+/// Keep a finished turn's session for the next turn from its node, as far as the budget allows.
+/// Returns its id here.
 pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
-    // Read before the pool is locked: its lock and the store's are never nested.
-    let (cap, limit) = (max_live(app), idle_for(app));
     let id = app.live.next_id.fetch_add(1, Ordering::Relaxed);
     let (give_back, asked) = oneshot::channel();
     let (questions, to_ask) = mpsc::unbounded_channel();
-    let evicted = {
+    let agents = Arc::new(AtomicBool::new(live.session.agents_open()));
+    {
         let mut idle = app.live.idle();
         idle.push(Idle {
             id,
             tip: whose.tip,
             setup: whose.setup.clone(),
             pid: live.session.pid(),
+            users: live.session.users(),
             busy: live.running.busy().clone(),
+            agents: agents.clone(),
             retired: false,
             give_back,
             questions,
         });
         // Under the lock: a session that ends at once has to find its entry, to remove it.
-        app.spawn(watch(app.clone(), id, whose, live, (asked, to_ask), limit));
-        over(&mut idle, cap)
-    };
-    drop(evicted);
+        app.spawn(watch(
+            app.clone(),
+            id,
+            whose,
+            live,
+            (asked, to_ask),
+            agents,
+            app.live.idle_for.subscribe(),
+        ));
+        if !app.live.kept.swap(true, Ordering::Relaxed) {
+            app.spawn(keep(app.clone()));
+        }
+    }
+    app.live.trim(app);
     id
 }
 
@@ -340,7 +479,7 @@ fn give(app: &Arc<App>, whose: Parked, live: Live, back: oneshot::Sender<Live>) 
     }
 }
 
-/// Owns a parked session until it is asked for, evicted, idle for `limit`, or over. What its agents
+/// Owns a parked session until it is asked for, evicted, idle for longer than `limit`, or over. What its agents
 /// do meanwhile goes into their own chats; they are over with it. A turn the CLI starts by itself, and
 /// that must not be interrupted, becomes a reply of its own.
 async fn watch(
@@ -352,16 +491,32 @@ async fn watch(
         oneshot::Receiver<oneshot::Sender<Live>>,
         mpsc::UnboundedReceiver<Question>,
     ),
-    limit: Duration,
+    has_agents: Arc<AtomicBool>,
+    mut limit: tokio::sync::watch::Receiver<Duration>,
 ) {
-    let timer = tokio::time::sleep(limit);
+    let mut idle_since = tokio::time::Instant::now();
+    let timer = tokio::time::sleep(*limit.borrow());
     tokio::pin!(timer);
     let busy = live.running.busy().clone();
     // Its window's turn had its time to take the session.
     let mut apart = false;
     // A turn of the CLI's own was interrupted here: when it must have ended.
     let mut ends_by = None;
+    let mut worked = false;
     loop {
+        has_agents.store(live.session.agents_open(), Ordering::Relaxed);
+        let works = busy.is() || has_agents.load(Ordering::Relaxed);
+        if worked && !works {
+            if app.live.is_retired(id) {
+                break;
+            }
+            // Idle from now on.
+            idle_since = tokio::time::Instant::now();
+            timer.as_mut().reset(idle_since + *limit.borrow());
+            app.live.used_until_now(id);
+            app.live.trim(&app);
+        }
+        worked = works;
         if let Some(woke) = live.woken.take() {
             match own_place(&app, &whose, apart) {
                 // No longer here: somebody asked for it.
@@ -407,7 +562,10 @@ async fn watch(
             }
             _ = tokio::time::sleep_until(ends_by.unwrap_or_else(tokio::time::Instant::now)),
                 if ends_by.is_some() => break,
-            _ = &mut timer, if !busy.is() => break,
+            Ok(()) = limit.changed() => {
+                timer.as_mut().reset(idle_since + *limit.borrow_and_update());
+            }
+            _ = &mut timer, if !works => break,
             Some(question) = to_ask.recv() => session.ask(question),
             Some(task) = running.stop_asked() => session.stop_task(&task),
             // Before the CLI, as in a turn.
@@ -432,16 +590,7 @@ async fn watch(
                     add_own_turn(&app, whose.tip, turn.cost_turn);
                 }
                 Ok(DriverEvent::Background(line)) => {
-                    let was = busy.is();
                     running.on_line(line, whose.tip, agents.tools(), false);
-                    if was && !busy.is() {
-                        if app.live.is_retired(id) {
-                            break;
-                        }
-                        // Idle from now on.
-                        timer.as_mut().reset(tokio::time::Instant::now() + limit);
-                        app.live.trim(max_live(&app));
-                    }
                 }
                 Ok(DriverEvent::Agent(line)) => {
                     agents.on_event(&app, line, &whose.setup.cwd, None);
@@ -474,7 +623,11 @@ async fn watch(
                     usage::record(&app, &whose.setup.cli, windows);
                 }
                 Ok(DriverEvent::Commands(line)) => {
-                    commands::record(&app, whose.project_id, whose.chat_root, &line);
+                    let list = commands::Whose {
+                        chat_root: whose.chat_root,
+                        account: whose.setup.cli.account,
+                    };
+                    commands::record(&app, whose.project_id, list, &line);
                 }
                 Ok(_) => {} // about a turn that is over
                 Err(_) => break,
@@ -507,6 +660,7 @@ mod tests {
     use clerse_protocol::{
         Allow, NodeStatus, PermissionMode, Role, ShellStatus, ToolKind, UsageWindow,
     };
+    use serde_json::Value;
 
     fn setup(mode: PermissionMode) -> Setup {
         Setup {
@@ -532,7 +686,35 @@ mod tests {
         for (key, n) in settings {
             store.set_setting("global", key, &(*n).into()).unwrap();
         }
-        (dir, App::for_test(store))
+        let mut app = App::for_test(store);
+        // The made-up ids of these tests can be those of real processes.
+        Arc::get_mut(&mut app).unwrap().live.memory = Arc::new(|_| HashMap::new());
+        (dir, app)
+    }
+
+    const GB: u64 = 1 << 30;
+
+    /// What the test says each process uses.
+    type Sizes = Arc<Mutex<HashMap<u32, u64>>>;
+
+    fn sized(
+        settings: &[(&str, u64)],
+        sizes: &[(u32, u64)],
+    ) -> (tempfile::TempDir, Arc<App>, Sizes) {
+        let (dir, mut app) = app(settings);
+        let sizes: Sizes = Arc::new(Mutex::new(sizes.iter().copied().collect()));
+        let read = sizes.clone();
+        Arc::get_mut(&mut app).unwrap().live.memory = Arc::new(move |pids| {
+            let all = read.lock().unwrap();
+            let one = |p: &u32| Some((*p, *all.get(p)?));
+            pids.iter().filter_map(one).collect()
+        });
+        (dir, app, sizes)
+    }
+
+    /// Longer than between two looks.
+    async fn a_look_later() {
+        tokio::time::sleep(Duration::from_secs(LOOK_SECS + 1)).await;
     }
 
     fn live(app: &Arc<App>, session: script::ScriptSession) -> Live {
@@ -691,28 +873,114 @@ mod tests {
         assert_eq!(app.store.usage_limits().unwrap(), []);
     }
 
-    #[tokio::test]
-    async fn the_cap_counts_processes_and_ends_the_least_recently_used() {
-        let (_dir, app) = app(&[("max_live_processes", 2)]);
-        // 1 and 2 are two sessions of one process.
-        let (a, b, c) = (
-            parked(&app, 1, 10),
-            parked(&app, 2, 10),
-            parked(&app, 3, 20),
-        );
-        assert_eq!(tips(&app), [1, 2, 3], "two processes");
-        let d = parked(&app, 4, 30);
-        assert_eq!(
-            tips(&app),
-            [3, 4],
-            "a process ends only with all its sessions"
-        );
-        until(|| !a.open() && !b.open()).await;
-        assert!(c.open() && d.open());
+    #[tokio::test(start_paused = true)]
+    async fn over_the_budget_the_longest_unused_ends_not_the_biggest() {
+        let (_dir, app, _) = sized(&[], &[(10, GB), (20, 3 * GB), (30, GB / 2), (40, GB / 2)]);
+        let first = parked(&app, 1, 10);
+        let rest = [
+            parked(&app, 2, 20),
+            parked(&app, 3, 30),
+            parked(&app, 4, 40),
+        ];
+        until(|| !first.open()).await;
+        a_look_later().await;
+        assert_eq!(tips(&app), [2, 3, 4], "4 GB fit");
+        assert!(rest.iter().all(Script::open));
+    }
 
-        app.live.trim(0);
-        until(|| !c.open() && !d.open()).await;
+    #[tokio::test(start_paused = true)]
+    async fn any_number_of_small_ones_stays() {
+        let sizes: Vec<_> = (1..=30).map(|pid| (pid, GB / 10)).collect();
+        let (_dir, app, _) = sized(&[], &sizes);
+        let all: Vec<_> = (1..=30).map(|n| parked(&app, n, n as u32)).collect();
+        a_look_later().await;
+        assert!(all.iter().all(Script::open));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sessions_of_one_process_count_once_and_end_together() {
+        let (_dir, app, sizes) = sized(&[], &[(10, 3 * GB), (20, GB)]);
+        let old = parked(&app, 1, 10);
+        let other = parked(&app, 2, 20);
+        let new = parked(&app, 3, 10); // so process 10 was used last
+        a_look_later().await;
+        assert_eq!(tips(&app), [1, 2, 3], "4 GB, not 7");
+
+        sizes.lock().unwrap().insert(20, 2 * GB);
+        a_look_later().await;
+        assert_eq!(tips(&app), [1, 3], "it grew, and was unused longest");
+        assert!(!other.open());
+
+        sizes.lock().unwrap().insert(10, 5 * GB);
+        a_look_later().await;
+        assert!(tips(&app).is_empty() && !old.open() && !new.open());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_process_with_a_turn_in_another_session_is_not_idle() {
+        let (_dir, app, _) = sized(&[], &[(10, 5 * GB)]);
+        let process = Users::default();
+        let in_process = |tip| {
+            let (mut session, script) = script::session(10);
+            session.users = Some(process.clone());
+            let whose = Parked {
+                tip,
+                project_id: 1,
+                chat_root: 1,
+                setup: setup(PermissionMode::Auto),
+            };
+            (whose, live(&app, session), script)
+        };
+        let (whose, session, parked) = in_process(1);
+        let (turn, running, _script) = in_process(2);
+        park(&app, whose, session);
+        app.store
+            .set_setting("global", "live_memory_mb", &0.into())
+            .unwrap();
+        app.live.trim(&app);
+        a_look_later().await;
+        assert!(parked.open(), "ending it would free nothing");
+        park(&app, turn, running);
+        until(|| tips(&app).is_empty() && !parked.open()).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_of_unknown_size_ends_nothing() {
+        let (_dir, app, sizes) = sized(&[], &[(20, 3 * GB)]);
+        let unknown = parked(&app, 1, 10);
+        let known = parked(&app, 2, 20);
+        a_look_later().await;
+        assert!(unknown.open() && known.open());
+        sizes.lock().unwrap().insert(20, 5 * GB);
+        a_look_later().await;
+        assert!(unknown.open() && !known.open());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_budget_of_nothing_keeps_none() {
+        let (_dir, app) = app(&[]);
+        let before = parked(&app, 1, 10);
+        a_look_later().await;
+        assert!(before.open());
+        app.store
+            .set_setting("global", "live_memory_mb", &0.into())
+            .unwrap();
+        app.live.trim(&app);
+        assert!(tips(&app).is_empty(), "at once");
+        parked(&app, 2, 20);
         assert!(tips(&app).is_empty());
+        until(|| !before.open()).await;
+        until(|| !app.live.kept.load(Ordering::Relaxed)).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_idle_session_ends_after_an_hour() {
+        let (_dir, app) = app(&[]);
+        let script = parked(&app, 1, 1);
+        tokio::time::sleep(Duration::from_secs(3590)).await;
+        assert!(script.open());
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        assert!(!script.open() && tips(&app).is_empty());
     }
 
     #[tokio::test]
@@ -721,6 +989,20 @@ mod tests {
         let script = parked(&app, 1, 1);
         until(|| !script.open()).await;
         until(|| tips(&app).is_empty()).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_shorter_idle_time_counts_for_a_session_that_is_parked_already() {
+        let (_dir, app) = app(&[]);
+        let script = parked(&app, 1, 1);
+        a_look_later().await;
+        let secs = 60u64.into();
+        app.store
+            .set_setting("global", "live_idle_secs", &secs)
+            .unwrap();
+        app.live.trim(&app);
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert!(!script.open(), "unused for ten minutes, one is allowed");
     }
 
     #[tokio::test]
@@ -819,17 +1101,22 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_process_with_something_running_is_neither_idle_nor_evicted() {
-        let (_dir, app) = app(&[("max_live_processes", 1), ("live_idle_secs", 60)]);
+        let (_dir, app) = app(&[("live_idle_secs", 60)]);
         let busy = parked(&app, 1, 10);
         busy.says.send(started("a")).unwrap();
         busy.says.send(started("b")).unwrap();
         until(|| app.live.any_busy()).await;
 
         let idle = parked(&app, 2, 20);
-        assert_eq!(tips(&app), [1, 2], "it takes no idle process's place");
-        app.live.trim(0);
+        app.store
+            .set_setting("global", "live_memory_mb", &0.into())
+            .unwrap();
+        app.live.trim(&app);
         assert_eq!(tips(&app), [1]);
         until(|| !idle.open()).await;
+        app.store
+            .set_setting("global", "live_memory_mb", &Value::Null)
+            .unwrap();
         tokio::time::sleep(Duration::from_secs(3600)).await;
         assert!(busy.open(), "nor does its time pass");
 
@@ -848,8 +1135,24 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_cap_applies_when_the_last_task_ends() {
-        let (_dir, app) = app(&[("max_live_processes", 0)]);
+    async fn an_agent_only_the_driver_knows_of_keeps_its_process() {
+        let (_dir, app) = app(&[("live_memory_mb", 0), ("live_idle_secs", 60)]);
+        let (mut session, script) = script::session(1);
+        session.agents_open = true;
+        let whose = Parked {
+            tip: 1,
+            project_id: 1,
+            chat_root: 1,
+            setup: setup(PermissionMode::Auto),
+        };
+        park(&app, whose, live(&app, session));
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        assert!(script.open() && tips(&app) == [1]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_budget_applies_when_the_last_task_ends() {
+        let (_dir, app) = app(&[("live_memory_mb", 0)]);
         // Parked while it runs something, as after a turn that left it.
         let (session, script) = script::session(1);
         let mut running = Running::new(&app, 1);

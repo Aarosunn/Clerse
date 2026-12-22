@@ -445,10 +445,15 @@ pub enum Call {
         tz_offset_min: i32,
     },
     /// → `SlashCommand[]`: the slash commands and skills reported by the latest `system:init`
-    /// (enriched by `commands_changed` when seen) of `node_id`'s chat. Empty before any process
-    /// has run for that chat. `not_found` for an unknown node.
+    /// (enriched by `commands_changed` when seen) of `node_id`'s chat on account `account_id`
+    /// (absent: `node_id`'s own), since each login has its own commands. Empty before any process
+    /// of that account has run for that chat. `not_found` for an unknown node or account.
     #[serde(rename = "chat.commands")]
-    ChatCommands { node_id: NodeId },
+    ChatCommands {
+        node_id: NodeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account_id: Option<AccountId>,
+    },
     /// → [`DaemonVersion`](crate::DaemonVersion). A client asks it first: a daemon older than the
     /// call answers `bad_request` (unknown method), which says the same as another `protocol`.
     #[serde(rename = "daemon.version")]
@@ -514,10 +519,16 @@ pub enum Call {
     /// is made from. No setting or turn option sets a mode. Changing it evicts any idle live
     /// process for that window so the next turn spawns with the new mode. Emits
     /// `chat_mode_updated` when changed. `not_found` for an unknown or hidden node.
+    ///
+    /// `bypass` holds for one CLI: that of `account_id`, the account the user is about to send to,
+    /// or without it that of the window's last message. A turn on another CLI puts the window back
+    /// in `auto`.
     #[serde(rename = "chat.set_mode")]
     ChatSetMode {
         node_id: NodeId,
         mode: PermissionMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account_id: Option<AccountId>,
     },
     /// → [`ChatMode`]. Returns the permission mode currently stored for the chat or branch window
     /// `node_id` belongs to (`auto` when never set). `not_found` for an unknown or
@@ -766,9 +777,18 @@ mod tests {
                 "params": {"node_id": 42, "mode": wire}
             }))
             .unwrap();
-            assert_eq!(req.call, Call::ChatSetMode { node_id: 42, mode });
+            let set = |account_id| Call::ChatSetMode {
+                node_id: 42,
+                mode,
+                account_id,
+            };
+            assert_eq!(req.call, set(None));
             let encoded = encode(&req);
+            assert!(!encoded.contains("account_id"), "{encoded}");
             assert_eq!(serde_json::from_str::<Request>(&encoded).unwrap(), req);
+            let params = json!({"node_id": 42, "mode": wire, "account_id": 4});
+            let call = json!({"method": "chat.set_mode", "params": params});
+            assert_eq!(serde_json::from_value::<Call>(call).unwrap(), set(Some(4)));
 
             let ev = Event::ChatModeUpdated { node_id: 42, mode };
             let ev_val: Value = serde_json::from_str(&encode(&ev)).unwrap();

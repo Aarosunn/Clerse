@@ -115,7 +115,7 @@ impl Workbench {
         }
         self.place_new_view();
         self.place_arrived();
-        self.return_refused_ask(cx);
+        self.return_refused_asks(cx);
         self.say_clear_refused(cx);
         self.close_after_clear(cx);
         // The chat's commands may have arrived (`chat.commands`, `chat_commands_updated`).

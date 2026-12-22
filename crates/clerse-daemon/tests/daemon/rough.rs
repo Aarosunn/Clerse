@@ -179,32 +179,6 @@ async fn killed_while_shells_run_in_a_chat_and_in_a_deleted_branch() {
     assert!(c.nodes(1).await.iter().any(|n| n.id == branch));
 }
 
-/// Ending a CLI stops it first and kills it a moment later: a daemon that dies in between leaves none
-/// stopped for good.
-#[tokio::test]
-async fn killed_while_it_ends_its_clis() {
-    let mut daemon = Daemon::new(chat(&[init_line()], HOLD).await).await;
-    let mut c = daemon.env.client().await;
-    let (pid, mut root) = c.setup(&daemon.env.proj()).await;
-    setting(&mut c, "max_concurrent_turns", json!(12)).await;
-    for _ in 0..12 {
-        c.start(root, "one").await.unwrap();
-        root = c.new_chat(pid).await;
-    }
-    let pids = || -> Vec<i32> {
-        let log = std::fs::read_to_string(daemon.env.dir.path().join("fake.log"));
-        let log = log.unwrap_or_default();
-        let pids = log.lines().filter_map(|l| l.strip_prefix("pid "));
-        pids.map(|pid| pid.parse().unwrap()).collect()
-    };
-    until("they all run", || pids().len() == 12).await;
-    for pid in pids() {
-        // SAFETY: a plain system call, to a process this test's daemon has started.
-        unsafe { libc::kill(pid, libc::SIGSTOP) };
-    }
-    daemon.dies_and_returns(&[]).await;
-}
-
 /// A chat that has called `spawn_agent` once, on a second account whose agents run until stopped.
 async fn chat_with_an_agent() -> (Env, Value) {
     let task = json!({"name": "n", "task": "t", "account": 2});
@@ -255,6 +229,66 @@ async fn killed_after_a_clear_and_an_undo() {
     assert_eq!(after.content.session_epoch, 1);
 }
 
+/// A CLI is stopped (SIGSTOP) while what it started is looked up, and then killed. The daemon that dies
+/// between the two must not leave it stopped, which would be for ever.
+#[tokio::test]
+async fn killed_while_it_ends_its_clis() {
+    let state = |pid: i32| {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        stat.rsplit(") ").next().and_then(|s| s.chars().next())
+    };
+    let pids = |env: &Env, file: &str, before: &str| -> Vec<i32> {
+        let text = std::fs::read_to_string(env.dir.path().join(file)).unwrap_or_default();
+        let pids = text.lines().filter_map(|l| l.strip_prefix(before));
+        pids.filter_map(|pid| pid.trim().parse().ok()).collect()
+    };
+    let env = chat(&[init_line(), text_start_line()], HOLD).await;
+    give_command(&env.dir.path().join("claude.sh"));
+    let mut daemon = Daemon::new(env).await;
+    let (project, _) = (daemon.env.client().await).setup(&daemon.env.proj()).await;
+    let mut hits = 0;
+    for round in 0..6 {
+        let mut c = daemon.env.client().await;
+        for _ in 0..2 {
+            let root = c.new_chat(project).await;
+            c.start(root, "one").await.unwrap();
+        }
+        until("they all run", || {
+            pids(&daemon.env, "fake.log", "pid ").len() >= 2 * (round + 1)
+        })
+        .await;
+        let clis = pids(&daemon.env, "fake.log", "pid ");
+        // It ends them all, one after the other.
+        let id = daemon.child.id().unwrap() as i32;
+        // SAFETY: plain system calls, on a child that is not waited for yet.
+        unsafe { libc::kill(id, libc::SIGTERM) };
+        while daemon.child.try_wait().unwrap().is_none() {
+            if clis.iter().any(|cli| state(*cli) == Some('T')) {
+                unsafe { libc::kill(id, libc::SIGKILL) };
+                hits += 1;
+                break;
+            }
+        }
+        daemon.child.wait().await.unwrap();
+        no_cli_left(&daemon.env).await;
+        let commands = pids(&daemon.env, "claude.sh.commands", "");
+        assert!(commands.len() >= 2 * (round + 1));
+        until("no command is stopped", || {
+            commands.iter().all(|c| state(*c) != Some('T'))
+        })
+        .await;
+        for command in commands {
+            // Of this test: one whose CLI ended by itself goes on.
+            let comm = std::fs::read_to_string(format!("/proc/{command}/comm"));
+            if comm.is_ok_and(|name| name == "sleep\n") {
+                unsafe { libc::kill(command, libc::SIGKILL) };
+            }
+        }
+        daemon.child = Daemon::spawn(&daemon.env).await;
+    }
+    assert!(hits > 0, "the moment was never met");
+}
+
 /// The call and the Stop come on two connections at the same moment, in whichever order.
 #[tokio::test]
 async fn a_stop_that_crosses_the_start_of_an_agent_leaves_none_running() {
@@ -262,7 +296,7 @@ async fn a_stop_that_crosses_the_start_of_an_agent_leaves_none_running() {
     let mut c = env.client().await;
     second_account(&env, &mut c, &[init_line(), bash_line()], HOLD).await;
     let (pid, mut root) = c.setup(&env.proj()).await;
-    setting(&mut c, "max_live_processes", json!(0)).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
     for n in 0..8 {
         let reply = calls(&mut c, root, "go", 1).await;
         let mut mcp = Mcp::start(&env.argv(n)).await;
@@ -284,7 +318,7 @@ async fn a_branch_deleted_while_its_agent_works_takes_it_along() {
     let mut c = env.client().await;
     second_account(&env, &mut c, &[init_line(), bash_line()], HOLD).await;
     let (_, root) = c.setup(&env.proj()).await;
-    setting(&mut c, "max_live_processes", json!(0)).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
     let a1 = calls(&mut c, root, "go", 1).await;
     c.call("turn.cancel", json!({"node_id": a1})).await;
     c.finished(a1).await;

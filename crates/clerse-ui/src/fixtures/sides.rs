@@ -158,6 +158,39 @@ pub fn any_model() -> Model {
     m
 }
 
+/// `canvas-other-agent`: a chat that went from Claude to Codex and back.
+pub fn other_agent() -> Model {
+    let mut nodes = vec![
+        node(1, None, Role::User, "Make the timeout a setting."),
+        node(
+            2,
+            Some(1),
+            Role::Assistant,
+            "It is a setting now, 30 seconds by default.",
+        ),
+        node(
+            3,
+            Some(2),
+            Role::User,
+            "Does an old settings file still load?",
+        ),
+        node(
+            4,
+            Some(3),
+            Role::Assistant,
+            "Yes. A file without the timeout gets the default.",
+        ),
+        node(5, Some(4), Role::User, "Then write that into the README."),
+        node(6, Some(5), Role::Assistant, "Written, under Settings."),
+    ];
+    for n in &mut nodes[2..4] {
+        n.account_id = 4;
+    }
+    nodes[3].content.replayed = Some(clerse_protocol::Replayed { left_out: 12 });
+    let accounts = serde_json::json!(super::accounts());
+    loaded(nodes, Call::AccountList {}, accounts)
+}
+
 /// A connected model of `nodes`, with `answer` to `call`; reply 2 selected.
 pub(super) fn loaded(nodes: Vec<Node>, call: Call, answer: serde_json::Value) -> Model {
     let mut m = Model::new("/w");

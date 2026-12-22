@@ -674,6 +674,9 @@ pub enum Item {
     },
     /// Claude went on by itself: a quiet line where the user's message would stand, with what woke it.
     Woken(String),
+    /// Another account answers from here on, or a new session was not told all of the chat: a thin
+    /// line above the message ("now on Codex", "12 older messages left out").
+    NowOn(String),
     /// A background command ended by itself: a quiet line, with a button that has the model told
     /// until it was (`told`).
     ShellEnded {
@@ -964,6 +967,8 @@ pub enum Composer {
         context_tokens: String,
         /// 0.0..=1.0
         context_fill: f32,
+        /// A branch: the share of it that was there before its first message, where that is known.
+        context_base: Option<f32>,
         /// The context panel's numbers: the total, the bar and a row per category (biggest first);
         /// totals only when the daemon has no breakdown.
         context: Box<clerse_theme::components::ContextData>,

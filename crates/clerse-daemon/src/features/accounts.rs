@@ -57,6 +57,45 @@ fn row(app: &App, id: AccountId) -> Result<AccountRow, RpcError> {
     (app.store.account(id).map_err(internal)?).ok_or_else(|| not_found(format!("no account {id}")))
 }
 
+/// The error of a turn that `cli` ended for want of a login: what to do first, then what it said.
+/// Codex's driver says it itself (`drivers/codex/chat.rs`).
+pub(crate) fn not_signed_in(app: &App, cli: &Cli, said: String) -> String {
+    match (cli.driver, row(app, cli.account)) {
+        (Driver::Claude, Ok(a)) => {
+            let line = sign_in_line(app, cli);
+            format!("{} is not signed in. In a terminal: {line}\n{said}", a.name)
+        }
+        _ => said,
+    }
+}
+
+/// The command that signs in the login of `cli`, and no other: for the user to run, Clerse never does.
+pub(crate) fn sign_in_line(app: &App, cli: &Cli) -> String {
+    let own = row(app, cli.account).ok().and_then(|a| a.bin);
+    sign_in(cli.driver, cli.config_dir.as_deref(), own.as_deref())
+}
+
+fn sign_in(driver: Driver, folder: Option<&Path>, own_bin: Option<&str>) -> String {
+    let quoted = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+    let (var, bin, login) = match driver {
+        // It asks for a login when it starts, and takes its folder as an argument.
+        Driver::Antigravity => {
+            let bin = own_bin.map_or_else(|| "agy".to_owned(), quoted);
+            let folder = folder.map(|f| format!(" --gemini-dir={}", quoted(&f.to_string_lossy())));
+            return bin + &folder.unwrap_or_default();
+        }
+        Driver::Codex => (codex::command::HOME_ENV, "codex", "login"),
+        Driver::Claude | Driver::Unknown => (claude::CONFIG_DIR_ENV, "claude", "auth login"),
+    };
+    let folder = match folder {
+        Some(f) => format!("{var}={}", quoted(&f.to_string_lossy())),
+        // The terminal may have another login's.
+        None => format!("env -u {var}"),
+    };
+    let bin = own_bin.map_or_else(|| bin.to_owned(), quoted);
+    format!("{folder} {bin} {login}")
+}
+
 /// The model of a turn that names none; `None`: the CLI picks. The `global/model` setting holds a
 /// Claude model, so no other CLI gets it.
 pub(crate) fn default_model(app: &App, id: AccountId) -> Result<Option<String>, RpcError> {
@@ -337,6 +376,48 @@ mod tests {
         add(app, Driver::Codex, "Codex".into(), bin, None).unwrap()
     }
 
+    #[test]
+    fn the_sign_in_line_is_of_that_login_and_a_shell_reads_it_right() {
+        let folder = Some(Path::new("/my work/it's; $(x)"));
+        let bin = Some("/o'ne/cli");
+        for (driver, folder, bin, line) in [
+            (
+                Driver::Claude,
+                None,
+                None,
+                "env -u CLAUDE_CONFIG_DIR claude auth login",
+            ),
+            (
+                Driver::Claude,
+                folder,
+                bin,
+                r"CLAUDE_CONFIG_DIR='/my work/it'\''s; $(x)' '/o'\''ne/cli' auth login",
+            ),
+            (Driver::Codex, None, None, "env -u CODEX_HOME codex login"),
+            (
+                Driver::Codex,
+                folder,
+                None,
+                r"CODEX_HOME='/my work/it'\''s; $(x)' codex login",
+            ),
+            (Driver::Antigravity, None, None, "agy"),
+            (
+                Driver::Antigravity,
+                folder,
+                bin,
+                r"'/o'\''ne/cli' --gemini-dir='/my work/it'\''s; $(x)'",
+            ),
+            (
+                Driver::Codex,
+                None,
+                bin,
+                r"env -u CODEX_HOME '/o'\''ne/cli' login",
+            ),
+        ] {
+            assert_eq!(sign_in(driver, folder, bin), line);
+        }
+    }
+
     #[tokio::test]
     async fn the_claude_model_setting_is_not_sent_to_codex() {
         let dir = tempfile::tempdir().unwrap();
@@ -358,6 +439,41 @@ mod tests {
             let fork = btw::resolve_fork(&app, &app.store.path(node.id).unwrap()).unwrap();
             assert_eq!((fork.account, fork.model.as_deref()), (account, model));
         }
+    }
+
+    /// The first message ran on Claude with a model and failed; the next one runs on Codex, which has
+    /// no reply yet.
+    #[tokio::test]
+    async fn a_side_question_does_not_take_the_model_of_another_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(dir.path());
+        let codex = codex(&app, None).id;
+        let p = app.store.add_project("/tmp/notes", "demo").unwrap();
+        let node = |account, parent, role, status, content| {
+            (app.store)
+                .insert_node_as(Some(account), p.id, parent, role, status, content)
+                .unwrap()
+                .id
+        };
+        let picked = NodeContent {
+            model: Some("opus".into()),
+            effort: Some("max".into()),
+            ..Default::default()
+        };
+        let none = NodeContent::default;
+        let u1 = node(1, None, Role::User, NodeStatus::Done, picked);
+        let a1 = node(1, Some(u1), Role::Assistant, NodeStatus::Error, none());
+        let u2 = node(codex, Some(a1), Role::User, NodeStatus::Done, none());
+        let a2 = node(
+            codex,
+            Some(u2),
+            Role::Assistant,
+            NodeStatus::Streaming,
+            none(),
+        );
+        let fork = btw::resolve_fork(&app, &app.store.path(a2).unwrap()).unwrap();
+        assert_eq!(fork.account, codex);
+        assert_eq!((fork.model, fork.effort), (None, None));
     }
 
     #[tokio::test]

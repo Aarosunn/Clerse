@@ -116,6 +116,7 @@ pub fn message_field() -> Field {
         min_h: 44.,
         max_h: None,
         enter: Enter::Save,
+        caret: ACCENT_TEXT,
     }
 }
 

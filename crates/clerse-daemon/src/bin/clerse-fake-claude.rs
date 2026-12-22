@@ -203,7 +203,9 @@ fn main() {
                 .append(true)
                 .open(p)
                 .expect("open log");
-            writeln!(f, "{line}").expect("write log");
+            // In one write: it may be killed at any time, and the next process goes on in this file.
+            let line = format!("{line}\n");
+            f.write_all(line.as_bytes()).expect("write log");
         }
     };
     let argv: Vec<String> = std::env::args().skip(1).collect();

@@ -113,6 +113,9 @@ pub(crate) enum CliEvent {
         task_id: String,
         status: Option<String>,
         end_time: Option<i64>,
+        /// It ran in the foreground until now, and goes on after its turn. In the CLI's own schema,
+        /// not recorded: a command that is moved is started only then (`moved_to_background`).
+        background: bool,
     },
     /// Top-level `system:task_notification` line.
     TaskNotification(TaskNotificationLine),
@@ -220,15 +223,20 @@ pub(crate) fn is_resume_miss(text: &str) -> bool {
 /// The tool with which an agent sends its report to whoever started it (CLI 2.1.355).
 const HAND_BACK: &str = "SubagentHandback";
 
+/// How the CLI's text begins when its settings folder has no login: it then gives no API status
+/// (wording from the 2.1.354 binary, not recorded yet).
+const NOT_LOGGED_IN: &str = "Not logged in";
+
 /// Why a `result` line ended the turn. Shape verified for a 404 (`api_error.ndjson`); an overload
 /// that arrives some other way is `CliError` and its text is still shown.
-pub(crate) fn classify(is_error: bool, api_status: Option<u16>) -> EndReason {
+pub(crate) fn classify(is_error: bool, api_status: Option<u16>, text: &str) -> EndReason {
     match (is_error, api_status) {
         (false, _) => EndReason::Completed,
         (true, Some(529)) => EndReason::Overloaded,
         (true, Some(429)) => EndReason::RateLimited,
-        (true, Some(401 | 403)) => EndReason::Auth,
+        (true, Some(401)) => EndReason::Auth,
         (true, Some(_)) => EndReason::ApiError,
+        (true, None) if text.starts_with(NOT_LOGGED_IN) => EndReason::Auth,
         (true, None) => EndReason::CliError,
     }
 }
@@ -512,6 +520,7 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                     task_id,
                     status: s(&patch["status"]).or_else(|| s(&v["status"])),
                     end_time: patch["end_time"].as_i64(),
+                    background: patch["is_backgrounded"] == true,
                 });
             }
         }
@@ -1501,6 +1510,7 @@ mod tests {
                 task_id: "a9c".into(),
                 status: Some("completed".into()),
                 end_time: Some(1_796_725_333_966),
+                background: false,
             }]
         );
 

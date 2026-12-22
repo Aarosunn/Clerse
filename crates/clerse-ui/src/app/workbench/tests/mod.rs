@@ -33,6 +33,7 @@ mod panels;
 mod parts;
 mod pictures;
 mod rail;
+mod reconnect;
 mod rename;
 mod requests;
 mod sections;

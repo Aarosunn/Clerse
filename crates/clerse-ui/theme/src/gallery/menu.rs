@@ -178,9 +178,9 @@ pub(super) fn menu_page() -> impl IntoElement {
             .child(mono(TYPE_LABEL, TEXT).child("60 s")),
     )
     .child(row().child(chip("Deny and keep going").dropdown()))
-    .child(context_meter(1, "11.8k"))
-    .child(context_meter(5, "58.0k"))
-    .child(context_meter(10, "200k"))
+    .child(meter(0.06, None, "11.8k"))
+    .child(meter(0.5, Some(0.2), "100k"))
+    .child(meter(0.8, None, "160k"))
     .child(
         row()
             .gap(u(14.))
@@ -239,6 +239,17 @@ pub(super) fn menu_page() -> impl IntoElement {
             .children([55, 100].map(|p| usage_bar(a, p)))
     }))
     .child(row().child(agents_pill(vec![AgentLook::Codex, AgentLook::Antigravity])));
+    let fields = group(
+        "name fields the app types into: with the keys, idle, empty",
+        420.,
+    )
+    .child(
+        row()
+            .gap(u(14.))
+            .child(typed_name_field("Claude 2", "Name", true))
+            .child(typed_name_field("Claude 2", "Name", false))
+            .child(typed_name_field("", "Name", true)),
+    );
     let left = div()
         .flex()
         .flex_col()
@@ -246,7 +257,8 @@ pub(super) fn menu_page() -> impl IntoElement {
         .child(buttons)
         .child(chips)
         .child(search)
-        .child(agents);
+        .child(agents)
+        .child(fields);
     let panel = group("context panel: used rows, hatched reserve, free", 340.)
         .child(context_panel("gallery-context-panel", context_sample()));
     let mid = div()

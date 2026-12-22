@@ -32,7 +32,9 @@ mod lock;
 pub mod log;
 pub mod memory;
 
-use clerse_protocol::{AgentStatus, ErrorCode, Event, NodeId, ProjectId, RpcError, Work};
+use clerse_protocol::{
+    AgentStatus, ErrorCode, Event, NodeId, NodeStatus, ProjectId, RpcError, Work,
+};
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -85,6 +87,10 @@ pub struct Config {
 /// The tag of an event about no one workspace ([`App::emit_to_all`]): every connection gets it.
 /// Workspace ids start at 1.
 pub(crate) const NO_PROJECT: ProjectId = 0;
+
+/// How many events a client may be behind before it misses one and is disconnected. A power of two:
+/// the channel rounds up to one.
+pub(crate) const EVENTS_KEPT: usize = if cfg!(test) { 64 } else { 4096 };
 
 /// State shared by every connection and turn.
 pub(crate) struct App {
@@ -249,9 +255,15 @@ impl App {
             Event::NodeCreated { .. } | Event::NodeUpdated { .. } | Event::NodeDeleted { .. }
         );
         // Err only means nobody is subscribed right now; the event is still in the DB.
+        let goes_on = match &event {
+            Event::NodeUpdated { node } if node.status == NodeStatus::Streaming => {
+                Some(node.created_at)
+            }
+            _ => None,
+        };
         let _ = self.events.send((project_id, Arc::new(event)));
         if node_change && project_id != NO_PROJECT {
-            self.note_activity(project_id);
+            self.note_activity(project_id, goes_on);
         }
     }
 
@@ -278,8 +290,14 @@ impl App {
 
     /// Send `project_activity` for `project_id` if its running state differs from the last one
     /// sent (none sent reads as `None`: a daemon starts with nothing streaming).
-    fn note_activity(&self, project_id: ProjectId) {
+    /// `goes_on`: the change is only a new version of a reply made then, which still runs. Beside one
+    /// as old, that says nothing new, and a turn sends many: the store is not asked.
+    fn note_activity(&self, project_id: ProjectId, goes_on: Option<i64>) {
         let mut sent = self.activity.lock().unwrap_or_else(|e| e.into_inner());
+        let known = sent.get(&project_id).copied().flatten();
+        if goes_on.is_some_and(|made| known.is_some_and(|since| since <= made)) {
+            return;
+        }
         let now = match self.store.running_since(project_id) {
             Ok(v) => v,
             Err(e) => {
@@ -562,7 +580,7 @@ impl App {
             store,
             _data_lock: None,
             perms: control::permissions::Permissions::default(),
-            events: broadcast::channel(64).0,
+            events: broadcast::channel(EVENTS_KEPT).0,
             workspace_changes: Mutex::new(()),
             account_changes: Mutex::new(()),
             commands_changes: Mutex::new(()),
@@ -642,12 +660,16 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     // of a running one. Listening last: a client that connects has a daemon with its data open,
     // never one about to refuse it.
     let lock = communication::socket::claim(&config.socket).await?;
-    if std::env::var_os(drivers::claude::CONFIG_DIR_ENV).is_some_and(|v| !v.is_empty()) {
-        eprintln!(
-            "clerse-daemon: {} is set here but not used: account 1 has the CLI's default folder \
-             unless `account.update` gives it another",
-            drivers::claude::CONFIG_DIR_ENV
-        );
+    for login in [
+        drivers::claude::CONFIG_DIR_ENV,
+        drivers::codex::command::HOME_ENV,
+    ] {
+        if std::env::var_os(login).is_some_and(|v| !v.is_empty()) {
+            eprintln!(
+                "clerse-daemon: {login} is set here but not used: an account has its CLI's \
+                 default folder unless `account.update` gives it another"
+            );
+        }
     }
     let data_dir = (config.db_path.parent()).map_or_else(PathBuf::new, PathBuf::from);
     create_private_dir(&data_dir, 0o700)?;
@@ -664,7 +686,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         store,
         _data_lock: Some(data_lock),
         perms: control::permissions::Permissions::default(),
-        events: broadcast::channel(4096).0,
+        events: broadcast::channel(EVENTS_KEPT).0,
         workspace_changes: Mutex::new(()),
         account_changes: Mutex::new(()),
         commands_changes: Mutex::new(()),
@@ -849,6 +871,7 @@ mod tests {
             Event::AsideDelta {
                 aside_id: 3,
                 text: "b".into(),
+                offset: None,
             },
         );
         app.emit(1, Event::NodeDeleted { node_id: 7 });
@@ -890,5 +913,52 @@ mod tests {
             .unwrap();
         assert!(!logged.contains("long output"), "{logged}");
         assert!(logged.contains("t1"), "{logged}");
+    }
+
+    /// Each change of what runs is told, and a new version of a reply that goes on is none.
+    #[test]
+    fn a_workspace_runs_since_its_oldest_running_reply() {
+        use clerse_protocol::{NodeContent, Role};
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("a.db");
+        let app = App::for_test(data::store::Store::open(&db).unwrap());
+        let db = rusqlite::Connection::open(&db).unwrap();
+        let project = app.store.add_project("/p", "p").unwrap().id;
+        let mut heard = app.events.subscribe();
+        let mut told = || {
+            let events = std::iter::from_fn(|| heard.try_recv().ok());
+            let since = events.filter_map(|(_, e)| match *e {
+                Event::ProjectActivity { running_since, .. } => Some(running_since),
+                _ => None,
+            });
+            since.collect::<Vec<_>>()
+        };
+        let change = |mut node: clerse_protocol::Node, status| {
+            node.status = status;
+            app.store.save_node(&node).unwrap();
+            app.emit(project, Event::NodeUpdated { node: node.clone() });
+            node
+        };
+        let reply = |made: i64| {
+            let (role, content) = (Role::Assistant, NodeContent::default());
+            let mut node = (app.store)
+                .insert_node(project, None, role, NodeStatus::Streaming, content)
+                .unwrap();
+            node.created_at = made;
+            let sql = "UPDATE nodes SET created_at = ?2 WHERE id = ?1";
+            db.execute(sql, [node.id, made]).unwrap();
+            app.emit(project, Event::NodeCreated { node: node.clone() });
+            node
+        };
+        let first = reply(10);
+        assert_eq!(told(), [Some(10)]);
+        let second = reply(20);
+        change(first.clone(), NodeStatus::Streaming);
+        change(second.clone(), NodeStatus::Streaming);
+        assert_eq!(told(), [], "nothing new");
+        change(first, NodeStatus::Done);
+        assert_eq!(told(), [Some(20)]);
+        change(second, NodeStatus::Done);
+        assert_eq!(told(), [None]);
     }
 }

@@ -1,6 +1,7 @@
 //! Keys: dispatch, view switches, the menu, prefs, and the modal / question / add-project keys.
 
 use super::*;
+use std::path::Path;
 
 impl Model {
     /// Handle one key press; returns the calls to send to the daemon.
@@ -130,7 +131,7 @@ impl Model {
             pending: self.permissions.clone(),
             timeout_secs: self.timeout_secs,
             model: self.model_name.clone(),
-            connected: self.connected,
+            connected: !self.is_away(),
             unreachable: self.unreachable.clone(),
             now_ms,
             home: self.home.clone(),
@@ -182,9 +183,17 @@ impl Model {
             Some(a) => self.perform(a),
             None => vec![],
         };
+        menu_live::look_for_folder(&mut self.menu, Path::is_dir);
         self.save_prefs();
         self.close_alone_sheet();
         calls
+    }
+
+    /// ctrl-v on the Hub. False: no field has the keys.
+    pub fn menu_paste(&mut self, text: &str) -> bool {
+        let taken = menu_live::paste_text(&mut self.menu, text);
+        menu_live::look_for_folder(&mut self.menu, Path::is_dir);
+        taken
     }
 
     /// A sheet that was opened alone over the canvas ([`menu_live::MenuState::alone`]) took its
@@ -325,6 +334,8 @@ impl Model {
                 Call::ProjectUpdate { .. } => vec![call],
                 // The sidebar's name field (its move and delete go through `Do`).
                 Call::CollectionAdd { .. } => vec![call],
+                // Settings > Usage: a name, or a new account.
+                Call::AccountUpdate { .. } | Call::AccountAdd { .. } => vec![call],
                 Call::ChatUpdate {
                     by: clerse_protocol::Author::Owner,
                     ..
@@ -590,6 +601,28 @@ impl Model {
             updated_input: Some(input),
             message: None,
         }]
+    }
+
+    /// The answer to request `id` did not reach the daemon. If it still waits, a question's last
+    /// choice is made again, and `reason` is there when its box opens again.
+    pub(super) fn not_answered(&mut self, id: &str, reason: Option<&str>) {
+        let Some(req) = self.permissions.iter().find(|p| p.request_id == id) else {
+            return;
+        };
+        if let Some(reason) = reason {
+            self.lost_reasons.insert(id.into(), reason.into());
+        }
+        let last = questions(req).pop();
+        if self.front_request() == Some(id)
+            && let Some(last) = last
+        {
+            self.answers.remove(&last.question);
+        }
+    }
+
+    /// The reason written for denying request `id` that did not arrive, once.
+    pub fn take_lost_reason(&mut self, id: &str) -> Option<String> {
+        self.lost_reasons.remove(id)
     }
 
     /// Deny a permission request with a written message to the agent (M36, P18).

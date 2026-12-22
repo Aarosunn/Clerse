@@ -486,6 +486,39 @@ async fn permission_events_cross_projects_and_node_list_is_live() {
     assert!(!a.resolved().await.0);
 }
 
+/// It missed the card's event, and was told nothing: the turn waited for an answer nobody was
+/// asked for.
+#[tokio::test]
+async fn a_client_that_fell_behind_is_disconnected_and_finds_the_card_when_it_is_back() {
+    let pieces: Vec<String> = (0..6000).map(|i| format!("{i:0500}")).collect();
+    let mut lines = vec![init_line(), text_start_line()];
+    lines.extend(pieces.iter().map(|p| delta_line(p)));
+    lines.push(ask_line("r1"));
+    let env = Env::synthetic(&lines).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let mut slow = env.client().await;
+    let subscribe = json!({"project_id": pid});
+    slow.call("events.subscribe", subscribe.clone()).await;
+
+    c.call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    let req = c.control_request().await;
+    // It reads now: what was on its way, and then the end instead of a gap. The last line may be cut.
+    let mut got = 0;
+    while let Ok(Some(line)) = slow.lines.next_line().await {
+        assert!(!line.contains("control_request"), "{line}");
+        got += usize::from(line.contains("assistant_delta"));
+    }
+    assert!(0 < got && got < pieces.len(), "{got}");
+
+    let mut back = env.client().await;
+    let pending = back.call("events.subscribe", subscribe).await;
+    assert_eq!(pending[0]["request_id"], json!(req.request_id));
+    let reply = back.nodes(pid).await.pop().unwrap();
+    assert_eq!(reply.content.text, pieces.concat());
+}
+
 #[tokio::test]
 async fn a_request_without_tool_use_id_still_works() {
     // Synthetic: a can_use_tool line the CLI sent without `tool_use_id` (or for an unknown tool,

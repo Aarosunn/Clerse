@@ -422,6 +422,26 @@ fn a_held_d_in_the_hub_does_not_archive_row_after_row(cx: &mut TestAppContext) {
     );
 }
 
+/// A folder is what people paste. What is copied can end with a line break.
+#[gpui::test]
+fn ctrl_v_puts_the_copied_text_in_a_field_of_the_hub(cx: &mut TestAppContext) {
+    use crate::hub::live::{Click, open_settings};
+    use crate::hub::model::{AccountField, Section};
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| {
+        let m = &mut t.live_mut().unwrap().model;
+        m.view = View::Menu;
+        open_settings(&mut m.menu, Some(Section::Usage));
+    });
+    let folder = Click::AccountField(AccountField::Folder);
+    wb.update_in(cx, |t, w, cx| t.menu_click(folder, w, cx));
+    paste(cx, "/home/me/.claude 3\n");
+    wb.read_with(cx, |t, _| {
+        let form = format!("{:?}", t.live_ref().unwrap().model.menu.sheet.adding);
+        assert!(form.contains(r#"folder: "/home/me/.claude 3""#), "{form}");
+    });
+}
+
 #[gpui::test]
 fn a_held_decision_key_in_waiting_answers_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

@@ -107,6 +107,13 @@ fn the_canvas_keys_are_the_artifacts_table() {
             }
             (title.to_string(), pairs)
         })
+        // The page knows one agent, the app several.
+        .map(|(title, mut rows)| {
+            for (_, what) in &mut rows {
+                *what = what.replace("Answer Claude's question", "Answer its question");
+            }
+            (title.replace("Claude asks", "An agent asks"), rows)
+        })
         .collect();
     let got: Vec<_> = super::super::overlays::canvas_keys()
         .groups
@@ -162,6 +169,59 @@ fn the_logo_turns_each_time_the_hub_closes(cx: &mut TestAppContext) {
         cx.run_until_parked();
         assert_eq!(turns(&wb, cx), n);
     }
+}
+
+/// The Hub and the canvas cross-fade (menu.js `open`, `close`): the canvas shows through on the way
+/// in and out, so neither starts with a dark window.
+#[gpui::test]
+fn the_hub_and_the_canvas_cross_fade(cx: &mut TestAppContext) {
+    if clerse_theme::motion::disabled() {
+        return; // CLERSE_NO_MOTION=1: nothing fades.
+    }
+    let (_wb, cx) = open_rail(cx);
+    opened(cx);
+    // How strongly the Hub's ground covers the window; None: it is not drawn.
+    let cover = |cx: &mut VisualTestContext| {
+        let [w, h] = cx.update(|w, _| {
+            let (size, k) = (w.viewport_size(), w.scale_factor());
+            [size.width, size.height].map(|v| f32::from(v) * k)
+        });
+        let all = format!("0 0 {w}x{h} seen");
+        let ground = clerse_theme::tokens::color(clerse_theme::tokens::MENU_APP);
+        let ground = format!("{ground:?}");
+        let but_alpha = ground.split("a: ").next().unwrap();
+        let ground = format!("{but_alpha}a: ");
+        (cx.scene().iter())
+            .filter(|l| l.contains(&all))
+            .filter_map(|l| {
+                let alpha = l.split_once(&ground)?.1.split(' ').next()?;
+                alpha.parse().ok()
+            })
+            .reduce(f32::max)
+    };
+    let wait = |cx: &mut VisualTestContext, ms: u64| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        draw(cx);
+    };
+    assert_eq!(cover(cx), None);
+    let bounds = cx.debug_bounds("rail-Clerse").unwrap();
+    click(cx, bounds.center());
+    draw(cx);
+    assert_eq!(cover(cx), Some(0.), "it starts on the canvas");
+    wait(cx, 40);
+    let some = cover(cx).unwrap();
+    assert!(0. < some && some < 1., "{some}");
+    wait(cx, 200);
+    assert_eq!(cover(cx), Some(1.));
+    cx.simulate_keystrokes("tab");
+    draw(cx);
+    assert_eq!(cover(cx), Some(1.), "it leaves from there");
+    wait(cx, 40);
+    let some = cover(cx).unwrap();
+    assert!(0. < some && some < 1., "{some}");
+    wait(cx, 200);
+    assert_eq!(cover(cx), None);
 }
 
 /// F2: the `?` keys sheet is modal on the canvas: canvas bindings (`j`, `h`, `+`, `m`, `e`, `B`)

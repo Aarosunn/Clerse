@@ -1022,7 +1022,7 @@ mod tests {
             ..Default::default()
         };
         let internal_id = store
-            .record_internal_aside_cost(p.id, u.id, Some(a.id), &describe_content)
+            .record_internal_aside_cost(p.id, u.id, 1, Some(a.id), &describe_content)
             .unwrap();
 
         // Hidden from btw history and direct aside lookups.

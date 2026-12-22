@@ -22,8 +22,8 @@ use crate::control::permissions::{Say, Verdict};
 use crate::drivers::codex::asks::{choices, words};
 use crate::drivers::event::{AskId, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd};
 use crate::drivers::rpc::event::usage;
-use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop};
-use crate::features::accounts::Cli;
+use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop, Users};
+use crate::features::accounts::{self, Cli};
 use crate::features::attachments::text_block;
 use clerse_protocol::{AttachmentKind, EndReason, PermissionMode, ToolKind};
 use serde_json::{Value, json};
@@ -125,6 +125,8 @@ pub(crate) struct AcpSession {
     work: JoinSet<Done>,
     /// The chats hold the process: it ends with the last one of them.
     connection: Arc<Connection>,
+    /// This chat is one of the process's.
+    user: Users,
 }
 
 pub(super) fn launch(app: &App, cli: &Cli) -> Launch {
@@ -176,6 +178,7 @@ impl AcpSession {
             ready: VecDeque::new(),
             gone: None,
             work: JoinSet::new(),
+            user: connection.users.clone(),
             connection,
         };
         let open = match origin {
@@ -556,7 +559,7 @@ impl AcpSession {
             translate::TurnEnd::Interrupted => End::Interrupted,
             translate::TurnEnd::Failed(failure) => {
                 text = match failure.kind {
-                    FailureKind::SignedOut => signed_out(&self.cli),
+                    FailureKind::SignedOut => signed_out(&self.app, &self.cli),
                     _ if failure.message.is_empty() => format!("{NAME} failed and did not say why"),
                     _ => failure.message,
                 };
@@ -746,21 +749,22 @@ impl Session for AcpSession {
     fn pid(&self) -> Option<u32> {
         self.connection.pid()
     }
+
+    fn users(&self) -> Option<Users> {
+        Some(self.user.clone())
+    }
 }
 
 /// `error` in words, for the chat.
 pub(super) fn explain(app: &App, cli: &Cli, launch: &Launch, error: &Error) -> String {
     match is_signed_out(error) {
-        true => signed_out(cli),
+        true => signed_out(app, cli),
         false => app.agy.explain(launch, error),
     }
 }
 
-fn signed_out(cli: &Cli) -> String {
-    let run = match &cli.config_dir {
-        Some(folder) => format!("agy --gemini-dir='{}'", folder.display()),
-        None => "agy".into(),
-    };
+fn signed_out(app: &App, cli: &Cli) -> String {
+    let run = accounts::sign_in_line(app, cli);
     format!("{NAME} is signed out. Run `{run}` in a terminal and sign in there")
 }
 

@@ -202,6 +202,7 @@ impl Model {
             .position(|p| p.request_id == request_id)?;
         let was_front = self.front_request() == Some(request_id);
         let req = self.permissions.remove(i);
+        self.lost_reasons.remove(request_id);
         if was_front {
             self.reset_question();
         }
@@ -269,9 +270,15 @@ impl Model {
             .find(|n| n.id == id)
     }
 
-    /// Insert or replace a node, then restore preorder.
+    /// Insert or replace a node, then restore preorder. A new version of a message under the same
+    /// parent stays where it is: a reply sends many, and an order costs a look at every message.
     pub(super) fn upsert(&mut self, node: Node) {
         match self.index_of(node.id) {
+            Some(i) if self.nodes[i].parent_id == node.parent_id => {
+                self.nodes[i] = node;
+                self.sync_modal();
+                return;
+            }
             Some(i) => self.nodes[i] = node,
             None => self.nodes.push(node),
         }

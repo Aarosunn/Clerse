@@ -42,7 +42,7 @@ pub fn serve(cmd: &mut Command) {
     cmd.stdin(Stdio::piped());
     // Own process group, so its helpers can be killed with it (`KillTree`).
     #[cfg(unix)]
-    crate::drivers::process::own_group(cmd);
+    cmd.process_group(0);
 }
 
 pub type Numbers = (u32, u32, u32);

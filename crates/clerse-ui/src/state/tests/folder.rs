@@ -152,7 +152,7 @@ fn a_yes_that_came_too_late_shows_what_the_files_hold_now() {
     let (_, card, _) = m.folder_card(|n| n == 2).unwrap();
     assert_eq!(
         card.parts[0].label.as_ref(),
-        "Since your yes: .mcp.json changed"
+        "Why it asks again: .mcp.json changed"
     );
     // The second click of a double click: before the new card is drawn, and just after.
     assert_eq!(
@@ -292,4 +292,18 @@ fn an_answer_about_claude_sends_nothing_that_waits_for_antigravity() {
     assert!(m.folder_card(|n| n == 4).is_some());
     assert_eq!(m.folder_answered(told(Driver::Antigravity)), [other]);
     assert_eq!(m.folders.len(), 2);
+}
+
+/// What waits for the answer was never sent, so it can go on waiting. Another client may have given
+/// the answer in the gap: the folder is read again.
+#[test]
+fn the_question_stays_while_a_lost_connection_is_made_again_at_once() {
+    let mut m = asked();
+    m.on_closed("socket closed");
+    assert!(m.folder_card(|n| n == 2).is_some() && m.returned.is_empty());
+    assert!(m.on_connected().contains(&GET));
+    assert!(m.folder_card(|n| n == 2).is_some());
+    let mut answered = record();
+    answered["claude"] = json!("yes");
+    assert_eq!(m.on_response(&GET, Ok(answered)), [send(2, "go")]);
 }

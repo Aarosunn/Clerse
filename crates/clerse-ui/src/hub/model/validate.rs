@@ -125,8 +125,10 @@ impl Overlay {
                         row.push(p.when_passes.label.clone());
                     }
                     row.extend(p.rules.iter().filter(|r| r.focused).map(|r| r.tool.clone()));
-                } else if let Page::Usage(blocks) = &s.page {
-                    row.extend(blocks.iter().filter(|u| u.focused).map(|u| u.name.clone()));
+                } else if let Page::Usage(p) = &s.page {
+                    let blocks = p.accounts.iter().filter(|u| u.focused);
+                    row.extend(blocks.map(|u| u.name.clone()));
+                    row.extend(p.add.focused.then(|| AddAccount::LABEL.to_string()));
                 }
                 if row.is_empty() {
                     row.extend(
@@ -173,8 +175,8 @@ impl Overlay {
                     for r in &p.rules {
                         filled("rule tool", &r.tool)?;
                     }
-                } else if let Page::Usage(blocks) = &s.page {
-                    for u in blocks {
+                } else if let Page::Usage(p) = &s.page {
+                    for u in &p.accounts {
                         filled("usage account", &u.name)?;
                         for r in &u.rows {
                             filled("usage label", &r.label)?;

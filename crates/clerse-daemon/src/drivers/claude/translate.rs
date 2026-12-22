@@ -24,8 +24,8 @@ use super::parser::{
 };
 use crate::drivers::Question;
 use crate::drivers::event::{
-    AgentLine, Ask, AskId, BackgroundLine, CommandsLine, ContextNow, DriverEvent, End, ToolEnd,
-    ToolStart, TurnEnd, Woke,
+    AgentLine, Ask, AskId, BackgroundLine, CommandsLine, ContextNow, DriverEvent, End,
+    TaskStartedLine, ToolEnd, ToolStart, TurnEnd, Woke,
 };
 use clerse_protocol::{Allow, ShellStatus, ToolKind};
 use serde_json::Value;
@@ -95,6 +95,8 @@ pub(crate) struct Translator {
     context_request: Option<String>,
     /// The others, by the ids of their requests.
     questions: HashMap<String, Question>,
+    /// The tasks that started in the foreground, by the CLI's ids: one can be moved later.
+    foreground: HashMap<String, TaskStartedLine>,
     /// What goes on in the background, by the CLI's ids.
     background: HashMap<String, Task>,
     /// The agents among it, as the CLI last listed them.
@@ -139,6 +141,7 @@ impl Translator {
             ask_context: self.ask_context,
             asked: self.asked,
             questions: std::mem::take(&mut self.questions),
+            foreground: std::mem::take(&mut self.foreground),
             background: std::mem::take(&mut self.background),
             agents: std::mem::take(&mut self.agents),
             owed: std::mem::take(&mut self.owed),
@@ -498,11 +501,30 @@ impl Translator {
             }
             CliEvent::SubagentToolResult(l) => agent(AgentLine::ToolResult(l), out),
             CliEvent::SubagentSaid { call, said } => agent(AgentLine::Said { call, said }, out),
-            CliEvent::TaskStarted(l) => agent(AgentLine::Started(l), out),
+            CliEvent::TaskStarted(l) => {
+                if let Some(task) = l.task_id.clone().filter(|_| !l.background) {
+                    self.foreground.insert(task, l.clone());
+                }
+                agent(AgentLine::Started(l), out);
+            }
             CliEvent::TaskProgress(l) => agent(AgentLine::Progress(l), out),
             CliEvent::TaskUpdated {
-                task_id, status, ..
-            } => agent(AgentLine::Updated { task_id, status }, out),
+                task_id,
+                status,
+                background,
+                ..
+            } => {
+                if background && let Some(started) = self.foreground.remove(&task_id) {
+                    let moved = started_in_background(&task_id, &started);
+                    let started = TaskStartedLine {
+                        background: true,
+                        ..started
+                    };
+                    agent(AgentLine::Started(started), out);
+                    self.push(moved, out);
+                }
+                agent(AgentLine::Updated { task_id, status }, out);
+            }
             CliEvent::TaskNotification(l) => agent(AgentLine::Notification(l), out),
             CliEvent::SubagentResult(l) => agent(AgentLine::Result(l), out),
             CliEvent::BackgroundStarted {
@@ -516,6 +538,8 @@ impl Translator {
                     shell,
                     title: title.clone(),
                 };
+                // Else a line that says it was moved would start it once more.
+                self.foreground.remove(&task);
                 self.background.insert(task.clone(), was);
                 let shell = call.filter(|_| shell).map(|call| (call, title));
                 background(BackgroundLine::Started { task, shell }, out);
@@ -534,6 +558,7 @@ impl Translator {
                 output,
             } => {
                 self.agents.remove(&task);
+                self.foreground.remove(&task);
                 let Some(was) = self.background.remove(&task) else {
                     return; // it ran in the foreground
                 };
@@ -593,7 +618,7 @@ impl Translator {
                     End::SessionGone
                 } else {
                     End::Failed {
-                        reason: classify(is_error, api_status),
+                        reason: classify(is_error, api_status, &text),
                         api_status,
                         message: if text.is_empty() {
                             "claude reported an error".into()
@@ -653,6 +678,16 @@ impl Translator {
 
 fn agent(line: AgentLine, out: &mut Out) {
     out.events.push_back(DriverEvent::Agent(line));
+}
+
+/// As the CLI tells it of a task that starts there.
+fn started_in_background(task: &str, started: &TaskStartedLine) -> CliEvent {
+    CliEvent::BackgroundStarted {
+        task: task.to_owned(),
+        call: started.tool_use_id.clone(),
+        title: started.description.clone().unwrap_or_default(),
+        shell: started.task_type.as_deref() == Some("local_bash"),
+    }
 }
 
 fn background(line: BackgroundLine, out: &mut Out) {

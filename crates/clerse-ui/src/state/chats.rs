@@ -904,12 +904,12 @@ impl Model {
     }
 
     /// The chats on the canvas: those without `off_canvas`, oldest first. A retried first message
-    /// is a root of the same chat, not another one ([`chat_root`]).
+    /// is a root of the same chat, not another one ([`Self::root_of`]).
     pub fn chat_roots(&self) -> Vec<&Node> {
         self.nodes
             .iter()
             .filter(|n| n.is_chat() && !n.content.off_canvas)
-            .filter(|n| chat_root(&self.nodes, n.id) == Some(n.id))
+            .filter(|n| self.root_of(n.id) == Some(n.id))
             .collect()
     }
 
@@ -952,7 +952,7 @@ impl Model {
     /// nodes: preorder puts them right after that root, until the next depth-0 node.
     pub fn chat_newest(&self, root: NodeId) -> Option<NodeId> {
         let roots = (self.nodes.iter().enumerate())
-            .filter(|(_, n)| n.parent_id.is_none() && chat_root(&self.nodes, n.id) == Some(root));
+            .filter(|(_, n)| n.parent_id.is_none() && self.root_of(n.id) == Some(root));
         roots
             .flat_map(|(start, _)| {
                 self.nodes[start..]
@@ -968,16 +968,37 @@ impl Model {
     /// The plan of the branch at `id`: the plan stored there or at its nearest ancestor (what
     /// `plan.get` answers). `None` = no plan.
     pub fn plan_at(&self, mut id: NodeId) -> Option<&[PlanTask]> {
+        let epoch = self.nodes[self.index_of(id)?].content.session_epoch;
         loop {
+            let n = &self.nodes[self.index_of(id)?];
+            if n.content.session_epoch != epoch {
+                return None; // before a `/clear`
+            }
             if let Some(p) = self.plans.get(&id) {
                 return Some(p);
             }
-            id = self.nodes.iter().find(|n| n.id == id)?.parent_id?;
+            // Of a chat's first message, the first attempt has what [`Self::keep_plan`] kept.
+            id = n.parent_id.or(n.content.resend_of)?;
+        }
+    }
+
+    /// `node` is about to take the place of the one we have. If a `/clear` cut its branch loose, the
+    /// plan it goes on with is above it no more: it is kept at the branch's head.
+    pub(super) fn keep_plan(&mut self, node: &Node) {
+        let cut = node.parent_id.is_none() && node.content.detached_from.is_some();
+        let had = (self.index_of(node.id)).and_then(|i| self.nodes[i].parent_id);
+        if cut
+            && had.is_some()
+            && let Some(plan) = self.plan_at(node.id).map(<[_]>::to_vec)
+        {
+            self.plans.insert(node.id, plan);
         }
     }
 
     /// After a load: `plan.get` for every thread tip (a node with no children) that may have a
-    /// plan: at or below a Task tool call, or of a CLI that keeps one without such calls. Answers are stored at the tip, so `plan_at` finds them.
+    /// plan: at or below a Task tool call, or of a CLI that keeps one without such calls. Answers
+    /// are stored at the tip, so `plan_at` finds them. And for each branch that a `/clear` cut loose:
+    /// only the daemon knows what it was made from.
     pub(super) fn plan_calls(&self) -> Vec<Call> {
         let parents: BTreeSet<NodeId> = self.nodes.iter().filter_map(|n| n.parent_id).collect();
         let silent: Vec<_> = (self.accounts.iter())
@@ -986,9 +1007,9 @@ impl Model {
             .collect();
         self.nodes
             .iter()
-            .filter(|n| !parents.contains(&n.id))
+            .filter(|n| !parents.contains(&n.id) || n.content.detached_from.is_some())
             .filter(|n| {
-                if silent.contains(&n.account_id) {
+                if n.content.detached_from.is_some() || silent.contains(&n.account_id) {
                     return true;
                 }
                 let mut cur = Some(n.id);
@@ -1068,9 +1089,24 @@ impl Model {
         }
     }
 
-    /// The root of the chat `id` belongs to (see [`chat_root`]).
+    /// The chat (root node) `id` belongs to, up from message to message ([`Node::toward_chat`]). That
+    /// is the chat's window id in `derive` and the root the daemon keys a chat's commands and
+    /// subagents by. `None` when `id` (or a parent) is not loaded; a root whose first attempt or
+    /// message beside it is not loaded stands for its chat.
     pub(crate) fn root_of(&self, id: NodeId) -> Option<NodeId> {
-        chat_root(&self.nodes, id)
+        let nodes = &self.nodes;
+        let mut at = self.index_of(id)?;
+        while let Some(up) = nodes[at].toward_chat() {
+            // Nearly always just before it (preorder): looked for from there, a long chat is walked
+            // in one pass, not one per message.
+            let before = nodes[..at].iter().rposition(|n| n.id == up);
+            at = match before.or_else(|| self.index_of(up)) {
+                Some(up) => up,
+                None if nodes[at].parent_id.is_none() => break,
+                None => return None,
+            };
+        }
+        Some(nodes[at].id)
     }
 
     /// `E`: edit the selected chat's description in the composer (one line; Enter saves, Esc
@@ -1091,24 +1127,4 @@ impl Model {
         self.desc_armed = Some(root);
         self.status = "description: Enter saves, Esc cancels".into();
     }
-}
-
-/// The chat (root node) `id` belongs to, up from message to message ([`Node::toward_chat`]). That
-/// is the chat's window id in `derive` and the root the daemon keys a chat's commands and
-/// subagents by. `None` when `id` (or a parent) is not loaded; a root whose first attempt or
-/// message beside it is not loaded stands for its chat.
-pub(crate) fn chat_root(nodes: &[Node], id: NodeId) -> Option<NodeId> {
-    let mut at = nodes.iter().position(|n| n.id == id)?;
-    while let Some(up) = nodes[at].toward_chat() {
-        // Nearly always just before it (preorder): looked for from there, a long chat is walked in
-        // one pass, not one per message.
-        let is_up = |n: &Node| n.id == up;
-        let before = nodes[..at].iter().rposition(is_up);
-        at = match before.or_else(|| nodes.iter().position(is_up)) {
-            Some(up) => up,
-            None if nodes[at].parent_id.is_none() => break,
-            None => return None,
-        };
-    }
-    Some(nodes[at].id)
 }

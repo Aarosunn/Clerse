@@ -72,6 +72,20 @@ fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppCon
     });
     // By mouse: the label opens it, a row picks.
     click_on(cx, "composer-model");
+    // `.cpop { bottom: 48px }`, once it has come in: clear of the send button.
+    draw(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    draw(cx);
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let panel = cx.debug_bounds("picker-panel").unwrap();
+    let foot = cx.debug_bounds("composer-box").unwrap().bottom() - panel.bottom();
+    assert!(
+        (f32::from(foot) / zoom - 48.).abs() < 1.5,
+        "{foot} at {zoom}"
+    );
+    let button = cx.debug_bounds("composer-stop").unwrap();
+    assert!(panel.bottom() < button.top());
     assert_eq!(
         wb.read_with(cx, |t, _| t.controls.open),
         Some((Menu::Model, 1))
@@ -346,6 +360,69 @@ fn the_cache_cue_shows_after_a_change_and_not_after_the_same_pick(cx: &mut TestA
     assert!(cue(&wb, cx), "another account has no cache of this chat");
 }
 
+/// Chat 1 is in `mode`: the daemon said so.
+fn in_mode(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    mode: clerse_protocol::PermissionMode,
+) {
+    let is = Event::ChatModeUpdated { node_id: 1, mode };
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(is)));
+    sent(wb, cx);
+}
+
+fn cue_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+    let own = Own::first("Opus 5.5");
+    let cue = wb.read_with(cx, |t, _| t.controls.composer(1, own).cue);
+    cue.unwrap_or_default()
+}
+
+/// The user picked Bypass for Claude: with another CLI it is off from the pick on, which the box
+/// says, and can be picked again for that one.
+#[gpui::test]
+fn bypass_stays_with_the_cli_it_was_picked_for(cx: &mut TestAppContext) {
+    use clerse_protocol::PermissionMode as P;
+    let (wb, cx) = open_live(cx);
+    in_mode(&wb, cx, P::Bypass);
+    pick_model(&wb, cx, 1, PickAt::Model(0));
+    assert_eq!(sent(&wb, cx), vec![], "another login of the same CLI");
+    assert!(!cue_of(&wb, cx).contains("Bypass"));
+    pick_model(&wb, cx, 3, PickAt::Model(0));
+    let calls = sent(&wb, cx);
+    let auto = |c: &Call| {
+        matches!(
+            c,
+            Call::ChatSetMode {
+                node_id: 2,
+                mode: P::Auto,
+                ..
+            }
+        )
+    };
+    assert!(calls.len() == 1 && auto(&calls[0]), "{calls:?}");
+    in_mode(&wb, cx, P::Auto);
+    let next = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).modes.map(|m| m.driver));
+    assert_eq!(next, Some(clerse_protocol::Driver::Codex));
+    let cue = cue_of(&wb, cx);
+    assert!(
+        cue.contains("Bypass off here: pick it again if you want it"),
+        "{cue}"
+    );
+    // Again, for Codex: said of the account it is for, and the words go.
+    click_on(cx, "win-mode-frame-1");
+    let set = serde_json::to_value(sent(&wb, cx)).unwrap();
+    assert_eq!(
+        set[0]["params"],
+        json!({"node_id": 2, "mode": "bypass", "account_id": 4})
+    );
+    assert!(!cue_of(&wb, cx).contains("Bypass"));
+    in_mode(&wb, cx, P::Bypass);
+    // Back to Claude is another CLI again.
+    pick_model(&wb, cx, 0, PickAt::Model(0));
+    let calls = sent(&wb, cx);
+    assert!(calls.len() == 1 && auto(&calls[0]), "{calls:?}");
+}
+
 /// Bypass does not go along to an account that has none: the chat is put in Auto at the pick, so
 /// before its next turn, and its pill has nowhere to go.
 #[gpui::test]
@@ -357,26 +434,24 @@ fn a_bypass_chat_goes_to_auto_with_an_account_that_has_no_bypass(cx: &mut TestAp
         l.model.accounts[1].capabilities.modes = vec![P::Auto];
         l.dirty = true;
     });
-    let bypass = Event::ChatModeUpdated {
-        node_id: 1,
-        mode: P::Bypass,
-    };
-    incoming(&wb, cx, Incoming::msg(ServerMsg::event(bypass)));
-    sent(&wb, cx);
-    pick_model(&wb, cx, 3, PickAt::Model(0));
-    assert_eq!(sent(&wb, cx), vec![], "Codex has it too");
+    in_mode(&wb, cx, P::Bypass);
     pick_model(&wb, cx, 1, PickAt::Model(0));
-    let auto = Call::ChatSetMode {
-        node_id: 2,
-        mode: P::Auto,
+    let calls = sent(&wb, cx);
+    let auto = |c: &Call| {
+        matches!(
+            c,
+            Call::ChatSetMode {
+                node_id: 2,
+                mode: P::Auto,
+                ..
+            }
+        )
     };
-    assert_eq!(sent(&wb, cx), vec![auto]);
-    let now_auto = Event::ChatModeUpdated {
-        node_id: 1,
-        mode: P::Auto,
-    };
-    incoming(&wb, cx, Incoming::msg(ServerMsg::event(now_auto)));
+    assert!(calls.len() == 1 && auto(&calls[0]), "{calls:?}");
+    in_mode(&wb, cx, P::Auto);
     assert!(!wb.read_with(cx, |t, cx| t.windows[&1].read(cx).modes.unwrap().bypass));
+    let cue = cue_of(&wb, cx);
+    assert!(cue.contains("Bypass off: this account has none"), "{cue}");
     click_on(cx, "win-mode-frame-1");
     assert_eq!(sent(&wb, cx), vec![]);
 }
@@ -902,7 +977,8 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
         sent(&wb, cx),
         vec![Call::ChatSetMode {
             node_id: tip,
-            mode: P::Bypass
+            mode: P::Bypass,
+            account_id: Some(1),
         }]
     );
     assert_eq!(mode_of(&wb, cx), Some(P::Auto), "no optimistic state");
@@ -919,6 +995,7 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
     let set = Call::ChatSetMode {
         node_id: tip,
         mode: P::Auto,
+        account_id: None,
     };
     assert_eq!(sent(&wb, cx), vec![set.clone()]);
     // The answer to a read or set shows too.
@@ -1031,6 +1108,56 @@ fn clear_on_an_empty_projects_new_chat_says_to_send_first(cx: &mut TestAppContex
     assert_eq!(text(vcx), "/clear", "explained, not run: the text stays");
 }
 
+/// The read of the chat's `/` list for `account`.
+fn ask_commands(account: i64) -> Call {
+    Call::ChatCommands {
+        node_id: 1,
+        account_id: Some(account),
+    }
+}
+
+/// `/` lists what the login of the next turn has: another one picked, another list.
+#[gpui::test]
+fn the_slash_list_is_the_picked_accounts(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.activate_window());
+    let accounts = vec![
+        crate::fixtures::account(1, "Claude"),
+        crate::fixtures::account(2, "Claude 2"),
+    ];
+    let known = Event::AccountsUpdated { accounts };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(known)));
+    for (account_id, name) in [(1, "mine"), (2, "work")] {
+        let commands = serde_json::from_value(json!([{ "name": name }])).unwrap();
+        let of = Event::ChatCommandsUpdated {
+            node_id: 1,
+            account_id,
+            commands,
+        };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(of)));
+    }
+    let listed = |cx: &mut VisualTestContext| -> Vec<String> {
+        wb.read_with(cx, |t, cx| {
+            let w = t.windows.get(&1).expect("the chat's window").read(cx);
+            let s = w.composer_ui.as_ref().and_then(|c| c.suggest.clone());
+            let Some(SuggestBody::Rows { rows, .. }) = s.map(|s| s.body) else {
+                panic!("no list");
+            };
+            let own = |l: &str| l == "/mine" || l == "/work";
+            let labels = rows.iter().map(|r| r.label.to_string());
+            labels.filter(|l| own(l)).collect()
+        })
+    };
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/");
+    assert_eq!(listed(cx), ["/mine"]);
+    cx.simulate_keystrokes("backspace ctrl-m");
+    click_on(cx, "picker-account-1");
+    click_on(cx, "picker-model-0");
+    cx.simulate_input("/");
+    assert_eq!(listed(cx), ["/work"]);
+}
+
 #[gpui::test]
 fn the_slash_list_owns_the_composer_keys_runs_model_and_sends_unknown_commands_as_typed(
     cx: &mut TestAppContext,
@@ -1061,7 +1188,7 @@ fn the_slash_list_owns_the_composer_keys_runs_model_and_sends_unknown_commands_a
     let (first, _, all) = lit(cx).expect("the list opens on /");
     assert_eq!(first, "/clear");
     // The chat's commands are asked for once, by its root.
-    assert_eq!(sent(&wb, cx), vec![Call::ChatCommands { node_id: 1 }]);
+    assert_eq!(sent(&wb, cx), vec![ask_commands(1)]);
     cx.simulate_input("mod");
     assert_eq!(lit(cx), Some(("/model".into(), 1..4, 1)));
     assert!(all > 1);
@@ -1180,7 +1307,8 @@ fn mode_and_clear_follow_the_head_the_daemons_answer_names(cx: &mut TestAppConte
         sent(&wb, cx),
         vec![Call::ChatSetMode {
             node_id: 4,
-            mode: P::Bypass
+            mode: P::Bypass,
+            account_id: Some(1),
         }]
     );
     // `/clear` names the tip; the answer's head carries the cleared divider.
@@ -1248,10 +1376,7 @@ fn slash_clear_asks_the_daemon_and_the_divider_waits_for_its_event(cx: &mut Test
     cx.simulate_keystrokes("enter");
     // Asked for the window (named by its tip), nothing sent as a turn, nothing changed yet.
     let clear = Call::ChatClear { node_id: 2 };
-    assert_eq!(
-        sent(&wb, cx),
-        vec![Call::ChatCommands { node_id: 1 }, clear.clone()]
-    );
+    assert_eq!(sent(&wb, cx), vec![ask_commands(1), clear.clone()]);
     assert!(!is_empty(&wb, cx));
     incoming(
         &wb,
@@ -1278,10 +1403,7 @@ fn a_busy_refusal_of_slash_clear_says_why_and_changes_nothing(cx: &mut TestAppCo
     cx.simulate_input("/clear");
     cx.simulate_keystrokes("enter");
     let clear = Call::ChatClear { node_id: 2 };
-    assert_eq!(
-        sent(&wb, cx),
-        vec![Call::ChatCommands { node_id: 1 }, clear.clone()]
-    );
+    assert_eq!(sent(&wb, cx), vec![ask_commands(1), clear.clone()]);
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             l.model
@@ -1472,7 +1594,8 @@ fn the_mode_picked_in_an_empty_project_is_its_first_chats(cx: &mut TestAppContex
         *set,
         Call::ChatSetMode {
             node_id: 5,
-            mode: P::Bypass
+            mode: P::Bypass,
+            account_id: Some(1),
         }
     );
     let mode_and_text = |cx: &mut VisualTestContext| {
@@ -1503,9 +1626,9 @@ fn the_mode_picked_in_an_empty_project_is_its_first_chats(cx: &mut TestAppContex
     assert_eq!(first_mode, P::Auto, "only the first chat's");
 }
 
-/// An open context panel says how old its numbers are and has them asked for: as it opens, and every
-/// five minutes while the window is in front. Shut, or with the window behind others, nothing is
-/// asked.
+/// An open context panel has its numbers asked for: as it opens, and every five minutes while the
+/// window is in front. Shut, or with the window behind others, nothing is asked. It says how old they
+/// are only once something came after them.
 #[gpui::test]
 fn an_open_context_panel_keeps_its_numbers_new(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -1557,6 +1680,27 @@ fn an_open_context_panel_keeps_its_numbers_new(cx: &mut TestAppContext) {
         t.with_live(w, cx, |l| {
             l.model.on_response(&refresh, Ok(json!(answer)));
             l.dirty = true;
+        })
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("ctx-age").is_none(),
+        "nothing came after it"
+    );
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let mut next = l
+                .model
+                .nodes
+                .iter()
+                .find(|n| n.id == reply)
+                .unwrap()
+                .clone();
+            (next.id, next.parent_id) = (reply + 1_000, Some(reply));
+            next.role = Role::User;
+            l.on_incoming(Incoming::msg(ServerMsg::event(Event::NodeCreated {
+                node: next,
+            })));
         })
     });
     draw(cx);
@@ -1660,4 +1804,218 @@ fn the_context_after_a_failed_reply_falls_back_to_the_last_whole_one(cx: &mut Te
     calls.retain(|c| matches!(c, Call::ContextRefresh { .. } | Call::ContextUsage { .. }));
     let own = Call::ContextRefresh { node_id: failed };
     assert_eq!(calls, [own, Call::ContextUsage { node_id: whole }]);
+}
+
+/// index.html `.cmeter`, `ctxMeter`: the meter fills to the very share, glides there, and a branch
+/// shows what it began with, in grey, before its first message has an answer.
+#[gpui::test]
+fn the_context_meter_shows_the_share_and_what_a_branch_began_with(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(2300.), px(1000.)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let mut head = node(3, Some(2), Role::User);
+        head.content.branch_head = true;
+        l.model.nodes.push(head);
+        l.dirty = true;
+    });
+    let meters = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let meter = |w: &Win| match &w.body {
+                Body::Thread {
+                    composer:
+                        Composer::Full {
+                            context_tokens,
+                            context_fill,
+                            context_base,
+                            ..
+                        },
+                    ..
+                } => Some((context_tokens.clone(), *context_fill, *context_base)),
+                _ => None,
+            };
+            (t.scene.windows.iter())
+                .filter_map(meter)
+                .collect::<Vec<_>>()
+        })
+    };
+    draw(cx);
+    // The windows have come in.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    draw(cx);
+    let unknown = (String::new(), 0., None);
+    assert_eq!(meters(cx), [unknown.clone(), unknown]);
+    // The lit part, in device pixels.
+    let lit = |cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds("composer-context").unwrap();
+        let ink = clerse_theme::tokens::color(clerse_theme::tokens::TEXT);
+        let of_meter = |l: &&String| l.contains(&format!("{ink:?}")) && l.contains("quad");
+        let scale = cx.update(|w, _| w.scale_factor());
+        (cx.scene().iter().filter(of_meter))
+            .filter_map(|l| {
+                let mut words = l.split([' ', 'x']).map(|v| v.parse::<f32>().ok());
+                let [x, y, w, _] = std::array::from_fn(|_| words.next().flatten());
+                let p = gpui::point(px(x? / scale + 0.1), px(y? / scale + 0.1));
+                at.contains(&p).then_some(w?)
+            })
+            .next()
+    };
+    assert_eq!(lit(cx), None, "nothing is known");
+    let usage = |total_tokens| clerse_protocol::ContextUsage {
+        node_id: 2,
+        captured_at: 0,
+        model: "m".into(),
+        total_tokens,
+        max_tokens: 1_000_000,
+        auto_compact_threshold: None,
+        categories: None,
+    };
+    let told = |cx: &mut VisualTestContext, total: u64| {
+        wb.update(cx, |t, cx| {
+            let l = t.live_mut().unwrap();
+            l.model.context.insert(2, usage(total));
+            l.dirty = true;
+            cx.notify();
+        });
+        draw(cx);
+    };
+    told(cx, 500_000);
+    let half = |base| ("500k".to_string(), 0.5, base);
+    assert_eq!(meters(cx), [half(None), half(Some(0.5))]);
+    if !clerse_theme::motion::disabled() {
+        let start = lit(cx).unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        draw(cx);
+        assert!(start < lit(cx).unwrap(), "it glides");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        draw(cx);
+    }
+    let full = lit(cx).unwrap();
+    told(cx, 250_000);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    draw(cx);
+    let quarter = lit(cx).unwrap();
+    assert!((full - 2. * quarter).abs() < 0.1, "{full} {quarter}");
+}
+
+/// The bars of the context meter are as wide as each other at every zoom, as on the page.
+#[gpui::test]
+fn the_context_meters_bars_are_even(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    let track = clerse_theme::tokens::color(clerse_theme::tokens::METER_TRACK);
+    let track = format!("{track:?}");
+    let track = track.split(" a:").next().unwrap();
+    for zoom in [1., 0.9, 0.7565, 0.556, 0.4] {
+        wb.update(cx, |t, cx| {
+            t.camera.zoom = zoom;
+            cx.notify();
+        });
+        draw(cx);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        draw(cx);
+        let at = cx.debug_bounds("composer-context").unwrap();
+        let scale = cx.update(|w, _| w.scale_factor());
+        // "x y wxh ..." in device pixels.
+        let bars: Vec<(f32, f32)> = (cx.scene().iter())
+            .filter(|l| l.contains("quad") && l.contains(track))
+            .filter_map(|l| {
+                let mut words = l.split([' ', 'x']).map(|v| v.parse::<f32>().ok());
+                let [x, y, w, _] = std::array::from_fn(|_| words.next().flatten());
+                let p = gpui::point(px(x? / scale), px(y? / scale));
+                at.contains(&p).then_some((x?, w?))
+            })
+            .collect();
+        assert!(bars.len() >= 9, "{zoom}: {bars:?}");
+        // The last one ends where the meter does.
+        let whole = &bars[..bars.len() - 1];
+        // On whole pixels: what stands between two is rounded where it is drawn, each edge alone.
+        let on_pixels = |v: f32| (v - v.round()).abs() < 0.02;
+        let all_on = whole.iter().all(|b| on_pixels(b.0) && on_pixels(b.1));
+        assert!(all_on, "{zoom}: {bars:?}");
+        assert!(whole.iter().all(|b| b.1 == whole[0].1), "{zoom}: {bars:?}");
+        let gaps = whole.windows(2).map(|b| b[1].0 - b[0].0);
+        let (least, most) = gaps.fold((f32::MAX, 0f32), |(a, b), g| (a.min(g), b.max(g)));
+        assert!(most - least <= 1., "{zoom}: {bars:?}");
+    }
+}
+
+/// index.html `textarea.cinput { caret-color: #E0A08C }`.
+#[gpui::test]
+fn the_message_boxs_caret_has_the_accent(cx: &mut TestAppContext) {
+    let (_wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(2300.), px(1000.)));
+    let carets = |cx: &mut VisualTestContext| {
+        draw(cx);
+        let ink = clerse_theme::tokens::color(clerse_theme::tokens::ACCENT_TEXT);
+        let ink = format!("{ink:?}");
+        // But for the alpha: the window still fades in.
+        let ink = ink.split(" a:").next().unwrap();
+        (cx.scene().iter()).filter(|l| l.contains(ink)).count()
+    };
+    cx.update(|w, _| w.activate_window());
+    let before = carets(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("a");
+    assert_eq!(carets(cx), before + 1);
+}
+
+/// The composer's buttons are kept while a reply streams above them. A press on one is still a click
+/// when the pointer goes up, though the window and the button were drawn again between. (Send is
+/// there only while nothing streams: its window is drawn for something else.)
+#[gpui::test]
+fn a_composer_button_is_clicked_though_its_window_is_drawn_between(cx: &mut TestAppContext) {
+    for button in ["composer-stop", "composer-model", "composer-send"] {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        camera_saved(&wb, cx);
+        if button == "composer-send" {
+            cx.simulate_keystrokes("enter");
+            cx.simulate_input("next");
+        } else {
+            super::stream::start_turn(&wb, cx);
+        }
+        let draw = |cx: &mut VisualTestContext| {
+            if button == "composer-send" {
+                let win = wb.read_with(cx, |t, _| t.windows[&1].clone());
+                win.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            } else {
+                let delta = Event::AssistantDelta {
+                    node_id: 4,
+                    text: "some more words\n\n".into(),
+                    offset: None,
+                };
+                incoming(&wb, cx, Incoming::msg(ServerMsg::event(delta)));
+                advance_chats(cx, 0.5);
+            }
+        };
+        draw(cx);
+        sent(&wb, cx);
+        let (none, left) = (Modifiers::default(), MouseButton::Left);
+        let at = cx.debug_bounds(button).expect(button).center();
+        cx.simulate_mouse_down(at, left, none);
+        draw(cx);
+        // Off the button and on it again: it looks different each time.
+        for at in [at - point(px(0.), px(200.)), at] {
+            cx.simulate_mouse_move(at, left, none);
+            draw(cx);
+        }
+        cx.simulate_mouse_up(at, left, none);
+        cx.run_until_parked();
+        let calls = sent(&wb, cx);
+        let open = wb.read_with(cx, |t, _| t.controls.open);
+        match button {
+            "composer-stop" => assert_eq!(calls, [Call::TurnCancel { node_id: Some(4) }]),
+            "composer-model" => assert_eq!(open, Some((Menu::Model, 1))),
+            _ => assert!(
+                matches!(&calls[..], [Call::TurnSend { prompt, .. }] if prompt == "next"),
+                "{calls:?}"
+            ),
+        }
+    }
 }

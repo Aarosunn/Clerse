@@ -582,7 +582,8 @@ fn about_demo() -> impl IntoElement {
 }
 
 /// A background command: the head of its window while it runs and once it failed, the button back to
-/// the end of its output, the quiet lines about one that ended, and a question over everything.
+/// the end of its output, the quiet lines about one that ended, the line where another account goes
+/// on, and a question over everything.
 fn shells_demo() -> impl IntoElement {
     let facts = |mark, state, time, stop: bool| {
         let stop = stop.then(|| quiet_button("gallery-stop", "Stop", SIDE_NOTE).into_any_element());
@@ -610,6 +611,10 @@ fn shells_demo() -> impl IntoElement {
             1.,
             "npm test finished, exit 0",
             shell_told(1., "told Claude"),
+        ))
+        .child(account_line(
+            1.,
+            "now on Codex \u{b7} 12 older messages left out",
         ))
         .child(
             div()
@@ -708,8 +713,7 @@ pub(super) fn parts_page() -> impl IntoElement {
                     status: None,
                     branch: "agent".into(),
                     mode: "normal".into(),
-                    context_filled: 1,
-                    context_label: "9.2k".into(),
+                    context: meter(0.05, None, "9.2k"),
                     model: "Haiku 5.5".into(),
                     effort: "".into(),
                 },

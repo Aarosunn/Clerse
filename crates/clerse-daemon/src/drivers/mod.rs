@@ -127,10 +127,25 @@ pub(crate) trait Session {
     fn fits(was: &Setup, wanted: &Setup) -> bool;
     /// Sessions in one process have the same.
     fn pid(&self) -> Option<u32>;
+    /// The sessions of its process, if that one can have several.
+    fn users(&self) -> Option<Users> {
+        None
+    }
     /// Where its turns note what they call of the agent tools; `None`: its CLI has them not, or only for
     /// show.
     fn agent_calls(&self) -> Option<&Arc<Calls>> {
         None
+    }
+}
+
+/// Counts the sessions that live in one process: the process keeps one, each session a clone.
+#[derive(Clone, Default)]
+pub(crate) struct Users(Arc<()>);
+
+impl Users {
+    /// `own`: how many clones are not a session, beside the process's.
+    pub(crate) fn sessions(&self, own: usize) -> usize {
+        Arc::strong_count(&self.0).saturating_sub(1 + own)
     }
 }
 
@@ -426,6 +441,10 @@ impl AnySession {
 
     pub(crate) fn pid(&self) -> Option<u32> {
         each!(self, s => s.pid())
+    }
+
+    pub(crate) fn users(&self) -> Option<Users> {
+        each!(self, s => s.users())
     }
 
     pub(crate) fn agent_calls(&self) -> Option<&Arc<Calls>> {

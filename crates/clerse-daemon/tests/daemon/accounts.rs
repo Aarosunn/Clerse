@@ -1,7 +1,7 @@
 //! Accounts (ADR 0025): list, add, update, and a turn that runs on another account's CLI.
 
 use crate::harness::*;
-use clerse_protocol::{Account, EndReason, Event};
+use clerse_protocol::{Account, EndReason, Event, PermissionMode, Replayed};
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 
@@ -118,6 +118,78 @@ async fn accounts_are_listed_added_and_changed_and_survive_a_restart() {
     assert_eq!(all[1], changed);
 }
 
+/// Commands and skills live in a login's settings folder: a branch on another account does not
+/// change what `/` lists in the rest of the chat.
+#[tokio::test]
+async fn each_account_keeps_its_own_commands() {
+    let with = |command: &str| {
+        let init = json!({"type": "system", "subtype": "init", "session_id": "s", "model": "m",
+            "slash_commands": [command]});
+        [init.to_string(), result_line("ok")]
+    };
+    let env = Env::synthetic(&with("mine")).await;
+    let mut c = env.client().await;
+    let d = env.dir.path();
+    let (bin, fixture) = (d.join("second.sh"), d.join("second.ndjson"));
+    std::fs::write(&fixture, with("work").join("\n")).unwrap();
+    let script = format!(
+        "#!/bin/sh\nFAKE_CLAUDE_LOG='{}' FAKE_CLAUDE_FIXTURE='{}' exec '{}' \"$@\"\n",
+        d.join("second.log").display(),
+        fixture.display(),
+        env!("CARGO_BIN_EXE_clerse-fake-claude"),
+    );
+    std::fs::write(&bin, script).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let add = json!({"driver": "claude", "name": "Second", "bin": bin,
+        "config_dir": d.join("claude-2")});
+    let second = c.call("account.add", add).await["id"].as_i64().unwrap();
+
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    let (_, a2) = c.turn_with(a1, "two", json!({"account_id": second})).await;
+    for (ask, name) in [
+        (json!({"node_id": a1}), "mine"),
+        (json!({"node_id": a2}), "work"),
+        (json!({"node_id": a1, "account_id": second}), "work"),
+        (json!({"node_id": a2, "account_id": 1}), "mine"),
+    ] {
+        let list = c.call("chat.commands", ask.clone()).await;
+        assert_eq!(list, json!([{"name": name}]), "{ask}");
+    }
+    let unknown = json!({"node_id": a1, "account_id": 99});
+    let e = c.try_call("chat.commands", unknown).await.unwrap_err();
+    assert_eq!(e.0, "not_found");
+}
+
+/// A turn and a side question on a login that is not there say which command helps, first.
+#[tokio::test]
+async fn an_account_without_a_login_says_how_to_sign_in() {
+    let said = "Not logged in \u{b7} Please run /login";
+    let refused = json!({"type": "result", "is_error": true, "result": said, "session_id": "s"});
+    let env = Env::synthetic(&[init_line(), refused.to_string()]).await;
+    let mut c = env.client().await;
+    let (second, folder) = second_account(&env, &mut c).await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let send = json!({"node_id": root, "prompt": "hi", "account_id": second});
+    let started = c.call("turn.send", send).await;
+    let id = started["assistant_node"]["id"].as_i64().unwrap();
+    c.finished(id).await;
+    let nodes = c.nodes(pid).await;
+    let reply = nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(reply.content.end, Some(EndReason::Auth));
+    let hint = format!(
+        "Second is not signed in. In a terminal: CLAUDE_CONFIG_DIR='{folder}' '{}' auth login",
+        env.dir.path().join("second.sh").display()
+    );
+    let want = format!("{hint}\n{said}");
+    assert_eq!(reply.content.error.as_deref(), Some(want.as_str()));
+
+    let ask = json!({"node_id": id, "prompt": "and now?"});
+    let aside = c.call("aside.ask", ask).await["id"].as_i64().unwrap();
+    let aside = c.aside_done(aside).await;
+    assert_eq!(aside["content"]["error"], want, "{aside}");
+}
+
 #[tokio::test]
 async fn a_new_folder_forgets_the_old_logins_limits() {
     let env = Env::new("model_fable_turn").await;
@@ -196,4 +268,131 @@ async fn a_turn_on_another_account_uses_its_cli_and_never_its_neighbours_session
         c.call("node.list", json!({"project_id": pid})).await,
         Value::Null
     );
+}
+
+/// A chat that went to another account asks there, also before that one has a finished reply: the old
+/// one may be at its limit. Its branch and a description stay on the account whose session it is.
+#[tokio::test]
+async fn a_side_question_after_a_switch_runs_on_the_new_account() {
+    let env = Env::with_aside("deny", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (second, _) = second_account(&env, &mut c).await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let deny = |id: String| json!({"request_id": id, "decision": "deny"});
+    let first = json!({"node_id": root, "prompt": "the first", "model": "opus", "effort": "max"});
+    let a1 = c.call("turn.send", first).await["assistant_node"]["id"]
+        .as_i64()
+        .unwrap();
+    let ask = c.control_request().await;
+    c.call("permission.respond", deny(ask.request_id)).await;
+    c.finished(a1).await;
+    let next = json!({"node_id": a1, "prompt": "the next", "model": "haiku", "account_id": second});
+    let a2 = c.call("turn.send", next).await["assistant_node"]["id"]
+        .as_i64()
+        .unwrap();
+    let ask = c.control_request().await;
+
+    let aside = json!({"node_id": a2, "prompt": "and now?"});
+    let aside = c.call("aside.ask", aside).await;
+    assert_eq!(aside["account_id"], second);
+    let id = aside["id"].as_i64().unwrap();
+    assert_eq!(c.aside_done(id).await["status"], "done");
+    let argv = env.argv(2);
+    assert!(!argv.contains("--resume"), "not its session: {argv}");
+    assert!(argv.contains("--model haiku"), "{argv}");
+    assert!(!argv.contains("--effort"), "{argv}");
+    let told = last_stdin(&env);
+    assert!(told.contains("Earlier conversation") && told.contains("the first"));
+    let runs = || {
+        let log = std::fs::read_to_string(env.dir.path().join("second.log")).unwrap();
+        log.lines().count()
+    };
+    assert_eq!(runs(), 2, "the turn and the side question");
+
+    c.call("chat.describe", json!({"node_id": a2})).await;
+    assert_eq!(runs(), 3);
+
+    c.call("permission.respond", deny(ask.request_id)).await;
+    c.finished(a2).await;
+    let branch = c.call("aside.branch", json!({"aside_id": id})).await["branch_node_id"].clone();
+    let nodes = c.nodes(pid).await;
+    let question = nodes.iter().find(|n| branch == json!(n.id)).unwrap();
+    assert_eq!(question.parent_id, Some(a1), "where it was asked");
+    assert_eq!(question.content.model.as_deref(), Some("haiku"));
+    let answer = (nodes.iter().find(|n| n.parent_id == Some(question.id))).unwrap();
+    assert_eq!((question.account_id, answer.account_id), (second, second));
+}
+
+/// The new agent hears what was done, not only what was said; the chat keeps its mode, and neither
+/// the model nor the effort of the old agent goes along.
+#[tokio::test]
+async fn a_moved_chat_tells_what_was_done_and_takes_no_model_along() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (second, _) = second_account(&env, &mut c).await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let bypass = json!({"node_id": root, "mode": "bypass"});
+    c.call("chat.set_mode", bypass).await;
+    let with = json!({"model": "opus", "effort": "high"});
+    let (_, a1) = c.turn_with(root, "one", with).await;
+    let (u2, a2) = c.turn_with(a1, "two", json!({"account_id": second})).await;
+    let told = last_stdin(&env);
+    assert!(told.contains("Earlier conversation"), "{told}");
+    assert!(told.contains("[tool] ran: echo clerse-ok"), "{told}");
+    assert!(!told.contains("could not be resumed"), "{told}");
+    let argv = env.argv(1);
+    assert!(
+        !argv.contains("opus") && !argv.contains("--effort"),
+        "{argv}"
+    );
+    assert!(argv.contains("bypassPermissions"), "{argv}");
+    let nodes = c.nodes(pid).await;
+    let content = |id: i64| &nodes.iter().find(|n| n.id == id).unwrap().content;
+    assert_eq!(content(a1).replayed, None);
+    assert_eq!(content(a2).replayed, Some(Replayed { left_out: 0 }));
+    assert!(!content(a2).resume_fallback, "nothing was lost");
+    assert_eq!(content(u2).permission_mode, Some(PermissionMode::Bypass));
+    let a3 = c.turn(a2, "three").await;
+    let nodes = c.nodes(pid).await;
+    let third = nodes.iter().find(|n| n.id == a3).unwrap();
+    assert_eq!(third.content.replayed, None, "it has the chat now");
+}
+
+/// Each agent has a list of its own, whose first task is number 1: going on in the old one, it would
+/// write over the tasks of the agent before. Moving back is a move too.
+#[tokio::test]
+async fn a_new_agents_first_task_does_not_replace_the_old_plan() {
+    let env = Env::new("plan_tasks").await;
+    let mut c = env.client().await;
+    let (second, _) = second_account(&env, &mut c).await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "plan it").await;
+    let old = c.call("plan.get", json!({"node_id": a1})).await;
+    let send = json!({"node_id": a1, "prompt": "go on", "account_id": second});
+    let a2 = c.call("turn.send", send).await["assistant_node"]["id"]
+        .as_i64()
+        .unwrap();
+    let first = c
+        .wait_event(|e| matches!(e, Event::PlanUpdated { node_id, .. } if *node_id == a2))
+        .await;
+    let Event::PlanUpdated { tasks, .. } = first else {
+        unreachable!()
+    };
+    assert_eq!(tasks.len(), 1, "its own plan begins empty: {tasks:?}");
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a2))
+        .await;
+    assert!(last_stdin(&env).contains("[Plan so far, all of it done]"));
+    assert_eq!(c.call("plan.get", json!({"node_id": a1})).await, old);
+
+    let (_, a3) = c.turn_with(a2, "back", json!({"account_id": 1})).await;
+    assert!(!env.argv(2).contains("--resume"), "{}", env.argv(2));
+    assert!(last_stdin(&env).contains("Assistant (Second):"));
+    let list = env.task_list(0);
+    assert_eq!(env.task_list(1), format!("{list}-m{a1}"));
+    assert_eq!(env.task_list(2), format!("{list}-m{a2}"));
+    // A side question to the agent that is there uses that agent's list.
+    let ask = json!({"node_id": a3, "prompt": "why?"});
+    let aside = c.call("aside.ask", ask).await["id"].as_i64().unwrap();
+    c.aside_done(aside).await;
+    assert_eq!(env.task_list(3), env.task_list(2));
 }

@@ -4,6 +4,7 @@
 //! in `connection`.
 
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use clerse_protocol::{Call, Event, NodeId, NodeStatus, Outcome, ServerMsg};
@@ -89,10 +90,7 @@ impl Live {
     pub fn section_of(&self, win: NodeId) -> NodeId {
         let tiled =
             (self.sections.iter()).find(|d| d.layout.root == win || d.open.branches.contains(&win));
-        tiled.map_or_else(
-            || crate::btw::root_of(&self.model.nodes, win),
-            |d| d.layout.root,
-        )
+        tiled.map_or_else(|| crate::btw::root_of(&self.model, win), |d| d.layout.root)
     }
 
     /// The chat of the section the selection is in.
@@ -222,16 +220,19 @@ impl Live {
                 continue;
             }
             let res = match self.conn.as_mut() {
-                Some(conn) => conn
-                    .send(call.clone())
-                    .map_err(|e| format!("send failed: {e}")),
-                None => Err("not connected".to_string()),
+                Some(conn) => conn.send(call.clone()),
+                None => Err(ErrorKind::NotConnected.into()),
             };
             match res {
                 Ok(req) => self.model.on_sent(req, token),
-                Err(msg) => {
+                Err(e) => {
                     self.model.on_unwritten(&call, token); // prompts come back
-                    self.model.set_error(msg);
+                    match e.kind() {
+                        ErrorKind::NotConnected => self.model.set_error("not connected".into()),
+                        // As if it had been on its way: `Incoming::Closed` is among what waits.
+                        ErrorKind::BrokenPipe => {}
+                        _ => self.model.set_error(format!("send failed: {e}")),
+                    }
                 }
             }
         }
@@ -318,7 +319,8 @@ impl Live {
                         self.model.on_lost(req, &call);
                     }
                 }
-                self.model.on_disconnected(&why);
+                self.looks = Default::default(); // asked again on the next connection
+                self.model.on_closed(&why);
             }
         }
         self.sync_guard();

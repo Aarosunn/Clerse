@@ -1,3 +1,4 @@
+use super::super::daemon::{READING, push_new};
 use super::*;
 
 #[test]
@@ -1061,6 +1062,252 @@ fn a_send_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it()
     assert_eq!(lost(None), [(2, "go".into())]);
 }
 
+/// As with a send: the daemon has taken the edit and lets go of the app before it answers. The edit
+/// is no draft any more, a second Enter would ask it a second time.
+#[test]
+fn an_edit_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it() {
+    let list = Call::NodeList { project_id: 1 };
+    let lost = |stored: bool| {
+        let mut m = model();
+        let mut nodes = vec![
+            node(1, None, Role::User),
+            node(2, Some(1), Role::Assistant),
+            node(3, Some(2), Role::User),
+            node(4, Some(3), Role::Assistant),
+        ];
+        nodes[2].content.text = "go".into();
+        m.on_response(&list, Ok(json!(nodes)));
+        m.select(Some(4));
+        let calls = m.resend_edited(3, "go on");
+        assert!(
+            matches!(calls[..], [Call::TurnResend { node_id: 3, .. }]),
+            "{calls:?}"
+        );
+        m.batch_tokens(&calls);
+        m.on_lost(9, &calls[0]);
+        m.on_closed("socket closed");
+        m.on_connected();
+        if stored {
+            nodes[2].content.replaced = true;
+            let mut new = node(5, Some(2), Role::User);
+            new.content.text = "go on".into();
+            new.content.resend_of = Some(3);
+            nodes.push(new);
+            nodes.push(node(6, Some(5), Role::Assistant));
+        }
+        m.on_response(&list, Ok(json!(nodes)));
+        // Once: a later list changes nothing.
+        let told = (m.prompt.text.clone(), m.resend, m.returned.len());
+        m.on_response(&list, Ok(json!(m.nodes)));
+        assert_eq!(
+            told,
+            (m.prompt.text.clone(), m.resend, m.returned.len()),
+            "once"
+        );
+        if stored {
+            assert_eq!(m.selected, Some(6), "as if it had been answered");
+            assert_eq!(m.undo(), [Call::TurnRestore { node_id: 3 }]);
+        }
+        told
+    };
+    let (text, resend, returned) = lost(false);
+    assert!(text == "go on" && resend == Some(3) || returned == 1);
+    assert_eq!(lost(true), (String::new(), None, 0));
+}
+
+/// An edit of a message that is itself an edit is another attempt at the first one.
+#[test]
+fn an_edit_of_an_edit_whose_answer_was_lost_is_found() {
+    let list = Call::NodeList { project_id: 1 };
+    let mut m = model();
+    let edit = |id, text: &str| {
+        let mut n = node(id, Some(2), Role::User);
+        n.content.resend_of = Some(3);
+        n.content.text = text.into();
+        n
+    };
+    let mut nodes = vec![
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        node(3, Some(2), Role::User),
+        edit(5, "one"),
+    ];
+    nodes[2].content.replaced = true;
+    m.on_response(&list, Ok(json!(nodes)));
+    let calls = m.resend_edited(5, "two");
+    m.batch_tokens(&calls);
+    m.on_lost(9, &calls[0]);
+    m.on_closed("socket closed");
+    m.on_connected();
+    nodes[3].content.replaced = true;
+    nodes.push(edit(7, "two"));
+    m.on_response(&list, Ok(json!(nodes)));
+    assert!(m.prompt.text.is_empty() && m.returned.is_empty());
+    assert_eq!(m.undo(), [Call::TurnRestore { node_id: 5 }]);
+}
+
+/// The model after `call` was lost with its connection, connected again.
+fn lost_and_back(mut m: Model, call: &Call) -> Model {
+    m.batch_tokens(std::slice::from_ref(call));
+    lose(m, call)
+}
+
+fn lose(mut m: Model, call: &Call) -> Model {
+    m.on_lost(9, call);
+    m.on_closed("socket closed");
+    m.on_connected();
+    let nodes = json!(m.nodes);
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(nodes));
+    m
+}
+
+#[test]
+fn a_side_question_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it() {
+    let list = Call::AsideList { project_id: 1 };
+    let ask = Call::AsideAsk {
+        node_id: 2,
+        prompt: "why?".into(),
+    };
+    let asked = |id| {
+        let mut a = aside(id, Some(2), NodeStatus::Streaming);
+        a.question = "why?".into();
+        a
+    };
+    let back = |there: Value, seen: bool| {
+        let mut m = model();
+        m.on_response(&list, Ok(json!([asked(4)])));
+        m.batch_tokens(std::slice::from_ref(&ask));
+        if seen {
+            m.apply(Event::AsideUpdated { aside: asked(5) });
+        }
+        let mut m = lose(m, &ask);
+        assert!(m.refused_asks.is_empty(), "not known yet");
+        m.on_response(&list, Ok(there.clone()));
+        let back = std::mem::take(&mut m.refused_asks);
+        m.on_response(&list, Ok(there));
+        assert!(m.refused_asks.is_empty(), "once");
+        back
+    };
+    let both = json!([asked(5), asked(4)]);
+    assert_eq!(back(both.clone(), false), []);
+    // The daemon tells of the aside before it answers.
+    assert_eq!(back(both, true), []);
+    // The same words asked there before are not this question.
+    assert_eq!(back(json!([asked(4)]), false), [(2, "why?".into())]);
+}
+
+/// Nothing of these goes back to a box: the lists say whether they can be done again.
+#[test]
+fn a_btw_made_a_branch_whose_answer_was_lost_is_not_made_one_twice() {
+    let list = Call::AsideList { project_id: 1 };
+    let branch = Call::AsideBranch { aside_id: 5 };
+    for taken in [true, false] {
+        let mut a = aside(5, Some(2), NodeStatus::Done);
+        let mut m = model();
+        m.on_response(&list, Ok(json!([a])));
+        assert_eq!(m.aside_branch(5), std::slice::from_ref(&branch));
+        let mut m = lost_and_back(m, &branch);
+        a.branch_node_id = taken.then_some(4);
+        m.on_response(&list, Ok(json!([a])));
+        m.select(Some(1));
+        match taken {
+            true => {
+                assert_eq!(m.aside_branch(5), []);
+                assert_eq!(m.selected, Some(4));
+            }
+            false => assert_eq!(m.aside_branch(5), std::slice::from_ref(&branch)),
+        }
+    }
+}
+
+#[test]
+fn a_shell_told_whose_answer_was_lost_is_told_only_if_the_daemon_says_so() {
+    let shell = |told| {
+        json!([{"id": 7, "project_id": 1, "chat_id": 1, "parent_node_id": 2, "tool_call_id": "t", "command": "ls",
+            "status": "done", "started_at": 1, "told": told}])
+    };
+    let list = Call::ShellList { node_id: 1 };
+    for taken in [true, false] {
+        let mut m = model();
+        m.on_response(&list, Ok(shell(false)));
+        assert!(m.shell(7).is_some());
+        let tell = m.tell_shell(7).remove(0);
+        let mut m = lost_and_back(m, &tell);
+        assert_eq!(m.shells_request(1), Some(list.clone()), "read again");
+        m.on_response(&list, Ok(shell(taken)));
+        let s = m.shell(7).unwrap().clone();
+        assert_eq!((s.told, m.shell_told_by_user(&s)), (taken, taken));
+        assert!(m.returned.is_empty());
+    }
+}
+
+/// The card of a request whose answer was lost: gone if the daemon has it, else it asks again. All
+/// its questions had an answer, so no key did anything on it any more.
+#[test]
+fn an_answer_to_a_card_that_was_lost_is_given_again_only_if_the_daemon_does_not_have_it() {
+    let question = |q: &str| {
+        json!({"question": q, "header": "h", "options": [
+            {"label": "A", "description": ""}, {"label": "B", "description": ""}]})
+    };
+    let input = json!({"questions": [question("one?"), question("two?")]});
+    let ask = permission("r1", "AskUserQuestion", input);
+    for taken in [true, false] {
+        let mut m = model();
+        m.apply(Event::ControlRequest(ask.clone()));
+        let calls = press(&mut m, &["1", "2"]);
+        assert!(
+            matches!(calls[..], [Call::PermissionRespond { .. }]),
+            "{calls:?}"
+        );
+        m.on_lost(9, &calls[0]);
+        m.on_closed("socket closed");
+        let waiting = if taken { json!([]) } else { json!([ask]) };
+        read_again(&mut m, waiting);
+        assert_eq!(m.permissions.is_empty(), taken);
+        if !taken {
+            assert_eq!(m.question_index(), 1, "the last question again");
+            assert_eq!(press(&mut m, &["2"]), calls);
+        }
+    }
+}
+
+#[test]
+fn a_reason_for_a_no_that_was_lost_is_there_again_only_if_the_request_still_waits() {
+    let ask = permission("r1", "Bash", json!({}));
+    for taken in [true, false] {
+        let mut m = model();
+        m.apply(Event::ControlRequest(ask.clone()));
+        let calls = m.deny_with_reply("r1", "not there");
+        m.on_lost(9, &calls[0]);
+        m.on_closed("socket closed");
+        read_again(&mut m, if taken { json!([]) } else { json!([ask]) });
+        let reason = (!taken).then(|| "not there".to_string());
+        assert_eq!(m.take_lost_reason("r1"), reason);
+        assert_eq!(m.take_lost_reason("r1"), None, "once");
+    }
+}
+
+/// The meter kept the number of the reply before it: the event that says it is stored was missed.
+#[test]
+fn the_context_of_a_reply_that_ended_in_a_gap_is_read_with_the_reload() {
+    let list = Call::NodeList { project_id: 1 };
+    let mut m = model();
+    let mut nodes = vec![
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        node(3, Some(2), Role::User),
+        node(4, Some(3), Role::Assistant),
+    ];
+    nodes[3].status = NodeStatus::Streaming;
+    let none = m.on_response(&list, Ok(json!(nodes)));
+    assert!(none.is_empty(), "{none:?}");
+    m.on_closed("socket closed");
+    m.on_connected();
+    nodes[3].status = NodeStatus::Done;
+    let usage = Call::ContextUsage { node_id: 4 };
+    assert_eq!(m.on_response(&list, Ok(json!(nodes))), [usage]);
+}
+
 /// REV2 D13: a list that is refused, or does not read, is not an empty canvas.
 #[test]
 fn a_list_that_does_not_read_keeps_what_is_shown_and_is_asked_once_more() {
@@ -1075,4 +1322,99 @@ fn a_list_that_does_not_read_keeps_what_is_shown_and_is_asked_once_more() {
     m.on_response(&list, Ok(json!([node(1, None, Role::User)])));
     assert_eq!(m.nodes.len(), 1);
     assert_eq!(m.on_response(&list, refused), [list]);
+}
+
+/// The answers up to the open workspace's nodes, from a daemon in which `waiting` wait.
+fn read_again(m: &mut Model, waiting: Value) {
+    m.on_connected();
+    m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+    m.on_response(&Call::EventsSubscribe { project_id: 1 }, Ok(waiting));
+}
+
+/// The daemon lets go of an app that missed events; it is back at once, and nothing tells of it.
+#[test]
+fn a_card_stays_while_a_lost_connection_is_made_again_at_once() {
+    let mut m = model();
+    m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+    m.apply(Event::ControlRequest(permission("r2", "Bash", json!({}))));
+    m.status = "as it was".into();
+    m.on_closed("socket closed");
+    m.on_unreachable(NoDaemon::Down("no room".into()));
+    assert_eq!((m.permissions.len(), m.mode), (2, Mode::Modal));
+    assert_eq!((m.status.as_str(), m.is_away()), ("as it was", false));
+    // One was answered while nobody listened, and one is new.
+    let there = json!([
+        permission("r2", "Bash", json!({})),
+        permission("r3", "Bash", json!({}))
+    ]);
+    read_again(&mut m, there);
+    let nodes = json!(m.nodes);
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(nodes));
+    let ids: Vec<_> = m.permissions.iter().map(|r| &r.request_id[..]).collect();
+    assert_eq!((ids, m.mode), (vec!["r2", "r3"], Mode::Modal));
+    m.on_late();
+    assert_eq!(m.status, "as it was");
+}
+
+#[test]
+fn a_reload_that_takes_longer_than_a_second_is_told() {
+    let list = Call::NodeList { project_id: 1 };
+    // No daemon.
+    let mut m = model();
+    m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+    m.on_closed("socket closed");
+    m.on_late();
+    assert!(m.is_away() && m.permissions.is_empty());
+    assert!(m.status.contains("reconnecting"), "{}", m.status);
+    m.on_unreachable(NoDaemon::Down("no room".into()));
+    assert_eq!(m.status, "no room");
+    // One, and a workspace that takes long to read.
+    let mut m = model();
+    let nodes = json!(m.nodes);
+    m.on_closed("socket closed");
+    read_again(&mut m, json!([]));
+    m.on_late();
+    assert_eq!((m.status.as_str(), m.is_away()), (READING, false));
+    m.on_response(&list, Ok(nodes));
+    assert_eq!(m.status, "");
+}
+
+/// A project's running state from before the gap goes with its list, which has the newer one.
+#[test]
+fn what_ran_before_a_gap_shows_until_the_project_is_read_again() {
+    let mut m = model();
+    m.apply(Event::ProjectActivity {
+        project_id: 1,
+        running_since: Some(5),
+    });
+    m.on_closed("socket closed");
+    read_again(&mut m, json!([]));
+    assert_eq!(m.activity.get(&1), Some(&Some(5)));
+    let nodes = json!(m.nodes);
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(nodes));
+    assert_eq!(m.activity.get(&1), None);
+}
+
+#[test]
+fn a_piece_that_came_after_a_gap_waits_for_the_list() {
+    let mut have = "one".to_string();
+    push_new(&mut have, " three", Some(7));
+    assert_eq!(have, "one");
+    push_new(&mut have, "e two", Some(2));
+    push_new(&mut have, "!", None);
+    assert_eq!(have, "one two!");
+
+    let mut m = model();
+    let think = |index, text: &str, offset| Event::ThinkingDelta {
+        node_id: 2,
+        index,
+        text: text.into(),
+        offset: Some(offset),
+        started_at: None,
+    };
+    m.apply(think(0, "late", 9));
+    let thinking = |m: &Model| m.nodes[m.index_of(2).unwrap()].content.thinking.clone();
+    assert!(thinking(&m).is_empty());
+    m.apply(think(0, "early", 0));
+    assert_eq!(thinking(&m)[0].text, "early");
 }

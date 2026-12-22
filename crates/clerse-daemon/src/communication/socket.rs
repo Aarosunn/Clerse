@@ -8,7 +8,7 @@ use crate::features::{
     accounts, agents, chat, clear, collections, commands, context, files, folder, mode, shells,
     usage,
 };
-use crate::{App, NO_PROJECT, execution, lock};
+use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::{
     AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Outcome, PROTOCOL, ProjectId,
     Request, Response, RpcError, SectionLayout, SectionTile, TileTree, encode,
@@ -21,6 +21,7 @@ use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::broadcast;
 
@@ -107,6 +108,9 @@ pub async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
 /// events it caused, before anything about its next request. Long-running or blocking async RPCs
 /// (`chat.describe`, `project.files`) run on spawned tasks and deliver their responses through
 /// `resp_tx` so events and other RPCs on the same connection never block.
+///
+/// A client that missed events is let go of: it connects again and reads everything anew, where one
+/// that is told nothing would show a chat without its permission card.
 pub async fn serve(app: Arc<App>, stream: UnixStream) {
     let (rd, mut wr) = stream.into_split();
     let mut rd = BufReader::new(rd);
@@ -122,8 +126,12 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
         let out = tokio::select! {
             biased;
             ev = next_event(&mut sub) => match ev {
-                Some(ev) => encode(&*ev),
-                None => { sub.rx = None; continue } // channel closed; don't spin on it
+                Next::Event(ev) => encode(&*ev),
+                Next::Missed(n) => {
+                    say_missed(n);
+                    break;
+                }
+                Next::Closed => { sub.rx = None; continue } // don't spin on it
             },
             Some(resp) = resp_rx.recv() => resp,
             line = read_line(&mut rd, &mut buf, MAX_LINE) => match line {
@@ -141,7 +149,7 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
                             MAX_LINE >> 20
                         ))),
                     };
-                    let _ = wr.write_all(encode(&r).as_bytes()).await;
+                    write(&mut wr, &sub, &encode(&r)).await;
                     // Discard what is still coming (not buffered), or closing with unread data
                     // resets the connection and the client never sees the answer.
                     let _ = tokio::time::timeout(
@@ -154,16 +162,32 @@ pub async fn serve(app: Arc<App>, stream: UnixStream) {
                 Line::Eof => break, // EOF or read error: client gone
             },
         };
-        let written = wr.write_all(out.as_bytes()).await;
+        let written = write(&mut wr, &sub, &out).await;
         drop(out);
         app.worked.notify_one();
         if sub.stop {
             app.stop.notify_one();
         }
-        if written.is_err() {
+        if !written {
             break;
         }
     }
+}
+
+/// False: the client is gone, or reads so slowly that it missed events meanwhile.
+async fn write(wr: &mut OwnedWriteHalf, sub: &Sub, out: &str) -> bool {
+    tokio::select! {
+        biased;
+        written = wr.write_all(out.as_bytes()) => written.is_ok(),
+        n = missed(sub.rx.as_ref()) => {
+            say_missed(n);
+            false
+        }
+    }
+}
+
+fn say_missed(n: u64) {
+    eprintln!("clerse-daemon: a client that reads too slowly missed {n} events: disconnected");
 }
 
 /// Longest request line: 20 MB of images as base64 plus slack.
@@ -231,23 +255,42 @@ fn forwards(want: Option<ProjectId>, pid: ProjectId, ev: &Event) -> bool {
         })
 }
 
+enum Next {
+    Event(Arc<Event>),
+    /// So many events are gone that this connection has not read.
+    Missed(u64),
+    /// The daemon is going away.
+    Closed,
+}
+
 /// Next event this connection gets; pends forever once the channel closed.
-async fn next_event(sub: &mut Sub) -> Option<Arc<Event>> {
+async fn next_event(sub: &mut Sub) -> Next {
     let Sub { project, rx, .. } = sub;
     let Some(rx) = rx else {
         return std::future::pending().await;
     };
     loop {
         match rx.recv().await {
-            Ok((pid, ev)) if forwards(*project, pid, &ev) => return Some(ev),
+            Ok((pid, ev)) if forwards(*project, pid, &ev) => return Next::Event(ev),
             Ok(_) => continue,
-            // ponytail: a client this far behind silently misses events. Upgrade path: send it a
-            // "resync" error event so it re-runs node.list.
-            Err(broadcast::error::RecvError::Lagged(n)) => {
-                eprintln!("clerse-daemon: slow client skipped {n} events");
-                continue;
-            }
-            Err(broadcast::error::RecvError::Closed) => return None,
+            Err(broadcast::error::RecvError::Lagged(n)) => return Next::Missed(n),
+            Err(broadcast::error::RecvError::Closed) => return Next::Closed,
+        }
+    }
+}
+
+/// Waits until `rx`, which nobody reads while a write is stuck, has missed events; how many.
+async fn missed(rx: Option<&broadcast::Receiver<(ProjectId, Arc<Event>)>>) -> u64 {
+    let Some(rx) = rx else {
+        return std::future::pending().await;
+    };
+    let mut later = rx.resubscribe();
+    loop {
+        if let Some(n @ 1..) = rx.len().checked_sub(EVENTS_KEPT) {
+            return n as u64;
+        }
+        if let Err(broadcast::error::RecvError::Closed) = later.recv().await {
+            return std::future::pending().await;
         }
     }
 }
@@ -984,10 +1027,10 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                     "{key} must be \"continue\", \"stop\" or null"
                 )));
             }
-            // Persistent processes (ADR 0009): idle ones kept and how long (seconds). Agents that
+            // Persistent processes (ADR 0009): the memory of idle ones and how long they stay (seconds). Agents that
             // chats start, at once (ADR 0031).
             let range = match (scope.as_str(), key.as_str()) {
-                ("global", "max_live_processes") => Some(0..=8),
+                ("global", "live_memory_mb") => Some(0..=execution::pool::MAX_MEMORY_MB),
                 ("global", "live_idle_secs") => Some(1..=86_400),
                 ("global", "max_agents") => Some(0..=MAX_AGENTS),
                 _ => None,
@@ -1003,8 +1046,8 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 )));
             }
             store.set_setting(&scope, &key, &value).map_err(internal)?;
-            if key == "max_live_processes" {
-                app.live.trim(execution::pool::max_live(app));
+            if matches!(key.as_str(), "live_memory_mb" | "live_idle_secs") {
+                app.live.trim(app);
             }
             Ok(Value::Null)
         }
@@ -1023,8 +1066,15 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 .map_err(internal)?;
             to_value(report)
         }
-        Call::ChatCommands { node_id } => to_value(commands::list(app, node_id)?),
-        Call::ChatSetMode { node_id, mode } => to_value(mode::set_mode(app, node_id, mode)?),
+        Call::ChatCommands {
+            node_id,
+            account_id,
+        } => to_value(commands::list(app, node_id, account_id)?),
+        Call::ChatSetMode {
+            node_id,
+            mode,
+            account_id,
+        } => to_value(mode::set_mode(app, node_id, mode, account_id)?),
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
         Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),
         Call::DaemonVersion {} => to_value(DaemonVersion {
@@ -1070,6 +1120,73 @@ mod tests {
         assert!(!forwards(None, 5, &any));
         assert!(forwards(Some(5), 5, &any));
         assert!(!forwards(Some(5), 6, &any));
+    }
+
+    /// An app that serves one connection, whose other end this gives.
+    fn served(dir: &tempfile::TempDir) -> (Arc<App>, UnixStream, tokio::task::JoinHandle<()>) {
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let app = App::for_test(store);
+        let (client, server) = UnixStream::pair().unwrap();
+        let serving = tokio::spawn(serve(app.clone(), server));
+        (app, client, serving)
+    }
+
+    fn piece(text: String) -> Event {
+        Event::AssistantDelta {
+            node_id: 1,
+            text,
+            offset: None,
+        }
+    }
+
+    const LONG: std::time::Duration = std::time::Duration::from_secs(20);
+
+    /// It got the later events with nothing to tell that some were missing, a permission card's
+    /// among them.
+    #[tokio::test]
+    async fn a_client_that_missed_events_is_disconnected_and_gets_none_after_them() {
+        use tokio::io::AsyncReadExt;
+        let dir = tempfile::tempdir().unwrap();
+        for (events, stays) in [(EVENTS_KEPT, true), (EVENTS_KEPT + 1, false)] {
+            let (app, mut client, serving) = served(&dir);
+            client.write_all(b"{\"id\":1}\n").await.unwrap();
+            let mut answer = [0; 1024];
+            assert!(client.read(&mut answer).await.unwrap() > 0, "it listens");
+            // This test's thread serves too: nothing is read between these.
+            for i in 0..events {
+                app.emit(NO_PROJECT, piece(format!("{i};")));
+            }
+            let mut lines = BufReader::new(client).lines();
+            if stays {
+                for _ in 0..events {
+                    lines.next_line().await.unwrap().expect("each of them");
+                }
+                assert!(!serving.is_finished());
+                continue;
+            }
+            assert_eq!(lines.next_line().await.unwrap(), None);
+            tokio::time::timeout(LONG, serving).await.unwrap().unwrap();
+        }
+    }
+
+    /// Nothing looked at the events while a write waited for the client, so one that never reads
+    /// held up to [`EVENTS_KEPT`] of them, each as long as a reply, for as long as it lived.
+    #[tokio::test]
+    async fn a_client_that_never_reads_is_disconnected_once_it_missed_an_event() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, client, serving) = served(&dir);
+        tokio::task::yield_now().await; // it listens
+        // More than a socket takes: the write of the first is stuck.
+        app.emit(NO_PROJECT, piece("x".repeat(4 << 20)));
+        for _ in 0..EVENTS_KEPT {
+            tokio::task::yield_now().await;
+            assert!(!serving.is_finished(), "nothing is missed yet");
+            app.emit(NO_PROJECT, piece("y".into()));
+        }
+        app.emit(NO_PROJECT, piece("y".into()));
+        tokio::time::timeout(LONG, serving).await.unwrap().unwrap();
+        assert_eq!(app.events.receiver_count(), 0, "nothing is held for it");
+        drop(client);
     }
 
     /// As a list of nodes and a `Value` of it, the answer took ten times its own size to make.
