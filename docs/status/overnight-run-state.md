@@ -182,6 +182,13 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - 04:01: hidden reply's line in full screen fixed and on main; E2E reruns `attempts`. D1 part E (`ddc2c08c`) in the gate as L9; when it is on main the orchestrator runs turns 1 and 2 of `.runs/tmp/D1/REAL.md` through `real-codex`; part F in work on L7.
 - Codex security review (claude2, xhigh) must cover D1 part E too: hotspots `access()`, `send`, `open_thread`, `trusted_folders`, `withdraw`.
 
+- 04:10: D1 part E on main. Real Codex, turns 1, 2 and 4 of REAL.md (3 turns, 6 processes used of 40 / 60): an edit in the folder runs with no card; a command outside it is stopped by the sandbox; when Codex asks to leave the sandbox a card without Allow appears, Deny arrives, nothing is written; no folder was newly trusted; 9 models known. Open: 3 (image), 5 (mode change), 6 to 9 (after part F). Script: `.runs/tmp/D1/real.py <daemon>`, `ASK=1` for the ask.
+- A command the sandbox stops shows no card by itself: the model decides whether to ask.
+- In the gate: L6 (P4b 5 and 6), L11 behind it (D1 part F, `4e1d8cda`). In work: P4b 7 to 9 (L1), D1 part G (L7), E2E rows (L3). This account was at 96% at 04:10: if the session stops, go on from here at 05:20.
+
+- 04:12: D1 part G done (`cb040e09`), in the gate as L7, behind L11. Then real turns 10 and 12 of REAL.md BEFORE any other btw on Codex (are the user's servers really off?), then 3, 5 to 9, 11, 13. Security review must cover `turn_servers_off`, `servers_on`, `deaf`.
+- For the owner: the wording of the Hard rules in `CLAUDE.md` for Codex (which binary, which variables are removed, what Bypass means) is ready in `.runs/tmp/D1/CLAUDE.md.patch` and NOT applied: hard rules change only by the owner. Its layout and env lines go with row C.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
