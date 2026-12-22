@@ -247,6 +247,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 10:10: main has D6 parts 1 to 3 (ADR 0031; tools not offered yet), P9's follow-up (the message after /clear was late in debug builds under load, not lost), V2's first three; 2405 tests, e2e 8 of 8. `gate-many` clicks through the app by itself after a merge (`after-merge`). L1 now makes the UI tests independent of the wall clock. P11c's lane (L14) calls its ADR 0030: make it 0032 when it merges. CLAUDE.md layout line for `agent_socket`, `agents`, `agent_tools`: in the cleanup phase.
 
+- 10:28: main has V1's first three (chat folds in place, close/undo selection, card flash) and D6 parts 4 and 5 (Claude chats start agents; fake CLIs only so far). Started: F9 (L7, Codex commands left running as shells), S2 (L4, large diffs, idle, root view). Real runs waiting for me: D6 (one Haiku chat starting one agent), D4, P11c, P6's probes 11:14.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
