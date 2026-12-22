@@ -1843,7 +1843,7 @@ fn pill(d: &Derived, win: WinId, node: NodeId) -> Option<clerse_theme::component
         .unwrap()
         .0;
     match &items(d, win)[i] {
-        Item::User { attempts, .. } => *attempts,
+        Item::User { attempts, .. } => attempts.clone(),
         other => panic!("{other:?}"),
     }
 }

@@ -57,6 +57,13 @@ impl ThreadWindow {
         )
     }
 
+    /// Every row is in its place from the next draw on, as in a window just opened: a row that
+    /// arrives plays on the wall clock, so a test that presses one lands it first.
+    #[cfg(test)]
+    pub(crate) fn land_rows(&mut self) {
+        self.settled = None;
+    }
+
     /// How message `i` is marked as the one j / k picked, if it is (the workbench passes the
     /// cursor only after a j / k): a bar beside a chat's bubble of yours, an outline round a
     /// branch's message or reply; a chat's reply, a tool line or a card has no mark.
@@ -160,7 +167,7 @@ impl ThreadWindow {
         let content: AnyElement = match it {
             Item::User { blocks, attempts } => {
                 let bsize = size * TYPE_BUBBLE / TYPE_BODY;
-                let pill = self.attempts_beside(i, *attempts);
+                let pill = self.attempts_beside(i, attempts.as_ref());
                 let bubble = self.msg_editor(i, size).unwrap_or_else(|| {
                     let md = ui::markdown_arc(blocks.as_arc(), bsize)
                         .color(TEXT)
@@ -380,8 +387,8 @@ impl ThreadWindow {
             };
             main = main.child(turn_time(t, big, hover));
         }
-        if let Item::User { attempts, .. } = it {
-            main = main.children(self.under_message(i, *attempts));
+        if matches!(it, Item::User { .. }) {
+            main = main.children(self.under_message(i));
         }
         if matches!(
             it,

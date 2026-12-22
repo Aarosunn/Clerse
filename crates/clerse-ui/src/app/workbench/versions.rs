@@ -10,8 +10,8 @@ use crate::canvas::section;
 use crate::chat::pane::WindowKind;
 use crate::derive::pull_out;
 
-/// Why a message cannot be pulled out.
-const ONLY: &str = "this is the chat's own version of the message: it stays in the chat; branch from it for another";
+/// Why the version shown cannot be pulled out.
+const OWN: &str = "this is the chat's own version of the message: it stays in the chat; branch from it for another";
 /// The least height a message's part on screen counts as (`home`: 24 px).
 const MESSAGE_LEAST: f32 = 24.;
 
@@ -67,11 +67,11 @@ impl Workbench {
         let pull = pull_out(&l.model.nodes, &l.docks, &l.ui.dock_pick, user);
         Some(match pull {
             crate::derive::Pull::Undock { head, on } => Pull::Undock { head, on },
-            crate::derive::Pull::OnlyVersion => Pull::Stays(ONLY),
+            crate::derive::Pull::OnlyVersion => Pull::Stays(OWN),
         })
     }
 
-    /// The pull-out button of item `item` of `win`: the version gets the next free place.
+    /// The branch icon of item `item` of `win`: the branch shown gets the next free place.
     pub(crate) fn pull_version(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
         let Some(pull) = self.version_pull(win, item) else {
             return;

@@ -109,7 +109,8 @@ pub(crate) fn docks_on(docks: &[Dock], on: NodeId) -> Vec<&Dock> {
 
 /// The pill of the message the branches `on` are docked on: the chat's own line, then those
 /// (ADR 0024: a retry is no version). `pick` is the branch shown in place, if any; `ran_tools`:
-/// the reply on the chat's own line used a tool. `None`: one version only.
+/// the reply on the chat's own line used a tool. `None`: one version only. The caller names the
+/// branches.
 pub(crate) fn pill(ran_tools: bool, on: &[&Dock], pick: Option<NodeId>) -> Option<Attempts> {
     if on.is_empty() {
         return None;
@@ -120,6 +121,7 @@ pub(crate) fn pill(ran_tools: bool, on: &[&Dock], pick: Option<NodeId>) -> Optio
         count: on.len() + 1,
         ran_tools: ran_tools && docked.is_none(),
         branch: docked.is_some(),
+        names: vec![],
     })
 }
 
@@ -323,8 +325,10 @@ mod tests {
         let Item::User { attempts, .. } = &thread_items(&d, 1)[2] else {
             panic!("ask 3")
         };
-        let a = attempts.unwrap();
+        let a = attempts.as_ref().unwrap();
         assert_eq!((a.index, a.count, a.branch), (0, 3, false));
+        let texts = [&n[4], &n[6]].map(|n| n.content.text.clone());
+        assert_eq!(a.names, texts, "named by their first messages");
         // A selection inside a docked branch belongs to the chat window.
         assert_eq!(d.win_of_node[&6], 1);
         assert!(d.hidden.contains(&6));
@@ -346,7 +350,7 @@ mod tests {
         let Item::User { attempts, .. } = &items[2] else {
             panic!("the branch's ask")
         };
-        let a = attempts.unwrap();
+        let a = attempts.as_ref().unwrap();
         assert_eq!((a.index, a.count, a.branch), (1, 3, true));
         // Only the chat's own nodes can be selected or sent from; the pill flips message 3.
         let mapped: BTreeSet<NodeId> = d.node_of_item.values().copied().collect();

@@ -215,7 +215,7 @@ pub fn moves(
     (drawn, new)
 }
 
-/// [`arrange`] on the live model, sent. The empty workspace's "New chat" has no node to save a
+/// [`arrange`] on the live model, sent. False: nothing changed (offline, or it is as it was). The empty workspace's "New chat" has no node to save a
 /// place under: its box stays in the UI, without an undo step.
 pub(crate) fn arrange_live(
     l: &mut Live,
@@ -223,16 +223,18 @@ pub(crate) fn arrange_live(
     changed: SectionLayout,
     mover: Mover,
     label: &str,
-) {
+) -> bool {
     l.dirty = true;
     if changed.root == crate::derive::NO_CHAT {
         if let Some(project) = l.model.project {
             l.ui.new_chat_boxes.insert(project, changed);
         }
-        return;
+        return true;
     }
     let calls = arrange(&mut l.model, &l.sections, was, changed, mover, label);
+    let moved = !calls.is_empty();
     l.send_all(calls);
+    moved
 }
 
 impl Workbench {

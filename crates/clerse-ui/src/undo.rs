@@ -227,6 +227,7 @@ fn merge_window(n: &WindowPlacement, f: &WindowPlacement, t: &WindowPlacement) -
 
 /// A section's place, and its sizes with all its trees and windows: those only make sense
 /// together, so they go as one. What came meanwhile stays: a name, a window, a View in its window.
+/// So do the tab that shows in a stack and the window used last, unless the step changed them.
 fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> SectionLayout {
     let name = |s: &SectionLayout, id| {
         (s.windows.iter().find(|w| w.id == id)).map_or(String::new(), |w| w.name.clone())
@@ -255,8 +256,21 @@ fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> Sec
                 w.cards.retain(|c| !placed.contains(c));
             } else if let Some(o) = n.windows.iter().find(|o| o.id == w.id) {
                 w.name = name(n, w.id);
+                let used =
+                    |s: &SectionLayout| (s.windows.iter().find(|o| o.id == w.id)).map(|o| o.used);
+                if used(f) == used(t) {
+                    w.used = o.used;
+                }
                 let new = |c: &&ViewId| !placed.contains(c) && !had.contains(c);
                 w.cards.extend(o.cards.iter().filter(new));
+            }
+        }
+    }
+    if from != to {
+        for k in &mut out.stacks {
+            let now = n.stacks.iter().find(|o| k.tabs.contains(&o.shown));
+            if let Some(now) = now.filter(|_| f.stacks.contains(k)) {
+                k.shown = now.shown;
             }
         }
     }
@@ -1042,5 +1056,38 @@ mod tests {
             cards(&p.applied(&now, true)),
             [(1, vec![1]), (2, vec![2]), (3, vec![4])]
         );
+    }
+
+    /// Undoing a step that touched no tab leaves the tab that shows now, and the window used
+    /// last; a step that changed them puts them back.
+    #[test]
+    fn an_unrelated_step_leaves_the_tab_that_shows() {
+        use clerse_protocol::{SectionLayout, ViewsStack, ViewsWindow};
+        let canvas = |chat_w: f64, shown: i64| {
+            let home = crate::canvas::section::Home::new((860., 900.), false);
+            let window = |id| ViewsWindow {
+                id,
+                used: 1 + u64::from(id == shown),
+                ..Default::default()
+            };
+            CanvasLayout {
+                sections: vec![SectionLayout {
+                    chat_w,
+                    windows: vec![window(1), window(2)],
+                    stacks: vec![ViewsStack {
+                        tabs: vec![1, 2],
+                        shown,
+                    }],
+                    ..home.layout(1, (0., 0.))
+                }],
+                ..Default::default()
+            }
+        };
+        let gutter = Placements::between(1, &canvas(400., 1), &canvas(500., 1));
+        let now = canvas(500., 2);
+        assert_eq!(gutter.applied(&now, true), canvas(400., 2));
+        assert_eq!(gutter.applied(&canvas(400., 2), false), now);
+        let tab = Placements::between(1, &canvas(400., 1), &canvas(500., 2));
+        assert_eq!(tab.applied(&now, true), canvas(400., 1));
     }
 }

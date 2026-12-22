@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use clerse_protocol::{NodeId, SectionLayout, SectionTile, ViewId, ViewState, ViewsWindowId};
-use clerse_theme::components::{self as ui, ViewsTone, ViewsWinHit};
+use clerse_theme::components::{self as ui, TabTone, ViewsWinHit};
 use clerse_theme::tokens::u;
 use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window, div};
 
@@ -56,9 +56,9 @@ pub fn element(v: &ViewsWin, section: Rect, accent: bool, parts: &mut Parts) -> 
     let on = parts.on.clone();
     let (w, h) = (v.frame.w, v.frame.h + tab.h);
     let tone = match (v.sel, accent) {
-        (true, _) => ViewsTone::Selected,
-        (false, true) => ViewsTone::Rest,
-        (false, false) => ViewsTone::Dim,
+        (true, _) => TabTone::Selected,
+        (false, true) => TabTone::Rest,
+        (false, false) => TabTone::Dim,
     };
     let el = ui::views_window(
         views_window::window_id(v.chat, v.place()),
@@ -80,13 +80,15 @@ pub fn element(v: &ViewsWin, section: Rect, accent: bool, parts: &mut Parts) -> 
         .into_any_element()
 }
 
-fn stack_tabs(v: &ViewsWin) -> Vec<ui::ViewsTab> {
+fn stack_tabs(v: &ViewsWin) -> Vec<ui::RowTab> {
     (v.tabs.iter())
-        .map(|t| ui::ViewsTab {
+        .map(|t| ui::RowTab {
             id: t.id,
             label: t.label.clone().into(),
             shown: t.id == v.id,
             own: t.own,
+            mark: None,
+            tip: None,
         })
         .collect()
 }
@@ -95,7 +97,7 @@ fn stack_tabs(v: &ViewsWin) -> Vec<ui::ViewsTab> {
 /// answers.
 pub fn ghost(v: &ViewsWin, size: (f32, f32)) -> AnyElement {
     let id = views_window::window_id(v.chat, v.place());
-    ui::views_window(id, v.label(), size, ViewsTone::Rest, |_, _, _| {})
+    ui::views_window(id, v.label(), size, TabTone::Rest, |_, _, _| {})
         .tabs(stack_tabs(v))
         .into_any_element()
 }

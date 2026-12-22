@@ -76,7 +76,9 @@ fn pill_at(
         let w = t.scene.windows.iter().find(|w| w.id == 1)?;
         match &w.body {
             Body::Thread { items, .. } => match items.get(item) {
-                Some(Item::User { attempts, .. }) => attempts.map(|a| (a.label(), a.branch)),
+                Some(Item::User { attempts, .. }) => {
+                    attempts.as_ref().map(|a| (a.label(), a.branch))
+                }
                 _ => None,
             },
             _ => None,
@@ -122,17 +124,6 @@ fn dock_calls(calls: &[Call]) -> Vec<(i64, bool)> {
             _ => None,
         })
         .collect()
-}
-
-/// Just under the chat's section (window px): near it, so what is let go there gets a place under
-/// the chat. Further out it goes home.
-fn under_chat(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Point<Pixels> {
-    let chat = rect_of(wb, cx, 1);
-    wb.read_with(cx, |t, _| {
-        let c = t.camera;
-        let (x, y) = (chat.x + chat.w / 2., chat.y + chat.h + 60.);
-        point(px(c.pan.x + x * c.zoom), px(c.pan.y + y * c.zoom))
-    })
 }
 
 /// Press at `at`, move by `by` with the button held, release; `m` is held throughout.
@@ -185,7 +176,19 @@ fn docked_in_place(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> usize 
     click_on(cx, sel(format!("att-1-{ask}-next")));
     assert_eq!(pill_at(wb, cx, ask), Some(("2/2".into(), true)));
     sent(wb, cx);
+    land_rows(wb, cx);
     ask
+}
+
+/// Just under the chat's section (window px): near it, so what is dropped there lands under the
+/// chat.
+fn under_chat(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Point<Pixels> {
+    let chat = rect_of(wb, cx, 1);
+    wb.read_with(cx, |t, _| {
+        let c = t.camera;
+        let (x, y) = (chat.x + chat.w / 2., chat.y + chat.h + 60.);
+        point(px(c.pan.x + x * c.zoom), px(c.pan.y + y * c.zoom))
+    })
 }
 
 #[gpui::test]
@@ -208,7 +211,7 @@ fn a_flip_waits_for_the_running_answer(cx: &mut TestAppContext) {
 }
 
 /// M21: the counter pulled out 5 px or more opens the docked branch it shows as a tile; over its
-/// own window or with Esc it does nothing.
+/// own window, far from the section or with Esc it does nothing.
 #[gpui::test]
 fn dragging_the_counter_out_opens_the_docked_branch(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
@@ -219,35 +222,26 @@ fn dragging_the_counter_out_opens_the_docked_branch(cx: &mut TestAppContext) {
         cx.run_until_parked();
         cx.debug_bounds(count).expect("the counter").center()
     };
-    // Dropped back on its own window: nothing changed.
-    drag(cx, at, point(px(10.), px(0.)), Modifiers::default());
-    let s = sent(&wb, cx);
-    assert!(s.is_empty(), "{s:?}");
+    let to = under_chat(&wb, cx);
+    // Dropped back on its own window, or far from the section: nothing changed.
+    for by in [point(px(10.), px(0.)), point(px(900.), px(300.))] {
+        drag(cx, at, by, Modifiers::default());
+        let s = sent(&wb, cx);
+        assert!(s.is_empty(), "{by:?}: {s:?}");
+    }
     // Esc while pulling: nothing changed, and the release that follows is a plain release.
     cx.simulate_mouse_move(at, None, Modifiers::default());
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
-    cx.simulate_mouse_move(
-        at + point(px(700.), px(300.)),
-        Some(MouseButton::Left),
-        Modifiers::default(),
-    );
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
     assert!(wb.read_with(cx, |t, _| t.in_hand()));
     cx.simulate_keystrokes("escape");
-    cx.simulate_mouse_up(
-        at + point(px(700.), px(300.)),
-        MouseButton::Left,
-        Modifiers::default(),
-    );
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
     assert!(sent(&wb, cx).is_empty(), "Esc cancels");
     // A click on the counter is not a drag.
     click(cx, at);
     assert!(sent(&wb, cx).is_empty());
-    // Far from the section there is no place for it: it goes home.
-    drag(cx, at, point(px(900.), px(300.)), Modifiers::default());
-    assert!(sent(&wb, cx).is_empty());
-    // Out of the window: the branch shown is a tile again.
-    let to = under_chat(&wb, cx);
+    // Out of the window, by the section: the branch shown is a tile again.
     drag(cx, at, to - at, Modifiers::default());
     assert_eq!(dock_calls(&sent(&wb, cx)), [(5, false)]);
 }
@@ -378,10 +372,7 @@ fn drop_counter(cx: &mut TestAppContext, own: bool) {
     if !own {
         wb.update(cx, |t, _| t.live_mut().unwrap().model.fork_heads.clear());
     }
-    docked(&wb, cx, true);
-    let ask = item_of(&wb, cx, 3);
-    click_on(cx, sel(format!("att-1-{ask}-next")));
-    sent(&wb, cx);
+    let ask = docked_in_place(&wb, cx);
     let count = cx
         .debug_bounds(sel(format!("att-1-{ask}-count")))
         .expect("the counter")

@@ -15,7 +15,7 @@
 # re-runs the script under it. CLERSE_CLAUDE_BIN is then the guard's capped wrapper (<out>/claude/claude: $0.50
 # per process, at most LIVE_REAL_MAX processes, default 80), so the session's spend is the sum of
 # <out>/claude/claude-*.ndjson; the default model is CLERSE_REAL_MODEL (haiku). Every daemon start checks that
-# no global/claude_bin setting bypasses the wrapper.
+# no global/claude_bin setting bypasses the wrapper, and gives account 1 this shell's login (CLAUDE_CONFIG_DIR).
 # Binaries: ${CARGO_TARGET_DIR:-<repo>/.target}/${LIVE_PROFILE:-debug} (build first; this never builds). LIVE_PROFILE=release
 # runs an optimised build (cargo build --release -p clerse-ui -p clerse-daemon), to tell debug-build cost from product cost.
 # Under cap-run (which passes only CARGO_*/CLERSE_*/... through) set it after `env`: cap-run <n> <s> env LIVE_PROFILE=release ...
@@ -87,6 +87,11 @@ live_start_daemon() {
   # A global/claude_bin setting would run claude without the wrapper's cap.
   [ "$(q settings.get '{"scope":"global","key":"claude_bin"}')" = null ] ||
     { echo "live: global/claude_bin is set: it would run claude without the run's cap" >&2; live_stop_daemon term; return 1; }
+  # The daemon ignores an inherited CLAUDE_CONFIG_DIR: hand it over, or the run spends on another login.
+  local login
+  login=$(python3 "$live_root/dev/scripts/lib/realrun.py" login) &&
+    { [ -z "$login" ] || q account.update "$login" | jq -e '.id == 1' >/dev/null; } ||
+    { echo "live: account 1 did not take CLAUDE_CONFIG_DIR: the run would spend on another login" >&2; live_stop_daemon term; return 1; }
   q settings.set "{\"scope\":\"global\",\"key\":\"model\",\"value\":\"${CLERSE_REAL_MODEL:-haiku}\"}" >/dev/null
 }
 

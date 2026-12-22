@@ -329,7 +329,17 @@ pub(super) fn thread_win(
                                 .insert((id, items.len()), model.nodes[msg].id);
                         }
                         let docks = docked::docks_on(ctx.docks, on);
-                        docked::pill(ran_tools, &docks, pick)
+                        docked::pill(ran_tools, &docks, pick).map(|mut a| {
+                            // A branch goes by the name it was given, else by its first message.
+                            let name = |d: &&docked::Dock| {
+                                let given = ctx.ui.titles.get(&TitleKey::Branch(d.head as WinId));
+                                given.cloned().unwrap_or_else(|| {
+                                    title_of(&model.nodes[ctx.index[&d.head]].content.text)
+                                })
+                            };
+                            a.names = docks.iter().map(name).map(Into::into).collect();
+                            a
+                        })
                     };
                     push(&mut items, Item::User { blocks, attempts });
                 }

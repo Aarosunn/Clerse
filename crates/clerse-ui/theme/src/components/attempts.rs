@@ -28,29 +28,46 @@ pub enum AttemptsHit {
     Open,
 }
 
-impl AttemptsHit {
-    /// The arrow's tooltip, the artifact's `title`.
-    pub fn tip(self) -> &'static str {
-        match self {
-            AttemptsHit::Prev => "Previous attempt",
-            AttemptsHit::Next => "Next attempt",
-            AttemptsHit::Open => OPEN_BRANCH_TIP,
-        }
-    }
-}
-
-/// The attempts of one message: which is shown (0-based) of how many, and whether the shown one
-/// ran tools.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The versions of one message, the chat's own line first, then its folded branches: which is
+/// shown (0-based) of how many, and whether the shown one ran tools.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attempts {
     pub index: usize,
     pub count: usize,
     pub ran_tools: bool,
     /// The shown version is a docked branch: a green branch icon opens it as a tile again.
     pub branch: bool,
+    /// The names of the folded branches, in order.
+    pub names: Vec<SharedString>,
 }
 
 impl Attempts {
+    /// Version `i` in words (`forkDraw`'s `name`).
+    fn name(&self, i: usize) -> String {
+        match i.checked_sub(1).and_then(|k| self.names.get(k)) {
+            Some(n) => format!("the branch \u{201c}{n}\u{201d}"),
+            None => "the chat's own line".into(),
+        }
+    }
+
+    /// The tooltip of `hit`, the artifact's `title`; empty for an arrow at its end.
+    pub fn tip(&self, hit: AttemptsHit) -> String {
+        match hit {
+            AttemptsHit::Open => OPEN_BRANCH_TIP.into(),
+            _ => (self.step(hit)).map_or_else(String::new, |i| format!("Show {}", self.name(i))),
+        }
+    }
+
+    /// The count's tooltip: what is shown, and that a branch drags out.
+    pub fn count_tip(&self) -> String {
+        let shown = format!("Shown: {}", self.name(self.index));
+        if self.branch {
+            format!("{shown}. Drag this out to open it in its own window")
+        } else {
+            shown
+        }
+    }
+
     /// A message with one attempt shows no pill.
     pub fn shown(&self) -> bool {
         self.count > 1
@@ -99,7 +116,7 @@ pub type CountGrab = Rc<dyn Fn(Point<gpui::Pixels>, &mut Window, &mut App)>;
 /// `ATTEMPTS_H` tall. `id` makes its arrows' ids unique (one pill per message).
 pub fn attempts_pill(
     id: impl Into<SharedString>,
-    a: Attempts,
+    a: &Attempts,
     on_step: AttemptsHandler,
     on_grab: Option<CountGrab>,
 ) -> gpui::Div {
@@ -134,7 +151,7 @@ pub fn attempts_pill(
             .when(enabled, |d| {
                 d.cursor_pointer()
                     .hover(|st| st.bg(color(ATTEMPTS_HOVER)))
-                    .tooltip(text_tip(hit.tip()))
+                    .tooltip(text_tip(a.tip(hit)))
                     // Keeps its press: the chat or canvas under it would select or pan on it.
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_: &ClickEvent, w, cx| {
@@ -184,12 +201,8 @@ pub fn attempts_pill(
     });
     let count_id = format!("{id}-count");
     let count_sel = count_id.clone();
-    // UX page `.batt .ba-n`: padded 3 px, its title says what the version is and that it drags.
-    let count_tip = if a.branch {
-        "A folded branch. Drag this out to open the version as its own chat tile"
-    } else {
-        "An attempt (retry or edit). Drag this out to open the version as its own chat tile"
-    };
+    // UX page `.batt .ba-n`: padded 3 px, its title says what the version is and if it drags.
+    let count_tip = a.count_tip();
     let count = mono(11.5, ATTEMPTS_TEXT)
         .id(ElementId::Name(count_id.into()))
         .debug_selector(move || count_sel.clone())
@@ -261,9 +274,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_arrows_name_their_step() {
-        assert_eq!(AttemptsHit::Prev.tip(), "Previous attempt");
-        assert_eq!(AttemptsHit::Next.tip(), "Next attempt");
+    fn the_tips_name_the_versions() {
+        let mut a = att(0, 3);
+        a.names = vec!["Table".into(), "Env".into()];
+        assert_eq!(a.tip(AttemptsHit::Prev), "");
+        assert_eq!(
+            a.tip(AttemptsHit::Next),
+            "Show the branch \u{201c}Table\u{201d}"
+        );
+        assert_eq!(a.count_tip(), "Shown: the chat's own line");
+        (a.index, a.branch) = (1, true);
+        assert_eq!(a.tip(AttemptsHit::Prev), "Show the chat's own line");
+        assert_eq!(
+            a.tip(AttemptsHit::Next),
+            "Show the branch \u{201c}Env\u{201d}"
+        );
+        assert_eq!(
+            a.count_tip(),
+            "Shown: the branch \u{201c}Table\u{201d}. Drag this out to open it in its own window"
+        );
     }
 
     fn att(index: usize, count: usize) -> Attempts {
@@ -272,6 +301,7 @@ mod tests {
             count,
             ran_tools: false,
             branch: false,
+            names: vec![],
         }
     }
 
