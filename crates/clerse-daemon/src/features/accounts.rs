@@ -3,9 +3,10 @@
 
 use crate::App;
 use crate::data::store::AccountRow;
-use crate::drivers::{self, claude, codex};
+use crate::drivers::{self, acp, claude, codex};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start;
+use crate::features::models;
 use clerse_protocol::{Account, AccountId, Driver, ErrorCode, Event, RpcError};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -30,6 +31,13 @@ pub(crate) fn cli(app: &App, id: AccountId) -> Result<Cli, RpcError> {
     let bin = match a.driver {
         Driver::Claude => a.bin.map_or_else(|| claude::claude_bin(app), PathBuf::from),
         Driver::Codex => codex_bin(app, &a),
+        Driver::Antigravity => agy_bin(app, &a).ok_or_else(|| {
+            bad_request(format!(
+                "Antigravity is not installed: there is no `agy` for the account {}. Install it and \
+                 start the daemon again, or name it in the account",
+                a.name
+            ))
+        })?,
         Driver::Unknown => {
             return Err(bad_request(format!(
                 "account {} needs a newer Clerse",
@@ -54,22 +62,38 @@ fn row(app: &App, id: AccountId) -> Result<AccountRow, RpcError> {
 pub(crate) fn not_signed_in(app: &App, cli: &Cli, said: String) -> String {
     match (cli.driver, row(app, cli.account)) {
         (Driver::Claude, Ok(a)) => {
-            format!(
-                "{}\n{said}",
-                sign_in_hint(&a.name, cli.config_dir.as_deref())
-            )
+            let line = sign_in_line(app, cli);
+            format!("{} is not signed in. In a terminal: {line}\n{said}", a.name)
         }
         _ => said,
     }
 }
 
-/// The command is for the user to run: Clerse never does.
-fn sign_in_hint(name: &str, folder: Option<&Path>) -> String {
-    let folder = folder.map_or_else(String::new, |f| {
-        let quoted = f.to_string_lossy().replace('\'', r"'\''");
-        format!("{}='{quoted}' ", claude::CONFIG_DIR_ENV)
-    });
-    format!("{name} is not signed in. In a terminal: {folder}claude auth login")
+/// The command that signs in the login of `cli`, and no other: for the user to run, Clerse never does.
+pub(crate) fn sign_in_line(app: &App, cli: &Cli) -> String {
+    let own = row(app, cli.account).ok().and_then(|a| a.bin);
+    sign_in(cli.driver, cli.config_dir.as_deref(), own.as_deref())
+}
+
+fn sign_in(driver: Driver, folder: Option<&Path>, own_bin: Option<&str>) -> String {
+    let quoted = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+    let (var, bin, login) = match driver {
+        // It asks for a login when it starts, and takes its folder as an argument.
+        Driver::Antigravity => {
+            let bin = own_bin.map_or_else(|| "agy".to_owned(), quoted);
+            let folder = folder.map(|f| format!(" --gemini-dir={}", quoted(&f.to_string_lossy())));
+            return bin + &folder.unwrap_or_default();
+        }
+        Driver::Codex => (codex::command::HOME_ENV, "codex", "login"),
+        Driver::Claude | Driver::Unknown => (claude::CONFIG_DIR_ENV, "claude", "auth login"),
+    };
+    let folder = match folder {
+        Some(f) => format!("{var}={}", quoted(&f.to_string_lossy())),
+        // The terminal may have another login's.
+        None => format!("env -u {var}"),
+    };
+    let bin = own_bin.map_or_else(|| bin.to_owned(), quoted);
+    format!("{folder} {bin} {login}")
 }
 
 /// The model of a turn that names none; `None`: the CLI picks. The `global/model` setting holds a
@@ -77,8 +101,13 @@ fn sign_in_hint(name: &str, folder: Option<&Path>) -> String {
 pub(crate) fn default_model(app: &App, id: AccountId) -> Result<Option<String>, RpcError> {
     Ok(match row(app, id)?.driver {
         Driver::Claude => start::setting_str(app, "model"),
-        Driver::Codex | Driver::Unknown => None,
+        Driver::Codex | Driver::Antigravity | Driver::Unknown => None,
     })
+}
+
+/// The Antigravity of account `a`: its own, else the one found when the daemon started.
+fn agy_bin(app: &App, a: &AccountRow) -> Option<PathBuf> {
+    (a.bin.as_ref().map(PathBuf::from)).or_else(|| app.agy_bin.clone())
 }
 
 /// The Codex of account `a`: its own, else the one found when the daemon started, else (there was
@@ -91,6 +120,7 @@ fn codex_bin(app: &App, a: &AccountRow) -> PathBuf {
 }
 
 fn full(app: &App, a: AccountRow) -> Account {
+    let (mut auto_asks, mut older_models) = (false, vec![]);
     let (cli_version, models) = match a.driver {
         Driver::Codex => {
             let bin = codex_bin(app, &a);
@@ -98,7 +128,19 @@ fn full(app: &App, a: AccountRow) -> Account {
             let folder = a.config_dir.as_deref().map(Path::new);
             (version, app.codex.models(&bin, folder))
         }
-        Driver::Claude | Driver::Unknown => (None, drivers::models(a.driver)),
+        Driver::Antigravity => {
+            let folder = a.config_dir.as_deref().map(Path::new);
+            let bin = agy_bin(app, &a).unwrap_or_default();
+            let known = app.agy.known(&bin, folder);
+            auto_asks = known.auto_asks;
+            (known.version(), known.models)
+        }
+        Driver::Claude => {
+            let list = models::of(app, a.id);
+            older_models = list.older;
+            (None, list.offered)
+        }
+        Driver::Unknown => (None, vec![]),
     };
     Account {
         id: a.id,
@@ -108,7 +150,9 @@ fn full(app: &App, a: AccountRow) -> Account {
         config_dir: a.config_dir,
         cli_version,
         capabilities: drivers::capabilities(a.driver),
+        auto_asks,
         models,
+        older_models,
     }
 }
 
@@ -116,6 +160,24 @@ fn full(app: &App, a: AccountRow) -> Account {
 pub(crate) fn list(app: &App) -> Result<Vec<Account>, RpcError> {
     let rows = app.store.accounts().map_err(internal)?;
     Ok(rows.into_iter().map(|a| full(app, a)).collect())
+}
+
+/// `account.models`: asks an Antigravity that has not said its models, and a Claude whose models are
+/// due. Codex says them with a chat.
+pub(crate) fn ask_models(app: &Arc<App>, id: AccountId) -> Result<(), RpcError> {
+    let driver = row(app, id)?.driver;
+    if !matches!(driver, Driver::Antigravity | Driver::Claude) {
+        return Ok(());
+    }
+    app.not_stopping()?;
+    let cli = cli(app, id)?;
+    if driver == Driver::Claude {
+        models::ask(app, &cli);
+    } else {
+        let app_c = app.clone();
+        app.spawn(async move { acp::learn_models(&app_c, &cli).await });
+    }
+    Ok(())
 }
 
 /// One spelling per folder: no `//`, `/./` or slash at the end. Links are not resolved: that needs
@@ -142,6 +204,7 @@ fn login_folder(a: &AccountRow) -> Option<PathBuf> {
     let default = match a.driver {
         Driver::Claude => ".claude",
         Driver::Codex => ".codex",
+        Driver::Antigravity => ".gemini",
         Driver::Unknown => return None,
     };
     Some(directories::BaseDirs::new()?.home_dir().join(default))
@@ -190,22 +253,25 @@ fn check(app: &App, mut a: AccountRow) -> Result<AccountRow, RpcError> {
     Ok(a)
 }
 
-fn changed(app: &App) -> Result<(), RpcError> {
+/// Tells every client the accounts. The caller holds [`App::account_changes`].
+pub(crate) fn changed(app: &App) -> Result<(), RpcError> {
     app.emit_to_all(Event::AccountsUpdated {
         accounts: list(app)?,
     });
     Ok(())
 }
 
-/// Tells the clients when a Codex that was started has said its version or its models.
-pub(crate) fn tell_codex(app: &Arc<App>) {
+/// Tells the clients when a CLI that was started has said its version or its models.
+pub(crate) fn tell_news(app: &Arc<App>) {
     let (mut versions, mut models) = (app.codex.versions(), app.codex.all_models());
+    let mut agy = app.agy.news();
     let app_c = app.clone();
     app.spawn(async move {
         loop {
             let change = tokio::select! {
                 v = versions.changed() => v,
                 m = models.changed() => m,
+                a = agy.changed() => a,
             };
             if change.is_err() {
                 return;
@@ -218,23 +284,26 @@ pub(crate) fn tell_codex(app: &Arc<App>) {
     });
 }
 
-/// Gives the Codex found on this computer an account, unless one is there: its login, if the user
+/// Gives each CLI found on this computer an account, unless one is there: its login, if the user
 /// has one, is the CLI's default. At the daemon's start.
-pub(crate) fn add_found_codex(app: &Arc<App>) {
-    if app.codex_bin.is_none() {
-        return;
-    }
-    let added = list(app).and_then(|all| {
-        if all.iter().any(|a| a.driver == Driver::Codex) {
-            return Ok(());
+pub(crate) fn add_found(app: &Arc<App>) {
+    for (bin, driver, name) in [
+        (&app.codex_bin, Driver::Codex, "Codex"),
+        (&app.agy_bin, Driver::Antigravity, "Antigravity"),
+    ] {
+        if bin.is_none() {
+            continue;
         }
-        add(app, Driver::Codex, "Codex".into(), None, None).map(drop)
-    });
-    if let Err(e) = added {
-        eprintln!(
-            "clerse-daemon: could not add an account for Codex: {}",
-            e.message
-        );
+        let added = list(app).and_then(|all| {
+            if all.iter().any(|a| a.driver == driver) {
+                return Ok(());
+            }
+            add(app, driver, name.into(), None, None).map(drop)
+        });
+        if let Err(e) = added {
+            let why = e.message;
+            eprintln!("clerse-daemon: could not add an account for {name}: {why}");
+        }
     }
 }
 
@@ -308,16 +377,45 @@ mod tests {
     }
 
     #[test]
-    fn the_sign_in_hint_is_a_line_a_shell_reads_right() {
-        let hint = |folder| sign_in_hint("Claude 2", folder);
-        assert_eq!(
-            hint(None),
-            "Claude 2 is not signed in. In a terminal: claude auth login"
-        );
-        assert_eq!(
-            hint(Some(Path::new("/my work/it's; $(x)"))),
-            r"Claude 2 is not signed in. In a terminal: CLAUDE_CONFIG_DIR='/my work/it'\''s; $(x)' claude auth login"
-        );
+    fn the_sign_in_line_is_of_that_login_and_a_shell_reads_it_right() {
+        let folder = Some(Path::new("/my work/it's; $(x)"));
+        let bin = Some("/o'ne/cli");
+        for (driver, folder, bin, line) in [
+            (
+                Driver::Claude,
+                None,
+                None,
+                "env -u CLAUDE_CONFIG_DIR claude auth login",
+            ),
+            (
+                Driver::Claude,
+                folder,
+                bin,
+                r"CLAUDE_CONFIG_DIR='/my work/it'\''s; $(x)' '/o'\''ne/cli' auth login",
+            ),
+            (Driver::Codex, None, None, "env -u CODEX_HOME codex login"),
+            (
+                Driver::Codex,
+                folder,
+                None,
+                r"CODEX_HOME='/my work/it'\''s; $(x)' codex login",
+            ),
+            (Driver::Antigravity, None, None, "agy"),
+            (
+                Driver::Antigravity,
+                folder,
+                bin,
+                r"'/o'\''ne/cli' --gemini-dir='/my work/it'\''s; $(x)'",
+            ),
+            (
+                Driver::Codex,
+                None,
+                bin,
+                r"env -u CODEX_HOME '/o'\''ne/cli' login",
+            ),
+        ] {
+            assert_eq!(sign_in(driver, folder, bin), line);
+        }
     }
 
     #[tokio::test]
@@ -343,6 +441,41 @@ mod tests {
         }
     }
 
+    /// The first message ran on Claude with a model and failed; the next one runs on Codex, which has
+    /// no reply yet.
+    #[tokio::test]
+    async fn a_side_question_does_not_take_the_model_of_another_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(dir.path());
+        let codex = codex(&app, None).id;
+        let p = app.store.add_project("/tmp/notes", "demo").unwrap();
+        let node = |account, parent, role, status, content| {
+            (app.store)
+                .insert_node_as(Some(account), p.id, parent, role, status, content)
+                .unwrap()
+                .id
+        };
+        let picked = NodeContent {
+            model: Some("opus".into()),
+            effort: Some("max".into()),
+            ..Default::default()
+        };
+        let none = NodeContent::default;
+        let u1 = node(1, None, Role::User, NodeStatus::Done, picked);
+        let a1 = node(1, Some(u1), Role::Assistant, NodeStatus::Error, none());
+        let u2 = node(codex, Some(a1), Role::User, NodeStatus::Done, none());
+        let a2 = node(
+            codex,
+            Some(u2),
+            Role::Assistant,
+            NodeStatus::Streaming,
+            none(),
+        );
+        let fork = btw::resolve_fork(&app, &app.store.path(a2).unwrap()).unwrap();
+        assert_eq!(fork.account, codex);
+        assert_eq!((fork.model, fork.effort), (None, None));
+    }
+
     #[tokio::test]
     async fn clients_hear_the_version_of_a_codex_that_was_started() {
         let dir = tempfile::tempdir().unwrap();
@@ -351,7 +484,7 @@ mod tests {
         std::fs::write(&bin, "#!/bin/sh\necho codex-cli 0.181.0\n").unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let app = app(dir.path());
-        tell_codex(&app);
+        tell_news(&app);
         let account = codex(&app, Some(bin.to_string_lossy().into_owned()));
         assert_eq!(account.cli_version, None, "not started yet");
         assert!(account.capabilities.live_output && !account.capabilities.cost);

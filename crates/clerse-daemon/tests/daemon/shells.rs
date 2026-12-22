@@ -176,7 +176,7 @@ async fn a_command_that_was_moved_to_the_background_is_a_shell_and_keeps_its_pro
         let v = c.call("daemon.version", json!({})).await;
         assert_eq!(v["shells"], json!(1));
 
-        setting(&mut c, "max_live_processes", json!(0)).await;
+        setting(&mut c, "live_memory_mb", json!(0)).await;
         tokio::time::sleep(Duration::from_millis(1500)).await;
         let now = shells(&mut c, reply).await.remove(0);
         assert_eq!(now.status, ShellStatus::Running, "neither limit ends it");

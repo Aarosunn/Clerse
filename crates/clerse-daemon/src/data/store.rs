@@ -25,7 +25,7 @@ mod collections;
 mod cost;
 mod shape;
 mod shells;
-pub use accounts::AccountRow;
+pub use accounts::{AccountRow, ModelList, ModelsSaid};
 pub use clear::ReplacedSession;
 pub use collections::{Outcome, Refusal};
 pub use shells::ShellEnd;
@@ -688,6 +688,14 @@ impl Store {
             .flatten())
     }
 
+    /// Uses up the resume point of `id`: a session that is continued itself, not a copy of it, ends
+    /// there no longer. True: there was one, and nobody else has it.
+    pub fn take_resume_point(&self, id: NodeId) -> DbResult<bool> {
+        let sql = "UPDATE nodes SET last_message_uuid = NULL
+                   WHERE id = ?1 AND last_message_uuid IS NOT NULL";
+        Ok(self.db().execute(sql, [id])? == 1)
+    }
+
     /// The largest cumulative `total_cost_usd` any node of session `sid` recorded. A session
     /// continued by a live process, or forked from one, carries the whole session's total (spike:
     /// even past a `--resume-session-at` cut), so a turn's own cost is its total minus this.
@@ -1094,12 +1102,12 @@ impl Store {
         &self,
         project_id: ProjectId,
         node_id: NodeId,
+        account_id: AccountId,
         fork_node_id: Option<NodeId>,
         content: &NodeContent,
     ) -> DbResult<AsideId> {
         let now = now_ms();
         let db = self.db();
-        let account_id = account_of(&db, fork_node_id.unwrap_or(node_id))?;
         db.execute(
             "INSERT INTO asides (project_id, node_id, fork_node_id, status, question, content_json, created_at, updated_at, account_id)
              VALUES (?1, ?2, ?3, 'internal', '', ?4, ?5, ?5, ?6)",
@@ -1108,9 +1116,22 @@ impl Store {
         Ok(db.last_insert_rowid())
     }
 
-    /// A new btw, on the account of the reply it forks (`fork_node_id`), else of `node_id`.
+    /// A new btw, on the account of `fork_node_id`, else of `node_id`.
+    #[cfg(test)]
     pub fn insert_aside(
         &self,
+        project_id: ProjectId,
+        node_id: Option<NodeId>,
+        fork_node_id: Option<NodeId>,
+        question: &str,
+    ) -> DbResult<Aside> {
+        self.insert_aside_as(None, project_id, node_id, fork_node_id, question)
+    }
+
+    /// The same on `account`. `fork_node_id`: the reply its branch will hang under.
+    pub fn insert_aside_as(
+        &self,
+        account: Option<AccountId>,
         project_id: ProjectId,
         node_id: Option<NodeId>,
         fork_node_id: Option<NodeId>,
@@ -1119,9 +1140,10 @@ impl Store {
         let now = now_ms();
         let content = NodeContent::default();
         let db = self.db();
-        let account_id = match fork_node_id.or(node_id) {
-            Some(n) => account_of(&db, n)?,
-            None => FIRST_ACCOUNT,
+        let account_id = match (account, fork_node_id.or(node_id)) {
+            (Some(a), _) => a,
+            (None, Some(n)) => account_of(&db, n)?,
+            (None, None) => FIRST_ACCOUNT,
         };
         db.execute(
             "INSERT INTO asides (project_id, node_id, fork_node_id, status, question, content_json, created_at, updated_at, account_id)
@@ -1162,7 +1184,17 @@ impl Store {
         let tx = db.transaction()?;
         let insert = |parent, role, content| {
             let done = NodeStatus::Done;
-            insert_node_on(&tx, None, a.project_id, Some(parent), role, done, content)
+            // Its session is that account's, whoever's the reply above it is.
+            let account = Some(a.account_id);
+            insert_node_on(
+                &tx,
+                account,
+                a.project_id,
+                Some(parent),
+                role,
+                done,
+                content,
+            )
         };
         let message = insert(parent, Role::User, message)?;
         mark_head_on(&tx, message.id, mode)?;
@@ -1233,7 +1265,7 @@ impl Store {
             .flatten())
     }
 
-    /// The reply whose session the btw forked when it was asked (`aside.branch` hangs there).
+    /// The last finished reply when the btw was asked: `aside.branch` hangs there.
     pub fn aside_fork(&self, id: AsideId) -> DbResult<Option<NodeId>> {
         Ok(self
             .db()
@@ -1580,7 +1612,8 @@ fn aside_from_row(r: &Row) -> DbResult<Aside> {
     })
 }
 
-/// (row's node, tasks, note) of the nearest ancestor-or-self of `node` with a plan row.
+/// (row's node, tasks, note) of the nearest ancestor-or-self of `node` with a plan row. Above a chat
+/// that `/clear` made of a branch it goes on, as [`Store::context`]: the CLI has that task list still.
 type PlanRow = (NodeId, Vec<PlanTask>, Option<String>);
 
 fn plan_at(db: &Connection, node: NodeId, account: Option<AccountId>) -> DbResult<Option<PlanRow>> {
@@ -1590,7 +1623,8 @@ fn plan_at(db: &Connection, node: NodeId, account: Option<AccountId>) -> DbResul
              WHERE id = ?1 AND (?2 IS NULL OR role = 'user' OR account_id = ?2)
              UNION ALL SELECT p.id, p.session_epoch, up.depth + 1
              FROM nodes c JOIN up ON c.id = up.id
-             JOIN nodes p ON p.id = c.parent_id
+             JOIN nodes p ON p.id = COALESCE(c.parent_id,
+                 (SELECT made_from FROM nodes WHERE id = COALESCE(c.resend_of, c.id)))
              WHERE p.session_epoch = up.epoch
                AND (?2 IS NULL OR p.role = 'user' OR p.account_id = ?2))
          SELECT pl.node_id, pl.tasks_json, pl.note FROM plans pl JOIN up ON pl.node_id = up.id

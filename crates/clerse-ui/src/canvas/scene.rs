@@ -306,6 +306,8 @@ pub struct About {
     pub text: String,
     /// Who writes one when asked: "Claude".
     pub agent: String,
+    /// It can be asked to.
+    pub describes: bool,
     /// Claude wrote it (the owner pressed "Let Claude write it").
     pub by_agent: bool,
     /// A `chat.describe` is out: nothing shown changes until it answers.
@@ -672,7 +674,8 @@ pub enum Item {
     },
     /// Claude went on by itself: a quiet line where the user's message would stand, with what woke it.
     Woken(String),
-    /// Another account answers from here on: a thin line above the message ("now on Codex").
+    /// Another account answers from here on, or a new session was not told all of the chat: a thin
+    /// line above the message ("now on Codex", "12 older messages left out").
     NowOn(String),
     /// A background command ended by itself: a quiet line, with a button that has the model told
     /// until it was (`told`).
@@ -891,9 +894,11 @@ pub struct Attachment {
     pub active: bool,
 }
 
-/// The card that asks about a folder's own Claude settings: all they hold, then the question.
+/// The card that asks about what a folder brings along for a CLI: all that holds, then the question.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FolderCard {
+    /// Claude or Antigravity: each has its own answers.
+    pub driver: clerse_protocol::Driver,
     pub parts: Vec<FolderPart>,
     /// "Use them? 2 hooks, 1 MCP server. …"
     pub question: gpui::SharedString,
@@ -962,6 +967,8 @@ pub enum Composer {
         context_tokens: String,
         /// 0.0..=1.0
         context_fill: f32,
+        /// A branch: the share of it that was there before its first message, where that is known.
+        context_base: Option<f32>,
         /// The context panel's numbers: the total, the bar and a row per category (biggest first);
         /// totals only when the daemon has no breakdown.
         context: Box<clerse_theme::components::ContextData>,
@@ -1127,6 +1134,7 @@ mod tests {
         let about = |text: &str, by_agent, rewriting| About {
             text: text.into(),
             agent: "Claude".into(),
+            describes: true,
             by_agent,
             rewriting,
         };

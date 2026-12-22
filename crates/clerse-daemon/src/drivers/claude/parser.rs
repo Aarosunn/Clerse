@@ -1,5 +1,6 @@
 //! Parsing `claude`'s stream-json stdout into `CliEvent`s. Defensive: unknown types are ignored.
 
+use crate::data::store::ModelList;
 use crate::drivers::event::{
     CommandMeta, Said, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
     TaskNotificationLine, TaskProgressLine, TaskStartedLine,
@@ -9,7 +10,7 @@ use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
 use crate::drivers::rpc::message::text_at;
 use crate::features::agent_tools;
 use clerse_protocol::{
-    CUT_MARK, EndReason, FileChange, FilePatch, PatchHunk, ShellStatus, ToolKind, ToolStop,
+    CUT_MARK, EndReason, FileChange, FilePatch, Model, PatchHunk, ShellStatus, ToolKind, ToolStop,
     UsageWindow,
 };
 use serde::{Deserialize, de::IgnoredAny};
@@ -233,7 +234,7 @@ pub(crate) fn classify(is_error: bool, api_status: Option<u16>, text: &str) -> E
         (false, _) => EndReason::Completed,
         (true, Some(529)) => EndReason::Overloaded,
         (true, Some(429)) => EndReason::RateLimited,
-        (true, Some(401 | 403)) => EndReason::Auth,
+        (true, Some(401)) => EndReason::Auth,
         (true, Some(_)) => EndReason::ApiError,
         (true, None) if text.starts_with(NOT_LOGGED_IN) => EndReason::Auth,
         (true, None) => EndReason::CliError,
@@ -922,6 +923,32 @@ pub(super) fn usage_answer(answer: &Value) -> Vec<UsageWindow> {
     windows.into_iter().flatten().filter_map(window).collect()
 }
 
+/// The models in an answer to `initialize` (tried 2026-12-22, CLI 2.1.355), without `default`: that
+/// is one of the others. `None`: it offers none that reads. **The answer has the user's e-mail and
+/// organisation too: nothing else of it may be read, kept or logged.**
+pub(super) fn models_answer(answer: &Value) -> Option<ModelList> {
+    let mut list = ModelList::default();
+    for m in answer["models"].as_array()? {
+        let word = |key: &str| m[key].as_str().filter(|s| !s.is_empty());
+        let Some(id) = word("value").filter(|id| *id != "default") else {
+            continue;
+        };
+        let efforts = (m["supportsEffort"] == true).then(|| m["supportedEffortLevels"].as_array());
+        let model = Model {
+            id: id.to_owned(),
+            name: word("displayName").unwrap_or(id).to_owned(),
+            efforts: (efforts.flatten().into_iter().flatten())
+                .filter_map(|e| e.as_str().map(str::to_owned))
+                .collect(),
+        };
+        match m["overflow"] == true {
+            true => list.older.push(model),
+            false => list.offered.push(model),
+        }
+    }
+    (!list.offered.is_empty()).then_some(list)
+}
+
 /// What each of Claude's own tools does; a user's MCP tool is `Other`.
 pub(crate) fn tool_kind(name: &str) -> ToolKind {
     match name {
@@ -1152,6 +1179,44 @@ mod tests {
             2
         );
         assert_eq!(denials(r#","permission_denials":"none""#), 0);
+    }
+
+    #[test]
+    fn a_models_answer_gives_the_models_in_its_order_and_nothing_else_of_it() {
+        let levels = ["low", "medium", "high", "max"];
+        let answer = json!({
+            "account": {"email": "someone@example.com", "organization": "Example Org"},
+            "models": [
+                {"value": "default", "displayName": "Default (recommended)", "supportsEffort": true,
+                 "supportedEffortLevels": levels},
+                {"value": "sonnet", "resolvedModel": "claude-sonnet-5-6", "displayName": "Sonnet 5.6",
+                 "supportsEffort": true, "supportedEffortLevels": levels},
+                {"value": "claude-haiku-4-5-20251001", "displayName": "Haiku 4.5", "overflow": true},
+                {"value": "opus", "supportsEffort": false, "supportedEffortLevels": levels},
+                {"displayName": "No id"}, "junk",
+            ],
+        });
+        let model = |id: &str, name: &str, efforts: &[&str]| Model {
+            id: id.into(),
+            name: name.into(),
+            efforts: efforts.iter().map(|e| (*e).into()).collect(),
+        };
+        let list = ModelList {
+            offered: vec![
+                model("sonnet", "Sonnet 5.6", &levels),
+                model("opus", "opus", &[]),
+            ],
+            older: vec![model("claude-haiku-4-5-20251001", "Haiku 4.5", &[])],
+        };
+        assert_eq!(models_answer(&answer), Some(list));
+        for other in [
+            json!(null),
+            json!({"models": "none"}),
+            json!({"models": []}),
+            json!({"models": [{"value": "default"}, {"value": "x", "overflow": true}]}),
+        ] {
+            assert_eq!(models_answer(&other), None, "{other}");
+        }
     }
 
     #[test]

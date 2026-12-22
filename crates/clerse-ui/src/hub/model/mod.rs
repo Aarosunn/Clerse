@@ -606,6 +606,8 @@ pub struct AccountForm {
     pub on: Option<AccountField>,
     /// Why the daemon did not add it.
     pub refused: Option<String>,
+    /// There is no such folder yet.
+    pub is_new: bool,
 }
 
 /// A field of the form that adds an account.

@@ -13,7 +13,7 @@ use clerse_theme::components::{FileChip, PickAt, PickerView};
 
 use super::picker::{self, Now, Own, Picker};
 use crate::canvas::scene::WinId;
-use crate::derive::effort_label;
+use crate::derive::{Lack, effort_label, lacks, not_with};
 
 /// The `+` menu's rows (artifact `#pop-plus`), in order: the label and its small note.
 /// `AttachRow` is what the workbench does for each.
@@ -138,6 +138,9 @@ pub struct Controls {
     choice: HashMap<WinId, TurnOptions>,
     /// Windows showing the cache-reset cue until their next send (M63).
     cache_reset: HashSet<WinId>,
+    /// Threads whose Bypass ended with the pick of another CLI: said until their next send, or
+    /// until the user picks a mode.
+    bypass_off: HashSet<WinId>,
     /// The attachment chips, set by the workbench from the model before it draws.
     pub chips: Vec<FileChip>,
 }
@@ -253,6 +256,34 @@ impl Controls {
     pub fn retain(&mut self, mut keep: impl FnMut(WinId) -> bool) {
         self.choice.retain(|&w, _| keep(w));
         self.cache_reset.retain(|&w| keep(w));
+        self.bypass_off.retain(|&w| keep(w));
+    }
+
+    pub fn set_bypass_off(&mut self, win: WinId, on: bool) {
+        if on {
+            self.bypass_off.insert(win);
+        } else {
+            self.bypass_off.remove(&win);
+        }
+    }
+
+    /// The next message of `win` went out: what the box said about it is over.
+    pub fn sent(&mut self, win: WinId) {
+        self.set_cache_reset(win, false);
+        self.set_bypass_off(win, false);
+    }
+
+    /// What the box of `win` says about its next message.
+    fn cue(&self, win: WinId, own: &Own) -> Option<String> {
+        let bypass = self.bypass_off.contains(&win).then(|| {
+            match crate::chat::mode::Modes::of(&self.accounts, self.now(win, own).account).bypass {
+                true => crate::chat::BYPASS_OFF_CUE,
+                false => crate::chat::NO_BYPASS_CUE,
+            }
+        });
+        let reset = (self.cache_reset.contains(&win)).then_some(crate::chat::CACHE_RESET_CUE);
+        let cues: Vec<&str> = bypass.into_iter().chain(reset).collect();
+        (!cues.is_empty()).then(|| cues.join(" \u{b7} "))
     }
 
     /// Mark or clear the cache-reset cue for `win` (M63).
@@ -323,26 +354,27 @@ impl Controls {
 
     /// Thread `win`'s composer.
     pub fn composer(&self, win: WinId, own: Own) -> ComposerView {
+        let menu = self.menu(win, &own);
         let effort = self.choice.get(&win).and_then(|c| c.effort.as_deref());
+        let cue = self.cue(win, &own);
         ComposerView {
             model: self.model_label(win, own),
             effort: effort.map(effort_label),
-            menu: self.menu(win),
+            menu,
             picker: self
                 .picker()
                 .filter(|_| self.open == Some((Menu::Model, win))),
             chips: self.chips.clone(),
-            cue: self
-                .cache_reset
-                .contains(&win)
-                .then(|| crate::chat::CACHE_RESET_CUE.to_string()),
+            cue,
             suggest: None,
             suggest_closing: false,
         }
     }
 
-    /// The list open on `win`, if any: which one, its rows and the cursor row.
-    pub fn menu(&self, win: WinId) -> Option<(Menu, Vec<Row>, Option<usize>)> {
+    /// The list open on `win`, if any: which one, its rows and the cursor row. What the chat's CLI
+    /// does not have is dim and says so: a side question is about what was said, on `own`'s account,
+    /// an image goes with the next message.
+    pub fn menu(&self, win: WinId, own: &Own) -> Option<(Menu, Vec<Row>, Option<usize>)> {
         let (m, w) = self.open?;
         if w != win {
             return None;
@@ -351,13 +383,21 @@ impl Controls {
             Menu::Model => return None,
             // Display-only: the view fills the rows from the scene's breakdown.
             Menu::Context => vec![],
-            Menu::Attach => ATTACH
-                .iter()
-                .map(|&(label, note)| Row {
-                    label,
-                    hint: Some(note),
-                    selected: false,
-                    disabled: false,
+            Menu::Attach => (ATTACH.iter().zip(ATTACH_ROWS))
+                .map(|(&(label, note), row)| {
+                    let lack = match row {
+                        AttachRow::File | AttachRow::Note => None,
+                        AttachRow::Image => Some((self.now(win, own).account, Lack::Images)),
+                        AttachRow::SideQuestion => Some((own.account, Lack::Asides)),
+                    };
+                    let lack = lack.filter(|(a, what)| lacks(&self.accounts, *a, *what).is_some());
+                    let driver = |id| self.accounts.iter().find(|a| a.id == id).map(|a| a.driver);
+                    Row {
+                        label,
+                        hint: Some(lack.and_then(|(a, _)| driver(a)).map_or(note, not_with)),
+                        selected: false,
+                        disabled: lack.is_some(),
+                    }
                 })
                 .collect(),
         };
@@ -563,6 +603,35 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_on_an_older_model_keeps_it_and_no_row_offers_it() {
+        let mut list = accounts();
+        list[0].older_models = vec![clerse_protocol::Model {
+            id: "claude-opus-4-6".into(),
+            name: "Opus 4.6".into(),
+            efforts: vec!["low".into(), "max".into()],
+        }];
+        let mut c = Controls::default();
+        c.set_accounts(&list);
+        // As its reply names it, and as the choice of a chat.
+        for choice in [None, Some(picked(1, "claude-opus-4-6", None))] {
+            if let Some(choice) = choice {
+                c.seed(1, choice);
+            }
+            assert_eq!(c.model_label(1, own("Opus 4.6")), "Opus 4.6");
+            open(&mut c, 1, "Opus 4.6");
+            let rows = c.picker().unwrap().rows;
+            assert_eq!(rows.accounts[0].models.len(), 4);
+            assert_eq!((rows.account, rows.model), (Some(0), None));
+            assert_eq!(rows.levels, ["Low", "Max"], "its own levels");
+            key(&mut c, "escape");
+        }
+        open(&mut c, 1, "Opus 4.6");
+        c.apply(UiAction::PickRow(Effort));
+        c.apply(UiAction::PickRow(Level(1)));
+        assert_eq!(c.options(1), picked(1, "claude-opus-4-6", Some("max")));
+    }
+
+    #[test]
     fn an_account_whose_models_are_not_known_can_be_picked() {
         // Codex says its models once one of its chats ran.
         let mut list = accounts();
@@ -686,11 +755,38 @@ mod tests {
     }
 
     #[test]
+    fn a_plus_row_the_cli_does_not_have_is_dim_and_says_so() {
+        let mut c = controls();
+        c.apply(UiAction::Toggle(Menu::Attach, 1));
+        let off = |c: &Controls, own: &Own| -> Vec<_> {
+            let (_, rows, _) = c.menu(1, own).unwrap();
+            let off = rows.iter().filter(|r| r.disabled);
+            off.map(|r| (r.label, r.hint.unwrap())).collect()
+        };
+        let agy = Own {
+            account: 3,
+            label: "Gemini 4 Neon".into(),
+        };
+        let no = "not with Antigravity";
+        assert_eq!(off(&c, &agy), [("Add an image", no), ("btw", no)]);
+        // Picked for the next message of a Claude chat: what was said can still be asked about.
+        assert_eq!(off(&c, &own("Opus 5.5")), []);
+        c.choice.insert(
+            1,
+            TurnOptions {
+                account_id: Some(3),
+                ..Default::default()
+            },
+        );
+        assert_eq!(off(&c, &own("Opus 5.5")), [("Add an image", no)]);
+    }
+
+    #[test]
     fn the_context_panel_is_one_display_row_popover() {
         let mut c = Controls::default();
         c.apply(c.hit(Hit::Context, 1, own("x")));
         assert_eq!(c.open, Some((Menu::Context, 1)));
-        let (m, rows, _) = c.menu(1).unwrap();
+        let (m, rows, _) = c.menu(1, &own("x")).unwrap();
         assert!(m == Menu::Context && rows.is_empty());
         key(&mut c, "escape");
         assert_eq!(c.open, None);
@@ -700,7 +796,7 @@ mod tests {
     fn plus_rows_are_the_artifacts_four_with_their_notes_and_picking_one_names_its_action() {
         let mut c = controls();
         c.apply(UiAction::Toggle(Menu::Attach, 1));
-        let (m, rows, _) = c.menu(1).unwrap();
+        let (m, rows, _) = c.menu(1, &own("x")).unwrap();
         assert_eq!(m, Menu::Attach);
         // Opened by a click: no row is lit, and Enter picks none, until an arrow key.
         assert_eq!((c.cursor, c.attach_pick(&UiAction::Choose)), (None, None));

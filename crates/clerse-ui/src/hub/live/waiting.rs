@@ -223,7 +223,7 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
             // Another CLI asks for the whole host, not for one page.
             let verb = match r.driver {
                 Driver::Claude => "Fetch",
-                Driver::Codex | Driver::Unknown => "Reach",
+                Driver::Codex | Driver::Antigravity | Driver::Unknown => "Reach",
             };
             let scheme = ["https://", "http://"]
                 .into_iter()

@@ -27,6 +27,7 @@ pub async fn run_daemon(run: &RealRun) -> (Handle, Client) {
         db_path: run.dir().join("data/clerse.db"),
         claude_bin: run.claude_bin().to_owned(),
         codex_bin: None,
+        agy_bin: None,
         transcripts_dir: run.dir().join("transcripts"),
         agent_tools: None, // a chat that starts others spends more than its test counts on
     })

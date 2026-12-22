@@ -260,11 +260,12 @@ fn agent_mark(model: &Model, a: &Agent) -> SideMark {
 /// The model that `a` runs on, with its account ("Opus 5.5 \u{b7} Claude 2"): always if that is not the
 /// one of the chat that started it, also while the model is not known, else as a chat names it.
 fn model_of(model: &Model, a: &Agent) -> Option<String> {
-    let name = (a.model.as_deref()).map(|m| model_display(&model.accounts, m));
+    let chat = model.message(a.parent_node_id).map(|n| n.account_id);
+    let on = a.account_id.or(chat).unwrap_or(FIRST_ACCOUNT);
+    let name = (a.model.as_deref()).map(|m| model_display(&model.accounts, on, m));
     let Some(account) = a.account_id else {
         return name; // its chat's
     };
-    let chat = model.message(a.parent_node_id).map(|n| n.account_id);
     if chat == Some(account) {
         return name.map(|name| with_account(&model.accounts, account, name));
     }
@@ -460,6 +461,7 @@ fn off_box(via: String, going: bool, model: String) -> Composer {
         context_tokens: String::new(),
         agents: 0,
         context_fill: 0.,
+        context_base: None,
         context: Box::new(context_data(None, None, 0, CONTEXT_MAX as u64, &model)),
         model,
     }

@@ -151,8 +151,13 @@ impl Scene {
         }
         for p in &drawn.quads {
             let look = format!(
-                "quad {} {:?} {:?} {:?} {:?}",
-                p.order, p.background, p.border_color, p.border_widths, p.corner_radii
+                "quad {} {:?} {:?} {:?} {:?} {:?}",
+                p.order,
+                p.background,
+                p.border_color,
+                p.border_widths,
+                p.border_style,
+                p.corner_radii
             );
             lines.push((p.order, 1, line(p.clone().into(), look)));
         }

@@ -368,6 +368,16 @@ fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
     let (mut place, wrong) = find(app, &asked)?;
     let (slot, epoch) = claim(app, &mut place, wrong)?; // any early return frees it
     let mut plan = plan(app, &place, epoch, &asked)?;
+    if let (Origin::Fork { .. }, Some(last)) = (&plan.origin, plan.last)
+        && !drivers::copies_sessions(plan.setup.cli.driver)
+        && !app.store.take_resume_point(last).map_err(internal)?
+    {
+        // Another branch from the same reply was faster and has the session: the history as text.
+        plan = self::plan(app, &place, epoch, &asked)?;
+    }
+    if let Some(head) = place.head {
+        mode::moves_to(app, place.project.id, head, plan.setup.cli.driver)?;
+    }
     let stored = store(app, &place, &mut plan, asked.attachments, &slot)?;
     Ok(launch(app, place, plan, stored, slot))
 }
@@ -501,7 +511,8 @@ fn claim(
 /// What the CLI is told, and by which settings.
 struct Plan {
     epoch: u32,
-    /// The window's; a branch made by this turn keeps the mode of the window it leaves.
+    /// The window's, for the CLI that runs it; a branch made by this turn keeps the mode of the
+    /// window it leaves.
     mode: PermissionMode,
     /// What the user wrote and chose, as their message keeps it.
     prompt: String,
@@ -550,15 +561,14 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         let prompt = asked.prompt.clone().expect("send always has a prompt");
         (prompt, asked.options.clone())
     };
-    let mode = match asked.new_window {
-        Some(mode) => mode,
-        None => mode::of_window(&app.store, target.id)?,
-    };
-
     if let Some(e) = &options.effort {
         check_effort(e)?;
     }
     let account = options.account_id.unwrap_or(target.account_id);
+    let mode = match asked.new_window {
+        Some(mode) => mode,
+        None => mode::for_account(&app.store, target.id, account)?,
+    };
     let task_list = task_list_id(app, target.id, epoch, account)?;
     let cli = accounts::cli(app, account)?;
     check_mode(cli.driver, mode)?;
@@ -590,7 +600,15 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
     let tip = (last.map(|id| app.store.get_node(id)).transpose())
         .map_err(internal)?
         .flatten();
-    let resume = history.session(tip.as_ref());
+    let resume = match (history.session(tip.as_ref()), last) {
+        (Some(sid), Some(last)) if !drivers::copies_sessions(cli.driver) => {
+            // Used up by the first message that went on from there, also one that failed
+            // (`begin_turn`): the session may hold that one.
+            let point = app.store.resume_point(last).map_err(internal)?;
+            (!place.resend && point.is_some()).then_some(sid)
+        }
+        (resume, _) => resume,
+    };
     let retry = resume.is_some().then(|| history.again(&prompt)).flatten();
     // Where in that session the parent's turn ended (None for rows from before ADR 0009).
     let resume_at = match (&resume, last) {
@@ -649,6 +667,16 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         })?;
     }
 
+    let can = drivers::capabilities(cli.driver);
+    let kinds = (asked.attachments.iter().map(|(a, _)| a.kind))
+        .chain(linked.iter().map(|(_, a)| a.kind))
+        .chain((target.content.attachments.iter().filter(|_| place.resend)).map(|a| a.kind));
+    if !can.images && kinds.into_iter().any(|k| k == AttachmentKind::Image) {
+        return Err(bad_request(
+            "this account's CLI takes no images: remove them, or pick another account",
+        ));
+    }
+
     let told = if resume.is_some() {
         Told::just(&prompt)
     } else {
@@ -666,7 +694,7 @@ fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, R
         effort: options.effort.clone(),
         purpose: Purpose::Chat { mode },
         chat_key: task_list,
-        agent_tools: agent_tools::offered(app),
+        agent_tools: can.agents && agent_tools::offered(app),
         own_settings,
     };
     Ok(Plan {
@@ -1084,7 +1112,7 @@ pub(super) fn own_place(app: &Arc<App>, whose: &Parked, apart: bool) -> Result<O
     not_hidden(app, whose.tip).map_err(never)?;
     let window = store.window_path(whose.tip).map_err(internal);
     let window = window.map_err(never)?.ok_or(NoPlace::Never)?;
-    let now = mode::get_for_head(store, window.head).map_err(never)?;
+    let now = mode::for_cli(store, window.head, whose.setup.cli.driver).map_err(never)?;
     if whose.mode() == PermissionMode::Bypass && now != PermissionMode::Bypass {
         return Err(NoPlace::Never);
     }

@@ -2,23 +2,31 @@
 
 use std::time::Duration;
 
-use clerse_protocol::{AccountId, Call, Driver, FIRST_ACCOUNT, NodeId};
+use clerse_protocol::{AccountId, Call, Driver, FIRST_ACCOUNT, NodeId, PermissionMode};
 use clerse_theme::components::ComposerHit;
 use gpui::{Context, KeyDownEvent, Window};
 
+use super::mode::Modes;
 use super::slash::{self, Native, Outcome};
 use crate::app::picker::Own;
 use crate::app::ui_state::{AttachRow, Hit, Menu, UiAction, popover_key};
 use crate::app::workbench::Workbench;
 use crate::canvas::scene::{Body, Composer, WinId};
+use crate::derive::{Lack, lacks};
 use crate::state::{Mode, View};
 
 /// Shown in the composer after a model change until the next send (M63, artifact `#demo-cue`).
 pub const CACHE_RESET_CUE: &str = "Next message re-reads the chat (cache reset)";
 
+/// Shown in the composer from the pick of an account of another CLI until the next send, when the
+/// chat was in Bypass: that was picked for the CLI before (ADR 0023).
+pub const BYPASS_OFF_CUE: &str = "Bypass off here: pick it again if you want it";
+/// The same with an account that has no Bypass to pick.
+pub const NO_BYPASS_CUE: &str = "Bypass off: this account has none";
+
 /// The permission mode the pill of window `win` shows: its chat's, or in an empty project the one
 /// its first chat will get.
-fn mode_in(l: &crate::chat::live::Live, win: WinId) -> Option<clerse_protocol::PermissionMode> {
+fn mode_in(l: &crate::chat::live::Live, win: WinId) -> Option<PermissionMode> {
     match l.daemon_window.get(&win) {
         Some(dw) => Some(l.model.permission_mode(dw.head)),
         None => (win == crate::derive::EMPTY_WIN).then(|| l.model.first_mode()),
@@ -479,18 +487,20 @@ impl Workbench {
         })
     }
 
-    /// The permission modes of the account that window `win`'s next turn runs on.
-    pub(crate) fn has_bypass(&self, win: WinId) -> bool {
-        let Some(l) = self.live_ref() else {
-            return true;
-        };
-        super::mode::has_bypass(&l.model.accounts, self.runs_on(l.line_in(win)))
+    /// The CLI that window `win`'s next turn runs on, and its permission modes; `None` without a daemon.
+    pub(crate) fn modes(&self, win: WinId) -> Option<Modes> {
+        let l = self.live_ref()?;
+        Some(Modes::of(&l.model.accounts, self.runs_on(l.line_in(win))))
     }
 
-    /// The CLI that window `win`'s next turn runs on.
-    pub(crate) fn next_cli(&self, win: WinId) -> Option<Driver> {
-        let l = self.live_ref()?;
-        Some(l.model.cli_of(self.runs_on(l.line_in(win))).0)
+    fn has_bypass(&self, win: WinId) -> bool {
+        self.modes(win).is_none_or(|m| m.bypass)
+    }
+
+    /// Why the next message of the composer on screen takes no image. `None`: it does.
+    fn no_images(&self) -> Option<String> {
+        let accounts = &self.live_ref()?.model.accounts;
+        lacks(accounts, self.runs_on(self.composer_win?), Lack::Images)
     }
 
     /// Ask the daemon (`chat.set_mode`, named by the shown chain's tip: the daemon resolves the
@@ -500,30 +510,43 @@ impl Workbench {
     /// mode is kept here for the first chat.
     pub(crate) fn step_mode(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
         let bypass = self.has_bypass(win);
+        let line = self.live_ref().map_or(win, |l| l.line_in(win));
+        let account = self.runs_on(line);
+        self.controls.set_bypass_off(line, false);
         self.with_live(window, cx, |l| {
             let Some(mode) = mode_in(l, win).and_then(|m| super::mode::next(m, bypass)) else {
                 return;
             };
+            // Bypass is for the CLI that is asked next.
+            let account = (mode == PermissionMode::Bypass).then_some(account);
             match l.daemon_window.get(&win) {
                 Some(dw) => {
-                    let set = l.model.pick_mode(dw.tip, mode);
+                    let set = l.model.pick_mode(dw.tip, mode, account);
                     l.send_all(set);
                 }
                 None => {
-                    l.model.set_first_mode(mode);
+                    l.model.set_first_mode(mode, account);
                     l.dirty = true;
                 }
             }
         });
     }
 
-    /// Line `line` moved to another account: if that has no Bypass and the chat is in it, the chat
-    /// goes to Auto now, before its next turn.
-    fn leave_bypass(&mut self, line: WinId, window: &mut Window, cx: &mut Context<Self>) {
-        let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
-        let mode = self.live_ref().and_then(|l| mode_in(l, win));
-        if mode == Some(clerse_protocol::PermissionMode::Bypass) && !self.has_bypass(win) {
+    /// Line `line` moved from account `before` to another. A chat in Bypass goes to Auto now, before
+    /// its next turn, unless that is the same CLI and has Bypass too: it was picked for that CLI.
+    fn leave_bypass(
+        &mut self,
+        line: WinId,
+        before: AccountId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(l) = self.live_ref() else { return };
+        let win = l.win_of_line(line);
+        let same_cli = l.model.cli_of(self.runs_on(line)).0 == l.model.cli_of(before).0;
+        if mode_in(l, win) == Some(PermissionMode::Bypass) && !(same_cli && self.has_bypass(win)) {
             self.step_mode(win, window, cx);
+            self.controls.set_bypass_off(line, true);
         }
     }
 
@@ -586,6 +609,7 @@ impl Workbench {
         let pick = self.controls.attach_pick(&a);
         let a = if pick.is_some() { UiAction::Close } else { a };
         let was_open = self.controls.open.is_some();
+        let was_picker = self.controls.picker().is_some();
         if !was_open {
             if matches!(a, UiAction::Toggle(..) | UiAction::TogglePicker { .. })
                 && !self.can_open_popover()
@@ -603,10 +627,16 @@ impl Workbench {
                 self.controls.set_cache_reset(w, true);
             }
             if now.account != before.account {
-                self.leave_bypass(w, window, cx);
+                self.leave_bypass(w, before.account, window, cx);
             }
         }
         let open = self.controls.open.is_some();
+        if self.controls.picker().is_some() && !was_picker {
+            self.with_live(window, cx, |l| {
+                let asks = l.model.ask_models();
+                l.send_all(asks);
+            });
+        }
         if open && !was_open {
             window.focus(&self.focus);
         } else if !open && was_open && self.refocus_input {
@@ -627,7 +657,10 @@ impl Workbench {
     ) {
         match row {
             AttachRow::File => self.pick_attachments(false, window, cx),
-            AttachRow::Image => self.pick_attachments(true, window, cx),
+            AttachRow::Image => match self.no_images() {
+                Some(why) => self.attach_note(why, window, cx),
+                None => self.pick_attachments(true, window, cx),
+            },
             // artifact `plus-note`: a new empty note View linked to this chat.
             AttachRow::Note => {
                 // Linked to the window it was made in (its head node), as a View's chain links.
@@ -678,15 +711,22 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let no_images = self.no_images();
         self.with_live(window, cx, |l| {
             for p in paths {
-                l.model.attach_path(p, images_only);
+                match &no_images {
+                    Some(why) if crate::chat::attach::is_image(p) => l.model.set_error(why.clone()),
+                    _ => l.model.attach_path(p, images_only),
+                }
             }
         });
     }
 
     /// ctrl-v: an image on the clipboard becomes a chip. (Text paste is not built.)
     pub(crate) fn paste_attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(why) = self.no_images() {
+            return self.attach_note(why, window, cx);
+        }
         let img = cx.read_from_clipboard().and_then(|c| {
             c.entries().iter().find_map(|e| match e {
                 gpui::ClipboardEntry::Image(i) => Some(i.clone()),

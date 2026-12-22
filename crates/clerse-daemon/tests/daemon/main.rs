@@ -5,6 +5,7 @@
 mod accounts;
 mod agent_tools;
 mod agents;
+mod agy_chats;
 mod attachments;
 mod broken;
 mod btw;
@@ -14,6 +15,7 @@ mod codex_chats;
 mod folder;
 mod fresh;
 mod harness;
+mod models;
 mod own_turns;
 mod permissions;
 mod plan;

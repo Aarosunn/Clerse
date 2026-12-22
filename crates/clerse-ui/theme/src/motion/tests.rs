@@ -422,3 +422,12 @@ fn a_branch_flash_holds_a_third_then_eases_out_and_a_card_goes_out_at_once() {
     assert_eq!(branch_flash(1300.), 0.);
     assert_eq!((card_flash(899., 900), card_flash(900., 900)), (1., 0.));
 }
+
+/// `@keyframes sent`: from its place down by 3 px, and back.
+#[test]
+fn a_send_pushes_the_composer_down_and_lets_it_back() {
+    let at = |k: f32| send_recoil(k * SEND_RECOIL.ms as f32);
+    assert_eq!([at(0.), at(1.), at(2.)], [0.; 3]);
+    assert!((at(0.4) - 3.).abs() < 1e-3);
+    assert!(at(0.1) > 0.5 && at(0.1) < at(0.2) && at(0.6) > at(0.8));
+}

@@ -205,7 +205,7 @@ fn thread_model_label(ctx: &Ctx, visible: &[&Node]) -> String {
         .or_else(|| visible.iter().rev().find_map(|n| said(n)))
         .or_else(|| ctx.said_model(account));
     let name = match (raw, own) {
-        (Some(raw), _) => model_display(&model.accounts, &raw),
+        (Some(raw), _) => model_display(&model.accounts, account, &raw),
         (None, Some(a)) if !claude => return a.name.clone(),
         (None, _) => "Model".into(),
     };
@@ -513,8 +513,13 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         ctx,
         id,
         on_line,
-        chat_root,
-        &visible_nodes,
+        BoxOf {
+            chat_root,
+            nodes: &visible_nodes,
+            forked_from: is_branch
+                .then(|| own.first().and_then(|n| n.parent_id))
+                .flatten(),
+        },
         &branch,
         items.is_empty() && kind.look().asks_first,
     );
@@ -560,13 +565,17 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
 }
 
 /// What the line above message `n` says when another account answers it than gave the reply before
-/// it in the chat, wherever that stands: a branch can start with it. After a `/clear` nothing was
+/// it in the chat, wherever that stands: a branch can start with it; and, whoever answers, how many
+/// messages did not fit when a new session was told the chat. After a `/clear` nothing was
 /// carried over, so nothing is said. `next`: what follows `n` on screen.
 fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
     let (model, sent) = (ctx.model, n.status != NodeStatus::Draft);
-    let before = &model.nodes[*ctx.index.get(&n.parent_id?)?];
-    let goes_on = before.content.session_epoch == n.content.session_epoch;
-    if n.role != Role::User || !sent || !goes_on || before.account_id == n.account_id {
+    // None before a chat's first message. A branch that a `/clear` cut loose has one too, and what it
+    // was made from was told: how much of it is said all the same.
+    let before = n.parent_id.and_then(|p| ctx.index.get(&p));
+    let before = before.map(|&i| &model.nodes[i]);
+    let goes_on = before.is_none_or(|b| b.content.session_epoch == n.content.session_epoch);
+    if n.role != Role::User || !sent || !goes_on {
         return None;
     }
     let account = model.accounts.iter().find(|a| a.id == n.account_id);
@@ -575,11 +584,15 @@ fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
     let left_out = reply
         .and_then(|r| r.content.replayed)
         .map_or(0, |r| r.left_out);
-    Some(match left_out {
-        0 => format!("now on {name}"),
-        1 => format!("now on {name} \u{b7} 1 older message left out"),
-        k => format!("now on {name} \u{b7} {k} older messages left out"),
-    })
+    let moved = before.is_some_and(|b| b.account_id != n.account_id);
+    let moved = moved.then(|| format!("now on {name}"));
+    let cut = match left_out {
+        0 => None,
+        1 => Some("1 older message left out".to_string()),
+        k => Some(format!("{k} older messages left out")),
+    };
+    let says: Vec<String> = moved.into_iter().chain(cut).collect();
+    (!says.is_empty()).then(|| says.join(" \u{b7} "))
 }
 
 /// The rows of an agent's answer: its words, tool lines, plan and settled requests, in order.
@@ -657,20 +670,37 @@ fn ended_row(n: &Node) -> Option<Item> {
     })
 }
 
+/// The messages a text box stands under.
+struct BoxOf<'a> {
+    chat_root: Option<&'a Node>,
+    nodes: &'a [&'a Node],
+    /// A branch: the message it goes on from.
+    forked_from: Option<NodeId>,
+}
+
 /// The text box under a thread: what its session runs on and how full it is.
 fn composer(
     ctx: &Ctx,
     id: WinId,
     line: WinId,
-    chat_root: Option<&Node>,
-    nodes: &[&Node],
+    of: BoxOf,
     branch: &str,
     asks_first: bool,
 ) -> Composer {
     let model = ctx.model;
+    let BoxOf {
+        chat_root,
+        nodes,
+        forked_from,
+    } = of;
+    // What a branch began with: it goes on from the session as it was there.
+    let base = std::iter::successors(forked_from, |&id| {
+        model.nodes[*ctx.index.get(&id)?].parent_id
+    })
+    .find_map(|id| model.context.get(&id));
     // The daemon's snapshot at the end of the thread's last finished turn (exact total and
     // window); without one, the header-only meter from the last `result` event.
-    let snapshot = nodes.iter().rev().find_map(|n| model.context.get(&n.id));
+    let snapshot = (nodes.iter().rev().find_map(|n| model.context.get(&n.id))).or(base);
     let tokens = snapshot.map(|u| u.total_tokens).or_else(|| {
         (!nodes.is_empty())
             .then(|| ctx.ui.context_tokens.get(&(line as NodeId)).copied())
@@ -713,6 +743,7 @@ fn composer(
         .into(),
         context_tokens: tokens.map(format_tokens).unwrap_or_default(),
         context_fill: tokens.map_or(0., |t| (t as f64 / window).min(1.) as f32),
+        context_base: base.map(|u| (u.total_tokens as f64 / window).min(1.) as f32),
         context: Box::new(context),
         model: label,
         agents: agents_a_stop_ends(model, nodes),
@@ -770,6 +801,9 @@ fn about(
         Some(About {
             text: (unwritten.then(|| working_on(&said)).flatten()).unwrap_or(stored),
             agent: model.agent_of(writer.unwrap_or(root).id).into(),
+            describes: model
+                .lacks(writer.unwrap_or(root).id, Lack::Asides)
+                .is_none(),
             by_agent,
             rewriting: model.rewriting(root.id),
         })
@@ -777,6 +811,7 @@ fn about(
         working_on(&said).map(|text| About {
             text,
             agent: nodes.first().map_or("", |n| model.agent_of(n.id)).into(),
+            describes: true,
             by_agent: false,
             rewriting: false,
         })

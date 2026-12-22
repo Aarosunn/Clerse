@@ -1,5 +1,5 @@
 post_install() {
-  echo ">>> Clerse needs your own 'claude' CLI (Claude Code), logged in."
+  echo ">>> Clerse needs your own 'claude' CLI (Claude Code), logged in. 'codex' is optional."
   echo ">>> Run clerse in a project's folder to open it there, or start Clerse from the app menu."
 }
 
@@ -7,4 +7,5 @@ post_upgrade() {
   echo ">>> Clerse was updated. Close its windows and start it again: it replaces the old daemon"
   echo ">>> once that one is idle. Coming from v0.1.0, stop that daemon yourself first:"
   echo ">>>   pkill -x clerse-daemon   (it saves its state and exits)"
+  echo ">>> v0.2.0 starts empty (canvas.db); v0.1.0's clerse.db is neither read nor deleted."
 }

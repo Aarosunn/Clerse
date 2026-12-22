@@ -123,10 +123,15 @@ fn stack_tabs(v: &ViewsWin) -> Vec<ui::RowTab> {
 }
 
 /// Views window `v` drawn `size` large on its way into or out of its symbol: nothing in it
-/// answers.
+/// answers. The one selected has its colour on the way already.
 pub fn ghost(v: &ViewsWin, size: (f32, f32)) -> AnyElement {
     let id = views_window::window_id(v.chat, v.place());
-    ui::views_window(id, v.label(), size, TabTone::Rest, |_, _, _| {})
+    let tone = if v.sel {
+        TabTone::Selected
+    } else {
+        TabTone::Rest
+    };
+    ui::views_window(id, v.label(), size, tone, |_, _, _| {})
         .tabs(stack_tabs(v))
         .into_any_element()
 }

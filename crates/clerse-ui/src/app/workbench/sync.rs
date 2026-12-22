@@ -115,7 +115,7 @@ impl Workbench {
         }
         self.place_new_view();
         self.place_arrived();
-        self.return_refused_ask(cx);
+        self.return_refused_asks(cx);
         self.say_clear_refused(cx);
         self.close_after_clear(cx);
         // The chat's commands may have arrived (`chat.commands`, `chat_commands_updated`).
@@ -724,8 +724,7 @@ impl Workbench {
                     ),
                     _ => None,
                 };
-            let has_bypass = v.win.mode.is_none() || self.has_bypass(id);
-            let next_cli = self.next_cli(id);
+            let modes = v.win.mode.and_then(|_| self.modes(id));
             let branch_from =
                 crate::derive::branch_point(&self.scene.windows, &self.scene.links, id)
                     .map(|b| b.2);
@@ -798,12 +797,8 @@ impl Workbench {
                     t.branch_from = branch_from;
                     changed = true;
                 }
-                if t.has_bypass != has_bypass {
-                    t.has_bypass = has_bypass;
-                    changed = true;
-                }
-                if t.next_cli != next_cli {
-                    t.next_cli = next_cli;
+                if t.modes != modes {
+                    t.modes = modes;
                     changed = true;
                 }
                 if t.lit_line != lit_line {

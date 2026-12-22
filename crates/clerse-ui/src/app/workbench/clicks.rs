@@ -2,6 +2,7 @@
 
 use crate::state::side_windows::{SideKey, SideKind};
 use clerse_theme::motion::FLASH_TOOL_MS;
+use clerse_theme::tokens::ACCENT_TEXT;
 
 use super::*;
 use crate::chat::queue::Message;
@@ -527,7 +528,9 @@ impl Workbench {
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
             WinEvent::AskMore(id, i) => self.show_all_of_ask(id, i, cx),
             WinEvent::Answer(id, i, k) => self.click_answer(id, i, k, window, cx),
-            WinEvent::Folder(id, choice) => self.click_folder(id, choice, window, cx),
+            WinEvent::Folder(id, driver, choice) => {
+                self.click_folder(id, driver, choice, window, cx)
+            }
             WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
             WinEvent::Edit(id, i) => self.start_msg_edit(id, i, window, cx),
             WinEvent::Retry(id, i) => self.retry_message(id, i, cx),
@@ -804,6 +807,7 @@ impl Workbench {
     fn click_folder(
         &mut self,
         win: WinId,
+        driver: clerse_protocol::Driver,
         choice: Option<clerse_protocol::FolderChoice>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -813,7 +817,7 @@ impl Workbench {
             return;
         };
         self.with_live(window, cx, |l| {
-            let calls = l.model.answer_folder(choice, l.now_ms());
+            let calls = l.model.answer_folder(driver, choice, l.now_ms());
             l.send_all(calls);
         });
     }
@@ -890,7 +894,14 @@ impl Workbench {
         }) else {
             return;
         };
-        let input = cx.new(|cx| TextInput::new(&format!("Tell {who} why"), window, cx));
+        // One that did not reach the daemon is there again.
+        let again = (self.live_mut()).and_then(|l| l.model.take_lost_reason(&request_id));
+        let input = cx.new(|cx| {
+            let mut i = TextInput::new(&format!("Tell {who} why"), window, cx);
+            i.set_text(again.unwrap_or_default());
+            i.caret = ACCENT_TEXT;
+            i
+        });
         let focus = input.read(cx).focus.clone();
         let _sub = cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
             t.submit_perm_reply(e.0.clone(), w, cx);
@@ -915,6 +926,7 @@ impl Workbench {
     ) {
         let input = cx.new(|cx| {
             let mut i = TextInput::new("Tell Claude why", window, cx);
+            i.caret = ACCENT_TEXT;
             i.set_text(text.to_string());
             i
         });

@@ -287,7 +287,13 @@ fn drop_here_goes_when_the_file_leaves_the_app(cx: &mut TestAppContext) {
     cx.simulate_event(gpui::FileDropEvent::Entered { position, paths });
     cx.simulate_event(gpui::FileDropEvent::Pending { position });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("chat-drop-overlay").is_some());
+    let at = cx.debug_bounds("chat-drop-overlay").expect("drop here");
+    // Dashed, as the page draws it (index.html `.cdrop`).
+    let at = cx.update(|w, _| at.origin * w.scale_factor());
+    let place = format!("{} {} ", f32::from(at.x), f32::from(at.y));
+    let lines = cx.scene();
+    let line = lines.iter().find(|l| l.starts_with(&place)).unwrap();
+    assert!(line.contains("Dashed"), "{line}");
     cx.simulate_event(gpui::FileDropEvent::Exited);
     cx.run_until_parked();
     assert!(cx.debug_bounds("chat-drop-overlay").is_none());

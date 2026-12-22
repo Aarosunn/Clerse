@@ -203,7 +203,7 @@ impl ZoomScope {
         px(16. * nested_zoom(scale_of(window) * self.scale))
     }
 
-    fn with_glyphs(&self, window: &mut Window, f: impl FnOnce(&mut Window)) {
+    fn with_glyphs<R>(&self, window: &mut Window, f: impl FnOnce(&mut Window) -> R) -> R {
         let zoom = self.glyphs.unwrap_or_else(|| {
             let (around, outer) = (scale_of(window), window.glyph_zoom());
             if outer == 1. {
@@ -212,7 +212,7 @@ impl ZoomScope {
             // By the whole percents of both sizes, or each step had a size of picture of its own.
             nested_zoom(around * outer * self.scale) / nested_zoom(around * self.scale)
         });
-        window.with_glyph_zoom(zoom, f);
+        window.with_glyph_zoom(zoom, f)
     }
 }
 
@@ -242,7 +242,10 @@ impl gpui::Element for ZoomScope {
     ) -> (LayoutId, AnyElement) {
         let mut child = self.child.take().expect("laid out once");
         let rem = self.rem(window);
-        let id = window.with_rem_size(Some(rem), |w| child.request_layout(w, cx));
+        // What is kept (`gpui::kept`) asks here already whether the zoom moves.
+        let id = self.with_glyphs(window, |w| {
+            w.with_rem_size(Some(rem), |w| child.request_layout(w, cx))
+        });
         (id, child)
     }
     fn prepaint(
@@ -505,41 +508,44 @@ fn paint_stream(window: &mut Window, origin: Point<Pixels>, zoom: f32, lit: &[Li
 
 /// Absolute box at a world rect, in rems (so it zooms).
 fn at(r: Rect) -> gpui::Div {
-    div()
-        .absolute()
-        .left(u(r.x))
-        .top(u(r.y))
-        .w(u(r.w))
-        .h(u(r.h))
+    placed(div(), r)
+}
+
+fn placed<S: Styled>(s: S, r: Rect) -> S {
+    s.absolute().left(u(r.x)).top(u(r.y)).w(u(r.w)).h(u(r.h))
 }
 
 /// A window's view. While nobody notifies it and its size stays, what it painted is only placed
 /// again: at another spot, and faded by whatever is around it (gpui `layer.rs`).
 fn window_view<V: gpui::Render>(e: &Entity<V>) -> AnyElement {
-    AnyView::from(e.clone())
-        .cached(StyleRefinement::default().size_full())
-        .into_any_element()
+    let whole = StyleRefinement::default().size_full();
+    AnyView::from(e.clone()).cached(whole).into_any_element()
 }
 
 /// A window's view at `r` (world px) drawn as `look` has it: faded, and cut off below `look.clip`
 /// (its tab above it and its shadow at the sides still show). A lifted chat scales its outer box
 /// `r` (`Motion::show`) without overriding `rem_size`, so lifting never invalidates `ThreadWindow`
 /// caches or rasterizes intermediate font sizes into GPUI's unbounded glyph caches.
-fn drawn_window(r: Rect, look: crate::canvas::motion::Look, view: AnyElement) -> gpui::Div {
+fn drawn_window<V: gpui::Render>(
+    r: Rect,
+    look: crate::canvas::motion::Look,
+    e: &Entity<V>,
+) -> AnyElement {
+    if look.opacity >= 1. && look.full.is_none() && look.clip.is_none() {
+        // The view is its own box: no other is laid out around it.
+        let there = placed(StyleRefinement::default(), r);
+        return AnyView::from(e.clone()).cached(there).into_any_element();
+    }
+    let view = window_view(e);
     let win = at(r).when(look.opacity < 1., |d| d.opacity(look.opacity));
     if let Some((w, h)) = look.full {
-        return win.overflow_hidden().child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .w(u(w))
-                .h(u(h))
-                .child(view),
-        );
+        let whole = div().absolute().top_0().left_0().w(u(w)).h(u(h));
+        return (win.overflow_hidden())
+            .child(whole.child(view))
+            .into_any_element();
     }
     let Some(bottom) = look.clip else {
-        return win.child(view);
+        return win.child(view).into_any_element();
     };
     // The clip box: 60 px above the window for its tab, 20 px each side for its shadow.
     let (above, side) = (60., 20.);
@@ -552,6 +558,7 @@ fn drawn_window(r: Rect, look: crate::canvas::motion::Look, view: AnyElement) ->
     at(clip)
         .overflow_hidden()
         .child(win.left(u(side)).top(u(above)).child(view))
+        .into_any_element()
 }
 
 /// What the pointer carries, at its pose. It is laid out anew at its scale (gpui draws nothing
@@ -684,6 +691,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                     .opacity(stage)
                     .child(
                         ui::section_frame(title, t.state, (rect.w, rect.h))
+                            .id(("section", s.id as u64))
                             .gutters(gutters)
                             .dim(!accent)
                             .plain(t.alone.is_some())
@@ -724,17 +732,17 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                 };
                 at(r)
                     .opacity(stage)
-                    .child(
-                        ui::section_with_detail(
-                            &s.label,
-                            s.count,
-                            s.detail.as_deref(),
-                            dot_state(s.dot),
-                            s.label_inset,
-                        )
-                        .size_full()
-                        .child(ui::section_fill()),
-                    )
+                    .child(ui::lane(
+                        ("lane", s.id as u64),
+                        ui::Lane {
+                            label: s.label.clone().into(),
+                            count: s.count,
+                            detail: s.detail.clone().map(Into::into),
+                            dot: dot_state(s.dot),
+                            inset: s.label_inset,
+                            size: (r.w, r.h),
+                        },
+                    ))
                     .into_any_element()
             }
         });
@@ -756,7 +764,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .filter_map(|(id, r)| {
             windows.get(id).map(|e| {
                 let look = look.get(id).copied().unwrap_or_default();
-                drawn_window(*r, look, window_view(e))
+                drawn_window(*r, look, e)
             })
         });
 
@@ -1046,7 +1054,7 @@ mod tests {
                 opacity: self.opacity,
                 ..Default::default()
             };
-            drawn_window(rect(0., 0., 10., 10.), look, window_view(&self.inner))
+            drawn_window(rect(0., 0., 10., 10.), look, &self.inner)
         }
     }
 

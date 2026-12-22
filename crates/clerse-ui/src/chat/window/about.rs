@@ -20,6 +20,7 @@ pub fn about_field() -> Field {
         min_h: ui::about_field_min_h(),
         max_h: Some(ui::about_field_max_h()),
         enter: Enter::Save,
+        caret: TEXT,
     }
 }
 
@@ -34,7 +35,10 @@ impl ThreadWindow {
                 ui::about_form(
                     editor.clone().into_any_element(),
                     KEYS,
-                    &format!("Let {} write it", about.agent),
+                    &match about.describes {
+                        true => format!("Let {} write it", about.agent),
+                        false => format!("{} can't write it", about.agent),
+                    },
                     Rc::new(self.emit_ring(WinEvent::AboutHand(id))),
                 )
                 .into_any_element(),

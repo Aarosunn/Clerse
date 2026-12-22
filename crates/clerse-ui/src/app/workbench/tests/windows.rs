@@ -72,6 +72,8 @@ fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
     );
     let rows = wb.read_with(cx, |t, _| crate::app::switcher::rows(&t.scene));
     assert_eq!(rows.len(), 2, "{rows:?}");
+    // `.chsw`: 6 px round the head's 22 and two rows of 34, 1 px between them.
+    assert_eq!(list.size.height, px(12. + 22. + 2. * (1. + 34.)));
     let on = |cx: &mut VisualTestContext| {
         ["switcher-row-0-on", "switcher-row-1-on"].map(|r| cx.debug_bounds(r).is_some())
     };

@@ -226,7 +226,7 @@ fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
                 .child(text(TYPE_LABEL, TEXT_SECONDARY).child("Always allowed"))
                 .child(mono(TYPE_META, TEXT_FAINT).child(sh(&count.to_string())))
                 .child(div().flex_1())
-                .child(text(TYPE_META, TEXT_FAINT).child("until the daemon restarts")),
+                .child(text(TYPE_META, TEXT_FAINT).child("until you remove them")),
         )
         .child(RulesCard {
             rows: p.rules.clone(),
@@ -715,7 +715,10 @@ fn account_fields(f: &AccountForm, tx: &Tx) -> Div {
                         .child(
                             text(TYPE_SETTING_DESC, TEXT_HINT)
                                 .line_height(relative(HUB_LINE_HEIGHT))
-                                .child("Sign in there first:"),
+                                .child(match f.is_new {
+                                    true => "No such folder yet. Sign in there first:",
+                                    false => "Sign in there first:",
+                                }),
                         )
                         .child(
                             mono(TYPE_META, TEXT_SECONDARY)

@@ -9,23 +9,26 @@ pub fn agent_look(driver: Driver) -> AgentLook {
     match driver {
         Driver::Claude => AgentLook::Claude,
         Driver::Codex => AgentLook::Codex,
+        Driver::Antigravity => AgentLook::Antigravity,
         Driver::Unknown => AgentLook::Other,
     }
 }
 
-/// The name the composer shows for a model, as the page spells it ("Sonnet 5.5"), from whatever the
-/// daemon or the settings hold: the id of a model some account lists ("sonnet", its listed name), or
+/// The name the composer shows for a model of a chat on `account`, as the page spells it ("Sonnet
+/// 5.5"), from whatever the daemon or the settings hold: the id of a model that account lists, or else
+/// another one ("sonnet", its listed name: what it means differs between two versions of a CLI), or
 /// a claude id ("claude-sonnet-5-5", "claude-opus-4-1-20250805", "claude-sonnet-4-6[1m]": its family
 /// and its own version). Anything else ("default", a name no account lists) is shown as it is.
-pub fn model_display(accounts: &[Account], raw: &str) -> String {
+pub fn model_display(accounts: &[Account], account: AccountId, raw: &str) -> String {
     let raw = raw.trim();
     let id = raw.split('[').next().unwrap_or(raw);
     let listed = |id: &str| {
-        (accounts.iter().flat_map(|a| &a.models))
+        let own = accounts.iter().filter(|a| a.id == account);
+        (own.chain(accounts).flat_map(Account::every_model))
             .find(|m| m.id.eq_ignore_ascii_case(id))
             .map(|m| m.name.clone())
     };
-    if let Some(name) = listed(id) {
+    if let Some(name) = listed(raw).or_else(|| listed(id)) {
         return name;
     }
     let lower = id.to_ascii_lowercase();
@@ -231,7 +234,7 @@ mod tests {
     #[test]
     fn a_model_shows_the_pages_display_name_not_its_id() {
         let accounts = [crate::fixtures::account(1, "Claude")];
-        let model_display = |raw: &str| super::model_display(&accounts, raw);
+        let model_display = |raw: &str| super::model_display(&accounts, 1, raw);
         assert_eq!(model_display("claude-sonnet-5-5"), "Sonnet 5.5");
         assert_eq!(model_display("claude-opus-5-5"), "Opus 5.5");
         assert_eq!(model_display("claude-fable-5-2"), "Fable 5.2");
@@ -256,7 +259,35 @@ mod tests {
         assert_eq!(model_display("default"), "default", "unknown words stay");
         assert_eq!(model_display("gpt-5.6-sol"), "gpt-5.6-sol");
         // Before the accounts are in, a claude id still reads.
-        assert_eq!(super::model_display(&[], "claude-opus-5-5"), "Opus 5.5");
+        assert_eq!(super::model_display(&[], 1, "claude-opus-5-5"), "Opus 5.5");
+    }
+
+    #[test]
+    fn a_model_has_the_name_its_own_account_gives_it() {
+        let mut accounts = crate::fixtures::accounts();
+        accounts[1].models[1].name = "Opus 5.6".into();
+        accounts[1].older_models = vec![clerse_protocol::Model {
+            id: "claude-opus-4-6".into(),
+            name: "Opus 4.6 (old)".into(),
+            efforts: vec![],
+        }];
+        let name = |account, raw| model_display(&accounts, account, raw);
+        assert_eq!(
+            (name(1, "opus"), name(2, "opus")),
+            ("Opus 5.5".into(), "Opus 5.6".into())
+        );
+        assert_eq!(
+            name(2, "claude-opus-4-6"),
+            "Opus 4.6 (old)",
+            "not offered any more"
+        );
+        assert_eq!(
+            name(4, "opus"),
+            "Opus 5.5",
+            "of an account that does not list it"
+        );
+        // What answered says its version itself.
+        assert_eq!(name(1, "claude-opus-5-6"), "Opus 5.6");
     }
 
     #[test]

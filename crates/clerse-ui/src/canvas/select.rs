@@ -58,6 +58,7 @@ pub fn select_window(scene: &mut Scene, id: WinId, saved: &mut HashMap<WinId, Co
         context_tokens: String::new(),
         agents: 0,
         context_fill: 0.,
+        context_base: None,
         context: Default::default(),
         model: String::new(),
     });

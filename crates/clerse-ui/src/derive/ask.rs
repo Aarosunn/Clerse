@@ -37,7 +37,7 @@ pub(crate) fn ask_details(req: &PermissionRequest) -> Vec<String> {
     let mut lines = match (req.driver, req.kind) {
         (_, ToolKind::Edit) => kept(req).1.to_vec(),
         (Driver::Claude, ToolKind::Command) => beside_command(&req.input),
-        (Driver::Claude, ToolKind::Question) => beside_question(&req.input),
+        (_, ToolKind::Question) => beside_question(&req.input),
         _ => vec![],
     };
     let looks_like = named(req).into_iter().filter_map(|text| {
@@ -123,7 +123,7 @@ fn beside_command(input: &Value) -> Vec<String> {
     lines.iter().map(|line| plain_line(line)).collect()
 }
 
-/// What the `input` of Claude's question says beside the questions and their options.
+/// What the `input` of a question says beside the questions and their options.
 fn beside_question(input: &Value) -> Vec<String> {
     let list = |of: &Value, key: &str| of.get(key).and_then(Value::as_array).cloned();
     let mut lines = vec![];
@@ -377,6 +377,8 @@ fn rest(value: &Value, shown: &[&str], place: &str, lines: &mut Vec<String>) {
         match (key.as_str(), value) {
             _ if known || value.is_null() => {}
             ("replace_all" | "multiSelect", Value::Bool(false)) => {}
+            // The card has an answer for it.
+            ("optional", Value::Bool(true)) => {}
             ("multiSelect", Value::Bool(true)) => {
                 lines.push(format!("{place}takes more than one answer, this card one"));
             }

@@ -309,6 +309,20 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 16:48: main `4a9fd4a3` (+ FIXB2 in the merge check): lost-click fix, P11c, D4b, FIXB1, both real login tests. REV4 (`.runs/tmp/REV2/H.md`): no must-fix; H1 to H9 are being fixed on claude2 (**FIXH**, L5, `v020-REV4`, prompt `V-FIXH`; decided there: `ANTHROPIC_CUSTOM_HEADERS` is scrubbed, a side question follows the newest message's account). RESUME gets two last conditions; its real probe is ok (no hooks, no cost). Owner said yes at 16:41: `agy` in the CLAUDE.md hard rules (done, 25780aca), this run's copies in `~/.debug` deleted (`perf --buildid-dir .runs/tmp/perf-ids` from now on). S2b: canvas step and tab on main by about 19:30, else the canvas step alone.
 
+- 17:10: D5 (move a chat), RESUME and DOCS are on main (`d05d31ee`). The click-through's folder part failed there about one
+  run in six: the script clicked Yes inside the 0.6 s in which a card takes no click; it waits now, 12 of 12 (`67a1f7ce`).
+  In the merge check after the behaviour pass: FIXH (H1-H9), that wait, S2b's canvas step, D5b (Bypass stays with its CLI).
+  Last strict review (REV2/I.md): **I1 must-fix**, a link through `/proc/self/cwd` gets hooks past the folder question ->
+  `v020-FIXI`, with I2 (values of variables on the card) and I3; I4 (an edit could be asked twice) -> `v020-I4`; I5 (a
+  branch's plan after `/clear`) -> `v020-I5`. BN: tonight's clients keep up with the new daemon. Open with the owner: the
+  `large-ask` lines limit 348 -> 356. claude2: no job, 5-hour window at 86 % until 21:10.
+
+- 17:30: on main `f5e9441e`: V6, I4, I5 (behaviour pass 164 of 164 on `d05d31ee`). In the merge check: D3b (Antigravity) + MODELS, then
+  S2b's tab. **The owner said yes to `large-ask` shapes 348 -> 356** (17:29). FIXI: I1 and I3 green at `e27d3d9b`, merges main
+  after D3b. Real agy: one whole turn right, then the weekly quota was gone; it says so as an ordinary answer -> D3b's
+  follow-up `v020-D3c`. Running: V7 (text fades in by words), H3 (cases never run in the app), S2b (scroll pill, zoom step).
+  Everything for tonight's build is to be green by 20:15.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
@@ -344,4 +358,4 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
   chat of the process). Make `codex` private in `lib.rs`. Add the folder, bin and fixtures to CLAUDE.md's layout.
 
 ## Real spend
-See `docs/status/cost-ledger.csv`. Codex: 14 short turns (CAP). Antigravity prompts: 0 of 3.
+See `docs/status/cost-ledger.csv`. Codex: 14 short turns (CAP). Antigravity prompts: 3 of 3 (17:28: one whole turn right; two met the used-up weekly quota).

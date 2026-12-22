@@ -18,9 +18,10 @@ use clerse_protocol::{
 };
 use serde_json::{Map, Value};
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::chat::queue::Message;
+use crate::derive::{Lack, lacks};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Placements, Surface, Token, Undo};
 
@@ -164,7 +165,11 @@ pub struct Question {
     pub header: String,
     /// `(label, description)`
     pub options: Vec<(String, String)>,
+    /// It needs no answer: the last of `options` is [`LEAVE_EMPTY`], which gives none.
+    pub optional: bool,
 }
+
+const LEAVE_EMPTY: &str = "leave it empty";
 
 pub fn questions(req: &PermissionRequest) -> Vec<Question> {
     questions_in(&req.input)
@@ -177,18 +182,19 @@ fn questions_in(input: &Value) -> Vec<Question> {
     };
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     list.iter()
-        .map(|q| Question {
-            question: text(q, "question"),
-            header: text(q, "header"),
-            options: q
-                .get("options")
-                .and_then(Value::as_array)
-                .map(|opts| {
-                    opts.iter()
-                        .map(|o| (text(o, "label"), text(o, "description")))
-                        .collect()
-                })
-                .unwrap_or_default(),
+        .map(|q| {
+            let options = q.get("options").and_then(Value::as_array);
+            let mut options: Vec<_> = (options.into_iter().flatten())
+                .map(|o| (text(o, "label"), text(o, "description")))
+                .collect();
+            let optional = q.get("optional").and_then(Value::as_bool) == Some(true);
+            options.extend(optional.then(|| (LEAVE_EMPTY.into(), String::new())));
+            Question {
+                question: text(q, "question"),
+                header: text(q, "header"),
+                options,
+                optional,
+            }
         })
         .collect()
 }
@@ -398,8 +404,10 @@ pub struct Model {
     pub local_steps: Vec<crate::undo::Local>,
     /// The next Enter asks a side question (`b`, or the attach menu) instead of sending a turn.
     pub btw_armed: bool,
-    /// A refused or unsent `aside.ask` (node, question), until the UI puts it back.
-    pub refused_ask: Option<(NodeId, String)>,
+    /// Refused or unsent `aside.ask`s (node, question), until the UI puts them back.
+    pub refused_asks: Vec<(NodeId, String)>,
+    /// Why a request was denied, by its id, where the denial did not arrive: for its card's box.
+    lost_reasons: HashMap<String, String>,
     /// The daemon refused a `chat.clear` because a turn is running, until the UI says so.
     pub clear_busy: bool,
     /// Windows just cleared, by their heads, until the workbench closed what hung from them.
@@ -438,8 +446,10 @@ pub struct Model {
     /// Each `turn.send` / `turn.resend` written to the daemon and not answered yet: the turn has no
     /// node of its own to see until the answer comes.
     turns_out: Vec<TurnOut>,
-    /// `turn.send`s whose answer died with the connection: the next `node.list` tells whether the
-    /// daemon has the message.
+    /// Each `aside.ask` on its way in the same sense. Its aside's first event can come before the answer.
+    asks_out: Vec<TurnOut>,
+    /// Turns and side questions whose answer died with the connection: the next `node.list` or
+    /// `aside.list` tells whether the daemon has them.
     lost_sends: Vec<(TurnOut, Call)>,
     cwd: String,
     /// For expanding `~` in the add-project path.
@@ -510,11 +520,11 @@ pub struct Model {
     /// The always-allowed tools (`allow_rule.list` when the Hub opens, then
     /// `allow_rules_updated`), newest first. Empty until the Hub first shows.
     pub allow_rules: Vec<AllowRule>,
-    /// Whether Claude uses each folder's own settings, by workspace: `folder.list` when the Hub
+    /// The answers about what each folder brings along for a CLI, by workspace: `folder.list` when the Hub
     /// opens, then `folder_answered`.
     pub folders: Vec<FolderAnswered>,
-    /// The folders whose question waits for the user, with the sends it holds back.
-    folder_asks: HashMap<ProjectId, folder::FolderAsk>,
+    /// The folders, each with the CLI, whose question waits for the user, with the sends it holds back.
+    folder_asks: HashMap<(ProjectId, Driver), folder::FolderAsk>,
     /// Messages that were not sent, each for the text box of the line its node is on, whichever chat
     /// is selected by now: the workbench takes them.
     pub returned: Vec<(NodeId, Message)>,
@@ -595,7 +605,8 @@ impl Model {
             undo: Undo::default(),
             local_steps: Vec::new(),
             btw_armed: false,
-            refused_ask: None,
+            refused_asks: vec![],
+            lost_reasons: HashMap::new(),
             clear_busy: false,
             cleared: vec![],
             files_answer: None,
@@ -624,6 +635,7 @@ impl Model {
             status_node: None,
             in_place: HashMap::new(),
             turns_out: Vec::new(),
+            asks_out: Vec::new(),
             lost_sends: Vec::new(),
             menu: MenuState::default(),
             prefs: None,
@@ -833,6 +845,32 @@ impl Model {
         self.accounts.iter().find(|a| a.id == id)
     }
 
+    /// Why the chat of `node` has no `what`; `None`: it has.
+    pub fn lacks(&self, node: NodeId, what: Lack) -> Option<String> {
+        lacks(&self.accounts, self.account_of(node)?.id, what)
+    }
+
+    /// The CLI of `node`'s chat starts agents. True until the accounts are known.
+    pub fn has_agents(&self, node: NodeId) -> bool {
+        self.account_of(node).is_none_or(|a| a.capabilities.agents)
+    }
+
+    /// The model picker opened: the accounts whose CLI says its models only when asked. Antigravity's
+    /// once; Claude's change with its version, and the daemon knows whether it has to ask.
+    /// `accounts_updated` brings them.
+    pub fn ask_models(&self) -> Vec<Call> {
+        let asked = |a: &&Account| match a.driver {
+            Driver::Antigravity => a.models.is_empty(),
+            Driver::Claude => true,
+            Driver::Codex | Driver::Unknown => false,
+        };
+        let ask = |a: &Account| Call::AccountModels { account_id: a.id };
+        match self.connected {
+            true => self.accounts.iter().filter(asked).map(ask).collect(),
+            false => vec![],
+        }
+    }
+
     /// Revision of `commands`: unchanged while no chat's command list changed.
     pub fn commands_rev(&self) -> u64 {
         self.commands_rev
@@ -902,15 +940,36 @@ impl Model {
     }
 }
 
-/// A turn call on its way ([`Model::batch_tokens`]).
+/// A turn call on its way ([`Model::batch_tokens`]), or an `aside.ask`.
 #[derive(Debug, Clone, Copy)]
 struct TurnOut {
     /// The node it goes from (its `node_id`).
     from: NodeId,
     /// A `turn.resend`: the attempt that stood in the message's place when it was written.
     stood: Option<NodeId>,
-    /// The newest node there was then: a later one can be the message it made.
+    /// The newest node (or aside) there was then: a later one can be the message it made.
     newest: NodeId,
+}
+
+impl TurnOut {
+    /// Whether `n` is the message that `call`, which went from node `from`, made.
+    fn made(&self, from: &Node, call: &Call, n: &Node) -> bool {
+        let says = |prompt: &str| n.content.text.trim() == prompt.trim();
+        let new = n.id > self.newest;
+        n.role == Role::User
+            && n.status != NodeStatus::Draft
+            && match call {
+                // A node of its own, or the draft it was typed in.
+                Call::TurnSend { prompt, .. } => {
+                    (new && n.parent_id == Some(from.id) || n.id == from.id) && says(prompt)
+                }
+                Call::TurnResend { prompt, .. } => {
+                    new && n.content.resend_of == Some(from.content.resend_of.unwrap_or(from.id))
+                        && prompt.as_deref().is_none_or(says)
+                }
+                _ => false,
+            }
+    }
 }
 
 pub use answer::{Left, leaves_question};

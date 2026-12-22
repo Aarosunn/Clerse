@@ -212,7 +212,19 @@ pub const KEYCAP_BORDER: u32 = 0x3B3634;
 pub const SEGMENT_TRACK: u32 = 0x24201F;
 /// Segmented toggle selected segment, send button. Sampled from the canvas-1-workbench mockup at (1020,1725); not in the handoff table.
 pub const SEGMENT_SELECTED: u32 = 0x393532;
-/// Mode tag "normal" and context meter empty bars. Sampled from the canvas-1-workbench mockup at (826,1700); not in the handoff table.
+/// The launch screen (`.wsplash`).
+pub const SPLASH_BG: u32 = 0x141313;
+/// The context meter (`.play .crow .cctx .cmeter`): its width, height, a bar and the step from one
+/// to the next, what is always lit of what is known, the bars' colour, and the grey of what a
+/// branch began with (at least so wide).
+pub const METER_W: f32 = 46.;
+pub const METER_H: f32 = 11.;
+pub const METER_BAR: f32 = 3.;
+pub const METER_STEP: f32 = 5.2;
+pub const METER_TRACK: u32 = 0x45403D;
+pub const METER_BASE: u32 = 0x8D8A85;
+pub const METER_BASE_MIN: f32 = 2.;
+/// Mode tag "normal". Sampled from the canvas-1-workbench mockup at (826,1700); not in the handoff table.
 pub const TAG_FILL: u32 = 0x3B3634;
 /// Mode tag "I" letter on ACCENT (owner's preview `.cmode[data-mode="insert"]`).
 pub const MODE_INSERT_TEXT: u32 = 0xF7EEEA;
@@ -606,6 +618,8 @@ pub const CRUMB_TITLE_HOVER: u32 = 0xFFFFFF;
 /// The crumb's chat switcher (`.chsw`): narrowest it goes, a row's dot, the room its state word
 /// keeps at the right, its resting and cursor-row ink and fill, and the shadow under it.
 pub const SWITCHER_MIN_W: f32 = 300.;
+/// A row's line (`font: 14px` with the face's own line height).
+pub const SWITCHER_LINE: f32 = 18.;
 pub const SWITCHER_DOT: f32 = 8.;
 pub const SWITCHER_STATUS_W: f32 = 74.;
 pub const SWITCHER_INK: u32 = 0xBBB4AD;

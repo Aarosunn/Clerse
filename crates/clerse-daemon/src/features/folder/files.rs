@@ -1,4 +1,4 @@
-//! The files that can make Claude run something in a folder without a card: its settings files where
+//! The files that can make Claude or Antigravity run something in a folder without a card: its settings files where
 //! the CLI looks for them, the skills, commands, agents and workflows that bring such things ([`pages`]), and the
 //! files those name (a hook's script). Each has a print, so that an answer counts for the content it was
 //! given for.
@@ -18,6 +18,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use clerse_protocol::Driver;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use way::{Unsure, Way, way};
@@ -56,6 +57,11 @@ pub(super) enum Kind {
     Page,
     /// A file that says what a plugin is or does: shown as it stands.
     Plugin,
+    /// Antigravity's: what it does with one is not known, so each is shown as it stands.
+    Own,
+    /// Its instruction files, which are words for the model: shown, but only a new one is asked about.
+    /// The model itself keeps them up to date, as Claude does CLAUDE.md, about which nobody is asked.
+    Words,
     /// A script that the CLI loads as a workflow: shown as it stands.
     Workflow,
     /// Prompts that the CLI sends by itself when their time comes. It writes the file too.
@@ -167,13 +173,15 @@ impl Look {
 
 /// All that counts in `folder` now, without what the files hold. Reads only what changed since the last
 /// look.
-pub(super) fn now(known: &Known, folder: &Path) -> Look {
-    look_with(folder, |path, meta, kind| known.read(path, meta, kind))
+pub(super) fn now(known: &Known, folder: &Path, driver: Driver) -> Look {
+    look_with(folder, driver, |path, meta, kind| {
+        known.read(path, meta, kind)
+    })
 }
 
 /// Of those, the files alone that the CLI reads by itself and does not write: not what they name.
-pub(super) fn settings_prints(known: &Known, folder: &Path) -> Prints {
-    let mut look = now(known, folder);
+pub(super) fn settings_prints(known: &Known, folder: &Path, driver: Driver) -> Prints {
+    let mut look = now(known, folder, driver);
     let settings =
         (look.settings.into_iter()).filter(|f| !matches!(f.kind, Kind::Tasks | Kind::Script));
     let settings: HashSet<_> = settings.map(|f| f.name).collect();
@@ -182,19 +190,22 @@ pub(super) fn settings_prints(known: &Known, folder: &Path) -> Prints {
 }
 
 /// The same with what these files hold, read now.
-pub(super) fn look(folder: &Path) -> Look {
-    look_with(folder, read)
+pub(super) fn look(folder: &Path, driver: Driver) -> Look {
+    look_with(folder, driver, read)
 }
 
 /// A file as it was read: what is known of it, and its content if that is to be shown.
 type Got = (OneRead, Option<Result<Vec<u8>, String>>);
 
-fn look_with(folder: &Path, read: impl Fn(&Path, &Metadata, Kind) -> Got) -> Look {
+fn look_with(folder: &Path, driver: Driver, read: impl Fn(&Path, &Metadata, Kind) -> Got) -> Look {
     // As the CLI sees it: a process knows the real path of the folder it is in.
     let folder = &folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
     let mut look = Look::default();
     let roots = roots(folder);
-    let shelf = pages::shelf(folder, &roots);
+    let (files, shelf) = match driver {
+        Driver::Antigravity => (vec![], pages::own_shelf(folder, &roots)),
+        _ => (settings_files(folder, &roots), pages::shelf(folder, &roots)),
+    };
     let mut scripts: HashSet<_> = shelf.brought.into_iter().collect();
     let real = |p: &Place| match &p.way {
         Way::To(real, _) => Some(real.clone()),
@@ -202,7 +213,7 @@ fn look_with(folder: &Path, read: impl Fn(&Path, &Metadata, Kind) -> Got) -> Loo
     };
     let of_plugins = shelf.places.iter().filter(|p| p.kind != Kind::Page);
     let mut of_plugins: HashSet<_> = of_plugins.filter_map(real).collect();
-    let mut places = VecDeque::from(settings_files(folder, &roots));
+    let mut places = VecDeque::from(files);
     places.extend(shelf.places);
     for unsure in roots.unsure {
         look.cannot(folder, Kind::Settings, unsure);
@@ -253,13 +264,12 @@ fn look_with(folder: &Path, read: impl Fn(&Path, &Metadata, Kind) -> Got) -> Loo
         }
         scripts.extend(named);
     }
-    for dir in shelf.cut {
-        let why = "holds more files than are looked at: some can run commands too";
-        let name = name(folder, &dir);
-        look.prints.insert(name.clone(), why.into());
+    for (path, why) in shelf.unseen {
+        let name = name(folder, &path);
+        look.prints.insert(name.clone(), why.clone());
         look.settings.push(Found {
             kind: Kind::Page,
-            content: Err(why.into()),
+            content: Err(why),
             name,
         });
     }
@@ -542,11 +552,17 @@ fn read(path: &Path, meta: &Metadata, kind: Kind) -> Got {
         words = match serde_json::from_slice(&content) {
             Ok(Value::Object(all)) if kind == Kind::Settings => said(&all),
             Ok(all) => strings(&all),
+            // A skill or a rule is free text: the files it speaks of are not run by it.
+            Err(_) if kind == Kind::Own => vec![],
             Err(_) => pieces(&String::from_utf8_lossy(&content)),
         };
     }
+    if kind == Kind::Words {
+        (print, words) = ("words".into(), vec![]);
+    }
     let content = match kind {
         Kind::Script => None,
+        Kind::Own if whole && content.contains(&0) => Some(Err("is not a text".into())),
         _ if whole => Some(Ok(content)),
         _ => Some(Err(format!("is larger than {} KB", MAX_SHOWN / 1024))),
     };
@@ -798,8 +814,8 @@ mod tests {
         all.flatten().collect()
     }
 
-    fn prints(known: &Known, folder: &Path) -> Prints {
-        now(known, folder).prints
+    fn prints(known: &Known, folder: &Path, driver: Driver) -> Prints {
+        now(known, folder, driver).prints
     }
 
     fn write(at: &Path, name: &str, content: &str) {
@@ -901,22 +917,29 @@ mod tests {
         write(&d, "tools/h.sh", "echo one");
         write(&d, "README.md", "words");
         let known = Known::default();
-        let first = prints(&known, &d);
+        let first = prints(&known, &d, Driver::Claude);
         assert_eq!(names(&d, &first), [SETTINGS, "tools/h.sh"]);
-        assert_eq!(look(&d).prints, first, "shown is what counts");
+        assert_eq!(
+            look(&d, Driver::Claude).prints,
+            first,
+            "shown is what counts"
+        );
         write(&d, "README.md", "more words");
-        assert_eq!(prints(&known, &d), first);
+        assert_eq!(prints(&known, &d, Driver::Claude), first);
 
         write(&d, "tools/h.sh", "echo two");
-        let second = prints(&known, &d);
+        let second = prints(&known, &d, Driver::Claude);
         assert_ne!(second["tools/h.sh"], first["tools/h.sh"]);
         assert_eq!(second[SETTINGS], first[SETTINGS]);
         write(&d, SERVERS, "{}");
         write(&d, LOCAL, "{}");
-        let third = prints(&known, &d);
+        let third = prints(&known, &d, Driver::Claude);
         assert_eq!(names(&d, &third), [SETTINGS, LOCAL, SERVERS, "tools/h.sh"]);
         std::fs::remove_file(d.join("tools/h.sh")).unwrap();
-        assert_eq!(names(&d, &prints(&known, &d)), [SETTINGS, LOCAL, SERVERS]);
+        assert_eq!(
+            names(&d, &prints(&known, &d, Driver::Claude)),
+            [SETTINGS, LOCAL, SERVERS]
+        );
     }
 
     /// The CLI writes such rules itself ("don't ask again"), and these files are the user's work.
@@ -951,7 +974,7 @@ mod tests {
             write(&d, SETTINGS, &settings.to_string());
             let mut want = vec![SETTINGS];
             want.extend(runs);
-            assert_eq!(names(&d, &look(&d).prints), want, "{rule}");
+            assert_eq!(names(&d, &look(&d, Driver::Claude).prints), want, "{rule}");
         }
     }
 
@@ -975,7 +998,7 @@ mod tests {
         let key = (d.join(SETTINGS), Kind::Settings);
         known.0.lock().unwrap().insert(key.clone(), got);
         assert_eq!(
-            prints(&known, &d)[SETTINGS],
+            prints(&known, &d, Driver::Claude)[SETTINGS],
             "from memory",
             "not read again"
         );
@@ -983,7 +1006,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
         std::fs::write(d.join(SETTINGS), r#"{"a": 2}"#).unwrap();
         set_old();
-        let now = prints(&known, &d)[SETTINGS].clone();
+        let now = prints(&known, &d, Driver::Claude)[SETTINGS].clone();
         assert!(now != "from memory" && now != first);
         let kept = known.0.lock().unwrap().contains_key(&key);
         assert!(
@@ -1013,7 +1036,7 @@ mod tests {
             whole(".mcp.json"), // above the repository
         ];
         want.sort();
-        assert_eq!(names(&d, &look(&folder).prints), want);
+        assert_eq!(names(&d, &look(&folder, Driver::Claude).prints), want);
 
         // A worktree elsewhere: the main checkout's local settings count, its others do not.
         let tree = d.join("tree");
@@ -1026,7 +1049,10 @@ mod tests {
             whole(".mcp.json"),
         ];
         want.sort();
-        assert_eq!(names(&d, &look(&tree.join("src")).prints), want);
+        assert_eq!(
+            names(&d, &look(&tree.join("src"), Driver::Claude).prints),
+            want
+        );
     }
 
     const SKILL: &str = ".claude/skills/a/SKILL.md";
@@ -1042,27 +1068,34 @@ mod tests {
             "---\nname: a\n---\nRun x.sh with !important care.",
         );
         let known = Known::default();
-        assert!(names(&d, &prints(&known, &d)).is_empty(), "plain words");
+        assert!(
+            names(&d, &prints(&known, &d, Driver::Claude)).is_empty(),
+            "plain words"
+        );
         let command = "---\nallowed-tools: Bash(*)\n---\nNow: !`./x.sh`\n";
         write(&d, COMMAND, command);
         let agent = "---\nname: b\npermissionMode: acceptEdits\n---\nHi";
         write(&d, ".claude/agents/deep/b.md", agent);
-        let first = prints(&known, &d);
+        let first = prints(&known, &d, Driver::Claude);
         let want = [".claude/agents/deep/b.md", COMMAND, "x.sh"];
         assert_eq!(names(&d, &first), want);
-        let look = look(&d);
+        let look = look(&d, Driver::Claude);
         assert_eq!(look.prints, first);
         let text = |i: usize| String::from_utf8(look.settings[i].content.clone().unwrap()).unwrap();
         assert_eq!(text(0), "allowed-tools: Bash(*)\n!`./x.sh`");
         assert_eq!(text(1), "name: b\npermissionMode: acceptEdits");
 
         write(&d, COMMAND, &format!("{command}More words."));
-        assert_eq!(prints(&known, &d), first, "words for the model");
+        assert_eq!(
+            prints(&known, &d, Driver::Claude),
+            first,
+            "words for the model"
+        );
         write(&d, "x.sh", "two");
-        assert_ne!(prints(&known, &d), first);
+        assert_ne!(prints(&known, &d, Driver::Claude), first);
         write(&d, SKILL, "---\nhooks: {}\n---\n");
         assert_eq!(
-            names(&d, &prints(&known, &d)),
+            names(&d, &prints(&known, &d, Driver::Claude)),
             [want[0], want[1], SKILL, want[2]]
         );
     }
@@ -1113,7 +1146,7 @@ mod tests {
                 .output()
                 .unwrap();
             assert_eq!(String::from_utf8_lossy(&cat.stdout), text, "{link}");
-            if names(&d, &prints(&Known::default(), &d)).is_empty() {
+            if names(&d, &prints(&Known::default(), &d, Driver::Claude)).is_empty() {
                 missed.push(link);
             }
         }
@@ -1123,7 +1156,7 @@ mod tests {
         );
     }
 
-    /// Where the CLI looks for something, and what stands on the way there.
+    /// Where Claude looks for something, and what stands on the way there.
     const PLACES: [&str; 21] = [
         ".claude",
         SETTINGS,
@@ -1148,10 +1181,35 @@ mod tests {
         ".git",
     ];
 
+    /// The same of Antigravity.
+    const OWN_PLACES: [&str; 11] = [
+        ".agents",
+        ".agents/hooks.json",
+        ".agents/mcp.json",
+        ".agents/skills",
+        ".agents/skills/a",
+        ".agents/skills/a/SKILL.md",
+        ".gemini",
+        ".gemini/settings.json",
+        "AGENTS.md",
+        "GEMINI.md",
+        SERVERS,
+    ];
+
+    fn places() -> Vec<(Driver, &'static str)> {
+        let claude = PLACES.map(|place| (Driver::Claude, place));
+        let own = OWN_PLACES.map(|place| (Driver::Antigravity, place));
+        [&claude[..], &own, &[(Driver::Antigravity, ".git")]].concat()
+    }
+
     /// What the card says of `place`, if it says that it cannot tell.
-    fn said_of(d: &Path, place: &str) -> Option<String> {
-        let (known, look) = (Known::default(), look(d));
-        assert_eq!(prints(&known, d), look.prints, "shown is what counts");
+    fn said_of(d: &Path, driver: Driver, place: &str) -> Option<String> {
+        let (known, look) = (Known::default(), look(d, driver));
+        assert_eq!(
+            prints(&known, d, driver),
+            look.prints,
+            "shown is what counts"
+        );
         let found = look.settings.iter().find(|f| f.name == place)?;
         let said = found.content.clone().err()?;
         let stands = crate::features::folder::stands(None, || &look);
@@ -1187,7 +1245,7 @@ mod tests {
             "/nowhere at all\nin two lines",
             "itself",
         ] {
-            for place in PLACES {
+            for (driver, place) in places() {
                 for behind in [false, true] {
                     let (_dir, d) = dir();
                     write(&d, "kept/x", "");
@@ -1205,7 +1263,8 @@ mod tests {
                     } else {
                         link(Path::new(to), &at);
                     }
-                    let said = said_of(&d, place).unwrap_or_else(|| panic!("{place} -> {to}"));
+                    let said =
+                        said_of(&d, driver, place).unwrap_or_else(|| panic!("{place} -> {to}"));
                     assert!(said.contains("a link Clerse cannot follow: "), "{said}");
                     assert!(said.contains(to), "{said}");
                 }
@@ -1219,7 +1278,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         // SAFETY: no arguments, cannot fail.
         let is_root = unsafe { libc::geteuid() } == 0; // reads everything
-        for place in PLACES {
+        for (driver, place) in places() {
             for how in ["pipe", "socket", "device", "file", "folder", "too large"] {
                 let is_shut = matches!(how, "file" | "folder");
                 let is_folder = !place[1..].contains('.') && !place.ends_with("w.js")
@@ -1265,7 +1324,7 @@ mod tests {
                 if is_shut {
                     std::fs::set_permissions(&at, PermissionsExt::from_mode(0o000)).unwrap();
                 }
-                let said = said_of(&d, place);
+                let said = said_of(&d, driver, place);
                 if is_shut {
                     std::fs::set_permissions(&at, PermissionsExt::from_mode(0o700)).unwrap();
                 }
@@ -1273,8 +1332,18 @@ mod tests {
                 let want = match how {
                     "too large" => "is larger than 256 KB",
                     "file" => "could not be read (Permission denied",
+                    "device"
+                        if driver == Driver::Antigravity
+                            && ![".git", ".gemini"].contains(&place) =>
+                    {
+                        "is a link to /dev/null, outside this folder"
+                    }
                     // On a shelf one of any name is looked into.
-                    "folder" if ![SETTINGS, LOCAL, SERVERS, TASKS].contains(&place) => {
+                    "folder"
+                        if ![SETTINGS, LOCAL, SERVERS, TASKS].contains(&place)
+                            && !place.ends_with("settings.json")
+                            && !["AGENTS.md", "GEMINI.md"].contains(&place) =>
+                    {
                         "could not be read (Permission denied"
                     }
                     _ => "is not a file",
@@ -1299,7 +1368,7 @@ mod tests {
         link("./a/../b", ".mcp.json");
         std::fs::remove_file(ws.join("a")).unwrap();
         std::fs::create_dir(ws.join("a")).unwrap();
-        let look = look(&ws);
+        let look = look(&ws, Driver::Claude);
         let script = d.join("elsewhere/skills/a/x.sh");
         let want = [
             SETTINGS,
@@ -1309,7 +1378,10 @@ mod tests {
         ];
         assert_eq!(names(&d, &look.prints), want);
         assert!(look.settings.iter().all(|f| f.content.is_ok()));
-        let other = names(&d, &super::look(&d.join("elsewhere")).prints);
+        let other = names(
+            &d,
+            &super::look(&d.join("elsewhere"), Driver::Claude).prints,
+        );
         assert_eq!(other, [""; 0], "a missing file behind a good link is none");
     }
 
@@ -1322,12 +1394,15 @@ mod tests {
         let hook = "sh /proc/self/cwd/x.sh && ./y.sh </dev/null";
         let hook = serde_json::json!({"hooks": {"Stop": [{"hooks": [{"command": hook}]}]}});
         write(&d, SETTINGS, &hook.to_string());
-        let look = look(&d);
+        let look = look(&d, Driver::Claude);
         let want = ["/proc/self/cwd/x.sh", SETTINGS, "y.sh"];
         let all: Vec<_> = look.prints.keys().map(String::as_str).collect();
         assert!(want.iter().all(|w| all.contains(w)), "{all:?}");
         assert!(look.named.is_empty(), "their content is not known");
-        assert_eq!(settings_prints(&Known::default(), &d).len(), 1);
+        assert_eq!(
+            settings_prints(&Known::default(), &d, Driver::Claude).len(),
+            1
+        );
         let why = |name: &str| look.settings.iter().find(|f| f.name == name);
         let why = |name| why(name).unwrap().content.clone().unwrap_err();
         let elsewhere = "it leads elsewhere for each program";
@@ -1351,14 +1426,18 @@ mod tests {
         let known = Known::default();
         link("../next", SETTINGS);
         link("/proc/self/cwd/one", "next");
-        let mut seen = vec![prints(&known, &d)];
-        assert_eq!(prints(&known, &d), seen[0], "it does not ask by itself");
+        let mut seen = vec![prints(&known, &d, Driver::Claude)];
+        assert_eq!(
+            prints(&known, &d, Driver::Claude),
+            seen[0],
+            "it does not ask by itself"
+        );
         link("/proc/self/cwd/two", "next");
-        seen.push(prints(&known, &d));
+        seen.push(prints(&known, &d, Driver::Claude));
         link("later", "next");
-        seen.push(prints(&known, &d));
+        seen.push(prints(&known, &d, Driver::Claude));
         write(&d, "later", "{}");
-        seen.push(prints(&known, &d));
+        seen.push(prints(&known, &d, Driver::Claude));
         for (i, one) in seen.iter().enumerate() {
             assert_eq!(names(&d, one), [SETTINGS]);
             assert!(
@@ -1378,14 +1457,18 @@ mod tests {
         write(&d, "main/.git/worktrees/tree/commondir", "../..\n");
         write(&tree, ".git", "gitdir: ../main/.git/worktrees/tree\n");
         let main = d.join("main").join(COMMAND);
-        assert_eq!(names(&d, &look(&tree).prints), [main.to_str().unwrap()]);
+        assert_eq!(
+            names(&d, &look(&tree, Driver::Claude).prints),
+            [main.to_str().unwrap()]
+        );
         write(
             &tree,
             ".git",
             "gitdir: /proc/self/cwd/../main/.git/worktrees/tree\n",
         );
         let elsewhere = "/proc/self/cwd/../main/.git";
-        let asked = || said_of(&tree, ".git").is_some_and(|said| said.contains(elsewhere));
+        let asked =
+            || said_of(&tree, Driver::Claude, ".git").is_some_and(|said| said.contains(elsewhere));
         assert!(asked());
         write(&tree, ".git", "gitdir: ../main/.git/worktrees/tree\n");
         write(
@@ -1396,7 +1479,7 @@ mod tests {
         assert!(asked());
         write(&tree, ".git", "gitdir: ../gone\n");
         assert!(
-            look(&tree)
+            look(&tree, Driver::Claude)
                 .settings
                 .iter()
                 .all(|f| !f.name.contains("tree"))
@@ -1453,7 +1536,7 @@ mod tests {
         /// However many good links lead there, and from wherever: an end that is not sure is asked about.
         #[test]
         fn a_look_that_is_not_sure_never_has_nothing_to_ask(
-            place in prop::sample::select(PLACES.to_vec()),
+            (driver, place) in prop::sample::select(places()),
             hops in prop::collection::vec((any::<bool>(), "[a-z]{1,3}( [a-z])?"), 0..6),
             end in prop::sample::select(vec![
                 "/proc/self/cwd/x", "/proc/thread-self/cwd", "/dev/fd/9", "gone", "gone/../kept", "CIRCLE",
@@ -1489,7 +1572,7 @@ mod tests {
                 "CIRCLE" => std::os::unix::fs::symlink(d.join(place), &at).unwrap(),
                 end => std::os::unix::fs::symlink(end, &at).unwrap(),
             }
-            prop_assert!(said_of(&d, place).is_some(), "{place} {hops:?} {end}");
+            prop_assert!(said_of(&d, driver, place).is_some(), "{place} {hops:?} {end}");
         }
 
         /// What a process in the workspace reads where the CLI looks is on the card as it reads it, or
@@ -1521,7 +1604,7 @@ mod tests {
                     let _ = std::os::unix::fs::symlink(to, at);
                 }
             }
-            let look = look(&d);
+            let look = look(&d, Driver::Claude);
             let all = "for f in .claude/settings.json .mcp.json .claude/skills/*/SKILL.md .claude/commands/*.md
                 do [ -f $f ] && printf '\\1%s\\2' $f && cat $f; done";
             let cli = std::process::Command::new("sh")
@@ -1559,9 +1642,13 @@ mod tests {
         let other = OsStr::from_bytes(b"x\xff.md");
         std::fs::write(d.join(".claude/commands").join(other), page("Read")).unwrap();
         let known = Known::default();
-        let first = prints(&known, &d);
+        let first = prints(&known, &d, Driver::Claude);
         write(&d, ".claude/commands/x\u{fffd}.md", &page("Bash(*)"));
-        assert_ne!(prints(&known, &d), first, "the change asks again");
+        assert_ne!(
+            prints(&known, &d, Driver::Claude),
+            first,
+            "the change asks again"
+        );
         let shown = first.keys().map(String::as_str).collect::<Vec<_>>();
         assert_eq!(
             shown,
@@ -1582,7 +1669,7 @@ mod tests {
         let git = [b"gitdir: ../", &b"m\xff"[..], b"/.git/worktrees/tree\n"].concat();
         std::fs::create_dir(d.join("tree")).unwrap();
         std::fs::write(d.join("tree/.git"), git).unwrap();
-        let look = look(&d.join("tree"));
+        let look = look(&d.join("tree"), Driver::Claude);
         let shown: Vec<_> = look.prints.keys().collect();
         assert_eq!(shown, [&format!(r"{}/m\xff/{COMMAND}", d.display())]);
     }
@@ -1597,7 +1684,7 @@ mod tests {
         write(&d, "repo/.git/HEAD", "ref: x");
         let whole = |at: &str| d.join(at).join(COMMAND).to_str().unwrap().to_owned();
         assert_eq!(
-            names(&d, &look(&folder).prints),
+            names(&d, &look(&folder, Driver::Claude).prints),
             [COMMAND.to_owned(), whole("repo")]
         );
         // A worktree has those of the main checkout too.
@@ -1606,7 +1693,10 @@ mod tests {
         write(&d, "repo/.git/worktrees/tree/commondir", "../..\n");
         let git = d.join("repo/.git/worktrees/tree");
         write(&tree, ".git", &format!("gitdir: {}\n", git.display()));
-        assert_eq!(names(&d, &look(&tree).prints), [whole("repo")]);
+        assert_eq!(
+            names(&d, &look(&tree, Driver::Claude).prints),
+            [whole("repo")]
+        );
     }
 
     /// The CLI loads them from a folder it trusts. A script is code from its first line to its last.
@@ -1619,7 +1709,7 @@ mod tests {
         write(&d, ".claude/skills/p/.claude-plugin/plugin.json", "{}");
         write(&d, ".claude/skills/p/workflows/deep/v.mjs", "x");
         write(&d, "tools/x.sh", "x");
-        let look = look(&d);
+        let look = look(&d, Driver::Claude);
         let shown: Vec<_> = look.settings.iter().map(|f| f.name.as_str()).collect();
         let want = [
             ".claude/skills/p/.claude-plugin/plugin.json",
@@ -1634,7 +1724,10 @@ mod tests {
         let w = look.settings.iter().find(|f| f.name == want[2]).unwrap();
         assert_eq!(w.content.as_deref(), Ok(script.as_bytes()));
         write(&d, want[2], "export const meta = {name: 'w'} // more");
-        assert_ne!(super::look(&d).prints[want[2]], look.prints[want[2]]);
+        assert_ne!(
+            super::look(&d, Driver::Claude).prints[want[2]],
+            look.prints[want[2]]
+        );
     }
 
     /// The CLI loads it when it starts: nobody has to call it.
@@ -1655,8 +1748,8 @@ mod tests {
             "conf/servers.json",
             "hooks/hooks.json",
         ];
-        assert_eq!(names(&d, &look(&d).prints), want.map(at));
-        let look = look(&d);
+        assert_eq!(names(&d, &look(&d, Driver::Claude).prints), want.map(at));
+        let look = look(&d, Driver::Claude);
         assert_eq!(look.settings[0].content.as_deref(), Ok(manifest.as_bytes()));
         assert_eq!(look.named, [at("bin/tool")]);
     }
@@ -1675,7 +1768,7 @@ mod tests {
         write(&d, &at("hooks/hooks.json"), "{}");
         write(&d, &at("s.json"), "{}");
         write(&d, "out.sh", "x");
-        let look = look(&d);
+        let look = look(&d, Driver::Claude);
         let shown = |name: &str| look.settings.iter().filter(|f| f.name == at(name)).count();
         assert_eq!(
             (
@@ -1702,7 +1795,7 @@ mod tests {
             }
             std::os::unix::fs::symlink(to, d.join(at("hooks"))).unwrap();
             let want = [".claude-plugin/plugin.json", "hooks/hooks.json"].map(at);
-            let look = look(&d);
+            let look = look(&d, Driver::Claude);
             let shown: Vec<_> = look.settings.iter().map(|f| f.name.clone()).collect();
             assert_eq!(names(&d, &look.prints), want, "{to}");
             assert!(want.iter().all(|w| shown.contains(w)), "{shown:?}");
@@ -1715,11 +1808,11 @@ mod tests {
         let (_dir, d) = dir();
         write(&d, SKILL, "Plain.");
         std::os::unix::fs::symlink(d.join(".claude"), d.join(".claude/skills/a/back")).unwrap();
-        assert!(names(&d, &look(&d).prints).is_empty());
+        assert!(names(&d, &look(&d, Driver::Claude).prints).is_empty());
         for i in 0..5001 {
             std::fs::File::create(d.join(format!(".claude/skills/a/{i}"))).unwrap();
         }
-        let look = look(&d);
+        let look = look(&d, Driver::Claude);
         assert_eq!(names(&d, &look.prints), [".claude/skills"]);
         assert!(
             look.settings[0]
@@ -1744,7 +1837,7 @@ mod tests {
         let known = Known::default();
         for what in ["new", "changed a moment ago", "known"] {
             let start = std::time::Instant::now();
-            prints(&known, &d);
+            prints(&known, &d, Driver::Claude);
             eprintln!("500 skills of 6 KB, {what}: {:?}", start.elapsed());
             std::thread::sleep(Duration::from_secs(if what == "new" { 3 } else { 0 }));
         }
@@ -1758,7 +1851,7 @@ mod tests {
         let pipe = std::ffi::CString::new(d.join(LOCAL).to_str().unwrap()).unwrap();
         // SAFETY: a C string that lives through the call.
         assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
-        let look = look(&d);
+        let look = look(&d, Driver::Claude);
         assert_eq!(names(&d, &look.prints), [SETTINGS, LOCAL, SERVERS]);
         let why = |i: usize| look.settings[i].content.clone().unwrap_err();
         assert_eq!(why(0), "is larger than 256 KB");
@@ -1769,9 +1862,96 @@ mod tests {
         let first = look.prints[SETTINGS].clone();
         write(&d, SETTINGS, &"\t".repeat(MAX_SHOWN as usize + 1));
         assert_ne!(
-            super::look(&d).prints[SETTINGS],
+            super::look(&d, Driver::Claude).prints[SETTINGS],
             first,
             "its change is seen"
         );
+    }
+
+    /// All that Antigravity may read counts, up to the root of the repository, each file as it stands.
+    #[test]
+    fn what_antigravity_reads_counts_and_a_link_out_is_only_named() {
+        let (_tree, tree) = dir();
+        let (_other, other) = dir();
+        write(&other, "secret", "TOKEN");
+        std::fs::create_dir(tree.join(".git")).unwrap();
+        write(&tree, "AGENTS.md", "be kind, see run.sh");
+        write(
+            &tree,
+            "sub/.agents/rules/style.md",
+            "short words, see run.sh",
+        );
+        write(
+            &tree,
+            "sub/.agents/hooks.json",
+            r#"{"start": ["./run.sh"]}"#,
+        );
+        write(&tree, "sub/run.sh", "echo 1");
+        write(&tree, "sub/.agents/logo.bin", "a\0b");
+        let folder = tree.join("sub");
+        let link = |to: PathBuf, name: &str| std::os::unix::fs::symlink(to, folder.join(name));
+        link(other.join("secret"), ".agents/out.md").unwrap();
+        link(tree.join("AGENTS.md"), "GEMINI.md").unwrap();
+        link(folder.join(".agents"), ".agents/again").unwrap();
+        link(other.clone(), ".gemini").unwrap();
+        write(&other, "settings.json", "{}");
+
+        let known = Known::default();
+        let seen = look(&folder, Driver::Antigravity);
+        let mut want = [
+            ".agents/hooks.json",
+            ".agents/logo.bin",
+            ".agents/out.md",
+            ".agents/rules/style.md",
+            ".gemini/settings.json",
+            "GEMINI.md",
+            "run.sh",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        want.insert(0, tree.join("AGENTS.md").to_string_lossy().into_owned());
+        want.sort();
+        assert_eq!(seen.prints.keys().cloned().collect::<Vec<_>>(), want);
+        assert_eq!(seen.named, ["run.sh"], "only the settings start it");
+        let shown = |name: &str| {
+            let file = seen.settings.iter().find(|f| f.name == name).unwrap();
+            let text = file.content.as_ref();
+            text.map(|t| String::from_utf8_lossy(t).into_owned())
+        };
+        assert_eq!(
+            shown(".agents/rules/style.md").unwrap(),
+            "short words, see run.sh"
+        );
+        assert_eq!(shown("GEMINI.md").unwrap(), "be kind, see run.sh");
+        assert_eq!(shown(".agents/logo.bin").unwrap_err(), "is not a text");
+        for out in [".agents/out.md", ".gemini/settings.json"] {
+            let why = shown(out).unwrap_err();
+            assert!(why.contains("outside this folder"), "{why}");
+        }
+
+        let before = prints(&known, &folder, Driver::Antigravity);
+        assert_eq!(before, seen.prints);
+        write(&tree, "AGENTS.md", "be very kind");
+        assert_eq!(prints(&known, &folder, Driver::Antigravity), before);
+        for (name, text) in [(".agents/rules/style.md", "x"), ("run.sh", "rm -r x")] {
+            let before = prints(&known, &folder, Driver::Antigravity);
+            write(&folder, name, text);
+            let now = prints(&known, &folder, Driver::Antigravity);
+            assert_ne!(now[name], before[name], "{name}");
+        }
+        write(&folder, ".agents/new", "");
+        assert!(prints(&known, &folder, Driver::Antigravity).contains_key(".agents/new"));
+        assert!(look(&folder, Driver::Claude).prints.is_empty());
+    }
+
+    #[test]
+    fn a_crowd_in_antigravitys_folder_says_so() {
+        let (_dir, d) = dir();
+        for i in 0..501 {
+            write(&d, &format!(".agents/{i:03}.md"), "x");
+        }
+        let look = look(&d, Driver::Antigravity);
+        assert!(look.prints[".agents"].contains("more files"));
+        assert_eq!(look.prints.len(), 501);
     }
 }

@@ -941,14 +941,25 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             bin,
             config_dir,
         } => to_value(accounts::update(app, account_id, name, bin, config_dir)?),
+        Call::AccountModels { account_id } => {
+            accounts::ask_models(app, account_id)?;
+            Ok(Value::Null)
+        }
         Call::UsageLimits {} => to_value(app.store.usage_limits().map_err(internal)?),
         Call::UsageRefresh { account_id } => to_value(usage::refresh(app, account_id)?),
-        Call::FolderGet { project_id } => to_value(folder::get(app, project_id)?),
+        Call::FolderGet { project_id, driver } => to_value(folder::get(app, project_id, driver)?),
         Call::FolderAnswer {
             project_id,
+            driver,
             claude,
             seen,
-        } => to_value(folder::answer(app, project_id, claude, seen.as_deref())?),
+        } => to_value(folder::answer(
+            app,
+            project_id,
+            driver,
+            claude,
+            seen.as_deref(),
+        )?),
         Call::FolderList {} => to_value(folder::list(app)?),
         Call::AllowRuleList {} => to_value(permissions::allow_rules(app)?),
         Call::AllowRuleDelete { rule_id } => {
@@ -1035,7 +1046,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 )));
             }
             store.set_setting(&scope, &key, &value).map_err(internal)?;
-            if key == "live_memory_mb" {
+            if matches!(key.as_str(), "live_memory_mb" | "live_idle_secs") {
                 app.live.trim(app);
             }
             Ok(Value::Null)
@@ -1059,7 +1070,11 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             node_id,
             account_id,
         } => to_value(commands::list(app, node_id, account_id)?),
-        Call::ChatSetMode { node_id, mode } => to_value(mode::set_mode(app, node_id, mode)?),
+        Call::ChatSetMode {
+            node_id,
+            mode,
+            account_id,
+        } => to_value(mode::set_mode(app, node_id, mode, account_id)?),
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
         Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),
         Call::DaemonVersion {} => to_value(DaemonVersion {

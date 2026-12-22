@@ -35,6 +35,16 @@ fn at(r: R) -> Div {
         .h(u(r.3))
 }
 
+fn meter(share: f32, inherited: Option<f32>, label: &str) -> ContextMeter {
+    ContextMeter {
+        share: Some(share),
+        inherited,
+        warn: share > 0.75,
+        label: s(label),
+        open: false,
+    }
+}
+
 fn s(x: &str) -> SharedString {
     SharedString::from(x.to_string())
 }
@@ -135,6 +145,7 @@ fn selected_body() -> Div {
         ))
         // A folder's own Claude settings: used or left out?
         .child(folder_card(
+                "This folder has its own Claude settings",
             [
                 ("Hook Stop \u{b7} .claude/settings.json".into(), Some("make lint".into())),
                 ("Sets variables \u{b7} .claude/settings.json".into(), Some("RUST_LOG=debug".into())),
@@ -145,6 +156,7 @@ fn selected_body() -> Div {
                 perm_button("Yes, use them", true).into_any_element(),
                 perm_button("No, leave them out", false).into_any_element(),
             ],
+            "What you sent waits for the answer.",
         ))
         // An edit of several files that covers more than its files.
         .child(perm_card(
@@ -217,8 +229,7 @@ fn selected_body() -> Div {
                 status: None,
                 branch: "main".into(),
                 mode: "normal".into(),
-                context_filled: 1,
-                context_label: "11.8k".into(),
+                context: meter(0.06, None, "11.8k"),
                 model: "Opus 5.5".into(),
                 effort: "High".into(),
             },

@@ -411,6 +411,40 @@ fn ask_user_question_answers_with_the_picked_label() {
     );
 }
 
+/// A form of Antigravity's: what need not be answered has a row of its own for that.
+#[test]
+fn an_optional_question_can_be_left_empty() {
+    let input = json!({"questions": [
+        {"question": "Why?", "options": [{"label": "A"}], "optional": true},
+        {"question": "Name?", "options": [], "optional": true},
+        {"question": "Which?", "options": [{"label": "B"}]},
+    ]});
+    let mut m = model();
+    m.apply(Event::ControlRequest(permission(
+        "q",
+        "AskUserQuestion",
+        input,
+    )));
+    let rows = questions(&m.permissions[0])
+        .into_iter()
+        .map(|q| q.options.len());
+    assert_eq!(rows.collect::<Vec<_>>(), [2, 1, 1]);
+    let calls = press(&mut m, &["2", "1", "1"]);
+    let [
+        Call::PermissionRespond {
+            updated_input: Some(v),
+            ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(
+        v["answers"],
+        json!({"Why?": null, "Name?": null, "Which?": "B"})
+    );
+}
+
 /// Review 4: Esc in the composer over a waiting card leaves the text box and gives the card
 /// the keys back; it never answers the card. Only Esc on the canvas declines a question.
 #[test]

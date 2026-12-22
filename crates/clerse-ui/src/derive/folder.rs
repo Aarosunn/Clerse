@@ -1,6 +1,6 @@
-//! The card that asks about a folder's own Claude settings, from what the daemon read there.
+//! The card that asks about what a folder brings along for Claude or Antigravity, from what the daemon read there.
 
-use clerse_protocol::{FolderItem, FolderItemKind, FolderSettings};
+use clerse_protocol::{Driver, FolderItem, FolderItemKind, FolderSettings};
 
 use super::items::{plain_line, plain_text};
 use crate::canvas::scene::{FolderCard, FolderPart};
@@ -68,16 +68,24 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
             text: None,
         });
     }
-    FolderCard {
-        parts,
-        question: question(
+    let question = match f.driver {
+        Driver::Antigravity => {
+            "Start anyway? Antigravity reads these itself; Clerse cannot switch \
+                                them off. What they start may run without a card."
+                .into()
+        }
+        _ => question(
             of(Hook).count(),
             of(Server).count(),
             of(Allow).count(),
             of(Skill).count(),
             !f.problems.is_empty(),
-        )
-        .into(),
+        ),
+    };
+    FolderCard {
+        driver: f.driver,
+        parts,
+        question: question.into(),
     }
 }
 
@@ -130,6 +138,7 @@ mod tests {
     fn card(found: Vec<FolderItem>, problems: &[&str]) -> FolderCard {
         folder_card(&FolderSettings {
             project_id: 1,
+            driver: Driver::Claude,
             claude: None,
             changed: vec![],
             seen: String::new(),
@@ -221,6 +230,7 @@ mod tests {
     fn a_card_that_asks_again_says_first_which_file_changed() {
         let c = folder_card(&FolderSettings {
             project_id: 1,
+            driver: Driver::Claude,
             claude: None,
             changed: vec![
                 "ci/x\u{202e}.sh changed".into(),
