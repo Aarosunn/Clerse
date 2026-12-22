@@ -137,7 +137,7 @@ fn btw_list_demo(chat: R) -> Div {
     )
 }
 
-/// The tool panel (three reads) on the chat's left edge, and the same panel inside a chat in
+/// The tool panel (three reads and an edited file) on the chat's left edge, and the same panel inside a chat in
 /// full screen.
 fn tools_panel_demo(chat: R) -> Div {
     let c = Bounds::new(point(chat.0, chat.1), size(chat.2, chat.3));
@@ -147,6 +147,7 @@ fn tools_panel_demo(chat: R) -> Div {
         kind: s(kind),
         target: s(target),
         time: Some(s(time)),
+        counts: None,
         open: kind == "Search",
     };
     let rows = || {
@@ -158,6 +159,13 @@ fn tools_panel_demo(chat: R) -> Div {
             ),
             row("Search", "per_tool", "0.2s"),
             row("Read", "crates/clerse-ui/src/state/settings.rs", "0.3s"),
+            ToolsRow {
+                kind: s("Edit"),
+                target: s("crates/clerse-ui/src/input.rs"),
+                time: None,
+                counts: Some((12, 4)),
+                open: false,
+            },
         ]
     };
     let body = tools_list(
@@ -187,6 +195,7 @@ fn tools_panel_inside_demo(chat: R) -> Div {
             kind: s("Read"),
             target: s("src/settings.rs"),
             time: Some(s("0.3s")),
+            counts: None,
             open: false,
         }],
         None,
