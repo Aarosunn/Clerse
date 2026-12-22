@@ -38,6 +38,9 @@ pub enum ViewsWinHit {
     Back,
 }
 
+/// Where a tab of the stack was laid out ([`TabRow::on_laid`]).
+type TabLaid = Box<dyn Fn(i64, Bounds<gpui::Pixels>, gpui::Pixels)>;
+
 type ViewsWinHandler = Rc<dyn Fn(ViewsWinHit, &mut Window, &mut App)>;
 
 /// A chat section's Views window (UX page `.vpanel`): the tab above with its label ("Views \u{b7}
@@ -52,6 +55,8 @@ pub struct ViewsWindow {
     size: (f32, f32),
     tone: TabTone,
     tabs: Vec<RowTab>,
+    held: Option<i64>,
+    laid: Option<TabLaid>,
     field: Option<AnyElement>,
     menu: Option<AnyElement>,
     on: ViewsWinHandler,
@@ -70,6 +75,8 @@ pub fn views_window(
         size,
         tone,
         tabs: vec![],
+        held: None,
+        laid: None,
         field: None,
         menu: None,
         on: Rc::new(on),
@@ -80,6 +87,19 @@ impl ViewsWindow {
     /// The windows that share its place, itself among them; none when it stands alone.
     pub fn tabs(mut self, tabs: Vec<RowTab>) -> Self {
         self.tabs = tabs;
+        self
+    }
+    /// The tab in the hand.
+    pub fn held_tab(mut self, id: Option<i64>) -> Self {
+        self.held = id;
+        self
+    }
+    /// `f` hears where each tab of the stack stands ([`TabRow::on_laid`]).
+    pub fn on_tab_laid(
+        mut self,
+        f: impl Fn(i64, Bounds<gpui::Pixels>, gpui::Pixels) + 'static,
+    ) -> Self {
+        self.laid = Some(Box::new(f));
         self
     }
     /// A rename field in place of the (shown) label, its text where the label starts.
@@ -208,6 +228,7 @@ impl RenderOnce for ViewsWindow {
                 };
                 on(hit, w, cx)
             });
+            let row = row.held(self.held).when_some(self.laid, TabRow::on_laid);
             div()
                 .debug_selector(|| "views-win-tab".to_string())
                 .absolute()
