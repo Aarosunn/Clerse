@@ -310,7 +310,7 @@ fn ask_about_folder(m: &mut crate::state::Model, node_id: clerse_protocol::NodeI
     let record = serde_json::json!({
         "project_id": 1,
         "changed": [".mcp.json is new", "scripts/check-command.js changed"],
-        "files": [".claude/settings.json", ".mcp.json"],
+        "files": [".claude/settings.json", ".mcp.json", ".claude/commands/ship.md"],
         "named": ["scripts/after-check.sh", "scripts/check-command.js"],
         "found": [
             hook("PreToolUse Bash", long),
@@ -318,6 +318,8 @@ fn ask_about_folder(m: &mut crate::state::Model, node_id: clerse_protocol::NodeI
             {"kind": "allow", "file": ".claude/settings.json", "name": "", "text": "Bash(cargo:*)"},
             {"kind": "server", "file": ".mcp.json", "name": "db",
              "text": "npx -y @example/db-server\nenv: DB_URL"},
+            {"kind": "skill", "file": ".claude/commands/ship.md", "name": "Command ship",
+             "text": "allowed-tools: Bash(git push:*)\n!`git status --short`"},
         ],
         "problems": [],
     });
