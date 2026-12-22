@@ -831,7 +831,7 @@ mod tests {
         let before = c.on_spawn("before", &json!({}), 1000);
         c.publish(&app, before);
 
-        app.store.detach_branch_to_root(head).unwrap();
+        app.store.detach_branch_to_root(head, chat).unwrap();
         let mut told = app.events.subscribe();
         let after = c.on_spawn("after", &json!({}), 1100);
         c.publish(&app, after);

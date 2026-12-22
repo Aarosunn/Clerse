@@ -285,10 +285,10 @@ impl Store {
     }
 
     /// Detach the visible branch whose head is `id` into its own root chat (`parent_id = NULL`,
-    /// every attempt at its first message), setting `content.detached_from_clear = true` and
-    /// `content.docked = false` on the head (P15). Returns the nodes that changed, none if `id` is
-    /// missing or deleted.
-    pub fn detach_branch_to_root(&self, id: NodeId) -> DbResult<Vec<Node>> {
+    /// every attempt at its first message), with `content.detached_from = cleared`, the head of the
+    /// window that was cleared. A docked one had no window and gets none: it becomes a closed chat
+    /// (`off_canvas`). Returns the nodes that changed, none if `id` is missing or deleted.
+    pub fn detach_branch_to_root(&self, id: NodeId, cleared: NodeId) -> DbResult<Vec<Node>> {
         if self.get_node(id)?.is_none() || self.is_hidden(id)? {
             return Ok(vec![]);
         }
@@ -301,9 +301,12 @@ impl Store {
         }
         tx.execute(
             "UPDATE nodes SET content_json =
-                 json_set(json_remove(content_json, '$.docked'), '$.detached_from_clear', json('true'))
+                 json_set(json_remove(content_json, '$.docked'),
+                     '$.detached_from', ?2,
+                     '$.off_canvas',
+                     json(iif(json_extract(content_json, '$.docked'), 'true', 'false')))
              WHERE id = ?1",
-            [id],
+            [id, cleared],
         )?;
         // What its replies started goes with it, those of the branches made in it too: `chat_id`
         // names the chat they are in now.

@@ -544,6 +544,13 @@ async fn chat_clear_detaches_branches_as_own_roots_resets_title_and_keeps_views(
         .as_i64()
         .unwrap();
     let _sub_b_a = c.turn(sub_b, "sub branch question").await;
+    // And one that stays open.
+    let open = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    c.turn(open, "open branch question").await;
 
     // Clear the main chat.
     let cleared = c.call("chat.clear", json!({"node_id": a1})).await;
@@ -552,7 +559,11 @@ async fn chat_clear_detaches_branches_as_own_roots_resets_title_and_keeps_views(
 
     // Wait for node_updated on the detached branch and on the reset root, then chat_cleared.
     c.wait_event(|e| {
-        matches!(e, Event::NodeUpdated { node } if node.id == b1 && node.parent_id.is_none() && node.content.detached_from_clear && !node.content.docked)
+        matches!(e, Event::NodeUpdated { node } if node.id == b1 && node.parent_id.is_none() && node.content.detached_from == Some(root) && !node.content.docked && node.content.off_canvas)
+    })
+    .await;
+    c.wait_event(|e| {
+        matches!(e, Event::NodeUpdated { node } if node.id == open && node.content.detached_from == Some(root) && !node.content.off_canvas)
     })
     .await;
     c.wait_event(|e| {
@@ -572,10 +583,14 @@ async fn chat_clear_detaches_branches_as_own_roots_resets_title_and_keeps_views(
     let nodes = c.nodes(pid).await;
     let find = |id: i64| nodes.iter().find(|n| n.id == id).unwrap();
     assert_eq!(find(b1).parent_id, None);
-    assert!(find(b1).content.detached_from_clear);
-    assert!(!find(b1).content.docked);
+    assert_eq!(find(b1).content.detached_from, Some(root));
+    // It had no window, so it gets none: a closed chat, not a new window on the canvas.
+    assert!(!find(b1).content.docked && find(b1).content.off_canvas);
+    assert_eq!(find(open).parent_id, None);
+    assert_eq!(find(open).content.detached_from, Some(root));
+    assert!(!find(open).content.off_canvas);
     assert_eq!(find(sub_b).parent_id, Some(b1_a));
-    assert!(!find(sub_b).content.detached_from_clear);
+    assert_eq!(find(sub_b).content.detached_from, None);
     assert_eq!(find(root).content.title, None);
     assert_eq!(find(root).content.title_by, None);
     assert_eq!(find(root).content.description, None);
@@ -585,6 +600,13 @@ async fn chat_clear_detaches_branches_as_own_roots_resets_title_and_keeps_views(
     let views = views.as_array().unwrap();
     assert_eq!(views.len(), 1);
     assert_eq!(views[0]["id"], view_id);
+
+    // Clearing a branch cuts its own branches loose, and they name that branch, not the chat.
+    c.call("chat.clear", json!({"node_id": b1_a})).await;
+    let nodes = c.nodes(pid).await;
+    let sub = nodes.iter().find(|n| n.id == sub_b).unwrap();
+    assert!(sub.is_chat() && !sub.content.off_canvas, "{sub:?}");
+    assert_eq!(sub.content.detached_from, Some(b1));
 }
 
 // ---------- a restore after /clear (ADR 0015 amendment) ----------
@@ -710,7 +732,8 @@ async fn a_branch_detached_by_clear_is_a_chat() {
     let nodes = c.nodes(pid).await;
     for &b in &heads {
         let n = nodes.iter().find(|n| n.id == b).unwrap();
-        assert!(n.is_chat() && n.content.detached_from_clear, "{n:?}");
+        assert!(n.is_chat(), "{n:?}");
+        assert_eq!(n.content.detached_from, Some(root));
         // So it takes what only a chat has.
         c.call(
             "chat.update",

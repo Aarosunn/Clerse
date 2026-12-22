@@ -459,7 +459,7 @@ pub(super) fn thread_win(ctx: &Ctx, d: &mut Derived, head: Option<NodeId>, rect:
         kind: WinKind::Thread,
         title,
         meta: chat_root
-            .is_some_and(|n| n.content.detached_from_clear)
+            .is_some_and(|n| n.content.detached_from.is_some())
             .then(|| "forked from a cleared chat".into()),
         status: tab_status(&visible_nodes, waiting, ctx.now_ms),
         // The daemon creates the reply node when the turn starts, so its age is the turn's.

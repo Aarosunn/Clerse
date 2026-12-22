@@ -273,7 +273,7 @@ mod tests {
         )
         .unwrap();
 
-        s.detach_branch_to_root(head).unwrap();
+        s.detach_branch_to_root(head, chat).unwrap();
         let calls = |chat| -> Vec<_> {
             (s.agents(chat).unwrap().into_iter())
                 .map(|a| a.tool_call_id)
@@ -286,7 +286,7 @@ mod tests {
                 vec!["goes".to_owned()]
             )
         );
-        s.detach_branch_to_root(at_first).unwrap();
+        s.detach_branch_to_root(at_first, chat).unwrap();
         assert_eq!(calls(chat), ["stays"]);
         assert_eq!(calls(at_first), ["nested"]);
     }

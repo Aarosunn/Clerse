@@ -445,8 +445,8 @@ pub enum Call {
     /// → [`ChatCleared`]. Clears the chat or branch window `node_id` belongs to (ADR 0015):
     /// evicts any idle live process for that window, increments its `session_epoch`, records
     /// replaced sessions for 7-day retention cleanup, detaches visible branches hanging off the
-    /// cleared epoch as standalone roots (`detached_from_clear = true`), resets the head's title
-    /// and description, and makes the window's next turn start a fresh CLI session without
+    /// cleared epoch as standalone roots (`detached_from` = this window's head; a docked one is
+    /// `off_canvas` from then on), resets the head's title and description, and makes the window's next turn start a fresh CLI session without
     /// `--resume`. Older messages stay in the DAG above the clear boundary and are never
     /// re-injected as context. Refused with `busy` while a turn runs in that window. Idempotent
     /// no-op (no event) when the current epoch has no messages yet. `not_found` for an unknown or
@@ -767,19 +767,20 @@ mod tests {
         let old: crate::NodeContent = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
         assert_eq!(old.session_epoch, 0);
         assert_eq!(old.window_session_epoch, None);
-        assert!(!old.detached_from_clear);
+        assert_eq!(old.detached_from, None);
+        assert!(ev_empty.get("detached_from").is_none());
 
         let cleared = crate::NodeContent {
             text: "hi".into(),
             session_epoch: 1,
             window_session_epoch: Some(2),
-            detached_from_clear: true,
+            detached_from: Some(7),
             ..Default::default()
         };
         let cv = serde_json::to_value(&cleared).unwrap();
         assert_eq!(cv["session_epoch"], 1);
         assert_eq!(cv["window_session_epoch"], 2);
-        assert_eq!(cv["detached_from_clear"], true);
+        assert_eq!(cv["detached_from"], 7);
         assert_eq!(
             serde_json::from_value::<crate::NodeContent>(cv).unwrap(),
             cleared
