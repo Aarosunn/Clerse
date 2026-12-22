@@ -122,6 +122,17 @@ pub(crate) fn context_request_line(id: &str) -> Line {
         "request": {"subtype": "get_context_usage", "detail": "summary"}}))
 }
 
+pub(crate) fn usage_request_id(n: u64) -> String {
+    format!("clerse-usage-{n}")
+}
+
+/// Asks for the account's limits (tried 2026-12-22, CLI 2.1.355; no public document names it).
+/// Without `skip_behaviors` the CLI also works out what the use came from.
+pub(crate) fn usage_request_line(id: &str) -> Line {
+    Line::new(&json!({"type": "control_request", "request_id": id,
+        "request": {"subtype": "get_usage", "skip_behaviors": true}}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

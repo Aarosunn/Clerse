@@ -462,6 +462,14 @@ fn the_plan_card_under_a_long_reply_is_drawn_when_scrolled_to(cx: &mut TestAppCo
         card.is_some_and(|b| b.top() >= view.top() && b.bottom() <= view.bottom()),
         "expanded plan card is drawn in view: {card:?} vs {view:?}"
     );
+    // Its two buttons stand equally far in from the card's sides.
+    let of = |cx: &mut VisualTestContext, s| cx.debug_bounds(s).unwrap();
+    let (float, pin) = (of(cx, "plan-float"), of(cx, "plan-pin"));
+    let (left, right) = (
+        pin.left() - float.left(),
+        float.right() - card.unwrap().right(),
+    );
+    assert!((left - right).abs() < px(1.), "{left:?} {right:?}");
 }
 
 /// `scroll_to` onto a long reply that got its words while it was far off shows its end, where the
@@ -694,6 +702,36 @@ fn a_long_status_ends_in_an_ellipsis(cx: &mut TestAppContext) {
         let got = drawn(&long, error);
         assert!(got.ends_with('\u{2026}') && got.len() < long.len(), "{got}");
         assert_eq!(got.starts_with("error"), error);
+    }
+}
+
+/// A diff's head keeps its gaps at every width: path, counts, and the hunk count at the end.
+#[gpui::test]
+fn a_diffs_head_keeps_its_gaps_and_ends_at_the_right(cx: &mut TestAppContext) {
+    let (_wb, cx) = open_live(cx);
+    for w in [230., 290., 700.] {
+        cx.draw(
+            gpui::point(px(0.), px(0.)),
+            gpui::size(px(1600.), px(40.)),
+            |_, _| {
+                let head = clerse_theme::components::diff_head;
+                let head = head("crates/clerse-ui/src/views/input.rs", w, false, 4, 5, 2);
+                let row = gpui::div().w(clerse_theme::tokens::u(w)).child(head);
+                gpui::div()
+                    .flex()
+                    .child(row.debug_selector(|| "row".into()))
+            },
+        );
+        let row = cx.debug_bounds("row").unwrap();
+        let k = row.size.width / px(w);
+        let path = cx.debug_bounds("diff-path").unwrap();
+        let counts = cx.debug_bounds("diff-counts").unwrap();
+        let hunks = cx.debug_bounds("diff-hunks").unwrap();
+        let gap = clerse_theme::tokens::DIFF_HEAD_GAP * k;
+        assert!((counts.left() - path.right()).abs() >= px(gap - 1.), "{w}");
+        assert!(hunks.left() - counts.right() >= px(gap - 1.), "{w}");
+        let end = row.right() - hunks.right();
+        assert!((end - px(10. * k)).abs() < px(1.), "{w}: {end:?}");
     }
 }
 

@@ -59,7 +59,7 @@ Addendum 2026-11-29: the "waiting" highlight is a solid `tokens::WAITING` frame 
 
 **Section 1: model and effort.** `turn.send` takes optional `model` and `effort`. Model: the turn's, else `global/model`, else the CLI default; effort: the turn's, else no `--effort`. `effort` is a closed enum (`low medium high xhigh max`); `model` goes through `check_model` (1-100 characters, no whitespace or control characters, not starting with `-`), also on `settings.set global/model` and the stored setting at turn start. The choice is stored on the sent user node (`content.model`, `content.effort`); clients read it from the nearest ancestor user node and resend it, so forks inherit; `turn.resend` reuses the original's. Unverified: `--model` switching the model on `--resume --fork-session`; `--effort` on resume.
 
-**Section 2: context usage.** After a successful `result` the daemon sends `get_context_usage` with `detail: "summary"` (the default `full` makes token-count API calls every turn end) to the turn's own process and keeps it open up to 3 s. The answer is stored per assistant node (`settings` scope `node:<id>`, key `context_usage`) and never goes stale, since a finished node's context never changes. No answer: `context.usage` is `null`. Recorded: `-p` answers after `result` (`context_usage.json`; not settled: that it used `summary`).
+**Section 2: context usage.** After a successful `result` the daemon sends `get_context_usage` with `detail: "summary"` (the default `full` makes token-count API calls every turn end) to the turn's own process and keeps it open up to 3 s. The answer is stored per assistant node (`settings` scope `node:<id>`, key `context_usage`) and never goes stale, since a finished node's context never changes. No answer: `context.usage` is `null`. Amended by ADR 0033: also after a Stop or an error, and asked again when a client looks. Recorded: `-p` answers after `result` (`context_usage.json`; not settled: that it used `summary`).
 
 **Section 3: per-turn permission mode.** Replaced by ADR 0013. Findings that still matter (`plan.ndjson`): in plan mode the CLI wrote `~/.claude/plans/plan-<name>.md` with no `can_use_tool`, so that write skips the bridge (open in `UNSETTLED.md`; SPEC §11); `ToolSearch select:ExitPlanMode` found nothing, so an `ExitPlanMode` card never arrives in `-p` (Plan is gone since: ADR 0023). The daemon never sends `updatedPermissions` or `set_permission_mode`.
 
@@ -203,7 +203,9 @@ Handled rows (deleted or already gone) are removed; a missing key directory (a n
 ## ADR 0021: Text deltas are not written to the event log
 2026-12-19 · accepted. Deviates from the old SPEC §5.2 ("persists events rows for replay").
 
-`assistant_delta`, `thinking_delta`, `tool_output` and `aside_delta` reach subscribers but get no `events` row (a row per token: 809 rows and a 4 MB WAL for one 4000-token turn; nothing reads them). Nothing durable is lost: the full text is in the node row, written at each text block's end, on tool calls, at turn end and on a clean shutdown; `node_updated` logs it too. A crash mid-block loses that block. A running aside has no in-memory overlay: `aside.get`/`aside.list` show its text as of the last save.
+`assistant_delta`, `thinking_delta`, `tool_output` and `aside_delta` reach subscribers but get no `events` row (a row per token: 809 rows and a 4 MB WAL for one 4000-token turn; nothing reads them). Nothing durable is lost: the full text is in the node row, written at each text block's end, on tool calls, at turn end and on a clean shutdown. A crash mid-block loses that block. A running aside has no in-memory overlay: `aside.get`/`aside.list` show its text as of the last save.
+
+2026-12-22: what has a row of its own is left out of the other events too (a node's and an aside's `content`, a View's `item`, the text of `result`, input and result of a tool call): each change of a reply logged the whole reply again, two thirds of the database after 800 short turns. `control_request` is logged in full; the inbox reads it back.
 
 ## ADR 0022: No placeholder bodies at low zoom
 2026-12-20 · accepted (owner decision). Replaced the low-zoom part of ADR 0002 "Perf".
@@ -363,3 +365,27 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **Asked once.** A later change of the files is not asked about again; the card says so. Settings (Permissions) turns an answer round.
 - **Not for Codex:** its threads start read-only, so its config is not touched (ADR 0029).
 - Rejected: `--append-system-prompt-file CLAUDE.md` for "no" (does not follow `@import`s); asking again at each change of a file (the owner asked for once).
+
+## ADR 0033: Usage limits and context are asked for when somebody looks at them
+2026-12-22 · accepted (owner's yes, 12:25). Amends ADR 0006 section 2.
+
+**Why.** Limits only changed when a reply ran in Clerse (`rate_limit_event`), so use in a terminal or on the web was not seen. A stopped or failed reply had no context snapshot.
+
+**What is asked.** The official CLI, over its stdin, with control requests that start no turn and cost nothing (tried on 2.1.355: $0, 1.2 s with the start): `get_usage` with `skip_behaviors`, and `get_context_usage` with `detail: "summary"` (never `full`: that makes API calls). Codex: `account/rateLimits/read`. Clerse reads no token and calls no web endpoint of a provider. `get_usage` is in no public document: a window that does not read is left out, and an error, an unknown shape or no answer keeps the old numbers and says so (`refresh_failed`), never 0 %.
+
+**Who asks.** A client that shows the number (`usage.refresh`, `context.refresh`); the daemon never by itself, so a closed app asks nothing. One question per account at a time, none within 30 s of the last question or report. A report of the CLI's own that comes meanwhile is newer than the answer.
+
+**Which process.** An idle one of that account, also the one whose reply has just ended; else one started for the question and killed with the answer (10 s at most). It is started in our data folder with `--setting-sources user`, so no folder's settings are used and nothing has to be asked first (ADR 0032); with the flags of a side question, `--no-session-persistence`, and no message, so it can run nothing. It is never parked and does not count as a live process.
+
+**Context.** Asked at the end of a stopped or failed turn too, if its process lives; the next message waits for that at most 1 s (3 s after a complete reply). Later: only the process that idles at that reply. A chat without a process keeps its last snapshot. Resuming its session only for the question is built (`global/context_by_resume`, off): it is turned on once a check shows that it costs nothing and leaves the session as it is.
+
+## ADR 0034: `clerse` opens the folder it is started in
+2026-12-22 · accepted (v0.2.0 run; owner: "it shouldnt choose folder for v0.2.0 we just spawn it in this directory"). Replaces "launch always starts on the Hub" (2026-12-11).
+
+- **What:** a start in a folder shows that folder's canvas when the splash ends. The app sends `project.add`, which opens a known workspace, brings an archived one back and makes a new one: the same call as "Add workspace", no new protocol. A canvas without a chat has the keys in its text box. `clerse <folder>` does it for that folder.
+- **The folder as it is:** no jump up to the repository's root. A folder inside a workspace is a workspace of its own.
+- **No folder anybody chose:** started in the home folder itself or in `/` (the desktop entry), or in a folder that is gone, the app opens the Hub as before. Named (`clerse ~`), these two open like any folder. `--home` opens the Hub anywhere; dev scripts use it. So does `--replay`: a tape knows only its own folders.
+- **The splash covers it all:** it leaves once the workspace's chats and its canvas are there, so neither the Hub nor an empty canvas shows on the way. The daemon is asked beside the first frame, as before.
+- **When it fails:** without a daemon the empty canvas shows the Hub's words and button, and the folder opens once there is one. A folder removed after the start leads to the Hub, which says so.
+- **The command line:** `--help` and `--version` print and end; an unknown option, a second folder or a path that is no folder is one line on stderr and exit 2. None of them opens a window, starts a daemon or writes a file. `clerse-daemon` does the same.
+- Rejected: the repository's root (surprising in a monorepo, and the owner wants "this directory"); a new `project.open` call (`project.add` already does it).

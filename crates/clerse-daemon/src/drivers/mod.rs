@@ -38,11 +38,14 @@ use crate::control::permissions::Verdict;
 use crate::features::accounts::Cli;
 use crate::features::agent_tools;
 use crate::features::spawned::Calls;
-use clerse_protocol::{AttachmentInput, Capabilities, Driver, EndReason, Model, PermissionMode};
-use event::{AskId, BackgroundLine, DriverEvent};
+use clerse_protocol::{
+    AttachmentInput, Capabilities, Driver, EndReason, Model, PermissionMode, UsageWindow,
+};
+use event::{AskId, BackgroundLine, ContextNow, DriverEvent};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::oneshot;
 
 #[allow(dead_code)] // Row D3 connects it to the turns.
 mod acp;
@@ -100,6 +103,9 @@ pub(crate) trait Session {
     /// Ends one task in the background, by the CLI's id for it; [`DriverEvent::Background`] says when.
     /// It may have ended already.
     fn stop_task(&mut self, task: &str);
+    /// Asks the CLI something about itself, at any time, before the first message too; read on
+    /// ([`Self::next`]) for the answer. A driver whose CLI has none drops the question.
+    fn ask(&mut self, _question: Question) {}
     /// Ends all that its turns left running, for a session nobody goes on with, and says what became
     /// of it. A process of its own takes all that with it: nothing to do, and nothing to say.
     async fn end_left(&mut self) -> Vec<BackgroundLine> {
@@ -127,6 +133,15 @@ pub(crate) trait Session {
     fn agent_calls(&self) -> Option<&Arc<Calls>> {
         None
     }
+}
+
+/// What a CLI can say without a turn, so that it costs nothing. The answer goes to whoever asked;
+/// dropped: there is none.
+pub(crate) enum Question {
+    /// The account's usage windows as they are now.
+    Usage(oneshot::Sender<Vec<UsageWindow>>),
+    /// What fills the context window now. Not about a turn that begins meanwhile.
+    Context(oneshot::Sender<ContextNow>),
 }
 
 /// What came of [`Session::interrupt`].
@@ -165,6 +180,8 @@ pub(crate) enum Purpose {
     Aside,
     /// A chat's description (ADR 0014): as [`Self::Aside`], without tools, and nothing is kept.
     Describe,
+    /// Only [`Question`]s (ADR 0033): it gets no message, so it runs nothing, and nothing is kept.
+    Question,
 }
 
 /// Where a session's conversation starts.
@@ -221,6 +238,27 @@ pub(crate) enum AnySession {
     Codex(Box<codex::CodexSession>),
     #[cfg(test)]
     Script(script::ScriptSession),
+}
+
+/// Asks a CLI started only for that, which is ended as soon as it has answered. The caller sets the
+/// time limit; dropping this ends the CLI too.
+pub(crate) async fn ask_once<T>(
+    app: &Arc<App>,
+    setup: &Setup,
+    origin: &Origin,
+    question: impl FnOnce(oneshot::Sender<T>) -> Question,
+) -> Option<T> {
+    let (tell, mut answer) = oneshot::channel();
+    let mut session = (AnySession::open(app, setup, origin).await)
+        .inspect_err(|gone| eprintln!("clerse-daemon: nobody to ask: {}", gone.message))
+        .ok()?;
+    session.ask(question(tell));
+    tokio::select! {
+        biased;
+        said = &mut answer => said.ok(),
+        // It may have answered and ended in one go.
+        _ = session.ended() => answer.try_recv().ok(),
+    }
 }
 
 /// The same call on whichever session it is.
@@ -284,6 +322,10 @@ impl AnySession {
 
     pub(crate) fn stop_task(&mut self, task: &str) {
         each!(self, s => s.stop_task(task));
+    }
+
+    pub(crate) fn ask(&mut self, question: Question) {
+        each!(self, s => s.ask(question));
     }
 
     pub(crate) async fn end_left(&mut self) -> Vec<BackgroundLine> {

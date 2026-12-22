@@ -80,7 +80,10 @@
 //! on 2026-12-22 but not kept as a recording: file asks, a message after a `decline`, and a
 //! compaction, which is a turn with an id of its own and no items, and can be forked after.
 
-use clerse_protocol::{Capabilities, PermissionMode};
+use crate::App;
+use crate::features::accounts::Cli;
+use clerse_protocol::{Capabilities, PermissionMode, UsageWindow};
+use std::sync::Arc;
 
 mod asks;
 mod chat;
@@ -100,6 +103,21 @@ mod wire;
 
 pub(crate) use chat::CodexSession;
 pub(crate) use images::remove_old_files;
+
+/// The account's usage windows as they are now: from its running process, else from one that ends
+/// with the answer.
+pub(crate) async fn usage(app: &Arc<App>, cli: &Cli) -> Option<Vec<UsageWindow>> {
+    let mut launch = command::Launch::new(&cli.bin, &app.data_dir);
+    launch.home = cli.config_dir.clone();
+    let asked = async {
+        let connection = app.codex.get(&launch, Default::default()).await?;
+        connection.read_limits().await
+    };
+    let windows = (asked.await)
+        .inspect_err(|e| eprintln!("clerse-daemon: {}", app.codex.explain(&cli.bin, e)))
+        .ok()?;
+    Some(windows.into_iter().map(translate::usage_window).collect())
+}
 
 /// What Clerse gets out of Codex.
 pub(crate) fn capabilities() -> Capabilities {

@@ -501,7 +501,7 @@ b_launch_splash() {
 cd "$live_work/project"
 printf '%s\n' "\$\$" >"$live_work/ui.pid"
 export CLERSE_SOCKET="$CLERSE_SOCKET" CLERSE_DATA_DIR="$CLERSE_DATA_DIR" CLERSE_TRANSCRIPTS_DIR="$CLERSE_TRANSCRIPTS_DIR" CLERSE_TASKS_DIR="$CLERSE_TASKS_DIR" CLERSE_CLAUDE_BIN="$CLERSE_CLAUDE_BIN" CLERSE_CODEX_BIN=none
-exec "$live_bin/clerse"
+exec "$live_bin/clerse" --home
 EOS
   swaymsg -q exec "bash $live_work/launch-splash.sh >>$live_work/ui.log 2>&1"
   until_ok 15 bash -c "swaymsg -t get_tree | grep -q '\"app_id\": \"clerse\"'" || return 1

@@ -118,9 +118,14 @@ impl Workbench {
         let Source::Live(l) = &mut self.source else {
             return;
         };
+        let open = (self.controls.open).and_then(|(m, line)| (m == Menu::Context).then_some(line));
+        if std::mem::replace(&mut l.ui.context_open, open) != open {
+            l.dirty |= open.is_some(); // it says how old its numbers are
+        }
         if !l.dirty {
             return;
         }
+        l.look(self.in_front);
         l.dirty = false;
         l.unfold_asked();
         l.hand_over_new_chat_box();

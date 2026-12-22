@@ -650,6 +650,11 @@ fn composer(
     });
     let selected = ctx.selected_win == Some(id);
     let label = thread_model_label(model, nodes);
+    let mut context = context_data(snapshot, tokens, linked, window as u64, &label);
+    if let Some(u) = snapshot.filter(|_| ctx.ui.context_open == Some(line)) {
+        context.age = relative_time(u.captured_at, ctx.now_ms);
+        context.old = is_old(u.captured_at, ctx.now_ms);
+    }
     Composer::Full {
         branch: branch.to_string(),
         placeholder: if asks_first {
@@ -670,13 +675,7 @@ fn composer(
         .into(),
         context_tokens: tokens.map(format_tokens).unwrap_or_default(),
         context_fill: tokens.map_or(0., |t| (t as f64 / window).min(1.) as f32),
-        context: Box::new(context_data(
-            snapshot,
-            tokens,
-            linked,
-            window as u64,
-            &label,
-        )),
+        context: Box::new(context),
         model: label,
         agents: agents_a_stop_ends(model, nodes),
     }

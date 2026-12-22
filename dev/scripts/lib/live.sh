@@ -140,7 +140,8 @@ live_frames() {
   while sleep "${LIVE_FRAME_GAP:-0.05}"; do WAYLAND_DISPLAY=$display grim -g '0,0 1x1' -t ppm - >/dev/null 2>&1 || true; done
 }
 
-# live_launch_ui: the app in the project folder; waits for its window and skips the splash.
+# live_launch_ui: the app, started in the project folder; waits for its window and skips the splash. It opens on the
+# menu's Home; with LIVE_ARGS (may be empty) the app gets these arguments instead of --home.
 live_launch_ui() {
   # Before the app: one started on a seat without a keyboard gets no keymap, on which gpui panics.
   pointer_start || return
@@ -156,7 +157,7 @@ export CLERSE_UI_MAP="$CLERSE_UI_MAP"
 ${LIVE_NO_MOTION:+export CLERSE_NO_MOTION=1}
 ${CLERSE_FRAME_STATS:+export CLERSE_FRAME_STATS="$CLERSE_FRAME_STATS"}
 ${LIVE_WAYLAND_DEBUG:+export WAYLAND_DEBUG=1}
-exec "$live_bin/clerse"
+exec "$live_bin/clerse" ${LIVE_ARGS---home}
 EOF
   swaymsg -q exec "bash $live_work/launch-ui.sh >>$live_work/ui.log 2>&1" || return
   local i

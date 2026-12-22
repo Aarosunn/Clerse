@@ -116,6 +116,7 @@ impl Workbench {
         let Some((_, r)) = rects.iter().find(|(w, _)| *w == win) else {
             return vec![];
         };
+        let r = self.under_tab(win, *r);
         let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
         let of: &[Entry] = l.sides.get(&s.key).map_or(&[], Vec::as_slice);
         let open = l.ui.sides.get(s.key);

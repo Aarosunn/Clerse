@@ -228,7 +228,10 @@ impl RenderOnce for ViewsWindow {
                 };
                 on(hit, w, cx)
             });
-            let row = row.held(self.held).when_some(self.laid, TabRow::on_laid);
+            let row = row
+                .free_end()
+                .held(self.held)
+                .when_some(self.laid, TabRow::on_laid);
             div()
                 .debug_selector(|| "views-win-tab".to_string())
                 .absolute()

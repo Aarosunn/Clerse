@@ -363,7 +363,7 @@ impl Compiling {
     }
 
     fn destroy(&mut self, gpu: &gpu::Context) {
-        std::ops::Deref::deref(self);
+        let _: &BladePipelines = self; // waits for the thread
         self.done.get_mut().expect("just waited for").destroy(gpu);
     }
 }

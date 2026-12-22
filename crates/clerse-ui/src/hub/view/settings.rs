@@ -588,6 +588,7 @@ fn usage(accounts: &[Usage], tx: &Tx) -> Div {
                 account: a.account,
                 look: agent_look(a.driver),
                 shut: a.shut,
+                old: a.old,
                 rows: a.rows.clone(),
             };
             [
@@ -668,6 +669,7 @@ struct UsageFold {
     account: AccountId,
     look: AgentLook,
     shut: bool,
+    old: bool,
     rows: Vec<UsageRow>,
 }
 
@@ -692,7 +694,7 @@ impl RenderOnce for UsageFold {
         if height == 0. && fade == 0. {
             return div().into_any_element();
         }
-        let card = usage_card(id, self.look, &self.rows);
+        let card = usage_card(id, self.look, self.old, &self.rows);
         if height == 1. && fade == 1. {
             return card.into_any_element();
         }
@@ -710,7 +712,7 @@ impl RenderOnce for UsageFold {
     }
 }
 
-fn usage_card(id: AccountId, look: AgentLook, rows: &[UsageRow]) -> Div {
+fn usage_card(id: AccountId, look: AgentLook, old: bool, rows: &[UsageRow]) -> Div {
     let card = settings_card()
         .border_color(color(SHEET_CARD_BORDER))
         .debug_selector(move || format!("settings-usage-card-{id}"));
@@ -723,7 +725,7 @@ fn usage_card(id: AccountId, look: AgentLook, rows: &[UsageRow]) -> Div {
                 .child(
                     text(TYPE_LABEL, TEXT_HINT)
                         .line_height(relative(HUB_LINE_HEIGHT))
-                        .child("No report yet. Usage appears after your first chat."),
+                        .child("No report yet."),
                 ),
         );
     }
@@ -763,7 +765,7 @@ fn usage_card(id: AccountId, look: AgentLook, rows: &[UsageRow]) -> Div {
                             .debug_selector(move || format!("settings-usage-bar-{id}-{i}")),
                     )
                     .child(
-                        mono(TYPE_LABEL, TEXT)
+                        mono(TYPE_LABEL, if old { TEXT_HINT } else { TEXT })
                             .line_height(relative(HUB_LINE_HEIGHT))
                             .w(u(USAGE_PCT_W))
                             .child(sh(&format!("{}%", r.percent))),
