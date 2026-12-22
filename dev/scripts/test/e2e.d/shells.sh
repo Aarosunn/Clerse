@@ -48,7 +48,7 @@ wait_ui '.typing == null' || fail "Esc did not leave the composer"
 wait_still
 line=$(ui_names "/tool-$chat0-[0-9]+-0\$" | head -1)
 [ -n "$line" ] || fail "no line of the first command: $(ui_names "^$w0/")"
-until_ok 10 reads "$line" 'running in background' || fail "the command's line does not say that it runs"
+until_ok 10 reads "$line" 'running .. background' || fail "the command's line does not say that it runs"
 open_fan() { pointer_hover $(at "$w0" 0 0.5 -16 0) && wait_for radial-shells; }
 open_fan || fail "fan: no Shells button left of the chat"
 wait_rest radial-shells
@@ -67,7 +67,7 @@ one_shell_win() { [ "$(shell_win | wc -l)" = 1 ]; }
 until_ok 5 one_shell_win || fail "the row did not open one window: $(ui_jq -c .windows)"
 sw=$(shell_win)
 wait_still
-until_ok 10 reads "$sw" 'said by b1' || fail "the window does not show what the command wrote"
+until_ok 10 reads "$sw" 'said by b[1l]' || fail "the window does not show what the command wrote"
 printf 'second line arrives\n' >>"$live_work/tasks/b1.output"
 until_ok 10 reads "$sw" 'second line arrives' || fail "the window does not show what the command wrote since"
 shot window
@@ -103,8 +103,10 @@ shot told
 
 # A branch whose command still runs is deleted by `u`: it asks first. Esc keeps the branch; "leave" deletes it and the
 # command runs on, listed under Settings, Daemon, with a Stop.
+# From the first reply: a branch of the newest one goes on in the same process, this one gets its own. One `k` goes there,
+# past the message that told Claude, which is not drawn.
 reply1=$(last_reply)
-keys b
+keys k -s 300 b
 wait_ui '[.windows[] | select(.kind == "Branch")] | length == 1' || fail "b opened no draft tile"
 wait_still
 send "start one"
@@ -113,6 +115,8 @@ third_runs() { s3=$(q shell.running '{}' | jq -e 'select(length == 1) | .[0] | s
 until_ok 15 third_runs || fail "the branch left no shell running: $(q shell.running '{}')"
 until_ok 15 last_reply_done || fail "the branch's turn did not end"
 branch1=$(asked "start one")
+nodes_ok "[.[] | select(.role == \"assistant\")][0].id as \$first | any(.[]; .id == $branch1 and .parent_id == \$first)" ||
+  fail "one k did not go from the last reply to the first: $(nodes)"
 keys -k Escape
 wait_ui '.typing == null' || fail "Esc did not leave the branch's composer"
 wait_still

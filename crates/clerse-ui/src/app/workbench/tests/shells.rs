@@ -152,6 +152,17 @@ fn tell_claude_is_said_once_and_its_message_is_not_drawn(cx: &mut TestAppContext
             if items.iter().any(|i| matches!(i, Item::ShellEnded { told: true, .. })))
     });
     assert!(told, "the button is a word now");
+    // Nor does the cursor stop on it.
+    wb.update_in(cx, |t, w, cx| {
+        let l = t.live_mut().unwrap();
+        l.model.select(Some(2));
+        let mut reply = node(10, Some(9), Role::Assistant);
+        reply.content.text = "Good.".into();
+        l.model.apply(Event::NodeCreated { node: reply });
+        l.model.select(Some(10));
+        t.model_key("k", false, w, cx);
+        assert_ne!(t.live_ref().unwrap().model.selected, Some(9));
+    });
 }
 
 fn asks(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
